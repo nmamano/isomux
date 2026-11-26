@@ -352,7 +352,7 @@ describe("record player in the lobby", () => {
     view.unmount();
   });
 
-  it("leaving the lobby stops the music", async () => {
+  it("leaving the lobby keeps the music playing, and the player stops it again", async () => {
     const view = render(scene(true));
     const player = propsLayer(view.container).querySelector("[data-no-pan]")!;
     click(player);
@@ -360,8 +360,19 @@ describe("record player in the lobby", () => {
     const state = renderHook(() => useJukebox());
     expect(state.result.current.playing).toBe(true);
     view.unmount();
+    // The engine's state is module-level and outlives the scene: navigating
+    // away must not stop the take.
+    expect(state.result.current.playing).toBe(true);
+    expect(audibleSources().length).toBeGreaterThan(0);
+    // Re-entering the lobby, the player must still stop what it plays.
+    const again = render(scene(true));
+    const rejoined = propsLayer(again.container).querySelector(
+      "[data-no-pan]",
+    )!;
+    click(rejoined);
     expect(state.result.current.playing).toBe(false);
     expect(audibleSources().length).toBe(0);
     state.unmount();
+    again.unmount();
   });
 });
