@@ -2289,37 +2289,42 @@ function claudeTranslateOptions(opts: CreateSessionOptions): TranslateOptions {
   };
 }
 
-// The owner's switch (office setting claudeIsomuxLabel) labels a launch as
-// Isomux traffic: CLAUDE_CODE_ENTRYPOINT=isomux where the env has no label.
-// Without one the SDK writes "sdk-ts", and with it Anthropic counted the same
-// work against the 5-hour limit about twice as fast (task 11b5ef0c). A label
-// already in the env (a member's or the office's variable, or the server's
-// own) wins, and then nothing is added. An empty value counts as none, as in
-// the SDK and the CLI.
+// The env every Claude launch hands the SDK: a copy of `env` (Options.env
+// replaces the child's environment, so an env-less caller gets the host's
+// whole one) with two additions. A value already in the env wins for each; an
+// empty value counts as none, as in the SDK and the CLI.
 //
-// Checked in the bundled CLI of agent SDK 0.3.293: the label also makes the
-// CLI treat the session as a non-SDK client.
-// 1. The claude.ai Artifact tool is off by default only for sdk-* entrypoints.
-//    CLAUDE_CODE_ARTIFACT=0 keeps it off, so the switch changes the label and
-//    nothing a member sees; a CLAUDE_CODE_ARTIFACT already in the env wins.
-// 2. The built-in claude-code-guide subagent joins the Agent tool's list.
-// 3. Feedback survey and prompt gates open; they need the interactive UI,
+// 1. CLAUDE_CODE_ARTIFACT=0, always: Isomux agents keep the claude.ai
+//    Artifact tool off. The CLI turns it on for any entrypoint label but
+//    sdk-*, so a label from a member's or the office's variable would turn it
+//    on (task a7b44e26).
+// 2. CLAUDE_CODE_ENTRYPOINT=isomux, while the owner's switch (office setting
+//    claudeIsomuxLabel) is on. Without a label the SDK writes "sdk-ts", and
+//    with it Anthropic counted the same work against the 5-hour limit about
+//    twice as fast (task 11b5ef0c).
+//
+// Checked in the bundled CLI of agent SDK 0.3.293: a label other than sdk-*
+// also makes the CLI treat the session as a non-SDK client.
+// 1. The built-in claude-code-guide subagent joins the Agent tool's list.
+// 2. Feedback survey and prompt gates open; they need the interactive UI,
 //    which a stream session does not have.
-// 4. EACCES/EPERM/EROFS on mkdir and open are no longer classed as expected
+// 3. EACCES/EPERM/EROFS on mkdir and open are no longer classed as expected
 //    in the CLI's own error reporting, which isomux turns off.
-// 5. The CLI stops sampling its child processes' memory.
-// 6. The session file no longer marks the session as an SDK one, so it can
+// 4. The CLI stops sampling its child processes' memory.
+// 5. The session file no longer marks the session as an SDK one, so it can
 //    show in an interactive `claude --resume` list over the same config
 //    folder. Isomux resumes by id.
-// 7. Telemetry reads the entrypoint as "other"; the user agent names isomux.
-// Recheck this list when the SDK is upgraded.
-function withIsomuxLabel(
+// 6. Telemetry reads the entrypoint as "other"; the user agent names isomux.
+// Recheck this list and the Artifact rule when the SDK is upgraded.
+function claudeLaunchEnv(
   env: Record<string, string | undefined>,
+  isomuxLabel: boolean,
 ): Record<string, string | undefined> {
-  if (env.CLAUDE_CODE_ENTRYPOINT) return env;
   return {
     ...env,
-    CLAUDE_CODE_ENTRYPOINT: "isomux",
+    ...(isomuxLabel && !env.CLAUDE_CODE_ENTRYPOINT
+      ? { CLAUDE_CODE_ENTRYPOINT: "isomux" }
+      : {}),
     CLAUDE_CODE_ARTIFACT: env.CLAUDE_CODE_ARTIFACT || "0",
   };
 }
@@ -2401,10 +2406,7 @@ function buildSdkOpts(
   } else if (opts.skillFolder) {
     sdkOpts.additionalDirectories = [opts.skillFolder];
   }
-  // Options.env replaces the child's environment, so a label for an env-less
-  // caller goes on a copy of the whole inherited one.
-  if (isomuxLabel) sdkOpts.env = withIsomuxLabel(env);
-  else if (opts.env || isClaudeCloudSelected(env)) sdkOpts.env = env;
+  sdkOpts.env = claudeLaunchEnv(env, isomuxLabel);
   return sdkOpts;
 }
 
@@ -2651,11 +2653,7 @@ export function createClaudeBackend(
         // built-in default (auto-memory ON), so the flag layer is needed
         // here too or the /tmp cwd gets its own memory folder.
         settings: CLAUDE_LAUNCH_SETTINGS,
-        env: isomuxLabel()
-          ? withIsomuxLabel(env)
-          : opts.env || isClaudeCloudSelected(env)
-            ? env
-            : undefined,
+        env: claudeLaunchEnv(env, isomuxLabel()),
         ...(opts.isolation === "session" ? { isolate: true } : {}),
       });
     },

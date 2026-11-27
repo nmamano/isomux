@@ -1007,7 +1007,7 @@ describe("createClaudeBackend.oneShotPrompt", () => {
     const call = fake.oneShotCalls[0];
     expect(call.prompt).toBe("Summarize");
     expect(call.systemPrompt).toBe("sys");
-    expect(call.env).toEqual({ FOO: "bar" });
+    expect(call.env).toEqual({ FOO: "bar", CLAUDE_CODE_ARTIFACT: "0" });
     // First party: the family resolves to its concrete model id.
     expect(call.model).toBe(FAMILY_TO_MODEL.haiku);
     expect(call.pathToClaudeCodeExecutable.length).toBeGreaterThan(0);
@@ -1402,9 +1402,9 @@ describe("createClaudeBackend.createSession/resumeSession - SDK option shape", (
 // Backend-native memory off (task 3f6ff5e0) and vendor telemetry off: what
 // isomux HANDS the SDK on every launch path. A top-level `autoMemoryEnabled`
 // is not an SDK Option and would be dropped silently, so the assertion is on
-// the nested settings object. Options.env replaces the child env, so an
-// absent env stays absent. Whether the SDK honours the settings is the live
-// probe's claim, not this test's.
+// the nested settings object. A member's own DISABLE_TELEMETRY in the env is
+// handed on as given: the settings, not the env, turn telemetry off. Whether
+// the SDK honours the settings is the live probe's claim, not this test's.
 describe("Claude launch telemetry settings", () => {
   for (const env of [undefined, { DISABLE_TELEMETRY: "", KEEP_ME: "yes" }]) {
     it(`disables vendor telemetry on create, resume and one-shot (${env ? "explicit" : "inherited"} env)`, async () => {
@@ -1431,7 +1431,7 @@ describe("Claude launch telemetry settings", () => {
           autoMemoryEnabled: false,
           env: { DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1" },
         });
-        expect(call.env).toEqual(env);
+        expect(call.env).toMatchObject(env ?? {});
       }
     });
   }
@@ -1439,10 +1439,11 @@ describe("Claude launch telemetry settings", () => {
 
 // The owner's Isomux label (task 11b5ef0c): the env each launch path hands the
 // SDK. The SDK writes CLAUDE_CODE_ENTRYPOINT=sdk-ts only when the env has no
-// value, so this env is the whole effect. With the label the CLI would turn the
-// claude.ai Artifact tool on, so the label brings CLAUDE_CODE_ARTIFACT=0 with
-// it. A value already in the env wins for each variable; an empty value counts
-// as none, as in the CLI.
+// value, so this env is the whole effect. The CLI turns the claude.ai Artifact
+// tool on for any label that is not sdk-*, wherever the label comes from, so
+// every launch carries CLAUDE_CODE_ARTIFACT=0 with the switch on or off (task
+// a7b44e26). A value already in the env wins for each variable; an empty value
+// counts as none, as in the CLI.
 describe("Claude Isomux label", () => {
   const LABEL = "CLAUDE_CODE_ENTRYPOINT";
   const ARTIFACT = "CLAUDE_CODE_ARTIFACT";
@@ -1471,6 +1472,21 @@ describe("Claude Isomux label", () => {
       fake.oneShotCalls[0].env,
     ];
   }
+  // Runs `body` with the office host's base env set to `base`.
+  async function withBase(
+    base: Record<string, string>,
+    body: () => Promise<void>,
+  ): Promise<void> {
+    const { officeAgentHost, setOfficeAgentHost } =
+      await import("../agent-host.ts");
+    const host = officeAgentHost();
+    setOfficeAgentHost({ ...host, baseEnv: () => base });
+    try {
+      await body();
+    } finally {
+      setOfficeAgentHost(host);
+    }
+  }
 
   it("labels every launch and turns the Artifact tool off when the env has neither value", async () => {
     const envs: Record<string, string>[] = [
@@ -1490,35 +1506,50 @@ describe("Claude Isomux label", () => {
     }
   });
 
-  it("keeps a value the env already has", async () => {
-    // A member's own Artifact choice: kept, and the label is still added.
+  it("turns the Artifact tool off under a label the env already has, with the switch on or off", async () => {
+    // A member's or the office's own label (this office sets
+    // CLAUDE_CODE_ENTRYPOINT=isomux per member): kept, and the Artifact tool
+    // still goes off.
+    for (const on of [true, false]) {
+      const env = { KEEP_ME: "yes", [LABEL]: "isomux" };
+      const given = { ...env };
+      for (const sent of await launches(() => on, env))
+        expect(sent).toEqual({
+          KEEP_ME: "yes",
+          [LABEL]: "isomux",
+          [ARTIFACT]: "0",
+        });
+      expect(env).toEqual(given);
+    }
+  });
+
+  it("keeps a member's own Artifact choice, with the switch on or off", async () => {
     for (const sent of await launches(() => true, { [ARTIFACT]: "1" }))
       expect(sent).toEqual({ [LABEL]: "isomux", [ARTIFACT]: "1" });
-    // A member's own label: the switch adds nothing, not even the Artifact
-    // value, so that member keeps what their own label gives.
-    for (const sent of await launches(() => true, { [LABEL]: "mine" }))
-      expect(sent).toEqual({ [LABEL]: "mine" });
+    for (const sent of await launches(() => false, { [ARTIFACT]: "1" }))
+      expect(sent).toEqual({ [ARTIFACT]: "1" });
+    for (const sent of await launches(() => false, {
+      [LABEL]: "mine",
+      [ARTIFACT]: "1",
+    }))
+      expect(sent).toEqual({ [LABEL]: "mine", [ARTIFACT]: "1" });
   });
 
-  it("changes nothing while the switch is off", async () => {
-    const env = { KEEP_ME: "yes" };
-    for (const sent of await launches(() => false, env))
-      expect(sent).toEqual({ KEEP_ME: "yes" });
-    // An env-less caller still hands the SDK no env (it inherits the
-    // server's environment as before).
-    for (const sent of await launches(() => false))
-      expect(sent).toBeUndefined();
+  it("adds no label while the switch is off, and still turns the Artifact tool off", async () => {
+    const envs: Record<string, string>[] = [
+      { KEEP_ME: "yes" },
+      { KEEP_ME: "yes", [ARTIFACT]: "" },
+    ];
+    for (const env of envs)
+      for (const sent of await launches(() => false, env))
+        expect(sent).toEqual({ KEEP_ME: "yes", [ARTIFACT]: "0" });
   });
 
-  it("labels an env-less caller on the server's whole environment, and keeps the server's own label", async () => {
-    const { officeAgentHost, setOfficeAgentHost } =
-      await import("../agent-host.ts");
-    const host = officeAgentHost();
-    let base: Record<string, string> = { PATH: "/srv/bin", HOME: "/srv" };
-    setOfficeAgentHost({ ...host, baseEnv: () => base });
-    try {
-      // Options.env replaces the child's environment: the label goes on a
-      // copy of the inherited one, never on its own.
+  it("puts the values on a copy of the server's whole environment for an env-less caller, with the switch on or off", async () => {
+    // Options.env replaces the child's environment: the values go on a copy
+    // of the inherited one, never on their own.
+    const base = { PATH: "/srv/bin", HOME: "/srv" };
+    await withBase(base, async () => {
       for (const sent of await launches(() => true))
         expect(sent).toEqual({
           PATH: "/srv/bin",
@@ -1526,15 +1557,24 @@ describe("Claude Isomux label", () => {
           [LABEL]: "isomux",
           [ARTIFACT]: "0",
         });
-      expect(base).toEqual({ PATH: "/srv/bin", HOME: "/srv" });
-      base = { PATH: "/srv/bin", [LABEL]: "cli" };
-      for (const sent of await launches(() => true)) {
-        expect(sent?.[LABEL]).toBe("cli");
-        expect(sent?.[ARTIFACT]).toBeUndefined();
-      }
-    } finally {
-      setOfficeAgentHost(host);
-    }
+      for (const sent of await launches(() => false))
+        expect(sent).toEqual({
+          PATH: "/srv/bin",
+          HOME: "/srv",
+          [ARTIFACT]: "0",
+        });
+    });
+    expect(base).toEqual({ PATH: "/srv/bin", HOME: "/srv" });
+    // The server's own label wins, and the Artifact tool still goes off.
+    await withBase({ PATH: "/srv/bin", [LABEL]: "cli" }, async () => {
+      for (const on of [true, false])
+        for (const sent of await launches(() => on))
+          expect(sent).toEqual({
+            PATH: "/srv/bin",
+            [LABEL]: "cli",
+            [ARTIFACT]: "0",
+          });
+    });
   });
 
   it("reads the switch at each launch, so a change reaches the next one", async () => {
@@ -1747,6 +1787,7 @@ describe("Claude cloud defaults at the SDK boundary", () => {
           ...env,
           ANTHROPIC_DEFAULT_SONNET_MODEL: "us.anthropic.claude-sonnet-5-5",
           ANTHROPIC_DEFAULT_HAIKU_MODEL: "us.anthropic.claude-haiku-5-5",
+          CLAUDE_CODE_ARTIFACT: "0",
         });
       }
       expect(env).not.toHaveProperty("ANTHROPIC_DEFAULT_SONNET_MODEL");
