@@ -402,13 +402,16 @@ describe("discord gateway child", () => {
     ).toEqual([]);
   });
 
+  // With the 40 ms interval, a stall between the close and its read lets
+  // the missed-ack check drop the socket first, and the child reconnects
+  // instead of reading the fatal close (task 03857482).
+  const NO_ACK_CHECK_MS = 60_000;
   for (const code of [
     GATEWAY_CLOSE.authenticationFailed,
     GATEWAY_CLOSE.disallowedIntents,
   ])
-    // Quarantined: flaky in CI (task 03857482).
-    it.skip(`a fatal close (${code}) is passed on and ends the child with 1, with no reconnect`, async () => {
-      const s = start();
+    it(`a fatal close (${code}) is passed on and ends the child with 1, with no reconnect`, async () => {
+      const s = start(NO_ACK_CHECK_MS);
       await until(() => s.gw.conns.length === 1, "the connection");
       s.gw.conns[0].ws.close(code, "fatal");
       expect(await s.exit).toBe(1);
