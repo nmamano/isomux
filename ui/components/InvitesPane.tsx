@@ -140,8 +140,9 @@ function SignInLinkForm() {
 
 // On an owner's view of a member who has not signed in yet (right after the
 // create, too): the next step, their sign-in link, minted in place. Hidden
-// while an unused link for them is out, since a new one would replace the link
-// the owner already sent. Once minted, the URL stays until the page closes,
+// while an unused owner's link for them is out, since a new one would replace
+// the link the owner already sent (a link of another kind, such as one they
+// asked for by email, is not replaced). Once minted, the URL stays until the page closes,
 // though the invites_list broadcast now lists that link.
 export function PendingMemberSignInLink({ user }: { user: UserRecord }) {
   const { invitesList, invitesLoaded } = useAppState();
@@ -151,7 +152,7 @@ export function PendingMemberSignInLink({ user }: { user: UserRecord }) {
   // shows the button on the next visit.
   const [now] = useState(() => Date.now());
   const linkOut = invitesList.some(
-    (i) => i.username === user.name && i.expiresAt > now,
+    (i) => i.kind === "owner" && i.username === user.name && i.expiresAt > now,
   );
   if (!mintedUrl && (!user.pendingSignIn || linkOut)) return null;
   // Until the invites list loads, the button holds its place, disabled.

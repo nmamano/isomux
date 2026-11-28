@@ -879,7 +879,7 @@ Cosas que puedes hacer por él:
   "settings.device.placeholder": "Móvil, Portátil, …",
 
   "settings.devices.title": "Enlaces de inicio de sesión",
-  "settings.devices.outstandingLinks": "Enlaces de dispositivo pendientes",
+  "settings.devices.outstandingLinks": "Enlaces de inicio de sesión sin usar",
   "settings.devices.activeSessions": "Mis sesiones activas",
   "settings.devices.newDeviceHint":
     "Escanea el código con tu nuevo dispositivo o abre el enlace en él. El enlace funciona una vez y caduca en 1 hora. Abrir Nuevo dispositivo de nuevo lo sustituye.",
@@ -1151,11 +1151,22 @@ Cosas que puedes hacer por él:
   "settings.invites.expired": "Caducada",
   "settings.invites.extend": "Ampliar",
   "settings.invites.bootstrap": "(inicial)",
+  "settings.invites.columnKind": "Tipo",
+  "settings.linkKind.owner": "Enlace de inicio de sesión",
+  "settings.linkKind.self": "Enlace de dispositivo",
+  "settings.linkKind.email": "Enlace por correo",
+  "settings.linkKind.confirm": "Confirmación del correo",
 
   "settings.sessions.intro":
     "Dispositivos que han entrado en esta oficina, de todas las personas. Revocar una sesión saca a ese dispositivo. Quien es nuevo recibe una invitación desde la sección Invitaciones; quien ya tiene cuenta añade dispositivos desde <i>Enlaces de inicio de sesión</i>.",
   "settings.sessions.columnLastSeen": "Visto por última vez",
   "settings.sessions.columnCreated": "Creada",
+  "settings.sessions.columnSource": "Entrada con",
+  "settings.sessionSource.invite": "Enlace de inicio de sesión",
+  "settings.sessionSource.device": "Enlace de dispositivo",
+  "settings.sessionSource.email": "Enlace por correo",
+  "settings.sessionSource.admin": "Comando en el servidor",
+  "settings.sessionSource.claim": "Configuración de la oficina",
   "settings.sessions.currentSession": "Sesión actual",
   "settings.sessions.currentSessionHint":
     "Usa Cerrar sesión al final de la barra lateral para terminar tu sesión actual.",

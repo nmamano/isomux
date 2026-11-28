@@ -388,6 +388,7 @@ async function bootTestServer(
       const mint = await mintInvite({
         userId: created.user.id,
         createdBy: null,
+        kind: "owner",
         ttlMs: INVITE_TTL_MS,
       });
       if (!mint.ok) throw new Error(`seedMember: mint failed: ${mint.error}`);

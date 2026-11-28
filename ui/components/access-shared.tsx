@@ -14,8 +14,16 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
-import type { InviteWire, SessionWire } from "../../shared/types.ts";
-import type { Translator } from "../../shared/i18n/translate.ts";
+import type {
+  InviteKind,
+  InviteWire,
+  SessionSource,
+  SessionWire,
+} from "../../shared/types.ts";
+import type {
+  PlainMessageKey,
+  Translator,
+} from "../../shared/i18n/translate.ts";
 import { absoluteTime, timeSince, timeUntil } from "../../shared/i18n/time.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "./Data.tsx";
@@ -241,6 +249,21 @@ export function MintedUrlBox({
 // `extend` (the owner's Sign-in links pane only, task 1492af52): an Extend
 // button on each row the server marks extendable, and "Expired" for an
 // expired row.
+// What each link is for, and how each session was signed in (task 3be8a01f).
+const LINK_KIND_LABEL: Record<InviteKind, PlainMessageKey> = {
+  owner: "settings.linkKind.owner",
+  self: "settings.linkKind.self",
+  email: "settings.linkKind.email",
+  confirm: "settings.linkKind.confirm",
+};
+const SESSION_SOURCE_LABEL: Record<SessionSource, PlainMessageKey> = {
+  invite: "settings.sessionSource.invite",
+  device: "settings.sessionSource.device",
+  email: "settings.sessionSource.email",
+  admin: "settings.sessionSource.admin",
+  claim: "settings.sessionSource.claim",
+};
+
 export function InvitesTable({
   invites,
   extend = false,
@@ -265,6 +288,7 @@ export function InvitesTable({
       <thead>
         <tr>
           <th style={th}>{t("settings.invites.columnFor")}</th>
+          <th style={th}>{t("settings.invites.columnKind")}</th>
           <th style={th}>{t("common.role")}</th>
           <th style={th}>{t("common.rooms")}</th>
           <th style={th}>{t("settings.invites.columnExpires")}</th>
@@ -283,6 +307,9 @@ export function InvitesTable({
                     : t("preAuth.invite.newMember")}
                 </i>
               )}
+            </td>
+            <td style={td} data-link-kind={i.kind}>
+              {t(LINK_KIND_LABEL[i.kind])}
             </td>
             <td style={td}>{i.role}</td>
             <td style={td}>
@@ -363,6 +390,7 @@ export function SessionsTable({
         <tr>
           <th style={th}>{t("common.user")}</th>
           <th style={th}>{t("common.device")}</th>
+          <th style={th}>{t("settings.sessions.columnSource")}</th>
           <th style={th}>{t("settings.sessions.columnLastSeen")}</th>
           <th style={th}>{t("settings.sessions.columnCreated")}</th>
           {/* The HTTP header's own name, not prose (ruling 11). */}
@@ -385,6 +413,13 @@ export function SessionsTable({
                     device names itself in Device Settings. */}
                 <td {...noTranslate()} style={sessionPrimaryCell}>
                   {s.device ?? " - "}
+                </td>
+                {/* Absent on sessions older than the field. */}
+                <td
+                  style={sessionPrimaryCell}
+                  data-session-source={s.source ?? ""}
+                >
+                  {s.source ? t(SESSION_SOURCE_LABEL[s.source]) : " - "}
                 </td>
                 <td style={sessionPrimaryCell}>
                   {formatSince(i18n, s.lastSeenAt)}
@@ -443,7 +478,7 @@ export function SessionsTable({
                 </td>
               </tr>
               <tr>
-                <td colSpan={7} style={sessionExpiryCell}>
+                <td colSpan={8} style={sessionExpiryCell}>
                   <div style={sessionExpiryStyle}>
                     {sessionExpiryLines(i18n, s).map((line) => (
                       <span key={line.label}>

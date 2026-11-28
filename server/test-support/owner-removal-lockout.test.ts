@@ -36,6 +36,7 @@ async function signIn(userId: string): Promise<string> {
   const mint = await mintInvite({
     userId,
     createdBy: null,
+    kind: "owner",
     ttlMs: INVITE_TTL_MS,
   });
   if (!mint.ok) throw new Error(mint.error);

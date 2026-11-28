@@ -2577,6 +2577,7 @@ async function applyAccessSettings(
     if (me) {
       const minted = await mintInvite({
         userId: me.id,
+        kind: "self",
         createdBy: me.name,
         ttlMs: SELF_INVITE_TTL_MS,
       });

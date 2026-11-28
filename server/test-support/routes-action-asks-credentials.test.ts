@@ -241,6 +241,7 @@ async function signIn(username: string, userAgent = "test"): Promise<string> {
   const mint = await mintInvite({
     userId: user.id,
     createdBy: null,
+    kind: "owner",
     ttlMs: INVITE_TTL_MS,
   });
   if (!mint.ok) throw new Error(`mint failed: ${mint.error}`);
@@ -1285,6 +1286,7 @@ describe("the agent's edit of a sign-in-link step", () => {
     const mint = await mintInvite({
       userId: o.caseyId,
       createdBy: null,
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     expect(mint.ok).toBe(true);

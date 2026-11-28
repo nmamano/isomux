@@ -2786,8 +2786,19 @@ export interface SessionContext {
 
 // Wire shape for an outstanding invite (owner UI). Raw token never crosses
 // the wire - only the 8-char display prefix.
+// What a sign-in link is for (task 3be8a01f). A member has at most one live
+// link of each kind: a new link replaces only the older one of its kind.
+// owner: made by an owner or the admin socket. self: New device. email: asked
+// for on the sign-in wall. confirm: confirms a member's email address.
+export type InviteKind = "owner" | "self" | "email" | "confirm";
+
+// How a session was signed in (task 3be8a01f). Absent on sessions made
+// before the field existed.
+export type SessionSource = "invite" | "device" | "email" | "admin" | "claim";
+
 export interface InviteWire {
   tokenPrefix: string;
+  kind: InviteKind;
   username: string | null; // null when the invitee chooses their name (legacy)
   label?: string;
   role: UserRole;
@@ -2864,6 +2875,8 @@ export interface SessionWire {
   // until the device names itself. Read-only exposure: there
   // is no API to set it directly.
   device: string | null;
+  // How the session was signed in; absent on sessions older than the field.
+  source?: SessionSource;
 }
 
 // Backend-reported effort option for a model. `level` is the backend-specific

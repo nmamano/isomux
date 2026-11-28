@@ -269,6 +269,7 @@ async function danaSelfLink(): Promise<string> {
   const minted = await mintInvite({
     userId: user.id,
     createdBy: user.name,
+    kind: "self",
     ttlMs: SELF_INVITE_TTL_MS,
   });
   if (!minted.ok) throw new Error(`mint failed: ${minted.error}`);
@@ -283,6 +284,7 @@ async function danaLinkMadeAgo(o: Office, ago: number) {
     mintInvite({
       userId: o.danaId,
       createdBy: o.morganName,
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     }),
   );
@@ -691,6 +693,7 @@ async function danaSignedIn(o: Office) {
     const mint = await mintInvite({
       userId: o.danaId,
       createdBy: o.morganName,
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!mint.ok) throw new Error(`mint failed: ${mint.error}`);

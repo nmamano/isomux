@@ -510,6 +510,7 @@ describe("routes/sessions REST: an agent's read of a member's sessions (task 43b
     const mint = await mintInvite({
       userId: getUserByName(username)!.id,
       createdBy: null,
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!mint.ok) throw new Error(`mint failed: ${mint.error}`);

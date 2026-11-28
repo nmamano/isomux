@@ -222,6 +222,7 @@ describe("POST /admin/sign-in-link", () => {
     const earlier = await mintInvite({
       userId: idOf("Pat"),
       createdBy: "Morgan",
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!earlier.ok) throw new Error("mint failed");
@@ -459,6 +460,7 @@ describe("POST /admin/revoke", () => {
     const second = await mintInvite({
       userId: idOf("Morgan"),
       createdBy: "(admin-cli)",
+      kind: "owner",
       ttlMs: OWNER_TTL_MS,
     });
     if (!second.ok) throw new Error("mint failed");
@@ -467,6 +469,7 @@ describe("POST /admin/revoke", () => {
     const pending = await mintInvite({
       userId: idOf("Morgan"),
       createdBy: "(admin-cli)",
+      kind: "owner",
       ttlMs: OWNER_TTL_MS,
     });
     if (!pending.ok) throw new Error("mint failed");
@@ -514,6 +517,7 @@ describe("POST /admin/revoke", () => {
     const link = await mintInvite({
       userId: idOf("Casey"),
       createdBy: "Morgan",
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     expect(link.ok).toBe(true);
@@ -555,6 +559,7 @@ describe("POST /admin/revoke", () => {
     const link = await mintInvite({
       userId: idOf("Casey"),
       createdBy: "Morgan",
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!link.ok) throw new Error("mint failed");
@@ -590,6 +595,7 @@ describe("POST /admin/revoke", () => {
     const link = await mintInvite({
       userId: idOf("Casey"),
       createdBy: "Morgan",
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!link.ok) throw new Error("mint failed");

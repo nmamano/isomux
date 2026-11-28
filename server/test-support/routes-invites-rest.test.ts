@@ -321,8 +321,9 @@ describe("routes/invites REST: owner sign-in link (invites.mint + mintRecovery a
     expect(inv2.expiresAt - inv2.createdAt).toBe(INVITE_TTL_MS);
     expect(INVITE_TTL_MS).toBe(3 * 24 * 60 * 60 * 1000);
 
-    // Companion: a SELF-mint stays on the tighter 1h TTL (and replaces the
-    // owner-issued link - one outstanding link per user across both paths).
+    // Companion: a SELF-mint stays on the tighter 1h TTL, and leaves the
+    // owner-issued link alone - one outstanding link per member PER KIND
+    // (task 3be8a01f).
     const selfR = await api(srv, "/api/invites/self", {
       method: "POST",
       rawSessionId: alice.rawSessionId,
@@ -333,9 +334,11 @@ describe("routes/invites REST: owner sign-in link (invites.mint + mintRecovery a
     const listedAfterSelf = invitesOf(
       await api(srv, "/api/invites", { rawSessionId: owner.rawSessionId }),
     ).filter((i) => i.username === "Alice");
-    expect(listedAfterSelf.map((i) => i.tokenPrefix)).toEqual([
-      selfInv.tokenPrefix,
-    ]);
+    expect(
+      listedAfterSelf.map((i) => `${i.kind}:${i.tokenPrefix}`).sort(),
+    ).toEqual(
+      [`owner:${inv2.tokenPrefix}`, `self:${selfInv.tokenPrefix}`].sort(),
+    );
   });
 
   it("on both paths: member -> 403; unknown userId -> 404; missing userId -> 400", async () => {

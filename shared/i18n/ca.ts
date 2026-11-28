@@ -877,7 +877,8 @@ Coses que pots fer per ell:
   "settings.device.placeholder": "Mòbil, Portàtil, …",
 
   "settings.devices.title": "Enllaços d'inici de sessió",
-  "settings.devices.outstandingLinks": "Enllaços de dispositiu pendents",
+  "settings.devices.outstandingLinks":
+    "Enllaços d'inici de sessió sense fer servir",
   "settings.devices.activeSessions": "Les meves sessions actives",
   "settings.devices.newDeviceHint":
     "Escaneja el codi amb el dispositiu nou o obre-hi l'enllaç. L'enllaç funciona una vegada i caduca en 1 hora. Tornar a obrir Dispositiu nou el substitueix.",
@@ -1146,11 +1147,22 @@ Coses que pots fer per ell:
   "settings.invites.expired": "Caducada",
   "settings.invites.extend": "Allarga",
   "settings.invites.bootstrap": "(inicial)",
+  "settings.invites.columnKind": "Tipus",
+  "settings.linkKind.owner": "Enllaç d'inici de sessió",
+  "settings.linkKind.self": "Enllaç de dispositiu",
+  "settings.linkKind.email": "Enllaç per correu",
+  "settings.linkKind.confirm": "Confirmació del correu",
 
   "settings.sessions.intro":
     "Dispositius que han entrat en aquesta oficina, de tothom. Revocar una sessió en treu aquell dispositiu. Qui és nou rep una invitació des de la secció Invitacions; qui ja té compte afegeix dispositius des d'<i>Enllaços d'inici de sessió</i>.",
   "settings.sessions.columnLastSeen": "Vist per última vegada",
   "settings.sessions.columnCreated": "Creada",
+  "settings.sessions.columnSource": "Entrada amb",
+  "settings.sessionSource.invite": "Enllaç d'inici de sessió",
+  "settings.sessionSource.device": "Enllaç de dispositiu",
+  "settings.sessionSource.email": "Enllaç per correu",
+  "settings.sessionSource.admin": "Ordre al servidor",
+  "settings.sessionSource.claim": "Configuració de l'oficina",
   "settings.sessions.currentSession": "Sessió actual",
   "settings.sessions.currentSessionHint":
     "Fes servir Tanca la sessió al final de la barra lateral per acabar la teva sessió actual.",

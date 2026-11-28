@@ -918,6 +918,7 @@ describe("apps of a member whose pack has no apps area", () => {
     const invite = await mintInvite({
       userId: owner.id,
       createdBy: null,
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!invite.ok) throw new Error(invite.error);

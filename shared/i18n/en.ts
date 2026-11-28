@@ -877,7 +877,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.device.placeholder": "Phone, Laptop, …",
 
   "settings.devices.title": "Sign-in links",
-  "settings.devices.outstandingLinks": "Outstanding device links",
+  "settings.devices.outstandingLinks": "Unused sign-in links",
   "settings.devices.activeSessions": "My active sessions",
   "settings.devices.newDeviceHint":
     "Scan the code with your new device, or open the link on it. The link works once and expires in 1 hour. Opening New device again replaces it.",
@@ -1133,11 +1133,22 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.invites.expired": "Expired",
   "settings.invites.extend": "Extend",
   "settings.invites.bootstrap": "(bootstrap)",
+  "settings.invites.columnKind": "Type",
+  "settings.linkKind.owner": "Sign-in link",
+  "settings.linkKind.self": "Device link",
+  "settings.linkKind.email": "Email link",
+  "settings.linkKind.confirm": "Email confirmation",
 
   "settings.sessions.intro":
     "Devices signed into this office, across all members. Revoking a session signs that device out. New people get an invite from the Invites section; existing members add devices themselves from <i>Sign-in links</i>.",
   "settings.sessions.columnLastSeen": "Last seen",
   "settings.sessions.columnCreated": "Created",
+  "settings.sessions.columnSource": "Signed in with",
+  "settings.sessionSource.invite": "Sign-in link",
+  "settings.sessionSource.device": "Device link",
+  "settings.sessionSource.email": "Email link",
+  "settings.sessionSource.admin": "Server command",
+  "settings.sessionSource.claim": "Office setup",
   "settings.sessions.currentSession": "Current session",
   "settings.sessions.currentSessionHint":
     "Use Sign out at the bottom of the sidebar to end your current session.",

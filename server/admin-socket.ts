@@ -17,6 +17,7 @@ import { recordAudit } from "./audit-store.ts";
 import { chmodSync, existsSync, statSync, unlinkSync } from "fs";
 import { ADMIN_SOCKET_PATH } from "./config.ts";
 import {
+  ADMIN_CLI_CREATED_BY,
   buildPublicOrigin,
   evictSessionsForUserId,
   INVITE_TTL_MS,
@@ -346,7 +347,8 @@ async function handleAdmin(
   // CLI runs don't pile up owner-login URLs in invites.json.
   const minted = await mintInvite({
     userId: user.id,
-    createdBy: "(admin-cli)",
+    kind: "owner",
+    createdBy: ADMIN_CLI_CREATED_BY,
     ttlMs: OWNER_LOGIN_TTL_MS,
   });
   if (!minted.ok) {
@@ -378,7 +380,7 @@ const OPERATOR_VERBS: Record<
 
 // POST /admin/sign-in-link {name}: a one-use sign-in link for any user,
 // owner (15 min, as owner-login) or member (INVITE_TTL_MS, as the Invites
-// pane). It replaces the user's earlier unused link.
+// pane). It replaces the user's earlier unused owner link.
 export async function handleSignInLink(
   body: unknown,
   deps: AdminSocketDeps | undefined,
@@ -391,7 +393,8 @@ export async function handleSignInLink(
   const ttlMs = user.role === "owner" ? OWNER_LOGIN_TTL_MS : INVITE_TTL_MS;
   const minted = await mintInvite({
     userId: user.id,
-    createdBy: "(admin-cli)",
+    kind: "owner",
+    createdBy: ADMIN_CLI_CREATED_BY,
     ttlMs,
   });
   if (!minted.ok) return jsonResponse(500, { ok: false, error: minted.error });

@@ -11,9 +11,10 @@
 //   - A sign-in link targets an EXISTING member by id: accept never creates a
 //     member, a rename between mint and accept is harmless, and a deleted
 //     member's link signs nobody in.
-//   - Every mint replaces the member's unconsumed links (by id), live or
-//     expired (task 1492af52: a replaced link can never be extended again), and
-//     nothing else - a consumed row and another user's row survive.
+//   - Every mint replaces the member's unconsumed links of its kind (by id),
+//     live or expired (task 1492af52: a replaced link can never be extended
+//     again), and nothing else - a consumed row and another user's row
+//     survive. Rows of other kinds: auth-link-kinds.test.ts (task 3be8a01f).
 //   - Legacy name-bound links bind to the member's id when the server boots,
 //     persist that, and drop a name with no member; renames and name reuse
 //     after boot cannot redirect them.
@@ -80,6 +81,7 @@ async function mintOk(
   const m = await mintInvite({
     userId: idOf(name),
     createdBy: "Morgan",
+    kind: "owner",
     ttlMs,
   });
   if (!m.ok) throw new Error(`mint failed: ${m.code} ${m.error}`);
@@ -584,7 +586,12 @@ describe("auth/invites: extending a link (task 1492af52)", () => {
     const userId = (await mintMemberLink("Dan")).userId;
     // An owner link with a minute left.
     const short = await inThePast(INVITE_TTL_MS - 60_000, () =>
-      mintInvite({ userId, createdBy: "Morgan", ttlMs: INVITE_TTL_MS }),
+      mintInvite({
+        kind: "owner",
+        userId,
+        createdBy: "Morgan",
+        ttlMs: INVITE_TTL_MS,
+      }),
     );
     if (!short.ok) throw new Error("mint failed");
     const before = Date.now();
@@ -596,6 +603,7 @@ describe("auth/invites: extending a link (task 1492af52)", () => {
     const long = await mintInvite({
       userId,
       createdBy: "Morgan",
+      kind: "owner",
       ttlMs: 2 * INVITE_TTL_MS,
     });
     if (!long.ok) throw new Error("mint failed");
@@ -629,6 +637,7 @@ describe("auth/invites: extending a link (task 1492af52)", () => {
     const selfLive = await mintInvite({
       userId: benId,
       createdBy: "Ben",
+      kind: "self",
       ttlMs: SELF_INVITE_TTL_MS,
     });
     if (!selfLive.ok) throw new Error("mint failed");
@@ -780,7 +789,7 @@ describe("auth/invites: extending a link (task 1492af52)", () => {
 });
 
 describe("auth/invites: a replaced link is never extended again (task 1492af52)", () => {
-  it("an owner mint and a self-mint each remove the member's expired link", async () => {
+  it("an owner mint removes the member's expired owner link", async () => {
     server = await startTestServer();
     await server.seedOwner("Morgan");
     const old1 = await mintExpiredLink("Dan");
@@ -793,17 +802,6 @@ describe("auth/invites: a replaced link is never extended again (task 1492af52)"
     // Revoking the newer link brings nothing back.
     expect(await revokeInviteByPrefix(fresh.tokenPrefix)).toBe("ok");
     expect(listInvites().filter((i) => i.username === "Dan")).toEqual([]);
-
-    // The member's own link replaces an owner's expired one the same way.
-    const old2 = await mintExpiredLink("Dan");
-    const self = await mintInvite({
-      userId: old2.userId,
-      createdBy: "Dan",
-      ttlMs: 60_000,
-    });
-    expect(self.ok).toBe(true);
-    expect(peekInvite(old2.rawToken)).toEqual({ error: "not_found" });
-    expect(expiredInviteRenewal(old2.rawToken)).toBeNull();
   });
 
   it("in a file with an older expired row beside a newer one, the older is replaced, and an owner revoke of the newer removes it too", async () => {

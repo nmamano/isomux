@@ -156,7 +156,7 @@ it("creates a member from the editor with only record fields, then leaves create
 
 // Task 4860c373: an owner on the page of a member who never signed in gets
 // the button that mints that member's sign-in link in place, unless an
-// unused link for them is already out (a new one would replace it).
+// unused owner link for them is already out (a new one would replace it).
 const CREATE = "button[data-member-sign-in-link-create]";
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -171,9 +171,14 @@ function pia(over = {}) {
   };
 }
 
-function invite(username: string, expiresAt: number): InviteWire {
+function invite(
+  username: string,
+  expiresAt: number,
+  kind: InviteWire["kind"] = "owner",
+): InviteWire {
   return {
     tokenPrefix: "abcd1234",
+    kind,
     username,
     role: "member",
     createdBy: "u1",
@@ -230,6 +235,16 @@ it.each([
     piaState({ invitesList: [invite("Pia", Date.now() + DAY)] }),
     null,
   ],
+  // Task 3be8a01f: links of other kinds are not replaced by the owner's mint
+  // (one live link per member per kind), so they do not hide the button.
+  ...(["self", "email", "confirm"] as const).map(
+    (kind) =>
+      [
+        `pending, only a live ${kind} link out`,
+        piaState({ invitesList: [invite("Pia", Date.now() + DAY, kind)] }),
+        "enabled",
+      ] as const,
+  ),
   [
     "pending, links not loaded yet",
     piaState({ invitesLoaded: false }),

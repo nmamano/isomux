@@ -14,6 +14,8 @@ import type {
   UserRole,
   UserRecord,
   InviteWire,
+  InviteKind,
+  SessionSource,
   SessionWire,
   SessionContext,
 } from "../shared/types.ts";
@@ -56,6 +58,8 @@ const SESSIONS_FILE = join(ISOMUX_DIR, "sessions.json");
 interface StoredInvite {
   tokenHash: string; // sha256(rawToken) hex; the map key duplicates this for convenience
   tokenPrefix: string; // first 8 chars of the raw base64url token, kept clear for UI
+  // What the link is for; a mint replaces only the member's rows of its kind.
+  kind: InviteKind;
   // The member a sign-in link signs in as. Rename-proof: accept resolves the
   // current name from this id. Absent only on legacy new-member and bootstrap
   // rows; loadInvitesFromDisk binds the other legacy rows at boot.
@@ -101,6 +105,8 @@ interface StoredSession {
   // one session is one device, so the label is expected to be stable.
   // Optional on disk (absent on legacy rows → null on the wire).
   device?: string | null;
+  // How the session was signed in; absent on rows older than the field.
+  source?: SessionSource;
 }
 
 // Module state is mutated only under `mutate()`.
@@ -129,6 +135,29 @@ function mutate<T>(fn: () => Promise<T> | T): Promise<T> {
   return run;
 }
 
+const INVITE_KINDS: ReadonlySet<unknown> = new Set<InviteKind>([
+  "owner",
+  "self",
+  "email",
+  "confirm",
+]);
+const SESSION_SOURCES: ReadonlySet<unknown> = new Set<SessionSource>([
+  "invite",
+  "device",
+  "email",
+  "admin",
+  "claim",
+]);
+
+// The kind of a row with no kind, or with a value this version does not know
+// (a hand edit, a file from a newer version): an unknown kind would escape
+// every same-kind compare and live on beside its replacement. Before kinds,
+// only the lifetime told a New device link from an owner's link; a wrong
+// guess only leaves one extra legacy link until it expires.
+function legacyInviteKind(v: StoredInvite): InviteKind {
+  return v.expiresAt - v.createdAt === SELF_INVITE_TTL_MS ? "self" : "owner";
+}
+
 // True once loadInvitesFromDisk has bound or dropped a legacy row;
 // ensureLoaded() persists the result once, like sessionsNeedsPersist below.
 let invitesNeedsPersist = false;
@@ -149,8 +178,14 @@ function loadInvitesFromDisk(): Map<string, StoredInvite> {
     const parsed = JSON.parse(raw) as Record<string, StoredInvite>;
     let bound = 0;
     let dropped = 0;
-    for (const [k, v] of Object.entries(parsed)) {
-      if (!v || typeof v.tokenHash !== "string") continue;
+    let kinded = 0;
+    for (const [k, raw] of Object.entries(parsed)) {
+      if (!raw || typeof raw.tokenHash !== "string") continue;
+      let v = raw;
+      if (!INVITE_KINDS.has(v.kind)) {
+        v = { ...v, kind: legacyInviteKind(v) };
+        kinded++;
+      }
       if (!v.userId && !v.newUser && !v.bootstrap) {
         const user = getUserByName(v.username);
         if (!user) {
@@ -166,6 +201,12 @@ function loadInvitesFromDisk(): Map<string, StoredInvite> {
     if (bound || dropped) {
       console.log(
         `[migration] invites: bound ${bound} legacy sign-in link(s) to userId, dropped ${dropped} with no matching member`,
+      );
+      invitesNeedsPersist = true;
+    }
+    if (kinded) {
+      console.log(
+        `[migration] invites: gave ${kinded} sign-in link(s) a kind by their lifetime`,
       );
       invitesNeedsPersist = true;
     }
@@ -201,7 +242,9 @@ function loadSessionsFromDisk(): Map<string, StoredSession> {
     for (const [k, v] of Object.entries(parsed)) {
       if (!v || typeof v.sessionIdHash !== "string") continue;
       if (typeof v.userId === "string" && v.userId) {
-        // Already in new shape. Strip any stale username field defensively.
+        // Already in new shape. Rebuilt field by field, so a stale username
+        // or any other junk is dropped; a source this version does not know
+        // is dropped too.
         map.set(k, {
           sessionIdHash: v.sessionIdHash,
           sessionPrefix: v.sessionPrefix ?? "",
@@ -211,6 +254,10 @@ function loadSessionsFromDisk(): Map<string, StoredSession> {
           expiresAt: v.expiresAt ?? 0,
           absoluteExpiresAt: v.absoluteExpiresAt ?? 0,
           userAgent: v.userAgent ?? null,
+          ...(typeof v.device === "string" && v.device
+            ? { device: v.device }
+            : {}),
+          ...(SESSION_SOURCES.has(v.source) ? { source: v.source } : {}),
         });
         continue;
       }
@@ -429,12 +476,19 @@ export const INVITE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 // bearer-URL exposure window by 72x compared to the standard TTL.
 export const SELF_INVITE_TTL_MS = 60 * 60 * 1000;
 
+// createdBy of the links the admin socket mints. A member name cannot hold
+// parentheses, so accept can tell these rows apart (session source "admin").
+export const ADMIN_CLI_CREATED_BY = "(admin-cli)";
+
 // A sign-in link always targets a member that already exists: accepting it
-// never creates a member (members are created by users.create). Every
-// caller replaces the member's prior outstanding link, so each member has
-// at most one live link at a time.
+// never creates a member (members are created by users.create). A mint
+// replaces the member's prior outstanding link OF THE SAME KIND, so each
+// member has at most one live link per kind (task 3be8a01f): a link asked
+// for on the sign-in wall cannot kill the member's New device or owner link.
 export interface MintOptions {
   userId: string;
+  // Required, so every caller states which of the member's links it replaces.
+  kind: InviteKind;
   createdBy: string | null;
   // Acceptance window. Server-side only, never taken from a client wire:
   // INVITE_TTL_MS for owner-issued links, SELF_INVITE_TTL_MS for self-invites,
@@ -488,13 +542,14 @@ export async function mintInvite(
     // be extended back to life once the newer one is revoked.
     const prior: string[] = [];
     for (const [k, v] of invites!) {
-      if (v.consumed) continue;
+      if (v.consumed || v.kind !== opts.kind) continue;
       if (inviteBelongsTo(v, user)) prior.push(k);
     }
     const { raw, hash, prefix } = randomToken();
     const invite: StoredInvite = {
       tokenHash: hash,
       tokenPrefix: prefix,
+      kind: opts.kind,
       userId: user.id,
       username: user.name,
       role: user.role,
@@ -766,6 +821,21 @@ function commitBootstrapOwnerUser(chosenName: string): {
   };
 }
 
+// How a session from this row was signed in. A bootstrap row is the first
+// owner's setup claim, the same event as claimOwnership.
+function sessionSourceOf(invite: StoredInvite): SessionSource {
+  if (invite.bootstrap) return "claim";
+  switch (invite.kind) {
+    case "self":
+      return "device";
+    case "email":
+    case "confirm":
+      return "email";
+    case "owner":
+      return invite.createdBy === ADMIN_CLI_CREATED_BY ? "admin" : "invite";
+  }
+}
+
 // Accept an invite token. A sign-in link binds the new session to its member
 // (resolved by id, so a rename between mint and accept is harmless) and
 // never creates one. Legacy rows that create a member: a bootstrap invite
@@ -913,6 +983,7 @@ export async function acceptInvite(
       expiresAt: now + rollingTtlMs,
       absoluteExpiresAt: now + absoluteTtlMs,
       userAgent: ctx.userAgent,
+      source: sessionSourceOf(invite),
     };
 
     // Fail-closed ordering: persist the invite-consumed flag BEFORE the
@@ -1051,6 +1122,7 @@ export async function claimOwnership(
       expiresAt: now + rollingTtlMs,
       absoluteExpiresAt: now + absoluteTtlMs,
       userAgent: ctx.userAgent,
+      source: "claim",
     };
     sessions!.set(sessionHash, session);
     try {
@@ -1110,14 +1182,17 @@ export async function revokeInviteByPrefix(
 }
 
 // Why an owner cannot extend a link (task 1492af52), or null when they can.
-// "replaced": a newer link of the same member exists, which only a file
-// written before mints dropped expired rows can hold. "not_extendable": the
-// row is consumed, a bootstrap or legacy new-member row, or its member is
-// gone, or it was issued for less than INVITE_TTL_MS. A short window is
-// deliberate (a member's 1h self link, the admin socket's 15min owner login)
-// and must not grow to 3 days; an extend only lengthens the window, so an
-// extended link stays extendable. Live or expired does not matter.
+// "replaced": a newer link of the same member and kind exists, which only a
+// file written before mints dropped expired rows can hold. "not_extendable":
+// the row is not of kind owner (task 3be8a01f: only an owner's link is
+// renewable, so a new kind never becomes renewable by accident), is consumed,
+// a bootstrap or legacy new-member row, or its member is gone, or it was
+// issued for less than INVITE_TTL_MS. A short window is deliberate (the
+// admin socket's 15min owner login) and must not grow to 3 days; an extend
+// only lengthens the window, so an extended link stays extendable. Live or
+// expired does not matter.
 function extendRefusal(v: StoredInvite): "replaced" | "not_extendable" | null {
+  if (v.kind !== "owner") return "not_extendable";
   if (v.consumed || v.bootstrap || v.newUser) return "not_extendable";
   if (v.expiresAt - v.createdAt < INVITE_TTL_MS) return "not_extendable";
   if (!getUserById(v.userId)) return "not_extendable";
@@ -1125,15 +1200,17 @@ function extendRefusal(v: StoredInvite): "replaced" | "not_extendable" | null {
     if (
       other !== v &&
       other.userId === v.userId &&
+      other.kind === v.kind &&
       other.createdAt > v.createdAt
     )
       return "replaced";
   return null;
 }
 
-// Keys of the member's unconsumed rows made before `row`. Only a file
-// written before task 1492af52 holds such rows; a revoke drops them with the
-// newer link, so the older one does not become the member's newest link.
+// Keys of the member's unconsumed rows of the same kind made before `row`.
+// Only a file written before task 1492af52 holds such rows; a revoke drops
+// them with the newer link, so the older one does not become the member's
+// newest link of that kind.
 function olderUnconsumedKeys(row: StoredInvite): string[] {
   const keys: string[] = [];
   for (const [k, v] of invites!)
@@ -1141,6 +1218,7 @@ function olderUnconsumedKeys(row: StoredInvite): string[] {
       v !== row &&
       !v.consumed &&
       v.userId === row.userId &&
+      v.kind === row.kind &&
       v.createdAt < row.createdAt
     )
       keys.push(k);
@@ -1491,6 +1569,7 @@ function validateByHash(hash: string): SessionLookup | null {
 export function toInviteWire(v: StoredInvite): InviteWire {
   return {
     tokenPrefix: v.tokenPrefix,
+    kind: v.kind,
     // Current name for id-bound rows, so a rename shows in the list at once.
     username: (v.userId && getUserById(v.userId)?.name) || v.username,
     ...(v.label ? { label: v.label } : {}),
@@ -1519,6 +1598,7 @@ function toSessionWire(v: StoredSession): SessionWire {
     absoluteExpiresAt: v.absoluteExpiresAt,
     userAgent: v.userAgent,
     device: v.device ?? null,
+    ...(v.source ? { source: v.source } : {}),
   };
 }
 
@@ -2443,6 +2523,7 @@ export async function _testMintLegacyInvite(row: {
     const invite: StoredInvite = {
       tokenHash: hash,
       tokenPrefix: prefix,
+      kind: "owner",
       username: row.username,
       ...(row.bootstrap ? {} : { newUser: true as const }),
       ...(row.label ? { label: row.label } : {}),

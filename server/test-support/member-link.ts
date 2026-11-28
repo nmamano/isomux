@@ -20,6 +20,7 @@ export async function mintMemberLink(
   const minted = await mintInvite({
     userId: user.id,
     createdBy: "Morgan",
+    kind: "owner",
     ttlMs,
   });
   if (!minted.ok) throw new Error(`mint failed: ${minted.error}`);
@@ -64,7 +65,7 @@ export async function mintExpiredLink(
   }
   const userId = user.id;
   const minted = await inThePast(ttlMs + 1000, () =>
-    mintInvite({ userId, createdBy, ttlMs }),
+    mintInvite({ kind: "owner", userId, createdBy, ttlMs }),
   );
   if (!minted.ok) throw new Error(`mint failed: ${minted.error}`);
   return {

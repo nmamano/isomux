@@ -133,6 +133,7 @@ describe("auth/sessions: revoke / logout / evict force-close sockets", () => {
     const m = await mintInvite({
       userId: userIdOf("Alice"),
       createdBy: "Alice",
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!m.ok) throw new Error("mint failed");
@@ -299,6 +300,7 @@ describe("auth/sessions: scoped revoke - lockout check runs AFTER the scope test
     const m = await mintInvite({
       userId: userIdOf("Bob"),
       createdBy: "Bob",
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!m.ok) throw new Error("mint failed");
@@ -358,6 +360,7 @@ describe("auth/sessions: 8-char prefix collisions refuse rather than guess", () 
     const m = await mintInvite({
       userId: userIdOf("Alice"),
       createdBy: "Alice",
+      kind: "owner",
       ttlMs: INVITE_TTL_MS,
     });
     if (!m.ok) throw new Error("mint failed");

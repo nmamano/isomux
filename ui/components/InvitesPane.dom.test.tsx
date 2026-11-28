@@ -56,6 +56,7 @@ const row = (
   extra: Partial<InviteWire> = {},
 ): InviteWire => ({
   tokenPrefix,
+  kind: "owner",
   username,
   role: "member",
   createdBy: "Tester",
