@@ -990,6 +990,32 @@ function copyOperands(command: EffectiveCommand): {
   };
 }
 
+// scp and rsync send an operand to a remote host when it names one: a colon
+// before the first slash, or a bracketed host (`[::1]:/x`, `u@[::1]:x`). The
+// rule is the one both programs share (OpenSSH colon(), rsync
+// parse_hostspec()): a leading colon, or a bracket in any other form, makes a
+// local path. An expanded word is never remote: an expansion can hold a slash
+// before the colon, or split the word into a local last operand.
+const REMOTE_COPY_COMMANDS = ["scp", "rsync"];
+const BRACKETED_HOST = /^(?:[^/[\]:]*@)?\[[^\]/]+\]:/;
+
+function isRemoteOperand(command: string, word: ShellWord): boolean {
+  if (!REMOTE_COPY_COMMANDS.includes(command)) return false;
+  if (word.redirect || word.dynamic) return false;
+  const text = word.text;
+  const colon = text.indexOf(":");
+  if (colon <= 0) return false;
+  if (BRACKETED_HOST.test(text)) return true;
+  const slash = text.indexOf("/");
+  return (slash === -1 || colon < slash) && !/[[\]]/.test(text.slice(0, colon));
+}
+
+/** The path part of a remote operand: what follows its host part. */
+function remotePath(text: string): string {
+  const bracketed = BRACKETED_HOST.exec(text);
+  return text.slice(bracketed ? bracketed[0].length : text.indexOf(":") + 1);
+}
+
 // Commands whose positional operands are write targets. Interpreters, text
 // processors, dd and truncate need command-specific handling in writeTargets:
 // their operands are programs, input files or option values, not destinations.
@@ -3593,8 +3619,10 @@ function writeTargets(command: EffectiveCommand): ShellWord[] {
   if (COPY_COMMANDS.includes(command.name))
     return [
       ...redirects,
-      ...copyOperands({ ...command, args }).destinations,
-      ...namesInDirectory({ ...command, args }),
+      ...[
+        ...copyOperands({ ...command, args }).destinations,
+        ...namesInDirectory({ ...command, args }),
+      ].filter((word) => !isRemoteOperand(command.name, word)),
     ];
   if (command.name === "mv" || command.name === "ln")
     return [
@@ -3643,7 +3671,11 @@ function namesInDirectory(command: EffectiveCommand): ShellWord[] {
     for (const source of sources) {
       if (source.redirect || source.dynamic || /[$`*?[\]{}]/.test(source.text))
         continue;
-      const name = basename(source.text);
+      // A remote source keeps its name on the path after the host part.
+      const path = isRemoteOperand(command.name, source)
+        ? remotePath(source.text)
+        : source.text;
+      const name = basename(path);
       if (!name || name === "." || name === "..") continue;
       out.push({
         ...destination,

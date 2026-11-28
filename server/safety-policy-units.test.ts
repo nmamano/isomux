@@ -151,6 +151,10 @@ describe("a write to a systemd user unit directory", () => {
         // Into the directory: the entry is the source's name.
         `cp /tmp/${PREFIX}hello.service ${USER_DIR}/`,
         `mv /tmp/${PREFIX}hello.service.d ${USER_DIR}`,
+        // From a remote host: the name is the one after the host part.
+        `scp host:${PREFIX}hello.service ${USER_DIR}/`,
+        `rsync host:${PREFIX}hello.service ${USER_DIR}/`,
+        `scp u@host:/srv/${PREFIX}hello.service ${USER_DIR}`,
         `install -m 644 /tmp/x.conf ${file}`,
         `ln -s /tmp/evil.d ${dropIn}`,
         `echo x > ~/.config/systemd/user/${PREFIX}hello.service`,
