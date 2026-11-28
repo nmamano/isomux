@@ -15,8 +15,10 @@ import {
   ciVerdict,
   hasDocker,
   killStage,
+  printSummary,
   runPipeline,
 } from "./ci";
+import { STALL_LINE, stallLine } from "./test-shards";
 
 const roots: string[] = [];
 const descendants: string[] = [];
@@ -697,4 +699,60 @@ describe("install smoke retry", () => {
     expect(result.status).toBe("failed");
     expect(result.exitCode).toBe(75);
   }, 15_000);
+});
+
+it("lifts the box stall lines of the bun test stage into the CI summary, and no other stage's", () => {
+  const root = mkdtempSync(join(tmpdir(), "isomux-ci-summary-"));
+  roots.push(root);
+  const line = stallLine({
+    startMono: 1_000,
+    endMono: 6_500,
+    seconds: 5.5,
+    wallStart: Date.UTC(2026, 10, 28, 4, 45, 15),
+    wallSeconds: 5.5,
+  });
+  // The enabling state: a real stall line.
+  expect(line).toMatch(STALL_LINE);
+  const runnerLog = (stall: boolean) => {
+    const log = join(root, `bun-test-${stall}.log`);
+    writeFileSync(
+      log,
+      [
+        "# a.test.ts [6.00s]",
+        "(fail) x [5516.00ms]",
+        "✗ a.test.ts (exit 1)",
+        "",
+        " 0 pass",
+        " 1 fail",
+        "Ran 1 tests across 1 files. [6.10s]",
+        ...(stall ? [line] : []),
+        "",
+      ].join("\n"),
+    );
+    return log;
+  };
+  const summary = (name: "bun test" | "build:ui", log: string) => {
+    const lines: string[] = [];
+    const log0 = console.log;
+    console.log = (...args: unknown[]) => void lines.push(args.join(" "));
+    try {
+      printSummary(
+        [{ name, log, seconds: 6, status: "failed", exitCode: 1 }],
+        6,
+        () => join(root, "no-heap.json"),
+      );
+    } finally {
+      console.log = log0;
+    }
+    return lines.join("\n").split("\n");
+  };
+  const quiet = summary("bun test", runnerLog(false));
+  const stalled = summary("bun test", runnerLog(true));
+  // The stall adds its line and nothing else.
+  expect(stalled.filter((l) => l.includes(line))).toHaveLength(1);
+  expect(stalled.filter((l) => !l.includes(line))).toEqual(quiet);
+  // Another stage's log is not a runner output.
+  expect(summary("build:ui", runnerLog(true))).toEqual(
+    summary("build:ui", runnerLog(false)),
+  );
 });

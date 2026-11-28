@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heapEnv, heapLines, readHeapReport, rssLines } from "./heap-report";
+import { stallLines } from "./test-shards";
 
 type StageName =
   | "format:check"
@@ -370,6 +371,16 @@ export function printSummary(
   console.log(`${"total".padEnd(14)} ${seconds.toFixed(2)}s`);
   for (const result of results) {
     if (result.status === "skipped") continue;
+    // A test timeout during a box stall is the box, not the test.
+    if (result.name === "bun test") {
+      let log = "";
+      try {
+        log = readFileSync(result.log, "utf8");
+      } catch {
+        // No log: nothing to lift.
+      }
+      for (const line of stallLines(log)) console.log(line);
+    }
     const { heap, peakRss } = definition(result.name);
     if (peakRss !== undefined)
       for (const line of rssLines(result.name, result.peakRssBytes, peakRss))

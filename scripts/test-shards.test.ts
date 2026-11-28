@@ -14,12 +14,19 @@ import {
   DOCS_BUILD_FILES,
   DOM_FILES_PER_PROCESS,
   MAX_WORKERS,
+  STALL_LINE,
+  STALL_MARK,
   failed,
   parseCounts,
   plan,
+  ranDuringStall,
+  stallLine,
+  stallLines,
   testFiles,
   total,
+  watchStalls,
   workerCount,
+  type Stall,
 } from "./test-shards";
 
 const roots: string[] = [];
@@ -142,8 +149,10 @@ async function runner(root: string) {
 
 it("exits 0 and adds the counts when every file passes", async () => {
   const root = tree(["a.test.ts", "sub/b.test.ts", "ui/c.dom.test.tsx"]);
-  const { code, counts } = await runner(root);
+  const { code, counts, out } = await runner(root);
   expect(code).toBe(0);
+  // No stall, no stall line.
+  expect(stallLines(out)).toEqual([]);
   expect(counts).toEqual({
     pass: 3,
     skip: 0,
@@ -160,9 +169,179 @@ it("exits 1 when one file fails", async () => {
     join(root, "b.test.ts"),
     `import { expect, test } from "bun:test";\ntest("f", () => expect(1).toBe(2));\n`,
   );
-  const { code, counts } = await runner(root);
+  const { code, counts, out } = await runner(root);
   expect(code).toBe(1);
   expect(counts).toMatchObject({ pass: 1, fail: 1, files: 2 });
+  // A red file with no stall: its ✗ line has no stall mark.
+  const red = out.split("\n").filter((line) => line.startsWith("✗ "));
+  expect(red).toHaveLength(1);
+  expect(red[0]).toContain("b.test.ts");
+  expect(red[0]).not.toContain(STALL_MARK);
+  expect(stallLines(out)).toEqual([]);
+});
+
+// The file stops its parent, the runner, for 2.5 s: the box stall as the
+// runner sees it, with no knob in the runner. It first checks that its parent
+// really is the runner, so the signal can stop nothing else, and prints a
+// marker only when it stopped the runner.
+const STOPPED = "STOPPED-THE-RUNNER";
+const STALL_FILE = `import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+test("stops the runner", async () => {
+  // Starts the stall well after a fast file's process has ended.
+  await Bun.sleep(3000);
+  const parent = readFileSync(\`/proc/\${process.ppid}/cmdline\`, "utf8");
+  if (!parent.includes("test-shards.ts"))
+    throw new Error("the parent is not the runner: " + parent);
+  process.kill(process.ppid, "SIGSTOP");
+  try {
+    Bun.sleepSync(2500);
+  } finally {
+    process.kill(process.ppid, "SIGCONT");
+  }
+  console.log("${STOPPED}");
+  expect(1).toBe(2);
+}, 20_000);
+`;
+
+it("reports a box stall, and marks only the red process that ran during it", async () => {
+  const root = tree(["a.test.ts"]);
+  writeFileSync(join(root, "s.test.ts"), STALL_FILE);
+  writeFileSync(
+    join(root, "b.test.ts"),
+    `import { expect, test } from "bun:test";\ntest("f", () => expect(1).toBe(2));\n`,
+  );
+  const { code, out, counts } = await runner(root);
+  // The enabling state: the file stopped the runner.
+  expect(out).toContain(STOPPED);
+  expect(code).toBe(1);
+  expect(counts).toMatchObject({ pass: 1, fail: 2, files: 3 });
+
+  const stalls = stallLines(out);
+  expect(stalls).toHaveLength(1);
+  // Its first number is the monotonic gap in seconds: at least the 2.5 s stop.
+  expect(Number(/\d+(?:\.\d+)?/.exec(stalls[0])![0])).toBeGreaterThanOrEqual(
+    2.5,
+  );
+
+  const red = out.split("\n").filter((line) => line.startsWith("✗ "));
+  expect(red).toHaveLength(2);
+  const marked = (file: string) => {
+    const line = red.find((l) => l.includes(file));
+    expect(line, `no ✗ line for ${file}`).toBeDefined();
+    return line!.includes(STALL_MARK);
+  };
+  expect({ stalled: marked("s.test.ts"), fast: marked("b.test.ts") }).toEqual({
+    stalled: true,
+    fast: false,
+  });
+}, 20_000);
+
+const clock = () => {
+  let mono = 1_000;
+  let wall = Date.UTC(2026, 10, 28, 4, 45, 15);
+  return {
+    clock: { mono: () => mono, wall: () => wall },
+    advance(monoMs: number, wallMs = monoMs) {
+      mono += monoMs;
+      wall += wallMs;
+    },
+  };
+};
+
+it("records a stall when the monotonic gap between two ticks passes 2 s, with the wall gap beside it", () => {
+  const t = clock();
+  const watch = watchStalls(t.clock);
+  t.advance(100);
+  watch.tick();
+  // Exactly the threshold: not a stall.
+  t.advance(2_000);
+  watch.tick();
+  // The wall clock jumps, the monotonic clock does not: not a stall.
+  t.advance(100, 10_000);
+  watch.tick();
+  expect(watch.stalls).toEqual([]);
+
+  const startMono = t.clock.mono();
+  const wallStart = t.clock.wall();
+  t.advance(2_001, 7_000);
+  watch.tick();
+  t.advance(100);
+  watch.tick();
+  expect(watch.stalls).toHaveLength(1);
+  const [stall] = watch.stalls;
+  expect(stall).toMatchObject({
+    startMono,
+    endMono: startMono + 2_001,
+    wallStart,
+  });
+  expect(stall.seconds).toBeCloseTo(2.001, 6);
+  expect(stall.wallSeconds).toBeCloseTo(7, 6);
+
+  // The time before the first tick counts too.
+  const u = clock();
+  const early = watchStalls(u.clock);
+  u.advance(3_000);
+  early.tick();
+  expect(early.stalls).toHaveLength(1);
+});
+
+it("tells whether a process window overlaps a stall", () => {
+  const stall: Stall = {
+    startMono: 1_000,
+    endMono: 4_000,
+    seconds: 3,
+    wallStart: 0,
+    wallSeconds: 3,
+  };
+  const other = { ...stall, startMono: 9_000, endMono: 9_500 };
+  const during = (startMono: number, endMono: number, stalls = [stall]) =>
+    ranDuringStall({ startMono, endMono }, stalls);
+  expect({
+    before: during(0, 500),
+    after: during(5_000, 6_000),
+    intoIt: during(0, 2_000),
+    outOfIt: during(3_000, 5_000),
+    inside: during(2_000, 3_000),
+    around: during(0, 10_000),
+    secondStall: during(8_000, 9_200, [stall, other]),
+    noStall: during(0, 10_000, []),
+  }).toEqual({
+    before: false,
+    after: false,
+    intoIt: true,
+    outOfIt: true,
+    inside: true,
+    around: true,
+    secondStall: true,
+    noStall: false,
+  });
+});
+
+it("writes a stall line with its gaps and time, and finds only stall lines in an output", () => {
+  const stall: Stall = {
+    startMono: 1_000,
+    endMono: 6_500,
+    seconds: 5.5,
+    wallStart: Date.UTC(2026, 10, 28, 4, 45, 15),
+    wallSeconds: 9.1,
+  };
+  const line = stallLine(stall);
+  expect(line).toMatch(STALL_LINE);
+  expect(line).toContain("5.5");
+  expect(line).toContain("9.1");
+  expect(line).toContain("2026-11-28T04:45:15");
+  const second = stallLine({ ...stall, seconds: 2.2, wallSeconds: 2.2 });
+  const output = [
+    "# a.test.ts [1.00s]",
+    // A test name that mentions a stall is not a stall line.
+    `(fail) prints ${line}`,
+    line,
+    "✗ a.test.ts (exit 1)",
+    second,
+    "Ran 2 tests across 2 files. [3.00s]",
+  ].join("\n");
+  expect(stallLines(output)).toEqual([line, second]);
 });
 
 it("exits 1 on a broken link, as bun test does", async () => {
