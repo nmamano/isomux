@@ -179,7 +179,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 
 ## Safety
 
-- **Built-in safety checks (Claude, Codex, and OpenCode agents)** - blocks `rm -rf`, `git reset --hard`, recognized process-kill commands, reading secret-bearing files like `.env`, reading another process's environment, and recognized commands that open outbound tunnels. These guards are an honest-agent safety layer, not OS isolation.
+- **Built-in safety checks (Claude, Codex, and OpenCode agents)** - blocks `rm -rf`, `git reset --hard`, recognized process-kill commands, reading secret-bearing files like `.env`, reading another process's environment, and recognized commands that open outbound tunnels. These guards are an honest-agent safety layer, not OS isolation. They stay on in every permission mode, Bypass included.
 - **Secret leak prevention** - Isomux masks recognized secret patterns before they reach the logs or the chat.
 - **Recording mode** - record or stream your office with addresses, office names and your own words shown as stand-ins.
 - **Managed environment variables** - keep API tokens and other secrets out of prompts: set office-wide and personal variables on the Integrations page. Personal values override office-wide values. Values are not embedded in prompts or conversation logs.

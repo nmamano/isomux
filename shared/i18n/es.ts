@@ -2215,6 +2215,8 @@ Cosas que puedes hacer por él:
     "Introduce un número de {min} a {max}.",
   "dialogs.agent.permission.ask": "Preguntar",
   "dialogs.agent.permission.bypassAll": "Omitir todos los permisos",
+  "dialogs.agent.permission.bypassHint":
+    "Las comprobaciones de seguridad de Isomux siguen activas en este modo.",
   "dialogs.agent.permission.codexUntrusted":
     "No fiable (preguntar en cada herramienta)",
   "dialogs.agent.permission.codexOnRequest":

@@ -1962,6 +1962,7 @@ export const zh: Catalog = {
   "dialogs.agent.autoHandoffTokensError": "请输入 {min} 到 {max} 之间的数字。",
   "dialogs.agent.permission.ask": "询问",
   "dialogs.agent.permission.bypassAll": "跳过所有权限检查",
+  "dialogs.agent.permission.bypassHint": "此模式下 Isomux 的安全检查仍然生效。",
   "dialogs.agent.permission.codexUntrusted": "不受信任（每次使用工具都询问）",
   "dialogs.agent.permission.codexOnRequest": "按需请求（模型在需要时询问）",
   "dialogs.agent.permission.claudeAuto": "自动（分类器自动批准安全操作）",

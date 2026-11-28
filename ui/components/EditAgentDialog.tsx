@@ -1747,6 +1747,17 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
             </>
           )}
         </DialogSelect>
+        {!isCodex && permissionMode === "bypassPermissions" && (
+          <p
+            style={{
+              ...dialogHint,
+              color: "var(--text-ghost)",
+              margin: "3px 0 0",
+            }}
+          >
+            {t("dialogs.agent.permission.bypassHint")}
+          </p>
+        )}
       </div>
       {isCodex && (
         <div>

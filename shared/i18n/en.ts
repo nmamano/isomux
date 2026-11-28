@@ -2167,6 +2167,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.agent.autoHandoffTokensError": "Enter a number from {min} to {max}.",
   "dialogs.agent.permission.ask": "Ask",
   "dialogs.agent.permission.bypassAll": "Bypass all permissions",
+  "dialogs.agent.permission.bypassHint":
+    "Isomux's safety checks stay on in this mode.",
   "dialogs.agent.permission.codexUntrusted": "Untrusted (ask on every tool)",
   "dialogs.agent.permission.codexOnRequest":
     "On request (model asks when needed)",
