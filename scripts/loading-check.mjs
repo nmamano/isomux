@@ -12,9 +12,10 @@
 // no pointer events (a lobby control) is clicked with the mouse at its
 // center, so the click lands on the prop drawn under it.
 //
-// With --warm, the demo first loads once with nothing held and then leaves
-// the page, so the shapes the views store on this device for their
-// placeholders (the sidebar's, the office's) are there for the checked load.
+// With --warm, the demo first loads once with nothing held, runs the clicks
+// and then leaves the page, so the shapes the views store on this device for
+// their placeholders (the sidebar's, the office's, a token list's) are there
+// for the checked load.
 // Without it, the check is a first visit: only the default shapes can draw.
 //
 // Writes <out-dir>/loading-<name>.png (Loading and Loaded, labelled, a red
@@ -234,32 +235,16 @@ try {
   await context.addInitScript((mode) => {
     localStorage.setItem("isomux-theme", mode);
   }, theme);
-  if (warm) {
-    // A visit before: loaded, then left, which stores the shapes.
-    const before = await context.newPage();
-    await before.goto(url, { waitUntil: "load" });
-    await before.evaluate(quiet, ["body", 500, 10000]);
-    await before.goto("about:blank");
-    await before.close();
-  }
-  const page = await context.newPage();
-  if (clicks.length === 0) {
-    await page.addInitScript(() => {
-      window.__isomuxDemoHoldAtBoot = true;
-    });
-  }
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(url, { waitUntil: "load" });
-
-  if (clicks.length > 0) {
+  // The clicks in order, each after the page went quiet; with hold, the hold
+  // starts just before the last.
+  async function runClicks(page, hold) {
     await page.evaluate(quiet, ["body", 500, 10000]);
     for (const [i, sel] of clicks.entries()) {
       const target = page.locator(sel).first();
       await target
         .waitFor({ timeout: 10000 })
         .catch(() => die(`no element matches click ${i + 1}: ${sel}`));
-      if (i === clicks.length - 1)
+      if (hold && i === clicks.length - 1)
         await page.evaluate(() => window.__isomuxDemoHold.hold());
       await target.scrollIntoViewIfNeeded();
       const point = await target.evaluate(clickPoint);
@@ -280,6 +265,28 @@ try {
         await page.evaluate(quiet, ["body", 500, 10000]);
     }
   }
+
+  if (warm) {
+    // A visit before: loaded, the clicks run with nothing held, then left,
+    // which stores the shapes.
+    const before = await context.newPage();
+    await before.goto(url, { waitUntil: "load" });
+    if (clicks.length > 0) await runClicks(before, false);
+    await before.evaluate(quiet, ["body", 500, 10000]);
+    await before.goto("about:blank");
+    await before.close();
+  }
+  const page = await context.newPage();
+  if (clicks.length === 0) {
+    await page.addInitScript(() => {
+      window.__isomuxDemoHoldAtBoot = true;
+    });
+  }
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(url, { waitUntil: "load" });
+
+  if (clicks.length > 0) await runClicks(page, true);
 
   // Held.
   // The root may have no box (the body at phone width), but must be shown.

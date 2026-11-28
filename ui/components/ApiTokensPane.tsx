@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import type {
@@ -20,6 +20,11 @@ import {
   sectionHeader,
 } from "./access-shared.tsx";
 import { useI18n } from "../i18n.tsx";
+import { useAppState } from "../store.tsx";
+import {
+  getApiTokensHeldCount,
+  setApiTokensHeldCount,
+} from "../device-settings.ts";
 import { RoomPicker } from "./RoomPicker.tsx";
 import { AREA_LABEL, AreaLevelsGrid, LEVEL_LABEL } from "./AreaLevelsGrid.tsx";
 import { formatDateTime } from "../../shared/i18n/time.ts";
@@ -83,8 +88,11 @@ function accessOf(limits: ApiTokenLimits | undefined): AccessChoice {
 
 export function ApiTokensPane() {
   const { t, tn, rich } = useI18n();
-  const [tokens, setTokens] = useState<ApiTokenWire[]>([]);
+  // null until the list read answers.
+  const [tokens, setTokens] = useState<ApiTokenWire[] | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const self = useAppState().sessionContext?.username ?? null;
+  const [heldCount] = useState(() => (self ? getApiTokensHeldCount(self) : 0));
   const [name, setName] = useState("");
   const [expiresInDays, setExpiresInDays] = useState<ExpiryChoice>(30);
   const [access, setAccess] = useState<AccessChoice>("full");
@@ -119,6 +127,11 @@ export function ApiTokensPane() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(load, []);
 
+  // The shape the next visit holds while the list loads.
+  useEffect(() => {
+    if (self && tokens) setApiTokensHeldCount(self, tokens.length);
+  }, [self, tokens]);
+
   function create() {
     if (frozen || !name.trim()) return;
     setMint("minting");
@@ -136,7 +149,7 @@ export function ApiTokensPane() {
       ),
     })
       .then((res) => {
-        setTokens((current) => [res.apiToken, ...current]);
+        setTokens((current) => [res.apiToken, ...(current ?? [])]);
         setMint({ token: res.token });
       })
       .catch((err) => {
@@ -190,7 +203,9 @@ export function ApiTokensPane() {
     setError(null);
     apiFetch<void>("DELETE", `/api/me/api-tokens/${encodeURIComponent(id)}`)
       .then(() =>
-        setTokens((current) => current.filter((token) => token.id !== id)),
+        setTokens(
+          (current) => current?.filter((token) => token.id !== id) ?? null,
+        ),
       )
       .catch((err) =>
         setError(
@@ -403,10 +418,13 @@ curl -X POST ${window.location.origin}/api/agents/<id>/messages \\
         <p style={{ color: "var(--red-text)", fontSize: 12 }}>{error}</p>
       )}
 
-      <div style={{ marginTop: 18 }}>
+      <div
+        style={{ marginTop: 18 }}
+        aria-busy={!loaded && heldCount > 0 ? true : undefined}
+      >
         {!loaded ? (
-          <p style={hint}>{t("common.loading")}</p>
-        ) : tokens.length === 0 ? (
+          <HeldApiTokenCards count={heldCount} />
+        ) : !tokens?.length ? (
           <p style={hint}>{t("settings.apiTokens.empty")}</p>
         ) : (
           <ApiTokenCards
@@ -510,6 +528,33 @@ export function accessSummary(
       ? new Intl.ListFormat(language, { type: "conjunction" }).format(granted)
       : t("settings.apiTokens.noAreas"),
   });
+}
+
+// While the token list loads: `count` blank cards of the ApiTokenCards shape,
+// the first saying Loading, Revoke disabled; for 0, the one Loading line.
+export function HeldApiTokenCards({ count }: { count: number }): ReactNode {
+  const { t } = useI18n();
+  if (count === 0) return <p style={hint}>{t("common.loading")}</p>;
+  return Array.from({ length: count }, (_, i) => (
+    <div key={i} style={{ ...cardStyle, marginBottom: 8 }}>
+      <div
+        style={{ display: "flex", justifyContent: "space-between", gap: 12 }}
+      >
+        <div>
+          <strong style={{ fontSize: 13 }}>
+            {i === 0 ? t("common.loading") : "\u00a0"}
+          </strong>
+          <div style={hint}>{"\u00a0"}</div>
+          <div style={hint}>{"\u00a0"}</div>
+          <div style={hint}>{"\u00a0"}</div>
+          <div style={hint}>{"\u00a0"}</div>
+        </div>
+        <button disabled style={{ ...dialogSaveBtn, alignSelf: "start" }}>
+          {t("common.revoke")}
+        </button>
+      </div>
+    </div>
+  ));
 }
 
 // One card per token: name, prefix, expiry, last request, access and Revoke. The

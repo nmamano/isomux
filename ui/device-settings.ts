@@ -822,6 +822,44 @@ export function setWebhooksLayout(layout: WebhooksLayout): void {
   });
 }
 
+// The API token cards: how many a member's token list showed when it last
+// loaded on this device, per member name (at most API_TOKENS_HELD_MAX).
+// Unknown: 0, the one Loading line where "No API tokens" will be. By name, not
+// id: the demo makes new ids at each boot, so an id key never holds there. A
+// rename costs one jump on the next visit.
+export const API_TOKENS_HELD_MAX = 20;
+
+const KEY_API_TOKENS_LAYOUT = "isomux-api-tokens-layout";
+
+const isApiTokensCount = (n: unknown): n is number =>
+  typeof n === "number" &&
+  Number.isInteger(n) &&
+  n >= 0 &&
+  n <= API_TOKENS_HELD_MAX;
+
+function apiTokensCounts(): Record<string, number> {
+  return getHeldLayout(
+    KEY_API_TOKENS_LAYOUT,
+    (raw) =>
+      Object.fromEntries(
+        Object.entries(raw).filter(([, n]) => isApiTokensCount(n)),
+      ) as Record<string, number>,
+    {},
+  );
+}
+
+export function getApiTokensHeldCount(username: string): number {
+  const counts = apiTokensCounts();
+  return Object.hasOwn(counts, username) ? counts[username] : 0;
+}
+
+export function setApiTokensHeldCount(username: string, count: number): void {
+  setHeldLayout(KEY_API_TOKENS_LAYOUT, {
+    ...apiTokensCounts(),
+    [username]: Math.min(count, API_TOKENS_HELD_MAX),
+  });
+}
+
 // The Apps page: whether the filter bar showed, and how many rows each
 // section showed after the filters (at most APPS_HELD_ROWS_MAX each).
 export const APPS_HELD_ROWS_MAX = 20;

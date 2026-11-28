@@ -61,6 +61,9 @@ const {
   getWebhooksLayout,
   setWebhooksLayout,
   WEBHOOKS_HELD_ROWS_MAX,
+  getApiTokensHeldCount,
+  setApiTokensHeldCount,
+  API_TOKENS_HELD_MAX,
   getAppsLayout,
   setAppsLayout,
   APPS_HELD_ROWS_MAX,
@@ -667,6 +670,50 @@ describe("webhooks held layout", () => {
   ])("reads the stored value %s as one row", (raw) => {
     store.set("isomux-webhooks-layout", raw);
     expect(getWebhooksLayout()).toEqual({ rows: 1 });
+  });
+});
+
+// How many token cards a member's API token list holds while it loads, per
+// member name (task 23f88919).
+describe("API tokens held count", () => {
+  beforeEach(() => store.delete("isomux-api-tokens-layout"));
+
+  it("keeps each member's count apart, at most the cap, and 0 before a first save", () => {
+    expect(getApiTokensHeldCount("Ann")).toBe(0);
+    setApiTokensHeldCount("Ann", 3);
+    setApiTokensHeldCount("Beth", API_TOKENS_HELD_MAX + 5);
+    expect(getApiTokensHeldCount("Ann")).toBe(3);
+    expect(getApiTokensHeldCount("Beth")).toBe(API_TOKENS_HELD_MAX);
+    expect(getApiTokensHeldCount("Carl")).toBe(0);
+    // A later save for one member keeps the others.
+    setApiTokensHeldCount("Ann", 0);
+    expect(getApiTokensHeldCount("Ann")).toBe(0);
+    expect(getApiTokensHeldCount("Beth")).toBe(API_TOKENS_HELD_MAX);
+  });
+
+  it.each([
+    "junk",
+    "[]",
+    "null",
+    '{"Ann":-1}',
+    '{"Ann":1.5}',
+    '{"Ann":"2"}',
+    '{"Ann":null}',
+    `{"Ann":${API_TOKENS_HELD_MAX + 1}}`,
+  ])("reads the stored value %s as 0 for that member", (raw) => {
+    store.set("isomux-api-tokens-layout", raw);
+    expect(getApiTokensHeldCount("Ann")).toBe(0);
+  });
+
+  it("a bad entry for one member leaves another member's count", () => {
+    store.set("isomux-api-tokens-layout", '{"Ann":"x","Beth":4}');
+    expect(getApiTokensHeldCount("Beth")).toBe(4);
+  });
+
+  it("a save over a junk value starts a fresh map", () => {
+    store.set("isomux-api-tokens-layout", "junk");
+    setApiTokensHeldCount("Ann", 2);
+    expect(getApiTokensHeldCount("Ann")).toBe(2);
   });
 });
 

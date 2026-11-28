@@ -96,7 +96,11 @@ import {
   RemovedMembersPane,
   useRemovedMembersSeed,
 } from "./RemovedMembersPane.tsx";
-import { ApiTokenCards, useMemberRooms } from "./ApiTokensPane.tsx";
+import {
+  ApiTokenCards,
+  HeldApiTokenCards,
+  useMemberRooms,
+} from "./ApiTokensPane.tsx";
 import {
   ExpandableTextarea,
   isExpandedEditorOpen,
@@ -117,7 +121,9 @@ import {
 import { PushThisDevice } from "./PushDevicesBlock.tsx";
 import { forgetThisDevice } from "../push-subscription.ts";
 import {
+  getApiTokensHeldCount,
   getSettingsGroupsOpen,
+  setApiTokensHeldCount,
   setSettingsGroupOpen,
 } from "../device-settings.ts";
 import { MemberAccessControl } from "./MemberAccessControl.tsx";
@@ -1544,6 +1550,12 @@ function MemberApiTokens({ username }: { username: string }) {
   const [tokens, setTokens] = useState<ApiTokenWire[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const path = `/api/users/${encodeURIComponent(username)}/api-tokens`;
+  const [heldCount] = useState(() => getApiTokensHeldCount(username));
+
+  // The shape the next visit holds while the list loads.
+  useEffect(() => {
+    if (tokens) setApiTokensHeldCount(username, tokens.length);
+  }, [username, tokens]);
 
   useEffect(() => {
     let live = true;
@@ -1590,7 +1602,14 @@ function MemberApiTokens({ username }: { username: string }) {
         <p style={{ ...sectionHintStyle, color: "var(--red-text)" }}>{error}</p>
       )}
       {tokens === null ? (
-        !error && <p style={sectionHintStyle}>{t("common.loading")}</p>
+        !error &&
+        (heldCount === 0 ? (
+          <p style={sectionHintStyle}>{t("common.loading")}</p>
+        ) : (
+          <div style={{ marginTop: 10 }} aria-busy>
+            <HeldApiTokenCards count={heldCount} />
+          </div>
+        ))
       ) : tokens.length === 0 ? (
         <p style={sectionHintStyle}>{t("settings.apiTokens.empty")}</p>
       ) : (
