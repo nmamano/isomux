@@ -5,6 +5,7 @@ import type {
 } from "./contract-shapes.ts";
 import type { ActionStepRequest } from "./action-steps.ts";
 import { en } from "./i18n/en.ts";
+import type { Animal } from "./outfit-options.ts";
 import type { RoomPet } from "./pets.ts";
 import type { PresencePage } from "./presence-pages.ts";
 import type { ExchangeSpec, SecretForm } from "./secret-hosts.ts";
@@ -83,6 +84,9 @@ export interface AgentOutfit {
   skin: string; // skin color hex
   beard: "none" | "stubble" | "full" | "goatee" | "mustache";
   accessory: "glasses" | "headphones" | "bow_tie" | "tie" | "earrings" | null;
+  // An animal head in place of the human head, hair and beard (ANIMALS in
+  // shared/outfit-options.ts). Absent means a human head.
+  animal?: Animal;
 }
 
 // Agent engine. An agent is spawned with one of these, but its engine isn't

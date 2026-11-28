@@ -5,8 +5,9 @@ import { useId } from "react";
 import { SceneBackgroundMark } from "../components/BackgroundMark.tsx";
 import type { AgentState, AgentOutfit } from "../../shared/types.ts";
 
-import { costumeOf } from "../../shared/outfit-options.ts";
+import { animalOf, costumeOf } from "../../shared/outfit-options.ts";
 import { COSTUME_COLORS, CostumeBody, CostumeHead } from "./Costume.tsx";
+import { AnimalHead, ANIMAL_FACE, ANIMAL_PAW } from "./AnimalHead.tsx";
 
 export const CHARACTER_GEOMETRY = { width: 52, height: 68, feetY: 62 } as const;
 
@@ -535,13 +536,40 @@ export function Character({
    *  zZ, in the waiting pose it sits beside the raised hand. */
   backgroundCount?: number;
 }) {
-  const skin = outfit.skin ?? "#FFD5B8";
+  // An animal head replaces the skin, the hair and the beard, and its paw
+  // colour paints the arms and hands. A hat would cover its ears, so only a
+  // costume head still draws on it.
+  const animal = animalOf(outfit.animal);
+  const skin = animal ? ANIMAL_PAW[animal] : (outfit.skin ?? "#FFD5B8");
+  const faceColor = animal ? ANIMAL_FACE[animal] : skin;
   const costume = costumeOf(outfit.costume);
   const bc = COSTUME_COLORS[costume] ?? outfit.color;
   const hair = outfit.hair;
   const hairStyle = outfit.hairStyle ?? "short";
   const beard = outfit.beard ?? "none";
   const vs = visualState(state);
+  // Each pose has its own head centre.
+  const headAndHair = (hCx: number, hCy: number, ry: number) =>
+    animal ? (
+      <AnimalHead animal={animal} headCx={hCx} headCy={hCy} />
+    ) : (
+      <>
+        <ellipse cx={hCx} cy={hCy} rx={10} ry={ry} fill={skin} />
+        <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
+      </>
+    );
+  const headwear = (hCx: number, hCy: number) =>
+    costume === "none" || costume === "doctor" ? (
+      animal ? null : (
+        <Hat type={outfit.hat} color={outfit.color} headCx={hCx} headCy={hCy} />
+      )
+    ) : (
+      <CostumeHead costume={costume} headCx={hCx} headCy={hCy} />
+    );
+  const beardOrNone = (hCx: number, hCy: number) =>
+    animal ? null : (
+      <Beard type={beard} color={hair} headCx={hCx} headCy={hCy} />
+    );
   // One pair of ids per mounted character. Every copy of the face light is
   // painted from the same two definitions, so a single shared id would draw
   // the same picture - until the character that happens to own it leaves the
@@ -582,18 +610,8 @@ export function Character({
       <>
         <ellipse cx={hCx} cy={50} rx={11} ry={10} fill={bc} />
         <CostumeBody costume={costume} seated />
-        <ellipse cx={hCx} cy={hCy} rx={10} ry={9} fill={skin} />
-        <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
-        {costume === "none" || costume === "doctor" ? (
-          <Hat
-            type={outfit.hat}
-            color={outfit.color}
-            headCx={hCx}
-            headCy={hCy}
-          />
-        ) : (
-          <CostumeHead costume={costume} headCx={hCx} headCy={hCy} />
-        )}
+        {headAndHair(hCx, hCy, 9)}
+        {headwear(hCx, hCy)}
         <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
         <line
           x1={hCx - 6}
@@ -613,7 +631,7 @@ export function Character({
           strokeWidth={1}
           strokeLinecap="round"
         />
-        <Beard type={beard} color={hair} headCx={hCx} headCy={hCy} />
+        {beardOrNone(hCx, hCy)}
       </>
     );
     if (portrait) return wrap(figure);
@@ -726,18 +744,8 @@ export function Character({
           rx={2}
           transform="rotate(25 43 30)"
         />
-        <ellipse cx={hCx} cy={hCy} rx={10} ry={10} fill={skin} />
-        <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
-        {costume === "none" || costume === "doctor" ? (
-          <Hat
-            type={outfit.hat}
-            color={outfit.color}
-            headCx={hCx}
-            headCy={hCy}
-          />
-        ) : (
-          <CostumeHead costume={costume} headCx={hCx} headCy={hCy} />
-        )}
+        {headAndHair(hCx, hCy, 10)}
+        {headwear(hCx, hCy)}
         <g stroke="#c33" strokeWidth={1.5} strokeLinecap="round">
           <line x1={hCx - 6} y1={hCy - 3} x2={hCx - 3} y2={hCy + 1} />
           <line x1={hCx - 3} y1={hCy - 3} x2={hCx - 6} y2={hCy + 1} />
@@ -750,7 +758,7 @@ export function Character({
           fill="none"
           strokeWidth={0.8}
         />
-        <Beard type={beard} color={hair} headCx={hCx} headCy={hCy} />
+        {beardOrNone(hCx, hCy)}
         <g>
           <circle cx={42} cy={10} r={8} fill="#E85D75">
             <animate
@@ -792,18 +800,8 @@ export function Character({
       <>
         <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
         <CostumeBody costume={costume} seated={false} />
-        <ellipse cx={hCx} cy={hCy} rx={10} ry={10} fill={skin} />
-        <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
-        {costume === "none" || costume === "doctor" ? (
-          <Hat
-            type={outfit.hat}
-            color={outfit.color}
-            headCx={hCx}
-            headCy={hCy}
-          />
-        ) : (
-          <CostumeHead costume={costume} headCx={hCx} headCy={hCy} />
-        )}
+        {headAndHair(hCx, hCy, 10)}
+        {headwear(hCx, hCy)}
         <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
         <circle cx={hCx - 4} cy={hCy + 1} r={1.8} fill="#333" />
         <circle cx={hCx + 4} cy={hCy + 1} r={1.8} fill="#333" />
@@ -815,7 +813,7 @@ export function Character({
           fill="none"
           strokeWidth={0.8}
         />
-        <Beard type={beard} color={hair} headCx={hCx} headCy={hCy} />
+        {beardOrNone(hCx, hCy)}
         <rect x={7} y={40} width={7} height={4} fill={skin} rx={2} />
         {/* Raised right arm - arm and hand pivot together at the shoulder */}
         <g>
@@ -881,9 +879,21 @@ export function Character({
           y2="0.1"
           gradientUnits="objectBoundingBox"
         >
-          <stop offset="0%" stopColor={faceLitColor(skin)} stopOpacity="1" />
-          <stop offset="45%" stopColor={faceLitColor(skin)} stopOpacity="0.5" />
-          <stop offset="100%" stopColor={faceLitColor(skin)} stopOpacity="0" />
+          <stop
+            offset="0%"
+            stopColor={faceLitColor(faceColor)}
+            stopOpacity="1"
+          />
+          <stop
+            offset="45%"
+            stopColor={faceLitColor(faceColor)}
+            stopOpacity="0.5"
+          />
+          <stop
+            offset="100%"
+            stopColor={faceLitColor(faceColor)}
+            stopOpacity="0"
+          />
         </linearGradient>
         <clipPath id={faceClipId}>
           <ellipse cx={hCx} cy={hCy} rx={10} ry={10} />
@@ -909,7 +919,11 @@ export function Character({
           />
         </rect>
       </g>
-      <ellipse cx={hCx} cy={hCy} rx={10} ry={10} fill={skin} />
+      {animal ? (
+        <AnimalHead animal={animal} headCx={hCx} headCy={hCy} />
+      ) : (
+        <ellipse cx={hCx} cy={hCy} rx={10} ry={10} fill={skin} />
+      )}
       <ellipse
         data-face-light
         cx={hCx}
@@ -919,16 +933,14 @@ export function Character({
         fill={`url(#${faceLightId})`}
         clipPath={`url(#${faceClipId})`}
       />
-      <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
-      {costume === "none" || costume === "doctor" ? (
-        <Hat type={outfit.hat} color={outfit.color} headCx={hCx} headCy={hCy} />
-      ) : (
-        <CostumeHead costume={costume} headCx={hCx} headCy={hCy} />
+      {animal ? null : (
+        <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />
       )}
+      {headwear(hCx, hCy)}
       <Accessory type={outfit.accessory} headCx={hCx} headCy={hCy} />
       <circle cx={hCx - 4} cy={hCy + 1} r={1.5} fill="#333" />
       <circle cx={hCx + 4} cy={hCy + 1} r={1.5} fill="#333" />
-      <Beard type={beard} color={hair} headCx={hCx} headCy={hCy} />
+      {beardOrNone(hCx, hCy)}
       {sweating && <SweatDrops headCx={hCx} headCy={hCy} />}
       <rect
         x={18}

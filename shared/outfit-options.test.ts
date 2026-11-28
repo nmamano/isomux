@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { BEARDS, randomOutfit } from "./outfit-options.ts";
+import { ANIMALS, animalOf, BEARDS, randomOutfit } from "./outfit-options.ts";
 
 describe("randomOutfit", () => {
   it("gives no beard on the low half of the coin", () => {
@@ -30,5 +30,32 @@ describe("randomOutfit", () => {
     for (let i = 0; i < n; i++) if (randomOutfit().beard === "none") none++;
     expect(none / n).toBeGreaterThan(0.44);
     expect(none / n).toBeLessThan(0.56);
+  });
+});
+
+describe("animal heads", () => {
+  it("reads each species as itself and anything else as a human head", () => {
+    for (const animal of ANIMALS) expect(animalOf(animal)).toBe(animal);
+    // The agents route stores the outfit's inner shape as sent.
+    for (const value of [
+      undefined,
+      null,
+      "",
+      "dragon",
+      "Cat",
+      "toString",
+      "constructor",
+      "__proto__",
+      0,
+      ["cat"],
+      { animal: "cat" },
+    ])
+      expect(animalOf(value)).toBeNull();
+  });
+
+  it("never gives a random outfit an animal head", () => {
+    // Spawn and Re-roll stay human: a member picks an animal.
+    for (let i = 0; i < 2000; i++)
+      expect(Object.keys(randomOutfit())).not.toContain("animal");
   });
 });
