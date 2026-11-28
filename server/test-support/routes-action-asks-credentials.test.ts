@@ -1200,3 +1200,107 @@ describe("credential asks from /mcp", () => {
 // Later files in the same bun process: none of this file's members or their
 // files on disk (task 3a93528c).
 afterAll(() => resetStateRoot(STATE_ROOT));
+
+// Task 9e392b0a: the agent edits the step of its open ask in place. A step
+// that counts what was made since the ask opened counts from the edit: the
+// edited step is baselined like a new ask. A step already done before the
+// edit is not edited away.
+describe("the agent's edit of a sign-in-link step", () => {
+  const patch = (o: Office, agentId: string, askId: string, body: unknown) =>
+    asAgent(o, agentId, "PATCH", `/api/agents/${agentId}/asks/${askId}`, body);
+  const stepOf = async (o: Office, agentId: string, askId: string) => {
+    const res = await asAgent(
+      o,
+      agentId,
+      "GET",
+      `/api/agents/${agentId}/asks/${askId}`,
+    );
+    expect(res.status).toBe(200);
+    return (res.body as AskEntry).step;
+  };
+
+  it("for another member: a link made for that member before the edit does not close it, or make the step done at a second edit; one made after the edit does", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const entry = await opened(o, asker.id, signInLinkStep(o.caseyName));
+    // Morgan's own link, after the create and before the edit. Casey's
+    // step is not done by it.
+    expect(
+      succeeded(await asSession(o, o.morgan, "POST", "/api/invites/self")),
+    ).toBe(true);
+    await Bun.sleep(100);
+    expect(await askStatus(o, asker.id, entry.id)).toBe("open");
+
+    const res = await patch(o, asker.id, entry.id, {
+      step: signInLinkStep(o.morganName),
+    });
+    expect(outcome(res)).toEqual({ status: 200, code: undefined });
+    expect(await stepOf(o, asker.id, entry.id)).toEqual({
+      kind: "sign-in-link",
+      userId: o.morganId,
+    });
+    // Another link change runs the close check: Morgan's link from before
+    // the edit does not close it.
+    expect(
+      succeeded(
+        await asSession(o, o.morgan, "POST", "/api/invites", {
+          userId: o.caseyId,
+        }),
+      ),
+    ).toBe(true);
+    await Bun.sleep(100);
+    expect(await askStatus(o, asker.id, entry.id)).toBe("open");
+
+    // A second edit, back to Casey. Morgan's step is not done: its link is
+    // from before the first edit. Casey's link from before this edit does
+    // not close it either; one made after does.
+    expect(
+      outcome(
+        await patch(o, asker.id, entry.id, {
+          step: signInLinkStep(o.caseyName),
+        }),
+      ),
+    ).toEqual({ status: 200, code: undefined });
+    expect(
+      succeeded(await asSession(o, o.morgan, "POST", "/api/invites/self")),
+    ).toBe(true);
+    await Bun.sleep(100);
+    expect(await askStatus(o, asker.id, entry.id)).toBe("open");
+    expect(
+      succeeded(
+        await asSession(o, o.morgan, "POST", "/api/invites", {
+          userId: o.caseyId,
+        }),
+      ),
+    ).toBe(true);
+    await closedAsDone(o, asker.id, entry.id);
+  });
+
+  it("a step done before the edit is not edited away: 409 step_done, the step kept", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const entry = await opened(o, asker.id, signInLinkStep(o.caseyName));
+    // A link for Casey made with no route, so no close check ran: the step
+    // is done and the ask is still open.
+    const mint = await mintInvite({
+      userId: o.caseyId,
+      createdBy: null,
+      ttlMs: INVITE_TTL_MS,
+    });
+    expect(mint.ok).toBe(true);
+    await Bun.sleep(100);
+    expect(await askStatus(o, asker.id, entry.id)).toBe("open");
+
+    expect(
+      outcome(
+        await patch(o, asker.id, entry.id, {
+          step: signInLinkStep(o.morganName),
+        }),
+      ),
+    ).toEqual(refused(409, "step_done"));
+    expect(await stepOf(o, asker.id, entry.id)).toEqual({
+      kind: "sign-in-link",
+      userId: o.caseyId,
+    });
+  });
+});

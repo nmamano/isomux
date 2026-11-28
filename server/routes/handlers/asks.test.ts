@@ -79,6 +79,9 @@ function rig(over: Partial<AsksDeps> = {}) {
       check: () => {
         throw new Error("unused");
       },
+      isStepDone: () => {
+        throw new Error("unused");
+      },
     },
     affordances: {
       checkCommand: () => ({ ok: true }) as never,
@@ -479,6 +482,7 @@ describe("a step ask", () => {
           inputs.push(input);
           return answer;
         },
+        isStepDone: async () => false,
       },
     });
     const create = (body: Record<string, unknown>) =>
@@ -945,7 +949,7 @@ describe("an action step run from the card", () => {
       rooms: ["r1"],
     },
   };
-  function runRig() {
+  function runRig(over: Partial<AsksDeps> = {}) {
     const dispatched: Array<{
       identity: Identity;
       route: unknown;
@@ -966,6 +970,7 @@ describe("an action step run from the card", () => {
           );
         },
       },
+      ...over,
     });
     const open = (step?: AskEntry["step"], memberUserId = "u1") => {
       const made = t.store.create({
@@ -1055,6 +1060,79 @@ describe("an action step run from the card", () => {
     const plain = t.open();
     expect(await t.outcome(t.run(plain))).toBe("409 not_runnable");
     expect(t.dispatched).toEqual([]);
+  });
+
+  // Task 9e392b0a: the agent's edit of the step never lands under a run in
+  // flight, so a run never mixes the old step with the new one. The check
+  // sits after the edit's last await: a run that starts while the new step
+  // is being checked is caught too.
+  describe("the agent's edit of the step while a run is in flight", () => {
+    const agentIdentity: Identity = {
+      scope: "agent",
+      userId: "u1",
+      agentId: "a1",
+      role: "member",
+      capabilities: AGENT_CAPABILITIES,
+    };
+    const OFFICE = { ...ACTION, access: "office" as const };
+    function editRig(check: AsksDeps["steps"]["check"]) {
+      const t = runRig({ steps: { check, isStepDone: async () => false } });
+      const edit = (askId: string, step: unknown) =>
+        t.handlers["agents.editAsk"]({
+          identity: agentIdentity,
+          params: { id: "a1", askId },
+          body: { step },
+          rawBody: "",
+          query: new URLSearchParams(),
+          req: new Request("http://localhost/"),
+        });
+      return { ...t, edit };
+    }
+    const checked: AsksDeps["steps"]["check"] = async (input) => ({
+      ok: true,
+      step: input.step as NonNullable<AskEntry["step"]>,
+      link: undefined,
+    });
+
+    it("an edit sent while the run is in flight: 409 action_in_flight, the step kept; once the run settled the edit lands", async () => {
+      const t = editRig(checked);
+      const askId = t.open(ACTION);
+      const run = t.run(askId);
+      await Promise.resolve();
+      expect(t.dispatched).toHaveLength(1);
+      expect(await t.outcome(t.edit(askId, OFFICE))).toBe(
+        "409 action_in_flight",
+      );
+      expect(t.store.get(askId)?.step).toEqual(ACTION);
+      t.held[0].resolve({ status: 200, body: {} });
+      await run;
+      expect(await t.outcome(t.edit(askId, OFFICE))).toBe("json 200");
+      expect(t.store.get(askId)?.step).toEqual(OFFICE);
+    });
+
+    it("a run that starts while the new step is being checked: the edit answers 409 action_in_flight and the step is kept", async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let checks = 0;
+      const t = editRig(async (input) => {
+        checks += 1;
+        await gate;
+        return checked(input);
+      });
+      const askId = t.open(ACTION);
+      const edit = t.outcome(t.edit(askId, OFFICE));
+      // The edit is in its check before the run starts.
+      for (let i = 0; i < 20 && checks === 0; i++) await Promise.resolve();
+      expect(checks).toBe(1);
+      const run = t.run(askId);
+      await Promise.resolve();
+      expect(t.dispatched).toHaveLength(1);
+      release();
+      expect(await edit).toBe("409 action_in_flight");
+      expect(t.store.get(askId)?.step).toEqual(ACTION);
+      t.held[0].resolve({ status: 200, body: {} });
+      await run;
+    });
   });
 });
 

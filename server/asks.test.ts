@@ -194,6 +194,27 @@ describe("the three shapes", () => {
       { ...BASE, memberUserId: "u1", originalPrompt: 5 },
       false,
     ],
+    // When the agent last replaced the step (task 9e392b0a).
+    [
+      "step edit time",
+      {
+        ...BASE,
+        memberUserId: "u1",
+        step: { kind: "browser-pairing" },
+        stepAt: 5,
+      },
+      true,
+    ],
+    [
+      "step edit time that is not a number",
+      {
+        ...BASE,
+        memberUserId: "u1",
+        step: { kind: "browser-pairing" },
+        stepAt: "5",
+      },
+      false,
+    ],
     [
       "personal secret with no member",
       { ...BASE, secret: { ...SECRET, scope: "personal" } },
@@ -2543,5 +2564,84 @@ describe("an ask's automate request (task 1b4dfa91)", () => {
           back.automateRequest?.answer === undefined,
       }).toEqual({ automateRequest, plainAgain: false });
     }
+  });
+});
+
+// Task 9e392b0a: the agent replaces the step of a step ask in place. The
+// store stamps when the step last changed (stepAt), so a step that counts
+// what was made since the ask opened counts from the edit.
+describe("an edit of a step ask's step", () => {
+  const STEP = {
+    kind: "whatsapp-route" as const,
+    chatName: "Laura",
+    agentId: "a2",
+  };
+  const WITH_PHONE = { ...STEP, phone: "447700900456" };
+  const stepAtOf = (e: AskEntry | null) =>
+    (e as { stepAt?: unknown } | null)?.stepAt;
+
+  it("stamps the edit's time only when the step changes, records the old step once, and keeps the stamp across a reload", () => {
+    const { path } = fileIn();
+    let clock = 1_000;
+    const events: AskEvent[] = [];
+    const history = {
+      record: () => {},
+      recordEvent: (_agentId: string, _askId: string, event: AskEvent) =>
+        events.push(event),
+      has: () => false,
+      recordPage: () => {},
+      pageAskId: () => null,
+    } as unknown as AskHistory;
+    const open = () =>
+      createAskStore({
+        persistence: createAskFilePersistence(path),
+        now: () => clock,
+        history,
+      });
+    const store = open();
+    const made = store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Route Laura?",
+      step: STEP,
+    });
+    if (!made.ok) throw new Error(made.code);
+    const id = made.entry.id;
+    const editStep = (step?: AskEntry["step"], prompt = "Route Laura?") =>
+      store.edit(
+        id,
+        prompt,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        step ? { step } : {},
+      );
+    const edits = () => events.filter((e) => e.kind === "edited");
+
+    // The same step again: nothing changed.
+    clock = 2_000;
+    editStep({ ...STEP });
+    expect([stepAtOf(store.get(id)), edits()]).toEqual([undefined, []]);
+
+    clock = 3_000;
+    editStep(WITH_PHONE);
+    expect([store.get(id)?.step, stepAtOf(store.get(id))]).toEqual([
+      WITH_PHONE,
+      3_000,
+    ]);
+    expect(edits().map((e) => e.kind === "edited" && e.before)).toEqual([
+      { step: STEP },
+    ]);
+
+    // An edit of the prompt alone keeps the stamp.
+    clock = 4_000;
+    editStep(undefined, "Route Laura now?");
+    expect(stepAtOf(store.get(id))).toBe(3_000);
+
+    const reloaded = open().get(id);
+    expect([reloaded?.step, stepAtOf(reloaded)]).toEqual([WITH_PHONE, 3_000]);
   });
 });

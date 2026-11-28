@@ -387,6 +387,7 @@ function isAskEntry(v: unknown): v is AskEntry {
     !(isObject(r.step) && typeof r.step.kind === "string" && r.step.kind !== "")
   )
     return false;
+  if (r.stepAt !== undefined && typeof r.stepAt !== "number") return false;
   // The bounds are checked on write only, as for a link.
   if (
     r.options !== undefined &&
@@ -778,9 +779,9 @@ export interface AskStore {
     // The recommended tag and its text (task 1466ea8b), as link: undefined
     // keeps, null removes. Removing the tag removes its text. The caller
     // keeps the tag and the option mark apart.
-    // The automate rule's prefill (task 33891b5b), as link; and a new step,
-    // which the caller allows only for a rule (instructions-line): on a rule
-    // ask, or at the rule stage of "... and automate" (task 1b4dfa91).
+    // The automate rule's prefill (task 33891b5b), as link; and a new step:
+    // one of the same kind on a step ask (task 9e392b0a), or a rule at the
+    // rule stage of "... and automate" (task 1b4dfa91). The caller checks it.
     tag?: {
       recommendedTag?: string | null;
       recommendedText?: string | null;
@@ -1273,9 +1274,12 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       for (const key of ASK_EDITABLE_KEYS)
         if (JSON.stringify(prev[key]) !== JSON.stringify(entry[key]))
           Object.assign(before, { [key]: prev[key] ?? null });
-      // A rule's step (task 33891b5b), the one step an edit adds or replaces.
-      if (JSON.stringify(prev.step) !== JSON.stringify(entry.step))
+      // A step the edit adds (a rule, task 33891b5b) or replaces (task
+      // 9e392b0a). A new step counts its done check from now.
+      if (JSON.stringify(prev.step) !== JSON.stringify(entry.step)) {
         before.step = prev.step ?? null;
+        entry.stepAt = entry.updatedAt;
+      }
       // The rewrite a rewrite request asked for: any change answers it, as
       // a request can be for new options or files, not new words (task
       // 1466ea8b). The card keeps the prompt as it was before the first

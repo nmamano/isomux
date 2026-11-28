@@ -419,6 +419,166 @@ const INSTRUCTIONS_LINE_STEP = z.object({
   line: z.string(),
   targetId: z.unknown().optional(),
 });
+// A step ask's step (task c71cb60f): open_ask sends one, and edit_ask a new
+// one of the same kind (task 9e392b0a).
+const ASK_STEP = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("agent-access"),
+    agentId: z.string().min(1),
+    access: z.enum(AGENT_ACCESS_STOPS),
+    // No longer accepted. Kept so the step reaches the server,
+    // which refuses it: zod strips an unknown key, and a dropped
+    // narrow pack would open the ask with a wider grant.
+    pack: z.unknown().optional(),
+  }),
+  z.object({
+    kind: z.literal("member-room"),
+    username: z.string().min(1),
+    roomId: z.string().min(1),
+    grant: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("member-role"),
+    username: z.string().min(1),
+    role: z.enum(["owner", "member"]),
+  }),
+  // Task 4088f164. existing reaches the server: a stripped key
+  // would make a new user of an existing user's name.
+  z.object({
+    kind: z.literal("member-os-user"),
+    username: z.string().min(1),
+    on: z.boolean(),
+    osUser: z.string().optional(),
+    existing: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal("member-pack"),
+    username: z.string().min(1),
+    pack: z.record(z.string(), z.unknown()).nullable(),
+  }),
+  z.object({
+    kind: z.literal("member-preferences"),
+    set: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    kind: z.literal("member-view"),
+    list: z.enum(["shown", "tucked", "notif", "push"]),
+    roomId: z.string().min(1),
+    on: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("office-settings"),
+    set: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    kind: z.literal("backup-settings"),
+    set: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    kind: z.literal("sign-in-link"),
+    username: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("member-sessions"),
+    username: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("session-revoke"),
+    username: z.string().min(1),
+    sessionPrefix: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("sign-in-links-revoke"),
+    username: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("sign-in-link-extend"),
+    username: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("member-avatar"),
+    username: z.string().min(1),
+    avatarColor: z.string().optional(),
+    avatarVariant: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("api-token"),
+    name: z.string().min(1),
+    expiresInDays: z.union([z.literal(30), z.literal(365), z.null()]),
+    limits: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.object({
+    kind: z.literal("api-token-revoke"),
+    tokenId: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("office-access"),
+    externalAccess: z.boolean(),
+    publicOrigin: z.string(),
+  }),
+  z.object({
+    kind: z.literal("member-remove"),
+    username: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("member-restore"),
+    username: z.string().min(1),
+    agents: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal("member-purge"),
+    username: z.string().min(1),
+  }),
+  z.object({ kind: z.literal("office-update") }),
+  z.object({
+    kind: z.literal("storage-prune"),
+    target: z.enum([
+      "transcripts",
+      "attachments",
+      "token-logs",
+      "terminal-recordings",
+    ]),
+    olderThanDays: z.number().int().min(1),
+    keepPerAgent: z.number().int().min(0).optional(),
+  }),
+  z.object({
+    kind: z.literal("storage-compress"),
+    olderThanDays: z.number().int().min(1),
+  }),
+  z.object({
+    kind: z.literal("whatsapp-route"),
+    chatName: z.string().min(1),
+    phone: z.string().optional(),
+    agentId: z.string().min(1),
+    trigger: z.enum(["mention", "all"]).optional(),
+    sendDirect: z.boolean().optional(),
+    prefix: z.string().optional(),
+    ownMessages: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal("discord-route"),
+    placeName: z.string().min(1),
+    agentId: z.string().min(1),
+    scope: z.enum(["channel", "category", "server"]).optional(),
+    trigger: z.enum(["mention", "all"]).optional(),
+    replyMode: z.enum(["bot", "read", "ask"]).optional(),
+    prefix: z.string().optional(),
+    includeBots: z.boolean().optional(),
+    react: z.boolean().optional(),
+  }),
+  // `set` as a record, so a key the route does not take reaches
+  // the server, which refuses it: zod would strip it.
+  z.object({
+    kind: z.literal("messaging-route"),
+    routeId: z.string().min(1),
+    set: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    kind: z.literal("storage-retention"),
+    set: z.record(z.string(), z.unknown()),
+  }),
+  INSTRUCTIONS_LINE_STEP,
+]);
 const TASK_STATUS = z.enum(["open", "in_progress", "done", "obsolete"]);
 
 // The room chat tools, by the membersChat area (task 5b055cf3). The route
@@ -655,170 +815,7 @@ function registerAskTools(
           recommendedText: z.string().optional(),
           automateText: z.string().optional(),
           priority: TASK_PRIORITY.optional(),
-          step: z
-            .discriminatedUnion("kind", [
-              z.object({
-                kind: z.literal("agent-access"),
-                agentId: z.string().min(1),
-                access: z.enum(AGENT_ACCESS_STOPS),
-                // No longer accepted. Kept so the step reaches the server,
-                // which refuses it: zod strips an unknown key, and a dropped
-                // narrow pack would open the ask with a wider grant.
-                pack: z.unknown().optional(),
-              }),
-              z.object({
-                kind: z.literal("member-room"),
-                username: z.string().min(1),
-                roomId: z.string().min(1),
-                grant: z.boolean(),
-              }),
-              z.object({
-                kind: z.literal("member-role"),
-                username: z.string().min(1),
-                role: z.enum(["owner", "member"]),
-              }),
-              // Task 4088f164. existing reaches the server: a stripped key
-              // would make a new user of an existing user's name.
-              z.object({
-                kind: z.literal("member-os-user"),
-                username: z.string().min(1),
-                on: z.boolean(),
-                osUser: z.string().optional(),
-                existing: z.boolean().optional(),
-              }),
-              z.object({
-                kind: z.literal("member-pack"),
-                username: z.string().min(1),
-                pack: z.record(z.string(), z.unknown()).nullable(),
-              }),
-              z.object({
-                kind: z.literal("member-preferences"),
-                set: z.record(z.string(), z.unknown()),
-              }),
-              z.object({
-                kind: z.literal("member-view"),
-                list: z.enum(["shown", "tucked", "notif", "push"]),
-                roomId: z.string().min(1),
-                on: z.boolean(),
-              }),
-              z.object({
-                kind: z.literal("office-settings"),
-                set: z.record(z.string(), z.unknown()),
-              }),
-              z.object({
-                kind: z.literal("backup-settings"),
-                set: z.record(z.string(), z.unknown()),
-              }),
-              z.object({
-                kind: z.literal("sign-in-link"),
-                username: z.string().min(1),
-              }),
-              z.object({
-                kind: z.literal("member-sessions"),
-                username: z.string().min(1),
-              }),
-              z.object({
-                kind: z.literal("session-revoke"),
-                username: z.string().min(1),
-                sessionPrefix: z.string().min(1),
-              }),
-              z.object({
-                kind: z.literal("sign-in-links-revoke"),
-                username: z.string().min(1),
-              }),
-              z.object({
-                kind: z.literal("sign-in-link-extend"),
-                username: z.string().min(1),
-              }),
-              z.object({
-                kind: z.literal("member-avatar"),
-                username: z.string().min(1),
-                avatarColor: z.string().optional(),
-                avatarVariant: z.string().optional(),
-              }),
-              z.object({
-                kind: z.literal("api-token"),
-                name: z.string().min(1),
-                expiresInDays: z.union([
-                  z.literal(30),
-                  z.literal(365),
-                  z.null(),
-                ]),
-                limits: z.record(z.string(), z.unknown()).optional(),
-              }),
-              z.object({
-                kind: z.literal("api-token-revoke"),
-                tokenId: z.string().min(1),
-              }),
-              z.object({
-                kind: z.literal("office-access"),
-                externalAccess: z.boolean(),
-                publicOrigin: z.string(),
-              }),
-              z.object({
-                kind: z.literal("member-remove"),
-                username: z.string().min(1),
-              }),
-              z.object({
-                kind: z.literal("member-restore"),
-                username: z.string().min(1),
-                agents: z.boolean().optional(),
-              }),
-              z.object({
-                kind: z.literal("member-purge"),
-                username: z.string().min(1),
-              }),
-              z.object({ kind: z.literal("office-update") }),
-              z.object({
-                kind: z.literal("storage-prune"),
-                target: z.enum([
-                  "transcripts",
-                  "attachments",
-                  "token-logs",
-                  "terminal-recordings",
-                ]),
-                olderThanDays: z.number().int().min(1),
-                keepPerAgent: z.number().int().min(0).optional(),
-              }),
-              z.object({
-                kind: z.literal("storage-compress"),
-                olderThanDays: z.number().int().min(1),
-              }),
-              z.object({
-                kind: z.literal("whatsapp-route"),
-                chatName: z.string().min(1),
-                phone: z.string().optional(),
-                agentId: z.string().min(1),
-                trigger: z.enum(["mention", "all"]).optional(),
-                sendDirect: z.boolean().optional(),
-                prefix: z.string().optional(),
-                ownMessages: z.boolean().optional(),
-              }),
-              z.object({
-                kind: z.literal("discord-route"),
-                placeName: z.string().min(1),
-                agentId: z.string().min(1),
-                scope: z.enum(["channel", "category", "server"]).optional(),
-                trigger: z.enum(["mention", "all"]).optional(),
-                replyMode: z.enum(["bot", "read", "ask"]).optional(),
-                prefix: z.string().optional(),
-                includeBots: z.boolean().optional(),
-                react: z.boolean().optional(),
-              }),
-              // `set` as a record, so a key the route does not take reaches
-              // the server, which refuses it: zod would strip it.
-              z.object({
-                kind: z.literal("messaging-route"),
-                routeId: z.string().min(1),
-                set: z.record(z.string(), z.unknown()),
-              }),
-              z.object({
-                kind: z.literal("storage-retention"),
-                set: z.record(z.string(), z.unknown()),
-              }),
-              INSTRUCTIONS_LINE_STEP,
-            ])
-            .optional(),
+          step: ASK_STEP.optional(),
         },
       },
       async (args) => reply(await call("POST", asksPath, args)),
@@ -839,7 +836,7 @@ function registerAskTools(
       "edit_ask",
       {
         description:
-          'Change one of your open asks. An absent field keeps its value; options [] removes them; priority null removes it; recommendedTag "" removes it with its text; automateText "" removes it. recommended and recommendedTag replace each other. step takes only an instructions-line step: the rule after an answer with "... and automate" (then step alone), or a new line on a rule ask.',
+          'Change one of your open asks. An absent field keeps its value; options [] removes them; priority null removes it; recommendedTag "" removes it with its text; automateText "" removes it. recommended and recommendedTag replace each other. On a step ask, step replaces the step with a whole new one of the same kind, checked as at create; or it adds the rule (an instructions-line step) after an answer with "... and automate", then step alone.',
         inputSchema: {
           askId: z.string().min(1),
           prompt: z.string().min(1).optional(),
@@ -848,9 +845,9 @@ function registerAskTools(
           recommendedTag: z.string().optional(),
           recommendedText: z.string().optional(),
           automateText: z.string().optional(),
-          // The rule after "... and automate" (task 1b4dfa91), or a rule
-          // ask's new line and scope; every other step is fixed.
-          step: INSTRUCTIONS_LINE_STEP.optional(),
+          // The rule after "... and automate" (task 1b4dfa91), or a step
+          // ask's new step of the same kind (task 9e392b0a).
+          step: ASK_STEP.optional(),
           priority: TASK_PRIORITY.nullable().optional(),
         },
       },

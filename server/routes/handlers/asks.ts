@@ -167,8 +167,9 @@ export interface AsksDeps {
   // Whether the caller can read the agent's logs (logSearchAccess): the reach
   // of asks.get, a read of any agent's ask by its id.
   canReadAgentLogs(identity: Identity, agentId: string): boolean;
-  // Step asks (task c71cb60f): the check of a create's `step`.
-  steps: Pick<StepAsks, "check">;
+  // Step asks (task c71cb60f): the check of a create's or an edit's `step`,
+  // and whether an open ask's step is done.
+  steps: Pick<StepAsks, "check" | "isStepDone">;
   // The action of a step the member runs from the card (task e3d1bc63): the
   // step's route now (or why it cannot run: its target is gone), null for a
   // step with a link, and its in-process run through the executor as the
@@ -1459,6 +1460,10 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     return created(wire(result.entry));
   };
 
+  // Action steps in flight, so a second Apply (or a second browser) cannot
+  // run the change twice, and an edit cannot replace the step under a run.
+  const running = new Set<string>();
+
   // An edit, from an agent or an app: find gives the caller's own entry.
   const edit = async (
     body: Record<string, unknown>,
@@ -1538,36 +1543,48 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         "answered",
         "This ask is answered. Send only step: an instructions-line step with the rule.",
       );
-    // A step and its link are fixed after create (task c71cb60f), but for a
-    // rule ask's line and scope, which the agent tunes in place (task
-    // 33891b5b), checked as at create. The rule of "... and automate" goes
-    // into the answered ask itself (task 1b4dfa91), never before the answer.
+    // The agent's edit replaces a step ask's step with one of the same kind
+    // (task 9e392b0a), checked as at create; the link goes with the kind, so
+    // it stays. A rule ask's line and scope are such an edit (task 33891b5b).
+    // The rule of "... and automate" goes into the answered ask itself (task
+    // 1b4dfa91), never before the answer: the one step an edit adds.
     let step: AskStep | undefined;
     if (body.step !== undefined) {
       const sent = body.step;
-      if (
-        prev.automateRequest !== undefined &&
-        !atRuleStage(prev) &&
-        prev.step === undefined
-      )
+      const ruleStage = atRuleStage(prev) && prev.step === undefined;
+      if (prev.automateRequest !== undefined && !ruleStage && !prev.step)
         return fail(
           409,
           "not_answered",
           "Add the rule after the member answers the ask.",
         );
+      if (!prev.step && !ruleStage)
+        return fail(
+          400,
+          "invalid_request",
+          "an ask with no step cannot get one. Delete it and open a step ask.",
+        );
+      const kind = prev.step?.kind ?? "instructions-line";
       if (
-        (prev.step?.kind !== "instructions-line" &&
-          !(atRuleStage(prev) && prev.step === undefined)) ||
         typeof sent !== "object" ||
         sent === null ||
         !("kind" in sent) ||
-        sent.kind !== "instructions-line"
+        sent.kind !== kind
       )
         return fail(
           400,
           "invalid_request",
-          "an ask's step cannot be edited, except a rule's line and scope",
+          ruleStage
+            ? "the rule takes only an instructions-line step"
+            : `the step's kind cannot change: send a ${kind} step, or delete the ask and open a new one`,
         );
+      // A step the member did before this edit closes the ask as done:
+      // the new step's done check would count only what comes after.
+      if (
+        prev.step &&
+        (await deps.steps.isStepDone({ ...prev, step: prev.step }))
+      )
+        return fail(409, "step_done", "this step is done");
       const agent = deps.agent(prev.agentId);
       if (!agent || !prev.memberUserId) return notFound();
       const checkedStep = await deps.steps.check({
@@ -1633,6 +1650,10 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     // Paths resolve for the agent that holds the ask.
     const resolved = await resolveAffordances(prev.agentId, lists.lists);
     if (!resolved.ok) return resolved.result;
+    // After the last await: an Apply that started while the edit waited
+    // runs the step as it was.
+    if (step && running.has(askId))
+      return fail(409, "action_in_flight", "This action is running.");
     const entry = store.edit(
       askId,
       prompt ?? prev.prompt,
@@ -1676,10 +1697,6 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const entry = store.get(id);
     return entry && openedBy(entry, app) ? entry : null;
   };
-
-  // Action steps in flight, so a second Apply (or a second browser) cannot
-  // run the change twice.
-  const running = new Set<string>();
 
   // The member the ask is for runs its action step (task e3d1bc63): the
   // step's own route, dispatched as the caller, answers. The run does not

@@ -791,3 +791,159 @@ describe("a whatsapp-route ask from /mcp", () => {
     expect(entry.step as unknown).toEqual(step);
   });
 });
+
+// Task 9e392b0a: the agent edits the step of its open ask in place, as a
+// rewrite request asks, with the whole step again: the same ask id, the step
+// checked as at create, the kind fixed.
+describe("the agent's edit of a whatsapp-route step", () => {
+  const LAURA_PHONE = "447700900456";
+  const LAURA = `${LAURA_PHONE}@s.whatsapp.net`;
+  const patch = (o: Office, agentId: string, askId: string, body: unknown) =>
+    asAgent(o, agentId, "PATCH", `/api/agents/${agentId}/asks/${askId}`, body);
+  const stepOf = async (o: Office, agentId: string, askId: string) => {
+    const res = await asAgent(
+      o,
+      agentId,
+      "GET",
+      `/api/agents/${agentId}/asks/${askId}`,
+    );
+    expect(res.status).toBe(200);
+    return res.body as AskEntry;
+  };
+
+  it("adds the number in place: the same ask with the new step, the old step in the ask's log, the rewrite request answered; Apply then routes the number's chat", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const pm = await spawn(o, "PM", "Casey");
+    link(o, o.morganId, SEEN);
+    const entry = await opened(o, asker.id, routeStep(pm.id, "Laura"));
+    const rewrite = await asSession(
+      o,
+      o.morgan,
+      "POST",
+      `/api/asks/${entry.id}/rewrite`,
+      { text: "Add her number" },
+    );
+    expect(rewrite.status).toBe(204);
+    expect(
+      (await stepOf(o, asker.id, entry.id)).simplifyRequestedAt,
+    ).toBeNumber();
+
+    const res = await patch(o, asker.id, entry.id, {
+      step: routeStep(pm.id, "Laura", { phone: "+44 7700-900456" }),
+    });
+    expect(outcome(res)).toEqual({ status: 200, code: undefined });
+    // The number in its normal form: the create's check ran.
+    const want = {
+      kind: "whatsapp-route",
+      chatName: "Laura",
+      agentId: pm.id,
+      phone: LAURA_PHONE,
+    };
+    expect([(res.body as AskEntry).id, (res.body as AskEntry).step]).toEqual([
+      entry.id,
+      want as AskEntry["step"],
+    ]);
+    const stored = await stepOf(o, asker.id, entry.id);
+    expect([stored.step, stored.simplifyRequestedAt]).toEqual([
+      want as AskEntry["step"],
+      undefined,
+    ]);
+    const events = await asAgent(
+      o,
+      asker.id,
+      "GET",
+      `/api/agents/${asker.id}/asks/events`,
+    );
+    expect(events.status).toBe(200);
+    const edits = (
+      events.body as {
+        events: Array<{ askId: string; kind: string; before?: unknown }>;
+      }
+    ).events.filter((e) => e.askId === entry.id && e.kind === "edited");
+    expect(edits.map((e) => e.before)).toEqual([
+      { step: routeStep(pm.id, "Laura") },
+    ]);
+
+    // The old step does not match the unseen chat; the new one does.
+    expect(
+      (await apply(o, o.morgan, entry.id, { chat: LAURA })).status,
+    ).toBeLessThan(300);
+    expect(
+      rowsOf(o, o.morganId).map((r) => [r.chat, r.name, r.agentId]),
+    ).toEqual([[LAURA, "Laura", pm.id]]);
+    await waitUntil(
+      async () => (await askStatus(o, asker.id, entry.id)) === "done",
+      "the ask closes as done",
+    );
+  });
+
+  it("refuses a new step as the create does and keeps the old one: a bad number (400), an agent out of reach (422), a chat already routed so (409 step_done)", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const helper = await spawn(o, "Helper");
+    link(o, o.morganId, SEEN, [row("r1", GROUP, "Akido", helper.id)]);
+    const entry = await opened(o, asker.id, routeStep(helper.id, "Laura"));
+    for (const [step, want] of [
+      [
+        routeStep(helper.id, "Laura", { phone: "1234567" }),
+        { status: 400, code: "invalid_request" },
+      ],
+      [
+        routeStep("agent-none", "Laura"),
+        { status: 422, code: "unknown_agent" },
+      ],
+      // r1 already sends Akido to Helper, as drafts, on a mention.
+      [routeStep(helper.id, "akido"), { status: 409, code: "step_done" }],
+    ] as const)
+      expect({
+        step,
+        ...outcome(await patch(o, asker.id, entry.id, { step })),
+      }).toEqual({ step, ...want });
+    expect((await stepOf(o, asker.id, entry.id)).step as unknown).toEqual(
+      routeStep(helper.id, "Laura"),
+    );
+  });
+
+  it("through /mcp: edit_ask takes the whole new step, every field kept", async () => {
+    const o = await office();
+    const asker = await spawn(o, "Asker");
+    const helper = await spawn(o, "Helper");
+    link(o, o.morganId, SEEN);
+    const entry = await opened(o, asker.id, routeStep(helper.id, "Laura"));
+    // /mcp takes an agent below Standard.
+    const lowered = await asSession(
+      o,
+      o.morgan,
+      "PUT",
+      `/api/agents/${asker.id}/access`,
+      { access: "office" },
+    );
+    expect(lowered.status).toBe(200);
+    const client = new Client({ name: "wa-route-edit-test", version: "0.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${o.srv.baseUrl}/mcp`), {
+        requestInit: {
+          headers: { Authorization: `Bearer ${getAgentTokenRaw(asker.id)}` },
+        },
+      }),
+    );
+    clients.push(client);
+    const step = routeStep(helper.id, "Laura", {
+      trigger: "all",
+      sendDirect: true,
+      prefix: "[bot]",
+      ownMessages: true,
+      phone: LAURA_PHONE,
+    });
+    const result = (await client.callTool({
+      name: "edit_ask",
+      arguments: { askId: entry.id, step },
+    })) as { isError?: boolean; content?: Array<{ text?: string }> };
+    expect({
+      isError: result.isError ?? false,
+      text: (result.content ?? []).map((p) => p.text ?? "").join("\n"),
+    }).toMatchObject({ isError: false });
+    expect((await stepOf(o, asker.id, entry.id)).step as unknown).toEqual(step);
+  });
+});

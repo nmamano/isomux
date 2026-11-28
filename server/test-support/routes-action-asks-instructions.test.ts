@@ -5,7 +5,7 @@
 // that scope; the Apply appends the line the card showed (step_changed when
 // the agent changed it since) and the ask closes as done, by the card or by
 // a write by hand. The agent tunes the line in place: its edit may replace
-// this step, and only this one.
+// the step with another of the same kind (task 9e392b0a).
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
@@ -497,7 +497,7 @@ describe("the agent's edit of an instructions-line step", () => {
     });
   });
 
-  it("every other ask keeps its step fixed: no step on a plain ask, no new step on another kind's ask", async () => {
+  it("an ask keeps its kind: no step on a plain ask, no rule step on another kind's ask", async () => {
     const o = await office();
     const asker = await spawn(o, "Asker");
     const plain = await asAgent(

@@ -1684,9 +1684,13 @@ export interface AskEntry {
   // the reply reaches a later session.
   sessionId?: string;
   // A step ask (task c71cb60f): its link is the step's tab, set by the
-  // server, and the ask closes itself when the step is done. Fixed after
-  // create.
+  // server, and the ask closes itself when the step is done. The agent's
+  // edit can replace it with a step of the same kind (task 9e392b0a).
   step?: AskStep;
+  // When an edit last replaced the step (task 9e392b0a). The done check
+  // reads the ask's age from it, else from createdAt, so an edited step
+  // counts only what happens after the edit. Set by the server only.
+  stepAt?: number;
   // The app that opened the ask (POST /api/app/asks), by registration, so a
   // later app with the same name never reaches it. agentId is that app's
   // message target when it opened the ask.

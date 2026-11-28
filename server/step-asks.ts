@@ -385,7 +385,8 @@ export function createStepAsks(deps: StepAskDeps) {
   }
 
   // Whether the step is done now, for the member the ask is for. `since` is
-  // when the ask opened, null at the create: nothing is made since an ask
+  // when the ask opened, or when an edit last replaced its step (stepAt),
+  // null at the create and at that edit: nothing is made since an ask
   // that is not open, and every live session or link is from before it. A
   // kind from a later release is never done here.
   async function isDone(
@@ -570,7 +571,11 @@ export function createStepAsks(deps: StepAskDeps) {
     // Whether the step of an open ask is done now.
     isStepDone(entry: StepEntry): Promise<boolean> {
       return entry.memberUserId
-        ? isDone(entry.step, entry.memberUserId, entry.createdAt)
+        ? isDone(
+            entry.step,
+            entry.memberUserId,
+            entry.stepAt ?? entry.createdAt,
+          )
         : Promise.resolve(false);
     },
 
@@ -589,7 +594,13 @@ export function createStepAsks(deps: StepAskDeps) {
         open.map(async (entry) => {
           try {
             if (!entry.memberUserId) return;
-            if (await isDone(entry.step, entry.memberUserId, entry.createdAt))
+            if (
+              await isDone(
+                entry.step,
+                entry.memberUserId,
+                entry.stepAt ?? entry.createdAt,
+              )
+            )
               close(entry);
           } catch {
             console.error(
