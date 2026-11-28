@@ -2948,8 +2948,6 @@ export const zh: Catalog = {
   "office.tabs.newRoom": "创建新房间",
   "office.tabs.tuckedRooms": "收起的房间",
   "office.tabs.tuck": "收起",
-  "office.tabs.onlineUsers.one": "{count} 位成员在线",
-  "office.tabs.onlineUsers.other": "{count} 位成员在线",
   "office.zoom.in": "放大",
   "office.zoom.inShortcut": "放大 (+)",
   "office.zoom.out": "缩小",

@@ -471,7 +471,7 @@ export interface AppState {
   // Distinct online userIds across the WHOLE office (server counts ALL
   // presence entries including off-scene sessions). Same value for
   // every recipient - answers "who is online anywhere", not "who is in
-  // a room I can see". Renders as the total chip in RoomTabBar.
+  // a room I can see". Renders as the count in the members chat header.
   totalOnlineUsers: number;
   // The id set behind totalOnlineUsers (same all-audience aggregate, same
   // broadcast cadence). Backs the per-user online dot on the Users page

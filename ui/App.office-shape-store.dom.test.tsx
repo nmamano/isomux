@@ -74,14 +74,12 @@ it("stores the drawn shape on pagehide or a hidden tab, only once the state is i
   expect(tabs.length).toBe(2);
   size(tabs[0], 111.4);
   size(tabs[1], 93);
-  size(one(view, "[data-online-chip]")!, 128.6);
   size(one(view, "[data-tucked-chip]")!, 64);
   size(one(view, '[data-desk-tag="0"]')!, 84, 22);
   size(one(view, '[data-desk-tag="1"]')!, 70.2, 34);
   await hidePage();
   const measured: OfficeShape = {
     tabs: [111, 93],
-    online: 129,
     tucked: 64,
     desks: [
       { desk: 0, w: 84, h: 22 },
@@ -127,13 +125,12 @@ it("stores the drawn shape on pagehide or a hidden tab, only once the state is i
   expect(drawn(view)).toEqual(expected(lobbyShape));
 });
 
-it("stores the online and tucked chips as 0 when none is drawn, and the name tags in scene px when the scene is scaled", async () => {
+it("stores the tucked chip as 0 when none is drawn, and the name tags in scene px when the scene is scaled", async () => {
   const view = await mount();
   await frame(sessionContext);
   await frame(selfFrame([]));
   await frame(fullState);
-  // No presence frame: no online chip; nothing tucked: no tucked chip.
-  expect(one(view, "[data-online-chip]")).toBeNull();
+  // Nothing tucked: no tucked chip.
   expect(one(view, "[data-tucked-chip]")).toBeNull();
   for (const el of realTabs(view)) size(el, 100);
   // The scene drawn at half its size (SCENE_W 950 wide): a tag's screen box
@@ -145,7 +142,6 @@ it("stores the online and tucked chips as 0 when none is drawn, and the name tag
   expect(stored()).not.toBeNull();
   const s = sortDesks(stored());
   expect(s.tabs).toEqual([100, 100, 100]);
-  expect(s.online).toBe(0);
   expect(s.tucked).toBe(0);
   expect(s.desks).toEqual([
     { desk: 0, w: 100, h: 20 },

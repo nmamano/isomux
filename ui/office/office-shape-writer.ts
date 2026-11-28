@@ -27,10 +27,9 @@ export function measureOfficeShape(
         tabs: [...bar.querySelectorAll("[data-room-tab-button]")]
           .slice(0, OFFICE_SHAPE_MAX_TABS)
           .map((button) => width(button.parentElement)),
-        online: width(bar.querySelector("[data-online-chip]")),
         tucked: width(bar.querySelector("[data-tucked-chip]")),
       }
-    : { tabs: prev.tabs, online: prev.online, tucked: prev.tucked };
+    : { tabs: prev.tabs, tucked: prev.tucked };
   // The scene is scaled to fit and zoomed: a tag is stored in scene px.
   const sceneW =
     root.querySelector("[data-floor-scene]")?.getBoundingClientRect().width ??

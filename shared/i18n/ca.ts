@@ -3311,8 +3311,6 @@ Coses que pots fer per ell:
   "office.tabs.newRoom": "Crea una sala nova",
   "office.tabs.tuckedRooms": "Sales recollides",
   "office.tabs.tuck": "Recull",
-  "office.tabs.onlineUsers.one": "{count} membre en línia",
-  "office.tabs.onlineUsers.other": "{count} membres en línia",
   "office.zoom.in": "Apropa",
   "office.zoom.inShortcut": "Apropa (+)",
   "office.zoom.out": "Allunya",

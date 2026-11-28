@@ -11,12 +11,10 @@
 //
 // Hooks agreed with the worker at the stub (2026-11-17):
 //   [data-room-tab-placeholder]   a tab placeholder, its width in style
-//   [data-online-placeholder]     the online chip's placeholder, width in style
 //   [data-tucked-placeholder]     the tucked chip's placeholder, only when the
 //                                 stored width is over 0
 //   [data-desk-placeholder="<n>"] a desk placeholder, and in it
 //   [data-desk-placeholder-tag]   its name tag box, width and height in style
-//   [data-online-chip]            the real online chip (measured)
 //   [data-desk-tag="<n>"]         a DeskUnit's floating name tag (measured)
 //   [data-tucked-chip]            the real tucked chip (measured)
 //   a real tab is [data-room-tab-button]'s parent (measured)
@@ -117,7 +115,7 @@ export const fullState = {
   killedAgents: [],
   interactions: [],
 };
-/** Two members online: the online chip shows. */
+/** Two members online. The tab bar draws no online count (task 76e081d5). */
 export const presence = {
   type: "presence_list",
   entries: [],
@@ -142,7 +140,6 @@ export const one = (view: View, selector: string) =>
 export function drawn(view: View) {
   return {
     tabs: all(view, "[data-room-tab-placeholder]").map((el) => el.style.width),
-    online: one(view, "[data-online-placeholder]")?.style.width ?? null,
     tucked: one(view, "[data-tucked-placeholder]")?.style.width ?? null,
     desks: all(view, "[data-desk-placeholder]").map((el) => {
       const tag = el.querySelector<HTMLElement>("[data-desk-placeholder-tag]");
@@ -157,7 +154,6 @@ export function drawn(view: View) {
 /** What drawn() gives for a shape. */
 export const expected = (s: OfficeShape) => ({
   tabs: s.tabs.map((w) => `${w}px`),
-  online: `${s.online}px`,
   tucked: s.tucked > 0 ? `${s.tucked}px` : null,
   desks: [...s.desks]
     .sort((a, b) => a.desk - b.desk)
@@ -173,7 +169,6 @@ export const store = (s: unknown) =>
 
 export const SHAPE: OfficeShape = {
   tabs: [120, 90],
-  online: 130,
   tucked: 70,
   desks: [
     { desk: 0, w: 80, h: 22 },

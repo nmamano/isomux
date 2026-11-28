@@ -3213,8 +3213,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "office.tabs.newRoom": "Create new room",
   "office.tabs.tuckedRooms": "Tucked rooms",
   "office.tabs.tuck": "Tuck",
-  "office.tabs.onlineUsers.one": "{count} online member",
-  "office.tabs.onlineUsers.other": "{count} online members",
   "office.zoom.in": "Zoom in",
   "office.zoom.inShortcut": "Zoom in (+)",
   "office.zoom.out": "Zoom out",

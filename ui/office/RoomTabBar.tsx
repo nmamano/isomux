@@ -135,48 +135,6 @@ function EdgeScrollHint({
   );
 }
 
-function TotalOnlineChip({ count }: { count: number }) {
-  const { tn } = useI18n();
-  if (count <= 0) return null;
-  // Text + green "online" dot - the conventional online-status visual
-  // language (Discord/Slack/Teams). The count is distinct users
-  // (server dedupes by userId), hence "users" - a ghost represents a
-  // device/connection, not a user. Italic and right-aligned via
-  // marginLeft:auto so the chip reads as ambient annotation, not a tab.
-  const label = tn("office.tabs.onlineUsers", count);
-  return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        marginLeft: "auto",
-        paddingLeft: 12,
-        color: "var(--text-dim)",
-        fontStyle: "italic",
-        fontSize: 11,
-        flexShrink: 0,
-        lineHeight: 1,
-      }}
-      title={label}
-      data-online-chip=""
-    >
-      <span
-        aria-hidden
-        style={{
-          width: 7,
-          height: 7,
-          borderRadius: "50%",
-          background: "var(--green)",
-          boxShadow: "0 0 4px var(--green)",
-          flexShrink: 0,
-        }}
-      />
-      {label}
-    </span>
-  );
-}
-
 // While the office state loads (task ea29a8e2), the bar draws the tabs and
 // the chips this device last drew, as dim bars of their widths: the "+"
 // sits where it will stay. Nothing in them to click.
@@ -205,38 +163,6 @@ function TabPlaceholder({ width }: { width: number }) {
     >
       <span style={placeholderBar("100%")} />
     </div>
-  );
-}
-
-// TotalOnlineChip's box: the dot and a bar for the words.
-function OnlineChipPlaceholder({ width }: { width: number }) {
-  return (
-    <span
-      data-online-placeholder=""
-      aria-hidden="true"
-      style={{
-        width: `${width}px`,
-        height: 11,
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        marginLeft: "auto",
-        paddingLeft: 12,
-        boxSizing: "border-box",
-        flexShrink: 0,
-      }}
-    >
-      <span
-        style={{
-          width: 7,
-          height: 7,
-          borderRadius: "50%",
-          background: "var(--bg-code)",
-          flexShrink: 0,
-        }}
-      />
-      <span style={{ ...placeholderBar("auto"), flex: 1 }} />
-    </span>
   );
 }
 
@@ -285,7 +211,6 @@ export function RoomTabBar({
     agents,
     currentRoomId,
     presences,
-    totalOnlineUsers,
     sessionContext,
     isMobile,
     lobbyOpen,
@@ -463,15 +388,7 @@ export function RoomTabBar({
   // counts shifting tab widths.
   useEffect(() => {
     updateOverflow();
-  }, [
-    barRooms,
-    activeTucked,
-    agents,
-    presences,
-    totalOnlineUsers,
-    mobileLobby,
-    updateOverflow,
-  ]);
+  }, [barRooms, activeTucked, agents, presences, mobileLobby, updateOverflow]);
 
   // Keep the active tab visible: on mount (deep room in a long list),
   // whenever the current room changes (e.g. selected via a partially
@@ -943,18 +860,6 @@ export function RoomTabBar({
               >
                 +
               </button>
-            )}
-
-            {/* Total online users chip - answers "who is online anywhere"
-          (counts distinct userIds across the WHOLE office, including
-          off-scene sessions). Per-tab clusters above answer "who is
-          in this room". */}
-            {loading ? (
-              loadingShape.online > 0 && (
-                <OnlineChipPlaceholder width={loadingShape.online} />
-              )
-            ) : (
-              <TotalOnlineChip count={totalOnlineUsers} />
             )}
           </div>
         </div>
