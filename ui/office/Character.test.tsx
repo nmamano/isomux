@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentOutfit, AgentState } from "../../shared/types.ts";
 import { ANIMALS } from "../../shared/outfit-options.ts";
-import { ANIMAL_FACE, ANIMAL_PAW } from "./AnimalHead.tsx";
+import { Window } from "happy-dom";
+import { ANIMAL_PAW } from "./AnimalHead.tsx";
 import { Character, faceLitColor } from "./Character.tsx";
 
 const OUTFIT = {
@@ -168,7 +169,7 @@ describe("Character animal heads", () => {
     }
   });
 
-  it("paints the arms with the paw colour and lifts the animal's face colour", () => {
+  it("paints the arms with the paw colour", () => {
     for (const animal of ANIMALS) {
       const paw = new RegExp(`<rect[^>]*fill="${ANIMAL_PAW[animal]}"`, "i");
       for (const state of ["thinking", "waiting_for_response"] as const) {
@@ -181,16 +182,112 @@ describe("Character animal heads", () => {
           paw: true,
         });
       }
-      const working = renderToStaticMarkup(
-        <Character state="thinking" outfit={{ ...OUTFIT, animal }} />,
+    }
+  });
+});
+
+// The screen light of the working pose on an animal head. An animal head has
+// several colours (a panda's white fur and black patches), so a wash in ONE lit
+// face colour paints over the markings. The light must ADD the same gain to
+// every pixel of the head that a human face gets, and only inside the face the
+// head draws: outside it the backdrop is empty, and added light there is a dark
+// smudge. Read through a parsed DOM, asserting strings only.
+describe("Character animal heads under the screen light", () => {
+  const parse = (markup: string) => {
+    const doc = new Window().document;
+    doc.body.innerHTML = markup;
+    return doc;
+  };
+  const working = (outfit: AgentOutfit) =>
+    parse(renderToStaticMarkup(<Character state="thinking" outfit={outfit} />));
+  const light = (doc: ReturnType<typeof parse>) => {
+    const el = doc.querySelector("[data-face-light]");
+    if (!el) throw new Error("no face light in the working pose");
+    const ref = (attr: string) =>
+      /^url\(#(.+)\)$/.exec(el.getAttribute(attr) ?? "")?.[1] ?? "";
+    const stops = [
+      ...(doc.getElementById(ref("fill"))?.querySelectorAll("stop") ?? []),
+    ];
+    return {
+      blend:
+        el
+          .getAttribute("style")
+          ?.match(/mix-blend-mode:\s*([^;]+)/)?.[1]
+          .trim() ?? "none",
+      colors: stops.map((s) => s.getAttribute("stop-color")),
+      opacities: stops.map((s) => s.getAttribute("stop-opacity")),
+      clip: doc.getElementById(ref("clip-path")),
+    };
+  };
+  // The geometry of a shape: every attribute but its paint, its placement and
+  // its marker.
+  const geometry = (el: {
+    getAttributeNames(): string[];
+    getAttribute(name: string): string | null;
+  }) =>
+    el
+      .getAttributeNames()
+      .filter((n) => !["fill", "transform", "data-animal-face"].includes(n))
+      .map((n) => `${n}=${el.getAttribute(n)}`)
+      .sort()
+      .join(" ");
+
+  // What faceLitColor adds to black is the gain itself: the human face gets
+  // its skin plus that, so an animal light in that colour, added, is the same
+  // light.
+  const GAIN = faceLitColor("#000000");
+
+  it("adds the human face's light to every pixel of an animal head", () => {
+    const human = light(working(OUTFIT));
+    expect(human.opacities.length).toBe(3);
+    for (const animal of ANIMALS) {
+      const { blend, colors, opacities } = light(
+        working({ ...OUTFIT, animal }),
       );
-      const stops = [...working.matchAll(/stop-color="([^"]+)"/g)].map(
-        (m) => m[1],
-      );
-      expect({ animal, stops }).toEqual({
+      expect({ animal, blend, colors, opacities }).toEqual({
         animal,
-        stops: Array(3).fill(faceLitColor(ANIMAL_FACE[animal])),
+        blend: "plus-lighter",
+        colors: Array(3).fill(GAIN),
+        opacities: human.opacities,
       });
     }
+  });
+
+  it("lights only the face the head draws, placed on the head", () => {
+    for (const animal of ANIMALS) {
+      const doc = working({ ...OUTFIT, animal });
+      const head = doc.querySelector(`[data-animal-head="${animal}"]`);
+      const drawn = head?.querySelectorAll("[data-animal-face]") ?? [];
+      const clip = light(doc).clip;
+      const clipped = clip ? [...clip.children] : [];
+      expect({
+        animal,
+        drawn: [...drawn].map(geometry),
+        clipped: clipped.map((el) => el.getAttribute("data-animal-face")),
+        clipShape: clipped.map(geometry),
+        clipAt: clipped.map((el) => el.getAttribute("transform")),
+      }).toEqual({
+        animal,
+        drawn: [drawn[0] ? geometry(drawn[0]) : "missing"],
+        clipped: [animal],
+        clipShape: [drawn[0] ? geometry(drawn[0]) : "missing"],
+        clipAt: [head?.getAttribute("transform") ?? "missing"],
+      });
+    }
+  });
+
+  it("keeps a human face's light in its own lit skin, unblended, on the head it draws", () => {
+    const doc = working(OUTFIT);
+    const head = doc.querySelector(`ellipse[fill="${OUTFIT.skin}"]`);
+    const lit = light(doc);
+    expect({
+      blend: lit.blend,
+      colors: lit.colors,
+      clip: lit.clip ? [...lit.clip.children].map(geometry) : [],
+    }).toEqual({
+      blend: "none",
+      colors: Array(3).fill(faceLitColor(OUTFIT.skin)),
+      clip: [head ? geometry(head) : "missing"],
+    });
   });
 });

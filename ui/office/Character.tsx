@@ -7,7 +7,7 @@ import type { AgentState, AgentOutfit } from "../../shared/types.ts";
 
 import { animalOf, costumeOf } from "../../shared/outfit-options.ts";
 import { COSTUME_COLORS, CostumeBody, CostumeHead } from "./Costume.tsx";
-import { AnimalHead, ANIMAL_FACE, ANIMAL_PAW } from "./AnimalHead.tsx";
+import { AnimalHead, ANIMAL_PAW, animalFace } from "./AnimalHead.tsx";
 
 export const CHARACTER_GEOMETRY = { width: 52, height: 68, feetY: 62 } as const;
 
@@ -541,7 +541,6 @@ export function Character({
   // costume head still draws on it.
   const animal = animalOf(outfit.animal);
   const skin = animal ? ANIMAL_PAW[animal] : (outfit.skin ?? "#FFD5B8");
-  const faceColor = animal ? ANIMAL_FACE[animal] : skin;
   const costume = costumeOf(outfit.costume);
   const bc = COSTUME_COLORS[costume] ?? outfit.color;
   const hair = outfit.hair;
@@ -856,6 +855,7 @@ export function Character({
   // Mid-turn: leaning in, hands moving, and lit by the monitor.
   const hCx = 26,
     hCy = 25;
+  const lightColor = animal ? faceLitColor("#000000") : faceLitColor(skin);
   return wrap(
     <>
       {/* The light the screen throws on the face while the agent works. The
@@ -869,7 +869,15 @@ export function Character({
           opacity: the lit end is this face's own skin plus FACE_LIGHT, so
           every point across the fall-off is the skin lifted by some fraction
           of one fixed gain, and no face is pulled towards a colour that is
-          not its own. */}
+          not its own.
+
+          An animal head has more than one colour (a panda's eye patches, a
+          penguin's cap), so one lit colour would paint over its markings.
+          There the light is the gain itself, added with plus-lighter: every
+          pixel of the face gains FACE_LIGHT times the opacity, the same as a
+          human face, and it is clipped to the face the head draws. A browser
+          without plus-lighter (Chrome < 100, Firefox < 99) paints the light
+          as a dark wash instead. */}
       <defs>
         <linearGradient
           id={faceLightId}
@@ -879,24 +887,16 @@ export function Character({
           y2="0.1"
           gradientUnits="objectBoundingBox"
         >
-          <stop
-            offset="0%"
-            stopColor={faceLitColor(faceColor)}
-            stopOpacity="1"
-          />
-          <stop
-            offset="45%"
-            stopColor={faceLitColor(faceColor)}
-            stopOpacity="0.5"
-          />
-          <stop
-            offset="100%"
-            stopColor={faceLitColor(faceColor)}
-            stopOpacity="0"
-          />
+          <stop offset="0%" stopColor={lightColor} stopOpacity="1" />
+          <stop offset="45%" stopColor={lightColor} stopOpacity="0.5" />
+          <stop offset="100%" stopColor={lightColor} stopOpacity="0" />
         </linearGradient>
         <clipPath id={faceClipId}>
-          <ellipse cx={hCx} cy={hCy} rx={10} ry={10} />
+          {animal ? (
+            animalFace(animal, { transform: `translate(${hCx} ${hCy})` })
+          ) : (
+            <ellipse cx={hCx} cy={hCy} rx={10} ry={10} />
+          )}
         </clipPath>
       </defs>
       <rect x={16} y={36} width={20} height={16} fill={bc} rx={3} />
@@ -932,6 +932,7 @@ export function Character({
         ry={10}
         fill={`url(#${faceLightId})`}
         clipPath={`url(#${faceClipId})`}
+        style={animal ? { mixBlendMode: "plus-lighter" } : undefined}
       />
       {animal ? null : (
         <Hair style={hairStyle} color={hair} headCx={hCx} headCy={hCy} />

@@ -29,24 +29,54 @@ export const ANIMAL_PAW: Record<Animal, string> = {
   penguin: "#2b2f38",
 };
 
-// The colour of the face, which the screen light of the working pose lifts.
-export const ANIMAL_FACE: Record<Animal, string> = {
-  cat: "#E9A35B",
-  dog: "#D6A774",
-  fox: "#E8772E",
-  bear: "#8B5A3C",
-  rabbit: "#EEE6DF",
-  panda: "#F6F5F2",
-  mouse: "#A7A7B2",
-  pig: "#F2A7B3",
-  raccoon: "#8E8E98",
-  owl: "#9C6B43",
-  koala: "#9EA4AC",
-  penguin: "#ffffff",
-};
-
 const PINK = "#f19aa9";
 const NOSE = "#2f2a2a";
+
+// The outline of each animal's face, without its ears: the head draws it as
+// its fur, and the working pose clips the screen light to it, so the drawn
+// face and the lit area are one shape.
+type FaceShape =
+  | { kind: "ellipse"; rx: string; ry: string; cy?: string }
+  | { kind: "path"; d: string };
+const FACE_SHAPE: Record<Animal, FaceShape> = {
+  cat: { kind: "ellipse", rx: "10.5", ry: "9.5", cy: ".5" },
+  dog: { kind: "ellipse", rx: "10", ry: "9.8" },
+  fox: {
+    kind: "path",
+    d: "M-10.5 0 Q-10.5 -10 0 -10 Q10.5 -10 10.5 0 Q10 5 0 10.5 Q-10 5 -10.5 0 Z",
+  },
+  bear: { kind: "ellipse", rx: "10.5", ry: "10" },
+  rabbit: { kind: "ellipse", rx: "10", ry: "9.6" },
+  panda: { kind: "ellipse", rx: "10.5", ry: "10" },
+  mouse: {
+    kind: "path",
+    d: "M-9.5 -1 Q-9.5 -9 0 -9 Q9.5 -9 9.5 -1 Q9 6 0 10 Q-9 6 -9.5 -1 Z",
+  },
+  pig: { kind: "ellipse", rx: "10.5", ry: "9.8" },
+  raccoon: { kind: "ellipse", rx: "10.5", ry: "9.8" },
+  owl: { kind: "ellipse", rx: "10.5", ry: "10" },
+  koala: { kind: "ellipse", rx: "9.8", ry: "9.6" },
+  penguin: { kind: "ellipse", rx: "10.3", ry: "10" },
+};
+
+/** The animal's face outline as one SVG element, centred on (0, 0). */
+export function animalFace(
+  animal: Animal,
+  props: { fill?: string; transform?: string },
+): React.ReactElement {
+  const shape = FACE_SHAPE[animal];
+  return shape.kind === "ellipse" ? (
+    <ellipse
+      data-animal-face={animal}
+      rx={shape.rx}
+      ry={shape.ry}
+      cy={shape.cy}
+      {...props}
+    />
+  ) : (
+    <path data-animal-face={animal} d={shape.d} {...props} />
+  );
+}
 
 function shapes(animal: Animal): React.ReactNode {
   switch (animal) {
@@ -58,7 +88,7 @@ function shapes(animal: Animal): React.ReactNode {
           <path d="M9.5 -2 L8.5 -13 L2 -8.5 Z" fill={f} />
           <path d="M-8 -4 L-7.6 -10.5 L-3.8 -8 Z" fill={PINK} />
           <path d="M8 -4 L7.6 -10.5 L3.8 -8 Z" fill={PINK} />
-          <ellipse rx="10.5" ry="9.5" cy=".5" fill={f} />
+          {animalFace("cat", { fill: f })}
           <path
             d="M0 -9 V-6 M-3 -8.6 L-2.4 -5.8 M3 -8.6 L2.4 -5.8"
             stroke="#c2733a"
@@ -80,7 +110,7 @@ function shapes(animal: Animal): React.ReactNode {
       const ear = "#7a4e2d";
       return (
         <>
-          <ellipse rx="10" ry="9.8" fill={f} />
+          {animalFace("dog", { fill: f })}
           <path d="M-7 -8 Q2 -11 1 -3 Q-3 0 -6 -3 Z" fill="#c4915e" />
           <path
             d="M-8.5 -8 Q-14 -6 -13.5 3 Q-13 8 -9.5 7 Q-8 0 -6 -6 Z"
@@ -112,10 +142,7 @@ function shapes(animal: Animal): React.ReactNode {
             d="M-8 -4 L-8 -11 L-4 -8 Z M8 -4 L8 -11 L4 -8 Z"
             fill="#fff3e4"
           />
-          <path
-            d="M-10.5 0 Q-10.5 -10 0 -10 Q10.5 -10 10.5 0 Q10 5 0 10.5 Q-10 5 -10.5 0 Z"
-            fill={f}
-          />
+          {animalFace("fox", { fill: f })}
           <path
             d="M-10.3 1 Q-6 0 -2 3 L0 10.5 Q-9 5.5 -10.3 1 Z M10.3 1 Q6 0 2 3 L0 10.5 Q9 5.5 10.3 1 Z"
             fill="#fff3e4"
@@ -132,7 +159,7 @@ function shapes(animal: Animal): React.ReactNode {
           <circle cx="7.8" cy="-7.8" r="3.8" fill={f} />
           <circle cx="-7.8" cy="-7.8" r="2" fill="#c9926a" />
           <circle cx="7.8" cy="-7.8" r="2" fill="#c9926a" />
-          <ellipse rx="10.5" ry="10" fill={f} />
+          {animalFace("bear", { fill: f })}
           <ellipse cy="5" rx="4.8" ry="3.6" fill="#d9b38c" />
           <ellipse cy="3.4" rx="1.9" ry="1.3" fill={NOSE} />
         </>
@@ -176,7 +203,7 @@ function shapes(animal: Animal): React.ReactNode {
             fill={PINK}
             transform="rotate(14 4.4 -10.2)"
           />
-          <ellipse rx="10" ry="9.6" fill={f} />
+          {animalFace("rabbit", { fill: f })}
           <circle cx="-6.8" cy="4.6" r="1.8" fill={PINK} opacity=".45" />
           <circle cx="6.8" cy="4.6" r="1.8" fill={PINK} opacity=".45" />
           <path d="M-1.3 3 H1.3 L0 4.3 Z" fill={PINK} />
@@ -188,7 +215,7 @@ function shapes(animal: Animal): React.ReactNode {
         <>
           <circle cx="-8" cy="-7.5" r="3.6" fill="#2a2a2e" />
           <circle cx="8" cy="-7.5" r="3.6" fill="#2a2a2e" />
-          <ellipse rx="10.5" ry="10" fill="#F6F5F2" />
+          {animalFace("panda", { fill: "#F6F5F2" })}
           <ellipse
             cx="-4.2"
             cy="1.2"
@@ -218,10 +245,7 @@ function shapes(animal: Animal): React.ReactNode {
           <circle cx="8.5" cy="-7" r="5.6" fill={f} />
           <circle cx="-8.5" cy="-7" r="3.6" fill={PINK} />
           <circle cx="8.5" cy="-7" r="3.6" fill={PINK} />
-          <path
-            d="M-9.5 -1 Q-9.5 -9 0 -9 Q9.5 -9 9.5 -1 Q9 6 0 10 Q-9 6 -9.5 -1 Z"
-            fill={f}
-          />
+          {animalFace("mouse", { fill: f })}
           <circle cy="5" r="1.4" fill={PINK} />
           <path
             d="M-3 5 L-11 3.5 M-3 6 L-11 7 M3 5 L11 3.5 M3 6 L11 7"
@@ -238,7 +262,7 @@ function shapes(animal: Animal): React.ReactNode {
         <>
           <path d="M-9.5 -4 L-10 -12 L-3.5 -8.5 Z" fill="#e48b9a" />
           <path d="M9.5 -4 L10 -12 L3.5 -8.5 Z" fill="#e48b9a" />
-          <ellipse rx="10.5" ry="9.8" fill={f} />
+          {animalFace("pig", { fill: f })}
           <ellipse cy="4" rx="3.6" ry="2.5" fill="#e27f90" />
           <ellipse cx="-1.2" cy="4" rx=".6" ry=".9" fill="#9c4152" />
           <ellipse cx="1.2" cy="4" rx=".6" ry=".9" fill="#9c4152" />
@@ -255,7 +279,7 @@ function shapes(animal: Animal): React.ReactNode {
             d="M-8 -4 L-7.4 -10 L-4 -8 Z M8 -4 L7.4 -10 L4 -8 Z"
             fill="#33333b"
           />
-          <ellipse rx="10.5" ry="9.8" fill={f} />
+          {animalFace("raccoon", { fill: f })}
           <path d="M-1.4 -8.5 Q0 -6 1.4 -8.5 L1 -3 H-1 Z" fill="#5e5e68" />
           <path
             d="M-10.3 -1 Q-6 -3 0 -0.5 Q6 -3 10.3 -1 L9.5 3 Q6 4.5 0 2.6 Q-6 4.5 -9.5 3 Z"
@@ -277,7 +301,7 @@ function shapes(animal: Animal): React.ReactNode {
         <>
           <path d="M-9.5 -3 L-10 -13 L-4.5 -8.5 Z" fill={f} />
           <path d="M9.5 -3 L10 -13 L4.5 -8.5 Z" fill={f} />
-          <ellipse rx="10.5" ry="10" fill={f} />
+          {animalFace("owl", { fill: f })}
           <path
             d="M-6 -7 Q-3 -9 0 -6 Q3 -9 6 -7"
             fill="none"
@@ -304,7 +328,7 @@ function shapes(animal: Animal): React.ReactNode {
           <circle cx="10" cy="-5" r="5.4" fill={f} />
           <circle cx="-10" cy="-5" r="3.4" fill="#eef0f3" />
           <circle cx="10" cy="-5" r="3.4" fill="#eef0f3" />
-          <ellipse rx="9.8" ry="9.6" fill={f} />
+          {animalFace("koala", { fill: f })}
           <ellipse cy="3.6" rx="2.4" ry="3" fill="#3a3a42" />
           <path
             d="M-1 1.6 Q-1.4 3 -.8 4"
@@ -319,7 +343,7 @@ function shapes(animal: Animal): React.ReactNode {
     case "penguin":
       return (
         <>
-          <ellipse rx="10.3" ry="10" fill="#2b2f38" />
+          {animalFace("penguin", { fill: "#2b2f38" })}
           <path
             d="M0 -3.5 Q-2 -7 -5.5 -5.5 Q-9.5 -3.5 -8.5 2.5 Q-7 8.5 0 9.5 Q7 8.5 8.5 2.5 Q9.5 -3.5 5.5 -5.5 Q2 -7 0 -3.5 Z"
             fill="white"
