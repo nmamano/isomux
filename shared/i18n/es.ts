@@ -1151,6 +1151,51 @@ Cosas que puedes hacer por él:
   "settings.invites.expired": "Caducada",
   "settings.invites.extend": "Ampliar",
   "settings.invites.bootstrap": "(inicial)",
+  "settings.sidebar.mail": "Correo",
+  "settings.mail.title": "Correo",
+  "settings.mail.intro":
+    "Isomux envía el correo de inicio de sesión con una cuenta de correo que ya tienes. Gmail con una contraseña de aplicación es lo más rápido de configurar.",
+  "settings.mail.provider": "Proveedor",
+  "settings.mail.providerOther": "Otro",
+  "settings.mail.gmailHint":
+    "Usa una contraseña de aplicación, no la de Google. Requiere la verificación en dos pasos: {link}",
+  "settings.mail.appPasswordHint":
+    "Usa una contraseña específica de aplicación, no la de la cuenta.",
+  "settings.mail.host": "Servidor SMTP",
+  "settings.mail.port": "Puerto",
+  "settings.mail.security": "Seguridad",
+  "settings.mail.tlsImplicit": "SSL/TLS",
+  "settings.mail.tlsStarttls": "STARTTLS",
+  "settings.mail.tlsNone": "Ninguna (solo un servidor en esta máquina)",
+  "settings.mail.user": "Dirección de correo",
+  "settings.mail.userName": "Nombre de usuario",
+  "settings.mail.password": "Contraseña",
+  "settings.mail.passwordKeep": "Guardada. Déjalo vacío para mantenerla",
+  "settings.mail.from": "Dirección del remitente",
+  "settings.mail.saved": "Guardado",
+  "settings.mail.test": "Enviar correo de prueba",
+  "settings.mail.testSent": "Correo de prueba enviado a {email}.",
+  "settings.mail.testConfirm":
+    "Correo enviado a {email}. Abre su enlace en este navegador para confirmar tu dirección.",
+  "settings.mail.turnOff": "Desactivar el correo",
+  "settings.mail.turnedOff": "El correo está desactivado.",
+  "settings.mail.lastError": "Último error, {when}: {message}",
+  "settings.mail.loadFailed": "No se pudo cargar la configuración del correo.",
+  "settings.mail.yourEmailHint":
+    "El correo de prueba va a tu correo de inicio de sesión.",
+  "settings.memberEmail.title": "Correo de inicio de sesión",
+  "settings.memberEmail.placeholder": "nombre@example.com",
+  "settings.memberEmail.confirmSend": "¿Enviar la confirmación a {email}?",
+  "settings.memberEmail.confirmSave": "¿Guardar {email}?",
+  "settings.memberEmail.sent": "Confirmación enviada a {email}.",
+  "settings.memberEmail.saved": "Guardado",
+  "settings.memberEmail.removed": "Eliminado",
+  "settings.memberEmail.none": "Sin correo",
+  "settings.memberEmail.confirmed": "Confirmado",
+  "settings.memberEmail.unconfirmed": "Sin confirmar",
+  "settings.memberEmail.sendAgain": "Volver a enviar la confirmación",
+  "settings.memberEmail.remove": "Eliminar",
+  "settings.memberEmail.loadFailed": "No se pudo cargar el correo.",
   "settings.invites.columnKind": "Tipo",
   "settings.linkKind.owner": "Enlace de inicio de sesión",
   "settings.linkKind.self": "Enlace de dispositivo",
@@ -1167,6 +1212,16 @@ Cosas que puedes hacer por él:
   "settings.sessionSource.email": "Enlace por correo",
   "settings.sessionSource.admin": "Comando en el servidor",
   "settings.sessionSource.claim": "Configuración de la oficina",
+  "mail.confirm.subject":
+    "Confirma tu correo de inicio de sesión para {office}",
+  "mail.confirm.body":
+    "{office} usará {address} para iniciar la sesión de {member}.\n\nPara confirmarlo, abre este enlace en un navegador donde tengas la sesión iniciada como {member}:\n{link}\n\nSi no esperabas este correo, ignóralo.",
+  "mail.notice.subject":
+    "Tu correo de inicio de sesión para {office} ha cambiado",
+  "mail.notice.body":
+    "{office} ya no usa esta dirección para iniciar la sesión de {member}.\n\nSi no lo esperabas, avisa a un propietario de {office}.",
+  "mail.test.subject": "Correo de prueba de {office}",
+  "mail.test.body": "{office} puede enviar correos.",
   "settings.sessions.currentSession": "Sesión actual",
   "settings.sessions.currentSessionHint":
     "Usa Cerrar sesión al final de la barra lateral para terminar tu sesión actual.",
@@ -4985,6 +5040,15 @@ Cosas que puedes hacer por él:
   "preAuth.inviteError.generic": "Esta invitación ya no es válida.",
   "preAuth.inviteError.askOwner":
     "Pedir al propietario que la vuelva a activar",
+  "preAuth.confirmEmail.heading": "Confirma tu correo de inicio de sesión",
+  "preAuth.confirmEmail.body":
+    "Confirma {address} como correo de inicio de sesión de {member}.",
+  "preAuth.confirmEmail.button": "Confirmar",
+  "preAuth.confirmEmail.signInFirst":
+    "Primero inicia sesión como {member} en este navegador y luego vuelve a abrir este enlace.",
+  "preAuth.confirmEmail.doneHeading": "Correo confirmado",
+  "preAuth.confirmEmail.done":
+    "{address} ya es el correo de inicio de sesión de {member}.",
   "preAuth.inviteRenewal.heading": "Solicitud enviada",
   "preAuth.inviteRenewal.sent":
     "El propietario ha recibido tu solicitud. Cuando vuelva a activar la invitación, abre el mismo enlace otra vez.",

@@ -136,6 +136,7 @@ it("the routes every pack lets a member call are their own pages", () => {
       "invites.list",
       "invites.mintSelf",
       "invites.revoke",
+      "memberEmail.get",
       "prefs.update",
       "sessions.list",
       "sessions.revoke",

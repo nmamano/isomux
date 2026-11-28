@@ -3,6 +3,7 @@
 // removed members (list, restore, purge). Moved out of buildExecutorDeps in
 // server/isomux-office.ts, which registers them and keeps their
 // userDeleteNotSelfOwner and userDeleteNotLastOwner preconditions.
+import { removeMemberEmail } from "./mail/member-emails.ts";
 import { hasMemberOsUser, memberOsUserState } from "./member-os-users.ts";
 import {
   memberOsUserView,
@@ -1052,6 +1053,13 @@ export function createUsersRoutes(
         if (!refusal) {
           await evictSessionsForUserId(target.id);
           if ((await revokeInvitesForUser(target)) > 0) emitInvitesList();
+          // A removed member keeps no sign-in email: it is free for another
+          // member, and a restored member comes back without one.
+          try {
+            removeMemberEmail(target.id);
+          } catch {
+            console.error("[users] a removed member's email was not cleared");
+          }
         }
       }
       announceAppAudienceChanges(appAudienceBefore);

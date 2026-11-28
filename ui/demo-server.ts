@@ -1,4 +1,5 @@
 import type { AuditEntry } from "../shared/audit.ts";
+import { normalizeEmail } from "../shared/member-email.ts";
 import { skillFileProblem } from "../shared/skill-validation.ts";
 import { nextScheduledFire } from "../shared/schedule-next-fire.ts";
 import {
@@ -38,6 +39,8 @@ import type {
   MemberVoiceReq,
   MemberVoiceRes,
   PagerSettingsReq,
+  MailSettingsReq,
+  MailSettingsWire,
   PagerSettingsRes,
   TuckedRoomsReq,
   PinnedReq,
@@ -2479,6 +2482,20 @@ const DEMO_USERS_SEED: { name: string; role: UserRole }[] = [
 const CURRENT_SESSION_PREFIX = "a1b2c3d4";
 let activeSessionsList: SessionWire[] = [];
 let invitesListSeed: InviteWire[] = [];
+// Task 3be8a01f: the demo's member emails (by lowercase name) and mail account.
+const demoMemberEmails = new Map<string, string>();
+const DEMO_MAIL_OFF: MailSettingsWire = {
+  configured: false,
+  host: null,
+  port: null,
+  tls: null,
+  user: null,
+  from: null,
+  preset: null,
+  passwordSet: false,
+  lastError: null,
+};
+let demoMailSettings: MailSettingsWire = { ...DEMO_MAIL_OFF };
 // The chat choices a body carries: true stores the field; false removes it,
 // as server/users.ts does. A key the body leaves out stays as it was.
 function setChatChoices(record: UserRecord, body: unknown): void {
@@ -2592,6 +2609,8 @@ function seedUsers() {
     },
   ];
   invitesListSeed = [];
+  demoMemberEmails.clear();
+  demoMailSettings = { ...DEMO_MAIL_OFF };
 }
 
 // Track pending reply timeouts per agent to avoid flickering on rapid sends
@@ -4371,6 +4390,58 @@ export async function demoApi(
       }
     }
     return { ...demoPagerSettings };
+  }
+  // memberEmail.* and mailSettings.* (task 3be8a01f): round-trip in memory.
+  // The demo sends no mail: a save of a signed-in member's address reports
+  // a confirmation as sent and stays unconfirmed.
+  const memberEmailMatch = pathname.match(/^\/api\/users\/([^/]+)\/email$/);
+  if (memberEmailMatch) {
+    const key = decodeURIComponent(memberEmailMatch[1]).toLowerCase();
+    if (!users.has(key)) throw new ApiError(404, "not_found", "");
+    if (method === "PUT") {
+      const raw = (body as { email?: unknown } | undefined)?.email;
+      const email = normalizeEmail(typeof raw === "string" ? raw : "");
+      if (!email)
+        throw new ApiError(422, "invalid_email", "Enter one email address.");
+      demoMemberEmails.set(key, email);
+      return {
+        email,
+        confirmed: false,
+        mailed: users.get(key)?.pendingSignIn ? "none" : "confirm",
+      };
+    }
+    if (method === "DELETE") {
+      demoMemberEmails.delete(key);
+      return undefined;
+    }
+    return { email: demoMemberEmails.get(key) ?? null, confirmed: false };
+  }
+  if (pathname === "/api/mail-settings/test") {
+    const me = sessionContext?.username.toLowerCase() ?? "";
+    const email = demoMemberEmails.get(me);
+    if (!email)
+      throw new ApiError(409, "no_email", "Set your own email first.");
+    return { sentTo: email, confirm: true };
+  }
+  if (pathname === "/api/mail-settings") {
+    if (method === "PUT") {
+      const b = (body ?? {}) as MailSettingsReq;
+      demoMailSettings = {
+        configured: true,
+        host: b.host,
+        port: b.port,
+        tls: b.tls,
+        user: b.user,
+        from: b.from,
+        preset: b.preset ?? null,
+        passwordSet: !!b.password || demoMailSettings.passwordSet,
+        lastError: null,
+      };
+    } else if (method === "DELETE") {
+      demoMailSettings = { ...DEMO_MAIL_OFF };
+      return undefined;
+    }
+    return { ...demoMailSettings };
   }
   // memberVoice.* - a member's voice choices, which an owner sets too (task
   // 7a3b4114). They round-trip on the user record, as prefs.update does.

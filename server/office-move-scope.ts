@@ -108,6 +108,7 @@ export const MOVE_CARRIED_UNITS = [
   "engine-sessions",
   "office-environment",
   "secret-store",
+  "mail-account",
   "removed-members",
   "mcp-server-registrations",
   "codex-shell-snapshots",

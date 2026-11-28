@@ -249,6 +249,12 @@ import type {
   IntegrationChangesRes,
   PagerSettingsRes,
   PagerTestRes,
+  MemberEmailRes,
+  MemberEmailReq,
+  MemberEmailSetRes,
+  MailSettingsWire,
+  MailSettingsReq,
+  MailTestRes,
   PushDevice,
   PushDeviceReq,
   PushDevicesRes,
@@ -2817,6 +2823,70 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: cap("integration:manage", integrationSelfOrOwner),
     tokenArea: { area: "pager", level: "write" },
     emits: [],
+  }),
+
+  // A member's sign-in email (task 3be8a01f). invite:manage, as minting a
+  // sign-in link: browser sessions only, so no agent, app or API token can
+  // point a member's sign-in at an address it reads. The member reads their
+  // own; only an office owner sets or removes one.
+  defineRoute<void, MemberEmailRes>({
+    opId: "memberEmail.get",
+    method: "GET",
+    path: "/api/users/:username/email",
+    auth: cap("invite:manage", selfOrOwner),
+    // A member with a pack still reads their own address.
+    tokenArea: "always",
+    emits: [],
+  }),
+  defineRoute<MemberEmailReq, MemberEmailSetRes>({
+    opId: "memberEmail.set",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "PUT",
+    path: "/api/users/:username/email",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "memberEmail.remove",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "DELETE",
+    path: "/api/users/:username/email",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
+  }),
+  // The office's mail account (task 3be8a01f). Human-only like the member
+  // email: an agent that could point the office's mail at a server it runs
+  // could read every sign-in link. Responses mask the password.
+  defineRoute<void, MailSettingsWire>({
+    opId: "mailSettings.get",
+    method: "GET",
+    path: "/api/mail-settings",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<MailSettingsReq, MailSettingsWire>({
+    opId: "mailSettings.set",
+    audit: { owner: "executor", targets: () => [] },
+    method: "PUT",
+    path: "/api/mail-settings",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "mailSettings.remove",
+    audit: { owner: "executor", targets: () => [] },
+    method: "DELETE",
+    path: "/api/mail-settings",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<void, MailTestRes>({
+    opId: "mailSettings.test",
+    audit: { owner: "executor", targets: () => [] },
+    method: "POST",
+    path: "/api/mail-settings/test",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
   }),
 
   // The devices where the member turned on notifications for their pages

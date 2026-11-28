@@ -300,6 +300,9 @@ import { askHandlers } from "./routes/handlers/asks.ts";
 import { deniedCommandRunHandlers } from "./routes/handlers/denied-command-runs.ts";
 import { officeAskHistory } from "./ask-history.ts";
 import { pagerSettingsHandlers } from "./routes/handlers/pager-settings.ts";
+import { memberEmailHandlers } from "./routes/handlers/member-email.ts";
+import { setOnMailFailureStreak } from "./mail/mail-send.ts";
+import { openMailFailurePage } from "./mail/mail-failure-page.ts";
 import { integrationChangesHandlers } from "./routes/handlers/integration-changes.ts";
 import { voiceHandlers } from "./routes/handlers/voice.ts";
 import { whatsappHandlers } from "./routes/handlers/whatsapp.ts";
@@ -1259,6 +1262,9 @@ function registerBootHooks(): void {
   setInviteSeatGate(() => enterpriseSeats);
   setInviteRenewalRequest((rawToken) =>
     requestSignInLinkRenewal(askStore, rawToken),
+  );
+  setOnMailFailureStreak((lastError) =>
+    openMailFailurePage(askStore, lastError),
   );
   setOnOwnerCreated(async ({ username }) => {
     takeOwnerClaimedInThisProcess();
@@ -4457,6 +4463,15 @@ function buildExecutorDeps(
   );
 
   register(
+    memberEmailHandlers({
+      userIdForUsername: (username) =>
+        buildLiveGuardDeps().userIdForUsername(username),
+      officeName: () => agentManager.getOfficeSettings().name,
+      invitesChanged: () => emitInvitesList(),
+    }),
+  );
+
+  register(
     pagerSettingsHandlers({
       settings: pagerSettings,
       userIdForUsername: (username) =>
@@ -7524,6 +7539,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   setOnOwnerCreated(async () => {});
   setInviteSeatGate(null);
   setInviteRenewalRequest(null);
+  setOnMailFailureStreak(() => {});
   setAppOwnerAgentResolver(() => null);
   seedWelcomeAgentsForFirstOwner = null;
   stopFallbackRepick();

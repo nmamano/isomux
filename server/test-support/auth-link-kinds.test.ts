@@ -40,6 +40,11 @@ import {
   ADMIN_CLI_CREATED_BY,
 } from "../auth.ts";
 import { createMember, getUserByName } from "../users.ts";
+import {
+  addressHash,
+  getMemberEmail,
+  setMemberEmail,
+} from "../mail/member-emails.ts";
 import type { InviteKind, SessionSource } from "../../shared/types.ts";
 
 const KINDS: readonly InviteKind[] = ["owner", "self", "email", "confirm"];
@@ -68,9 +73,20 @@ async function mint(
     kind,
     createdBy: opts.createdBy === undefined ? "Morgan" : opts.createdBy,
     ttlMs: opts.ttlMs ?? INVITE_TTL_MS,
+    ...(kind === "confirm" ? { addressHash: confirmableHash(userId) } : {}),
   });
   if (!m.ok) throw new Error(`mint failed: ${m.code} ${m.error}`);
   return { rawToken: m.rawToken, prefix: m.invite.tokenPrefix };
+}
+
+// A confirm link is live only while the member holds the address it was sent
+// to (part 2: a dead confirm link peeks as not_found), so a confirm row here
+// is minted for an address the member holds.
+function confirmableHash(userId: string): string {
+  const email = getMemberEmail(userId)?.email ?? `${userId}@example.com`;
+  const set = setMemberEmail(userId, email);
+  if (!set.ok) throw new Error(`email: ${set.error}`);
+  return addressHash(email);
 }
 
 // Write a row straight into invites.json, as an older office (no `kind`) or a

@@ -20,6 +20,11 @@ import type {
   SessionContext,
 } from "../shared/types.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
+import {
+  addressHash,
+  confirmMemberEmail,
+  getMemberEmail,
+} from "./mail/member-emails.ts";
 import { isRemovedMemberName } from "./removed-members.ts";
 import { discardSetupKey } from "./setup-key.ts";
 import { officeIdFile, readOrCreateOfficeId } from "./office-id.ts";
@@ -60,6 +65,10 @@ interface StoredInvite {
   tokenPrefix: string; // first 8 chars of the raw base64url token, kept clear for UI
   // What the link is for; a mint replaces only the member's rows of its kind.
   kind: InviteKind;
+  // confirm (and, later, email) rows: sha256 of the address the link was
+  // mailed to (server/mail/member-emails.ts addressHash). The link confirms
+  // only while the member still holds that exact address.
+  addressHash?: string;
   // The member a sign-in link signs in as. Rename-proof: accept resolves the
   // current name from this id. Absent only on legacy new-member and bootstrap
   // rows; loadInvitesFromDisk binds the other legacy rows at boot.
@@ -489,6 +498,7 @@ export interface MintOptions {
   userId: string;
   // Required, so every caller states which of the member's links it replaces.
   kind: InviteKind;
+  addressHash?: string;
   createdBy: string | null;
   // Acceptance window. Server-side only, never taken from a client wire:
   // INVITE_TTL_MS for owner-issued links, SELF_INVITE_TTL_MS for self-invites,
@@ -550,6 +560,7 @@ export async function mintInvite(
       tokenHash: hash,
       tokenPrefix: prefix,
       kind: opts.kind,
+      ...(opts.addressHash ? { addressHash: opts.addressHash } : {}),
       userId: user.id,
       username: user.name,
       role: user.role,
@@ -601,6 +612,8 @@ export interface InvitePeek {
   firstSignIn?: true;
   label?: string;
   needsName: boolean; // true for bootstrap or otherwise null-username invites
+  // A confirm row: the page confirms this address, signs no one in.
+  confirm?: { address: string };
   username: string | null;
   role: UserRole;
   bootstrap: boolean;
@@ -624,7 +637,10 @@ export function peekInvite(
   if (invite.bootstrap && hasOwner()) return { error: "owner_exists" };
   const target = inviteTarget(invite);
   if (target === "gone") return { error: "not_found" };
+  const confirm = invite.kind === "confirm" ? confirmAddressOf(invite) : null;
+  if (invite.kind === "confirm" && !confirm) return { error: "not_found" };
   return {
+    ...(confirm ? { confirm } : {}),
     ...(invite.language ? { language: invite.language } : {}),
     ...(invite.newUser ? { newUser: true as const } : {}),
     ...(target?.pendingSignIn ? { firstSignIn: true as const } : {}),
@@ -859,6 +875,8 @@ export async function acceptInvite(
       return { ok: false, error: "not_found" };
     if (invite.consumed) return { ok: false, error: "consumed" };
     if (invite.expiresAt < Date.now()) return { ok: false, error: "expired" };
+    // A confirm link signs no one in (confirmEmailInvite is its only use).
+    if (invite.kind === "confirm") return { ok: false, error: "not_found" };
 
     // Bootstrap invites are stale the moment an owner exists. Rechecked
     // under the mutex so concurrent acceptances serialize: if a sibling
@@ -1065,6 +1083,105 @@ export async function acceptInvite(
       isBootstrap: invite.bootstrap,
       inviteNeedsName: invite.username === null,
     };
+  });
+}
+
+// The address a confirm row confirms, while the member still holds the
+// address it was mailed to; null otherwise.
+function confirmAddressOf(invite: StoredInvite): { address: string } | null {
+  if (!invite.userId || !invite.addressHash) return null;
+  const current = getMemberEmail(invite.userId);
+  if (!current || addressHash(current.email) !== invite.addressHash)
+    return null;
+  return { address: current.email };
+}
+
+// Remove the member's unused rows of these kinds (a change or removal of
+// their email kills its confirm and email links). Returns how many went.
+export async function revokeInvitesOfKinds(
+  userId: string,
+  kinds: readonly InviteKind[],
+): Promise<number> {
+  return mutate(() => {
+    ensureLoaded();
+    const keys: string[] = [];
+    for (const [k, v] of invites!)
+      if (!v.consumed && v.userId === userId && kinds.includes(v.kind))
+        keys.push(k);
+    if (keys.length > 0) removeInvites(keys);
+    return keys.length;
+  });
+}
+
+// POST /auth/accept on a confirm row (task 3be8a01f): never makes a session.
+// Confirms the member's address when the browser is signed in as that member
+// (sessionUserId) and the member still holds the address the link went to.
+export type ConfirmEmailResult =
+  | { ok: true; userId: string }
+  | {
+      ok: false;
+      error:
+        | "not_found"
+        | "consumed"
+        | "expired"
+        | "not_signed_in"
+        | "wrong_member"
+        | "address_changed";
+    };
+export async function confirmEmailInvite(
+  rawToken: string,
+  sessionUserId: string | null,
+): Promise<ConfirmEmailResult> {
+  return mutate((): ConfirmEmailResult => {
+    ensureLoaded();
+    if (!rawToken) return { ok: false, error: "not_found" };
+    const hash = hashOf(rawToken);
+    const invite = invites!.get(hash);
+    if (
+      !invite ||
+      !safeHashEq(invite.tokenHash, hash) ||
+      invite.kind !== "confirm" ||
+      !invite.userId ||
+      !invite.addressHash
+    )
+      return { ok: false, error: "not_found" };
+    if (invite.consumed) return { ok: false, error: "consumed" };
+    if (invite.expiresAt < Date.now()) return { ok: false, error: "expired" };
+    if (!getUserById(invite.userId)) return { ok: false, error: "not_found" };
+    if (!sessionUserId) return { ok: false, error: "not_signed_in" };
+    if (sessionUserId !== invite.userId)
+      return { ok: false, error: "wrong_member" };
+    if (!confirmAddressOf(invite))
+      return { ok: false, error: "address_changed" };
+    // Spend the link first (fail closed), then confirm; a failed confirm
+    // gives the link back.
+    const now = Date.now();
+    invite.consumed = true;
+    invite.consumedAt = now;
+    try {
+      persistInvites();
+    } catch (err) {
+      invite.consumed = false;
+      invite.consumedAt = null;
+      throw err;
+    }
+    let confirmed = false;
+    try {
+      confirmed = confirmMemberEmail(invite.userId, invite.addressHash);
+    } finally {
+      if (!confirmed) {
+        invite.consumed = false;
+        invite.consumedAt = null;
+        persistInvites();
+      }
+    }
+    if (!confirmed) return { ok: false, error: "address_changed" };
+    try {
+      onInviteConsumedHook();
+    } catch (err) {
+      console.error("[auth] onInviteConsumedHook threw:", err);
+    }
+    return { ok: true, userId: invite.userId };
   });
 }
 

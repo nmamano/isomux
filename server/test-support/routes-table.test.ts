@@ -1893,6 +1893,15 @@ const SPEC_ROUTE_CONTRACT: Record<
     emits: ["invites_list"],
   },
   "invites.list": { caps: ["invite:manage"], emits: [] },
+  // Member sign-in email and the office's mail account (task 3be8a01f):
+  // invite:manage, so no agent, app or API token reaches them.
+  "memberEmail.get": { caps: ["invite:manage"], emits: [] },
+  "memberEmail.set": { caps: ["invite:manage"], emits: ["invites_list"] },
+  "memberEmail.remove": { caps: ["invite:manage"], emits: ["invites_list"] },
+  "mailSettings.get": { caps: ["invite:manage"], emits: [] },
+  "mailSettings.set": { caps: ["invite:manage"], emits: [] },
+  "mailSettings.remove": { caps: ["invite:manage"], emits: [] },
+  "mailSettings.test": { caps: ["invite:manage"], emits: ["invites_list"] },
   "invites.extend": { caps: ["invite:manage"], emits: ["invites_list"] },
   "invites.revoke": {
     caps: ["invite:manage"],

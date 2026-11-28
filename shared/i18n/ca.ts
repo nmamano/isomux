@@ -1147,6 +1147,52 @@ Coses que pots fer per ell:
   "settings.invites.expired": "Caducada",
   "settings.invites.extend": "Allarga",
   "settings.invites.bootstrap": "(inicial)",
+  "settings.sidebar.mail": "Correu",
+  "settings.mail.title": "Correu",
+  "settings.mail.intro":
+    "Isomux envia el correu d'inici de sessió amb un compte de correu que ja tens. Gmail amb una contrasenya d'aplicació és el més ràpid de configurar.",
+  "settings.mail.provider": "Proveïdor",
+  "settings.mail.providerOther": "Un altre",
+  "settings.mail.gmailHint":
+    "Fes servir una contrasenya d'aplicació, no la de Google. Cal la verificació en dos passos: {link}",
+  "settings.mail.appPasswordHint":
+    "Fes servir una contrasenya específica d'aplicació, no la del compte.",
+  "settings.mail.host": "Servidor SMTP",
+  "settings.mail.port": "Port",
+  "settings.mail.security": "Seguretat",
+  "settings.mail.tlsImplicit": "SSL/TLS",
+  "settings.mail.tlsStarttls": "STARTTLS",
+  "settings.mail.tlsNone": "Cap (només un servidor en aquesta màquina)",
+  "settings.mail.user": "Adreça de correu",
+  "settings.mail.userName": "Nom d'usuari",
+  "settings.mail.password": "Contrasenya",
+  "settings.mail.passwordKeep": "Desada. Deixa-ho buit per mantenir-la",
+  "settings.mail.from": "Adreça del remitent",
+  "settings.mail.saved": "Desat",
+  "settings.mail.test": "Envia un correu de prova",
+  "settings.mail.testSent": "Correu de prova enviat a {email}.",
+  "settings.mail.testConfirm":
+    "Correu enviat a {email}. Obre'n l'enllaç en aquest navegador per confirmar la teva adreça.",
+  "settings.mail.turnOff": "Desactiva el correu",
+  "settings.mail.turnedOff": "El correu està desactivat.",
+  "settings.mail.lastError": "Últim error, {when}: {message}",
+  "settings.mail.loadFailed":
+    "No s'ha pogut carregar la configuració del correu.",
+  "settings.mail.yourEmailHint":
+    "El correu de prova va al teu correu d'inici de sessió.",
+  "settings.memberEmail.title": "Correu d'inici de sessió",
+  "settings.memberEmail.placeholder": "nom@example.com",
+  "settings.memberEmail.confirmSend": "Enviar la confirmació a {email}?",
+  "settings.memberEmail.confirmSave": "Desar {email}?",
+  "settings.memberEmail.sent": "Confirmació enviada a {email}.",
+  "settings.memberEmail.saved": "Desat",
+  "settings.memberEmail.removed": "Eliminat",
+  "settings.memberEmail.none": "Sense correu",
+  "settings.memberEmail.confirmed": "Confirmat",
+  "settings.memberEmail.unconfirmed": "No confirmat",
+  "settings.memberEmail.sendAgain": "Torna a enviar la confirmació",
+  "settings.memberEmail.remove": "Elimina",
+  "settings.memberEmail.loadFailed": "No s'ha pogut carregar el correu.",
   "settings.invites.columnKind": "Tipus",
   "settings.linkKind.owner": "Enllaç d'inici de sessió",
   "settings.linkKind.self": "Enllaç de dispositiu",
@@ -1163,6 +1209,16 @@ Coses que pots fer per ell:
   "settings.sessionSource.email": "Enllaç per correu",
   "settings.sessionSource.admin": "Ordre al servidor",
   "settings.sessionSource.claim": "Configuració de l'oficina",
+  "mail.confirm.subject":
+    "Confirma el teu correu d'inici de sessió per a {office}",
+  "mail.confirm.body":
+    "{office} farà servir {address} per iniciar la sessió de {member}.\n\nPer confirmar-ho, obre aquest enllaç en un navegador on tinguis la sessió iniciada com a {member}:\n{link}\n\nSi no esperaves aquest correu, ignora'l.",
+  "mail.notice.subject":
+    "El teu correu d'inici de sessió per a {office} ha canviat",
+  "mail.notice.body":
+    "{office} ja no fa servir aquesta adreça per iniciar la sessió de {member}.\n\nSi no t'ho esperaves, avisa un propietari de {office}.",
+  "mail.test.subject": "Correu de prova de {office}",
+  "mail.test.body": "{office} pot enviar correus.",
   "settings.sessions.currentSession": "Sessió actual",
   "settings.sessions.currentSessionHint":
     "Fes servir Tanca la sessió al final de la barra lateral per acabar la teva sessió actual.",
@@ -4988,6 +5044,15 @@ Coses que pots fer per ell:
     "Aquesta oficina ara no pot afegir membres. Demana-ho a un propietari de l'oficina.",
   "preAuth.inviteError.generic": "Aquesta invitació ja no és vàlida.",
   "preAuth.inviteError.askOwner": "Demana al propietari que la torni a activar",
+  "preAuth.confirmEmail.heading": "Confirma el teu correu d'inici de sessió",
+  "preAuth.confirmEmail.body":
+    "Confirma {address} com a correu d'inici de sessió de {member}.",
+  "preAuth.confirmEmail.button": "Confirma",
+  "preAuth.confirmEmail.signInFirst":
+    "Primer inicia la sessió com a {member} en aquest navegador i després torna a obrir aquest enllaç.",
+  "preAuth.confirmEmail.doneHeading": "Correu confirmat",
+  "preAuth.confirmEmail.done":
+    "{address} ja és el correu d'inici de sessió de {member}.",
   "preAuth.inviteRenewal.heading": "Sol·licitud enviada",
   "preAuth.inviteRenewal.sent":
     "El propietari ha rebut la teva sol·licitud. Quan torni a activar la invitació, obre el mateix enllaç un altre cop.",

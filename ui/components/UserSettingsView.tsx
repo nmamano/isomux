@@ -86,6 +86,8 @@ import { ExternalAccessPane } from "./ExternalAccessPane.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { useLeaveGuard } from "../page-leave-guard.ts";
 import { InvitesPane, PendingMemberSignInLink } from "./InvitesPane.tsx";
+import { MailSettingsPane } from "./MailSettingsPane.tsx";
+import { MemberEmailSection } from "./MemberEmailSection.tsx";
 import { SessionsPane } from "./SessionsPane.tsx";
 import { MyDevicesPane, NewDevicePane } from "./MyDevicesPane.tsx";
 import { ChatChoiceBox, PreferencesPane } from "./PreferencesPane.tsx";
@@ -164,6 +166,7 @@ export type SettingsSection =
   | "usage"
   | "access"
   | "invites"
+  | "mail"
   | "sessions"
   | "prefs"
   | "signInLinks"
@@ -659,6 +662,7 @@ export function UserSettingsView({
                 ? [
                     sectionRow("access", t("settings.sidebar.access")),
                     sectionRow("invites", t("settings.sidebar.invites")),
+                    sectionRow("mail", t("settings.sidebar.mail")),
                   ]
                 : []),
               // The Enterprise Contract box, owners only and never on Hosted.
@@ -1304,6 +1308,8 @@ export function UserSettingsView({
         >
           {selection.section === "invites" && isOwner ? (
             <InvitesPane />
+          ) : selection.section === "mail" && isOwner ? (
+            <MailSettingsPane />
           ) : selection.section === "sessions" && isOwner ? (
             <SessionsPane />
           ) : selection.section === "signInLinks" && sessionContext ? (
@@ -2367,6 +2373,14 @@ function UserEditPanel({
       <>
         {isOwner && !creating && !isMe && (
           <PendingMemberSignInLink user={user} />
+        )}
+        {isOwner && !creating && !isMe && (
+          <MemberEmailSection
+            key={`email:${user.name}`}
+            username={user.name}
+            canEdit
+            pendingSignIn={!!user.pendingSignIn}
+          />
         )}
         {isOwner && !isMe && !creating && (
           <MemberApiTokens key={`tokens:${user.name}`} username={user.name} />

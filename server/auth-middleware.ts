@@ -9,6 +9,7 @@ import {
   browserSessionDiagnostic,
   buildPublicOrigin,
   claimOwnership,
+  confirmEmailInvite,
   clearCookieHeaders,
   emitBrowserSessionDiagnostic,
   logoutBySessionHash,
@@ -504,6 +505,8 @@ export function handleInvitePeek(
     }
     return renderInviteError(i18n, peek.error, officeName, token);
   }
+  if (peek.confirm)
+    return renderConfirmEmailPage(i18n, req, token, peek, officeName);
   const conflict = inviteIdentityConflict(req, peek, null, onBox);
   if (conflict) return renderInviteIdentityConflict(i18n, conflict, officeName);
   return new Response(
@@ -589,6 +592,10 @@ export async function handleAccept(
       peek.language;
     if (selected) i18n = translatorForLanguage(selected);
   }
+  // A confirm link (task 3be8a01f) signs no one in: it confirms the address
+  // in a browser already signed in as its member.
+  if (!("error" in peek) && peek.confirm)
+    return handleConfirmEmailAccept(req, i18n, token, peek, officeName);
   // This is an allow-list: a live browser session may accept only for the
   // same stable user. A missing target record therefore refuses rather than
   // making two unresolved values look equal. Peek errors stay on the existing
@@ -688,6 +695,117 @@ export async function handleAccept(
       ...securityHeaders(),
     },
   });
+}
+
+// The browser's live session user, or null when signed out.
+function sessionUserOf(
+  req: Request,
+): { userId: string; username: string } | null {
+  const session = validateSession(readSessionCookie(req));
+  return session
+    ? { userId: session.userId, username: session.username }
+    : null;
+}
+
+function htmlResponse(body: string, status = 200): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      ...securityHeaders(),
+    },
+  });
+}
+
+// GET /i/<token> on a confirm row: what it confirms, and a button only in a
+// browser signed in as the member. Nothing is spent here.
+function renderConfirmEmailPage(
+  i18n: Translator,
+  req: Request,
+  token: string,
+  peek: InvitePeek,
+  officeName: string | null,
+  error?: string,
+): Response {
+  const { t } = i18n;
+  const member = peek.username ?? "";
+  const address = peek.confirm?.address ?? "";
+  const viewer = sessionUserOf(req);
+  if (viewer && viewer.username !== member)
+    return renderInviteIdentityConflict(
+      i18n,
+      { current: viewer.username, invitee: member },
+      officeName,
+    );
+  const action = viewer
+    ? `<form method="POST" action="/auth/accept">
+        <input type="hidden" name="token" value="${escapeAttr(token)}" />
+        <button type="submit" autofocus>${escapeHtml(t("preAuth.confirmEmail.button"))}</button>
+      </form>`
+    : `<p>${escapeHtml(t("preAuth.confirmEmail.signInFirst", { member }))}</p>`;
+  return htmlResponse(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("common.titleInvite")),
+      `
+      <div class="login-bg" aria-hidden="true"></div>
+      <main class="card">
+        <h1>${escapeHtml(t("preAuth.confirmEmail.heading"))}</h1>
+        <p>${escapeHtml(t("preAuth.confirmEmail.body", { address, member }))}</p>
+        ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+        ${action}
+      </main>
+      `,
+      undefined,
+      PREAUTH_EXTRA_CSS,
+    ),
+    error ? 409 : 200,
+  );
+}
+
+// POST /auth/accept on a confirm row: confirms only for the member's own
+// browser; never sets a cookie.
+async function handleConfirmEmailAccept(
+  req: Request,
+  i18n: Translator,
+  token: string,
+  peek: InvitePeek,
+  officeName: string | null,
+): Promise<Response> {
+  const viewer = sessionUserOf(req);
+  const result = await confirmEmailInvite(token, viewer?.userId ?? null);
+  if (result.ok) {
+    recordAudit({
+      actor: { kind: "setup", id: result.userId, name: viewer!.username },
+      operation: "auth.confirmEmail",
+      targets: [result.userId],
+      fields: [],
+    });
+    const { t } = i18n;
+    return htmlResponse(
+      baseHtml(
+        i18n.language,
+        authPageTitle(officeName, t("common.titleInvite")),
+        `
+        <div class="login-bg" aria-hidden="true"></div>
+        <main class="card">
+          <h1>${escapeHtml(t("preAuth.confirmEmail.doneHeading"))}</h1>
+          <p>${escapeHtml(t("preAuth.confirmEmail.done", { address: peek.confirm?.address ?? "", member: peek.username ?? "" }))}</p>
+          <p><a href="/">${t("common.returnToOffice")}</a></p>
+        </main>
+        `,
+        undefined,
+        PREAUTH_EXTRA_CSS,
+      ),
+    );
+  }
+  if (result.error === "not_signed_in" || result.error === "wrong_member")
+    return renderConfirmEmailPage(i18n, req, token, peek, officeName);
+  return renderInviteError(
+    i18n,
+    result.error === "address_changed" ? "not_found" : result.error,
+    officeName,
+  );
 }
 
 function inviteIdentityConflict(

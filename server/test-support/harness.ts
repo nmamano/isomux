@@ -52,6 +52,9 @@ import { _testResetAppHostDomain } from "../app-domain.ts";
 import { _testResetAppAuth } from "../app-auth.ts";
 import { _resetSetupKeyForTests, setupKeyFile } from "../setup-key.ts";
 import { _testResetApiTokens } from "../api-tokens.ts";
+import { _testResetMemberEmails } from "../mail/member-emails.ts";
+import { _testResetMailSettings } from "../mail/mail-settings.ts";
+import { _testResetMailSend } from "../mail/mail-send.ts";
 import { registerProductionCronjobManagerForModuleReads } from "../cronjob-manager.ts";
 import type { UserRole } from "../../shared/types.ts";
 
@@ -246,6 +249,11 @@ async function bootTestServer(
     _testResetTokens();
     _testResetApiTokens();
     _testResetSkillUsage();
+    // The member emails are read again from disk; the mail send's test
+    // transport, last error and failure count live in the office process.
+    _testResetMemberEmails();
+    _testResetMailSettings();
+    _testResetMailSend();
     // App-message rate limits live in memory and reset when isomux restarts, so
     // a boot - INCLUDING a no-wipe restart(), which models exactly that - has to
     // clear them. Skipping it on restart would make the harness carry a budget

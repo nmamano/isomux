@@ -95,6 +95,16 @@ export const BACKUP_EXCLUSIONS: readonly BackupExclusion[] = [
     id: "secret-store",
     archivePatterns: (root) => rootedDirectory(root, "secrets"),
   },
+  // The office's mail account, with its SMTP password (task 3be8a01f). The
+  // members' sign-in emails beside it are office data and stay in the backup.
+  // After a restore, an owner enters the mail password again.
+  {
+    id: "mail-account",
+    archivePatterns: (root) => [
+      `${root}/mail/settings.json`,
+      `${root}/mail/settings.json.tmp`,
+    ],
+  },
   // A removed member's kept variables and connection shapes (task 321e7b8e).
   {
     id: "removed-members",

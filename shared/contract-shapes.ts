@@ -2719,3 +2719,49 @@ export interface TerminalRecordingSummaryWire {
 export interface TerminalRecordingsListRes {
   items: TerminalRecordingSummaryWire[];
 }
+
+// Member sign-in email (task 3be8a01f). Human-only routes (invite:manage).
+// GET /api/users/:username/email - the member or an office owner.
+export interface MemberEmailRes {
+  email: string | null;
+  confirmed: boolean;
+}
+// PUT /api/users/:username/email - an office owner.
+export interface MemberEmailReq {
+  email: string;
+}
+export interface MemberEmailSetRes extends MemberEmailRes {
+  // "confirm": a confirm link went to the address. "none": no mail (a member
+  // who never signed in, or the same confirmed address again).
+  mailed: "confirm" | "none";
+}
+
+// The office's mail account (task 3be8a01f): GET/PUT/DELETE /api/mail-settings.
+export type MailTls = "implicit" | "starttls" | "none";
+export interface MailSettingsWire {
+  configured: boolean;
+  host: string | null;
+  port: number | null;
+  tls: MailTls | null;
+  user: string | null;
+  from: string | null;
+  preset: string | null;
+  passwordSet: boolean;
+  lastError: { message: string; at: number } | null;
+}
+export interface MailSettingsReq {
+  host: string;
+  port: number;
+  tls: MailTls;
+  user: string;
+  // Absent or empty keeps the stored password.
+  password?: string;
+  from: string;
+  preset?: string | null;
+}
+// POST /api/mail-settings/test - mails the caller's own address.
+export interface MailTestRes {
+  sentTo: string;
+  // The mail carried the caller's confirm link (their address was unconfirmed).
+  confirm: boolean;
+}
