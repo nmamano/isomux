@@ -242,7 +242,9 @@ describe("a variable path outside the state root", () => {
     'P=/tmp/a/key; install -m 600 /dev/null "$P"',
     "cp -p conf/$p.json conf/$p.json.bak-$S",
     "for f in a b; do cp $f /tmp/out/; done",
-    'while read f; do mv "$f" /tmp/out/; done < /tmp/list',
+    // read fills f; f is only read (task 0b12c74c moved the mv and cp
+    // forms to the denials: an unknown word of a command that writes).
+    'while read f; do cat "$f" >> /tmp/out/all; done < /tmp/list',
     // A sibling of the state root is not the state root.
     "D=~/.isomux-backup; cp a $D/x",
     // Reads of a state path stay allowed.

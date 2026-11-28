@@ -163,8 +163,6 @@ describe("a split the hook cannot follow", () => {
     // Its words, and so the write target, are unknown.
     // cp $D x could be cp -t ~/.isomux x.
     "printf -v D %s x; cp $D x",
-    // As a command name.
-    "printf -v C touch; $C ~/.isomux/x",
     // As a shell flag: bash -c, or not.
     'printf -v P -c; bash $P "touch ~/.isomux/x"',
     // An IFS the hook cannot read.
@@ -174,6 +172,8 @@ describe("a split the hook cannot follow", () => {
   });
 
   it.each([
+    // The words of an unknown command are write targets too (task 0b12c74c).
+    "printf -v C touch; $C ~/.isomux/x",
     "printf -v U x; C=touch; $C $U ~/.isomux/x",
     'C="cp x"; printf -v U y; $C $U ~/.isomux',
     "X=a; C=touch; $C ${X%.y} ~/.isomux/x",

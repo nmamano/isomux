@@ -694,9 +694,13 @@ const cases: Case[] = [
   },
   {
     // Neutral paths; the shape of a line the hook refused (task 03588f78).
+    // The directory flow resolves; the function's `sed -i "$1"` takes its
+    // script from an argument, which can write anywhere, so the line denies
+    // as non-literal (task 0b12c74c), not for the directory.
     name: "verbatim cp before a function that writes through a variable",
     command: functionLines.cpBeforeFunction,
-    denied: false,
+    denied: true,
+    reason: nonLiteral,
   },
   {
     name: "relative write before a function definition",
@@ -825,7 +829,9 @@ const cases: Case[] = [
   },
   {
     name: "unknown command name can move the parent",
-    command: "$CMD ~/.isomux; cat > x",
+    // A neutral operand: the words of an unknown command are write targets
+    // too (task 0b12c74c), and ~/.isomux would deny before the cd does.
+    command: "$CMD /tmp; cat > .isomux/x",
     denied: true,
     reason: changedCwd,
   },

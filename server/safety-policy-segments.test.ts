@@ -390,7 +390,6 @@ describe("rm deeper in a temp root", () => {
     [`rm -rf ${R}/real/./x`, "a . component"],
     [`rm -rf ${R}//real/x`, "an empty component"],
     [`rm -rf ${R}/$x/y`, "an expansion in a parent"],
-    [`rm -rf ${R}/real/.*`, "a glob that can match .."],
     [`rm -rf ${R}/locked/sub/x`, "a parent the hook cannot read"],
     [`rm -rf ${R}/real/x ${R}/link/x`, "one good operand, one through a link"],
     [`ln -s ~ ${R}/fresh && rm -rf ${R}/fresh/x`, "ln makes the parent first"],
@@ -404,6 +403,14 @@ describe("rm deeper in a temp root", () => {
     ],
   ])("denies %p (%s) with the rm reason", (command) => {
     expect(reason(command)).toBe(rmReason());
+  });
+
+  it("denies a glob that can match .. (task 0b12c74c: the write check may refuse it first)", () => {
+    // The reason paragraph, without the echoed target.
+    const paragraph = (text: string) => text.split("\n\n")[1];
+    expect(
+      [rmReason(), reason('cat > "$X/.isomux/x"')].map(paragraph),
+    ).toContain(paragraph(reason(`rm -rf ${R}/real/.*`)));
   });
 
   it("cannot read a parent it has no permission for", () => {

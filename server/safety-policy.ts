@@ -2460,6 +2460,11 @@ type ShellWord = {
   refs?: { at: number; quoted: boolean }[];
   /** The offset in text where each quoted part starts, empty ones too. */
   quotedAt?: number[];
+  /**
+   * Each command substitution ($(...) or `...`, not $((...))), as its offset
+   * in text, and whether it was inside double quotes.
+   */
+  outputAt?: { at: number; quoted: boolean }[];
 };
 
 /** Optional control-flow view; other policy checks keep their flat command list. */
@@ -2492,6 +2497,34 @@ function memoized<T>(map: Map<string, T>, key: string, compute: () => T): T {
     map.set(key, value);
   }
   return value;
+}
+
+/**
+ * True when the $( at `at`, closed at `end`, is $((...)): arithmetic, which
+ * gives a number. bash reads $((a); b) as command output.
+ */
+function isArithmetic(cmd: string, at: number, end: number): boolean {
+  return cmd[at + 2] === "(" && matchParen(cmd, at + 2) === end - 1;
+}
+
+/**
+ * The index of the ) that closes the ( at open, past quotes and escapes, or
+ * the end of cmd.
+ */
+function matchQuotedParen(cmd: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === "\\") i++;
+    else if (c === "'") {
+      const close = cmd.indexOf("'", i + 1);
+      i = close === -1 ? cmd.length : close;
+    } else if (c === '"') {
+      for (i++; i < cmd.length && cmd[i] !== '"'; i++) if (cmd[i] === "\\") i++;
+    } else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return i;
+  }
+  return cmd.length;
 }
 
 /** The index of the } that closes the { at open, or -1. */
@@ -2633,6 +2666,7 @@ function parseUncached(
   let curDynamic = false;
   let curRefs: { at: number; quoted: boolean }[] = [];
   let curQuotedAt: number[] = [];
+  let curOutputAt: { at: number; quoted: boolean }[] = [];
   let substitutions: ShellSyntax[][] = [];
   let dropWord = false; // set after a redirection operator: its target is noise
   let keepAsRedirect: false | "input" | "output" = false;
@@ -2651,6 +2685,7 @@ function parseUncached(
     const expansion = {
       ...(curRefs.length ? { refs: curRefs } : {}),
       ...(curQuotedAt.length ? { quotedAt: curQuotedAt } : {}),
+      ...(curOutputAt.length ? { outputAt: curOutputAt } : {}),
     };
     if (!dropWord)
       words.push({
@@ -2676,6 +2711,7 @@ function parseUncached(
     curDynamic = false;
     curRefs = [];
     curQuotedAt = [];
+    curOutputAt = [];
   };
   const endCommand = () => {
     endWord();
@@ -2703,6 +2739,8 @@ function parseUncached(
       );
       if (syntax) substitutions.push(nested);
       curDynamic = true;
+      if (!isArithmetic(cmd, i, end))
+        curOutputAt.push({ at: cur.length, quoted: false });
       cur += "$()";
       i = end + 1;
       continue;
@@ -2721,6 +2759,7 @@ function parseUncached(
       );
       if (syntax) substitutions.push(nested);
       curDynamic = true;
+      curOutputAt.push({ at: cur.length, quoted: false });
       cur += "``";
       i = stop + 1;
       continue;
@@ -2768,6 +2807,8 @@ function parseUncached(
           );
           if (syntax) substitutions.push(nested);
           curDynamic = true;
+          if (!isArithmetic(cmd, i, end))
+            curOutputAt.push({ at: cur.length, quoted: true });
           cur += "$()";
           i = end + 1;
           continue;
@@ -2786,6 +2827,7 @@ function parseUncached(
           );
           if (syntax) substitutions.push(nested);
           curDynamic = true;
+          curOutputAt.push({ at: cur.length, quoted: true });
           cur += "``";
           i = stop + 1;
           continue;
@@ -2847,6 +2889,15 @@ function parseUncached(
       const pipeBoth = ch === "|" && cmd[i + 1] === "&";
       syntax?.push({ operator: pipeBoth ? "|&" : paired ? ch + ch : ch });
       i += paired || pipeBoth ? 2 : 1;
+      continue;
+    }
+    // An extglob group (@(a|b), !(x), +( *( ?( ) is part of its word. A
+    // lone ! before ( is the negation of a subshell.
+    if (ch === "(" && /[@!+*?]$/.test(cur) && cur !== "!") {
+      const end = matchQuotedParen(cmd, i);
+      curDynamic = true;
+      cur += cmd.slice(i, end + 1);
+      i = end + 1;
       continue;
     }
     if (ch === "(" || ch === ")") {
@@ -3827,15 +3878,63 @@ function dynamicDirectoryTarget(target: ShellWord | undefined): boolean {
  * the whole line, so every value a name gets on the line counts: this fails
  * closed. `state` marks a name Isomux sets to a state path; `unresolvable`
  * one whose value the hook cannot follow (printf -v, a chain past the cap).
- * read, mapfile and a variable from an earlier call stay untracked.
+ * `unknown` marks a value the line gives that the hook does not compute
+ * (read, command output, a positional parameter): a write target through it
+ * fails closed, and a quoted reference to it stays one word.
+ * `untrackedUnknown` is set when the line holds a setter the hook does not
+ * follow: then a name the line does not set may hold anything, too. A name
+ * the line never sets otherwise holds what the office gave the shell, and
+ * STATE_PATH_VARIABLES lists which of those are state paths.
  */
 type VariableValue = { text: string; raws: string[] };
 type Variable = {
   values: VariableValue[];
   state: boolean;
   unresolvable: boolean;
+  unknown?: boolean;
 };
-type Variables = Map<string, Variable>;
+type Variables = Map<string, Variable> & {
+  untrackedUnknown?: boolean;
+  anyName?: boolean;
+};
+
+/**
+ * Names bash sets by itself to text that can hold a path (bash 5.2 manual,
+ * "Shell Variables"). PWD is followed while the line does not move.
+ */
+const BASH_SET_NAMES = new Set([
+  "_",
+  "OLDPWD",
+  "DIRSTACK",
+  "BASH_REMATCH",
+  "REPLY",
+  "OPTARG",
+  "MAPFILE",
+  "COPROC",
+  "BASH_ARGV",
+  "BASH_ARGV0",
+  "BASH_SOURCE",
+  "BASH_COMMAND",
+  "BASH_EXECUTION_STRING",
+  "FUNCNAME",
+  "READLINE_LINE",
+  "COMP_LINE",
+  "COMP_WORDS",
+  "COMPREPLY",
+]);
+
+/**
+ * Builtins that set names the hook does not follow. eval and source can set
+ * any name, tracked ones too.
+ */
+const UNFOLLOWED_SETTERS = [
+  "read",
+  "mapfile",
+  "readarray",
+  "getopts",
+  "coproc",
+];
+const ANY_NAME_SETTERS = ["eval", "source", "."];
 
 // Past this many values a name, or combinations a target, are unresolvable.
 const VARIABLE_VALUE_CAP = 32;
@@ -3847,15 +3946,16 @@ const DECLARATION_BUILTINS = [
   "readonly",
   "typeset",
 ];
-// $NAME, ${NAME}, ${NAME[i]}, ${NAME<op>...} and ${!...}.
+// $NAME, ${NAME}, ${NAME[i]}, ${NAME<op>...}, ${!...}, ${N...}, and the
+// positional and special parameters $0-$9 $@ $* $# $? $$ $! $-.
 const VARIABLE_REFERENCE =
-  /\$(?:\{(!?)([A-Za-z_][A-Za-z0-9_]*)?(?:\[[^\]]*\])?[^}]*\}|([A-Za-z_][A-Za-z0-9_]*))/g;
+  /\$(?:\{(!?)([A-Za-z_][A-Za-z0-9_]*)?(?:\[[^\]]*\])?[^}]*\}|([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-]))/g;
 const PATH_DELIMITERS = /[/)"'}\s(=`;|&<>]/;
 
 // HOME starts as "~", so $HOME and a leading ~ both resolve from the shell's
 // home (resolvePath), and through every value HOME gets on the line. TMPDIR
 // is followed only when the context gives the shell's own.
-function seededVariables(shell: AgentShell): Variables {
+function seededVariables(shell: AgentShell, cwd: unknown): Variables {
   const variables: Variables = new Map(
     STATE_PATH_VARIABLES.map((name) => [
       name,
@@ -3873,16 +3973,231 @@ function seededVariables(shell: AgentShell): Variables {
       state: false,
       unresolvable: false,
     });
+  const directory = policyCwd(cwd);
+  variables.set("PWD", {
+    values: directory ? [{ text: directory, raws: [] }] : [],
+    state: false,
+    unresolvable: false,
+    unknown: !directory,
+  });
   return variables;
+}
+
+/**
+ * True when a reference stands for a value the hook does not know: a
+ * positional parameter, a name bash sets, an operator the hook does not
+ * compute, or a name the line fills in a way the hook does not follow.
+ * $# $? $$ $! $- and ${#NAME} give numbers or flags, never a path.
+ */
+function unknownReference(
+  match: RegExpMatchArray,
+  variables: Variables,
+): boolean {
+  if (match[3]) {
+    if (/^[0-9@*]$/.test(match[3])) return true;
+    if (/^[#?$!-]$/.test(match[3])) return false;
+  } else {
+    const inner = match[0].slice(2, -1);
+    if (
+      /^(?:[#?$!-]|#[0-9@*]?|#[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?)$/.test(
+        inner,
+      )
+    )
+      return false;
+    if (!match[2] || match[1] === "!") return true;
+    const rest = BRACED_REFERENCE.exec(match[0])?.[1] ?? "";
+    if (rest && !DEFAULT_OPERATOR.test(rest)) return true;
+  }
+  const name = match[2] ?? match[3];
+  if (BASH_SET_NAMES.has(name)) return true;
+  const variable = variables.get(name);
+  return variable
+    ? Boolean(variable.unknown)
+    : Boolean(variables.untrackedUnknown);
 }
 
 function namesIsomuxSegment(text: string): boolean {
   return text.split(PATH_DELIMITERS).includes(".isomux");
 }
 
+// A glob segment: *, ?, [...] or an extglob group @( !( +( *( ?(.
+const GLOB_SYNTAX = /[*?[]|[@!+]\(/;
+const EXTGLOB = /[@!+*?]\(/;
+
+function hasGlob(text: string): boolean {
+  return GLOB_SYNTAX.test(text);
+}
+
+/**
+ * True when a path segment can be `name`. A glob matches ignoring case
+ * (nocaseglob can be on), and its * a leading dot (dotglob); an extglob
+ * group can be any name. A literal segment matches only itself.
+ */
+function segmentMayBe(segment: string, name: string): boolean {
+  if (segment === name) return true;
+  if (!hasGlob(segment)) return false;
+  if (EXTGLOB.test(segment)) return true;
+  return new RegExp(segmentPattern(segment).source, "i").test(name);
+}
+
+/** Like namesIsomuxSegment, for a segment that is a glob. */
+function mayNameIsomuxSegment(text: string): boolean {
+  return text
+    .split(PATH_DELIMITERS)
+    .some((segment) => segmentMayBe(segment, ".isomux"));
+}
+
+/**
+ * True when a glob segment can match . or .., which the lexical resolve cannot
+ * fold: only one that starts with a literal dot can (globskipdots off).
+ */
+function mayBeDotSegment(text: string): boolean {
+  return text
+    .split("/")
+    .some(
+      (segment) =>
+        segment.startsWith(".") &&
+        !/^\.[^.*?[@!+]/.test(segment) &&
+        hasGlob(segment) &&
+        (segmentMayBe(segment, ".") || segmentMayBe(segment, "..")),
+    );
+}
+
+/**
+ * The words bash makes of a word's brace expansion. A ${...} reference is no
+ * brace group. null past the sanity limit.
+ */
+function expandWordBraces(text: string): string[] | null {
+  const references: string[] = [];
+  const masked = text.replace(/\$\{[^}]*\}/g, (reference) => {
+    references.push(reference);
+    return `\uE000${references.length - 1}\uE000`;
+  });
+  if (!/\{[^}]*,/.test(masked)) return [text];
+  const words = expandBraces(masked);
+  return (
+    words?.map((word) =>
+      word.replace(/\uE000(\d+)\uE000/g, (_, index) => references[+index]),
+    ) ?? null
+  );
+}
+
+/**
+ * True when a glob path can match a path at or below the state root: the
+ * state root itself, or the .isomux in the home folder that resolvePath maps
+ * to it. `**` spans any number of segments.
+ */
+function globMayReachStateRoot(pattern: string, home: string): boolean {
+  const parts = pattern.split("/").filter(Boolean);
+  return [
+    ...new Set([
+      ISOMUX_DIR,
+      resolve(homedir(), ".isomux"),
+      resolve(home, ".isomux"),
+    ]),
+  ].some((root) => {
+    const names = root.split("/").filter(Boolean);
+    let reached = new Set([0]);
+    for (const part of parts) {
+      const next = new Set<number>();
+      for (const at of reached) {
+        if (at === names.length) next.add(at);
+        else if (part.includes("**"))
+          for (let k = at; k <= names.length; k++) next.add(k);
+        else if (segmentMayBe(part, names[at])) next.add(at + 1);
+      }
+      reached = next;
+      if (reached.size === 0) return false;
+    }
+    return reached.has(names.length);
+  });
+}
+
+/**
+ * True when some segment can be `name` and its text names it: a segment of
+ * only wildcards (*, ?, a bracket) can be every name.
+ */
+function pinsName(segment: string): boolean {
+  return /[^*?]/.test(segment.replace(/\[[^\]]*\]/g, ""));
+}
+
+/**
+ * protectedSystemdWrite for a glob path: the kind of some path it can match.
+ * protectedSystemdWrite matches these names at any depth, so a glob counts
+ * only where its own text names one of them; else every glob would match
+ * environment.d. A glob in the unit entry slot can be an office unit.
+ */
+function globSystemdWrite(
+  pattern: string,
+  units: OfficeUnits,
+): ProtectedSystemdWrite | null {
+  type Slot = (segment: string) => boolean;
+  const name =
+    (...names: string[]): Slot =>
+    (segment) =>
+      names.some((one) => segmentMayBe(segment, one));
+  const shapes: [ProtectedSystemdWrite, Slot[]][] = [
+    ["environment", [name("environment.d")]],
+    ["environment", [name("systemd"), name("user.conf", "user.conf.d")]],
+    [
+      "unit",
+      [
+        name("systemd"),
+        name(...UNIT_DIR_NAMES),
+        (segment) => hasGlob(segment) || isProtectedUnitEntry(segment, units),
+      ],
+    ],
+  ];
+  const matches = (parts: string[], slots: Slot[]): boolean => {
+    // A state: how many slots are matched, and whether the text names one.
+    let states = new Set<string>();
+    for (const part of parts) {
+      const next = new Set<string>(["0:"]);
+      for (const state of [...states, "0:"]) {
+        const at = parseInt(state);
+        const pinned = state.endsWith("p");
+        if (at === slots.length) next.add(state);
+        else if (part.includes("**"))
+          for (let k = at; k <= slots.length; k++)
+            next.add(`${k}:${pinned ? "p" : ""}`);
+        else if (slots[at](part))
+          next.add(`${at + 1}:${pinned || pinsName(part) ? "p" : ""}`);
+      }
+      states = next;
+    }
+    return states.has(`${slots.length}:p`);
+  };
+  for (const candidate of new Set([pattern, realOrNearest(pattern)])) {
+    const parts = candidate.split("/").filter(Boolean);
+    for (const [kind, slots] of shapes) if (matches(parts, slots)) return kind;
+  }
+  return null;
+}
+
+/**
+ * True when the line may change the shell's directory, and with it PWD: a
+ * directory command, eval or source, or a command named by an expansion.
+ */
+function lineMayMove(syntax: ShellSyntax[]): boolean {
+  const moves = [...DIRECTORY_COMMANDS, ...ANY_NAME_SETTERS];
+  return syntax.some((node) => {
+    if (!("words" in node)) return false;
+    if (node.substitutions.some(lineMayMove)) return true;
+    const words = node.words.filter((word) => !word.redirect);
+    return (
+      words.some((word) => moves.includes(word.text) && word.text !== ".") ||
+      commandCandidates(words).some((candidate) => {
+        const nameWord = words[words.length - candidate.args.length - 1];
+        return candidate.name === "." || Boolean(nameWord?.dynamic);
+      })
+    );
+  });
+}
+
 /**
  * The texts a word may expand to with the names tracked so far. A reference
- * to an untracked name stays as written.
+ * to an untracked name stays as written. unknown: a reference the hook does
+ * not know the value of (unknownReference).
  */
 function expandVariables(
   word: { text: string; raw?: string },
@@ -3890,11 +4205,13 @@ function expandVariables(
 ): {
   state: boolean;
   unresolvable: boolean;
+  unknown: boolean;
   expanded: boolean;
   results: VariableValue[];
 } {
   let state = false;
   let unresolvable = false;
+  let unknown = false;
   let expanded = false;
   let results: VariableValue[] = [{ text: "", raws: [word.raw ?? word.text] }];
   let last = 0;
@@ -3907,6 +4224,11 @@ function expandVariables(
     const name = match[2] ?? match[3];
     if (match[1] === "!") {
       unresolvable = true;
+      append(match[0]);
+      continue;
+    }
+    if (unknownReference(match, variables)) {
+      unknown = true;
       append(match[0]);
       continue;
     }
@@ -3935,7 +4257,7 @@ function expandVariables(
     );
   }
   append(word.text.slice(last));
-  return { state, unresolvable, expanded, results };
+  return { state, unresolvable, unknown, expanded, results };
 }
 
 /**
@@ -3999,7 +4321,12 @@ type ExpansionPiece = { text: string; split: boolean; quote?: true };
 function expandWord(
   word: ShellWord,
   variables: Variables,
-): { unresolvable: boolean; changed: boolean; results: ExpansionPiece[][] } {
+): {
+  unresolvable: boolean;
+  unknownValue: boolean;
+  changed: boolean;
+  results: ExpansionPiece[][];
+} {
   const refs = new Map((word.refs ?? []).map((ref) => [ref.at, ref.quoted]));
   const quotes = new Set(word.quotedAt ?? []);
   const text = word.text;
@@ -4009,6 +4336,8 @@ function expandWord(
       .map((match) => [match.index, match]),
   );
   let unresolvable = false;
+  // A value the hook does not know (unknownReference).
+  let unknownValue = false;
   let changed = false;
   let results: ExpansionPiece[][] = [[]];
   const push = (pieces: ExpansionPiece[], piece: ExpansionPiece) => {
@@ -4039,6 +4368,13 @@ function expandWord(
       literal(match[0]);
       continue;
     }
+    if (unknownReference(match, variables)) {
+      // Quoted or not, the text can be a flag, an operand or a script.
+      if (name && variables.get(name)?.unresolvable) unresolvable = true;
+      else unknownValue = true;
+      literal(match[0]);
+      continue;
+    }
     const variable = name ? variables.get(name) : undefined;
     if (!name || variable?.unresolvable) {
       if (variable?.unresolvable) unresolvable = true;
@@ -4048,12 +4384,6 @@ function expandWord(
     const rest = match[3] ? "" : (BRACED_REFERENCE.exec(match[0])?.[1] ?? "");
     const operator = DEFAULT_OPERATOR.exec(rest);
     const hasValues = Boolean(variable?.values.length);
-    if (rest && !operator) {
-      // A pattern, case, substring or transform operator: not computed.
-      if (hasValues) unresolvable = true;
-      literal(match[0]);
-      continue;
-    }
     if (!operator && !hasValues) {
       literal(match[0]);
       continue;
@@ -4099,7 +4429,7 @@ function expandWord(
       }),
     );
   }
-  return { unresolvable, changed, results };
+  return { unresolvable, unknownValue, changed, results };
 }
 
 /**
@@ -4172,6 +4502,7 @@ function ifsCandidates(variables: Variables): string[] | null {
 function collectVariables(
   syntax: ShellSyntax[],
   inherited: Variables,
+  depth = 0,
 ): Variables {
   const variables: Variables = new Map(
     [...inherited].map(([name, variable]) => [
@@ -4179,6 +4510,8 @@ function collectVariables(
       { ...variable, values: [...variable.values] },
     ]),
   );
+  variables.untrackedUnknown = inherited.untrackedUnknown;
+  let anyName = false;
   const entry = (name: string): Variable => {
     let variable = variables.get(name);
     if (!variable) {
@@ -4187,11 +4520,18 @@ function collectVariables(
     }
     return variable;
   };
-  const assign = (name: string, word: { text: string; raw?: string }) => {
-    const { state, unresolvable, results } = expandVariables(word, variables);
+  const assign = (
+    name: string,
+    word: { text: string; raw?: string; outputAt?: unknown[] },
+  ) => {
+    const { state, unresolvable, unknown, results } = expandVariables(
+      word,
+      variables,
+    );
     const variable = entry(name);
     if (state) variable.state = true;
     if (unresolvable) variable.unresolvable = true;
+    if (unknown || word.outputAt?.length) variable.unknown = true;
     for (const result of results) {
       if (variable.values.some((value) => value.text === result.text)) continue;
       if (variable.values.length >= VARIABLE_VALUE_CAP) {
@@ -4208,6 +4548,7 @@ function collectVariables(
     assign(match[1], {
       text: word.text.slice(match[0].length),
       raw: raw.slice(raw.indexOf("=") + 1),
+      outputAt: word.outputAt,
     });
     return true;
   };
@@ -4224,7 +4565,9 @@ function collectVariables(
           if (!name || match[1] === "!") continue;
           const rest = BRACED_REFERENCE.exec(match[0])?.[1] ?? "";
           const operator = DEFAULT_OPERATOR.exec(rest);
-          if (operator?.[1] === "=") assign(name, { text: operator[2] });
+          if (operator?.[1] !== "=") continue;
+          if (/\$\(|`/.test(operator[2])) entry(name).unknown = true;
+          else assign(name, { text: operator[2] });
         }
       const words = node.words.filter((word) => !word.redirect);
       const lastWord = words.at(-1);
@@ -4258,11 +4601,14 @@ function collectVariables(
           }
         } else if (
           (candidate.name === "for" || candidate.name === "select") &&
-          candidate.args[1]?.text === "in" &&
           /^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate.args[0]?.text ?? "")
         ) {
-          for (const word of candidate.args.slice(2))
-            assign(candidate.args[0].text, word);
+          // With no `in` list, the loop walks "$@".
+          if (candidate.args[1]?.text !== "in")
+            entry(candidate.args[0].text).unknown = true;
+          else
+            for (const word of candidate.args.slice(2))
+              assign(candidate.args[0].text, word);
         } else if (candidate.name === "printf") {
           candidate.args.forEach((word, index) => {
             const name =
@@ -4274,6 +4620,30 @@ function collectVariables(
             if (name) entry(name).unresolvable = true;
           });
         }
+        if (unfollowedSetter(candidate)) {
+          variables.untrackedUnknown = true;
+          for (const word of candidate.args)
+            if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(word.text))
+              entry(word.text).unknown = true;
+        }
+        if (candidate.name === "eval" && depth < 4) {
+          // A literal payload: the names it sets, and its setters.
+          const args = candidate.args.filter((word) => !word.redirect);
+          if (args.some((word) => word.dynamic)) anyName = true;
+          else {
+            const payload: ShellSyntax[] = [];
+            parseCommands(
+              stripHeredocBodies(args.map((word) => word.text).join(" ")),
+              false,
+              true,
+              payload,
+            );
+            const inner = collectVariables(payload, new Map(), depth + 1);
+            for (const name of inner.keys()) entry(name).unknown = true;
+            if (inner.untrackedUnknown) variables.untrackedUnknown = true;
+            if (inner.anyName) anyName = true;
+          }
+        } else if (ANY_NAME_SETTERS.includes(candidate.name)) anyName = true;
       }
       if (opensArray) {
         n++; // the ( operator
@@ -4287,7 +4657,30 @@ function collectVariables(
     }
   };
   visit(syntax);
+  if (anyName) {
+    // eval and source can set any name: only the names Isomux sets and the
+    // shell's own HOME and TMPDIR keep what the hook knows of them.
+    variables.anyName = true;
+    variables.untrackedUnknown = true;
+    for (const [name, variable] of variables)
+      if (!variable.state && name !== "HOME" && name !== "TMPDIR")
+        variable.unknown = true;
+  }
   return variables;
+}
+
+/** A builtin that sets names the hook does not follow (UNFOLLOWED_SETTERS). */
+function unfollowedSetter(candidate: EffectiveCommand): boolean {
+  const flag = (letter: string) =>
+    candidate.args.some((word) =>
+      new RegExp(`^[-+][A-Za-z]*${letter}`).test(word.text),
+    );
+  return (
+    UNFOLLOWED_SETTERS.includes(candidate.name) ||
+    (candidate.name === "printf" && flag("v")) ||
+    (candidate.name === "wait" && flag("p")) ||
+    (DECLARATION_BUILTINS.includes(candidate.name) && flag("n"))
+  );
 }
 
 // null means the envelope omitted cwd; UNKNOWN_DIRECTORY means a shell operation
@@ -4371,8 +4764,16 @@ function shellWriteFlow(
   parseCommands(stripHeredocBodies(command), false, true, syntax);
   const variables = collectVariables(
     syntax,
-    inheritedVariables ?? seededVariables(shell),
+    inheritedVariables ?? seededVariables(shell, initialCwd),
   );
+  // bash sets PWD at each directory change: after one, it is unknown.
+  if (lineMayMove(syntax))
+    variables.set("PWD", {
+      values: [],
+      state: false,
+      unresolvable: false,
+      unknown: true,
+    });
   let decision: PolicyDecision | null = null;
   const unchanged = (directories: DirectorySet): DirectoryFlow => ({
     success: directories,
@@ -4385,21 +4786,51 @@ function shellWriteFlow(
         "Do not write there another way, such as through a script or a variable.",
       command,
     );
+  // A write target passes only when the hook knows every value bash can give
+  // it. bash expands braces, then parameters and ~, then globs. A value the
+  // hook does not know (command output, unknownReference) fails closed; a
+  // glob is denied when some path it can match would be denied.
   const checkTarget = (target: ShellWord, directories: DirectorySet) => {
-    const { state, unresolvable, expanded, results } = target.dynamic
-      ? expandVariables(target, variables)
+    if (!target.dynamic) {
+      checkExpansion(target, target.text, false, directories);
+      return;
+    }
+    if (target.outputAt?.length) {
+      decision = denyShellPath(target.text, true);
+      return;
+    }
+    const texts = expandWordBraces(target.text);
+    if (!texts) {
+      decision = denyShellPath(target.text, true);
+      return;
+    }
+    for (const text of texts) {
+      checkExpansion(target, text, texts.length > 1, directories);
+      if (decision) return;
+    }
+  };
+  // text is the target, or one word of its brace expansion.
+  const checkExpansion = (
+    target: ShellWord,
+    text: string,
+    braced: boolean,
+    directories: DirectorySet,
+  ) => {
+    const { state, unresolvable, unknown, expanded, results } = target.dynamic
+      ? expandVariables({ text, raw: target.raw }, variables)
       : {
           state: false,
           unresolvable: false,
+          unknown: false,
           expanded: false,
-          results: [{ text: target.text, raws: [] }],
+          results: [{ text, raws: [] }],
         };
     const tilde = expandTilde(results, variables);
     if (state || tilde.state) {
       decision = denyStateRoot();
       return;
     }
-    if (unresolvable || tilde.unresolvable) {
+    if (unresolvable || unknown || tilde.unresolvable) {
       decision = denyShellPath(target.text, true);
       return;
     }
@@ -4408,14 +4839,25 @@ function shellWriteFlow(
       // This tightening is bounded to .isomux; a variable that holds a path
       // outside the state root stays allowed.
       const dynamic =
-        expanded || tilde.expanded
+        expanded || tilde.expanded || braced
           ? /[$`*?[\]{}]/.test(result.text)
           : Boolean(target.dynamic);
-      if (dynamic && [result.text, ...result.raws].some(namesIsomuxSegment)) {
+      if (
+        dynamic &&
+        (result.raws.some(namesIsomuxSegment) ||
+          (/[$`]/.test(result.text)
+            ? mayNameIsomuxSegment(result.text)
+            : namesIsomuxSegment(result.text)))
+      ) {
         decision = denyShellPath(target.text, true);
         return;
       }
-      if (checkResolved(result.text, target, directories)) return;
+      const glob = dynamic && hasGlob(result.text);
+      if (glob && mayBeDotSegment(result.text)) {
+        decision = denyShellPath(target.text, true);
+        return;
+      }
+      if (checkResolved(result.text, target, directories, glob)) return;
     }
   };
   // text is the target after expansion; messages name the target as written.
@@ -4423,6 +4865,7 @@ function shellWriteFlow(
     text: string,
     target: ShellWord,
     directories: DirectorySet,
+    glob = false,
   ): boolean => {
     for (const directory of directories) {
       const resolved = resolvePath(text, directory, shell.home);
@@ -4436,12 +4879,19 @@ function shellWriteFlow(
             : denyMissingCwd("Bash", target.text);
         return true;
       }
-      if (resolved !== null && isAtOrBelowStateRoot(resolved)) {
+      if (
+        resolved !== null &&
+        (isAtOrBelowStateRoot(resolved) ||
+          (glob && globMayReachStateRoot(resolved, shell.home)))
+      ) {
         decision = denyStateRoot();
         return true;
       }
       const systemd =
-        resolved === null ? null : protectedSystemdWrite(resolved, shell.units);
+        resolved === null
+          ? null
+          : (protectedSystemdWrite(resolved, shell.units) ??
+            (glob ? globSystemdWrite(resolved, shell.units) : null));
       if (systemd !== null) {
         decision = denyMessage(protectedSystemdReason(systemd), command);
         return true;
@@ -4495,6 +4945,20 @@ function shellWriteFlow(
     );
   };
 
+  // True when a command name word holds command output, or a value the hook
+  // does not have: unknown, or a name the line never sets.
+  const unknownName = (word: ShellWord | undefined): boolean => {
+    if (!word?.dynamic) return false;
+    if (word.outputAt?.length) return true;
+    if (!word.refs) return false;
+    const { unresolvable, unknown, results } = expandVariables(word, variables);
+    return (
+      unresolvable ||
+      unknown ||
+      results.some((result) => /\$/.test(result.text))
+    );
+  };
+
   const simple = (
     node: Extract<ShellSyntax, { words: ShellWord[] }>,
     directories: DirectorySet,
@@ -4519,6 +4983,14 @@ function shellWriteFlow(
         redirects,
         directories,
       );
+      // A command named by a value the hook does not have can be any
+      // command, so each of its other words can be a write target.
+      if (
+        unknownName(
+          commandWords[commandWords.length - candidate.args.length - 1],
+        )
+      )
+        for (const word of candidate.args) checkTarget(word, directories);
       if (candidate.name === "popd" || candidate.name === "pushd") {
         success = new Set([UNKNOWN_DIRECTORY]);
       } else if (candidate.name === "cd") {
@@ -4645,10 +5117,33 @@ function shellWriteFlow(
     const ifs = ifsCandidates(variables);
     const unknown: ShellWord[] = [];
     let changed = false;
+    // Words that are code, not arguments: a command's name (simple checks
+    // the words after an unknown one), eval's words and a shell's -c
+    // payload. Unknown code is not covered, as a script is not.
+    const codeWords = new Set<number>();
+    for (const candidate of commandCandidates(words)) {
+      const start = words.length - candidate.args.length;
+      codeWords.add(start - 1);
+      if (candidate.name === "eval")
+        candidate.args.forEach((_, k) => codeWords.add(start + k));
+      else if (SHELL_COMMANDS.includes(candidate.name)) {
+        const flag = candidate.args.findIndex((word) =>
+          SHELL_COMMAND_FLAG.test(word.text),
+        );
+        const stop = candidate.args.findIndex((word) => word.text === "--");
+        if (flag !== -1 && (stop === -1 || flag < stop))
+          codeWords.add(start + flag + 1);
+      }
+    }
     const alternatives = words.map((word, index): ShellWord[][] => {
-      if (index < firstWord || !word.refs) return [[word]];
+      if (index < firstWord) return [[word]];
+      const code = codeWords.has(index);
+      // Command output can be any words, quoted or not.
+      if (!code && word.outputAt?.length) unknown.push(word);
+      if (!word.refs) return [[word]];
       const expansion = expandWord(word, variables);
-      if (expansion.unresolvable) unknown.push(word);
+      if (expansion.unresolvable || (expansion.unknownValue && !code))
+        unknown.push(word);
       if (!expansion.changed) return [[word]];
       changed = true;
       const lists = new Map<string, ShellWord[]>();
@@ -4664,6 +5159,7 @@ function shellWriteFlow(
               quoted: word.quoted,
               dynamic: /[$`*?[\]{}]/.test(text),
               raw: text,
+              ...(word.outputAt ? { outputAt: word.outputAt } : {}),
             })),
           );
         }
@@ -4684,6 +5180,7 @@ function shellWriteFlow(
         return (
           unknown.includes(nameWord) ||
           Boolean(nameWord?.refs) ||
+          Boolean(nameWord?.outputAt) ||
           EXPANSION_CHECKED_COMMANDS.includes(candidate.name) ||
           writeTargets(candidate).length > 0
         );
