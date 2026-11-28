@@ -171,6 +171,56 @@ it("lists each other member under Members, and no room chat there: newest chat f
   expect(memberRowIds(view)).toEqual(["u4", "u2", "u5", "u3", "u9", "u6"]);
 });
 
+// The office's online count moved from the room tab bar to the Members header
+// (task 5799ea81; Nil at sign-off of 76e081d5: "find a new home for it"). It
+// is the office aggregate, totalOnlineUsers (self included), the number the
+// members chat header shows; not the count of rows or of online rows.
+const onlineCount = (view: View) =>
+  view.container.querySelector(
+    "[data-sidebar-members] [data-sidebar-online-count]",
+  );
+const digits = (el: Element | null) => el?.textContent?.match(/\d+/g) ?? null;
+
+it("the Members header shows the office's online count, open or collapsed, and follows presence", async () => {
+  seedOffice();
+  setOnline(["u1", "u3", "u6"]);
+  const view = await boot();
+  // 6 member rows, 2 of them online, 3 members online in the office.
+  expect(memberRowIds(view).length).toBe(6);
+  expect(
+    memberRowIds(view).filter((id) =>
+      memberRow(view, id!)!.hasAttribute("data-online"),
+    ).length,
+  ).toBe(2);
+  expect(digits(onlineCount(view))).toEqual(["3"]);
+
+  // Collapsed: the rows go, the count stays.
+  await click(view.container.querySelector("[data-sidebar-members]"));
+  expect(memberRowIds(view).length).toBe(0);
+  expect(digits(onlineCount(view))).toEqual(["3"]);
+
+  // A new presence list sets the number; an empty office draws none.
+  await act(async () => {
+    shimEmit({
+      type: "presence_list",
+      entries: [],
+      totalOnlineUsers: 4,
+      onlineUserIds: ["u1", "u2", "u3", "u6"],
+    } as never);
+  });
+  expect(digits(onlineCount(view))).toEqual(["4"]);
+  await act(async () => {
+    shimEmit({
+      type: "presence_list",
+      entries: [],
+      totalOnlineUsers: 0,
+      onlineUserIds: [],
+    } as never);
+  });
+  expect(view.container.querySelector("[data-sidebar-members]")).not.toBeNull();
+  expect(onlineCount(view)).toBeNull();
+});
+
 it("an owner gets a settings button on each live member's row, which opens Settings on that member", async () => {
   seedOffice();
   setRole("owner");

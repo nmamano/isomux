@@ -71,6 +71,7 @@ import {
 } from "../device-settings.ts";
 import type { SidebarPins } from "../sidebar-pins.ts";
 import { Character } from "../office/Character.tsx";
+import { formatNumber } from "../../shared/i18n/number.ts";
 import { StatusLight } from "../office/StatusLight.tsx";
 import {
   AppsIcon,
@@ -1033,13 +1034,14 @@ export function ChatSidebar({
     sessionContext,
     hasReceivedInitialState,
     asksLoaded,
+    totalOnlineUsers,
   } = useAppState();
   const memberRows = useMemberChatRows();
   const roomChatRows = useRoomChatRows();
   const amOwner = sessionContext?.role === "owner";
   // The open human chat's row is current while no page covers it.
   const humanChatShown = page === null ? openHumanChat : null;
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   // A member with a permission pack sees only the pages of its areas, as in
   // the office bar.
   // Until the member's own record arrives, the rows draw as this device last
@@ -1801,6 +1803,41 @@ export function ChatSidebar({
                       }))
                     }
                     attr={{ "data-sidebar-members": "" }}
+                    right={
+                      // The office's online members, you included, as the
+                      // members chat header counts them (task 5799ea81; the
+                      // room bar drew it before task 76e081d5).
+                      totalOnlineUsers > 0 && (
+                        <span
+                          data-sidebar-online-count=""
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            flexShrink: 0,
+                            fontSize: 11,
+                            fontWeight: 400,
+                            color: "var(--text-dim)",
+                            textTransform: "none",
+                            letterSpacing: "normal",
+                          }}
+                        >
+                          <span
+                            aria-hidden
+                            style={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: "50%",
+                              background: "var(--green)",
+                              flexShrink: 0,
+                            }}
+                          />
+                          {t("membersChat.online", {
+                            count: formatNumber(language, totalOnlineUsers),
+                          })}
+                        </span>
+                      )
+                    }
                   />
                   {membersOpen && memberRows.map((row) => memberRow(row))}
                 </div>
