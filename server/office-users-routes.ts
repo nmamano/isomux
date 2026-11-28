@@ -32,6 +32,7 @@ import {
   agentManager,
   cronjobManager,
   extensionService,
+  computerService,
   webPushStore,
   whatsappSupervisor,
   discordSupervisor,
@@ -1015,6 +1016,8 @@ export function createUsersRoutes(
         await revokeApiTokensOfUser(target.id);
         // A paired browser would connect again after a restore.
         extensionService?.store.revoke(target.id);
+        computerService?.store.revoke(target.id);
+        computerService?.disconnect(target.id);
       }
       // The lockout checks again, in one auth mutex link with the removal.
       // A refusal here leaves the member with the steps above done, like

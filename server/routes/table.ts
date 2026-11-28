@@ -167,6 +167,8 @@ import type {
   AffordancePreviewUrlResp,
   AffordanceBrowserReq,
   AffordanceBrowserResp,
+  AffordanceComputerReq,
+  AffordanceComputerResp,
   AgentContextUsageResp,
   AgentSubscriptionUsageResp,
   LogsResp,
@@ -1456,6 +1458,18 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "files", level: "write" },
     emits: ["log_entry"],
   }),
+  // Use an app on the manager's paired computer (internal-docs/
+  // computer-use.md). Same self:affordance gate as browser; it emits only for
+  // a screenshot, which puts a card in the chat.
+  defineRoute<AffordanceComputerReq, AffordanceComputerResp>({
+    opId: "agents.computer",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/agents/:id/computer",
+    auth: cap("self:affordance", agentParamMustEqualTokenAgent),
+    tokenArea: { area: "files", level: "write" },
+    emits: ["log_entry"],
+  }),
   // Context-window fullness check (internal-docs/
   // context-fullness-visibility.md): the target agent's latest fullness sample.
   // Read-only - nothing lands in chat, so no log_entry emit.
@@ -2109,6 +2123,43 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/browser/browsers/:id/reload",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+
+  // Computer use (internal-docs/computer-use.md): the member's paired
+  // computers, a pairing key, unpair one, and the companion download.
+  defineRoute({
+    opId: "computer.download",
+    tokenArea: { area: "agents", level: "read" },
+    method: "GET",
+    path: "/api/me/computer/companion.exe",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+  defineRoute({
+    opId: "computer.get",
+    tokenArea: { area: "agents", level: "read" },
+    method: "GET",
+    path: "/api/me/computer",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+  defineRoute({
+    opId: "computer.pair",
+    tokenArea: { area: "agents", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/me/computer/pair",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+  defineRoute({
+    opId: "computer.revokeOne",
+    tokenArea: { area: "agents", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "DELETE",
+    path: "/api/me/computer/computers/:id",
     auth: cap("user:self", authenticated),
     emits: [],
   }),
@@ -4681,6 +4732,14 @@ export const PUBLIC_ROUTES: readonly RouteDef[] = [
     opId: "browser.socket",
     method: "GET",
     path: "/browser-extension/ws",
+    auth: pub,
+    emits: [],
+  }),
+  // Companion-only first-frame authentication; never passed to office auth.
+  defineRoute({
+    opId: "computer.socket",
+    method: "GET",
+    path: "/computer-companion/ws",
     auth: pub,
     emits: [],
   }),

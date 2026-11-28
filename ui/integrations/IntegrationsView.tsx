@@ -58,6 +58,7 @@ import { targetKey, type Role, type Target } from "./target.ts";
 import { BuildingIcon, PersonIcon } from "../components/NavIcons.tsx";
 import { getIntegrationsTab, setIntegrationsTab } from "../device-settings.ts";
 import { BrowserPane } from "../components/BrowserPane.tsx";
+import { ComputerPane } from "../components/ComputerPane.tsx";
 import { PagerSettingsPane } from "../components/PagerSettingsPane.tsx";
 import { TAB_LABEL } from "../office-link.tsx";
 import { hasRequestSupport, RequestSupport } from "./RequestSupport.tsx";
@@ -109,6 +110,7 @@ const TAB_AREA: Record<IntegrationsTab, ApiTokenArea | null> = {
   variables: "environment",
   voice: "voice",
   browser: "agents",
+  computer: "agents",
   github: null,
   pager: "pager",
   "api-tokens": null,
@@ -122,6 +124,7 @@ const TAB_INTRO = {
   variables: "integrations.tabIntro.variables",
   voice: "integrations.tabIntro.voice",
   browser: "browser.intro",
+  computer: "computer.intro",
   github: "integrations.tabIntro.github",
   // Pager and API tokens: the panes carry their own intro. Messaging has none.
   pager: null,
@@ -365,6 +368,7 @@ function IntegrationsPage({
       // The Browser Use, GitHub issues, API tokens and Messaging tabs draw
       // their panes on the page below.
       case "browser":
+      case "computer":
       case "github":
       case "api-tokens":
       case "messaging":
@@ -513,6 +517,9 @@ function IntegrationsPage({
         ) : tab === "browser" ? (
           // Only a session has its own Chrome to pair.
           sessionContext && <BrowserPane />
+        ) : tab === "computer" ? (
+          // Only a session pairs its own computer.
+          sessionContext && <ComputerPane />
         ) : tab === "github" ? (
           <GithubSection onSecrets={() => setTab("secrets")} />
         ) : tab === "api-tokens" ? (

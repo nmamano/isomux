@@ -1508,6 +1508,7 @@ const SPEC_ROUTE_CONTRACT: Record<
   },
   "agents.previewUrl": { caps: ["self:affordance"], emits: ["log_entry"] },
   "agents.browser": { caps: ["self:affordance"], emits: ["log_entry"] },
+  "agents.computer": { caps: ["self:affordance"], emits: ["log_entry"] },
   "agents.contextUsage": { caps: ["log:read"], emits: [] },
   "agents.subscriptionUsage": { caps: ["log:read"], emits: [] },
   // Conversation-log search + retrieval. Its OWN capability, deliberately NOT
@@ -1660,6 +1661,12 @@ const SPEC_ROUTE_CONTRACT: Record<
   "browser.revoke": { caps: ["user:self"], emits: [] },
   "browser.revokeOne": { caps: ["user:self"], emits: [] },
   "browser.reload": { caps: ["user:self"], emits: [] },
+  // The member's own computers (computer use); the socket is public like
+  // browser.socket.
+  "computer.download": { caps: ["user:self"], emits: [] },
+  "computer.get": { caps: ["user:self"], emits: [] },
+  "computer.pair": { caps: ["user:self"], emits: [] },
+  "computer.revokeOne": { caps: ["user:self"], emits: [] },
   "prefs.update": {
     caps: ["user:self"],
     emits: ["user_admin_updated", "user_self_updated"],
@@ -2401,6 +2408,7 @@ const APP_REFUSED_OPIDS = [
   "agents.deleteAsk",
   "agents.previewUrl",
   "agents.browser",
+  "agents.computer",
   "agents.handoff",
   "agents.runCommand",
   "agents.listScheduledMessages",

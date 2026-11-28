@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { credentialHash } from "./device-pairing";
 import manifest from "../browser-extension/manifest.json";
 import {
   BROWSER_EXTENSION_PROTOCOL,
@@ -63,8 +64,7 @@ type LostOffer = {
   expiresAt: number | null;
 };
 
-export const browserCredentialHash = (credential: string): string =>
-  createHash("sha256").update(credential).digest("hex");
+export const browserCredentialHash = credentialHash;
 
 // The agent-facing target of an offer. The extension picks a new assignment id
 // for each offer and keeps it when it resumes one, so a resumed offer keeps its

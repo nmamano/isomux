@@ -21,6 +21,11 @@ import {
   extensionUpgradeAllowed,
   type ExtensionWsData,
 } from "./browser-extension-service";
+import {
+  computerUpgradeAllowed,
+  type ComputerWsData,
+} from "./computer-service";
+import { COMPUTER_SOCKET_PATH } from "../shared/computer-protocol";
 import { translatorForRequest } from "./i18n.ts";
 import type { Server, ServerWebSocket } from "bun";
 import type { ClientCommand, AppRecord, UserRecord } from "../shared/types.ts";
@@ -116,6 +121,7 @@ import {
   providerAccountManager,
   appSupervisor,
   extensionService,
+  computerService,
 } from "./office-managers.ts";
 import type { UserPublicWire } from "../shared/contract-shapes.ts";
 import type { Identity } from "./identity/index.ts";
@@ -411,6 +417,15 @@ export function createFrontDoor(deps: FrontDoorDeps) {
           // security headers.
           const url = URL.parse(req.url);
           if (!url) return new Response("Bad request", { status: 400 });
+
+          if (url.pathname === COMPUTER_SOCKET_PATH) {
+            if (!computerUpgradeAllowed(req, buildPublicOrigin().origin))
+              return new Response("Computer connection refused", {
+                status: 403,
+              });
+            if (server.upgrade(req, { data: { kind: "computer" } })) return;
+            return new Response("WebSocket upgrade failed", { status: 400 });
+          }
 
           if (url.pathname === EXTENSION_SOCKET_PATH) {
             if (!extensionUpgradeAllowed(req, buildPublicOrigin().origin))
@@ -1005,6 +1020,10 @@ export function createFrontDoor(deps: FrontDoorDeps) {
             extensionService!.open(socket as ServerWebSocket<ExtensionWsData>);
             return;
           }
+          if (socket.data.kind === "computer") {
+            computerService!.open(socket as ServerWebSocket<ComputerWsData>);
+            return;
+          }
           if (socket.data.kind === "api") {
             const ws = socket as ServerWebSocket<ApiTokenWsData>;
             if (liveTokenSocket(ws)) apiTokenSockets.add(ws);
@@ -1179,6 +1198,13 @@ export function createFrontDoor(deps: FrontDoorDeps) {
         },
         message(socket, data) {
           if (officeLockedNow()) return;
+          if (socket.data.kind === "computer") {
+            computerService!.message(
+              socket as ServerWebSocket<ComputerWsData>,
+              data,
+            );
+            return;
+          }
           if (socket.data.kind === "extension") {
             extensionService!.message(
               socket as ServerWebSocket<ExtensionWsData>,
@@ -1223,6 +1249,10 @@ export function createFrontDoor(deps: FrontDoorDeps) {
         },
         close(socket, code, reason) {
           untrackOfficeSocket(socket);
+          if (socket.data.kind === "computer") {
+            computerService!.close(socket as ServerWebSocket<ComputerWsData>);
+            return;
+          }
           if (socket.data.kind === "extension") {
             extensionService!.close(
               socket as ServerWebSocket<ExtensionWsData>,

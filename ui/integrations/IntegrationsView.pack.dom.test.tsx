@@ -176,13 +176,14 @@ describe("a pack without environment", () => {
 
 describe("a pack without one area", () => {
   it.each([
-    ["voice", "voice"],
-    ["pager", "pager"],
-    ["agents", "browser"],
-  ])("without %s hides the %s tab only", async (area, hidden) => {
+    ["voice", ["voice"]],
+    ["pager", ["pager"]],
+    // Browser Use and Computer Use both pair a device for the member's agents.
+    ["agents", ["browser", "computer"]],
+  ])("without %s hides only the tabs %p", async (area, hidden) => {
     const view = await open(memberWith(allBut(area)));
     expect(tabsShown(view)).toEqual(
-      INTEGRATIONS_TABS.filter((id) => id !== "github" && id !== hidden),
+      INTEGRATIONS_TABS.filter((id) => id !== "github" && !hidden.includes(id)),
     );
   });
 

@@ -23,6 +23,7 @@
     "server",
     "shared",
     "browser-extension",
+    "companion",
     "ui",
     "api",
     "control-plane",

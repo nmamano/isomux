@@ -163,6 +163,7 @@ ${appHostingSection(appsUnsupported)}
 - You are about to use an outside service (an API, a CLI, an MCP server): read the notes members left on your connections. Page: \`connections\`.
 - You need a credential you do not have: ask for it as a secret, never in chat. Page: \`connections\`.
 - You need to read or act on a web page you cannot reach yourself, for example behind the member's login: open your own tab in their browser. Page: \`browser\`.
+- You need an app on the member's own computer, outside the browser: use their paired computer. Page: \`computer\`.
 - The member asks about schedules or their runs: inspect them. Page: \`cronjobs\`.
 - The member wants work to run on a schedule with nobody present: ${makesSchedules ? "create a schedule. Page: `cronjob-management`." : "ask them to create it on the Automations page; your permission mode cannot make one, since a schedule runs with nobody to approve it."}
 - The member asks which skills exist, or wants one changed or added: use the skills routes. Page: \`skills\`.

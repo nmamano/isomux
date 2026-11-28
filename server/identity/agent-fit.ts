@@ -90,6 +90,16 @@ export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
       } as const,
     ]),
   ),
+  ...Object.fromEntries(
+    ["computer.pair", "computer.revokeOne"].map((opId) => [
+      opId,
+      {
+        kind: "exempt",
+        reason:
+          "pairs or unpairs the member's own computer; only agents the member manages reach it",
+      } as const,
+    ]),
+  ),
   "apiTokenInbox.send": {
     kind: "exempt",
     reason: "writes to an API token's inbox, not to an agent",

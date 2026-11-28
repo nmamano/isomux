@@ -173,6 +173,25 @@ export const en = {
   "browser.nameHint": "Agents see this name.",
   "browser.defaultName": "{browser} on {os}",
   "browser.pairedOn": "Paired {date}",
+  "computer.intro":
+    "Let agents use apps on your Windows computer. The computer asks you before an agent uses an app for the first time.",
+  "computer.setup": "Set up a computer",
+  "computer.download": "Download the companion for Windows",
+  "computer.run":
+    "Run it on that computer. If Windows shows “Windows protected your PC”, select More info, then Run anyway.",
+  "computer.pairStep":
+    "Create a pairing key below and paste it into the companion window.",
+  "computer.autostart":
+    "The companion starts each time you sign in to Windows. Close its window to stop it.",
+  "computer.never":
+    "Agents cannot use browsers, terminals, Settings, installers or password managers.",
+  "computer.connection": "Computers",
+  "computer.none": "No computer is paired.",
+  "computer.generate": "Create pairing key",
+  "computer.key": "Pairing key",
+  "computer.unpair": "Unpair",
+  "computer.failed":
+    "Computer request failed. Check the connection and try again.",
   "browser.code": "Pairing code",
   "browser.expires": "Expires at {time}",
   "browser.expired": "Pairing code expired. Create a new code.",
@@ -1488,6 +1507,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.tabs.secrets": "Secrets",
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Browser Use",
+  "integrations.tabs.computer": "Computer Use",
   "integrations.tabs.messaging": "Messaging",
   "integrations.whatsapp.link": "Link with a QR code",
   "integrations.whatsapp.linkAgain": "Link again",
@@ -2646,6 +2666,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.browser.unpairOne": "Unpair a browser",
   "apiCall.agents.browser": "Use the browser",
   "apiCall.agents.browserDetail": "Use the browser",
+  "apiCall.agents.computer": "Use the computer",
+  "apiCall.agents.computerDetail": "Use the computer",
+  "apiCall.computer.unpairOne": "Unpair a computer",
   "apiCall.agents.showDiff": "Show diff in chat",
   "apiCall.agents.showDiffDetail": "Show a diff in chat",
   "apiCall.agents.offerFile": "Offer file in editor",

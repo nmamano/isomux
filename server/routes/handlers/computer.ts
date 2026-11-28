@@ -1,0 +1,44 @@
+import { fail, ok, noContent, file, type RouteHandler } from "../executor";
+import type { ComputerService } from "../../computer-service";
+
+export function computerHandlers(
+  service: ComputerService,
+  options: {
+    // The office origin the companion connects to.
+    origin(): string;
+    // Builds the companion for Windows, or null when it cannot.
+    companionExe(): Promise<string | null>;
+  },
+): Record<string, RouteHandler> {
+  return {
+    "computer.get": (ctx) => ok(service.status(ctx.identity.userId!)),
+    // A pairing key is the office origin and a single-use code; the member
+    // pastes it into the companion.
+    "computer.pair": (ctx) => {
+      const { code, expiresAt } = service.store.pair(ctx.identity.userId!);
+      return ok({ key: `${options.origin()}#${code}`, expiresAt });
+    },
+    // A missing id and another member's id get the same 404.
+    "computer.revokeOne": (ctx) => {
+      const member = ctx.identity.userId!;
+      const hash = service.store.revokeComputer(member, ctx.params.id);
+      if (hash === undefined)
+        return fail(404, "computer_not_found", "No such paired computer");
+      service.disconnect(member, hash);
+      return noContent();
+    },
+    "computer.download": async () => {
+      const path = await options.companionExe();
+      if (!path)
+        return fail(
+          503,
+          "companion_unavailable",
+          "The office could not build the companion. Its log says why.",
+        );
+      return file(path, "application/vnd.microsoft.portable-executable", {
+        "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="isomux-companion.exe"',
+      });
+    },
+  };
+}

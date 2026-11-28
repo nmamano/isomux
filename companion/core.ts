@@ -1,0 +1,597 @@
+// One office call -> checks -> at most one Cua Driver tool call. Every check
+// lives here: field validation (only the fixed fields of the action), the
+// window's own app (resolved by the companion, never taken from the office),
+// the grant decision and prompt, the password rule, and the driver args.
+import {
+  COMPUTER_ACTION_FIELDS,
+  COMPUTER_ACTIONS,
+  type ComputerApp,
+  type ComputerCall,
+  type ComputerResult,
+} from "../shared/computer-protocol";
+import {
+  NEVER_LIST,
+  appKey,
+  decide,
+  neverGrantable,
+  type AppIdentity,
+  type GrantStore,
+  type NeverList,
+} from "./grants";
+import type { ToolResult } from "./mcp";
+
+export type PromptAnswer = "session" | "always" | "deny";
+
+export interface CoreDeps {
+  driver: {
+    call(
+      name: string,
+      args: Record<string, unknown>,
+      timeoutMs?: number,
+    ): Promise<ToolResult>;
+  };
+  // The window's process and app; null when it cannot be resolved (gone,
+  // elevated, no path): such a window is refused.
+  resolveWindow(
+    windowId: number,
+  ): Promise<{ pid: number; identity: AppIdentity } | null>;
+  // An app id from `apps` (an AUMID or an exe full path) -> the app on this
+  // computer; null when it is not an app the companion can find.
+  resolveApp?(app: string): Promise<AppIdentity | null>;
+  // Asks the member at the computer. Never rejects: an error or no answer
+  // is "deny".
+  prompt(agent: ComputerCall["agent"], app: AppIdentity): Promise<PromptAnswer>;
+  grants: Pick<GrantStore, "grants" | "allowForSession" | "allowAlways">;
+  // Defaults to NEVER_LIST.
+  never?: NeverList;
+  log(line: string): void;
+}
+
+export interface Core {
+  handleCall(call: ComputerCall): Promise<ComputerResult>;
+}
+
+// Keys the agent may press: named keys, and chords of Ctrl, Alt or Shift
+// with one key. A key that types a character (a letter, a digit, Shift with
+// one) is not a key press: text goes through `type`, which the password
+// rule checks. No Win key: it reaches the shell, not the window. No paste
+// (Ctrl+V; Shift+Insert is not a named key): it puts the member's clipboard
+// in a field the agent can then read.
+const NAMED_KEYS = new Set([
+  "return",
+  "tab",
+  "escape",
+  "space",
+  "delete",
+  "up",
+  "down",
+  "left",
+  "right",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`),
+]);
+const MODIFIERS = new Set(["ctrl", "alt", "shift"]);
+
+export function parseKeys(
+  keys: unknown,
+): { key: string; modifiers: string[] } | undefined {
+  if (typeof keys !== "string" || keys.length > 40) return undefined;
+  const parts = keys.toLowerCase().split("+");
+  const key = parts.pop()!;
+  const modifiers = parts;
+  if (
+    new Set(modifiers).size !== modifiers.length ||
+    modifiers.some((m) => !MODIFIERS.has(m))
+  )
+    return undefined;
+  if (NAMED_KEYS.has(key)) return { key, modifiers };
+  // A letter or digit only with Ctrl or Alt: a shortcut, not a character.
+  if (key === "v" && modifiers.includes("ctrl")) return undefined;
+  if (
+    /^[a-z0-9]$/.test(key) &&
+    (modifiers.includes("ctrl") || modifiers.includes("alt"))
+  )
+    return { key, modifiers };
+  return undefined;
+}
+
+// Control characters (C0, DEL, C1) in agent and app names would forge
+// lines, or send terminal escapes, in the member's console window.
+export const plainLine = (line: string) =>
+  // eslint-disable-next-line no-control-regex -- control characters are what it removes
+  line.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+
+const TEXT_MAX = 10_000;
+const DRIVER_TEXT_MAX = 2000;
+const SNAPSHOTS_KEPT = 64;
+const ELEMENT = /^(s[0-9a-f]{8}):(\d{1,6})$/;
+
+type Snapshot = { window: number; rows: Map<number, { password: boolean }> };
+
+// The rows of a get_window_state markdown tree: "[N] Role ..." lines. A row
+// that says password anywhere counts as a password field (the driver marks
+// one with a `password` flag; a field merely labelled so is refused too,
+// which is the safe side). App text can hold a line break and print a line
+// that looks like another row, so an index on two lines is a password field
+// if either says so.
+function parseRows(tree: string): Snapshot["rows"] {
+  const rows: Snapshot["rows"] = new Map();
+  for (const line of tree.split("\n")) {
+    const m = /^\s*(?:-\s*)?\[(\d+)\]\s/.exec(line);
+    if (!m) continue;
+    const index = Number(m[1]);
+    const password =
+      /\bpassword\b/i.test(line) || rows.get(index)?.password === true;
+    rows.set(index, { password });
+  }
+  return rows;
+}
+
+function snapshotId(result: ToolResult): string | undefined {
+  const s = result.structured?.snapshot_id;
+  if (typeof s === "string" && /^s[0-9a-f]{8}$/.test(s)) return s;
+  return /snapshot_id=(s[0-9a-f]{8})\b/.exec(result.text)?.[1];
+}
+
+const isWindow = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+const isCoord = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 100_000;
+
+class Refusal extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const refuse = (code: string, message: string): never => {
+  throw new Refusal(code, message);
+};
+
+export function createCore(given: CoreDeps): Core {
+  const deps: CoreDeps = {
+    ...given,
+    log: (line) => given.log(plainLine(line)),
+  };
+  const never = deps.never ?? NEVER_LIST;
+  const snapshots = new Map<string, Snapshot>();
+  const prompts = new Map<string, Promise<PromptAnswer>>();
+
+  const remember = (id: string, snapshot: Snapshot) => {
+    snapshots.delete(id);
+    snapshots.set(id, snapshot);
+    while (snapshots.size > SNAPSHOTS_KEPT)
+      snapshots.delete(snapshots.keys().next().value!);
+  };
+
+  // The decision for this app, asking the member when it has no grant yet.
+  // Concurrent calls for one app share one prompt.
+  async function authorize(
+    agent: ComputerCall["agent"],
+    identity: AppIdentity,
+  ): Promise<void> {
+    const decision = decide(identity, deps.grants.grants(), never);
+    if (decision === "never")
+      refuse(
+        "app_never_allowed",
+        `${identity.name || identity.exeName} can never be used by agents.`,
+      );
+    if (decision === "allowed") return;
+    const key = appKey(identity);
+    let pending = prompts.get(key);
+    if (!pending) {
+      pending = deps
+        .prompt(agent, identity)
+        .catch((): PromptAnswer => "deny")
+        .then((answer) => {
+          if (answer === "always") deps.grants.allowAlways(key);
+          else if (answer === "session") deps.grants.allowForSession(key);
+          return answer;
+        })
+        .finally(() => prompts.delete(key));
+      prompts.set(key, pending);
+    }
+    if ((await pending) === "deny")
+      refuse(
+        "app_denied",
+        `The member did not allow ${identity.name || identity.exeName} on this computer.`,
+      );
+  }
+
+  // The window's app, resolved now, and the grant for it.
+  async function target(
+    agent: ComputerCall["agent"],
+    window: unknown,
+  ): Promise<{ window: number; pid: number; identity: AppIdentity }> {
+    if (!isWindow(window))
+      refuse("window_required", "Name the window (a number from apps).");
+    const w = window as number;
+    let resolved: Awaited<ReturnType<CoreDeps["resolveWindow"]>> = null;
+    try {
+      resolved = await deps.resolveWindow(w);
+    } catch {
+      resolved = null;
+    }
+    if (!resolved)
+      refuse(
+        "window_unavailable",
+        "That window is gone or its app cannot be identified.",
+      );
+    await authorize(agent, resolved!.identity);
+    return { window: w, ...resolved! };
+  }
+
+  // An element id must come from a snapshot this companion read of the same
+  // window.
+  function element(window: number, value: unknown) {
+    const m = typeof value === "string" ? ELEMENT.exec(value) : null;
+    const snapshot = m ? snapshots.get(m[1]) : undefined;
+    const row = snapshot?.rows.get(Number(m?.[2]));
+    if (!m || !snapshot || snapshot.window !== window || !row)
+      refuse(
+        "element_unknown",
+        "That element is not from the last state of this window. Read the window again.",
+      );
+    return { token: value as string, password: row!.password };
+  }
+
+  const point = (args: Record<string, unknown>) => {
+    if (args.x === undefined && args.y === undefined) return undefined;
+    if (!isCoord(args.x) || !isCoord(args.y))
+      refuse("bad_point", "x and y must both be window pixel numbers.");
+    return { x: args.x as number, y: args.y as number };
+  };
+
+  async function input(
+    tool: string,
+    args: Record<string, unknown>,
+  ): Promise<ComputerResult> {
+    const result = await deps.driver.call(tool, {
+      ...args,
+      delivery_mode: "background",
+    });
+    return driverAnswer(result);
+  }
+
+  function driverAnswer(result: ToolResult): ComputerResult {
+    const detail = result.text.slice(0, DRIVER_TEXT_MAX);
+    if (result.isError)
+      return {
+        kind: "result",
+        id: "",
+        ok: false,
+        code: "driver_refused",
+        error: detail,
+      };
+    return { kind: "result", id: "", ok: true, detail };
+  }
+
+  async function apps(): Promise<ComputerApp[]> {
+    const grants = deps.grants.grants();
+    const byKey = new Map<string, ComputerApp>();
+    const listed = await deps.driver.call("list_windows", {});
+    const records = Array.isArray(listed.structured?.windows)
+      ? (listed.structured.windows as Record<string, unknown>[])
+      : [];
+    for (const r of records) {
+      if (!isWindow(r.window_id)) continue;
+      let resolved: Awaited<ReturnType<CoreDeps["resolveWindow"]>> = null;
+      try {
+        resolved = await deps.resolveWindow(r.window_id);
+      } catch {
+        resolved = null;
+      }
+      if (!resolved) continue;
+      const identity = resolved.identity;
+      if (neverGrantable(identity, never)) continue;
+      const key = appKey(identity);
+      const allowed = decide(identity, grants, never) === "allowed";
+      let app = byKey.get(key);
+      if (!app) {
+        app = {
+          app: appId(identity),
+          name: identity.name || identity.exeName,
+          running: true,
+          allowed,
+          ...(allowed ? { windows: [] } : {}),
+        };
+        byKey.set(key, app);
+      }
+      if (allowed)
+        app.windows!.push({
+          window: r.window_id,
+          title: typeof r.title === "string" ? r.title.slice(0, 200) : "",
+        });
+    }
+    // Installed apps that are not running, when the driver lists them.
+    try {
+      const installed = await deps.driver.call("list_apps", {});
+      const list = installed.structured?.apps;
+      for (const raw of Array.isArray(list)
+        ? (list as Record<string, unknown>[])
+        : []) {
+        const identity = installedIdentity(raw);
+        if (!identity || neverGrantable(identity, never)) continue;
+        const key = appKey(identity);
+        if (byKey.has(key)) continue;
+        byKey.set(key, {
+          app: appId(identity),
+          name: identity.name,
+          running: false,
+          allowed: decide(identity, grants, never) === "allowed",
+        });
+      }
+    } catch {
+      // The running apps are enough.
+    }
+    return [...byKey.values()];
+  }
+
+  async function handle(call: ComputerCall): Promise<ComputerResult> {
+    const { action, agent } = call;
+    if (!COMPUTER_ACTIONS.includes(action))
+      refuse("unknown_action", "Unknown action.");
+    const args = call.args ?? {};
+    const allowedFields = COMPUTER_ACTION_FIELDS[action];
+    for (const key of Object.keys(args))
+      if (!allowedFields.includes(key))
+        refuse("unknown_field", `The ${action} action does not take ${key}.`);
+
+    if (action === "apps")
+      return { kind: "result", id: call.id, ok: true, apps: await apps() };
+
+    if (action === "open") {
+      if (typeof args.app !== "string" || !args.app || args.app.length > 1000)
+        refuse("app_required", "Name the app (an app id from apps).");
+      let identity: AppIdentity | null = null;
+      try {
+        identity = (await deps.resolveApp?.(args.app as string)) ?? null;
+      } catch {
+        identity = null;
+      }
+      if (!identity)
+        refuse(
+          "app_unknown",
+          "No such app on this computer. Use an app id from apps.",
+        );
+      await authorize(agent, identity!);
+      deps.log(`${agent.name} opens ${identity!.name || identity!.exeName}`);
+      const launched = await deps.driver.call(
+        "launch_app",
+        // The driver reads an AUMID without "!" as an app name, which could
+        // start another app: only a packaged app starts by its AUMID.
+        identity!.aumid && identity!.packaged
+          ? { aumid: identity!.aumid }
+          : { path: identity!.exePath },
+      );
+      if (launched.isError) return driverAnswer(launched);
+      const windows = Array.isArray(launched.structured?.windows)
+        ? (launched.structured.windows as Record<string, unknown>[])
+            .filter((w) => isWindow(w.window_id))
+            .map((w) => ({
+              window: w.window_id as number,
+              title: typeof w.title === "string" ? w.title.slice(0, 200) : "",
+            }))
+        : [];
+      return {
+        kind: "result",
+        id: call.id,
+        ok: true,
+        windows,
+        detail: launched.text.slice(0, DRIVER_TEXT_MAX),
+      };
+    }
+
+    const t = await target(agent, args.window);
+    const name = t.identity.name || t.identity.exeName;
+    const base = { pid: t.pid, window_id: t.window };
+
+    switch (action) {
+      case "state": {
+        if (
+          args.screenshot !== undefined &&
+          typeof args.screenshot !== "boolean"
+        )
+          refuse("bad_field", "screenshot must be true or false.");
+        deps.log(`${agent.name} reads ${name}`);
+        // The driver always captures: its pixel clicks are placed on the
+        // last screenshot it took. The image goes to the office only when
+        // asked.
+        const result = await deps.driver.call("get_window_state", base);
+        if (result.isError) return driverAnswer(result);
+        const snapshot = snapshotId(result);
+        if (snapshot)
+          remember(snapshot, {
+            window: t.window,
+            rows: parseRows(result.text),
+          });
+        const png =
+          args.screenshot === true
+            ? result.images.find((i) => i.mimeType === "image/png")?.data
+            : undefined;
+        return {
+          kind: "result",
+          id: call.id,
+          ok: true,
+          tree: result.text,
+          ...(snapshot ? { snapshot } : {}),
+          ...(png ? { png } : {}),
+        };
+      }
+      case "click": {
+        const p = point(args);
+        if ((args.element === undefined) === (p === undefined))
+          refuse("bad_target", "Give either element or x and y.");
+        if (
+          args.button !== undefined &&
+          !["left", "right", "middle"].includes(args.button as string)
+        )
+          refuse("bad_field", "button must be left, right or middle.");
+        if (args.double !== undefined && typeof args.double !== "boolean")
+          refuse("bad_field", "double must be true or false.");
+        const target =
+          args.element !== undefined
+            ? { element_token: element(t.window, args.element).token }
+            : p!;
+        deps.log(`${agent.name} clicks in ${name}`);
+        return input("click", {
+          ...base,
+          ...target,
+          ...(args.button && args.button !== "left"
+            ? { button: args.button }
+            : {}),
+          ...(args.double ? { count: 2 } : {}),
+        });
+      }
+      case "type": {
+        if (typeof args.text !== "string" || args.text.length > TEXT_MAX)
+          refuse(
+            "bad_field",
+            `text must be a string of at most ${TEXT_MAX} characters.`,
+          );
+        if (args.element === undefined)
+          refuse(
+            "element_required",
+            "Typing needs an element from the window's state, so the companion can tell a password field.",
+          );
+        const e = element(t.window, args.element);
+        if (e.password)
+          refuse(
+            "password_field",
+            "Agents cannot type into password fields. Ask the member to type it.",
+          );
+        deps.log(`${agent.name} types in ${name}`);
+        return input("type_text", {
+          ...base,
+          element_token: e.token,
+          text: args.text,
+        });
+      }
+      case "key": {
+        const parsed = parseKeys(args.keys);
+        if (!parsed)
+          refuse(
+            "bad_keys",
+            "keys must be a named key (return, tab, escape, space, delete, arrows, home, end, pageup, pagedown, f1-f12), optionally with ctrl, alt or shift, or ctrl/alt with a letter or digit.",
+          );
+        let token: string | undefined;
+        if (args.element !== undefined) {
+          const e = element(t.window, args.element);
+          if (e.password)
+            refuse(
+              "password_field",
+              "Agents cannot type into password fields. Ask the member to type it.",
+            );
+          token = e.token;
+        }
+        deps.log(`${agent.name} presses ${String(args.keys)} in ${name}`);
+        return input("press_key", {
+          ...base,
+          key: parsed!.key,
+          ...(parsed!.modifiers.length ? { modifiers: parsed!.modifiers } : {}),
+          ...(token ? { element_token: token } : {}),
+        });
+      }
+      case "scroll": {
+        if (!["up", "down", "left", "right"].includes(args.direction as string))
+          refuse("bad_field", "direction must be up, down, left or right.");
+        const amount = args.amount ?? 3;
+        if (
+          typeof amount !== "number" ||
+          !Number.isInteger(amount) ||
+          amount < 1 ||
+          amount > 50
+        )
+          refuse("bad_field", "amount must be a whole number from 1 to 50.");
+        const p = point(args);
+        if (args.element !== undefined && p)
+          refuse("bad_target", "Give element or x and y, not both.");
+        const where =
+          args.element !== undefined
+            ? { element_token: element(t.window, args.element).token }
+            : (p ?? {});
+        deps.log(`${agent.name} scrolls in ${name}`);
+        return input("scroll", {
+          ...base,
+          ...where,
+          direction: args.direction,
+          amount,
+        });
+      }
+    }
+    return refuse("unknown_action", "Unknown action.");
+  }
+
+  return {
+    async handleCall(call) {
+      try {
+        const result = await handle(call);
+        return { ...result, id: call.id };
+      } catch (error) {
+        if (error instanceof Refusal)
+          return {
+            kind: "result",
+            id: call.id,
+            ok: false,
+            code: error.code,
+            error: error.message,
+          };
+        return {
+          kind: "result",
+          id: call.id,
+          ok: false,
+          code: "companion_error",
+          error: `The action failed: ${(error as Error).message}`.slice(
+            0,
+            DRIVER_TEXT_MAX,
+          ),
+        };
+      }
+    },
+  };
+}
+
+// An installed app from the driver's list_apps record. Cua Driver 0.68 on
+// Windows: a packaged app is kind "uwp" with launch_path
+// "shell:appsFolder\<AUMID>"; a desktop app is kind "desktop" with its exe
+// path in bundle_id (its launch_path can carry arguments). An aumid or path
+// field is read too.
+export function installedIdentity(
+  raw: Record<string, unknown>,
+): AppIdentity | null {
+  const name = typeof raw.name === "string" ? raw.name.slice(0, 200) : "";
+  const fromShell =
+    typeof raw.launch_path === "string"
+      ? /^shell:appsfolder\\([^\\\s]+![^\\\s]+)$/i.exec(raw.launch_path)?.[1]
+      : undefined;
+  // PackageFamilyName!AppId: the driver starts it as a packaged app, and its
+  // windows resolve to the same packaged AUMID.
+  const aumid =
+    typeof raw.aumid === "string" && raw.aumid.includes("!")
+      ? raw.aumid
+      : fromShell;
+  const path =
+    typeof raw.path === "string"
+      ? raw.path
+      : raw.kind === "desktop" && typeof raw.bundle_id === "string"
+        ? raw.bundle_id
+        : "";
+  const absolute = /^([a-zA-Z]:\\|\/)/.test(path);
+  if (!aumid && !absolute) return null;
+  return {
+    ...(aumid ? { aumid, packaged: true } : {}),
+    exePath: absolute ? path : "",
+    exeName: absolute ? path.split(/[\\/]/).pop()!.toLowerCase() : "",
+    name: name || path || aumid!,
+  };
+}
+
+// The id `apps` gives an app and `open` takes: a packaged app's AUMID, else
+// its exe path (an AUMID a desktop window set names nothing open can start).
+export const appId = (identity: AppIdentity) =>
+  identity.packaged && identity.aumid ? identity.aumid : identity.exePath;

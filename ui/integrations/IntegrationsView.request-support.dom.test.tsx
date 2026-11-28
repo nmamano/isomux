@@ -95,6 +95,7 @@ describe("a request for another option", () => {
     expect(others.sort()).toEqual([
       "api-tokens",
       "browser",
+      "computer",
       "github",
       "mcp",
       "secrets",

@@ -165,6 +165,25 @@ export const es: Catalog = {
   "browser.nameHint": "Los agentes ven este nombre.",
   "browser.defaultName": "{browser} en {os}",
   "browser.pairedOn": "Vinculado el {date}",
+  "computer.intro":
+    "Deja que los agentes usen aplicaciones en tu ordenador Windows. El ordenador te pregunta antes de que un agente use una aplicación por primera vez.",
+  "computer.setup": "Configurar un ordenador",
+  "computer.download": "Descargar el acompañante para Windows",
+  "computer.run":
+    "Ábrelo en ese ordenador. Si Windows muestra «Windows protegió su PC», selecciona Más información y luego Ejecutar de todas formas.",
+  "computer.pairStep":
+    "Crea una clave de vinculación abajo y pégala en la ventana del acompañante.",
+  "computer.autostart":
+    "El acompañante se inicia cada vez que inicias sesión en Windows. Cierra su ventana para detenerlo.",
+  "computer.never":
+    "Los agentes no pueden usar navegadores, terminales, Configuración, instaladores ni gestores de contraseñas.",
+  "computer.connection": "Ordenadores",
+  "computer.none": "No hay ningún ordenador vinculado.",
+  "computer.generate": "Crear clave de vinculación",
+  "computer.key": "Clave de vinculación",
+  "computer.unpair": "Desvincular",
+  "computer.failed":
+    "La solicitud al ordenador ha fallado. Comprueba la conexión e inténtalo de nuevo.",
   "browser.code": "Código de vinculación",
   "browser.expires": "Caduca a las {time}",
   "browser.expired": "El código ha caducado. Crea uno nuevo.",
@@ -1516,6 +1535,7 @@ Cosas que puedes hacer por él:
   "integrations.tabs.secrets": "Secretos",
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Uso del navegador",
+  "integrations.tabs.computer": "Uso del ordenador",
   "integrations.tabs.messaging": "Mensajería",
   "integrations.whatsapp.link": "Vincular con un código QR",
   "integrations.whatsapp.linkAgain": "Volver a vincular",
@@ -2714,6 +2734,9 @@ Cosas que puedes hacer por él:
   "apiCall.browser.unpairOne": "Desvincular un navegador",
   "apiCall.agents.browser": "Usar el navegador",
   "apiCall.agents.browserDetail": "Usar el navegador",
+  "apiCall.agents.computer": "Usar el ordenador",
+  "apiCall.agents.computerDetail": "Usar el ordenador",
+  "apiCall.computer.unpairOne": "Desvincular un ordenador",
   "apiCall.agents.showDiff": "Mostrar un diff en el chat",
   "apiCall.agents.showDiffDetail": "Mostrar un diff en el chat",
   "apiCall.agents.offerFile": "Ofrecer un archivo en el editor",

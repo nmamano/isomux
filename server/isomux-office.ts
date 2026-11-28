@@ -63,6 +63,9 @@ import {
   type AppOwnerMove,
 } from "./app-owner-move.ts";
 import { type ExtensionWsData } from "./browser-extension-service";
+import { type ComputerWsData } from "./computer-service";
+import { computerHandlers } from "./routes/handlers/computer";
+import { companionBuilder } from "./companion-build";
 import { browserExtensionHandlers } from "./routes/handlers/browser-extension";
 import { english, translatorForUserId } from "./i18n.ts";
 import {
@@ -747,6 +750,7 @@ import {
   appSupervisor,
   extensionService,
   extensionSessions,
+  computerService,
   appHostingUnsupported,
   createManagers,
 } from "./office-managers.ts";
@@ -1052,6 +1056,7 @@ const askAudience: AskAudienceDeps = {
       .filter((user) => accessibleRoomIdsFor(user).has(roomId))
       .map((user) => user.id),
 };
+// Also the rule for computer use (office-managers.ts runComputerAction).
 export function mayUseExtension(member: string, agentId: string): boolean {
   return (
     agentManager.getAgent(agentId)?.userId === member &&
@@ -1303,7 +1308,11 @@ export interface ApiTokenWsData {
   userId: string;
 }
 export type WsData =
-  OfficeWsData | ApiTokenWsData | AppRelayWsData | ExtensionWsData;
+  | OfficeWsData
+  | ApiTokenWsData
+  | AppRelayWsData
+  | ExtensionWsData
+  | ComputerWsData;
 type EventSocket =
   ServerWebSocket<OfficeWsData> | ServerWebSocket<ApiTokenWsData>;
 const apiTokenSockets = new Set<ServerWebSocket<ApiTokenWsData>>();
@@ -5015,6 +5024,8 @@ function buildExecutorDeps(
         ),
       runAgentBrowserAction: (agentId, body) =>
         agentManager.runAgentBrowserAction(agentId, body),
+      runAgentComputerAction: (agentId, body) =>
+        agentManager.runAgentComputerAction(agentId, body),
       getAgentContextUsage: (agentId) =>
         agentManager.getAgentContextUsage(agentId),
       getAgentSubscriptionUsage: (agentId) =>
@@ -6410,6 +6421,12 @@ function buildExecutorDeps(
     }),
   );
   register(browserExtensionHandlers(extensionService!));
+  register(
+    computerHandlers(computerService!, {
+      origin: () => buildPublicOrigin().origin,
+      companionExe: companionBuilder(STATE_ROOT),
+    }),
+  );
   // Personal preferences. Self-only, same audience posture as view.*: the
   // handler is a pure REST mapper and this seam owns mutate -> emit.
   register(
@@ -7501,6 +7518,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   // before the next harness boot.
   extensionService?.stop();
   extensionSessions?.stop();
+  computerService?.stop();
   pagerDelivery?.stop();
   webPushDelivery?.stop();
   // Ends the bridges and keeps the links: the next start connects again.

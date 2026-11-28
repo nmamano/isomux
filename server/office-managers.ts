@@ -111,6 +111,8 @@ import { createMemberDms, type MemberDmsStore } from "./member-dms.ts";
 import { createFloorsStore, type FloorsStore } from "./floors-store.ts";
 import { BrowserExtensionStore } from "./browser-extension-store";
 import { BrowserExtensionService } from "./browser-extension-service";
+import { ComputerStore } from "./computer-store";
+import { ComputerService } from "./computer-service";
 import { ExtensionBrowserSessions } from "./browser-extension-session";
 import { translatorForUserId } from "./i18n.ts";
 import { getUserById, listUsers } from "./users.ts";
@@ -318,6 +320,7 @@ export function appHostingUnsupported(): string | null {
 
 export let extensionService: BrowserExtensionService | undefined;
 export let extensionSessions: ExtensionBrowserSessions | undefined;
+export let computerService: ComputerService | undefined;
 
 // A page about one member's own feature opens a P1 paged ask for that member
 // alone, with no agent, or re-raises the open one with the same key. The
@@ -484,6 +487,18 @@ export function createManagers(
   );
   agentManager = createProductionAgentManager({
     runBrowserAction: (agent, body) => extensionSessions!.run(agent, body),
+    // The browser's rule (mayUseExtension): the manager still reaches the
+    // agent's room, and the agent fits the manager's permission pack.
+    runComputerAction: (member, agent, body) =>
+      mayUseExtension(member, agent.id)
+        ? computerService!.act(member, agent, body)
+        : Promise.resolve({
+            ok: false,
+            status: 403,
+            code: "computer_forbidden",
+            error:
+              "Your manager cannot reach your room, or you do not fit their permission pack, so you cannot use their computer.",
+          }),
     // An action ask closes when its agent reaches the grant (task e3d1bc63).
     // A throw here would end the access change halfway.
     onAccessChanged: () => {
@@ -537,6 +552,13 @@ export function createManagers(
       agentRoom: (agent) => agentManager.getAgentDisplay(agent)?.roomName ?? "",
       share: shareWithAgent,
       officeOrigins: () => [buildPublicOrigin().origin],
+    },
+  );
+  computerService = new ComputerService(
+    new ComputerStore(join(STATE_ROOT, "computers.json")),
+    {
+      memberExists: (member) => !!getUserById(member),
+      memberName: (member) => getUserById(member)?.name ?? "",
     },
   );
   extensionSessions = new ExtensionBrowserSessions(

@@ -223,6 +223,9 @@ export class IntegrationsFake {
         version: "0.0.0",
         browsers: [],
       };
+    // The Computer Use tab's status: no computer paired.
+    if (path === "/api/me/computer" && method === "GET")
+      return { computers: [] };
     if (path.startsWith("/api/memory"))
       return { text: "", version: "0", size: 0, cap: 4000 };
     // The Pager and API tokens tabs: the viewer's own, read-only here.

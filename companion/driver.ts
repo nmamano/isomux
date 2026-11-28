@@ -1,0 +1,138 @@
+// The pinned Cua Driver release: download once, check the SHA256, unpack,
+// turn its telemetry off. The companion runs `cua-driver mcp` from there.
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { POWERSHELL } from "./windows-system";
+
+export const CUA_DRIVER_VERSION = "0.68.0";
+const RELEASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_DRIVER_VERSION}/`;
+
+// One pinned asset per platform the companion runs on. The SHA-256 values
+// are the release's SHA256SUMS, checked against the files on 2026-11-28.
+const ASSETS: Partial<
+  Record<NodeJS.Platform, { file: string; sha256: string; exe: string }>
+> = {
+  win32: {
+    file: `cua-driver-rs-${CUA_DRIVER_VERSION}-windows-x86_64-binary.zip`,
+    sha256: "44704faba1e013e3859c8c11500e77d3303950c32634fd8980473516e5ba69ea",
+    exe: "cua-driver.exe",
+  },
+  // For tests and development only; the companion ships for Windows.
+  linux: {
+    file: `cua-driver-rs-${CUA_DRIVER_VERSION}-linux-x86_64-binary.tar.gz`,
+    sha256: "8e18942db45a3376519db960c4bb43c9804b29b93fa2d2491547583921a7c437",
+    exe: "cua-driver",
+  },
+};
+
+const HOSTS = new Set([
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]);
+const MAX_REDIRECTS = 5;
+// The zip is about 30 MB; anything far larger is not the release asset.
+const MAX_BYTES = 200 * 1024 * 1024;
+
+// True for a download URL or redirect the companion follows: https on
+// github.com or GitHub's release asset hosts only.
+export function allowedDownloadUrl(url: string): boolean {
+  const u = URL.parse(url);
+  return (
+    !!u &&
+    u.protocol === "https:" &&
+    u.port === "" &&
+    u.username === "" &&
+    u.password === "" &&
+    HOSTS.has(u.hostname)
+  );
+}
+
+// Fetches with every redirect checked here, not inside fetch.
+async function download(url: string): Promise<Uint8Array> {
+  let current = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!allowedDownloadUrl(current))
+      throw new Error(`refused to download from ${current}`);
+    const res = await fetch(current, { redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) throw new Error("redirect without a location");
+      current = new URL(location, current).href;
+      continue;
+    }
+    if (!res.ok) throw new Error(`download failed: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > MAX_BYTES) throw new Error("download too large");
+    return bytes;
+  }
+  throw new Error("too many redirects");
+}
+
+async function run(cmd: string[], env?: Record<string, string>): Promise<void> {
+  const child = Bun.spawn(cmd, {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+    env: { ...process.env, ...env },
+  });
+  if ((await child.exited) !== 0)
+    throw new Error(`${cmd[0]} exited with ${child.exitCode}`);
+}
+
+// Telemetry off, for the driver's own runs and in its saved config.
+export const DRIVER_ENV = { DO_NOT_TRACK: "1" };
+
+export function driverPath(dir: string, platform = process.platform): string {
+  const asset = ASSETS[platform];
+  if (!asset) throw new Error(`no Cua Driver build for ${platform}`);
+  return join(dir, `cua-driver-${CUA_DRIVER_VERSION}`, asset.exe);
+}
+
+// Returns the cua-driver executable path under dir, installing it first when
+// it is missing.
+export async function ensureDriver(dir: string): Promise<string> {
+  const asset = ASSETS[process.platform];
+  if (!asset) throw new Error(`no Cua Driver build for ${process.platform}`);
+  const exe = driverPath(dir);
+  if (existsSync(exe)) return exe;
+  const bytes = await download(RELEASE + asset.file);
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  if (sha !== asset.sha256)
+    throw new Error(
+      "the Cua Driver download does not match its pinned SHA-256",
+    );
+  mkdirSync(dir, { recursive: true });
+  const archive = join(dir, asset.file);
+  const staging = join(dir, `cua-driver-${CUA_DRIVER_VERSION}.partial`);
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(staging, { recursive: true });
+  writeFileSync(archive, bytes);
+  try {
+    if (process.platform === "win32")
+      await run(
+        [
+          POWERSHELL(),
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "Expand-Archive -LiteralPath $env:ISOMUX_ARCHIVE -DestinationPath $env:ISOMUX_TARGET -Force",
+        ],
+        { ISOMUX_ARCHIVE: archive, ISOMUX_TARGET: staging },
+      );
+    else await run(["tar", "-xzf", archive, "-C", staging]);
+    renameSync(staging, join(dir, `cua-driver-${CUA_DRIVER_VERSION}`));
+  } finally {
+    rmSync(archive, { force: true });
+    rmSync(staging, { recursive: true, force: true });
+  }
+  await run([exe, "telemetry", "disable"], DRIVER_ENV);
+  return exe;
+}

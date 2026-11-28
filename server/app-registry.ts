@@ -136,6 +136,7 @@ export const RESERVED_APP_NAMES: ReadonlySet<string> = new Set([
   "i",
   "hooks",
   "browser-extension",
+  "computer-companion",
   "backup",
   "readyz",
   "icons",

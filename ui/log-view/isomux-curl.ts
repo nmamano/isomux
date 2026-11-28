@@ -985,6 +985,8 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/agents/*/preview-url", "apiCall.agents.previewUrl"],
   ["POST", "/api/agents/*/browser", "apiCall.agents.browser"],
   ["DELETE", "/api/me/browser/browsers/*", "apiCall.browser.unpairOne"],
+  ["POST", "/api/agents/*/computer", "apiCall.agents.computer"],
+  ["DELETE", "/api/me/computer/computers/*", "apiCall.computer.unpairOne"],
   ["POST", "/api/agents/*/diff", "apiCall.agents.showDiff"],
   ["POST", "/api/agents/*/edit-file", "apiCall.agents.offerFile"],
   ["POST", "/api/agents/*/terminal-command", "apiCall.agents.suggestCommand"],
@@ -1263,6 +1265,8 @@ export function humanizeIsomuxRequest(
           return t("apiCall.agents.previewUrlDetail");
         if (sub === "browser" && m === "POST")
           return t("apiCall.agents.browserDetail");
+        if (sub === "computer" && m === "POST")
+          return t("apiCall.agents.computerDetail");
         if (sub === "diff" && m === "POST")
           return t("apiCall.agents.showDiffDetail");
         if (sub === "edit-file" && m === "POST")

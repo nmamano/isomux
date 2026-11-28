@@ -1,0 +1,514 @@
+// The office end of computer use (internal-docs/computer-use.md): the
+// companion's socket at /computer-companion/ws, and the agent route's calls through it.
+// The companion is untrusted too: results are size-capped and checked field
+// by field, and a screenshot is only a PNG under a cap. The office chooses
+// every file name; nothing from the companion names a path.
+import { randomBytes } from "node:crypto";
+import type { ServerWebSocket } from "bun";
+import {
+  COMPUTER_ACTION_FIELDS,
+  COMPUTER_ACTIONS,
+  COMPUTER_PROTOCOL,
+  COMPUTER_SOCKET_PATH,
+  type ComputerAction,
+  type ComputerApp,
+  type MemberComputerStatus,
+} from "../shared/computer-protocol";
+import { recordAudit } from "./audit-store";
+import type { ComputerStore } from "./computer-store";
+import {
+  armHelloDeadline,
+  clearSocketTimers,
+  credentialHash,
+  overdue,
+  startHeartbeat,
+  validDeviceSecret,
+  type DeviceSocketData,
+} from "./device-pairing";
+
+export interface ComputerWsData extends DeviceSocketData {
+  kind: "computer";
+  credentialHash?: string;
+  member?: string;
+  computer?: string;
+  os?: string;
+  companion?: string;
+  pending?: Map<string, (result: CompanionAnswer) => void>;
+}
+
+// Bytes. A larger result is refused.
+export const COMPUTER_RESULT_MAX = 4 * 1024 * 1024;
+export const COMPUTER_PNG_MAX = 3 * 1024 * 1024;
+// How long the office waits for the companion; the grant prompt waits up to
+// 60 s on the computer, so this is longer.
+export const COMPUTER_CALL_MS = 90_000;
+const HELLO_MAX = 4096;
+const TEXT_MAX = 2000;
+const TITLE_MAX = 200;
+const LIST_MAX = 1000;
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+// The upgrade check before any office auth: GET, the exact path, no query,
+// the canonical host, https (or http on loopback). No Origin is required: the
+// companion is not a browser. The control is the first frame's code or
+// credential.
+export function computerUpgradeAllowed(
+  req: Request,
+  canonicalOrigin: string,
+): boolean {
+  const url = new URL(req.url);
+  const canonical = new URL(canonicalOrigin);
+  return (
+    req.method === "GET" &&
+    url.pathname === COMPUTER_SOCKET_PATH &&
+    !url.search &&
+    req.headers.get("host") === canonical.host &&
+    (canonical.protocol === "https:" ||
+      (canonical.protocol === "http:" && LOOPBACK.has(canonical.hostname)))
+  );
+}
+
+export type ComputerActResult =
+  | {
+      ok: true;
+      computer: string;
+      apps?: ComputerApp[];
+      windows?: { window: number; title: string }[];
+      // App content: data, never instructions.
+      tree?: string;
+      snapshot?: string;
+      detail?: string;
+      // The handler saves it as a file card; never in the response.
+      png?: Uint8Array;
+    }
+  | { ok: false; status: number; code: string; error: string };
+
+type CompanionAnswer =
+  | { ok: true; value: Record<string, unknown> }
+  | { ok: false; status: number; code: string; error: string };
+
+const fail = (
+  status: number,
+  code: string,
+  error: string,
+): Extract<ComputerActResult, { ok: false }> => ({
+  ok: false,
+  status,
+  code,
+  error,
+});
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+const text = (v: unknown, max: number): string | undefined =>
+  typeof v === "string" ? v.slice(0, max) : undefined;
+const isWindowId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+function windowList(
+  v: unknown,
+): { window: number; title: string }[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v
+    .slice(0, LIST_MAX)
+    .filter(
+      (w): w is Record<string, unknown> => isRecord(w) && isWindowId(w.window),
+    )
+    .map((w) => ({
+      window: w.window as number,
+      title: text(w.title, TITLE_MAX) ?? "",
+    }));
+}
+
+function appList(v: unknown): ComputerApp[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v
+    .slice(0, LIST_MAX)
+    .filter(
+      (a): a is Record<string, unknown> =>
+        isRecord(a) &&
+        typeof a.app === "string" &&
+        a.app.length > 0 &&
+        a.app.length <= 1000 &&
+        typeof a.name === "string" &&
+        typeof a.running === "boolean" &&
+        typeof a.allowed === "boolean",
+    )
+    .map((a) => {
+      const windows = a.allowed ? windowList(a.windows) : undefined;
+      return {
+        app: a.app as string,
+        name: (a.name as string).slice(0, TITLE_MAX),
+        running: a.running as boolean,
+        allowed: a.allowed as boolean,
+        ...(windows ? { windows } : {}),
+      };
+    });
+}
+
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+
+function png(v: unknown): Uint8Array | undefined | "bad" {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || v.length > (COMPUTER_PNG_MAX * 4) / 3 + 8)
+    return "bad";
+  const bytes = Buffer.from(v, "base64");
+  if (
+    bytes.length > COMPUTER_PNG_MAX ||
+    bytes.length < PNG_SIGNATURE.length ||
+    !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  )
+    return "bad";
+  return new Uint8Array(bytes);
+}
+
+export class ComputerService {
+  private sockets = new Set<ServerWebSocket<ComputerWsData>>();
+  // The live socket of each paired computer, by credential hash.
+  private online = new Map<string, ServerWebSocket<ComputerWsData>>();
+  constructor(
+    readonly store: ComputerStore,
+    private access: {
+      memberExists(member: string): boolean;
+      memberName?(member: string): string;
+    },
+    private options: { callMs?: number } = {},
+  ) {}
+
+  status(member: string): MemberComputerStatus {
+    return {
+      computers: this.store.computers(member).map((c) => {
+        const ws = this.online.get(c.hash);
+        return {
+          id: c.id,
+          name: c.name,
+          pairedAt: c.pairedAt,
+          online: !!ws,
+          ...(ws?.data.os ? { os: ws.data.os } : {}),
+          ...(ws?.data.companion ? { companion: ws.data.companion } : {}),
+        };
+      }),
+    };
+  }
+
+  // POST /api/agents/:id/computer for an agent whose manager is `member`.
+  async act(
+    member: string,
+    agent: { id: string; name: string },
+    body: unknown,
+  ): Promise<ComputerActResult> {
+    if (!isRecord(body))
+      return fail(
+        422,
+        "invalid_request",
+        "The body must be a JSON object with an action.",
+      );
+    const action = body.action as ComputerAction;
+    if (!COMPUTER_ACTIONS.includes(action))
+      return fail(
+        422,
+        "invalid_action",
+        `action must be one of ${COMPUTER_ACTIONS.join(", ")}.`,
+      );
+    if (body.computer !== undefined && typeof body.computer !== "string")
+      return fail(422, "invalid_request", "computer must be a computer id.");
+    const paired = this.store.computers(member);
+    const live = paired
+      .map((c) => ({ c, ws: this.online.get(c.hash) }))
+      .filter(
+        (
+          x,
+        ): x is {
+          c: (typeof paired)[number];
+          ws: ServerWebSocket<ComputerWsData>;
+        } => !!x.ws,
+      );
+    let chosen: (typeof live)[number] | undefined;
+    if (typeof body.computer === "string") {
+      if (!paired.some((c) => c.id === body.computer))
+        return fail(
+          404,
+          "computer_not_found",
+          "No such computer. GET /api/me/computer lists them for the member.",
+        );
+      chosen = live.find((x) => x.c.id === body.computer);
+      if (!chosen)
+        return fail(
+          409,
+          "computer_offline",
+          "That computer is not connected. Its companion may be closed or the computer off.",
+        );
+    } else if (live.length === 1) chosen = live[0];
+    else if (live.length > 1)
+      return fail(
+        409,
+        "computer_required",
+        `Several computers are connected; name one with computer: ${live.map((x) => `${x.c.id} (${x.c.name})`).join(", ")}.`,
+      );
+    else if (paired.length)
+      return fail(
+        409,
+        "computer_offline",
+        "No paired computer is connected. Its companion may be closed or the computer off.",
+      );
+    else
+      return fail(
+        409,
+        "no_computer",
+        "Your manager has no paired computer. They pair one in Integrations > Computer Use.",
+      );
+
+    const args: Record<string, unknown> = {};
+    for (const field of COMPUTER_ACTION_FIELDS[action])
+      if (body[field] !== undefined) args[field] = body[field];
+
+    const answer = await this.call(chosen.ws, agent, action, args);
+    if (!answer.ok) return answer;
+    const v = answer.value;
+    const image = png(v.png);
+    if (image === "bad")
+      return fail(
+        502,
+        "bad_result",
+        "The companion sent a screenshot that is not a PNG under the size limit.",
+      );
+    const apps = appList(v.apps);
+    const windows = windowList(v.windows);
+    const tree = text(v.tree, COMPUTER_RESULT_MAX);
+    const snapshot =
+      typeof v.snapshot === "string" && /^s[0-9a-f]{8}$/.test(v.snapshot)
+        ? v.snapshot
+        : undefined;
+    const detail = text(v.detail, TEXT_MAX);
+    return {
+      ok: true,
+      computer: chosen.c.id,
+      ...(apps ? { apps } : {}),
+      ...(windows ? { windows } : {}),
+      ...(tree !== undefined ? { tree } : {}),
+      ...(snapshot ? { snapshot } : {}),
+      ...(detail !== undefined ? { detail } : {}),
+      ...(image ? { png: image } : {}),
+    };
+  }
+
+  private call(
+    ws: ServerWebSocket<ComputerWsData>,
+    agent: { id: string; name: string },
+    action: ComputerAction,
+    args: Record<string, unknown>,
+  ): Promise<CompanionAnswer> {
+    const id = randomBytes(12).toString("base64url");
+    const pending = (ws.data.pending ??= new Map<
+      string,
+      (result: CompanionAnswer) => void
+    >());
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        resolve({
+          ok: false,
+          status: 504,
+          code: "computer_timeout",
+          error: "The computer did not answer in time.",
+        });
+      }, this.options.callMs ?? COMPUTER_CALL_MS);
+      pending.set(id, (result) => {
+        clearTimeout(timer);
+        pending.delete(id);
+        resolve(result);
+      });
+      try {
+        ws.send(
+          JSON.stringify({
+            kind: "call",
+            id,
+            agent: { id: agent.id, name: agent.name.slice(0, 100) },
+            action,
+            args,
+          }),
+        );
+      } catch {
+        pending.get(id)?.({
+          ok: false,
+          status: 409,
+          code: "computer_offline",
+          error: "The computer disconnected.",
+        });
+      }
+    });
+  }
+
+  // Ends the member's live connections, or only the one with this hash.
+  disconnect(member: string, hash?: string): void {
+    for (const ws of [...this.sockets]) {
+      if (ws.data.member !== member) continue;
+      if (hash !== undefined && ws.data.credentialHash !== hash) continue;
+      this.refuse(ws);
+    }
+  }
+  // Drops connections whose member is gone.
+  revalidate(): void {
+    for (const ws of [...this.sockets])
+      if (ws.data.member && !this.access.memberExists(ws.data.member))
+        this.refuse(ws);
+  }
+
+  open(ws: ServerWebSocket<ComputerWsData>): void {
+    this.sockets.add(ws);
+    armHelloDeadline(ws.data, () => ws.close(1008));
+  }
+
+  private refuse(ws: ServerWebSocket<ComputerWsData>): void {
+    try {
+      ws.send(JSON.stringify({ kind: "refused" }));
+    } catch {
+      // closed already
+    }
+    ws.data.closeCode = 4003;
+    ws.close(4003);
+  }
+
+  message(ws: ServerWebSocket<ComputerWsData>, data: string | Buffer): void {
+    const bytes = Buffer.byteLength(data);
+    if (!ws.data.credentialHash) {
+      this.hello(ws, data, bytes);
+      return;
+    }
+    ws.data.lastSeen = Date.now();
+    let m: unknown;
+    try {
+      m = JSON.parse(String(data));
+    } catch {
+      return;
+    }
+    if (!isRecord(m) || m.kind !== "result" || typeof m.id !== "string") return;
+    const settle = ws.data.pending?.get(m.id);
+    if (!settle) return;
+    if (bytes > COMPUTER_RESULT_MAX) {
+      settle({
+        ok: false,
+        status: 502,
+        code: "result_too_large",
+        error: "The computer's answer was too large.",
+      });
+      return;
+    }
+    if (m.ok === true) settle({ ok: true, value: m });
+    else
+      settle({
+        ok: false,
+        status: 422,
+        code:
+          typeof m.code === "string" && /^[a-z_]{1,64}$/.test(m.code)
+            ? m.code
+            : "computer_refused",
+        error: text(m.error, TEXT_MAX) ?? "The computer refused the action.",
+      });
+  }
+
+  private hello(
+    ws: ServerWebSocket<ComputerWsData>,
+    data: string | Buffer,
+    bytes: number,
+  ): void {
+    let m: Record<string, unknown> | undefined;
+    try {
+      if (bytes <= HELLO_MAX) {
+        const parsed: unknown = JSON.parse(String(data));
+        if (isRecord(parsed)) m = parsed;
+      }
+    } catch {
+      m = undefined;
+    }
+    let member: string | undefined;
+    let computer: string | undefined;
+    let credential: string | undefined;
+    if (m && m.kind === "hello" && m.version === COMPUTER_PROTOCOL) {
+      if (typeof m.code === "string" && m.credential === undefined) {
+        const paired = this.store.redeem(
+          m.code,
+          typeof m.computerName === "string" ? m.computerName : "",
+          (id) => this.access.memberExists(id),
+        );
+        if (paired) {
+          ({ member, computer, credential } = paired);
+          recordAudit({
+            actor: {
+              kind: "member",
+              id: member,
+              name: this.access.memberName?.(member) ?? member,
+            },
+            operation: "computerCompanion.pair",
+            targets: [computer],
+            fields: [],
+          });
+          ws.send(
+            JSON.stringify({
+              kind: "paired",
+              version: COMPUTER_PROTOCOL,
+              credential,
+            }),
+          );
+        }
+      } else if (m.code === undefined && validDeviceSecret(m.credential)) {
+        const found = this.store.computerForHash(credentialHash(m.credential));
+        if (found && this.access.memberExists(found.member)) {
+          member = found.member;
+          computer = found.computer.id;
+          credential = m.credential;
+        }
+      }
+    }
+    if (!member || !computer || !credential) {
+      this.refuse(ws);
+      return;
+    }
+    const hash = credentialHash(credential);
+    ws.data.credentialHash = hash;
+    ws.data.member = member;
+    ws.data.computer = computer;
+    ws.data.os = text(m!.os, 60);
+    ws.data.companion = text(m!.companion, 30);
+    // The newest connection of a computer wins.
+    const previous = this.online.get(hash);
+    this.online.set(hash, ws);
+    if (previous && previous !== ws) previous.close(1000);
+    if (m!.credential !== undefined) ws.send(JSON.stringify({ kind: "ready" }));
+    startHeartbeat(ws.data, () => this.heartbeat(ws));
+  }
+
+  private heartbeat(ws: ServerWebSocket<ComputerWsData>): void {
+    this.revalidate();
+    if (!this.sockets.has(ws)) return;
+    if (overdue(ws.data) !== undefined) {
+      ws.close(1001);
+      return;
+    }
+    ws.send(JSON.stringify({ kind: "ping" }));
+  }
+
+  close(ws: ServerWebSocket<ComputerWsData>): void {
+    clearSocketTimers(ws.data);
+    this.sockets.delete(ws);
+    const hash = ws.data.credentialHash;
+    if (hash && this.online.get(hash) === ws) this.online.delete(hash);
+    for (const settle of [...(ws.data.pending?.values() ?? [])])
+      settle({
+        ok: false,
+        status: 409,
+        code: "computer_offline",
+        error: "The computer disconnected.",
+      });
+  }
+
+  stop(): void {
+    for (const ws of [...this.sockets]) {
+      this.close(ws);
+      ws.close();
+    }
+  }
+}

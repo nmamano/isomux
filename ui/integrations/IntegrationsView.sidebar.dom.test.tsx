@@ -47,6 +47,7 @@ describe("the sidebar", () => {
       "variables",
       "voice",
       "browser",
+      "computer",
       "pager",
       "api-tokens",
       "messaging",
@@ -104,6 +105,7 @@ describe("without a session", () => {
       "variables",
       "voice",
       "browser",
+      "computer",
       "github",
     ]);
     expect(
@@ -138,7 +140,7 @@ describe("on a phone", () => {
   it("shows the list first, a row opens its tab, and the back row returns to the list", async () => {
     let closed = 0;
     const view = await open(phone, { onClose: () => closed++ });
-    expect(rows(view)).toHaveLength(10);
+    expect(rows(view)).toHaveLength(11);
     expect(cards(view)).toBe(0);
     expect(back(view)).toBeNull();
 
@@ -149,7 +151,7 @@ describe("on a phone", () => {
     expect(window.localStorage.getItem(TAB_KEY)).toBe("secrets");
 
     await click(back(view));
-    expect(rows(view)).toHaveLength(10);
+    expect(rows(view)).toHaveLength(11);
     expect(cards(view)).toBe(0);
 
     // Escape on a tab goes back to the list, not out of the page.
@@ -158,7 +160,7 @@ describe("on a phone", () => {
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "Escape" });
     });
-    expect(rows(view)).toHaveLength(10);
+    expect(rows(view)).toHaveLength(11);
     expect(cards(view)).toBe(0);
     expect(closed).toBe(0);
   });
@@ -192,7 +194,7 @@ describe("on a phone", () => {
     await act(async () => {
       fireEvent.keyDown(revoke, { key: "Escape" });
     });
-    expect(rows(view)).toHaveLength(10);
+    expect(rows(view)).toHaveLength(11);
     expect(fake.requests("DELETE", "/api/me/api-tokens/tok1")).toHaveLength(0);
   });
 

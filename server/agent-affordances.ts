@@ -97,6 +97,8 @@ export interface AgentAffordancesDeps {
   enqueueMessage: ReturnType<typeof createMessageQueue>["enqueueMessage"];
   // The manager's browser action, with its default when none is paired.
   runBrowserAction: NonNullable<ManagerDeps["runBrowserAction"]>;
+  // Defaults to "no computer" (tests that build affordances without it).
+  runComputerAction?: ManagerDeps["runComputerAction"];
 }
 
 export function createAgentAffordances(deps: AgentAffordancesDeps) {
@@ -107,6 +109,15 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     enqueueMessage,
     runBrowserAction,
   } = deps;
+  const runComputerAction: NonNullable<ManagerDeps["runComputerAction"]> =
+    deps.runComputerAction ??
+    (() =>
+      Promise.resolve({
+        ok: false,
+        status: 409,
+        code: "no_computer",
+        error: "Computer use is not available in this office.",
+      }));
 
   // The remote MCP servers a member's agents get (server/mcp-servers.ts).
   // Never throws: a problem leaves servers out.
@@ -621,6 +632,51 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     return payload;
   }
 
+  // Use an app on the manager's paired computer (server/computer-service.ts)
+  // for POST /api/agents/:id/computer. Like the browser action it answers
+  // with data; a screenshot becomes a `file-view` card and the response
+  // names the saved file. The office picks the file name.
+  async function runAgentComputerAction(
+    agentId: string,
+    body: unknown,
+  ): Promise<
+    | ({ ok: true; path?: string } & Record<string, unknown>)
+    | { ok: false; status: number; code: string; error: string }
+  > {
+    const managed = agents.get(agentId);
+    if (!managed)
+      return {
+        ok: false,
+        status: 404,
+        code: "not_found",
+        error: "agent not found",
+      };
+    const member = managed.info.userId;
+    if (!member)
+      return {
+        ok: false,
+        status: 409,
+        code: "no_computer",
+        error: "This agent has no manager, so it has no computer to use.",
+      };
+    const result = await runComputerAction(
+      member,
+      { id: agentId, name: managed.info.name },
+      body,
+    );
+    if (!result.ok) return result;
+    const { png, ...payload } = result;
+    if (!png) return payload;
+    const filename = `computer-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    const saved = saveScreenshot(agentId, Buffer.from(png), filename);
+    if (!saved) return SAVE_FAILED;
+    // No caption: like a read-file card, the card shows the file.
+    addLogEntry(agentId, "file-view", saved.att.filename, undefined, [
+      saved.att,
+    ]);
+    return { ...payload, path: saved.path };
+  }
+
   // Run the same diff machinery as /isomux-diff and emit the result into the
   // agent's chat stream. Used by POST /api/agents/:id/diff so an agent can show
   // the member a styled diff card without the member invoking the slash command.
@@ -705,6 +761,7 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     emitAgentReadFile,
     emitAgentPreviewUrl,
     runAgentBrowserAction,
+    runAgentComputerAction,
     emitAgentDiff,
   };
 }

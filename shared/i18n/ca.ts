@@ -166,6 +166,25 @@ export const ca: Catalog = {
   "browser.nameHint": "Els agents veuen aquest nom.",
   "browser.defaultName": "{browser} a {os}",
   "browser.pairedOn": "Vinculat el {date}",
+  "computer.intro":
+    "Deixa que els agents facin servir aplicacions al teu ordinador Windows. L'ordinador et pregunta abans que un agent faci servir una aplicació per primera vegada.",
+  "computer.setup": "Configurar un ordinador",
+  "computer.download": "Baixar l'acompanyant per a Windows",
+  "computer.run":
+    "Obre'l en aquell ordinador. Si Windows mostra «Windows ha protegit el PC», selecciona Més informació i després Executa igualment.",
+  "computer.pairStep":
+    "Crea una clau de vinculació a sota i enganxa-la a la finestra de l'acompanyant.",
+  "computer.autostart":
+    "L'acompanyant s'inicia cada vegada que inicies sessió a Windows. Tanca la seva finestra per aturar-lo.",
+  "computer.never":
+    "Els agents no poden fer servir navegadors, terminals, Configuració, instal·ladors ni gestors de contrasenyes.",
+  "computer.connection": "Ordinadors",
+  "computer.none": "No hi ha cap ordinador vinculat.",
+  "computer.generate": "Crear clau de vinculació",
+  "computer.key": "Clau de vinculació",
+  "computer.unpair": "Desvincular",
+  "computer.failed":
+    "La sol·licitud a l'ordinador ha fallat. Comprova la connexió i torna-ho a provar.",
   "browser.code": "Codi de vinculació",
   "browser.expires": "Caduca a les {time}",
   "browser.expired": "El codi ha caducat. Crea’n un de nou.",
@@ -1515,6 +1534,7 @@ Coses que pots fer per ell:
   "integrations.tabs.secrets": "Secrets",
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Ús del navegador",
+  "integrations.tabs.computer": "Ús de l'ordinador",
   "integrations.tabs.messaging": "Missatgeria",
   "integrations.whatsapp.link": "Vincula amb un codi QR",
   "integrations.whatsapp.linkAgain": "Torna a vincular",
@@ -2719,6 +2739,9 @@ Coses que pots fer per ell:
   "apiCall.browser.unpairOne": "Desvincular un navegador",
   "apiCall.agents.browser": "Utilitzar el navegador",
   "apiCall.agents.browserDetail": "Utilitzar el navegador",
+  "apiCall.agents.computer": "Fer servir l'ordinador",
+  "apiCall.agents.computerDetail": "Fer servir l'ordinador",
+  "apiCall.computer.unpairOne": "Desvincular un ordinador",
   "apiCall.agents.showDiff": "Mostrar un diff al xat",
   "apiCall.agents.showDiffDetail": "Mostrar un diff al xat",
   "apiCall.agents.offerFile": "Oferir un fitxer a l'editor",

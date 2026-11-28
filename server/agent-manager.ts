@@ -192,6 +192,7 @@ import { randomOutfit } from "../shared/outfit-options.ts";
 import { officeAgentHost, type AgentHost } from "./agent-host.ts";
 import { usageAccountKey } from "./usage-account.ts";
 import type { BrowserResult } from "./browser-actions.ts";
+import type { ComputerActResult } from "./computer-service.ts";
 import {
   resolveEditorPath,
   openFile as openEditorFileImpl,
@@ -502,6 +503,13 @@ export interface ManagerDeps {
     body: unknown,
     memberId: string | null,
   ) => Promise<BrowserResult>;
+  // Computer use (server/computer-service.ts): an action on a computer the
+  // agent's manager paired.
+  runComputerAction?: (
+    member: string,
+    agent: { id: string; name: string },
+    body: unknown,
+  ) => Promise<ComputerActResult>;
   // Production supplies the box provider homes. Tests omit this field so
   // fixtures never read the real member home.
   providerSkillSourceRoots?: { claude: string; codex: string };
@@ -749,6 +757,14 @@ export function createAgentManager(deps: ManagerDeps) {
       code: "browser_not_paired",
       error: "No Chrome browser is paired",
     }));
+  const runComputerAction =
+    deps.runComputerAction ??
+    (async (): Promise<ComputerActResult> => ({
+      ok: false,
+      status: 409,
+      code: "no_computer",
+      error: "Computer use is not available in this office.",
+    }));
   let lobbySeedPending = initialLoadedAgents.some(
     (room) => room.id === LOBBY_ROOM_ID && room.defaultAgentPending === true,
   );
@@ -926,6 +942,7 @@ export function createAgentManager(deps: ManagerDeps) {
     emitAgentReadFile,
     emitAgentPreviewUrl,
     runAgentBrowserAction,
+    runAgentComputerAction,
     emitAgentDiff,
   } = createAgentAffordances({
     agents,
@@ -933,6 +950,7 @@ export function createAgentManager(deps: ManagerDeps) {
     prepareEnqueue,
     enqueueMessage,
     runBrowserAction,
+    runComputerAction,
   });
   // Rooms and desks, the manifest, agents.json and agent-history.json, and the
   // killed-agent roster (server/office-persistence.ts). Built as early as its
@@ -10998,6 +11016,7 @@ export function createAgentManager(deps: ManagerDeps) {
     emitAgentDiff,
     emitAgentPreviewUrl,
     runAgentBrowserAction,
+    runAgentComputerAction,
     getAgentContextUsage,
     getAgentSubscriptionUsage,
     spawn,
@@ -11077,6 +11096,7 @@ export function createAgentManager(deps: ManagerDeps) {
 // calls this at boot; tests construct createAgentManager(...) with fakes.
 export function createProductionAgentManager(overrides?: {
   runBrowserAction?: ManagerDeps["runBrowserAction"];
+  runComputerAction?: ManagerDeps["runComputerAction"];
   resolveBackend?: typeof defaultResolveBackend;
   listProviderAccounts?: (
     userId: string,
@@ -11116,6 +11136,7 @@ export function createProductionAgentManager(overrides?: {
   const manager = createAgentManager({
     resolveBackend: overrides?.resolveBackend ?? defaultResolveBackend,
     runBrowserAction: overrides?.runBrowserAction,
+    runComputerAction: overrides?.runComputerAction,
     officeState,
     initialRooms: initialLoadedAgents,
     listProviderAccounts: overrides?.listProviderAccounts,

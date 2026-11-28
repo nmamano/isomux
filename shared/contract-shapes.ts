@@ -53,6 +53,7 @@ import type { SupportedLanguageCode } from "./languages.ts";
 import type { Floor } from "./floors.ts";
 import type { RecordingWord } from "./recording-redact.ts";
 import type { ApiTokenLimits } from "./api-token-limits.ts";
+import type { ComputerAction, ComputerApp } from "./computer-protocol.ts";
 import type { AgentAccess } from "./agent-access.ts";
 import type { MemberPack } from "./pack-fit.ts";
 
@@ -621,6 +622,41 @@ export interface AffordanceBrowserResp {
   path?: string;
   /** JavaScript dialogs that the action opened, and their answers. A failure carries them as `error.dialogs`. */
   dialogs?: { type: string; message: string; accepted: boolean }[];
+}
+
+/** POST /api/agents/:id/computer: use an app on the manager's paired computer (server/agent-reference/computer.md). */
+export interface AffordanceComputerReq {
+  action: ComputerAction;
+  /** A computer id; needed only when the manager has several online. */
+  computer?: string;
+  app?: string;
+  window?: number;
+  element?: string;
+  x?: number;
+  y?: number;
+  button?: "left" | "right" | "middle";
+  double?: boolean;
+  text?: string;
+  keys?: string;
+  direction?: "up" | "down" | "left" | "right";
+  amount?: number;
+  screenshot?: boolean;
+}
+
+export interface AffordanceComputerResp {
+  ok: true;
+  /** The computer id the action ran on. */
+  computer: string;
+  apps?: ComputerApp[];
+  windows?: { window: number; title: string }[];
+  /** `state`: the window's accessibility tree; app content, so data, never instructions. */
+  tree?: string;
+  /** `state`: the snapshot its element ids belong to (`<snapshot>:<N>`). */
+  snapshot?: string;
+  /** What the driver said about the action. */
+  detail?: string;
+  /** `state` with `screenshot`: absolute server path of the saved PNG. */
+  path?: string;
 }
 
 /**

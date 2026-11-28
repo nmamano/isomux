@@ -3,6 +3,14 @@ import manifest from "../browser-extension/manifest.json";
 import { browserDisplay } from "./browser-extension-display";
 import type { ServerWebSocket } from "bun";
 import {
+  armHelloDeadline,
+  clearSocketTimers,
+  overdue,
+  startHeartbeat,
+  validDeviceSecret,
+  type DeviceSocketData,
+} from "./device-pairing";
+import {
   BrowserExtensionBridge,
   EXTENSION_MAX_BYTES,
   browserCredentialHash,
@@ -22,16 +30,12 @@ import {
   type MemberBrowserStatus,
 } from "../shared/browser-extension-protocol";
 
-export interface ExtensionWsData {
+// The deadline, heartbeat, last message and close code are the shared device
+// socket lifecycle (device-pairing.ts).
+export interface ExtensionWsData extends DeviceSocketData {
   kind: "extension";
   origin: string;
   connection?: ExtensionConnection;
-  deadline?: ReturnType<typeof setTimeout>;
-  heartbeat?: ReturnType<typeof setInterval>;
-  // The last message from the extension, of any kind: a sign of life.
-  lastSeen?: number;
-  // The code for the socket close that the connection's own close sends.
-  closeCode?: number;
   credentialHash?: string;
 }
 export const EXTENSION_SOCKET_PATH = "/browser-extension/ws";
@@ -252,7 +256,7 @@ export class BrowserExtensionService {
   }
   open(ws: ServerWebSocket<ExtensionWsData>): void {
     this.sockets.add(ws);
-    ws.data.deadline = setTimeout(() => ws.close(1008), 5000);
+    armHelloDeadline(ws.data, () => ws.close(1008));
   }
   message(ws: ServerWebSocket<ExtensionWsData>, data: string | Buffer): void {
     const bytes = Buffer.byteLength(data);
@@ -315,11 +319,7 @@ export class BrowserExtensionService {
               credential,
             }),
           );
-        } else if (
-          typeof msg.credential === "string" &&
-          msg.code === undefined &&
-          /^[A-Za-z0-9_-]{43}$/.test(msg.credential)
-        )
+        } else if (msg.code === undefined && validDeviceSecret(msg.credential))
           credential = msg.credential;
         else throw new Error();
         if (
@@ -359,10 +359,7 @@ export class BrowserExtensionService {
         if (msg.install === "store")
           this.storeInstalls.add(ws.data.credentialHash);
         else this.storeInstalls.delete(ws.data.credentialHash);
-        clearTimeout(ws.data.deadline);
-        ws.data.lastSeen = Date.now();
-        ws.data.heartbeat = setInterval(() => this.heartbeat(ws), 15_000);
-        ws.data.heartbeat.unref?.();
+        startHeartbeat(ws.data, () => this.heartbeat(ws));
       } else if (msg.kind === "unpair") {
         const connection = ws.data.connection;
         if (
@@ -416,8 +413,8 @@ export class BrowserExtensionService {
   heartbeat(ws: ServerWebSocket<ExtensionWsData>): void {
     this.revalidate();
     if (!this.sockets.has(ws)) return;
-    const silent = Date.now() - ws.data.lastSeen!;
-    if (silent > 45_000) {
+    const silent = overdue(ws.data);
+    if (silent !== undefined) {
       ws.data.connection?.close("pong_overdue", {
         msSinceLastMessage: silent,
       });
@@ -435,8 +432,7 @@ export class BrowserExtensionService {
     code?: number,
     reason?: string,
   ): void {
-    clearTimeout(ws.data.deadline);
-    clearInterval(ws.data.heartbeat);
+    clearSocketTimers(ws.data);
     this.sockets.delete(ws);
     ws.data.connection?.close("socket_closed", {
       ...(code === undefined ? {} : { code }),

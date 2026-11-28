@@ -39,6 +39,7 @@ import type {
   AffordancePreviewUrlReq,
   AffordanceBrowserReq,
   AffordanceBrowserResp,
+  AffordanceComputerResp,
   AgentContextUsageResp,
   AgentSubscriptionUsageResp,
 } from "../../../shared/contract-shapes.ts";
@@ -100,6 +101,13 @@ export interface AgentAffordanceDeps {
     agentId: string,
     body: unknown,
   ): Promise<BrowserAffordanceResult>;
+  runAgentComputerAction(
+    agentId: string,
+    body: unknown,
+  ): Promise<
+    | ({ ok: true } & Partial<AffordanceComputerResp>)
+    | { ok: false; status: number; code: string; error: string }
+  >;
   // Context-fullness check. Never throws for "no data" - unavailability
   // is a structured { available: false, reason } payload, not an error.
   getAgentContextUsage(agentId: string): Promise<AgentContextUsageResp>;
@@ -231,6 +239,20 @@ export function agentAffordanceHandlers(
       } catch (err) {
         console.error("[agents.browser] unexpected rejection:", err);
         return fail(500, "action_failed", "unexpected error in the browser");
+      }
+    },
+
+    // Validation of the action and its fields lives in computer-service.ts;
+    // the companion on the computer checks everything again.
+    "agents.computer": async (ctx) => {
+      try {
+        const r = await deps.runAgentComputerAction(ctx.params.id, ctx.body);
+        if (!r.ok) return fail(r.status as HandlerErrorStatus, r.code, r.error);
+        const { ok: _ok, ...payload } = r;
+        return ok({ ok: true, ...payload });
+      } catch (err) {
+        console.error("[agents.computer] unexpected rejection:", err);
+        return fail(500, "action_failed", "unexpected error in computer use");
       }
     },
 
