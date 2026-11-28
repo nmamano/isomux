@@ -30,6 +30,7 @@ const ENTRIES: Record<string, () => Promise<unknown>> = {
   "files-out": () => import("./entries/files-out.ts"),
   "files-remove": () => import("./entries/files-remove.ts"),
   "file-read": () => import("./entries/file-read.ts"),
+  "file-write": () => import("./entries/file-write.ts"),
   "home-files": () => import("./entries/home-files.ts"),
   "home-list": () => import("./entries/home-list.ts"),
   "tree-in": () => import("./entries/tree-in.ts"),

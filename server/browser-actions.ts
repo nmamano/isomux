@@ -2,6 +2,7 @@ import type { BrowserGrantScope } from "../shared/browser-extension-protocol";
 import { MAX_FRAME_DEPTH } from "./browser-frames";
 // Desktop Chrome action contract. Screenshot previews use preview-capture.ts.
 import { validUploadPath, type UploadedFile } from "./browser-upload";
+import { validDownloadUrl, type DownloadedFile } from "./browser-download";
 export const BROWSER_ACTION_DEADLINE_MS = 30_000;
 export const MAX_TEXT_CHARS = 20_000;
 export const MAX_SNAPSHOT_CHARS = 20_000;
@@ -26,6 +27,7 @@ const BROWSER_ACTIONS = [
   "select",
   "check",
   "upload",
+  "download",
   "press",
   "screenshot",
   "mute",
@@ -88,6 +90,8 @@ interface BrowserSuccess {
   snapshot?: string;
   /** upload only: selected file metadata; no server path or bytes. */
   uploaded?: UploadedFile;
+  /** download only: the saved file. */
+  downloaded?: DownloadedFile;
   /** `text` only: the rendered text of the page body. */
   text?: string;
   /** `screenshot` only: PNG bytes for the caller to turn into a chat card. */
@@ -166,6 +170,8 @@ interface ParsedParams {
   selector?: string;
   text?: string;
   path?: string;
+  // download only: the URL to fetch, relative to the page; absent: the page's own.
+  href?: string;
   key?: string;
   value?: string;
   label?: string;
@@ -336,7 +342,15 @@ export function parseBrowserParams(
     params.dialog = "accept";
   }
 
-  if (action === "upload") {
+  if (action === "download" && body.url !== undefined) {
+    if (!validDownloadUrl(body.url))
+      return invalid(
+        `url must be an http, https, blob or data URL (relative to the page allowed, no credentials, max ${MAX_URL_LEN} chars)`,
+      );
+    params.href = body.url;
+  }
+
+  if (action === "upload" || action === "download") {
     if (!validUploadPath(body.path))
       return invalid(
         "path must be an absolute office-server file path (max 4096 characters)",

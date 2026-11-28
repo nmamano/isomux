@@ -4,13 +4,17 @@
 // process), the server's bounds on what a runner sends (a false runner), and
 // each surface with a host that is not ready, where the office must refuse
 // and never read the file itself.
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { execFileSync } from "child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "fs";
 import { createServer, type Server } from "net";
@@ -30,6 +34,12 @@ import {
 } from "../agent-file-read.ts";
 import { probeEditFile, probeReadFile } from "../affordance-checks.ts";
 import { BrowserUploadError, openBrowserUpload } from "../browser-upload.ts";
+import {
+  BrowserDownloadError,
+  MAX_BROWSER_DOWNLOAD_BYTES,
+  prepareBrowserDownload,
+} from "../browser-download.ts";
+import { OFFICE_IDLE_TIMEOUT_SECONDS } from "../office-front-door.ts";
 import {
   openFile,
   saveFile,
@@ -152,6 +162,140 @@ describe("a member's runner reads", () => {
     );
     expect(refused).toBe("failed");
   }, 15_000);
+});
+
+// Task 2d5e9bc6: a browser download for an agent on a runner host is written
+// by the runner, as the agent user, through the "file-write" entry. A real
+// runner in this process, as above.
+describe("a member's runner writes a browser download", () => {
+  let runner: { stop(): void } | null = null;
+  let host: RunnerAgentHost;
+  beforeEach(async () => {
+    const socketPath = join(dir, "runner.sock");
+    runner = startRunner({
+      socketPath,
+      serverUid: process.getuid!(),
+      readPeerUid: () => process.getuid!(),
+      killGraceMs: 300,
+    });
+    host = await RunnerAgentHost.connect(socketPath);
+    mkdirSync(join(dir, "out"));
+  });
+  afterEach(() => {
+    runner?.stop();
+    runner = null;
+  });
+  const out = (name = "doc.pdf") => join(dir, "out", name);
+  const listing = () => readdirSync(join(dir, "out")).sort();
+  const bytes = (n: number) =>
+    Uint8Array.from({ length: n }, (_, i) => (i * 13) % 256);
+  async function* body(...parts: Uint8Array[]) {
+    for (const part of parts) yield part;
+  }
+  const failed = (p: Promise<unknown>) =>
+    p.then(
+      () => "written",
+      () => "refused",
+    );
+
+  it("writes the file through the runner's entry, bounded in time, and leaves nothing else", async () => {
+    const stream = spyOn(host, "runEntryStream");
+    const data = bytes(200_000);
+    const target = await (
+      await prepareBrowserDownload(out(), host)
+    ).open(data.length);
+    try {
+      await target.write(data.subarray(0, 70_000));
+      await target.write(data.subarray(70_000));
+      expect(existsSync(out())).toBe(false);
+      await target.finish();
+    } finally {
+      await target.close();
+    }
+    expect(Buffer.from(readFileSync(out())).equals(Buffer.from(data))).toBe(
+      true,
+    );
+    expect(listing()).toEqual(["doc.pdf"]);
+    // One entry call, with a time bound inside the front door's idle cut,
+    // so a runner that never answers cannot hold the action.
+    expect(stream.mock.calls.map(([name]) => name)).toEqual(["file-write"]);
+    const timeoutMs = stream.mock.calls[0][3];
+    expect(Number.isFinite(timeoutMs) && timeoutMs > 0).toBe(true);
+    expect(timeoutMs).toBeLessThanOrEqual(OFFICE_IDLE_TIMEOUT_SECONDS * 1000);
+  });
+
+  it("refuses a taken path or a missing folder before anything is fetched, and a file made meanwhile is never replaced", async () => {
+    writeFileSync(out("taken.pdf"), "member file");
+    for (const path of [out("taken.pdf"), join(dir, "missing", "doc.pdf")])
+      expect({
+        path,
+        result: await prepareBrowserDownload(path, host).then(
+          () => "prepared",
+          (error: unknown) => error instanceof BrowserDownloadError,
+        ),
+      }).toEqual({ path, result: true });
+    const target = await (await prepareBrowserDownload(out(), host)).open(3);
+    await target.write(bytes(3));
+    writeFileSync(out(), "member file");
+    expect(await failed(target.finish())).toBe("refused");
+    await target.close();
+    expect(readFileSync(out(), "utf8")).toBe("member file");
+    expect(listing()).toEqual(["doc.pdf", "taken.pdf"]);
+  });
+
+  // The entry's own contract, for a server that sends what it should not.
+  it("the entry links only a whole file of the promised size in the folder it was told", async () => {
+    const parent = realpathSync(join(dir, "out"));
+    mkdirSync(join(dir, "elsewhere"));
+    // A folder the server checked that is a link to another one now.
+    symlinkSync(join(dir, "elsewhere"), join(dir, "swapped"));
+    writeFileSync(out("taken.pdf"), "member file");
+    const cases: [string, Record<string, unknown>, Uint8Array[]][] = [
+      ["one byte more", { path: out(), parent, size: 3 }, [bytes(4)]],
+      ["one byte less", { path: out(), parent, size: 5 }, [bytes(4)]],
+      [
+        "another folder",
+        { path: out(), parent: realpathSync(join(dir, "elsewhere")), size: 3 },
+        [bytes(3)],
+      ],
+      [
+        "a folder that is a link now",
+        {
+          path: join(dir, "swapped", "doc.pdf"),
+          parent: join(dir, "swapped"),
+          size: 3,
+        },
+        [bytes(3)],
+      ],
+      [
+        "over the cap",
+        { path: out(), parent, size: MAX_BROWSER_DOWNLOAD_BYTES + 1 },
+        [],
+      ],
+      ["a taken path", { path: out("taken.pdf"), parent, size: 3 }, [bytes(3)]],
+    ];
+    for (const [label, input, parts] of cases)
+      expect({
+        label,
+        result: await failed(
+          host.runEntryStream("file-write", input, body(...parts), 10_000),
+        ),
+      }).toEqual({ label, result: "refused" });
+    expect(listing()).toEqual(["taken.pdf"]);
+    expect(readdirSync(join(dir, "elsewhere"))).toEqual([]);
+    expect(readFileSync(out("taken.pdf"), "utf8")).toBe("member file");
+    // The control: the same call with the promised size links the file.
+    await host.runEntryStream(
+      "file-write",
+      { path: out(), parent, size: 3 },
+      body(bytes(3).subarray(0, 2), bytes(3).subarray(2)),
+      10_000,
+    );
+    expect(Buffer.from(readFileSync(out())).equals(Buffer.from(bytes(3)))).toBe(
+      true,
+    );
+    expect(listing()).toEqual(["doc.pdf", "taken.pdf"]);
+  });
 });
 
 // A false runner on the member's socket: every reply is member data.
@@ -443,6 +587,20 @@ describe("a member whose runner is not ready", () => {
         (error: unknown) => error instanceof BrowserUploadError,
       ),
     ).toBe(true);
+    // A browser download (task 2d5e9bc6): the office host takes a free name
+    // in this folder, the member's host refuses and the office writes nothing.
+    const free = join(dir, "download.pdf");
+    const office = await (
+      await prepareBrowserDownload(free, localAgentHost)
+    ).open(0);
+    await office.close();
+    expect(
+      await prepareBrowserDownload(free, host).then(
+        () => "prepared",
+        (error: unknown) => error instanceof BrowserDownloadError,
+      ),
+    ).toBe(true);
+    expect(existsSync(free)).toBe(false);
   });
 
   it("ends the editor's watch with failed, with no rejection that escapes", async () => {

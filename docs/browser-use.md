@@ -4,7 +4,7 @@ description: Let agents use a tab in your desktop Chrome. Install and pair the I
 
 # Browser use
 
-Agents can open pages, click and fill forms in a desktop Chrome tab that you offer them, with your logins.
+Agents can open pages, click, fill forms and save files such as PDFs to the server in a desktop Chrome tab that you offer them, with your logins.
 
 ## Install and pair
 

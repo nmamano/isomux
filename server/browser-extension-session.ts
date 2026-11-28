@@ -10,9 +10,25 @@ import {
   type BrowserUpload,
   type UploadedFile,
 } from "./browser-upload";
+import {
+  BrowserDownloadError,
+  downloadMimeType,
+  fetchPageDownload,
+  MAX_BROWSER_DOWNLOAD_BYTES,
+  pageDownloadChunk,
+  pageDownloadMeta,
+  pageFetchFailure,
+  prepareBrowserDownload,
+  type DownloadedFile,
+  type DownloadTarget,
+  type PageDownload,
+  type PreparedDownload,
+} from "./browser-download";
+import { BROWSER_UPLOAD_CHUNK_BYTES } from "./browser-upload";
 import type {
   Browser,
   Dialog,
+  JSHandle,
   Frame,
   Page,
   Request,
@@ -157,6 +173,9 @@ const IN_PAGE_START_MS = 1000;
 const PAGE_UNANSWERED_ERROR = `The page did not answer within ${PAGE_ANSWER_MS / 1000} s. Control remains on. It may still be loading: try once more. If it fails again, use another tab.`;
 class PageUnansweredError extends Error {}
 // A scoped read whose selector matches no element (task f63edd81).
+// The page's bytes did not match the size it reported.
+const DOWNLOAD_INCOMPLETE_ERROR =
+  "The page's bytes did not match the size it reported; no file was saved.";
 // The upload's chunks did not make the whole file in the page.
 const UPLOAD_INCOMPLETE_ERROR =
   "The file did not arrive whole in the browser. The input did not change.";
@@ -981,11 +1000,29 @@ export class ExtensionBrowserSessions {
         };
       }
     }
+    // A download is checked before the page fetches anything. Its size is
+    // known only after the fetch, so it gets the time of a file at the cap.
+    let download: PreparedDownload | undefined;
+    if (params.action === "download") {
+      try {
+        // Written as the host of the agent's manager.
+        download = await prepareBrowserDownload(params.path!, hostFor(member));
+      } catch (error) {
+        if (!(error instanceof BrowserDownloadError)) throw error;
+        return {
+          ok: false,
+          status: 400,
+          code: "invalid_request",
+          error: error.message,
+        };
+      }
+    }
     const started = performance.now();
     const deadline =
       actionStarted +
       actionMs +
-      (upload ? browserUploadExtraMs(upload.size) : 0);
+      (upload ? browserUploadExtraMs(upload.size) : 0) +
+      (download ? browserUploadExtraMs(MAX_BROWSER_DOWNLOAD_BYTES) : 0);
     let operationSettled = false;
     let phase = "start";
     let inputsAtClick: number | undefined;
@@ -1173,6 +1210,7 @@ export class ExtensionBrowserSessions {
           : undefined;
       const element = frame?.locator(params.selector!);
       let uploaded: UploadedFile | undefined;
+      let downloaded: DownloadedFile | undefined;
       let selected: string[] | undefined;
       let checked: boolean | undefined;
       let loading = false;
@@ -1589,6 +1627,59 @@ export class ExtensionBrowserSessions {
           };
           break;
         }
+        case "download": {
+          let handle: JSHandle<PageDownload>;
+          try {
+            // The page fetches the file with its own cookies and keeps it.
+            handle = await page.evaluateHandle(fetchPageDownload, {
+              url: params.href ?? null,
+              cap: MAX_BROWSER_DOWNLOAD_BYTES,
+            });
+          } catch (error) {
+            if (!valid()) return ended();
+            if (timedOut) return timedOutResult();
+            if (session && !session.browser.isConnected()) return ended();
+            return failure("action_failed", pageFetchFailure(error));
+          }
+          let target: DownloadTarget | undefined;
+          try {
+            // The server counts the bytes; the page's size only bounds the pulls.
+            const meta = await handle.evaluate(pageDownloadMeta);
+            target = await download!.open(meta.size);
+            for (let offset = 0; offset < meta.size;) {
+              if (!valid()) return ended();
+              if (timedOut) return timedOutResult();
+              const length = Math.min(
+                BROWSER_UPLOAD_CHUNK_BYTES,
+                meta.size - offset,
+              );
+              const chunk: unknown = await handle.evaluate(pageDownloadChunk, {
+                offset,
+                length,
+              });
+              if (!(chunk instanceof Uint8Array) || chunk.length !== length)
+                return failure("action_failed", DOWNLOAD_INCOMPLETE_ERROR);
+              await target.write(chunk);
+              offset += length;
+            }
+            if (!valid()) return ended();
+            if (timedOut) return timedOutResult();
+            await target.finish();
+            downloaded = {
+              path: params.path!,
+              size: meta.size,
+              mimeType: downloadMimeType(meta.type),
+            };
+          } catch (error) {
+            if (error instanceof BrowserDownloadError)
+              return failure("action_failed", error.message);
+            throw error;
+          } finally {
+            void handle.dispose().catch(() => {});
+            await target?.close();
+          }
+          break;
+        }
         case "press": {
           const inputs = session.transport.inputs;
           inputsAtClick = inputs;
@@ -1684,6 +1775,7 @@ export class ExtensionBrowserSessions {
         url,
         title,
         ...(uploaded ? { uploaded } : {}),
+        ...(downloaded ? { downloaded } : {}),
         ...(selected ? { selected } : {}),
         ...(checked !== undefined ? { checked } : {}),
         ...(loading ? { loading: true } : {}),

@@ -65,6 +65,8 @@ export const AGENT_REFERENCE_TOPICS = {
   "ask-links":
     "Your ask's button opens an office page or a page outside the office",
   "os-user-asks": "You need a member's own OS user turned on or off",
+  "browser-files":
+    "You upload a server file into a page, or save a file from a tab on the server",
 } as const;
 
 export type AgentReferenceTopic = keyof typeof AGENT_REFERENCE_TOPICS;
@@ -93,6 +95,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "discord-setup": "messaging",
   "ask-links": "asks",
   "os-user-asks": "asks",
+  "browser-files": "browser",
 };
 
 // Pages only a privileged agent sees.

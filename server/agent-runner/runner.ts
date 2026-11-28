@@ -98,6 +98,7 @@ export const ENTRY_NAMES = new Set([
   "files-out",
   "files-remove",
   "file-read",
+  "file-write",
   "home-files",
   "home-list",
   "claude-cwd-move",
