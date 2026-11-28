@@ -11,6 +11,7 @@ import type {
   MemberEmailSetRes,
 } from "../../shared/contract-shapes.ts";
 import { normalizeEmail } from "../../shared/member-email.ts";
+import { takeMemberEmailNotice } from "../member-email-notice.ts";
 
 export type MemberEmailSaveResult =
   { ok: true } | { ok: false; message: string };
@@ -80,9 +81,18 @@ export function useMemberEmail(
       return;
     }
     live.current = path;
+    // The New member form created this member but could not save the email
+    // (task 3be8a01f part 3): the field opens with the typed address, unsaved,
+    // and the reason under it.
+    const notice = takeMemberEmailNotice(username);
     apiFetch<MemberEmailRes>("GET", path)
       .then((res) => {
-        if (live.current === path) take(res, true);
+        if (live.current !== path) return;
+        take(res, !notice);
+        if (notice) {
+          setDraft(notice.email);
+          setStatus({ ok: false, text: notice.error });
+        }
       })
       .catch(() => {
         if (live.current === path) setLoadFailed(true);
@@ -90,7 +100,7 @@ export function useMemberEmail(
     return () => {
       live.current = null;
     };
-  }, [path, enabled]);
+  }, [path, username, enabled]);
 
   const typed = normalizeEmail(draft);
   const savedEmail = saved?.email ?? "";

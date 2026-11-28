@@ -257,6 +257,8 @@ import type {
   MailSettingsWire,
   MailSettingsReq,
   MailTestRes,
+  EmailSignInReq,
+  EmailSignInWire,
   PushDevice,
   PushDeviceReq,
   PushDevicesRes,
@@ -2938,6 +2940,24 @@ export const API_ROUTES: readonly RouteDef[] = [
     path: "/api/mail-settings/test",
     auth: cap("invite:manage", officeOwner),
     emits: ["invites_list"],
+  }),
+  // The office switch for email sign-in on the wall (task 3be8a01f part 3).
+  // Human only, like the mail settings: an agent that could turn it on would
+  // open a sign-in path.
+  defineRoute<void, EmailSignInWire>({
+    opId: "emailSignIn.get",
+    method: "GET",
+    path: "/api/email-sign-in",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<EmailSignInReq, EmailSignInWire>({
+    opId: "emailSignIn.set",
+    audit: { owner: "executor", targets: () => [] },
+    method: "PUT",
+    path: "/api/email-sign-in",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
   }),
 
   // The devices where the member turned on notifications for their pages

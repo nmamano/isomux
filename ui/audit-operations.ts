@@ -111,6 +111,7 @@ export const AUDIT_OPERATIONS = [
   "invites.mintRecovery",
   "invites.mintSelf",
   "invites.revoke",
+  "emailSignIn.set",
   "mailSettings.remove",
   "mailSettings.set",
   "mailSettings.test",

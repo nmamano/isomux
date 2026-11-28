@@ -16,18 +16,18 @@ Self-hosted offices keep this state themselves (users.json, invites.json, sessio
 
 ## Preconditions for the office switch
 
-Settings -> Office -> Access -> "Email sign-in", off by default. An owner can turn it on only when all of these hold:
+Settings -> Office -> Access -> "Email sign-in", off by default, stored in `~/.isomux/mail/sign-in.json` (in backups and office moves). An owner can turn it on only when all of these hold:
 
 - External access is on and the Public URL is the configured origin (buildPublicOrigin's source is not the localhost fallback). Otherwise the mails would carry http://localhost:4000/i/... links.
 - Mail is set up and the owner's own address is confirmed through it (see "Test mail").
 
-When the switch is off, the wall shows no email field, and POST /auth/email-link answers the same generic page and sends nothing.
+The switch is live while it is on, mail is set up and the Public URL is configured, checked on every request and again in the queued job. When it is not live, the wall shows no email field, and POST /auth/email-link answers the same generic page and sends nothing; the stored switch does not change when mail or the Public URL goes away.
 
 ## The flow
 
 1. A signed-out visitor opens the office. The wall (renderLoginPage) shows, below today's text, a field "Email" and a button "Email me a sign-in link".
-2. POST /auth/email-link {email}. Origin-checked like /auth/accept. The handler validates the input (below), does the rate-limit bookkeeping, and sends the answer at once: the same page for every input. "If a member of <office> has this email, we sent them a sign-in link. It works for 15 minutes." Same status code, same body.
-3. After the answer, a queued task looks up the member with that CONFIRMED email, and only on a match mints an email sign-in link and sends the mail. The lookup, the mint (a disk write under the auth mutex) and the SMTP send all run after the response, so the response time does not depend on a match.
+2. POST /auth/email-link {email}. Origin-checked like /auth/accept, and outside every session check: a signed-in browser gets the same page. The handler validates the input (below), does the rate-limit bookkeeping, and sends the answer at once: the same page for every input. "If a member of <office> has this email, we sent them a sign-in link. It works for 15 minutes." Same status code, same body, same headers (no Set-Cookie). The page never shows the typed address.
+3. After the answer, a job on one serialized in-process queue looks up the member with that CONFIRMED email, and only on a match mints an email sign-in link and sends the mail. The lookup, the mint (a disk write under the auth mutex) and the SMTP send all run after the response, so the response time does not depend on a match. At most 500 jobs wait; more are dropped. The server stop drops the pending jobs.
 4. The mail has the office name, the member name, the link and one line: "If you did not ask for this, ignore this mail." The link is built from the configured Public URL only, never from Host or X-Forwarded-Host. Member and office names are encoded for the Subject (RFC 2047) and escaped in the body.
 5. The member opens the link. GET /i/<token> shows the accept page; nothing is spent until the click (mail scanners open links first). POST /auth/accept signs in the browser that opens the link.
 
@@ -58,7 +58,7 @@ So the design changes the invariant to "at most one live link per member PER KIN
 
 ## Which emails count
 
-- A member's email is stored on the member record (users.json): `email` (normalized) and `emailConfirmedAt`. Unique across members. Which emails the wall matches: see "What the confirmation link does".
+- A member's email is stored in `~/.isomux/mail/member-emails.json` (0600), not on the member record: users.json and the user record reach agents. Each entry has the normalized address and when it was confirmed. Unique across members. Which emails the wall matches: see "What the confirmation link does".
 - An owner sets and changes any member's email, their own too, in Settings -> Members -> the member. The owner UI shows the address back before it sends. A member sees their own email read-only. Reason: a stolen member session must not be able to plant an address it controls and keep access after the session is revoked. An owner can already mint sign-in links for anyone, so this gives an owner no new power.
 - For a member who has signed in before, setting or changing an email mails a confirmation link (kind `confirm`) to the NEW address. For a member who never signed in, the office mails nothing at that point (below).
 - Every row that can confirm an address (`confirm`, and `email` rows, which confirm for a never-signed-in member) stores a hash of the address it was sent to. Accept signs in and confirms only when users.json still holds that exact address. Changing or removing a member's email revokes the member's unused `confirm` and `email` rows. Case this stops: the owner types a wrong address for a new member, the stranger who owns it asks for a link, the owner fixes the address; the stranger's link is dead.
@@ -69,7 +69,7 @@ So the design changes the invariant to "at most one live link per member PER KIN
 ### What the confirmation link does
 
 - Member who has signed in before (owners included): the link does NOT sign anyone in. It confirms only in a browser that is already signed in as that member (the identity check that refuses another member's invite today, inverted: it must match). A signed-out browser gets "Sign in first, then open this link again". So a typo or a wrong address never gives a stranger a session: the stranger cannot confirm without being signed in as the member.
-- Member who never signed in: the office mails nothing when the owner sets the email (Nil, 2026-11-28: "members don't even need a sign in link"). The owner gives the member the office URL. The member enters their email on the wall, and the wall matches it although it is not confirmed yet, because this member never signed in. The email link they get signs them in and confirms the address in one click. A wrong address here has the same risk as an owner pasting a sign-in link into the wrong chat today, and less: the stranger who owns the wrong address must also find the office URL and type that address on the wall. The owner UI shows the address back before it saves. An owner can still make and send a sign-in link as today.
+- Member who never signed in: the office mails nothing when the owner sets the email (Nil, 2026-11-28: "members don't even need a sign in link"). The owner gives the member the office URL. The member enters their email on the wall, and the wall matches it although it is not confirmed yet, because this member never signed in. The email link they get signs them in and confirms the address in one click. The accept checks the address hash, confirms the address, and only then makes the session and clears the never-signed-in mark. If the confirm write fails, the member still signs in and the mark stays, so the wall still matches the address and the member can try again; until then the owner still sees "never signed in" for that member. A wrong address here has the same risk as an owner pasting a sign-in link into the wrong chat today, and less: the stranger who owns the wrong address must also find the office URL and type that address on the wall. The owner UI shows the address back before it saves. An owner can still make and send a sign-in link as today.
 - So the wall matches: confirmed emails of every member, and unconfirmed emails of members who never signed in. An unconfirmed email of a member who signed in before never matches; that member confirms from a signed-in browser (above).
 
 ## An email no member has
@@ -131,7 +131,9 @@ Every request goes through the same bookkeeping, matched or not. A limit hit ret
 
 - Per address (normalized): 1 mail a minute, 3 an hour, 10 a day.
 - Per office: a day cap of 10 x matchable members + 20 mails (members whose email the wall can match: confirmed, plus unconfirmed of never-signed-in members), so a flood against every member still leaves room inside the cap for normal use. When the cap is hit, the owners get one page that day.
-- Per client IP: 10 requests an hour. The client IP is the proxy-trust client address when a trusted proxy is set, else the peer. When the peer is loopback, the request carries a forwarding header and no trusted proxy is set (a same-host tunnel such as tailscale serve or cloudflared that the owner did not declare), every visitor looks the same, so the per-IP limit is skipped and the per-address and per-office limits carry the load.
+- Per office: 300 requests an hour across all clients, always, also when the per-IP limit is skipped. Over it, the same answer, nothing queued and nothing new stored.
+- Memory bounds: at most 10 000 addresses are tracked; at that cap a new address counts as over its limit.
+- Per client IP: 10 requests an hour, every request (a refused input counts here only). The client IP is the proxy-trust client address when a trusted proxy is set, else the peer. When the peer is loopback, the request carries a forwarding header and no trusted proxy is set (a same-host tunnel such as tailscale serve or cloudflared that the owner did not declare), every visitor looks the same, so the per-IP limit is skipped and the per-address and per-office limits carry the load.
 - State in memory: a restart resets it. That is acceptable: a restart is rare, the limits stop a flood rather than a slow attacker, and the link goes only to the member's own mailbox.
 
 Because mail goes only to addresses an owner set on a member, the office cannot be used to mail strangers. The worst abuse is a few unwanted mails to a member, or using up the day cap.

@@ -1184,6 +1184,23 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.mail.loadFailed": "Could not load the mail settings.",
   "settings.mail.yourEmailHint":
     "The test mail goes to your own sign-in email.",
+  "settings.emailSignIn.title": "Email sign-in",
+  "settings.emailSignIn.hint":
+    "Members type their email on the sign-in page and get a sign-in link by mail.",
+  "settings.emailSignIn.enable": "Enable email sign-in",
+  "settings.emailSignIn.needsMail":
+    "To turn it on, set up mail first (Settings → Office → Mail).",
+  "settings.emailSignIn.needsPublicUrl":
+    "To turn it on, first turn on external access above, with a Public URL.",
+  "settings.emailSignIn.needsOwnEmail":
+    "To turn it on, confirm your own sign-in email first (Settings → You → Sign-in links).",
+  "settings.emailSignIn.notLive":
+    "On, but it sends no mail until mail and the Public URL are set up.",
+  "settings.emailSignIn.loadFailed":
+    "Could not load the email sign-in setting.",
+  "settings.members.newEmailHint": "(optional)",
+  "settings.members.newEmailShown": "Saved as {email}",
+  "settings.members.newEmailInvalid": "Enter one email address.",
   "settings.memberEmail.title": "Sign-in email",
   "settings.memberEmail.placeholder": "name@example.com",
   "settings.memberEmail.confirmSend": "Send confirmation to {email}?",
@@ -1222,6 +1239,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "{office} no longer uses this address to sign in {member}.\n\nIf you did not expect this, tell an owner of {office}.",
   "mail.test.subject": "Test mail from {office}",
   "mail.test.body": "{office} can send mail.",
+  "mail.signIn.subject": "Sign in to {office}",
+  "mail.signIn.body":
+    "Open this link to sign in to {office} as {member}. It works once, for 15 minutes:\n{link}\n\nIf you did not ask for this, ignore this mail.",
   "settings.sessions.currentSession": "Current session",
   "settings.sessions.currentSessionHint":
     "Use Sign out at the bottom of the sidebar to end your current session.",
@@ -4906,6 +4926,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.titleFirstTimeSetup": "first-time setup",
   "common.titleInvite": "invite",
   "common.ogTitleFirstTimeSetup": "Isomux - first-time setup",
+  "preAuth.login.emailLabel": "Email",
+  "preAuth.login.emailButton": "Email me a sign-in link",
+  "preAuth.emailLink.title": "check your email",
+  "preAuth.emailLink.heading": "Check your email",
+  "preAuth.emailLink.body":
+    "If a member of {office} has this email, we sent them a sign-in link. It works for 15 minutes.",
+  "preAuth.emailLink.back": "Back to sign-in",
+  "preAuth.inviteError.newEmailLink": "Get a new link on the sign-in page",
   "preAuth.login.title": "sign in",
   "preAuth.login.openInvite": "Open an invite link to sign in on this device.",
   "preAuth.login.alreadySignedIn":

@@ -2801,3 +2801,18 @@ export interface MailTestRes {
   // The mail carried the caller's confirm link (their address was unconfirmed).
   confirm: boolean;
 }
+
+// The office switch for email sign-in (task 3be8a01f part 3):
+// GET/PUT /api/email-sign-in.
+export type EmailSignInBlockerWire =
+  "mail_not_set_up" | "public_url_needed" | "own_email_unconfirmed";
+export interface EmailSignInWire {
+  enabled: boolean;
+  // On, mail set up and the Public URL configured: the wall shows the field.
+  live: boolean;
+  // What stops the caller from turning it on now (empty: nothing).
+  blockers: EmailSignInBlockerWire[];
+}
+export interface EmailSignInReq {
+  enabled: boolean;
+}

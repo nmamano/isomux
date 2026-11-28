@@ -1068,6 +1068,22 @@ export const zh: Catalog = {
   "settings.mail.lastError": "上次错误，{when}：{message}",
   "settings.mail.loadFailed": "无法加载邮件设置。",
   "settings.mail.yourEmailHint": "测试邮件会发送到你自己的登录邮箱。",
+  "settings.emailSignIn.title": "邮箱登录",
+  "settings.emailSignIn.hint":
+    "成员在登录页输入邮箱，就会收到一封带登录链接的邮件。",
+  "settings.emailSignIn.enable": "启用邮箱登录",
+  "settings.emailSignIn.needsMail":
+    "要开启，请先设置邮件（设置 → 办公室 → 邮件）。",
+  "settings.emailSignIn.needsPublicUrl":
+    "要开启，请先在上方开启外部访问并填写公开网址。",
+  "settings.emailSignIn.needsOwnEmail":
+    "要开启，请先确认你自己的登录邮箱（设置 → 你 → 登录链接）。",
+  "settings.emailSignIn.notLive":
+    "已开启，但在设置好邮件和公开网址之前不会发送邮件。",
+  "settings.emailSignIn.loadFailed": "无法加载邮箱登录设置。",
+  "settings.members.newEmailHint": "（可选）",
+  "settings.members.newEmailShown": "将保存为 {email}",
+  "settings.members.newEmailInvalid": "请输入一个邮箱地址。",
   "settings.memberEmail.title": "登录邮箱",
   "settings.memberEmail.placeholder": "name@example.com",
   "settings.memberEmail.confirmSend": "发送确认邮件到 {email}？",
@@ -1105,6 +1121,9 @@ export const zh: Catalog = {
     "{office} 不再使用此地址为 {member} 登录。\n\n如果这不在你的预料之中，请告诉 {office} 的所有者。",
   "mail.test.subject": "来自 {office} 的测试邮件",
   "mail.test.body": "{office} 可以发送邮件了。",
+  "mail.signIn.subject": "登录 {office}",
+  "mail.signIn.body":
+    "打开此链接，以 {member} 的身份登录 {office}。链接只能使用一次，15 分钟内有效：\n{link}\n\n如果这不是你本人的请求，请忽略此邮件。",
   "settings.sessions.currentSession": "当前会话",
   "settings.sessions.currentSessionHint":
     "使用侧栏底部的「退出登录」结束当前会话。",
@@ -4457,6 +4476,14 @@ export const zh: Catalog = {
   "common.titleFirstTimeSetup": "首次设置",
   "common.titleInvite": "邀请",
   "common.ogTitleFirstTimeSetup": "Isomux：首次设置",
+  "preAuth.login.emailLabel": "邮箱",
+  "preAuth.login.emailButton": "把登录链接发到我的邮箱",
+  "preAuth.emailLink.title": "查看邮箱",
+  "preAuth.emailLink.heading": "查看邮箱",
+  "preAuth.emailLink.body":
+    "如果 {office} 有成员使用这个邮箱，我们已向其发送登录链接。链接 15 分钟内有效。",
+  "preAuth.emailLink.back": "返回登录页",
+  "preAuth.inviteError.newEmailLink": "在登录页获取新链接",
   "preAuth.login.title": "登录",
   "preAuth.login.openInvite": "打开邀请链接，在此设备上登录。",
   "preAuth.login.alreadySignedIn":

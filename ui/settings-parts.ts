@@ -31,6 +31,8 @@ export type MemberPart =
 // The member form's fields, as the save writes them.
 export type MemberField =
   | "name"
+  // New member form only: the sign-in email, saved after the create.
+  | "newEmail"
   | "avatar"
   | "role"
   | "pack"
@@ -45,6 +47,7 @@ export type MemberField =
 
 export const MEMBER_FIELD_PART: Record<MemberField, MemberPart> = {
   name: "general",
+  newEmail: "general",
   avatar: "general",
   role: "access",
   pack: "access",

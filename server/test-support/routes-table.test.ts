@@ -1909,6 +1909,8 @@ const SPEC_ROUTE_CONTRACT: Record<
   "mailSettings.set": { caps: ["invite:manage"], emits: [] },
   "mailSettings.remove": { caps: ["invite:manage"], emits: [] },
   "mailSettings.test": { caps: ["invite:manage"], emits: ["invites_list"] },
+  "emailSignIn.get": { caps: ["invite:manage"], emits: [] },
+  "emailSignIn.set": { caps: ["invite:manage"], emits: [] },
   "invites.extend": { caps: ["invite:manage"], emits: ["invites_list"] },
   "invites.revoke": {
     caps: ["invite:manage"],

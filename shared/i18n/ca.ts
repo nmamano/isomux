@@ -1199,6 +1199,23 @@ Coses que pots fer per ell:
     "No s'ha pogut carregar la configuració del correu.",
   "settings.mail.yourEmailHint":
     "El correu de prova va al teu correu d'inici de sessió.",
+  "settings.emailSignIn.title": "Inici de sessió per correu",
+  "settings.emailSignIn.hint":
+    "Els membres escriuen el seu correu a la pàgina d'inici de sessió i reben un enllaç per correu.",
+  "settings.emailSignIn.enable": "Habilita l'inici de sessió per correu",
+  "settings.emailSignIn.needsMail":
+    "Per activar-lo, primer configura el correu (Configuració → Oficina → Correu).",
+  "settings.emailSignIn.needsPublicUrl":
+    "Per activar-lo, primer activa l'accés extern aquí dalt, amb un URL públic.",
+  "settings.emailSignIn.needsOwnEmail":
+    "Per activar-lo, primer confirma el teu correu d'inici de sessió (Configuració → Tu → Enllaços d'inici de sessió).",
+  "settings.emailSignIn.notLive":
+    "Activat, però no envia cap correu fins que es configurin el correu i l'URL públic.",
+  "settings.emailSignIn.loadFailed":
+    "No s'ha pogut carregar la configuració de l'inici de sessió per correu.",
+  "settings.members.newEmailHint": "(opcional)",
+  "settings.members.newEmailShown": "Es desarà com a {email}",
+  "settings.members.newEmailInvalid": "Escriu una sola adreça de correu.",
   "settings.memberEmail.title": "Correu d'inici de sessió",
   "settings.memberEmail.placeholder": "nom@example.com",
   "settings.memberEmail.confirmSend": "Enviar la confirmació a {email}?",
@@ -1240,6 +1257,9 @@ Coses que pots fer per ell:
     "{office} ja no fa servir aquesta adreça per iniciar la sessió de {member}.\n\nSi no t'ho esperaves, avisa un propietari de {office}.",
   "mail.test.subject": "Correu de prova de {office}",
   "mail.test.body": "{office} pot enviar correus.",
+  "mail.signIn.subject": "Inicia la sessió a {office}",
+  "mail.signIn.body":
+    "Obre aquest enllaç per iniciar la sessió a {office} com a {member}. Funciona una vegada, durant 15 minuts:\n{link}\n\nSi no ho has demanat, ignora aquest correu.",
   "settings.sessions.currentSession": "Sessió actual",
   "settings.sessions.currentSessionHint":
     "Fes servir Tanca la sessió al final de la barra lateral per acabar la teva sessió actual.",
@@ -5016,6 +5036,15 @@ Coses que pots fer per ell:
   "common.titleFirstTimeSetup": "configuració inicial",
   "common.titleInvite": "invitació",
   "common.ogTitleFirstTimeSetup": "Isomux - configuració inicial",
+  "preAuth.login.emailLabel": "Correu electrònic",
+  "preAuth.login.emailButton": "Envia'm un enllaç d'inici de sessió",
+  "preAuth.emailLink.title": "revisa el correu",
+  "preAuth.emailLink.heading": "Revisa el correu",
+  "preAuth.emailLink.body":
+    "Si un membre de {office} té aquest correu, li hem enviat un enllaç d'inici de sessió. Funciona durant 15 minuts.",
+  "preAuth.emailLink.back": "Torna a l'inici de sessió",
+  "preAuth.inviteError.newEmailLink":
+    "Obtén un enllaç nou a la pàgina d'inici de sessió",
   "preAuth.login.title": "iniciar la sessió",
   "preAuth.login.openInvite":
     "Obre un enllaç d'invitació per iniciar la sessió en aquest dispositiu.",

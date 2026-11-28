@@ -30,6 +30,12 @@ The invitee opens the link and is signed in. No installs, no accounts, no passwo
 
 `Outstanding invites`, in the same pane, lists every unused link with its token prefix. Revoke any of them there.
 
+## Sign in by email
+
+A member with a sign-in email types it on the sign-in page, and the office mails them a link. The link works once, for 15 minutes, and signs in the browser that opens it. An owner sets the email on the member's `Sign-in` page or in `New member`. A member who signed in before confirms the address first, from a link the office mails them.
+
+To turn it on, set up mail in `Settings` → `Office` → `Mail`, confirm your own sign-in email, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
+
 ## Limit a member
 
 An owner sets each member's level in `Settings` → `Members` → `Access`, or changes a value under it for a `Custom` permission pack. `Read only` reads every area except logs, files and the environment, with agents at Chat. `Work with agents` adds talking to agents, managing them and writing tasks, with agents up to Office. A member with a pack has no terminal, and messages only agents whose access fits inside the pack. They create no rooms and set no folders: their agents work in their room's folder, so give such a member a room whose folder holds only what their agents may use.
@@ -42,7 +48,7 @@ Open `Settings` → `You` → `New device`. It makes a device link and shows it 
 
 A device link works once and expires after 1 hour. You can have one at a time: a new link replaces the previous one. `Settings` → `You` → `Sign-in links` lists your unused links and your active sessions, with how each session signed in.
 
-If you are signed out of every device, you cannot make a device link. An owner sends you a sign-in link, the same as for a new member.
+If you are signed out of every device, you cannot make a device link. Sign in by email if the office has it on; otherwise an owner sends you a sign-in link, the same as for a new member.
 
 ## Sign out and revoke sessions
 

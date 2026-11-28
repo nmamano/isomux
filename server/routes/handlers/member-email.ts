@@ -1,5 +1,6 @@
 // Member sign-in email and mail settings handlers (task 3be8a01f): opIds
-// memberEmail.{get,set,remove} and mailSettings.{get,set,remove,test}.
+// memberEmail.{get,set,remove}, mailSettings.{get,set,remove,test} and
+// emailSignIn.{get,set}.
 // Human-only (invite:manage), checked by the route table: no agent, app or
 // API token reaches them.
 //
@@ -9,6 +10,7 @@
 
 import { fail, noContent, ok, type RouteHandler } from "../executor.ts";
 import type {
+  EmailSignInWire,
   MailSettingsReq,
   MailTestRes,
   MemberEmailRes,
@@ -38,6 +40,13 @@ import {
   toMailSettingsWire,
 } from "../../mail/mail-settings.ts";
 import { mailLastError, sendMail } from "../../mail/mail-send.ts";
+import {
+  emailSignInBlockers,
+  emailSignInLive,
+  loadEmailSignIn,
+  saveEmailSignIn,
+  type EmailSignInBlocker,
+} from "../../mail/email-sign-in-settings.ts";
 
 export interface MemberEmailDeps {
   userIdForUsername(username: string): string | null;
@@ -52,6 +61,20 @@ const FALLBACK_OFFICE_NAME = "Isomux";
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+const BLOCKER_MESSAGES: Record<EmailSignInBlocker, string> = {
+  mail_not_set_up: "Set up mail first.",
+  public_url_needed: "Turn on external access with a Public URL first.",
+  own_email_unconfirmed: "Confirm your own sign-in email first.",
+};
+
+function emailSignInWire(userId: string | null): EmailSignInWire {
+  return {
+    enabled: loadEmailSignIn().enabled,
+    live: emailSignInLive(),
+    blockers: userId ? emailSignInBlockers(userId) : ["own_email_unconfirmed"],
+  };
 }
 
 function emailRes(e: MemberEmail | null): MemberEmailRes {
@@ -210,6 +233,23 @@ export function memberEmailHandlers(
     "mailSettings.remove": () => {
       clearMailSettings();
       return noContent();
+    },
+
+    // The office switch (part 3). A turn-on is refused, and nothing saved,
+    // while one of its preconditions is missing; a turn-off always works.
+    "emailSignIn.get": (ctx) => ok(emailSignInWire(ctx.identity.userId)),
+
+    "emailSignIn.set": (ctx) => {
+      const enabled = isObject(ctx.body) ? ctx.body.enabled : undefined;
+      if (typeof enabled !== "boolean") return fail(422, "invalid_request");
+      if (enabled) {
+        const blocker = ctx.identity.userId
+          ? emailSignInBlockers(ctx.identity.userId)[0]
+          : "own_email_unconfirmed";
+        if (blocker) return fail(409, blocker, BLOCKER_MESSAGES[blocker]);
+      }
+      saveEmailSignIn(enabled);
+      return ok(emailSignInWire(ctx.identity.userId));
     },
 
     "mailSettings.test": async (ctx) => {

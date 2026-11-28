@@ -7,14 +7,14 @@ import { loadMailSettings, type MailSettings } from "./mail-settings.ts";
 import { translatorForLanguage } from "../i18n.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 
-export type MailKind = "confirm" | "notice" | "test";
+export type MailKind = "confirm" | "notice" | "test" | "signIn";
 
 export interface MailVars {
   memberName: string;
   officeName: string;
   // The address the mail is about (the new address, in a notice).
   address?: string;
-  // The confirm link, built from the configured Public URL only.
+  // The confirm or sign-in link, built from the configured Public URL only.
   link?: string;
   language?: SupportedLanguageCode | null;
 }
@@ -72,6 +72,7 @@ const MAIL_KEYS = {
   confirm: { subject: "mail.confirm.subject", body: "mail.confirm.body" },
   notice: { subject: "mail.notice.subject", body: "mail.notice.body" },
   test: { subject: "mail.test.subject", body: "mail.test.body" },
+  signIn: { subject: "mail.signIn.subject", body: "mail.signIn.body" },
 } as const;
 
 function render(

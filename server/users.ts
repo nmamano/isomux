@@ -569,13 +569,17 @@ export function createMember(
 export function completeFirstSignIn(
   id: string,
   language: SupportedLanguageCode | null | undefined,
+  // Store the language but keep the first sign-in mark (a sign-in email
+  // link whose address could not be confirmed).
+  keepPending = false,
 ): (() => void) | null {
   load();
   const existing = users[id];
   if (!existing?.pendingSignIn) return null;
+  if (keepPending && language == null) return null;
   const { pendingSignIn: _, ...rest } = existing;
   users[id] = {
-    ...rest,
+    ...(keepPending ? existing : rest),
     ...(language != null ? { language } : {}),
   };
   try {

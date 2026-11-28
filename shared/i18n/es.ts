@@ -1202,6 +1202,23 @@ Cosas que puedes hacer por él:
   "settings.mail.loadFailed": "No se pudo cargar la configuración del correo.",
   "settings.mail.yourEmailHint":
     "El correo de prueba va a tu correo de inicio de sesión.",
+  "settings.emailSignIn.title": "Inicio de sesión por correo",
+  "settings.emailSignIn.hint":
+    "Los miembros escriben su correo en la página de inicio de sesión y reciben un enlace por correo.",
+  "settings.emailSignIn.enable": "Habilitar el inicio de sesión por correo",
+  "settings.emailSignIn.needsMail":
+    "Para activarlo, primero configura el correo (Ajustes → Oficina → Correo).",
+  "settings.emailSignIn.needsPublicUrl":
+    "Para activarlo, primero activa el acceso externo aquí arriba, con una URL pública.",
+  "settings.emailSignIn.needsOwnEmail":
+    "Para activarlo, primero confirma tu correo de inicio de sesión (Ajustes → Tú → Enlaces de inicio de sesión).",
+  "settings.emailSignIn.notLive":
+    "Activado, pero no envía correos hasta que se configuren el correo y la URL pública.",
+  "settings.emailSignIn.loadFailed":
+    "No se pudo cargar el ajuste de inicio de sesión por correo.",
+  "settings.members.newEmailHint": "(opcional)",
+  "settings.members.newEmailShown": "Se guardará como {email}",
+  "settings.members.newEmailInvalid": "Escribe una sola dirección de correo.",
   "settings.memberEmail.title": "Correo de inicio de sesión",
   "settings.memberEmail.placeholder": "nombre@example.com",
   "settings.memberEmail.confirmSend": "¿Enviar la confirmación a {email}?",
@@ -1243,6 +1260,9 @@ Cosas que puedes hacer por él:
     "{office} ya no usa esta dirección para iniciar la sesión de {member}.\n\nSi no lo esperabas, avisa a un propietario de {office}.",
   "mail.test.subject": "Correo de prueba de {office}",
   "mail.test.body": "{office} puede enviar correos.",
+  "mail.signIn.subject": "Inicia sesión en {office}",
+  "mail.signIn.body":
+    "Abre este enlace para iniciar sesión en {office} como {member}. Funciona una vez, durante 15 minutos:\n{link}\n\nSi no lo pediste, ignora este correo.",
   "settings.sessions.currentSession": "Sesión actual",
   "settings.sessions.currentSessionHint":
     "Usa Cerrar sesión al final de la barra lateral para terminar tu sesión actual.",
@@ -5011,6 +5031,15 @@ Cosas que puedes hacer por él:
   "common.titleFirstTimeSetup": "configuración inicial",
   "common.titleInvite": "invitación",
   "common.ogTitleFirstTimeSetup": "Isomux - configuración inicial",
+  "preAuth.login.emailLabel": "Correo electrónico",
+  "preAuth.login.emailButton": "Envíame un enlace para iniciar sesión",
+  "preAuth.emailLink.title": "revisa tu correo",
+  "preAuth.emailLink.heading": "Revisa tu correo",
+  "preAuth.emailLink.body":
+    "Si un miembro de {office} tiene este correo, le enviamos un enlace para iniciar sesión. Funciona durante 15 minutos.",
+  "preAuth.emailLink.back": "Volver a iniciar sesión",
+  "preAuth.inviteError.newEmailLink":
+    "Obtén un enlace nuevo en la página de inicio de sesión",
   "preAuth.login.title": "iniciar sesión",
   "preAuth.login.openInvite":
     "Abre un enlace de invitación para iniciar sesión en este dispositivo.",

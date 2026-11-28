@@ -36,6 +36,14 @@ import {
 import { getUserById, getUserByName, hasOwner } from "./users.ts";
 import { translatorForLanguage, translatorForRequest } from "./i18n.ts";
 import type { Translator } from "../shared/i18n/translate.ts";
+import { normalizeEmail } from "../shared/member-email.ts";
+import {
+  admitEmailLinkRequest,
+  clientLimitApplies,
+} from "./mail/email-sign-in-limits.ts";
+import { emailSignInLive } from "./mail/email-sign-in-settings.ts";
+import { enqueueEmailSignIn } from "./mail/email-sign-in-queue.ts";
+import { runEmailSignInJob } from "./mail/email-sign-in.ts";
 import {
   MAX_PANEL_FRAGMENT_CHARS,
   PANEL_HASH_KEY,
@@ -503,7 +511,13 @@ export function handleInvitePeek(
       const signedIn = redirectConsumedVisitorIfSignedIn(req);
       if (signedIn) return signedIn;
     }
-    return renderInviteError(i18n, peek.error, officeName, token);
+    return renderInviteError(
+      i18n,
+      peek.error,
+      officeName,
+      token,
+      peek.emailLink,
+    );
   }
   if (peek.confirm)
     return renderConfirmEmailPage(i18n, req, token, peek, officeName);
@@ -968,6 +982,75 @@ function originValidForAuthPost(req: Request): boolean {
   return checkOrigin(req);
 }
 
+// POST /auth/email-link (task 3be8a01f part 3): origin check, then for every
+// input the same 200 page (it never echoes the address); the rate-limit
+// bookkeeping runs before the answer, the lookup, mint and send after it.
+export async function handleEmailLinkRequest(
+  req: Request,
+  officeName: string | null,
+  where: { onBox: boolean; client: string },
+): Promise<Response> {
+  if (!originValidForAuthPost(req)) {
+    return new Response("bad origin", { status: 403 });
+  }
+  const read = await readAuthForm(req);
+  if (!read.ok) return authFormRefusal(read.status);
+  const raw = read.form.get("email");
+  const email = raw ? normalizeEmail(raw) : null;
+  const admitted = admitEmailLinkRequest({
+    client: where.client,
+    countClient: clientLimitApplies(where),
+    email,
+  });
+  if (admitted && email && emailSignInLive())
+    enqueueEmailSignIn((stillCurrent) =>
+      runEmailSignInJob(email, officeName, stillCurrent),
+    );
+  return renderEmailLinkSent(
+    // From the browser's languages only: the page must not depend on who is
+    // signed in.
+    translatorForRequest(null, req.headers.get("accept-language")),
+    officeName,
+  );
+}
+
+// The one answer of POST /auth/email-link. It never shows the address.
+function renderEmailLinkSent(
+  i18n: Translator,
+  officeName: string | null,
+): Response {
+  const { t } = i18n;
+  const office = escapeHtml(officeName || "Isomux");
+  return new Response(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("preAuth.emailLink.title")),
+      `<h1>${t("preAuth.emailLink.heading")}</h1>
+    <p>${t("preAuth.emailLink.body", { office })}</p>
+    <p><a href="/">${t("preAuth.emailLink.back")}</a></p>`,
+    ),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...securityHeaders({ tokenInUrl: false }),
+      },
+    },
+  );
+}
+
+// The wall's email field, while email sign-in is live.
+function emailLinkFormHtml(t: Translator["t"]): string {
+  return `
+      <form method="POST" action="/auth/email-link" class="email-link">
+        <label>${t("preAuth.login.emailLabel")}
+          <input type="email" name="email" autocomplete="email" maxlength="254" required />
+        </label>
+        <button type="submit">${t("preAuth.login.emailButton")}</button>
+      </form>`;
+}
+
 // Top-level router used by isomux-office.ts: returns null when the path isn't an
 // /auth/* path, so the caller falls through to its normal dispatch.
 export async function tryHandleAuthRoute(
@@ -1010,6 +1093,11 @@ export async function tryHandleAuthRoute(
   // POST /auth/accept - actually consumes the invite. Origin-checked.
   if (url.pathname === "/auth/accept" && req.method === "POST") {
     return handleAccept(req, officeName, onBox);
+  }
+  // POST /auth/email-link - the wall's email field. Outside every session
+  // check: the same answer for every input and every caller.
+  if (url.pathname === "/auth/email-link" && req.method === "POST") {
+    return handleEmailLinkRequest(req, officeName, where);
   }
   // POST /auth/invite-renewal - ask the owner to re-enable an expired link.
   if (url.pathname === "/auth/invite-renewal" && req.method === "POST") {
@@ -1256,7 +1344,7 @@ function renderLoginPage(
       <h1>${heading}</h1>
       ${
         hasOfficeOwner
-          ? `<p>${t("preAuth.login.openInvite")}</p>
+          ? `${emailSignInLive() ? emailLinkFormHtml(t) : ""}<p>${t("preAuth.login.openInvite")}</p>
       <p>${t("preAuth.login.alreadySignedIn")}</p>
       <p class="muted">${t("preAuth.login.askOwner")}</p>${
         onBox ? ownerCommandHtml(t) : ""
@@ -1442,6 +1530,7 @@ const PREAUTH_EXTRA_CSS = `
   @media (prefers-color-scheme: dark) {
     .muted { color: #a88f60; }
   }
+  .email-link { margin: 0 0 20px; }
   .owner-help { margin: 0.5em 0; }
   .owner-help summary { cursor: pointer; }
   .owner-cmd {
@@ -1659,6 +1748,8 @@ function renderInviteError(
   kind: string,
   officeName: string | null,
   token?: string,
+  // A link from the wall's email field: point back to the wall.
+  emailLink?: boolean,
 ): Response {
   const { t } = i18n;
   const key = Object.prototype.hasOwnProperty.call(INVITE_ERROR_KEYS, kind)
@@ -1672,7 +1763,11 @@ function renderInviteError(
       <input type="hidden" name="token" value="${escapeAttr(token)}" />
       <button type="submit">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
     </form>`
-    : `<p>${escapeHtml(t(key))}</p>`;
+    : `<p>${escapeHtml(t(key))}</p>${
+        emailLink
+          ? `<p><a href="/">${escapeHtml(t("preAuth.inviteError.newEmailLink"))}</a></p>`
+          : ""
+      }`;
   const body = baseHtml(
     i18n.language,
     authPageTitle(officeName, t("common.titleInvite")),
@@ -1741,7 +1836,7 @@ function baseHtml(
   p { margin: 0.5em 0; }
   form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
   label { display: flex; flex-direction: column; gap: 6px; }
-  input[type=text], input[type=password], select { padding: 8px; font-size: 1rem; border: 1px solid #888; border-radius: 4px; }
+  input[type=text], input[type=password], input[type=email], select { padding: 8px; font-size: 1rem; border: 1px solid #888; border-radius: 4px; }
   button { padding: 8px 16px; font-size: 1rem; border-radius: 4px; cursor: pointer; }
   .err { color: #c33; }
 ${extraCss}

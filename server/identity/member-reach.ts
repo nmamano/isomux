@@ -502,6 +502,8 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "mailSettings.set",
       "mailSettings.remove",
       "mailSettings.test",
+      "emailSignIn.get",
+      "emailSignIn.set",
       "office.getAccess",
       "office.setAccess",
       "office.updateInfo",

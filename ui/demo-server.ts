@@ -41,6 +41,7 @@ import type {
   PagerSettingsReq,
   MailSettingsReq,
   MailSettingsWire,
+  EmailSignInWire,
   PagerSettingsRes,
   TuckedRoomsReq,
   PinnedReq,
@@ -2496,6 +2497,7 @@ const DEMO_MAIL_OFF: MailSettingsWire = {
   lastError: null,
 };
 let demoMailSettings: MailSettingsWire = { ...DEMO_MAIL_OFF };
+let demoEmailSignIn = false;
 // The chat choices a body carries: true stores the field; false removes it,
 // as server/users.ts does. A key the body leaves out stays as it was.
 function setChatChoices(record: UserRecord, body: unknown): void {
@@ -4422,6 +4424,24 @@ export async function demoApi(
     if (!email)
       throw new ApiError(409, "no_email", "Set your own email first.");
     return { sentTo: email, confirm: true };
+  }
+  // emailSignIn.* (part 3): the demo has no mail sent, so the switch stays
+  // off with mail missing first; with mail set up it turns on.
+  if (pathname === "/api/email-sign-in") {
+    const blockers: EmailSignInWire["blockers"] = demoMailSettings.configured
+      ? []
+      : ["mail_not_set_up"];
+    if (method === "PUT") {
+      const enabled = (body as { enabled?: unknown } | undefined)?.enabled;
+      if (enabled === true && blockers.length)
+        throw new ApiError(409, blockers[0], "Set up mail first.");
+      demoEmailSignIn = enabled === true;
+    }
+    return {
+      enabled: demoEmailSignIn,
+      live: demoEmailSignIn && demoMailSettings.configured,
+      blockers,
+    } satisfies EmailSignInWire;
   }
   if (pathname === "/api/mail-settings") {
     if (method === "PUT") {

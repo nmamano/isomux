@@ -24,6 +24,9 @@ import { ordinaryRooms } from "../../shared/types.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
+import { normalizeEmail } from "../../shared/member-email.ts";
+import { setMemberEmailNotice } from "../member-email-notice.ts";
+import { Data } from "./Data.tsx";
 import { useMemoryEditor } from "../hooks/useMemoryEditor.ts";
 import { RECORDING_PRIVATE_ATTR } from "../recording-mode.ts";
 import {
@@ -83,6 +86,7 @@ import { ThemePane } from "./ThemePane.tsx";
 import { RecordingPane } from "./RecordingPane.tsx";
 import { UpdatePane } from "./UpdatePane.tsx";
 import { ExternalAccessPane } from "./ExternalAccessPane.tsx";
+import { EmailSignInCard } from "./EmailSignInCard.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { useLeaveGuard } from "../page-leave-guard.ts";
 import { InvitesPane, PendingMemberSignInLink } from "./InvitesPane.tsx";
@@ -1215,7 +1219,9 @@ export function UserSettingsView({
         closeRef={detailCloseRef}
         onClose={() => setSelection(null)}
         // Create keeps the part it was pressed on.
-        onCreated={(id) => show({ kind: "user", id, part: selection.part })}
+        onCreated={(id, part) =>
+          show({ kind: "user", id, part: part ?? selection.part })
+        }
       >
         {(view) => itemPage("newMember", t("settings.members.newMember"), view)}
       </UserEditPanel>
@@ -1281,7 +1287,9 @@ export function UserSettingsView({
   const formPane =
     selection?.kind !== "section" ? null : selection.section === "access" &&
       isOwner ? (
-      <ExternalAccessPane closeRef={detailCloseRef} />
+      <ExternalAccessPane closeRef={detailCloseRef}>
+        <EmailSignInCard />
+      </ExternalAccessPane>
     ) : selection.section === "prefs" && sessionContext ? (
       <PreferencesPane closeRef={detailCloseRef} />
     ) : selection.section === "office" ? (
@@ -1631,7 +1639,8 @@ type UserEditPanelProps = {
   onClose: () => void;
   onRenamed?: (newName: string) => void;
   onDeleted?: () => void;
-  onCreated?: (id: string) => void;
+  // `part`: open this part of the new member instead of the current one.
+  onCreated?: (id: string, part?: MemberPart) => void;
   // Parent (UserSettingsView) calls `closeRef.current(after?)` when it wants
   // to navigate away from the currently-edited user (switch selection, close
   // the page, ESC, mobile back). The panel decides whether to gate on a
@@ -1666,7 +1675,7 @@ function UserEditPanel({
   children,
 }: UserEditPanelProps) {
   const { rooms, allRooms, sessionContext, agents, users } = useAppState();
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   // Owner-only fields: role and allowedRooms. The server rejects
   // changes to those fields from non-owner sessions even on self-edit,
   // but we also hide the editor here so members don't see disabled
@@ -1691,6 +1700,8 @@ function UserEditPanel({
   // projected `rooms` (which already match what they can see).
   const editorRooms = ordinaryRooms(allRooms.length > 0 ? allRooms : rooms);
   const [name, setName] = useState(user.name);
+  // New member form only: the sign-in email (task 3be8a01f).
+  const [newEmail, setNewEmail] = useState("");
   const [notifSetting, setNotifSetting] = useState<NotifRoomsSetting>(
     user.notifRooms,
   );
@@ -1949,6 +1960,7 @@ function UserEditPanel({
     // Name is trim-saved (see handleSave), so compare trimmed to avoid
     // false-positive dirtiness on trailing whitespace the user can't see.
     if (name.trim() !== user.name) fields.push("name");
+    if (creating && newEmail.trim()) fields.push("newEmail");
     if ((memberPrompt.trim() || null) !== (promptBaseline || null))
       fields.push("prompt");
     if (mem.dirty) fields.push("memory");
@@ -1988,6 +2000,7 @@ function UserEditPanel({
   function revert() {
     setOfficeOwner(targetIsOwner);
     setName(user.name);
+    setNewEmail("");
     setNotifSetting(user.notifRooms);
     setAllowedSetting(user.allowedRooms);
     setPackSetting(user.pack ?? null);
@@ -2250,6 +2263,13 @@ function UserEditPanel({
   }
 
   async function handleCreate(trimmed: string) {
+    // A typed email must be one address before anything is created.
+    const email = newEmail.trim() ? normalizeEmail(newEmail) : null;
+    if (newEmail.trim() && !email) {
+      setError(t("settings.members.newEmailInvalid"));
+      onPart(MEMBER_FIELD_PART.newEmail);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -2269,6 +2289,27 @@ function UserEditPanel({
         ...(showToolCalls ? { showToolCalls: true } : {}),
         ...(showAgentMessages ? { showAgentMessages: true } : {}),
       });
+      // The email is a second call, owners only: users.create stays free of
+      // emails (agents reach it). The member never signed in, so no mail
+      // goes out. If it fails, the member exists: their email section opens
+      // with the address and the reason.
+      if (email) {
+        try {
+          await apiFetch(
+            "PUT",
+            `/api/users/${encodeURIComponent(r.user.name)}/email`,
+            { email },
+          );
+        } catch (err) {
+          setMemberEmailNotice(r.user.name, {
+            email,
+            error:
+              err instanceof ApiError ? err.message : t("common.saveFailed"),
+          });
+          onCreated?.(r.user.id, "signIn");
+          return;
+        }
+      }
       onCreated?.(r.user.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("common.saveFailed"));
@@ -2304,6 +2345,37 @@ function UserEditPanel({
           maxLength={32}
           style={{ ...inputStyle, maxWidth: 340 }}
         />
+        {creating && (
+          <>
+            <label style={subLabelStyle}>
+              {t("settings.memberEmail.title")}{" "}
+              <span style={hintStyle}>
+                {t("settings.members.newEmailHint")}
+              </span>
+            </label>
+            <input
+              type="email"
+              data-new-member-email=""
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              maxLength={254}
+              placeholder={t("settings.memberEmail.placeholder")}
+              style={{ ...inputStyle, maxWidth: 340 }}
+            />
+            {/* The address as it will be saved, before the member exists,
+                so a typo shows. Always one line, so nothing moves. */}
+            <p
+              style={{ ...hintStyle, margin: "4px 0 0" }}
+              data-new-member-email-shown=""
+            >
+              {normalizeEmail(newEmail)
+                ? rich("settings.members.newEmailShown", {
+                    email: <Data>{normalizeEmail(newEmail)}</Data>,
+                  })
+                : "\u00a0"}
+            </p>
+          </>
+        )}
 
         {/* Aesthetics last: looks are secondary to the
             settings that change behavior. */}

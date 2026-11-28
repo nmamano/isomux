@@ -305,6 +305,12 @@ import { officeAskHistory } from "./ask-history.ts";
 import { pagerSettingsHandlers } from "./routes/handlers/pager-settings.ts";
 import { memberEmailHandlers } from "./routes/handlers/member-email.ts";
 import { setOnMailFailureStreak } from "./mail/mail-send.ts";
+import {
+  openEmailCapPage,
+  setOnEmailLinkMinted,
+  setOnEmailSignInCap,
+} from "./mail/email-sign-in.ts";
+import { stopEmailSignInQueue } from "./mail/email-sign-in-queue.ts";
 import { openMailFailurePage } from "./mail/mail-failure-page.ts";
 import { integrationChangesHandlers } from "./routes/handlers/integration-changes.ts";
 import { voiceHandlers } from "./routes/handlers/voice.ts";
@@ -1275,6 +1281,8 @@ function registerBootHooks(): void {
   setOnMailFailureStreak((lastError) =>
     openMailFailurePage(askStore, lastError),
   );
+  setOnEmailSignInCap((cap) => openEmailCapPage(askStore, cap));
+  setOnEmailLinkMinted(() => emitInvitesList());
   setOnOwnerCreated(async ({ username }) => {
     takeOwnerClaimedInThisProcess();
     await seedWelcomeAgentsForFirstOwner!(username);
@@ -7525,6 +7533,9 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   // late event from one must not write this office over the next boot's files
   // (stop() ends persistAll, transcripts and held death lines).
   agentManager.stop();
+  // Before any await too: a pending email sign-in job must not mint or send
+  // against the next boot's state.
+  stopEmailSignInQueue();
   // Force-close active sockets and stop accepting, freeing the (ephemeral) port
   // before the next harness boot.
   extensionService?.stop();
@@ -7569,6 +7580,8 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   setInviteSeatGate(null);
   setInviteRenewalRequest(null);
   setOnMailFailureStreak(() => {});
+  setOnEmailSignInCap(() => {});
+  setOnEmailLinkMinted(() => {});
   setAppOwnerAgentResolver(() => null);
   seedWelcomeAgentsForFirstOwner = null;
   stopFallbackRepick();

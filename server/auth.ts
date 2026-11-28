@@ -618,19 +618,24 @@ export interface InvitePeek {
   role: UserRole;
   bootstrap: boolean;
 }
-export function peekInvite(
-  rawToken: string,
-):
+export function peekInvite(rawToken: string):
   | InvitePeek
-  | { error: "not_found" | "consumed" | "expired" | "owner_exists" } {
+  | {
+      error: "not_found" | "consumed" | "expired" | "owner_exists";
+      // An expired or spent link from the wall's email field: its page points
+      // back to the wall. Only this flag, never the kind, so nothing else
+      // branches on a peek error by kind.
+      emailLink?: true;
+    } {
   ensureLoaded();
   if (!rawToken) return { error: "not_found" };
   const hash = hashOf(rawToken);
   const invite = invites!.get(hash);
   if (!invite) return { error: "not_found" };
   if (!safeHashEq(invite.tokenHash, hash)) return { error: "not_found" };
-  if (invite.consumed) return { error: "consumed" };
-  if (invite.expiresAt < Date.now()) return { error: "expired" };
+  const emailFlag = invite.kind === "email" ? { emailLink: true as const } : {};
+  if (invite.consumed) return { error: "consumed", ...emailFlag };
+  if (invite.expiresAt < Date.now()) return { error: "expired", ...emailFlag };
   // Render the same stale-invite error the accept path would. peekInvite
   // doesn't take the mutex; acceptInvite is the authoritative gate. This
   // check is for UX, not safety.
@@ -639,6 +644,8 @@ export function peekInvite(
   if (target === "gone") return { error: "not_found" };
   const confirm = invite.kind === "confirm" ? confirmAddressOf(invite) : null;
   if (invite.kind === "confirm" && !confirm) return { error: "not_found" };
+  if (invite.kind === "email" && !emailLinkUsable(invite, target))
+    return { error: "not_found" };
   return {
     ...(confirm ? { confirm } : {}),
     ...(invite.language ? { language: invite.language } : {}),
@@ -890,6 +897,8 @@ export async function acceptInvite(
 
     const target = inviteTarget(invite);
     if (target === "gone") return { ok: false, error: "not_found" };
+    if (invite.kind === "email" && !emailLinkUsable(invite, target))
+      return { ok: false, error: "not_found" };
     // The accept page asks for a language on a legacy new-member invite and
     // on an owner-created member's first sign-in.
     const asksLanguage = !!invite.newUser || !!target?.pendingSignIn;
@@ -934,9 +943,30 @@ export async function acceptInvite(
     let userRollback: (() => void) | null = null;
     if (target) {
       userRecord = target;
+      // A wall link confirms a never-signed-in member's address, before the
+      // first sign-in mark clears. If the confirm cannot be saved, the member
+      // still signs in (they opened the mail) and the mark stays, so the wall
+      // still matches the address and they can try again; the language they
+      // chose is stored either way.
+      let keepFirstSignIn = false;
+      if (invite.kind === "email" && target.pendingSignIn) {
+        try {
+          keepFirstSignIn = !confirmMemberEmail(
+            target.id,
+            invite.addressHash ?? "",
+          );
+        } catch {
+          keepFirstSignIn = true;
+        }
+        if (keepFirstSignIn)
+          console.error(
+            "[auth] a sign-in email link signed in, but its address was not confirmed",
+          );
+      }
       userRollback = completeFirstSignIn(
         target.id,
         ctx.language as SupportedLanguageCode | null | undefined,
+        keepFirstSignIn,
       );
     } else if (invite.bootstrap) {
       const committed = commitBootstrapOwnerUser(chosenName);
@@ -1088,6 +1118,18 @@ export async function acceptInvite(
 
 // The address a confirm row confirms, while the member still holds the
 // address it was mailed to; null otherwise.
+// A wall link (kind email) still works only while the member holds the
+// address it was sent to, and that address is one the wall matches now:
+// confirmed, or the member never signed in.
+function emailLinkUsable(
+  invite: StoredInvite,
+  target: UserRecord | null | "gone",
+): boolean {
+  if (!target || target === "gone" || !confirmAddressOf(invite)) return false;
+  const current = getMemberEmail(target.id);
+  return !!current && (current.confirmedAt !== null || !!target.pendingSignIn);
+}
+
 function confirmAddressOf(invite: StoredInvite): { address: string } | null {
   if (!invite.userId || !invite.addressHash) return null;
   const current = getMemberEmail(invite.userId);

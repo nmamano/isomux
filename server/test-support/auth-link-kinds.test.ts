@@ -73,7 +73,11 @@ async function mint(
     kind,
     createdBy: opts.createdBy === undefined ? "Morgan" : opts.createdBy,
     ttlMs: opts.ttlMs ?? INVITE_TTL_MS,
-    ...(kind === "confirm" ? { addressHash: confirmableHash(userId) } : {}),
+    // Confirm and wall (email) links live only while the member holds the
+    // address they went to.
+    ...(kind === "confirm" || kind === "email"
+      ? { addressHash: confirmableHash(userId) }
+      : {}),
   });
   if (!m.ok) throw new Error(`mint failed: ${m.code} ${m.error}`);
   return { rawToken: m.rawToken, prefix: m.invite.tokenPrefix };
