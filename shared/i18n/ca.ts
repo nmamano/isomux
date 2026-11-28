@@ -3062,6 +3062,19 @@ Coses que pots fer per ell:
   "cards.secretRequest.declineFailed": "No s'ha pogut rebutjar la sol·licitud.",
   "cards.secretRequest.closed":
     "Aquesta sol·licitud està tancada. L'agent ho pot tornar a demanar.",
+  "cards.secretRequest.appForMember":
+    "Per a l'app {app}, es desa als secrets de {member}, responsable d'aquest agent, que el pot veure.",
+  "cards.secretRequest.forMember":
+    "Es desa als secrets de {member}, responsable d'aquest agent, que el pot veure.",
+  "cards.secretRequest.variableForMember":
+    "Es desa a les variables de {member}, responsable d'aquest agent, que el pot veure.",
+  "cards.secretRequest.copyFrom": "Copia'n un de teu",
+  "cards.secretRequest.copyNone": "No, escriu un valor",
+  "cards.secretRequest.copyHint":
+    "Es desa una còpia del teu {name}. Tu conserves el teu.",
+  "cards.secretRequest.copyHosts": "Només va a {hosts}.",
+  "cards.secretRequest.copyGone":
+    "Ja no tens aquest valor desat. Tria'n un altre o escriu un valor.",
   "cards.secretRequest.forbidden":
     "Aquesta sol·licitud és per a un altre membre.",
   "cards.secretRequest.app":

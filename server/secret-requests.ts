@@ -15,6 +15,15 @@
 // to: their own, or any as an office owner. The rule is checked when the
 // request opens and again, live, by askVisibleTo.
 //
+// One exception (task 8956535e): a secret or variable for the agent's
+// manager may name any member who reaches the room, the one who holds the
+// value, while that manager stays. They type it or copy one of their own
+// (copyFrom). This is deliberate for variables too, though a name such as
+// LD_PRELOAD, NODE_OPTIONS, BASH_ENV or PATH then gives that member code in
+// every agent of the manager, in rooms they cannot reach: the agent picks
+// the name, the card names the manager who gets the value, and the settled
+// line names the member who answered. No name is refused.
+//
 // No function here returns, logs or emits a value. The value goes from the
 // save body to the secret store and nowhere else; the ask holds the request
 // only.
@@ -96,6 +105,9 @@ export interface SecretRequestDeps {
   // Whether the scope has a variable, or an MCP server, with this name.
   variableExists: (scope: SecretScope, name: string) => boolean;
   mcpServerExists: (scope: SecretScope, name: string) => boolean;
+  // A variable's value in the scope, or null when it has none: the source
+  // of a copyFrom save (task 8956535e). Absent: no variable copy.
+  readVariable?: (scope: SecretScope, name: string) => string | null;
   // Connects a Discord bot for the member (supervisor.connect).
   connectDiscordBot: (
     userId: string,
@@ -123,6 +135,8 @@ export type SecretRequestFailure = {
 export type SecretRequestResult<T> = ({ ok: true } & T) | SecretRequestFailure;
 
 type SecretAsk = AskEntry & { secret: SecretAskRequest };
+// A saved secret with its value: the source of a copyFrom save.
+type SavedSecret = NonNullable<ReturnType<SecretStore["readSecretValues"]>>;
 type PassOnAsk = AskEntry & { secret: PassOnValueRequest };
 
 const isPassOn = (entry: SecretAsk): entry is PassOnAsk =>
@@ -305,6 +319,14 @@ export interface ManagerMoveRequests {
   // The secrets the previous manager was asked to pass on (task 65bfe3a8).
   passOn: { name: string; app: string }[];
 }
+
+// The refusals of a named member, after which a reopened request goes to
+// the new manager instead.
+const MEMBER_CODES = new Set([
+  "unknown_member",
+  "member_no_access",
+  "member_not_allowed",
+]);
 
 // A Discord bot request's fixed name: one open request per member.
 const DISCORD_BOT_NAME = "Discord bot";
@@ -668,6 +690,61 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     message: "a save of this request is running; wait for its answer",
   };
 
+  // The source of a copyFrom save (task 8956535e): the caller's own saved
+  // secret or variable, for a request for the manager's. Only a person
+  // copies, never the owner (nothing to copy), and the body names the
+  // source alone: the copy keeps the source's hosts, form and exchange, so
+  // the agent's proposed hosts never get the member's value.
+  function copySource(
+    request: SecretAskRequest,
+    scope: SecretScope,
+    userId: string | null,
+    human: boolean,
+    body: Record<string, unknown>,
+  ): SecretRequestResult<{
+    value: string;
+    secret?: SavedSecret;
+  }> {
+    const name = body.copyFrom;
+    if (typeof name !== "string" || name === "")
+      return invalidRequest(
+        "copyFrom must be the name of one of your saved secrets or variables",
+      );
+    if (
+      (request.kind !== undefined && request.kind !== "variable") ||
+      scope.kind !== "user"
+    )
+      return invalidRequest(
+        "only a request for a member's secret or variable takes copyFrom",
+      );
+    if (!Object.keys(body).every((k) => k === "copyFrom"))
+      return invalidRequest(
+        "with copyFrom the body takes no other field: the copy keeps its own hosts, form and exchange",
+      );
+    if (!human || !userId || userId === scope.userId) return forbidden;
+    const own: SecretScope = { kind: "user", userId };
+    if (request.kind === "variable") {
+      const value = deps.readVariable?.(own, name) ?? null;
+      return value === null
+        ? {
+            ok: false,
+            status: 422,
+            code: "variable_not_found",
+            message: "you have no variable with this name",
+          }
+        : { ok: true, value };
+    }
+    const secret = deps.store.readSecretValues(own, name);
+    return secret
+      ? { ok: true, value: secret.value, secret }
+      : {
+          ok: false,
+          status: 422,
+          code: "secret_not_found",
+          message: "you have no saved secret with this name",
+        };
+  }
+
   // A variable request's save: the value alone, never over a variable set
   // since the open. No answer or log holds the value.
   function writeVariable(
@@ -847,9 +924,17 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         };
       answerId = managerId;
     }
+    // Any member in the room answers a secret or a variable for the
+    // manager (task 8956535e): they hold the value, which goes to the
+    // manager's secrets or variables.
+    const forManager =
+      scopeName === "personal" &&
+      (kind === "secret" || kind === "variable") &&
+      ownerId === managerId;
     if (
       answerId !== undefined &&
       answerId !== ownerId &&
+      !forManager &&
       !deps.audience.isOfficeOwner(answerId)
     )
       return {
@@ -859,7 +944,7 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         message:
           scopeName === "office"
             ? `only an office owner can save an office ${KIND_NOUN[kind]}`
-            : `only the member whose ${KIND_NOUN[kind]}s get the value, or an office owner, can save it`,
+            : `only the member whose ${KIND_NOUN[kind]}s get the value, or an office owner, can save it; any member answers a secret or variable for this agent's manager`,
       };
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (!reason || reason.length > SECRET_REQUEST_REASON_MAX)
@@ -1080,7 +1165,14 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         );
       // What to ask again: each withdrawn request, then each lost secret
       // no withdrawn request names.
-      const again: { name: string; app?: string; body: unknown }[] = [];
+      // `member`: the member the agent named, who holds the value (task
+      // 8956535e); the new manager answers when they can no longer.
+      const again: {
+        name: string;
+        app?: string;
+        body: Record<string, unknown>;
+        member?: string;
+      }[] = [];
       // The requests this move withdrew: their pass-on cards close.
       const withdrawn: string[] = [];
       try {
@@ -1113,12 +1205,18 @@ export function createSecretRequests(deps: SecretRequestDeps) {
             result.withdrawnBot = true;
             continue;
           }
+          const named =
+            entry.memberUserId !== undefined &&
+            entry.memberUserId !== fromUserId
+              ? deps.memberName(entry.memberUserId)
+              : null;
           again.push({
             name: request.name,
             ...(request.kind === undefined && request.app
               ? { app: request.app.name }
               : {}),
             body,
+            ...(named !== null ? { member: named } : {}),
           });
         }
       } catch (err) {
@@ -1138,8 +1236,17 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       closePassOn(withdrawn);
       // The new manager, set before this call.
       const toUserId = deps.agentUserId(agentId);
-      for (const { body, ...item } of again) {
-        const outcome = guarded(() => open(agentId, body));
+      for (const { body, member, ...item } of again) {
+        let outcome =
+          member === undefined
+            ? guarded(() => open(agentId, body))
+            : guarded(() => open(agentId, { ...body, member }));
+        if (
+          !outcome.ok &&
+          member !== undefined &&
+          MEMBER_CODES.has(outcome.code)
+        )
+          outcome = guarded(() => open(agentId, body));
         if (!outcome.ok) {
           result.notReopened.push({ ...item, code: outcome.code });
           continue;
@@ -1220,6 +1327,16 @@ export function createSecretRequests(deps: SecretRequestDeps) {
           code: "request_unsupported",
           message: "this server cannot save this request; decline it",
         };
+      // A copy of the caller's own saved value (task 8956535e): saved as a
+      // typed value, with the source's hosts, form and exchange.
+      let answer = body;
+      let copied: SavedSecret | undefined;
+      if (body.copyFrom !== undefined) {
+        const source = copySource(request, scope, userId, human, body);
+        if (!source.ok) return source;
+        answer = { value: source.value };
+        copied = source.secret;
+      }
       if (request.kind === "pass-on")
         return passOn({ ...entry, secret: request }, userId, human, body);
       if (request.kind === "discord-bot")
@@ -1229,7 +1346,7 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       if (request.kind !== undefined) {
         const written =
           request.kind === "variable"
-            ? writeVariable(scope, request.name, body)
+            ? writeVariable(scope, request.name, answer)
             : writeMcpServer(scope, request.name, body);
         if (!written.ok) return written;
         closeSaved(entry, userId as string);
@@ -1243,6 +1360,7 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         return { ok: true, name: request.name };
       }
       if (
+        !copied &&
         !Object.keys(body).every((k) =>
           ["value", "hosts", "form", "exchange"].includes(k),
         )
@@ -1276,12 +1394,26 @@ export function createSecretRequests(deps: SecretRequestDeps) {
           };
       }
       // The exchange as the member left it in the form: null removes the
-      // proposed one.
-      const exchange =
-        body.exchange === undefined ? request.exchange : body.exchange;
+      // proposed one. A copy takes the source's; an app's copy none, as a
+      // pass-on (the app reads the value itself).
+      const exchange = copied
+        ? app
+          ? undefined
+          : copied.exchange
+        : body.exchange === undefined
+          ? request.exchange
+          : body.exchange;
       const fields = {
-        hosts: app ? [] : (body.hosts ?? entry.secret.hosts),
-        form: body.form ?? entry.secret.form,
+        hosts: app
+          ? []
+          : copied
+            ? copied.hosts
+            : (body.hosts ?? entry.secret.hosts),
+        form: copied
+          ? app && copied.exchange
+            ? { kind: "authorization" }
+            : copied.form
+          : (body.form ?? entry.secret.form),
         ...(exchange ? { exchange } : {}),
         ...(app
           ? { apps: [{ name: app.name, createdAt: app.createdAt }] }
@@ -1291,11 +1423,11 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         .list(scope)
         .some((secret) => secret.name === name && secret.needsValue);
       const change = needsValue
-        ? fillValue(scope, name, body.value, {
+        ? fillValue(scope, name, answer.value, {
             ...fields,
             exchange: exchange ?? null,
           })
-        : deps.store.create(scope, { name, value: body.value, ...fields });
+        : deps.store.create(scope, { name, value: answer.value, ...fields });
       if (!change.ok) return changeFailure(change);
       closeSaved(entry, userId as string);
       try {

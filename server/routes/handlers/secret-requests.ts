@@ -1,8 +1,9 @@
 // Secret request handlers (secrets loop, slice B4; server/secret-requests.ts).
 // agents.secretRequest is the agent's ask, on its own chat only (the route
 // checks agentParamMustEqualTokenAgent). secretRequests.save and .decline are
-// the member's answer: the core checks that the member is the agent's manager
-// (personal) or an office owner (office). No answer carries a value, and no
+// the member's answer: the core checks that the member may answer (askVisibleTo:
+// the owner of the target, the member a request for the manager names, or an
+// office owner). No answer carries a value, and no
 // error echoes the input.
 
 import { fail, ok, type RouteHandler } from "../executor.ts";

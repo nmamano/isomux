@@ -1055,6 +1055,10 @@ const askAudience: AskAudienceDeps = {
     listUsers()
       .filter((user) => accessibleRoomIdsFor(user).has(roomId))
       .map((user) => user.id),
+  agentManagerId: (agentId) => {
+    const agent = agentManager.getAgent(agentId);
+    return agent ? (agent.userId ?? null) : undefined;
+  },
 };
 // Also the rule for computer use (office-managers.ts runComputerAction).
 export function mayUseExtension(member: string, agentId: string): boolean {
@@ -5578,6 +5582,13 @@ function buildExecutorDeps(
               : readManagedUserEnv(scope.userId)) ?? {},
             name,
           ),
+        readVariable: (scope, name) => {
+          const values =
+            (scope.kind === "office"
+              ? readManagedOfficeEnv()
+              : readManagedUserEnv(scope.userId)) ?? {};
+          return Object.hasOwn(values, name) ? values[name] : null;
+        },
         mcpServerExists: (scope, name) =>
           mcpSources.servers.list(scope).some((server) => server.name === name),
         connectDiscordBot: (userId, token) =>

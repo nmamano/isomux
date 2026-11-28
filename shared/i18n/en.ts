@@ -2972,6 +2972,19 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "cards.secretRequest.declineFailed": "Could not decline the request.",
   "cards.secretRequest.closed":
     "This request is closed. The agent can ask again.",
+  "cards.secretRequest.appForMember":
+    "For the app {app}, saved in the secrets of {member}, this agent's manager, who can see it.",
+  "cards.secretRequest.forMember":
+    "Saved in the secrets of {member}, this agent's manager, who can see it.",
+  "cards.secretRequest.variableForMember":
+    "Saved in the variables of {member}, this agent's manager, who can see it.",
+  "cards.secretRequest.copyFrom": "Copy one of yours",
+  "cards.secretRequest.copyNone": "No, type a value",
+  "cards.secretRequest.copyHint":
+    "A copy of your {name} is saved. You keep yours.",
+  "cards.secretRequest.copyHosts": "It goes only to {hosts}.",
+  "cards.secretRequest.copyGone":
+    "You no longer have that saved value. Pick another, or type a value.",
   "cards.secretRequest.forbidden": "This request is for another member.",
   "cards.secretRequest.app": "For the app {app}, saved in its owner's secrets.",
   "cards.secretRequest.appOffice":

@@ -435,6 +435,10 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     canSeeRoom: (userId, roomId) => deps.memberCanSeeRoom(userId, roomId),
     roomHidden: (userId, roomId) => deps.memberRoomHidden(userId, roomId),
     roomMemberIds: (roomId) => deps.roomMemberIds(roomId),
+    agentManagerId: (agentId) => {
+      const agent = deps.agent(agentId);
+      return agent ? agent.managerUserId : undefined;
+    },
   };
   const audienceFor = (identity: Identity) =>
     askAudienceFor(audience, identity);

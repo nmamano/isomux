@@ -556,9 +556,6 @@ describe("an app secret request", () => {
       t.store.list({ kind: "user", userId: "u-alice" }).map((s) => s.name),
     ).toEqual(["GH_TOKEN"]);
     expect(t.store.list({ kind: "user", userId: "u-owner" })).toEqual([]);
-    expect(
-      failure(t.requests.open("a1", { ...ASK, name: "OTHER", member: "Bob" })),
-    ).toBe("403 member_not_allowed");
   });
 
   it("refuses at open what the save could not do, checked against the target secrets", () => {
@@ -960,10 +957,11 @@ describe("a variable request", () => {
     expect(t.asks.listAll()).toHaveLength(3);
   });
 
-  it("goes to a named member only when they may write the target variables", () => {
+  it("goes to a named member: any member in the room for the manager's variables, only an owner for the office's", () => {
     const t = setup();
-    expect(failure(t.requests.open("a1", { ...VAR_ASK, member: "Bob" }))).toBe(
-      "403 member_not_allowed",
+    // Bob holds the value; it goes to Alice's variables (task 8956535e).
+    opened(
+      t.requests.open("a1", { ...VAR_ASK, name: "BY_BOB", member: "Bob" }),
     );
     expect(
       failure(
@@ -971,10 +969,13 @@ describe("a variable request", () => {
       ),
     ).toBe("403 member_not_allowed");
     opened(t.requests.open("a1", { ...VAR_ASK, member: "Nil" }));
-    const [entry] = t.asks.listAll();
-    expect([entry.memberUserId, entry.secret?.ownerUserId]).toEqual([
-      "u-owner",
-      "u-alice",
+    expect(
+      t.asks
+        .listAll()
+        .map((e) => [e.secret?.name, e.memberUserId, e.secret?.ownerUserId]),
+    ).toEqual([
+      ["BY_BOB", "u-bob", "u-alice"],
+      ["OPENAI_API_KEY", "u-owner", "u-alice"],
     ]);
   });
 
@@ -2298,7 +2299,8 @@ describe("a manager change", () => {
       expect([key, byRequest(t, ids[key])]).toEqual([key, before[key]]);
 
     // Each reopened request is the one the agent asked, for the new manager:
-    // the app's owner is the new manager, and nobody named answers.
+    // the app's owner is the new manager. The member the agent named still
+    // answers (task 8956535e): they hold the value; else the new manager.
     const live = t.asks.listForAgent("a1");
     const now = (name: string) => {
       const found = live.filter((e) => e.secret?.name === name);
@@ -2314,7 +2316,7 @@ describe("a manager change", () => {
       const entry = now(name);
       expect([key, entry.memberUserId, entry.secret?.ownerUserId]).toEqual([
         key,
-        "u-bob",
+        key === "exchange" ? "u-owner" : "u-bob",
         "u-bob",
       ]);
       expect(entry.secret?.requestId).not.toBe(ids[key]);

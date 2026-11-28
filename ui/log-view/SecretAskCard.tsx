@@ -8,10 +8,13 @@
 // sign-in: OAuth, a secret of the target scope, or none; an OAuth save then
 // starts the sign-in, as the Integrations page does. The server sends the ask only to the
 // member who may answer it (the agent's manager or the member the request
-// names, or an office owner for an office request). A save or a decline
-// closes it; the typed value lives in this component's state only.
+// names, or an office owner for an office request). A member who answers
+// another member's secret or variable (task 8956535e) can pick one of their
+// own saved ones instead of typing it: the server copies it, with its own
+// hosts, form and exchange. A save or a decline closes it; the typed value
+// lives in this component's state only.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   knownValueRequest,
@@ -132,6 +135,18 @@ export function SecretAskCard({
   const [choices, setChoices] = useState<{ name: string; hosts: string[] }[]>(
     [],
   );
+  // The viewer's own saved secrets or variables, for a copy (task 8956535e):
+  // names (and a secret's hosts) only, never a value. "" types a value.
+  const [own, setOwn] = useState<{ name: string; hosts: string[] }[]>([]);
+  const [copyFrom, setCopyFrom] = useState("");
+  // The list arrived (or failed): the picker is drawn at once and enabled
+  // then, so the card keeps its layout.
+  const [ownLoaded, setOwnLoaded] = useState(false);
+  // The typed value as the list arrives: a list never takes it away.
+  const typed = useRef(value);
+  useEffect(() => {
+    typed.current = value;
+  }, [value]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ReactNode>(null);
   const app = secret.kind === undefined ? secret.app?.name : undefined;
@@ -162,6 +177,22 @@ export function SecretAskCard({
         : null;
   const isMcp = secret.kind === "mcp-server";
   const isPassOn = secret.kind === "pass-on";
+  // Another member answers the manager's secret or variable: the owner gets
+  // the value and can see it, and the viewer may copy one of their own.
+  const viewerId = sessionContext?.userId;
+  const viewerName = sessionContext?.username;
+  const forOther =
+    secret.scope === "personal" &&
+    (secret.kind === undefined || secret.kind === "variable") &&
+    !!ownerName &&
+    !!viewerId &&
+    viewerId !== ownerId;
+  const ownPath =
+    forOther && viewerName
+      ? `/api/users/${encodeURIComponent(viewerName)}/${secret.kind === "variable" ? "env" : "secrets"}`
+      : null;
+  const copied = own.find((o) => o.name === copyFrom);
+  const copying = copyFrom !== "" && copied !== undefined;
   // Secrets that list the URL's host (all of them while it has none), as on
   // the Integrations page. The proposed one stays a choice.
   const usable = choices
@@ -192,6 +223,40 @@ export function SecretAskCard({
     };
   }, [isMcp, secretsPath]);
 
+  useEffect(() => {
+    if (!ownPath) return;
+    let alive = true;
+    const isVariable = ownPath.endsWith("/env");
+    apiFetch<{
+      secrets?: { name: string; hosts: string[]; needsValue?: boolean }[];
+      values?: Record<string, string>;
+    }>("GET", ownPath)
+      .then((result) => {
+        if (!alive) return;
+        // Names only: a variable's value never enters the card's state.
+        const list = isVariable
+          ? Object.keys(result?.values ?? {}).map((name) => ({
+              name,
+              hosts: [] as string[],
+            }))
+          : (result?.secrets ?? [])
+              .filter((s) => !s.needsValue)
+              .map(({ name, hosts }) => ({ name, hosts }));
+        setOwn(list);
+        setOwnLoaded(true);
+        // A same-name one first, unless the member started typing.
+        if (typed.current === "" && list.some((o) => o.name === secret.name))
+          setCopyFrom(secret.name);
+      })
+      // No list: the member types the value.
+      .catch(() => {
+        if (alive) setOwnLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [ownPath, secret.name]);
+
   const since = timeSince(language, entry.createdAt);
   const age = since.kind === "now" ? t("common.justNow") : since.text;
   const base = `/api/agents/${encodeURIComponent(entry.agentId)}/secret-requests/${encodeURIComponent(secret.requestId)}`;
@@ -211,6 +276,13 @@ export function SecretAskCard({
       const key = DISCORD_CONNECT_ERROR[caught.code];
       return key ? t(key) : t("settings.secrets.saveFailed");
     }
+    if (
+      kind === "save" &&
+      caught instanceof ApiError &&
+      (caught.code === "secret_not_found" ||
+        caught.code === "variable_not_found")
+    )
+      return t("cards.secretRequest.copyGone");
     if (kind === "save" && secret.kind === "variable")
       return caught instanceof ApiError && caught.code === "variable_exists"
         ? t("integrations.variables.exists")
@@ -242,6 +314,8 @@ export function SecretAskCard({
 
   function saveBody(): Record<string, unknown> {
     if (secret.kind === "pass-on") return {};
+    // A copy keeps its own hosts, form and exchange: the name alone.
+    if (copying) return { copyFrom };
     if (secret.kind === "variable" || secret.kind === "discord-bot")
       return { value: value.trim() };
     if (secret.kind === "mcp-server")
@@ -310,6 +384,51 @@ export function SecretAskCard({
       ? tokenHostOf(secret.exchange.url)
       : null;
   const fontSize = isMobile ? 14 : 13;
+  // Whose secrets or variables get the value, when that is not the viewer.
+  const ownerLine =
+    forOther && ownerName
+      ? rich(
+          secret.kind === "variable"
+            ? "cards.secretRequest.variableForMember"
+            : "cards.secretRequest.forMember",
+          { member: <Data>{ownerName}</Data> },
+        )
+      : null;
+  // The copy choice and, once picked, what the copy is.
+  const copyPicker = forOther ? (
+    <label style={{ display: "block", marginBottom: 8 }}>
+      <span style={dialogLabel}>{t("cards.secretRequest.copyFrom")}</span>
+      <select
+        data-secret-copy-from=""
+        value={copying ? copyFrom : ""}
+        disabled={busy || !ownLoaded || own.length === 0}
+        style={{ ...dialogInput, fontFamily: "monospace" }}
+        onChange={(event) => setCopyFrom(event.target.value)}
+      >
+        <option value="">{t("cards.secretRequest.copyNone")}</option>
+        {own.map((o) => (
+          <option key={o.name} value={o.name}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  ) : null;
+  const copyHint = copied ? (
+    <p style={hintStyle}>
+      {rich("cards.secretRequest.copyHint", {
+        name: <Data>{copied.name}</Data>,
+      })}
+      {!app && copied.hosts.length > 0 && (
+        <>
+          {" "}
+          {rich("cards.secretRequest.copyHosts", {
+            hosts: <Data>{copied.hosts.join(", ")}</Data>,
+          })}
+        </>
+      )}
+    </p>
+  ) : null;
 
   return (
     <div
@@ -381,31 +500,38 @@ export function SecretAskCard({
       ) : secret.kind === "variable" ? (
         <>
           <p style={hintStyle}>
-            {secret.scope === "office"
-              ? t("cards.secretRequest.variableOffice")
-              : t("cards.secretRequest.variablePersonal")}
+            {ownerLine ??
+              (secret.scope === "office"
+                ? t("cards.secretRequest.variableOffice")
+                : t("cards.secretRequest.variablePersonal"))}
           </p>
-          <label style={{ display: "block", marginBottom: 8 }}>
-            <span style={dialogLabel}>{t("settings.secrets.value")}</span>
-            {isModelKeySecretName(secret.name) || looksLikeKey(secret.name) ? (
-              <MaskedInput
-                value={value}
-                placeholder={t("settings.secrets.valuePlaceholder")}
-                style={dialogInput}
-                onChange={(event) => setValue(event.target.value)}
-              />
-            ) : (
-              <input
-                type="text"
-                value={value}
-                spellCheck={false}
-                autoComplete="off"
-                disabled={busy}
-                style={dialogInput}
-                onChange={(event) => setValue(event.target.value)}
-              />
-            )}
-          </label>
+          {copyPicker}
+          {copying ? (
+            copyHint
+          ) : (
+            <label style={{ display: "block", marginBottom: 8 }}>
+              <span style={dialogLabel}>{t("settings.secrets.value")}</span>
+              {isModelKeySecretName(secret.name) ||
+              looksLikeKey(secret.name) ? (
+                <MaskedInput
+                  value={value}
+                  placeholder={t("settings.secrets.valuePlaceholder")}
+                  style={dialogInput}
+                  onChange={(event) => setValue(event.target.value)}
+                />
+              ) : (
+                <input
+                  type="text"
+                  value={value}
+                  spellCheck={false}
+                  autoComplete="off"
+                  disabled={busy}
+                  style={dialogInput}
+                  onChange={(event) => setValue(event.target.value)}
+                />
+              )}
+            </label>
+          )}
           <p style={hintStyle}>{t("cards.secretRequest.variableHint")}</p>
         </>
       ) : secret.kind === "discord-bot" ? (
@@ -511,14 +637,24 @@ export function SecretAskCard({
                 ? rich("cards.secretRequest.appOffice", {
                     app: <Data>{app}</Data>,
                   })
-                : rich("cards.secretRequest.app", { app: <Data>{app}</Data> })}
+                : forOther && ownerName
+                  ? rich("cards.secretRequest.appForMember", {
+                      app: <Data>{app}</Data>,
+                      member: <Data>{ownerName}</Data>,
+                    })
+                  : rich("cards.secretRequest.app", {
+                      app: <Data>{app}</Data>,
+                    })}
             </p>
+          ) : copying ? (
+            <p style={hintStyle}>{ownerLine}</p>
           ) : (
             <>
               <p style={hintStyle}>
-                {secret.scope === "office"
-                  ? t("cards.secretRequest.office")
-                  : t("cards.secretRequest.personal")}{" "}
+                {ownerLine ??
+                  (secret.scope === "office"
+                    ? t("cards.secretRequest.office")
+                    : t("cards.secretRequest.personal"))}{" "}
                 {form}
                 {tokenHost && (
                   <span data-secret-request-exchange="">
@@ -547,15 +683,20 @@ export function SecretAskCard({
               <p style={hintStyle}>{t("settings.secrets.vouch")}</p>
             </>
           )}
-          <label style={{ display: "block", marginBottom: 8 }}>
-            <span style={dialogLabel}>{t("settings.secrets.value")}</span>
-            <MaskedInput
-              value={value}
-              placeholder={t("settings.secrets.valuePlaceholder")}
-              style={dialogInput}
-              onChange={(event) => setValue(event.target.value)}
-            />
-          </label>
+          {copyPicker}
+          {copying ? (
+            copyHint
+          ) : (
+            <label style={{ display: "block", marginBottom: 8 }}>
+              <span style={dialogLabel}>{t("settings.secrets.value")}</span>
+              <MaskedInput
+                value={value}
+                placeholder={t("settings.secrets.valuePlaceholder")}
+                style={dialogInput}
+                onChange={(event) => setValue(event.target.value)}
+              />
+            </label>
+          )}
           <p style={hintStyle}>
             {t(
               app ? "cards.secretRequest.appHint" : "cards.secretRequest.hint",
@@ -577,7 +718,7 @@ export function SecretAskCard({
               busy ||
               (isMcp
                 ? url.trim() === "" || (auth === "saved" && picked === "")
-                : !isPassOn && value.trim() === "")
+                : !isPassOn && !copying && value.trim() === "")
             }
             onClick={() => void answer("save")}
           >

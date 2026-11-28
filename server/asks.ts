@@ -505,6 +505,10 @@ export interface AskAudienceDeps {
   roomHidden: (userId: string, roomId: string) => boolean;
   // Every member who reaches the room, hidden or not.
   roomMemberIds: (roomId: string) => string[];
+  // The agent's manager: a user id, null for an unowned agent, undefined
+  // when there is no such agent (task 8956535e). Absent: no member other
+  // than the owner answers a personal secret request (fail-closed).
+  agentManagerId?: (agentId: string) => string | null | undefined;
 }
 
 // The audience as one caller reaches it: a room-limited API token sees only
@@ -522,6 +526,7 @@ export function askAudienceFor(
     roomHidden: base.roomHidden,
     roomMemberIds: (roomId) =>
       withinTokenRooms(identity, roomId) ? base.roomMemberIds(roomId) : [],
+    ...(base.agentManagerId ? { agentManagerId: base.agentManagerId } : {}),
   };
 }
 
@@ -572,7 +577,8 @@ export function askVisibleTo(
   const roomId = deps.agentRoomId(entry.agentId);
   if (roomId === null || !deps.canSeeRoom(userId, roomId)) return false;
   // The answerer must still be allowed to write the secrets the value goes
-  // to (task 315a62c0): their own, or any as an office owner.
+  // to (task 315a62c0): their own, or any as an office owner, or the
+  // manager's as the member the request names (task 8956535e).
   if (entry.secret?.scope === "office")
     return (
       deps.isOfficeOwner(userId) &&
@@ -582,7 +588,18 @@ export function askVisibleTo(
   if (entry.room) return !deps.roomHidden(userId, roomId);
   if (!askMemberIds(entry, deps).includes(userId)) return false;
   const owner = entry.secret?.ownerUserId;
-  return owner === undefined || owner === userId || deps.isOfficeOwner(userId);
+  if (owner === undefined || owner === userId || deps.isOfficeOwner(userId))
+    return true;
+  // The member a secret or variable request names (task 8956535e), while
+  // the request's owner still manages the agent: the value goes to the
+  // manager. A kept app's request after a manager move fails here.
+  const kind = entry.secret?.kind;
+  return (
+    (kind === undefined || kind === "variable") &&
+    entry.memberUserId === userId &&
+    deps.agentManagerId !== undefined &&
+    deps.agentManagerId(entry.agentId) === owner
+  );
 }
 
 // Whether an office owner sees and may answer an ask as another member's: an

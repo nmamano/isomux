@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   createAskFilePersistence,
   createAskStore,
+  type AskAudienceDeps,
   type AskChange,
   type AskPersistence,
 } from "../asks.ts";
@@ -75,13 +76,17 @@ export function setup(
   apps: Record<string, App> = {},
 ) {
   const owners = new Set(["u-owner", "u-owner2"]);
-  const audience = {
+  const audience: AskAudienceDeps = {
     isOfficeOwner: (userId: string) => owners.has(userId),
     agentRoomId: (agentId: string) =>
       Object.hasOwn(agents, agentId) ? "r1" : null,
     canSeeRoom: (userId: string) => userId !== "u-eve",
     roomHidden: () => false,
     roomMemberIds: () => [],
+    // The live manager (task 8956535e): a member other than the owner
+    // answers a personal request only while its owner manages the agent.
+    agentManagerId: (agentId: string) =>
+      Object.hasOwn(agents, agentId) ? agents[agentId] : undefined,
   };
   const root = mkdtempSync(join(tmpdir(), "isomux-secret-requests-"));
   roots.push(root);
@@ -175,6 +180,10 @@ export function setup(
         Object.keys(MEMBERS).find((m) => MEMBERS[m] === userId) ?? null,
       writes,
       variableExists: (scope, name) => Object.hasOwn(variablesOf(scope), name),
+      readVariable: (scope, name) =>
+        Object.hasOwn(variablesOf(scope), name)
+          ? variablesOf(scope)[name]
+          : null,
       connectDiscordBot: (userId, token) => {
         discord.calls.push([userId, token]);
         return discord.connect(userId, token);

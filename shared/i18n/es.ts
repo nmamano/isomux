@@ -3061,6 +3061,19 @@ Cosas que puedes hacer por él:
   "cards.secretRequest.declineFailed": "No se pudo rechazar la solicitud.",
   "cards.secretRequest.closed":
     "Esta solicitud está cerrada. El agente puede volver a pedirlo.",
+  "cards.secretRequest.appForMember":
+    "Para la app {app}, se guarda en los secretos de {member}, responsable de este agente, que puede verlo.",
+  "cards.secretRequest.forMember":
+    "Se guarda en los secretos de {member}, responsable de este agente, que puede verlo.",
+  "cards.secretRequest.variableForMember":
+    "Se guarda en las variables de {member}, responsable de este agente, que puede verlo.",
+  "cards.secretRequest.copyFrom": "Copiar uno tuyo",
+  "cards.secretRequest.copyNone": "No, escribir un valor",
+  "cards.secretRequest.copyHint":
+    "Se guarda una copia de tu {name}. Tú conservas el tuyo.",
+  "cards.secretRequest.copyHosts": "Solo va a {hosts}.",
+  "cards.secretRequest.copyGone":
+    "Ya no tienes ese valor guardado. Elige otro o escribe un valor.",
   "cards.secretRequest.forbidden": "Esta solicitud es para otro miembro.",
   "cards.secretRequest.app":
     "Para la app {app}, se guarda en los secretos de su propietario.",

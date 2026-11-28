@@ -2725,6 +2725,19 @@ export const zh: Catalog = {
   "cards.secretRequest.declined": "已拒绝。",
   "cards.secretRequest.declineFailed": "无法拒绝此请求。",
   "cards.secretRequest.closed": "此请求已关闭。智能体可以再次请求。",
+  "cards.secretRequest.appForMember":
+    "用于应用 {app}，保存到此智能体负责人 {member} 的密钥中，对方可以查看。",
+  "cards.secretRequest.forMember":
+    "保存到此智能体负责人 {member} 的密钥中，对方可以查看。",
+  "cards.secretRequest.variableForMember":
+    "保存到此智能体负责人 {member} 的变量中，对方可以查看。",
+  "cards.secretRequest.copyFrom": "复制你的一个值",
+  "cards.secretRequest.copyNone": "不，输入一个值",
+  "cards.secretRequest.copyHint":
+    "会保存你的 {name} 的副本。你保留自己的那份。",
+  "cards.secretRequest.copyHosts": "它只会发送到 {hosts}。",
+  "cards.secretRequest.copyGone":
+    "你已没有这个保存的值。请另选一个，或输入一个值。",
   "cards.secretRequest.forbidden": "此请求是给另一位成员的。",
   "cards.secretRequest.app": "用于应用 {app}，保存到其所有者的密钥中。",
   "cards.secretRequest.appOffice": "用于应用 {app}，保存为办公室密钥。",
