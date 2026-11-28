@@ -5040,6 +5040,8 @@ Cosas que puedes hacer por él:
   "preAuth.emailLink.back": "Volver a iniciar sesión",
   "preAuth.inviteError.newEmailLink":
     "Obtén un enlace nuevo en la página de inicio de sesión",
+  "preAuth.emailLinkError.expired": "Enlace de inicio de sesión caducado",
+  "preAuth.emailLinkError.consumed": "Enlace de inicio de sesión ya usado",
   "preAuth.login.title": "iniciar sesión",
   "preAuth.login.openInvite":
     "Abre un enlace de invitación para iniciar sesión en este dispositivo.",

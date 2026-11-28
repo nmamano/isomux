@@ -4484,6 +4484,8 @@ export const zh: Catalog = {
     "如果 {office} 有成员使用这个邮箱，我们已向其发送登录链接。链接 15 分钟内有效。",
   "preAuth.emailLink.back": "返回登录页",
   "preAuth.inviteError.newEmailLink": "在登录页获取新链接",
+  "preAuth.emailLinkError.expired": "登录链接已过期",
+  "preAuth.emailLinkError.consumed": "登录链接已被使用",
   "preAuth.login.title": "登录",
   "preAuth.login.openInvite": "打开邀请链接，在此设备上登录。",
   "preAuth.login.alreadySignedIn":

@@ -18,7 +18,9 @@
 //   - the per-client limit applies on the box and per forwarded client behind
 //     a declared proxy, and is skipped behind an undeclared one;
 //   - the office day cap counts sent mails only and pages once;
-//   - an expired wall link offers no renewal and points back to the wall.
+//   - an expired wall link offers no renewal and points back to the wall;
+//   - the wall's button, the answer and the expired or spent link's page
+//     wear the sign-in page's look (task 68588658).
 //
 // Seam: startTestServer() with a configured Public URL, the mail transport
 // replaced by a capture, the limits clock injected. Zero LLM.
@@ -59,6 +61,7 @@ import {
 } from "../mail/email-sign-in.ts";
 import { officeDayCap } from "../mail/email-sign-in-limits.ts";
 import { getUserByName } from "../users.ts";
+import { translatorFor } from "../../shared/i18n/translate.ts";
 
 const ORIGIN = "https://office.example.test";
 const MIN = 60_000;
@@ -205,6 +208,41 @@ async function wallPage(srv: TestServer): Promise<string> {
   const res = await srv.http("/agents", { headers: { Accept: "text/html" } });
   expect(res.status).toBe(401);
   return res.text();
+}
+
+const en = translatorFor("en").t;
+
+const styleOf = (html: string) => html.match(/<style>[\s\S]*?<\/style>/)?.[0];
+const h1Of = (html: string) => html.match(/<h1>([\s\S]*?)<\/h1>/)?.[1];
+
+// A pre-auth page in the sign-in page's frame: the wall's stylesheet, the
+// backdrop, and a card. Returns what the card holds.
+async function signInCard(srv: TestServer, html: string): Promise<string> {
+  expect(styleOf(html)).toBe(styleOf(await wallPage(srv)));
+  expect(html).toMatch(/<div class="login-bg" aria-hidden="true"><\/div>/);
+  const card = html.match(/<main class="card">([\s\S]*?)<\/main>/);
+  expect(card).not.toBeNull();
+  return card![1];
+}
+
+// The page of a wall link that can no longer sign in: the sign-in page's
+// look and tab title, a heading for the reason, the way back to the wall, and
+// nothing of the invite page.
+async function expectEmailLinkError(
+  srv: TestServer,
+  res: Response,
+  heading: "preAuth.emailLinkError.expired" | "preAuth.emailLinkError.consumed",
+) {
+  expect(res.status).toBe(410);
+  const html = await res.text();
+  const card = await signInCard(srv, html);
+  expect(h1Of(card)).toBe(en(heading));
+  expect(card).toContain(
+    `<a href="/">${en("preAuth.inviteError.newEmailLink")}</a>`,
+  );
+  expect(html).toContain(`- ${en("preAuth.login.title")}</title>`);
+  expect(html).not.toContain(en("preAuth.inviteError.heading"));
+  expect(html).not.toContain('action="/auth/invite-renewal"');
 }
 
 const hasEmailForm = (html: string) =>
@@ -389,7 +427,19 @@ describe("email sign-in: the office switch", () => {
   it("the wall shows the field only while live; with mail gone it hides and sends nothing, and turning off always works", async () => {
     const { srv, owner } = await office();
     await confirmedMember(srv, owner, "Pia", "pia@example.com");
-    expect(hasEmailForm(await wallPage(srv))).toBe(true);
+    const wall = await wallPage(srv);
+    expect(hasEmailForm(wall)).toBe(true);
+    // Its button wears the pre-auth primary button look.
+    const form = wall.match(
+      /<form[^>]*action="\/auth\/email-link"[\s\S]*?<\/form>/,
+    )![0];
+    expect(form).toMatch(/<button type="submit" class="primary">/);
+    // Outside the dark-scheme overrides: the light look is the base rule.
+    const baseCss = styleOf(wall)!.replace(
+      /@media[^{]*\{(?:[^{}]*\{[^}]*\})*\s*\}/g,
+      "",
+    );
+    expect(baseCss).toMatch(/\.primary\b[^{}]*\{[^}]*background:/);
 
     await api(srv, "/api/mail-settings", {
       method: "DELETE",
@@ -499,6 +549,10 @@ describe("email sign-in: the answer", () => {
 
     const first = cases[0][1];
     expect(first.status).toBe(200);
+    // The answer sits in the sign-in page's card.
+    expect(h1Of(await signInCard(srv, first.body))).toBe(
+      en("preAuth.emailLink.heading"),
+    );
     expect(first.headers.some((h) => h.startsWith("set-cookie"))).toBe(false);
     for (const [name, a] of cases) {
       expect({ name, a }).toEqual({ name, a: first });
@@ -744,7 +798,7 @@ describe("email sign-in: the office day cap", () => {
   });
 });
 
-describe("email sign-in: an expired wall link", () => {
+describe("email sign-in: an expired or spent wall link", () => {
   it("offers no renewal and points back to the wall", async () => {
     const { srv, owner } = await office();
     await confirmedMember(srv, owner, "Pia", "pia@example.com");
@@ -752,10 +806,17 @@ describe("email sign-in: an expired wall link", () => {
     const token = tokenOf(mailsTo("pia@example.com", "signIn")[0]);
     setSystemTime(new Date(Date.now() + EMAIL_LINK_TTL_MS + MIN));
     expect(peekInvite(token)).toEqual({ error: "expired", emailLink: true });
-    const page = await srv.http(`/i/${token}`);
-    const html = await page.text();
-    expect(html).not.toContain('action="/auth/invite-renewal"');
-    expect(/<a[^>]*href="\/"/.test(html)).toBe(true);
+    await expectEmailLinkError(
+      srv,
+      await srv.http(`/i/${token}`),
+      "preAuth.emailLinkError.expired",
+    );
+    // Opened before it expired, submitted after.
+    await expectEmailLinkError(
+      srv,
+      await acceptForm(srv, token),
+      "preAuth.emailLinkError.expired",
+    );
   });
 
   it("a spent wall link carries the flag; an owner's expired link does not", async () => {
@@ -765,6 +826,12 @@ describe("email sign-in: an expired wall link", () => {
     const token = tokenOf(mailsTo("pia@example.com", "signIn")[0]);
     await acceptForm(srv, token);
     expect(peekInvite(token)).toEqual({ error: "consumed", emailLink: true });
+    // Opened again in a browser that is not signed in.
+    await expectEmailLinkError(
+      srv,
+      await srv.http(`/i/${token}`, { redirect: "manual" }),
+      "preAuth.emailLinkError.consumed",
+    );
 
     const ownerLink = await mintInvite({
       userId: pia.id,

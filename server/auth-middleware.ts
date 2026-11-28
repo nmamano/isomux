@@ -680,7 +680,13 @@ export async function handleAccept(
       const signedIn = redirectConsumedVisitorIfSignedIn(req);
       if (signedIn) return signedIn;
     }
-    return renderInviteError(i18n, result.error, officeName, token);
+    return renderInviteError(
+      i18n,
+      result.error,
+      officeName,
+      token,
+      "error" in peek ? peek.emailLink : undefined,
+    );
   }
   const acceptedUser = getUserByName(result.username);
   if (acceptedUser)
@@ -1025,9 +1031,11 @@ function renderEmailLinkSent(
     baseHtml(
       i18n.language,
       authPageTitle(officeName, t("preAuth.emailLink.title")),
-      `<h1>${t("preAuth.emailLink.heading")}</h1>
-    <p>${t("preAuth.emailLink.body", { office })}</p>
-    <p><a href="/">${t("preAuth.emailLink.back")}</a></p>`,
+      signInCardHtml(`<h1>${t("preAuth.emailLink.heading")}</h1>
+      <p>${t("preAuth.emailLink.body", { office })}</p>
+      <p><a href="/">${t("preAuth.emailLink.back")}</a></p>`),
+      undefined,
+      PREAUTH_EXTRA_CSS,
     ),
     {
       status: 200,
@@ -1047,7 +1055,7 @@ function emailLinkFormHtml(t: Translator["t"]): string {
         <label>${t("preAuth.login.emailLabel")}
           <input type="email" name="email" autocomplete="email" maxlength="254" required />
         </label>
-        <button type="submit">${t("preAuth.login.emailButton")}</button>
+        <button type="submit" class="primary">${t("preAuth.login.emailButton")}</button>
       </form>`;
 }
 
@@ -1454,6 +1462,16 @@ function renderClaimPage(
   );
 }
 
+// The sign-in page's frame: the backdrop and the card that holds `inner`.
+// Use with PREAUTH_EXTRA_CSS.
+function signInCardHtml(inner: string): string {
+  return `
+    <div class="login-bg" aria-hidden="true"></div>
+    <main class="card">
+      ${inner}
+    </main>`;
+}
+
 // Shared CSS for pre-auth pages (login + invite accept). Overrides the
 // base layout so the iso backdrop fills the viewport and the card floats
 // over it.
@@ -1561,9 +1579,8 @@ const PREAUTH_EXTRA_CSS = `
     border: 1px solid rgba(217, 164, 65, 0.6);
   }
   .in-app p { margin: 0.25em 0; }
-  .in-app-copy {
-    width: 100%;
-    margin-top: 16px;
+  /* The filled button of the office's dialogs, in this page's colours. */
+  .primary, .in-app-copy {
     border: none;
     border-radius: 8px;
     padding: 10px 16px;
@@ -1572,8 +1589,9 @@ const PREAUTH_EXTRA_CSS = `
     color: #fbeed6;
   }
   @media (prefers-color-scheme: dark) {
-    .in-app-copy { background: #e7dcc4; color: #221e18; }
+    .primary, .in-app-copy { background: #e7dcc4; color: #221e18; }
   }
+  .in-app-copy { width: 100%; margin-top: 16px; }
   .in-app-link { margin-top: 8px; width: 100%; box-sizing: border-box; }
   .in-app-anyway {
     align-self: center;
@@ -1740,6 +1758,31 @@ const INVITE_ERROR_KEYS = {
   seat_refused: "preAuth.inviteError.seatRefused",
 } as const;
 
+// An expired or spent link from the wall's email field: the sign-in page's
+// look, the reason, and the way back to the wall. Never renewable.
+function renderEmailLinkError(
+  i18n: Translator,
+  kind: "expired" | "consumed",
+  officeName: string | null,
+): Response {
+  const { t } = i18n;
+  const body = baseHtml(
+    i18n.language,
+    authPageTitle(officeName, t("preAuth.login.title")),
+    signInCardHtml(`<h1>${escapeHtml(t(kind === "expired" ? "preAuth.emailLinkError.expired" : "preAuth.emailLinkError.consumed"))}</h1>
+      <p><a href="/">${escapeHtml(t("preAuth.inviteError.newEmailLink"))}</a></p>`),
+    undefined,
+    PREAUTH_EXTRA_CSS,
+  );
+  return new Response(body, {
+    status: 410,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      ...securityHeaders(),
+    },
+  });
+}
+
 // `token`: the link the visitor holds. An expired link an owner can still
 // extend gets the renewal button (task 1492af52), on every page that reports
 // it expired.
@@ -1748,9 +1791,12 @@ function renderInviteError(
   kind: string,
   officeName: string | null,
   token?: string,
-  // A link from the wall's email field: point back to the wall.
+  // A link from the wall's email field: its own page, in the sign-in page's
+  // look, that points back to the wall.
   emailLink?: boolean,
 ): Response {
+  if (emailLink && (kind === "expired" || kind === "consumed"))
+    return renderEmailLinkError(i18n, kind, officeName);
   const { t } = i18n;
   const key = Object.prototype.hasOwnProperty.call(INVITE_ERROR_KEYS, kind)
     ? INVITE_ERROR_KEYS[kind as keyof typeof INVITE_ERROR_KEYS]
@@ -1763,11 +1809,7 @@ function renderInviteError(
       <input type="hidden" name="token" value="${escapeAttr(token)}" />
       <button type="submit">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
     </form>`
-    : `<p>${escapeHtml(t(key))}</p>${
-        emailLink
-          ? `<p><a href="/">${escapeHtml(t("preAuth.inviteError.newEmailLink"))}</a></p>`
-          : ""
-      }`;
+    : `<p>${escapeHtml(t(key))}</p>`;
   const body = baseHtml(
     i18n.language,
     authPageTitle(officeName, t("common.titleInvite")),

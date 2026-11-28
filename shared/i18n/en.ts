@@ -4934,6 +4934,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "If a member of {office} has this email, we sent them a sign-in link. It works for 15 minutes.",
   "preAuth.emailLink.back": "Back to sign-in",
   "preAuth.inviteError.newEmailLink": "Get a new link on the sign-in page",
+  "preAuth.emailLinkError.expired": "Sign-in link expired",
+  "preAuth.emailLinkError.consumed": "Sign-in link already used",
   "preAuth.login.title": "sign in",
   "preAuth.login.openInvite": "Open an invite link to sign in on this device.",
   "preAuth.login.alreadySignedIn":

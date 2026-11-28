@@ -5045,6 +5045,8 @@ Coses que pots fer per ell:
   "preAuth.emailLink.back": "Torna a l'inici de sessió",
   "preAuth.inviteError.newEmailLink":
     "Obtén un enllaç nou a la pàgina d'inici de sessió",
+  "preAuth.emailLinkError.expired": "Enllaç d'inici de sessió caducat",
+  "preAuth.emailLinkError.consumed": "Enllaç d'inici de sessió ja utilitzat",
   "preAuth.login.title": "iniciar la sessió",
   "preAuth.login.openInvite":
     "Obre un enllaç d'invitació per iniciar la sessió en aquest dispositiu.",
