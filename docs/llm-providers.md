@@ -26,6 +26,8 @@ Codex agents use `OPENAI_API_KEY` only when the Codex sign-in they use, personal
 
 Isomux stores personal and office-wide variables in managed files under `~/.isomux/`. Personal variables override office-wide variables. Other per-user variables work the same way: for example, each member can set `GH_TOKEN` so their agents use their own GitHub credentials.
 
+Claude agents start without the claude.ai Artifact tool, which makes every request larger. Set `CLAUDE_CODE_ARTIFACT=1` on the `Variables` tab to turn it on.
+
 ## Claude on Amazon Bedrock
 
 On the `Integrations` page, `Variables` tab, add to the Office-wide card:
