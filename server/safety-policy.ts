@@ -2453,6 +2453,13 @@ type ShellWord = {
   dynamic?: boolean;
   /** The word as written, with its quotes and substitution bodies. */
   raw?: string;
+  /**
+   * Each `$` bash expands (in bare text or in "..."), as its offset in text,
+   * and whether it was inside quotes. A `$` from '...', $'...' or \$ is none.
+   */
+  refs?: { at: number; quoted: boolean }[];
+  /** The offset in text where each quoted part starts, empty ones too. */
+  quotedAt?: number[];
 };
 
 /** Optional control-flow view; other policy checks keep their flat command list. */
@@ -2485,6 +2492,17 @@ function memoized<T>(map: Map<string, T>, key: string, compute: () => T): T {
     map.set(key, value);
   }
   return value;
+}
+
+/** The index of the } that closes the { at open, or -1. */
+function matchBrace(cmd: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < cmd.length; i++) {
+    if (cmd[i] === "\\") i++;
+    else if (cmd[i] === "{") depth++;
+    else if (cmd[i] === "}" && --depth === 0) return i;
+  }
+  return -1;
 }
 
 /** Index of the `)` matching the `(` at `open`, or the end of the string. */
@@ -2613,6 +2631,8 @@ function parseUncached(
   let cur = "";
   let curQuoted = false;
   let curDynamic = false;
+  let curRefs: { at: number; quoted: boolean }[] = [];
+  let curQuotedAt: number[] = [];
   let substitutions: ShellSyntax[][] = [];
   let dropWord = false; // set after a redirection operator: its target is noise
   let keepAsRedirect: false | "input" | "output" = false;
@@ -2628,8 +2648,18 @@ function parseUncached(
     // An explicit empty word (`''`, `""`) is still an argument: `git -C ''`
     // gives -C its value rather than the next word.
     if (!cur && !curQuoted) return;
+    const expansion = {
+      ...(curRefs.length ? { refs: curRefs } : {}),
+      ...(curQuotedAt.length ? { quotedAt: curQuotedAt } : {}),
+    };
     if (!dropWord)
-      words.push({ text: cur, quoted: curQuoted, dynamic: curDynamic, raw });
+      words.push({
+        text: cur,
+        quoted: curQuoted,
+        dynamic: curDynamic,
+        raw,
+        ...expansion,
+      });
     else if (keepAsRedirect)
       words.push({
         text: cur,
@@ -2637,12 +2667,15 @@ function parseUncached(
         dynamic: curDynamic,
         redirect: keepAsRedirect,
         raw,
+        ...expansion,
       });
     dropWord = false;
     keepAsRedirect = false;
     cur = "";
     curQuoted = false;
     curDynamic = false;
+    curRefs = [];
+    curQuotedAt = [];
   };
   const endCommand = () => {
     endWord();
@@ -2695,6 +2728,7 @@ function parseUncached(
     if (ch === "$" && cmd[i + 1] === "'") {
       // ANSI-C quoting: `$'--hard'` is the word `--hard`. Nothing inside runs.
       const { text, end } = decodeAnsiC(cmd, i + 2);
+      curQuotedAt.push(cur.length);
       cur += text;
       curQuoted = true;
       i = end + 1;
@@ -2704,6 +2738,7 @@ function parseUncached(
       // Single quotes are literal all the way to the closing quote.
       const end = cmd.indexOf("'", i + 1);
       const stop = end === -1 ? cmd.length : end;
+      curQuotedAt.push(cur.length);
       cur += cmd.slice(i + 1, stop);
       curQuoted = true;
       i = stop + 1;
@@ -2712,6 +2747,7 @@ function parseUncached(
     if (ch === '"') {
       // Double quotes keep substitutions live, so walk them rather than slice.
       curQuoted = true;
+      curQuotedAt.push(cur.length);
       i++;
       while (i < cmd.length && cmd[i] !== '"') {
         if (cmd[i] === "\\") {
@@ -2754,7 +2790,10 @@ function parseUncached(
           i = stop + 1;
           continue;
         }
-        if (cmd[i] === "$") curDynamic = true;
+        if (cmd[i] === "$") {
+          curDynamic = true;
+          curRefs.push({ at: cur.length, quoted: true });
+        }
         cur += cmd[i];
         i++;
       }
@@ -2825,6 +2864,17 @@ function parseUncached(
       while (i < cmd.length && cmd[i] !== "\n") i++;
       continue;
     }
+    if (ch === "$") {
+      curRefs.push({ at: cur.length, quoted: false });
+      // bash keeps ${...} one word, also with blanks or operators inside.
+      const end = cmd[i + 1] === "{" ? matchBrace(cmd, i + 1) : -1;
+      if (end !== -1) {
+        curDynamic = true;
+        cur += cmd.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
+    }
     if ("$*?[]{}".includes(ch)) curDynamic = true;
     cur += ch;
     i++;
@@ -2862,7 +2912,7 @@ function commandCandidates(words: ShellWord[]): EffectiveCommand[] {
       afterUnknownFlag = kind === "unknown";
       continue;
     }
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) continue; // VAR=value prefix
+    if (ASSIGNMENT.test(raw)) continue; // VAR=value, VAR+=value, VAR[i]=value
     const name = raw.replace(/^.*\//, "");
     if (!name) continue; // a bare directory prefix, e.g. `/usr/bin/ pkill`
     const command = { name, args: words.slice(i + 1) };
@@ -3925,6 +3975,199 @@ function expandTilde(
   };
 }
 
+// The parts of a braced reference: ${!NAME[i]<rest>}.
+const BRACED_REFERENCE =
+  /^\$\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?([^]*)\}$/;
+// ${N-w} ${N:-w} ${N=w} ${N:=w} ${N?w} ${N:?w} ${N+w} ${N:+w}.
+const DEFAULT_OPERATOR = /^:?([-=?+])([^]*)$/;
+const DEFAULT_IFS = " \t\n";
+
+/**
+ * Text bash expanded from a word. A piece with split set came from an
+ * unquoted expansion, so bash splits it on IFS; a quote piece marks where a
+ * quoted part starts, which starts a field even when it is empty.
+ */
+type ExpansionPiece = { text: string; split: boolean; quote?: true };
+
+/**
+ * The texts bash may make of a word before it splits them, with the names
+ * tracked so far. Unlike expandVariables, it expands only the references bash
+ * expands and reads the operators that give a default or an alternative.
+ * changed is false when every result is the word as written. unresolvable
+ * means a value the hook cannot follow: its words are unknown.
+ */
+function expandWord(
+  word: ShellWord,
+  variables: Variables,
+): { unresolvable: boolean; changed: boolean; results: ExpansionPiece[][] } {
+  const refs = new Map((word.refs ?? []).map((ref) => [ref.at, ref.quoted]));
+  const quotes = new Set(word.quotedAt ?? []);
+  const text = word.text;
+  const matches = new Map(
+    [...text.matchAll(VARIABLE_REFERENCE)]
+      .filter((match) => refs.has(match.index))
+      .map((match) => [match.index, match]),
+  );
+  let unresolvable = false;
+  let changed = false;
+  let results: ExpansionPiece[][] = [[]];
+  const push = (pieces: ExpansionPiece[], piece: ExpansionPiece) => {
+    const last = pieces.at(-1);
+    if (last && !last.quote && !piece.quote && last.split === piece.split)
+      last.text += piece.text;
+    else pieces.push({ ...piece });
+  };
+  const literal = (value: string) => {
+    for (const pieces of results) push(pieces, { text: value, split: false });
+  };
+  for (let k = 0; k <= text.length;) {
+    if (quotes.has(k))
+      for (const pieces of results)
+        push(pieces, { text: "", split: false, quote: true });
+    if (k === text.length) break;
+    const match = matches.get(k);
+    if (!match) {
+      literal(text[k]);
+      k++;
+      continue;
+    }
+    k += match[0].length;
+    const split = !refs.get(match.index);
+    const name = match[2] ?? match[3];
+    if (match[1] === "!") {
+      unresolvable = true;
+      literal(match[0]);
+      continue;
+    }
+    const variable = name ? variables.get(name) : undefined;
+    if (!name || variable?.unresolvable) {
+      if (variable?.unresolvable) unresolvable = true;
+      literal(match[0]);
+      continue;
+    }
+    const rest = match[3] ? "" : (BRACED_REFERENCE.exec(match[0])?.[1] ?? "");
+    const operator = DEFAULT_OPERATOR.exec(rest);
+    const hasValues = Boolean(variable?.values.length);
+    if (rest && !operator) {
+      // A pattern, case, substring or transform operator: not computed.
+      if (hasValues) unresolvable = true;
+      literal(match[0]);
+      continue;
+    }
+    if (!operator && !hasValues) {
+      literal(match[0]);
+      continue;
+    }
+    // The name as written stands for a value the hook does not know: an
+    // untracked name, or one Isomux sets to a state path.
+    const asWritten: ExpansionPiece = { text: `\${${name}}`, split: false };
+    const values: ExpansionPiece[] = hasValues
+      ? [
+          ...variable!.values.map((value) => ({ text: value.text, split })),
+          ...(variable!.state ? [asWritten] : []),
+        ]
+      : [asWritten];
+    let alternatives = values;
+    if (operator) {
+      const operand = operator[2];
+      if (/[$`"'\\]/.test(operand)) {
+        unresolvable = true;
+        literal(match[0]);
+        continue;
+      }
+      alternatives =
+        operator[1] === "+"
+          ? [
+              { text: operand, split },
+              { text: "", split },
+            ]
+          : operator[1] === "?"
+            ? values
+            : [...values, { text: operand, split }];
+    }
+    if (results.length * alternatives.length > VARIABLE_VALUE_CAP) {
+      unresolvable = true;
+      literal(match[0]);
+      continue;
+    }
+    changed = true;
+    results = results.flatMap((pieces) =>
+      alternatives.map((alternative) => {
+        const next = pieces.map((piece) => ({ ...piece }));
+        push(next, alternative);
+        return next;
+      }),
+    );
+  }
+  return { unresolvable, changed, results };
+}
+
+/**
+ * The words bash makes of an expanded word with this IFS. IFS characters
+ * count only inside split pieces. IFS blanks collapse and are ignored at both
+ * ends; each other IFS character ends a field, also an empty one, except at
+ * the very end. An unquoted word that expands to nothing is removed.
+ */
+function splitFields(pieces: ExpansionPiece[], ifs: string): string[] {
+  const blank = (c: string) => ifs.includes(c) && DEFAULT_IFS.includes(c);
+  const hard = (c: string) => ifs.includes(c) && !DEFAULT_IFS.includes(c);
+  type Unit = { c: string; split: boolean } | null; // null: a quote start
+  const units: Unit[] = pieces.flatMap((piece): Unit[] =>
+    piece.quote
+      ? [null]
+      : [...piece.text].map((c) => ({ c, split: piece.split })),
+  );
+  const isBlank = (unit: Unit) => unit !== null && unit.split && blank(unit.c);
+  const isHard = (unit: Unit) => unit !== null && unit.split && hard(unit.c);
+  const fields: string[] = [];
+  let field = "";
+  let started = false;
+  for (let i = 0; i < units.length;) {
+    const unit = units[i];
+    if (unit === null) {
+      started = true;
+      i++;
+      continue;
+    }
+    if (!isBlank(unit) && !isHard(unit)) {
+      field += unit.c;
+      started = true;
+      i++;
+      continue;
+    }
+    while (i < units.length && isBlank(units[i])) i++;
+    let delimited = false;
+    if (i < units.length && isHard(units[i])) {
+      delimited = true;
+      i++;
+      while (i < units.length && isBlank(units[i])) i++;
+    }
+    if (delimited || started) fields.push(field);
+    field = "";
+    started = false;
+  }
+  if (started) fields.push(field);
+  return fields;
+}
+
+/**
+ * The IFS values the line may split with: the default and, for each value the
+ * line gives IFS, that value alone and with the default added (IFS+=). null
+ * when the hook cannot read one.
+ */
+function ifsCandidates(variables: Variables): string[] | null {
+  const ifs = variables.get("IFS");
+  if (!ifs) return [DEFAULT_IFS];
+  if (ifs.unresolvable || ifs.state) return null;
+  if (ifs.values.some((value) => /[$`]/.test(value.text))) return null;
+  return [
+    ...new Set([
+      DEFAULT_IFS,
+      ...ifs.values.flatMap((value) => [value.text, value.text + DEFAULT_IFS]),
+    ]),
+  ];
+}
+
 /** Every value given to a variable on the line, in source order. */
 function collectVariables(
   syntax: ShellSyntax[],
@@ -3974,6 +4217,15 @@ function collectVariables(
       const node = nodes[n];
       if (!("words" in node)) continue;
       for (const substitution of node.substitutions) visit(substitution);
+      // ${N:=w} and ${N=w} give N the value w for the rest of the line.
+      for (const word of node.words)
+        for (const match of word.text.matchAll(VARIABLE_REFERENCE)) {
+          const name = match[2];
+          if (!name || match[1] === "!") continue;
+          const rest = BRACED_REFERENCE.exec(match[0])?.[1] ?? "";
+          const operator = DEFAULT_OPERATOR.exec(rest);
+          if (operator?.[1] === "=") assign(name, { text: operator[2] });
+        }
       const words = node.words.filter((word) => !word.redirect);
       const lastWord = words.at(-1);
       const next = nodes[n + 1];
@@ -4053,6 +4305,21 @@ function unionDirectories(...sets: DirectorySet[]): DirectorySet {
 const DIRECTORY_COMMANDS = ["cd", "pushd", "popd", "eval", "trap"];
 
 const LOOP_KEYWORDS = ["for", "select", "while", "until"];
+
+/** Commands whose writes the hook reads from their words, besides writeTargets. */
+const EXPANSION_CHECKED_COMMANDS = [
+  ...WRITE_COMMANDS,
+  ...COPY_COMMANDS,
+  ...SHELL_COMMANDS,
+  "mv",
+  "ln",
+  "sed",
+  "perl",
+  "dd",
+  "truncate",
+  "find",
+  "eval",
+];
 
 function denyShellPath(filePath: string, nonLiteral: boolean): PolicyDecision {
   return deny(
@@ -4247,36 +4514,11 @@ function shellWriteFlow(
     let success = directories;
     let failure = directories;
     for (const candidate of candidates) {
-      for (const target of writeTargets({
-        ...candidate,
-        args: [...candidate.args, ...redirects],
-      })) {
-        checkTarget(target, directories);
-      }
-      // A find list is a command of its own, run in a child. The first
-      // refusal stands: a later run would only name the same write again.
-      const runs = takeFindRuns(candidate, runBudget);
-      if (!runs) decision = denyShellPath("{}", true);
-      else {
-        for (const run of runs) {
-          if (decision) break;
-          // -execdir runs in the directory of each path: the one that holds
-          // S for S itself, and S or below it for the rest.
-          const start = run.directory;
-          const runDirectories = !start
-            ? directories
-            : dynamicDirectoryTarget(start)
-              ? new Set<ShellDirectory>([UNKNOWN_DIRECTORY])
-              : new Set<ShellDirectory>(
-                  // dirname of the text would turn `~` and `..` into `.`.
-                  resolveDirectory(start.text, directories).flatMap(
-                    (path): ShellDirectory[] =>
-                      typeof path === "string" ? [dirname(path), path] : [path],
-                  ),
-                );
-          simple({ words: run.words, substitutions: [] }, runDirectories);
-        }
-      }
+      const nestedFlows = checkCandidateWrites(
+        candidate,
+        redirects,
+        directories,
+      );
       if (candidate.name === "popd" || candidate.name === "pushd") {
         success = new Set([UNKNOWN_DIRECTORY]);
       } else if (candidate.name === "cd") {
@@ -4303,22 +4545,8 @@ function shellWriteFlow(
       if (candidate.name === "eval" && !evalFollows) {
         success = failure = new Set([UNKNOWN_DIRECTORY]);
       }
-      if (depth < 4) {
-        for (const payload of shellPayloads(candidate)) {
-          const nested = shellWriteFlow(
-            payload,
-            initialCwd,
-            shell,
-            depth + 1,
-            directories,
-            cdSearch,
-            variables,
-            runBudget,
-          );
-          if (nested.decision) decision = nested.decision;
-          if (evalFollows) ({ success, failure } = nested.flow);
-        }
-      }
+      if (evalFollows && nestedFlows.length)
+        ({ success, failure } = nestedFlows.at(-1)!);
       // A trap payload runs in this shell before later commands (DEBUG), and
       // a command name from an expansion can be cd.
       if (
@@ -4333,9 +4561,148 @@ function shellWriteFlow(
         success = failure = new Set([UNKNOWN_DIRECTORY]);
       }
     }
+    if (!decision) checkExpandedWords(commandWords, redirects, directories);
     // A failed cd leaves the old directory in place. && takes only success;
     // || takes only failure; ; and newline must preserve both possibilities.
     return { success, failure };
+  };
+
+  // The writes of one command: its write targets, its find runs and the
+  // shell payloads it runs. Returns the directory flow of each payload.
+  const checkCandidateWrites = (
+    candidate: EffectiveCommand,
+    redirects: ShellWord[],
+    directories: DirectorySet,
+  ): DirectoryFlow[] => {
+    for (const target of writeTargets({
+      ...candidate,
+      args: [...candidate.args, ...redirects],
+    })) {
+      checkTarget(target, directories);
+    }
+    // A find list is a command of its own, run in a child. The first
+    // refusal stands: a later run would only name the same write again.
+    const runs = takeFindRuns(candidate, runBudget);
+    if (!runs) decision = denyShellPath("{}", true);
+    else {
+      for (const run of runs) {
+        if (decision) break;
+        // -execdir runs in the directory of each path: the one that holds
+        // S for S itself, and S or below it for the rest.
+        const start = run.directory;
+        const runDirectories = !start
+          ? directories
+          : dynamicDirectoryTarget(start)
+            ? new Set<ShellDirectory>([UNKNOWN_DIRECTORY])
+            : new Set<ShellDirectory>(
+                // dirname of the text would turn `~` and `..` into `.`.
+                resolveDirectory(start.text, directories).flatMap(
+                  (path): ShellDirectory[] =>
+                    typeof path === "string" ? [dirname(path), path] : [path],
+                ),
+              );
+        simple({ words: run.words, substitutions: [] }, runDirectories);
+      }
+    }
+    const flows: DirectoryFlow[] = [];
+    if (depth < 4) {
+      for (const payload of shellPayloads(candidate)) {
+        const nested = shellWriteFlow(
+          payload,
+          initialCwd,
+          shell,
+          depth + 1,
+          directories,
+          cdSearch,
+          variables,
+          runBudget,
+        );
+        if (nested.decision) decision = nested.decision;
+        flows.push(nested.flow);
+      }
+    }
+    return flows;
+  };
+
+  // bash expands, splits and removes empty words before a command reads its
+  // arguments, so an expansion can change the command, its flags and which
+  // word it writes. Check the writes of each word list bash may make, on top
+  // of the words as written. Where the words are unknown, a command that may
+  // write fails closed.
+  const checkExpandedWords = (
+    words: ShellWord[],
+    redirects: ShellWord[],
+    directories: DirectorySet,
+  ) => {
+    // bash does not split the assignments before the command.
+    let firstWord = 0;
+    while (
+      firstWord < words.length &&
+      !words[firstWord].quoted &&
+      ASSIGNMENT.test(words[firstWord].text)
+    )
+      firstWord++;
+    const ifs = ifsCandidates(variables);
+    const unknown: ShellWord[] = [];
+    let changed = false;
+    const alternatives = words.map((word, index): ShellWord[][] => {
+      if (index < firstWord || !word.refs) return [[word]];
+      const expansion = expandWord(word, variables);
+      if (expansion.unresolvable) unknown.push(word);
+      if (!expansion.changed) return [[word]];
+      changed = true;
+      const lists = new Map<string, ShellWord[]>();
+      for (const pieces of expansion.results) {
+        const splits = pieces.some((piece) => piece.split && piece.text);
+        if (splits && !ifs) unknown.push(word);
+        for (const value of splits && ifs ? ifs : [""]) {
+          const fields = splitFields(pieces, value);
+          lists.set(
+            JSON.stringify(fields),
+            fields.map((text) => ({
+              text,
+              quoted: word.quoted,
+              dynamic: /[$`*?[\]{}]/.test(text),
+              raw: text,
+            })),
+          );
+        }
+      }
+      return [...lists.values()];
+    });
+    const combinations = alternatives.reduce(
+      (count, lists) => count * lists.length,
+      1,
+    );
+    if (combinations > VARIABLE_VALUE_CAP)
+      unknown.push(...words.filter((_, i) => alternatives[i].length > 1));
+    if (unknown.length) {
+      const candidates = commandCandidates(words);
+      // A name word with an expansion may name any command.
+      const mayWrite = candidates.some((candidate) => {
+        const nameWord = words[words.length - candidate.args.length - 1];
+        return (
+          unknown.includes(nameWord) ||
+          Boolean(nameWord?.refs) ||
+          EXPANSION_CHECKED_COMMANDS.includes(candidate.name) ||
+          writeTargets(candidate).length > 0
+        );
+      });
+      if (mayWrite) decision = denyShellPath(unknown[0].text, true);
+      return;
+    }
+    if (!changed) return;
+    let lists: ShellWord[][] = [[]];
+    for (const options of alternatives)
+      lists = lists.flatMap((list) =>
+        options.map((option) => [...list, ...option]),
+      );
+    for (const list of lists) {
+      for (const candidate of commandCandidates(list)) {
+        checkCandidateWrites(candidate, redirects, directories);
+        if (decision) return;
+      }
+    }
   };
 
   const walk = (
