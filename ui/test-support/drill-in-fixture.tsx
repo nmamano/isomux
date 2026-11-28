@@ -34,16 +34,23 @@ interface Call {
 const calls: Call[] = [];
 // The write whose "<METHOD> <path>" is `route` answers with this error.
 let refuse: { route: string; error: Error } | null = null;
+// A test's own routes: an answer other than undefined (or a throw) wins over
+// the fixture's.
+type Route = (method: string, path: string, body: unknown) => unknown;
+let route: Route | null = null;
 
 /** Call in each test's beforeEach: a fresh shim, no refusal, no stored
  *  device choices. */
 export function resetDrillIn(): void {
   calls.length = 0;
   refuse = null;
+  route = null;
   window.localStorage.clear();
   setApiShim(async (method, path, body) => {
     calls.push({ method, path, body });
     if (refuse && `${method} ${path}` === refuse.route) throw refuse.error;
+    const own = route ? await route(method, path, body) : undefined;
+    if (own !== undefined) return own;
     if (path.startsWith("/api/memory"))
       return { text: "", version: "0", size: 0, cap: 4000 };
     if (path === "/api/removed-members") return { members: [] };
@@ -79,6 +86,12 @@ export const apiCalls = (): readonly Call[] => calls;
 /** The next matching write answers with `error`. */
 export function setRefuse(next: { route: string; error: Error }): void {
   refuse = next;
+}
+
+/** The test's own routes until the next resetDrillIn: an answer other than
+ *  undefined, or a throw, wins over the fixture's. */
+export function setRoute(next: Route): void {
+  route = next;
 }
 
 /** The link POST /api/invites/self answers with. */

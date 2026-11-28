@@ -1073,6 +1073,7 @@ export const zh: Catalog = {
   "settings.memberEmail.confirmSend": "发送确认邮件到 {email}？",
   "settings.memberEmail.confirmSave": "保存 {email}？",
   "settings.memberEmail.sent": "确认邮件已发送到 {email}。",
+  "settings.memberEmail.willSend": "保存后会向 {email} 发送确认链接。",
   "settings.memberEmail.saved": "已保存",
   "settings.memberEmail.removed": "已移除",
   "settings.memberEmail.none": "没有邮箱",

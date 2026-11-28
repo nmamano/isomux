@@ -87,7 +87,8 @@ import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { useLeaveGuard } from "../page-leave-guard.ts";
 import { InvitesPane, PendingMemberSignInLink } from "./InvitesPane.tsx";
 import { MailSettingsPane } from "./MailSettingsPane.tsx";
-import { MemberEmailSection } from "./MemberEmailSection.tsx";
+import { MemberEmailField } from "./MemberEmailSection.tsx";
+import { useMemberEmail } from "../hooks/useMemberEmail.ts";
 import { SessionsPane } from "./SessionsPane.tsx";
 import { MyDevicesPane, NewDevicePane } from "./MyDevicesPane.tsx";
 import { ChatChoiceBox, PreferencesPane } from "./PreferencesPane.tsx";
@@ -1832,6 +1833,9 @@ function UserEditPanel({
   // (load + version-guarded save), keyed by the stable userId so it survives a
   // rename. Saved separately from the user PATCH.
   const mem = useMemoryEditor("member", user.id, !creating);
+  // The member's sign-in email (an owner on another member), saved by the
+  // form's Save against the name before a rename.
+  const email = useMemberEmail(user.name, isOwner && !creating && !isMe);
   // Live-avatars: visual identity for the user's ghost in the office
   // scene. Color is stored as #rrggbb (normalized at save time);
   // variant is one of GHOST_VARIANTS. Both default to the user record's
@@ -1950,6 +1954,7 @@ function UserEditPanel({
     if (!creating && showToolCallsChanged) fields.push("showToolCalls");
     if (!creating && showAgentMessagesChanged) fields.push("showAgentMessages");
     if (pinsChanged) fields.push("pins");
+    if (email.dirty) fields.push("email");
     return fields;
   }
   function isDirty(): boolean {
@@ -1977,6 +1982,7 @@ function UserEditPanel({
     setMemberPrompt(promptBaseline);
     setPromptConflict(null);
     mem.reset();
+    email.reset();
     setAvatarColor(user.avatarColor);
     setAvatarVariant(user.avatarVariant);
     setError(null);
@@ -2102,6 +2108,15 @@ function UserEditPanel({
           body,
         );
       }
+      // (1e) The sign-in email, against the original name. A refusal stops
+      // the save; the hook read the stored state again.
+      if (email.dirty) {
+        const r = await email.save();
+        if (!r.ok) {
+          refuse(r.message, "email");
+          return;
+        }
+      }
       // (2) Record fields (name/avatar), against the original name.
       if (recordChanged) {
         writing = renamed ? "name" : roleChanged ? "role" : "avatar";
@@ -2185,6 +2200,9 @@ function UserEditPanel({
       setName(trimmed);
       setMemberPrompt(memberPrompt.trim());
       setAvatarColor(normalizedColor);
+      // An address that differs only in case or spaces is no edit: show the
+      // saved form.
+      email.reset();
       setSavedHere(true);
     } catch (err) {
       if (err instanceof ApiError && err.code === "version_conflict") {
@@ -2375,11 +2393,10 @@ function UserEditPanel({
           <PendingMemberSignInLink user={user} />
         )}
         {isOwner && !creating && !isMe && (
-          <MemberEmailSection
-            key={`email:${user.name}`}
-            username={user.name}
-            canEdit
+          <MemberEmailField
+            editor={email}
             pendingSignIn={!!user.pendingSignIn}
+            disabled={saving}
           />
         )}
         {isOwner && !isMe && !creating && (

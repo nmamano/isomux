@@ -7,12 +7,14 @@
 // part's unsaved-edits dot and the part a refused save opens both read that
 // table, so the two cannot drift.
 //
-// Parts that act on their own: the member's OS user part and Sign-in part
-// (the OS user link, the pending sign-in link, the API tokens) write at once
-// through their own requests, not through the item's Save. No form field
-// maps to them, so they never show the dot; the footer stays under them and
-// saves the other parts. Every other part, the room's Your view included,
-// goes through the item's one Save.
+// What acts on its own: the member's OS user part (the OS user link) and,
+// in the Sign-in part, the pending sign-in link, the API tokens and the
+// email's "Send confirmation again" write at once through their own
+// requests, not through the item's Save. No form field maps to the OS user
+// part, so it never shows the dot; the footer stays under it and saves the
+// other parts. The Sign-in part's email is a form field (task 2f39f146).
+// Every other part, the room's Your view included, goes through the item's
+// one Save.
 
 import type { AgentSettingsSection } from "./components/EditAgentDialog.tsx";
 import type { AgentFormSnapshot } from "./components/EditAgentDialog.tsx";
@@ -38,7 +40,8 @@ export type MemberField =
   | "prompt"
   | "memory"
   | "showToolCalls"
-  | "showAgentMessages";
+  | "showAgentMessages"
+  | "email";
 
 export const MEMBER_FIELD_PART: Record<MemberField, MemberPart> = {
   name: "general",
@@ -52,6 +55,7 @@ export const MEMBER_FIELD_PART: Record<MemberField, MemberPart> = {
   memory: "instructions",
   showToolCalls: "chat",
   showAgentMessages: "chat",
+  email: "signIn",
 };
 
 // The parts a viewer gets for a member, in order. A part with nothing for

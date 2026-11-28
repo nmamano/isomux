@@ -1207,6 +1207,8 @@ Cosas que puedes hacer por él:
   "settings.memberEmail.confirmSend": "¿Enviar la confirmación a {email}?",
   "settings.memberEmail.confirmSave": "¿Guardar {email}?",
   "settings.memberEmail.sent": "Confirmación enviada a {email}.",
+  "settings.memberEmail.willSend":
+    "Al guardar se envía un enlace de confirmación a {email}.",
   "settings.memberEmail.saved": "Guardado",
   "settings.memberEmail.removed": "Eliminado",
   "settings.memberEmail.none": "Sin correo",

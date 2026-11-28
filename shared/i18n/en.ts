@@ -1189,6 +1189,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.memberEmail.confirmSend": "Send confirmation to {email}?",
   "settings.memberEmail.confirmSave": "Save {email}?",
   "settings.memberEmail.sent": "Confirmation sent to {email}.",
+  "settings.memberEmail.willSend": "Save sends a confirmation link to {email}.",
   "settings.memberEmail.saved": "Saved",
   "settings.memberEmail.removed": "Removed",
   "settings.memberEmail.none": "No email",

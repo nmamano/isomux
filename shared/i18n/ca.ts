@@ -1204,6 +1204,8 @@ Coses que pots fer per ell:
   "settings.memberEmail.confirmSend": "Enviar la confirmació a {email}?",
   "settings.memberEmail.confirmSave": "Desar {email}?",
   "settings.memberEmail.sent": "Confirmació enviada a {email}.",
+  "settings.memberEmail.willSend":
+    "En desar s'envia un enllaç de confirmació a {email}.",
   "settings.memberEmail.saved": "Desat",
   "settings.memberEmail.removed": "Eliminat",
   "settings.memberEmail.none": "Sense correu",
