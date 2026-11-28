@@ -207,17 +207,37 @@ async function stop(record: ServerRecord): Promise<void> {
     // and it stops its own shell tools on the way out.
     if (await exited(record, 3_000)) return;
   }
+  // Also reached when an isolated server did not exit in time.
   // 2.1.4 starts each shell tool as the leader of its own process group
   // (core/src/shell.ts:315), so the server's group does not hold them all.
-  // Read them before the kill: a killed server's children get a new parent.
-  const descendants = processDescendants(record.pid);
-  killIfSame(-record.pid, record.pid, record.startTicks);
-  killIfSame(record.pid, record.pid, record.startTicks);
-  for (const hop of descendants) {
-    killIfSame(-hop.pid, hop.pid, hop.startTicks);
-    killIfSame(hop.pid, hop.pid, hop.startTicks);
+  // Freeze the tree before it is read: a live server or tool can start a new
+  // group between the read and the kill, and a killed server's children get
+  // a new parent. A stopped process cannot fork. If this helper is killed
+  // between the freeze and the kill, the server stays stopped.
+  const tree: Pick<ServerRecord, "pid" | "startTicks">[] = [record];
+  signalIfSame(record.pid, record.pid, record.startTicks, "SIGSTOP");
+  const frozen = new Set([record.pid]);
+  // Each round reads the processes started before their parent was stopped.
+  // A tree still growing after the last round is killed as it was read.
+  for (let round = 0; round < 10; round++) {
+    const found = processDescendants(record.pid).filter(
+      (hop) => !frozen.has(hop.pid),
+    );
+    if (found.length === 0) break;
+    for (const hop of found) {
+      frozen.add(hop.pid);
+      tree.push(hop);
+      signalIfSame(hop.pid, hop.pid, hop.startTicks, "SIGSTOP");
+    }
   }
-  await exited(record, 2_000);
+  for (const hop of tree) {
+    signalIfSame(-hop.pid, hop.pid, hop.startTicks, "SIGKILL");
+    signalIfSame(hop.pid, hop.pid, hop.startTicks, "SIGKILL");
+  }
+  // A killed process is still running until the kernel ends it, a shell
+  // tool with a large heap some ms after the server.
+  const deadline = Date.now() + 2_000;
+  for (const hop of tree) await exited(hop, Math.max(0, deadline - Date.now()));
 }
 
 // An isolated record's pid is the outer bwrap of the server's PID namespace
@@ -233,20 +253,21 @@ async function stopIsolated(record: ServerRecord): Promise<boolean> {
   signalIsolated(record.pid, "SIGTERM", "command");
   if (!(await exited(record, 3_000))) return false;
   if (!init) return true;
-  killIfSame(init.pid, init.pid, init.startTicks);
+  signalIfSame(init.pid, init.pid, init.startTicks, "SIGKILL");
   return exited(init, 2_000);
 }
 
-// SIGKILL to target (a pid, or a process group as -pid) while pid is still
+// Sends signal to target (a pid, or a process group as -pid) while pid is still
 // the process that startTicks names.
-function killIfSame(
+function signalIfSame(
   target: number,
   pid: number,
   startTicks: string | undefined,
+  signal: "SIGSTOP" | "SIGKILL",
 ): void {
   if (!processIdentityMatches(pid, startTicks)) return;
   try {
-    process.kill(target, "SIGKILL");
+    process.kill(target, signal);
   } catch {}
 }
 

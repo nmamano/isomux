@@ -14,7 +14,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { Database } from "bun:sqlite";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -4082,31 +4082,173 @@ describe("OpenCode 2 migration and the server record", () => {
 
   // M3: 2.1.4 starts each shell tool as the leader of its own process group
   // (core/src/shell.ts:315). A server that does not exit on SIGTERM is
-  // killed with every process it started, wherever its group.
-  // Quarantined (task 4ee5ccba): flaky in CI, the shell tool was still alive
-  // right after shutdown.
-  it.skip("kills a server that ignores SIGTERM and its children in their own groups, then waits for it", async () => {
+  // killed with every process it started, wherever its group, and the stop
+  // returns only when they are all gone. A killed process with a large heap
+  // takes some ms to end after the small server: here dd, which holds its
+  // block while it waits on a pipe nobody reads. dd has one thread, so its
+  // pid is not a zombie before its memory is freed (task 4ee5ccba).
+  it("kills a server that ignores SIGTERM and its children in their own groups, then waits for them", async () => {
     const path = await root();
     const children = join(path, "children");
-    const ignoreTerm = `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);`;
+    const blockMb = 512;
     const { binary } = await makeHealthOnlyBinary(
       path,
       0,
       `process.on("SIGTERM", () => {});
 const { spawn } = await import("node:child_process");
-const tool = spawn(process.execPath, ["-e", ${JSON.stringify(ignoreTerm)}], { stdio: "ignore", detached: true });
+const tool = spawn("sh", ["-c", "dd if=/dev/zero bs=${blockMb}M count=2 status=none | sleep 30"], { stdio: "ignore", detached: true });
 appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     );
     const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
     const lease = await supervisor.acquire();
-    const [tool] = (await launches(children)).map(Number);
-    strays.push(tool);
-    expect(alive(tool)).toBe(true);
+    const [shell] = (await launches(children)).map(Number);
+    strays.push(shell);
+    const residentKb = (pid: number) =>
+      Number(
+        /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1],
+      );
+    const ddChild = () =>
+      readdirSync("/proc").find((name) => {
+        try {
+          const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+          return (
+            stat.includes(" (dd) ") &&
+            Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) ===
+              shell
+          );
+        } catch {
+          return false;
+        }
+      });
+    let toolPid = 0;
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      toolPid = Number(ddChild() ?? 0);
+      if (toolPid > 0 && residentKb(toolPid) > blockMb * 1024) break;
+      await Bun.sleep(25);
+    }
+    expect(toolPid, "the shell tool's dd").toBeGreaterThan(0);
+    strays.push(toolPid);
+    expect(residentKb(toolPid), "dd's block is resident").toBeGreaterThan(
+      blockMb * 1024,
+    );
+    expect(
+      readdirSync(`/proc/${toolPid}/task`),
+      "dd runs one thread",
+    ).toHaveLength(1);
     lease.release();
-    await supervisor.shutdown();
+    // The helper clears the record as soon as its stop returns; shutdown()
+    // resolves some 70 ms later, after the helper exits.
+    let toolAtClear = null as boolean | null;
+    const watch = setInterval(() => {
+      if (toolAtClear === null && statSync(supervisor.recordPath).size === 0)
+        toolAtClear = alive(toolPid);
+    }, 1);
+    try {
+      await supervisor.shutdown();
+    } finally {
+      clearInterval(watch);
+    }
     expect(alive(lease.pid), "the server, once stop returns").toBe(false);
-    expect(alive(tool), "the shell tool in its own group").toBe(false);
+    expect(toolAtClear, "the shell tool when the record is cleared").toBe(
+      false,
+    );
+    expect(alive(toolPid), "the shell tool in its own group").toBe(false);
   }, 20_000);
+
+  // Between the read of the server's processes and their kill, a live server
+  // or shell tool can start another process in its own group: no group kill
+  // reaches it, and it outlives the stop (task 4ee5ccba). Here one of them
+  // starts tools without pause from just before the kill, each with the
+  // marker in its arguments. A member's box runs hundreds of processes, so
+  // the read of the process table takes some ms; an agent in its own PID
+  // namespace sees a handful. Idle processes give the read its usual length.
+  it.each(["the server", "a shell tool"])(
+    "leaves no process that %s started while it was being killed",
+    async (starter) => {
+      const path = await root();
+      const started = join(path, "started");
+      const padded = join(path, "padded");
+      const padding = 200;
+      const marker = `0.000${process.pid}${Date.now() % 1_000_000}`;
+      // From 2 s on: about 1 s before the kill, which follows the SIGTERM
+      // by 3 s.
+      const churn = `setTimeout(() => {
+  const live = [];
+  (function next() {
+    const tool = spawn("sleep", ["30", ${JSON.stringify(marker)}], { stdio: "ignore", detached: true });
+    appendFileSync(${JSON.stringify(started)}, tool.pid + "\\n");
+    live.push(tool);
+    if (live.length > 3) live.shift().kill("SIGKILL");
+    setImmediate(next);
+  })();
+}, 2_000);`;
+      const tool = `const { spawn } = require("node:child_process");
+const { appendFileSync } = require("node:fs");
+process.on("SIGTERM", () => {});
+${churn}
+setInterval(() => {}, 1000);`;
+      const { binary } = await makeHealthOnlyBinary(
+        path,
+        0,
+        starter === "the server"
+          ? `const { spawn } = await import("node:child_process");
+process.on("SIGTERM", () => { ${churn} });`
+          : `const { spawn } = await import("node:child_process");
+process.on("SIGTERM", () => {});
+spawn(process.execPath, ["-e", ${JSON.stringify(tool)}], { stdio: "ignore", detached: true });`,
+      );
+      const marked = () =>
+        readdirSync("/proc").flatMap((name) => {
+          if (!/^\d+$/.test(name)) return [];
+          try {
+            const argv = readFileSync(`/proc/${name}/cmdline`, "utf8").split(
+              "\0",
+            );
+            return argv.includes(marker) && alive(Number(name))
+              ? [Number(name)]
+              : [];
+          } catch {
+            return [];
+          }
+        });
+      const pad = spawn(
+        "sh",
+        [
+          "-c",
+          `i=0; while [ $i -lt ${padding} ]; do sleep 60 & i=$((i+1)); done; echo > "$1"; wait`,
+          "sh",
+          padded,
+        ],
+        { stdio: "ignore", detached: true },
+      );
+      try {
+        const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
+        const lease = await supervisor.acquire();
+        const deadline = Date.now() + 5_000;
+        while (!existsSync(padded) && Date.now() < deadline)
+          await Bun.sleep(25);
+        expect(
+          readdirSync("/proc").filter((name) => /^\d+$/.test(name)).length,
+          "the process table holds the padding",
+        ).toBeGreaterThan(padding);
+        lease.release();
+        await supervisor.shutdown();
+        expect(alive(lease.pid), "the server, once stop returns").toBe(false);
+        expect(
+          (await launches(started)).length,
+          "tools started before the kill",
+        ).toBeGreaterThan(20);
+        expect(marked(), "processes alive after the stop").toEqual([]);
+      } finally {
+        strays.push(...marked());
+        try {
+          process.kill(-pad.pid!, "SIGKILL");
+        } catch {}
+      }
+    },
+    20_000,
+  );
 
   // 2.1.4 took up to 1.14 s to exit on SIGTERM with 16 turns (gate P7b), and
   // it stops its own shell tools on the way out.
