@@ -213,6 +213,15 @@ happy-dom's unregister restores Bun's. Without them, a React update outside
 `act()` never committed in any DOM file after the first in its process
 (measured 2026-10-07).
 
+Every test starts on real timers: after `cleanup()`, a test that ended on fake
+timers gets its due 0 ms timeouts fired and real timers back. happy-dom sends
+all 0 ms timeouts of a window through one native timer, and bun drops a timer
+made on fake timers when real timers come back. bun runs `afterEach` hooks in
+registration order, so the file's own `afterEach(() => jest.useRealTimers())`
+ran after the unmount. When the unmount had opened that timer, no later 0 ms
+timeout of the window fired, and `waitFor` hung (task 8fdaf6ed). A test body
+that switches back itself is not covered.
+
 App modules keep state across files for the same reason. A module whose state
 one file can leave behind registers its reset with `ui/test-file-resets.ts`, and
 the harness runs every registered reset before each DOM file's tests.

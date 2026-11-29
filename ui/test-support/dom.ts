@@ -386,6 +386,34 @@ function restoreStubGlobals(file: DomFile): void {
   file.stubs.clear();
 }
 
+// Rounds of advanceTimersByTime(0) after a test on fake timers. Each round
+// fires only the timers already due, one nesting level of 0 ms timeouts.
+const FAKE_TIMER_DRAIN_ROUNDS = 10;
+
+// A test that ends on fake timers: fire its due 0 ms timeouts, then switch
+// back to real timers, so every test starts on real timers. Measured
+// 2026-11-29 (bun 1.4.4, happy-dom 21.0.4): happy-dom sends all 0 ms
+// timeouts of a window through one native timer and adds new ones to it
+// until it fires. bun drops a timer made on fake timers at useRealTimers().
+// bun runs afterEach hooks in registration order, so cleanup() runs before
+// the file's own afterEach(() => jest.useRealTimers()), still on fake timers.
+// If its unmount opened that shared timer, the switch dropped it, and no
+// later 0 ms timeout of the window fired: the next waitFor never returned
+// (task 8fdaf6ed). The drain runs after cleanup() because in the first DOM
+// file of a process @testing-library/react registers its own
+// afterEach(cleanup), which runs before this hook. Not covered: a test body
+// that switches to real timers itself with such a timeout still pending (no
+// DOM file did, measured 2026-11-29).
+function settleFakeTimers(): void {
+  if (!jest.isFakeTimers()) return;
+  try {
+    for (let i = 0; i < FAKE_TIMER_DRAIN_ROUNDS; i++)
+      jest.advanceTimersByTime(0);
+  } finally {
+    jest.useRealTimers();
+  }
+}
+
 /**
  * Registers happy-dom for one test file and wires its lifecycle: React cleanup
  * after every test, unregistration after the file, and the wall-clock cap.
@@ -447,7 +475,13 @@ export function setUpDomTestFile({
     // Module state an earlier file left behind, DOM or not (task 5062bbe5).
     runTestFileResets();
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    try {
+      cleanup();
+    } finally {
+      settleFakeTimers();
+    }
+  });
   afterAll(async () => {
     const elapsedMs = performance.now() - startedAt;
     if (elapsedMs > capMs)

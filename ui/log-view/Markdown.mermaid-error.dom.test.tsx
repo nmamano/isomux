@@ -46,6 +46,51 @@ async function mountFailed(source: string) {
   return { strays };
 }
 
+// Markdown keeps the mermaid load for the process. A load that failed in one
+// file (its window closed before the import settled) must not fail every
+// later file's diagrams (task 8fdaf6ed). The harness runs the registered
+// resets before each DOM file, so the first case of this file loads afresh.
+it("a mermaid load that failed is tried again after the test file resets", async () => {
+  const { runTestFileResets } = await import("../test-file-resets.ts");
+  renderSpy = spyOn(mermaid, "render").mockImplementation(async (id) => ({
+    svg: `<svg id="${id}" data-test="drawn"></svg>`,
+    diagramType: "flowchart",
+  }));
+  const root = document.documentElement;
+  const getAttribute = root.getAttribute.bind(root);
+  let themeReads = 0;
+  const themeRead = spyOn(root, "getAttribute").mockImplementation((name) => {
+    if (name === "data-theme-mode") {
+      themeReads++;
+      throw new Error("window closed");
+    }
+    return getAttribute(name);
+  });
+  try {
+    await mountFailed("graph TD; A-->B");
+  } finally {
+    themeRead.mockRestore();
+  }
+  // Enabling condition: the load failed, so render() was never reached.
+  expect(themeReads).toBe(1);
+  expect(renderSpy).toHaveBeenCalledTimes(0);
+
+  runTestFileResets();
+  const view = render(
+    <Markdown content={"```mermaid\ngraph TD; A-->B\n```"} />,
+  );
+  // Wait for either end state: drawn or failed.
+  await waitFor(
+    () =>
+      expect(
+        view.container.querySelector(".mermaid[data-processed]"),
+      ).not.toBeNull(),
+    { timeout: 2000, interval: 10 },
+  );
+  expect(renderSpy).toHaveBeenCalledTimes(1);
+  expect(view.container.querySelector("[data-test=drawn]")).not.toBeNull();
+});
+
 function hasErrorGraphic(node: Node): boolean {
   return (
     node instanceof Element &&
