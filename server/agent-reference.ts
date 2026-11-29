@@ -68,6 +68,12 @@ export const AGENT_REFERENCE_TOPICS = {
   "os-user-asks": "You need a member's own OS user turned on or off",
   "browser-files":
     "You upload a server file into a page, or save a file from a tab on the server",
+  "variable-requests":
+    "You ask a member to set a variable, a model sign-in key included, or to add an MCP server",
+  "ask-edits":
+    "You edit an open ask: its prompt, options, link, step, files or priority",
+  "browser-dialogs":
+    "You accept a JavaScript dialog that a browser action opens, or a result or error lists `dialogs`",
 } as const;
 
 export type AgentReferenceTopic = keyof typeof AGENT_REFERENCE_TOPICS;
@@ -97,6 +103,9 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "ask-links": "asks",
   "os-user-asks": "asks",
   "browser-files": "browser",
+  "variable-requests": "connections",
+  "ask-edits": "asks",
+  "browser-dialogs": "browser",
 };
 
 // Pages only a privileged agent sees.
@@ -234,7 +243,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "agents.getAskFile": "asks",
   "agents.askHistory": "asks-history",
   "agents.askEvents": "asks-history",
-  "agents.editAsk": "asks",
+  "agents.editAsk": "ask-edits",
   "agents.deleteAsk": "asks",
   "agents.sudoRequest": "sudo-requests",
   "asks.get": "asks-history",
