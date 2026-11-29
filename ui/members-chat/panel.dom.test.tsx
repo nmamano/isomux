@@ -235,3 +235,100 @@ it("toggles desired state and shows the reactor names by focus, hover and tap", 
   expect(calls).toEqual([true, false]);
   expect(view.queryByRole("button", { name: countName }) === null).toBe(true);
 });
+
+// Task c98fa2f2: on a phone the keyboard shrinks the chat's box, so the list
+// gets shorter. A reader at the bottom keeps the newest message in view; a
+// reader scrolled up keeps their place. Happy-dom has no layout, so the
+// list's heights are set by hand and its ResizeObserver is a stand-in that
+// reports a resize of the list.
+it("keeps the list at the bottom when it gets shorter, unless the reader scrolled up", async () => {
+  const Original = globalThis.ResizeObserver;
+  const observers = new Map<Element, Set<ResizeObserverCallback>>();
+  globalThis.ResizeObserver = class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(element: Element) {
+      const set = observers.get(element) ?? new Set();
+      set.add(this.callback);
+      observers.set(element, set);
+    }
+    unobserve(element: Element) {
+      observers.get(element)?.delete(this.callback);
+    }
+    disconnect() {
+      for (const set of observers.values()) set.delete(this.callback);
+    }
+  } as unknown as typeof ResizeObserver;
+  try {
+    const messages = [1, 2, 3].map((n) => ({
+      id: `202609-0000000${n}`,
+      kind: "user" as const,
+      userId: "u1",
+      userName: "Tester",
+      content: `message ${n}`,
+      attachments: [],
+      timestamp: n,
+    }));
+    setApiShim(async () => ({}));
+    const view = render(
+      onLanguage("en", createElement(MembersChatPanel), {
+        isMobile: true,
+        roomChats: lobbyChats({
+          messages,
+          loaded: true,
+          hasMore: false,
+          readPointer: messages[2].id,
+          unread: 0,
+        }),
+      }),
+    );
+    const list = view.container.querySelector<HTMLDivElement>(
+      "[data-members-chat-list]",
+    )!;
+    let clientHeight = 500;
+    Object.defineProperties(list, {
+      scrollHeight: { configurable: true, value: 2000 },
+      clientHeight: { configurable: true, get: () => clientHeight },
+    });
+    // The list reports a new height, as the keyboard opening does.
+    const resizeTo = async (height: number) => {
+      clientHeight = height;
+      const callbacks = observers.get(list);
+      await act(async () => {
+        for (const callback of callbacks ?? [])
+          callback(
+            [
+              {
+                target: list,
+                contentRect: { height },
+                contentBoxSize: [{ blockSize: height, inlineSize: 390 }],
+                borderBoxSize: [{ blockSize: height, inlineSize: 390 }],
+              } as unknown as ResizeObserverEntry,
+            ],
+            {} as ResizeObserver,
+          );
+      });
+      return callbacks?.size ?? 0;
+    };
+    const gap = () => list.scrollHeight - list.scrollTop - list.clientHeight;
+
+    // At the bottom.
+    list.scrollTop = 1500;
+    fireEvent.scroll(list);
+    expect(gap()).toBe(0);
+    const fired = await resizeTo(300);
+    expect(gap()).toBeLessThanOrEqual(0);
+    // The condition: something watches the list's size.
+    expect(fired).toBeGreaterThan(0);
+
+    // Scrolled up: the place stays.
+    list.scrollTop = 200;
+    fireEvent.scroll(list);
+    expect(gap()).toBeGreaterThan(80);
+    const firedUp = await resizeTo(500);
+    expect(list.scrollTop).toBe(200);
+    expect(firedUp).toBeGreaterThan(0);
+    view.unmount();
+  } finally {
+    globalThis.ResizeObserver = Original;
+  }
+});

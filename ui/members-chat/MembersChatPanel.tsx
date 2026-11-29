@@ -302,6 +302,21 @@ export function MembersChatPanel({
     if (!el || !atBottom) return;
     el.scrollTop = el.scrollHeight;
   }, [messages, atBottom]);
+  // The same when the list gets shorter or taller (the phone keyboard, a
+  // window resize). The observer runs outside render, so it reads a ref.
+  const atBottomRef = useRef(atBottom);
+  useEffect(() => {
+    atBottomRef.current = atBottom;
+  }, [atBottom]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (atBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const loadOlder = useCallback(() => {
     if (loadingOlder || !hasMore || messages.length === 0) return;

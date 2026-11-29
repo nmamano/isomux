@@ -210,3 +210,124 @@ it("on a phone, without room chats the chat button opens a 1:1 chat, and without
   const bare = await phone();
   expect(fab(bare)).toBeNull();
 });
+
+// Task c98fa2f2 (Nil, 2026-11-29: on a phone the message box sat a third of
+// the way down): on a phone nothing above the chat has a height, so the chat
+// places itself in the visible area, as an agent's chat does: the whole
+// window with the keyboard down, the part above it with the keyboard up. The
+// message list takes the space between the header and the message box.
+// Happy-dom has no layout, so this reads the box's CSS: its top and height
+// evaluate to window px.
+function cssPx(value: string, vars: { innerHeight: number }): number {
+  const text = value
+    .replace(/var\(\s*--banner-h\s*(,[^()]*)?\)/g, "0px")
+    .replace(/(-?\d*\.?\d+)dvh/g, (_, n) => `${(n * vars.innerHeight) / 100}px`)
+    .replace(/(-?\d*\.?\d+)px/g, "$1")
+    .replace(/\bcalc\(/g, "(");
+  if (!/^[\d\s.+\-*/()]*$/.test(text))
+    throw new Error(`not a px expression: ${value}`);
+  return Number(new Function(`return (${text});`)());
+}
+
+function chatBox(view: View) {
+  const box = view.container.querySelector<HTMLElement>("[data-human-chat]")!;
+  const inner = { innerHeight: window.innerHeight };
+  return {
+    position: box.style.position,
+    top: cssPx(box.style.top || "0px", inner),
+    height: cssPx(box.style.height, inner),
+  };
+}
+
+async function withWindowHeight<T>(
+  innerHeight: number,
+  viewport: EventTarget | null,
+  run: () => Promise<T>,
+): Promise<T> {
+  const height = Object.getOwnPropertyDescriptor(window, "innerHeight");
+  Object.defineProperty(window, "innerHeight", {
+    configurable: true,
+    value: innerHeight,
+  });
+  if (viewport)
+    Object.defineProperty(window, "visualViewport", {
+      configurable: true,
+      value: viewport,
+    });
+  try {
+    return await run();
+  } finally {
+    Reflect.deleteProperty(window, "visualViewport");
+    if (height) Object.defineProperty(window, "innerHeight", height);
+    else Reflect.deleteProperty(window, "innerHeight");
+  }
+}
+
+it("on a phone, a room chat and a 1:1 chat fill the visible area and follow the keyboard", async () => {
+  seedOffice();
+  const viewport = Object.assign(new EventTarget(), {
+    offsetTop: 0,
+    offsetLeft: 0,
+    height: 844,
+    width: 390,
+    scale: 1,
+  });
+  await withWindowHeight(844, viewport, async () => {
+    const view = await phone();
+    await click(fab(view));
+    expect(humanChat(view)).toBe("room:lobby");
+    expect(chatBox(view)).toEqual({ position: "fixed", top: 0, height: 844 });
+
+    // The keyboard opens: the visible area is the window's top 500 px, and
+    // iOS may report it moved down.
+    await act(async () => {
+      Object.assign(viewport, { height: 500, offsetTop: 120 });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    expect(chatBox(view)).toEqual({ position: "fixed", top: 120, height: 500 });
+
+    // A 1:1 chat gets the same box.
+    await click(view.container.querySelector("[data-chat-switcher]"));
+    await click(
+      view.baseElement.querySelector('[data-chat-switcher-option="u3"]'),
+    );
+    expect(humanChat(view)).toBe("u3");
+    expect(chatBox(view)).toEqual({ position: "fixed", top: 120, height: 500 });
+
+    // The keyboard closes.
+    await act(async () => {
+      Object.assign(viewport, { height: 844, offsetTop: 0 });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    expect(chatBox(view)).toEqual({ position: "fixed", top: 0, height: 844 });
+    view.unmount();
+  });
+});
+
+it("on a phone without visualViewport, the chat fills the window", async () => {
+  seedOffice();
+  await withWindowHeight(844, null, async () => {
+    // The condition: this browser has no visualViewport.
+    expect("visualViewport" in window).toBe(false);
+    const view = await phone();
+    await click(fab(view));
+    expect(humanChat(view)).toBe("room:lobby");
+    expect(chatBox(view)).toEqual({ position: "fixed", top: 0, height: 844 });
+    view.unmount();
+  });
+});
+
+it("on a desktop, the chat stays in the sidebar's shell and is not placed over the window", async () => {
+  seedOffice();
+  const view = await boot();
+  await click(
+    view.container.querySelector(
+      'nav[data-chat-sidebar] button[data-sidebar-member="u3"]',
+    ),
+  );
+  expect(humanChat(view)).toBe("u3");
+  const box = view.container.querySelector<HTMLElement>("[data-human-chat]")!;
+  expect(box.closest("[data-chat-shell]") !== null).toBe(true);
+  expect(box.style.position).not.toBe("fixed");
+  view.unmount();
+});

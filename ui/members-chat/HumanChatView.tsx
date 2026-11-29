@@ -6,6 +6,7 @@ import { useAppState } from "../store.tsx";
 import { MembersChatPanel } from "./MembersChatPanel.tsx";
 import { HumanChatSwitcher } from "./HumanChatSwitcher.tsx";
 import { useHumanChatHydration } from "./useMembersChatHydration.ts";
+import { useVisibleArea } from "../visible-area.ts";
 
 export interface HumanChatViewProps {
   chat: HumanChatKey;
@@ -33,11 +34,27 @@ export function HumanChatView({
   const { isMobile } = useAppState();
   const { loadFailed, retry } = useHumanChatHydration(chat);
   const id = humanChatId(chat);
+  // On a phone no parent sets a height, so the view fills the visible area
+  // itself, as an agent's chat does: the keyboard shrinks it. --banner-h is
+  // the site demo's banner.
+  const area = useVisibleArea(isMobile);
+  const placement: React.CSSProperties = isMobile
+    ? {
+        position: "fixed",
+        left: 0,
+        right: 0,
+        top: area ? area.top : 0,
+        height: area
+          ? `calc(${area.height}px - var(--banner-h, 0px))`
+          : "calc(100dvh - var(--banner-h, 0px))",
+        overflow: "hidden",
+      }
+    : { height: "100%" };
   return (
     <div
       data-human-chat={id}
       style={{
-        height: "100%",
+        ...placement,
         display: "flex",
         flexDirection: "column",
         background: "var(--bg-base)",
