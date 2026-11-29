@@ -1958,7 +1958,7 @@ function demoAskEntries(): AskMemberWire[] {
       agentId: "",
       memberUserId: member,
       prompt:
-        "Someone asked to sign in with an email no member has\n\nAnyone can type any address on the sign-in page: Isomux did not check that this person owns it.",
+        "Someone asked to sign in with an email no member has.\n\nAnyone can type any address on the sign-in page: Isomux did not check that this person owns it.",
       createdAt: now - 20_000,
       updatedAt: now - 20_000,
       priority: "P2",

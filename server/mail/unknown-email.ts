@@ -265,7 +265,7 @@ export function setOnUnknownEmailCard(cb: (cardKey: string) => void): void {
 }
 
 const CARD_PROMPT =
-  `Someone asked to sign in with an email no member has\n\n` +
+  `Someone asked to sign in with an email no member has.\n\n` +
   `Anyone can type any address on the sign-in page: Isomux did not check ` +
   `that this person owns it.`;
 
