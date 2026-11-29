@@ -16,11 +16,29 @@ const dataStyle: CSSProperties = {
   overflowWrap: "anywhere",
 };
 
+// On a filled button the value keeps the button's text colour over a light
+// tint, so it stays readable on the accent.
+const onAccentStyle: CSSProperties = {
+  ...dataStyle,
+  color: "inherit",
+  background: "rgba(255, 255, 255, 0.2)",
+};
+
 // Service-authored and member-authored text: rendered as text only, and
 // page translation leaves it alone.
-export function Data({ children }: { children: ReactNode }) {
+export function Data({
+  children,
+  onAccent = false,
+}: {
+  children: ReactNode;
+  onAccent?: boolean;
+}) {
   return (
-    <span data-integrations-data="" style={dataStyle} {...noTranslate()}>
+    <span
+      data-integrations-data=""
+      style={onAccent ? onAccentStyle : dataStyle}
+      {...noTranslate()}
+    >
       {children}
     </span>
   );

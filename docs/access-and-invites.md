@@ -22,7 +22,7 @@ The link carries the setup key. The key is also in `~/.isomux/setup-key` on the 
 ## Invite a member
 
 1. **Create the member.** In `Settings`, select `New member` at the end of the `Members` list. Fill in the name, access level, room access, special instructions and avatar, and click `Create member`. The list shows "never signed in" until they accept a link.
-2. **Send a sign-in link.** On the new member's page, click `Create sign-in link for <name>`. You can also open `Settings` → `Office` → `Invites`, select the member and click `Create sign-in link`. The URL shows once. Send it privately (Signal, text, email).
+2. **Send a sign-in link.** On the new member's page, click `Create sign-in link for <name>`. You can also open `Settings` → `Office` → `Invites`, select the member and click `Create sign-in link`. The URL shows once. Send it privately (Signal, text, email). If they have a sign-in email, `Email sign-in link to <email>` mails it to them instead.
 
 A sign-in link works once and expires 3 days after you create it. A new link replaces the member's previous sign-in link. To give a link 3 more days, before or after it expires, click `Extend` on its row in `Invites`. A member who opens an expired link can ask you to re-enable it. The link still works after you rename the member; deleting the member revokes it.
 
@@ -36,7 +36,7 @@ A member with a sign-in email types it on the sign-in page, and the office mails
 
 To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the `Isomux mail relay` needs only a key from your office's page), confirm your own sign-in email in `Settings` → `You` → `General`, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
 
-When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email. Its `Create member` button creates the member and mails the address a sign-in link that works for 3 days. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
+When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email. After you create the member, click `Email sign-in link to <email>` on their `Sign-in` page to mail them a link that works for 3 days. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
 
 ## Limit a member
 

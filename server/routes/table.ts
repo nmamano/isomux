@@ -2902,8 +2902,8 @@ export const API_ROUTES: readonly RouteDef[] = [
     emits: ["invites_list"],
   }),
   // Part 4: mail a member who never signed in a 3-day sign-in link, to their
-  // address (Create member from an unknown-email card). invite:manage, as
-  // minting a sign-in link.
+  // address (Email sign-in link on the member's Sign-in part, task 64653ac7).
+  // invite:manage, as minting a sign-in link.
   defineRoute<void, MemberSignInLinkRes>({
     opId: "memberEmail.sendSignInLink",
     audit: { owner: "executor", targets: resourceTargets },

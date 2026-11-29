@@ -672,6 +672,13 @@ Coses que pots fer per ell:
   "settings.members.neverSignedIn": "no ha iniciat mai la sessió",
   "settings.members.signInLink.create":
     "Crea un enllaç d'inici de sessió per a {name}",
+  "settings.members.signInLink.email":
+    "Envia un enllaç d'inici de sessió a {email}",
+  "settings.members.signInLink.emailNoAddress":
+    "Envia un enllaç d'inici de sessió",
+  "settings.members.signInLink.emailing": "Enviant…",
+  "settings.members.signInLink.emailed":
+    "Enllaç d'inici de sessió enviat a {email}.",
   "settings.removedMembers.row": "Membres eliminats ({count})",
   "settings.removedMembers.title": "Membres eliminats",
   "settings.removedMembers.intro":
@@ -1223,13 +1230,7 @@ Coses que pots fer per ell:
     "No s'ha pogut carregar la configuració de l'inici de sessió per correu.",
   "settings.members.newEmailHint": "(opcional)",
   "settings.members.newEmailShown": "Es desarà com a {email}",
-  "settings.members.newEmailWillMail":
-    "En crear el membre s'envia un enllaç d'inici de sessió a {email}.",
-  "settings.members.newEmailMailed":
-    "Enllaç d'inici de sessió enviat a {email}.",
   "settings.members.newEmailInvalid": "Escriu una sola adreça de correu.",
-  "settings.members.newEmailNotMailed":
-    "No s'ha enviat el correu d'inici de sessió. {reason} Crea un enllaç d'inici de sessió a dalt.",
   "settings.memberEmail.title": "Correu d'inici de sessió",
   "settings.memberEmail.placeholder": "nom@example.com",
   "settings.memberEmail.hint":

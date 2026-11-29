@@ -673,6 +673,13 @@ Cosas que puedes hacer por él:
   "settings.members.neverSignedIn": "nunca ha iniciado sesión",
   "settings.members.signInLink.create":
     "Crear enlace de inicio de sesión para {name}",
+  "settings.members.signInLink.email":
+    "Enviar enlace de inicio de sesión a {email}",
+  "settings.members.signInLink.emailNoAddress":
+    "Enviar enlace de inicio de sesión",
+  "settings.members.signInLink.emailing": "Enviando…",
+  "settings.members.signInLink.emailed":
+    "Enlace de inicio de sesión enviado a {email}.",
   "settings.removedMembers.row": "Miembros eliminados ({count})",
   "settings.removedMembers.title": "Miembros eliminados",
   "settings.removedMembers.intro":
@@ -1226,13 +1233,7 @@ Cosas que puedes hacer por él:
     "No se pudo cargar el ajuste de inicio de sesión por correo.",
   "settings.members.newEmailHint": "(opcional)",
   "settings.members.newEmailShown": "Se guardará como {email}",
-  "settings.members.newEmailWillMail":
-    "Al crear el miembro se envía un enlace de inicio de sesión a {email}.",
-  "settings.members.newEmailMailed":
-    "Enlace de inicio de sesión enviado a {email}.",
   "settings.members.newEmailInvalid": "Escribe una sola dirección de correo.",
-  "settings.members.newEmailNotMailed":
-    "No se envió el correo de inicio de sesión. {reason} Crea un enlace de inicio de sesión arriba.",
   "settings.memberEmail.title": "Correo de inicio de sesión",
   "settings.memberEmail.placeholder": "nombre@example.com",
   "settings.memberEmail.hint":

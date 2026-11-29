@@ -5,6 +5,8 @@ import { useMemo, useState } from "react";
 import { useAppState } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import type { InviteWire, UserRecord } from "../../shared/types.ts";
+import type { MemberSignInLinkRes } from "../../shared/contract-shapes.ts";
+import { Data } from "./Data.tsx";
 import { useI18n } from "../i18n.tsx";
 import { dialogInput, dialogSaveBtn } from "./dialog-styles.ts";
 import {
@@ -139,46 +141,132 @@ function SignInLinkForm() {
 }
 
 // On an owner's view of a member who has not signed in yet (right after the
-// create, too): the next step, their sign-in link, minted in place. Hidden
-// while an unused owner's link for them is out, since a new one would replace
-// the link the owner already sent (a link of another kind, such as one they
-// asked for by email, is not replaced). Once minted, the URL stays until the page closes,
-// though the invites_list broadcast now lists that link.
-export function PendingMemberSignInLink({ user }: { user: UserRecord }) {
-  const { invitesList, invitesLoaded } = useAppState();
-  const { t } = useI18n();
-  const { mint, mintedUrl, error, pending } = useMintSignInLink();
+// create, too): the next step, their sign-in link, minted in place, or mailed
+// to their saved sign-in email (task 64653ac7). Hidden while an unused
+// owner's link for them is out, since a new one would replace the link the
+// owner already sent (a link of another kind, such as one they asked for by
+// email, is not replaced). Once minted or mailed, the URL or the sent line
+// stays until the page closes, though the invites_list broadcast now lists
+// that link.
+type MailState =
+  | { kind: "idle" }
+  | { kind: "sending" }
+  | { kind: "sent"; to: string }
+  | { kind: "failed"; reason: string };
+
+export function PendingMemberSignInLink({
+  user,
+  mailTo,
+}: {
+  user: UserRecord;
+  // The member's saved sign-in email; null while there is nothing to mail
+  // (it loads, none, or the field holds an unsaved edit). The button always
+  // shows beside the mint button, so nothing moves; it is enabled only with
+  // an address.
+  mailTo: string | null;
+}) {
+  const { invitesList, invitesLoaded, isMobile } = useAppState();
+  const { t, rich } = useI18n();
+  const { mint, mintedUrl, error, setError, pending } = useMintSignInLink();
+  const [mail, setMail] = useState<MailState>({ kind: "idle" });
   // The time the page opened: a link that expires while it stays open
   // shows the button on the next visit.
   const [now] = useState(() => Date.now());
   const linkOut = invitesList.some(
     (i) => i.kind === "owner" && i.username === user.name && i.expiresAt > now,
   );
+  if (mail.kind === "sent")
+    return (
+      <p
+        data-member-sign-in-link-sent=""
+        style={{ ...hint, marginTop: 14 }}
+        role="status"
+      >
+        {rich("settings.members.signInLink.emailed", {
+          email: <Data>{mail.to}</Data>,
+        })}
+      </p>
+    );
   if (!mintedUrl && (!user.pendingSignIn || linkOut)) return null;
-  // Until the invites list loads, the button holds its place, disabled.
-  const disabled = pending || !invitesLoaded;
+  // One action at a time: a mint and a mail never both start here. Until the
+  // invites list loads, the buttons hold their place, disabled.
+  const busy = pending || mail.kind === "sending";
+  const disabled = busy || !invitesLoaded;
+
+  function send() {
+    if (busy || !mailTo) return;
+    setError(null);
+    setMail({ kind: "sending" });
+    apiFetch<MemberSignInLinkRes>(
+      "POST",
+      `/api/users/${encodeURIComponent(user.name)}/email/sign-in-link`,
+    )
+      .then((r) => setMail({ kind: "sent", to: r.sentTo }))
+      .catch((err) =>
+        setMail({
+          kind: "failed",
+          reason:
+            err instanceof ApiError
+              ? err.message
+              : t("settings.invites.createLinkFailed"),
+        }),
+      );
+  }
+  const reason = mail.kind === "failed" ? mail.reason : error;
 
   return (
     <div data-member-sign-in-link="" style={{ marginTop: 14 }}>
       {mintedUrl ? (
         <MintedUrlBox url={mintedUrl} sendTo={user.name} />
       ) : (
-        <button
-          data-member-sign-in-link-create=""
-          onClick={() => mint(user.id)}
-          disabled={disabled}
-          style={dialogSaveBtn}
+        // A phone stacks the buttons from the start, so the email button's
+        // address, which arrives later, never wraps it to a new line.
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            flexWrap: "wrap",
+            ...(isMobile && {
+              flexDirection: "column",
+              alignItems: "flex-start",
+            }),
+          }}
         >
-          {pending
-            ? t("settings.invites.creatingLink")
-            : t("settings.members.signInLink.create", { name: user.name })}
-        </button>
+          <button
+            data-member-sign-in-link-create=""
+            onClick={() => {
+              if (busy) return;
+              setMail({ kind: "idle" });
+              mint(user.id);
+            }}
+            disabled={disabled}
+            style={dialogSaveBtn}
+          >
+            {pending
+              ? t("settings.invites.creatingLink")
+              : t("settings.members.signInLink.create", { name: user.name })}
+          </button>
+          <button
+            data-member-sign-in-link-email=""
+            onClick={send}
+            disabled={disabled || !mailTo}
+            style={dialogSaveBtn}
+          >
+            {mail.kind === "sending"
+              ? t("settings.members.signInLink.emailing")
+              : mailTo
+                ? rich("settings.members.signInLink.email", {
+                    email: <Data onAccent>{mailTo}</Data>,
+                  })
+                : t("settings.members.signInLink.emailNoAddress")}
+          </button>
+        </div>
       )}
-      {error && (
+      {reason && (
         <p
           style={{ fontSize: 11, color: "var(--red-text)", margin: "6px 0 0" }}
         >
-          {error}
+          {reason}
         </p>
       )}
     </div>

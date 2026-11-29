@@ -45,7 +45,6 @@ import type {
   PinnedReq,
   ApiTokenListRes,
   ApiTokenWire,
-  MemberSignInLinkRes,
 } from "../../shared/contract-shapes.ts";
 import { type UserView, isFullUserView } from "../user-merge.ts";
 import {
@@ -1653,8 +1652,7 @@ type UserEditPanelProps = {
   // `part`: open this part of the new member instead of the current one.
   onCreated?: (id: string, part?: MemberPart) => void;
   // Create mode from an unknown-email card (task 3be8a01f part 4): the email
-  // field starts with this address, and Create mails it a sign-in link; the
-  // line under the field says so (task bf9d3b4c).
+  // field starts with this address. Create mails nothing (task 64653ac7).
   cardEmail?: string;
   // Parent (UserSettingsView) calls `closeRef.current(after?)` when it wants
   // to navigate away from the currently-edited user (switch selection, close
@@ -2309,8 +2307,9 @@ function UserEditPanel({
       });
       // The email is a second call, owners only: users.create stays free of
       // emails (agents reach it). The member never signed in, so no mail
-      // goes out. If it fails, the member exists: their email section opens
-      // with the address and the reason.
+      // goes out: the member opens on Sign-in, where the owner mails them a
+      // sign-in link (task 64653ac7). If the save fails, the member exists:
+      // their email section opens with the address and the reason.
       if (email) {
         try {
           await apiFetch(
@@ -2320,46 +2319,13 @@ function UserEditPanel({
           );
         } catch (err) {
           setMemberEmailNotice(r.user.name, {
-            kind: "unsaved",
             email,
             error:
               err instanceof ApiError ? err.message : t("common.saveFailed"),
           });
-          onCreated?.(r.user.id, "signIn");
-          return;
         }
-        // From an unknown-email card (part 4): mail the address a sign-in
-        // link. Their Sign-in part opens with the address the server mailed
-        // (task bf9d3b4c). If that is refused, the member and the email
-        // stay: the part opens with the reason, above the sign-in link button.
-        if (cardEmail) {
-          try {
-            const sent = await apiFetch<MemberSignInLinkRes>(
-              "POST",
-              `/api/users/${encodeURIComponent(r.user.name)}/email/sign-in-link`,
-            );
-            setMemberEmailNotice(r.user.name, {
-              kind: "mailed",
-              text: t("settings.members.newEmailMailed", {
-                email: sent?.sentTo || email,
-              }),
-            });
-            onCreated?.(r.user.id, "signIn");
-            return;
-          } catch (err) {
-            setMemberEmailNotice(r.user.name, {
-              kind: "notMailed",
-              error: t("settings.members.newEmailNotMailed", {
-                reason:
-                  err instanceof ApiError
-                    ? err.message
-                    : t("common.saveFailed"),
-              }),
-            });
-            onCreated?.(r.user.id, "signIn");
-            return;
-          }
-        }
+        onCreated?.(r.user.id, "signIn");
+        return;
       }
       onCreated?.(r.user.id);
     } catch (err) {
@@ -2420,14 +2386,9 @@ function UserEditPanel({
               data-new-member-email-shown=""
             >
               {normalizeEmail(newEmail)
-                ? rich(
-                    // From a card, Create also mails the address (task
-                    // bf9d3b4c), so the line says so before the click.
-                    cardEmail
-                      ? "settings.members.newEmailWillMail"
-                      : "settings.members.newEmailShown",
-                    { email: <Data>{normalizeEmail(newEmail)}</Data> },
-                  )
+                ? rich("settings.members.newEmailShown", {
+                    email: <Data>{normalizeEmail(newEmail)}</Data>,
+                  })
                 : "\u00a0"}
             </p>
           </>
@@ -2549,7 +2510,10 @@ function UserEditPanel({
     signIn: (
       <>
         {isOwner && !creating && !isMe && (
-          <PendingMemberSignInLink user={user} />
+          <PendingMemberSignInLink
+            user={user}
+            mailTo={email.dirty ? null : (email.saved?.email ?? null)}
+          />
         )}
         {isOwner && !creating && !isMe && (
           <MemberEmailField

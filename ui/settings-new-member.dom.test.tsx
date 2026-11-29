@@ -148,6 +148,12 @@ it("creates a member from the editor with only record fields, then leaves create
       invitesLoaded: true,
     }),
   );
+  await act(async () => {});
+  // No email was typed: the new member opens where they always did, not on
+  // Sign-in (task 64653ac7 opens Sign-in only after a saved email).
+  expect(
+    view.container.querySelector('[data-settings-part-body="signIn"]'),
+  ).toBeNull();
   await act(async () => {
     await openPart(view.container, "signIn");
   });
@@ -199,8 +205,8 @@ async function createPiaWith(
   return view;
 }
 
-it("creates the member, then saves the typed sign-in email by a second call", async () => {
-  await createPiaWith("  Pia@Example.COM ");
+it("creates the member, then saves the typed sign-in email by a second call, and opens their Sign-in part", async () => {
+  const view = await createPiaWith("  Pia@Example.COM ");
   const writes = calls.filter((c) => c.method !== "GET");
   expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual([
     "POST /api/users",
@@ -208,6 +214,21 @@ it("creates the member, then saves the typed sign-in email by a second call", as
   ]);
   expect(JSON.stringify(writes[0].body)).not.toContain("example.com");
   expect(writes[1].body).toEqual({ email: "pia@example.com" });
+  // Task 64653ac7: the Sign-in part is where the owner mails the link.
+  view.rerender(
+    settings({
+      users: new Map([
+        ["tester", selfUserRecord("en")],
+        ["pia", pia({ id: "u9" })],
+      ]),
+      invitesList: [],
+      invitesLoaded: true,
+    }),
+  );
+  await act(async () => {});
+  expect(
+    view.container.querySelector('[data-settings-part-body="signIn"]'),
+  ).not.toBeNull();
 });
 
 it("shows the address as it will be saved before Create, and none for a bad one", async () => {
@@ -226,8 +247,7 @@ it("shows the address as it will be saved before Create, and none for a bad one"
       ?.textContent ?? null;
   expect(shown()?.trim()).toBe("");
   fireEvent.change(field, { target: { value: "  Pia@Example.COM " } });
-  // Plain New member mails nothing, so the line says only how it is saved
-  // (the line from an unknown-email card: settings-new-member-from-card).
+  // Create mails nothing, so the line says only how it is saved.
   expect(shown()).toBe(
     en["settings.members.newEmailShown"].replace("{email}", "pia@example.com"),
   );

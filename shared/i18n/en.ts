@@ -678,6 +678,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.members.create": "Create member",
   "settings.members.neverSignedIn": "never signed in",
   "settings.members.signInLink.create": "Create sign-in link for {name}",
+  "settings.members.signInLink.email": "Email sign-in link to {email}",
+  "settings.members.signInLink.emailNoAddress": "Email sign-in link",
+  "settings.members.signInLink.emailing": "Sending…",
+  "settings.members.signInLink.emailed": "Sign-in link sent to {email}.",
   "settings.removedMembers.row": "Removed members ({count})",
   "settings.removedMembers.title": "Removed members",
   "settings.removedMembers.intro":
@@ -1206,12 +1210,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Could not load the email sign-in setting.",
   "settings.members.newEmailHint": "(optional)",
   "settings.members.newEmailShown": "Saved as {email}",
-  "settings.members.newEmailWillMail":
-    "Create member mails a sign-in link to {email}.",
-  "settings.members.newEmailMailed": "Sign-in link sent to {email}.",
   "settings.members.newEmailInvalid": "Enter one email address.",
-  "settings.members.newEmailNotMailed":
-    "The sign-in email was not sent. {reason} Create a sign-in link above instead.",
   "settings.memberEmail.title": "Sign-in email",
   "settings.memberEmail.placeholder": "name@example.com",
   "settings.memberEmail.hint": "Isomux sends sign-in links to this address.",

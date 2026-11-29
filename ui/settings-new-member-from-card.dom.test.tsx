@@ -2,12 +2,11 @@ import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 
 // Task 3be8a01f part 4: Create member on an unknown-email card opens the New
-// member form with only the email filled in. Create makes the member, saves
-// the email (a second call: users.create stays free of emails) and mails the
-// address a sign-in link (a third call). A refused mail leaves the member
-// and the saved email, and opens the member's Sign-in part with the reason.
-// Task bf9d3b4c: the form says before Create that it mails the address, and a
-// sent mail opens the Sign-in part with a success line that names it.
+// member form with only the email filled in. Create makes the member and
+// saves the email (a second call: users.create stays free of emails).
+// Task 64653ac7: Create mails nothing. The line under the field is the plain
+// New member one, and the new member opens on their Sign-in part, where the
+// owner mails the link with a button that names the address.
 setUpDomTestFile();
 
 const { act, fireEvent, render, within } =
@@ -16,17 +15,11 @@ const { createElement } = await import("react");
 const { UserSettingsView } = await import("./components/UserSettingsView.tsx");
 const { onLanguage, selfUserRecord } =
   await import("./test-support/language-fixture.tsx");
-const { setApiShim, ApiError } = await import("./api.ts");
+const { setApiShim } = await import("./api.ts");
 const { en } = await import("../shared/i18n/en.ts");
 
 const ADDRESS = "zq7stranger@unlisted.example";
 const calls: { method: string; path: string; body: unknown }[] = [];
-let refuseSend: InstanceType<typeof ApiError> | null = null;
-// The sign-in-link route's answer. The default names an address that differs
-// from the typed one, so a status line that names the field instead of what
-// the server says it mailed shows.
-const SENT_TO = "zq7stranger@relay.unlisted.example";
-let sendAnswer: object = { sentTo: SENT_TO };
 
 // A message with its {email} filled, as the UI renders it.
 const withEmail = (template: string, email: string) =>
@@ -34,8 +27,6 @@ const withEmail = (template: string, email: string) =>
 
 beforeEach(() => {
   calls.length = 0;
-  refuseSend = null;
-  sendAnswer = { sentTo: SENT_TO };
   setApiShim(async (method, path, body) => {
     calls.push({ method, path, body });
     if (path.startsWith("/api/memory"))
@@ -46,10 +37,8 @@ beforeEach(() => {
       if (method === "PUT") return { email: ADDRESS, confirmed: false };
       if (method === "GET") return { email: ADDRESS, confirmed: false };
     }
-    if (method === "POST" && path === "/api/users/Neo/email/sign-in-link") {
-      if (refuseSend) throw refuseSend;
-      return sendAnswer;
-    }
+    if (method === "POST" && path === "/api/users/Neo/email/sign-in-link")
+      return { sentTo: ADDRESS };
     return {};
   });
 });
@@ -123,101 +112,50 @@ const shownLine = (view: ReturnType<typeof render>) =>
   view.container.querySelector("[data-new-member-email-shown]")?.textContent ??
   null;
 
-it("before Create, the line under the email field says Create member mails that address a sign-in link", async () => {
+it("before Create, the line under the email field is the plain New member one: how the address is saved", async () => {
   const view = render(settings());
   await act(async () => {});
   expect(shownLine(view)).toBe(
-    withEmail(en["settings.members.newEmailWillMail"], ADDRESS),
+    withEmail(en["settings.members.newEmailShown"], ADDRESS),
   );
-  // The owner edits the address: the line names what Create will mail.
+  // The owner edits the address: the line follows it.
   const field = view.container.querySelector<HTMLInputElement>(
     "input[data-new-member-email]",
   )!;
   fireEvent.change(field, { target: { value: "  Other@Unlisted.EXAMPLE " } });
   expect(shownLine(view)).toBe(
-    withEmail(
-      en["settings.members.newEmailWillMail"],
-      "other@unlisted.example",
-    ),
+    withEmail(en["settings.members.newEmailShown"], "other@unlisted.example"),
   );
-  // No address, no mail: the line is blank.
   fireEvent.change(field, { target: { value: "" } });
   expect(shownLine(view)?.trim()).toBe("");
   expect(writes()).toEqual([]);
 });
 
-it("creates the member, saves the email, then mails the address a sign-in link", async () => {
-  await createNeo();
-  expect(writes()).toEqual([
-    "POST /api/users",
-    "PUT /api/users/Neo/email",
-    "POST /api/users/Neo/email/sign-in-link",
-  ]);
+it("Create makes the member and saves the email, and mails nothing", async () => {
+  const view = await createNeo();
+  expect(writes()).toEqual(["POST /api/users", "PUT /api/users/Neo/email"]);
   const created = calls.find((c) => c.method === "POST")!;
   expect(JSON.stringify(created.body)).not.toContain("zq7stranger");
   expect(created.body).toMatchObject({ name: "Neo", role: "member" });
+  await pushNeo(view);
+  expect(writes()).toEqual(["POST /api/users", "PUT /api/users/Neo/email"]);
 });
 
-it("a sent mail opens the member's Sign-in part with a success line naming the address the server mailed", async () => {
+it("the new member opens on their Sign-in part, with a button that mails the saved address and no line that says a mail went", async () => {
   const view = await createNeo();
   await pushNeo(view);
   expect(
     view.container.querySelector('[data-settings-part-body="signIn"]'),
   ).not.toBeNull();
-  const status = view.container.querySelector<HTMLElement>(
-    '[data-member-email] [role="status"]',
+  const email = view.container.querySelector<HTMLButtonElement>(
+    "button[data-member-sign-in-link-email]",
   );
-  expect(status?.textContent ?? null).toBe(
-    withEmail(en["settings.members.newEmailMailed"], SENT_TO),
-  );
-  // A success line, not the red error line.
-  expect(status?.style.color).not.toContain("--red-text");
-  expect(writes()).toEqual([
-    "POST /api/users",
-    "PUT /api/users/Neo/email",
-    "POST /api/users/Neo/email/sign-in-link",
-  ]);
-});
-
-it("an answer with no sentTo names the address the form saved", async () => {
-  sendAnswer = {};
-  const view = await createNeo();
-  await pushNeo(view);
+  expect(email?.textContent ?? "").toContain(ADDRESS);
+  expect(email?.disabled).toBe(false);
   expect(
-    view.container.querySelector('[data-member-email] [role="status"]')
-      ?.textContent ?? null,
-  ).toBe(withEmail(en["settings.members.newEmailMailed"], ADDRESS));
-});
-
-it("a refused mail opens the member's Sign-in part with the saved address and the reason", async () => {
-  refuseSend = new ApiError(
-    409,
-    "mail_not_set_up",
-    "Server reason for the test.",
-  );
-  const view = await createNeo();
-  expect(writes()).toEqual([
-    "POST /api/users",
-    "PUT /api/users/Neo/email",
-    "POST /api/users/Neo/email/sign-in-link",
-  ]);
-  await pushNeo(view);
+    view.container.querySelector('[data-member-email] [role="status"]'),
+  ).toBeNull();
   expect(
-    view.container.querySelector('[data-settings-part-body="signIn"]'),
-  ).not.toBeNull();
-  const box = view.container.querySelector<HTMLElement>("[data-member-email]");
-  expect(box?.querySelector<HTMLInputElement>("input")?.value).toBe(ADDRESS);
-  const status = box?.querySelector<HTMLElement>('[role="status"]');
-  expect(status?.textContent).toContain("Server reason for the test.");
-  expect(status?.style.color).toContain("--red-text");
-  // The address is saved: nothing more is written, and the member's sign-in
-  // link button is on the page.
-  expect(
-    view.container.querySelector("[data-member-sign-in-link]"),
-  ).not.toBeNull();
-  expect(writes()).toEqual([
-    "POST /api/users",
-    "PUT /api/users/Neo/email",
-    "POST /api/users/Neo/email/sign-in-link",
-  ]);
+    view.container.querySelector("[data-member-sign-in-link-sent]"),
+  ).toBeNull();
 });

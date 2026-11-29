@@ -615,6 +615,10 @@ export const zh: Catalog = {
   "settings.members.create": "创建成员",
   "settings.members.neverSignedIn": "从未登录",
   "settings.members.signInLink.create": "为 {name} 创建登录链接",
+  "settings.members.signInLink.email": "将登录链接发送到 {email}",
+  "settings.members.signInLink.emailNoAddress": "发送登录链接",
+  "settings.members.signInLink.emailing": "正在发送…",
+  "settings.members.signInLink.emailed": "登录链接已发送到 {email}。",
   "settings.removedMembers.row": "已移除的成员（{count}）",
   "settings.removedMembers.title": "已移除的成员",
   "settings.removedMembers.intro":
@@ -1091,11 +1095,7 @@ export const zh: Catalog = {
   "settings.emailSignIn.loadFailed": "无法加载邮箱登录设置。",
   "settings.members.newEmailHint": "（可选）",
   "settings.members.newEmailShown": "将保存为 {email}",
-  "settings.members.newEmailWillMail": "创建成员后会向 {email} 发送登录链接。",
-  "settings.members.newEmailMailed": "登录链接已发送到 {email}。",
   "settings.members.newEmailInvalid": "请输入一个邮箱地址。",
-  "settings.members.newEmailNotMailed":
-    "登录邮件未发送。{reason} 请在上方创建登录链接。",
   "settings.memberEmail.title": "登录邮箱",
   "settings.memberEmail.placeholder": "name@example.com",
   "settings.memberEmail.hint": "Isomux 会把登录链接发送到这个地址。",
