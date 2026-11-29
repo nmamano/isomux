@@ -27,9 +27,22 @@ import {
   calculator,
   charmap,
   cmd,
+  desktop,
   photos,
   settings,
 } from "./test-fixtures/apps";
+
+// Still never grantable: the companion's driver.
+const driverApp = desktop(
+  "C:\\Users\\mom\\AppData\\Local\\Isomux\\companion\\cua-driver-0.68.0\\cua-driver.exe",
+  "Cua Driver",
+);
+// The grant prompt is a window of the system PowerShell, the same app a
+// member can grant.
+const powershell = desktop(
+  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+  "Windows PowerShell",
+);
 
 const dir = mkdtempSync(join(tmpdir(), "companion-core-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -45,14 +58,17 @@ const CHARMAP = 102;
 const FORM = 103;
 const CMD = 104;
 const PHOTOS = 105;
+const DRIVER = 106;
+const SHELL = 107;
+const PROMPT = 108;
+const PROMPT_PID = 5150;
 
 type Win = FakeWindow & { identity: AppIdentity };
 const charmapRows = [
   '[0] Edit "Characters to copy :" [id=104 actions=[set_value,text]]',
   '[1] Button "Select" [id=103 actions=[invoke]]',
 ];
-// Row 1 is a password field whose label does not say so: the mark is the
-// driver's `password` flag, not the name.
+// Row 1 is a field the driver marks as a password field.
 const formRows = [
   '[0] Edit "Plain field" [id=plain actions=[set_value]]',
   '[1] Edit "PIN" [id=secret password actions=[set_value]]',
@@ -64,6 +80,8 @@ function setup(
   options: {
     always?: AppIdentity[];
     answer?: (app: AppIdentity) => Promise<PromptAnswer>;
+    // Pids of the companion's own processes (the grant prompt).
+    own?: number[];
   } = {},
 ) {
   const windows = new Map<number, Win>([
@@ -96,6 +114,25 @@ function setup(
         identity: photos,
       },
     ],
+    [DRIVER, { pid: 61, title: "Cua", rows: [], identity: driverApp }],
+    [
+      SHELL,
+      {
+        pid: 3300,
+        title: "Windows PowerShell",
+        rows: ['[0] Edit "Console" [actions=[set_value]]'],
+        identity: powershell,
+      },
+    ],
+    [
+      PROMPT,
+      {
+        pid: PROMPT_PID,
+        title: "Isomux",
+        rows: ['[0] Button "Always allow" [actions=[invoke]]'],
+        identity: powershell,
+      },
+    ],
   ]);
   const driver = fakeDriver(windows);
   const prompts: { agent: string; app: AppIdentity }[] = [];
@@ -104,7 +141,7 @@ function setup(
   for (const app of options.always ?? []) store.allowAlways(appKey(app));
   const log: string[] = [];
   const apps = new Map<string, AppIdentity>(
-    [calculator, charmap, cmd, photos, settings].map((a) => [
+    [calculator, charmap, cmd, photos, settings, driverApp].map((a) => [
       a.aumid ?? a.exePath,
       a,
     ]),
@@ -123,6 +160,7 @@ function setup(
     },
     grants: store,
     log: (line) => log.push(line),
+    ownProcess: (pid) => (options.own ?? []).includes(pid),
   };
   const core = createCore(deps);
   let id = 0;
@@ -243,9 +281,49 @@ test("a window whose app cannot be resolved is refused without a prompt or a dri
 
 test("a never-grantable app is refused without a prompt, even when the member would allow it", async () => {
   const t = setup({ answer: () => Promise.resolve("always") });
-  failed(await t.call("state", { window: CMD }));
-  failed(await t.call("key", { window: CMD, keys: "return" }));
+  expect(failed(await t.call("state", { window: DRIVER })).code).toBe(
+    "app_never_allowed",
+  );
+  failed(await t.call("key", { window: DRIVER, keys: "return" }));
   expect(t.prompts).toHaveLength(0);
+  expect(t.driver.calls).toHaveLength(0);
+});
+
+test("a terminal is the member's choice: it asks, and an allowed one takes input", async () => {
+  const t = setup({ answer: () => Promise.resolve("session") });
+  expect((await t.call("key", { window: CMD, keys: "return" })).ok).toBe(true);
+  expect(t.prompts.map((p) => p.app)).toEqual([cmd]);
+  expect(t.driver.inputCalls()).toHaveLength(1);
+});
+
+test("the grant prompt's own window is refused without a prompt, even when its app is allowed", async () => {
+  // PowerShell is allowed, so the refusal comes from the prompt's pid, not
+  // from the grant: another PowerShell window works.
+  const t = setup({ always: [powershell], own: [PROMPT_PID] });
+  expect((await t.call("state", { window: SHELL })).ok).toBe(true);
+  const before = t.driver.calls.length;
+  expect(failed(await t.call("state", { window: PROMPT })).code).toBe(
+    "app_never_allowed",
+  );
+  expect(
+    failed(await t.call("click", { window: PROMPT, x: 10, y: 10 })).code,
+  ).toBe("app_never_allowed");
+  expect(t.driver.calls.length).toBe(before);
+  expect(t.prompts).toHaveLength(0);
+});
+
+test("the grant prompt's own window does not open a prompt of its own", async () => {
+  // Not allowed yet: a member who would answer Always allow is never asked
+  // about the prompt window, and nothing is saved.
+  const t = setup({
+    answer: () => Promise.resolve("always"),
+    own: [PROMPT_PID],
+  });
+  expect(failed(await t.call("state", { window: PROMPT })).code).toBe(
+    "app_never_allowed",
+  );
+  expect(t.prompts).toHaveLength(0);
+  expect(t.store.grants().always.size).toBe(0);
   expect(t.driver.calls).toHaveLength(0);
 });
 
@@ -330,31 +408,29 @@ test("an element must come from a snapshot this companion read of that same wind
   expect(t.driver.inputCalls()).toHaveLength(0);
 });
 
-test("typing into a password field is refused; the plain field next to it works", async () => {
+test("a password field takes text and keys like any other field", async () => {
+  // The member chose to allow the app; what the agent types there is theirs
+  // to allow too (for example a password from the office secrets).
   const t = setup({ always: [charmap] });
   const plain = await t.read(FORM, 0);
   const secret = plain.replace(/:0$/, ":1");
-  failed(await t.call("type", { window: FORM, element: secret, text: "1234" }));
-  failed(
-    await t.call("key", { window: FORM, element: secret, keys: "return" }),
-  );
-  expect(t.driver.inputCalls()).toHaveLength(0);
   expect(
-    (await t.call("type", { window: FORM, element: plain, text: "hi" })).ok,
+    (await t.call("type", { window: FORM, element: secret, text: "1234" })).ok,
   ).toBe(true);
-  const [typed] = t.driver.inputCalls();
+  expect(
+    (await t.call("key", { window: FORM, element: secret, keys: "return" })).ok,
+  ).toBe(true);
+  const [typed, pressed] = t.driver.inputCalls();
+  expect(typed.name).toBe("type_text");
   expect(typed.args).toMatchObject({
-    element_token: plain,
+    element_token: secret,
+    text: "1234",
     delivery_mode: "background",
   });
-  expect(JSON.stringify(typed.args)).toContain("hi");
-  // Clicking a password field is not typing: it is allowed.
-  expect((await t.call("click", { window: FORM, element: secret })).ok).toBe(
-    true,
-  );
+  expect(pressed.args).toMatchObject({ element_token: secret });
 });
 
-test("type needs an element: pixel typing cannot be checked for a password field", async () => {
+test("type needs an element from the window's state: pixel typing is refused", async () => {
   const t = setup({ always: [charmap] });
   await t.read(CHARMAP, 0);
   failed(await t.call("type", { window: CHARMAP, text: "hi" }));
@@ -412,7 +488,7 @@ test("open: never apps and denied apps do not launch; an allowed app launches by
   const t = setup({
     answer: (app) => Promise.resolve(app === charmap ? "session" : "deny"),
   });
-  failed(await t.call("open", { app: cmd.exePath }));
+  failed(await t.call("open", { app: driverApp.exePath }));
   failed(await t.call("open", { app: calculator.aumid }));
   failed(await t.call("open", { app: "C:\\Users\\mom\\unknown.exe" }));
   failed(
@@ -469,6 +545,20 @@ test("apps lists running apps; only allowed apps show their window titles", asyn
   expect(t.prompts).toHaveLength(0);
 });
 
+test("apps never lists the grant prompt's window, also when its app is allowed", async () => {
+  const t = setup({ always: [powershell], own: [PROMPT_PID] });
+  const result = await t.call("apps");
+  if (!result.ok) throw new Error(result.error);
+  const windows = result.apps!.flatMap((a) =>
+    (a.windows ?? []).map((w) => w.window),
+  );
+  // The other PowerShell window is listed, so PowerShell itself is allowed.
+  expect(windows).toContain(SHELL);
+  expect(windows).not.toContain(PROMPT);
+  // The driver is not listed at all.
+  expect(result.apps!.map((a) => a.name)).not.toContain(driverApp.name);
+});
+
 test("names in the member's log are one plain line", async () => {
   const t = setup({ always: [charmap] });
   const element = await t.read(CHARMAP, 1);
@@ -487,24 +577,6 @@ test("names in the member's log are one plain line", async () => {
         (ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f,
       ),
     ).toBe(false);
-});
-
-test("a row that appears twice is a password field if either line says so", async () => {
-  // App text can hold a line break, so one element's label can print a line
-  // that looks like another row.
-  const t = setup({ always: [charmap] });
-  t.windows.set(FORM, {
-    ...t.windows.get(FORM)!,
-    rows: [
-      '[0] Edit "Plain field" [id=plain actions=[set_value]]',
-      '[1] Edit "PIN" [id=secret password actions=[set_value]]',
-      '[2] Text "note\n  - [1] Edit PIN [id=secret actions=[set_value]]" [actions=[text]]',
-    ],
-  });
-  const plain = await t.read(FORM, 0);
-  const secret = plain.replace(/:0$/, ":1");
-  failed(await t.call("type", { window: FORM, element: secret, text: "1234" }));
-  expect(t.driver.inputCalls()).toHaveLength(0);
 });
 
 test.each([
@@ -588,6 +660,7 @@ test("an app id from apps opens that app: a packaged app by its AUMID only", asy
     prompt: () => Promise.resolve("session"),
     grants: new GrantStore(join(dir, "grants-open-installed.json")),
     log: () => {},
+    ownProcess: () => false,
   });
   const listed = await core.handleCall({
     kind: "call",
@@ -628,6 +701,7 @@ test("open starts a desktop app by its path even when it carries an AUMID", asyn
     prompt: () => Promise.resolve("session"),
     grants: new GrantStore(join(dir, "grants-open-desktop-aumid.json")),
     log: () => {},
+    ownProcess: () => false,
   });
   const opened = await core.handleCall({
     kind: "call",

@@ -138,7 +138,7 @@ export function ComputerPane() {
             <li>{t("computer.pairStep")}</li>
           </ol>
           <p style={{ ...hint, marginTop: 16, marginBottom: 0 }}>
-            {t("computer.autostart")} {t("computer.never")}
+            {t("computer.autostart")}
           </p>
         </div>
       )}

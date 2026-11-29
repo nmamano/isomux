@@ -1,6 +1,7 @@
 // The grant rule: one rule for every app, keyed on the window's own app
-// (AUMID for packaged apps, the exe full path otherwise), with a never list
-// that no grant reaches.
+// (AUMID for packaged apps, the exe full path otherwise). Only the companion
+// and its driver are on the never list; every other app is the member's
+// choice, and the prompt warns for apps that reach the whole computer.
 import { test, expect, afterAll } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import {
   GrantStore,
   appKey,
   decide,
+  reachesWholeComputer,
   type AppIdentity,
   type Grants,
 } from "./grants";
@@ -21,6 +23,25 @@ import {
   photos,
   settings,
 } from "./test-fixtures/apps";
+
+const terminal = packaged(
+  "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+  "Terminal",
+  "C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_1.21_x64__8wekyb3d8bbwe\\WindowsTerminal.exe",
+);
+const startMenu = packaged(
+  "Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy!App",
+  "Start",
+  "C:\\Windows\\SystemApps\\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\\StartMenuExperienceHost.exe",
+);
+const search = packaged(
+  "MicrosoftWindows.Client.CBS_cw5n1h2txyewy!CortanaUI",
+  "Search",
+  "C:\\Windows\\SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe",
+);
+const vscode = desktop(
+  "C:\\Users\\mom\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+);
 
 const dir = mkdtempSync(join(tmpdir(), "companion-grants-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -36,7 +57,7 @@ test("calculator and settings share one process but not one grant", () => {
     always: new Set(),
   };
   expect(decide(calculator, grants, NEVER_LIST)).toBe("allowed");
-  expect(decide(settings, grants, NEVER_LIST)).toBe("never");
+  expect(decide(settings, grants, NEVER_LIST)).toBe("ask");
   // An ordinary packaged app on the same host process is not reached either.
   expect(decide(photos, grants, NEVER_LIST)).toBe("ask");
 });
@@ -75,10 +96,10 @@ test("an app with no grant asks; session and always grants allow", () => {
   ).toBe("allowed");
 });
 
-// One row per class of the agreed never list. Each is matched by the field
-// the class can be told by: shells and tools by exe name (wherever they are),
-// packaged system apps by AUMID (their exe is a shared host).
-const neverRows: [string, AppIdentity][] = [
+// Every class that used to be on the never list: the member decides now.
+// Shells and tools are told by exe name, packaged system apps by AUMID (their
+// exe is a shared host), so each row keeps the field the old list matched.
+const formerlyNever: [string, AppIdentity][] = [
   ["cmd", desktop("C:\\Windows\\System32\\cmd.exe")],
   [
     "powershell",
@@ -87,22 +108,33 @@ const neverRows: [string, AppIdentity][] = [
   ["pwsh", desktop("C:\\Program Files\\PowerShell\\7\\pwsh.exe")],
   ["conhost", desktop("C:\\Windows\\System32\\conhost.exe")],
   ["wsl", desktop("C:\\Windows\\System32\\wsl.exe")],
-  [
-    "terminal",
-    packaged(
-      "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
-      "Terminal",
-      "C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_1.21_x64__8wekyb3d8bbwe\\WindowsTerminal.exe",
-    ),
-  ],
+  ["terminal", terminal],
+  ["python", desktop("C:\\Python312\\python3.12.exe")],
   ["explorer", desktop("C:\\Windows\\explorer.exe")],
   ["settings", settings],
   ["task manager", desktop("C:\\Windows\\System32\\Taskmgr.exe")],
   ["regedit", desktop("C:\\Windows\\regedit.exe")],
   ["mmc", desktop("C:\\Windows\\System32\\mmc.exe")],
   ["msiexec", desktop("C:\\Windows\\System32\\msiexec.exe")],
+  ["setup", desktop("C:\\Users\\mom\\Downloads\\setup-photoshop.exe")],
+  [
+    "app installer",
+    packaged(
+      "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe!App",
+      "App Installer",
+    ),
+  ],
   ["uac consent", desktop("C:\\Windows\\System32\\consent.exe")],
   ["credential ui", desktop("C:\\Windows\\System32\\CredentialUIBroker.exe")],
+  [
+    "windows security",
+    packaged(
+      "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI",
+      "Windows Security",
+    ),
+  ],
+  ["start", startMenu],
+  ["search", search],
   [
     "chrome",
     desktop("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"),
@@ -114,12 +146,7 @@ const neverRows: [string, AppIdentity][] = [
     ),
   ],
   ["firefox", desktop("C:\\Program Files\\Mozilla Firefox\\firefox.exe")],
-  [
-    "vs code",
-    desktop(
-      "C:\\Users\\mom\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
-    ),
-  ],
+  ["vs code", vscode],
   ["mshta", desktop("C:\\Windows\\System32\\mshta.exe")],
   ["wscript", desktop("C:\\Windows\\System32\\wscript.exe")],
   ["rundll32", desktop("C:\\Windows\\System32\\rundll32.exe")],
@@ -133,6 +160,29 @@ const neverRows: [string, AppIdentity][] = [
     "1password",
     desktop("C:\\Users\\mom\\AppData\\Local\\1Password\\app\\8\\1Password.exe"),
   ],
+];
+
+test.each(formerlyNever)(
+  "grantable: %s asks first, then a grant allows it",
+  (_label, app) => {
+    expect(decide(app, none, NEVER_LIST)).toBe("ask");
+    expect(
+      decide(
+        app,
+        { session: new Set([appKey(app)]), always: new Set() },
+        NEVER_LIST,
+      ),
+    ).toBe("allowed");
+  },
+);
+
+// The companion and its driver stay out of reach: an agent that could click
+// the companion would press Always allow on its own prompt.
+const neverRows: [string, AppIdentity][] = [
+  [
+    "the companion, wherever it is",
+    desktop("C:\\Users\\mom\\Downloads\\isomux-companion.exe"),
+  ],
   [
     "cua driver",
     desktop(
@@ -144,6 +194,10 @@ const neverRows: [string, AppIdentity][] = [
     desktop(
       "C:\\Users\\mom\\AppData\\Local\\Isomux\\companion\\cua-driver-0.68.0\\cua-driver-uia.exe",
     ),
+  ],
+  [
+    "cua cursor theme",
+    desktop("C:\\Users\\mom\\AppData\\Local\\Temp\\cua-cursor-theme.exe"),
   ],
 ];
 
@@ -157,9 +211,86 @@ test.each(neverRows)("never: %s, even with a saved grant", (_label, app) => {
   expect(decide(app, both, NEVER_LIST)).toBe("never");
 });
 
-test("the never list matches a packaged app's AUMID in any case", () => {
-  const upper = packaged(settings.aumid!.toUpperCase(), "Settings");
-  expect(decide(upper, none, NEVER_LIST)).toBe("never");
+// The prompt adds one warning line for these: a grant on them reaches
+// everything else on the computer (they run commands or open any file).
+const wholeRows: [string, AppIdentity, boolean][] = [
+  ["cmd", desktop("C:\\Windows\\System32\\cmd.exe"), true],
+  [
+    "powershell",
+    desktop("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"),
+    true,
+  ],
+  ["pwsh", desktop("C:\\Program Files\\PowerShell\\7\\pwsh.exe"), true],
+  ["conhost", desktop("C:\\Windows\\System32\\conhost.exe"), true],
+  ["wsl", desktop("C:\\Windows\\System32\\wsl.exe"), true],
+  ["terminal (packaged)", terminal, true],
+  [
+    "terminal, by its exe",
+    desktop("C:\\Users\\mom\\Apps\\terminal\\WindowsTerminal.exe"),
+    true,
+  ],
+  ["python, by name prefix", desktop("C:\\Python312\\python3.12.exe"), true],
+  ["mshta", desktop("C:\\Windows\\System32\\mshta.exe"), true],
+  ["wscript", desktop("C:\\Windows\\System32\\wscript.exe"), true],
+  ["rundll32", desktop("C:\\Windows\\System32\\rundll32.exe"), true],
+  ["explorer", desktop("C:\\Windows\\explorer.exe"), true],
+  ["task manager", desktop("C:\\Windows\\System32\\Taskmgr.exe"), true],
+  ["regedit", desktop("C:\\Windows\\regedit.exe"), true],
+  ["mmc", desktop("C:\\Windows\\System32\\mmc.exe"), true],
+  ["vs code", vscode, true],
+  ["remote desktop", desktop("C:\\Windows\\System32\\mstsc.exe"), true],
+  ["quick assist", desktop("C:\\Windows\\System32\\quickassist.exe"), true],
+  ["anydesk", desktop("C:\\Program Files (x86)\\AnyDesk\\AnyDesk.exe"), true],
+  ["start", startMenu, true],
+  ["search", search, true],
+  // Start and Search told by AUMID alone, on a host exe the list cannot name.
+  ["start, by its AUMID", packaged(startMenu.aumid!, "Start"), true],
+  ["search, by its AUMID", packaged(search.aumid!, "Search"), true],
+  ["uac consent", desktop("C:\\Windows\\System32\\consent.exe"), true],
+  [
+    "chrome",
+    desktop("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"),
+    false,
+  ],
+  [
+    "edge",
+    desktop(
+      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    ),
+    false,
+  ],
+  ["settings", settings, false],
+  ["msiexec", desktop("C:\\Windows\\System32\\msiexec.exe"), false],
+  [
+    "keepass",
+    desktop("C:\\Program Files\\KeePass Password Safe 2\\KeePass.exe"),
+    false,
+  ],
+  ["calculator", calculator, false],
+  ["character map", charmap, false],
+  ["photos", photos, false],
+];
+
+test.each(wholeRows)(
+  "reaches the whole computer, or not: %s",
+  (_label, app, whole) => {
+    expect(reachesWholeComputer(app)).toBe(whole);
+  },
+);
+
+test("the whole-computer match reads an AUMID in any case, also one a desktop window sets", () => {
+  // Reading any AUMID only adds the warning: a desktop program that claims
+  // Terminal's AUMID gets the line, never loses it.
+  expect(
+    reachesWholeComputer(packaged(terminal.aumid!.toUpperCase(), "Terminal")),
+  ).toBe(true);
+  expect(
+    reachesWholeComputer({
+      ...desktop("C:\\Users\\mom\\x.exe"),
+      aumid: terminal.aumid,
+    }),
+  ).toBe(true);
+  expect(reachesWholeComputer(desktop("C:\\Users\\mom\\x.exe"))).toBe(false);
 });
 
 test("the companion's own folder is never grantable, whatever the exe is called", () => {
@@ -262,17 +393,4 @@ test("a window's own AUMID keys a grant only for a packaged app; a desktop app k
     "C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2_x64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe",
   );
   expect(appKey(v1)).toBe(appKey(v2));
-  // The never list still reads a desktop window's AUMID: claiming Settings'
-  // AUMID makes a window never grantable, not grantable.
-  const claimsSettings = {
-    ...desktop("C:\\Users\\mom\\x.exe"),
-    aumid: settings.aumid,
-  };
-  expect(
-    decide(
-      claimsSettings,
-      { session: new Set(), always: new Set() },
-      NEVER_LIST,
-    ),
-  ).toBe("never");
 });

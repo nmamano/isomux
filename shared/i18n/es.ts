@@ -175,8 +175,6 @@ export const es: Catalog = {
     "Crea una clave de vinculación abajo y pégala en la ventana del acompañante.",
   "computer.autostart":
     "El acompañante se inicia cada vez que inicias sesión en Windows. Cierra su ventana para detenerlo.",
-  "computer.never":
-    "Los agentes no pueden usar navegadores, terminales, Configuración, instaladores ni gestores de contraseñas.",
   "computer.connection": "Ordenadores",
   "computer.none": "No hay ningún ordenador vinculado.",
   "computer.generate": "Crear clave de vinculación",

@@ -4,14 +4,15 @@
 // text is fixed.
 import type { ComputerAgent } from "../shared/computer-protocol";
 import { plainLine, type PromptAnswer } from "./core";
-import type { AppIdentity } from "./grants";
+import { reachesWholeComputer, type AppIdentity } from "./grants";
 import { POWERSHELL } from "./windows-system";
 
 export const PROMPT_TIMEOUT_MS = 60_000;
 
 // A WinForms dialog with three named buttons. It reads the names from
 // $env:ISOMUX_AGENT and $env:ISOMUX_APP as data; nothing is interpolated
-// into this text. Closing it, or no click, is Deny.
+// into this text. $env:ISOMUX_WHOLE = '1' adds the whole-computer line.
+// Closing it, or no click, is Deny.
 export const WINDOWS_PROMPT_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -44,6 +45,15 @@ $hint.UseMnemonic = $false
 $hint.MaximumSize = New-Object System.Drawing.Size(460, 0)
 $hint.Text = 'The agent can read this app''s windows, and click and type in them.'
 $panel.Controls.Add($hint)
+if ($env:ISOMUX_WHOLE -eq '1') {
+  $whole = New-Object System.Windows.Forms.Label
+  $whole.AutoSize = $true
+  $whole.UseMnemonic = $false
+  $whole.MaximumSize = New-Object System.Drawing.Size(460, 0)
+  $whole.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+  $whole.Text = 'With this app, the agent can also use every other app and file on this computer.'
+  $panel.Controls.Add($whole)
+}
 $buttons = New-Object System.Windows.Forms.FlowLayoutPanel
 $buttons.AutoSize = $true
 function Add-Answer($text, $value) {
@@ -91,6 +101,8 @@ export function createPrompt(options: {
   // Tests only: the command that shows the prompt; it reads ISOMUX_AGENT and
   // ISOMUX_APP and prints session, always or deny.
   command?: string[];
+  // Holds the pid of each prompt while it shows (CoreDeps.ownProcess).
+  pids?: Set<number>;
 }): (agent: ComputerAgent, app: AppIdentity) => Promise<PromptAnswer> {
   const command =
     options.command ??
@@ -99,6 +111,7 @@ export function createPrompt(options: {
   return async (agent, app) => {
     // No way to ask on this computer: nobody can allow it.
     if (!command) return "deny";
+    let pid: number | undefined;
     try {
       const child = Bun.spawn(command, {
         stdin: "ignore",
@@ -110,8 +123,14 @@ export function createPrompt(options: {
           // of view.
           ISOMUX_AGENT: plainLine(agent.name),
           ISOMUX_APP: plainLine(app.name || app.exeName),
+          // Always set, so the companion's own environment never decides.
+          ISOMUX_WHOLE: reachesWholeComputer(app) ? "1" : "",
         },
       });
+      // Before any await: the prompt is the companion's own window from
+      // the moment it can show.
+      pid = child.pid;
+      options.pids?.add(pid);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = new Promise<"timeout">((resolve) => {
         timer = setTimeout(() => resolve("timeout"), timeoutMs);
@@ -132,6 +151,8 @@ export function createPrompt(options: {
       return ANSWERS.includes(answer) ? answer : "deny";
     } catch {
       return "deny";
+    } finally {
+      if (pid !== undefined) options.pids?.delete(pid);
     }
   };
 }

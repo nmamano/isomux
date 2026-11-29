@@ -1,7 +1,7 @@
 // One office call -> checks -> at most one Cua Driver tool call. Every check
 // lives here: field validation (only the fixed fields of the action), the
 // window's own app (resolved by the companion, never taken from the office),
-// the grant decision and prompt, the password rule, and the driver args.
+// the grant decision and prompt, and the driver args.
 import {
   COMPUTER_ACTION_FIELDS,
   COMPUTER_ACTIONS,
@@ -16,7 +16,7 @@ import {
   neverGrantable,
   type AppIdentity,
   type GrantStore,
-  type NeverList,
+  type AppList,
 } from "./grants";
 import type { ToolResult } from "./mcp";
 
@@ -43,7 +43,10 @@ export interface CoreDeps {
   prompt(agent: ComputerCall["agent"], app: AppIdentity): Promise<PromptAnswer>;
   grants: Pick<GrantStore, "grants" | "allowForSession" | "allowAlways">;
   // Defaults to NEVER_LIST.
-  never?: NeverList;
+  never?: AppList;
+  // True for a process of the companion itself (the grant prompt): its
+  // windows are never usable and never listed.
+  ownProcess(pid: number): boolean;
   log(line: string): void;
 }
 
@@ -53,8 +56,8 @@ export interface Core {
 
 // Keys the agent may press: named keys, and chords of Ctrl, Alt or Shift
 // with one key. A key that types a character (a letter, a digit, Shift with
-// one) is not a key press: text goes through `type`, which the password
-// rule checks. No Win key: it reaches the shell, not the window. No paste
+// one) is not a key press: text goes through `type`. No Win key: it
+// reaches the shell, not the window. No paste
 // (Ctrl+V; Shift+Insert is not a named key): it puts the member's clipboard
 // in a field the agent can then read.
 const NAMED_KEYS = new Set([
@@ -109,23 +112,14 @@ const DRIVER_TEXT_MAX = 2000;
 const SNAPSHOTS_KEPT = 64;
 const ELEMENT = /^(s[0-9a-f]{8}):(\d{1,6})$/;
 
-type Snapshot = { window: number; rows: Map<number, { password: boolean }> };
+type Snapshot = { window: number; rows: Set<number> };
 
-// The rows of a get_window_state markdown tree: "[N] Role ..." lines. A row
-// that says password anywhere counts as a password field (the driver marks
-// one with a `password` flag; a field merely labelled so is refused too,
-// which is the safe side). App text can hold a line break and print a line
-// that looks like another row, so an index on two lines is a password field
-// if either says so.
+// The row indexes of a get_window_state markdown tree: "[N] Role ..." lines.
 function parseRows(tree: string): Snapshot["rows"] {
-  const rows: Snapshot["rows"] = new Map();
+  const rows: Snapshot["rows"] = new Set();
   for (const line of tree.split("\n")) {
     const m = /^\s*(?:-\s*)?\[(\d+)\]\s/.exec(line);
-    if (!m) continue;
-    const index = Number(m[1]);
-    const password =
-      /\bpassword\b/i.test(line) || rows.get(index)?.password === true;
-    rows.set(index, { password });
+    if (m) rows.add(Number(m[1]));
   }
   return rows;
 }
@@ -222,22 +216,29 @@ export function createCore(given: CoreDeps): Core {
         "window_unavailable",
         "That window is gone or its app cannot be identified.",
       );
+    // The grant prompt is the companion's own window: no grant reaches it,
+    // also when its app (PowerShell) is allowed.
+    if (deps.ownProcess(resolved!.pid))
+      refuse(
+        "app_never_allowed",
+        "Agents can never use this window: it is an Isomux prompt for the member.",
+      );
     await authorize(agent, resolved!.identity);
     return { window: w, ...resolved! };
   }
 
   // An element id must come from a snapshot this companion read of the same
   // window.
-  function element(window: number, value: unknown) {
+  function element(window: number, value: unknown): string {
     const m = typeof value === "string" ? ELEMENT.exec(value) : null;
     const snapshot = m ? snapshots.get(m[1]) : undefined;
-    const row = snapshot?.rows.get(Number(m?.[2]));
-    if (!m || !snapshot || snapshot.window !== window || !row)
+    const known = snapshot?.rows.has(Number(m?.[2]));
+    if (!m || !snapshot || snapshot.window !== window || !known)
       refuse(
         "element_unknown",
         "That element is not from the last state of this window. Read the window again.",
       );
-    return { token: value as string, password: row!.password };
+    return value as string;
   }
 
   const point = (args: Record<string, unknown>) => {
@@ -286,7 +287,7 @@ export function createCore(given: CoreDeps): Core {
       } catch {
         resolved = null;
       }
-      if (!resolved) continue;
+      if (!resolved || deps.ownProcess(resolved.pid)) continue;
       const identity = resolved.identity;
       if (neverGrantable(identity, never)) continue;
       const key = appKey(identity);
@@ -436,7 +437,7 @@ export function createCore(given: CoreDeps): Core {
           refuse("bad_field", "double must be true or false.");
         const target =
           args.element !== undefined
-            ? { element_token: element(t.window, args.element).token }
+            ? { element_token: element(t.window, args.element) }
             : p!;
         deps.log(`${agent.name} clicks in ${name}`);
         return input("click", {
@@ -457,18 +458,13 @@ export function createCore(given: CoreDeps): Core {
         if (args.element === undefined)
           refuse(
             "element_required",
-            "Typing needs an element from the window's state, so the companion can tell a password field.",
+            "Typing needs an element from the window's state: the text goes into that element.",
           );
-        const e = element(t.window, args.element);
-        if (e.password)
-          refuse(
-            "password_field",
-            "Agents cannot type into password fields. Ask the member to type it.",
-          );
+        const token = element(t.window, args.element);
         deps.log(`${agent.name} types in ${name}`);
         return input("type_text", {
           ...base,
-          element_token: e.token,
+          element_token: token,
           text: args.text,
         });
       }
@@ -479,16 +475,10 @@ export function createCore(given: CoreDeps): Core {
             "bad_keys",
             "keys must be a named key (return, tab, escape, space, delete, arrows, home, end, pageup, pagedown, f1-f12), optionally with ctrl, alt or shift, or ctrl/alt with a letter or digit.",
           );
-        let token: string | undefined;
-        if (args.element !== undefined) {
-          const e = element(t.window, args.element);
-          if (e.password)
-            refuse(
-              "password_field",
-              "Agents cannot type into password fields. Ask the member to type it.",
-            );
-          token = e.token;
-        }
+        const token =
+          args.element !== undefined
+            ? element(t.window, args.element)
+            : undefined;
         deps.log(`${agent.name} presses ${String(args.keys)} in ${name}`);
         return input("press_key", {
           ...base,
@@ -513,7 +503,7 @@ export function createCore(given: CoreDeps): Core {
           refuse("bad_target", "Give element or x and y, not both.");
         const where =
           args.element !== undefined
-            ? { element_token: element(t.window, args.element).token }
+            ? { element_token: element(t.window, args.element) }
             : (p ?? {});
         deps.log(`${agent.name} scrolls in ${name}`);
         return input("scroll", {

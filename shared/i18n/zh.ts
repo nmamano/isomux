@@ -160,7 +160,6 @@ export const zh: Catalog = {
   "computer.pairStep": "在下方创建配对密钥，然后把它粘贴到伴侣程序的窗口中。",
   "computer.autostart":
     "每次登录 Windows 时，伴侣程序都会启动。关闭它的窗口即可停止。",
-  "computer.never": "智能体无法使用浏览器、终端、设置、安装程序或密码管理器。",
   "computer.connection": "电脑",
   "computer.none": "尚未配对任何电脑。",
   "computer.generate": "创建配对密钥",

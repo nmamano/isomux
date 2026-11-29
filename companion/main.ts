@@ -240,12 +240,16 @@ async function main(): Promise<void> {
     listWindows,
     listApps: installed,
   });
+  const promptPids = new Set<number>();
   const core: Core = createCore({
     driver,
     resolveWindow: (id) => resolver.resolveWindow(id),
     resolveApp,
     prompt: (() => {
-      const ask = createPrompt({ platform: process.platform });
+      const ask = createPrompt({
+        platform: process.platform,
+        pids: promptPids,
+      });
       return (agent, app) =>
         ask(agent, {
           ...app,
@@ -254,6 +258,7 @@ async function main(): Promise<void> {
     })(),
     grants,
     never: { ...NEVER_LIST, pathPrefixes: [home] },
+    ownProcess: (pid) => promptPids.has(pid),
     log,
   });
 

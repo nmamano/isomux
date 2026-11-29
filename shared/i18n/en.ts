@@ -183,8 +183,6 @@ export const en = {
     "Create a pairing key below and paste it into the companion window.",
   "computer.autostart":
     "The companion starts each time you sign in to Windows. Close its window to stop it.",
-  "computer.never":
-    "Agents cannot use browsers, terminals, Settings, installers or password managers.",
   "computer.connection": "Computers",
   "computer.none": "No computer is paired.",
   "computer.generate": "Create pairing key",

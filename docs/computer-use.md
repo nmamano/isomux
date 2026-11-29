@@ -14,7 +14,7 @@ On its first run the companion downloads [Cua Driver](https://github.com/trycua/
 
 ## Allow apps
 
-The first time an agent uses an app, the computer asks you: **Allow until restart**, **Always allow** or **Deny**. Only your own agents can use your computer. Agents never get browsers (they use [Browser use](browser-use.md)), terminals, File Explorer, Settings, installers, password managers or remote-access tools, and they cannot type into password fields.
+The first time an agent uses an app, the computer asks you: **Allow until restart**, **Always allow** or **Deny**. Only your own agents can use your computer. For a terminal, File Explorer and other apps that can run programs, the prompt warns that the agent can then use every app and file on your computer.
 
 The companion window lists what each agent does. Close it to stop all agent use at once.
 

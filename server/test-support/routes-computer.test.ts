@@ -75,6 +75,7 @@ test("pair a computer, an agent reads and clicks an allowed app, another member'
     prompt: () => Promise.resolve("deny"),
     grants,
     log: () => {},
+    ownProcess: () => false,
   });
   const calls: ComputerCall[] = [];
   const pairing = await (
@@ -238,6 +239,7 @@ async function pairedCompanion(s: TestServer, member: SeededIdentity) {
     prompt: () => Promise.resolve("deny"),
     grants,
     log: () => {},
+    ownProcess: () => false,
   });
   const calls: ComputerCall[] = [];
   const pairing = await (

@@ -78,6 +78,7 @@ test.skipIf(!LIVE)(
       },
       grants,
       log: () => {},
+      ownProcess: () => false,
     });
     let id = 0;
     const call = (

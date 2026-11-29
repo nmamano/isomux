@@ -9,9 +9,9 @@
 // Calculator and Settings resolve to different AUMIDs although both belong
 // to ApplicationFrameHost.exe; Calculator (hosted by ApplicationFrameHost)
 // and Paint (a packaged process) are packaged; a Calculator grant reaches
-// Calculator, and Paint gets its own prompt and is refused on Deny; the
-// prompt names the app, shows a hostile agent name as text, and no answer
-// is Deny.
+// Calculator, and Settings and Paint each get their own prompt and are
+// refused on Deny; the prompt names the app, shows a hostile agent name as
+// text, its own window is refused (by pid), and no answer is Deny.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -183,6 +183,7 @@ async function main() {
         },
         grants,
         never: { ...NEVER_LIST, pathPrefixes: [dir] },
+        ownProcess: () => false,
         log: (line) => console.log(`  log: ${line}`),
       });
       let id = 0;
@@ -200,23 +201,28 @@ async function main() {
         allowed.ok,
         allowed.ok ? "" : allowed.error,
       );
-      const never = await call(found.settings.window.window_id);
+      const asked = await call(found.settings.window.window_id);
       check(
-        "Settings is never grantable: refused without a prompt",
-        !never.ok && never.code === "app_never_allowed" && prompts.length === 0,
-        never.ok ? "allowed!" : never.code,
+        "a Calculator grant does not reach Settings: Settings gets its own prompt, Deny refuses",
+        !asked.ok && asked.code === "app_denied" && prompts.length === 1,
+        `${asked.ok ? "allowed!" : asked.code}, prompts ${prompts.length}`,
       );
       const paint = await call(found.paint.window.window_id);
       check(
         "a Calculator grant does not reach Paint: Paint gets its own prompt, Deny refuses",
-        !paint.ok && prompts.length === 1,
+        !paint.ok && prompts.length === 2,
         `${paint.ok ? "allowed!" : paint.code}, prompts ${prompts.length}`,
       );
     }
 
     // The real prompt for Calculator, labelled as the companion labels it,
     // left unanswered: it must show, name the app and time out as Deny.
-    const ask = createPrompt({ platform: "win32", timeoutMs: 8000 });
+    const promptPids = new Set<number>();
+    const ask = createPrompt({
+      platform: "win32",
+      timeoutMs: 8000,
+      pids: promptPids,
+    });
     const app = calcIdentity ?? {
       exePath: "C:\\Windows\\System32\\charmap.exe",
       exeName: "charmap.exe",
@@ -258,12 +264,38 @@ async function main() {
           join(process.cwd(), "windows-check-prompt.png"),
           Buffer.from(shot.data, "base64"),
         );
+      // Its app (PowerShell) allowed, the prompt's window is still refused.
       const prompt = await resolver.resolveWindow(promptWindow.window_id);
+      const grants = new GrantStore(join(dir, "grants-prompt.json"));
+      if (prompt) grants.allowAlways(appKey(prompt.identity));
+      let asked = 0;
+      const core = createCore({
+        driver,
+        resolveWindow: (id) => resolver.resolveWindow(id),
+        prompt: () => {
+          asked++;
+          return Promise.resolve("always");
+        },
+        grants,
+        never: { ...NEVER_LIST, pathPrefixes: [dir] },
+        ownProcess: (pid) => promptPids.has(pid),
+        log: () => {},
+      });
+      const refused = await core.handleCall({
+        kind: "call",
+        id: "prompt",
+        agent: { id: "check", name: "Check" },
+        action: "state",
+        args: { window: promptWindow.window_id },
+      });
       check(
-        "the prompt's own window is never grantable",
+        "the prompt's own window is refused by its pid, its app allowed",
         !!prompt &&
-          ["powershell.exe", "conhost.exe"].includes(prompt.identity.exeName),
-        prompt?.identity.exeName,
+          promptPids.has(prompt.pid) &&
+          !refused.ok &&
+          refused.code === "app_never_allowed" &&
+          asked === 0,
+        `${prompt?.identity.exeName}, ${refused.ok ? "allowed!" : refused.code}`,
       );
     }
     check("no answer is Deny", (await shown) === "deny");

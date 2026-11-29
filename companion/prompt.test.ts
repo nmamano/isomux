@@ -1,11 +1,11 @@
 // The first-use prompt runs in a child; names from outside reach it only in
 // its environment, and anything but a clear answer is Deny.
 import { test, expect, afterAll } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createPrompt } from "./prompt";
-import { charmap } from "./test-fixtures/apps";
+import { charmap, cmd } from "./test-fixtures/apps";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-prompt-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -13,19 +13,34 @@ const child = join(import.meta.dir, "test-fixtures", "fake-prompt.ts");
 let n = 0;
 function prompt(mode: string, timeoutMs = 5000) {
   const out = join(dir, `seen-${++n}.json`);
+  const pids = new Set<number>();
   const ask = createPrompt({
     platform: "linux",
     timeoutMs,
     command: [process.execPath, child, mode, out],
+    pids,
   });
   const seen = () =>
     JSON.parse(readFileSync(out, "utf8")) as {
       argv: string[];
       agent?: string;
       app?: string;
+      whole?: string;
       pid: number;
     };
-  return { ask, seen };
+  // Resolves once the child has started and written what it saw.
+  const started = async () => {
+    for (let i = 0; i < 200 && !existsSync(out); i++) await Bun.sleep(10);
+    for (let i = 0; i < 50; i++) {
+      try {
+        return seen();
+      } catch {
+        await Bun.sleep(10);
+      }
+    }
+    throw new Error("the prompt child never started");
+  };
+  return { ask, seen, started, pids };
 }
 
 test.each(["session", "always", "deny"] as const)(
@@ -67,4 +82,47 @@ test("no answer in time is Deny, and the prompt is closed", async () => {
   await Bun.sleep(100);
   // Signal 0 checks for the process without touching it.
   expect(() => process.kill(pid, 0)).toThrow();
+});
+
+test("the whole-computer line is asked for only for an app that reaches the whole computer", async () => {
+  // The companion's own environment never turns the line on or off.
+  const before = process.env.ISOMUX_WHOLE;
+  try {
+    process.env.ISOMUX_WHOLE = "1";
+    const plain = prompt("deny");
+    await plain.ask({ id: "a", name: "Helper" }, charmap);
+    expect(plain.seen().app).toContain(charmap.name);
+    expect(plain.seen().whole).not.toBe("1");
+    delete process.env.ISOMUX_WHOLE;
+    const shell = prompt("deny");
+    await shell.ask({ id: "a", name: "Helper" }, cmd);
+    expect(shell.seen().app).toContain(cmd.name);
+    expect(shell.seen().whole).toBe("1");
+  } finally {
+    if (before === undefined) delete process.env.ISOMUX_WHOLE;
+    else process.env.ISOMUX_WHOLE = before;
+  }
+});
+
+test.each([
+  ["an answer", "slow", 5000, "session"],
+  ["no answer in time", "hang", 600, "deny"],
+] as const)(
+  "the prompt's pid is in the set while it shows, and gone after %s",
+  async (_label, mode, timeoutMs, answer) => {
+    const p = prompt(mode, timeoutMs);
+    const pending = p.ask({ id: "a", name: "Helper" }, charmap);
+    const { pid } = await p.started();
+    expect([...p.pids]).toEqual([pid]);
+    expect(await pending).toBe(answer);
+    expect(p.pids.size).toBe(0);
+  },
+);
+
+test("a prompt that crashes leaves no pid in the set", async () => {
+  const p = prompt("crash");
+  expect(await p.ask({ id: "a", name: "Helper" }, charmap)).toBe("deny");
+  // The child ran: it wrote what it saw before it exited.
+  expect(p.seen().pid).toBeGreaterThan(0);
+  expect(p.pids.size).toBe(0);
 });

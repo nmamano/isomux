@@ -24,9 +24,9 @@ export interface AppIdentity {
 
 export type Decision = "allowed" | "ask" | "never";
 
-// Apps no grant reaches. Matched by exe name, by AUMID prefix, and by path
-// prefix, so a copied or renamed exe is still caught by one of them.
-export interface NeverList {
+// A list of apps, matched by exe name, by AUMID prefix, and by path prefix,
+// so a copied or renamed exe is still caught by one of them.
+export interface AppList {
   // Exe names without ".exe", lower case; a trailing "*" matches a prefix.
   names: readonly string[];
   aumidPrefixes: readonly string[];
@@ -40,17 +40,26 @@ export interface Grants {
   always: ReadonlySet<string>;
 }
 
-// One generic list: programs that reach everything else on the computer
-// (shells, script hosts, file and system tools, remote access), the web
-// (which stays with the browser extension), secrets, and the companion and
-// its driver themselves.
-export const NEVER_LIST: NeverList = {
+// Apps no grant reaches: the companion and its driver. An agent that could
+// click the companion's windows could allow itself any app. main.ts adds the
+// companion's folder by path; core.ts adds the grant prompt by its pid.
+export const NEVER_LIST: AppList = {
   names: [
-    // the companion and its driver
     "isomux-companion",
     "cua-driver",
     "cua-driver-uia",
     "cua-cursor-theme",
+  ],
+  aumidPrefixes: [],
+  pathPrefixes: [],
+};
+
+// Apps whose grant reaches everything on the computer: they run commands or
+// open any file and program. The grant prompt says so for them. Matching
+// any AUMID here only adds the warning, so a desktop window that claims one
+// gets the line and never loses it.
+export const WHOLE_COMPUTER: AppList = {
+  names: [
     // terminals, shells, script hosts and interpreters
     "cmd",
     "powershell",
@@ -79,9 +88,12 @@ export const NEVER_LIST: NeverList = {
     "deno",
     "java",
     "javaw",
-    // file manager and system tools
+    // File Explorer, Start and Search (each can run a typed command)
     "explorer",
-    "systemsettings",
+    "startmenuexperiencehost",
+    "searchhost",
+    "searchapp",
+    // system tools
     "taskmgr",
     "regedit",
     "regedt32",
@@ -98,45 +110,9 @@ export const NEVER_LIST: NeverList = {
     "sc",
     "net",
     "netsh",
-    // installers
-    "msiexec",
-    "setup*",
-    "install*",
-    "appinstaller",
-    "winget",
-    // sign-in, elevation and credential UI
+    // the UAC prompt: a grant on it is administrator rights
     "consent",
-    "credentialuibroker",
-    "logonui",
-    "lsass",
-    "securityhealthsystray",
-    "securityhealthhost",
-    // browsers
-    "chrome",
-    "msedge",
-    "msedgewebview2",
-    "firefox",
-    "brave",
-    "opera",
-    "opera_gx",
-    "vivaldi",
-    "arc",
-    "iexplore",
-    "chromium",
-    // remote access
-    "mstsc",
-    "quickassist",
-    "msra",
-    "teamviewer",
-    "anydesk",
-    // password managers
-    "1password",
-    "bitwarden",
-    "keepass*",
-    "dashlane",
-    "lastpass",
-    "nordpass",
-    // code editors and IDEs
+    // code editors and IDEs (each has a terminal)
     "code",
     "code - insiders",
     "cursor",
@@ -149,27 +125,23 @@ export const NEVER_LIST: NeverList = {
     "notepad++",
     "sublime_text",
     "windsurf",
+    // remote access
+    "mstsc",
+    "quickassist",
+    "msra",
+    "teamviewer",
+    "anydesk",
   ],
   aumidPrefixes: [
-    "windows.immersivecontrolpanel_",
     "microsoft.windowsterminal",
+    "microsoft.powershell_",
     "microsoft.windows.explorer",
-    "microsoft.windows.shellexperiencehost",
     "microsoft.windows.startmenuexperiencehost",
     "microsoftwindows.client.cbs",
     "microsoft.windows.search",
-    "microsoft.sechealthui_",
-    "microsoft.desktopappinstaller_",
-    "microsoft.windowsstore_",
-    "microsoft.powershell_",
-    "msedge",
-    "chrome",
-    "firefox",
     "microsoft.vscode",
     "microsoft.remotedesktop",
     "microsoftcorporationii.quickassist",
-    "microsoft.credentialdialoghost",
-    "microsoft.lockapp",
   ],
   pathPrefixes: [],
 };
@@ -178,7 +150,7 @@ const lower = (s: string) => s.toLowerCase();
 const baseName = (exeName: string) => lower(exeName).replace(/\.exe$/, "");
 
 // The key a grant is saved under: a packaged app's AUMID, else the exe full
-// path, lower case. The never list reads any AUMID (neverGrantable).
+// path, lower case. The app lists read any AUMID (listed).
 export function appKey(identity: AppIdentity): string {
   return identity.aumid && identity.packaged
     ? "aumid:" + lower(identity.aumid)
@@ -189,29 +161,34 @@ function withSeparator(prefix: string): string {
   return /[\\/]$/.test(prefix) ? prefix : prefix + "\\";
 }
 
-export function neverGrantable(
-  identity: AppIdentity,
-  never: NeverList,
-): boolean {
+function listed(identity: AppIdentity, list: AppList): boolean {
   const name = baseName(identity.exeName);
-  for (const n of never.names) {
+  for (const n of list.names) {
     if (n.endsWith("*") ? name.startsWith(n.slice(0, -1)) : name === n)
       return true;
   }
   const aumid = identity.aumid ? lower(identity.aumid) : undefined;
-  if (aumid && never.aumidPrefixes.some((p) => aumid.startsWith(lower(p))))
+  if (aumid && list.aumidPrefixes.some((p) => aumid.startsWith(lower(p))))
     return true;
   const path = lower(identity.exePath).replace(/\//g, "\\");
-  return never.pathPrefixes.some((p) =>
+  return list.pathPrefixes.some((p) =>
     path.startsWith(lower(withSeparator(p)).replace(/\//g, "\\")),
   );
+}
+
+export function neverGrantable(identity: AppIdentity, never: AppList): boolean {
+  return listed(identity, never);
+}
+
+export function reachesWholeComputer(identity: AppIdentity): boolean {
+  return listed(identity, WHOLE_COMPUTER);
 }
 
 // The never list wins over a saved grant.
 export function decide(
   identity: AppIdentity,
   grants: Grants,
-  never: NeverList,
+  never: AppList,
 ): Decision {
   if (neverGrantable(identity, never)) return "never";
   const key = appKey(identity);
