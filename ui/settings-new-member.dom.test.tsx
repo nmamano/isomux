@@ -226,7 +226,11 @@ it("shows the address as it will be saved before Create, and none for a bad one"
       ?.textContent ?? null;
   expect(shown()?.trim()).toBe("");
   fireEvent.change(field, { target: { value: "  Pia@Example.COM " } });
-  expect(shown()).toContain("pia@example.com");
+  // Plain New member mails nothing, so the line says only how it is saved
+  // (the line from an unknown-email card: settings-new-member-from-card).
+  expect(shown()).toBe(
+    en["settings.members.newEmailShown"].replace("{email}", "pia@example.com"),
+  );
   expect(shown()).not.toContain("Example.COM");
   fireEvent.change(field, {
     target: { value: "pia@example.com, eve@evil.example" },

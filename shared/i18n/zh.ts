@@ -1092,6 +1092,8 @@ export const zh: Catalog = {
   "settings.emailSignIn.loadFailed": "无法加载邮箱登录设置。",
   "settings.members.newEmailHint": "（可选）",
   "settings.members.newEmailShown": "将保存为 {email}",
+  "settings.members.newEmailWillMail": "创建成员后会向 {email} 发送登录链接。",
+  "settings.members.newEmailMailed": "登录链接已发送到 {email}。",
   "settings.members.newEmailInvalid": "请输入一个邮箱地址。",
   "settings.members.newEmailNotMailed":
     "登录邮件未发送。{reason} 请在上方创建登录链接。",

@@ -1228,6 +1228,10 @@ Cosas que puedes hacer por él:
     "No se pudo cargar el ajuste de inicio de sesión por correo.",
   "settings.members.newEmailHint": "(opcional)",
   "settings.members.newEmailShown": "Se guardará como {email}",
+  "settings.members.newEmailWillMail":
+    "Al crear el miembro se envía un enlace de inicio de sesión a {email}.",
+  "settings.members.newEmailMailed":
+    "Enlace de inicio de sesión enviado a {email}.",
   "settings.members.newEmailInvalid": "Escribe una sola dirección de correo.",
   "settings.members.newEmailNotMailed":
     "No se envió el correo de inicio de sesión. {reason} Crea un enlace de inicio de sesión arriba.",

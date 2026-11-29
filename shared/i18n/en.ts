@@ -1208,6 +1208,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Could not load the email sign-in setting.",
   "settings.members.newEmailHint": "(optional)",
   "settings.members.newEmailShown": "Saved as {email}",
+  "settings.members.newEmailWillMail":
+    "Create member mails a sign-in link to {email}.",
+  "settings.members.newEmailMailed": "Sign-in link sent to {email}.",
   "settings.members.newEmailInvalid": "Enter one email address.",
   "settings.members.newEmailNotMailed":
     "The sign-in email was not sent. {reason} Create a sign-in link above instead.",

@@ -1225,6 +1225,10 @@ Coses que pots fer per ell:
     "No s'ha pogut carregar la configuració de l'inici de sessió per correu.",
   "settings.members.newEmailHint": "(opcional)",
   "settings.members.newEmailShown": "Es desarà com a {email}",
+  "settings.members.newEmailWillMail":
+    "En crear el membre s'envia un enllaç d'inici de sessió a {email}.",
+  "settings.members.newEmailMailed":
+    "Enllaç d'inici de sessió enviat a {email}.",
   "settings.members.newEmailInvalid": "Escriu una sola adreça de correu.",
   "settings.members.newEmailNotMailed":
     "No s'ha enviat el correu d'inici de sessió. {reason} Crea un enllaç d'inici de sessió a dalt.",

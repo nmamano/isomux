@@ -36,7 +36,7 @@ A member with a sign-in email types it on the sign-in page, and the office mails
 
 To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the `Isomux mail relay` needs only a key from your office's page), confirm your own sign-in email in `Settings` → `You` → `General`, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
 
-When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email, and Isomux mails the address a sign-in link that works for 3 days. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
+When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email. Its `Create member` button creates the member and mails the address a sign-in link that works for 3 days. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
 
 ## Limit a member
 
