@@ -3252,8 +3252,8 @@ Coses que pots fer per ell:
   "logView.backToOfficeTitle": "Torna a l'oficina (Esc)",
   "logView.backToBackRoom": "← Rebotiga",
   "logView.backToBackRoomTitle": "Torna a la rebotiga (Esc)",
-  "logView.backRoomStrip":
-    "A la rebotiga de {room}. Ves al <front>davant</front>.",
+  "logView.backRoomStrip": "A la rebotiga de {room}.",
+  "logView.backRoomGoFront": "Anar al davant",
   "logView.noTopic": "Sense tema",
   "logView.noTopicUsageLimit": "Sense tema: límit d'ús assolit",
   "logView.noTopicFailed": "Sense tema: no s'ha pogut generar",

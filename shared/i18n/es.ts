@@ -3249,8 +3249,8 @@ Cosas que puedes hacer por él:
   "logView.backToOfficeTitle": "Volver a la oficina (Esc)",
   "logView.backToBackRoom": "← Trastienda",
   "logView.backToBackRoomTitle": "Volver a la trastienda (Esc)",
-  "logView.backRoomStrip":
-    "En la trastienda de {room}. Ve al <front>frente</front>.",
+  "logView.backRoomStrip": "En la trastienda de {room}.",
+  "logView.backRoomGoFront": "Ir al frente",
   "logView.noTopic": "Sin tema",
   "logView.noTopicUsageLimit": "Sin tema: límite de uso alcanzado",
   "logView.noTopicFailed": "Sin tema: no se pudo generar",
