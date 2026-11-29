@@ -75,6 +75,10 @@ import { OPENCODE_CLI_VERSION } from "./runtime.ts";
 // Opt-in live tier (bun run test:opencode), same switch as adapter.test.ts.
 const LIVE = process.env.ISOMUX_TEST_OPENCODE === "1";
 
+// The runner's env is the base of the launch env, and a Gemini name there
+// adds a google layer to the config. Blank reads as unset.
+const NO_GEMINI = { GEMINI_API_KEY: "", GOOGLE_GENERATIVE_AI_API_KEY: "" };
+
 const supervisors: OpenCodeSupervisor[] = [];
 const scratch: string[] = [];
 const mocks: ReturnType<typeof Bun.serve>[] = [];
@@ -226,6 +230,7 @@ function makeSupervisor(
     // Never the OS user's real OpenCode folder: a missing one is left out.
     launchEnv: {
       OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
+      ...NO_GEMINI,
       ...launchEnv,
     },
     binary,
@@ -355,6 +360,7 @@ describe("OpenCode shared server supervisor", () => {
       idleShutdownMs: 1000,
       launchEnv: {
         OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
+        ...NO_GEMINI,
         TMPDIR: userTmp,
       },
       mcpServers: [
@@ -561,6 +567,7 @@ describe("OpenCode shared server supervisor", () => {
     // The member's env as a session start passes it: the agent token is
     // never part of a shared environment.
     const tools = supervisor.toolEnvironment({
+      ...NO_GEMINI,
       ...launchEnv,
       OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
       ISOMUX_AGENT_TOKEN: "agent-token",
@@ -5387,11 +5394,6 @@ describe("google models behind a GOOGLE_API_KEY secret", () => {
     );
     return catalog;
   }
-
-  // The runner's own environment is the base of the launch env, and an
-  // agent shell here can hold a Gemini name: blank, which the top layer
-  // reads as unset.
-  const NO_GEMINI = { GEMINI_API_KEY: "", GOOGLE_GENERATIVE_AI_API_KEY: "" };
 
   // Whether the server lists the google model, beside the gate's mock
   // model. The mock keeps the list non-empty with google hidden:
