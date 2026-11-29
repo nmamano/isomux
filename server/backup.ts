@@ -89,8 +89,12 @@ import { snapshotOfficeDatabase } from "./sqlite-snapshot.ts";
 
 const RETENTION = 7;
 const HOUR_MS = 60 * 60 * 1000;
+// The scheduler checks at each backup slot and at least this often, for
+// retries and the log cleanup.
 const CHECK_INTERVAL_MS = HOUR_MS;
-// The newest backup is stale this long after one interval has passed.
+// The first backup slot of the day, in server local time.
+const BACKUP_SLOT_HOUR = 3;
+// The newest backup is stale this long after the gap between two slots.
 const HEALTH_SLACK_MS = 2 * HOUR_MS;
 // The margin the free-space check keeps, and how often (in bytes copied)
 // the run checks again.
@@ -334,6 +338,29 @@ export function saveBackupSettings(
 }
 
 let schedulerStarted = false;
+let checkTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Arms the one pending check, at the next slot or in an hour. Each check
+// calls it when it ends, so a save that changes the interval moves the
+// pending check too.
+function scheduleNextCheck(): void {
+  if (!schedulerStarted) return;
+  if (checkTimer) clearTimeout(checkTimer);
+  const now = Date.now();
+  let at = now + CHECK_INTERVAL_MS;
+  try {
+    at = nextBackupCheckAt(now, currentBackupConfig().intervalMs / HOUR_MS);
+  } catch (err) {
+    console.error("[backup] could not read the backup interval:", err);
+  }
+  checkTimer = setTimeout(
+    () => {
+      checkTimer = null;
+      void tick();
+    },
+    Math.max(1, at - now),
+  );
+}
 
 // Runs one scheduler check now, so a shorter interval acts at once. Does
 // nothing when the scheduler did not start (test and harness boots).
@@ -341,14 +368,88 @@ export function requestBackupTick(): void {
   if (schedulerStarted) void tick();
 }
 
-// Whether a backup is due at `now`: the interval is counted from the time the
-// newest verified backup STARTED (its marker), or its mtime for an older
-// marker that has no start time. Counted from the finish, an hourly check
-// one interval after the start would find it not quite due and wait an hour.
+// Backups start at fixed slots in server local time, so a late start never
+// moves the next one. Under 24 hours, the slots are 03:00 and then every
+// interval until the next 03:00 (5 hours: 03, 08, 13, 18, 23). From 24 hours,
+// one slot a day at 03:00, and the interval rounds to whole days (25 hours is
+// 1 day, 36 is 2). Days are added with the local Date setters, so a
+// daylight saving change keeps the slot at 03:00.
+
+// The 03:00 that starts the backup day `t` is in.
+function backupDayStart(t: number): Date {
+  const d = new Date(t);
+  const start = new Date(
+    d.getFullYear(),
+    d.getMonth(),
+    d.getDate(),
+    BACKUP_SLOT_HOUR,
+  );
+  if (start.getTime() > t) start.setDate(start.getDate() - 1);
+  return start;
+}
+
+function addLocalDays(t: number | Date, days: number): number {
+  const d = new Date(t);
+  d.setDate(d.getDate() + days);
+  return d.getTime();
+}
+
+// The slots of the backup day that starts at `dayStart`.
+function slotsOfDay(dayStart: Date, intervalHours: number): number[] {
+  if (intervalHours >= 24) return [dayStart.getTime()];
+  const slots: number[] = [];
+  for (let h = 0; h < 24; h += intervalHours)
+    slots.push(
+      new Date(
+        dayStart.getFullYear(),
+        dayStart.getMonth(),
+        dayStart.getDate(),
+        BACKUP_SLOT_HOUR + h,
+      ).getTime(),
+    );
+  return slots;
+}
+
+// The latest slot at or before `now`.
+function latestBackupSlot(now: number, intervalHours: number): number {
+  const slots = slotsOfDay(backupDayStart(now), intervalHours);
+  return slots.filter((slot) => slot <= now).at(-1) ?? slots[0];
+}
+
+// The first slot strictly after `now`.
+function nextBackupSlot(now: number, intervalHours: number): number {
+  const dayStart = backupDayStart(now);
+  const later = slotsOfDay(dayStart, intervalHours).find((slot) => slot > now);
+  return later ?? addLocalDays(dayStart, 1);
+}
+
+// The longest gap between two slots: what the stale warning waits for.
+function slotGapMs(intervalHours: number): number {
+  return intervalHours < 24
+    ? intervalHours * HOUR_MS
+    : Math.round(intervalHours / 24) * 24 * HOUR_MS;
+}
+
+// Whether a backup is due at `now`: the latest slot is after the start of
+// the newest verified backup (its marker), or its mtime for an older marker
+// that has no start time; from 24 hours, after that start plus the whole
+// days of the interval less one.
 function backupDue(config: BackupConfig, now: number): boolean {
   const newest = newestVerifiedBackup(config);
   if (!newest) return true;
-  return now - (newest.startedAt ?? newest.mtimeMs) >= config.intervalMs;
+  const intervalHours = config.intervalMs / HOUR_MS;
+  const startedAt = newest.startedAt ?? newest.mtimeMs;
+  const after =
+    intervalHours < 24
+      ? startedAt
+      : addLocalDays(startedAt, Math.round(intervalHours / 24) - 1);
+  return latestBackupSlot(now, intervalHours) > after;
+}
+
+/** When the scheduler checks next after `now`: the next backup slot, or one
+ *  hour after `now` when that comes first. */
+export function nextBackupCheckAt(now: number, intervalHours: number): number {
+  return Math.min(nextBackupSlot(now, intervalHours), now + CHECK_INTERVAL_MS);
 }
 
 export function backupDueForTest(
@@ -489,7 +590,7 @@ function statusFromDisk(
 ): BackupStatus {
   const newest = newestVerifiedBackup(config);
   const newestAt = newest?.mtimeMs ?? null;
-  const staleAfterMs = config.intervalMs + HEALTH_SLACK_MS;
+  const staleAfterMs = slotGapMs(config.intervalMs / HOUR_MS) + HEALTH_SLACK_MS;
   const stale = newestAt !== null && now - newestAt >= staleAfterMs;
   const failedAfterNewest =
     attemptError !== null &&
@@ -1560,6 +1661,7 @@ async function tick() {
     console.error("[backup] failed; existing verified backups were kept:", err);
   } finally {
     running = false;
+    scheduleNextCheck();
   }
 }
 
@@ -1570,17 +1672,17 @@ export function setBackupPreTick(hook: (() => Promise<void>) | null): void {
   preTick = hook;
 }
 
-/** Test-only: one scheduler tick, as the hourly check runs it. */
+/** Test-only: one scheduler check, as the timer runs it. */
 export async function tickOnceForTest(): Promise<void> {
   await tick();
 }
 
 export function startBackupScheduler() {
   // A low-space refusal happens before anything is written. Retrying it
-  // hourly costs one metadata walk of the state root, not a copy.
+  // hourly costs one metadata walk of the state root, not a copy. Each check
+  // arms the next one when it ends.
   schedulerStarted = true;
   void tick();
-  setInterval(() => void tick(), CHECK_INTERVAL_MS);
 }
 
 /** Test-only visibility for names that must never be counted as backups. */

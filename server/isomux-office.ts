@@ -7215,8 +7215,8 @@ function runBackgroundBoot(
     const restored = await agentManager.restoreAgents();
     // The automatic log cleanup waits for this (the pruner's keep-newest
     // floor and active sessions need the live agents); ask for a check now.
-    // A tick still running (a due backup) ignores it, and the next hourly
-    // tick runs the cleanup.
+    // A tick still running (a due backup) ignores it, and the next check,
+    // within the hour, runs the cleanup.
     agentsRestored = true;
     requestBackupTick();
     if (restored.length > 0) {

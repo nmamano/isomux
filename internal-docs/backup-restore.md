@@ -68,7 +68,7 @@ copy").
   24), how many copies to keep (1 to 100, default 7) and the folder in
   Settings → Housekeeping → Storage (`PUT /api/backup/settings`). They live in
   `office-config.json` as `backupIntervalHours`, `backupRetention` and
-  `backupDir`. Each hourly check reads them once and uses that snapshot for
+  `backupDir`. Each check reads them once and uses that snapshot for
   the whole run, so a change needs no restart and a save during a run does not
   move it.
 - **Destination:** `$ISOMUX_BACKUP_DIR`, else the folder setting, else a
@@ -103,11 +103,14 @@ copy").
   failed or interrupted run cannot take a slot or remove a good copy. A
   pruned copy is first renamed to a hidden partial name, so a prune that
   stops half-way never leaves a broken copy that still counts.
-- **Schedule:** hourly check; a new backup is taken once the run that made
-  the newest one started at least one interval ago (`startedAt`; a
+- **Schedule:** backups start at fixed slots in server local time: 03:00,
+  then every interval until the next 03:00. From 24 hours, one slot a day at
+  03:00, with the interval rounded to whole days. A backup is due once a slot
+  passes after the start of the run that made the newest one (`startedAt`; a
   `.tar.gz` marker from an older release has none, and the archive's
-  modification time stands in). A save of the settings runs one check at
-  once.
+  modification time stands in), so a late start (a catch-up at boot) does not
+  move the next run. The scheduler checks at the next slot and at least
+  hourly, for retries. A save of the settings runs one check at once.
 - **No quiesce:** the copy is taken live. Config files are written
   atomically and JSONL logs are append-only and line-tolerant, so a copy
   cannot catch half-written state. A file that changes during its copy is
@@ -279,9 +282,9 @@ derived from the copies and their markers, not only process memory:
 
 Read `destDir` from there rather than assuming `~/isomux-backups` - it is the
 path the running process actually uses. `ok: false` with a stale error means the
-newest verified copy finished more than the interval plus two hours ago (26 hours
-by default). The two-hour grace prevents
-the hourly scheduler from reporting a healthy backup as stale each day. A newer failed attempt also
+newest verified copy finished more than the gap between two slots plus two hours
+ago (26 hours by default; from 24 hours the gap is whole days). The two-hour
+grace covers a long run and a 25-hour day at a daylight saving change. A newer failed attempt also
 returns false while keeping `lastBackupFile` pointed at the recoverable copy.
 
 A `.tar.gz` without a matching marker may be from an older release. The next
@@ -526,7 +529,7 @@ rm -rf /home/isomux/isomux-backups/isomux-2026-08-02
 
 A small `bytes` in its `backup.json` is the tell: an empty office is a few
 kilobytes, a real one is not. With the directory empty the office takes a real
-backup at its next hourly check, or immediately if you restart it.
+backup at its next check, within the hour, or immediately if you restart it.
 
 **4. Sign in.** The installer's invite was minted into the state root you
 just replaced, so it is gone. Mint a fresh owner link instead, using the

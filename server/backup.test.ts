@@ -12,6 +12,7 @@ import {
   getBackupStatus,
   isBackupPartialForTest,
   loadBackupSettings,
+  nextBackupCheckAt,
   prepareBackupDirectoryForTest,
   resolveBackupDir,
   runBackupOnceForTest,
@@ -1625,59 +1626,391 @@ describe("backup settings", () => {
 
 // How often (task e9776386): the interval drives both when the scheduler runs
 // a backup and when the status calls the newest one stale.
+// When (task 49071394): a backup starts at fixed slots in server local time,
+// 03:00 and then every interval that day, so its start time never drifts.
 describe("backup schedule", () => {
   const HOUR_MS = 60 * 60 * 1000;
 
-  // Health is rebuilt from disk: the newest copy is healthy until two hours
-  // past one interval after it finished, then stale.
-  test.each([
-    ["the default interval", {}, 26 * HOUR_MS],
-    ["a six-hour interval", { intervalMs: 6 * HOUR_MS }, 8 * HOUR_MS],
-  ])("the health threshold follows %s", async (_name, interval, staleAfter) => {
-    const f = fixture();
-    const cfg = { ...config(f), ...interval };
-    const name = await runBackupOnceForTest(cfg, deps());
-    const { finishedAt } = marker(f, name);
-    const fresh = backupStatusForTest(cfg, finishedAt + 1);
-    expect(fresh.lastBackupOk).toBe(true);
-    expect(fresh.lastBackupFile).toBe(name);
-    expect(fresh.lastBackupAt).toBe(finishedAt);
-    expect(fresh.intervalHours).toBe(staleAfter / HOUR_MS - 2);
-    expect(
-      backupStatusForTest(cfg, finishedAt + staleAfter - 60_000).lastBackupOk,
-    ).toBe(true);
-    const stale = backupStatusForTest(cfg, finishedAt + staleAfter);
-    expect(stale.lastBackupOk).toBe(false);
-    expect(stale.lastBackupError).not.toBeNull();
+  // The slots are local time. Pin a zone with daylight saving time, so the
+  // cases below mean the same on every machine.
+  let savedTz: string | undefined;
+  beforeEach(() => {
+    savedTz = process.env.TZ;
+    process.env.TZ = "Europe/Berlin";
+  });
+  afterEach(() => {
+    if (savedTz === undefined) delete process.env.TZ;
+    else process.env.TZ = savedTz;
   });
 
-  test("a backup is due one interval after the last run STARTED", async () => {
-    const f = fixture();
-    expect(backupDueForTest(config(f), BASE)).toBe(true);
+  // A local time in 2026 (month is 0-based, as in Date). The tables hold
+  // thunks: bun test runs in UTC, and a table is built before beforeEach
+  // pins the zone.
+  const at = (
+    month: number,
+    day: number,
+    hour: number,
+    minute = 0,
+    second = 0,
+  ) => new Date(2026, month, day, hour, minute, second).getTime();
+  const NOV = 10;
 
-    const name = await runBackupOnceForTest(config(f), deps());
-    const { startedAt, finishedAt } = marker(f, name);
-    // Enabling: the run took time, so start and finish differ.
-    expect(finishedAt).toBeGreaterThan(startedAt);
-    // Counted from the finish, the hourly check at start + 24 h would skip,
-    // and "every 24 hours" would really be every 25.
-    expect(backupDueForTest(config(f), startedAt + DAY_MS - 1)).toBe(false);
-    expect(backupDueForTest(config(f), startedAt + DAY_MS)).toBe(true);
-    const sixHours = { ...config(f), intervalMs: 6 * HOUR_MS };
-    expect(backupDueForTest(sixHours, startedAt + 6 * HOUR_MS - 1)).toBe(false);
-    expect(backupDueForTest(sixHours, startedAt + 6 * HOUR_MS)).toBe(true);
+  // A verified copy whose run started at `startedAt`; returns whether a
+  // backup is due at a given time with `hours` as the interval setting.
+  function lastStartedAt(startedAt: number, hours: number) {
+    const f = fixture();
+    legacyArchive(f, "isomux-2026-11-23.tar.gz", startedAt + 60_000, {
+      startedAt,
+      office: f.state,
+    });
+    const cfg = { ...config(f), intervalMs: hours * HOUR_MS };
+    return (now: number) => backupDueForTest(cfg, now);
+  }
+
+  // Health is rebuilt from disk: the newest copy is healthy until two hours
+  // past the gap between two slots after it finished, then stale. From 24
+  // hours up, the gap is whole days: 36 hours is two days.
+  test.each([
+    ["the default interval", {}, 26 * HOUR_MS, 24],
+    ["a six-hour interval", { intervalMs: 6 * HOUR_MS }, 8 * HOUR_MS, 6],
+    ["a 36-hour interval", { intervalMs: 36 * HOUR_MS }, 50 * HOUR_MS, 36],
+  ])(
+    "the health threshold follows %s",
+    async (_name, interval, staleAfter, settingHours) => {
+      const f = fixture();
+      const cfg = { ...config(f), ...interval };
+      const name = await runBackupOnceForTest(cfg, deps());
+      const { finishedAt } = marker(f, name);
+      const fresh = backupStatusForTest(cfg, finishedAt + 1);
+      expect(fresh.lastBackupOk).toBe(true);
+      expect(fresh.lastBackupFile).toBe(name);
+      expect(fresh.lastBackupAt).toBe(finishedAt);
+      // The status reports the setting, not the gap.
+      expect(fresh.intervalHours).toBe(settingHours);
+      expect(
+        backupStatusForTest(cfg, finishedAt + staleAfter - 60_000).lastBackupOk,
+      ).toBe(true);
+      const stale = backupStatusForTest(cfg, finishedAt + staleAfter);
+      expect(stale.lastBackupOk).toBe(false);
+      expect(stale.lastBackupError).not.toBeNull();
+    },
+  );
+
+  test("with no verified backup, a backup is due at once", () => {
+    const f = fixture();
+    expect(
+      backupDueForTest(
+        { ...config(f), intervalMs: 24 * HOUR_MS },
+        at(NOV, 23, 14),
+      ),
+    ).toBe(true);
+  });
+
+  // The drift: counted from the last start, a run that started late (a
+  // catch-up at boot, or an hourly check after the due time) moved every
+  // later run. Each case: [name, interval hours, last start, latest time
+  // that is not due, first time that is due].
+  test.each([
+    [
+      "a daily backup that started on time",
+      24,
+      () => at(NOV, 23, 3, 0, 5),
+      () => at(NOV, 24, 3) - 1,
+      () => at(NOV, 24, 3),
+    ],
+    [
+      "a daily backup that started late goes back to 03:00",
+      24,
+      () => at(NOV, 23, 10, 12),
+      () => at(NOV, 24, 3) - 1,
+      () => at(NOV, 24, 3),
+    ],
+    [
+      "a 12-hour interval: 03:00, then 15:00",
+      12,
+      () => at(NOV, 23, 3, 0, 5),
+      () => at(NOV, 23, 15) - 1,
+      () => at(NOV, 23, 15),
+    ],
+    [
+      "a 12-hour interval: 15:00, then 03:00",
+      12,
+      () => at(NOV, 23, 15, 0, 5),
+      () => at(NOV, 24, 3) - 1,
+      () => at(NOV, 24, 3),
+    ],
+    [
+      "a 5-hour interval: 03:00, then 08:00",
+      5,
+      () => at(NOV, 23, 3, 0, 5),
+      () => at(NOV, 23, 8) - 1,
+      () => at(NOV, 23, 8),
+    ],
+    [
+      "a 5-hour interval: the last slot of the day, 23:00, then 03:00",
+      5,
+      () => at(NOV, 23, 23, 0, 5),
+      () => at(NOV, 24, 3) - 1,
+      () => at(NOV, 24, 3),
+    ],
+    [
+      "a 7-hour interval: 17:00, then 00:00",
+      7,
+      () => at(NOV, 23, 17, 0, 5),
+      () => at(NOV, 24, 0) - 1,
+      () => at(NOV, 24, 0),
+    ],
+    [
+      "a 7-hour interval: 00:00, then 03:00",
+      7,
+      () => at(NOV, 24, 0, 0, 5),
+      () => at(NOV, 24, 3) - 1,
+      () => at(NOV, 24, 3),
+    ],
+    [
+      "a 48-hour interval: every second day at 03:00",
+      48,
+      () => at(NOV, 23, 3, 0, 5),
+      () => at(NOV, 25, 3) - 1,
+      () => at(NOV, 25, 3),
+    ],
+    [
+      "a 48-hour interval after a late start: still 03:00",
+      48,
+      () => at(NOV, 23, 10, 12),
+      () => at(NOV, 25, 3) - 1,
+      () => at(NOV, 25, 3),
+    ],
+    [
+      "a 36-hour interval rounds to two days",
+      36,
+      () => at(NOV, 23, 3, 0, 5),
+      () => at(NOV, 25, 3) - 1,
+      () => at(NOV, 25, 3),
+    ],
+    [
+      "a 25-hour interval rounds to one day",
+      25,
+      () => at(NOV, 23, 3, 0, 5),
+      () => at(NOV, 24, 3) - 1,
+      () => at(NOV, 24, 3),
+    ],
+    // Europe/Berlin: 2026-03-29 has 23 hours, 2026-10-25 has 25.
+    [
+      "a daily backup over the spring change stays at 03:00 local",
+      24,
+      () => at(2, 28, 3, 0, 5),
+      () => at(2, 29, 3) - 1,
+      () => at(2, 29, 3),
+    ],
+    [
+      "a daily backup over the autumn change stays at 03:00 local",
+      24,
+      () => at(9, 24, 3, 0, 5),
+      () => at(9, 25, 3) - 1,
+      () => at(9, 25, 3),
+    ],
+    [
+      "a 48-hour interval over the spring change stays at 03:00 local",
+      48,
+      () => at(2, 28, 3, 0, 5),
+      () => at(2, 30, 3) - 1,
+      () => at(2, 30, 3),
+    ],
+    [
+      "a 48-hour interval over the autumn change stays at 03:00 local",
+      48,
+      () => at(9, 24, 3, 0, 5),
+      () => at(9, 26, 3) - 1,
+      () => at(9, 26, 3),
+    ],
+  ])("%s", (_name, hours, startedAt, notYet, due) => {
+    const dueAt = lastStartedAt(startedAt(), hours);
+    // Enabling: the slots are before and after the last start.
+    expect(notYet()).toBeGreaterThan(startedAt());
+    expect(dueAt(notYet())).toBe(false);
+    expect(dueAt(due())).toBe(true);
   });
 
   test("a tar.gz marker from before start times counts from the archive's mtime", () => {
     const f = fixture();
-    const finishedAt = Date.UTC(2026, 7, 13, 12, 30);
-    legacyArchive(f, "isomux-2026-08-13.tar.gz", finishedAt, {});
-    expect(backupDueForTest(config(f), finishedAt + DAY_MS - 1)).toBe(false);
-    expect(backupDueForTest(config(f), finishedAt + DAY_MS)).toBe(true);
-    expect(backupStatusForTest(config(f), finishedAt + 1).lastBackupAt).toBe(
+    const finishedAt = at(NOV, 23, 10, 12);
+    legacyArchive(f, "isomux-2026-11-23.tar.gz", finishedAt, {});
+    const cfg = { ...config(f), intervalMs: 24 * HOUR_MS };
+    expect(backupDueForTest(cfg, at(NOV, 24, 3) - 1)).toBe(false);
+    expect(backupDueForTest(cfg, at(NOV, 24, 3))).toBe(true);
+    expect(backupStatusForTest(cfg, finishedAt + 1).lastBackupAt).toBe(
       finishedAt,
     );
   });
+
+  // The scheduler checks at the next slot, so a run starts on time, and at
+  // least once an hour, for retries and the log cleanup. Each case:
+  // [name, interval hours, now, next check].
+  test.each([
+    [
+      "the slot comes first",
+      24,
+      () => at(NOV, 23, 2, 30),
+      () => at(NOV, 23, 3),
+    ],
+    [
+      "the hour comes first",
+      24,
+      () => at(NOV, 23, 1, 30),
+      () => at(NOV, 23, 2, 30),
+    ],
+    [
+      "one ms before the slot",
+      24,
+      () => at(NOV, 23, 3) - 1,
+      () => at(NOV, 23, 3),
+    ],
+    [
+      "at the slot, the next is not now",
+      24,
+      () => at(NOV, 23, 3),
+      () => at(NOV, 23, 4),
+    ],
+    [
+      "a 5-hour interval, mid-day",
+      5,
+      () => at(NOV, 23, 7, 45),
+      () => at(NOV, 23, 8),
+    ],
+    [
+      "a 5-hour interval, the day restarts at 03:00",
+      5,
+      () => at(NOV, 24, 2, 30),
+      () => at(NOV, 24, 3),
+    ],
+    [
+      "a 7-hour interval, the slot after midnight",
+      7,
+      () => at(NOV, 23, 23, 30),
+      () => at(NOV, 24, 0),
+    ],
+    // The check does not know the last run, so a multi-day interval checks
+    // at 03:00 each day.
+    ["a 48-hour interval", 48, () => at(NOV, 24, 2, 30), () => at(NOV, 24, 3)],
+    ["the spring change", 24, () => at(2, 29, 1, 30), () => at(2, 29, 3)],
+    [
+      "the autumn change",
+      24,
+      () => at(9, 25, 3) - 30 * 60_000,
+      () => at(9, 25, 3),
+    ],
+  ])("the next check: %s", (_name, hours, now, next) => {
+    expect(nextBackupCheckAt(now(), hours)).toBe(next());
+  });
+
+  // The timer chain: after each check exactly one check is pending, at the
+  // next slot. A chain that does not re-arm stops all backups after the
+  // first; one that arms a timer per check (also the one a settings save
+  // asks for) multiplies the checks.
+  test("the scheduler keeps exactly one check pending, at the next slot", async () => {
+    const f = fixture();
+    // A fresh copy, so no check runs a backup: every timer the process arms
+    // after the scheduler starts is then the scheduler's.
+    const fresh = await runBackupOnceForTest(
+      { ...config(f), intervalMs: HOUR_MS },
+      deps({ now: () => Date.now() }),
+    );
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      ISOMUX_HOME: f.state,
+      TZ: "Europe/Berlin",
+    };
+    delete env.ISOMUX_BACKUP_DIR;
+    const script = `
+      const b = await import(${JSON.stringify(path.join(import.meta.dir, "backup.ts"))});
+      const saved = b.saveBackupSettings({ intervalHours: 1, retention: 2, dir: ${JSON.stringify(f.backupDir)} });
+      if (!saved.ok) { console.error(saved.error); process.exit(2); }
+      const pending = new Map();
+      let next = 0;
+      const arm = (fn, ms, interval) => {
+        const id = { fake: ++next };
+        pending.set(id, { fn, ms, armedAt: Date.now(), interval });
+        return id;
+      };
+      const release = (id) => { pending.delete(id); };
+      globalThis.setTimeout = (fn, ms) => arm(fn, ms, false);
+      globalThis.setInterval = (fn, ms) => arm(fn, ms, true);
+      globalThis.clearTimeout = release;
+      globalThis.clearInterval = release;
+      // Waits until the checks are idle and a timer other than \`before\`
+      // is pending.
+      const settle = async (before) => {
+        const until = Date.now() + 4000;
+        while (Date.now() < until) {
+          const ids = [...pending.keys()];
+          if (!b.getBackupStatus().running && ids.length >= 1 && !ids.includes(before)) break;
+          await Bun.sleep(20);
+        }
+        await Bun.sleep(100);
+        return [...pending.entries()];
+      };
+      const shape = (entries) => entries.map(([, t]) => {
+        const due = new Date(t.armedAt + t.ms);
+        // The local second of the hour the check is due at.
+        return { interval: t.interval, ms: t.ms, second: due.getMinutes() * 60 + due.getSeconds() };
+      });
+      const out = {};
+      b.startBackupScheduler();
+      const first = await settle(undefined);
+      out.boot = shape(first);
+      // The pending check fires.
+      const [firstId, firstTimer] = first[0] ?? [];
+      if (firstId) { pending.delete(firstId); firstTimer.fn(); }
+      out.afterFire = shape(await settle(firstId));
+      // A settings save asks for a check at once.
+      const [secondId] = [...pending.keys()];
+      b.requestBackupTick();
+      out.afterRequest = shape(await settle(secondId));
+      out.newest = b.getBackupStatus().lastBackupFile;
+      console.log(JSON.stringify(out));
+      process.exit(0);
+    `;
+    const run = Bun.spawn([process.execPath, "-e", script], {
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, out, err] = await Promise.all([
+      run.exited,
+      new Response(run.stdout).text(),
+      new Response(run.stderr).text(),
+    ]);
+    expect({ code, err: code === 0 ? "" : err }).toEqual({ code: 0, err: "" });
+    type Timer = { interval: boolean; ms: number; second: number };
+    const result = JSON.parse(out.trim().split("\n").at(-1)!) as {
+      boot: Timer[];
+      afterFire: Timer[];
+      afterRequest: Timer[];
+      newest: string | null;
+    };
+    // Enabling: no check ran a backup (the fresh copy is still the newest).
+    expect(result.newest).toBe(fresh);
+    for (const phase of ["boot", "afterFire", "afterRequest"] as const) {
+      const timers = result[phase];
+      expect({ phase, count: timers.length }).toEqual({ phase, count: 1 });
+      const [timer] = timers;
+      expect({ phase, interval: timer!.interval }).toEqual({
+        phase,
+        interval: false,
+      });
+      expect(timer!.ms).toBeGreaterThanOrEqual(1);
+      expect(timer!.ms).toBeLessThanOrEqual(HOUR_MS);
+      // With a 1-hour interval the slots are on the hour, so the check is
+      // due on the hour (within a second: the timer is armed a few ms after
+      // the slot is computed).
+      const fromHour = Math.min(timer!.second, 3600 - timer!.second);
+      expect({ phase, onTheHour: fromHour <= 1 }).toEqual({
+        phase,
+        onTheHour: true,
+      });
+    }
+  }, 20_000);
 
   test("the scheduler writes to the set folder, on the set interval, and keeps the set count", async () => {
     const f = fixture();
