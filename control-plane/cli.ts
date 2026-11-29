@@ -74,6 +74,7 @@ import {
   recordManualInvoice,
   releaseHeldInvoice,
 } from "./enterprise-invoices.ts";
+import { revokeMailRelayKeys } from "./mail-relay.ts";
 import { CreateLatch, migrateLegacyIntents } from "./create-latch.ts";
 import { CreateCoordinator } from "./create-coordinator.ts";
 import { IntentJournal } from "./intents.ts";
@@ -1332,6 +1333,20 @@ async function cmdEnterpriseInvoiced(args: Map<string, string>): Promise<void> {
   reporter.line("recorded as invoiced by hand");
 }
 
+/** Revoke an office's mail relay key (task 3be8a01f part 6):
+ * --instance <id> [--by <name>]. The office's relay mails stop until its
+ * owner makes a new key on the office page. */
+async function cmdMailRelayRevoke(args: Map<string, string>): Promise<void> {
+  const store = await openStore();
+  const instance = required(args, "instance");
+  const n = await revokeMailRelayKeys(
+    store,
+    instance,
+    args.get("by") ?? "operator",
+  );
+  reporter.line(`revoked ${n} mail relay key(s) on ${instance}`);
+}
+
 async function cmdAttention(args: Map<string, string>): Promise<void> {
   const { store } = await openStoreForRuntime();
   const ack = args.get("ack");
@@ -1639,6 +1654,8 @@ async function main(): Promise<void> {
       return cmdEnterpriseRelease(args);
     case "enterprise-invoiced":
       return cmdEnterpriseInvoiced(args);
+    case "mail-relay-revoke":
+      return cmdMailRelayRevoke(args);
     case "expiry-test":
       return cmdExpiryTest(args);
     default: {
@@ -1648,7 +1665,7 @@ async function main(): Promise<void> {
       if (migration) return cmdMigrate(migration);
       reporter.line(
         "usage: bun control-plane/cli.ts <list|recycle|connect|resume|provision|run|tick|ops|" +
-          "attention|operator|enterprise-negotiated|enterprise-release|enterprise-invoiced|finish|mint|status|revoke|expiry-test|bootstrap|set-database-identity|migrate-all|regovern|" +
+          "attention|operator|enterprise-negotiated|enterprise-release|enterprise-invoiced|mail-relay-revoke|finish|mint|status|revoke|expiry-test|bootstrap|set-database-identity|migrate-all|regovern|" +
           `${OWNER_MIGRATIONS.map((m) => m.command).join("|")}> [--flags]`,
       );
       process.exit(2);

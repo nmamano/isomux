@@ -37,6 +37,7 @@ import pg from "pg";
 import type { Pool, PoolClient, PoolConfig, QueryResult } from "pg";
 import { INCIDENTS_DDL, INCIDENT_TABLES } from "./incidents-ddl.ts";
 import { ENTERPRISE_DDL, ENTERPRISE_TABLES } from "./enterprise-ddl.ts";
+import { MAIL_RELAY_DDL, MAIL_RELAY_TABLES } from "./mail-relay-ddl.ts";
 import {
   SUBSCRIPTION_PLAN_PRICE_DDL,
   SUBSCRIPTION_REQUIRED_COLUMNS,
@@ -346,6 +347,7 @@ export const PRODUCT_TABLES = [
   "first_paid_checkouts",
   ...INCIDENT_TABLES,
   ...ENTERPRISE_TABLES,
+  ...MAIL_RELAY_TABLES,
 ] as const;
 
 /**
@@ -700,6 +702,7 @@ ${WELCOME_MAILS_DDL}
 ${FIRST_PAID_CHECKOUTS_DDL}
 ${INCIDENTS_DDL}
 ${ENTERPRISE_DDL}
+${MAIL_RELAY_DDL}
 ${SUBSCRIPTION_PLAN_PRICE_DDL}`;
 
 /**

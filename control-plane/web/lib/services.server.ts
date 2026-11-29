@@ -1586,6 +1586,48 @@ export async function recordSeatsFor(
   return withStore((store) => recordSeats(store, authSecret, secret, body));
 }
 
+// ------------------------------------------------------------ mail relay
+//
+// Hosted Isomux's mail relay (task 3be8a01f part 6). The sender is a Resend
+// call with its own key and From (MAIL_RELAY_RESEND_KEY, MAIL_RELAY_FROM), so
+// a relay sender that gets burned never touches cloud sign-in's domain.
+
+export type RelayMailOutcome =
+  | import("../../mail-relay").RelayResult
+  | { ok: false; reason: "not_configured" };
+
+let relaySenderForTest: import("../../mail-relay").RelaySender | null = null;
+
+/** Replace the Resend call in tests; null restores it. With a test sender
+ * the relay counts as configured. */
+export function setMailRelaySenderForTest(
+  sender: import("../../mail-relay").RelaySender | null,
+): void {
+  relaySenderForTest = sender;
+}
+
+/** One relay call with the bearer `key`. not_configured when this
+ * deployment has no relay Resend key or From (and no test sender). */
+export async function relayMailFor(
+  key: string,
+  body: unknown,
+): Promise<RelayMailOutcome> {
+  const { resendRelaySender } = await import("./relay-mail.server");
+  const send = relaySenderForTest ?? resendRelaySender();
+  if (!send) return { ok: false, reason: "not_configured" };
+  const { relayMail } = await import("../../mail-relay");
+  return withStore((store) => relayMail(store, key, body, send));
+}
+
+/** The office page's "Make a key". */
+export async function makeMailRelayKeyFor(
+  accountId: string,
+  instanceId: string,
+): Promise<import("../../mail-relay").MakeKeyResult> {
+  const { makeMailRelayKey } = await import("../../mail-relay");
+  return withStore((store) => makeMailRelayKey(store, accountId, instanceId));
+}
+
 export async function renameOfficeFor(
   accountId: string,
   change: { office: unknown; name: unknown },

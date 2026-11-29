@@ -1173,6 +1173,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.mail.password": "Password",
   "settings.mail.passwordKeep": "Saved. Leave empty to keep it",
   "settings.mail.from": "From address",
+  "settings.mail.modeRelay": "Isomux mail relay",
+  "settings.mail.modeSmtp": "Your own mail account",
+  "settings.mail.relayKey": "Relay key",
+  "settings.mail.relayHint":
+    "Hosted Isomux sends the mail. Copy the key from your office's page on the Hosted Isomux dashboard: {link}",
   "settings.mail.saved": "Saved",
   "settings.mail.test": "Send test mail",
   "settings.mail.testSent": "Test mail sent to {email}.",

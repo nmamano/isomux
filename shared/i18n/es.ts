@@ -1191,6 +1191,11 @@ Cosas que puedes hacer por él:
   "settings.mail.password": "Contraseña",
   "settings.mail.passwordKeep": "Guardada. Déjalo vacío para mantenerla",
   "settings.mail.from": "Dirección del remitente",
+  "settings.mail.modeRelay": "Relé de correo de Isomux",
+  "settings.mail.modeSmtp": "Tu propia cuenta de correo",
+  "settings.mail.relayKey": "Clave del relé",
+  "settings.mail.relayHint":
+    "Hosted Isomux envía el correo. Copia la clave de la página de tu oficina en el panel de Hosted Isomux: {link}",
   "settings.mail.saved": "Guardado",
   "settings.mail.test": "Enviar correo de prueba",
   "settings.mail.testSent": "Correo de prueba enviado a {email}.",

@@ -294,6 +294,12 @@ export const en = {
   "office.restart": "Restart my server",
   "office.restarting": "Restarting...",
   "office.action.restartServer": "restart your server",
+  "office.mailRelay.heading": "Mail relay key",
+  "office.mailRelay.lead":
+    "Your office can send its sign-in mail through Hosted Isomux. Make a key and paste it in your office under Settings → Office → Mail. A new key stops the one before.",
+  "office.mailRelay.make": "Make a key",
+  "office.mailRelay.once": "Copy it now: it is shown only once.",
+  "office.mailRelay.failed": "Could not make a key. Try again.",
   "office.action.failed":
     "We could not {action} just now. Try again in a moment.",
 

@@ -34,7 +34,7 @@ The invitee opens the link and is signed in. No installs, no accounts, no passwo
 
 A member with a sign-in email types it on the sign-in page, and the office mails them a link. The link works once, for 15 minutes, and signs in the browser that opens it. An owner sets the email on the member's `Sign-in` page or in `New member`. A member who signed in before confirms the address first, from a link the office mails them.
 
-To turn it on, set up mail in `Settings` → `Office` → `Mail`, confirm your own sign-in email, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
+To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the `Isomux mail relay` needs only a key from your office's page), confirm your own sign-in email, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
 
 When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email, and Isomux mails the address a sign-in link that works for 3 days. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
 

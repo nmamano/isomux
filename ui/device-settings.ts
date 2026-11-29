@@ -677,6 +677,41 @@ export function setExternalAccessLayout(layout: ExternalAccessLayout): void {
   setHeldLayout(KEY_EXTERNAL_ACCESS_LAYOUT, layout);
 }
 
+// Settings → Office → Mail: whether the pane shows the relay choice (a Hosted
+// office), which form it showed (the relay key or the SMTP account), and
+// whether mail was set up (the test and turn-off buttons, your own email).
+const KEY_MAIL_LAYOUT = "isomux-mail-layout";
+
+export type MailLayout = {
+  relayAvailable: boolean;
+  mode: "smtp" | "relay";
+  configured: boolean;
+};
+
+export function getMailLayout(): MailLayout {
+  const hosted = onHostedOrigin();
+  return getHeldLayout(
+    KEY_MAIL_LAYOUT,
+    ({ relayAvailable, mode, configured }) =>
+      typeof relayAvailable === "boolean" &&
+      (mode === "smtp" || mode === "relay") &&
+      typeof configured === "boolean"
+        ? { relayAvailable, mode, configured }
+        : null,
+    // A first visit: a page on an isomux.app address is a Hosted office's,
+    // which is offered the relay first.
+    {
+      relayAvailable: hosted,
+      mode: hosted ? "relay" : "smtp",
+      configured: false,
+    },
+  );
+}
+
+export function setMailLayout(layout: MailLayout): void {
+  setHeldLayout(KEY_MAIL_LAYOUT, layout);
+}
+
 // Settings → Office → Enterprise: whether the office has the Enterprise box
 // (the sidebar row), and which parts of the pane it showed.
 export type EnterpriseLayout = {

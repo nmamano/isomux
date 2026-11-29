@@ -39,7 +39,7 @@ import type {
   MemberVoiceReq,
   MemberVoiceRes,
   PagerSettingsReq,
-  MailSettingsReq,
+  MailSmtpReq,
   MailSettingsWire,
   EmailSignInWire,
   PagerSettingsRes,
@@ -2518,8 +2518,14 @@ let activeSessionsList: SessionWire[] = [];
 let invitesListSeed: InviteWire[] = [];
 // Task 3be8a01f: the demo's member emails (by lowercase name) and mail account.
 const demoMemberEmails = new Map<string, string>();
+// The demo's Mail pane is a Hosted office's (part 6), so the relay choice can
+// be seen: it starts on the relay with a key saved. The Access pane stays
+// self-hosted.
 const DEMO_MAIL_OFF: MailSettingsWire = {
   configured: false,
+  mode: null,
+  relayAvailable: true,
+  keySet: false,
   host: null,
   port: null,
   tls: null,
@@ -2529,7 +2535,13 @@ const DEMO_MAIL_OFF: MailSettingsWire = {
   passwordSet: false,
   lastError: null,
 };
-let demoMailSettings: MailSettingsWire = { ...DEMO_MAIL_OFF };
+const DEMO_MAIL_RELAY: MailSettingsWire = {
+  ...DEMO_MAIL_OFF,
+  configured: true,
+  mode: "relay",
+  keySet: true,
+};
+let demoMailSettings: MailSettingsWire = { ...DEMO_MAIL_RELAY };
 let demoEmailSignIn = false;
 let demoNotifyUnknown = true;
 // The chat choices a body carries: true stores the field; false removes it,
@@ -2646,7 +2658,7 @@ function seedUsers() {
   ];
   invitesListSeed = [];
   demoMemberEmails.clear();
-  demoMailSettings = { ...DEMO_MAIL_OFF };
+  demoMailSettings = { ...DEMO_MAIL_RELAY };
 }
 
 // Track pending reply timeouts per agent to avoid flickering on rapid sends
@@ -4512,10 +4524,15 @@ export async function demoApi(
     } satisfies EmailSignInWire;
   }
   if (pathname === "/api/mail-settings") {
-    if (method === "PUT") {
-      const b = (body ?? {}) as MailSettingsReq;
+    if (method === "PUT" && (body as { mode?: unknown })?.mode === "relay") {
+      demoMailSettings = { ...DEMO_MAIL_RELAY };
+    } else if (method === "PUT") {
+      const b = (body ?? {}) as MailSmtpReq;
       demoMailSettings = {
         configured: true,
+        mode: "smtp",
+        relayAvailable: true,
+        keySet: false,
         host: b.host,
         port: b.port,
         tls: b.tls,

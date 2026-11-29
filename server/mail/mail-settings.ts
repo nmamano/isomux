@@ -10,6 +10,7 @@ import { MAIL_DIR, ensureMailDir } from "./member-emails.ts";
 import { atomicWriteFileSync } from "../persistence.ts";
 import { normalizeEmail } from "../../shared/member-email.ts";
 import type {
+  MailRelayReq,
   MailSettingsReq,
   MailSettingsWire,
   MailTls,
@@ -17,7 +18,10 @@ import type {
 
 export const MAIL_SETTINGS_FILE = join(MAIL_DIR, "settings.json");
 
-export interface MailSettings {
+// The owner's own mail account. A file written before part 6 has no mode and
+// reads as this.
+export interface SmtpMailSettings {
+  mode: "smtp";
   host: string;
   port: number;
   tls: MailTls;
@@ -26,6 +30,19 @@ export interface MailSettings {
   from: string;
   preset: string | null;
 }
+
+// Hosted Isomux's mail relay (task 3be8a01f part 6): the office's relay key
+// only. Offered only on a Hosted office.
+export interface RelayMailSettings {
+  mode: "relay";
+  key: string;
+}
+
+export type MailSettings = SmtpMailSettings | RelayMailSettings;
+
+// A relay key as cloud.isomux.com makes it: "imr_" and 32 random bytes in
+// base64url. A shorter paste is a mis-paste.
+export const MAIL_RELAY_KEY_SHAPE = /^imr_[A-Za-z0-9_-]{43}$/;
 
 export type SaveMailSettingsResult =
   | { ok: true; settings: MailSettings }
@@ -46,10 +63,13 @@ export function isLoopbackSmtpHost(host: string): boolean {
 
 const TLS_MODES: readonly MailTls[] = ["implicit", "starttls", "none"];
 
-function isMailSettings(v: unknown): v is MailSettings {
+// An smtp file, with or without the mode field (a file from before part 6 has
+// none).
+function isSmtpSettings(v: unknown): v is Omit<SmtpMailSettings, "mode"> {
   if (!v || typeof v !== "object") return false;
   const s = v as Record<string, unknown>;
   return (
+    (s.mode === undefined || s.mode === "smtp") &&
     typeof s.host === "string" &&
     typeof s.port === "number" &&
     TLS_MODES.includes(s.tls as MailTls) &&
@@ -60,13 +80,24 @@ function isMailSettings(v: unknown): v is MailSettings {
   );
 }
 
+function isRelaySettings(v: unknown): v is RelayMailSettings {
+  if (!v || typeof v !== "object") return false;
+  const s = v as Record<string, unknown>;
+  return (
+    s.mode === "relay" &&
+    typeof s.key === "string" &&
+    MAIL_RELAY_KEY_SHAPE.test(s.key)
+  );
+}
+
 export function loadMailSettings(): MailSettings | null {
   if (!existsSync(MAIL_SETTINGS_FILE)) return null;
   try {
     const parsed: unknown = JSON.parse(
       readFileSync(MAIL_SETTINGS_FILE, "utf8"),
     );
-    return isMailSettings(parsed) ? parsed : null;
+    if (isRelaySettings(parsed)) return { mode: "relay", key: parsed.key };
+    return isSmtpSettings(parsed) ? { ...parsed, mode: "smtp" } : null;
   } catch {
     // The file name only: the file holds the password.
     console.error("[mail] could not read mail/settings.json");
@@ -80,8 +111,16 @@ const refuse = (message: string): SaveMailSettingsResult => ({
   message,
 });
 
-// Validate and save. A request without a password keeps the stored one.
-export function saveMailSettings(req: MailSettingsReq): SaveMailSettingsResult {
+// Validate and save. A request without a password keeps the stored one, and
+// one without a key keeps the stored key, each only from a file of the same
+// mode. A relay request on a self-hosted office (`hosted` false) is refused.
+export function saveMailSettings(
+  req: MailSettingsReq,
+  opts: { hosted: boolean } = { hosted: false },
+): SaveMailSettingsResult {
+  if (req.mode === "relay") return saveRelay(req, opts.hosted);
+  if (req.mode !== undefined && req.mode !== "smtp")
+    return refuse("Choose how the office sends mail.");
   const host = typeof req.host === "string" ? req.host.trim() : "";
   if (!host || /[\s/]/.test(host)) return refuse("Enter the SMTP server.");
   const port = req.port;
@@ -98,13 +137,16 @@ export function saveMailSettings(req: MailSettingsReq): SaveMailSettingsResult {
   if (!from) return refuse("Enter one email address for From.");
   const typed = typeof req.password === "string" ? req.password : "";
   if (/[\r\n]/.test(typed)) return refuse("The password has a line break.");
-  const password = typed || loadMailSettings()?.password || "";
+  const stored = loadMailSettings();
+  const password =
+    typed || (stored?.mode === "smtp" ? stored.password : "") || "";
   if (!password) return refuse("Enter the password.");
   const preset =
     typeof req.preset === "string" && req.preset.length <= 32
       ? req.preset
       : null;
   const settings: MailSettings = {
+    mode: "smtp",
     host,
     port,
     tls: req.tls,
@@ -113,6 +155,24 @@ export function saveMailSettings(req: MailSettingsReq): SaveMailSettingsResult {
     from,
     preset,
   };
+  return write(settings);
+}
+
+// The relay key only. A save with no key keeps a stored relay key.
+function saveRelay(req: MailRelayReq, hosted: boolean): SaveMailSettingsResult {
+  if (!hosted) return refuse("The mail relay is only for Hosted offices.");
+  const typed = typeof req.key === "string" ? req.key.trim() : "";
+  const stored = loadMailSettings();
+  const key = typed || (stored?.mode === "relay" ? stored.key : "");
+  if (!key) return refuse("Paste the mail relay key.");
+  if (!MAIL_RELAY_KEY_SHAPE.test(key))
+    return refuse(
+      "That is not a whole mail relay key. Copy it again from your office's page on the Hosted Isomux dashboard.",
+    );
+  return write({ mode: "relay", key });
+}
+
+function write(settings: MailSettings): SaveMailSettingsResult {
   ensureMailDir();
   atomicWriteFileSync(
     MAIL_SETTINGS_FILE,
@@ -126,19 +186,25 @@ export function clearMailSettings(): void {
   rmSync(MAIL_SETTINGS_FILE, { force: true });
 }
 
+// The masked view: never the password or the relay key.
 export function toMailSettingsWire(
   s: MailSettings | null,
   lastError: { message: string; at: number } | null = null,
+  relayAvailable = false,
 ): MailSettingsWire {
+  const smtp = s?.mode === "smtp" ? s : null;
   return {
     configured: s !== null,
-    host: s?.host ?? null,
-    port: s?.port ?? null,
-    tls: s?.tls ?? null,
-    user: s?.user ?? null,
-    from: s?.from ?? null,
-    preset: s?.preset ?? null,
-    passwordSet: !!s?.password,
+    mode: s?.mode ?? null,
+    relayAvailable,
+    keySet: s?.mode === "relay" && !!s.key,
+    host: smtp?.host ?? null,
+    port: smtp?.port ?? null,
+    tls: smtp?.tls ?? null,
+    user: smtp?.user ?? null,
+    from: smtp?.from ?? null,
+    preset: smtp?.preset ?? null,
+    passwordSet: !!smtp?.password,
     lastError,
   };
 }

@@ -1058,6 +1058,11 @@ export const zh: Catalog = {
   "settings.mail.password": "密码",
   "settings.mail.passwordKeep": "已保存。留空则保留",
   "settings.mail.from": "发件人地址",
+  "settings.mail.modeRelay": "Isomux 邮件中继",
+  "settings.mail.modeSmtp": "你自己的邮箱账户",
+  "settings.mail.relayKey": "中继密钥",
+  "settings.mail.relayHint":
+    "由 Hosted Isomux 发送邮件。请从 Hosted Isomux 控制台中你的办公室页面复制密钥：{link}",
   "settings.mail.saved": "已保存",
   "settings.mail.test": "发送测试邮件",
   "settings.mail.testSent": "测试邮件已发送到 {email}。",

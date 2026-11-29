@@ -8,7 +8,7 @@
 
 import type { AskStore } from "../asks.ts";
 import type { UserRecord } from "../../shared/types.ts";
-import { buildPublicOrigin, mintInvite } from "../auth.ts";
+import { mintInvite } from "../auth.ts";
 import { getUserById, listUsers } from "../users.ts";
 import {
   addressHash,
@@ -72,7 +72,7 @@ export async function runEmailSignInJob(
   await sendMail("signIn", email, {
     memberName: member.name,
     officeName: officeName || FALLBACK_OFFICE_NAME,
-    link: `${buildPublicOrigin().origin}/i/${minted.rawToken}`,
+    token: minted.rawToken,
     language: member.language,
   });
 }

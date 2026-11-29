@@ -28,6 +28,7 @@ import {
   toMailSettingsWire,
   MAIL_SETTINGS_FILE,
   type MailSettings,
+  type SmtpMailSettings,
 } from "../mail/mail-settings.ts";
 import { MAIL_DIR } from "../mail/member-emails.ts";
 import {
@@ -67,8 +68,9 @@ function req(over: Partial<MailSettingsReq> = {}): MailSettingsReq {
   };
 }
 
-function settings(over: Partial<MailSettings> = {}): MailSettings {
+function settings(over: Partial<SmtpMailSettings> = {}): SmtpMailSettings {
   return {
+    mode: "smtp",
     host: "smtp.example.com",
     port: 465,
     tls: "implicit",
@@ -78,6 +80,12 @@ function settings(over: Partial<MailSettings> = {}): MailSettings {
     preset: null,
     ...over,
   };
+}
+
+// The stored SMTP password (part 6: the settings are smtp or relay).
+function storedPassword(): string | undefined {
+  const s = loadMailSettings();
+  return s?.mode === "smtp" ? s.password : undefined;
 }
 
 function saveOk(r: MailSettingsReq): MailSettings {
@@ -206,15 +214,15 @@ describe("mail: the settings file", () => {
 
     // A save with no password, or an empty one, keeps the stored one.
     saveOk(req({ password: undefined, port: 587, tls: "starttls" }));
-    expect(loadMailSettings()?.password).toBe(PASSWORD);
+    expect(storedPassword()).toBe(PASSWORD);
     saveOk(req({ password: "" }));
-    expect(loadMailSettings()?.password).toBe(PASSWORD);
+    expect(storedPassword()).toBe(PASSWORD);
     saveOk(req({ password: "new-pass-2" }));
-    expect(loadMailSettings()?.password).toBe("new-pass-2");
+    expect(storedPassword()).toBe("new-pass-2");
 
     // A cold load reads the file, not a cache.
     server = await server.restart();
-    expect(loadMailSettings()?.password).toBe("new-pass-2");
+    expect(storedPassword()).toBe("new-pass-2");
     expect(statSync(MAIL_SETTINGS_FILE).mode & 0o777).toBe(0o600);
 
     clearMailSettings();

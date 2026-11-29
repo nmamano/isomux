@@ -1,0 +1,645 @@
+// Hosted Isomux's mail relay, the domain (task 3be8a01f part 6a): what a
+// relay key can make the control plane send. Design: internal-docs/
+// member-email-sign-in-design.md, "Hosted".
+//
+// What this freezes:
+//   - a key is the office's only credential: an unknown, revoked or
+//     malformed key, or a key of a deprovisioned office, sends nothing, and
+//     the key is checked before the body;
+//   - the body carries fields, never content: one address, a known kind, a
+//     token exactly for the link kinds, a supported language, short names,
+//     and no other field;
+//   - the link comes from the office's own hostname (one label under
+//     isomux.app), never from the request;
+//   - a name never becomes a link: the sanitizer keeps letters, digits,
+//     marks, space and - ' & _ , ( ), and the neutral word stands for a name
+//     with nothing left;
+//   - 300 mails per office per UTC day, counted in the database, a refused
+//     send included; earlier days never count;
+//   - a new key stops the old one; only the account that owns the office
+//     makes one; making and revoking are audited, and no raw key is stored;
+//   - drift: the relay's copies of normalizeEmail, the language codes and
+//     the five mail templates (all four languages) match the office's.
+//
+// The web route (limiters, Bearer, statuses) is in web-mail-relay.test.ts.
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import {
+  checkRelayBody,
+  makeMailRelayKey,
+  MAIL_RELAY_DAILY_CAP,
+  MAIL_RELAY_KEY_SHAPE,
+  MAIL_RELAY_KINDS,
+  MAIL_RELAY_LINK_KINDS,
+  MAIL_RELAY_NAME_MAX,
+  normalizeRelayEmail,
+  relayLink,
+  relayMail,
+  renderRelayMail,
+  revokeMailRelayKeys,
+  sanitizeRelayName,
+  type MailRelayKind,
+  type RelayMail,
+  type RelayMailRequest,
+} from "./mail-relay.ts";
+import {
+  RELAY_LANGUAGES,
+  RELAY_NEUTRAL_NAMES,
+} from "./mail-relay-templates.ts";
+import {
+  openTestStore,
+  PG_TEST_HOOK_TIMEOUT_MS,
+  releaseTestStores,
+} from "./testing/pg.ts";
+import type { Store } from "./store.ts";
+import { normalizeEmail } from "../shared/member-email.ts";
+import { SUPPORTED_LANGUAGES } from "../shared/languages.ts";
+import { translatorFor } from "../shared/i18n/translate.ts";
+
+const DAY = 86_400_000;
+// Noon UTC, so a few seconds either way stay on one day.
+let clock = 20_000 * DAY + DAY / 2;
+let store: Store;
+
+beforeAll(async () => {
+  store = await openTestStore(() => clock);
+}, PG_TEST_HOOK_TIMEOUT_MS);
+
+afterAll(async () => {
+  await releaseTestStores();
+}, PG_TEST_HOOK_TIMEOUT_MS);
+
+const TOKEN = "A".repeat(20) + "b-c_d" + "9".repeat(18); // 43 base64url
+let seq = 0;
+
+/** A live office `<label>.isomux.app` owned by its own account. */
+async function office(over: { name?: string } = {}) {
+  seq += 1;
+  const id = `inst-relay-${seq}-${Math.random().toString(36).slice(2, 8)}`;
+  const label = `relay${seq}x${Math.random().toString(36).slice(2, 6)}`;
+  const accountId = `acct-${id}`;
+  await store.createInstance({
+    id,
+    run_id: null,
+    name: over.name ?? `${label}.isomux.app`,
+    plan: "V153",
+    region: "EU",
+    service_state: "live",
+    goal: "handed_off",
+    access_window_expires_at: null,
+  });
+  const now = store.now();
+  await store.sqlRun(
+    "insert into name_reservations (name, id, account_id, instance_id, plan, coupon_id, version, created_at, updated_at) " +
+      "values ($6, $1, $2, $3, 'monthly', null, 1, $4, $5)",
+    [`res-${id}`, accountId, id, now, now, label],
+  );
+  return { id, accountId, host: over.name ?? `${label}.isomux.app` };
+}
+
+async function keyFor(o: { id: string; accountId: string }): Promise<string> {
+  const made = await makeMailRelayKey(store, o.accountId, o.id);
+  if (!made.ok) throw new Error(`no key: ${made.reason}`);
+  return made.key;
+}
+
+function recorder(answer: boolean | "throw" = true) {
+  const mails: RelayMail[] = [];
+  const send = async (mail: RelayMail) => {
+    mails.push(mail);
+    if (answer === "throw") throw new Error("resend down");
+    return answer;
+  };
+  return { mails, send };
+}
+
+const body = (over: Record<string, unknown> = {}) => ({
+  to: "casey@example.com",
+  kind: "email",
+  memberName: "Casey",
+  officeName: "Acme Labs",
+  token: TOKEN,
+  language: "en",
+  ...over,
+});
+
+const today = () => Math.floor(clock / DAY);
+const dayRows = (instanceId: string) =>
+  store.sqlAll<{ day: number; count: number }>(
+    "select day, count from mail_relay_days where instance_id = $1 order by day",
+    [instanceId],
+  );
+
+// ------------------------------------------------------------------ drift
+
+describe("the relay's copies match the office", () => {
+  test("normalizeRelayEmail is the office's normalizeEmail on every input", () => {
+    const inputs = [
+      "casey@example.com",
+      "  Casey@Example.COM ",
+      "casey+tag@sub.example.co.uk",
+      "casey@exämple.com",
+      "casey@xn--exmple-cua.com",
+      "a@b",
+      "a@b@c.com",
+      "Casey <casey@example.com>",
+      "a@example.com, b@example.com",
+      "a b@example.com",
+      "a@exa mple.com",
+      "a@example.com\r\nBcc: x@evil.com",
+      "@example.com",
+      "casey@",
+      "",
+      "   ",
+      "é@example.com",
+      "a@example.com:25",
+      "a@example.com/path",
+      "a@-",
+      "a@ex..ample.com",
+      "a@%65xample.com",
+      `${"a".repeat(250)}@example.com`,
+      `${"a".repeat(64)}@${"b".repeat(63)}.com`,
+      'a"b@example.com',
+      "a;b@example.com",
+    ];
+    const office = inputs.map((i) => normalizeEmail(i));
+    // The fixture holds both outcomes, so equality is not two all-null lists.
+    expect(office.filter((v) => v !== null).length).toBeGreaterThan(3);
+    expect(office.filter((v) => v === null).length).toBeGreaterThan(10);
+    expect(inputs.map((i) => normalizeRelayEmail(i))).toEqual(office);
+  });
+
+  test("the relay's languages are the office's supported codes", () => {
+    expect([...RELAY_LANGUAGES].sort()).toEqual(
+      SUPPORTED_LANGUAGES.map((l) => l.code).sort(),
+    );
+  });
+
+  test("each kind in each language renders as the office renders it", () => {
+    const officeKey: Record<MailRelayKind, string> = {
+      email: "signIn",
+      confirm: "confirm",
+      notice: "notice",
+      test: "test",
+      invite: "invite",
+    };
+    const link = "https://acme.isomux.app/i/" + TOKEN;
+    for (const language of RELAY_LANGUAGES)
+      for (const kind of MAIL_RELAY_KINDS) {
+        const req: RelayMailRequest = {
+          to: "casey@example.com",
+          kind,
+          memberName: "Casey",
+          officeName: "Acme Labs",
+          token: MAIL_RELAY_LINK_KINDS.includes(kind) ? TOKEN : null,
+          language,
+        };
+        const t = translatorFor(language).t as unknown as (
+          key: string,
+          params: Record<string, string>,
+        ) => string;
+        const params = {
+          office: "Acme Labs",
+          member: "Casey",
+          link: MAIL_RELAY_LINK_KINDS.includes(kind) ? link : "",
+          address: "casey@example.com",
+        };
+        const k = officeKey[kind];
+        const mail = renderRelayMail(
+          req,
+          MAIL_RELAY_LINK_KINDS.includes(kind) ? link : null,
+        );
+        expect({ language, kind, ...mail }).toEqual({
+          language,
+          kind,
+          to: "casey@example.com",
+          fromName: "Acme Labs",
+          subject: t(`mail.${k}.subject`, params).replace(/[\r\n]+/g, " "),
+          text: t(`mail.${k}.body`, params),
+        });
+      }
+  });
+});
+
+// -------------------------------------------------------------- sanitizer
+
+describe("a name never becomes a link", () => {
+  test("a host, a path, an address or a scheme in a name is broken into words", () => {
+    expect(sanitizeRelayName("evil.example/login")).toBe("evil example login");
+    expect(sanitizeRelayName("J. R. Smith")).toBe("J R Smith");
+    for (const raw of [
+      "https://evil.example/login",
+      "x@evil.example",
+      "evil．example",
+      "evil。example",
+      "evil․example",
+      "evil\\example",
+      "evil:example",
+      "<a href=x>",
+      "line\r\nBcc: x",
+      "rtl‮override",
+      "zero​width",
+      "tab\there",
+    ]) {
+      const out = sanitizeRelayName(raw);
+      expect({
+        raw,
+        out,
+        ok: /^[\p{L}\p{M}\p{N} \-'&_,()]*$/u.test(out),
+      }).toEqual({ raw, out, ok: true });
+      expect(out).not.toMatch(/^ | $| {2}/);
+    }
+  });
+
+  test("letters, marks and digits of every script, and - ' & _ , ( ), are kept", () => {
+    for (const name of [
+      "Café Ñandú",
+      "O'Brien & Co (EU)",
+      "Team_7, Ltd-x",
+      "张伟",
+      "हिन्दी टीम",
+      "Zoë 2",
+    ])
+      expect(sanitizeRelayName(name)).toBe(name);
+  });
+
+  test("spaces collapse, the ends are trimmed, and the name is cut at the limit", () => {
+    expect(sanitizeRelayName("  a  ..  b  ")).toBe("a b");
+    const long = sanitizeRelayName("x".repeat(MAIL_RELAY_NAME_MAX + 30));
+    expect(long.length).toBe(MAIL_RELAY_NAME_MAX);
+    expect(sanitizeRelayName("./:@")).toBe("");
+  });
+
+  test("in the mail, an odd name shows no host, and only the office link is a link", () => {
+    for (const language of RELAY_LANGUAGES)
+      for (const kind of MAIL_RELAY_KINDS) {
+        const linked = MAIL_RELAY_LINK_KINDS.includes(kind);
+        const link = linked ? "https://acme.isomux.app/i/" + TOKEN : null;
+        const mail = renderRelayMail(
+          {
+            to: "casey@example.com",
+            kind,
+            memberName: "x@evil.example",
+            officeName: "evil.example/login",
+            token: linked ? TOKEN : null,
+            language,
+          },
+          link,
+        );
+        const all = `${mail.fromName}\n${mail.subject}\n${mail.text}`;
+        expect(all).not.toContain("evil.example");
+        expect(all).not.toContain("/login");
+        expect(mail.fromName).toBe("evil example login");
+        expect(mail.text.match(/https?:\/\/\S+/g) ?? []).toEqual(
+          link ? [link] : [],
+        );
+      }
+  });
+
+  test("a name with nothing left reads as the neutral word of the mail's language; From reads Isomux", () => {
+    for (const language of RELAY_LANGUAGES) {
+      const words = RELAY_NEUTRAL_NAMES[language];
+      expect(words.office.length).toBeGreaterThan(0);
+      expect(words.member.length).toBeGreaterThan(0);
+      const mail = renderRelayMail(
+        {
+          to: "casey@example.com",
+          kind: "email",
+          memberName: "...",
+          officeName: "//",
+          token: TOKEN,
+          language,
+        },
+        "https://acme.isomux.app/i/" + TOKEN,
+      );
+      expect(mail.fromName).toBe("Isomux");
+      expect(mail.text).toContain(words.office);
+      expect(mail.text).toContain(words.member);
+      expect(mail.subject).toContain(words.office);
+    }
+  });
+});
+
+// ------------------------------------------------------------- body check
+
+describe("the body carries fields, never content", () => {
+  test("each kind is accepted with exactly its fields; to is normalized; language defaults to English", () => {
+    for (const kind of MAIL_RELAY_KINDS) {
+      const linked = MAIL_RELAY_LINK_KINDS.includes(kind);
+      const b: Record<string, unknown> = body({
+        kind,
+        to: "  Casey@Example.COM ",
+      });
+      if (!linked) delete b.token;
+      expect(checkRelayBody(b)).toEqual({
+        to: "casey@example.com",
+        kind,
+        memberName: "Casey",
+        officeName: "Acme Labs",
+        token: linked ? TOKEN : null,
+        language: "en",
+      });
+    }
+    const noLanguage: Record<string, unknown> = body({ language: undefined });
+    delete noLanguage.language;
+    expect(checkRelayBody(noLanguage)?.language).toBe("en");
+    expect(checkRelayBody(body({ language: "zh" }))?.language).toBe("zh");
+    expect(
+      checkRelayBody(body({ memberName: "m".repeat(100) })),
+    ).not.toBeNull();
+  });
+
+  test("every other shape is refused", () => {
+    const noToken: Record<string, unknown> = body();
+    delete noToken.token;
+    const cases: Record<string, unknown> = {
+      "not an object": "to=casey@example.com",
+      null: null,
+      array: [body()],
+      "two addresses": body({ to: "a@example.com, b@example.com" }),
+      "not an address": body({ to: "casey" }),
+      "to not a string": body({ to: 5 }),
+      "unknown kind": body({ kind: "signIn" }),
+      "kind upper case": body({ kind: "EMAIL" }),
+      "link kind with no token": noToken,
+      "token on a notice": body({ kind: "notice" }),
+      "token on a test": body({ kind: "test" }),
+      "short token": body({ token: TOKEN.slice(1) }),
+      "long token": body({ token: TOKEN + "a" }),
+      "token with a dot": body({ token: TOKEN.slice(1) + "." }),
+      "token not a string": body({ token: 7 }),
+      "unknown language": body({ language: "fr" }),
+      "language upper case": body({ language: "EN" }),
+      "long member name": body({ memberName: "m".repeat(101) }),
+      "long office name": body({ officeName: "o".repeat(101) }),
+      "member name not a string": body({ memberName: 3 }),
+      "no office name": body({ officeName: undefined }),
+      "a link field": body({ link: "https://evil.example/" }),
+      "a host field": body({ host: "evil.example" }),
+      "a text field": body({ text: "free content" }),
+    };
+    for (const [name, b] of Object.entries(cases))
+      expect({ name, checked: checkRelayBody(b) }).toEqual({
+        name,
+        checked: null,
+      });
+  });
+});
+
+describe("the link comes from the office's own hostname", () => {
+  test("one label under isomux.app gives the /i/ link; any other host gives none", () => {
+    expect(relayLink("acme.isomux.app", TOKEN)).toBe(
+      `https://acme.isomux.app/i/${TOKEN}`,
+    );
+    for (const host of [
+      "a.b.isomux.app",
+      "isomux.app",
+      "acme.isomux.app.evil.example",
+      "acme.isomux.app:8443",
+      "acme.isomuxXapp",
+      "acme/x.isomux.app",
+      "evil.example",
+      "",
+    ])
+      expect({ host, link: relayLink(host, TOKEN) }).toEqual({
+        host,
+        link: null,
+      });
+  });
+});
+
+// ------------------------------------------------------------ relayMail
+
+describe("one relay call", () => {
+  test("a good key sends one mail to the address, with the office's own link", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    const r = recorder();
+    expect(
+      await relayMail(store, key, body({ kind: "invite" }), r.send),
+    ).toEqual({ ok: true });
+    expect(r.mails.length).toBe(1);
+    expect(r.mails[0].to).toBe("casey@example.com");
+    expect(r.mails[0].text.match(/https?:\/\/\S+/g)).toEqual([
+      `https://${o.host}/i/${TOKEN}`,
+    ]);
+    expect(r.mails[0].fromName).toBe("Acme Labs");
+  });
+
+  test("an unknown, malformed, revoked or deprovisioned office's key sends nothing; the key is checked before the body", async () => {
+    const o = await office();
+    const old = await keyFor(o);
+    const current = await keyFor(o);
+    const gone = await office();
+    const goneKey = await keyFor(gone);
+    await store.sqlRun(
+      "update instances set service_state = 'deprovisioned' where id = $1",
+      [gone.id],
+    );
+    const r = recorder();
+    for (const [name, key] of [
+      ["unknown", "imr_" + "Z".repeat(43)],
+      ["malformed", "not-a-key"],
+      ["empty", ""],
+      ["revoked by a new key", old],
+      ["deprovisioned office", goneKey],
+    ] as const) {
+      expect({ name, r: await relayMail(store, key, body(), r.send) }).toEqual({
+        name,
+        r: { ok: false, reason: "bad_key" },
+      });
+      // A bad body does not change the answer to a bad key.
+      expect(await relayMail(store, key, body({ to: "nope" }), r.send)).toEqual(
+        { ok: false, reason: "bad_key" },
+      );
+    }
+    expect(r.mails).toEqual([]);
+    // The enabling condition: the current key works.
+    expect(await relayMail(store, current, body(), r.send)).toEqual({
+      ok: true,
+    });
+  });
+
+  test("a bad body with a good key: bad_request, nothing sent, nothing counted", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    const r = recorder();
+    expect(
+      await relayMail(
+        store,
+        key,
+        body({ link: "https://evil.example" }),
+        r.send,
+      ),
+    ).toEqual({ ok: false, reason: "bad_request" });
+    expect(r.mails).toEqual([]);
+    expect(await dayRows(o.id)).toEqual([]);
+  });
+
+  test("an office whose hostname is not one label under isomux.app sends nothing", async () => {
+    const o = await office({ name: `deep${seq}.test.isomux.app` });
+    const key = await keyFor(o);
+    const r = recorder();
+    const res = await relayMail(store, key, body(), r.send);
+    expect(res.ok).toBe(false);
+    expect(r.mails).toEqual([]);
+  });
+
+  test("a failed send answers send_failed and still counts against the day", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    expect(await relayMail(store, key, body(), recorder(false).send)).toEqual({
+      ok: false,
+      reason: "send_failed",
+    });
+    expect(await relayMail(store, key, body(), recorder("throw").send)).toEqual(
+      { ok: false, reason: "send_failed" },
+    );
+    expect(await dayRows(o.id)).toEqual([{ day: today(), count: 2 }]);
+  });
+});
+
+describe("the daily cap", () => {
+  test("300 mails per UTC day: the next one is refused unsent, and the next day starts again", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    await store.sqlRun(
+      "insert into mail_relay_days (instance_id, day, count) values ($1, $2, $3)",
+      [o.id, today(), MAIL_RELAY_DAILY_CAP - 1],
+    );
+    const r = recorder();
+    expect(await relayMail(store, key, body(), r.send)).toEqual({ ok: true });
+    expect(await relayMail(store, key, body(), r.send)).toEqual({
+      ok: false,
+      reason: "daily_cap",
+    });
+    expect(r.mails.length).toBe(1);
+    // Another office is not held by this one's cap.
+    const other = await office();
+    expect(await relayMail(store, await keyFor(other), body(), r.send)).toEqual(
+      { ok: true },
+    );
+    const saved = clock;
+    try {
+      clock += DAY;
+      expect(await relayMail(store, key, body(), r.send)).toEqual({ ok: true });
+    } finally {
+      clock = saved;
+    }
+  });
+
+  test("two calls at the last mail of the day: exactly one is sent", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    await store.sqlRun(
+      "insert into mail_relay_days (instance_id, day, count) values ($1, $2, $3)",
+      [o.id, today(), MAIL_RELAY_DAILY_CAP - 1],
+    );
+    const r = recorder();
+    const results = await Promise.all([
+      relayMail(store, key, body(), r.send),
+      relayMail(store, key, body(), r.send),
+    ]);
+    expect(results.filter((x) => x.ok).length).toBe(1);
+    expect(r.mails.length).toBe(1);
+  });
+
+  test("rows of earlier days do not count toward today's cap, and are kept", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    for (const back of [5, 2, 1])
+      await store.sqlRun(
+        "insert into mail_relay_days (instance_id, day, count) values ($1, $2, $3)",
+        [o.id, today() - back, MAIL_RELAY_DAILY_CAP],
+      );
+    expect(await relayMail(store, key, body(), recorder().send)).toEqual({
+      ok: true,
+    });
+    expect(await dayRows(o.id)).toEqual([
+      { day: today() - 5, count: MAIL_RELAY_DAILY_CAP },
+      { day: today() - 2, count: MAIL_RELAY_DAILY_CAP },
+      { day: today() - 1, count: MAIL_RELAY_DAILY_CAP },
+      { day: today(), count: 1 },
+    ]);
+  });
+});
+
+// ------------------------------------------------------------------ keys
+
+describe("relay keys", () => {
+  test("a key has the shape, only its sha256 is stored, and a new key stops the old one", async () => {
+    const o = await office();
+    const first = await keyFor(o);
+    const second = await keyFor(o);
+    expect(first).toMatch(MAIL_RELAY_KEY_SHAPE);
+    expect(second).toMatch(MAIL_RELAY_KEY_SHAPE);
+    expect(second).not.toBe(first);
+    const rows = await store.sqlAll<Record<string, unknown>>(
+      "select * from mail_relay_keys where instance_id = $1",
+      [o.id],
+    );
+    const dump = JSON.stringify(rows);
+    expect(dump).not.toContain(first.slice(4));
+    expect(dump).not.toContain(second.slice(4));
+    const sha = (k: string) => createHash("sha256").update(k).digest("hex");
+    expect(rows.map((row) => row.key_hash).sort()).toEqual(
+      [sha(first), sha(second)].sort(),
+    );
+    expect(rows.filter((row) => row.status === "active")).toEqual([
+      expect.objectContaining({ key_hash: sha(second) }),
+    ]);
+    const r = recorder();
+    expect(await relayMail(store, first, body(), r.send)).toEqual({
+      ok: false,
+      reason: "bad_key",
+    });
+    expect(await relayMail(store, second, body(), r.send)).toEqual({
+      ok: true,
+    });
+  });
+
+  test("only the account that owns the office makes a key; each is audited without the key", async () => {
+    const o = await office();
+    const other = await office();
+    expect(await makeMailRelayKey(store, other.accountId, o.id)).toEqual({
+      ok: false,
+      reason: "not_found",
+    });
+    expect(
+      await makeMailRelayKey(store, o.accountId, "inst-relay-missing"),
+    ).toEqual({ ok: false, reason: "not_found" });
+    expect(
+      await store.sqlAll(
+        "select id from mail_relay_keys where instance_id = $1",
+        [o.id],
+      ),
+    ).toEqual([]);
+    const key = await keyFor(o);
+    const events = (await store.auditEvents()).filter(
+      (row) => row.target === o.id || row.instance_id === o.id,
+    );
+    expect(events.map((row) => row.action)).toEqual(["mail_relay.key_made"]);
+    expect(JSON.stringify(events)).not.toContain(key.slice(4));
+  });
+
+  test("the operator revoke stops the office's key and is audited with who did it", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    expect(await revokeMailRelayKeys(store, o.id, "ops-nil")).toBe(1);
+    expect(await revokeMailRelayKeys(store, o.id, "ops-nil")).toBe(0);
+    const r = recorder();
+    expect(await relayMail(store, key, body(), r.send)).toEqual({
+      ok: false,
+      reason: "bad_key",
+    });
+    expect(r.mails).toEqual([]);
+    const revoked = (await store.auditEvents()).filter(
+      (row) =>
+        (row.target === o.id || row.instance_id === o.id) &&
+        row.action === "mail_relay.key_revoked",
+    );
+    expect(revoked.length).toBeGreaterThan(0);
+    expect(revoked[0].actor).toBe("ops-nil");
+  });
+});

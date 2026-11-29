@@ -60,6 +60,8 @@ export interface MemberEmailDeps {
   // Part 4: the card key of the open unknown-email card `askId` when it is
   // for `userId`, else null.
   unknownEmailCardKeyFor(askId: string, userId: string): string | null;
+  // Part 6: this is a Hosted office, which may use the mail relay.
+  hosted(): boolean;
 }
 
 type Ctx = Parameters<RouteHandler>[0];
@@ -131,7 +133,7 @@ export function memberEmailHandlers(
       memberName: member.name,
       officeName: officeName(),
       address: email,
-      link: `${buildPublicOrigin().origin}/i/${minted.rawToken}`,
+      token: minted.rawToken,
       language: member.language,
     });
     return sent.ok ? { ok: true, mailed: true } : sent;
@@ -250,7 +252,7 @@ export function memberEmailHandlers(
       const sent = await sendMail("invite", mine.email, {
         memberName: member.name,
         officeName: officeName(),
-        link: `${buildPublicOrigin().origin}/i/${minted.rawToken}`,
+        token: minted.rawToken,
         language: member.language,
       });
       if (!sent.ok) {
@@ -286,13 +288,18 @@ export function memberEmailHandlers(
     },
 
     "mailSettings.get": () =>
-      ok(toMailSettingsWire(loadMailSettings(), mailLastError())),
+      ok(
+        toMailSettingsWire(loadMailSettings(), mailLastError(), deps.hosted()),
+      ),
 
     "mailSettings.set": (ctx) => {
       if (!isObject(ctx.body)) return fail(422, "invalid_request");
-      const saved = saveMailSettings(ctx.body as unknown as MailSettingsReq);
+      const hosted = deps.hosted();
+      const saved = saveMailSettings(ctx.body as unknown as MailSettingsReq, {
+        hosted,
+      });
       if (!saved.ok) return fail(422, saved.code, saved.message);
-      return ok(toMailSettingsWire(saved.settings, mailLastError()));
+      return ok(toMailSettingsWire(saved.settings, mailLastError(), hosted));
     },
 
     "mailSettings.remove": () => {

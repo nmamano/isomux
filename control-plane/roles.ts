@@ -311,6 +311,19 @@ export const WEB_GRANTS: readonly TableGrant[] = [
       "changes the seat count and makes a new secret",
   },
   {
+    table: "mail_relay_keys",
+    verbs: ["select", "insert", "update"],
+    because:
+      "the office page makes a Hosted office's mail relay key and revokes the one before it; " +
+      "the mail relay checks a key",
+  },
+  {
+    table: "mail_relay_days",
+    verbs: ["select", "insert", "update"],
+    because:
+      "the mail relay counts each office's mails per day against the daily cap",
+  },
+  {
     table: "enterprise_offices",
     verbs: ["select", "insert", "update"],
     because:
@@ -1031,6 +1044,38 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "enterprise:removeOffice sets removed_at",
   },
   {
+    table: "mail_relay_keys",
+    verb: "select",
+    via:
+      "mail-relay:makeMailRelayKey reads the office's active key; " +
+      "mail-relay:relayMail looks up the bearer's key",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "insert",
+    via: "mail-relay:makeMailRelayKey stores the new key's hash",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "update",
+    via: "mail-relay:makeMailRelayKey revokes the key before it",
+  },
+  {
+    table: "mail_relay_days",
+    verb: "select",
+    via: "mail-relay:relayMail reads the day's count (insert ... on conflict ... returning)",
+  },
+  {
+    table: "mail_relay_days",
+    verb: "insert",
+    via: "mail-relay:relayMail counts the day's first mail",
+  },
+  {
+    table: "mail_relay_days",
+    verb: "update",
+    via: "mail-relay:relayMail counts each next mail (on conflict do update)",
+  },
+  {
     table: "subscriptions",
     verb: "select",
     via:
@@ -1214,6 +1259,7 @@ export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
       "quoteSeatChange",
       "renewalDate",
     ],
+    "mail-relay": ["makeMailRelayKey", "relayMail"],
     "mint-client": ["fetchInviteFromSeam", "seamConfigFrom"],
     operator: ["isOperator"],
     ops: ["acknowledgeInstance", "opsFloor", "opsInstance"],

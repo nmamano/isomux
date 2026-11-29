@@ -2774,8 +2774,17 @@ export interface MemberEmailSetRes extends MemberEmailRes {
 
 // The office's mail account (task 3be8a01f): GET/PUT/DELETE /api/mail-settings.
 export type MailTls = "implicit" | "starttls" | "none";
+// "smtp": the owner's own mail account. "relay": Hosted Isomux's mail relay
+// (part 6), offered only on a Hosted office.
+export type MailMode = "smtp" | "relay";
 export interface MailSettingsWire {
   configured: boolean;
+  // null when nothing is set up.
+  mode: MailMode | null;
+  // This office may use the relay (a Hosted office).
+  relayAvailable: boolean;
+  // A relay key is stored. The key itself is never sent.
+  keySet: boolean;
   host: string | null;
   port: number | null;
   tls: MailTls | null;
@@ -2785,7 +2794,15 @@ export interface MailSettingsWire {
   passwordSet: boolean;
   lastError: { message: string; at: number } | null;
 }
-export interface MailSettingsReq {
+// A body with no mode is the owner's own account (smtp), as before part 6.
+export type MailSettingsReq = MailSmtpReq | MailRelayReq;
+export interface MailRelayReq {
+  mode: "relay";
+  // Absent or empty keeps the stored key (only when the stored mode is relay).
+  key?: string;
+}
+export interface MailSmtpReq {
+  mode?: "smtp";
   host: string;
   port: number;
   tls: MailTls;

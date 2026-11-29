@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Store } from "./store.ts";
+import { officeStillServed } from "./office-served.ts";
 import { clearAttention, raiseAttention } from "./attention.ts";
 
 export const CERTIFICATE_CONTACT_STALE_MS = 3 * 24 * 60 * 60 * 1_000;
@@ -78,13 +79,8 @@ export async function authenticateCertificateCredential(
     [wanted],
   );
   if (!row) return null;
-  const instance = await store.getInstance(row.instance_id);
-  if (!instance || instance.service_state === "deprovisioned") return null;
-  const reservation = await store.sqlGet<{ instance_id: string }>(
-    "select instance_id from name_reservations where instance_id = $1",
-    [row.instance_id],
-  );
-  if (!reservation) return null;
+  const instance = await officeStillServed(store, row.instance_id);
+  if (!instance) return null;
   const contactAt = opts.contact ? store.now() : null;
   const updated = await store.sqlGet<CertificateCredentialRow>(
     "update certificate_credentials set last_used_at = coalesce($1, last_used_at), version = version + 1 " +

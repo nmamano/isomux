@@ -82,6 +82,7 @@ bun control-plane/cli.ts run [--bind ADDR] [--deployment ID]  # the tick loop, a
 bun control-plane/cli.ts tick                    # one pass
 bun control-plane/cli.ts ops     [--run <runId>] # the operation rows
 bun control-plane/cli.ts attention [--ack <instanceId>] [--resolve <instanceId>] [--resend-payment-notice <instanceId>] [--by <name>]
+bun control-plane/cli.ts mail-relay-revoke --instance <instanceId> [--by <name>]  # stop an office's mail relay key
 bun control-plane/cli.ts status  --run <runId>
 bun control-plane/cli.ts expiry-test --run <runId> --variant boundary|powered-off [--seconds N]
 bun control-plane/cli.ts bootstrap                # an empty database -> schema-ready
@@ -2012,6 +2013,37 @@ inUse}` when the other offices' members plus `members` pass N; `add: false` (a
 [--billing-email <email>] [--start YYYY-MM-DD]`. The email must name an
   existing storefront account. It is usable at once; IT never sees the set-up
   or the agreement page.
+
+## The mail relay
+
+A Hosted office with no mail account of its own sends its sign-in mail through
+the control plane (task 3be8a01f part 6; design in
+`internal-docs/member-email-sign-in-design.md`, "Hosted"). `mail-relay.ts` is
+its verb surface, `mail-relay-templates.ts` the relay's copy of the office's
+mail templates (drift-tested against `shared/i18n`), and the tables are in
+`mail-relay-ddl.ts` (owner migration `migrate-mail-relay`).
+
+- **The key.** `imr_` and 32 random bytes; only the sha256 is stored
+  (`mail_relay_keys`), at most one active key per office. The account owner
+  makes one on the office page (`POST /api/mail-relay-key`, audited
+  `mail_relay.key_made`), which revokes the one before. An operator revokes
+  with `bun control-plane/cli.ts mail-relay-revoke --instance <id> [--by <name>]`
+  (audited `mail_relay.key_revoked`).
+- **The route.** `POST /api/mail/v1/send`, server to server, Bearer key, no
+  session and no origin check. Order: `mailRelayIpLimiter` (120 / 10 min per
+  address), the Bearer, `mailRelayKeyLimiter` (60 / 10 min per key hash), the
+  key (active, office still served), the body, the daily cap, one send. The
+  body is `{to, kind, memberName, officeName, token?, language?}`, nothing
+  else. The link is built from the instance hostname (one label under
+  `isomux.app`), never from the request. Names keep only letters, marks,
+  digits, space and `- ' & _ , ( )`, so a name never becomes a link.
+- **The cap.** 300 mails per office per UTC day in `mail_relay_days`, one
+  upsert per mail, a failed send included. Old day rows stay: nothing in this
+  build deletes.
+- **The sender.** One Resend call with `MAIL_RELAY_RESEND_KEY` and
+  `MAIL_RELAY_FROM`, apart from cloud sign-in's key and domain. Without them
+  the route answers 503. The log names the instance, the kind, the recipient's
+  domain and the outcome: never the key, the token or the full address.
 
 ## Billing (Stripe test-mode account)
 

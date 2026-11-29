@@ -4511,6 +4511,8 @@ function buildExecutorDeps(
         if (!entry || entry.memberUserId !== userId) return null;
         return unknownEmailCardKeyOf(entry);
       },
+      hosted: () =>
+        isHostedAccess(installKind, loadServerConfig().publicOrigin),
     }),
   );
 

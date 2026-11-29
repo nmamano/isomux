@@ -1187,6 +1187,11 @@ Coses que pots fer per ell:
   "settings.mail.password": "Contrasenya",
   "settings.mail.passwordKeep": "Desada. Deixa-ho buit per mantenir-la",
   "settings.mail.from": "Adreça del remitent",
+  "settings.mail.modeRelay": "Relé de correu d'Isomux",
+  "settings.mail.modeSmtp": "El teu compte de correu",
+  "settings.mail.relayKey": "Clau del relé",
+  "settings.mail.relayHint":
+    "Hosted Isomux envia el correu. Copia la clau de la pàgina de la teva oficina al tauler de Hosted Isomux: {link}",
   "settings.mail.saved": "Desat",
   "settings.mail.test": "Envia un correu de prova",
   "settings.mail.testSent": "Correu de prova enviat a {email}.",
