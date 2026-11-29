@@ -1,4 +1,4 @@
-import { afterAll, test, expect } from "bun:test";
+import { afterAll, afterEach, test, expect } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom";
 setUpDomTestFile();
 const { render, fireEvent, act } = await import("@testing-library/react");
@@ -566,6 +566,144 @@ test("with a store listing the setup links it before the ZIP download; without o
       ).toBeTruthy();
       expect((store[0] as HTMLAnchorElement).target).toBe("_blank");
     }
+    view.unmount();
+  }
+});
+
+// The loading rule (AGENTS.md "UI rules", task 0198446d): the page keeps its
+// layout while GET /api/me/browser is pending. The hints, the setup card and
+// the connection card draw at once; the status list holds one row where the
+// answer goes, and Generate code is drawn but disabled until the status
+// arrives.
+type LoadStatus =
+  import("../../shared/browser-extension-protocol").MemberBrowserStatus;
+const noBrowsers: LoadStatus = {
+  paired: false,
+  online: false,
+  member: { id: "self", name: "Fixture member" },
+  version: "0.9.0",
+  browsers: [],
+};
+const oneBrowser: LoadStatus = {
+  ...noBrowsers,
+  paired: true,
+  online: true,
+  browsers: [
+    {
+      id: "desk",
+      name: "Desk",
+      pairedAt: 0,
+      online: true,
+      outdated: false,
+      reloadable: false,
+      agentTabs: null,
+    },
+  ],
+};
+let unmountLoad: (() => void) | undefined;
+afterEach(() => {
+  unmountLoad?.();
+  unmountLoad = undefined;
+});
+
+function loadShape(view: ReturnType<typeof render>) {
+  const list = view.queryByTestId("browser-state");
+  const pair = view.queryByTestId("browser-pair") as HTMLButtonElement | null;
+  return {
+    headings: view.container.querySelectorAll("h4").length,
+    paragraphs: view.container.querySelectorAll("p:not([role=alert])").length,
+    steps: view.container.querySelectorAll("ol > li").length,
+    download: view.container.querySelectorAll(
+      'a[href="/api/me/browser/extension.zip"]',
+    ).length,
+    office: view.queryAllByTestId("browser-office").length,
+    name: view.queryAllByTestId("browser-name").length,
+    rows: list ? list.children.length : -1,
+    pair: pair ? (pair.disabled ? "disabled" : "enabled") : "absent",
+  };
+}
+
+function pendingStatus() {
+  let release!: (status: LoadStatus) => void;
+  const pending = new Promise<LoadStatus>((resolve) => (release = resolve));
+  let gets = 0;
+  setApiShim(async (method) => {
+    if (method !== "GET") throw new Error(`unexpected ${method}`);
+    gets++;
+    return pending;
+  });
+  return { release: (s: LoadStatus) => release(s), gets: () => gets };
+}
+
+test("the page draws its cards while the status loads and keeps them when it arrives", async () => {
+  const status = pendingStatus();
+  const view = render(<BrowserPane />);
+  unmountLoad = view.unmount;
+  await act(async () => {});
+  // Enabling condition: the status request was sent and is still pending.
+  expect(status.gets()).toBe(1);
+  const loading = loadShape(view);
+  expect(loading).toEqual({
+    // The setup card and the connection card.
+    headings: 2,
+    paragraphs: loading.paragraphs,
+    steps: loading.steps,
+    download: 1,
+    office: 1,
+    name: 1,
+    rows: 1,
+    pair: "disabled",
+  });
+  expect(loading.steps).toBeGreaterThan(0);
+  expect(view.queryAllByTestId("browser-row")).toHaveLength(0);
+
+  await act(async () => status.release(noBrowsers));
+  // Enabling condition: the answer was drawn (Generate code turned on).
+  expect(loadShape(view)).toEqual({ ...loading, pair: "enabled" });
+});
+
+test("a failed status read keeps the cards, the one row and a disabled Generate code", async () => {
+  setApiShim(async () => {
+    throw new Error("fixture failure");
+  });
+  const view = render(<BrowserPane />);
+  unmountLoad = view.unmount;
+  await act(async () => {});
+  expect(view.queryAllByRole("alert")).toHaveLength(1);
+  const failed = loadShape(view);
+  expect(failed).toEqual({
+    headings: 2,
+    paragraphs: failed.paragraphs,
+    steps: failed.steps,
+    download: 1,
+    office: 1,
+    name: 1,
+    rows: 1,
+    pair: "disabled",
+  });
+  expect(failed.steps).toBeGreaterThan(0);
+});
+
+test("the loading row is as tall as the row that replaces it, with or without a browser", async () => {
+  for (const answer of [noBrowsers, oneBrowser]) {
+    const status = pendingStatus();
+    const view = render(<BrowserPane />);
+    await act(async () => {});
+    const list = view.getByTestId("browser-state");
+    expect(list.children).toHaveLength(1);
+    // happy-dom has no layout: compare the declared row height.
+    const loadingMin = (list.children[0] as HTMLElement).style.minHeight;
+    expect(loadingMin).not.toBe("");
+
+    await act(async () => status.release(answer));
+    expect(list.children).toHaveLength(1);
+    const row = list.children[0] as HTMLElement;
+    // Enabling condition: the row is the answer, not the loading row.
+    expect([
+      row.dataset.testid ?? "text",
+      row.querySelectorAll('[data-testid="browser-revoke"]').length,
+    ]).toEqual(answer.browsers.length ? ["browser-row", 1] : ["text", 0]);
+    expect(row.style.minHeight).toBe(loadingMin);
     view.unmount();
   }
 });

@@ -2,8 +2,12 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { apiFetch } from "../api";
 import { useI18n } from "../i18n";
 import { useCan } from "../hooks/useCan";
+import { useSelfUser } from "../hooks/useSelfUser";
 import { useConfirmStep } from "../hooks/useConfirmStep";
-import type { MemberBrowserStatus } from "../../shared/browser-extension-protocol";
+import {
+  CHROME_WEB_STORE_URL,
+  type MemberBrowserStatus,
+} from "../../shared/browser-extension-protocol";
 import { sectionHeader, hint, cardStyle, codeStyle } from "./access-shared";
 import {
   dialogInput,
@@ -15,6 +19,7 @@ import {
 import { guessBrowserName } from "../browser-name";
 import { Data, dataList } from "./Data";
 import { homeScreenDownload } from "../home-screen-download";
+import extensionManifest from "../../browser-extension/manifest.json";
 
 // Chrome refuses to open chrome:// pages from a web page link or
 // window.open, so members copy the address into the address bar.
@@ -33,6 +38,9 @@ const primaryLink = {
   display: "inline-block",
   textDecoration: "none",
 };
+// A row of the browsers list is as tall as its Unpair button, so the loading
+// row and the first answer take the same space (the loading rule).
+const ROW_MIN_HEIGHT = 32;
 const stepList = {
   margin: 0,
   paddingLeft: 22,
@@ -45,6 +53,7 @@ export function BrowserPane() {
   // A pack that gives agents at read shows the paired browsers, not the
   // pairing or its changes.
   const agentsWrite = useCan("agents", "write");
+  const self = useSelfUser();
   // Prefilled from the browser the member is on, for example Chrome on
   // Windows; empty when that is not a browser to pair.
   const defaultName = () => {
@@ -145,6 +154,19 @@ export function BrowserPane() {
   const [extensionsCopied, setExtensionsCopied] = useState(false);
   const [name, setName] = useState(defaultName);
   const expired = !!pair && now >= pair.expiresAt;
+  // Before the status arrives, the page draws its final layout: the store
+  // listing and the extension version the server sends in production, the
+  // signed-in member as owner.
+  const storeUrl = status
+    ? status.storeUrl
+    : (CHROME_WEB_STORE_URL ?? undefined);
+  const version = status?.version ?? extensionManifest.version;
+  const row = {
+    display: "flex",
+    gap: 8,
+    alignItems: "center",
+    ...(agentsWrite ? { minHeight: ROW_MIN_HEIGHT } : {}),
+  } as const;
   const outdatedAll = status?.browsers.filter((b) => b.outdated) ?? [];
   // Chrome updates a store install by itself: no download and no Reload.
   const outdatedStore = outdatedAll.filter((b) => b.store);
@@ -157,7 +179,7 @@ export function BrowserPane() {
     outdated.every((b) => reloadable.some((r) => r.id === b.id));
   // The ZIP install: the only steps without a store listing, the developer
   // install with one.
-  const zipSteps = status && (
+  const zipSteps = (
     <>
       <li>
         <a
@@ -166,7 +188,7 @@ export function BrowserPane() {
           download={EXTENSION_ZIP_NAME}
           onClick={downloadExtension}
         >
-          {t("browser.download", { version: status.version })}
+          {t("browser.download", { version })}
         </a>
       </li>
       <li>{t("browser.extract")}</li>
@@ -201,320 +223,315 @@ export function BrowserPane() {
       style={{ fontSize: 12, lineHeight: 1.6 }}
     >
       {error && <p role="alert">{t("browser.failed")}</p>}
-      {status ? (
-        <>
-          <p style={hint}>{t("browser.chromeHelp")}</p>
-          {outdatedAll.length > 0 && (
-            <div
-              role="status"
-              data-testid="browser-update"
-              style={{ ...cardStyle, marginTop: 16 }}
-            >
-              {outdatedStore.length > 0 && (
-                <p style={{ margin: 0 }}>
-                  {rich("browser.outdatedStore", {
-                    names: dataList(outdatedStore.map((b) => b.name)),
-                  })}
-                </p>
-              )}
-              {outdated.length > 0 && (
-                <p style={{ margin: outdatedStore.length > 0 ? "8px 0 0" : 0 }}>
-                  {rich("browser.outdated", {
-                    names: dataList(outdated.map((b) => b.name)),
-                  })}
-                </p>
-              )}
-              {outdated.length > 0 && !filesInPlace && (
-                <>
-                  <a
-                    style={{ ...primaryLink, marginTop: 8 }}
-                    href={EXTENSION_ZIP}
-                    download={EXTENSION_ZIP_NAME}
-                    onClick={downloadExtension}
-                  >
-                    {t("browser.download", { version: status.version })}
-                  </a>
-                  <p style={{ ...hint, marginBottom: 0 }}>
-                    {t("browser.updateSteps")}
-                  </p>
-                </>
-              )}
-              {reloadable.length > 0 && agentsWrite && (
-                <>
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      gap: 8,
-                      marginTop: 8,
-                    }}
-                  >
-                    {reloadable.map((b) => (
-                      <button
-                        key={b.id}
-                        data-testid="browser-reload"
-                        style={filledSecondaryBtn}
-                        disabled={busy}
-                        onClick={() => void reload(b.id)}
-                      >
-                        {t("browser.reloadBrowser", { name: b.name })}
-                      </button>
-                    ))}
-                  </div>
-                  <p style={{ ...hint, marginBottom: 0 }}>
-                    {t("browser.reloadNote")}
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-          {agentsWrite && (
-            <div style={{ ...cardStyle, marginTop: 16 }}>
-              <h4 style={{ ...sectionHeader, marginBottom: 8 }}>
-                {t("browser.setup")}
-              </h4>
-              {status.storeUrl ? (
-                <>
-                  <ol style={stepList}>
-                    <li>
-                      <a
-                        style={primaryLink}
-                        href={status.storeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {t("browser.storeInstall")}
-                      </a>
-                    </li>
-                    <li>{t("browser.pin")}</li>
-                    <li>{t("browser.finish")}</li>
-                    <li>{t("browser.offerHelp")}</li>
-                  </ol>
-                  <p style={{ ...hint, marginTop: 16 }}>
-                    {t("browser.storeMove")}
-                  </p>
-                  <h4 style={{ ...sectionHeader, margin: "16px 0 8px" }}>
-                    {t("browser.developerInstall")}
-                  </h4>
-                  <ol style={stepList}>
-                    {zipSteps}
-                    <li>{t("browser.developerFinish")}</li>
-                  </ol>
-                </>
-              ) : (
-                <ol style={stepList}>
-                  {zipSteps}
-                  <li>{t("browser.pin")}</li>
-                  <li>{t("browser.finish")}</li>
-                  <li>{t("browser.offerHelp")}</li>
-                </ol>
-              )}
-              <p style={{ ...hint, marginTop: 16, marginBottom: 0 }}>
-                {t("browser.permission")}
-              </p>
-            </div>
-          )}
-          <div style={{ ...cardStyle, marginTop: 16 }}>
-            <h4 style={sectionHeader}>{t("browser.connection")}</h4>
-            <p style={hint}>
-              {t("browser.owner", { name: status.member.name })}
+      <p style={hint}>{t("browser.chromeHelp")}</p>
+      {outdatedAll.length > 0 && (
+        <div
+          role="status"
+          data-testid="browser-update"
+          style={{ ...cardStyle, marginTop: 16 }}
+        >
+          {outdatedStore.length > 0 && (
+            <p style={{ margin: 0 }}>
+              {rich("browser.outdatedStore", {
+                names: dataList(outdatedStore.map((b) => b.name)),
+              })}
             </p>
-            <ul
-              role="status"
-              data-testid="browser-state"
-              data-online={status.online}
-              data-paired={status.paired}
+          )}
+          {outdated.length > 0 && (
+            <p style={{ margin: outdatedStore.length > 0 ? "8px 0 0" : 0 }}>
+              {rich("browser.outdated", {
+                names: dataList(outdated.map((b) => b.name)),
+              })}
+            </p>
+          )}
+          {outdated.length > 0 && !filesInPlace && (
+            <>
+              <a
+                style={{ ...primaryLink, marginTop: 8 }}
+                href={EXTENSION_ZIP}
+                download={EXTENSION_ZIP_NAME}
+                onClick={downloadExtension}
+              >
+                {t("browser.download", { version })}
+              </a>
+              <p style={{ ...hint, marginBottom: 0 }}>
+                {t("browser.updateSteps")}
+              </p>
+            </>
+          )}
+          {reloadable.length > 0 && agentsWrite && (
+            <>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  marginTop: 8,
+                }}
+              >
+                {reloadable.map((b) => (
+                  <button
+                    key={b.id}
+                    data-testid="browser-reload"
+                    style={filledSecondaryBtn}
+                    disabled={busy}
+                    onClick={() => void reload(b.id)}
+                  >
+                    {t("browser.reloadBrowser", { name: b.name })}
+                  </button>
+                ))}
+              </div>
+              <p style={{ ...hint, marginBottom: 0 }}>
+                {t("browser.reloadNote")}
+              </p>
+            </>
+          )}
+        </div>
+      )}
+      {agentsWrite && (
+        <div style={{ ...cardStyle, marginTop: 16 }}>
+          <h4 style={{ ...sectionHeader, marginBottom: 8 }}>
+            {t("browser.setup")}
+          </h4>
+          {storeUrl ? (
+            <>
+              <ol style={stepList}>
+                <li>
+                  <a
+                    style={primaryLink}
+                    href={storeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t("browser.storeInstall")}
+                  </a>
+                </li>
+                <li>{t("browser.pin")}</li>
+                <li>{t("browser.finish")}</li>
+                <li>{t("browser.offerHelp")}</li>
+              </ol>
+              <p style={{ ...hint, marginTop: 16 }}>{t("browser.storeMove")}</p>
+              <h4 style={{ ...sectionHeader, margin: "16px 0 8px" }}>
+                {t("browser.developerInstall")}
+              </h4>
+              <ol style={stepList}>
+                {zipSteps}
+                <li>{t("browser.developerFinish")}</li>
+              </ol>
+            </>
+          ) : (
+            <ol style={stepList}>
+              {zipSteps}
+              <li>{t("browser.pin")}</li>
+              <li>{t("browser.finish")}</li>
+              <li>{t("browser.offerHelp")}</li>
+            </ol>
+          )}
+          <p style={{ ...hint, marginTop: 16, marginBottom: 0 }}>
+            {t("browser.permission")}
+          </p>
+        </div>
+      )}
+      <div style={{ ...cardStyle, marginTop: 16 }}>
+        <h4 style={sectionHeader}>{t("browser.connection")}</h4>
+        <p style={hint}>
+          {t("browser.owner", {
+            name: status?.member.name ?? self?.name ?? "",
+          })}
+        </p>
+        <ul
+          role="status"
+          data-testid="browser-state"
+          data-online={status?.online}
+          data-paired={status?.paired}
+          style={{
+            margin: "16px 0",
+            padding: 0,
+            listStyle: "none",
+            display: "grid",
+            gap: 8,
+            color: "var(--text-secondary)",
+          }}
+        >
+          {!status && <li style={row}>{t("common.loading")}</li>}
+          {status?.browsers.length === 0 && (
+            <li style={row}>{t("browser.unpaired")}</li>
+          )}
+          {status?.browsers.map((b) => (
+            <li
+              key={b.id}
+              data-testid="browser-row"
+              data-online={b.online}
+              style={row}
+            >
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <strong style={{ color: "var(--text-primary)" }}>
+                  {b.name}
+                </strong>{" "}
+                · {t(b.online ? "browser.connected" : "browser.offline")}
+                {b.pairedAt !== null && (
+                  <>
+                    {" "}
+                    ·{" "}
+                    {t("browser.pairedOn", {
+                      date: new Date(b.pairedAt).toLocaleDateString(),
+                    })}
+                  </>
+                )}
+                {b.agentTabs && (
+                  <span data-testid="browser-agent-tabs">
+                    {" "}
+                    ·{" "}
+                    {t("browser.agentTabsSetting", {
+                      scope:
+                        b.agentTabs === "members"
+                          ? t("browser.myAgentsAnd", {
+                              members: new Intl.ListFormat(language, {
+                                type: "conjunction",
+                              }).format((b.members ?? []).map((m) => m.name)),
+                            })
+                          : t(
+                              b.agentTabs === "office"
+                                ? "browser.allAgents"
+                                : "browser.myAgents",
+                            ),
+                    })}
+                  </span>
+                )}
+              </span>
+              {agentsWrite && (
+                <button
+                  data-testid="browser-revoke"
+                  {...unpairStep.bind(b.id)}
+                  style={{
+                    ...filledSecondaryBtn,
+                    ...(unpairStep.armed === b.id ? armedConfirmLook : {}),
+                  }}
+                  disabled={busy}
+                  onClick={() =>
+                    unpairStep.confirm(
+                      b.id,
+                      () =>
+                        void change(
+                          "DELETE",
+                          `/api/me/browser/browsers/${encodeURIComponent(b.id)}`,
+                        ),
+                    )
+                  }
+                >
+                  {t(
+                    unpairStep.armed === b.id
+                      ? "common.confirmQuestion"
+                      : "browser.unpair",
+                  )}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {agentsWrite && (
+          <>
+            <div style={dialogLabel}>{t("browser.office")}</div>
+            <div
               style={{
-                margin: "16px 0",
-                padding: 0,
-                listStyle: "none",
-                display: "grid",
+                display: "flex",
                 gap: 8,
-                color: "var(--text-secondary)",
+                alignItems: "center",
+                marginBottom: 16,
               }}
             >
-              {status.browsers.length === 0 && <li>{t("browser.unpaired")}</li>}
-              {status.browsers.map((b) => (
-                <li
-                  key={b.id}
-                  data-testid="browser-row"
-                  data-online={b.online}
-                  style={{ display: "flex", gap: 8, alignItems: "center" }}
-                >
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <strong style={{ color: "var(--text-primary)" }}>
-                      {b.name}
-                    </strong>{" "}
-                    · {t(b.online ? "browser.connected" : "browser.offline")}
-                    {b.pairedAt !== null && (
-                      <>
-                        {" "}
-                        ·{" "}
-                        {t("browser.pairedOn", {
-                          date: new Date(b.pairedAt).toLocaleDateString(),
-                        })}
-                      </>
-                    )}
-                    {b.agentTabs && (
-                      <span data-testid="browser-agent-tabs">
-                        {" "}
-                        ·{" "}
-                        {t("browser.agentTabsSetting", {
-                          scope:
-                            b.agentTabs === "members"
-                              ? t("browser.myAgentsAnd", {
-                                  members: new Intl.ListFormat(language, {
-                                    type: "conjunction",
-                                  }).format(
-                                    (b.members ?? []).map((m) => m.name),
-                                  ),
-                                })
-                              : t(
-                                  b.agentTabs === "office"
-                                    ? "browser.allAgents"
-                                    : "browser.myAgents",
-                                ),
-                        })}
-                      </span>
-                    )}
-                  </span>
-                  {agentsWrite && (
-                    <button
-                      data-testid="browser-revoke"
-                      {...unpairStep.bind(b.id)}
-                      style={{
-                        ...filledSecondaryBtn,
-                        ...(unpairStep.armed === b.id ? armedConfirmLook : {}),
-                      }}
-                      disabled={busy}
-                      onClick={() =>
-                        unpairStep.confirm(
-                          b.id,
-                          () =>
-                            void change(
-                              "DELETE",
-                              `/api/me/browser/browsers/${encodeURIComponent(b.id)}`,
-                            ),
-                        )
-                      }
-                    >
-                      {t(
-                        unpairStep.armed === b.id
-                          ? "common.confirmQuestion"
-                          : "browser.unpair",
-                      )}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {agentsWrite && (
-              <>
-                <div style={dialogLabel}>{t("browser.office")}</div>
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 8,
-                    alignItems: "center",
-                    marginBottom: 16,
-                  }}
-                >
-                  <code data-testid="browser-office" style={codeStyle}>
-                    {window.location.origin}
-                  </code>
-                  <button
-                    style={{ ...filledSecondaryBtn, flexShrink: 0 }}
-                    onClick={() => {
-                      void navigator.clipboard
-                        .writeText(window.location.origin)
-                        .then(
-                          () => setOfficeCopied(true),
-                          () => setError(true),
-                        );
-                    }}
-                  >
-                    {t(officeCopied ? "common.copied" : "common.copy")}
-                  </button>
-                </div>
-                <label style={dialogLabel} htmlFor="browser-name">
-                  {t("browser.name")}
+              <code data-testid="browser-office" style={codeStyle}>
+                {window.location.origin}
+              </code>
+              <button
+                style={{ ...filledSecondaryBtn, flexShrink: 0 }}
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(window.location.origin)
+                    .then(
+                      () => setOfficeCopied(true),
+                      () => setError(true),
+                    );
+                }}
+              >
+                {t(officeCopied ? "common.copied" : "common.copy")}
+              </button>
+            </div>
+            <label style={dialogLabel} htmlFor="browser-name">
+              {t("browser.name")}
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                id="browser-name"
+                data-testid="browser-name"
+                style={{ ...dialogInput, minWidth: 0 }}
+                maxLength={40}
+                autoComplete="off"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+              <button
+                data-testid="browser-pair"
+                style={{ ...dialogSaveBtn, flexShrink: 0 }}
+                disabled={busy || !status}
+                onClick={() =>
+                  void change("POST", "/api/me/browser/pair", { name })
+                }
+              >
+                {t("browser.generate")}
+              </button>
+            </div>
+            <p style={hint}>{t("browser.nameHint")}</p>
+            {pair && (
+              <div style={{ marginTop: 16 }}>
+                <p style={hint}>{t("browser.pairHelp")}</p>
+                <label style={dialogLabel} htmlFor="browser-code">
+                  {t("browser.code")}
                 </label>
                 <div style={{ display: "flex", gap: 8 }}>
                   <input
-                    id="browser-name"
-                    data-testid="browser-name"
+                    id="browser-code"
+                    data-testid="browser-code"
                     style={{ ...dialogInput, minWidth: 0 }}
-                    maxLength={40}
+                    type={revealed ? "text" : "password"}
                     autoComplete="off"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
+                    readOnly
+                    value={expired ? "" : pair.code}
                   />
                   <button
-                    data-testid="browser-pair"
-                    style={{ ...dialogSaveBtn, flexShrink: 0 }}
-                    disabled={busy}
-                    onClick={() =>
-                      void change("POST", "/api/me/browser/pair", { name })
-                    }
+                    style={{ ...filledSecondaryBtn, flexShrink: 0 }}
+                    disabled={expired}
+                    aria-pressed={revealed}
+                    onClick={() => setRevealed(!revealed)}
                   >
-                    {t("browser.generate")}
+                    {t(revealed ? "browser.hide" : "browser.show")}
+                  </button>
+                  <button
+                    style={{ ...dialogSaveBtn, flexShrink: 0 }}
+                    disabled={expired}
+                    onClick={() => {
+                      void navigator.clipboard.writeText(pair.code).then(
+                        () => setCopied(true),
+                        () => setError(true),
+                      );
+                    }}
+                  >
+                    {t(copied ? "common.copied" : "common.copy")}
                   </button>
                 </div>
-                <p style={hint}>{t("browser.nameHint")}</p>
-                {pair && (
-                  <div style={{ marginTop: 16 }}>
-                    <p style={hint}>{t("browser.pairHelp")}</p>
-                    <label style={dialogLabel} htmlFor="browser-code">
-                      {t("browser.code")}
-                    </label>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <input
-                        id="browser-code"
-                        data-testid="browser-code"
-                        style={{ ...dialogInput, minWidth: 0 }}
-                        type={revealed ? "text" : "password"}
-                        autoComplete="off"
-                        readOnly
-                        value={expired ? "" : pair.code}
-                      />
-                      <button
-                        style={{ ...filledSecondaryBtn, flexShrink: 0 }}
-                        disabled={expired}
-                        aria-pressed={revealed}
-                        onClick={() => setRevealed(!revealed)}
-                      >
-                        {t(revealed ? "browser.hide" : "browser.show")}
-                      </button>
-                      <button
-                        style={{ ...dialogSaveBtn, flexShrink: 0 }}
-                        disabled={expired}
-                        onClick={() => {
-                          void navigator.clipboard.writeText(pair.code).then(
-                            () => setCopied(true),
-                            () => setError(true),
-                          );
-                        }}
-                      >
-                        {t(copied ? "common.copied" : "common.copy")}
-                      </button>
-                    </div>
-                    <p style={hint}>
-                      {expired
-                        ? t("browser.expired")
-                        : t("browser.expires", {
-                            time: new Date(pair.expiresAt).toLocaleTimeString(),
-                          })}
-                    </p>
-                  </div>
-                )}
-              </>
+                <p style={hint}>
+                  {expired
+                    ? t("browser.expired")
+                    : t("browser.expires", {
+                        time: new Date(pair.expiresAt).toLocaleTimeString(),
+                      })}
+                </p>
+              </div>
             )}
-          </div>
-          <p style={hint}>{t("browser.retained")}</p>
-        </>
-      ) : (
-        !error && <p style={hint}>{t("common.loading")}</p>
-      )}
+          </>
+        )}
+      </div>
+      <p style={hint}>{t("browser.retained")}</p>
     </section>
   );
 }

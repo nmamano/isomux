@@ -18,6 +18,7 @@ import { detectBrowserLanguage } from "../shared/languages.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
 import { displayLanguage } from "./preference-form.ts";
 import { demoAppFixtures } from "./demo-app.ts";
+import browserExtensionManifest from "../browser-extension/manifest.json";
 import type {
   AskAgentWire,
   CronCreateReq,
@@ -4113,6 +4114,15 @@ export async function demoApi(
               : null,
       };
     }
+    // The Browser Use tab: the demo has no paired browser.
+    case "GET /api/me/browser":
+      return {
+        paired: false,
+        online: false,
+        member: { id: sessionContext?.userId ?? "", name: DEMO_USERNAME },
+        version: browserExtensionManifest.version,
+        browsers: [],
+      };
     case "GET /api/me/provider-accounts":
       return { accounts: demoProviderAccounts() };
     case "POST /api/me/provider-accounts/codex/login":
