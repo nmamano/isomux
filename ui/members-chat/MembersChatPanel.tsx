@@ -70,6 +70,7 @@ import {
 import { isTouchPrimary } from "../touch-primary.ts";
 import { PageNavButton } from "../components/PageNavButton.tsx";
 import { usePageCloseLabel } from "../page-close.tsx";
+import { PHONE_TOP } from "../safe-area.ts";
 
 // The char counter appears once a draft is this close to the cap.
 const COUNTER_FROM = MEMBERS_CHAT_MAX_CHARS - 500;
@@ -633,6 +634,9 @@ export function MembersChatPanel({
           alignItems: "center",
           gap: 8,
           padding: isMobile ? "10px 12px" : "8px 14px",
+          // On a phone the header starts at the top of the screen, under the
+          // phone top bar (ui/safe-area.ts): its buttons start below that bar.
+          paddingTop: isMobile ? `calc(10px + ${PHONE_TOP})` : undefined,
           borderBottom: "1px solid var(--border)",
           background: "var(--bg-surface)",
           flexShrink: 0,
