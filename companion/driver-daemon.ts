@@ -1,7 +1,8 @@
 // The Cua Driver child the companion talks to, started again when it stops.
 // Windows (and Linux, for tests): `cua-driver mcp` is the driver itself, one
-// stdio child. Mac: the driver must run from its signed CuaDriver.app so the
-// member's Accessibility and Screen Recording grants apply, so the companion
+// stdio child. Mac: the driver must run from its signed app (Isomux.app, Cua
+// AI's CuaDriver.app renamed) so the member's Accessibility and Screen
+// Recording grants apply, so the companion
 // starts that app's daemon on a socket of its own (`open -n -g ... serve
 // --socket`) and speaks MCP through `cua-driver mcp --socket`, a stdio proxy
 // that exits when the daemon stops. The companion stops its own daemon on
@@ -65,6 +66,9 @@ export function socketPath(home: string): string {
 // skips every screenshot until macOS has asked once whether its app may
 // capture the screen directly; CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT lets
 // the first capture show that alert, and macOS keeps the answer.
+// CUA_DRIVER_RS_PERMISSIONS_PANEL=0 keeps Cua's own setup window closed (it
+// names "Cua Driver", while macOS names the app Isomux); the daemon still
+// asks macOS for each missing grant and opens its System Settings pane.
 export function macLaunchCommand(app: string, socket: string): string[] {
   return [
     "/usr/bin/open",
@@ -74,6 +78,8 @@ export function macLaunchCommand(app: string, socket: string): string[] {
     "DO_NOT_TRACK=1",
     "--env",
     "CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1",
+    "--env",
+    "CUA_DRIVER_RS_PERMISSIONS_PANEL=0",
     app,
     "--args",
     "serve",

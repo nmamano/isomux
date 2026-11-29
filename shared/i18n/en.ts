@@ -185,7 +185,7 @@ export const en = {
   "computer.pairStep":
     "Create a pairing key below and paste it into the companion window.",
   "computer.switchesMac":
-    "On a Mac, the companion then opens a Cua Driver window: turn on the two switches it asks for.",
+    "On a Mac, System Settings then opens: turn on Isomux under Accessibility, then under Screen Recording.",
   "computer.autostart":
     "The companion starts each time you sign in. To stop it on Windows, select its icon in the notification area, then Stop agent use. On a Mac, select its icon in the menu bar, then Stop agent use.",
   "computer.outdated":

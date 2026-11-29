@@ -17,7 +17,7 @@ Then select **Create pairing key** in Integrations and paste the key into the co
 
 The companion updates itself from your office.
 
-On its first run the companion downloads [Cua Driver](https://github.com/trycua/cua), an open-source program that reads windows and sends input to them, and turns its telemetry off. On a Mac, Cua Driver then asks you to turn on two switches in System Settings: **Accessibility** and **Screen Recording**. If Cua Driver is not in the Screen Recording list, select **+**, press Cmd+Shift+G, and add CuaDriver.app from `~/Library/Application Support/Isomux/companion`. The first time an agent reads a window, macOS asks whether Cua Driver may access your screen directly: select **Allow**.
+On its first run the companion downloads [Cua Driver](https://github.com/trycua/cua), an open-source program that reads windows and sends input to them, and turns its telemetry off. On a Mac, System Settings then opens: turn on Isomux under **Accessibility**, then under **Screen Recording**. If Isomux is not in the Screen Recording list, select **+**, press Cmd+Shift+G, and add Isomux.app from `~/Library/Application Support/Isomux/companion`. The first time an agent reads a window, macOS asks whether Isomux may access your screen directly: select **Allow**.
 
 ## Allow apps
 
@@ -31,4 +31,4 @@ Select **Unpair** in Integrations → Computer Use. The companion stops and forg
 
 **Unpair this computer** in the companion's menu does the same.
 
-On a Mac, Cua Driver keeps its two switches: to remove them, select Cua Driver in **System Settings → Privacy & Security → Accessibility** and **Screen Recording**, then select **−**. Cua Driver keeps its settings in the `.cua-driver` folder in your home folder.
+On a Mac, the two switches stay on: to remove them, select Isomux in **System Settings → Privacy & Security → Accessibility** and **Screen Recording**, then select **−**. Cua Driver keeps its settings in the `.cua-driver` folder in your home folder.

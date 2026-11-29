@@ -31,7 +31,7 @@ test("the socket lives in the companion's folder; a path macOS cannot bind is re
 
 test("the daemon starts from the companion's copy of the app, in the background, telemetry off, on the companion's socket", () => {
   const app =
-    "/Users/mom/Library/Application Support/Isomux/companion/cua-driver-0.68.0/CuaDriver.app";
+    "/Users/mom/Library/Application Support/Isomux/companion/cua-driver-0.68.0/Isomux.app";
   const socket =
     "/Users/mom/Library/Application Support/Isomux/companion/driver.sock";
   const argv = macLaunchCommand(app, socket);
@@ -49,6 +49,10 @@ test("the daemon starts from the companion's copy of the app, in the background,
   // screen; without this the daemon takes no screenshot until a grant
   // through /Applications (task 545c377a, S1).
   expect(envs).toContain("CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1");
+  // Cua's own setup window names "Cua Driver", which contradicts the
+  // Isomux.app name macOS shows; macOS still asks for both grants
+  // (task b22fc09a).
+  expect(envs).toContain("CUA_DRIVER_RS_PERMISSIONS_PANEL=0");
   expect(argv.slice(at + 1)).toEqual(["--args", "serve", "--socket", socket]);
 });
 

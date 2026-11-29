@@ -30,12 +30,13 @@ const ASSETS: Partial<
   },
   // The Mac build holds CuaDriver.app, signed by Cua AI and notarized: the
   // member's Accessibility and Screen Recording grants are its own
-  // (com.trycua.driver), so the unsigned companion needs none. Checked
-  // against SHA256SUMS on 2026-11-29.
+  // (com.trycua.driver), so the unsigned companion needs none. The
+  // companion renames the bundle (MAC_APP). Checked against SHA256SUMS on
+  // 2026-11-29.
   darwin: {
     file: `cua-driver-rs-${CUA_DRIVER_VERSION}-darwin-universal.tar.gz`,
     sha256: "6ca8510789230d394f7c200fe2782c598a1e23ef1cb4bf34b01c0ab98a571e72",
-    exe: "CuaDriver.app/Contents/MacOS/cua-driver",
+    exe: "Isomux.app/Contents/MacOS/cua-driver",
     strip: 1,
   },
   // For tests and development only.
@@ -106,9 +107,26 @@ async function run(cmd: string[], env?: Record<string, string>): Promise<void> {
 // Telemetry off, for the driver's own runs and in its saved config.
 export const DRIVER_ENV = { DO_NOT_TRACK: "1" };
 
-// Mac: the companion's copy of CuaDriver.app, which it starts as a daemon.
+// Mac: the release asset's bundle, and the name the companion gives it.
+// macOS names an app by its bundle's file name in its permission prompts and
+// System Settings lists, so members see Isomux there. Renaming the folder
+// keeps Cua AI's signature valid, and the grants follow the signature, not
+// the path: they survive companion updates and new driver versions.
+const ASSET_MAC_APP = "CuaDriver.app";
+const MAC_APP = "Isomux.app";
+
+// Mac: the companion's copy of the driver app, which it starts as a daemon.
 export function driverApp(dir: string): string {
-  return join(dir, `cua-driver-${CUA_DRIVER_VERSION}`, "CuaDriver.app");
+  return join(dir, `cua-driver-${CUA_DRIVER_VERSION}`, MAC_APP);
+}
+
+// Mac: renames the asset's bundle of an older install in place. Does
+// nothing when there is no old bundle or the new one exists (a rename onto
+// it would fail).
+export function migrateMacDriverApp(dir: string): void {
+  const old = join(dir, `cua-driver-${CUA_DRIVER_VERSION}`, ASSET_MAC_APP);
+  const app = driverApp(dir);
+  if (existsSync(old) && !existsSync(app)) renameSync(old, app);
 }
 
 export function driverPath(dir: string, platform = process.platform): string {
@@ -122,6 +140,7 @@ export function driverPath(dir: string, platform = process.platform): string {
 export async function ensureDriver(dir: string): Promise<string> {
   const asset = ASSETS[process.platform];
   if (!asset) throw new Error(`no Cua Driver build for ${process.platform}`);
+  if (process.platform === "darwin") migrateMacDriverApp(dir);
   const exe = driverPath(dir);
   if (existsSync(exe)) return exe;
   const bytes = await download(RELEASE + asset.file);
@@ -157,6 +176,8 @@ export async function ensureDriver(dir: string): Promise<string> {
         staging,
         ...(asset.strip ? [`--strip-components=${asset.strip}`] : []),
       ]);
+    if (process.platform === "darwin")
+      renameSync(join(staging, ASSET_MAC_APP), join(staging, MAC_APP));
     renameSync(staging, join(dir, `cua-driver-${CUA_DRIVER_VERSION}`));
   } finally {
     rmSync(archive, { force: true });

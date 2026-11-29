@@ -27,7 +27,13 @@ import {
   type Core,
 } from "./core";
 import { activityLog, createActivity, oldLogPath } from "./activity";
-import { DRIVER_ENV, driverApp, driverPath, ensureDriver } from "./driver";
+import {
+  DRIVER_ENV,
+  driverApp,
+  driverPath,
+  ensureDriver,
+  migrateMacDriverApp,
+} from "./driver";
 import {
   createDriverSupervisor,
   macLaunchCommand,
@@ -192,7 +198,7 @@ function socketAnswers(path: string): Promise<boolean> {
 }
 
 // The Cua Driver child. Windows: `cua-driver mcp`. Mac: the companion's
-// own CuaDriver.app daemon on its own socket, and `cua-driver mcp --socket`
+// own Isomux.app daemon on its own socket, and `cua-driver mcp --socket`
 // as the MCP proxy (driver-daemon.ts).
 function driverSupervisor(exe: string): DriverSupervisor {
   const spawn = (args: string[]) => () =>
@@ -261,7 +267,16 @@ async function main(): Promise<void> {
   process.title = "Isomux companion";
   if (process.argv.includes("--unpair")) {
     // A Cua Driver daemon of this companion may still run (Mac).
-    if (mac) await driverSupervisor(driverPath(home)).stop();
+    if (mac) {
+      // A failed rename must not keep the credential: the stop below goes
+      // through the socket and only logs its own errors.
+      try {
+        migrateMacDriverApp(home);
+      } catch (error) {
+        log(`Could not rename the driver app: ${(error as Error).message}`);
+      }
+      await driverSupervisor(driverPath(home)).stop();
+    }
     await uninstall();
     await say("This computer is unpaired. Agents can no longer use it.");
     return;
@@ -568,7 +583,7 @@ async function checkMacPermissions(
     // Same message: the member can check the switches.
   }
   const text =
-    "Cua Driver needs two switches in System Settings > Privacy & Security: Accessibility and Screen Recording. Its window shows the steps. Agents can use apps here after that.";
+    "Turn on Isomux in System Settings > Privacy & Security, under Accessibility and then Screen Recording. Agents can use apps here after that.";
   log(text);
   notify(text);
 }

@@ -177,7 +177,7 @@ export const es: Catalog = {
   "computer.pairStep":
     "Crea una clave de vinculación abajo y pégala en la ventana del acompañante.",
   "computer.switchesMac":
-    "En un Mac, el acompañante abre luego una ventana de Cua Driver: activa los dos interruptores que pide.",
+    "En un Mac, luego se abre Ajustes del Sistema: activa Isomux en Accesibilidad y luego en Grabación de pantalla.",
   "computer.autostart":
     "El acompañante se inicia cada vez que inicias sesión. Para detenerlo en Windows, selecciona su icono en el área de notificación y luego Stop agent use. En un Mac, selecciona su icono en la barra de menús y luego Stop agent use.",
   "computer.outdated":

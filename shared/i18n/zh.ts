@@ -162,7 +162,7 @@ export const zh: Catalog = {
     "在 Mac 上，打开“下载”文件夹中的 isomux-companion。第一次打开时 macOS 会阻止它：在“系统设置”→“隐私与安全性”中选择“仍要打开”。",
   "computer.pairStep": "在下方创建配对密钥，然后把它粘贴到伴侣程序的窗口中。",
   "computer.switchesMac":
-    "在 Mac 上，伴侣程序随后会打开 Cua Driver 窗口：打开它要求的两个开关。",
+    "在 Mac 上，随后会打开“系统设置”：先在“辅助功能”中打开 Isomux，再在“录屏”中打开。",
   "computer.autostart":
     "伴侣程序会在你每次登录时启动。在 Windows 上，要停止它，请选择通知区域中它的图标，然后选择 Stop agent use。在 Mac 上，请选择菜单栏中它的图标，然后选择 Stop agent use。",
   "computer.outdated":

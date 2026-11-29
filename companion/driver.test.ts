@@ -1,9 +1,24 @@
 // The pinned Cua Driver download: only GitHub hosts, only the pinned bytes.
 import { test, expect, afterAll, spyOn } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { allowedDownloadUrl, ensureDriver } from "./driver";
+import {
+  CUA_DRIVER_VERSION,
+  allowedDownloadUrl,
+  driverApp,
+  driverPath,
+  ensureDriver,
+  migrateMacDriverApp,
+} from "./driver";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-driver-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -90,4 +105,51 @@ test("redirects are checked by the companion: GitHub hosts are followed, others 
   } finally {
     f.restore();
   }
+});
+
+// The bundle name of the Mac release asset, as an install before task
+// b22fc09a kept it. macOS shows the bundle's file name in its permission
+// prompts and lists.
+function oldMacInstall(home: string): { app: string; exe: string } {
+  const app = join(home, `cua-driver-${CUA_DRIVER_VERSION}`, "CuaDriver.app");
+  const exe = join(app, "Contents", "MacOS", "cua-driver");
+  mkdirSync(dirname(exe), { recursive: true });
+  writeFileSync(exe, "old driver");
+  return { app, exe };
+}
+
+test("Mac: an install with the asset's CuaDriver.app is renamed in place to the companion's bundle, so the grants stay", () => {
+  const home = mkdtempSync(join(dir, "migrate-"));
+  const old = oldMacInstall(home);
+  expect(existsSync(driverPath(home, "darwin"))).toBe(false);
+  expect(driverApp(home)).not.toBe(old.app);
+
+  migrateMacDriverApp(home);
+  const exe = driverPath(home, "darwin");
+  expect(readFileSync(exe, "utf8")).toBe("old driver");
+  expect(exe.startsWith(driverApp(home) + "/")).toBe(true);
+  expect(existsSync(old.app)).toBe(false);
+
+  // Each start calls it again: nothing changes, nothing throws.
+  migrateMacDriverApp(home);
+  expect(readFileSync(exe, "utf8")).toBe("old driver");
+  expect(existsSync(old.app)).toBe(false);
+});
+
+test("Mac: no install, or both bundles present, is left as it is without an error", () => {
+  const empty = mkdtempSync(join(dir, "migrate-none-"));
+  migrateMacDriverApp(empty);
+  expect(readdirSync(empty)).toHaveLength(0);
+  migrateMacDriverApp(join(empty, "missing"));
+  expect(existsSync(join(empty, "missing"))).toBe(false);
+
+  // A rename onto a non-empty folder fails: the check keeps the start alive.
+  const both = mkdtempSync(join(dir, "migrate-both-"));
+  const old = oldMacInstall(both);
+  const exe = driverPath(both, "darwin");
+  mkdirSync(dirname(exe), { recursive: true });
+  writeFileSync(exe, "new driver");
+  migrateMacDriverApp(both);
+  expect(readFileSync(exe, "utf8")).toBe("new driver");
+  expect(readFileSync(old.exe, "utf8")).toBe("old driver");
 });
