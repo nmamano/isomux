@@ -14,6 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
+import { runTestFileResets } from "./test-file-resets.ts";
 
 setUpDomTestFile();
 
@@ -691,5 +692,79 @@ describe("the elevator ride", () => {
   it("never carries off, and never turns it on by itself", () => {
     expect(ride(false, false, false)).toBe(false);
     expect(ride(false, true, false)).toBe(true);
+  });
+});
+
+// bun runs many test files in one process and evaluates this module once:
+// what one file leaves (the office's member names as rules, a layer still
+// on, the cached options) must not reach the next file (task 42cfb28e). The
+// DOM harness runs runTestFileResets() before each file.
+describe("between test files", () => {
+  it("drops the rules an earlier file set", async () => {
+    setRecordingRules({
+      officeHosts: [],
+      otherOffices: [],
+      words: [],
+      members: ["Acme"],
+    });
+    const host = mount(`<p id="p">Hide Acme names</p>`);
+    const shown = () => host.querySelector("#p")!.textContent;
+    setRecording(true);
+    await flush();
+    expect(shown()).not.toBe("Hide Acme names");
+    setRecording(false);
+
+    runTestFileResets();
+    setRecording(true);
+    await flush();
+    expect(shown()).toBe("Hide Acme names");
+  });
+
+  it("turns off a layer an earlier file left on", async () => {
+    setRecordingRules({
+      officeHosts: [],
+      otherOffices: [],
+      words: [{ word: "Acme", standIn: "Client" }],
+    });
+    const host = mount(`<p id="p">Acme</p>`);
+    setRecording(true);
+    await flush();
+    expect(isRecording()).toBe(true);
+    expect(host.querySelector("#p")!.textContent).toBe("Client");
+
+    runTestFileResets();
+    expect(isRecording()).toBe(false);
+    expect(currentRedactor()).toBeNull();
+    expect(host.querySelector("#p")!.textContent).toBe("Acme");
+  });
+
+  it("forgets the options it read in an earlier file", () => {
+    setRecordingOptions({ members: false });
+    expect(getRecordingOptions().members).toBe(false);
+    localStorage.removeItem(RECORDING_OPTIONS_KEY);
+
+    runTestFileResets();
+    expect(getRecordingOptions()).toEqual({ members: true, paths: true });
+  });
+
+  it("a boot after the reset listens for other tabs once", () => {
+    startRecordingMode();
+    runTestFileResets();
+    startRecordingMode();
+    let calls = 0;
+    const off = onRecordingChange(() => calls++);
+    try {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: RECORDING_OPTIONS_KEY,
+          oldValue: null,
+          newValue: '{"members":false}',
+          storageArea: localStorage,
+        }),
+      );
+      expect(calls).toBe(1);
+    } finally {
+      off();
+    }
   });
 });

@@ -14,6 +14,7 @@ import {
   type RecordingRules,
   type Redactor,
 } from "../shared/recording-redact.ts";
+import { resetBetweenTestFiles } from "./test-file-resets.ts";
 
 export const RECORDING_STORAGE_KEY = "isomux-recording-mode";
 // The options (task 1a5c9478), per browser like the switch: JSON
@@ -568,18 +569,39 @@ export function startRecordingMode(): void {
   postToServiceWorker(on);
   if (booted) return;
   booted = true;
-  // Another tab's switch.
-  window.addEventListener("storage", (e) => {
-    if (e.key === RECORDING_OPTIONS_KEY || e.key === null) {
-      options = null;
-      notify();
-    }
-    if (e.key !== RECORDING_STORAGE_KEY && e.key !== null) return;
-    const now = readFlag();
-    apply(now);
-    postToServiceWorker(now);
-  });
+  window.addEventListener("storage", onStorage);
 }
+
+// Another tab's switch. Named, so a second add on the same window is a no-op.
+function onStorage(e: StorageEvent): void {
+  if (e.key === RECORDING_OPTIONS_KEY || e.key === null) {
+    options = null;
+    notify();
+  }
+  if (e.key !== RECORDING_STORAGE_KEY && e.key !== null) return;
+  const now = readFlag();
+  apply(now);
+  postToServiceWorker(now);
+}
+
+// A DOM test file gets a new document, while this module stays evaluated: the
+// rules, options and layer an earlier file left must not reach it. No notify:
+// the listeners still subscribed are the earlier file's.
+resetBetweenTestFiles(() => {
+  // The layer's document may be an earlier file's, already gone.
+  try {
+    attached?.detach();
+  } catch {}
+  try {
+    uninstallReveal?.();
+  } catch {}
+  attached = null;
+  redactor = null;
+  uninstallReveal = null;
+  rules = null;
+  options = null;
+  booted = false;
+});
 
 // The redactor in force, or null while the mode is off.
 export function currentRedactor(): Redactor | null {
