@@ -2441,6 +2441,7 @@ function UserEditPanel({
             pendingSignIn={false}
             disabled={saving}
             readOnly={!isOwner}
+            asField
           />
         )}
 

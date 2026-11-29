@@ -12,6 +12,7 @@ import {
   cardActionBtn,
   dialogHint,
   dialogInput,
+  dialogLabel,
   settingsSectionTitle,
 } from "./dialog-styles.ts";
 
@@ -22,6 +23,7 @@ export function MemberEmailField({
   pendingSignIn,
   disabled,
   readOnly = false,
+  asField = false,
 }: {
   editor: MemberEmailEditor;
   // The member never signed in: a save mails nothing.
@@ -30,6 +32,9 @@ export function MemberEmailField({
   disabled: boolean;
   // A member on their own record: the address and its state, no input.
   readOnly?: boolean;
+  // A field among the form's fields (You > General): the label, hint and
+  // input width of Display name, not a section heading.
+  asField?: boolean;
 }) {
   const { t } = useI18n();
   const { saved } = editor;
@@ -45,11 +50,22 @@ export function MemberEmailField({
   // Save mails a confirm link to a valid new address.
   const mails = !pendingSignIn && editor.dirty && editor.typed !== null;
   return (
-    <div data-member-email="" style={{ marginTop: 18 }}>
-      <h5 style={settingsSectionTitle}>{t("settings.memberEmail.title")}</h5>
-      <p style={{ ...dialogHint, margin: "0 0 8px" }}>
-        {t("settings.memberEmail.hint")}
-      </p>
+    <div data-member-email="" style={asField ? undefined : { marginTop: 18 }}>
+      {asField ? (
+        <label style={{ ...dialogLabel, marginTop: 12 }}>
+          {t("settings.memberEmail.title")}{" "}
+          <span style={dialogHint}>{t("settings.memberEmail.hint")}</span>
+        </label>
+      ) : (
+        <>
+          <h5 style={settingsSectionTitle}>
+            {t("settings.memberEmail.title")}
+          </h5>
+          <p style={{ ...dialogHint, margin: "0 0 8px" }}>
+            {t("settings.memberEmail.hint")}
+          </p>
+        </>
+      )}
       {editor.loadFailed ? (
         <p style={{ ...dialogHint, margin: 0 }}>
           {t("settings.memberEmail.loadFailed")}
@@ -77,7 +93,12 @@ export function MemberEmailField({
               onChange={(e) => editor.setDraft(e.target.value)}
               placeholder={t("settings.memberEmail.placeholder")}
               disabled={disabled || editor.busy || loading}
-              style={{ ...dialogInput, flex: "1 1 220px", width: "auto" }}
+              style={{
+                ...dialogInput,
+                flex: "1 1 220px",
+                width: "auto",
+                ...(asField && { maxWidth: 340 }),
+              }}
             />
             {saved?.email &&
               !pendingSignIn &&
