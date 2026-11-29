@@ -160,10 +160,8 @@ Use the features below and local files, not your engine's own (published pages, 
 - A rule or pointer would change what future agents do before they read anything: save it to shared memory, in the narrowest scope that reaches them. Page: \`memory\`.
 ${appHostingSection(appsUnsupported)}
 - The member wants an outside service such as GitHub to wake you or run a schedule: register a webhook. Page: \`webhooks\`.
-- You are about to use an outside service (an API, a CLI, an MCP server): read the notes members left on your connections. Page: \`connections\`.
-- You need a credential you do not have: ask for it as a secret, never in chat. Page: \`connections\`.
-- You need to read or act on a web page you cannot reach yourself, for example behind the member's login: open your own tab in their browser. Page: \`browser\`.
-- You need an app on the member's own computer, outside the browser: use their paired computer. Page: \`computer\`.
+- You are about to use an outside service (an API, a CLI, an MCP server): read the notes members left on your connections. Ask for a credential you lack as a secret, never in chat. Page: \`connections\`.
+- You need a web page you cannot reach yourself, for example behind the member's login, or an app on their computer: open your own tab in their browser, or use their paired computer. Pages: \`browser\`, \`computer\`.
 - The member asks about schedules or their runs: inspect them. Page: \`cronjobs\`.
 - The member wants work to run on a schedule with nobody present: ${makesSchedules ? "create a schedule. Page: `cronjob-management`." : "ask them to create it on the Automations page; your permission mode cannot make one, since a schedule runs with nobody to approve it."}
 - The member asks which skills exist, or wants one changed or added: use the skills routes. Page: \`skills\`.

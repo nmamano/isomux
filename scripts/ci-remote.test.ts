@@ -24,6 +24,10 @@ import {
   AGENT_REFERENCE_PAGE_CAP,
   AGENT_REFERENCE_WARN_AT,
 } from "../server/agent-reference-size.ts";
+import {
+  SYSTEM_PROMPT_CAPS,
+  SYSTEM_PROMPT_WARN_AT,
+} from "../server/system-prompt-caps.ts";
 
 const SCRIPT = join(import.meta.dir, "ci-remote.sh");
 const HOOK = join(import.meta.dir, "..", ".githooks", "pre-push");
@@ -38,6 +42,11 @@ const SELECTOR = ["gate-tests.ts", "test-shards.ts"];
 const HEADROOM = [
   "scripts/reference-headroom.ts",
   "server/agent-reference-size.ts",
+  // The system prompt headroom check and its caps (task 3886eae4). The size
+  // module it runs is not copied: it loads the whole server. A fixture
+  // without one is not measured at its base; promptLane commits a stub.
+  "scripts/prompt-headroom.ts",
+  "server/system-prompt-caps.ts",
 ];
 /**
  * The CI run history writer and what it imports, copied beside a patched
@@ -233,7 +242,7 @@ exec bash -c "$*"`,
   // the real bun and are not logged calls.
   stub(
     join(bin, "bun"),
-    `if [[ $1 == */scripts/gate-tests.ts || $1 == *scripts/reference-headroom.ts ]]; then exec "$REAL_BUN" "$@"; fi
+    `if [[ $1 == */scripts/gate-tests.ts || $1 == *scripts/reference-headroom.ts || $1 == *scripts/prompt-headroom.ts ]]; then exec "$REAL_BUN" "$@"; fi
 for a in "$@"; do [[ $a == */ci-history.ts ]] && exec "$REAL_BUN" "$@"; done
 echo "$* $(git rev-parse HEAD)" >> "$FIX/bun.log"
 exit ${localCode}`,
@@ -1235,6 +1244,126 @@ describe("ci-remote --gate, the agent reference headroom", () => {
     const f = local(0);
     pageLane(f, SHARE_BYTES + 100, SHARE_BYTES + 101);
     git(f.repo, "rm", "-q", "scripts/reference-headroom.ts");
+    git(f.repo, "commit", "-qm", "drop the check");
+    const head = git(f.repo, "rev-parse", "HEAD");
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 2);
+    expect(f.sshCalls()).toEqual([]);
+  });
+});
+
+// --- gate mode: the system prompt headroom check ----------------------------
+
+// The gate fails the diff that makes a rendered system prompt grow while it is
+// over 90% of its cap (scripts/prompt-headroom.ts, task 3886eae4), next to the
+// reference page check and with the same verdict rules. The fixture's size
+// module is a stub that reads its sizes from a file in the commit.
+const PROMPT_SIZE_STUB = `import { readFileSync } from "node:fs";
+export function largestSystemPromptSizes() {
+  return JSON.parse(readFileSync(new URL("./prompt-sizes.json", import.meta.url), "utf8"));
+}
+`;
+/** The largest Claude prompt that is not over the share. */
+const CLAUDE_SHARE = Math.floor(
+  SYSTEM_PROMPT_CAPS.claude * SYSTEM_PROMPT_WARN_AT,
+);
+const promptSizes = (claude: number) =>
+  JSON.stringify({ claude, codex: 1_000, opencode: 1_000, privileged: 100 });
+
+/** The Claude prompt at `before` bytes on main, at `after` on the lane. */
+function promptLane(
+  f: Local,
+  before: number,
+  after: number,
+): { base: string; head: string } {
+  gateCommit(f);
+  writeFileSync(
+    join(f.repo, "server", "system-prompt-size.ts"),
+    PROMPT_SIZE_STUB,
+  );
+  writeFileSync(
+    join(f.repo, "server", "prompt-sizes.json"),
+    promptSizes(before),
+  );
+  git(f.repo, "add", ".");
+  git(f.repo, "commit", "-qm", "prompt sizes");
+  const base = git(f.repo, "rev-parse", "HEAD");
+  git(f.repo, "checkout", "-qb", "lane");
+  writeFileSync(
+    join(f.repo, "server", "prompt-sizes.json"),
+    promptSizes(after),
+  );
+  git(f.repo, "commit", "-qam", "grow the prompt");
+  return { base, head: git(f.repo, "rev-parse", "HEAD") };
+}
+
+/** The output lines that name a prompt size of the lane. */
+const promptLines = (out: string, ...sizes: number[]) =>
+  out
+    .split("\n")
+    .filter((l) => l.includes("✗") && sizes.some((n) => l.includes(String(n))));
+
+describe("ci-remote --gate, the system prompt headroom", () => {
+  it.each([
+    ["passes", 0],
+    ["gives no verdict", 3],
+  ])(
+    "fails a prompt that grew over the share when the remote %s, and still runs the remote",
+    (_, remoteCode) => {
+      const f = local(remoteCode, 0);
+      const { head } = promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE + 40);
+      const r = f.run(["--gate"], { target: TARGET, merge: true });
+      expectFrame(r, head, 1);
+      expect(f.remoteRuns(), r.out).toHaveLength(1);
+      const flagged = promptLines(r.out, CLAUDE_SHARE + 40);
+      expect(flagged, r.out).toHaveLength(1);
+      expect(flagged[0]).toContain(String(CLAUDE_SHARE - 50));
+    },
+  );
+
+  it("keeps the remote's code when the prompt over the share shrank", () => {
+    const f = local(0, 0);
+    const { head } = promptLane(f, CLAUDE_SHARE + 40, CLAUDE_SHARE + 10);
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 0);
+    expect(promptLines(r.out, CLAUDE_SHARE + 10), r.out).toEqual([]);
+  });
+
+  // One failed check does not hide the other: the worker sees every cut to
+  // make in one run.
+  it("runs both checks when both fail, and shows both", () => {
+    const f = local(0, 0);
+    const { head } = promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE + 40);
+    mkdirSync(join(f.repo, "server", "agent-reference"), { recursive: true });
+    writeFileSync(join(f.repo, REF_PAGE), refPage(SHARE_BYTES + 100));
+    git(f.repo, "add", ".");
+    git(f.repo, "commit", "-qm", "and a new page over the share");
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, git(f.repo, "rev-parse", "HEAD"), 1);
+    expect(head).not.toBe(git(f.repo, "rev-parse", "HEAD"));
+    expect(pageLines(r.out), r.out).toHaveLength(1);
+    expect(promptLines(r.out, CLAUDE_SHARE + 40), r.out).toHaveLength(1);
+  });
+
+  it("refuses, sending nothing, when the prompt check exits with another code", () => {
+    const f = local(0);
+    promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE - 40);
+    writeFileSync(
+      join(f.repo, "scripts", "prompt-headroom.ts"),
+      'console.log("prompt-headroom-broke");\nprocess.exit(7);\n',
+    );
+    git(f.repo, "commit", "-qam", "break the check");
+    const head = git(f.repo, "rev-parse", "HEAD");
+    const r = f.run(["--gate"], { target: TARGET, merge: true });
+    expectFrame(r, head, 2);
+    expect(r.out).toContain("prompt-headroom-broke");
+    expect(f.sshCalls()).toEqual([]);
+  });
+
+  it("refuses, sending nothing, when the prompt check is missing", () => {
+    const f = local(0);
+    promptLane(f, CLAUDE_SHARE - 50, CLAUDE_SHARE - 40);
+    git(f.repo, "rm", "-q", "scripts/prompt-headroom.ts");
     git(f.repo, "commit", "-qm", "drop the check");
     const head = git(f.repo, "rev-parse", "HEAD");
     const r = f.run(["--gate"], { target: TARGET, merge: true });

@@ -9,6 +9,16 @@ import {
 } from "../system-prompt.ts";
 import { STATE_ROOT } from "../config.ts";
 import {
+  PRIVILEGED_SECTION_CAP,
+  SYSTEM_PROMPT_CAPS,
+  SYSTEM_PROMPT_WARN_AT,
+} from "../system-prompt-caps.ts";
+import { largestSystemPromptSizes } from "../system-prompt-size.ts";
+import {
+  setProcessIsolationProbe,
+  setProcessIsolationSwitch,
+} from "../process-isolation-state.ts";
+import {
   AGENT_REFERENCE_SUBPAGES,
   AGENT_REFERENCE_TOPICS,
   PRIVILEGED_REFERENCE_TOPICS,
@@ -32,12 +42,6 @@ import {
   openCodeAuthoritySocketPath,
 } from "../backends/opencode/office-proxy-shared.ts";
 import type { IsolationForm } from "../process-isolation.ts";
-import {
-  sessionIsolationForm,
-  setProcessIsolationProbe,
-  setProcessIsolationSwitch,
-} from "../process-isolation-state.ts";
-import type { CodexSandboxMode } from "../../shared/types.ts";
 import { BACK_SEAT_BASE, DESK_COUNT, isBackSeat } from "../../shared/desks.ts";
 import { AGENT_ACCESS_STOPS } from "../../shared/agent-access.ts";
 import { NO_UPDATE } from "../../shared/no-update.ts";
@@ -308,83 +312,57 @@ describe("system prompt pointer contract", () => {
   });
 
   // Task 215ae677 (Nil, 2026-11-02): the prompt costs every user tokens on
-  // every turn. Each engine's largest form, over every isolation line it can
-  // run with and both schedule lines, stays under its cap, and the
-  // privileged section under its own. A new line pays for itself with a cut;
-  // raising a cap needs Nil. The isolation forms come from the decision the
-  // spawn and the prompt share (sessionIsolationForm, task 03c8baed), so an
-  // engine that gains a form is capped with it.
-  it("renders every engine's largest prompt within the approved byte caps", () => {
-    const caps = { claude: 8_750, codex: 8_250, opencode: 8_750 };
-    const privilegedCap = 1_750;
-    const over: object[] = [];
-    // Task f7a6f63d (Nil, 2026-11-15): warn at 90% of each cap, as the
-    // reference pages do (task 3e3b0f81). The warning does not fail.
-    const warnAt = 0.9;
-    const largest = { claude: 0, codex: 0, opencode: 0 };
-    let largestAdded = 0;
-    setProcessIsolationProbe({ available: true });
-    setProcessIsolationSwitch(() => true);
-    // Every Codex sandbox mode (the type check fails when one is added),
-    // and none stored.
-    const sandboxes = [
-      undefined,
-      ...Object.keys({
-        "read-only": true,
-        "workspace-write": true,
-        "danger-full-access": true,
-      } satisfies Record<CodexSandboxMode, true>),
-    ];
-    const formsOf = (agentType: "claude" | "codex" | "opencode") => [
-      ...new Set([
-        null,
-        ...sandboxes.map((codexSandbox) =>
-          sessionIsolationForm({ agentType, codexSandbox }),
-        ),
-      ]),
-    ];
-    const forms = (() => {
-      try {
-        return {
-          claude: formsOf("claude"),
-          codex: formsOf("codex"),
-          opencode: formsOf("opencode"),
-        };
-      } finally {
-        setProcessIsolationProbe(null);
-      }
-    })();
-    for (const engine of ["claude", "codex", "opencode"] as const) {
-      // Fail closed: with isolation on, every engine has a wrapped form.
-      expect([engine, forms[engine].some((f) => f !== null)]).toEqual([
-        engine,
-        true,
-      ]);
-      for (const isolation of forms[engine]) {
-        for (const makesSchedules of [false, true]) {
-          const bytes = (privileged: boolean) =>
-            Buffer.byteLength(
-              build(engine, privileged, makesSchedules, isolation),
-            );
-          const ordinary = bytes(false);
-          const added = bytes(true) - ordinary;
-          largest[engine] = Math.max(largest[engine], ordinary);
-          largestAdded = Math.max(largestAdded, added);
-          if (ordinary > caps[engine] || added > privilegedCap)
-            over.push({ engine, isolation, makesSchedules, ordinary, added });
-        }
-      }
-    }
-    const warn = (what: string, bytes: number, cap: number) => {
-      if (bytes > cap * warnAt && bytes <= cap)
-        console.warn(
-          `${what}: ${bytes} of ${cap} B (${((bytes / cap) * 100).toFixed(1)}%), over ${warnAt * 100}% of the cap. Move how-to detail to a reference page.`,
-        );
+  // every turn. Each engine's largest form (largestSystemPromptSizes: every
+  // isolation form it can run with and both schedule lines) stays under its
+  // cap, and the privileged section under its own. A new line pays for itself
+  // with a cut; raising a cap needs Nil.
+  // largestSystemPromptSizes turns isolation on to list each engine's forms.
+  // A test run loads many files in one process, so it must put the caller's
+  // probe and switch back (task 3886eae4).
+  it("puts the isolation probe and switch back after measuring", () => {
+    const probe = {
+      available: false as const,
+      reason: "no_bwrap" as const,
+      detail: "size-probe",
     };
-    for (const engine of ["claude", "codex", "opencode"] as const)
-      warn(`system prompt, ${engine}`, largest[engine], caps[engine]);
-    warn("system prompt, privileged section", largestAdded, privilegedCap);
-    expect(over).toEqual([]);
+    const read = () => false;
+    const priorProbe = setProcessIsolationProbe(probe);
+    const priorSwitch = setProcessIsolationSwitch(read);
+    try {
+      largestSystemPromptSizes();
+      expect(setProcessIsolationProbe(priorProbe)).toBe(probe);
+      expect(setProcessIsolationSwitch(priorSwitch) === read).toBe(true);
+    } finally {
+      setProcessIsolationProbe(priorProbe);
+      setProcessIsolationSwitch(priorSwitch);
+    }
+  });
+
+  it("renders every engine's largest prompt within the approved byte caps", () => {
+    const sizes = largestSystemPromptSizes();
+    const caps = { ...SYSTEM_PROMPT_CAPS, privileged: PRIVILEGED_SECTION_CAP };
+    // Task f7a6f63d (Nil, 2026-11-15): warn at 90% of each cap, as the
+    // reference pages do (task 3e3b0f81). The warning does not fail; the
+    // gate fails a diff that makes such a size grow (task 3886eae4).
+    for (const [size, cap] of Object.entries(caps) as [
+      keyof typeof caps,
+      number,
+    ][]) {
+      const bytes = sizes[size];
+      if (bytes > cap * SYSTEM_PROMPT_WARN_AT && bytes <= cap)
+        console.warn(
+          `system prompt, ${size === "privileged" ? "privileged section" : size}: ${bytes} of ${cap} B (${((bytes / cap) * 100).toFixed(1)}%), over ${SYSTEM_PROMPT_WARN_AT * 100}% of the cap. Move how-to detail to a reference page.`,
+        );
+    }
+    expect(
+      Object.entries(caps)
+        .map(([size, cap]) => ({
+          size,
+          bytes: sizes[size as keyof typeof caps],
+          cap,
+        }))
+        .filter(({ bytes, cap }) => bytes > cap),
+    ).toEqual([]);
   });
 });
 

@@ -32,15 +32,21 @@ let probeDeps: () => ProcessIsolationProbeDeps = () => {
 let reprobe: Promise<ProcessIsolationStatus> | null = null;
 
 // Tests set the result; they never run the probe through this module.
+// Returns the result it replaces, so a caller can put it back.
 export function setProcessIsolationProbe(
   result: ProcessIsolationProbe | null,
-): void {
+): ProcessIsolationProbe | null {
+  const previous = probe;
   probe = result;
+  return previous;
 }
 
-// The owner's switch (office settings), read at each decision.
-export function setProcessIsolationSwitch(read: () => boolean): void {
+// The owner's switch (office settings), read at each decision. Returns the
+// reader it replaces, so a caller can put it back.
+export function setProcessIsolationSwitch(read: () => boolean): () => boolean {
+  const previous = readSwitch;
   readSwitch = read;
+  return previous;
 }
 
 // How the probe reaches the agent host. Default: the current agent host.
