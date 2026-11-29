@@ -104,7 +104,8 @@ import {
   type PageStack,
   type PageStackAction,
 } from "./page-stack.ts";
-import { NewMemberOpener } from "./new-member-opener.ts";
+import { MemberEmailOpener, NewMemberOpener } from "./new-member-opener.ts";
+import { setMemberEmailNotice } from "./member-email-notice.ts";
 import { OfficeLinkOpener } from "./office-link.tsx";
 import { AskSignInResult, type AskSignIn } from "./log-view/ask-sign-in.ts";
 import { TaskOpener } from "./log-view/task-links.tsx";
@@ -186,6 +187,7 @@ export function App({ routing = true }: { routing?: boolean }) {
     office,
     connected,
     sessionContext,
+    users,
     hasReceivedInitialState,
     lobbyOpen,
     rideArrival,
@@ -718,6 +720,22 @@ export function App({ routing = true }: { routing?: boolean }) {
   const openNewMember = useCallback(
     (email: string) => openSettings({ kind: "newMember", email }),
     [openSettings],
+  );
+  // Add to member on an unknown-email card (task d65799fb): the member's
+  // sign-in email field opens with the address, unsaved. Your own field is
+  // in General, another member's in Sign-in.
+  const openMemberEmail = useCallback(
+    (userId: string, email: string) => {
+      const user = [...users.values()].find((u) => u.id === userId);
+      if (!user) return;
+      setMemberEmailNotice(user.name, { email });
+      openSettings({
+        kind: "user",
+        id: userId,
+        part: userId === sessionContext?.userId ? "general" : "signIn",
+      });
+    },
+    [users, sessionContext?.userId, openSettings],
   );
   // An agent's doors open Settings drilled into the agent (task 1f79f2e3),
   // on the section a door names. The doors that can leave a page with
@@ -1752,108 +1770,111 @@ export function App({ routing = true }: { routing?: boolean }) {
   return (
     <OfficeLinkOpener.Provider value={openOfficeLink}>
       <NewMemberOpener.Provider value={openNewMember}>
-        <AskSignInResult.Provider value={askSignInResult}>
-          <TaskOpener.Provider value={openTask}>
-            {/* Before AskRefsProvider, so its snapshot of the store is fresh
+        <MemberEmailOpener.Provider value={openMemberEmail}>
+          <AskSignInResult.Provider value={askSignInResult}>
+            <TaskOpener.Provider value={openTask}>
+              {/* Before AskRefsProvider, so its snapshot of the store is fresh
               before the chips' layout effects of the same commit. */}
-            <TaskLookupBridge />
-            <LogPrefetcher backOpen={backRoomOpen} />
-            <AskRefsProvider open={openAsk}>
-              <style>{CSS + OFFICE_PAGE_CSS}</style>
-              <LinkedImageLightbox />
-              <ConnectionBanner />
-              <UpdateOverlay />
-              <UiBuildNotice />
-              <PhoneTopBar isMobile={isMobile} />
-              {sidebarView ? (
-                <div
-                  data-chat-shell=""
-                  style={{
-                    display: "flex",
-                    height: "calc(100vh - var(--banner-h, 0px))",
-                  }}
-                >
-                  <SidebarSlot open={sidebarOpen}>
-                    {(closing) =>
+              <TaskLookupBridge />
+              <LogPrefetcher backOpen={backRoomOpen} />
+              <AskRefsProvider open={openAsk}>
+                <style>{CSS + OFFICE_PAGE_CSS}</style>
+                <LinkedImageLightbox />
+                <ConnectionBanner />
+                <UpdateOverlay />
+                <UiBuildNotice />
+                <PhoneTopBar isMobile={isMobile} />
+                {sidebarView ? (
+                  <div
+                    data-chat-shell=""
+                    style={{
+                      display: "flex",
+                      height: "calc(100vh - var(--banner-h, 0px))",
+                    }}
+                  >
+                    <SidebarSlot open={sidebarOpen}>
+                      {(closing) =>
+                        chatSidebar({
+                          closing,
+                          onCollapse: () => setSidebarOpen(false),
+                          then: leaveThen,
+                        })
+                      }
+                    </SidebarSlot>
+                    <div style={{ flex: 1, minWidth: 0, height: "100%" }}>
+                      <PageLeaveGuard.Provider value={leaveGuardRef}>
+                        {content}
+                      </PageLeaveGuard.Provider>
+                    </div>
+                  </div>
+                ) : (
+                  content
+                )}
+                {drawerShown && (
+                  <PhoneSidebarDrawer onClose={closeDrawer}>
+                    {() =>
                       chatSidebar({
-                        closing,
-                        onCollapse: () => setSidebarOpen(false),
-                        then: leaveThen,
+                        closing: false,
+                        onCollapse: closeDrawer,
+                        then: leaveFromDrawer,
                       })
                     }
-                  </SidebarSlot>
-                  <div style={{ flex: 1, minWidth: 0, height: "100%" }}>
-                    <PageLeaveGuard.Provider value={leaveGuardRef}>
-                      {content}
-                    </PageLeaveGuard.Provider>
-                  </div>
-                </div>
-              ) : (
-                content
-              )}
-              {drawerShown && (
-                <PhoneSidebarDrawer onClose={closeDrawer}>
-                  {() =>
-                    chatSidebar({
-                      closing: false,
-                      onCollapse: closeDrawer,
-                      then: leaveFromDrawer,
-                    })
-                  }
-                </PhoneSidebarDrawer>
-              )}
-              {spawnBackOpen && currentRoomId && (
-                <EditAgentDialog
-                  deskIndex={null}
-                  defaultCwd={newAgentCwd}
-                  spawnAgentType="claude"
-                  roomId={currentRoomId}
-                  onClose={() => setSpawnBackOpen(false)}
-                />
-              )}
-              {sidebarSpawn && (
-                <EditAgentDialog
-                  deskIndex={sidebarSpawn.desk}
-                  defaultCwd={
-                    rooms.find((r) => r.id === sidebarSpawn.roomId)?.cwd ?? "~"
-                  }
-                  spawnAgentType="claude"
-                  roomId={sidebarSpawn.roomId}
-                  onClose={() => setSidebarSpawn(null)}
-                />
-              )}
-              {spawnPickerDesk !== null && currentRoomId && (
-                <EditAgentDialog
-                  deskIndex={spawnPickerDesk}
-                  defaultCwd={newAgentCwd}
-                  spawnAgentType="claude"
-                  roomId={currentRoomId}
-                  onClose={() => setSpawnPickerDesk(null)}
-                />
-              )}
-              {ctxMenu && (
-                <ContextMenu
-                  x={ctxMenu.x}
-                  y={ctxMenu.y}
-                  agent={ctxMenu.agent}
-                  onClose={() => setCtxMenu(null)}
-                  onEdit={(agent) => {
-                    setCtxMenu(null);
-                    leaveThen(() => openAgentSettings(agent.id));
-                  }}
-                  pin={
-                    sidebarView || phoneSidebar
-                      ? {
-                          pinned: pins.pinned.includes(ctxMenu.agent.id),
-                          onToggle: () => pins.togglePin(ctxMenu.agent.id),
-                        }
-                      : undefined
-                  }
-                />
-              )}
-            </AskRefsProvider>
-          </TaskOpener.Provider>
-        </AskSignInResult.Provider>
+                  </PhoneSidebarDrawer>
+                )}
+                {spawnBackOpen && currentRoomId && (
+                  <EditAgentDialog
+                    deskIndex={null}
+                    defaultCwd={newAgentCwd}
+                    spawnAgentType="claude"
+                    roomId={currentRoomId}
+                    onClose={() => setSpawnBackOpen(false)}
+                  />
+                )}
+                {sidebarSpawn && (
+                  <EditAgentDialog
+                    deskIndex={sidebarSpawn.desk}
+                    defaultCwd={
+                      rooms.find((r) => r.id === sidebarSpawn.roomId)?.cwd ??
+                      "~"
+                    }
+                    spawnAgentType="claude"
+                    roomId={sidebarSpawn.roomId}
+                    onClose={() => setSidebarSpawn(null)}
+                  />
+                )}
+                {spawnPickerDesk !== null && currentRoomId && (
+                  <EditAgentDialog
+                    deskIndex={spawnPickerDesk}
+                    defaultCwd={newAgentCwd}
+                    spawnAgentType="claude"
+                    roomId={currentRoomId}
+                    onClose={() => setSpawnPickerDesk(null)}
+                  />
+                )}
+                {ctxMenu && (
+                  <ContextMenu
+                    x={ctxMenu.x}
+                    y={ctxMenu.y}
+                    agent={ctxMenu.agent}
+                    onClose={() => setCtxMenu(null)}
+                    onEdit={(agent) => {
+                      setCtxMenu(null);
+                      leaveThen(() => openAgentSettings(agent.id));
+                    }}
+                    pin={
+                      sidebarView || phoneSidebar
+                        ? {
+                            pinned: pins.pinned.includes(ctxMenu.agent.id),
+                            onToggle: () => pins.togglePin(ctxMenu.agent.id),
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+              </AskRefsProvider>
+            </TaskOpener.Provider>
+          </AskSignInResult.Provider>
+        </MemberEmailOpener.Provider>
       </NewMemberOpener.Provider>
     </OfficeLinkOpener.Provider>
   );

@@ -2427,6 +2427,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.renewLink.failed": "Could not re-enable the link.",
   "asks.unknownEmail.address": "Address typed: {email}",
   "asks.unknownEmail.create": "Create member",
+  "asks.unknownEmail.add": "Add to member",
   "asks.discuss": "Discuss in chat",
   "asks.copyId": "Copy ask ID",
   "asks.idCopied": "Copied!",

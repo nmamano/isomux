@@ -1,9 +1,10 @@
-// A one-shot hand-off from the New member form to the new member's email
-// section (task 3be8a01f part 3): the member was created, but the email the
-// owner typed was not saved. The section opens with that address in its
-// field and the reason under it.
+// A one-shot hand-off to a member's email section: from the New member form
+// when the member was created but the email the owner typed was not saved
+// (task 3be8a01f part 3), and from Add to member on an unknown-email card
+// (task d65799fb). The section opens with that address in its field, unsaved,
+// and the reason under it when there is one.
 
-export type MemberEmailNotice = { email: string; error: string };
+export type MemberEmailNotice = { email: string; error?: string };
 
 const notices = new Map<string, MemberEmailNotice>();
 

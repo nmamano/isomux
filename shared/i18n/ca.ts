@@ -2492,6 +2492,7 @@ Coses que pots fer per ell:
   "asks.renewLink.failed": "No s'ha pogut tornar a activar l'enllaç.",
   "asks.unknownEmail.address": "Adreça escrita: {email}",
   "asks.unknownEmail.create": "Crea el membre",
+  "asks.unknownEmail.add": "Afegeix a un membre",
   "asks.discuss": "Comenta-ho al xat",
   "asks.copyId": "Copia l'ID de la petició",
   "asks.idCopied": "Copiat!",

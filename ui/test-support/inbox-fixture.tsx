@@ -205,7 +205,11 @@ function readTasks(path: string): TaskItem[] {
 // Answers for the routes of a page this fixture does not serve (the Skills
 // page's reads, task 3484f6c9); undefined passes the request on below. None
 // unless a test sets one.
-type ExtraApi = (method: string, path: string) => Promise<unknown> | undefined;
+type ExtraApi = (
+  method: string,
+  path: string,
+  body?: unknown,
+) => Promise<unknown> | undefined;
 let extraApi: ExtraApi | null = null;
 export function setExtraApi(next: ExtraApi) {
   extraApi = next;
@@ -216,7 +220,7 @@ export const pushCount = () => pushState?.mock.calls.length ?? 0;
 
 export function setUpInboxTests() {
   setApiShim(async (method, path, body) => {
-    const extra = extraApi?.(method, path);
+    const extra = extraApi?.(method, path, body);
     if (extra !== undefined) return extra;
     if (path === "/api/asks") {
       asksGets.own++;
@@ -255,6 +259,10 @@ export function setUpInboxTests() {
     if (path.startsWith("/api/pager"))
       throw new Error("no client reads the page list (task 74e8fc07)");
     if (path === "/api/apps") return [];
+    // Settings seeds its member lists; the server always sends the arrays.
+    if (method === "GET" && path === "/api/invites") return { invites: [] };
+    if (method === "GET" && path === "/api/removed-members")
+      return { members: [] };
     if (method === "GET" && /^\/api\/tasks(\?|$)/.test(path))
       return readTasks(path);
     // The pages an ask links to read their own lists; with no fixture they

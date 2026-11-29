@@ -2485,6 +2485,7 @@ Cosas que puedes hacer por él:
   "asks.renewLink.failed": "No se ha podido volver a activar el enlace.",
   "asks.unknownEmail.address": "Dirección escrita: {email}",
   "asks.unknownEmail.create": "Crear miembro",
+  "asks.unknownEmail.add": "Añadir a un miembro",
   "asks.discuss": "Comentar en el chat",
   "asks.copyId": "Copiar el ID de la petición",
   "asks.idCopied": "¡Copiado!",

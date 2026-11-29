@@ -2,20 +2,25 @@
 // address no member has on the sign-in page. The card reads the address from
 // GET /api/unknown-email-cards/:askId (no ask wire carries it) and shows it as
 // plain text, never as a link. AskCard draws the address line in the body and
-// Create member in the card's own row, before Dismiss (task 1251e31d). Create
-// member opens the New member form with only the email filled in. Until the
-// address arrives, both are drawn in place (a blank address, the button
-// disabled), so the card does not grow. A refused read (the card closed, or
-// not this owner's) shows neither; Dismiss stays.
+// Add to member and Create member in the card's own row, before Dismiss
+// (tasks 1251e31d, d65799fb). Add to member opens a member's sign-in email
+// field with the address, unsaved; Create member opens the New member form
+// with only the email filled in. Until the address arrives, all are drawn in
+// place (a blank address, the controls disabled), so the card does not grow.
+// A refused read (the card closed, or not this owner's) shows none; Dismiss
+// stays.
 //
 // Selectors for tests: the address is in a Data span inside
-// [data-unknown-email-address]; the button is [data-unknown-email-create].
+// [data-unknown-email-address]; the picker is [data-unknown-email-add], the
+// button [data-unknown-email-create].
 
 import { useContext, useEffect, useState, type CSSProperties } from "react";
 import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
-import { NewMemberOpener } from "../new-member-opener.ts";
+import { MemberEmailOpener, NewMemberOpener } from "../new-member-opener.ts";
+import { useAppState } from "../store.tsx";
+import { isFullUserView } from "../user-merge.ts";
 import type { UnknownEmailCardRes } from "../../shared/contract-shapes.ts";
 
 // The card's address: undefined while the read is out, null when it was
@@ -75,6 +80,57 @@ export function UnknownEmailAddressLine({
         ),
       })}
     </p>
+  );
+}
+
+// Add to member, for the card's button row (task d65799fb): a picker of the
+// members Settings can open, sorted by name as there. A pick writes nothing:
+// it opens Settings on that member with the address in their sign-in email
+// field, unsaved, and the picker goes back to its placeholder. `style` is
+// Dismiss's.
+export function UnknownEmailAddPicker({
+  address,
+  style,
+}: {
+  address: string | null | undefined;
+  style: CSSProperties;
+}) {
+  const { t } = useI18n();
+  const { users } = useAppState();
+  const openMemberEmail = useContext(MemberEmailOpener);
+  if (address === null || !openMemberEmail) return null;
+  const loading = address === undefined;
+  const members = [...users.values()]
+    .filter(isFullUserView)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const label = t("asks.unknownEmail.add");
+  return (
+    <select
+      data-unknown-email-add=""
+      aria-label={label}
+      value=""
+      disabled={loading}
+      onChange={(e) => {
+        const id = e.target.value;
+        if (id && address) openMemberEmail(id, address);
+      }}
+      style={{
+        ...style,
+        fontWeight: 600,
+        cursor: loading ? "default" : "pointer",
+        opacity: loading ? 0.6 : 1,
+        maxWidth: 180,
+      }}
+    >
+      <option value="" disabled>
+        {label}
+      </option>
+      {members.map((u) => (
+        <option key={u.id} value={u.id}>
+          {u.name}
+        </option>
+      ))}
+    </select>
   );
 }
 

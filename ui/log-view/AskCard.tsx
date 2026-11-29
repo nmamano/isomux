@@ -133,6 +133,7 @@ import { AskAboutButton } from "./AskAboutButton.tsx";
 import { AskActionBlock } from "./AskActionBlock.tsx";
 import { AskRenewLinkBlock } from "./AskRenewLinkBlock.tsx";
 import {
+  UnknownEmailAddPicker,
   UnknownEmailAddressLine,
   UnknownEmailCreateButton,
   useUnknownEmailAddress,
@@ -2170,11 +2171,21 @@ function ReplyAskCard({
           )}
         {!hideAnswer && tagRow}
         {/* An ask with no agent (task 74e8fc07): nobody reads a reply, so it
-          has only Dismiss (and an unknown-email card's Create member), with
-          Ack above while it rings. */}
+          has only Dismiss (and an unknown-email card's Add to member and
+          Create member), with Ack above while it rings. The row wraps, so
+          Dismiss stays on a phone. */}
         {noAgent ? (
-          <div style={{ display: "flex", gap: 6, marginTop: 7 }}>
-            {/* An unknown-email card: Create member, then Dismiss. */}
+          <div
+            style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 7 }}
+          >
+            {/* An unknown-email card: Add to member, Create member, then
+              Dismiss. */}
+            {entry.unknownEmailCard && (
+              <UnknownEmailAddPicker
+                address={unknownEmailAddress}
+                style={secondaryButton}
+              />
+            )}
             {entry.unknownEmailCard && (
               <UnknownEmailCreateButton
                 address={unknownEmailAddress}

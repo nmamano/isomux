@@ -2198,6 +2198,7 @@ export const zh: Catalog = {
   "asks.renewLink.failed": "无法重新启用该链接。",
   "asks.unknownEmail.address": "输入的邮箱：{email}",
   "asks.unknownEmail.create": "创建成员",
+  "asks.unknownEmail.add": "添加到成员",
   "asks.discuss": "在聊天中讨论",
   "asks.copyId": "复制请示 ID",
   "asks.idCopied": "已复制！",

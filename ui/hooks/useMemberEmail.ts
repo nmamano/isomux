@@ -79,9 +79,8 @@ export function useMemberEmail(
       return;
     }
     live.current = path;
-    // The New member form created this member but could not save the email
-    // (task 3be8a01f part 3): the field opens with the typed address, unsaved,
-    // and the reason under it.
+    // A notice (ui/member-email-notice.ts): the field opens with its address,
+    // unsaved, and the reason under it when there is one.
     const notice = takeMemberEmailNotice(username);
     apiFetch<MemberEmailRes>("GET", path)
       .then((res) => {
@@ -89,7 +88,7 @@ export function useMemberEmail(
         take(res, !notice);
         if (notice) {
           setDraft(notice.email);
-          setStatus({ ok: false, text: notice.error });
+          if (notice.error) setStatus({ ok: false, text: notice.error });
         }
       })
       .catch(() => {
