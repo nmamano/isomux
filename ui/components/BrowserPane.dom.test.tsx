@@ -343,8 +343,8 @@ test("on the iPhone Home Screen office, each extension download opens the share 
     // Precondition: the update notice and the setup step both rendered.
     expect(links).toHaveLength(2);
     expect(
-      links.map((l) => !!l.closest('[data-testid="browser-update"]')),
-    ).toEqual([true, false]);
+      links.filter((l) => l.closest('[data-testid="browser-update"]')).length,
+    ).toBe(1);
     for (const link of links) {
       fireEvent.click(link);
       await act(async () => {
@@ -706,4 +706,46 @@ test("the loading row is as tall as the row that replaces it, with or without a 
     expect(row.style.minHeight).toBe(loadingMin);
     view.unmount();
   }
+});
+
+// Task a17d674e (Nil at sign-off): the out-of-date notice sits in the
+// connection card, directly under the browser list, so nothing above it
+// moves when the status arrives.
+test("an out-of-date browser's notice draws under the browser list; nothing before the list changes", async () => {
+  const outdated: LoadStatus = {
+    ...oneBrowser,
+    browsers: [{ ...oneBrowser.browsers[0]!, outdated: true }],
+  };
+  const status = pendingStatus();
+  const view = render(<BrowserPane />);
+  unmountLoad = view.unmount;
+  await act(async () => {});
+  // Every element that ends before the browser list, as a layout key (the
+  // owner name may change from the signed-in member to the answer's).
+  const before = () => {
+    const list = view.getByTestId("browser-state");
+    return [...view.container.querySelectorAll("*")]
+      .filter(
+        (el) =>
+          !el.contains(list) &&
+          !!(
+            el.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING
+          ),
+      )
+      .map(
+        (el) =>
+          `${el.tagName}|${el.getAttribute("data-testid") ?? ""}|${el.children.length}`,
+      );
+  };
+  const loading = before();
+  // Enabling condition: the setup card is drawn above the list.
+  expect(loading.filter((k) => k.startsWith("OL|")).length).toBe(1);
+
+  await act(async () => status.release(outdated));
+  const notices = view.queryAllByTestId("browser-update");
+  expect(notices.length).toBe(1);
+  expect(before()).toEqual(loading);
+  expect(
+    notices[0]!.previousElementSibling?.getAttribute("data-testid") ?? "none",
+  ).toBe("browser-state");
 });

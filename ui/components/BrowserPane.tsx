@@ -224,70 +224,6 @@ export function BrowserPane() {
     >
       {error && <p role="alert">{t("browser.failed")}</p>}
       <p style={hint}>{t("browser.chromeHelp")}</p>
-      {outdatedAll.length > 0 && (
-        <div
-          role="status"
-          data-testid="browser-update"
-          style={{ ...cardStyle, marginTop: 16 }}
-        >
-          {outdatedStore.length > 0 && (
-            <p style={{ margin: 0 }}>
-              {rich("browser.outdatedStore", {
-                names: dataList(outdatedStore.map((b) => b.name)),
-              })}
-            </p>
-          )}
-          {outdated.length > 0 && (
-            <p style={{ margin: outdatedStore.length > 0 ? "8px 0 0" : 0 }}>
-              {rich("browser.outdated", {
-                names: dataList(outdated.map((b) => b.name)),
-              })}
-            </p>
-          )}
-          {outdated.length > 0 && !filesInPlace && (
-            <>
-              <a
-                style={{ ...primaryLink, marginTop: 8 }}
-                href={EXTENSION_ZIP}
-                download={EXTENSION_ZIP_NAME}
-                onClick={downloadExtension}
-              >
-                {t("browser.download", { version })}
-              </a>
-              <p style={{ ...hint, marginBottom: 0 }}>
-                {t("browser.updateSteps")}
-              </p>
-            </>
-          )}
-          {reloadable.length > 0 && agentsWrite && (
-            <>
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  marginTop: 8,
-                }}
-              >
-                {reloadable.map((b) => (
-                  <button
-                    key={b.id}
-                    data-testid="browser-reload"
-                    style={filledSecondaryBtn}
-                    disabled={busy}
-                    onClick={() => void reload(b.id)}
-                  >
-                    {t("browser.reloadBrowser", { name: b.name })}
-                  </button>
-                ))}
-              </div>
-              <p style={{ ...hint, marginBottom: 0 }}>
-                {t("browser.reloadNote")}
-              </p>
-            </>
-          )}
-        </div>
-      )}
       {agentsWrite && (
         <div style={{ ...cardStyle, marginTop: 16 }}>
           <h4 style={{ ...sectionHeader, marginBottom: 8 }}>
@@ -429,6 +365,76 @@ export function BrowserPane() {
             </li>
           ))}
         </ul>
+        {/* Under the list it is about, so nothing above it moves when
+            the status arrives (the loading rule). */}
+        {outdatedAll.length > 0 && (
+          <div
+            role="status"
+            data-testid="browser-update"
+            style={{
+              ...cardStyle,
+              marginTop: 0,
+              marginBottom: agentsWrite ? 16 : 0,
+            }}
+          >
+            {outdatedStore.length > 0 && (
+              <p style={{ margin: 0 }}>
+                {rich("browser.outdatedStore", {
+                  names: dataList(outdatedStore.map((b) => b.name)),
+                })}
+              </p>
+            )}
+            {outdated.length > 0 && (
+              <p style={{ margin: outdatedStore.length > 0 ? "8px 0 0" : 0 }}>
+                {rich("browser.outdated", {
+                  names: dataList(outdated.map((b) => b.name)),
+                })}
+              </p>
+            )}
+            {outdated.length > 0 && !filesInPlace && (
+              <>
+                <a
+                  style={{ ...primaryLink, marginTop: 8 }}
+                  href={EXTENSION_ZIP}
+                  download={EXTENSION_ZIP_NAME}
+                  onClick={downloadExtension}
+                >
+                  {t("browser.download", { version })}
+                </a>
+                <p style={{ ...hint, marginBottom: 0 }}>
+                  {t("browser.updateSteps")}
+                </p>
+              </>
+            )}
+            {reloadable.length > 0 && agentsWrite && (
+              <>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    marginTop: 8,
+                  }}
+                >
+                  {reloadable.map((b) => (
+                    <button
+                      key={b.id}
+                      data-testid="browser-reload"
+                      style={filledSecondaryBtn}
+                      disabled={busy}
+                      onClick={() => void reload(b.id)}
+                    >
+                      {t("browser.reloadBrowser", { name: b.name })}
+                    </button>
+                  ))}
+                </div>
+                <p style={{ ...hint, marginBottom: 0 }}>
+                  {t("browser.reloadNote")}
+                </p>
+              </>
+            )}
+          </div>
+        )}
         {agentsWrite && (
           <>
             <div style={dialogLabel}>{t("browser.office")}</div>
