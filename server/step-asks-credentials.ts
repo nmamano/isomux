@@ -5,6 +5,7 @@
 import type { ActionStepRequest, AskStep } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import { parseApiTokenCreate } from "./routes/handlers/api-tokens.ts";
+import { normalizeEmail } from "../shared/member-email.ts";
 import type {
   StepAskDeps,
   StepFailure,
@@ -48,6 +49,10 @@ function doneLine(step: S, target: string): LogMessage {
       return msg("systemEntries.stepAsk.apiTokenRevoked");
     case "session-revoke":
       return msg("systemEntries.stepAsk.sessionRevoked", { member: target });
+    case "member-email":
+      return step.email === null
+        ? msg("systemEntries.stepAsk.memberEmailRemoved", { member: target })
+        : msg("systemEntries.stepAsk.memberEmailSet", { member: target });
   }
 }
 
@@ -106,6 +111,11 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
       }
       case "api-token-revoke":
         return !!deps.runs && deps.runs.apiToken(step.tokenId) === null;
+      // Part 5: the member's stored address is the step's (null: none), by
+      // the card or by hand. An unconfirmed address counts: the step sets
+      // it, and the confirm mail is the route's.
+      case "member-email":
+        return !!deps.runs && deps.runs.memberEmail(step.userId) === step.email;
       // That one session of the member is gone, by the card, by hand or by a
       // sign-out on every device.
       case "session-revoke":
@@ -192,6 +202,40 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
         if (!deps.runs.memberSessions(userId).some((v) => v.prefix === prefix))
           return unknownSession();
         return { ok: true, step: { kind, userId, sessionPrefix: prefix } };
+      }
+      // Part 5: one address normalized (or null to remove). Only an office
+      // owner applies it, refused before any answer about the email;
+      // no_change when the member already has that state. No create-time
+      // check of other members' addresses (an agent could test any address
+      // with no person involved): the route refuses email_taken at Apply.
+      case "member-email": {
+        if (typeof body.username !== "string" || body.username === "")
+          return invalid("step.username is a member's username");
+        if (!deps.runs) return invalid("this office runs no action steps");
+        const userId = deps.runs.memberIdByName(body.username);
+        if (!userId) return unknownMember();
+        if (!owner)
+          return notAllowed(
+            "only an office owner can set a member's sign-in email",
+          );
+        let email: string | null = null;
+        if (body.email !== null) {
+          email =
+            typeof body.email === "string" ? normalizeEmail(body.email) : null;
+          if (!email)
+            return invalid("step.email is one email address, or null");
+        }
+        if (deps.runs.memberEmail(userId) === email)
+          return {
+            ok: false,
+            status: 409,
+            code: "no_change",
+            message:
+              email === null
+                ? "this member has no sign-in email"
+                : "this member already has this sign-in email",
+          };
+        return { ok: true, step: { kind, userId, email } };
       }
       // The token's owner is stored with it. A token that is gone answers as
       // one the member may not revoke (actionRefusal).
@@ -282,6 +326,21 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
           })),
         };
       }
+      // Part 5: PUT {email} or DELETE on the member's email, by the live
+      // name, so a rename after the create is safe.
+      case "member-email": {
+        const member = deps.runs?.member(step.userId);
+        if (!member) return unknownMember();
+        const path = `/api/users/${encodeURIComponent(member.name)}/email`;
+        return {
+          ok: true,
+          routes: [
+            step.email === null
+              ? { method: "DELETE", path }
+              : { method: "PUT", path, body: { email: step.email } },
+          ],
+        };
+      }
       case "api-token":
         return {
           ok: true,
@@ -370,6 +429,11 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
         return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
           ? notAllowed("this member cannot make an API token")
           : null;
+      // Part 5: the routes are an office owner's, with a browser session.
+      case "member-email":
+        return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
+          ? notAllowed("only an office owner can set a member's sign-in email")
+          : null;
       // As a sign-out: an owner for anyone, a member for themself, and never
       // the office's last owner session.
       case "session-revoke":
@@ -412,6 +476,7 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
       case "session-revoke":
       case "sign-in-links-revoke":
       case "sign-in-link-extend":
+      case "member-email":
         return deps.runs?.member(step.userId)?.name ?? step.userId;
       default:
         return "";

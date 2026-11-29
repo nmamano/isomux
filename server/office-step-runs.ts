@@ -46,6 +46,7 @@ import { getUser, getUserById, wouldDeleteLeaveNoOwner } from "./users.ts";
 import { versionOf } from "../shared/blob-version.ts";
 import { getRemovedMember, listRemovedMembers } from "./removed-members.ts";
 import { getUpdateStatus } from "./update-checker.ts";
+import { getMemberEmail } from "./mail/member-emails.ts";
 import type { StorageOps } from "./office-storage-routes.ts";
 
 // Runs one office route in process as `identity`, through the executor, so
@@ -225,6 +226,7 @@ export function officeStepRuns(deps: {
             extendable: i.extendable === true,
           }))
         : [],
+    memberEmail: (userId) => getMemberEmail(userId)?.email ?? null,
     memberApiTokens: (userId) => {
       const now = Date.now();
       return listApiTokens(userId)

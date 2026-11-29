@@ -2564,6 +2564,8 @@ Cosas que puedes hacer por él:
   "asks.openAsk": "Abrir la petición {id}",
   "asks.action.apply": "Aplicar",
   "asks.action.button.signInLink": "Crear enlace",
+  "asks.action.button.memberEmail": "Definir correo",
+  "asks.action.button.memberEmailRemove": "Eliminar correo",
   "asks.action.button.apiToken": "Crear el token",
   "asks.action.button.memberSessions": "Cerrar sesión en todas partes",
   "asks.action.button.sessionRevoke": "Revocar la sesión",
@@ -2644,6 +2646,12 @@ Cosas que puedes hacer por él:
   "asks.action.backupDefaultFolder": "Carpeta predeterminada",
   "asks.action.roomGone": "Esta sala ya no está en la oficina.",
   "asks.action.signInLink": "Nuevo enlace de inicio de sesión",
+  "asks.action.memberEmailTo": "Correo de inicio de sesión: {email}",
+  "asks.action.memberEmailNone": "Sin correo de inicio de sesión",
+  "asks.action.memberEmailHintNew":
+    "La página de inicio de sesión deja entrar a quien lea el correo de esta dirección.",
+  "asks.action.memberEmailHintConfirm":
+    "Isomux envía un enlace de confirmación a esta dirección.",
   "asks.action.signInLinkHint":
     "El enlace aparece aquí. Su enlace anterior sin usar deja de funcionar.",
   "asks.action.signInLinkHintSelf":
@@ -4507,6 +4515,10 @@ Cosas que puedes hacer por él:
     "Usuario del sistema desactivado para {member}.",
   "systemEntries.stepAsk.signInLinkExtended":
     "Enlace de inicio de sesión de {member} ampliado.",
+  "systemEntries.stepAsk.memberEmailSet":
+    "Se definió el correo de inicio de sesión de {member}.",
+  "systemEntries.stepAsk.memberEmailRemoved":
+    "Se eliminó el correo de inicio de sesión de {member}.",
   "systemEntries.stepAsk.memberAvatarSet": "Avatar cambiado para {member}.",
   "systemEntries.stepAsk.memberPackSet":
     "Paquete de permisos cambiado para {member}.",

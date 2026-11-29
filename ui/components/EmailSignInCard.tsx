@@ -116,6 +116,14 @@ export function EmailSignInCard() {
           {t("settings.emailSignIn.enable")}
         </span>
       </label>
+      <p
+        style={
+          error || loadFailed ? { ...hint, color: "var(--red-text)" } : hint
+        }
+        data-email-sign-in-line=""
+      >
+        {line}
+      </p>
       <label
         style={{ display: "flex", gap: 6, marginTop: 6, fontSize: 12 }}
         data-email-sign-in-notify=""
@@ -133,14 +141,6 @@ export function EmailSignInCard() {
           {t("settings.emailSignIn.notifyUnknown")}
         </span>
       </label>
-      <p
-        style={
-          error || loadFailed ? { ...hint, color: "var(--red-text)" } : hint
-        }
-        data-email-sign-in-line=""
-      >
-        {line}
-      </p>
     </div>
   );
 }

@@ -432,6 +432,13 @@ const BUTTON_CASES: Record<
     steps: [step({ kind: "sign-in-link-extend" })],
   },
   "member-avatar": { sets: true, steps: [step({ kind: "member-avatar" })] },
+  "member-email": {
+    sets: false,
+    steps: [
+      step({ kind: "member-email", email: "a@example.com" }),
+      step({ kind: "member-email", email: null }),
+    ],
+  },
   "api-token-revoke": {
     sets: false,
     steps: [step({ kind: "api-token-revoke" })],
@@ -480,7 +487,7 @@ it("a step that sets values keeps Apply; each step that makes or ends something 
   const setters = cases.filter((c) => c.sets).flatMap((c) => c.steps);
   const actions = cases.filter((c) => !c.sets).flatMap((c) => c.steps);
   // The enabling condition: both sides hold steps.
-  expect([setters.length, actions.length]).toEqual([12, 20]);
+  expect([setters.length, actions.length]).toEqual([12, 22]);
   expect(
     setters
       .filter((s) => actionButtonKey(s) !== "asks.action.apply")

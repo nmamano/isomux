@@ -173,6 +173,9 @@ export interface StepRunDeps {
     expiresAt: number;
     extendable: boolean;
   }[];
+  // Part 5 of task 3be8a01f: the member's sign-in email now, or null. For
+  // the member-email step only; never on an agent wire.
+  memberEmail(userId: string): string | null;
   // The member's live API tokens.
   memberApiTokens(
     userId: string,
@@ -314,6 +317,7 @@ const STEP_KEYS: Record<AskStep["kind"], readonly string[]> = {
   "office-settings": ["kind", "set"],
   "backup-settings": ["kind", "set"],
   "sign-in-link": ["kind", "username"],
+  "member-email": ["kind", "username", "email"],
   "member-sessions": ["kind", "username"],
   "sign-in-links-revoke": ["kind", "username"],
   "sign-in-link-extend": ["kind", "username"],

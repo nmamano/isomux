@@ -1294,7 +1294,11 @@ function registerBootHooks(): void {
   // Unknown-email cards (task 3be8a01f part 4): opened by the wall's job,
   // closed by one reconcile on member-email changes, ask closes and boot.
   setOnUnknownEmailCard((cardKey) => openUnknownEmailCards(askStore, cardKey));
-  setOnMemberEmailsChanged(() => reconcileUnknownEmailCards(askStore));
+  setOnMemberEmailsChanged(() => {
+    reconcileUnknownEmailCards(askStore);
+    // A member-email step ask may be done now (task 3be8a01f part 5).
+    stepsChanged();
+  });
   reconcileUnknownEmailCards(askStore);
   setOnOwnerCreated(async ({ username }) => {
     takeOwnerClaimedInThisProcess();

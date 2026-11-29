@@ -65,6 +65,10 @@ export type ActionStepRequest =
       tokenPrefix: string;
       expiresAt: number;
     }
+  // A member's sign-in email set, or removed with null (task 3be8a01f part
+  // 5), as PUT or DELETE /api/users/:username/email does it. The address is
+  // normalized at the create. Only an office owner applies it.
+  | { kind: "member-email"; userId: string; email: string | null }
   // A member's avatar: its colour ("#rrggbb"), its ghost shape, or both
   // (task 8852553c).
   | {
@@ -250,6 +254,7 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "session-revoke",
   "sign-in-links-revoke",
   "sign-in-link-extend",
+  "member-email",
   "member-avatar",
   "api-token",
   "api-token-revoke",

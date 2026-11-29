@@ -20,7 +20,7 @@ Your manager's own preferences: `step` is `{"kind": "member-preferences", "set":
 
 The office settings: `step` is `{"kind": "office-settings", "set": {...}}`, with the keys `PUT /api/office/settings` takes, less `version`. The backup settings: `step` is `{"kind": "backup-settings", "set": {...}}`, with the keys `PUT /api/backup/settings` takes. Only an office owner can apply them. A backup step refuses 409 `backup_dir_from_env` for a folder change while `ISOMUX_BACKUP_DIR` sets the folder. Each `set` takes only the keys and values its route takes, else 400.
 
-A member's sign-in links and sessions (a new link, 3 more days for a link, links taken back, a sign-out) and reading them: fetch the `sign-in-asks` page.
+A member's sign-in links, sessions and sign-in email (a new link, 3 more days for a link, links taken back, a sign-out, an email set or removed) and reading them: fetch the `sign-in-asks` page.
 
 A personal API token for the member: `step` is `{"kind": "api-token", "name": "<name>", "expiresInDays": 30}`, with the fields `POST /api/me/api-tokens` takes. Revoking a token: `{"kind": "api-token-revoke", "tokenId": "<id>"}`. It refuses 422 `unknown_token` for a token that is gone or that the member cannot revoke.
 

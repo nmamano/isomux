@@ -119,6 +119,7 @@ export const STEP_FAMILY = {
   "member-sessions": "credentials",
   "sign-in-links-revoke": "credentials",
   "sign-in-link-extend": "credentials",
+  "member-email": "credentials",
   "session-revoke": "credentials",
   "api-token": "credentials",
   "api-token-revoke": "credentials",

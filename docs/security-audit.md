@@ -95,16 +95,18 @@ This section is about an attacker who has no credential.
 
 ### 4.1 Credentials
 
-| Credential                                   | Format                            | Lifetime                                                      | Stored as                                                                           |
-| -------------------------------------------- | --------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Session cookie                               | 32 random bytes                   | 30 days after last use, 1 year at most                        | SHA-256 hash in `sessions.json`                                                     |
-| Sign-in link from an owner                   | 32 random bytes in the URL        | 3 days, one use                                               | SHA-256 hash in `invites.json`                                                      |
-| Device link (a member, for their own device) | 32 random bytes in the URL        | 1 hour, one use                                               | SHA-256 hash in `invites.json`                                                      |
-| Owner recovery link                          | 32 random bytes in the URL        | 15 minutes, one use                                           | SHA-256 hash in `invites.json`                                                      |
-| Personal API token                           | `isomux_pat_` and 32 random bytes | 30 days, 365 days or no expiry                                | SHA-256 hash in `api-tokens.json`                                                   |
-| Agent and run tokens                         | 32 random bytes                   | Until the agent stops or the run ends, or the server restarts | Process memory only                                                                 |
-| App token                                    | 32 random bytes                   | Until the app is deleted                                      | SHA-256 hash in `apps/app-tokens.json`; the raw value in the app's environment file |
-| Webhook secret                               | 32 random bytes                   | Until the owner rotates it or deletes the hook                | Plain text in `webhooks/secrets.json`, because the HMAC check needs it              |
+| Credential                                   | Format                            | Lifetime                                                           | Stored as                                                                           |
+| -------------------------------------------- | --------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| Session cookie                               | 32 random bytes                   | 30 days after last use, 1 year at most                             | SHA-256 hash in `sessions.json`                                                     |
+| Sign-in link from an owner                   | 32 random bytes in the URL        | 3 days, one use                                                    | SHA-256 hash in `invites.json`                                                      |
+| Device link (a member, for their own device) | 32 random bytes in the URL        | 1 hour, one use                                                    | SHA-256 hash in `invites.json`                                                      |
+| Owner recovery link                          | 32 random bytes in the URL        | 15 minutes, one use                                                | SHA-256 hash in `invites.json`                                                      |
+| Email sign-in link (from the sign-in page)   | 32 random bytes in the URL        | 15 minutes, one use, while the member holds the address it went to | SHA-256 hash in `invites.json`                                                      |
+| Email confirmation link                      | 32 random bytes in the URL        | 3 days, one use, only in a browser signed in as the member         | SHA-256 hash in `invites.json`                                                      |
+| Personal API token                           | `isomux_pat_` and 32 random bytes | 30 days, 365 days or no expiry                                     | SHA-256 hash in `api-tokens.json`                                                   |
+| Agent and run tokens                         | 32 random bytes                   | Until the agent stops or the run ends, or the server restarts      | Process memory only                                                                 |
+| App token                                    | 32 random bytes                   | Until the app is deleted                                           | SHA-256 hash in `apps/app-tokens.json`; the raw value in the app's environment file |
+| Webhook secret                               | 32 random bytes                   | Until the owner rotates it or deletes the hook                     | Plain text in `webhooks/secrets.json`, because the HMAC check needs it              |
 
 Isomux compares hashes in constant time. Isomux does not write the credentials that it mints to its logs. A secret that a person or an agent types into a message is a different case (section 8.3).
 
@@ -148,6 +150,8 @@ Limits of this design:
 - If a platform puts more than one proxy in front of the office, the limit applies to each proxy node, not to each client. This is not checked on Render.
 
 The sign-in link page (`/i/<token>`) and the accept form have no rate limit. With 256-bit tokens, a guess attack is not possible.
+
+The sign-in page's email field (`POST /auth/email-link`) answers the same page for a member's address, a stranger's and a request over a limit, and it looks up the member and sends the mail after the answer, so the answer does not tell which addresses are members. Its limits count every request: 10 an hour per client, 1 a minute, 3 an hour and 10 a day per address, 300 an hour for the office, and a daily cap on mails of 10 per member the page can match plus 20. Isomux mails only addresses that an owner set on a member. An address no member has makes at most one owners' card in 30 days, and at most 5 addresses a day make one.
 
 ### 4.6 App hosts
 
@@ -197,7 +201,7 @@ A personal API token acts as the member who minted it. It has that member's live
 A token cannot:
 
 - mint, list or revoke API tokens, including itself,
-- mint sign-in links,
+- mint sign-in links, or set a member's sign-in email or the office's mail account,
 - list or revoke browser sessions,
 - change other member record fields or room access,
 - change other office settings,
@@ -248,7 +252,9 @@ Any agent can spawn agents in the rooms its manager can access. The new agent ha
 
 An owner can make any agent privileged. A member can make privileged only the agents that they spawned. No agent can set the flag.
 
-A privileged agent gets a part of its member's capabilities: it can kill, move and drive other agents, create rooms, manage the rooms that its member can access, manage its member's schedules, and read and upload files. If its member is an owner, it can also create a member, as an owner's API token can (section 5.1), change the office instructions, the office name, the member usage cap, the **Record terminals** setting and the fallback to the office sign-in, and give any agent another manager, which puts that agent on the new manager's credentials (section 7). It cannot mint sign-in links, revoke sessions, change room access or other office settings, or open a terminal panel.
+A privileged agent gets a part of its member's capabilities: it can kill, move and drive other agents, create rooms, manage the rooms that its member can access, manage its member's schedules, and read and upload files. If its member is an owner, it can also create a member, as an owner's API token can (section 5.1), change the office instructions, the office name, the member usage cap, the **Record terminals** setting and the fallback to the office sign-in, and give any agent another manager, which puts that agent on the new manager's credentials (section 7). It cannot mint sign-in links, set sign-in emails or the mail account, revoke sessions, change room access or other office settings, or open a terminal panel.
+
+An agent that needs a member's sign-in email set opens an action ask, and an office owner applies it in the browser. Agents never read a member's email. Through such an ask, an agent can check a guess of one member's address: an ask for the address the member already has is refused as no change.
 
 A privileged agent can add, change, remove and test its manager's variables, secrets and MCP servers, and the office's and every member's when its manager is an owner. It never reads a value: no variable values, no Show, no MCP sign-in, and the MCP server routes give it the host in place of the URL. It cannot add a host to a saved secret: it holds the secret's placeholder and could send it to a host it controls. It cannot give a secret to an app: it could read the app's environment. An ordinary agent only reads its connections and asks for a secret.
 
@@ -345,7 +351,7 @@ All office state is in the state directory: `~/.isomux` of the server's OS user,
 
 ### 8.2 Backups
 
-Backups do not include the managed environment files, the secrets, the registered MCP servers, the OpenCode profile configs, the app environment files, the container app tokens, the webhook secrets, the pager's Discord webhook URLs, the pager's Web Push key and devices, the WhatsApp sessions, the Discord bot tokens, the TLS key, the OpenCode server records, the files of an office move in progress or the backend sign-in files. They include the OpenCode databases, with their conversations and provider sign-ins, `api-tokens.json` (hashes only), the token logs, and the agent logs. Each backup also holds the agent space of each member with their own OS user, read as that member, without their sign-in files. Logs can hold sensitive text that a member typed or that a tool printed.
+Backups do not include the managed environment files, the secrets, the registered MCP servers, the OpenCode profile configs, the app environment files, the container app tokens, the webhook secrets, the pager's Discord webhook URLs, the pager's Web Push key and devices, the WhatsApp sessions, the Discord bot tokens, the TLS key, the office's mail password, the key of the unknown-email hashes, the OpenCode server records, the files of an office move in progress or the backend sign-in files. They include the OpenCode databases, with their conversations and provider sign-ins, `api-tokens.json` (hashes only), the token logs, and the agent logs. Each backup also holds the agent space of each member with their own OS user, read as that member, without their sign-in files. Logs can hold sensitive text that a member typed or that a tool printed.
 
 An office move (Settings → Housekeeping → Move office) copies the office to another machine with its sign-ins and secrets, but not the browser sessions, invites, extension pairings, notification devices or SSH login keys. Only an owner's browser session gets a move code. It can be used once, within one hour, and whoever uses it can copy the whole office, also before the lock while the office still runs. The office's move status shows when the copy started. The new machine pulls the files over HTTPS or HTTP, and each answer is encrypted with the code's key (AES-256-GCM). The old machine keeps its copy of every credential, locked. Its moved page warns before it starts again, so that two offices do not use the same sign-ins.
 

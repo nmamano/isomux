@@ -170,6 +170,10 @@ export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
       return "settings.invites.extend";
     case "member-avatar":
       return "asks.action.apply";
+    case "member-email":
+      return step.email === null
+        ? "asks.action.button.memberEmailRemove"
+        : "asks.action.button.memberEmail";
     default: {
       const unknown: never = step;
       return unknown;
@@ -1179,6 +1183,54 @@ export function AskActionBlock({
       ],
       marks: {},
       gone: member ? null : t("asks.action.memberGone"),
+    };
+  }
+
+  // Part 5 of task 3be8a01f: a member's sign-in email set or removed. The
+  // address shows in full, as plain text in a Data span that wraps
+  // ([data-ask-action-member-email] holds it), with one line by the
+  // member's state ([data-ask-action-member-email-hint]): a member who never
+  // signed in is signed in by whoever reads that mail; one who signed in
+  // before gets a confirmation link. A remove shows neither.
+  function memberEmailView(s: Step<"member-email">): ActionView {
+    const member = memberById(s.userId);
+    const gone = member ? null : t("asks.action.memberGone");
+    if (s.email === null)
+      return {
+        name: member?.name ?? s.userId,
+        requested: { value: "none", label: t("asks.action.memberEmailNone") },
+        lines: [],
+        marks: {},
+        gone,
+      };
+    return {
+      name: member?.name ?? s.userId,
+      lines: [
+        <div
+          key="address"
+          data-ask-action-member-email=""
+          style={{ overflowWrap: "anywhere" }}
+        >
+          {rich("asks.action.memberEmailTo", { email: <Data>{s.email}</Data> })}
+        </div>,
+        ...(member
+          ? [
+              <div
+                key="hint"
+                style={muted}
+                data-ask-action-member-email-hint=""
+              >
+                {t(
+                  member.pendingSignIn
+                    ? "asks.action.memberEmailHintNew"
+                    : "asks.action.memberEmailHintConfirm",
+                )}
+              </div>,
+            ]
+          : []),
+      ],
+      marks: {},
+      gone,
     };
   }
 
@@ -2461,6 +2513,8 @@ export function AskActionBlock({
         return backupSettingsView(step);
       case "sign-in-link":
         return signInLinkView(step);
+      case "member-email":
+        return memberEmailView(step);
       case "member-sessions":
         return memberSessionsView(step);
       case "sign-in-links-revoke":

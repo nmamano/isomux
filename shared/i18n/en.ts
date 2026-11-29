@@ -2511,6 +2511,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.openAsk": "Open ask {id}",
   "asks.action.apply": "Apply",
   "asks.action.button.signInLink": "Make link",
+  "asks.action.button.memberEmail": "Set email",
+  "asks.action.button.memberEmailRemove": "Remove email",
   "asks.action.button.apiToken": "Make token",
   "asks.action.button.memberSessions": "Sign out everywhere",
   "asks.action.button.sessionRevoke": "Revoke session",
@@ -2587,6 +2589,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.backupDefaultFolder": "Default folder",
   "asks.action.roomGone": "This room is no longer in the office.",
   "asks.action.signInLink": "New sign-in link",
+  "asks.action.memberEmailTo": "Sign-in email: {email}",
+  "asks.action.memberEmailNone": "No sign-in email",
+  "asks.action.memberEmailHintNew":
+    "The sign-in page signs in whoever reads mail at this address.",
+  "asks.action.memberEmailHintConfirm":
+    "Isomux mails a confirmation link to this address.",
   "asks.action.signInLinkHint":
     "The link shows here. Their earlier unused link stops working.",
   "asks.action.signInLinkHintSelf":
@@ -4412,6 +4420,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.stepAsk.memberOsUserOff": "OS user turned off for {member}.",
   "systemEntries.stepAsk.signInLinkExtended":
     "Sign-in link of {member} extended.",
+  "systemEntries.stepAsk.memberEmailSet": "Sign-in email of {member} set.",
+  "systemEntries.stepAsk.memberEmailRemoved":
+    "Sign-in email of {member} removed.",
   "systemEntries.stepAsk.memberAvatarSet": "Avatar set for {member}.",
   "systemEntries.stepAsk.memberPackSet": "Permission pack set for {member}.",
   "systemEntries.stepAsk.preferencesSet": "Preferences set.",

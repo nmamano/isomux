@@ -36,6 +36,8 @@ A member with a sign-in email types it on the sign-in page, and the office mails
 
 To turn it on, set up mail in `Settings` → `Office` → `Mail`, confirm your own sign-in email, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
 
+When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email, and Isomux mails the address a sign-in link that works for 3 days. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
+
 ## Limit a member
 
 An owner sets each member's level in `Settings` → `Members` → `Access`, or changes a value under it for a `Custom` permission pack. `Read only` reads every area except logs, files and the environment, with agents at Chat. `Work with agents` adds talking to agents, managing them and writing tasks, with agents up to Office. A member with a pack has no terminal, and messages only agents whose access fits inside the pack. They create no rooms and set no folders: their agents work in their room's folder, so give such a member a room whose folder holds only what their agents may use.

@@ -2571,6 +2571,8 @@ Coses que pots fer per ell:
   "asks.openAsk": "Obre la petició {id}",
   "asks.action.apply": "Aplica",
   "asks.action.button.signInLink": "Crea l'enllaç",
+  "asks.action.button.memberEmail": "Defineix el correu",
+  "asks.action.button.memberEmailRemove": "Elimina el correu",
   "asks.action.button.apiToken": "Crea el token",
   "asks.action.button.memberSessions": "Tanca la sessió a tot arreu",
   "asks.action.button.sessionRevoke": "Revoca la sessió",
@@ -2649,6 +2651,12 @@ Coses que pots fer per ell:
   "asks.action.backupDefaultFolder": "Carpeta per defecte",
   "asks.action.roomGone": "Aquesta sala ja no és a l'oficina.",
   "asks.action.signInLink": "Nou enllaç d'inici de sessió",
+  "asks.action.memberEmailTo": "Correu d'inici de sessió: {email}",
+  "asks.action.memberEmailNone": "Sense correu d'inici de sessió",
+  "asks.action.memberEmailHintNew":
+    "La pàgina d'inici de sessió fa entrar qui llegeixi el correu d'aquesta adreça.",
+  "asks.action.memberEmailHintConfirm":
+    "Isomux envia un enllaç de confirmació a aquesta adreça.",
   "asks.action.signInLinkHint":
     "L'enllaç apareix aquí. El seu enllaç anterior sense fer servir deixa de funcionar.",
   "asks.action.signInLinkHintSelf":
@@ -4509,6 +4517,10 @@ Coses que pots fer per ell:
     "Usuari del sistema desactivat per a {member}.",
   "systemEntries.stepAsk.signInLinkExtended":
     "Enllaç d'inici de sessió de {member} allargat.",
+  "systemEntries.stepAsk.memberEmailSet":
+    "S'ha definit el correu d'inici de sessió de {member}.",
+  "systemEntries.stepAsk.memberEmailRemoved":
+    "S'ha eliminat el correu d'inici de sessió de {member}.",
   "systemEntries.stepAsk.memberAvatarSet": "Avatar canviat per a {member}.",
   "systemEntries.stepAsk.memberPackSet":
     "Paquet de permisos canviat per a {member}.",

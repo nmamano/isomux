@@ -1965,6 +1965,22 @@ function demoAskEntries(): AskMemberWire[] {
       page: { state: "ringing", pageId: "d3a0a0010000cafe" },
       unknownEmailCard: true,
     },
+    // A member-email action ask (task 3be8a01f part 5): the card shows the
+    // address in full before Apply.
+    {
+      id: "dea0ac0d",
+      agentId: "demo-michael",
+      memberUserId: member,
+      prompt:
+        "Can you set Stephen's sign-in email? He wants to sign in from his laptop.",
+      createdAt: now - 25_000,
+      updatedAt: now - 25_000,
+      step: {
+        kind: "member-email",
+        userId: users.get("stephen")?.id ?? "demo-stephen",
+        email: "stephen.lee@example.com",
+      },
+    },
     // One from the back room, so its plate shows the count dot too.
     {
       id: "dea0ac04",
@@ -5221,6 +5237,18 @@ export async function demoApi(
     // The rule of "... and automate" (task 1b4dfa91): Apply saves it and
     // the ask closes.
     if (step?.kind === "instructions-line") {
+      demoRemoveAsk(found.entry.id, found.other !== null);
+      return undefined;
+    }
+    // A member-email step (task 3be8a01f part 5): the demo stores the
+    // address as the member page does, and the ask closes.
+    if (step?.kind === "member-email") {
+      const member = [...users.values()].find((u) => u.id === step.userId);
+      if (member) {
+        const key = member.name.toLowerCase();
+        if (step.email === null) demoMemberEmails.delete(key);
+        else demoMemberEmails.set(key, step.email);
+      }
       demoRemoveAsk(found.entry.id, found.other !== null);
       return undefined;
     }
