@@ -109,7 +109,7 @@ This section is about an attacker who has no credential.
 | Webhook secret                               | 32 random bytes                   | Until the owner rotates it or deletes the hook                     | Plain text in `webhooks/secrets.json`, because the HMAC check needs it              |
 | Mail relay key (Hosted)                      | `imr_` and 32 random bytes        | Until the account owner makes a new one or an operator revokes it  | Plain text in `mail/settings.json` (mode 0600); a SHA-256 hash at cloud.isomux.com  |
 
-A stolen mail relay key can mail the office's own sign-in links to any address, at most 300 a day, and nothing else: the relay writes the mail and builds the link itself. A new key from the office's page on cloud.isomux.com, or an operator revoke, stops it. A new office gets its key at setup: Hosted puts it in a file only root can read, and the installer moves it to `mail/settings.json` and deletes that file.
+A stolen mail relay key can mail the office's own sign-in links to any address, at most 20 a day, and nothing else: the relay writes the mail and builds the link itself. The relay sends at most 50 mails a day for all Hosted offices together: three keys at their own cap use that up, and relay mail then stops for every office until 00:00 UTC. A new key from the office's page on cloud.isomux.com, or an operator revoke, stops it. A new office gets its key at setup: Hosted puts it in a file only root can read, and the installer moves it to `mail/settings.json` and deletes that file.
 
 Isomux compares hashes in constant time. Isomux does not write the credentials that it mints to its logs. A secret that a person or an agent types into a message is a different case (section 8.3).
 

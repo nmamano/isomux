@@ -321,7 +321,7 @@ export const WEB_GRANTS: readonly TableGrant[] = [
     table: "mail_relay_days",
     verbs: ["select", "insert", "update"],
     because:
-      "the mail relay counts each office's mails per day against the daily cap",
+      "the mail relay counts each office's mails per day against the office and relay-wide daily caps",
   },
   {
     table: "enterprise_offices",
@@ -1084,7 +1084,7 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
   {
     table: "mail_relay_days",
     verb: "select",
-    via: "mail-relay:relayMail reads the day's count (insert ... on conflict ... returning)",
+    via: "mail-relay:relayMail reads the day's total of all offices and the office's count (insert ... on conflict ... returning)",
   },
   {
     table: "mail_relay_days",

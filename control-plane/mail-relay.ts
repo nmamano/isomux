@@ -7,7 +7,9 @@
 // its own copy of the office's templates (mail-relay-templates.ts) and builds
 // the link from the office's own hostname (the instance row), never from the
 // request. So a key can do no more than mail its own office's /i/ link to an
-// address, up to MAIL_RELAY_DAILY_CAP a day.
+// address, up to MAIL_RELAY_DAILY_CAP a day (and all offices together up to
+// MAIL_RELAY_TOTAL_DAILY_CAP: the relay shares the Resend account's free-plan
+// quota of 100 a day with cloud sign-in).
 //
 // Keys: random, "imr_" + 32 bytes base64url; only the sha256 is stored
 // (mail_relay_keys), at most one active per office. The account owner makes
@@ -30,7 +32,10 @@ export const MAIL_RELAY_KEY_PREFIX = "imr_";
 /** A key: the prefix and 32 random bytes in base64url. */
 export const MAIL_RELAY_KEY_SHAPE = /^imr_[A-Za-z0-9_-]{43}$/;
 /** Mails one office may send through the relay per UTC day. */
-export const MAIL_RELAY_DAILY_CAP = 300;
+export const MAIL_RELAY_DAILY_CAP = 20;
+/** Mails all offices together may send through the relay per UTC day (the
+ * sum of mail_relay_days for the day). */
+export const MAIL_RELAY_TOTAL_DAILY_CAP = 50;
 /** Longest member or office name the body may carry. */
 export const MAIL_RELAY_FIELD_MAX = 100;
 /** Longest name the mail shows, after sanitizeRelayName. */
@@ -268,28 +273,48 @@ async function officeForKey(
   return row ? officeStillServed(store, row.instance_id) : null;
 }
 
-/** Count one mail for the office today, unless the cap is reached (false).
- * One statement, so two calls at the last mail cannot both pass. Rows of
+/** The UTC day the relay-wide refusal was last logged in this process. */
+let totalCapLoggedDay = -1;
+
+/** Count one mail for the office today, unless a cap is reached: "total"
+ * when all offices together sent MAIL_RELAY_TOTAL_DAILY_CAP today (nothing
+ * is counted then), "office" at the office's own cap. The office's count is
+ * one statement, so two calls at its last mail cannot both pass; the total is
+ * read before it, so calls in flight together can pass it by a few. Rows of
  * older days stay (nothing in this build deletes) and never count. */
 async function takeDailyMail(
   store: Store,
   instanceId: string,
-): Promise<boolean> {
+): Promise<"taken" | "total" | "office"> {
   const day = Math.floor(store.now() / DAY_MS);
+  const total = await store.sqlGet<{ total: number }>(
+    "select coalesce(sum(count), 0)::int as total from mail_relay_days where day = $1",
+    [day],
+  );
+  if ((total?.total ?? 0) >= MAIL_RELAY_TOTAL_DAILY_CAP) {
+    if (totalCapLoggedDay !== day) {
+      totalCapLoggedDay = day;
+      console.error(
+        `[mail-relay] relay-wide daily cap reached (${MAIL_RELAY_TOTAL_DAILY_CAP} mails today); refusing until 00:00 UTC`,
+      );
+    }
+    return "total";
+  }
   const row = await store.sqlGet<{ count: number }>(
     "insert into mail_relay_days (instance_id, day, count) values ($1, $2, 1) " +
       "on conflict (instance_id, day) do update set count = mail_relay_days.count + 1 " +
       "where mail_relay_days.count < $3 returning count",
     [instanceId, day, MAIL_RELAY_DAILY_CAP],
   );
-  return row !== null;
+  return row ? "taken" : "office";
 }
 
 /**
  * One relay call, after the route's limiters: the key (an active row whose
  * office is still served, the certificate renew route's test), then the body,
- * then the link from the instance hostname, then the daily cap (counted in
- * mail_relay_days at store.now()'s UTC day), then one send. A refused send still
+ * then the link from the instance hostname, then the daily caps (the
+ * relay-wide one, then the office's, counted in mail_relay_days at
+ * store.now()'s UTC day), then one send. A refused send still
  * counts against the cap. Logs the instance, the kind, the recipient's
  * domain and the outcome: never the key, the token or the full address.
  */
@@ -313,8 +338,10 @@ export async function relayMail(
       return { ok: false, reason: "bad_request" };
     }
   }
-  if (!(await takeDailyMail(store, office.id))) {
-    console.error(`[mail-relay] ${office.id}: daily cap reached`);
+  const taken = await takeDailyMail(store, office.id);
+  if (taken !== "taken") {
+    if (taken === "office")
+      console.error(`[mail-relay] ${office.id}: daily cap reached`);
     return { ok: false, reason: "daily_cap" };
   }
   const mail = renderRelayMail(req, link);

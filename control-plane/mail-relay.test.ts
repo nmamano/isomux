@@ -14,8 +14,10 @@
 //   - a name never becomes a link: the sanitizer keeps letters, digits,
 //     marks, space and - ' & _ , ( ), and the neutral word stands for a name
 //     with nothing left;
-//   - 300 mails per office per UTC day, counted in the database, a refused
-//     send included; earlier days never count;
+//   - 20 mails per office and 50 for the whole relay per UTC day (the free
+//     Resend plan's 100 a day are shared with cloud sign-in), counted in the
+//     database, a refused send included; a refusal counts nothing; earlier
+//     days never count; the relay-wide refusal is logged once a day;
 //   - a new key stops the old one; only the account that owns the office
 //     makes one; making and revoking are audited, and no raw key is stored;
 //   - drift: the relay's copies of normalizeEmail, the language codes and
@@ -23,7 +25,15 @@
 //
 // The web route (limiters, Bearer, statuses) is in web-mail-relay.test.ts.
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { createHash } from "node:crypto";
 import {
   checkRelayBody,
@@ -34,6 +44,7 @@ import {
   MAIL_RELAY_KINDS,
   MAIL_RELAY_LINK_KINDS,
   MAIL_RELAY_NAME_MAX,
+  MAIL_RELAY_TOTAL_DAILY_CAP,
   normalizeRelayEmail,
   relayLink,
   relayMail,
@@ -73,6 +84,12 @@ let store: Store;
 
 beforeAll(async () => {
   store = await openTestStore(() => clock);
+}, PG_TEST_HOOK_TIMEOUT_MS);
+
+// The relay-wide cap sums every office's count of the day, so each case
+// starts with no counts.
+beforeEach(async () => {
+  await store.sqlRun("delete from mail_relay_days");
 }, PG_TEST_HOOK_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -135,6 +152,26 @@ const body = (over: Record<string, unknown> = {}) => ({
 });
 
 const today = () => Math.floor(clock / DAY);
+/** Other offices' counts on `day`, `total` in all, each under the office
+ * cap. */
+async function fillDay(total: number, day = today()): Promise<void> {
+  let left = total;
+  for (let i = 0; left > 0; i++) {
+    const n = Math.min(left, MAIL_RELAY_DAILY_CAP - 1);
+    await store.sqlRun(
+      "insert into mail_relay_days (instance_id, day, count) values ($1, $2, $3)",
+      [`inst-filler-${day}-${i}`, day, n],
+    );
+    left -= n;
+  }
+}
+const dayTotal = async (day = today()) =>
+  (
+    await store.sqlGet<{ n: number }>(
+      "select coalesce(sum(count), 0)::int as n from mail_relay_days where day = $1",
+      [day],
+    )
+  )?.n;
 const dayRows = (instanceId: string) =>
   store.sqlAll<{ day: number; count: number }>(
     "select day, count from mail_relay_days where instance_id = $1 order by day",
@@ -511,7 +548,12 @@ describe("one relay call", () => {
 });
 
 describe("the daily cap", () => {
-  test("300 mails per UTC day: the next one is refused unsent, and the next day starts again", async () => {
+  test("the caps leave at least half of the free Resend plan's 100 mails a day", () => {
+    expect(MAIL_RELAY_DAILY_CAP).toBe(20);
+    expect(MAIL_RELAY_TOTAL_DAILY_CAP).toBe(50);
+  });
+
+  test("an office's cap per UTC day: the next one is refused unsent, and the next day starts again", async () => {
     const o = await office();
     const key = await keyFor(o);
     await store.sqlRun(
@@ -553,6 +595,107 @@ describe("the daily cap", () => {
     ]);
     expect(results.filter((x) => x.ok).length).toBe(1);
     expect(r.mails.length).toBe(1);
+  });
+
+  test("at the relay-wide cap, an office under its own cap is refused unsent and nothing is counted; the next day starts again", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    await fillDay(MAIL_RELAY_TOTAL_DAILY_CAP - 1);
+    expect(await dayTotal()).toBe(MAIL_RELAY_TOTAL_DAILY_CAP - 1);
+    const r = recorder();
+    // The last mail of the day for the whole relay is sent.
+    expect(await relayMail(store, key, body(), r.send)).toEqual({ ok: true });
+    expect(await dayTotal()).toBe(MAIL_RELAY_TOTAL_DAILY_CAP);
+    expect(await relayMail(store, key, body(), r.send)).toEqual({
+      ok: false,
+      reason: "daily_cap",
+    });
+    expect(r.mails.length).toBe(1);
+    expect(await dayRows(o.id)).toEqual([{ day: today(), count: 1 }]);
+    // An office with no mail today gets no row.
+    const other = await office();
+    expect(await relayMail(store, await keyFor(other), body(), r.send)).toEqual(
+      { ok: false, reason: "daily_cap" },
+    );
+    expect(await dayRows(other.id)).toEqual([]);
+    expect(await dayTotal()).toBe(MAIL_RELAY_TOTAL_DAILY_CAP);
+    expect(r.mails.length).toBe(1);
+    const saved = clock;
+    try {
+      clock += DAY;
+      expect(await relayMail(store, key, body(), r.send)).toEqual({ ok: true });
+    } finally {
+      clock = saved;
+    }
+  });
+
+  test("mails of earlier days do not count toward today's relay-wide total", async () => {
+    const o = await office();
+    const key = await keyFor(o);
+    await fillDay(MAIL_RELAY_TOTAL_DAILY_CAP, today() - 1);
+    await fillDay(MAIL_RELAY_TOTAL_DAILY_CAP, today() - 3);
+    expect(await dayTotal(today() - 1)).toBe(MAIL_RELAY_TOTAL_DAILY_CAP);
+    expect(await relayMail(store, key, body(), recorder().send)).toEqual({
+      ok: true,
+    });
+    expect(await dayRows(o.id)).toEqual([{ day: today(), count: 1 }]);
+  });
+
+  test("the relay-wide refusal is logged once per UTC day; an office's own cap does not log it", async () => {
+    const lines: string[] = [];
+    const spy = spyOn(console, "error").mockImplementation((...args) => {
+      lines.push(args.map(String).join(" "));
+    });
+    const relayWide = () =>
+      lines.filter((l) => l.includes("relay-wide daily cap reached")).length;
+    const saved = clock;
+    try {
+      // Days no other case uses, so the once-a-day state starts clear.
+      clock = saved + 100 * DAY;
+      const o = await office();
+      const key = await keyFor(o);
+      const r = recorder();
+      await fillDay(MAIL_RELAY_TOTAL_DAILY_CAP);
+      expect(await dayTotal()).toBe(MAIL_RELAY_TOTAL_DAILY_CAP);
+      for (let i = 0; i < 2; i++)
+        expect(await relayMail(store, key, body(), r.send)).toEqual({
+          ok: false,
+          reason: "daily_cap",
+        });
+      expect(relayWide()).toBe(1);
+      // A relay-wide refusal writes no line per refusal.
+      expect(lines.length).toBe(1);
+
+      clock += DAY;
+      await fillDay(MAIL_RELAY_TOTAL_DAILY_CAP);
+      expect(await dayTotal()).toBe(MAIL_RELAY_TOTAL_DAILY_CAP);
+      expect(await relayMail(store, key, body(), r.send)).toEqual({
+        ok: false,
+        reason: "daily_cap",
+      });
+      expect(relayWide()).toBe(2);
+      expect(lines.length).toBe(2);
+
+      // Under the relay-wide cap, the office at its own cap is refused
+      // with its own line only.
+      clock += DAY;
+      await store.sqlRun(
+        "insert into mail_relay_days (instance_id, day, count) values ($1, $2, $3)",
+        [o.id, today(), MAIL_RELAY_DAILY_CAP],
+      );
+      expect(await dayTotal()).toBeLessThan(MAIL_RELAY_TOTAL_DAILY_CAP);
+      const before = lines.length;
+      expect(await relayMail(store, key, body(), r.send)).toEqual({
+        ok: false,
+        reason: "daily_cap",
+      });
+      expect(lines.length).toBe(before + 1);
+      expect(relayWide()).toBe(2);
+      expect(r.mails.length).toBe(0);
+    } finally {
+      clock = saved;
+      spy.mockRestore();
+    }
   });
 
   test("rows of earlier days do not count toward today's cap, and are kept", async () => {

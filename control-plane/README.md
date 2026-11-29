@@ -2044,9 +2044,15 @@ mail templates (drift-tested against `shared/i18n`), and the tables are in
   else. The link is built from the instance hostname (one label under
   `isomux.app`), never from the request. Names keep only letters, marks,
   digits, space and `- ' & _ , ( )`, so a name never becomes a link.
-- **The cap.** 300 mails per office per UTC day in `mail_relay_days`, one
-  upsert per mail, a failed send included. Old day rows stay: nothing in this
-  build deletes.
+- **The caps.** 20 mails per office per UTC day in `mail_relay_days`, one
+  upsert per mail, a failed send included, and 50 a day for all offices
+  together (the sum of the day's rows, read before the upsert, so calls in
+  flight together can pass it by a few). The relay shares the Resend free
+  plan's 100 mails a day with cloud sign-in and welcome mail, so at least half
+  stays for them. Both refuse with 429 `daily_cap`; a relay-wide refusal counts
+  nothing. The relay-wide refusal logs `[mail-relay] relay-wide daily cap
+reached` once per UTC day and process, for Lead SRE's check: keep that
+  prefix. Old day rows stay: nothing in this build deletes.
 - **The sender.** One Resend call with `MAIL_RELAY_RESEND_KEY` and
   `MAIL_RELAY_FROM`, apart from cloud sign-in's key and domain. Without them
   the route answers 503. The log names the instance, the kind, the recipient's
