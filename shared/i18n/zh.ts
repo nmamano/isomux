@@ -515,6 +515,7 @@ export const zh: Catalog = {
   "settings.signOutHint": "结束此设备的会话",
   "settings.you": "（你）",
   "settings.sidebar.office": "办公室",
+  "settings.sidebar.general": "常规",
   "settings.sidebar.access": "访问权限",
   "settings.sidebar.invites": "邀请",
   "settings.sidebar.sessions": "会话",

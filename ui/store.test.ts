@@ -1486,7 +1486,12 @@ describe("settings page: panes and initialTarget routing", () => {
       ),
     );
     const en = translatorFor("en");
-    expect(html).toContain(`>${en.t("settings.sidebar.office")}</button>`);
+    // The Office group opens on its General row (task f8c0bb03).
+    expect(html).toMatch(
+      new RegExp(
+        `>${en.t("settings.sidebar.office")}</div><button[^>]*>${en.t("settings.sidebar.general")}</button>`,
+      ),
+    );
     expect(html).toContain(`>${en.t("settings.sidebar.usage")}</button>`);
     for (const key of [
       "settings.sidebar.access",

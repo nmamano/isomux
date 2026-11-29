@@ -56,7 +56,7 @@ describe("yourself", () => {
       current: current(view),
       bodies: bodies(view),
       back: backRow(view) !== null,
-      officeRow: listRow(view, en["settings.sidebar.office"]) !== null,
+      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
       partsBeforePrefs:
         prefs !== null &&
         lastPart !== null &&
@@ -263,7 +263,7 @@ describe("on a phone", () => {
     await click(backRow(view));
     expect({
       item: item(view),
-      officeRow: listRow(view, en["settings.sidebar.office"]) !== null,
+      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
     }).toEqual({ item: null, officeRow: true });
     view.unmount();
   });

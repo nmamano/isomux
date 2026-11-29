@@ -29,7 +29,7 @@ const ROOM = "Isomux";
 // From a room, Settings drills into the room on its first part (task
 // 1f79f2e3); from the lobby it opens the office row.
 for (const [where, lobbyOpen, rowLabel, item] of [
-  ["the lobby", true, en["settings.sidebar.office"], null],
+  ["the lobby", true, en["settings.sidebar.general"], null],
   ["a room", false, en["settings.part.general"], "room:r1"],
 ] as const) {
   it(`s opens Settings on the ${lobbyOpen ? "office" : "room"} row from ${where}`, async () => {

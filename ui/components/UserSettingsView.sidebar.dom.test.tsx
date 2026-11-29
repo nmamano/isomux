@@ -18,6 +18,8 @@ const { onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { SHIPPED_LANGUAGE_CODES, translationsFor } =
+  await import("../test-support/i18n.ts");
 
 const { t } = translatorFor("en");
 
@@ -210,14 +212,45 @@ describe("the groups", () => {
     ] as const)
       expect(row(view, t(key)), key).toBeNull();
   });
+
+  // Task f8c0bb03: the Office group's first row is General, as the You
+  // group's is, not a second Office under the Office header.
+  it("starts the Office group with a General row that opens the office section, in every language", async () => {
+    const view = await mount({
+      initialTarget: { kind: "section", section: "office" },
+    });
+    const header = [...view.container.querySelectorAll("div")].find(
+      (el) => el.textContent?.trim() === t("settings.sidebar.office"),
+    );
+    expect(header).toBeDefined();
+    const first = header!.nextElementSibling;
+    expect({
+      tag: first?.tagName,
+      label: first?.textContent?.trim(),
+      current: first?.getAttribute("aria-current"),
+    }).toEqual({
+      tag: "BUTTON",
+      label: t("settings.sidebar.general"),
+      current: "true",
+    });
+    // No language repeats the group's name on the row.
+    const general = translationsFor("settings.sidebar.general");
+    const office = translationsFor("settings.sidebar.office");
+    for (const code of SHIPPED_LANGUAGE_CODES)
+      expect(general[code], code).not.toBe(office[code]);
+    view.unmount();
+  });
 });
 
 describe("Rooms and Members", () => {
   it("start collapsed on a new device, even on your own profile", async () => {
     const view = await mount();
-    // Desktop opens on your own profile, which is the You > General row.
+    // Desktop opens on your own profile, which is the You > General row;
+    // the Office group's first row reads General too (task f8c0bb03).
     expect(
-      row(view, t("settings.part.general"))!.getAttribute("aria-current"),
+      view.container
+        .querySelector('button[data-settings-part="general"]')
+        ?.getAttribute("aria-current"),
     ).toBe("true");
     expect(expanded(view, "rooms")).toBe("false");
     expect(expanded(view, "members")).toBe("false");

@@ -57,6 +57,9 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/settings");
 });
 
+// Your own General row (task 03ffafc1), by its part marker: the Office
+// group's first row reads General too (task f8c0bb03).
+const OWN_GENERAL_ROW = 'button[data-settings-part="general"]';
 async function openProfile(state: typeof initialState, name: string) {
   const view = render(
     createElement(StateCtx.Provider, { value: state }, createElement(App, {})),
@@ -70,9 +73,13 @@ async function openProfile(state: typeof initialState, name: string) {
     await act(async () => {
       fireEvent.click(members);
     });
-  const row = view
-    .getAllByRole("button")
-    .find((el) => (el.textContent ?? "").startsWith(name));
+  const row =
+    name === OWN_GENERAL_ROW
+      ? (view.container.querySelector<HTMLElement>(OWN_GENERAL_ROW) ??
+        undefined)
+      : view
+          .getAllByRole("button")
+          .find((el) => (el.textContent ?? "").startsWith(name));
   expect(row).toBeDefined();
   await act(async () => {
     fireEvent.click(row!);
@@ -83,14 +90,7 @@ async function openProfile(state: typeof initialState, name: string) {
 // The owner sees every profile pane a member does and more, so the two owner
 // views cover the member's own.
 for (const [who, viewer, id, role, rowName] of [
-  // Your own General row (task 03ffafc1), by its catalog label.
-  [
-    "an owner's own profile",
-    "Ricky",
-    "u1",
-    "owner",
-    t("settings.part.general"),
-  ],
+  ["an owner's own profile", "Ricky", "u1", "owner", OWN_GENERAL_ROW],
   ["a member's profile under an owner", "Ricky", "u1", "owner", "Beth"],
 ] as const)
   it(`gives ${who} no Integrations section, and asks for no names`, async () => {

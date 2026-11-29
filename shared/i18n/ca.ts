@@ -550,6 +550,7 @@ Coses que pots fer per ell:
   "settings.signOutHint": "Tanca la sessió d'aquest dispositiu",
   "settings.you": "(tu)",
   "settings.sidebar.office": "Oficina",
+  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Accés",
   "settings.sidebar.invites": "Invitacions",
   "settings.sidebar.sessions": "Sessions",

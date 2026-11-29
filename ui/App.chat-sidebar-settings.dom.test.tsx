@@ -159,8 +159,14 @@ it("an owner's Office row has a settings button beside it, shown on a touch scre
 
   await click(discardPrompt(view)!.querySelector("button"));
   expect(settingsOpen()).toBe(true);
-  // On the office section, not the default (the member's own entry).
-  expect(settingsSelection(view)).toEqual([en["settings.sidebar.office"]]);
+  // On the office section, not the default (the member's own entry, whose
+  // General row carries a part marker).
+  expect(settingsSelection(view)).toEqual([en["settings.sidebar.general"]]);
+  expect(
+    view.baseElement.querySelector(
+      'button[aria-current="true"][data-settings-part]',
+    ),
+  ).toBeNull();
 });
 
 it("a member who is not an owner has the Office row with no settings button", async () => {

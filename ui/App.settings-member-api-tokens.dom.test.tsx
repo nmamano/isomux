@@ -17,7 +17,6 @@ const { StateCtx, initialState } = await import("./store.tsx");
 const { setApiShim } = await import("./api.ts");
 const { createElement } = await import("react");
 const { openPart } = await import("./test-support/settings-item.tsx");
-const { en } = await import("../shared/i18n/en.ts");
 
 function token(id: string, name: string) {
   return {
@@ -91,6 +90,9 @@ beforeEach(() => {
 
 type View = ReturnType<typeof render>;
 
+// Your own General row (task 03ffafc1), by its part marker: the Office
+// group's first row reads General too (task f8c0bb03).
+const OWN_GENERAL_ROW = 'button[data-settings-part="general"]';
 async function clickRow(view: View, name: string) {
   // Members starts collapsed (task db800fd8): its header opens it.
   const members = view.container.querySelector(
@@ -101,9 +103,13 @@ async function clickRow(view: View, name: string) {
       fireEvent.click(members);
     });
   // A roster row's text starts with the display name.
-  const row = view
-    .getAllByRole("button")
-    .find((el) => (el.textContent ?? "").startsWith(name));
+  const row =
+    name === OWN_GENERAL_ROW
+      ? (view.container.querySelector<HTMLElement>(OWN_GENERAL_ROW) ??
+        undefined)
+      : view
+          .getAllByRole("button")
+          .find((el) => (el.textContent ?? "").startsWith(name));
   expect(row).toBeDefined();
   await act(async () => {
     fireEvent.click(row!);
@@ -179,10 +185,9 @@ describe("API tokens on a member's profile", () => {
   });
 
   it("asks for nothing on an owner's own profile or a member's own profile", async () => {
-    // Your own General row (task 03ffafc1), by its catalog label.
     const owner = await openProfile(
       signedInAs("Ricky", "u1", "owner"),
-      en["settings.part.general"],
+      OWN_GENERAL_ROW,
     );
     expect(owner.container.querySelectorAll("h5").length).toBeGreaterThan(0);
     owner.unmount();

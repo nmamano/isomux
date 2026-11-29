@@ -556,6 +556,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.signOutHint": "End this device's session",
   "settings.you": "(you)",
   "settings.sidebar.office": "Office",
+  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Access",
   "settings.sidebar.invites": "Invites",
   "settings.sidebar.sessions": "Sessions",

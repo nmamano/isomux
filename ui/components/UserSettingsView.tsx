@@ -671,7 +671,7 @@ export function UserSettingsView({
             label: t("settings.sidebar.office"),
             icon: BuildingIcon,
             rows: [
-              sectionRow("office", t("settings.sidebar.office")),
+              sectionRow("office", t("settings.sidebar.general")),
               ...(isOwner
                 ? [
                     sectionRow("access", t("settings.sidebar.access")),

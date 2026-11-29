@@ -551,6 +551,7 @@ Cosas que puedes hacer por él:
   "settings.signOutHint": "Cierra la sesión de este dispositivo",
   "settings.you": "(tú)",
   "settings.sidebar.office": "Oficina",
+  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Acceso",
   "settings.sidebar.invites": "Invitaciones",
   "settings.sidebar.sessions": "Sesiones",

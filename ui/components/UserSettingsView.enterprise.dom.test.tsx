@@ -151,7 +151,7 @@ describe("the Enterprise row", () => {
       initialTarget: { kind: "section", section: "office" },
     });
     expect(
-      row(view, t("settings.sidebar.office"))!.getAttribute("aria-current"),
+      row(view, t("settings.sidebar.general"))!.getAttribute("aria-current"),
     ).toBe("true");
     expect(enterpriseBox(view)).toBeNull();
   });

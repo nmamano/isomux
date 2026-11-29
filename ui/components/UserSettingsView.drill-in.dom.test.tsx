@@ -52,7 +52,7 @@ describe("a member, drilled in from Members", () => {
       bodies: bodies(view),
       back: backRow(view) !== null,
       // The full list is gone while the member shows.
-      officeRow: listRow(view, en["settings.sidebar.office"]) !== null,
+      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
     }).toEqual({
       item: "user:u2",
       parts: [
@@ -73,7 +73,7 @@ describe("a member, drilled in from Members", () => {
     expect({
       item: item(view),
       parts: parts(view).length,
-      officeRow: listRow(view, en["settings.sidebar.office"]) !== null,
+      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
     }).toEqual({ item: null, parts: 0, officeRow: true });
     view.unmount();
   });
@@ -167,7 +167,7 @@ describe("a member, drilled in from Members", () => {
     await click(discardPrompt(view)!.querySelector("button"));
     expect({
       item: item(view),
-      officeRow: listRow(view, en["settings.sidebar.office"]) !== null,
+      officeRow: listRow(view, en["settings.sidebar.general"]) !== null,
     }).toEqual({ item: null, officeRow: true });
     view.unmount();
   });

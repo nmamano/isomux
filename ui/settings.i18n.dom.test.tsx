@@ -97,6 +97,8 @@ const STORAGE = translationsFor("settings.sidebar.storage");
 const STORAGE_TITLE = translationsFor("settings.storage.title");
 const CA = {
   office: translationsFor("settings.sidebar.office").ca,
+  // The Office group's first row (task f8c0bb03).
+  officeRow: translationsFor("settings.sidebar.general").ca,
   access: translationsFor("settings.sidebar.access").ca,
   invites: translationsFor("settings.sidebar.invites").ca,
   sessions: translationsFor("settings.sidebar.sessions").ca,
@@ -147,6 +149,20 @@ function row(view: View, label: string): HTMLElement {
         el !== null && !el.hasAttribute("data-page-close"),
     );
   if (!button) throw new Error(`no sidebar row reads ${label}`);
+  return button;
+}
+
+/** The Office group's first row. It reads General like your own first row
+ *  in You, which is the one that carries a part marker. */
+function officeRow(view: View): HTMLElement {
+  const button = view
+    .getAllByText(CA.officeRow)
+    .map((el) => el.closest("button"))
+    .find(
+      (el): el is HTMLButtonElement =>
+        el !== null && !el.hasAttribute("data-settings-part"),
+    );
+  if (!button) throw new Error("no Office group row");
   return button;
 }
 
@@ -221,18 +237,22 @@ describe("the settings page", () => {
       view.container.querySelector('[data-settings-part-body="general"] h4')
         ?.textContent,
     ).toBe(CA.general);
-    expect(row(view, CA.general).getAttribute("aria-current")).toBe("true");
+    expect(
+      view.container
+        .querySelector('button[data-settings-part="general"]')
+        ?.getAttribute("aria-current"),
+    ).toBe("true");
 
     // Its inline discard prompt, in Catalan, holds the navigation until
     // Discard is pressed.
     fireEvent.change(view.getByDisplayValue("Tester"), {
       target: { value: "Tester 2" },
     });
-    fireEvent.click(row(view, CA.office));
+    fireEvent.click(officeRow(view));
     expect(view.queryByText(CA.discardPrompt)).not.toBeNull();
-    expect(row(view, CA.office).getAttribute("aria-current")).toBeNull();
+    expect(officeRow(view).getAttribute("aria-current")).toBeNull();
     fireEvent.click(view.getByText(CA.discard));
-    expect(row(view, CA.office).getAttribute("aria-current")).toBe("true");
+    expect(officeRow(view).getAttribute("aria-current")).toBe("true");
     expect(heading(view, CA.officeTitle, "H3")).toBe(true);
 
     // The office pane's discard prompt, once its settings have hydrated and
