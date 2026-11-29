@@ -5,8 +5,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  MAC_TRAY_SCRIPT,
   WINDOWS_TIP_MAX,
   createTray,
+  encodeMacTray,
   encodeWindowsTray,
   trayStatus,
   type Tray,
@@ -14,6 +16,7 @@ import {
   type TrayStatus,
 } from "./tray";
 import { createUiRunner } from "./ui-runner";
+import { expectMacWindow, macRunner } from "./test-fixtures/mac-ui";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-tray-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -109,7 +112,29 @@ test("Windows line: & is doubled in menu lines only, and it is one line", () => 
   expect(balloon.balloon).toBe("Q&A");
 });
 
+test("Mac line: one line, and the text goes as it is (no NotifyIcon rules)", () => {
+  const sent: TrayStatus = {
+    tip: "Isomux companion: " + "Tom & Jerry ".repeat(10),
+    lines: ["Tom & Jerry uses A&B", "x\ny"],
+  };
+  const encoded = encodeMacTray({ status: sent });
+  expect(encoded).not.toMatch(/[\r\n]/);
+  // NSMenuItem and the status item's tooltip show & and long text as they
+  // are: no doubling, no cut.
+  expect(JSON.parse(encoded)).toEqual(sent);
+  expect(JSON.parse(encodeMacTray({ balloon: "Q&A\nnext" }))).toEqual({
+    balloon: "Q&A\nnext",
+  });
+});
+
 // The helper child.
+
+// The lines the helper wrote to its events file, without a last line it is
+// still writing.
+function completeLines(path: string): string[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8").split("\n").slice(0, -1).filter(Boolean);
+}
 
 const helper = join(import.meta.dir, "test-fixtures", "fake-tray.ts");
 type Event = {
@@ -141,12 +166,7 @@ function tray(plan: string, restartMs = 10) {
   });
   open.push(t);
   const events = (): Event[] =>
-    existsSync(out)
-      ? readFileSync(out, "utf8")
-          .split("\n")
-          .filter(Boolean)
-          .map((l) => JSON.parse(l) as Event)
-      : [];
+    completeLines(out).map((l) => JSON.parse(l) as Event);
   const starts = () => events().filter((e) => e.event === "start");
   // The status lines each start received, in order.
   const received = (start: number) => {
@@ -333,5 +353,44 @@ test("off Windows with no helper command the tray does nothing, and the companio
   t.balloon("x");
   await t.close();
   await Bun.sleep(50);
+  expect(failed).toBe(0);
+});
+
+test("Mac: the menu bar helper is osascript running JXA, and speaks the same protocol with the Mac line", async () => {
+  const out = join(dir, `events-${++n}.jsonl`);
+  const { runner, asked } = macRunner([
+    process.execPath,
+    helper,
+    out,
+    "ready,line,unpair",
+  ]);
+  const commands: TrayCommand[] = [];
+  let failed = 0;
+  const t = createTray({
+    platform: "darwin",
+    runner,
+    onCommand: (c) => commands.push(c),
+    onFailed: () => failed++,
+  });
+  open.push(t);
+  const sent: TrayStatus = {
+    tip: "Isomux companion: " + "a & b ".repeat(15),
+    lines: ["Paired with https://o.example.com", "Tom & Jerry uses A&B"],
+  };
+  t.update(sent);
+  for (let i = 0; i < 600 && commands.length === 0; i++) await Bun.sleep(5);
+  expect(asked).toHaveLength(1);
+  // The icon comes from the runner's environment (ISOMUX_ICON), the status
+  // only on stdin.
+  expectMacWindow(asked[0], MAC_TRAY_SCRIPT, {
+    jxa: true,
+    reads: ["ISOMUX_ICON"],
+  });
+  expect(asked[0].cmd.join("\n")).not.toContain("o.example.com");
+  const lines = completeLines(out)
+    .map((l) => JSON.parse(l) as { event: string; text?: string })
+    .filter((e) => e.event === "line");
+  expect(lines.map((e) => JSON.parse(e.text!) as unknown)).toEqual([sent]);
+  expect(commands).toEqual(["unpair"]);
   expect(failed).toBe(0);
 });

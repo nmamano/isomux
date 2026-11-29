@@ -3,7 +3,7 @@
 // Windows: %LOCALAPPDATA%\Isomux\companion, an HKCU Run entry, and the
 // name and icon Windows shows for the companion's windows. Mac:
 // ~/Library/Application Support/Isomux/companion and a LaunchAgent that
-// opens the companion in Terminal, so each login shows its window.
+// starts the companion with no window (its icon is in the menu bar).
 
 import {
   chmodSync,
@@ -81,13 +81,12 @@ const xml = (s: string) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-// The LaunchAgent plist that opens exe in Terminal at every login. No
-// KeepAlive: `open` exits at once, so launchd would open Terminal again and
-// again.
+// The LaunchAgent plist that starts exe at every login, in the member's
+// window session (Aqua: the menu bar icon and the prompts need it).
+// Interactive: launchd does not throttle it like a background job, since it
+// answers agents live. No KeepAlive: after Stop agent use it stays stopped
+// until the next login.
 export function launchAgentPlist(exe: string): string {
-  const args = ["/usr/bin/open", "-a", "Terminal", exe]
-    .map((a) => `    <string>${xml(a)}</string>`)
-    .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -96,10 +95,14 @@ export function launchAgentPlist(exe: string): string {
   <string>${LAUNCH_AGENT_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-${args}
+    <string>${xml(exe)}</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
 </dict>
 </plist>
 `;
@@ -107,6 +110,23 @@ ${args}
 
 // bun itself in development: nothing to install.
 const isBun = (execPath: string) => /[\\/]bun(\.exe)?$/i.test(execPath);
+
+// Mac: a bare program opened from Finder runs in a Terminal window. A plain
+// start there (no flag) starts the program again with no Terminal, and
+// exits: the command for that start, or null. Not for bun itself (a run
+// from source).
+export function terminalHandOver(run: {
+  platform: NodeJS.Platform;
+  argv: string[];
+  isTTY: boolean;
+  execPath: string;
+}): string[] | null {
+  if (run.platform !== "darwin" || !run.isTTY || isBun(run.execPath))
+    return null;
+  // A compiled program's argv: ["bun", "/$bunfs/root/<name>", ...args].
+  if (run.argv.length > 2) return null;
+  return [run.execPath];
+}
 
 // Copies the running program to target; a running installed copy is kept.
 // The copy goes to a new file renamed over target, never into target

@@ -78,6 +78,8 @@ export interface UpdaterOptions {
 export interface RestartCommand {
   cmd: string[];
   env?: Record<string, string>;
+  // Start it in its own process group and do not wait for it (Mac).
+  detached?: boolean;
 }
 
 // The update URL of an office origin: https, or http on loopback (socketUrl's
@@ -95,8 +97,9 @@ export function updateUrl(
 const EXE_ENV = "ISOMUX_COMPANION_EXE";
 
 // How a platform starts the installed binary on its own: Start-Process on
-// Windows (a GUI program, it opens no window but its icon), a Terminal window
-// on the Mac. Undefined elsewhere.
+// Windows (a GUI program, it opens no window but its icon); on the Mac the
+// binary itself in its own process group, so launchd does not end it with
+// the old LaunchAgent job. Undefined elsewhere.
 export function restartCommand(
   platform: NodeJS.Platform,
   installedPath: string,
@@ -114,8 +117,7 @@ export function restartCommand(
       ],
       env: { [EXE_ENV]: installedPath },
     };
-  if (platform === "darwin")
-    return { cmd: ["/usr/bin/open", "-a", "Terminal", installedPath] };
+  if (platform === "darwin") return { cmd: [installedPath], detached: true };
   return undefined;
 }
 

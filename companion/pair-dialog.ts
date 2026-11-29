@@ -1,6 +1,7 @@
 // First run: asks the member for the pairing key from Integrations >
-// Computer Use. On Windows a dialog (the companion has no console); off
-// Windows, a line on stdin, so dev runs still pair.
+// Computer Use. On Windows and the Mac a dialog (the companion has no
+// console or Terminal window); elsewhere a line on stdin, so dev runs still
+// pair.
 import {
   FORM_PRELUDE,
   pipeDone,
@@ -82,6 +83,17 @@ if ($null -eq $script:key) { exit 1 }
 [Console]::Out.WriteLine($script:key)
 `;
 
+// Mac: a plain `display dialog` with a text field, run by /usr/bin/osascript
+// (no `tell`, so the window is the osascript child's own). The texts come
+// with `system attribute` as data. Pair prints the key; Cancel is an error
+// (-128), so osascript exits 1.
+export const MAC_PAIR_SCRIPT = `set msg to (system attribute "ISOMUX_INTRO") & return & return & (system attribute "ISOMUX_HOW")
+set err to system attribute "ISOMUX_ERROR"
+if err is not "" then set msg to err & return & return & msg
+set r to display dialog msg with title "Isomux companion" default answer "" buttons {"Cancel", "Pair"} default button "Pair" cancel button "Cancel"
+return text returned of r
+`;
+
 export function createPairDialog(options: {
   platform: NodeJS.Platform;
   runner: UiRunner;
@@ -90,7 +102,11 @@ export function createPairDialog(options: {
 }): PairDialog {
   const command =
     options.command ??
-    (options.platform === "win32" ? powershellCommand(PAIR_SCRIPT) : null);
+    (options.platform === "win32"
+      ? powershellCommand(PAIR_SCRIPT)
+      : options.platform === "darwin"
+        ? ["/usr/bin/osascript", "-e", MAC_PAIR_SCRIPT]
+        : null);
   if (!command)
     return (error) => {
       console.log(error ?? `${INTRO}\n${HOW}`);

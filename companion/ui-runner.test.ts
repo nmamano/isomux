@@ -4,7 +4,14 @@ import { test, expect, afterAll, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createUiRunner, showMessage } from "./ui-runner";
+import {
+  MAC_LOG_SCRIPT,
+  MAC_MESSAGE_SCRIPT,
+  createUiRunner,
+  showLog,
+  showMessage,
+} from "./ui-runner";
+import { expectMacWindow, macRunner } from "./test-fixtures/mac-ui";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-ui-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -96,4 +103,42 @@ test("every form the companion shows is shown again before it waits on it", asyn
     expect(shown).toBeGreaterThan(script.indexOf("function Show-IsomuxForm"));
     expect(shown).toBeLessThan(script.indexOf(".ShowDialog()"));
   }
+});
+
+// Text an AppleScript or JXA string could be broken out of.
+const MAC_HOSTILE = 'x" & (do shell script "touch /tmp/pwned") & "\\" `y`';
+
+test("Mac: a message is an osascript window with its text only in the environment, and resolves when it closes", async () => {
+  const c = child("sleep:150");
+  const { runner, asked } = macRunner(c.command);
+  await showMessage(MAC_HOSTILE, { platform: "darwin", runner });
+  expect(asked).toHaveLength(1);
+  expectMacWindow(asked[0], MAC_MESSAGE_SCRIPT, { jxa: false });
+  expect(Object.values(asked[0].env)).toContain(MAC_HOSTILE);
+  // Closed: the process is gone when the promise resolves.
+  expect(() => process.kill(c.seen().pid, 0)).toThrow();
+});
+
+test("Mac: the activity log is a JXA window of the companion; the paths reach it only in the environment", async () => {
+  const c = child("hang");
+  const { runner, asked } = macRunner(c.command);
+  const path = `/Users/o'brien/${MAC_HOSTILE}/activity.log`;
+  const oldPath = `/Users/o'brien/${MAC_HOSTILE}/activity.old.log`;
+  showLog({ platform: "darwin", runner, path, oldPath });
+  expect(asked).toHaveLength(1);
+  expectMacWindow(asked[0], MAC_LOG_SCRIPT, { jxa: true });
+  const values = Object.values(asked[0].env);
+  expect(values).toContain(path);
+  expect(values).toContain(oldPath);
+  // An agent must never use it: the runner owns it while it shows.
+  let pid = 0;
+  for (let i = 0; i < 400 && !pid; i++) {
+    try {
+      pid = c.seen().pid;
+    } catch {
+      await Bun.sleep(5);
+    }
+  }
+  expect(runner.owns(pid)).toBe(true);
+  runner.killAll();
 });

@@ -187,7 +187,7 @@ export const en = {
   "computer.switchesMac":
     "On a Mac, the companion then opens a Cua Driver window: turn on the two switches it asks for.",
   "computer.autostart":
-    "The companion starts each time you sign in. To stop it on Windows, select its icon in the notification area, then Stop agent use. On a Mac, close its window.",
+    "The companion starts each time you sign in. To stop it on Windows, select its icon in the notification area, then Stop agent use. On a Mac, select its icon in the menu bar, then Stop agent use.",
   "computer.outdated":
     "The companion on {names} is out of date. It updates itself. If it stays out of date, stop it on that computer, then download it again and run it.",
   "computer.connection": "Computers",

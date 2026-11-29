@@ -1,6 +1,5 @@
-// The companion's icon in the notification area (Windows; the Mac companion
-// puts the same protocol behind a menu bar helper). A helper child shows the
-// icon and its menu; the companion sends it status lines and it sends back
+// The companion's icon in the notification area (Windows) or the menu bar
+// (Mac). A helper child shows the icon and its menu; the companion sends it status lines and it sends back
 // what the member picked. The helper is the member's stop control, so the
 // companion does not run without it (onFailed).
 //
@@ -75,6 +74,137 @@ export function encodeWindowsTray(message: TrayMessage): string {
     lines: message.status.lines.map((line) => line.replaceAll("&", "&&")),
   });
 }
+
+// One protocol line for the Mac helper: NSMenuItem and the tooltip take
+// any text, so only the line break goes (JSON escapes it).
+export function encodeMacTray(message: TrayMessage): string {
+  if ("balloon" in message) return JSON.stringify({ balloon: message.balloon });
+  return JSON.stringify(message.status);
+}
+
+// The Mac helper: osascript running JavaScript for Automation on the ObjC
+// bridge. An Accessory app (no Dock icon) with one status item in the menu
+// bar and its menu (a click opens it); the same protocol as the Windows
+// helper. It reads stdin in the background (part lines and part UTF-8 wait
+// for the next chunk), and on the end of stdin it removes the item and
+// exits. A balloon is a notification. The icon is a PNG in $ISOMUX_ICON.
+export const MAC_TRAY_SCRIPT = `
+ObjC.import('Cocoa');
+const env = $.NSProcessInfo.processInfo.environment;
+const getenv = (name) => {
+  const v = env.objectForKey(name);
+  return v.isNil() ? '' : ObjC.unwrap(v);
+};
+const stdout = $.NSFileHandle.fileHandleWithStandardOutput;
+const send = (line) => stdout.writeData($(line + '\\n').dataUsingEncoding(4 /* NSUTF8StringEncoding */));
+const app = $.NSApplication.sharedApplication;
+// NSApplicationActivationPolicyAccessory. The numbers are the ABI values:
+// a constant missing from the bridge would be undefined, with no error.
+app.setActivationPolicy(1);
+const bar = $.NSStatusBar.systemStatusBar;
+const item = bar.statusItemWithLength(-1 /* NSVariableStatusItemLength */);
+const png = $.NSData.alloc.initWithBase64EncodedStringOptions(getenv('ISOMUX_ICON'), 0);
+const image = png.isNil() ? $() : $.NSImage.alloc.initWithData(png);
+if (!image.isNil()) {
+  image.setSize($.NSMakeSize(18, 18));
+  item.button.setImage(image);
+} else item.button.setTitle('Isomux');
+item.button.setToolTip('Isomux companion');
+const menu = $.NSMenu.alloc.initWithTitle('');
+menu.setAutoenablesItems(false);
+const stdin = $.NSFileHandle.fileHandleWithStandardInput;
+const pending = $.NSMutableData.data;
+let buffer = '';
+let status = [];
+let handler;
+const quit = () => {
+  bar.removeStatusItem(item);
+  app.terminate(null);
+};
+const setStatus = (lines) => {
+  for (const old of status) menu.removeItem(old);
+  status = [];
+  lines.forEach((line, n) => {
+    const mi = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(String(line), null, '');
+    mi.setEnabled(false);
+    menu.insertItemAtIndex(mi, n);
+    status.push(mi);
+  });
+};
+const notify = (text) => {
+  const sa = Application.currentApplication();
+  sa.includeStandardAdditions = true;
+  sa.displayNotification(text, { withTitle: 'Isomux companion' });
+};
+const handle = (line) => {
+  const m = JSON.parse(line);
+  if (typeof m.balloon === 'string') notify(m.balloon);
+  if (typeof m.tip === 'string') {
+    item.button.setToolTip(m.tip);
+    setStatus(Array.isArray(m.lines) ? m.lines : []);
+  }
+};
+const read = () => stdin.readInBackgroundAndNotifyForModes($.NSArray.arrayWithObject($.NSRunLoopCommonModes));
+ObjC.registerSubclass({
+  name: 'IsomuxTray',
+  methods: {
+    'pick:': {
+      types: ['void', ['id']],
+      implementation: (sender) => send(ObjC.unwrap(sender.representedObject)),
+    },
+    'unpair:': {
+      types: ['void', ['id']],
+      implementation: () => {
+        app.activateIgnoringOtherApps(true);
+        const alert = $.NSAlert.alloc.init;
+        alert.setAlertStyle(0 /* NSAlertStyleWarning */);
+        alert.setMessageText('Unpair this computer?');
+        alert.setInformativeText('Agents can no longer use it, and the companion forgets every app you allowed.');
+        alert.addButtonWithTitle('Cancel');
+        alert.addButtonWithTitle('Unpair');
+        if (alert.runModal == 1001 /* NSAlertSecondButtonReturn */) send('unpair');
+      },
+    },
+    'input:': {
+      types: ['void', ['id']],
+      implementation: (note) => {
+        const data = note.userInfo.objectForKey($.NSFileHandleNotificationDataItem);
+        // The bridge returns length as a string.
+        if (data.isNil() || Number(data.length) === 0) return quit();
+        pending.appendData(data);
+        const text = $.NSString.alloc.initWithDataEncoding(pending, 4 /* NSUTF8StringEncoding */);
+        if (!text.isNil()) {
+          pending.setLength(0);
+          buffer += ObjC.unwrap(text);
+          let end;
+          while ((end = buffer.indexOf('\\n')) >= 0) {
+            const line = buffer.slice(0, end).trim();
+            buffer = buffer.slice(end + 1);
+            if (line) try { handle(line); } catch (e) {}
+          }
+        }
+        read();
+      },
+    },
+  },
+});
+handler = $.IsomuxTray.alloc.init;
+const addPick = (title, action, command) => {
+  const mi = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(title, action, '');
+  mi.setTarget(handler);
+  if (command) mi.setRepresentedObject($(command));
+  menu.addItem(mi);
+};
+menu.addItem($.NSMenuItem.separatorItem);
+addPick('Open activity log', 'pick:', 'open-log');
+addPick('Stop agent use', 'pick:', 'stop');
+addPick('Unpair this computer...', 'unpair:', '');
+item.setMenu(menu);
+$.NSNotificationCenter.defaultCenter.addObserverSelectorNameObject(handler, 'input:', $.NSFileHandleReadCompletionNotification, stdin);
+read();
+send('ready');
+app.run;
+`;
 
 // The Windows helper: a NotifyIcon with its menu. Status lines and balloons
 // come on stdin as JSON data; nothing is interpolated into this text. It
@@ -168,7 +298,7 @@ export interface TrayOptions {
   platform: NodeJS.Platform;
   runner: UiRunner;
   // Tests only: the helper command; it speaks the protocol above. Off
-  // Windows with no command, the tray does nothing.
+  // Windows and the Mac with no command, the tray does nothing.
   command?: string[];
   // Tests only: the first restart delay (doubles up to MAX_TRAY_RESTART_MS).
   restartMs?: number;
@@ -196,7 +326,13 @@ const COMMANDS: readonly TrayCommand[] = ["stop", "unpair", "open-log"];
 export function createTray(options: TrayOptions): Tray {
   const command =
     options.command ??
-    (options.platform === "win32" ? powershellCommand(TRAY_SCRIPT) : null);
+    (options.platform === "win32"
+      ? powershellCommand(TRAY_SCRIPT)
+      : options.platform === "darwin"
+        ? ["/usr/bin/osascript", "-l", "JavaScript", "-e", MAC_TRAY_SCRIPT]
+        : null);
+  const encode =
+    options.platform === "darwin" ? encodeMacTray : encodeWindowsTray;
   if (!command)
     return { update() {}, balloon() {}, close: () => Promise.resolve() };
   const restartMs = options.restartMs ?? 1000;
@@ -212,7 +348,7 @@ export function createTray(options: TrayOptions): Tray {
   const send = (message: TrayMessage) => {
     if (!current || !shown) return false;
     try {
-      pipeDone(current.stdin.write(encodeWindowsTray(message) + "\n"));
+      pipeDone(current.stdin.write(encode(message) + "\n"));
       pipeDone(current.stdin.flush());
       return true;
     } catch {

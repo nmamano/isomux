@@ -6,12 +6,13 @@
 //
 // First run: asks for the pairing key from Integrations > Computer Use,
 // installs itself in its folder (platform.ts), starts at every sign-in,
-// downloads the pinned Cua Driver. On Windows it asks in a dialog and lives
-// in the notification area (tray.ts): its menu shows the office, the
-// connection and which agent uses which app, opens the activity log (every
-// action, one line each), stops all agent use, and unpairs. On the Mac its
-// Terminal window logs what agents do; closing it stops everything, Cua
-// Driver included. `--unpair` forgets the office and every app grant. It
+// downloads the pinned Cua Driver. It asks in a dialog and lives in the
+// notification area (Windows) or the menu bar (Mac) (tray.ts): its menu
+// shows the office, the connection and which agent uses which app, opens
+// the activity log (every action, one line each), stops all agent use (Cua
+// Driver included), and unpairs. Opened from Finder, the Mac program runs in
+// Terminal: it starts itself again with no window and exits
+// (terminalHandOver). `--unpair` forgets the office and every app grant. It
 // updates itself from its office (update.ts); `--build` prints the build id
 // the office compiled into it.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -44,7 +45,7 @@ import {
   type OfficeConnection,
 } from "./office";
 import { createPairDialog } from "./pair-dialog";
-import { companionHome, createPlatform } from "./platform";
+import { companionHome, createPlatform, terminalHandOver } from "./platform";
 import { createPrompt } from "./prompt";
 import { createTray, trayStatus, type TrayState } from "./tray";
 import { createUiRunner, showLog, showMessage } from "./ui-runner";
@@ -62,12 +63,6 @@ const mac = process.platform === "darwin";
 const home = companionHome(process.platform, process.env, homedir());
 
 const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
-// Before a blocking prompt: prompt() holds the event loop, so a signal
-// handler could not run, and the window's close (SIGHUP) must end the
-// program as it does by default.
-function releaseSignals(): void {
-  for (const signal of SIGNALS) process.removeAllListeners(signal);
-}
 const configPath = join(home, "office.json");
 const grantsPath = join(home, "grants.json");
 const lockPath = join(home, "companion.pid");
@@ -79,23 +74,18 @@ const TARGETS: Partial<Record<NodeJS.Platform, CompanionTarget>> = {
 
 const UPDATE_BY_HAND = windows
   ? "This companion cannot update itself. Select its icon in the notification area, then Stop agent use. Then download the companion again in Isomux (Integrations > Computer Use) and run it."
-  : "This companion cannot update itself. Close it, download the companion again in Isomux (Integrations > Computer Use) and run it.";
+  : mac
+    ? "This companion cannot update itself. Select its icon in the menu bar, then Stop agent use. Then download the companion again in Isomux (Integrations > Computer Use) and run it."
+    : "This companion cannot update itself. Close it, download the companion again in Isomux (Integrations > Computer Use) and run it.";
 
 // Every window the companion shows starts through this one runner.
 const runner = createUiRunner();
-// A message box on Windows; elsewhere a line in the console window, which
-// closes when the program ends: the Mac keeps it on screen until the member
-// presses Enter.
-const say = async (text: string, options: { hold?: boolean } = {}) => {
-  await showMessage(text, { platform: process.platform, runner });
-  if (mac && options.hold) {
-    releaseSignals();
-    prompt("Press Enter to close.");
-  }
-};
+// A message box on Windows, an alert on the Mac; elsewhere a console line.
+const say = (text: string) =>
+  showMessage(text, { platform: process.platform, runner });
 
-// The activity log: on Windows it replaces the console window as the
-// member's record.
+// The activity log: the member's record of what agents do (Open activity
+// log in the companion's menu).
 const writeLog = activityLog(logPath);
 // Local time, as the member reads it ("2026-11-29 15:04:05").
 const stamp = () => new Date().toLocaleString("sv-SE");
@@ -248,6 +238,26 @@ async function main(): Promise<void> {
     console.log(COMPANION_BUILD);
     return;
   }
+  // Opened from Finder in Terminal: run again with no window.
+  const handOver = terminalHandOver({
+    platform: process.platform,
+    argv: process.argv,
+    isTTY: process.stdin.isTTY === true,
+    execPath: process.execPath,
+  });
+  if (handOver) {
+    // Its own process group, so closing the Terminal window does not end it.
+    Bun.spawn(handOver, {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      detached: true,
+    }).unref();
+    console.log(
+      "The Isomux companion now runs in the menu bar. You can close this window.",
+    );
+    return;
+  }
   process.title = "Isomux companion";
   if (process.argv.includes("--unpair")) {
     // A Cua Driver daemon of this companion may still run (Mac).
@@ -260,7 +270,9 @@ async function main(): Promise<void> {
     await say(
       windows
         ? "The Isomux companion is already running on this computer. Its icon is in the notification area of the taskbar."
-        : "The Isomux companion is already running on this computer.",
+        : mac
+          ? "The Isomux companion is already running on this computer. Its icon is in the menu bar."
+          : "The Isomux companion is already running on this computer.",
     );
     return;
   }
@@ -319,14 +331,14 @@ async function main(): Promise<void> {
       runner.killAll();
       if (after?.unpair) await uninstall();
       if (!after?.keepLock) rmSync(lockPath, { force: true });
-      if (message) await say(message, { hold: true });
+      if (message) await say(message);
       process.exit(code);
     })());
 
   stopWith = (message) => shutdown(1, { message });
-  // Every way out stops the driver. On the Mac, closing the Terminal window
-  // (SIGHUP) would otherwise leave its daemon running with the member's
-  // grants.
+  // Every way out stops the driver. On the Mac, a signal (launchd's SIGTERM
+  // at logout, a SIGHUP from a Terminal run) would otherwise leave its
+  // daemon running with the member's grants.
   for (const signal of SIGNALS) process.on(signal, () => void shutdown(0));
 
   const state: TrayState = { origin, connection: "connecting", activity: [] };
@@ -340,17 +352,17 @@ async function main(): Promise<void> {
     shown = key;
     tray.update(status);
   };
-  // Windows: the member's stop control; the companion does not run without
-  // it. Elsewhere it does nothing (the console window is the control).
+  // Windows and the Mac: the member's stop control; the companion does not
+  // run without it. Elsewhere it does nothing (Ctrl+C in the console stops).
   const tray = createTray({
     platform: process.platform,
     runner,
     onCommand: (command) => {
       if (command === "stop") {
-        log("Agent use stopped from the notification area.");
+        log("Agent use stopped from the companion's menu.");
         void shutdown(0);
       } else if (command === "unpair") {
-        log("Unpaired from the notification area.");
+        log("Unpaired from the companion's menu.");
         void shutdown(0, { unpair: true, tellOffice: true });
       } else
         showLog({
@@ -361,10 +373,11 @@ async function main(): Promise<void> {
         });
     },
     onFailed: () => {
-      log("The icon in the notification area could not start.");
+      log("The companion's icon could not start.");
       void shutdown(1, {
-        message:
-          "The companion stopped because its icon in the notification area could not start. Without the icon you could not stop agent use. Run the companion again.",
+        message: mac
+          ? "The companion stopped because its icon in the menu bar could not start. Without the icon you could not stop agent use. Run the companion again."
+          : "The companion stopped because its icon in the notification area could not start. Without the icon you could not stop agent use. Run the companion again.",
       });
     },
   });
@@ -378,7 +391,7 @@ async function main(): Promise<void> {
   live.driver = ready;
   await ready.start();
   log("Cua Driver is ready.");
-  if (mac) await checkMacPermissions(ready);
+  if (mac) await checkMacPermissions(ready, (text) => tray.balloon(text));
 
   const listWindows = async () =>
     records(await ready.call("list_windows", {})).filter(
@@ -440,9 +453,12 @@ async function main(): Promise<void> {
         config = { origin, credential };
         writeConfig(config);
         // Windows 11 can keep a new icon in the hidden part of the
-        // notification area: say once where it is.
+        // notification area, and a Mac menu bar is easy to miss: say once
+        // where it is.
         tray.balloon(
-          "The Isomux companion is in the notification area. Select its icon to see what agents do, or to stop them.",
+          mac
+            ? "The Isomux companion is in the menu bar. Select its icon to see what agents do, or to stop them."
+            : "The Isomux companion is in the notification area. Select its icon to see what agents do, or to stop them.",
         );
         checkForUpdate();
       },
@@ -483,14 +499,19 @@ async function main(): Promise<void> {
       // Mac: also stops the daemon, which is not this process's child.
       stopDriver: () => ready.stop(),
       spawn: (command) => {
-        Bun.spawnSync(command.cmd, {
+        const options = {
           env: { ...process.env, ...command.env },
           stdin: "ignore",
           stdout: "ignore",
           stderr: "ignore",
           // No console window for the PowerShell that starts the new version.
           windowsHide: true,
-        });
+        } as const;
+        // Mac: the new version itself, in its own process group, and no
+        // wait: it runs on after this one exits.
+        if (command.detached)
+          Bun.spawn(command.cmd, { ...options, detached: true }).unref();
+        else Bun.spawnSync(command.cmd, options);
       },
       // The icon goes first (a killed helper leaves a ghost icon); the lock
       // stays for the hand-over to the new version.
@@ -509,11 +530,7 @@ async function main(): Promise<void> {
     setInterval(() => checkForUpdate(), CHECK_EVERY_MS);
   }
   live.connection = connection;
-  log(
-    windows
-      ? "Agents of this office can ask to use apps here."
-      : "Agents of this office can ask to use apps here. Close this window to stop.",
-  );
+  log("Agents of this office can ask to use apps here.");
   const how = await connection.done;
   if (how === "outdated") {
     // Only a pairing code, so no credential to update with. Nothing to
@@ -533,8 +550,11 @@ async function main(): Promise<void> {
 
 // Mac: until the member turns on Accessibility and Screen Recording for Cua
 // Driver (its own window walks them through it), the driver refuses every
-// action. Say so in the companion's window.
-async function checkMacPermissions(driver: DriverSupervisor): Promise<void> {
+// action. Say so in a notification and the log.
+async function checkMacPermissions(
+  driver: DriverSupervisor,
+  notify: (text: string) => void,
+): Promise<void> {
   try {
     const result = await driver.call("check_permissions", { prompt: false });
     const s = result.structured;
@@ -547,9 +567,10 @@ async function checkMacPermissions(driver: DriverSupervisor): Promise<void> {
   } catch {
     // Same message: the member can check the switches.
   }
-  log(
-    "Cua Driver needs two switches in System Settings > Privacy & Security: Accessibility and Screen Recording. Its window shows the steps. Agents can use apps here after that.",
-  );
+  const text =
+    "Cua Driver needs two switches in System Settings > Privacy & Security: Accessibility and Screen Recording. Its window shows the steps. Agents can use apps here after that.";
+  log(text);
+  notify(text);
 }
 
 if (import.meta.main) {
@@ -557,7 +578,7 @@ if (import.meta.main) {
     const message = `The companion stopped: ${(error as Error).message}`;
     log(message);
     if (stopWith) await stopWith(message);
-    await say(message, { hold: true });
+    await say(message);
     process.exit(1);
   });
 }

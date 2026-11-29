@@ -180,7 +180,7 @@ export const ca: Catalog = {
   "computer.switchesMac":
     "En un Mac, l'acompanyant obre després una finestra de Cua Driver: activa els dos interruptors que demana.",
   "computer.autostart":
-    "L'acompanyant s'inicia cada cop que inicies sessió. Per aturar-lo a Windows, selecciona la seva icona a l'àrea de notificació i després Stop agent use. En un Mac, tanca la seva finestra.",
+    "L'acompanyant s'inicia cada cop que inicies sessió. Per aturar-lo a Windows, selecciona la seva icona a l'àrea de notificació i després Stop agent use. En un Mac, selecciona la seva icona a la barra de menús i després Stop agent use.",
   "computer.outdated":
     "L'acompanyant de {names} no està actualitzat. S'actualitza sol. Si continua sense actualitzar-se, atura'l en aquell ordinador, torna a baixar-lo i obre'l.",
   "computer.connection": "Ordinadors",

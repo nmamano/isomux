@@ -21,6 +21,7 @@ import {
   companionHome,
   createPlatform,
   launchAgentPlist,
+  terminalHandOver,
 } from "./platform";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-platform-"));
@@ -55,21 +56,63 @@ test("the companion's folder: Application Support on the Mac, LOCALAPPDATA on Wi
   ).toBe(join("C:\\Users\\mom\\AppData\\Local", "Isomux", "companion"));
 });
 
-test("the LaunchAgent opens the companion in Terminal at login, once", () => {
+test("the LaunchAgent starts the companion itself at login, once, in the member's window session", () => {
   // A path with spaces and XML specials stays one argument, as written.
   const exe =
     "/Users/mom <&> co/Library/Application Support/Isomux/companion/isomux-companion";
   const plist = parsePlist(launchAgentPlist(exe));
   expect(plist.Label).toBe(LAUNCH_AGENT_LABEL);
-  expect(plist.ProgramArguments).toEqual([
-    "/usr/bin/open",
-    "-a",
-    "Terminal",
-    exe,
-  ]);
+  // No Terminal: the companion lives in the menu bar.
+  expect(plist.ProgramArguments).toEqual([exe]);
   expect(plist.RunAtLoad).toBe(true);
-  // `open` exits at once: KeepAlive would open Terminal windows in a loop.
+  // Stop agent use stays stopped until the next login.
   expect("KeepAlive" in plist).toBe(false);
+  // It serves live agent calls: no background throttling.
+  expect(plist.ProcessType).toBe("Interactive");
+  // Its menu bar icon and windows need the window server.
+  expect(plist.LimitLoadToSessionType).toBe("Aqua");
+});
+
+// Opened from Finder, the downloaded program runs in a Terminal window.
+const MAC_EXE = "/Users/mom/Downloads/isomux companion/isomux-companion";
+// A compiled program's argv: "bun", then its own virtual path.
+const PLAIN = ["bun", "/$bunfs/root/isomux-companion"];
+
+test("Mac: a plain start in Terminal starts the program itself again, with nothing else", () => {
+  expect(
+    terminalHandOver({
+      platform: "darwin",
+      argv: PLAIN,
+      isTTY: true,
+      execPath: MAC_EXE,
+    }),
+  ).toEqual([MAC_EXE]);
+});
+
+test.each([
+  ["not in a terminal (LaunchAgent, update restart)", { isTTY: false }],
+  ["--unpair", { argv: [...PLAIN, "--unpair"] }],
+  ["--build", { argv: [...PLAIN, "--build"] }],
+  ["any other flag", { argv: [...PLAIN, "--verbose"] }],
+  ["Windows", { platform: "win32" as const }],
+  ["Linux", { platform: "linux" as const }],
+  [
+    "a run from source (bun itself)",
+    {
+      execPath: "/Users/mom/.bun/bin/bun",
+      argv: ["/Users/mom/.bun/bin/bun", "/src/isomux/companion/main.ts"],
+    },
+  ],
+])("no Terminal hand-over: %s", (_name, change) => {
+  expect(
+    terminalHandOver({
+      platform: "darwin",
+      argv: PLAIN,
+      isTTY: true,
+      execPath: MAC_EXE,
+      ...change,
+    }),
+  ).toBeNull();
 });
 
 function macRig(name: string, execName = "isomux-companion") {
@@ -113,10 +156,10 @@ test("Mac install: the program is copied into its folder, unquarantined, and sta
   expect(statSync(rig.plistPath).mode & 0o777).toBe(0o644);
   expect(
     parsePlist(readFileSync(rig.plistPath, "utf8")).ProgramArguments,
-  ).toEqual(["/usr/bin/open", "-a", "Terminal", installed]);
+  ).toEqual([installed]);
 });
 
-test("Mac install from the installed copy itself keeps it and writes the LaunchAgent", async () => {
+test("Mac install from the installed copy itself keeps it and rewrites the LaunchAgent", async () => {
   const rig = macRig("again");
   await rig.platform.install();
   const again = createPlatform({
@@ -126,8 +169,22 @@ test("Mac install from the installed copy itself keeps it and writes the LaunchA
     execPath: rig.platform.installedExe,
     run: () => Promise.resolve(0),
   });
-  rmSync(rig.plistPath);
+  // A LaunchAgent of a companion before the menu bar (545c377a) converges
+  // at the next start.
+  writeFileSync(
+    rig.plistPath,
+    launchAgentPlist(rig.platform.installedExe).replace(
+      "<array>",
+      "<array>\n    <string>/usr/bin/open</string>\n    <string>-a</string>\n    <string>Terminal</string>",
+    ),
+  );
+  expect(
+    parsePlist(readFileSync(rig.plistPath, "utf8")).ProgramArguments,
+  ).toContain("Terminal");
   await again.install();
+  expect(readFileSync(rig.plistPath, "utf8")).toBe(
+    launchAgentPlist(again.installedExe),
+  );
   expect(readFileSync(again.installedExe, "utf8")).toBe(
     "companion program bytes",
   );

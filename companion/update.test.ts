@@ -231,9 +231,11 @@ test("the restart command starts the installed path itself, whatever its charact
 
   const app =
     "/Users/o'brien/Library/Application Support/Isomux/companion/isomux-companion";
-  const mac = restartCommand("darwin", app)!;
-  expect(mac.cmd[0]).toBe("/usr/bin/open");
-  expect(mac.cmd).toContain(app);
+  // Windows waits for Start-Process; the Mac starts the program itself, in
+  // its own process group (launchd ends the old job's group when it exits)
+  // and does not wait.
+  expect(win.detached).toBeFalsy();
+  expect(restartCommand("darwin", app)).toEqual({ cmd: [app], detached: true });
 
   expect(restartCommand("linux", "/x")).toBeUndefined();
 });

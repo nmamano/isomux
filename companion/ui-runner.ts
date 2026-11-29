@@ -112,7 +112,16 @@ $owner.TopMost = $true
 [void][System.Windows.Forms.MessageBox]::Show($owner, [string]$env:ISOMUX_MESSAGE, 'Isomux companion')
 `;
 
-// A message box on Windows; console.log elsewhere. Resolves when closed,
+// Mac: a plain `display alert` run by /usr/bin/osascript (no `tell`, so the
+// window is the osascript child's own). The text comes from
+// $ISOMUX_MESSAGE as data.
+export const MAC_MESSAGE_SCRIPT = `display alert "Isomux companion" message (system attribute "ISOMUX_MESSAGE")
+`;
+
+const OSASCRIPT = "/usr/bin/osascript";
+
+// A message box on Windows, an alert on the Mac; console.log elsewhere.
+// Resolves when closed,
 // and never rejects: it runs on the way out of a failed start too.
 export async function showMessage(
   text: string,
@@ -120,7 +129,11 @@ export async function showMessage(
 ): Promise<void> {
   const command =
     options.command ??
-    (options.platform === "win32" ? powershellCommand(MESSAGE_SCRIPT) : null);
+    (options.platform === "win32"
+      ? powershellCommand(MESSAGE_SCRIPT)
+      : options.platform === "darwin"
+        ? [OSASCRIPT, "-e", MAC_MESSAGE_SCRIPT]
+        : null);
   if (!command) {
     console.log(text);
     return;
@@ -179,15 +192,89 @@ $timer.Start()
 [void]$form.ShowDialog()
 `;
 
-// Shows the activity log (Windows only; elsewhere it is a file to read).
+// The same window on the Mac: JavaScript for Automation on the ObjC bridge,
+// an Accessory app (no Dock icon) with one read-only text view. Closing the
+// window ends the osascript child. The paths come in environment variables.
+export const MAC_LOG_SCRIPT = `
+ObjC.import('Cocoa');
+const env = $.NSProcessInfo.processInfo.environment;
+const getenv = (name) => {
+  const v = env.objectForKey(name);
+  return v.isNil() ? '' : ObjC.unwrap(v);
+};
+const app = $.NSApplication.sharedApplication;
+// NSApplicationActivationPolicyAccessory. The numbers are the ABI values:
+// a constant missing from the bridge would be undefined, with no error.
+app.setActivationPolicy(1);
+const window = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+  $.NSMakeRect(0, 0, 760, 480),
+  // Titled | Closable | Miniaturizable | Resizable
+  1 | 2 | 4 | 8,
+  2 /* NSBackingStoreBuffered */,
+  false,
+);
+window.setReleasedWhenClosed(false);
+window.setTitle('Isomux companion: activity log');
+const scroll = $.NSTextView.scrollableTextView;
+const view = scroll.documentView;
+view.setEditable(false);
+view.setRichText(false);
+view.setFont($.NSFont.monospacedSystemFontOfSizeWeight(12, 0));
+window.setContentView(scroll);
+// The text of one file; null when it cannot be read or decoded yet (a line
+// half written), so the old text stays.
+const readFile = (path) => {
+  if (!path) return '';
+  const data = $.NSData.dataWithContentsOfFile(path);
+  if (data.isNil()) return '';
+  const text = $.NSString.alloc.initWithDataEncoding(data, 4 /* NSUTF8StringEncoding */);
+  return text.isNil() ? null : ObjC.unwrap(text);
+};
+let shown = null;
+const update = () => {
+  const old = readFile(getenv('ISOMUX_LOG_OLD'));
+  const current = readFile(getenv('ISOMUX_LOG'));
+  if (old === null || current === null) return;
+  const text = old + current;
+  if (text === shown) return;
+  shown = text;
+  view.setString($(text));
+  view.scrollRangeToVisible($.NSMakeRange(text.length, 0));
+};
+ObjC.registerSubclass({
+  name: 'IsomuxLog',
+  protocols: ['NSWindowDelegate'],
+  methods: {
+    'tick:': { types: ['void', ['id']], implementation: () => update() },
+    'windowWillClose:': { types: ['void', ['id']], implementation: () => app.terminate(null) },
+  },
+});
+const handler = $.IsomuxLog.alloc.init;
+window.setDelegate(handler);
+update();
+$.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(2, handler, 'tick:', null, true);
+window.center;
+app.activateIgnoringOtherApps(true);
+window.makeKeyAndOrderFront(null);
+app.run;
+`;
+
+// Shows the activity log (Windows and the Mac; elsewhere it is a file to
+// read).
 export function showLog(options: {
   platform: NodeJS.Platform;
   runner: UiRunner;
   path: string;
   oldPath: string;
 }): void {
-  if (options.platform !== "win32") return;
-  const child = options.runner.spawn(powershellCommand(LOG_SCRIPT), {
+  const command =
+    options.platform === "win32"
+      ? powershellCommand(LOG_SCRIPT)
+      : options.platform === "darwin"
+        ? [OSASCRIPT, "-l", "JavaScript", "-e", MAC_LOG_SCRIPT]
+        : null;
+  if (!command) return;
+  const child = options.runner.spawn(command, {
     env: { ISOMUX_LOG: options.path, ISOMUX_LOG_OLD: options.oldPath },
   });
   pipeDone(child.stdin.end());
