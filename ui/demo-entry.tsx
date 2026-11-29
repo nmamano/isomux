@@ -23,7 +23,7 @@ import { held, hold, release } from "./demo-hold.ts";
 
 const isEmbed = new URLSearchParams(window.location.search).has("embed");
 
-// In embed mode, strip Angela (room 1) so only room 0 is seeded
+// In embed mode, seed only room 0 (the landing page shows one room)
 if (isEmbed) setEmbedMode();
 
 // Wire the shims before anything connects: the WS shim handles commands still
@@ -31,7 +31,7 @@ if (isEmbed) setEmbedMode();
 // scripts/loading-check.sh holds the demo server to show a view while it
 // loads: from boot when it sets __isomuxDemoHoldAtBoot, and later through
 // window.__isomuxDemoHold. The shipped demo never holds. It also sets
-// __isomuxDemoStill, so no demo timer (Stephen's ghost) changes the view
+// __isomuxDemoStill, so no demo timer (Theo's ghost) changes the view
 // between its snapshots, and __isomuxDemoFloors, so the elevator has floors
 // whose names load.
 const demoHold = { hold, release };

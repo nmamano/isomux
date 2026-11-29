@@ -8,10 +8,16 @@ import type {
   OfficeSettingsRes,
 } from "../shared/contract-shapes.ts";
 import type {
+  AgentInfo,
+  CronjobListWire,
   CronjobRun,
   LogEntry,
   MembersChatMessage,
+  RoomWire,
+  TaskItem,
+  UserRecord,
 } from "../shared/types.ts";
+import { isBackSeat } from "../shared/desks.ts";
 import type { AppWire, PresenceInfo, ServerMessage } from "../shared/types.ts";
 import {
   cronjobRunStreamId,
@@ -23,6 +29,7 @@ import { injectedMemorySize } from "../shared/memory-size.ts";
 import { MEMORY_CAPS } from "../shared/memory-caps.ts";
 import {
   DEMO_ROOM_NAMES,
+  DEMO_USERNAME,
   demoApi,
   sendInitialState,
   setDemoFloors,
@@ -49,6 +56,211 @@ function sumBucket(rows: UsageBucketWire[]): UsageBucketWire {
     { totalIn: 0, cacheRead: 0, cacheCreation: 0, totalOut: 0, costUSD: 0 },
   );
 }
+
+type DemoModule = typeof import("./demo-server.ts");
+
+// What sendInitialState sends: the office, the board, the schedules and the
+// members (the demo sends full user records, with their room access). The
+// ghost is held still for the read, so no read here starts the cycle timer
+// that the ghost tests below start under fake timers.
+function demoSnapshot(
+  mod: Pick<DemoModule, "sendInitialState" | "setDemoStill"> = {
+    sendInitialState,
+    setDemoStill,
+  },
+) {
+  const seen: ServerMessage[] = [];
+  const listen = (data: string) => seen.push(JSON.parse(data));
+  addRawListener(listen);
+  try {
+    mod.setDemoStill(true);
+    mod.sendInitialState();
+  } finally {
+    mod.setDemoStill(false);
+    removeRawListener(listen);
+  }
+  const full = seen.find((m) => m.type === "full_state");
+  const tasks = seen.find((m) => m.type === "tasks");
+  const cron = seen.find((m) => m.type === "cronjobs_state");
+  const users = seen.find((m) => m.type === "users_list");
+  if (
+    full?.type !== "full_state" ||
+    tasks?.type !== "tasks" ||
+    cron?.type !== "cronjobs_state" ||
+    users?.type !== "users_list"
+  )
+    throw new Error("sendInitialState sent an incomplete snapshot");
+  return {
+    agents: full.agents as AgentInfo[],
+    rooms: full.rooms as RoomWire[],
+    tasks: tasks.tasks as TaskItem[],
+    cronjobs: cron.cronjobs as CronjobListWire[],
+    users: users.users as UserRecord[],
+  };
+}
+
+// Task 3c21a724: the demo is an office of several projects and members. Every
+// reference the seeds make by agent id or name resolves in the seeded office,
+// and every agent has a manager who reaches its room. A rename that misses one
+// reference leaves an ask, route or task pointing at nobody, with no error.
+// First in the file: later tests spawn agents and add rooms.
+describe("demo office fixture", () => {
+  it("resolves every agent, member and cronjob reference the seeds make", async () => {
+    const snap = demoSnapshot();
+    const live = new Map(snap.agents.map((a) => [a.id, a]));
+    const agentNames = new Set(snap.agents.map((a) => a.name));
+    const usersById = new Map(snap.users.map((u) => [u.id, u]));
+    const memberNames = new Set(snap.users.map((u) => u.name));
+    const cronIds = new Set(snap.cronjobs.map((j) => j.id));
+    const roomIds = new Set(snap.rooms.map((r) => r.id));
+    const ordinary = ordinaryRooms(snap.rooms);
+
+    // The office has the shape the task asks for: several project and life
+    // rooms, several members, more than one of them managing agents, and room
+    // access that differs between members.
+    expect(ordinary.length).toBeGreaterThanOrEqual(3);
+    expect(snap.users.length).toBeGreaterThanOrEqual(3);
+    const managers = new Set(
+      snap.agents.flatMap((a) => (a.userId ? [a.userId] : [])),
+    );
+    expect(managers.size).toBeGreaterThanOrEqual(2);
+    expect(
+      snap.users.some((u) =>
+        ordinary.some((r) => !u.allowedRooms.includes(r.id)),
+      ),
+    ).toBe(true);
+
+    // Every room agent has a manager: the member's id and name agree, and the
+    // member reaches the agent's room.
+    for (const agent of snap.agents.filter((a) =>
+      ordinary.some((r) => r.id === a.roomId),
+    )) {
+      const owner = usersById.get(agent.userId ?? "");
+      expect({ agent: agent.name, owner: owner?.name ?? null }).toEqual({
+        agent: agent.name,
+        owner: agent.manager,
+      });
+      expect(owner?.allowedRooms ?? []).toContain(agent.roomId);
+    }
+
+    // Asks: each names a live agent, except office asks (agentId "").
+    const asks = (await demoApi("GET", "/api/asks")) as {
+      id: string;
+      agentId: string;
+    }[];
+    expect(asks.length).toBeGreaterThan(0);
+    for (const ask of asks)
+      if (ask.agentId !== "")
+        expect({ ask: ask.id, live: live.has(ask.agentId) }).toEqual({
+          ask: ask.id,
+          live: true,
+        });
+    const others = (await demoApi("GET", "/api/asks/others")) as {
+      id: string;
+      agentId: string;
+      memberUserId: string;
+      member: string | null;
+    }[];
+    expect(others.length).toBeGreaterThan(0);
+    for (const ask of others) {
+      expect(live.has(ask.agentId)).toBe(true);
+      expect(usersById.get(ask.memberUserId)?.name).toBe(ask.member!);
+    }
+
+    // Webhooks, chat routes and apps.
+    const hooks = (await demoApi("GET", "/api/webhooks")) as {
+      name: string;
+      target:
+        | { kind: "agent"; agentId: string }
+        | { kind: "cronjob"; cronjobId: string };
+    }[];
+    expect(hooks.some((h) => h.target.kind === "agent")).toBe(true);
+    for (const hook of hooks)
+      if (hook.target.kind === "agent")
+        expect(live.has(hook.target.agentId)).toBe(true);
+      else expect(cronIds.has(hook.target.cronjobId)).toBe(true);
+    const routes = [
+      ...((await demoApi("GET", "/api/whatsapp/routes")) as {
+        agentId: string;
+      }[]),
+      ...((await demoApi("GET", "/api/discord/routes")) as {
+        agentId: string;
+      }[]),
+    ];
+    expect(routes.length).toBeGreaterThanOrEqual(2);
+    for (const route of routes) expect(live.has(route.agentId)).toBe(true);
+    const apps = (await demoApi("GET", "/api/apps")) as AppWire[];
+    expect(apps.some((app) => app.createdByAgentId)).toBe(true);
+    for (const app of apps)
+      if (app.createdByAgentId)
+        expect(live.get(app.createdByAgentId)?.name).toBe(app.createdBy!);
+      // An app whose creator was killed keeps the name only: no live agent
+      // carries it.
+      else expect(agentNames.has(app.createdBy ?? "")).toBe(false);
+
+    // Board tasks: an assignee is a live agent; the author is an agent or a
+    // member; the room is a room.
+    expect(snap.tasks.length).toBeGreaterThan(0);
+    for (const task of snap.tasks) {
+      if (task.assignee) expect(agentNames).toContain(task.assignee);
+      expect(
+        agentNames.has(task.createdBy) || memberNames.has(task.createdBy),
+      ).toBe(true);
+      if (task.roomId) expect(roomIds).toContain(task.roomId);
+    }
+
+    // Schedules: the author is an agent or a member, and every run belongs to
+    // a listed schedule.
+    for (const job of snap.cronjobs)
+      expect(
+        agentNames.has(job.createdBy) || memberNames.has(job.createdBy),
+      ).toBe(true);
+    const runs = (await demoApi("GET", "/api/cron-runs")) as {
+      jobs: { cronjobId: string }[];
+    };
+    for (const job of runs.jobs) expect(cronIds).toContain(job.cronjobId);
+  });
+
+  // The landing page embeds the demo with only its first room. That room alone
+  // still shows a back room and an agent with an open ask, and no ask, route
+  // or app of the embed points at an agent the embed left out.
+  it("keeps the embed's one room complete and its references resolved", async () => {
+    // A fresh copy of the module: the demo seeds once per module.
+    const spec = "./demo-server.ts?embed";
+    const embed = (await import(spec)) as DemoModule;
+    embed.setEmbedMode();
+    const snap = demoSnapshot(embed);
+    const ordinary = ordinaryRooms(snap.rooms);
+    expect(ordinary.map((r) => r.name)).toEqual([DEMO_ROOM_NAMES[0]]);
+    const live = new Map(snap.agents.map((a) => [a.id, a]));
+    expect(snap.agents.some((a) => isBackSeat(a.desk))).toBe(true);
+
+    const asks = (await embed.demoApi("GET", "/api/asks")) as {
+      agentId: string;
+    }[];
+    expect(asks.some((a) => live.has(a.agentId))).toBe(true);
+    const refs = [
+      ...asks,
+      ...((await embed.demoApi("GET", "/api/asks/others")) as {
+        agentId: string;
+      }[]),
+      ...((await embed.demoApi("GET", "/api/whatsapp/routes")) as {
+        agentId: string;
+      }[]),
+      ...((await embed.demoApi("GET", "/api/discord/routes")) as {
+        agentId: string;
+      }[]),
+    ].map((r) => r.agentId);
+    for (const app of (await embed.demoApi("GET", "/api/apps")) as AppWire[])
+      if (app.createdByAgentId) refs.push(app.createdByAgentId);
+    for (const hook of (await embed.demoApi("GET", "/api/webhooks")) as {
+      target: { kind: string; agentId?: string };
+    }[])
+      if (hook.target.kind === "agent") refs.push(hook.target.agentId ?? "");
+    const missing = refs.filter((id) => id !== "" && !live.has(id));
+    expect(missing).toEqual([]);
+  });
+});
 
 describe("demo fixture data", () => {
   it("loads canned memory for each editable demo scope", async () => {
@@ -85,18 +297,9 @@ describe("demo fixture data", () => {
 
     expect(first).toEqual(second);
     expect(first.agents.map((agent) => agent.name).sort()).toEqual(
-      [
-        "Michael",
-        "Dwight",
-        "Jim",
-        "Pam",
-        "Stanley",
-        "Kevin",
-        "Angela",
-        "Kelly",
-        "Creed",
-        "Receptionist",
-      ].sort(),
+      demoSnapshot()
+        .agents.map((agent) => agent.name)
+        .sort(),
     );
     expect(first.rooms.map((room) => room.name)).toEqual([
       ...DEMO_ROOM_NAMES,
@@ -160,6 +363,7 @@ describe("demo fixture data", () => {
       jobs: { cronjobId: string; runs: CronjobRun[] }[];
     };
     const run = all.jobs[0].runs[0];
+    const job = demoSnapshot().cronjobs.find((j) => j.id === run.cronjobId)!;
     const perJob = (await demoApi(
       "GET",
       `/api/cronjobs/${run.cronjobId}/runs`,
@@ -171,14 +375,16 @@ describe("demo fixture data", () => {
       `/api/cronjobs/${run.cronjobId}/runs/${run.id}`,
     )) as { run: CronjobRun; entries: LogEntry[] };
 
+    // The run's snapshot is of the schedule it belongs to.
     expect(run).toMatchObject({
-      cronjobName: "Cat archive backup check",
+      cronjobName: job.name,
       status: "completed",
       trigger: "scheduled",
-      agentTypeSnapshot: "claude",
-      modelFamilySnapshot: "haiku",
-      permissionModeSnapshot: "bypassPermissions",
-      cwdSnapshot: "~/accounting/cats",
+      promptSnapshot: job.prompt,
+      agentTypeSnapshot: job.agentType,
+      modelFamilySnapshot: job.modelFamily,
+      permissionModeSnapshot: job.permissionMode,
+      cwdSnapshot: job.cwd,
     });
     expect(run.startedAt).toBeLessThan(run.endedAt!);
     expect(perJob.runs).toEqual([run]);
@@ -270,30 +476,26 @@ describe("demo fixture data", () => {
 
   it("keeps usage stable across agent and cron fixture mutations", async () => {
     const initial = (await demoApi("GET", "/api/usage")) as UsageReportWire;
-    const michael = initial.agents.find(
-      (agent) => agent.id === "demo-michael",
-    )!;
-    expect(michael.lifetime.costUSD).toBe(27.42);
+    const pm = initial.agents.find((agent) => agent.id === "demo-harbor-pm")!;
+    expect(pm.lifetime.costUSD).toBe(27.42);
 
-    await demoApi("PATCH", "/api/agents/demo-michael", { name: "Toby" });
+    await demoApi("PATCH", "/api/agents/demo-harbor-pm", { name: "Renamed" });
     const renamed = (await demoApi("GET", "/api/usage")) as UsageReportWire;
-    expect(
-      renamed.agents.find((agent) => agent.id === michael.id),
-    ).toMatchObject({
-      name: "Toby",
-      session: michael.session,
-      lifetime: michael.lifetime,
+    expect(renamed.agents.find((agent) => agent.id === pm.id)).toMatchObject({
+      name: "Renamed",
+      session: pm.session,
+      lifetime: pm.lifetime,
     });
-    await demoApi("PATCH", "/api/agents/demo-michael", { name: "Michael" });
+    await demoApi("PATCH", "/api/agents/demo-harbor-pm", { name: pm.name });
 
     const spawned = (await demoApi("POST", "/api/agents", {
-      name: "Toby",
-      cwd: "~/human-resources",
+      name: "Visitor",
+      cwd: "~/scratch",
       permissionMode: "default",
       desk: 5,
       roomId: initial.rooms.find((room) => room.name === DEMO_ROOM_NAMES[0])!
         .id,
-      instructions: "Keep a close eye on workplace conduct.",
+      instructions: "Answer questions about the demo.",
       outfit: {
         hat: "none",
         color: "#888888",
@@ -311,7 +513,7 @@ describe("demo fixture data", () => {
     expect(
       afterSpawn.agents.find((agent) => agent.id === spawned.agent.id),
     ).toMatchObject({
-      name: "Toby",
+      name: "Visitor",
       session: {
         totalIn: 0,
         cacheRead: 0,
@@ -369,7 +571,7 @@ describe("demo fixture data", () => {
       "/api/usage",
     )) as UsageReportWire;
     const deleted = beforeDelete.cronjobs!.find(
-      (job) => job.name === "Morning office digest",
+      (job) => job.lifetime.costUSD > 0,
     )!;
     const survivors = new Map(
       beforeDelete
@@ -545,13 +747,13 @@ describe("demo room chats", () => {
     const posted = (await demoApi("POST", "/api/rooms/lobby/chat", {
       text: "hello from the demo",
     })) as MembersChatMessage;
-    expect(posted.userName).toBe("Ricky");
+    expect(posted.userName).toBe(DEMO_USERNAME);
     const reactionPath = `/api/rooms/lobby/chat/${posted.id}/thumbs-up`;
     const reacted = (await demoApi("PUT", reactionPath, {
       active: true,
     })) as MembersChatMessage;
     expect(reacted.thumbsUp).toEqual([
-      { kind: "user", userId: posted.userId, userName: "Ricky" },
+      { kind: "user", userId: posted.userId, userName: DEMO_USERNAME },
     ]);
     const repeated = (await demoApi("PUT", reactionPath, {
       active: true,
@@ -611,8 +813,8 @@ it("serves every instruction layer's read and version-guarded write", async () =
   for (const path of [
     "/api/office/instructions",
     `/api/rooms/${roomId}/instructions`,
-    "/api/agents/demo-michael/instructions",
-    "/api/users/Ricky/instructions",
+    "/api/agents/demo-harbor-pm/instructions",
+    `/api/users/${DEMO_USERNAME}/instructions`,
     "/api/cron-instructions",
   ]) {
     const before = (await demoApi("GET", path)) as {
@@ -668,7 +870,7 @@ it("shows demo task history and restores a deleted task once", async () => {
 // Task c9cf3a4b: scripts/loading-check.mjs keeps the demo still, so the ghost
 // cannot move between its snapshots and read as a layout jump. This test runs
 // before the cycle test below: the cycle timer is module state.
-it("keeps Stephen's ghost at one stop while the demo is still", () => {
+it("keeps the phone ghost at one stop while the demo is still", () => {
   const seen: ServerMessage[] = [];
   const listen = (data: string) => seen.push(JSON.parse(data));
   addRawListener(listen);
@@ -695,9 +897,10 @@ it("keeps Stephen's ghost at one stop while the demo is still", () => {
   expect(new Set(stops.map((s) => s.focusedAgentId)).size).toBe(1);
 });
 
-// Task d587f975: Stephen's phone ghost walks the whole office, so a visitor
-// sees it reach Angela in the second room. The lobby is not a room he visits.
-it("cycles Stephen's ghost through every room agent and never the lobby", () => {
+// Task d587f975: the member's phone ghost walks the office, so a visitor sees
+// it reach the second room. Task 3c21a724: it walks only the rooms that member
+// reaches, so it never visits a room kept from them, nor the lobby.
+it("cycles the phone ghost through every agent in its member's rooms, and nowhere else", () => {
   const seen: ServerMessage[] = [];
   const listen = (data: string) => seen.push(JSON.parse(data));
   addRawListener(listen);
@@ -706,13 +909,37 @@ it("cycles Stephen's ghost through every room agent and never the lobby", () => 
   try {
     sendInitialState();
     const full = seen.find((m) => m.type === "full_state");
+    const list = seen.find((m) => m.type === "users_list");
+    const first = seen.find((m) => m.type === "presence_list");
     if (full?.type !== "full_state") throw new Error("no full_state sent");
-    const roomIds = new Set(ordinaryRooms(full.rooms).map((r) => r.id));
-    roomAgents = full.agents.filter((a) => roomIds.has(a.roomId));
-    // The conditions this test needs: agents in more than one room, and an
-    // agent outside every room (the lobby receptionist).
+    if (list?.type !== "users_list") throw new Error("no users_list sent");
+    if (first?.type !== "presence_list") throw new Error("no ghost sent");
+    const ghostUser = (list.users as UserRecord[]).find(
+      (u) => u.id === first.entries[0].userId,
+    )!;
+    const ordinary = ordinaryRooms(full.rooms);
+    const allAgentsInRooms = full.agents.filter((a) =>
+      ordinary.some((r) => r.id === a.roomId),
+    );
+    roomAgents = allAgentsInRooms.filter((a) =>
+      ghostUser.allowedRooms.includes(a.roomId),
+    );
+    // The conditions this test needs: the member reaches agents in more than
+    // one room, an agent sits in a seeded room the member does not reach (not
+    // only in a room an earlier test added), and an agent sits outside every
+    // room (the lobby receptionist).
     expect(new Set(roomAgents.map((a) => a.roomId)).size).toBeGreaterThan(1);
-    expect(full.agents.length).toBeGreaterThan(roomAgents.length);
+    const seededRoomIds = ordinary
+      .filter((r) => (DEMO_ROOM_NAMES as readonly string[]).includes(r.name))
+      .map((r) => r.id);
+    expect(
+      allAgentsInRooms.some(
+        (a) =>
+          seededRoomIds.includes(a.roomId) &&
+          !ghostUser.allowedRooms.includes(a.roomId),
+      ),
+    ).toBe(true);
+    expect(full.agents.length).toBeGreaterThan(allAgentsInRooms.length);
     jest.advanceTimersByTime(4000 * roomAgents.length);
   } finally {
     jest.useRealTimers();
@@ -776,19 +1003,19 @@ it("stores a member's Pinned list on PUT /api/users/:username/pinned and sends t
     const self = seen.find((m) => m.type === "session_context");
     if (self?.type !== "session_context") throw new Error("no session");
     // The condition: the demo's self is not the member we edit.
-    expect(self.context?.username).not.toBe("Stephen");
+    expect(self.context?.username).not.toBe("Theo");
     seen.length = 0;
 
-    await demoApi("PUT", "/api/users/Stephen/pinned", {
-      pinned: ["demo-receptionist", "demo-michael"],
+    await demoApi("PUT", "/api/users/Theo/pinned", {
+      pinned: ["demo-receptionist", "demo-harbor-pm"],
     });
     const admin = seen.filter((m) => m.type === "user_admin_updated");
     expect(admin.length).toBe(1);
     if (admin[0].type !== "user_admin_updated") throw new Error("unreachable");
-    expect(admin[0].user.name).toBe("Stephen");
+    expect(admin[0].user.name).toBe("Theo");
     expect(admin[0].user.pinnedAgents).toEqual([
       "demo-receptionist",
-      "demo-michael",
+      "demo-harbor-pm",
     ]);
     // Another member's list does not reach the self record.
     expect(seen.filter((m) => m.type === "user_self_updated").length).toBe(0);
@@ -798,12 +1025,12 @@ it("stores a member's Pinned list on PUT /api/users/:username/pinned and sends t
     await demoApi(
       "PUT",
       `/api/users/${encodeURIComponent(self.context!.username)}/pinned`,
-      { pinned: ["demo-michael"] },
+      { pinned: ["demo-harbor-pm"] },
     );
     const own = seen.filter((m) => m.type === "user_self_updated");
     expect(own.length).toBe(1);
     if (own[0].type !== "user_self_updated") throw new Error("unreachable");
-    expect(own[0].user.pinnedAgents).toEqual(["demo-michael"]);
+    expect(own[0].user.pinnedAgents).toEqual(["demo-harbor-pm"]);
   } finally {
     removeRawListener(listen);
   }
@@ -811,7 +1038,7 @@ it("stores a member's Pinned list on PUT /api/users/:username/pinned and sends t
     demoApi("PUT", "/api/users/Nobody/pinned", { pinned: [] }),
   ).rejects.toMatchObject({ status: 404, code: "user_not_found" });
   await expect(
-    demoApi("PUT", "/api/users/Stephen/pinned", { pinned: "x" }),
+    demoApi("PUT", "/api/users/Theo/pinned", { pinned: "x" }),
   ).rejects.toMatchObject({ status: 422, code: "invalid_pinned" });
 });
 

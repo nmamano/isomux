@@ -34,7 +34,7 @@ const {
 
 type Tab = import("../../shared/office-links.ts").IntegrationsTab;
 
-// The demo's member is Ricky, an owner.
+// The demo's member (DEMO_USERNAME) is an owner.
 function Page({ tab }: { tab: Tab }) {
   const [state, dispatch] = useReducer(reducer, OWNER);
   return createElement(

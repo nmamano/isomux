@@ -34,7 +34,7 @@ with nothing held, and is left before the checked load. Without it a boot check 
 the default shape can draw.
 `ui/demo-hold.ts` holds every answer of the demo server until release.
 The check also keeps the demo still (`setDemoStill` in `ui/demo-server.ts`):
-Stephen's ghost stays at its first stop. A new demo timer must stop there too.
+The phone ghost stays at its first stop. A new demo timer must stop there too.
 It also gives the elevator two floors (`setDemoFloors`), whose name lookups
 wait for the hold; the shipped demo has none.
 An endless animation that only moves its element (a bob, a shake) is paused

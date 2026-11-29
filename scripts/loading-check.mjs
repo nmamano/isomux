@@ -227,7 +227,7 @@ try {
     hasTouch: phone,
     isMobile: phone,
   });
-  // The demo's timers (Stephen's ghost) stay still, so only the held data
+  // The demo's timers (the phone ghost) stay still, so only the held data
   // changes the view between the snapshots.
   // The elevator gets two floors whose names wait for the hold.
   await context.addInitScript(() => {
