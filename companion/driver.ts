@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { APP_ICON_PNG_BASE64 } from "./icon";
 import { POWERSHELL } from "./windows-system";
 
 export const CUA_DRIVER_VERSION = "0.68.0";
@@ -129,6 +130,88 @@ export function migrateMacDriverApp(dir: string): void {
   if (existsSync(old) && !existsSync(app)) renameSync(old, app);
 }
 
+// Mac: the command that sets the Isomux icon on the driver app, as a Finder
+// custom icon (an Icon\r file at the bundle root): it lies outside Cua's
+// signature, so the grants stay, and System Settings shows it next to
+// Isomux. The script text is fixed; the app path and the PNG reach it only
+// in the environment. It exits non-zero when macOS refuses the icon.
+const MAC_ICON_SCRIPT = `
+ObjC.import('Cocoa');
+function run() {
+  const env = $.NSProcessInfo.processInfo.environment;
+  const app = env.objectForKey('ISOMUX_APP');
+  const png = env.objectForKey('ISOMUX_ICON');
+  if (app.isNil() || png.isNil()) throw new Error('ISOMUX_APP or ISOMUX_ICON is missing');
+  const data = $.NSData.alloc.initWithBase64EncodedStringOptions(png, 0);
+  const image = $.NSImage.alloc.initWithData(data);
+  if (image.isNil()) throw new Error('the icon is not an image');
+  const ok = $.NSWorkspace.sharedWorkspace.setIconForFileOptions(image, app, 0);
+  if (String(ok) !== 'true') throw new Error('macOS did not set the icon');
+}
+`;
+
+export function macIconCommand(app: string): {
+  cmd: string[];
+  env: Record<string, string>;
+} {
+  return {
+    cmd: ["/usr/bin/osascript", "-l", "JavaScript", "-e", MAC_ICON_SCRIPT],
+    env: { ISOMUX_APP: app, ISOMUX_ICON: APP_ICON_PNG_BASE64 },
+  };
+}
+
+// Mac: true when the driver app already has a custom icon. An install keeps
+// the icon it has; a new driver version is a new bundle and gets the
+// current one.
+export function macDriverIconSet(app: string): boolean {
+  return existsSync(join(app, "Icon\r"));
+}
+
+// How long the icon command may run before it is killed: the driver start
+// waits for it.
+export const ICON_TIMEOUT_MS = 10_000;
+
+// Runs a command with a time limit; rejects on a non-zero exit, or kills the
+// command at the limit and rejects.
+export async function runIconCommand(
+  command: { cmd: string[]; env: Record<string, string> },
+  timeoutMs = ICON_TIMEOUT_MS,
+): Promise<void> {
+  const child = Bun.spawn(command.cmd, {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+    env: { ...process.env, ...command.env },
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  });
+  try {
+    const result = await Promise.race([child.exited, limit]);
+    if (result === "timeout") {
+      child.kill("SIGKILL");
+      await child.exited;
+      throw new Error(`${command.cmd[0]} did not finish in time`);
+    }
+    if (result !== 0)
+      throw new Error(`${command.cmd[0]} exited with ${result}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface EnsureDriverOptions {
+  // Defaults to process.platform.
+  platform?: NodeJS.Platform;
+  // Mac: runs the icon command; the default runs it with a time limit.
+  runIcon?: (command: {
+    cmd: string[];
+    env: Record<string, string>;
+  }) => Promise<void>;
+  log?: (line: string) => void;
+}
+
 export function driverPath(dir: string, platform = process.platform): string {
   const asset = ASSETS[platform];
   if (!asset) throw new Error(`no Cua Driver build for ${platform}`);
@@ -136,13 +219,38 @@ export function driverPath(dir: string, platform = process.platform): string {
 }
 
 // Returns the cua-driver executable path under dir, installing it first when
-// it is missing.
-export async function ensureDriver(dir: string): Promise<string> {
-  const asset = ASSETS[process.platform];
-  if (!asset) throw new Error(`no Cua Driver build for ${process.platform}`);
-  if (process.platform === "darwin") migrateMacDriverApp(dir);
-  const exe = driverPath(dir);
-  if (existsSync(exe)) return exe;
+// it is missing. On the Mac it also sets the Isomux icon on the driver app
+// when the app has none (best effort: a failure is logged).
+export async function ensureDriver(
+  dir: string,
+  options: EnsureDriverOptions = {},
+): Promise<string> {
+  const platform = options.platform ?? process.platform;
+  const asset = ASSETS[platform];
+  if (!asset) throw new Error(`no Cua Driver build for ${platform}`);
+  if (platform === "darwin") migrateMacDriverApp(dir);
+  const exe = driverPath(dir, platform);
+  if (!existsSync(exe)) await installDriver(dir, platform, asset, exe);
+  if (platform === "darwin") {
+    const app = driverApp(dir);
+    if (!macDriverIconSet(app))
+      try {
+        await (options.runIcon ?? runIconCommand)(macIconCommand(app));
+      } catch (error) {
+        options.log?.(
+          `Could not set the Isomux icon on Cua Driver: ${(error as Error).message}`,
+        );
+      }
+  }
+  return exe;
+}
+
+async function installDriver(
+  dir: string,
+  platform: NodeJS.Platform,
+  asset: { file: string; sha256: string; strip?: number },
+  exe: string,
+): Promise<void> {
   const bytes = await download(RELEASE + asset.file);
   const sha = createHash("sha256").update(bytes).digest("hex");
   if (sha !== asset.sha256)
@@ -156,7 +264,7 @@ export async function ensureDriver(dir: string): Promise<string> {
   mkdirSync(staging, { recursive: true });
   writeFileSync(archive, bytes);
   try {
-    if (process.platform === "win32")
+    if (platform === "win32")
       await run(
         [
           POWERSHELL(),
@@ -176,7 +284,7 @@ export async function ensureDriver(dir: string): Promise<string> {
         staging,
         ...(asset.strip ? [`--strip-components=${asset.strip}`] : []),
       ]);
-    if (process.platform === "darwin")
+    if (platform === "darwin")
       renameSync(join(staging, ASSET_MAC_APP), join(staging, MAC_APP));
     renameSync(staging, join(dir, `cua-driver-${CUA_DRIVER_VERSION}`));
   } finally {
@@ -186,5 +294,4 @@ export async function ensureDriver(dir: string): Promise<string> {
   // Before the first start of the driver: on the Mac the daemon starts
   // through `open`, and its first start would report an install.
   await run([exe, "telemetry", "disable"], DRIVER_ENV);
-  return exe;
 }

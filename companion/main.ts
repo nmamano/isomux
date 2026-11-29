@@ -401,7 +401,7 @@ async function main(): Promise<void> {
   setInterval(refresh, 30_000);
 
   log("Getting Cua Driver ready...");
-  const exe = await ensureDriver(home);
+  const exe = await ensureDriver(home, { log });
   const ready = driverSupervisor(exe);
   live.driver = ready;
   await ready.start();

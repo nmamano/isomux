@@ -17,8 +17,12 @@ import {
   driverApp,
   driverPath,
   ensureDriver,
+  macDriverIconSet,
+  macIconCommand,
   migrateMacDriverApp,
+  runIconCommand,
 } from "./driver";
+import { APP_ICON_PNG_BASE64 } from "./icon";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-driver-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -152,4 +156,158 @@ test("Mac: no install, or both bundles present, is left as it is without an erro
   migrateMacDriverApp(both);
   expect(readFileSync(exe, "utf8")).toBe("new driver");
   expect(readFileSync(old.exe, "utf8")).toBe("old driver");
+});
+
+test("Mac: the companion's app icon is the bytes of ui/icons/icon-512.png", () => {
+  const png = readFileSync(
+    join(import.meta.dir, "..", "ui", "icons", "icon-512.png"),
+  );
+  expect(Buffer.from(APP_ICON_PNG_BASE64, "base64").equals(png)).toBe(true);
+});
+
+test("Mac: the icon command is a fixed JXA script; the app path and the PNG reach it only in its environment", () => {
+  const app = `/Users/m/Library/Application Support/It's "$HOME" \`id\`/Isomux.app`;
+  const { cmd, env } = macIconCommand(app);
+  expect(cmd[0]).toBe("/usr/bin/osascript");
+  expect(cmd.slice(1, 3)).toEqual(["-l", "JavaScript"]);
+  expect(env.ISOMUX_APP).toBe(app);
+  expect(env.ISOMUX_ICON).toBe(APP_ICON_PNG_BASE64);
+  // The script reads the two names it is given.
+  const script = cmd.join("\n");
+  expect(script).toContain("ISOMUX_APP");
+  expect(script).toContain("ISOMUX_ICON");
+  // Nothing of the path or the PNG is in the script text.
+  expect(script).not.toContain("It's");
+  expect(script).not.toContain(APP_ICON_PNG_BASE64.slice(0, 64));
+  expect(macIconCommand("/elsewhere/Isomux.app").cmd).toEqual(cmd);
+});
+
+test("Mac: the driver app has an icon only when its Icon\\r file exists", () => {
+  const app = join(mkdtempSync(join(dir, "iconset-")), "Isomux.app");
+  mkdirSync(app, { recursive: true });
+  expect(macDriverIconSet(app)).toBe(false);
+  writeFileSync(join(app, "Icon\r"), "");
+  expect(macDriverIconSet(app)).toBe(true);
+});
+
+// A Mac install as ensureDriver finds it at a start: the executable exists,
+// so nothing is downloaded. fetch fails, so a wrong path cannot reach GitHub.
+function iconRun(fail = false) {
+  const runs: { cmd: string[]; env: Record<string, string> }[] = [];
+  const logs: string[] = [];
+  return {
+    runs,
+    logs,
+    options: {
+      platform: "darwin" as const,
+      runIcon: (command: { cmd: string[]; env: Record<string, string> }) => {
+        runs.push(command);
+        return fail
+          ? Promise.reject(new Error("osascript failed"))
+          : Promise.resolve();
+      },
+      log: (line: string) => void logs.push(line),
+    },
+  };
+}
+
+function noFetch() {
+  return spyOn(globalThis, "fetch").mockImplementation((() =>
+    Promise.reject(
+      new Error("no network in this test"),
+    )) as unknown as typeof fetch);
+}
+
+test("Mac: a start sets the Isomux icon on the companion's bundle, also right after the rename of an older install", async () => {
+  const spy = noFetch();
+  try {
+    const home = mkdtempSync(join(dir, "icon-old-"));
+    const old = oldMacInstall(home);
+    const r = iconRun();
+    expect(await ensureDriver(home, r.options)).toBe(
+      driverPath(home, "darwin"),
+    );
+    expect(existsSync(old.app)).toBe(false);
+    expect(r.runs).toEqual([macIconCommand(driverApp(home))]);
+    expect(r.logs).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("Mac: a start does not set the icon again when the bundle has one", async () => {
+  const spy = noFetch();
+  try {
+    const home = mkdtempSync(join(dir, "icon-set-"));
+    const exe = driverPath(home, "darwin");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "driver");
+    writeFileSync(join(driverApp(home), "Icon\r"), "");
+    const r = iconRun();
+    expect(await ensureDriver(home, r.options)).toBe(exe);
+    expect(r.runs).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("Mac: a failed icon command is logged and the driver still starts", async () => {
+  const spy = noFetch();
+  try {
+    const home = mkdtempSync(join(dir, "icon-fail-"));
+    const exe = driverPath(home, "darwin");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "driver");
+    const r = iconRun(true);
+    expect(await ensureDriver(home, r.options)).toBe(exe);
+    expect(r.runs).toHaveLength(1);
+    expect(r.logs).toHaveLength(1);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("other platforms never run the icon command", async () => {
+  const spy = noFetch();
+  try {
+    const home = mkdtempSync(join(dir, "icon-linux-"));
+    const exe = driverPath(home, "linux");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "driver");
+    const r = iconRun();
+    expect(await ensureDriver(home, { ...r.options, platform: "linux" })).toBe(
+      exe,
+    );
+    expect(r.runs).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("the icon runner gives the command its environment and rejects a non-zero exit", async () => {
+  await runIconCommand({
+    cmd: ["/bin/sh", "-c", '[ "$ISOMUX_APP" = "a b" ]'],
+    env: { ISOMUX_APP: "a b" },
+  });
+  await expect(
+    runIconCommand({ cmd: ["/bin/sh", "-c", "exit 3"], env: {} }),
+  ).rejects.toThrow();
+});
+
+test("the icon runner kills a command that hangs past its limit", async () => {
+  const pidFile = join(mkdtempSync(join(dir, "icon-hang-")), "pid");
+  const started = Date.now();
+  await expect(
+    runIconCommand(
+      {
+        cmd: ["/bin/sh", "-c", 'echo $$ > "$PID_FILE"; exec sleep 30'],
+        env: { PID_FILE: pidFile },
+      },
+      300,
+    ),
+  ).rejects.toThrow();
+  expect(Date.now() - started).toBeLessThan(3000);
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  expect(pid).toBeGreaterThan(0);
+  expect(() => process.kill(pid, 0)).toThrow();
 });
