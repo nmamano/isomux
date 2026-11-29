@@ -627,9 +627,10 @@ export function App({ routing = true }: { routing?: boolean }) {
   // entry is ever pushed at a time, but Back can step through more than one
   // UI level: a page opened over a chat or over another page pops back to
   // what is under it first (the popstate handler re-pushes the entry), then
-  // to the office. Every "return to office" path goes through goHome(), which
-  // gets there one of two ways depending on the ref below - history.back()
-  // when we pushed the entry, and a replace when we did not.
+  // to the office. Every "return to office" path takes the entry's history
+  // step through goHome() or leaveHistoryEntry(), one of two ways depending
+  // on the ref below - history.back() when we pushed the entry, and a
+  // replace when we did not.
 
   // How the CURRENT history entry relates to us, which is what ruling 8 turns
   // on. "none": no page open, the office sits on whatever entry the load made.
@@ -799,16 +800,17 @@ export function App({ routing = true }: { routing?: boolean }) {
     setBackRoomOpen(false);
   }, [applyPage, dispatch]);
 
-  // The sidebar's Office row: every page and the chat close, and the room
-  // view of the open agent shows. A back agent returns to its back room screen, which stays deep, so the history entry
-  // stays. Anything else leaves for the office the way goHome does, but with
-  // the state reset first: from a page over a chat, the popstate handler
-  // alone would close only the top page.
-  const leaveToOffice = useCallback(() => {
+  // Everything open closes and the office shows: the state half of leaving
+  // for the office.
+  const resetToOffice = useCallback(() => {
     applyPage(null);
     dispatch({ type: "focus", agentId: null });
     dispatch({ type: "open_human_chat", chat: null });
     setBackRoomOpen(false);
+  }, [applyPage, dispatch]);
+  // The history half: the entry a deep view pushed goes, the way goHome
+  // does it (ruling 8 for an adopted entry).
+  const leaveHistoryEntry = useCallback(() => {
     if (entryRef.current === "pushed") {
       window.history.back();
       return;
@@ -816,21 +818,49 @@ export function App({ routing = true }: { routing?: boolean }) {
     if (entryRef.current === "adopted")
       window.history.replaceState({ isomux: true, page: null }, "", "/");
     entryRef.current = "none";
-  }, [applyPage, dispatch]);
+  }, []);
+  // Anything open leaves for the office the way goHome does, but with the
+  // state reset first: from a page over a chat, the popstate handler alone
+  // would close only the top page.
+  const leaveToOffice = useCallback(() => {
+    resetToOffice();
+    leaveHistoryEntry();
+  }, [resetToOffice, leaveHistoryEntry]);
+  // The one rule for leaving an agent's chat (task ea6df0ce): up to the room
+  // view the agent sits in, never to where the member came from. A back
+  // agent returns to its room's back screen; a front agent to its room's
+  // front; the receptionist to the lobby. The target comes from the agent
+  // alone, as the Back label does. The state step only: the Office row, the
+  // chat's Back, Escape and the browser's Back all come through here, each
+  // with its own history step.
+  const showAgentRoom = useCallback(
+    (agent: AgentInfo) => {
+      if (isBackSeat(agent.desk)) {
+        // The back screen stays open (focusedInBack opened it) and is deep,
+        // so the history entry stays.
+        applyPage(null);
+        dispatch({ type: "set_current_room", roomId: agent.roomId });
+        dispatch({ type: "focus", agentId: null });
+        return;
+      }
+      resetToOffice();
+      // The receptionist's room is the lobby, which is not a room.
+      if (agent.roomId === LOBBY_ROOM_ID)
+        dispatch({ type: "set_lobby_open", open: true });
+      else dispatch({ type: "set_current_room", roomId: agent.roomId });
+    },
+    [applyPage, dispatch, resetToOffice],
+  );
+  // The sidebar's Office row, the chat's Back button and Escape: every page
+  // and the chat close, and the room view of the open agent shows.
   const goOffice = useCallback(() => {
-    // The room view the open agent sits in: its room, or the lobby.
-    const roomId = focusedAgent?.roomId ?? null;
-    if (focusedInBack) {
-      applyPage(null);
-      if (roomId !== null) dispatch({ type: "set_current_room", roomId });
-      dispatch({ type: "focus", agentId: null });
+    if (!focusedAgent) {
+      leaveToOffice();
       return;
     }
-    leaveToOffice();
-    if (roomId === LOBBY_ROOM_ID)
-      dispatch({ type: "set_lobby_open", open: true });
-    else if (roomId !== null) dispatch({ type: "set_current_room", roomId });
-  }, [focusedAgent, focusedInBack, applyPage, dispatch, leaveToOffice]);
+    showAgentRoom(focusedAgent);
+    if (!isBackSeat(focusedAgent.desk)) leaveHistoryEntry();
+  }, [focusedAgent, showAgentRoom, leaveHistoryEntry, leaveToOffice]);
   // A room header's building in the sidebar (task 82997335): that room's
   // office view, or the Lobby.
   // Like the Office row from a front agent: whatever is open closes, then
@@ -974,17 +1004,14 @@ export function App({ routing = true }: { routing?: boolean }) {
     else goHome();
   }, [somethingUnderPage, closeTopPage, goHome]);
 
-  // A back agent's log sits over the back screen, the way tasks sit over a
-  // chat: closing it returns to the back screen, not the front. A page open
-  // over the log (Apps, Settings, Tasks...) closes the normal way instead.
-  const logOverBackRoom = backRoomOpen && !!focusedAgent && page === null;
   // Escape and the chat's Back button. With a page showing, Escape closes
-  // that page instead.
+  // that page instead. An agent's chat steps up to the agent's room view
+  // (showAgentRoom); a page open over the chat closes the normal way.
   const closeLog = useCallback(() => {
     if (page !== null) closePage();
-    else if (logOverBackRoom) dispatch({ type: "focus", agentId: null });
+    else if (focusedAgent) goOffice();
     else goHome();
-  }, [page, closePage, logOverBackRoom, dispatch, goHome]);
+  }, [page, closePage, focusedAgent, goOffice, goHome]);
 
   const closeTasks = useCallback(() => {
     setTaskOpenRequest(null);
@@ -1309,16 +1336,14 @@ export function App({ routing = true }: { routing?: boolean }) {
         closeTopPage();
         return;
       }
-      if (logOverBackRoom) {
-        // Back from a back agent's log steps to the back screen; the sync
-        // effect re-pushes the entry, as for tasks over a chat.
-        dispatch({ type: "focus", agentId: null });
+      if (focusedAgent) {
+        // Back from an agent's chat steps up to its room view, as the chat's
+        // Back button does. From a back agent the view stays deep, and the
+        // sync effect re-pushes the entry, as for tasks over a chat.
+        showAgentRoom(focusedAgent);
         return;
       }
-      applyPage(null);
-      dispatch({ type: "focus", agentId: null });
-      dispatch({ type: "open_human_chat", chat: null });
-      setBackRoomOpen(false);
+      resetToOffice();
     }
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -1327,7 +1352,9 @@ export function App({ routing = true }: { routing?: boolean }) {
     dispatch,
     somethingUnderPage,
     closeTopPage,
-    logOverBackRoom,
+    focusedAgent,
+    showAgentRoom,
+    resetToOffice,
     phoneDrawer,
   ]);
 
