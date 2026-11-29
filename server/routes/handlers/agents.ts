@@ -160,6 +160,8 @@ export type SpawnResult =
         | "engine_below_standard"
         | "spawn_failed";
       message: string;
+      // With SPAWN_LIMIT: seconds until the tree may spawn again.
+      retryAfterSec?: number;
     };
 export type EditResult =
   | { ok: true; agent: AgentInfo }
@@ -270,8 +272,8 @@ export interface AgentsDeps {
     grant?: AgentAccessGrant;
     username: string | undefined;
     userId: string | null;
-    // When an agent spawns: the new agent's spawn tree, checked against
-    // SPAWN_TREE_LIMIT (-> spawn_limit), and for an agent without
+    // When an agent spawns: the new agent's spawn tree, whose spawn rate
+    // is checked (-> spawn_limit), and for an agent without
     // agent:manage below full reach the spawner, whose mode and folder the
     // resolved child may not exceed (-> spawn_exceeds_agent).
     spawner?: {
@@ -720,7 +722,14 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
                       r.reason === "engine_below_standard"
                     ? 422
                     : 409;
-      return fail(status, r.reason, r.message);
+      return fail(
+        status,
+        r.reason,
+        r.message,
+        r.retryAfterSec === undefined
+          ? undefined
+          : { retryAfterSec: r.retryAfterSec },
+      );
     },
 
     "agents.revive": async (ctx) => {

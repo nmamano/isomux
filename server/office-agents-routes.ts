@@ -36,6 +36,11 @@ import type { createAccessPolicy } from "./office-access-policy.ts";
 import { agentManager } from "./office-managers.ts";
 import type { createOfficeOnboarding } from "./office-onboarding.ts";
 import { saveRecentCwd } from "./persistence.ts";
+import {
+  SPAWN_LIMIT,
+  createSpawnRateWindow,
+  spawnRateMessage,
+} from "./spawn-agent-limits.ts";
 import { renderReceptionistProfile } from "./receptionist-profile.ts";
 import type { RouteHandler } from "./routes/executor.ts";
 import { agentsHandlers } from "./routes/handlers/agents.ts";
@@ -97,6 +102,8 @@ export function createAgentsRoutes(
     sharesRoomWithMember,
     webhookTargetsAgent,
   } = deps;
+  // The spawn rate of each spawn tree in this office.
+  const spawnRate = createSpawnRateWindow();
   // A manager's private parts of a prompt, for this caller (hidesManagerData).
   // agent.userId first: the prompt keys member memory on it.
   const hidesManagerFrom = (
@@ -300,8 +307,24 @@ export function createAgentsRoutes(
         const refusal = await spawnRefusal(input, input.spawner, modelFamily);
         if (refusal) return refusal;
       }
-      saveRecentCwd(input.cwd);
+      // No await between the take and the spawn: parallel spawns of one tree
+      // each see the slots the others took. A spawn that makes no agent
+      // gives its slot back.
+      const slot = input.spawner
+        ? spawnRate.take(input.spawner.spawnRootAgentId)
+        : null;
+      if (slot && !slot.ok) {
+        const retryAfterSec = Math.ceil(slot.waitMs / 1000);
+        return {
+          ok: false,
+          reason: SPAWN_LIMIT,
+          message: spawnRateMessage(retryAfterSec),
+          retryAfterSec,
+        };
+      }
+      let made = false;
       try {
+        saveRecentCwd(input.cwd);
         const spawned = await agentManager.spawn(
           input.name,
           input.cwd,
@@ -345,6 +368,7 @@ export function createAgentsRoutes(
           },
         );
         if (spawned) {
+          made = true;
           notePromptContent(spawned.customInstructions);
           return { ok: true, agent: spawned };
         }
@@ -398,6 +422,8 @@ export function createAgentsRoutes(
           reason: "spawn_failed",
           message: errMessage(err, "Spawn failed"),
         };
+      } finally {
+        if (slot && !made) slot.release();
       }
     },
     revive: async (agentId, roomId, desk) => {

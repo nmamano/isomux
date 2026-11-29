@@ -81,8 +81,6 @@ import {
 import { webhookToWire } from "./routes/handlers/webhooks.ts";
 import {
   SPAWN_EXCEEDS_AGENT,
-  SPAWN_LIMIT,
-  SPAWN_TREE_LIMIT,
   spawnExceedsAgentFor,
   type SpawnLimitAgent,
 } from "./spawn-agent-limits.ts";
@@ -145,9 +143,9 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     liveEmit("users_admin_list", { users: all });
   }
 
-  // The refusal of an agent's spawn: its tree is full, or the child, with the
-  // mode and sandbox the core will resolve, reaches more than its limited
-  // spawner. Else null.
+  // The refusal of an agent's spawn: the child, with the mode and sandbox the
+  // core will resolve, reaches more than its limited spawner. Else null. The
+  // spawn rate of the tree is checked after it, in the spawn route.
   async function spawnRefusal(
     input: {
       agentType?: AgentInfo["agentType"];
@@ -156,22 +154,13 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       cwd: string;
       userId: string | null;
     },
-    spawner: { spawnRootAgentId: string; limits?: SpawnLimitAgent },
+    spawner: { limits?: SpawnLimitAgent },
     modelFamily: string | undefined,
   ): Promise<{
     ok: false;
-    reason: "spawn_limit" | "spawn_exceeds_agent";
+    reason: "spawn_exceeds_agent";
     message: string;
   } | null> {
-    const inTree = agentManager
-      .getAllAgents()
-      .filter((a) => a.spawnRootAgentId === spawner.spawnRootAgentId).length;
-    if (inTree >= SPAWN_TREE_LIMIT)
-      return {
-        ok: false,
-        reason: SPAWN_LIMIT,
-        message: `One spawn tree holds at most ${SPAWN_TREE_LIMIT} live agents. Kill the agents it no longer needs.`,
-      };
     if (!spawner.limits) return null;
     const agentType = input.agentType ?? "claude";
     const resolved = resolveAgentEngineSettings(

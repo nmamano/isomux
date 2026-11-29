@@ -926,7 +926,7 @@ export interface AgentInfo {
   // Persisted.
   spawnedByAgentId?: string;
   // The first agent of the spawn tree this agent belongs to: the spawner's
-  // root, or the spawner itself. The spawn limit counts live agents per root.
+  // root, or the spawner itself. The spawn rate limit counts spawns per root.
   // Persisted.
   spawnRootAgentId?: string;
   // Privileged agents carry their spawning user's room-scoped operator

@@ -16,7 +16,7 @@
 // Seam: startTestServer() - real auth + the /api executor. Zero LLM (the
 // FakeBackend auto-completes), so spawn/kill/move are deterministic.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
@@ -30,6 +30,10 @@ import {
   loadRecentCwds,
 } from "../persistence.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
+import {
+  SPAWN_RATE_LIMIT,
+  SPAWN_RATE_WINDOW_MS,
+} from "../spawn-agent-limits.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import { DESK_COUNT, isBackSeat } from "../../shared/desks.ts";
 import { CODEX_MODELS, FAMILY_TO_MODEL } from "../../shared/types.ts";
@@ -1999,7 +2003,8 @@ describe("agents.spawn REST: the room's working folder", () => {
 // ORDINARY agent (no agent:manage) spawns into rooms its manager can access,
 // the child has the same manager and is never privileged, and the child
 // reaches no more than its spawner, in mode and in folder. It kills only the
-// agents it spawned itself, and one spawn tree holds at most 50 live agents.
+// agents it spawned itself, and one spawn tree spawns at most SPAWN_RATE_LIMIT
+// agents per SPAWN_RATE_WINDOW_MS (task 471410a2).
 describe("agents.spawn REST: an ordinary agent spawns (task eb98cff1)", () => {
   type Engine = "claude" | "codex" | "opencode";
   type CodexSandboxArg = "read-only" | "workspace-write" | "danger-full-access";
@@ -2013,8 +2018,9 @@ describe("agents.spawn REST: an ordinary agent spawns (task eb98cff1)", () => {
     engine: Engine,
     mode: AgentPermissionMode,
     sandbox?: CodexSandboxArg,
+    opts?: Parameters<typeof startTestServer>[0],
   ) {
-    const srv = await startTestServer();
+    const srv = await startTestServer(opts);
     server = srv;
     const owner = await srv.seedOwner("Morgan");
     const ownerRecord = getUserByName(owner.username);
@@ -2489,49 +2495,125 @@ describe("agents.spawn REST: an ordinary agent spawns (task eb98cff1)", () => {
     ]);
   });
 
-  it("limit: one spawn tree holds at most 50 live agents; a kill frees a place", async () => {
-    const { srv, owner, r1, spawn, spawner, peer } = await ordinarySetup(
-      "claude",
-      "bypassPermissions",
+  // Task 471410a2: the limit is a spawn rate per tree, not a live count, so
+  // idle agents never block a spawn. The clock is set by hand (bun's
+  // setSystemTime moves Date.now, which the window reads).
+  it("limit: a spawn tree spawns at most SPAWN_RATE_LIMIT agents per sliding window; live agents do not count", async () => {
+    const T0 = Date.parse("2026-11-29T10:00:00Z");
+    const at = (ms: number) => setSystemTime(new Date(T0 + ms));
+    try {
+      at(0);
+      const { srv, owner, r1, spawn, spawner, peer } = await ordinarySetup(
+        "claude",
+        "bypassPermissions",
+      );
+      const rootBearer = getAgentTokenRaw(spawner.id)!;
+      const half = SPAWN_RATE_LIMIT / 2;
+      const window = SPAWN_RATE_WINDOW_MS;
+      const ok = async (n: number, as: string) => {
+        const ids: string[] = [];
+        for (let i = 0; i < n; i++) ids.push(childOf(await spawn({}, as)).id);
+        return ids;
+      };
+      const refused = async (as: string) => {
+        const res = await spawn({}, as);
+        const error = (res.body as { error?: { retryAfterSec?: unknown } })
+          .error;
+        return [res.status, errCode(res.body), error?.retryAfterSec];
+      };
+
+      // T0: one child of the root, and the rest of a half window under it.
+      const kid = childOf(await spawn({}, rootBearer));
+      const kidBearer = getAgentTokenRaw(kid.id)!;
+      const grandIds = await ok(half - 1, kidBearer);
+      // A spawn that fails after the check (a taken name) spends no slot.
+      for (let i = 0; i < 3; i++) {
+        // Child1 is the kid: the first name the spawn helper gave.
+        const dup = await spawn({ name: "Child1" }, kidBearer);
+        expect([dup.status, errCode(dup.body)]).toEqual([409, "name_taken"]);
+      }
+
+      // T0 + half a window: the second half fits, then the tree is full,
+      // from the root and from the child alike, until the T0 spawns leave.
+      at(window / 2);
+      await ok(SPAWN_RATE_LIMIT - half, kidBearer);
+      const full = [429, "spawn_limit", window / 2 / 1000];
+      expect(await refused(rootBearer)).toEqual(full);
+      expect(await refused(kidBearer)).toEqual(full);
+      // A kill frees no slot.
+      const killed = await req(srv, "DELETE", `/api/agents/${grandIds[0]}`, {
+        bearer: kidBearer,
+      });
+      expect(killed.status).toBe(204);
+      expect(await refused(rootBearer)).toEqual(full);
+
+      // Another tree, and a member, are not limited by this one.
+      const other = await peer("Other");
+      expect((await spawn({}, getAgentTokenRaw(other.id)!)).status).toBe(201);
+      const byMember = await req(srv, "POST", "/api/agents", {
+        rawSessionId: owner.rawSessionId,
+        body: { name: "ByMember", roomId: r1, cwd: srv.workDir },
+      });
+      expect(byMember.status).toBe(201);
+
+      // A retry after exactly retryAfterSec goes. The window slides: only
+      // the T0 half left it, so the next half fits and then it is full.
+      at(window);
+      await ok(half, kidBearer);
+      expect(await refused(kidBearer)).toEqual([
+        429,
+        "spawn_limit",
+        window / 2 / 1000,
+      ]);
+
+      at(window + window / 2);
+      await ok(SPAWN_RATE_LIMIT - half, rootBearer);
+      // The enabling condition: the tree holds more live agents than the
+      // old cap of 50, most of them idle, and still spawned.
+      const inTree = srv.agentManager
+        .getAllAgents()
+        .filter((a) => a.spawnRootAgentId === spawner.id).length;
+      expect(inTree).toBe(2 * SPAWN_RATE_LIMIT - 1);
+      expect(inTree).toBeGreaterThan(50);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it("limit: parallel spawns of one tree cannot pass the rate together", async () => {
+    // A Codex child with no model waits on model discovery, here a real
+    // timer, so the 40 requests overlap: a rate check and a record split by
+    // an await would let all of them through. Every step of a Claude spawn
+    // runs within one task in this harness, where no request overlaps.
+    let discoveries = 0;
+    const { spawn, spawner } = await ordinarySetup(
+      "codex",
+      "never",
+      "danger-full-access",
+      {
+        startServer: {
+          listCodexModels: () => {
+            discoveries++;
+            return new Promise((resolve) => setTimeout(() => resolve([]), 5));
+          },
+        },
+      },
     );
     const rootBearer = getAgentTokenRaw(spawner.id)!;
-    // One child, and 49 under it: the tree of the root holds 50.
-    const kid = childOf(await spawn({}));
-    const kidBearer = getAgentTokenRaw(kid.id)!;
-    const grandIds: string[] = [];
-    for (let i = 0; i < 49; i++) {
-      const res = await spawn({}, kidBearer);
-      expect(res.status).toBe(201);
-      grandIds.push(childOf(res).id);
-    }
-    const codes = async () => {
-      const a = await spawn({}, rootBearer);
-      const b = await spawn({}, kidBearer);
-      return [
-        [a.status, errCode(a.body)],
-        [b.status, errCode(b.body)],
-      ];
-    };
-    const full = [
-      [429, "spawn_limit"],
-      [429, "spawn_limit"],
-    ];
-    expect(await codes()).toEqual(full);
-
-    // Another tree, and a member, are not limited by this one.
-    const other = await peer("Other");
-    expect((await spawn({}, getAgentTokenRaw(other.id)!)).status).toBe(201);
-    const byMember = await req(srv, "POST", "/api/agents", {
-      rawSessionId: owner.rawSessionId,
-      body: { name: "ByMember", roomId: r1, cwd: srv.workDir },
-    });
-    expect(byMember.status).toBe(201);
-
-    const freed = await req(srv, "DELETE", `/api/agents/${grandIds[0]}`, {
-      bearer: kidBearer,
-    });
-    expect(freed.status).toBe(204);
-    expect((await spawn({}, rootBearer)).status).toBe(201);
-    expect(await codes()).toEqual(full);
+    const extra = 10;
+    const results = await Promise.all(
+      Array.from({ length: SPAWN_RATE_LIMIT + extra }, () =>
+        spawn({ agentType: "codex" }, rootBearer),
+      ),
+    );
+    // The enabling condition: every request waited on discovery.
+    expect(discoveries).toBe(SPAWN_RATE_LIMIT + extra);
+    const tally = (status: number, code: string | undefined) =>
+      results.filter((r) => r.status === status && errCode(r.body) === code)
+        .length;
+    expect([tally(201, undefined), tally(429, "spawn_limit")]).toEqual([
+      SPAWN_RATE_LIMIT,
+      extra,
+    ]);
   });
 });

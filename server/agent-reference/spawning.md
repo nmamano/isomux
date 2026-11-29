@@ -12,7 +12,7 @@ With no `permissionMode`, the new agent gets its engine's mode that never asks: 
 
 If you are not privileged and do not have full permissions (`bypassPermissions`, or Codex `never` with `danger-full-access`), the agent you spawn cannot have more permissions than you. Of your engine, it takes your mode and sandbox or stricter ones, and no `permissionMode` gives it yours. Another engine takes only its strictest mode, and you must name it: `default` for Claude and OpenCode, `untrusted` with `codexSandbox: "read-only"` for Codex. Its `cwd` must be your working folder or a folder inside it. Otherwise you get 403 `spawn_exceeds_agent`.
 
-One spawn tree, the agents you spawn, the agents they spawn and so on, holds at most 50 live agents. The next spawn returns 429 `spawn_limit`.
+One spawn tree, the agents you spawn, the agents they spawn and so on, spawns at most 30 agents in any 10 minutes. The next spawn returns 429 `spawn_limit` with `retryAfterSec`, the seconds until you can spawn again. It counts spawns, not live agents.
 
 You can keep a worker you spawned for later work. Kill an agent you spawned with `DELETE /api/agents/:id`. Kill moves it to the killed list. Only a privileged agent kills other agents.
 
@@ -20,4 +20,4 @@ Safe example: `GET /agents`, to see that the name you pick is free.
 
 ## Route contract
 
-`POST /api/agents` returns 201 `{agent}`. `DELETE /api/agents/:id` returns 204. A room your manager cannot access, an agent you did not spawn, or `spawn_exceeds_agent` returns 403; a full spawn tree returns 429 `spawn_limit`. An invalid body returns 400/422 (also 422 `folder_not_allowed` or `engine_below_standard` below Standard); a taken name, a full room (`no_free_desk`) or a full back room (`back_room_full`) returns 409. The models route returns 200 `{models:[{id,label,isDefault?,supportedEfforts,defaultEffort?}]}`, or `{models:[],error,authError}` when the engine cannot list them (`authError` true: a sign-in problem); a `cwd` outside the folders you may spawn in returns 403 `spawn_exceeds_agent`.
+`POST /api/agents` returns 201 `{agent}`. `DELETE /api/agents/:id` returns 204. A room your manager cannot access, an agent you did not spawn, or `spawn_exceeds_agent` returns 403; a spawn tree past its spawn rate returns 429 `spawn_limit` with `retryAfterSec`. An invalid body returns 400/422 (also 422 `folder_not_allowed` or `engine_below_standard` below Standard); a taken name, a full room (`no_free_desk`) or a full back room (`back_room_full`) returns 409. The models route returns 200 `{models:[{id,label,isDefault?,supportedEfforts,defaultEffort?}]}`, or `{models:[],error,authError}` when the engine cannot list them (`authError` true: a sign-in problem); a `cwd` outside the folders you may spawn in returns 403 `spawn_exceeds_agent`.
