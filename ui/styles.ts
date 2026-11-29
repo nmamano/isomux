@@ -172,6 +172,17 @@ ${emitThemesCss()}
   .task-id-chip::after { content: attr(data-task-label); white-space: pre; }
   .task-id-chip:hover { background: var(--bg-hover); }
   .task-id-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* The back room strip's link to the front (BackRoomStrip.tsx). */
+  .back-room-front-link {
+    display: inline-flex; align-items: center; gap: 5px; vertical-align: middle;
+    padding: 2px 8px 2px 6px; border: 1px solid var(--border-medium);
+    border-radius: 6px; background: var(--btn-surface); color: var(--text-primary);
+    font: inherit; font-weight: 600; line-height: 1.4; cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .back-room-front-link svg { width: 13px; height: 13px; color: var(--text-dim); }
+  .back-room-front-link:hover { background: var(--bg-hover); border-color: var(--border-light); }
+  .back-room-front-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .md-content blockquote {
     border-left: 3px solid var(--border-light); margin: 8px 0; padding: 4px 12px; color: var(--text-dim);
   }

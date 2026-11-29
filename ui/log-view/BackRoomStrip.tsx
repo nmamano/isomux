@@ -1,13 +1,14 @@
 // The strip under a back agent's log header (tasks 5b503e32, 4f70fda4): it
 // says that the agent works in the back room, with a link to the front of
-// its room. It points the way; the composer stays open.
+// its room. It points the way; the composer stays open. The link is a small
+// button like the header's (task 20084087), not a web link.
 
 import type { AgentInfo, RoomWire } from "../../shared/types.ts";
 import { isBackSeat } from "../../shared/desks.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { Data } from "../components/Data.tsx";
-import { SettingsLink } from "../components/access-shared.tsx";
+import { DoorIcon } from "../components/NavIcons.tsx";
 
 export function BackRoomStrip({
   agent,
@@ -38,7 +39,19 @@ export function BackRoomStrip({
       <span {...noTranslate()}>
         {rich("logView.backRoomStrip", {
           room: <Data>{room}</Data>,
-          front: (chunk) => <SettingsLink label={chunk} onGo={onGoFront} />,
+          front: (chunk) =>
+            onGoFront ? (
+              <button
+                type="button"
+                className="back-room-front-link"
+                onClick={onGoFront}
+              >
+                {DoorIcon}
+                {chunk}
+              </button>
+            ) : (
+              <strong>{chunk}</strong>
+            ),
         })}
       </span>
     </div>
