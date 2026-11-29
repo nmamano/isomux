@@ -5027,6 +5027,13 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.confirmEmail.doneHeading": "Email confirmed",
   "preAuth.confirmEmail.done":
     "{address} is now the sign-in email of {member}.",
+  "preAuth.confirmEmail.title": "confirm email",
+  "preAuth.confirmLinkError.expired": "Confirmation link expired",
+  "preAuth.confirmLinkError.consumed": "Confirmation link already used",
+  "preAuth.confirmLinkError.notFound": "Confirmation link no longer valid",
+  "preAuth.confirmEmail.conflictHeading": "This link is for a different member",
+  "preAuth.confirmEmail.conflictBody":
+    "You are signed in as {current}. Open this link in a browser signed in as {invitee}.",
   "preAuth.inviteRenewal.heading": "Request sent",
   "preAuth.inviteRenewal.sent":
     "The owner got your request. When they re-enable the invite, open the same link again.",

@@ -626,6 +626,8 @@ export function peekInvite(rawToken: string):
       // back to the wall. Only this flag, never the kind, so nothing else
       // branches on a peek error by kind.
       emailLink?: true;
+      // Any error of a confirm row: its page never says invite.
+      confirmLink?: true;
     } {
   ensureLoaded();
   if (!rawToken) return { error: "not_found" };
@@ -634,17 +636,22 @@ export function peekInvite(rawToken: string):
   if (!invite) return { error: "not_found" };
   if (!safeHashEq(invite.tokenHash, hash)) return { error: "not_found" };
   const emailFlag = invite.kind === "email" ? { emailLink: true as const } : {};
-  if (invite.consumed) return { error: "consumed", ...emailFlag };
-  if (invite.expiresAt < Date.now()) return { error: "expired", ...emailFlag };
+  const confirmFlag =
+    invite.kind === "confirm" ? { confirmLink: true as const } : {};
+  if (invite.consumed)
+    return { error: "consumed", ...emailFlag, ...confirmFlag };
+  if (invite.expiresAt < Date.now())
+    return { error: "expired", ...emailFlag, ...confirmFlag };
   // Render the same stale-invite error the accept path would. peekInvite
   // doesn't take the mutex; acceptInvite is the authoritative gate. This
   // check is for UX, not safety.
   if (invite.bootstrap && hasOwner()) return { error: "owner_exists" };
   const target = inviteTarget(invite);
-  if (target === "gone") return { error: "not_found" };
+  if (target === "gone") return { error: "not_found", ...confirmFlag };
   const confirm = invite.kind === "confirm" ? confirmAddressOf(invite) : null;
-  if (invite.kind === "confirm" && !confirm) return { error: "not_found" };
-  if (!addressStillHeld(invite)) return { error: "not_found" };
+  if (invite.kind === "confirm" && !confirm)
+    return { error: "not_found", ...confirmFlag };
+  if (!addressStillHeld(invite)) return { error: "not_found", ...confirmFlag };
   if (invite.kind === "email" && !emailLinkUsable(invite, target))
     return { error: "not_found" };
   return {

@@ -5139,6 +5139,14 @@ Cosas que puedes hacer por él:
   "preAuth.confirmEmail.doneHeading": "Correo confirmado",
   "preAuth.confirmEmail.done":
     "{address} ya es el correo de inicio de sesión de {member}.",
+  "preAuth.confirmEmail.title": "confirmar el correo",
+  "preAuth.confirmLinkError.expired": "Enlace de confirmación caducado",
+  "preAuth.confirmLinkError.consumed": "Enlace de confirmación ya usado",
+  "preAuth.confirmLinkError.notFound":
+    "El enlace de confirmación ya no es válido",
+  "preAuth.confirmEmail.conflictHeading": "Este enlace es para otro miembro",
+  "preAuth.confirmEmail.conflictBody":
+    "Has iniciado sesión como {current}. Abre este enlace en un navegador con la sesión de {invitee} iniciada.",
   "preAuth.inviteRenewal.heading": "Solicitud enviada",
   "preAuth.inviteRenewal.sent":
     "El propietario ha recibido tu solicitud. Cuando vuelva a activar la invitación, abre el mismo enlace otra vez.",

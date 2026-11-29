@@ -442,7 +442,7 @@ describe("member email: the confirm link", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(listActiveSessionsForUserId(piaId).length).toBe(before);
     expect(getMemberEmail(piaId)?.confirmedAt).toEqual(expect.any(Number));
-    expect(peekInvite(token)).toEqual({ error: "consumed" });
+    expect(peekInvite(token)).toEqual({ error: "consumed", confirmLink: true });
     expect(
       (await readEmail(srv, owner.rawSessionId, "Pia")).body,
     ).toMatchObject({ email: "pia@example.com", confirmed: true });
@@ -454,7 +454,10 @@ describe("member email: the confirm link", () => {
     const moved = setMemberEmail(piaId, "pia@other.example");
     expect(moved.ok).toBe(true);
     // The page does not offer it either (it would name the new address).
-    expect(peekInvite(token)).toEqual({ error: "not_found" });
+    expect(peekInvite(token)).toEqual({
+      error: "not_found",
+      confirmLink: true,
+    });
     expect(await confirmEmailInvite(token, piaId)).toEqual({
       ok: false,
       error: "address_changed",

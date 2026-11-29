@@ -511,13 +511,7 @@ export function handleInvitePeek(
       const signedIn = redirectConsumedVisitorIfSignedIn(req);
       if (signedIn) return signedIn;
     }
-    return renderInviteError(
-      i18n,
-      peek.error,
-      officeName,
-      token,
-      peek.emailLink,
-    );
+    return renderInviteError(i18n, peek.error, officeName, token, peek);
   }
   if (peek.confirm)
     return renderConfirmEmailPage(i18n, req, token, peek, officeName);
@@ -685,7 +679,7 @@ export async function handleAccept(
       result.error,
       officeName,
       token,
-      "error" in peek ? peek.emailLink : undefined,
+      "error" in peek ? peek : undefined,
     );
   }
   const acceptedUser = getUserByName(result.username);
@@ -752,7 +746,7 @@ function renderConfirmEmailPage(
   const address = peek.confirm?.address ?? "";
   const viewer = sessionUserOf(req);
   if (viewer && viewer.username !== member)
-    return renderInviteIdentityConflict(
+    return renderConfirmLinkConflict(
       i18n,
       { current: viewer.username, invitee: member },
       officeName,
@@ -766,7 +760,7 @@ function renderConfirmEmailPage(
   return htmlResponse(
     baseHtml(
       i18n.language,
-      authPageTitle(officeName, t("common.titleInvite")),
+      authPageTitle(officeName, t("preAuth.confirmEmail.title")),
       `
       <div class="login-bg" aria-hidden="true"></div>
       <main class="card">
@@ -805,7 +799,7 @@ async function handleConfirmEmailAccept(
     return htmlResponse(
       baseHtml(
         i18n.language,
-        authPageTitle(officeName, t("common.titleInvite")),
+        authPageTitle(officeName, t("preAuth.confirmEmail.title")),
         `
         <div class="login-bg" aria-hidden="true"></div>
         <main class="card">
@@ -821,10 +815,64 @@ async function handleConfirmEmailAccept(
   }
   if (result.error === "not_signed_in" || result.error === "wrong_member")
     return renderConfirmEmailPage(i18n, req, token, peek, officeName);
-  return renderInviteError(
+  return renderConfirmLinkError(
     i18n,
-    result.error === "address_changed" ? "not_found" : result.error,
+    result.error === "expired" || result.error === "consumed"
+      ? result.error
+      : "not_found",
     officeName,
+  );
+}
+
+// A confirm link opened in a browser signed in as another member: the
+// sign-in page's look, never the invite's wording.
+function renderConfirmLinkConflict(
+  i18n: Translator,
+  conflict: { current: string; invitee: string },
+  officeName: string | null,
+): Response {
+  const { t } = i18n;
+  return htmlResponse(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("preAuth.confirmEmail.title")),
+      signInCardHtml(`<h1>${escapeHtml(t("preAuth.confirmEmail.conflictHeading"))}</h1>
+      <p>${t("preAuth.confirmEmail.conflictBody", {
+        current: escapeHtml(conflict.current),
+        invitee: escapeHtml(conflict.invitee),
+      })}</p>
+      <p><a href="/">${escapeHtml(t("common.returnToOffice"))}</a></p>`),
+      undefined,
+      PREAUTH_EXTRA_CSS,
+    ),
+    409,
+  );
+}
+
+// A confirm link that can no longer confirm: the sign-in page's look, the
+// reason, and the way back to the office. Never renewable.
+function renderConfirmLinkError(
+  i18n: Translator,
+  kind: "expired" | "consumed" | "not_found",
+  officeName: string | null,
+): Response {
+  const { t } = i18n;
+  const heading =
+    kind === "expired"
+      ? t("preAuth.confirmLinkError.expired")
+      : kind === "consumed"
+        ? t("preAuth.confirmLinkError.consumed")
+        : t("preAuth.confirmLinkError.notFound");
+  return htmlResponse(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("preAuth.confirmEmail.title")),
+      signInCardHtml(`<h1>${escapeHtml(heading)}</h1>
+      <p><a href="/">${escapeHtml(t("common.returnToOffice"))}</a></p>`),
+      undefined,
+      PREAUTH_EXTRA_CSS,
+    ),
+    410,
   );
 }
 
@@ -1541,6 +1589,13 @@ const PREAUTH_EXTRA_CSS = `
     margin: 0 0 12px;
     font-size: 1.75rem;
   }
+  /* Links in the card's text colour, not the browser's blue. */
+  .card a {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
   .muted {
     color: #6a5530;
     font-size: 0.9em;
@@ -1791,12 +1846,19 @@ function renderInviteError(
   kind: string,
   officeName: string | null,
   token?: string,
-  // A link from the wall's email field: its own page, in the sign-in page's
-  // look, that points back to the wall.
-  emailLink?: boolean,
+  // The peek's flags. A link from the wall's email field: its own page, in
+  // the sign-in page's look, that points back to the wall. A confirm link:
+  // its own page, never the invite's.
+  link?: { emailLink?: true; confirmLink?: true },
 ): Response {
-  if (emailLink && (kind === "expired" || kind === "consumed"))
+  if (link?.emailLink && (kind === "expired" || kind === "consumed"))
     return renderEmailLinkError(i18n, kind, officeName);
+  if (link?.confirmLink)
+    return renderConfirmLinkError(
+      i18n,
+      kind === "expired" || kind === "consumed" ? kind : "not_found",
+      officeName,
+    );
   const { t } = i18n;
   const key = Object.prototype.hasOwnProperty.call(INVITE_ERROR_KEYS, kind)
     ? INVITE_ERROR_KEYS[kind as keyof typeof INVITE_ERROR_KEYS]

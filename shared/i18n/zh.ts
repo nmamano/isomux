@@ -4569,6 +4569,13 @@ export const zh: Catalog = {
     "请先在此浏览器中以 {member} 身份登录，然后再次打开此链接。",
   "preAuth.confirmEmail.doneHeading": "邮箱已确认",
   "preAuth.confirmEmail.done": "{address} 现在是 {member} 的登录邮箱。",
+  "preAuth.confirmEmail.title": "确认邮箱",
+  "preAuth.confirmLinkError.expired": "确认链接已过期",
+  "preAuth.confirmLinkError.consumed": "确认链接已被使用",
+  "preAuth.confirmLinkError.notFound": "确认链接已失效",
+  "preAuth.confirmEmail.conflictHeading": "此链接属于其他成员",
+  "preAuth.confirmEmail.conflictBody":
+    "当前以 {current} 身份登录。请在已登录 {invitee} 的浏览器中打开此链接。",
   "preAuth.inviteRenewal.heading": "请求已发送",
   "preAuth.inviteRenewal.sent":
     "所有者已收到你的请求。所有者重新启用邀请后，请再次打开同一链接。",

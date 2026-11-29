@@ -5143,6 +5143,14 @@ Coses que pots fer per ell:
   "preAuth.confirmEmail.doneHeading": "Correu confirmat",
   "preAuth.confirmEmail.done":
     "{address} ja és el correu d'inici de sessió de {member}.",
+  "preAuth.confirmEmail.title": "confirmar el correu",
+  "preAuth.confirmLinkError.expired": "Enllaç de confirmació caducat",
+  "preAuth.confirmLinkError.consumed": "Enllaç de confirmació ja utilitzat",
+  "preAuth.confirmLinkError.notFound": "L'enllaç de confirmació ja no és vàlid",
+  "preAuth.confirmEmail.conflictHeading":
+    "Aquest enllaç és per a un altre membre",
+  "preAuth.confirmEmail.conflictBody":
+    "Has iniciat la sessió com a {current}. Obre aquest enllaç en un navegador amb la sessió de {invitee} iniciada.",
   "preAuth.inviteRenewal.heading": "Sol·licitud enviada",
   "preAuth.inviteRenewal.sent":
     "El propietari ha rebut la teva sol·licitud. Quan torni a activar la invitació, obre el mateix enllaç un altre cop.",
