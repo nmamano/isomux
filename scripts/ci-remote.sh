@@ -24,6 +24,12 @@
 # Each run tees its output to a log under ${TMPDIR:-/tmp} and prints the path
 # first. A green run deletes its log; a red run keeps it.
 #
+# Each CI run (not --gate) also appends one JSON line to the clone's CI run
+# history, <git common dir>/isomux-ci-history.jsonl, through the
+# scripts/ci-history.ts next to this file: the sha, start, wall time, where
+# it ran, the verdict and cause, and ci.ts's per-stage record. Lines older
+# than 60 days are pruned. `bun scripts/ci-history.ts report` sums it up.
+#
 # --gate runs `bun run typecheck` and, when there are tests to run, `bun run
 # build:ui` and `bun test` on them, for the committed HEAD of this checkout,
 # on the same remote. The tests are the ones scripts/gate-tests.ts selects
@@ -91,17 +97,53 @@ NULL_SHA=0000000000000000000000000000000000000000
 # --- local half ------------------------------------------------------------
 
 run_here() {
-  local log=$1 status
+  local log=$1 status from
   echo "→ bun run ci (the exact GitHub gate)"
   echo "  full output: $log"
+  from=$(wc -c 2>/dev/null <"$log" || echo 0)
   bun run ci 2>&1 | tee -a "$log"
   status=${PIPESTATUS[0]}
+  record_run "$log" "$from" here "$status" "$(tests_exactly "$REC_SHA")"
   if [[ $status -eq 0 ]]; then
     rm -f -- "$log"
   else
     echo "✗ bun run ci failed (exit $status). Full output: $log"
   fi
   return "$status"
+}
+
+# The CI run history (scripts/ci-history.ts): what record_run needs besides
+# its arguments. REC_ENTRY is set once per invocation; one_commit and the
+# no-target run set the rest.
+REC_ENTRY=ci:remote
+REC_SHA=""
+REC_T0=0
+REC_RETRIES=()
+
+# 1 when the checkout runs exactly <sha>: HEAD is <sha> and no tracked file
+# differs from it. A run here tests the working tree, not the commit.
+tests_exactly() {
+  [[ $(git rev-parse --verify --quiet HEAD 2>/dev/null) == "$1" ]] &&
+    git diff --quiet "$1" -- 2>/dev/null && echo 1 || echo 0
+}
+
+# Appends one line to the CI run history: the log from byte <from> on is
+# the final attempt. Best effort: a failure prints one line on stderr and
+# never changes the run's exit code or stdout. The writer is the one next to
+# this script, so the two always match.
+record_run() {
+  local log=$1 from=$2 host=$3 status=$4 exact=$5 writer retry out
+  writer="$(dirname "${BASH_SOURCE[0]}")/ci-history.ts"
+  local args=(append --sha "$REC_SHA" --entry "$REC_ENTRY" --host "$host"
+    --start "$REC_T0" --exit "$status" --log "$log" --from "$from" --exact "$exact")
+  for retry in ${REC_RETRIES[@]+"${REC_RETRIES[@]}"}; do args+=(--retry "$retry"); done
+  if [[ ! -f $writer ]]; then
+    echo "! CI history not written: $writer is missing" >&2
+    return 0
+  fi
+  out=$(bun "$writer" "${args[@]}" 2>&1) ||
+    echo "! CI history not written: $(last_line "$out")" >&2
+  return 0
 }
 
 # Sends one commit to the remote's bare repo as <ref>. Transport output goes
@@ -184,10 +226,16 @@ one_commit() {
   }
   id=$(new_id)
   log="${TMPDIR:-/tmp}/isomux-ci-$id.log"
+  REC_SHA=$sha
+  REC_T0=$(date +%s)
+  REC_RETRIES=()
   while :; do
     start=$(wc -c 2>/dev/null <"$log" || echo 0)
     run_remote "$sha" "$log" "$id"
     status=$?
+    case $status in
+      0 | 1) record_run "$log" "$start" "$TARGET" "$status" 1 ;;
+    esac
     case $status in
       0)
         rm -f -- "$log"
@@ -200,6 +248,7 @@ one_commit() {
         ;;
     esac
     cause=$(attempt_cause "$status" "$(tail -c +$((start + 1)) "$log" 2>/dev/null)")
+    REC_RETRIES+=("$cause")
     # The window counts from the first failure, which can come late in a run.
     [[ -n $deadline ]] || deadline=$((SECONDS + CI_RETRY_FOR))
     ((SECONDS + CI_RETRY_EVERY <= deadline)) || break
@@ -399,6 +448,7 @@ local_main() {
     gate_main "$@"
     return
   fi
+  [[ ${1:-} == --pre-push ]] && REC_ENTRY=pre-push
   TARGET=$(git config --get isomux.ciRemote)
   if [[ -z $TARGET ]]; then
     # uname by PATH, so a test can stub it.
@@ -406,6 +456,8 @@ local_main() {
       echo "→ Skipped the full CI gate: it passes only on Linux, and GitHub runs it on your pull request. Checks to run by hand: CONTRIBUTING.md"
       return 0
     fi
+    REC_SHA=$(git rev-parse --verify --quiet HEAD) || REC_SHA=$NULL_SHA
+    REC_T0=$(date +%s)
     run_here "${TMPDIR:-/tmp}/isomux-pre-push-$(date +%Y%m%dT%H%M%S).log"
     return
   fi

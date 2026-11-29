@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { heapEnv, heapLines, readHeapReport, rssLines } from "./heap-report";
 import { stallLines } from "./test-shards";
 
-type StageName =
+export type StageName =
   | "format:check"
   | "lint"
   | "tsc"
@@ -26,7 +26,7 @@ type StageName =
   | "install smoke"
   | "audit";
 
-type StageResult = {
+export type StageResult = {
   name: StageName;
   log: string;
   seconds: number;
@@ -330,6 +330,61 @@ export async function runStage(
   };
 }
 
+/** The prefix of the one stdout line that carries a run's CiRecord. */
+export const CI_RECORD_PREFIX = "ci record: ";
+
+/** One CI run's stage data, printed as the last stdout line of main(). */
+export type CiRecord = {
+  total: number;
+  stages: {
+    name: StageName;
+    status: StageResult["status"];
+    seconds: number;
+    exit?: number;
+    reason?: string;
+  }[];
+  failed: StageName[];
+  cases: string[];
+  interrupted?: string;
+};
+
+/**
+ * The failing test names in a bun test log: the "(fail) " lines without the
+ * prefix and the trailing duration, deduplicated, at most 10.
+ */
+export function failedCases(log: string): string[] {
+  const cases = new Set<string>();
+  for (const line of log.split(/\r?\n/)) {
+    if (!line.startsWith("(fail) ")) continue;
+    cases.add(line.slice("(fail) ".length).replace(/ \[[\d.]+m?s\]$/, ""));
+    if (cases.size === 10) break;
+  }
+  return [...cases];
+}
+
+/** The record of one run, from its results and the bun test stage log. */
+export function ciRecord(
+  results: StageResult[],
+  seconds: number,
+  bunTestLog: string,
+  interrupted?: string,
+): CiRecord {
+  const record: CiRecord = {
+    total: seconds,
+    stages: results.map((result) => ({
+      name: result.name,
+      status: result.status,
+      seconds: result.seconds,
+      ...(result.exitCode === undefined ? {} : { exit: result.exitCode }),
+      ...(result.reason === undefined ? {} : { reason: result.reason }),
+    })),
+    failed: ciVerdict(results).failed.map((result) => result.name),
+    cases: failedCases(bunTestLog),
+  };
+  if (interrupted !== undefined) record.interrupted = interrupted;
+  return record;
+}
+
 function definition(name: StageName): Stage {
   return stages.find((stage) => stage.name === name)!;
 }
@@ -508,6 +563,20 @@ async function main(): Promise<void> {
       );
       process.exitCode = interruptedSignal === "SIGINT" ? 130 : 1;
     }
+    // The last stdout line, after the stage logs (a test can print a line
+    // like it): scripts/ci-remote.sh keeps it in the CI run history.
+    let bunTestLog = "";
+    try {
+      bunTestLog = readFileSync(logFor("bun test"), "utf8");
+    } catch {
+      // The stage did not run.
+    }
+    console.log(
+      CI_RECORD_PREFIX +
+        JSON.stringify(
+          ciRecord(results, seconds, bunTestLog, interruptedSignal),
+        ),
+    );
   } finally {
     rmSync(logDir, { recursive: true, force: true });
   }
