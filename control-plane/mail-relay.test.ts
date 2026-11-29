@@ -27,6 +27,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   checkRelayBody,
+  issueMailRelayKey,
   makeMailRelayKey,
   MAIL_RELAY_DAILY_CAP,
   MAIL_RELAY_KEY_SHAPE,
@@ -49,10 +50,18 @@ import {
 } from "./mail-relay-templates.ts";
 import {
   openTestStore,
+  openTestStoreOn,
   PG_TEST_HOOK_TIMEOUT_MS,
   releaseTestStores,
+  testDsn,
 } from "./testing/pg.ts";
-import type { Store } from "./store.ts";
+import { Store } from "./store.ts";
+import { PROVISIONER_GRANTS } from "./roles.ts";
+import {
+  dropLeastPrivilegedRoles,
+  leastPrivilegedDsn,
+} from "./testing/least-privilege.ts";
+import { expectRejection } from "../server/test-support/expect-rejection.ts";
 import { normalizeEmail } from "../shared/member-email.ts";
 import { SUPPORTED_LANGUAGES } from "../shared/languages.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
@@ -68,6 +77,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await releaseTestStores();
+  await dropLeastPrivilegedRoles();
 }, PG_TEST_HOOK_TIMEOUT_MS);
 
 const TOKEN = "A".repeat(20) + "b-c_d" + "9".repeat(18); // 43 base64url
@@ -641,5 +651,69 @@ describe("relay keys", () => {
     );
     expect(revoked.length).toBeGreaterThan(0);
     expect(revoked[0].actor).toBe("ops-nil");
+  });
+});
+
+// ------------------------------------------------------------ provisioner
+
+describe("the provisioner's key (part 6b)", () => {
+  test("as the provisioner role: one transaction issues the key and audits it as run-installer; the daily counts stay out of reach", async () => {
+    const dsn = await testDsn();
+    const owner = await openTestStoreOn(dsn);
+    await owner.createInstance({
+      id: "inst-prov-1",
+      run_id: null,
+      name: "provone.isomux.app",
+      plan: "V153",
+      region: "EU",
+      service_state: "provisioning",
+      goal: "live",
+      access_window_expires_at: null,
+    });
+    const prov = await Store.openRuntime(
+      await leastPrivilegedDsn({ dsn, grants: PROVISIONER_GRANTS }),
+    );
+    try {
+      const first = await prov.tx(() => issueMailRelayKey(prov, "inst-prov-1"));
+      const second = await prov.tx(() =>
+        issueMailRelayKey(prov, "inst-prov-1"),
+      );
+      expect(first).toMatch(MAIL_RELAY_KEY_SHAPE);
+      expect(second).not.toBe(first);
+      const sha = (k: string) => createHash("sha256").update(k).digest("hex");
+      expect(
+        await owner.sqlAll(
+          "select key_hash, status from mail_relay_keys where instance_id = 'inst-prov-1' order by created_at, status",
+        ),
+      ).toEqual(
+        expect.arrayContaining([
+          { key_hash: sha(first), status: "revoked" },
+          { key_hash: sha(second), status: "active" },
+        ]),
+      );
+      const audits = (await owner.auditEvents()).filter(
+        (row) => row.instance_id === "inst-prov-1",
+      );
+      expect(audits.map((r) => [r.actor, r.action])).toEqual([
+        ["run-installer", "mail_relay.key_made"],
+        ["run-installer", "mail_relay.key_made"],
+      ]);
+      // No grant on the daily counts, and none to delete a key.
+      await expectRejection(
+        prov.sqlRun(
+          "insert into mail_relay_days (instance_id, day, count) values ('inst-prov-1', 1, 1)",
+        ),
+        /SQLSTATE 42501/,
+      );
+      await expectRejection(
+        prov.sqlRun(
+          "delete from mail_relay_keys where instance_id = 'inst-prov-1'",
+        ),
+        /SQLSTATE 42501/,
+      );
+    } finally {
+      await prov.close();
+      await owner.close();
+    }
   });
 });

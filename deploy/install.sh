@@ -128,6 +128,8 @@ UPDATE_OUTCOME_FILE=/var/lib/isomux-update-public/outcome.json
 WEB_HTTP_RULE=80/tcp
 WEB_HTTPS_RULE=443/tcp
 INSTALL_KIND_FILE=/etc/isomux/install-kind
+# A new Hosted box's mail relay key, staged root-only by the control plane.
+MAIL_RELAY_STAGED_KEY=/etc/isomux/renewal/mail-relay.key
 COOKIE_JAR=$STATE_DIR/session.cookies
 INVITE_FILE=$STATE_DIR/invite-url
 # Set to 1 when write_loopback_bind_if_proxied changed office-config.json.
@@ -731,6 +733,57 @@ EOF
   else
     run rm -f "$INSTALL_KIND_FILE"
   fi
+}
+
+# Move a new Hosted box's staged mail relay key into the office's mail
+# settings ({mode: relay, key}, 0600, as the service user). It replaces a
+# relay-mode file, never the owner's own mail account (an smtp or mode-less
+# file). The staged file is always deleted. The key never goes on an argv or
+# into the log.
+seed_mail_relay() {
+  step seed-mail-relay
+  [[ -f $MAIL_RELAY_STAGED_KEY ]] || return 0
+  if [[ -n $DRY_RUN ]]; then
+    log "DRY-RUN: would move the staged mail relay key into the office's mail settings"
+    return 0
+  fi
+  local key outcome
+  key=$(<"$MAIL_RELAY_STAGED_KEY")
+  # Gone before any check, so every branch below leaves no staged key.
+  rm -f "$MAIL_RELAY_STAGED_KEY"
+  if [[ ! $key =~ ^imr_[A-Za-z0-9_-]{43}$ ]]; then
+    log "warning: the staged mail relay key was malformed; removed it"
+    return 0
+  fi
+  # The settings file is read and written only as the service user, so root
+  # never opens a path in a home that user owns. The key reaches the script
+  # on stdin; the script text holds no key.
+  # shellcheck disable=SC2016 # expanded by the service user's bash
+  outcome=$(printf '%s' "$key" | as_service_user bash -c '
+set -euo pipefail
+umask 077
+dir=$HOME/.isomux/mail
+file=$dir/settings.json
+if [[ -e $file || -L $file ]]; then
+  mode=$(jq -r "if type == \"object\" then (.mode // \"smtp\") else \"other\" end" "$file" 2>/dev/null) || mode=unreadable
+  if [[ $mode != relay ]]; then
+    echo kept
+    exit 0
+  fi
+fi
+IFS= read -r key || true
+mkdir -p "$dir"
+chmod 700 "$dir"
+tmp=$(mktemp "$dir/.settings.json.XXXXXXXX")
+printf "{\"mode\":\"relay\",\"key\":\"%s\"}\n" "$key" >"$tmp"
+mv -f "$tmp" "$file"
+echo seeded
+') || outcome=failed
+  case $outcome in
+    seeded) log "seeded the office's mail relay key" ;;
+    kept) log "kept the office's own mail settings" ;;
+    *) log "warning: could not seed the mail relay key; the owner can make one on the office's page" ;;
+  esac
 }
 
 install_github_cli() {
@@ -9710,6 +9763,7 @@ main() {
   install_updater
   install_service
   wait_for_server
+  seed_mail_relay
   assert_hardening
   claim_owner
   configure_public_access

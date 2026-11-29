@@ -415,6 +415,12 @@ export const PROVISIONER_GRANTS: readonly TableGrant[] = [
       "the renewal seam authenticates one-office credentials and revokes them at service end",
   },
   {
+    table: "mail_relay_keys",
+    verbs: ["select", "insert", "update"],
+    because:
+      "the installer issues a new office's mail relay key and revokes the one before it",
+  },
+  {
     table: "instances",
     verbs: ["select", "update"],
     because: "the tick drives an instance's service state and goal forward",
@@ -609,6 +615,21 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
     table: "certificate_credentials",
     verb: "update",
     via: "authenticate/revoke certificate credential, from the renewal seam and lifecycle",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "select",
+    via: "mail-relay:replaceMailRelayKey: its revoke UPDATE filters on instance_id and status, which needs SELECT on them",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "insert",
+    via: "mail-relay:issueMailRelayKey -> replaceMailRelayKey, before the hosted installer runs",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "update",
+    via: "mail-relay:replaceMailRelayKey revokes the office's active key, from issueMailRelayKey",
   },
   {
     table: "instances",

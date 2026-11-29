@@ -12,8 +12,8 @@
 // Keys: random, "imr_" + 32 bytes base64url; only the sha256 is stored
 // (mail_relay_keys), at most one active per office. The account owner makes
 // one on the office page (makeMailRelayKey, which revokes the one before); an
-// operator revokes from the CLI (revokeMailRelayKeys). Part 6b: the
-// provisioner issues one for a new box.
+// operator revokes from the CLI (revokeMailRelayKeys). The provisioner issues
+// one for a new box in the installer's first step (issueMailRelayKey).
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { officeStillServed } from "./office-served.ts";
@@ -366,18 +366,7 @@ export async function makeMailRelayKey(
     );
     if (!owned || !(await store.getInstance(instanceId)))
       return { ok: false, reason: "not_found" } as const;
-    const now = store.now();
-    await store.sqlRun(
-      "update mail_relay_keys set status = 'revoked', revoked_at = $2 " +
-        "where instance_id = $1 and status = 'active'",
-      [instanceId, now],
-    );
-    const key = MAIL_RELAY_KEY_PREFIX + randomBytes(32).toString("base64url");
-    await store.sqlRun(
-      "insert into mail_relay_keys (id, instance_id, key_hash, status, created_at) " +
-        "values ($1, $2, $3, 'active', $4)",
-      [randomUUID(), instanceId, sha256(key), now],
-    );
+    const key = await replaceMailRelayKey(store, instanceId);
     await auditKey(
       store,
       `account:${accountId}`,
@@ -406,4 +395,42 @@ export async function revokeMailRelayKeys(
       await auditKey(store, by, instanceId, "mail_relay.key_revoked");
     return rows.length;
   });
+}
+
+/**
+ * Revoke the office's active key and store a new one; returns the raw key.
+ * Not a transaction: the caller holds one (store.tx refuses nesting).
+ * makeMailRelayKey and issueMailRelayKey both make their key here.
+ */
+export async function replaceMailRelayKey(
+  store: Store,
+  instanceId: string,
+): Promise<string> {
+  const now = store.now();
+  await store.sqlRun(
+    "update mail_relay_keys set status = 'revoked', revoked_at = $2 " +
+      "where instance_id = $1 and status = 'active'",
+    [instanceId, now],
+  );
+  const key = MAIL_RELAY_KEY_PREFIX + randomBytes(32).toString("base64url");
+  await store.sqlRun(
+    "insert into mail_relay_keys (id, instance_id, key_hash, status, created_at) " +
+      "values ($1, $2, $3, 'active', $4)",
+    [randomUUID(), instanceId, sha256(key), now],
+  );
+  return key;
+}
+
+/**
+ * The provisioner's key for a new box (run_installer, phase ""), in the same
+ * transaction as the box's certificate credential. Audits mail_relay.key_made
+ * with actor "run-installer". The raw key is returned once and never stored.
+ */
+export async function issueMailRelayKey(
+  store: Store,
+  instanceId: string,
+): Promise<string> {
+  const key = await replaceMailRelayKey(store, instanceId);
+  await auditKey(store, "run-installer", instanceId, "mail_relay.key_made");
+  return key;
 }

@@ -2029,6 +2029,13 @@ mail templates (drift-tested against `shared/i18n`), and the tables are in
   `mail_relay.key_made`), which revokes the one before. An operator revokes
   with `bun control-plane/cli.ts mail-relay-revoke --instance <id> [--by <name>]`
   (audited `mail_relay.key_revoked`).
+- **A new box.** `run_installer`'s first phase issues the key in the same
+  transaction as the box's certificate credential (`issueMailRelayKey`,
+  audited `mail_relay.key_made` by `run-installer`) and stages it root-only at
+  `/etc/isomux/renewal/mail-relay.key`. install.sh's `seed_mail_relay` step,
+  as the service user, writes it to `~/.isomux/mail/settings.json` unless the
+  office already has its own mail account there, and always deletes the staged
+  file. A retry issues a new key and revokes the one before.
 - **The route.** `POST /api/mail/v1/send`, server to server, Bearer key, no
   session and no origin check. Order: `mailRelayIpLimiter` (120 / 10 min per
   address), the Bearer, `mailRelayKeyLimiter` (60 / 10 min per key hash), the

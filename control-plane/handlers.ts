@@ -18,6 +18,7 @@ import type { CreateCoordinator } from "./create-coordinator.ts";
 import {
   CLEANUP_REMOTE_PATH,
   CLEANUP_UNIT_NAME,
+  MAIL_RELAY_KEY_REMOTE_PATH,
   WRAPPER_REMOTE_PATH,
   composeRemoteScript,
   identityFor,
@@ -55,7 +56,7 @@ import {
   wildcardProbeHost,
   sameWildcardAnswers,
 } from "./wildcard-dns.ts";
-import type { Reporter } from "./report.ts";
+import { redactValues, type Reporter } from "./report.ts";
 import { loadAnyRun, loadRun, saveRun, type RunRecord } from "./run-record.ts";
 import {
   ObserverWriteFailed,
@@ -73,6 +74,7 @@ import {
   revokeCertificateCredentials,
 } from "./certificate-credentials.ts";
 import { parseCertificateEndpoint } from "./certificate-service.ts";
+import { issueMailRelayKey } from "./mail-relay.ts";
 import type { OfficeDnsWriter } from "./cloudflare-dns.ts";
 
 export interface HandlerDeps {
@@ -304,6 +306,27 @@ function sshFor(
     () => ctx.budget.claim(label),
     (phase, kind) => ctx.audit(label, phase, kind),
   );
+}
+
+/**
+ * Run fn and take every secret out of the message of what it throws. A failed
+ * upload's message quotes the box's output, which can echo what went in on
+ * stdin. The error keeps its class, so its classification does not change.
+ */
+async function withSecretsRedacted<T>(
+  secrets: readonly string[],
+  fn: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof Error) {
+      err.message = redactValues(err.message, secrets);
+      // A stack read before this point holds the old message.
+      if (err.stack) err.stack = redactValues(err.stack, secrets);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -731,25 +754,46 @@ export function runInstallerHandler(deps: HandlerDeps): Handler {
         // A retry replaces the prior unused identity. The raw token exists only
         // here and in the root-owned file sent on stdin; it is never evidence,
         // an argument, or a log field.
-        const credential = await ctx.store.tx(async () => {
+        // The box's mail relay key (task 3be8a01f part 6b) is issued in the
+        // same transaction, so a box never gets one without the other, and is
+        // kept off every record the same way.
+        const { credential, relayKey } = await ctx.store.tx(async () => {
           await revokeCertificateCredentials(ctx.store, ctx.instance.id);
-          return issueCertificateCredential(ctx.store, ctx.instance.id);
-        });
-        secrets.push(credential.token);
-        await remote(ctx, "stage_certificate_identity", async () => {
-          const made = await ssh.script(
-            `${rec.loginUser === "root" ? "" : "sudo -n "}install -d -m 0700 -o root -g root /etc/isomux/renewal\n`,
+          const credential = await issueCertificateCredential(
+            ctx.store,
+            ctx.instance.id,
           );
-          if (made.code !== 0)
-            throw new Error("could not create the renewal identity directory");
-          await installText(
-            ssh,
-            identity,
-            `${JSON.stringify({ endpoint: certificateEndpoint.href, token: credential.token })}\n`,
-            "/etc/isomux/renewal/enrollment.json",
-            "0600",
-          );
+          const relayKey = await issueMailRelayKey(ctx.store, ctx.instance.id);
+          return { credential, relayKey };
         });
+        secrets.push(credential.token, relayKey);
+        await remote(ctx, "stage_certificate_identity", () =>
+          withSecretsRedacted(secrets, async () => {
+            const made = await ssh.script(
+              `${rec.loginUser === "root" ? "" : "sudo -n "}install -d -m 0700 -o root -g root /etc/isomux/renewal\n`,
+            );
+            if (made.code !== 0)
+              throw new Error(
+                "could not create the renewal identity directory",
+              );
+            await installText(
+              ssh,
+              identity,
+              `${JSON.stringify({ endpoint: certificateEndpoint.href, token: credential.token })}\n`,
+              "/etc/isomux/renewal/enrollment.json",
+              "0600",
+            );
+            // install.sh's seed_mail_relay moves it into the office's mail
+            // settings and deletes it.
+            await installText(
+              ssh,
+              identity,
+              `${relayKey}\n`,
+              MAIL_RELAY_KEY_REMOTE_PATH,
+              "0600",
+            );
+          }),
+        );
         await remote(ctx, "stage_wrapper", () =>
           installFile(
             ssh,

@@ -122,6 +122,7 @@ const FORBIDDEN = [
   "install_updater",
   "install_service",
   "wait_for_server",
+  "seed_mail_relay",
   "assert_hardening",
   "claim_owner",
   "configure_public_access",
