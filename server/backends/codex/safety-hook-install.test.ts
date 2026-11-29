@@ -9,12 +9,14 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
   writeFileSync,
   writeSync,
 } from "fs";
+import { randomUUID } from "crypto";
 import { dirname, join, resolve } from "path";
 import { STATE_ROOT } from "../../config.ts";
 import {
@@ -45,6 +47,19 @@ function sha256(path: string): string {
     .digest("hex");
 }
 
+// Writes the golden copy as a new file renamed over the old one: a process
+// that still holds the old file as its program text cannot block it.
+function replaceGolden(content: string | Buffer, mode: number): void {
+  const temporary = `${_test.goldenPath}.restore-${process.pid}-${randomUUID()}`;
+  try {
+    writeFileSync(temporary, content);
+    chmodSync(temporary, mode);
+    renameSync(temporary, _test.goldenPath);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 // The installed checker in its verified state, without a full preflight.
 function installGolden(): void {
   mkdirSync(dirname(CODEX_SAFETY_HOOK_PATH), { recursive: true });
@@ -66,8 +81,24 @@ function readByteAt(path: string, offset: number): number {
   }
 }
 
+// A process that ran the file can still hold it as its program text for a
+// moment after its exit is reported, and an open for writing then fails with
+// ETXTBSY (task 5d1519f1). Wait for that to pass.
+function openForWrite(path: string): number {
+  const deadline = Date.now() + 1_000;
+  for (;;) {
+    try {
+      return openSync(path, "r+");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ETXTBSY") throw err;
+      if (Date.now() >= deadline) throw err;
+      Bun.sleepSync(10);
+    }
+  }
+}
+
 function writeByteAt(path: string, offset: number, value: number): void {
-  const fd = openSync(path, "r+");
+  const fd = openForWrite(path);
   try {
     writeSync(fd, Buffer.of(value), 0, 1, offset);
   } finally {
@@ -340,11 +371,7 @@ describe("Codex safety hook installation", () => {
   it.skipIf(INTEL_MAC)(
     "repairs a stale boot artifact by rebuilding it",
     async () => {
-      writeFileSync(
-        _test.goldenPath,
-        "#!/bin/sh\nprintf '%s\\n' stale-source-stamp\n",
-      );
-      chmodSync(_test.goldenPath, 0o700);
+      replaceGolden("#!/bin/sh\nprintf '%s\\n' stale-source-stamp\n", 0o700);
       const staleSize = statSync(_test.goldenPath).size;
       _test.resetPreparation();
       await prepareCodexSafetyHookArtifact();
@@ -797,8 +824,7 @@ describe("Codex safety hook in a process other than the office server", () => {
     try {
       await run();
     } finally {
-      writeFileSync(_test.goldenPath, golden);
-      chmodSync(_test.goldenPath, mode);
+      replaceGolden(golden, mode);
       _test.resetPreparation();
       await prepareCodexSafetyHookArtifact();
     }
@@ -826,11 +852,7 @@ describe("Codex safety hook in a process other than the office server", () => {
     await withGoldenRestored(async () => {
       // The installed hook matches the golden copy, so only the golden
       // copy's source stamp can tell this checkout from the installed hook.
-      writeFileSync(
-        _test.goldenPath,
-        "#!/bin/sh\nprintf '%s\\n' another-source-stamp\n",
-      );
-      chmodSync(_test.goldenPath, 0o700);
+      replaceGolden("#!/bin/sh\nprintf '%s\\n' another-source-stamp\n", 0o700);
       installGolden();
       expect(sha256(CODEX_SAFETY_HOOK_PATH)).toBe(sha256(_test.goldenPath));
       const before = binSnapshot();
@@ -860,9 +882,7 @@ describe("Codex safety hook in a process other than the office server", () => {
   // Strict (task 00f25e1e): when this process cannot read the artifact it
   // refuses with the setup refusal, not the stale-hook one. The golden copy
   // is made execute-only: its stamp still runs, its hash read fails.
-  // Quarantined (task 5d1519f1): ETXTBSY when withGoldenRestored rewrites
-  // the golden copy on GitHub runners.
-  it.skip("refuses with the setup refusal when the artifact cannot be read", async () => {
+  it("refuses with the setup refusal when the artifact cannot be read", async () => {
     await withGoldenRestored(async () => {
       installGolden();
       const control = await asOtherProcess(() =>
@@ -870,32 +890,14 @@ describe("Codex safety hook in a process other than the office server", () => {
       );
       expect(control.refusal).toBeUndefined();
       expect(control.hookIdentity).not.toBeNull();
-      const mode = statSync(_test.goldenPath).mode & 0o7777;
       chmodSync(_test.goldenPath, 0o100);
-      let result: Awaited<ReturnType<typeof ensureCodexSafetyHook>>;
-      let before: string[];
-      try {
-        before = binSnapshot();
-        result = await asOtherProcess(() => ensureCodexSafetyHook(defaultHome));
-      } finally {
-        // withGoldenRestored reads and writes the golden copy.
-        chmodSync(_test.goldenPath, mode);
-      }
+      const before = binSnapshot();
+      const result = await asOtherProcess(() =>
+        ensureCodexSafetyHook(defaultHome),
+      );
       expect(result.refusal).toBe(HOOK_SETUP_REFUSAL);
       expect(result.hookIdentity).toBeNull();
-      // The chmod back is the only change: nothing was written.
-      const after = binSnapshot().map((line) =>
-        line.startsWith(`${_test.goldenPath} `)
-          ? line.split(" ").slice(0, 4).join(" ")
-          : line,
-      );
-      expect(after).toEqual(
-        before.map((line) =>
-          line.startsWith(`${_test.goldenPath} `)
-            ? line.split(" ").slice(0, 4).join(" ")
-            : line,
-        ),
-      );
+      expect(binSnapshot()).toEqual(before);
     });
   }, 30_000);
 
