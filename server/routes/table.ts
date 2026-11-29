@@ -4786,6 +4786,15 @@ export const PUBLIC_ROUTES: readonly RouteDef[] = [
     auth: pub,
     emits: [],
   }),
+  // The companion's update download: a paired computer's credential is the
+  // only gate (internal-docs/computer-use.md).
+  defineRoute({
+    opId: "computer.update",
+    method: "GET",
+    path: "/computer-companion/companion",
+    auth: pub,
+    emits: [],
+  }),
   defineRoute({
     opId: "auth.loginPage",
     method: "GET",

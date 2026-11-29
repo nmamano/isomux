@@ -102,3 +102,39 @@ test("the loading row is as tall as a paired computer's row, so the first answer
   ).toHaveLength(1);
   expect(rows[0].style.minHeight).toBe(loadingMin);
 });
+
+// Task b9cbda78: an out-of-date companion is named in a notice, as an
+// out-of-date browser extension is in the Browser Use pane.
+test("the update notice names each out-of-date computer and only those", async () => {
+  let status: Status = {
+    computers: [
+      { id: "desk", name: "Desk", pairedAt: 0, online: true, outdated: true },
+      {
+        id: "laptop",
+        name: "Work laptop",
+        pairedAt: 0,
+        online: true,
+        outdated: false,
+      },
+      { id: "den", name: "Den PC", pairedAt: 0, online: false, outdated: true },
+    ],
+  };
+  setApiShim(async () => status);
+  const view = render(<ComputerPane />);
+  await act(async () => {});
+  const notice = view.getByTestId("computer-update");
+  expect(notice.textContent).toContain("Desk");
+  expect(notice.textContent).toContain("Den PC");
+  expect(notice.textContent).not.toContain("Work laptop");
+  view.unmount();
+
+  status = {
+    computers: status.computers.map((c) => ({ ...c, outdated: false })),
+  };
+  const current = render(<ComputerPane />);
+  unmount = current.unmount;
+  await act(async () => {});
+  // Precondition: the pane rendered the computers.
+  expect(current.getAllByTestId("computer-row")).toHaveLength(3);
+  expect(current.queryByTestId("computer-update")).toBeNull();
+});

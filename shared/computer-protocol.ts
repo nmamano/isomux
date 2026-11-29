@@ -1,9 +1,25 @@
 // Wire protocol between the office and the Isomux companion, a program on a
 // member's own computer that drives its apps through Cua Driver
 // (internal-docs/computer-use.md). Both sides treat the other as untrusted:
-// the office checks every result, and the companion checks every call.
+// the office checks every result, and the companion checks every call. One
+// exception: the companion runs the build its office serves (it updates
+// itself from it), so it trusts its office's build as much as the first
+// download. Grants protect against agents, not against a compromised office.
 export const COMPUTER_PROTOCOL = 1;
 export const COMPUTER_SOCKET_PATH = "/computer-companion/ws";
+
+// The update path of every companion, whatever its protocol: these two never
+// change shape, so a companion of any age can update itself.
+// - A hello at another protocol with a valid credential or pairing code gets
+//   the frame {kind:"outdated"} and a close with OUTDATED_CLOSE_CODE; nothing
+//   is unpaired.
+// - GET COMPANION_UPDATE_PATH?target=<target> with
+//   "Authorization: Bearer <credential>" and If-None-Match: "<build>": 304
+//   when the build is current, else 200 with the binary and ETag: "<build>".
+export const COMPANION_UPDATE_PATH = "/computer-companion/companion";
+export const OUTDATED_CLOSE_CODE = 4004;
+export const COMPANION_TARGETS = ["windows-x64", "darwin-arm64"] as const;
+export type CompanionTarget = (typeof COMPANION_TARGETS)[number];
 
 // The actions an agent can ask for. Every window action names a window.
 export const COMPUTER_ACTIONS = [
@@ -82,5 +98,8 @@ export interface MemberComputerStatus {
     online: boolean;
     os?: string;
     companion?: string;
+    // Its companion is not the build this office serves (or spoke an older
+    // protocol in this server run).
+    outdated?: boolean;
   }[];
 }

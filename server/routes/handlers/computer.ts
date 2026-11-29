@@ -1,4 +1,5 @@
 import { fail, ok, noContent, file, type RouteHandler } from "../executor";
+import type { CompanionBinary } from "../../companion-build";
 import type { ComputerService } from "../../computer-service";
 
 export function computerHandlers(
@@ -7,7 +8,7 @@ export function computerHandlers(
     // The office origin the companion connects to.
     origin(): string;
     // Builds the companion for Windows, or null when it cannot.
-    companionExe(): Promise<string | null>;
+    companionExe(): Promise<CompanionBinary | null>;
   },
 ): Record<string, RouteHandler> {
   return {
@@ -28,17 +29,21 @@ export function computerHandlers(
       return noContent();
     },
     "computer.download": async () => {
-      const path = await options.companionExe();
-      if (!path)
+      const binary = await options.companionExe();
+      if (!binary)
         return fail(
           503,
           "companion_unavailable",
           "The office could not build the companion. Its log says why.",
         );
-      return file(path, "application/vnd.microsoft.portable-executable", {
-        "Cache-Control": "no-store",
-        "Content-Disposition": 'attachment; filename="isomux-companion.exe"',
-      });
+      return file(
+        binary.path,
+        "application/vnd.microsoft.portable-executable",
+        {
+          "Cache-Control": "no-store",
+          "Content-Disposition": 'attachment; filename="isomux-companion.exe"',
+        },
+      );
     },
   };
 }

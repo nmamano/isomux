@@ -2,7 +2,7 @@
 // server opens them. The companion is untrusted: it can send anything.
 import { test, expect, afterAll } from "bun:test";
 import type { ServerWebSocket } from "bun";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -13,9 +13,13 @@ import {
   type ComputerWsData,
 } from "./computer-service";
 import { ComputerStore } from "./computer-store";
+import type { CompanionBinary } from "./companion-build";
 import {
+  COMPANION_UPDATE_PATH,
   COMPUTER_PROTOCOL,
   COMPUTER_SOCKET_PATH,
+  OUTDATED_CLOSE_CODE,
+  type CompanionTarget,
 } from "../shared/computer-protocol";
 
 const dir = mkdtempSync(join(tmpdir(), "computer-service-"));
@@ -27,17 +31,25 @@ const PNG = Buffer.from([
 ]);
 
 let n = 0;
-function setup(callMs = 2000) {
+function setup(
+  callMs = 2000,
+  options: {
+    build?: () => string;
+    binary?: (target: CompanionTarget) => Promise<CompanionBinary | null>;
+  } = {},
+) {
   const store = new ComputerStore(join(dir, `computers-${++n}.json`));
+  const gone = new Set<string>();
   const service = new ComputerService(
     store,
-    { memberExists: () => true },
-    { callMs },
+    { memberExists: (member) => !gone.has(member) },
+    { callMs, ...options },
   );
   type FakeSocket = {
     ws: ServerWebSocket<ComputerWsData>;
     frames: Frame[];
     closed: () => boolean;
+    closeCode: () => number | undefined;
     send: (frame: Frame) => void;
     calls: () => Frame[];
     answer: (result: Frame) => Promise<void>;
@@ -45,12 +57,14 @@ function setup(callMs = 2000) {
   function socket(): FakeSocket {
     const frames: Frame[] = [];
     let closed = false;
+    let closeCode: number | undefined;
     const ws = {
       data: { kind: "computer" } as ComputerWsData,
       send: (value: string) => void frames.push(JSON.parse(value)),
-      close: () => {
+      close: (code?: number) => {
         if (closed) return;
         closed = true;
+        closeCode = code;
         service.close(typed);
       },
     };
@@ -60,6 +74,7 @@ function setup(callMs = 2000) {
       ws: typed,
       frames,
       closed: () => closed,
+      closeCode: () => closeCode,
       send: (frame: Frame) => service.message(typed, JSON.stringify(frame)),
       calls: () => frames.filter((f) => f.kind === "call"),
       // Answers the next call the office sent on this socket.
@@ -75,14 +90,14 @@ function setup(callMs = 2000) {
     return s;
   }
   // A paired, online computer of `member`.
-  const online = (member: string, name = "Laptop") => {
+  const online = (member: string, name = "Laptop", companion = "0.1.0") => {
     const { code } = store.pair(member);
     const s = socket();
     s.send({
       kind: "hello",
       version: COMPUTER_PROTOCOL,
       code,
-      companion: "0.1.0",
+      companion,
       os: "windows",
       computerName: name,
     });
@@ -90,7 +105,28 @@ function setup(callMs = 2000) {
     if (!paired) throw new Error("not paired: " + JSON.stringify(s.frames));
     return { ...s, credential: String(paired.credential) };
   };
-  return { store, service, socket, online, stop: () => service.stop() };
+  // A hello with a saved credential on a new socket.
+  const back = (credential: string, version: unknown, companion = "0.1.0") => {
+    const s = socket();
+    s.send({
+      kind: "hello",
+      version,
+      credential,
+      companion,
+      os: "windows",
+      computerName: "x",
+    });
+    return s;
+  };
+  return {
+    store,
+    service,
+    socket,
+    online,
+    back,
+    gone,
+    stop: () => service.stop(),
+  };
 }
 
 test("pairing: a code once, then the credential; status shows the computer online", () => {
@@ -361,4 +397,252 @@ test("the socket upgrade: GET, the exact path, the canonical host; no Origin nee
       "http://localhost:4000",
     ),
   ).toBe(true);
+});
+
+// Task b9cbda78: the companion updates itself from its office. A companion of
+// an older protocol is told it is out of date and stays paired; the office
+// names out-of-date companions to the member and to agents; the update
+// download answers only a paired computer's credential.
+const CURRENT = "a1b2c3d4e5f60718";
+const OLDER_PROTOCOL = COMPUTER_PROTOCOL - 1;
+
+test("an older protocol with a valid credential gets outdated, not refused, and stays paired", () => {
+  const t = setup(2000, { build: () => CURRENT });
+  const first = t.online("m1", "Laptop", CURRENT);
+  first.ws.close();
+  const old = t.back(first.credential, OLDER_PROTOCOL, "0.1.0");
+  expect(old.frames.map((f) => f.kind)).toEqual(["outdated"]);
+  expect(old.closed()).toBe(true);
+  expect(old.closeCode()).toBe(OUTDATED_CLOSE_CODE);
+  // Still paired: the same credential at the current protocol is let in.
+  expect(t.service.status("m1").computers).toHaveLength(1);
+  const current = t.back(first.credential, COMPUTER_PROTOCOL, CURRENT);
+  expect(current.frames.map((f) => f.kind)).toEqual(["ready"]);
+  expect(current.closed()).toBe(false);
+  // A newer protocol than the office's is out of date the same way.
+  current.ws.close();
+  const newer = t.back(first.credential, COMPUTER_PROTOCOL + 1, CURRENT);
+  expect(newer.frames.map((f) => f.kind)).toEqual(["outdated"]);
+  expect(t.service.status("m1").computers).toHaveLength(1);
+  t.stop();
+});
+
+test("an older protocol does not get past a revoked, unknown or orphaned credential", () => {
+  const t = setup(2000, { build: () => CURRENT });
+  const revoked = t.online("m1", "Laptop", CURRENT);
+  revoked.ws.close();
+  t.store.revokeComputer("m1", t.store.computers("m1")[0].id);
+  const orphan = t.online("m2", "Desk", CURRENT);
+  orphan.ws.close();
+  t.gone.add("m2");
+  for (const credential of [
+    revoked.credential,
+    orphan.credential,
+    "u".repeat(43),
+  ]) {
+    const s = t.back(credential, OLDER_PROTOCOL);
+    expect(s.frames.map((f) => f.kind)).toEqual(["refused"]);
+    expect(s.closed()).toBe(true);
+  }
+  t.stop();
+});
+
+test("an older protocol with a pairing code gets outdated and the code is not used up", () => {
+  const t = setup(2000, { build: () => CURRENT });
+  const { code } = t.store.pair("m1");
+  const old = t.socket();
+  old.send({
+    kind: "hello",
+    version: OLDER_PROTOCOL,
+    code,
+    companion: "0.1.0",
+    os: "windows",
+    computerName: "Laptop",
+  });
+  expect(old.frames.map((f) => f.kind)).toEqual(["outdated"]);
+  expect(old.closeCode()).toBe(OUTDATED_CLOSE_CODE);
+  expect(t.service.status("m1").computers).toHaveLength(0);
+  // A new download pairs with the same code.
+  const fresh = t.socket();
+  fresh.send({
+    kind: "hello",
+    version: COMPUTER_PROTOCOL,
+    code,
+    companion: CURRENT,
+    os: "windows",
+    computerName: "Laptop",
+  });
+  expect(fresh.frames.map((f) => f.kind)).toEqual(["paired"]);
+  t.stop();
+});
+
+test("status: out of date for another build or an older protocol, never for dev, read at each call", () => {
+  let build = CURRENT;
+  const t = setup(2000, { build: () => build });
+  const current = t.online("m1", "Current", CURRENT);
+  t.online("m1", "Old build", "0.1.0");
+  t.online("m1", "Dev", "dev");
+  const oldProtocol = t.online("m1", "Old protocol", CURRENT);
+  oldProtocol.ws.close();
+  t.back(oldProtocol.credential, OLDER_PROTOCOL);
+  const outdated = () =>
+    Object.fromEntries(
+      t.service
+        .status("m1")
+        .computers.map((c) => [
+          c.name,
+          { online: c.online, outdated: c.outdated },
+        ]),
+    );
+  expect(outdated()).toEqual({
+    Current: { online: true, outdated: false },
+    "Old build": { online: true, outdated: true },
+    Dev: { online: true, outdated: false },
+    // Offline, and named out of date until it says hello at this protocol.
+    "Old protocol": { online: false, outdated: true },
+  });
+  expect(t.service.outdatedComputers("m1").sort()).toEqual([
+    "Old build",
+    "Old protocol",
+  ]);
+  // The office's sources change while it runs: the build is read again.
+  build = "0123456789abcdef";
+  expect(outdated().Current.outdated).toBe(true);
+  build = CURRENT;
+  // A hello at this protocol clears the old-protocol mark.
+  t.back(oldProtocol.credential, COMPUTER_PROTOCOL, CURRENT);
+  expect(outdated()["Old protocol"]).toEqual({ online: true, outdated: false });
+  expect(t.service.outdatedComputers("m1")).toEqual(["Old build"]);
+  expect(current.closed()).toBe(false);
+  t.stop();
+});
+
+test("agents hear which computer is out of date: the offline error and the apps result name it", async () => {
+  const t = setup(2000, { build: () => CURRENT });
+  const old = t.online("m1", "Laptop", CURRENT);
+  old.ws.close();
+  t.back(old.credential, OLDER_PROTOCOL);
+  const offline = await t.service.act("m1", agent, { action: "apps" });
+  expect(offline).toMatchObject({ ok: false, code: "computer_offline" });
+  expect(offline.ok === false && offline.error).toContain("Laptop");
+
+  // Precondition for the contrast: an offline computer that is not out of
+  // date is not named.
+  const u = setup(2000, { build: () => CURRENT });
+  const plain = u.online("m1", "Laptop", CURRENT);
+  plain.ws.close();
+  const plainOffline = await u.service.act("m1", agent, { action: "apps" });
+  expect(plainOffline).toMatchObject({ ok: false, code: "computer_offline" });
+  expect(plainOffline.ok === false && plainOffline.error).not.toContain(
+    "Laptop",
+  );
+  u.stop();
+
+  // Online on an old build: it still answers, and the apps result names it.
+  const s = t.online("m1", "Desk", "0.1.0");
+  const pending = t.service.act("m1", agent, { action: "apps" });
+  await s.answer({ ok: true, apps: [] });
+  const apps = await pending;
+  expect(apps).toMatchObject({ ok: true });
+  expect(apps.ok && apps.outdatedComputers?.sort()).toEqual(["Desk", "Laptop"]);
+  t.stop();
+
+  const w = setup(2000, { build: () => CURRENT });
+  const fine = w.online("m1", "Desk", CURRENT);
+  const pendingFine = w.service.act("m1", agent, { action: "apps" });
+  await fine.answer({ ok: true, apps: [] });
+  const fineApps = await pendingFine;
+  expect(fineApps.ok).toBe(true);
+  expect(fineApps.ok && fineApps.outdatedComputers).toBeUndefined();
+  w.stop();
+});
+
+function updateSetup() {
+  const exe = join(dir, `companion-${++n}.exe`);
+  writeFileSync(exe, "MZ companion bytes");
+  const builds: CompanionTarget[] = [];
+  let result: CompanionBinary | null = { path: exe, build: CURRENT };
+  const t = setup(2000, {
+    build: () => CURRENT,
+    binary: (target) => {
+      builds.push(target);
+      return Promise.resolve(result);
+    },
+  });
+  const request = (
+    headers: Record<string, string>,
+    target: string | null = "windows-x64",
+    method = "GET",
+  ) =>
+    t.service.updateResponse(
+      new Request(
+        `https://office.example.com${COMPANION_UPDATE_PATH}${target === null ? "" : `?target=${target}`}`,
+        { method, headers },
+      ),
+    );
+  return {
+    ...t,
+    builds,
+    request,
+    fail: () => (result = null),
+  };
+}
+
+test("update download: only a paired computer's credential, one answer for every refusal, no build started", async () => {
+  const t = updateSetup();
+  const revoked = t.online("m1", "Old", CURRENT);
+  t.store.revokeComputer("m1", t.store.computers("m1")[0].id);
+  const orphan = t.online("m2", "Desk", CURRENT);
+  t.gone.add("m2");
+  const answers: string[] = [];
+  for (const headers of <Record<string, string>[]>[
+    {},
+    { Authorization: "Bearer" },
+    { Authorization: "Bearer not-a-credential" },
+    { Authorization: `Bearer ${"u".repeat(43)}` },
+    { Authorization: `Bearer ${revoked.credential}` },
+    { Authorization: `Bearer ${orphan.credential}` },
+    // The credential in another scheme is not a bearer token.
+    { Authorization: `Basic ${revoked.credential}` },
+  ]) {
+    const res = await t.request(headers);
+    expect(res.status).toBe(401);
+    answers.push(await res.text());
+  }
+  expect(new Set(answers).size).toBe(1);
+  expect(t.builds).toEqual([]);
+  t.stop();
+});
+
+test("update download: 304 for the current build, 200 with the binary and its build otherwise", async () => {
+  const t = updateSetup();
+  const c = t.online("m1", "Laptop", "0.1.0");
+  const auth = { Authorization: `Bearer ${c.credential}` };
+
+  const same = await t.request({ ...auth, "If-None-Match": `"${CURRENT}"` });
+  expect(same.status).toBe(304);
+  expect(t.builds).toEqual([]);
+
+  for (const headers of [auth, { ...auth, "If-None-Match": '"0.1.0"' }]) {
+    const res = await t.request(headers);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("ETag")).toBe(`"${CURRENT}"`);
+    expect(await res.text()).toBe("MZ companion bytes");
+  }
+  const mac = await t.request(auth, "darwin-arm64");
+  expect(mac.status).toBe(200);
+  expect(t.builds).toEqual(["windows-x64", "windows-x64", "darwin-arm64"]);
+
+  // An unknown or missing target, and anything but GET, start no build.
+  for (const target of ["linux-x64", "", null]) {
+    const res = await t.request(auth, target);
+    expect(res.status).toBe(404);
+  }
+  const post = await t.request(auth, "windows-x64", "POST");
+  expect(post.status).toBeGreaterThanOrEqual(400);
+  expect(t.builds).toHaveLength(3);
+
+  t.fail();
+  expect((await t.request(auth)).status).toBe(503);
+  t.stop();
 });

@@ -295,3 +295,128 @@ test("an office that goes silent is left and dialled again", async () => {
     clearInterval(pinger);
   }
 });
+
+// Task b9cbda78: an office of another protocol sends "outdated" and closes.
+// With a credential the companion updates and keeps dialing; nothing is
+// unpaired, as it was when a protocol change answered "refused".
+test("outdated with a credential: the hook runs, nothing is unpaired, it dials again", async () => {
+  const office = fakeOffice();
+  let outdated = 0;
+  let refused = 0;
+  connection = connect(
+    office.url,
+    { credential: "C".repeat(43) },
+    () => Promise.reject(new Error("x")),
+    hello,
+    {
+      outdated: () => outdated++,
+      refused: () => refused++,
+      reconnectMs: 20,
+    },
+  );
+  await office.frame(0, "hello");
+  office.sockets[0].ws.send(JSON.stringify({ kind: "outdated" }));
+  office.sockets[0].ws.close(4004);
+  expect((await office.frame(1, "hello")).credential).toBe("C".repeat(43));
+  expect(outdated).toBeGreaterThanOrEqual(1);
+  expect(refused).toBe(0);
+  const settled = await Promise.race([
+    connection.done,
+    Bun.sleep(50).then(() => "running"),
+  ]);
+  expect(settled).toBe("running");
+});
+
+test("outdated with only a pairing code: it stops as outdated, not refused, and does not dial again", async () => {
+  const office = fakeOffice();
+  let refused = 0;
+  connection = connect(
+    office.url,
+    { code: "the-code" },
+    () => Promise.reject(new Error("x")),
+    hello,
+    { refused: () => refused++, reconnectMs: 20 },
+  );
+  await office.frame(0, "hello");
+  office.sockets[0].ws.send(JSON.stringify({ kind: "outdated" }));
+  office.sockets[0].ws.close(4004);
+  expect(
+    await Promise.race([
+      connection.done,
+      Bun.sleep(1000).then(() => "still running"),
+    ]),
+  ).toBe("outdated");
+  expect(refused).toBe(0);
+  await Bun.sleep(200);
+  expect(office.sockets).toHaveLength(1);
+});
+
+test("drain: new calls are answered as updating, the call in flight finishes, undrain takes calls again", async () => {
+  const office = fakeOffice();
+  const handled: string[] = [];
+  let finish!: () => void;
+  connection = connect(
+    office.url,
+    { credential: "C".repeat(43) },
+    async (call) => {
+      handled.push(call.id);
+      if (call.id === "slow")
+        await new Promise<void>((resolve) => (finish = resolve));
+      return { kind: "result", id: call.id, ok: true, detail: call.id };
+    },
+    hello,
+    { reconnectMs: 20 },
+  );
+  await office.frame(0, "hello");
+  const ws = office.sockets[0].ws;
+  const send = (id: string) =>
+    ws.send(
+      JSON.stringify({
+        kind: "call",
+        id,
+        agent: { id: "a", name: "Helper" },
+        action: "apps",
+        args: {},
+      }),
+    );
+  const result = (id: string) =>
+    office.until(
+      () =>
+        office.sockets[0].frames.find(
+          (f) => f.kind === "result" && f.id === id,
+        ),
+      `result ${id}`,
+    );
+  send("slow");
+  await office.until(
+    () => (handled.includes("slow") ? true : undefined),
+    "slow call",
+  );
+  let drained = false;
+  const draining = connection.drain().then(() => (drained = true));
+  send("during");
+  expect(await result("during")).toMatchObject({
+    ok: false,
+    code: "companion_updating",
+  });
+  expect(handled).toEqual(["slow"]);
+  // The call in flight holds the drain.
+  await Bun.sleep(30);
+  expect(drained).toBe(false);
+  finish();
+  expect(await result("slow")).toMatchObject({ ok: true, detail: "slow" });
+  await draining;
+  expect(drained).toBe(true);
+  // With nothing in flight a drain resolves at once.
+  expect(
+    await Promise.race([
+      connection.drain().then(() => "drained"),
+      Bun.sleep(50).then(() => "waiting"),
+    ]),
+  ).toBe("drained");
+  connection.undrain();
+  send("after");
+  expect(await result("after")).toMatchObject({ ok: true, detail: "after" });
+  expect(handled).toEqual(["slow", "after"]);
+  expect(office.sockets[0].closed).toBe(false);
+});

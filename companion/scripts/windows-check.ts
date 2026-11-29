@@ -12,8 +12,19 @@
 // Calculator, and Settings and Paint each get their own prompt and are
 // refused on Deny; the prompt names the app, shows a hostile agent name as
 // text, its own window is refused (by pid), and no answer is Deny.
+// The self-update steps only Windows has: a running exe is renamed
+// aside and replaced, and the restart command starts the installed exe from
+// a folder whose name holds an apostrophe and a $.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appId, createCore, installedIdentity } from "../core";
@@ -22,6 +33,7 @@ import { GrantStore, NEVER_LIST, appKey } from "../grants";
 import { createResolver, loadWin32 } from "../identity";
 import { McpClient } from "../mcp";
 import { createPrompt } from "../prompt";
+import { restartCommand, swapInstalled } from "../update";
 
 const CALCULATOR = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
 const SETTINGS =
@@ -63,6 +75,7 @@ async function main() {
   })();
   let driver: McpClient | undefined;
   try {
+    await updateCheck(dir);
     const exe = await ensureDriver(dir);
     driver = await McpClient.spawn([exe, "mcp"], {
       env: DRIVER_ENV,
@@ -311,7 +324,97 @@ async function main() {
   process.exit(failures ? 1 : 0);
 }
 
-main().catch((error: unknown) => {
-  console.log(`FAIL crashed: ${(error as Error).stack ?? String(error)}`);
-  process.exit(2);
-});
+// The self-update on Windows, with copies of this exe standing in for the
+// companion: one runs (--idle) while it is swapped; a middle copy
+// (--restart) runs the restart command and exits at once, as the old
+// companion does; the installed copy it starts outlives it and leaves a mark
+// (started below).
+async function updateCheck(dir: string) {
+  const app = join(dir, "O'Brien $x");
+  mkdirSync(app);
+  const installed = join(app, "isomux-companion.exe");
+  const fresh = join(app, "isomux-companion.new.exe");
+  copyFileSync(process.execPath, installed);
+  const running = Bun.spawn([installed, "--idle"], {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await Bun.sleep(1000);
+  copyFileSync(process.execPath, fresh);
+  let swapped = true;
+  try {
+    swapInstalled(installed, fresh);
+  } catch (error) {
+    swapped = false;
+    check("a running exe is swapped", false, (error as Error).message);
+  }
+  if (swapped)
+    check(
+      "a running exe is swapped",
+      existsSync(installed) && !existsSync(fresh),
+    );
+  running.kill();
+  await running.exited;
+  const middle = Bun.spawn([process.execPath, "--restart", installed], {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await middle.exited;
+  const mark = `${installed}.started`;
+  for (let i = 0; i < 150 && !existsSync(mark); i++) await Bun.sleep(100);
+  check(
+    "the restart command starts the installed exe from a path with ' and $",
+    existsSync(mark) &&
+      readFileSync(mark, "utf8").toLowerCase() === installed.toLowerCase(),
+  );
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Started by updateCheck: the swapped copy idles; the middle copy runs the
+// restart command and exits; the copy that command starts waits until the
+// middle copy is gone, plus 2 s, and only then leaves its mark, so a child
+// killed with its starter leaves none.
+const started = process.env.ISOMUX_COMPANION_EXE;
+const restartAt = process.argv.indexOf("--restart");
+if (process.argv.includes("--idle")) {
+  setTimeout(() => process.exit(0), 20_000);
+} else if (restartAt > 0) {
+  const command = restartCommand("win32", process.argv[restartAt + 1])!;
+  Bun.spawnSync(command.cmd, {
+    env: {
+      ...process.env,
+      ...command.env,
+      ISOMUX_CHECK_STARTER: String(process.pid),
+    },
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  process.exit(0);
+} else if (
+  started &&
+  started.toLowerCase() === process.execPath.toLowerCase()
+) {
+  void (async () => {
+    const starter = Number(process.env.ISOMUX_CHECK_STARTER);
+    for (let i = 0; i < 300 && starter && alive(starter); i++)
+      await Bun.sleep(100);
+    await Bun.sleep(2000);
+    writeFileSync(`${process.execPath}.started`, process.execPath);
+    process.exit(0);
+  })();
+} else
+  main().catch((error: unknown) => {
+    console.log(`FAIL crashed: ${(error as Error).stack ?? String(error)}`);
+    process.exit(2);
+  });

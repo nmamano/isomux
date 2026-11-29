@@ -3,6 +3,7 @@
 // server/isomux-office.ts, which reads these bindings and calls createManagers.
 // An ES live binding can be assigned only by its own module, so the state and
 // its one writer live here together.
+import { companionBuild, companionBuilder } from "./companion-build";
 import { reconcileUnknownEmailCards } from "./mail/unknown-email.ts";
 import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { join } from "path";
@@ -562,6 +563,7 @@ export function createManagers(
       memberExists: (member) => !!getUserById(member),
       memberName: (member) => getUserById(member)?.name ?? "",
     },
+    { build: companionBuild, binary: companionBuilder(STATE_ROOT) },
   );
   extensionSessions = new ExtensionBrowserSessions(
     extensionService,

@@ -7,7 +7,8 @@
 // installs itself under %LOCALAPPDATA%\Isomux\companion, starts at every
 // sign-in, downloads the pinned Cua Driver. Its console window logs what
 // agents do; closing it stops everything. `--unpair` forgets the office and
-// every app grant.
+// every app grant. It updates itself from its office (update.ts); `--build`
+// prints the build id the office compiled into it.
 import {
   copyFileSync,
   mkdirSync,
@@ -28,11 +29,18 @@ import { DRIVER_ENV, ensureDriver } from "./driver";
 import { GrantStore, NEVER_LIST, type AppIdentity } from "./grants";
 import { createResolver } from "./identity";
 import { McpClient, type ToolResult } from "./mcp";
+import { takeLock } from "./lock";
 import { connect, parsePairingKey, socketUrl } from "./office";
 import { createPrompt } from "./prompt";
+import { CHECK_EVERY_MS, createUpdater, siblingPath } from "./update";
 import { REG } from "./windows-system";
+import type { CompanionTarget } from "../shared/computer-protocol";
 
-export const COMPANION_VERSION = "0.1.0";
+// The office's builder defines it (server/companion-build.ts); a run from
+// source is "dev", which never updates and is never named out of date.
+declare const ISOMUX_COMPANION_BUILD: string | undefined;
+export const COMPANION_BUILD =
+  typeof ISOMUX_COMPANION_BUILD === "string" ? ISOMUX_COMPANION_BUILD : "dev";
 const EXE_NAME = "isomux-companion.exe";
 const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE = "IsomuxCompanion";
@@ -48,6 +56,13 @@ const home = windows
 const configPath = join(home, "office.json");
 const grantsPath = join(home, "grants.json");
 const lockPath = join(home, "companion.pid");
+const installedPath = join(home, EXE_NAME);
+const TARGETS: Partial<Record<NodeJS.Platform, CompanionTarget>> = {
+  win32: "windows-x64",
+};
+
+const UPDATE_BY_HAND =
+  "This companion cannot update itself. Close it, download the companion again in Isomux (Integrations > Computer Use) and run it.";
 
 const stamp = () => new Date().toTimeString().slice(0, 8);
 const log = (line: string) => console.log(`${stamp()}  ${plainLine(line)}`);
@@ -88,7 +103,7 @@ async function run(cmd: string[]): Promise<number> {
 async function install(): Promise<void> {
   if (!windows || !process.execPath.toLowerCase().endsWith(".exe")) return;
   if (/[\\/]bun\.exe$/i.test(process.execPath)) return;
-  const target = join(home, EXE_NAME);
+  const target = installedPath;
   if (process.execPath.toLowerCase() !== target.toLowerCase()) {
     mkdirSync(home, { recursive: true });
     try {
@@ -117,22 +132,6 @@ async function uninstall(): Promise<void> {
   if (windows) await run([REG(), "delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
 }
 
-// One companion per account: a second start exits.
-function takeLock(): boolean {
-  try {
-    const pid = Number(readFileSync(lockPath, "utf8"));
-    if (pid && pid !== process.pid) {
-      process.kill(pid, 0);
-      return false;
-    }
-  } catch {
-    // no lock, or its process is gone
-  }
-  mkdirSync(home, { recursive: true });
-  writeFileSync(lockPath, String(process.pid));
-  return true;
-}
-
 async function askPairingKey(): Promise<{ origin: string; code: string }> {
   console.log(
     "Isomux companion: lets your Isomux agents use apps on this computer.",
@@ -152,6 +151,7 @@ async function askPairingKey(): Promise<{ origin: string; code: string }> {
 function driverSupervisor(exe: string) {
   let client: McpClient | undefined;
   let starting: Promise<McpClient> | undefined;
+  let stopping = false;
   const start = (): Promise<McpClient> => {
     starting ??= McpClient.spawn([exe, "mcp"], {
       env: DRIVER_ENV,
@@ -160,6 +160,7 @@ function driverSupervisor(exe: string) {
       .then((c) => {
         client = c;
         void c.exited.then((code) => {
+          if (stopping) return;
           log(`Cua Driver stopped (${String(code)}); starting it again.`);
           client = undefined;
           starting = undefined;
@@ -174,6 +175,15 @@ function driverSupervisor(exe: string) {
   };
   return {
     start,
+    // Before this process exits for an update: a child Windows would leave
+    // running.
+    async stop(): Promise<void> {
+      stopping = true;
+      const c = client ?? (await starting?.catch(() => undefined));
+      if (!c) return;
+      c.close();
+      await c.exited;
+    },
     async call(
       name: string,
       args: Record<string, unknown>,
@@ -191,16 +201,22 @@ function records(result: ToolResult): Record<string, unknown>[] {
 }
 
 async function main(): Promise<void> {
+  if (process.argv.includes("--build")) {
+    console.log(COMPANION_BUILD);
+    return;
+  }
   process.title = "Isomux companion";
   if (process.argv.includes("--unpair")) {
     await uninstall();
     console.log("This computer is unpaired. Agents can no longer use it.");
     return;
   }
-  if (!takeLock()) {
+  if (!(await takeLock(home))) {
     console.log("The Isomux companion is already running on this computer.");
     return;
   }
+  // Left from the last update.
+  rmSync(siblingPath(installedPath, "old"), { force: true });
   let config = readConfig();
   let auth: { code: string } | { credential: string };
   let origin: string;
@@ -262,12 +278,15 @@ async function main(): Promise<void> {
     log,
   });
 
+  // Bound after connect: the updater drains the connection.
+  let checkForUpdate = (_outdated = false): void => {};
+  let toldOutdated = false;
   const connection = connect(
     socketUrl(origin)!,
     auth,
     (call) => core.handleCall(call),
     {
-      companion: COMPANION_VERSION,
+      companion: COMPANION_BUILD,
       os: `${process.platform} ${release()}`,
       computerName: hostname(),
     },
@@ -275,6 +294,16 @@ async function main(): Promise<void> {
       paired: (credential) => {
         config = { origin, credential };
         writeConfig(config);
+        checkForUpdate();
+      },
+      ready: () => checkForUpdate(),
+      // The office dials back every minute at most; one line is enough.
+      outdated: () => {
+        if (!toldOutdated)
+          log("This companion is out of date for its office. Updating...");
+        toldOutdated = true;
+        // With only a pairing code, the connection stops and says why.
+        if (config) checkForUpdate(true);
       },
       refused: () => {
         rmSync(configPath, { force: true });
@@ -283,10 +312,55 @@ async function main(): Promise<void> {
       log,
     },
   );
+  const target = TARGETS[process.platform];
+  if (target) {
+    const updater = createUpdater({
+      origin,
+      credential: () => config?.credential,
+      build: COMPANION_BUILD,
+      target,
+      platform: process.platform,
+      installedPath,
+      execPath: process.execPath,
+      lockDir: home,
+      drain: () => connection.drain(),
+      undrain: () => connection.undrain(),
+      closeOffice: () => connection.close(),
+      stopDriver: () => driver.stop(),
+      spawn: (command) => {
+        Bun.spawnSync(command.cmd, {
+          env: { ...process.env, ...command.env },
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+        });
+      },
+      exit: () => process.exit(0),
+      log,
+    });
+    let toldByHand = false;
+    checkForUpdate = (outdated = false) => {
+      void updater.check().then((outcome) => {
+        if (outdated && outcome === "skipped" && !toldByHand) {
+          toldByHand = true;
+          log(UPDATE_BY_HAND);
+        }
+      });
+    };
+    setInterval(() => checkForUpdate(), CHECK_EVERY_MS);
+  }
   log(
     "Agents of this office can ask to use apps here. Close this window to stop.",
   );
   const how = await connection.done;
+  if (how === "outdated") {
+    // Only a pairing code, so no credential to update with. Nothing to
+    // unpair.
+    log(UPDATE_BY_HAND);
+    rmSync(lockPath, { force: true });
+    if (windows) prompt("Press Enter to close.");
+    process.exit(1);
+  }
   if (how === "refused") {
     // As after an unpair: no start at sign-in that would only ask for a
     // pairing key again.

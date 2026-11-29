@@ -65,7 +65,6 @@ import {
 import { type ExtensionWsData } from "./browser-extension-service";
 import { type ComputerWsData } from "./computer-service";
 import { computerHandlers } from "./routes/handlers/computer";
-import { companionBuilder } from "./companion-build";
 import { browserExtensionHandlers } from "./routes/handlers/browser-extension";
 import { english, translatorForUserId } from "./i18n.ts";
 import {
@@ -6467,7 +6466,7 @@ function buildExecutorDeps(
   register(
     computerHandlers(computerService!, {
       origin: () => buildPublicOrigin().origin,
-      companionExe: companionBuilder(STATE_ROOT),
+      companionExe: () => computerService!.binary("windows-x64"),
     }),
   );
   // Personal preferences. Self-only, same audience posture as view.*: the

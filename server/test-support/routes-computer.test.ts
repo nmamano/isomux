@@ -20,7 +20,11 @@ import {
 } from "../../companion/office";
 import { createCore } from "../../companion/core";
 import { GrantStore, appKey } from "../../companion/grants";
-import type { ComputerCall } from "../../shared/computer-protocol";
+import {
+  COMPANION_UPDATE_PATH,
+  type ComputerCall,
+} from "../../shared/computer-protocol";
+import { companionBuild } from "../companion-build";
 import { fakeDriver } from "../../companion/test-fixtures/driver";
 import { charmap } from "../../companion/test-fixtures/apps";
 
@@ -123,6 +127,19 @@ test("pair a computer, an agent reads and clicks an allowed app, another member'
     ).computers,
   ).toHaveLength(0);
 
+  // Task b9cbda78: the companion's update download goes through the front
+  // door with no session, its credential the only gate. With the build the
+  // office serves it is a 304 (no cross-compile in this test).
+  const update = (bearer: string | undefined) =>
+    server!.http(`${COMPANION_UPDATE_PATH}?target=windows-x64`, {
+      headers: {
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        "If-None-Match": `"${companionBuild()}"`,
+      },
+    });
+  expect((await update(credential)).status).toBe(304);
+  expect((await update(undefined)).status).toBe(401);
+
   const agentCall = (agentId: string, body: unknown) =>
     server!.http(`/api/agents/${agentId}/computer`, {
       method: "POST",
@@ -189,6 +206,7 @@ test("pair a computer, an agent reads and clicks an allowed app, another member'
   ).toBeLessThan(300);
   expect(await companion.done).toBe("refused");
   expect(refused).toBe(true);
+  expect((await update(credential)).status).toBe(401);
   const after = await agentCall(mine.id, { action: "apps" });
   expect(after.status).toBeGreaterThanOrEqual(400);
 });

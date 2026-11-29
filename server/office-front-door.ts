@@ -25,7 +25,10 @@ import {
   computerUpgradeAllowed,
   type ComputerWsData,
 } from "./computer-service";
-import { COMPUTER_SOCKET_PATH } from "../shared/computer-protocol";
+import {
+  COMPANION_UPDATE_PATH,
+  COMPUTER_SOCKET_PATH,
+} from "../shared/computer-protocol";
 import { translatorForRequest } from "./i18n.ts";
 import type { Server, ServerWebSocket } from "bun";
 import type { ClientCommand, AppRecord, UserRecord } from "../shared/types.ts";
@@ -426,6 +429,12 @@ export function createFrontDoor(deps: FrontDoorDeps) {
             if (server.upgrade(req, { data: { kind: "computer" } })) return;
             return new Response("WebSocket upgrade failed", { status: 400 });
           }
+
+          // The companion's own update download (PUBLIC_ROUTES carries
+          // computer.update). Before the auth wall: the paired computer's
+          // credential is the only gate.
+          if (url.pathname === COMPANION_UPDATE_PATH)
+            return computerService!.updateResponse(req);
 
           if (url.pathname === EXTENSION_SOCKET_PATH) {
             if (!extensionUpgradeAllowed(req, buildPublicOrigin().origin))

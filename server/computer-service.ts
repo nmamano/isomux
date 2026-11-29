@@ -6,15 +6,19 @@
 import { randomBytes } from "node:crypto";
 import type { ServerWebSocket } from "bun";
 import {
+  COMPANION_TARGETS,
   COMPUTER_ACTION_FIELDS,
   COMPUTER_ACTIONS,
   COMPUTER_PROTOCOL,
   COMPUTER_SOCKET_PATH,
+  OUTDATED_CLOSE_CODE,
+  type CompanionTarget,
   type ComputerAction,
   type ComputerApp,
   type MemberComputerStatus,
 } from "../shared/computer-protocol";
 import { recordAudit } from "./audit-store";
+import type { CompanionBinary } from "./companion-build";
 import type { ComputerStore } from "./computer-store";
 import {
   armHelloDeadline,
@@ -81,6 +85,9 @@ export type ComputerActResult =
       detail?: string;
       // The handler saves it as a file card; never in the response.
       png?: Uint8Array;
+      // Only on `apps`: the names of the member's computers whose companion
+      // is out of date.
+      outdatedComputers?: string[];
     }
   | { ok: false; status: number; code: string; error: string };
 
@@ -165,18 +172,110 @@ function png(v: unknown): Uint8Array | undefined | "bad" {
   return new Uint8Array(bytes);
 }
 
+// The note an agent gets about out-of-date companions.
+const outdatedNote = (names: string[]) =>
+  `The companion on ${names.join(", ")} is out of date. It updates itself when it connects: try again in a minute. If it stays out of date, ask your manager to download the companion again in Integrations > Computer Use.`;
+
+const UPDATE_REFUSED = () =>
+  new Response("Not a paired computer", {
+    status: 401,
+    headers: { "Cache-Control": "no-store" },
+  });
+
 export class ComputerService {
   private sockets = new Set<ServerWebSocket<ComputerWsData>>();
   // The live socket of each paired computer, by credential hash.
   private online = new Map<string, ServerWebSocket<ComputerWsData>>();
+  // The credential hashes whose last hello in this server run spoke another
+  // protocol.
+  private otherProtocol = new Set<string>();
   constructor(
     readonly store: ComputerStore,
     private access: {
       memberExists(member: string): boolean;
       memberName?(member: string): string;
     },
-    private options: { callMs?: number } = {},
+    private options: {
+      callMs?: number;
+      // The build id this office serves (companionBuild), read at each call.
+      build?: () => string;
+      // The companion binary of a target, built on first request.
+      binary?: (target: CompanionTarget) => Promise<CompanionBinary | null>;
+    } = {},
   ) {}
+
+  // The companion binary of a target, for the member download and the
+  // update route; null when the office cannot build it.
+  binary(target: CompanionTarget): Promise<CompanionBinary | null> {
+    return this.options.binary?.(target) ?? Promise.resolve(null);
+  }
+
+  // Whether a paired computer's companion is out of date: its build is not
+  // the one this office serves ("dev" never is), or its last hello in this
+  // server run spoke an older protocol.
+  private outdated(hash: string): boolean {
+    if (this.otherProtocol.has(hash)) return true;
+    const ws = this.online.get(hash);
+    const build = this.options.build?.();
+    if (!ws || !build) return false;
+    return ws.data.companion !== "dev" && ws.data.companion !== build;
+  }
+
+  // The names of the member's paired computers whose companion is out of
+  // date.
+  outdatedComputers(member: string): string[] {
+    return this.store
+      .computers(member)
+      .filter((c) => this.outdated(c.hash))
+      .map((c) => c.name);
+  }
+
+  // The paired computer of a credential whose member still exists.
+  private paired(credential: unknown) {
+    if (!validDeviceSecret(credential)) return undefined;
+    const found = this.store.computerForHash(credentialHash(credential));
+    return found && this.access.memberExists(found.member) ? found : undefined;
+  }
+
+  // GET COMPANION_UPDATE_PATH: the companion's own update download
+  // (shared/computer-protocol.ts). Bearer credential of a paired computer;
+  // If-None-Match with the current build is a 304 with no build started.
+  async updateResponse(req: Request): Promise<Response> {
+    if (req.method !== "GET")
+      return new Response("Method not allowed", {
+        status: 405,
+        headers: { Allow: "GET" },
+      });
+    const bearer = /^Bearer (\S+)$/.exec(
+      req.headers.get("authorization") ?? "",
+    );
+    if (!bearer || !this.paired(bearer[1])) return UPDATE_REFUSED();
+    const target = new URL(req.url).searchParams.get("target");
+    if (!COMPANION_TARGETS.includes(target as CompanionTarget))
+      return new Response("No such target", { status: 404 });
+    const build = this.options.build?.();
+    const tags = (req.headers.get("if-none-match") ?? "")
+      .split(",")
+      .map((tag) => tag.trim());
+    if (build && tags.includes(`"${build}"`))
+      return new Response(null, {
+        status: 304,
+        headers: { ETag: `"${build}"`, "Cache-Control": "no-store" },
+      });
+    const binary = await this.binary(target as CompanionTarget);
+    if (!binary)
+      return new Response(
+        "The office could not build the companion. Its log says why.",
+        { status: 503 },
+      );
+    return new Response(Bun.file(binary.path), {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        ETag: `"${binary.build}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
 
   status(member: string): MemberComputerStatus {
     return {
@@ -189,6 +288,7 @@ export class ComputerService {
           online: !!ws,
           ...(ws?.data.os ? { os: ws.data.os } : {}),
           ...(ws?.data.companion ? { companion: ws.data.companion } : {}),
+          outdated: this.outdated(c.hash),
         };
       }),
     };
@@ -239,7 +339,10 @@ export class ComputerService {
         return fail(
           409,
           "computer_offline",
-          "That computer is not connected. Its companion may be closed or the computer off.",
+          this.withOutdated(
+            member,
+            "That computer is not connected. Its companion may be closed or the computer off.",
+          ),
         );
     } else if (live.length === 1) chosen = live[0];
     else if (live.length > 1)
@@ -252,7 +355,10 @@ export class ComputerService {
       return fail(
         409,
         "computer_offline",
-        "No paired computer is connected. Its companion may be closed or the computer off.",
+        this.withOutdated(
+          member,
+          "No paired computer is connected. Its companion may be closed or the computer off.",
+        ),
       );
     else
       return fail(
@@ -283,6 +389,7 @@ export class ComputerService {
         ? v.snapshot
         : undefined;
     const detail = text(v.detail, TEXT_MAX);
+    const outdated = action === "apps" ? this.outdatedComputers(member) : [];
     return {
       ok: true,
       computer: chosen.c.id,
@@ -292,7 +399,13 @@ export class ComputerService {
       ...(snapshot ? { snapshot } : {}),
       ...(detail !== undefined ? { detail } : {}),
       ...(image ? { png: image } : {}),
+      ...(outdated.length ? { outdatedComputers: outdated } : {}),
     };
+  }
+
+  private withOutdated(member: string, error: string): string {
+    const outdated = this.outdatedComputers(member);
+    return outdated.length ? `${error} ${outdatedNote(outdated)}` : error;
   }
 
   private call(
@@ -427,6 +540,24 @@ export class ComputerService {
     let member: string | undefined;
     let computer: string | undefined;
     let credential: string | undefined;
+    // Another protocol: a pairing code, unused, or a valid credential get
+    // "outdated" and stay as they are; the companion updates itself.
+    if (m && m.kind === "hello" && m.version !== COMPUTER_PROTOCOL) {
+      const code = typeof m.code === "string" && m.credential === undefined;
+      const found =
+        m.code === undefined ? this.paired(m.credential) : undefined;
+      if (code || found) {
+        if (found) this.otherProtocol.add(found.computer.hash);
+        try {
+          ws.send(JSON.stringify({ kind: "outdated" }));
+        } catch {
+          // closed already
+        }
+        ws.data.closeCode = OUTDATED_CLOSE_CODE;
+        ws.close(OUTDATED_CLOSE_CODE);
+        return;
+      }
+    }
     if (m && m.kind === "hello" && m.version === COMPUTER_PROTOCOL) {
       if (typeof m.code === "string" && m.credential === undefined) {
         const paired = this.store.redeem(
@@ -454,12 +585,12 @@ export class ComputerService {
             }),
           );
         }
-      } else if (m.code === undefined && validDeviceSecret(m.credential)) {
-        const found = this.store.computerForHash(credentialHash(m.credential));
-        if (found && this.access.memberExists(found.member)) {
+      } else if (m.code === undefined) {
+        const found = this.paired(m.credential);
+        if (found) {
           member = found.member;
           computer = found.computer.id;
-          credential = m.credential;
+          credential = m.credential as string;
         }
       }
     }
@@ -468,6 +599,7 @@ export class ComputerService {
       return;
     }
     const hash = credentialHash(credential);
+    this.otherProtocol.delete(hash);
     ws.data.credentialHash = hash;
     ws.data.member = member;
     ws.data.computer = computer;

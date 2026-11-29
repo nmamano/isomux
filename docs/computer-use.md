@@ -10,6 +10,8 @@ Agents can use apps on your own Windows computer: they read a window, click, typ
 
 In **Integrations → Computer Use**, download the companion and run it on the computer. Windows can warn that it protected your PC: select **More info**, then **Run anyway**. Then select **Create pairing key** there and paste the key into the companion window. A key works once and expires after five minutes. The companion starts each time you sign in to Windows.
 
+The companion updates itself from your office: its window closes and opens again with the new version, and apps you allowed until restart ask again. It runs each version your office sends, so it trusts your office as much as the first download. If Integrations → Computer Use says a companion stays out of date, close it on that computer, then download it again and run it.
+
 On its first run the companion downloads [Cua Driver](https://github.com/trycua/cua), an open-source program that reads windows and sends input to them, and turns its telemetry off.
 
 ## Allow apps

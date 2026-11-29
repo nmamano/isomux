@@ -15,6 +15,11 @@ export interface OfficeHooks {
   paired?(credential: string): void;
   // The office refused the code or credential: stop, pair again.
   refused?(): void;
+  // The office speaks a newer protocol: update. With a credential the
+  // connection keeps dialing; with only a pairing code it stops ("outdated").
+  outdated?(): void;
+  // The office let this computer in.
+  ready?(): void;
   log?(line: string): void;
   // Tests only: reconnect delays.
   reconnectMs?: number;
@@ -25,8 +30,14 @@ export interface OfficeHooks {
 
 export interface OfficeConnection {
   close(): void;
-  // Resolves when the connection stops for good (refused or closed).
-  readonly done: Promise<"refused" | "closed">;
+  // Resolves when the connection stops for good: refused, closed, or
+  // outdated with no credential to update with.
+  readonly done: Promise<"refused" | "closed" | "outdated">;
+  // From now on, answers each new call with code "companion_updating";
+  // resolves when no call is in flight.
+  drain(): Promise<void>;
+  // Takes calls again.
+  undrain(): void;
 }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -71,10 +82,15 @@ export function connect(
   let stopped = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
-  let finish!: (how: "refused" | "closed") => void;
-  const done = new Promise<"refused" | "closed">((resolve) => {
+  let finish!: (how: "refused" | "closed" | "outdated") => void;
+  const done = new Promise<"refused" | "closed" | "outdated">((resolve) => {
     finish = resolve;
   });
+  // An update drains: new calls are answered as updating, and the drain
+  // resolves when the calls in flight have answered.
+  let draining = false;
+  let inFlight = 0;
+  const drained: (() => void)[] = [];
   const log = (line: string) => hooks.log?.(line);
   const base = hooks.reconnectMs ?? 1000;
   // The office pings every 15 s. After a sleep or a network change a socket
@@ -82,7 +98,7 @@ export function connect(
   const silenceMs = hooks.silenceMs ?? 45_000;
   let silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const stop = (how: "refused" | "closed") => {
+  const stop = (how: "refused" | "closed" | "outdated") => {
     if (stopped) return;
     stopped = true;
     clearTimeout(retryTimer);
@@ -121,6 +137,17 @@ export function connect(
       });
       return;
     }
+    if (draining) {
+      answer(ws, {
+        kind: "result",
+        id,
+        ok: false,
+        code: "companion_updating",
+        error: "The companion is installing an update. Try again in a minute.",
+      });
+      return;
+    }
+    inFlight++;
     let result: ComputerResult;
     try {
       result = await handler({
@@ -140,8 +167,11 @@ export function connect(
         code: "companion_error",
         error: "The companion could not run this action.",
       };
+    } finally {
+      inFlight--;
     }
     answer(ws, result);
+    if (inFlight === 0) for (const resolve of drained.splice(0)) resolve();
   };
 
   const retry = () => {
@@ -206,6 +236,13 @@ export function connect(
         case "ready":
           attempt = 0;
           log("Connected to the office.");
+          hooks.ready?.();
+          return;
+        case "outdated":
+          // The office closes the socket next; with a credential the
+          // companion dials again while it updates.
+          hooks.outdated?.();
+          if (!("credential" in current)) stop("outdated");
           return;
         case "refused":
           log(
@@ -235,5 +272,16 @@ export function connect(
     };
   };
   open();
-  return { close: () => stop("closed"), done };
+  return {
+    close: () => stop("closed"),
+    done,
+    drain: () => {
+      draining = true;
+      if (inFlight === 0) return Promise.resolve();
+      return new Promise<void>((resolve) => drained.push(resolve));
+    },
+    undrain: () => {
+      draining = false;
+    },
+  };
 }

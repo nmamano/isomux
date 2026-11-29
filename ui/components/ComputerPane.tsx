@@ -13,6 +13,7 @@ import {
   armedConfirmLook,
 } from "./dialog-styles";
 import { homeScreenDownload } from "../home-screen-download";
+import { dataList } from "./Data";
 
 // Computer use (internal-docs/computer-use.md): the companion download, a
 // pairing key, and the member's paired computers.
@@ -39,7 +40,7 @@ const stepList = {
 } as const;
 
 export function ComputerPane() {
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const agentsWrite = useCan("agents", "write");
   const [status, setStatus] = useState<MemberComputerStatus>();
   const [pair, setPair] = useState<{ key: string; expiresAt: number }>();
@@ -105,6 +106,7 @@ export function ComputerPane() {
   }
 
   const expired = !!pair && now >= pair.expiresAt;
+  const outdated = status?.computers.filter((c) => c.outdated) ?? [];
   const row = {
     display: "flex",
     gap: 8,
@@ -206,6 +208,19 @@ export function ComputerPane() {
             </li>
           ))}
         </ul>
+        {/* Under the list it is about, so nothing above it moves when the
+            status arrives (the loading rule). */}
+        {outdated.length > 0 && (
+          <p
+            role="status"
+            data-testid="computer-update"
+            style={{ ...cardStyle, marginTop: 0, marginBottom: 16 }}
+          >
+            {rich("computer.outdated", {
+              names: dataList(outdated.map((c) => c.name)),
+            })}
+          </p>
+        )}
         {agentsWrite && (
           <>
             <button

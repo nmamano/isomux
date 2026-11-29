@@ -176,6 +176,8 @@ export const ca: Catalog = {
     "Crea una clau de vinculació a sota i enganxa-la a la finestra de l'acompanyant.",
   "computer.autostart":
     "L'acompanyant s'inicia cada vegada que inicies sessió a Windows. Tanca la seva finestra per aturar-lo.",
+  "computer.outdated":
+    "L'acompanyant de {names} no està actualitzat. S'actualitza sol. Si continua sense actualitzar-se, tanca'l en aquell ordinador, torna a baixar-lo i obre'l.",
   "computer.connection": "Ordinadors",
   "computer.none": "No hi ha cap ordinador vinculat.",
   "computer.generate": "Crear clau de vinculació",
