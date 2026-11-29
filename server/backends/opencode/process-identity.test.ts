@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import {
   parseLinuxProcessHop,
   parseLinuxProcessState,
   parseLinuxProcessStartTicks,
+  processIsRunning,
   readLinuxProcessStartTicks,
 } from "./process-identity.ts";
 
@@ -109,4 +111,103 @@ describe("process descendants", () => {
       { pid: 9000, parentPid: 412 },
     ]);
   });
+});
+
+// A process runs while any of its threads runs. On Linux the leader's
+// /proc/<pid>/stat reads Z as soon as the main thread exits, while another
+// thread can still run (a tool after SIGKILL frees its memory that way; task
+// e5b5dd11).
+describe("processIsRunning", () => {
+  const stateIn = (statPath: string) => {
+    const stat = readFileSync(statPath, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+  };
+  const states = (pid: number) => ({
+    leader: stateIn(`/proc/${pid}/stat`),
+    threads: readdirSync(`/proc/${pid}/task`).map((tid) =>
+      stateIn(`/proc/${pid}/task/${tid}/stat`),
+    ),
+  });
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 120 && !check(); i++) await Bun.sleep(25);
+  };
+
+  it.skipIf(process.platform !== "linux")(
+    "is true while the leader is a zombie and another thread runs, false once that thread ends",
+    async () => {
+      // The second thread blocks on stdin; the main thread exits alone.
+      const child = Bun.spawn(
+        [
+          "python3",
+          "-I",
+          "-c",
+          "import ctypes, sys, threading\nthreading.Thread(target=sys.stdin.read).start()\nctypes.CDLL(None).pthread_exit(None)",
+        ],
+        { stdin: "pipe", stdout: "ignore", stderr: "ignore" },
+      );
+      try {
+        const leaderZombie = () => {
+          try {
+            return states(child.pid).leader === "Z";
+          } catch {
+            return false;
+          }
+        };
+        await until(leaderZombie);
+        const live = states(child.pid);
+        expect(live.leader, "the main thread exited").toBe("Z");
+        expect(
+          live.threads.filter((state) => state !== "Z"),
+          "the second thread runs",
+        ).toHaveLength(1);
+        expect(processIsRunning(child.pid)).toBe(true);
+
+        child.stdin.end();
+        await until(() => !processIsRunning(child.pid));
+        expect(processIsRunning(child.pid)).toBe(false);
+        expect(await child.exited).toBe(0);
+      } finally {
+        child.kill("SIGKILL");
+      }
+    },
+    10_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "is false for a zombie whose every thread ended",
+    async () => {
+      // python3's parent is sleep, which never reaps it.
+      const parent = Bun.spawn(
+        ["sh", "-c", "python3 -I -c '' & echo $!; exec sleep 30"],
+        { stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+      );
+      try {
+        const reader = parent.stdout.getReader();
+        let text = "";
+        while (!text.includes("\n")) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          text += new TextDecoder().decode(value);
+        }
+        reader.releaseLock();
+        const pid = Number(text.trim());
+        expect(pid, "the python3 pid").toBeGreaterThan(0);
+        const zombie = () => {
+          try {
+            return states(pid).leader === "Z";
+          } catch {
+            return false;
+          }
+        };
+        await until(zombie);
+        const dead = states(pid);
+        expect(dead.leader, "a zombie nobody reaped").toBe("Z");
+        expect(dead.threads, "every thread ended").toEqual(["Z"]);
+        expect(processIsRunning(pid)).toBe(false);
+      } finally {
+        parent.kill("SIGKILL");
+      }
+    },
+    10_000,
+  );
 });

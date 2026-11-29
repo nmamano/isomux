@@ -96,13 +96,26 @@ export function processIdentityMatches(
 }
 
 // False for an exited or zombie process. macOS never reports a zombie through
-// PROC_PIDTBSDINFO, so a zombie reads as exited there.
+// PROC_PIDTBSDINFO, so a zombie reads as exited there. On Linux the main
+// thread of a process with more threads can be a zombie while the other
+// threads run and hold its memory: the process runs until they end too.
 export function processIsRunning(pid: number): boolean {
   if (process.platform !== "linux") return readProcessHop(pid) !== null;
   try {
-    return (
+    if (
       parseLinuxProcessState(readFileSync(`/proc/${pid}/stat`, "utf8")) !== "Z"
-    );
+    )
+      return true;
+    return readdirSync(`/proc/${pid}/task`).some((tid) => {
+      try {
+        const state = parseLinuxProcessState(
+          readFileSync(`/proc/${pid}/task/${tid}/stat`, "utf8"),
+        );
+        return state !== "Z" && state !== "X";
+      } catch {
+        return false;
+      }
+    });
   } catch {
     return false;
   }

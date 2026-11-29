@@ -302,10 +302,19 @@ await new Promise(() => {});
   return { binary, healthMarker, launchMarker };
 }
 
+// A process runs while any of its threads does: its main thread can be a
+// zombie while another thread still runs.
 function alive(pid: number): boolean {
   try {
-    const state = readFileSync(`/proc/${pid}/stat`, "utf8").split(" ")[2];
-    return state !== "Z";
+    return readdirSync(`/proc/${pid}/task`).some((tid) => {
+      try {
+        const stat = readFileSync(`/proc/${pid}/task/${tid}/stat`, "utf8");
+        const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+        return state !== "Z" && state !== "X";
+      } catch {
+        return false;
+      }
+    });
   } catch {
     return false;
   }
@@ -4085,11 +4094,8 @@ describe("OpenCode 2 migration and the server record", () => {
   // killed with every process it started, wherever its group, and the stop
   // returns only when they are all gone. A killed process with a large heap
   // takes some ms to end after the small server: here dd, which holds its
-  // block while it waits on a pipe nobody reads. dd has one thread, so its
-  // pid is not a zombie before its memory is freed (task 4ee5ccba).
-  // Quarantined (task e5b5dd11): on GitHub runners dd reports 3 threads,
-  // not the 1 this case expects.
-  it.skip("kills a server that ignores SIGTERM and its children in their own groups, then waits for them", async () => {
+  // block while it waits on a pipe nobody reads (task 4ee5ccba).
+  it("kills a server that ignores SIGTERM and its children in their own groups, then waits for them", async () => {
     const path = await root();
     const children = join(path, "children");
     const blockMb = 512;
@@ -4134,10 +4140,6 @@ appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     expect(residentKb(toolPid), "dd's block is resident").toBeGreaterThan(
       blockMb * 1024,
     );
-    expect(
-      readdirSync(`/proc/${toolPid}/task`),
-      "dd runs one thread",
-    ).toHaveLength(1);
     lease.release();
     // The helper clears the record as soon as its stop returns; shutdown()
     // resolves some 70 ms later, after the helper exits.
