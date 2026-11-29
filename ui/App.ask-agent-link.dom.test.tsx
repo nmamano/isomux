@@ -1,7 +1,8 @@
 // An ask's link to an agent's chat (task 9aaec0eb), through the real App and
 // store: the card's button on the Inbox's Asks tab closes the Inbox, switches
 // to the agent's room and opens its chat, over the back screen for a back-room
-// agent. Links to office pages are covered in App.inbox-ask-links.dom.test.tsx.
+// agent. Back returns to the Inbox it came from (task 68ead740). Links to
+// office pages are covered in App.inbox-ask-links.dom.test.tsx.
 
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -26,6 +27,9 @@ const ask = (id: string, agentId: string, link?: string): AskEntry => ({
   updatedAt: 1_000,
   ...(link ? { link } : {}),
 });
+
+const inboxShowing = (view: View) =>
+  view.container.querySelector("[data-inbox] [data-asks-list]") !== null;
 
 // Open the Inbox on its Asks view and click the link on ask q1.
 async function clickLink(view: View) {
@@ -59,11 +63,10 @@ it("opens the chat of the agent an ask links to, in that agent's room, out of th
       .querySelector("[data-asks-stack] [data-ask]")
       ?.getAttribute("data-ask"),
   ).toBe("q2");
-  // Out of the chat, the office is on Faraway's room, at the front.
+  // Out of the chat, the Inbox it came from.
   await escape();
   expect(document.title).not.toContain("Faraway");
-  expect(activeRoom(view)).toBe("r2");
-  expect(backScreen(view)).toBe(false);
+  expect(inboxShowing(view)).toBe(true);
   view.unmount();
 });
 
@@ -75,15 +78,19 @@ it("opens a back-room agent's chat over its room's back screen", async () => {
   await clickLink(view);
   expect(view.container.querySelector("[data-asks-group]")).toBeNull();
   expect(document.title).toContain("Backbencher");
-  // Out of the chat, the back screen of Backbencher's room is open.
+  // Out of the chat, the Inbox it came from, and under it the room the
+  // member was in, at the front.
   await escape();
   expect(document.title).not.toContain("Backbencher");
-  expect(activeRoom(view)).toBe("r2");
-  expect(backScreen(view)).toBe(true);
+  expect(inboxShowing(view)).toBe(true);
+  await escape();
+  expect(inboxShowing(view)).toBe(false);
+  expect(activeRoom(view)).not.toBe("r2");
+  expect(backScreen(view)).toBe(false);
   view.unmount();
 });
 
-it("opens a front agent's chat at the front, from a back agent's chat over the back screen", async () => {
+it("opens a front agent's chat from a back agent's chat; Back returns to that chat, then to the Inbox", async () => {
   setAsks([ask("q1", "a1", "/agents/a3"), ask("q2", "a3", "/agents/a2")]);
   const view = await boot();
   await clickLink(view);
@@ -95,10 +102,12 @@ it("opens a front agent's chat at the front, from a back agent's chat over the b
   expect(link).not.toBeNull();
   await act(async () => fireEvent.click(link!));
   expect(document.title).toContain("Faraway");
-  // Out of Faraway's chat, the office is on the front of its room.
+  // Out of Faraway's chat, Backbencher's chat.
   await escape();
   expect(document.title).not.toContain("Faraway");
-  expect(activeRoom(view)).toBe("r2");
-  expect(backScreen(view)).toBe(false);
+  expect(document.title).toContain("Backbencher");
+  await escape();
+  expect(document.title).not.toContain("Backbencher");
+  expect(inboxShowing(view)).toBe(true);
   view.unmount();
 });

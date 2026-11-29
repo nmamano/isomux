@@ -3151,10 +3151,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.nav.endConversation": "End",
   "logView.nav.endConversationTitle":
     "End conversation. You can resume it later with /resume.",
-  "logView.backToOffice": "← Back to Office",
-  "logView.backToOfficeTitle": "Back to office (Esc)",
-  "logView.backToBackRoom": "← Back room",
-  "logView.backToBackRoomTitle": "Back to the back room (Esc)",
+  "logView.backToTitle": "Back to {target} (Esc)",
   "logView.backRoomStrip": "In the back room of {room}.",
   "logView.backRoomGoFront": "Go to the front",
   "logView.noTopic": "No topic",

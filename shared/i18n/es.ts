@@ -3250,10 +3250,7 @@ Cosas que puedes hacer por él:
   "logView.nav.endConversation": "Terminar",
   "logView.nav.endConversationTitle":
     "Terminar la conversación. Puedes reanudarla más tarde con /resume.",
-  "logView.backToOffice": "← Volver a la oficina",
-  "logView.backToOfficeTitle": "Volver a la oficina (Esc)",
-  "logView.backToBackRoom": "← Trastienda",
-  "logView.backToBackRoomTitle": "Volver a la trastienda (Esc)",
+  "logView.backToTitle": "Volver a {target} (Esc)",
   "logView.backRoomStrip": "En la trastienda de {room}.",
   "logView.backRoomGoFront": "Ir al frente",
   "logView.noTopic": "Sin tema",

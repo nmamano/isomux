@@ -1,4 +1,4 @@
-import { isBackSeat } from "../../shared/desks.ts";
+import type { PageCloseLabel } from "../page-close.tsx";
 import { SidebarUnreadDot } from "../members-chat/SidebarUnreadDot.tsx";
 import { useAgentLog } from "../agent-log.ts";
 import { useLoadRest } from "./load-rest.ts";
@@ -785,6 +785,7 @@ export function LogView({
   agent,
   logs: rawLogs,
   onBack,
+  backLabel,
   onEditAgent,
   onOpenTasks,
   onOpenTask,
@@ -798,6 +799,9 @@ export function LogView({
   agent: AgentInfo;
   logs: LogEntry[];
   onBack: () => void;
+  // Where Back goes, by name (task 68ead740): App's choice. Absent in
+  // fixtures that render the chat without the office: Back names the office.
+  backLabel?: PageCloseLabel;
   // Opens the agent's settings, on `section` when given.
   onEditAgent: (section?: AgentSettingsSection) => void;
   onOpenTasks?: () => void;
@@ -807,7 +811,7 @@ export function LogView({
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   // The desktop sidebar (ui/components/ChatSidebar.tsx) sits beside the
-  // chat: its Office row and room lists take the place of "Back to Office"
+  // chat: its Office row and room lists take the place of the Back button
   // and the back room strip, and its rows of the header's Tasks and Inbox.
   sidebarOpen?: boolean;
   // Given while the sidebar is collapsed on a desktop: the header's button
@@ -825,6 +829,10 @@ export function LogView({
     [rawLogs],
   );
   const i18n = useI18n();
+  const backName = backLabel ?? {
+    text: i18n.t("sidebar.office"),
+    noTranslate: false,
+  };
   const inboxAction = useInboxNavAction(onOpenInbox, agent.id);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -2087,11 +2095,9 @@ export function LogView({
             <button
               data-log-back=""
               onClick={onBack}
-              title={
-                isBackSeat(agent.desk)
-                  ? i18n.t("logView.backToBackRoomTitle")
-                  : i18n.t("logView.backToOfficeTitle")
-              }
+              title={i18n.t("logView.backToTitle", {
+                target: backName.text,
+              })}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -2106,9 +2112,10 @@ export function LogView({
                 flexShrink: 0,
               }}
             >
-              {isBackSeat(agent.desk)
-                ? i18n.t("logView.backToBackRoom")
-                : i18n.t("logView.backToOffice")}
+              <span aria-hidden="true">←</span>
+              <span {...(backName.noTranslate ? noTranslate() : {})}>
+                {backName.text}
+              </span>
             </button>
           )}
           <div
@@ -2442,6 +2449,12 @@ export function LogView({
             >
               <button
                 onClick={onBack}
+                title={i18n.t("logView.backToTitle", {
+                  target: backName.text,
+                })}
+                aria-label={i18n.t("logView.backToTitle", {
+                  target: backName.text,
+                })}
                 style={{
                   padding: "12px 14px",
                   border: "none",

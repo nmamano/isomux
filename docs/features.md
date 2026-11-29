@@ -117,7 +117,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Sidebar**: the rooms and their agents, one click to open any chat or room.
 - **Number keys 1–8** jump to agents from office view.
 - **Tab / Shift+Tab** cycle between agents in chat view.
-- **Escape** closes the page on top and returns to what was under it.
+- **Escape** and **Back** close the page or chat on top and return to where you came from.
 - **b** goes between a room's front and its back room.
 - **t**, **a**, **i** and **s** open Tasks, Apps, the Inbox and Settings when no text field has focus. Press t, a or i again to close the page.
 - **Spawn dialog**: pick model, permission mode, thinking effort, and working directory (with recent-CWD suggestions) when creating an agent.

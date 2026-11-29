@@ -18,6 +18,8 @@ export type PageCloseTarget =
   | { kind: "page"; page: Page }
   | { kind: "chat"; chat: HumanChatKey }
   | { kind: "agent"; name: string }
+  | { kind: "backRoom" }
+  | { kind: "lobby" }
   | { kind: "office" };
 
 /** The target, in the order the content render picks what shows: the page
@@ -78,6 +80,10 @@ export function usePageCloseLabelFor(target: PageCloseTarget): PageCloseLabel {
           : [roomTitle, target.chat.roomId !== LOBBY_ROOM_ID];
       case "agent":
         return [target.name, true];
+      case "backRoom":
+        return [t("office.backRoom.title"), false];
+      case "lobby":
+        return [t("common.lobby"), false];
       case "office":
         return [t("sidebar.office"), false];
     }

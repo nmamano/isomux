@@ -126,6 +126,17 @@ import {
   pageCloseTarget,
   usePageCloseLabelFor,
 } from "./page-close.tsx";
+import {
+  agentChatKey,
+  backTrailOf,
+  chatKeyOf,
+  fallbackTarget,
+  trailAfter,
+  trailTarget,
+  type ChatTrail,
+  type TrailIntent,
+  type TrailView,
+} from "./chat-trail.ts";
 
 /**
  * The page a history entry names, `null` for an entry that means the office,
@@ -198,6 +209,12 @@ export function App({ routing = true }: { routing?: boolean }) {
   // The current room's back room screen (task 5b503e32). Not a route: like a
   // chat it is one level deep, and a reload lands on the front.
   const [backRoomOpen, setBackRoomOpen] = useState(false);
+  // Where Back from a chat goes (ui/chat-trail.ts, task 68ead740): the views
+  // the open chat was opened from, top last. The intent marks the one chat
+  // change that must not push - a cycle, a Back restore, a boot open - and
+  // goes with the next chat change, whatever it was (the observer below).
+  const [trail, setTrail] = useState<ChatTrail>([]);
+  const [trailIntent, setTrailIntent] = useState<TrailIntent>(null);
   const [loneShift] = useState(createLoneShiftTracker);
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -429,6 +446,8 @@ export function App({ routing = true }: { routing?: boolean }) {
       dispatch({ type: "set_lobby_open", open: true });
     if (rideArrival) return;
     if (saved.agentId && agents.some((a) => a.id === saved.agentId)) {
+      // A restored chat was opened from nothing in this tab: no trail.
+      setTrailIntent({ kind: "boot", to: agentChatKey(saved.agentId) });
       dispatch({ type: "focus", agentId: saved.agentId });
     }
     // Ruling 4: a page in the URL wins over the saved panel, and it is already
@@ -600,27 +619,33 @@ export function App({ routing = true }: { routing?: boolean }) {
   const swipeRoomNext = useCallback(() => swipeRoom("next"), [swipeRoom]);
   const swipeRoomPrev = useCallback(() => swipeRoom("prev"), [swipeRoom]);
 
-  const swipeAgentNext = useCallback(() => {
-    const nextId = cycleAgent(
-      agents,
-      drafts,
-      currentRoomId,
-      focusedAgentId,
-      "next",
-    );
-    if (nextId) dispatch({ type: "focus", agentId: nextId });
-  }, [dispatch, agents, drafts, currentRoomId, focusedAgentId]);
-
-  const swipeAgentPrev = useCallback(() => {
-    const nextId = cycleAgent(
-      agents,
-      drafts,
-      currentRoomId,
-      focusedAgentId,
-      "prev",
-    );
-    if (nextId) dispatch({ type: "focus", agentId: nextId });
-  }, [dispatch, agents, drafts, currentRoomId, focusedAgentId]);
+  // Tab/Shift+Tab and the phone swipe step to the next or previous agent.
+  // A cycle is not a door: Back from where it lands still goes where the
+  // first chat came from (Nil), so it never pushes onto the trail. The
+  // intent is set only for a step that really changes the chat.
+  const cycleAgentChat = useCallback(
+    (direction: "next" | "prev") => {
+      const nextId = cycleAgent(
+        agents,
+        drafts,
+        currentRoomId,
+        focusedAgentId,
+        direction,
+      );
+      if (!nextId || nextId === focusedAgentId) return;
+      setTrailIntent({ kind: "cycle", to: agentChatKey(nextId) });
+      dispatch({ type: "focus", agentId: nextId });
+    },
+    [dispatch, agents, drafts, currentRoomId, focusedAgentId],
+  );
+  const swipeAgentNext = useCallback(
+    () => cycleAgentChat("next"),
+    [cycleAgentChat],
+  );
+  const swipeAgentPrev = useCallback(
+    () => cycleAgentChat("prev"),
+    [cycleAgentChat],
+  );
 
   // Browser back button: navigate within the app instead of leaving the page.
   // Model: office = home, any other view = one level deep. Only one history
@@ -641,6 +666,8 @@ export function App({ routing = true }: { routing?: boolean }) {
   const entryRef = useRef<"none" | "adopted" | "pushed">(
     bootPage === null ? "none" : "adopted",
   );
+  // Set by leaveHistoryEntry: the next popstate is its own Back.
+  const ownBackRef = useRef(false);
 
   // The one-shot state that belongs to each page. It goes when its page
   // leaves the stack (the resets above); a page that stays in the stack while
@@ -716,12 +743,15 @@ export function App({ routing = true }: { routing?: boolean }) {
   // Opens an agent's chat from anywhere outside its desk (a page, a link):
   // every page closes, the back screen and the lobby close, and the agent's
   // room becomes the current room (for the receptionist, the lobby opens),
-  // so Back lands next to the agent (task 1faeb586). A back agent's chat
-  // reopens the back screen through focusedInBack.
-  const openAgentChat = useCallback(
-    (agentId: string) => {
+  // so the office behind the chat is the agent's room (task 1faeb586). A
+  // back agent's chat reopens the back screen through focusedInBack. What
+  // showed before is pushed onto the trail, so Back returns there (task
+  // 68ead740); a boot open (a cold /agents/<id> link) has nothing before it.
+  const openAgentChatAs = useCallback(
+    (agentId: string, boot: boolean) => {
       const agent = agents.find((a) => a.id === agentId);
       if (!agent) return;
+      if (boot) setTrailIntent({ kind: "boot", to: agentChatKey(agent.id) });
       applyPage(null);
       setBackRoomOpen(false);
       // The lobby is not a room: its receptionist's chat opens over the
@@ -733,6 +763,10 @@ export function App({ routing = true }: { routing?: boolean }) {
       dispatch({ type: "focus", agentId: agent.id });
     },
     [agents, applyPage, dispatch],
+  );
+  const openAgentChat = useCallback(
+    (agentId: string) => openAgentChatAs(agentId, false),
+    [openAgentChatAs],
   );
 
   // An ask's link opens its page on top of whatever it was clicked on - a
@@ -773,13 +807,13 @@ export function App({ routing = true }: { routing?: boolean }) {
     // One-shot, like the restore: the request is spent on its first try.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBootAgentId(null);
-    openOfficeLink({ agentId: bootAgentId });
+    openAgentChatAs(bootAgentId, true);
   }, [
     bootAgentId,
     hasReceivedInitialState,
     persistEnabled,
     restored,
-    openOfficeLink,
+    openAgentChatAs,
   ]);
 
   const goHome = useCallback(() => {
@@ -812,6 +846,11 @@ export function App({ routing = true }: { routing?: boolean }) {
   // does it (ruling 8 for an adopted entry).
   const leaveHistoryEntry = useCallback(() => {
     if (entryRef.current === "pushed") {
+      // The view is already set: the popstate this Back fires has nothing
+      // to do. A browser fires it after the render, but one that fires it
+      // inside back() (happy-dom) would read the chat still open and walk
+      // its trail.
+      ownBackRef.current = true;
       window.history.back();
       return;
     }
@@ -826,13 +865,12 @@ export function App({ routing = true }: { routing?: boolean }) {
     resetToOffice();
     leaveHistoryEntry();
   }, [resetToOffice, leaveHistoryEntry]);
-  // The one rule for leaving an agent's chat (task ea6df0ce): up to the room
-  // view the agent sits in, never to where the member came from. A back
-  // agent returns to its room's back screen; a front agent to its room's
-  // front; the receptionist to the lobby. The target comes from the agent
-  // alone, as the Back label does. The state step only: the Office row, the
-  // chat's Back, Escape and the browser's Back all come through here, each
-  // with its own history step.
+  // Up to the room view an agent sits in (task ea6df0ce): a back agent's
+  // room's back screen, a front agent's room's front, the receptionist's
+  // lobby. The sidebar's Office row goes here; so do the chat's Back, Escape
+  // and the browser's Back when the chat has no trail (ui/chat-trail.ts),
+  // else they go where the member came from. The state step only: each
+  // caller takes its own history step.
   const showAgentRoom = useCallback(
     (agent: AgentInfo) => {
       if (isBackSeat(agent.desk)) {
@@ -851,8 +889,9 @@ export function App({ routing = true }: { routing?: boolean }) {
     },
     [applyPage, dispatch, resetToOffice],
   );
-  // The sidebar's Office row, the chat's Back button and Escape: every page
-  // and the chat close, and the room view of the open agent shows.
+  // The sidebar's Office row, and the chat's Back button and Escape with no
+  // trail: every page and the chat close, and the room view of the open
+  // agent shows.
   const goOffice = useCallback(() => {
     if (!focusedAgent) {
       leaveToOffice();
@@ -975,6 +1014,84 @@ export function App({ routing = true }: { routing?: boolean }) {
   )
     setInboxChat(null);
 
+  // The trail follows every change of view (ui/chat-trail.ts): a door into
+  // another chat - a desk, a row, a link, a search hit, the Inbox - pushes
+  // the view it left, and a view with no chat clears it. Watching the view
+  // here, not each door, covers every door. Render-phase derived state, as
+  // for focusedInBack above.
+  const trailView = useMemo(
+    (): TrailView => ({
+      pages: pageStack,
+      agentId: focusedAgentId ?? null,
+      humanChat: openHumanChat,
+      roomId: currentRoomId,
+      lobby: lobbyOpen,
+      backRoom: backRoomOpen,
+      inboxChat,
+    }),
+    [
+      pageStack,
+      focusedAgentId,
+      openHumanChat,
+      currentRoomId,
+      lobbyOpen,
+      backRoomOpen,
+      inboxChat,
+    ],
+  );
+  const [seenView, setSeenView] = useState(trailView);
+  if (seenView !== trailView) {
+    setSeenView(trailView);
+    const nextTrail = trailAfter(trail, seenView, trailView, trailIntent);
+    if (nextTrail !== trail) setTrail(nextTrail);
+    // The intent is spent on the next chat change, whichever it was.
+    if (trailIntent !== null && chatKeyOf(seenView) !== chatKeyOf(trailView))
+      setTrailIntent(null);
+  }
+  const chatShowing = page === null && chatKeyOf(trailView) !== null;
+  // What Back reads: a cycle back to the chat a door left can leave that
+  // same chat on top, and Back skips it.
+  const backTrail = useMemo(
+    () => backTrailOf(trail, trailView),
+    [trail, trailView],
+  );
+  const trailTop = backTrail.at(-1) ?? null;
+
+  // Back from a chat with a trail: the view it was opened from comes back
+  // whole - its pages, room, Lobby, back screen, chat and Inbox chat panel.
+  // An agent there that has gone comes back as no chat. Returns whether the
+  // view is still deep (it keeps a history entry).
+  const restoreTrailTop = useCallback((): boolean => {
+    const top = backTrail.at(-1);
+    if (top === undefined) return false;
+    const agentId =
+      top.agentId !== null && agents.some((a) => a.id === top.agentId)
+        ? top.agentId
+        : null;
+    const view: TrailView = { ...top, agentId };
+    const key = chatKeyOf(view);
+    setTrail(backTrail.slice(0, -1));
+    // Only a change of chat spends an intent, so only such a restore arms
+    // one.
+    if (key !== null && key !== chatKeyOf(trailView))
+      setTrailIntent({ kind: "back", to: key });
+    changePages({ type: "set", stack: view.pages });
+    // The pages open on their defaults, as applyPage leaves them.
+    for (const { clear } of Object.values(pageState)) clear();
+    setBackRoomOpen(view.backRoom);
+    if (view.roomId !== null && rooms.some((r) => r.id === view.roomId))
+      dispatch({ type: "set_current_room", roomId: view.roomId });
+    dispatch({ type: "set_lobby_open", open: view.lobby });
+    if (view.humanChat !== null)
+      dispatch({ type: "open_human_chat", chat: view.humanChat });
+    else {
+      dispatch({ type: "open_human_chat", chat: null });
+      dispatch({ type: "focus", agentId: view.agentId });
+    }
+    setInboxChat(view.inboxChat);
+    return view.pages.length > 0 || key !== null || view.backRoom;
+  }, [backTrail, trailView, agents, rooms, changePages, pageState, dispatch]);
+
   // Pages close top first, back to what they were opened over (tasks 586b63a5
   // and d6c09d1c): the page under the top one when two are stacked, else the
   // chat. Gate on the resolved agent, not the id, so a chat whose agent
@@ -1004,14 +1121,43 @@ export function App({ routing = true }: { routing?: boolean }) {
     else goHome();
   }, [somethingUnderPage, closeTopPage, goHome]);
 
-  // Escape and the chat's Back button. With a page showing, Escape closes
-  // that page instead. An agent's chat steps up to the agent's room view
-  // (showAgentRoom); a page open over the chat closes the normal way.
+  // Escape and a chat's Back button. With a page showing, Escape closes
+  // that page instead. A chat goes back to where it was opened from (the
+  // trail; Nil, task 68ead740); with no trail an agent's chat steps up to
+  // the agent's room view (showAgentRoom).
   const closeLog = useCallback(() => {
-    if (page !== null) closePage();
-    else if (focusedAgent) goOffice();
+    // The Inbox's chat panel closes first, wherever the focus is: a Back
+    // that restores the Inbox brings the panel back without focus in it,
+    // where its own Escape does not hear the key.
+    if (page === "asks" && inboxChat !== null) setInboxChat(null);
+    else if (page !== null) closePage();
+    else if (chatShowing && backTrail.length > 0) {
+      if (!restoreTrailTop()) leaveHistoryEntry();
+    } else if (focusedAgent) goOffice();
     else goHome();
-  }, [page, closePage, focusedAgent, goOffice, goHome]);
+  }, [
+    page,
+    inboxChat,
+    closePage,
+    chatShowing,
+    backTrail,
+    restoreTrailTop,
+    leaveHistoryEntry,
+    focusedAgent,
+    goOffice,
+    goHome,
+  ]);
+  // The Back button's words name where it goes: the trail's top, else the
+  // agent's room view.
+  const backTarget = trailTop
+    ? trailTarget(
+        trailTop,
+        (id) => agents.find((a) => a.id === id)?.name ?? null,
+      )
+    : focusedAgent
+      ? fallbackTarget(focusedAgent)
+      : ({ kind: "office" } as const);
+  const backLabel = usePageCloseLabelFor(backTarget);
 
   const closeTasks = useCallback(() => {
     setTaskOpenRequest(null);
@@ -1213,14 +1359,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         !e.defaultPrevented
       ) {
         e.preventDefault();
-        const nextId = cycleAgent(
-          agents,
-          drafts,
-          currentRoomId,
-          focusedAgentId,
-          e.shiftKey ? "prev" : "next",
-        );
-        if (nextId) dispatch({ type: "focus", agentId: nextId });
+        cycleAgentChat(e.shiftKey ? "prev" : "next");
       }
     }
     window.addEventListener("keydown", handleKey);
@@ -1242,11 +1381,11 @@ export function App({ routing = true }: { routing?: boolean }) {
     closePage,
     focusedAgentId,
     agents,
-    drafts,
     rooms,
     currentRoomId,
     roomCount,
     swipeRoom,
+    cycleAgentChat,
     pageStack,
     changePages,
     openSettings,
@@ -1302,6 +1441,11 @@ export function App({ routing = true }: { routing?: boolean }) {
 
   useEffect(() => {
     function handlePopState(e: PopStateEvent) {
+      if (ownBackRef.current) {
+        ownBackRef.current = false;
+        entryRef.current = "none";
+        return;
+      }
       const restored = pageFromEntry(e.state);
       const target =
         restored === undefined
@@ -1336,10 +1480,19 @@ export function App({ routing = true }: { routing?: boolean }) {
         closeTopPage();
         return;
       }
+      if (chatShowing && backTrail.length > 0) {
+        // Back from a chat returns to where it was opened from, as its Back
+        // button does. A deep view gets its entry back from the sync effect,
+        // which runs because every restore changes the chat or the pages
+        // (its deps). A restore that changed only the room, the Lobby or
+        // the back screen would leave the member deep with no entry.
+        restoreTrailTop();
+        return;
+      }
       if (focusedAgent) {
-        // Back from an agent's chat steps up to its room view, as the chat's
-        // Back button does. From a back agent the view stays deep, and the
-        // sync effect re-pushes the entry, as for tasks over a chat.
+        // No trail: an agent's chat steps up to its room view. From a back
+        // agent the view stays deep, and the sync effect re-pushes the
+        // entry, as for tasks over a chat.
         showAgentRoom(focusedAgent);
         return;
       }
@@ -1352,6 +1505,9 @@ export function App({ routing = true }: { routing?: boolean }) {
     dispatch,
     somethingUnderPage,
     closeTopPage,
+    chatShowing,
+    backTrail,
+    restoreTrailTop,
     focusedAgent,
     showAgentRoom,
     resetToOffice,
@@ -1448,7 +1604,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         // One view per chat: its load state and errors stay with it.
         key={humanChatId(openHumanChat)}
         chat={openHumanChat}
-        onBack={goHome}
+        onBack={closeLog}
         onSelectChat={openHumanChatView}
         onOpenMemberSettings={openMemberSettings}
         sidebarOpen={sidebarShown}
@@ -1460,6 +1616,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         agent={focusedAgent}
         logs={logs.get(focusedAgent.id) ?? []}
         onBack={closeLog}
+        backLabel={backLabel}
         onEditAgent={(section) => openAgentSettings(focusedAgent.id, section)}
         onOpenTasks={openTasks}
         onOpenTask={openTask}
@@ -1516,7 +1673,11 @@ export function App({ routing = true }: { routing?: boolean }) {
       />
     );
   const content = (
-    <PageCloseLabelContext.Provider value={closeLabel}>
+    // A page's Close names what it uncovers; a human chat's Back names
+    // where it goes back to, as an agent chat's does.
+    <PageCloseLabelContext.Provider
+      value={page === null ? backLabel : closeLabel}
+    >
       {view}
     </PageCloseLabelContext.Provider>
   );

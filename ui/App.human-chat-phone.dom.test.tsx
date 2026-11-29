@@ -4,7 +4,7 @@
 // on a phone each room's chat button opens that room's chat full screen
 // (task 5b055cf3), counts the unread of every human chat the member sees,
 // and the chat's title switches between them; the header's Back returns to
-// the office. The setup is in
+// where the member came from, each switch included (task 68ead740). The setup is in
 // ui/test-support/chat-sidebar-fixture.tsx (a boot with no saved view lands
 // in the lobby).
 
@@ -119,7 +119,7 @@ it("on a phone, the chat button counts the room chats the member sees and every 
   ).toBe(en.tn("membersChat.unreadCount", 3));
 });
 
-it("on a phone, the lobby's chat button opens the lobby's chat full screen, the title switches to another room's chat and a 1:1 chat, and Back names the office and returns to the lobby", async () => {
+it("on a phone, the lobby's chat button opens the lobby's chat full screen, the title switches to another room's chat and a 1:1 chat, and Back steps back through each, naming it, to the lobby", async () => {
   seedOffice();
   const view = await phone();
   expect(fab(view)).not.toBeNull();
@@ -131,7 +131,7 @@ it("on a phone, the lobby's chat button opens the lobby's chat full screen, the 
   expect(view.baseElement.querySelector('[role="dialog"]')).toBeNull();
   expect(fab(view)).toBeNull();
   // Back names the screen it goes back to, as a page's Close does.
-  expect(backLabel(view)).toBe(en.t("sidebar.office"));
+  expect(backLabel(view)).toBe(en.t("common.lobby"));
 
   await click(view.container.querySelector("[data-chat-switcher]"));
   // The lobby's chat, the rooms in tab order, then the members.
@@ -156,9 +156,20 @@ it("on a phone, the lobby's chat button opens the lobby's chat full screen, the 
       (r) => r.method === "GET" && r.path.startsWith("/api/users/u3/chat"),
     ).length,
   ).toBe(1);
-  expect(backLabel(view)).toBe(en.t("sidebar.office"));
-
+  // The switcher is a door like any other: each chat it left is behind.
+  expect(backLabel(view)).toBe(en.t("roomChat.title", { room: "Second room" }));
   await click(view.container.querySelector("[data-human-chat-back]"));
+  expect(humanChat(view)).toBe("room:r2");
+  expect(backLabel(view)).toBe(
+    en.t("roomChat.title", { room: en.t("common.lobby") }),
+  );
+  await click(view.container.querySelector("[data-human-chat-back]"));
+  expect(humanChat(view)).toBe("room:lobby");
+  expect(backLabel(view)).toBe(en.t("common.lobby"));
+  await click(view.container.querySelector("[data-human-chat-back]"));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   expect(humanChat(view)).toBeNull();
   expect(fab(view)).not.toBeNull();
 });

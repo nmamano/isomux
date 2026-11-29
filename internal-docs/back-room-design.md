@@ -195,10 +195,11 @@ Approved by the Lead, 2026-10-15.
   front desk is taken (task c18ef3e8). The room tabs take the drag too.
 - The screen's edge darkens as the front's does, stronger (task c18ef3e8).
 - Navigation: a deep level over today's one-entry history model. Back from a
-  chat (its Back button, Escape, the browser's Back) goes up to the room view
-  the agent sits in, never to where the member came from (task ea6df0ce): a
-  back agent's log returns to its room's back screen, a front agent's to its
-  room's front. A reload lands on the front.
+  chat (its Back button, Escape, the browser's Back) goes where the member
+  came from (task 68ead740, ui/chat-trail.ts): a back agent's log opened on
+  the back screen returns there. Tab and Shift+Tab between agents do not
+  count. A chat with no such view (a reload, a cold link) goes up to the
+  room view its agent sits in (task ea6df0ce). A reload lands on the front.
   A click on any room tab, this room's included, or on the ladder opens a
   front.
 - The log of a back agent has a strip: "In the back room of {room}. Go to the

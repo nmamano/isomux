@@ -72,6 +72,16 @@ describe("pageStackAfter", () => {
     expect(after(stack(), { type: "only", page: "asks" })).toEqual(["asks"]);
   });
 
+  // A Back that restores a view brings back its whole stack (task 68ead740).
+  it("set leaves exactly the given stack, in its order", () => {
+    expect(
+      after(stack("apps"), { type: "set", stack: stack("tasks", "asks") }),
+    ).toEqual(["tasks", "asks"]);
+    expect(
+      after(stack("tasks", "asks"), { type: "set", stack: stack() }),
+    ).toEqual([]);
+  });
+
   // Every action, three deep from the office: a page is in the stack at most
   // once, so one close always uncovers a different page.
   it("never holds a page twice", () => {

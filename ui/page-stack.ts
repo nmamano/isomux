@@ -16,7 +16,10 @@ export type PageStackAction =
   /** Remove the page wherever it is; a page not in the stack changes nothing. */
   | { type: "close"; page: Page }
   /** The stack is just this page, or empty. */
-  | { type: "only"; page: Page | null };
+  | { type: "only"; page: Page | null }
+  /** The stack is exactly this one (a Back that restores a view, task
+   *  68ead740). */
+  | { type: "set"; stack: PageStack };
 
 export function pageStackAfter(
   stack: PageStack,
@@ -36,6 +39,8 @@ export function pageStackAfter(
         : stack;
     case "only":
       return action.page === null ? [] : [action.page];
+    case "set":
+      return [...action.stack];
   }
 }
 

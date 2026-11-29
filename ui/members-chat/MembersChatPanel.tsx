@@ -69,6 +69,7 @@ import {
 } from "../components/dialog-styles.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
 import { PageNavButton } from "../components/PageNavButton.tsx";
+import { usePageCloseLabel } from "../page-close.tsx";
 
 // The char counter appears once a draft is this close to the cap.
 const COUNTER_FROM = MEMBERS_CHAT_MAX_CHARS - 500;
@@ -186,6 +187,8 @@ export function MembersChatPanel({
   loadFailed?: boolean;
 }) {
   const { t, language } = useI18n();
+  // Back names where it goes back to (App's choice, task 68ead740).
+  const backName = usePageCloseLabel();
   const {
     roomChats,
     memberDms,
@@ -623,7 +626,8 @@ export function MembersChatPanel({
         {!isMobile && showSidebarButton}
         {onClose && (
           <PageNavButton
-            label={t("sidebar.office")}
+            label={backName.text}
+            noTranslate={backName.noTranslate}
             onClick={onClose}
             data-human-chat-back=""
           />

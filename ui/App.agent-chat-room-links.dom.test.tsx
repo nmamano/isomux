@@ -1,6 +1,6 @@
 // A chat opened from the Apps page or from an agent's name in another chat
 // follows its agent into the agent's room (task 1faeb586), through the real
-// App and store. The Inbox doors are in ui/App.agent-chat-room.dom.test.tsx.
+// App and store, and Back returns to where it was opened (task 68ead740). The Inbox doors are in ui/App.agent-chat-room.dom.test.tsx.
 
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -14,20 +14,17 @@ const { selfUserRecord } = await import("./test-support/language-fixture.tsx");
 const { activeRoom, backScreen, boot, escape, setApps, setUpAgentLinkTests } =
   await import("./test-support/agent-link-fixture.tsx");
 type AppListWire = import("../shared/types.ts").AppListWire;
-type View = import("./test-support/agent-link-fixture.tsx").View;
 
 setUpAgentLinkTests();
 
-// Out of Faraway's chat, the office shows its room, at the front.
-async function leaveFarawayChat(view: View) {
+// Faraway's chat is open; Escape leaves it.
+async function leaveFarawayChat() {
   expect(document.title).toContain("Faraway");
   await escape();
   expect(document.title).not.toContain("Faraway");
-  expect(activeRoom(view)).toBe("r2");
-  expect(backScreen(view)).toBe(false);
 }
 
-it("leaves a chat opened from an app's creator on the Lobby's Apps for the agent's room", async () => {
+it("a chat opened from an app's creator on the Lobby's Apps: Escape returns to Apps over the Lobby", async () => {
   setApps([
     {
       name: "board",
@@ -58,11 +55,18 @@ it("leaves a chat opened from an app's creator on the Lobby's Apps for the agent
   expect(creator).not.toBeNull();
   await act(async () => fireEvent.click(creator!));
   expect(view.container.querySelector("[data-app-row]")).toBeNull();
-  await leaveFarawayChat(view);
+  await leaveFarawayChat();
+  expect(window.location.pathname).toBe("/apps");
+  await act(async () => {});
+  expect(view.container.querySelector('[data-app-row="board"]')).not.toBeNull();
+  // Under Apps, the Lobby: no room is the one in view.
+  await escape();
+  expect(window.location.pathname).toBe("/");
+  expect(activeRoom(view)).toBeNull();
   view.unmount();
 });
 
-it("leaves a chat opened from an agent's name in another room's chat for that agent's room", async () => {
+it("a chat opened from an agent's name in another room's chat: Escape returns to that chat, and from there, opened by a cold link, up to its room", async () => {
   // Scout's chat, in the first room.
   const view = await boot("/agents/a1");
   expect(document.title).toContain("Scout");
@@ -103,6 +107,13 @@ it("leaves a chat opened from an agent's name in another room's chat for that ag
   );
   expect(link).not.toBeNull();
   await act(async () => fireEvent.click(link!));
-  await leaveFarawayChat(view);
+  await leaveFarawayChat();
+  expect(document.title).toContain("Scout");
+  // Scout's chat came from a cold /agents link: no view behind it, so Back
+  // goes up to Scout's room.
+  await escape();
+  expect(document.title).not.toContain("Scout");
+  expect(activeRoom(view)).toBe("r1");
+  expect(backScreen(view)).toBe(false);
   view.unmount();
 });

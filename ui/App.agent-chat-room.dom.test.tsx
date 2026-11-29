@@ -1,7 +1,7 @@
 // A chat opened from a page follows its agent into the agent's room (task
-// 1faeb586), through the real App and store: out of that chat, the office
-// shows the agent's room, not the room the member was in. The Inbox doors
-// here; the Apps page and a chat's agent link in
+// 1faeb586), through the real App and store, and out of that chat Back
+// returns to the page it was opened from, as it was (task 68ead740: "always
+// go back to where you came from"). The Inbox doors here; the Apps page and a chat's agent link in
 // ui/App.agent-chat-room-links.dom.test.tsx, one file each because the 5 s cap
 // is per file. The ask's own agent link is in ui/App.ask-agent-link.dom.test.tsx.
 
@@ -64,18 +64,35 @@ async function openFullChat(view: View) {
   await act(async () => fireEvent.click(button!));
 }
 
-// Out of the chat named `name`, the office shows `room`, at the front or on
-// its back screen.
-async function leaveChat(view: View, name: string, room: string, back = false) {
+const panelAgent = (view: View) =>
+  view.container.querySelector<HTMLSelectElement>(
+    "[data-agent-chat-panel] select[data-agent-chat-select]",
+  )?.value ?? null;
+
+// Escape out of the chat named `name`.
+async function leaveChat(view: View, name: string) {
   expect(document.title).toContain(name);
   expect(inboxOpen(view)).toBe(false);
   await escape();
   expect(document.title).not.toContain(name);
-  expect(activeRoom(view)).toBe(room);
-  expect(backScreen(view)).toBe(back);
 }
 
-it("leaves a chat opened from the Inbox's chat panel, after Discuss in chat, for the agent's room", async () => {
+// The Inbox is back with its chat panel on `agentId`; Escape closes the
+// panel, then the Inbox, onto the front of the room the member was in, not
+// the room of the chat's agent (r2), which the chat had made current.
+async function expectInboxWithPanel(view: View, agentId: string) {
+  expect(inboxOpen(view)).toBe(true);
+  expect(panelAgent(view)).toBe(agentId);
+  await escape();
+  expect(inboxOpen(view)).toBe(true);
+  expect(panelAgent(view)).toBeNull();
+  await escape();
+  expect(inboxOpen(view)).toBe(false);
+  expect(activeRoom(view)).toBe("r1");
+  expect(backScreen(view)).toBe(false);
+}
+
+it("a chat opened from the Inbox's chat panel, after Discuss in chat: Escape returns to the Inbox with the panel", async () => {
   setAsks([ask("q1", "a2")]);
   const view = await boot();
   await enterFirstRoom(view);
@@ -86,11 +103,12 @@ it("leaves a chat opened from the Inbox's chat panel, after Discuss in chat, for
   expect(discuss).not.toBeNull();
   await act(async () => fireEvent.click(discuss!));
   await openFullChat(view);
-  await leaveChat(view, "Faraway", "r2");
+  await leaveChat(view, "Faraway");
+  await expectInboxWithPanel(view, "a2");
   view.unmount();
 });
 
-it("leaves a back agent's chat opened from the Inbox for its room's back screen", async () => {
+it("a back agent's chat opened from the Inbox: Escape returns to the Inbox with the panel", async () => {
   setAsks([ask("q1", "a3")]);
   const view = await boot();
   await enterFirstRoom(view);
@@ -103,11 +121,13 @@ it("leaves a back agent's chat opened from the Inbox for its room's back screen"
   expect(name).not.toBeNull();
   await act(async () => fireEvent.click(name!));
   await openFullChat(view);
-  await leaveChat(view, "Backbencher", "r2", true);
+  await leaveChat(view, "Backbencher");
+  // The back screen went with the chat: the Inbox was opened over the front.
+  await expectInboxWithPanel(view, "a3");
   view.unmount();
 });
 
-it("opens a chat from the Tasks page stacked on the Inbox over both pages, and leaves it for the agent's room", async () => {
+it("a chat opened from the Tasks page stacked on the Inbox closes both pages; Escape brings back both, Tasks on top", async () => {
   setAsks([ask("q1", "a1", "/tasks")]);
   const view = await boot();
   await enterFirstRoom(view);
@@ -136,7 +156,8 @@ it("opens a chat from the Tasks page stacked on the Inbox over both pages, and l
   );
   expect(link).not.toBeNull();
   await act(async () => fireEvent.click(link!));
-  const board = view.container.querySelector("[data-tasks-page]");
+  const tasksPage = () => view.container.querySelector("[data-tasks-page]");
+  const board = tasksPage();
   expect(board).not.toBeNull();
   // The task's creator links to its chat.
   const creator = [...board!.querySelectorAll<HTMLElement>("span")].find(
@@ -145,7 +166,16 @@ it("opens a chat from the Tasks page stacked on the Inbox over both pages, and l
   expect(creator).toBeDefined();
   await act(async () => fireEvent.click(creator!));
   // Both pages closed: the chat shows, not the Inbox that was under Tasks.
-  expect(view.container.querySelector("[data-tasks-page]")).toBeNull();
-  await leaveChat(view, "Faraway", "r2");
+  expect(tasksPage()).toBeNull();
+  await leaveChat(view, "Faraway");
+  // Tasks is back on top, with the Inbox under it.
+  expect(tasksPage()).not.toBeNull();
+  expect(window.location.pathname).toBe("/tasks");
+  await escape();
+  expect(tasksPage()).toBeNull();
+  expect(inboxOpen(view)).toBe(true);
+  await escape();
+  expect(inboxOpen(view)).toBe(false);
+  expect(activeRoom(view)).toBe("r1");
   view.unmount();
 });

@@ -1,10 +1,11 @@
-// Back from an agent's chat (task ea6df0ce; Nil: "the arrow needs to be
-// consistent"): the chat's Back button, Escape and the browser Back all go up
-// to the room view the open agent sits in - its room's front, its room's back
-// screen, or the Lobby - however the chat was opened and whatever view showed
-// before it, and the Back button's label names that view. Shared by
-// ui/App.agent-chat-back*.dom.test.tsx, two files because the 5 s cap is per
-// file, on top of ui/test-support/chat-sidebar-fixture.tsx (its office: Scout
+// Back from an agent's chat (task 68ead740; Nil: "esc, back button and
+// browser back arrow always go back to where you came from"): the chat's Back
+// button, Escape and the browser Back return to the view the chat was opened
+// from. A chat with no such view (restored at boot, opened by a cold link)
+// goes up to the room view its agent sits in (task ea6df0ce). The Back
+// button's label names where it goes. Shared by
+// ui/App.agent-chat-back*.dom.test.tsx and ui/App.chat-trail*.dom.test.tsx,
+// several files because the 5 s cap is per file, on top of ui/test-support/chat-sidebar-fixture.tsx (its office: Scout
 // at desk 0 of r1, Faraway at desk 0 of r2, Backbencher in r2's back room,
 // the receptionist in the Lobby). Import it with `await import(...)` after
 // setUpDomTestFile(), like every DOM module.
@@ -53,22 +54,31 @@ export function hideSidebar(): void {
   window.localStorage.setItem("isomux-chat-sidebar", "closed");
 }
 
-const backButton = (view: View) =>
+export const backButton = (view: View) =>
   view.container.querySelector<HTMLButtonElement>("button[data-log-back]");
 const lobbyShowing = () => loadSavedView("member")?.lobby ?? null;
 
-/** The open chat is `agentId`'s, and its Back button is labelled for
- *  `landing`. */
-export function expectChat(view: View, agentId: string, landing: Landing) {
-  expect(chatOpen(view)).toBe(true);
-  expect(document.title).toContain(`Agent ${agentId}`);
+/** What the Back button names, by the name each target's own header or
+ *  row shows: the office, a back screen, the Lobby. */
+export const OFFICE_NAME = en["sidebar.office"];
+export const BACK_ROOM_NAME = en["office.backRoom.title"];
+export const LOBBY_NAME = en["common.lobby"];
+
+/** The Back button's label and tooltip name `target` (task 68ead740: the
+ *  label says where it goes). The name, not the whole string: copy is free
+ *  to change around it. */
+export function expectBackNames(view: View, target: string) {
   const button = backButton(view);
   expect(button).not.toBeNull();
-  expect(button!.title).toBe(
-    landing === "back"
-      ? en["logView.backToBackRoomTitle"]
-      : en["logView.backToOfficeTitle"],
-  );
+  expect(button!.textContent).toContain(target);
+  expect(button!.title).toContain(target);
+}
+
+/** The open chat is `agentId`'s, and its Back button names `target`. */
+export function expectChat(view: View, agentId: string, target: string) {
+  expect(chatOpen(view)).toBe(true);
+  expect(document.title).toContain(`Agent ${agentId}`);
+  expectBackNames(view, target);
 }
 
 /** The chat closed onto `landing` of `room` (null for the Lobby). */

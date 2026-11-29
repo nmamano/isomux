@@ -3253,10 +3253,7 @@ Coses que pots fer per ell:
   "logView.nav.endConversation": "Finalitza",
   "logView.nav.endConversationTitle":
     "Finalitza la conversa. La pots reprendre més tard amb /resume.",
-  "logView.backToOffice": "← Torna a l'oficina",
-  "logView.backToOfficeTitle": "Torna a l'oficina (Esc)",
-  "logView.backToBackRoom": "← Rebotiga",
-  "logView.backToBackRoomTitle": "Torna a la rebotiga (Esc)",
+  "logView.backToTitle": "Torna a {target} (Esc)",
   "logView.backRoomStrip": "A la rebotiga de {room}.",
   "logView.backRoomGoFront": "Anar al davant",
   "logView.noTopic": "Sense tema",

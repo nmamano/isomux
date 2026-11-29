@@ -165,7 +165,7 @@ export interface PageShortcutInput {
 export function pageShortcut(
   input: PageShortcutInput,
   stack: PageStack,
-): PageStackAction | "home" | null {
+): Exclude<PageStackAction, { type: "set" }> | "home" | null {
   // Settings only opens; leaving it must pass its own unsaved-edit guard,
   // which lives in the mounted page.
   if (
