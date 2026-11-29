@@ -29,6 +29,17 @@ def font(size):
     return ImageFont.load_default()
 
 
+# One band for both labels, from the taller one ("Loading" has a descender),
+# so the two shots start at the same row.
+FONT = font(40)
+PAD = 12
+_probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+_boxes = [_probe.textbbox((0, 0), t, font=FONT) for t in ("Loading", "Loaded")]
+LEFT = min(b[0] for b in _boxes)
+TOP = min(b[1] for b in _boxes)
+BAND = max(b[3] for b in _boxes) - TOP + 2 * PAD
+
+
 def mark(path, key, title):
     """The shot with its red boxes, under a band that holds its label: the
     label never covers the shot."""
@@ -39,14 +50,9 @@ def mark(path, key, title):
         x0, y0 = b["x"], b["y"]
         x1, y1 = x0 + max(b["w"], 1), y0 + max(b["h"], 1)
         draw.rectangle([x0 - 2, y0 - 2, x1 + 2, y1 + 2], outline=(255, 0, 0), width=3)
-    f = font(40)
-    probe = ImageDraw.Draw(shot)
-    left, top, right, bottom = probe.textbbox((0, 0), title, font=f)
-    pad = 12
-    band = bottom - top + 2 * pad
-    img = Image.new("RGB", (shot.width, shot.height + band), (0, 0, 0))
-    ImageDraw.Draw(img).text((pad - left, pad - top), title, font=f, fill=(255, 255, 255))
-    img.paste(shot, (0, band))
+    img = Image.new("RGB", (shot.width, shot.height + BAND), (0, 0, 0))
+    ImageDraw.Draw(img).text((PAD - LEFT, PAD - TOP), title, font=FONT, fill=(255, 255, 255))
+    img.paste(shot, (0, BAND))
     return img
 
 

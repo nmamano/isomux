@@ -26,7 +26,8 @@ files before committing.
 view of the demo while its data is held, then loaded, and lists what jumped.
 With no selectors the demo is held from boot (the office state and every
 fetch); with selectors, the hold starts before the last click, the one that
-opens the view. An element that takes no pointer events (a lobby control
+opens the view. At phone width the sidebar is a drawer: open it first, as in
+`--phone -- '[data-show-sidebar]' '[data-sidebar-nav="integrations"]'`. An element that takes no pointer events (a lobby control
 over its prop) is clicked with the mouse at its center. Views that draw placeholders in the shape this device last
 drew (the sidebar, the office) need `--warm`: the demo loads once, runs the clicks
 with nothing held, and is left before the checked load. Without it a boot check is a first visit, and only

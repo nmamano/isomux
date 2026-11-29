@@ -8,7 +8,9 @@
 // With no selectors, the demo is held from boot (the office state and every
 // fetch): for the office, the sidebar, the lobby. With selectors, they are
 // clicked in order with nothing held, and the hold starts just before the
-// last click, the one that opens the view under test. An element that takes
+// last click, the one that opens the view under test. At phone width the
+// sidebar is a drawer: open it first, as in
+//   --phone -- '[data-show-sidebar]' '[data-sidebar-nav="integrations"]'. An element that takes
 // no pointer events (a lobby control) is clicked with the mouse at its
 // center, so the click lands on the prop drawn under it.
 //
@@ -241,9 +243,23 @@ try {
     await page.evaluate(quiet, ["body", 500, 10000]);
     for (const [i, sel] of clicks.entries()) {
       const target = page.locator(sel).first();
-      await target
-        .waitFor({ timeout: 10000 })
-        .catch(() => die(`no element matches click ${i + 1}: ${sel}`));
+      const found = await target.waitFor({ timeout: 10000 }).then(
+        () => true,
+        () => false,
+      );
+      if (!found) {
+        // waitFor waits for a shown match. A closed sidebar (the phone's
+        // drawer, a collapsed desktop sidebar) holds no nav rows.
+        const hidden = (await page.locator(sel).count()) > 0;
+        const closed =
+          (await page.locator("[data-show-sidebar]:visible").count()) > 0;
+        die(
+          `no ${hidden ? "shown " : ""}element matches click ${i + 1}: ${sel}` +
+            (closed
+              ? "; the sidebar is closed: if the target is in it, click '[data-show-sidebar]' first"
+              : ""),
+        );
+      }
       if (hold && i === clicks.length - 1)
         await page.evaluate(() => window.__isomuxDemoHold.hold());
       await target.scrollIntoViewIfNeeded();
