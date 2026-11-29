@@ -860,7 +860,9 @@ describe("Codex safety hook in a process other than the office server", () => {
   // Strict (task 00f25e1e): when this process cannot read the artifact it
   // refuses with the setup refusal, not the stale-hook one. The golden copy
   // is made execute-only: its stamp still runs, its hash read fails.
-  it("refuses with the setup refusal when the artifact cannot be read", async () => {
+  // Quarantined (task 5d1519f1): ETXTBSY when withGoldenRestored rewrites
+  // the golden copy on GitHub runners.
+  it.skip("refuses with the setup refusal when the artifact cannot be read", async () => {
     await withGoldenRestored(async () => {
       installGolden();
       const control = await asOtherProcess(() =>
