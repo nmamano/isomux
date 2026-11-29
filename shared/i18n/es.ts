@@ -179,9 +179,9 @@ export const es: Catalog = {
   "computer.switchesMac":
     "En un Mac, el acompañante abre luego una ventana de Cua Driver: activa los dos interruptores que pide.",
   "computer.autostart":
-    "El acompañante se inicia cada vez que inicias sesión. Cierra su ventana para detenerlo.",
+    "El acompañante se inicia cada vez que inicias sesión. Para detenerlo en Windows, selecciona su icono en el área de notificación y luego Stop agent use. En un Mac, cierra su ventana.",
   "computer.outdated":
-    "El acompañante de {names} no está actualizado. Se actualiza solo. Si sigue sin actualizarse, ciérralo en ese ordenador, vuelve a descargarlo y ábrelo.",
+    "El acompañante de {names} no está actualizado. Se actualiza solo. Si sigue sin actualizarse, detenlo en ese ordenador, vuelve a descargarlo y ábrelo.",
   "computer.connection": "Ordenadores",
   "computer.none": "No hay ningún ordenador vinculado.",
   "computer.generate": "Crear clave de vinculación",

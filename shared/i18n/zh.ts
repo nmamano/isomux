@@ -163,9 +163,10 @@ export const zh: Catalog = {
   "computer.pairStep": "在下方创建配对密钥，然后把它粘贴到伴侣程序的窗口中。",
   "computer.switchesMac":
     "在 Mac 上，伴侣程序随后会打开 Cua Driver 窗口：打开它要求的两个开关。",
-  "computer.autostart": "伴侣程序会在你每次登录时启动。关闭它的窗口即可停止。",
+  "computer.autostart":
+    "伴侣程序会在你每次登录时启动。在 Windows 上，要停止它，请选择通知区域中它的图标，然后选择 Stop agent use。在 Mac 上，关闭它的窗口即可。",
   "computer.outdated":
-    "{names} 上的伴侣程序不是最新版本。它会自动更新。如果一直没有更新，请在那台电脑上关闭它，然后重新下载并运行。",
+    "{names} 上的伴侣程序不是最新版本。它会自动更新。如果一直没有更新，请在那台电脑上停止它，然后重新下载并运行。",
   "computer.connection": "电脑",
   "computer.none": "尚未配对任何电脑。",
   "computer.generate": "创建配对密钥",

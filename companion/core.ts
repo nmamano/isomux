@@ -47,10 +47,13 @@ export interface CoreDeps {
   grants: Pick<GrantStore, "grants" | "allowForSession" | "allowAlways">;
   // Defaults to NEVER_LIST.
   never?: AppList;
-  // True for a process of the companion itself (the grant prompt): its
+  // True for a process of the companion itself (a window it shows): its
   // windows are never usable and never listed.
   ownProcess(pid: number): boolean;
   log(line: string): void;
+  // An agent acts in an app the member allowed (after the grant check):
+  // the tray shows who uses which app now.
+  used?(agent: ComputerCall["agent"], app: string): void;
 }
 
 export interface Core {
@@ -117,7 +120,7 @@ export function parseKeys(
 }
 
 // Control characters (C0, DEL, C1) in agent and app names would forge
-// lines, or send terminal escapes, in the member's console window.
+// lines in the activity log, or items in the tray menu.
 export const plainLine = (line: string) =>
   // eslint-disable-next-line no-control-regex -- control characters are what it removes
   line.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
@@ -189,6 +192,19 @@ export function createCore(given: CoreDeps): Core {
       snapshots.delete(snapshots.keys().next().value!);
   };
 
+  // An allowed action: the tray shows who uses which app now. Its trouble
+  // never fails the action.
+  const used = (agent: ComputerCall["agent"], identity: AppIdentity) => {
+    try {
+      deps.used?.(
+        { id: agent.id, name: agent.name },
+        identity.name || identity.exeName,
+      );
+    } catch {
+      // ignored
+    }
+  };
+
   // The decision for this app, asking the member when it has no grant yet.
   // Concurrent calls for one app share one prompt.
   async function authorize(
@@ -242,14 +258,16 @@ export function createCore(given: CoreDeps): Core {
         "window_unavailable",
         "That window is gone or its app cannot be identified.",
       );
-    // The grant prompt is the companion's own window: no grant reaches it,
-    // also when its app (PowerShell) is allowed.
+    // A window of the Isomux companion (the grant prompt, the pairing
+    // dialog, a message box, the tray menu, the log window): no grant reaches
+    // it, also when its app (PowerShell) is allowed.
     if (deps.ownProcess(resolved!.pid))
       refuse(
         "app_never_allowed",
-        "Agents can never use this window: it is an Isomux prompt for the member.",
+        "Agents can never use this window: it belongs to the Isomux companion.",
       );
     await authorize(agent, resolved!.identity);
+    used(agent, resolved!.identity);
     return { window: w, ...resolved! };
   }
 
@@ -387,6 +405,7 @@ export function createCore(given: CoreDeps): Core {
           "No such app on this computer. Use an app id from apps.",
         );
       await authorize(agent, identity!);
+      used(agent, identity!);
       deps.log(`${agent.name} opens ${identity!.name || identity!.exeName}`);
       const launched = await deps.driver.call(
         "launch_app",

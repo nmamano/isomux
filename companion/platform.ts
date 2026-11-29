@@ -1,12 +1,14 @@
 // What differs per operating system in installing the companion: its
 // folder, how it starts at every sign-in, and how an unpair removes that.
-// Windows: %LOCALAPPDATA%\Isomux\companion and an HKCU Run entry. Mac:
+// Windows: %LOCALAPPDATA%\Isomux\companion, an HKCU Run entry, and the
+// name and icon Windows shows for the companion's windows. Mac:
 // ~/Library/Application Support/Isomux/companion and a LaunchAgent that
 // opens the companion in Terminal, so each login shows its window.
 
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   renameSync,
   rmSync,
@@ -14,6 +16,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { ICON_PNG_BASE64 } from "./icon";
+import { COMPANION_AUMID } from "./ui-runner";
 import { REG } from "./windows-system";
 
 export const LAUNCH_AGENT_LABEL = "com.isomux.companion";
@@ -43,6 +47,9 @@ export interface Platform {
 const EXE_NAME = { win32: "isomux-companion.exe", other: "isomux-companion" };
 const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE = "IsomuxCompanion";
+// The name and icon Windows shows for the companion's windows and its
+// notification (COMPANION_AUMID).
+const AUMID_KEY = `HKCU\\Software\\Classes\\AppUserModelId\\${COMPANION_AUMID}`;
 
 // The companion's folder for this platform.
 export function companionHome(
@@ -169,9 +176,37 @@ export function createPlatform(deps: PlatformDeps): Platform {
           `"${installedExe}"`,
           "/f",
         ]);
+        // The name and icon are cosmetic: a failed write never stops the
+        // companion (the shell may hold the icon open).
+        const icon = join(deps.home, "isomux.png");
+        let iconOk = existsSync(icon);
+        if (!iconOk)
+          try {
+            writeFileSync(icon, Buffer.from(ICON_PNG_BASE64, "base64"));
+            iconOk = true;
+          } catch {
+            // registered without an icon
+          }
+        for (const [name, value] of [
+          ["DisplayName", "Isomux companion"],
+          ...(iconOk ? [["IconUri", icon]] : []),
+        ])
+          await deps.run([
+            REG(),
+            "add",
+            AUMID_KEY,
+            "/v",
+            name,
+            "/t",
+            "REG_SZ",
+            "/d",
+            value,
+            "/f",
+          ]);
       },
       async uninstall() {
         await deps.run([REG(), "delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
+        await deps.run([REG(), "delete", AUMID_KEY, "/f"]);
       },
     };
   }

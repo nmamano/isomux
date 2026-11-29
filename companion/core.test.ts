@@ -142,6 +142,7 @@ function setup(
   const store = new GrantStore(join(dir, `grants-${++seq}.json`));
   for (const app of options.always ?? []) store.allowAlways(appKey(app));
   const log: string[] = [];
+  const used: { agent: { id: string; name: string }; app: string }[] = [];
   const apps = new Map<string, AppIdentity>(
     [calculator, charmap, cmd, photos, settings, driverApp].map((a) => [
       a.aumid ?? a.exePath,
@@ -162,6 +163,7 @@ function setup(
     },
     grants: store,
     log: (line) => log.push(line),
+    used: (agent, app) => used.push({ agent, app }),
     ownProcess: (pid) => (options.own ?? []).includes(pid),
     ...(options.platform ? { platform: options.platform } : {}),
   };
@@ -185,7 +187,18 @@ function setup(
     expect(result.snapshot).toBeDefined();
     return `${result.snapshot}:${row}`;
   };
-  return { core, call, read, driver, windows, prompts, resolved, store, log };
+  return {
+    core,
+    call,
+    read,
+    driver,
+    windows,
+    prompts,
+    resolved,
+    store,
+    log,
+    used,
+  };
 }
 
 const failed = (result: ComputerResult) => {
@@ -717,6 +730,34 @@ test("open starts a desktop app by its path even when it carries an AUMID", asyn
   expect(
     driver.inputCalls().find((c) => c.name === "launch_app")!.args,
   ).toEqual({ path: charmap.exePath });
+});
+
+test("the tray hears of each allowed action, by agent and app; a refused one is not use", async () => {
+  const t = setup({
+    always: [charmap, powershell],
+    own: [PROMPT_PID],
+    answer: () => Promise.resolve("deny"),
+  });
+  const helper = { id: "agent-1", name: "Helper" };
+  const element = await t.read(CHARMAP, 1);
+  expect((await t.call("click", { window: CHARMAP, element })).ok).toBe(true);
+  expect(t.used).toEqual([
+    { agent: helper, app: "Character Map" },
+    { agent: helper, app: "Character Map" },
+  ]);
+  // Denied at the prompt, a never app, a window of the companion's own and
+  // an unknown window: no use.
+  failed(await t.call("state", { window: CALC }));
+  failed(await t.call("state", { window: DRIVER }));
+  failed(await t.call("state", { window: PROMPT }));
+  failed(await t.call("state", { window: 999 }));
+  failed(await t.call("open", { app: calculator.aumid }));
+  expect(t.prompts.map((p) => p.app)).toEqual([calculator, calculator]);
+  expect(t.used).toHaveLength(2);
+  // open of an allowed app is use too.
+  expect((await t.call("open", { app: charmap.exePath })).ok).toBe(true);
+  expect(t.used.at(-1)).toEqual({ agent: helper, app: "Character Map" });
+  expect(t.used).toHaveLength(3);
 });
 
 // Keys per platform (task 545c377a). On Windows "cmd" would be the Win key,

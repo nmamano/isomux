@@ -1,6 +1,7 @@
 // A plain JSON-RPC 2.0 client for one MCP server over stdio (the
 // `cua-driver mcp` child). No MCP SDK.
 import type { Subprocess } from "bun";
+import { pipeDone } from "./ui-runner";
 
 export interface ToolResult {
   isError: boolean;
@@ -79,6 +80,8 @@ export class McpClient {
       stdout: "pipe",
       stderr: "ignore",
       env: { ...process.env, ...options.env },
+      // No console window (the companion has none to share).
+      windowsHide: true,
     });
     const client = new McpClient(proc, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     try {
@@ -97,8 +100,9 @@ export class McpClient {
 
   private send(message: unknown): void {
     if (this.closedError) throw this.closedError;
-    void this.proc.stdin.write(JSON.stringify(message) + "\n");
-    void this.proc.stdin.flush();
+    // A driver that dies mid-write must not end the companion.
+    pipeDone(this.proc.stdin.write(JSON.stringify(message) + "\n"));
+    pipeDone(this.proc.stdin.flush());
   }
 
   private async read(): Promise<void> {
@@ -206,7 +210,7 @@ export class McpClient {
   close(): void {
     this.fail(new Error("closed"));
     try {
-      void this.proc.stdin.end();
+      pipeDone(this.proc.stdin.end());
     } catch {
       // already closed
     }

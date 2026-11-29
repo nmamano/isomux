@@ -97,6 +97,7 @@ async function run(cmd: string[], env?: Record<string, string>): Promise<void> {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env, ...env },
+    windowsHide: true,
   });
   if ((await child.exited) !== 0)
     throw new Error(`${cmd[0]} exited with ${child.exitCode}`);

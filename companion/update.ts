@@ -94,8 +94,9 @@ export function updateUrl(
 // path is data, never script text.
 const EXE_ENV = "ISOMUX_COMPANION_EXE";
 
-// How a platform starts the installed binary in a window of its own: a new
-// console on Windows, a Terminal window on the Mac. Undefined elsewhere.
+// How a platform starts the installed binary on its own: Start-Process on
+// Windows (a GUI program, it opens no window but its icon), a Terminal window
+// on the Mac. Undefined elsewhere.
 export function restartCommand(
   platform: NodeJS.Platform,
   installedPath: string,

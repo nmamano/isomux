@@ -21,6 +21,9 @@ export interface OfficeHooks {
   // The office let this computer in.
   ready?(): void;
   log?(line: string): void;
+  // "connecting" at each dial (the first and every retry), "connected" when
+  // the office accepts the hello (ready or paired).
+  status?(status: "connecting" | "connected"): void;
   // Tests only: reconnect delays.
   reconnectMs?: number;
   // Tests only: how long without a frame from the office before the
@@ -92,6 +95,13 @@ export function connect(
   let inFlight = 0;
   const drained: (() => void)[] = [];
   const log = (line: string) => hooks.log?.(line);
+  const status = (s: "connecting" | "connected") => {
+    try {
+      hooks.status?.(s);
+    } catch {
+      // The tray's trouble is not the connection's.
+    }
+  };
   const base = hooks.reconnectMs ?? 1000;
   // The office pings every 15 s. After a sleep or a network change a socket
   // can stay open here while the office closed it long ago.
@@ -185,6 +195,7 @@ export function connect(
 
   const open = () => {
     if (stopped) return;
+    status("connecting");
     const ws = new WebSocket(url);
     socket = ws;
     // A dead peer may never answer a close, so the socket is left at once.
@@ -231,11 +242,13 @@ export function connect(
             attempt = 0;
             hooks.paired?.(m.credential);
             log("Paired with the office.");
+            status("connected");
           }
           return;
         case "ready":
           attempt = 0;
           log("Connected to the office.");
+          status("connected");
           hooks.ready?.();
           return;
         case "outdated":

@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,13 +55,14 @@ async function run(cmd: string[], cwd = REPO) {
   return { code, stdout, stderr };
 }
 
-// The builder's command, as a bundle for this machine: no --compile, target
-// bun, and the output next to the outfile as .js.
+// The builder's command, as a bundle for this machine: no --compile and no
+// flag of a Windows executable, target bun, and the output next to the
+// outfile as .js.
 async function bundle(cmd: string[]) {
   const outfile = cmd[cmd.indexOf("--outfile") + 1];
   const js = `${outfile}.js`;
   const plain = cmd
-    .filter((arg) => arg !== "--compile")
+    .filter((arg) => arg !== "--compile" && !arg.startsWith("--windows-"))
     .map((arg) =>
       arg === outfile ? js : arg.startsWith("--target=") ? "--target=bun" : arg,
     );
@@ -137,3 +139,28 @@ async function bundleStub(cmd: string[]) {
   await Bun.write(cmd[cmd.indexOf("--outfile") + 1], "binary");
   return { code: 0, stderr: "" };
 }
+
+// Task 9d76155d: the Windows companion is a GUI program. It opens no console
+// window (a console program keeps one on the taskbar all the time).
+// IMAGE_OPTIONAL_HEADER.Subsystem: 2 is Windows GUI, 3 is Windows console.
+function peSubsystem(exe: string): number {
+  const bytes = readFileSync(exe);
+  expect(bytes.toString("latin1", 0, 2)).toBe("MZ");
+  const pe = bytes.readUInt32LE(0x3c);
+  expect(bytes.toString("latin1", pe, pe + 4)).toBe("PE\0\0");
+  // PE signature (4) + COFF file header (20), then the optional header;
+  // Subsystem is at offset 68 in it, for PE32 and PE32+ alike.
+  return bytes.readUInt16LE(pe + 24 + 68);
+}
+
+test(
+  "the built Windows companion is a Windows GUI program",
+  async () => {
+    const dir = join(root, "gui");
+    const bin = await companionBuilder(dir)("windows-x64");
+    expect(bin).not.toBeNull();
+    expect(peSubsystem(bin!.path)).toBe(2);
+  },
+  // The first cross-compile on a machine fetches Bun's Windows runtime.
+  { timeout: 120_000 },
+);

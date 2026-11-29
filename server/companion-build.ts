@@ -1,5 +1,6 @@
 // The companion binary (companion/main.ts), built per target on first
-// download and kept by build id: the hash of its sources and the Bun version
+// download and kept by build id: the hash of its sources (this file
+// included) and the Bun version
 // (internal-docs/computer-use.md). The build id goes into the binary, which
 // sends it in its hello and checks it at an update. The cross-compile fetches
 // the Bun runtime of the target at this office's own Bun version once; Bun
@@ -18,14 +19,29 @@ import type { CompanionTarget } from "../shared/computer-protocol";
 import { storedZip } from "./zip";
 
 const REPO = resolve(import.meta.dir, "..");
+// This file is in the key too: a change of the build flags is a new exe.
 const SOURCES = [
   join(REPO, "companion"),
   join(REPO, "shared", "computer-protocol.ts"),
+  join(REPO, "server", "companion-build.ts"),
 ];
-// The file name and Bun target of each companion target.
-const TARGETS: Record<CompanionTarget, { file: string; bun: string }> = {
-  "windows-x64": { file: "isomux-companion.exe", bun: "bun-windows-x64" },
-  "darwin-arm64": { file: "isomux-companion", bun: "bun-darwin-arm64" },
+// The file name, Bun target and build flags of each companion target.
+const TARGETS: Record<
+  CompanionTarget,
+  { file: string; bun: string; flags: string[] }
+> = {
+  "windows-x64": {
+    file: "isomux-companion.exe",
+    bun: "bun-windows-x64",
+    // A GUI program: no console window (it lives in the notification area,
+    // companion/tray.ts).
+    flags: ["--windows-hide-console"],
+  },
+  "darwin-arm64": {
+    file: "isomux-companion",
+    bun: "bun-darwin-arm64",
+    flags: [],
+  },
 };
 
 // The build id of the companion this office serves, for every target. Read
@@ -74,7 +90,7 @@ export function companionBuilder(
     target: CompanionTarget,
   ): Promise<CompanionBinary | null> {
     try {
-      const { file, bun } = TARGETS[target];
+      const { file, bun, flags } = TARGETS[target];
       const key = companionBuild();
       const targetRoot = join(root, target);
       const dir = join(targetRoot, key);
@@ -89,6 +105,7 @@ export function companionBuilder(
         "build",
         "--compile",
         `--target=${bun}`,
+        ...flags,
         "--define",
         `ISOMUX_COMPANION_BUILD=${JSON.stringify(key)}`,
         join(REPO, "companion", "main.ts"),

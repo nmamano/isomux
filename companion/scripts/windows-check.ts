@@ -33,6 +33,7 @@ import { GrantStore, NEVER_LIST, appKey } from "../grants";
 import { createResolver, loadWin32 } from "../identity";
 import { McpClient } from "../mcp";
 import { createPrompt } from "../prompt";
+import { createUiRunner } from "../ui-runner";
 import { restartCommand, swapInstalled } from "../update";
 
 const CALCULATOR = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
@@ -230,11 +231,11 @@ async function main() {
 
     // The real prompt for Calculator, labelled as the companion labels it,
     // left unanswered: it must show, name the app and time out as Deny.
-    const promptPids = new Set<number>();
+    const promptRunner = createUiRunner();
     const ask = createPrompt({
       platform: "win32",
       timeoutMs: 8000,
-      pids: promptPids,
+      runner: promptRunner,
     });
     const app = calcIdentity ?? {
       exePath: "C:\\Windows\\System32\\charmap.exe",
@@ -291,7 +292,7 @@ async function main() {
         },
         grants,
         never: { ...NEVER_LIST, pathPrefixes: [dir] },
-        ownProcess: (pid) => promptPids.has(pid),
+        ownProcess: (pid) => promptRunner.owns(pid),
         log: () => {},
       });
       const refused = await core.handleCall({
@@ -304,7 +305,7 @@ async function main() {
       check(
         "the prompt's own window is refused by its pid, its app allowed",
         !!prompt &&
-          promptPids.has(prompt.pid) &&
+          promptRunner.owns(prompt.pid) &&
           !refused.ok &&
           refused.code === "app_never_allowed" &&
           asked === 0,

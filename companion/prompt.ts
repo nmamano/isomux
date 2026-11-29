@@ -5,7 +5,13 @@
 import type { ComputerAgent } from "../shared/computer-protocol";
 import { plainLine, type PromptAnswer } from "./core";
 import { reachesWholeComputer, type AppIdentity } from "./grants";
-import { POWERSHELL } from "./windows-system";
+import {
+  FORM_PRELUDE,
+  createUiRunner,
+  pipeDone,
+  powershellCommand,
+  type UiRunner,
+} from "./ui-runner";
 
 export const PROMPT_TIMEOUT_MS = 60_000;
 
@@ -13,7 +19,7 @@ export const PROMPT_TIMEOUT_MS = 60_000;
 // $env:ISOMUX_AGENT and $env:ISOMUX_APP as data; nothing is interpolated
 // into this text. $env:ISOMUX_WHOLE = '1' adds the whole-computer line.
 // Closing it, or no click, is Deny.
-export const WINDOWS_PROMPT_SCRIPT = `
+export const WINDOWS_PROMPT_SCRIPT = `${FORM_PRELUDE}
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -74,24 +80,10 @@ $form.AcceptButton = $deny
 $panel.Controls.Add($buttons)
 $form.Controls.Add($panel)
 $form.Add_Shown({ $deny.Focus() })
+Show-IsomuxForm $form
 [void]$form.ShowDialog()
 [Console]::Out.WriteLine($script:answer)
 `;
-
-function windowsCommand(): string[] {
-  const encoded = Buffer.from(WINDOWS_PROMPT_SCRIPT, "utf16le").toString(
-    "base64",
-  );
-  return [
-    POWERSHELL(),
-    "-NoProfile",
-    "-NonInteractive",
-    "-ExecutionPolicy",
-    "Bypass",
-    "-EncodedCommand",
-    encoded,
-  ];
-}
 
 // Mac: a plain `display dialog` run by /usr/bin/osascript, with no `tell`
 // block, so the dialog is a window of the osascript child itself (the pid
@@ -126,28 +118,25 @@ export function createPrompt(options: {
   // Tests only: the command that shows the prompt; it reads ISOMUX_AGENT and
   // ISOMUX_APP and prints session, always or deny.
   command?: string[];
-  // Holds the pid of each prompt while it shows (CoreDeps.ownProcess).
-  pids?: Set<number>;
+  // Starts the prompt window (main.ts passes the companion's one runner, so
+  // the prompt counts as the companion's own window while it shows).
+  runner?: UiRunner;
 }): (agent: ComputerAgent, app: AppIdentity) => Promise<PromptAnswer> {
   const command =
     options.command ??
     (options.platform === "win32"
-      ? windowsCommand()
+      ? powershellCommand(WINDOWS_PROMPT_SCRIPT)
       : options.platform === "darwin"
         ? macCommand()
         : undefined);
+  const runner = options.runner ?? createUiRunner();
   const timeoutMs = options.timeoutMs ?? PROMPT_TIMEOUT_MS;
   return async (agent, app) => {
     // No way to ask on this computer: nobody can allow it.
     if (!command) return "deny";
-    let pid: number | undefined;
     try {
-      const child = Bun.spawn(command, {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
+      const child = runner.spawn(command, {
         env: {
-          ...process.env,
           // One line each: a line break would let a name push the app out
           // of view.
           ISOMUX_AGENT: plainLine(agent.name),
@@ -156,10 +145,7 @@ export function createPrompt(options: {
           ISOMUX_WHOLE: reachesWholeComputer(app) ? "1" : "",
         },
       });
-      // Before any await: the prompt is the companion's own window from
-      // the moment it can show.
-      pid = child.pid;
-      options.pids?.add(pid);
+      pipeDone(child.stdin.end());
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = new Promise<"timeout">((resolve) => {
         timer = setTimeout(() => resolve("timeout"), timeoutMs);
@@ -180,8 +166,6 @@ export function createPrompt(options: {
       return ANSWERS.includes(answer) ? answer : "deny";
     } catch {
       return "deny";
-    } finally {
-      if (pid !== undefined) options.pids?.delete(pid);
     }
   };
 }

@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { MAC_PROMPT_SCRIPT, createPrompt, macCommand } from "./prompt";
+import { createUiRunner } from "./ui-runner";
 import { charmap, cmd } from "./test-fixtures/apps";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-prompt-"));
@@ -13,12 +14,13 @@ const child = join(import.meta.dir, "test-fixtures", "fake-prompt.ts");
 let n = 0;
 function prompt(mode: string, timeoutMs = 5000) {
   const out = join(dir, `seen-${++n}.json`);
-  const pids = new Set<number>();
+  // The companion's one runner: it knows the prompt's pid while it shows.
+  const runner = createUiRunner();
   const ask = createPrompt({
     platform: "linux",
     timeoutMs,
     command: [process.execPath, child, mode, out],
-    pids,
+    runner,
   });
   const seen = () =>
     JSON.parse(readFileSync(out, "utf8")) as {
@@ -40,7 +42,7 @@ function prompt(mode: string, timeoutMs = 5000) {
     }
     throw new Error("the prompt child never started");
   };
-  return { ask, seen, started, pids };
+  return { ask, seen, started, runner };
 }
 
 test.each(["session", "always", "deny"] as const)(
@@ -108,23 +110,23 @@ test.each([
   ["an answer", "slow", 5000, "session"],
   ["no answer in time", "hang", 600, "deny"],
 ] as const)(
-  "the prompt's pid is in the set while it shows, and gone after %s",
+  "the prompt is the companion's own process while it shows, and not after %s",
   async (_label, mode, timeoutMs, answer) => {
     const p = prompt(mode, timeoutMs);
     const pending = p.ask({ id: "a", name: "Helper" }, charmap);
     const { pid } = await p.started();
-    expect([...p.pids]).toEqual([pid]);
+    expect(p.runner.owns(pid)).toBe(true);
     expect(await pending).toBe(answer);
-    expect(p.pids.size).toBe(0);
+    expect(p.runner.owns(pid)).toBe(false);
   },
 );
 
-test("a prompt that crashes leaves no pid in the set", async () => {
+test("a prompt that crashes is not the companion's own process after it", async () => {
   const p = prompt("crash");
   expect(await p.ask({ id: "a", name: "Helper" }, charmap)).toBe("deny");
   // The child ran: it wrote what it saw before it exited.
   expect(p.seen().pid).toBeGreaterThan(0);
-  expect(p.pids.size).toBe(0);
+  expect(p.runner.owns(p.seen().pid)).toBe(false);
 });
 
 // The Mac prompt (task 545c377a) cannot run here; the live run on a Mac

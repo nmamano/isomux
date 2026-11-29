@@ -266,6 +266,7 @@ test("an office that goes silent is left and dialled again", async () => {
   // while the office has long closed it. The office pings every 15 s; a
   // companion that hears nothing for longer starts over.
   const office = fakeOffice();
+  const status: string[] = [];
   connection = connect(
     office.url,
     { credential: "C".repeat(43) },
@@ -275,12 +276,15 @@ test("an office that goes silent is left and dialled again", async () => {
       reconnectMs: 20,
       // Tests only, like reconnectMs: how long without any frame from the office.
       silenceMs: 150,
+      status: (s) => status.push(s),
     } as OfficeHooks,
   );
   await office.frame(0, "hello");
   // Socket 0 hears nothing; the companion closes it and opens socket 1.
   expect((await office.frame(1, "hello")).credential).toBe("C".repeat(43));
   expect(office.sockets[0].closed).toBe(true);
+  // The tray shows the companion is dialling again.
+  expect(status).toEqual(["connecting", "connecting"]);
   // While pings come, it stays.
   const live = office.sockets[1];
   const pinger = setInterval(
@@ -294,6 +298,37 @@ test("an office that goes silent is left and dialled again", async () => {
   } finally {
     clearInterval(pinger);
   }
+});
+
+test("status: connecting at each dial, connected when the office accepts", async () => {
+  const office = fakeOffice();
+  const status: string[] = [];
+  connection = connect(
+    office.url,
+    { code: "the-code" },
+    () => Promise.reject(new Error("no calls")),
+    hello,
+    { status: (s) => status.push(s), reconnectMs: 20 },
+  );
+  await office.frame(0, "hello");
+  expect(status).toEqual(["connecting"]);
+  // Pairing is accepted with "paired"; a later dial with "ready".
+  office.sockets[0].ws.send(
+    JSON.stringify({ kind: "paired", credential: "C".repeat(43) }),
+  );
+  await office.until(() => status[1], "connected");
+  office.sockets[0].ws.send(JSON.stringify({ kind: "ping" }));
+  await office.frame(0, "pong");
+  office.sockets[0].ws.close();
+  await office.frame(1, "hello");
+  office.sockets[1].ws.send(JSON.stringify({ kind: "ready" }));
+  await office.until(() => status[3], "connected again");
+  expect(status).toEqual([
+    "connecting",
+    "connected",
+    "connecting",
+    "connected",
+  ]);
 });
 
 // Task b9cbda78: an office of another protocol sends "outdated" and closes.
