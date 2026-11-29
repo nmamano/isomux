@@ -40,6 +40,7 @@ const GIT_ENV = {
 // The stubs run in every tick: they read files with builtins, not cat.
 const STUB_DEPLOY = `#!/usr/bin/env bash
 # The fixture's deploy.sh: records its call, and acts as the test says.
+[[ -v ISOMUX_HOSTED_GITHUB_TOKEN ]] && echo deploy.sh >>"$STUB_DIR/token-seen"
 held=free
 flock -n "$ISOMUX_HOSTED_ROOT/deploy.lock" true || held=held
 echo "$1 inherited=\${ISOMUX_HOSTED_LOCK_INHERITED:-} fd9=$(readlink /proc/$$/fd/9 2>/dev/null) lock=$held" >>"$STUB_DIR/deploy-calls"
@@ -55,6 +56,7 @@ exit "$code"
 `;
 
 const STUB_PROBE = `#!/usr/bin/env bash
+[[ -v ISOMUX_HOSTED_GITHUB_TOKEN ]] && echo probe >>"$STUB_DIR/token-seen"
 running=$(<"$STUB_DIR/running")
 [[ $running != none ]] && echo "$running"
 `;
@@ -95,14 +97,21 @@ interface Status {
 // The stub API: pages of runs, newest first, or a forced answer.
 const api = {
   runs: [] as RunJson[],
-  answer: null as null | { status: number; body: string },
+  answer: null as null | {
+    status: number;
+    body: string;
+    headers?: Record<string, string>;
+  },
   requests: 0,
+  // The authorization header of each request, null when there is none.
+  auth: [] as (string | null)[],
 };
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
   fetch(request) {
     api.requests++;
+    api.auth.push(request.headers.get("authorization"));
     const url = new URL(request.url);
     if (
       url.pathname !== "/repos/owner/repo/actions/workflows/build.yml/runs" ||
@@ -112,7 +121,10 @@ const server = Bun.serve({
       return new Response("unexpected", { status: 404 });
     }
     if (api.answer) {
-      return new Response(api.answer.body, { status: api.answer.status });
+      return new Response(api.answer.body, {
+        status: api.answer.status,
+        headers: api.answer.headers,
+      });
     }
     const per = Number(url.searchParams.get("per_page"));
     const page = Number(url.searchParams.get("page"));
@@ -221,6 +233,8 @@ beforeEach(() => {
   api.runs = [];
   api.answer = null;
   api.requests = 0;
+  api.auth = [];
+  log = "";
 });
 
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -263,28 +277,46 @@ function deployAt(commit: string) {
   fs.writeFileSync(path.join(stub, "running"), `${commit}\n`);
 }
 
+/** What the last tick wrote to stdout and stderr. */
+let log = "";
+
 async function tick(
-  options: { script?: string; probe?: boolean } = {},
+  options: {
+    script?: string;
+    probe?: boolean;
+    // The runtime for build-runs.ts; null runs it through docker.
+    bun?: string | null;
+    // A directory put first on PATH.
+    pathFirst?: string;
+  } = {},
 ): Promise<Status> {
+  const basePath = process.env.PATH ?? "/usr/bin:/bin";
+  const bun = options.bun === undefined ? process.execPath : options.bun;
   const proc = Bun.spawn(["bash", options.script ?? SCRIPT], {
     env: {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      PATH: options.pathFirst ? `${options.pathFirst}:${basePath}` : basePath,
       ...GIT_ENV,
       STUB_DIR: stub,
       ISOMUX_HOSTED_ENV_DIR: envDir,
       ISOMUX_HOSTED_ROOT: root,
       ISOMUX_HOSTED_GITHUB_API: `http://127.0.0.1:${server.port}`,
-      ISOMUX_HOSTED_BUN: process.execPath,
+      ...(bun === null ? {} : { ISOMUX_HOSTED_BUN: bun }),
       ...(options.probe === false
         ? {}
         : { ISOMUX_HOSTED_PROBE: path.join(stub, "probe") }),
       ISOMUX_HOSTED_UNIT_DIR: units,
       ISOMUX_HOSTED_SYSTEMCTL: path.join(stub, "systemctl"),
     },
-    stdout: "ignore",
-    stderr: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
   });
-  expect(await proc.exited).toBe(0);
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  log = out + err;
+  expect(code).toBe(0);
   return JSON.parse(
     fs.readFileSync(path.join(root, "auto-deploy", "status.json"), "utf8"),
   ) as Status;
@@ -481,6 +513,209 @@ describe("which commits deploy", () => {
     expect(await tick()).toMatchObject({ result: "diverged", deployed: side });
     expect(api.requests).toBe(0);
   });
+});
+
+describe("the API quota", () => {
+  // Fixture values in a real token's alphabet.
+  const TOKEN = "github_pat_fixture0TOKEN_value9";
+
+  function setToken(value: string) {
+    fs.appendFileSync(
+      path.join(envDir, "auto-deploy.env"),
+      `ISOMUX_HOSTED_GITHUB_TOKEN=${value}\n`,
+    );
+  }
+
+  // Runs build-runs.ts with the real runtime, and records its arguments.
+  function bunWrapper(): string {
+    const file = path.join(stub, "bun");
+    fs.writeFileSync(
+      file,
+      `#!/usr/bin/env bash\nprintf '%s\\n' "$@" >>"$STUB_DIR/bun-argv"\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
+      { mode: 0o755 },
+    );
+    return file;
+  }
+
+  test("a token from the env file goes to the API, and to no other command", async () => {
+    setToken(TOKEN);
+    const t = change();
+    api.runs = [green(t)];
+    expect(await tick({ bun: bunWrapper() })).toMatchObject({
+      result: "deployed",
+      deployed: t,
+    });
+    // The tick ran deploy.sh and the check of what runs.
+    expect(deployCalls()).toHaveLength(1);
+    expect(api.requests).toBeGreaterThan(0);
+    expect(api.auth.every((h) => h === `Bearer ${TOKEN}`)).toBe(true);
+    expect(lines(path.join(stub, "bun-argv")).length).toBeGreaterThan(0);
+    expect(
+      lines(path.join(stub, "bun-argv")).some((a) => a.includes(TOKEN)),
+    ).toBe(false);
+    expect(lines(path.join(stub, "token-seen"))).toEqual([]);
+    expect(log.includes(TOKEN)).toBe(false);
+  });
+
+  test.each<[string, string | null]>([
+    ["no token", null],
+    ["an empty token", ""],
+  ])("with %s, the API gets no authorization", async (_what, value) => {
+    if (value !== null) setToken(value);
+    const t = change();
+    api.runs = [green(t)];
+    expect(await tick()).toMatchObject({ result: "deployed", deployed: t });
+    expect(api.requests).toBeGreaterThan(0);
+    expect(api.auth.every((h) => h === null)).toBe(true);
+  });
+
+  test("a token value outside a token's alphabet refuses, and the log does not show it", async () => {
+    const bad = "github_pat_fixture;value";
+    setToken(bad);
+    api.runs = [green(change())];
+    expect(await tick()).toMatchObject({ result: "error", phase: "config" });
+    expect(api.requests).toBe(0);
+    expect(deployCalls()).toEqual([]);
+    // The key name is the protocol value that tells the operator what to fix.
+    expect(log.includes("ISOMUX_HOSTED_GITHUB_TOKEN")).toBe(true);
+    expect(log.includes(bad)).toBe(false);
+  });
+
+  test("in the provisioner image, the token reaches the container through the environment, not the command line", async () => {
+    setToken(TOKEN);
+    change();
+    fs.appendFileSync(
+      path.join(root, "release.env"),
+      "ISOMUX_PROVISIONER_IMAGE=fixture-image\n",
+    );
+    // A docker that records its arguments and builds the container's
+    // environment as `docker run -e` does: NAME=value as given, a bare NAME
+    // from docker's own environment when it has that variable.
+    const bin = path.join(stub, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(
+      path.join(bin, "docker"),
+      `#!/usr/bin/env bash
+printf '%s\\n' "$@" >>"$STUB_DIR/docker-argv"
+while (($#)); do
+  if [[ $1 == -e ]]; then
+    if [[ $2 == *=* ]]; then echo "$2" >>"$STUB_DIR/container-env"
+    elif [[ -v $2 ]]; then echo "$2=\${!2}" >>"$STUB_DIR/container-env"; fi
+    shift
+  fi
+  shift
+done
+echo none
+`,
+      { mode: 0o755 },
+    );
+    expect(await tick({ bun: null, pathFirst: bin })).toMatchObject({
+      result: "waiting",
+    });
+    expect(lines(path.join(stub, "docker-argv")).length).toBeGreaterThan(0);
+    expect(
+      lines(path.join(stub, "docker-argv")).some((a) => a.includes(TOKEN)),
+    ).toBe(false);
+    expect(lines(path.join(stub, "container-env"))).toContain(
+      `ISOMUX_HOSTED_GITHUB_TOKEN=${TOKEN}`,
+    );
+  });
+
+  const other = (n: number) =>
+    green(n.toString(16).padStart(40, "0"), 1000 - n);
+  const many = () => Array.from({ length: 300 }, (_, n) => other(n));
+
+  test("a waiting tick reads one page when the deployed commit's green run is on it", async () => {
+    const t = change();
+    api.runs = [
+      {
+        head_sha: t,
+        run_number: 2000,
+        status: "in_progress",
+        conclusion: null,
+      },
+      green(deployed, 1999),
+      ...many(),
+    ];
+    expect(await tick()).toMatchObject({ result: "waiting", deployed });
+    expect(api.requests).toBe(1);
+    expect(deployCalls()).toEqual([]);
+  });
+
+  test("a green candidate on the first page ends the read", async () => {
+    const t = change();
+    api.runs = [green(t, 2000), ...many()];
+    expect(await tick()).toMatchObject({ result: "deployed", deployed: t });
+    expect(api.requests).toBe(1);
+  });
+
+  test("the deployed commit's run listed first does not hide a newer green commit", async () => {
+    const older = change(1);
+    change(2);
+    // As a rerun of the deployed commit would list it.
+    api.runs = [green(deployed, 9), green(older, 8)];
+    expect(await tick()).toMatchObject({
+      result: "deployed",
+      deployed: older,
+      waiting: true,
+    });
+  });
+
+  // GitHub's answer when the quota is used up: 403 or 429, no requests left,
+  // and the epoch second it refills.
+  test.each([403, 429])(
+    "a %i with no requests left is a tick error that names when the quota refills",
+    async (status) => {
+      change();
+      const reset = Math.floor(Date.now() / 1000) + 900;
+      api.answer = {
+        status,
+        body: '{"message":"API rate limit exceeded"}',
+        headers: {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(reset),
+        },
+      };
+      const tickStatus = await tick();
+      expect(tickStatus).toMatchObject({ result: "tick_error", phase: "api" });
+      expect(tickStatus.tick_error_since).not.toBeNull();
+      expect(deployCalls()).toEqual([]);
+      expect(failedList()).toEqual([]);
+      // The FAIL line carries the reset time, to the second, in UTC.
+      const fail = log.split("\n").filter((l) => / FAIL /.test(l));
+      expect(fail).toHaveLength(1);
+      const times = fail[0]
+        .split(" FAIL ")[1]
+        .match(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g);
+      expect(times).not.toBeNull();
+      expect(times!.map((at) => Date.parse(at))).toContain(reset * 1000);
+    },
+  );
+
+  test.each<[string, Record<string, string>]>([
+    [
+      "requests left",
+      { "x-ratelimit-remaining": "5", "x-ratelimit-reset": "1900000000" },
+    ],
+    [
+      "a reset that is not a time",
+      { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "soon" },
+    ],
+    ["no quota headers", {}],
+  ])(
+    "a 403 with %s is a tick error that names no reset time",
+    async (_what, headers) => {
+      change();
+      api.answer = { status: 403, body: "{}", headers };
+      expect(await tick()).toMatchObject({
+        result: "tick_error",
+        phase: "api",
+      });
+      const fail = log.split("\n").filter((l) => / FAIL /.test(l));
+      expect(fail).toHaveLength(1);
+      expect(/\d{4}-\d\d-\d\dT/.test(fail[0].split(" FAIL ")[1])).toBe(false);
+    },
+  );
 });
 
 describe("fail closed", () => {

@@ -19,6 +19,9 @@
 # Per-host values come from $env_dir/auto-deploy.env (0600):
 #   ISOMUX_HOSTED_SRC          the dedicated clone; origin is the public repo
 #   ISOMUX_HOSTED_GITHUB_REPO  owner/repo, for the Build runs
+#   ISOMUX_HOSTED_GITHUB_TOKEN optional: a read-only token for the Build runs
+#                              (GitHub's limit without one is 60 requests an
+#                              hour for the host's IP address); empty is none
 # The other ISOMUX_HOSTED_* variables are deploy.sh's, plus these for a local
 # run: ISOMUX_HOSTED_GITHUB_API, ISOMUX_HOSTED_BUN (run build-runs.ts with this
 # runtime instead of in the provisioner image), ISOMUX_HOSTED_PROBE (a command
@@ -38,6 +41,9 @@ main() {
   # The physical release directory, not the `current` link: a deploy moves the
   # link, and everything this run loads must stay the release that started it.
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  # The token comes from auto-deploy.env only; none from the caller reaches
+  # deploy.sh.
+  unset ISOMUX_HOSTED_GITHUB_TOKEN
   state=$root/auto-deploy
   # shellcheck source=running.sh
   source "$here/running.sh"
@@ -105,8 +111,9 @@ say() {
   printf '%s auto-deploy: %s\n' "$at" "$*"
 }
 
-# Only the two named keys, parsed as plain KEY=value lines: the file is never
-# run as shell.
+# Only the three named keys, parsed as plain KEY=value lines: the file is
+# never run as shell. The token stays in an unexported variable, so only
+# build-runs.ts gets it (green).
 config() {
   local file=$env_dir/auto-deploy.env line key value
   [[ -d $env_dir && ! -L $env_dir && -O $env_dir && $(stat -c %a "$env_dir") == 700 ]] || {
@@ -119,18 +126,24 @@ config() {
     say "FAIL $file must be a file owned by this user, mode 0600"
     return 1
   }
-  src="" repo=""
+  src="" repo="" token=""
   while IFS= read -r line || [[ -n $line ]]; do
     [[ -z $line || $line == \#* ]] && continue
     key=${line%%=*} value=${line#*=}
     case $key in
     ISOMUX_HOSTED_SRC) src=$value ;;
     ISOMUX_HOSTED_GITHUB_REPO) repo=$value ;;
+    ISOMUX_HOSTED_GITHUB_TOKEN) token=$value ;;
     esac
   done <"$file"
   [[ $src == /* && -d $src/.git && $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
     phase=config
     say "FAIL $file must name ISOMUX_HOSTED_SRC (an absolute path to a clone) and ISOMUX_HOSTED_GITHUB_REPO (owner/repo)"
+    return 1
+  }
+  [[ -z $token || $token =~ ^[A-Za-z0-9_]+$ ]] || {
+    phase=config
+    say "FAIL ISOMUX_HOSTED_GITHUB_TOKEN in $file may hold only letters, digits and _"
     return 1
   }
 }
@@ -207,7 +220,7 @@ tick_error() {
 }
 
 select_target() {
-  local candidates newest changed
+  local candidates newest changed code=0
   if ! git -C "$src" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null; then
     tick_error fetch "git fetch of main failed"
     return 1
@@ -228,13 +241,24 @@ select_target() {
   fi
   waiting=true
   [[ -f $state/waiting-since ]] || stamp "$state/waiting-since"
+  # The deployed commit goes last: its green run ends the read early, and it
+  # comes back when no newer commit is green.
   mapfile -t candidates < <(git -C "$src" rev-list --ancestry-path "$deployed..$main")
-  if ! newest=$(green "${candidates[@]}"); then
+  candidates+=("$deployed")
+  newest=$(green "${candidates[@]}") || code=$?
+  case $code in
+  0) ;;
+  3)
+    tick_error api "GitHub rate limit, resets at ${newest#limited }"
+    return 1
+    ;;
+  *)
     tick_error api "the Build runs could not be read"
     return 1
-  fi
+    ;;
+  esac
   rm -f "$state/tick-error-since"
-  if [[ $newest == none ]] || ! inputs_changed "$deployed" "$newest"; then
+  if [[ $newest == none || $newest == "$deployed" ]] || ! inputs_changed "$deployed" "$newest"; then
     result=waiting phase=build_runs
     return 1
   fi
@@ -257,20 +281,29 @@ select_target() {
   return 0
 }
 
-# The newest green candidate, or `none`; fails on any API problem.
+# The newest green candidate, or `none`; fails on any API problem. Returns 3
+# and prints `limited <reset time>` when GitHub's quota is used up. The token
+# goes in the environment of build-runs.ts (and of docker, which passes it on
+# by name), never on a command line.
 green() {
-  local image out
+  local image out code=0
   if [[ -n ${ISOMUX_HOSTED_BUN:-} ]]; then
-    out=$("$ISOMUX_HOSTED_BUN" "$here/build-runs.ts" "$api" "$repo" "$@") || return 1
+    out=$(ISOMUX_HOSTED_GITHUB_TOKEN=$token "$ISOMUX_HOSTED_BUN" "$here/build-runs.ts" "$api" "$repo" "$@") || code=$?
   else
     image=$(sed -n 's/^ISOMUX_PROVISIONER_IMAGE=//p' "$root/release.env")
     [[ -n $image ]] || return 1
     # Host networking reaches the API base a local run points at; the image
     # gets no env file, no volume and no state.
-    out=$(docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges \
-      --read-only --tmpfs /tmp --user 65534 -e BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 "$image" \
-      bun control-plane/deploy/vps/build-runs.ts "$api" "$repo" "$@") || return 1
+    out=$(ISOMUX_HOSTED_GITHUB_TOKEN=$token docker run --rm --network host --cap-drop ALL \
+      --security-opt no-new-privileges --read-only --tmpfs /tmp --user 65534 \
+      -e BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 -e ISOMUX_HOSTED_GITHUB_TOKEN "$image" \
+      bun control-plane/deploy/vps/build-runs.ts "$api" "$repo" "$@") || code=$?
   fi
+  if ((code == 3)) && [[ $out =~ ^limited\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+    echo "$out"
+    return 3
+  fi
+  ((code == 0)) || return 1
   [[ $out == none || $out =~ ^[0-9a-f]{40}$ ]] || return 1
   echo "$out"
 }

@@ -1243,7 +1243,7 @@ The host layout, with the defaults that `ISOMUX_HOSTED_PROJECT`,
 ```
 /etc/isomux-hosted/              0700, owned by the deploying user (root on a host)
   web.env, provisioner.env       0600, written by the operator from deploy/vps/*.env.example
-  auto-deploy.env                0600, the clone and the GitHub repository for the deploy from main
+  auto-deploy.env                0600, the clone, the GitHub repository and token for the deploy from main
   auto-deploy.hold               present: the deploy from main does nothing
   generated/                     0700, written by deploy.sh on the first install only
     db.env                       the superuser password, used only through the container socket
@@ -1350,8 +1350,13 @@ after the last run ends. The script runs from the release that last passed
 2. Picks T: the newest commit on `main` after the deployed commit D (in `main`'s
    ancestry, not by run time) whose GitHub Build is green. A green Build is the
    newest `build.yml` run for a push to `main` with that head commit, completed
-   with `success`. The script reads up to three pages of 100 runs from the
-   public API, with no token, inside the provisioner image.
+   with `success`. The script reads pages of 100 runs from the API inside the
+   provisioner image, and stops at the first page with a green candidate (D
+   counts, so a run that waits for a Build reads one page) or after three. It
+   sends `ISOMUX_HOSTED_GITHUB_TOKEN` from `auto-deploy.env` when set; without
+   it, GitHub allows 60 requests an hour for the host's IP address, shared
+   with every other caller on it. A used-up quota is a `tick_error` whose log
+   line names the reset time.
 3. Deploys T only when `git diff --no-renames D T` touches a Hosted input: any
    path under `control-plane/`, `deploy/install.sh` or the root `.dockerignore`.
    T's own `deploy.sh` does the deploy, under the deploy lock that
@@ -1419,7 +1424,8 @@ run.
 
 **First install**, once per host: a clone of the public repository that
 `deploy.sh` has run from, `auto-deploy.env` from `control-plane/deploy/vps/auto-deploy.env.example`
-(0600), a manual `deploy.sh` of a commit that carries `auto-deploy.sh`, and the
+(0600) with a fine-grained GitHub token that can only read this repository's
+Actions, a manual `deploy.sh` of a commit that carries `auto-deploy.sh`, and the
 two unit files from `control-plane/deploy/vps/` copied to `/etc/systemd/system`, then
 `systemctl daemon-reload` and `systemctl enable --now
 isomux-hosted-autodeploy.timer`. After that, the units follow the deployed release, so a unit
