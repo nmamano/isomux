@@ -166,15 +166,20 @@ export const es: Catalog = {
   "browser.defaultName": "{browser} en {os}",
   "browser.pairedOn": "Vinculado el {date}",
   "computer.intro":
-    "Deja que los agentes usen aplicaciones en tu ordenador Windows. El ordenador te pregunta antes de que un agente use una aplicación por primera vez.",
+    "Deja que los agentes usen aplicaciones en tu ordenador Windows o Mac. El ordenador te pregunta antes de que un agente use una aplicación por primera vez.",
   "computer.setup": "Configurar un ordenador",
   "computer.download": "Descargar el acompañante para Windows",
+  "computer.downloadMac": "Descargar el acompañante para Mac",
   "computer.run":
     "Ábrelo en ese ordenador. Si Windows muestra «Windows protegió su PC», selecciona Más información y luego Ejecutar de todas formas.",
+  "computer.runMac":
+    "En un Mac, abre isomux-companion en tu carpeta Descargas. La primera vez, macOS lo bloquea: en Ajustes del Sistema → Privacidad y seguridad, selecciona Abrir igualmente.",
   "computer.pairStep":
     "Crea una clave de vinculación abajo y pégala en la ventana del acompañante.",
+  "computer.switchesMac":
+    "En un Mac, el acompañante abre luego una ventana de Cua Driver: activa los dos interruptores que pide.",
   "computer.autostart":
-    "El acompañante se inicia cada vez que inicias sesión en Windows. Cierra su ventana para detenerlo.",
+    "El acompañante se inicia cada vez que inicias sesión. Cierra su ventana para detenerlo.",
   "computer.outdated":
     "El acompañante de {names} no está actualizado. Se actualiza solo. Si sigue sin actualizarse, ciérralo en ese ordenador, vuelve a descargarlo y ábrelo.",
   "computer.connection": "Ordenadores",

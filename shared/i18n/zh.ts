@@ -152,14 +152,18 @@ export const zh: Catalog = {
   "browser.defaultName": "{os} 上的 {browser}",
   "browser.pairedOn": "配对于 {date}",
   "computer.intro":
-    "让智能体使用你的 Windows 电脑上的应用。智能体第一次使用某个应用前，电脑会先询问你。",
+    "让智能体使用你的 Windows 电脑或 Mac 上的应用。智能体第一次使用某个应用前，电脑会先询问你。",
   "computer.setup": "设置一台电脑",
   "computer.download": "下载 Windows 版伴侣程序",
+  "computer.downloadMac": "下载 Mac 版伴侣程序",
   "computer.run":
     "在那台电脑上运行它。如果 Windows 显示“Windows 已保护你的电脑”，请选择“更多信息”，再选择“仍要运行”。",
+  "computer.runMac":
+    "在 Mac 上，打开“下载”文件夹中的 isomux-companion。第一次打开时 macOS 会阻止它：在“系统设置”→“隐私与安全性”中选择“仍要打开”。",
   "computer.pairStep": "在下方创建配对密钥，然后把它粘贴到伴侣程序的窗口中。",
-  "computer.autostart":
-    "每次登录 Windows 时，伴侣程序都会启动。关闭它的窗口即可停止。",
+  "computer.switchesMac":
+    "在 Mac 上，伴侣程序随后会打开 Cua Driver 窗口：打开它要求的两个开关。",
+  "computer.autostart": "伴侣程序会在你每次登录时启动。关闭它的窗口即可停止。",
   "computer.outdated":
     "{names} 上的伴侣程序不是最新版本。它会自动更新。如果一直没有更新，请在那台电脑上关闭它，然后重新下载并运行。",
   "computer.connection": "电脑",

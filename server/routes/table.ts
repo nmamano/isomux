@@ -2142,6 +2142,14 @@ export const API_ROUTES: readonly RouteDef[] = [
     emits: [],
   }),
   defineRoute({
+    opId: "computer.downloadMac",
+    tokenArea: { area: "agents", level: "read" },
+    method: "GET",
+    path: "/api/me/computer/companion-mac.zip",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+  defineRoute({
     opId: "computer.get",
     tokenArea: { area: "agents", level: "read" },
     method: "GET",

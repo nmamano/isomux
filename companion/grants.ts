@@ -49,6 +49,9 @@ export const NEVER_LIST: AppList = {
     "cua-driver",
     "cua-driver-uia",
     "cua-cursor-theme",
+    // Mac: the grant prompt's host. core.ts refuses the prompt by its pid;
+    // osascript shows nothing else agents need.
+    "osascript",
   ],
   aumidPrefixes: [],
   pathPrefixes: [],
@@ -125,6 +128,26 @@ export const WHOLE_COMPUTER: AppList = {
     "notepad++",
     "sublime_text",
     "windsurf",
+    // Mac: terminals, Finder, Spotlight, scripting and automation, system
+    // tools, editors (an app is its bundle name, ".app" stripped)
+    "terminal",
+    "iterm*",
+    "ghostty",
+    "warp",
+    "alacritty",
+    "kitty",
+    "wezterm*",
+    "finder",
+    "spotlight",
+    "script editor",
+    "automator",
+    "shortcuts",
+    "activity monitor",
+    "visual studio code",
+    "xcode",
+    "zed",
+    "sublime text",
+    "screen sharing",
     // remote access
     "mstsc",
     "quickassist",
@@ -147,7 +170,9 @@ export const WHOLE_COMPUTER: AppList = {
 };
 
 const lower = (s: string) => s.toLowerCase();
-const baseName = (exeName: string) => lower(exeName).replace(/\.exe$/, "");
+// A Windows exe name without ".exe", a Mac bundle name without ".app".
+const baseName = (exeName: string) =>
+  lower(exeName).replace(/\.(exe|app)$/, "");
 
 // The key a grant is saved under: a packaged app's AUMID, else the exe full
 // path, lower case. The app lists read any AUMID (listed).

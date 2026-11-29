@@ -26,9 +26,14 @@ export function createResolver(options: {
   // Windows: installed apps, for the name of a packaged app. The driver
   // names its window after the host, ApplicationFrameHost.exe.
   listApps?: () => Promise<AppIdentity[]>;
+  // Mac: a process's executable path (proc_pidpath), or null when it is
+  // gone. Tests pass their own.
+  pidPath?: (pid: number) => string | null;
 }): WindowResolver {
   if (options.platform === "win32")
     return windowsResolver(options.listWindows, options.listApps);
+  if (options.platform === "darwin")
+    return macResolver(options.listWindows, options.pidPath ?? loadPidPath());
   return {
     async resolveWindow(windowId) {
       const records = (await options.listWindows?.()) ?? [];
@@ -47,6 +52,62 @@ export function createResolver(options: {
         identity: { exePath, exeName, name: baseName(exePath) },
       };
     },
+  };
+}
+
+// Mac: the app a process belongs to is the innermost *.app folder around
+// its executable ("/System/Applications/Messages.app"), or the executable
+// itself when it is not in one.
+export function appBundle(exePath: string): string {
+  const parts = exePath.split("/");
+  // The innermost folder named *.app with the executable inside it.
+  for (let i = parts.length - 2; i > 0; i--)
+    if (/\.app$/i.test(parts[i]) && parts[i].length > 4)
+      return parts.slice(0, i + 1).join("/");
+  return exePath;
+}
+
+// Mac: the driver's list_windows pid, its executable (proc_pidpath), and
+// the app bundle around it. The display name is the driver's app_name.
+function macResolver(
+  listWindows: (() => Promise<WindowRecord[]>) | undefined,
+  pidPath: (pid: number) => string | null,
+): WindowResolver {
+  return {
+    async resolveWindow(windowId) {
+      const records = (await listWindows?.()) ?? [];
+      const record = records.find((r) => r.window_id === windowId);
+      if (!record || !Number.isSafeInteger(record.pid) || record.pid <= 0)
+        return null;
+      const exe = pidPath(record.pid);
+      if (!exe || !exe.startsWith("/")) return null;
+      const path = appBundle(exe);
+      const exeName = baseName(path).toLowerCase();
+      const name =
+        typeof record.app_name === "string" && record.app_name
+          ? record.app_name.slice(0, 200)
+          : baseName(path).replace(/\.app$/i, "");
+      return { pid: record.pid, identity: { exePath: path, exeName, name } };
+    },
+  };
+}
+
+// proc_pidpath from libproc, through bun:ffi. Loaded only on the Mac.
+function loadPidPath(): (pid: number) => string | null {
+  const { dlopen, FFIType, ptr } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- bun:ffi only on the Mac
+    require("bun:ffi") as typeof import("bun:ffi");
+  const lib = dlopen("/usr/lib/libproc.dylib", {
+    proc_pidpath: {
+      args: [FFIType.i32, FFIType.ptr, FFIType.u32],
+      returns: FFIType.i32,
+    },
+  });
+  // PROC_PIDPATHINFO_MAXSIZE
+  const buffer = new Uint8Array(4096);
+  return (pid) => {
+    const n = lib.symbols.proc_pidpath(pid, ptr(buffer), buffer.length);
+    return n > 0 ? new TextDecoder().decode(buffer.subarray(0, n)) : null;
   };
 }
 

@@ -19,9 +19,14 @@ import { dataList } from "./Data";
 // pairing key, and the member's paired computers.
 const COMPANION_EXE = "/api/me/computer/companion.exe";
 const COMPANION_EXE_NAME = "isomux-companion.exe";
+const COMPANION_MAC = "/api/me/computer/companion-mac.zip";
+const COMPANION_MAC_NAME = "isomux-companion-mac.zip";
 
 function downloadCompanion(e: MouseEvent) {
   homeScreenDownload(e, COMPANION_EXE, COMPANION_EXE_NAME);
+}
+function downloadMacCompanion(e: MouseEvent) {
+  homeScreenDownload(e, COMPANION_MAC, COMPANION_MAC_NAME);
 }
 
 const primaryLink = {
@@ -127,17 +132,34 @@ export function ComputerPane() {
           </h4>
           <ol style={stepList}>
             <li>
-              <a
-                style={primaryLink}
-                href={COMPANION_EXE}
-                download={COMPANION_EXE_NAME}
-                onClick={downloadCompanion}
+              <span
+                style={{ display: "inline-flex", flexWrap: "wrap", gap: 8 }}
               >
-                {t("computer.download")}
-              </a>
+                <a
+                  style={primaryLink}
+                  href={COMPANION_EXE}
+                  download={COMPANION_EXE_NAME}
+                  onClick={downloadCompanion}
+                >
+                  {t("computer.download")}
+                </a>
+                <a
+                  style={primaryLink}
+                  href={COMPANION_MAC}
+                  download={COMPANION_MAC_NAME}
+                  onClick={downloadMacCompanion}
+                >
+                  {t("computer.downloadMac")}
+                </a>
+              </span>
             </li>
-            <li>{t("computer.run")}</li>
+            <li>
+              {t("computer.run")}
+              <br />
+              {t("computer.runMac")}
+            </li>
             <li>{t("computer.pairStep")}</li>
+            <li>{t("computer.switchesMac")}</li>
           </ol>
           <p style={{ ...hint, marginTop: 16, marginBottom: 0 }}>
             {t("computer.autostart")}

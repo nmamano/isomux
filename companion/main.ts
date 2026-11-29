@@ -1,21 +1,17 @@
 // The Isomux companion: a program on a member's own computer that lets the
 // member's agents use its apps, through Cua Driver
-// (internal-docs/computer-use.md). Built with
-// `bun build --compile --target=bun-windows-x64 companion/main.ts`.
+// (internal-docs/computer-use.md). Built by server/companion-build.ts for
+// Windows (bun-windows-x64) and the Mac (bun-darwin-arm64).
 //
 // First run: asks for the pairing key from Integrations > Computer Use,
-// installs itself under %LOCALAPPDATA%\Isomux\companion, starts at every
-// sign-in, downloads the pinned Cua Driver. Its console window logs what
-// agents do; closing it stops everything. `--unpair` forgets the office and
-// every app grant. It updates itself from its office (update.ts); `--build`
-// prints the build id the office compiled into it.
-import {
-  copyFileSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+// installs itself in its folder (platform.ts), starts at every sign-in,
+// downloads the pinned Cua Driver. Its console window (Terminal on the Mac)
+// logs what agents do; closing it stops everything, Cua Driver included.
+// `--unpair` forgets the office and every app grant. It updates itself from
+// its office (update.ts); `--build` prints the build id the office compiled
+// into it.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { homedir, hostname, release } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,15 +21,21 @@ import {
   plainLine,
   type Core,
 } from "./core";
-import { DRIVER_ENV, ensureDriver } from "./driver";
+import { DRIVER_ENV, driverApp, driverPath, ensureDriver } from "./driver";
+import {
+  createDriverSupervisor,
+  macLaunchCommand,
+  socketPath,
+  type DriverSupervisor,
+} from "./driver-daemon";
 import { GrantStore, NEVER_LIST, type AppIdentity } from "./grants";
 import { createResolver } from "./identity";
-import { McpClient, type ToolResult } from "./mcp";
 import { takeLock } from "./lock";
+import { McpClient, type ToolResult } from "./mcp";
 import { connect, parsePairingKey, socketUrl } from "./office";
+import { companionHome, createPlatform } from "./platform";
 import { createPrompt } from "./prompt";
 import { CHECK_EVERY_MS, createUpdater, siblingPath } from "./update";
-import { REG } from "./windows-system";
 import type { CompanionTarget } from "../shared/computer-protocol";
 
 // The office's builder defines it (server/companion-build.ts); a run from
@@ -41,24 +43,29 @@ import type { CompanionTarget } from "../shared/computer-protocol";
 declare const ISOMUX_COMPANION_BUILD: string | undefined;
 export const COMPANION_BUILD =
   typeof ISOMUX_COMPANION_BUILD === "string" ? ISOMUX_COMPANION_BUILD : "dev";
-const EXE_NAME = "isomux-companion.exe";
-const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const RUN_VALUE = "IsomuxCompanion";
 
 const windows = process.platform === "win32";
-const home = windows
-  ? join(
-      process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"),
-      "Isomux",
-      "companion",
-    )
-  : join(homedir(), ".local", "share", "isomux-companion");
+const mac = process.platform === "darwin";
+// A console window that closes when the program ends: keep the last message
+// on screen until the member presses Enter.
+const holdWindow = windows || mac;
+const home = companionHome(process.platform, process.env, homedir());
+
+// The driver once it runs, so every way out can stop it.
+let activeDriver: DriverSupervisor | undefined;
+const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
+// Before a blocking prompt: prompt() holds the event loop, so a signal
+// handler could not run, and the window's close (SIGHUP) must end the
+// program as it does by default.
+function releaseSignals(): void {
+  for (const signal of SIGNALS) process.removeAllListeners(signal);
+}
 const configPath = join(home, "office.json");
 const grantsPath = join(home, "grants.json");
 const lockPath = join(home, "companion.pid");
-const installedPath = join(home, EXE_NAME);
 const TARGETS: Partial<Record<NodeJS.Platform, CompanionTarget>> = {
   win32: "windows-x64",
+  darwin: "darwin-arm64",
 };
 
 const UPDATE_BY_HAND =
@@ -89,47 +96,49 @@ function writeConfig(config: Config): void {
   writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
 }
 
-async function run(cmd: string[]): Promise<number> {
+// Runs cmd and resolves with its exit code. With timeoutMs, a command
+// that runs longer is killed and the result is "timeout".
+async function run(cmd: string[]): Promise<number>;
+async function run(
+  cmd: string[],
+  timeoutMs: number,
+): Promise<number | "timeout">;
+async function run(
+  cmd: string[],
+  timeoutMs?: number,
+): Promise<number | "timeout"> {
   const child = Bun.spawn(cmd, {
     stdin: "ignore",
     stdout: "ignore",
     stderr: "ignore",
   });
-  return child.exited;
+  if (timeoutMs === undefined) return child.exited;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill("SIGKILL");
+  }, timeoutMs);
+  const code = await child.exited;
+  clearTimeout(timer);
+  return timedOut ? "timeout" : code;
 }
 
-// The compiled exe copies itself to its own folder and starts at every
-// sign-in, so nobody runs it again by hand.
-async function install(): Promise<void> {
-  if (!windows || !process.execPath.toLowerCase().endsWith(".exe")) return;
-  if (/[\\/]bun\.exe$/i.test(process.execPath)) return;
-  const target = installedPath;
-  if (process.execPath.toLowerCase() !== target.toLowerCase()) {
-    mkdirSync(home, { recursive: true });
-    try {
-      copyFileSync(process.execPath, target);
-    } catch {
-      // The installed copy is running: keep it.
-    }
-  }
-  await run([
-    REG(),
-    "add",
-    RUN_KEY,
-    "/v",
-    RUN_VALUE,
-    "/t",
-    "REG_SZ",
-    "/d",
-    `"${target}"`,
-    "/f",
-  ]);
-}
+// How long `cua-driver stop` may take before the companion exits anyway.
+const DRIVER_STOP_TIMEOUT_MS = 10_000;
+
+// The copy of itself in its folder, and the start at every sign-in.
+const platform = createPlatform({
+  platform: process.platform,
+  home,
+  launchAgents: join(homedir(), "Library", "LaunchAgents"),
+  execPath: process.execPath,
+  run,
+});
 
 async function uninstall(): Promise<void> {
   rmSync(configPath, { force: true });
   new GrantStore(grantsPath).clear();
-  if (windows) await run([REG(), "delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
+  await platform.uninstall();
 }
 
 async function askPairingKey(): Promise<{ origin: string; code: string }> {
@@ -147,52 +156,46 @@ async function askPairingKey(): Promise<{ origin: string; code: string }> {
   }
 }
 
-// The driver child, started again when it stops.
-function driverSupervisor(exe: string) {
-  let client: McpClient | undefined;
-  let starting: Promise<McpClient> | undefined;
-  let stopping = false;
-  const start = (): Promise<McpClient> => {
-    starting ??= McpClient.spawn([exe, "mcp"], {
-      env: DRIVER_ENV,
-      timeoutMs: 60_000,
-    })
-      .then((c) => {
-        client = c;
-        void c.exited.then((code) => {
-          if (stopping) return;
-          log(`Cua Driver stopped (${String(code)}); starting it again.`);
-          client = undefined;
-          starting = undefined;
-        });
-        return c;
-      })
-      .catch((error: unknown) => {
-        starting = undefined;
-        throw error;
-      });
-    return starting;
-  };
-  return {
-    start,
-    // Before this process exits for an update: a child Windows would leave
-    // running.
-    async stop(): Promise<void> {
-      stopping = true;
-      const c = client ?? (await starting?.catch(() => undefined));
-      if (!c) return;
-      c.close();
-      await c.exited;
+// True when something listens on the Unix socket at path.
+function socketAnswers(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createConnection({ path });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+// The Cua Driver child. Windows: `cua-driver mcp`. Mac: the companion's
+// own CuaDriver.app daemon on its own socket, and `cua-driver mcp --socket`
+// as the MCP proxy (driver-daemon.ts).
+function driverSupervisor(exe: string): DriverSupervisor {
+  const spawn = (args: string[]) => () =>
+    McpClient.spawn([exe, ...args], { env: DRIVER_ENV, timeoutMs: 60_000 });
+  if (!mac) return createDriverSupervisor({ spawnProxy: spawn(["mcp"]), log });
+  const socket = socketPath(home);
+  return createDriverSupervisor({
+    launch: async () => {
+      const code = await run(macLaunchCommand(driverApp(home), socket));
+      if (code !== 0) throw new Error(`open exited with ${code}`);
     },
-    async call(
-      name: string,
-      args: Record<string, unknown>,
-      timeoutMs?: number,
-    ): Promise<ToolResult> {
-      const c = client ?? (await start());
-      return c.call(name, args, timeoutMs);
+    socketAnswers: () => socketAnswers(socket),
+    spawnProxy: spawn(["mcp", "--socket", socket]),
+    stop: async () => {
+      if (!(await socketAnswers(socket))) return;
+      const result = await run(
+        [exe, "stop", "--socket", socket],
+        DRIVER_STOP_TIMEOUT_MS,
+      );
+      if (result === "timeout")
+        throw new Error(
+          `cua-driver stop did not finish in ${DRIVER_STOP_TIMEOUT_MS / 1000} s`,
+        );
     },
-  };
+    log,
+  });
 }
 
 function records(result: ToolResult): Record<string, unknown>[] {
@@ -207,6 +210,9 @@ async function main(): Promise<void> {
   }
   process.title = "Isomux companion";
   if (process.argv.includes("--unpair")) {
+    // A Cua Driver daemon of this companion may still run (Mac).
+    const exe = driverPath(home);
+    if (mac) await driverSupervisor(exe).stop();
     await uninstall();
     console.log("This computer is unpaired. Agents can no longer use it.");
     return;
@@ -216,7 +222,7 @@ async function main(): Promise<void> {
     return;
   }
   // Left from the last update.
-  rmSync(siblingPath(installedPath, "old"), { force: true });
+  rmSync(siblingPath(platform.installedExe, "old"), { force: true });
   let config = readConfig();
   let auth: { code: string } | { credential: string };
   let origin: string;
@@ -229,13 +235,26 @@ async function main(): Promise<void> {
     auth = { code: key.code };
   }
   console.log(`Office: ${origin}`);
-  await install();
+  await platform.install();
 
   log("Getting Cua Driver ready...");
   const exe = await ensureDriver(home);
   const driver = driverSupervisor(exe);
+  activeDriver = driver;
+  // Every way out stops the driver. On the Mac its daemon is not the
+  // companion's child: closing the Terminal window (SIGHUP) would leave it
+  // running with the member's grants.
+  let exiting = false;
+  const shutdown = async (code: number) => {
+    if (exiting) return;
+    exiting = true;
+    await driver.stop();
+    process.exit(code);
+  };
+  for (const signal of SIGNALS) process.on(signal, () => void shutdown(0));
   await driver.start();
   log("Cua Driver is ready.");
+  if (mac) await checkMacPermissions(driver);
 
   const listWindows = async () =>
     records(await driver.call("list_windows", {})).filter(
@@ -258,6 +277,7 @@ async function main(): Promise<void> {
   });
   const promptPids = new Set<number>();
   const core: Core = createCore({
+    platform: process.platform,
     driver,
     resolveWindow: (id) => resolver.resolveWindow(id),
     resolveApp,
@@ -320,13 +340,17 @@ async function main(): Promise<void> {
       build: COMPANION_BUILD,
       target,
       platform: process.platform,
-      installedPath,
+      installedPath: platform.installedExe,
       execPath: process.execPath,
       lockDir: home,
       drain: () => connection.drain(),
       undrain: () => connection.undrain(),
       closeOffice: () => connection.close(),
-      stopDriver: () => driver.stop(),
+      // Mac: also stops the daemon, which is not this process's child.
+      stopDriver: () => {
+        exiting = true;
+        return driver.stop();
+      },
       spawn: (command) => {
         Bun.spawnSync(command.cmd, {
           env: { ...process.env, ...command.env },
@@ -353,12 +377,15 @@ async function main(): Promise<void> {
     "Agents of this office can ask to use apps here. Close this window to stop.",
   );
   const how = await connection.done;
+  exiting = true;
+  await driver.stop();
   if (how === "outdated") {
     // Only a pairing code, so no credential to update with. Nothing to
     // unpair.
     log(UPDATE_BY_HAND);
     rmSync(lockPath, { force: true });
-    if (windows) prompt("Press Enter to close.");
+    releaseSignals();
+    if (holdWindow) prompt("Press Enter to close.");
     process.exit(1);
   }
   if (how === "refused") {
@@ -366,15 +393,39 @@ async function main(): Promise<void> {
     // pairing key again.
     await uninstall();
     rmSync(lockPath, { force: true });
-    if (windows) prompt("Press Enter to close.");
+    releaseSignals();
+    if (holdWindow) prompt("Press Enter to close.");
     process.exit(1);
   }
 }
 
+// Mac: until the member turns on Accessibility and Screen Recording for Cua
+// Driver (its own window walks them through it), the driver refuses every
+// action. Say so in the companion's window.
+async function checkMacPermissions(driver: DriverSupervisor): Promise<void> {
+  try {
+    const result = await driver.call("check_permissions", { prompt: false });
+    const s = result.structured;
+    if (
+      !result.isError &&
+      s?.accessibility === true &&
+      s.screen_recording === true
+    )
+      return;
+  } catch {
+    // Same message: the member can check the switches.
+  }
+  log(
+    "Cua Driver needs two switches in System Settings > Privacy & Security: Accessibility and Screen Recording. Its window shows the steps. Agents can use apps here after that.",
+  );
+}
+
 if (import.meta.main) {
-  main().catch((error: unknown) => {
+  main().catch(async (error: unknown) => {
     console.error(`The companion stopped: ${(error as Error).message}`);
-    if (windows) prompt("Press Enter to close.");
+    await activeDriver?.stop();
+    releaseSignals();
+    if (holdWindow) prompt("Press Enter to close.");
     process.exit(1);
   });
 }

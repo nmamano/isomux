@@ -13,8 +13,9 @@ import {
   rmSync,
   existsSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { CompanionTarget } from "../shared/computer-protocol";
+import { storedZip } from "./zip";
 
 const REPO = resolve(import.meta.dir, "..");
 const SOURCES = [
@@ -114,6 +115,30 @@ export function companionBuilder(
       console.error(`[companion] build failed: ${(error as Error).message}`);
       return null;
     }
+  }
+}
+
+// The Mac download: a zip of the darwin-arm64 binary whose one entry has mode
+// 0755, because a browser drops the exec bit of a bare file. Written once
+// next to the binary, so it goes with that build. Null when it fails.
+export async function companionMacZip(
+  binary: CompanionBinary,
+): Promise<string | null> {
+  const zip = join(dirname(binary.path), "isomux-companion-mac.zip");
+  if (existsSync(zip)) return zip;
+  const partial = `${zip}.${process.pid}.${crypto.randomUUID()}.partial`;
+  try {
+    const data = await Bun.file(binary.path).bytes();
+    await Bun.write(
+      partial,
+      storedZip([{ name: "isomux-companion", data, mode: 0o755 }]),
+    );
+    renameSync(partial, zip);
+    return zip;
+  } catch (error) {
+    rmSync(partial, { force: true });
+    console.error(`[companion] Mac zip failed: ${(error as Error).message}`);
+    return null;
   }
 }
 

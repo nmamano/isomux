@@ -1,18 +1,23 @@
 ---
-description: Let agents use apps on your own Windows computer. Install and pair the Isomux companion, allow apps one at a time, and unpair a computer.
+description: Let agents use apps on your own Windows computer or Mac. Install and pair the Isomux companion, allow apps one at a time, and unpair a computer.
 ---
 
 # Computer use
 
-Agents can use apps on your own Windows computer: they read a window, click, type and press keys. Input goes to the window in the background, so your pointer and keyboard stay yours.
+Agents can use apps on your own Windows computer or Mac: they read a window, click, type and press keys. Input goes to the window in the background, so your pointer and keyboard stay yours.
 
 ## Install and pair
 
-In **Integrations → Computer Use**, download the companion and run it on the computer. Windows can warn that it protected your PC: select **More info**, then **Run anyway**. Then select **Create pairing key** there and paste the key into the companion window. A key works once and expires after five minutes. The companion starts each time you sign in to Windows.
+In **Integrations → Computer Use**, download the companion for your computer and run it there.
+
+- Windows can warn that it protected your PC: select **More info**, then **Run anyway**.
+- On a Mac (Apple silicon), open the downloaded file. The first time, macOS blocks it: open **System Settings → Privacy & Security** and select **Open Anyway**. The companion opens in Terminal.
+
+Then select **Create pairing key** in Integrations and paste the key into the companion window. A key works once and expires after five minutes. The companion starts each time you sign in.
 
 The companion updates itself from your office.
 
-On its first run the companion downloads [Cua Driver](https://github.com/trycua/cua), an open-source program that reads windows and sends input to them, and turns its telemetry off.
+On its first run the companion downloads [Cua Driver](https://github.com/trycua/cua), an open-source program that reads windows and sends input to them, and turns its telemetry off. On a Mac, Cua Driver then asks you to turn on two switches in System Settings: **Accessibility** and **Screen Recording**. If Cua Driver is not in the Screen Recording list, select **+**, press Cmd+Shift+G, and add CuaDriver.app from `~/Library/Application Support/Isomux/companion`. The first time an agent reads a window, macOS asks whether Cua Driver may access your screen directly: select **Allow**.
 
 ## Allow apps
 
@@ -23,3 +28,5 @@ The companion window lists what each agent does. Close it to stop all agent use 
 ## Unpair a computer
 
 Select **Unpair** in Integrations → Computer Use. The companion stops and forgets every app you allowed.
+
+On a Mac, Cua Driver keeps its two switches: to remove them, select Cua Driver in **System Settings → Privacy & Security → Accessibility** and **Screen Recording**, then select **−**. Cua Driver keeps its settings in the `.cua-driver` folder in your home folder.

@@ -1664,6 +1664,7 @@ const SPEC_ROUTE_CONTRACT: Record<
   // The member's own computers (computer use); the socket is public like
   // browser.socket.
   "computer.download": { caps: ["user:self"], emits: [] },
+  "computer.downloadMac": { caps: ["user:self"], emits: [] },
   "computer.get": { caps: ["user:self"], emits: [] },
   "computer.pair": { caps: ["user:self"], emits: [] },
   "computer.revokeOne": { caps: ["user:self"], emits: [] },

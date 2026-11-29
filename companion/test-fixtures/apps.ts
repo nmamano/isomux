@@ -32,3 +32,23 @@ export const charmap = desktop(
   "Character Map",
 );
 export const cmd = desktop("C:\\Windows\\System32\\cmd.exe", "Command Prompt");
+
+// A Mac app, shaped as identity.ts resolves it: the app bundle around the
+// process's executable, or the executable when it is in no bundle. Its
+// exeName is the bundle folder's base name ("messages.app").
+export const mac = (path: string, name = "App"): AppIdentity => ({
+  exePath: path,
+  exeName: path.split("/").pop()!.toLowerCase(),
+  name,
+});
+export const messages = mac("/System/Applications/Messages.app", "Messages");
+// The Mac list_apps record of Messages, as Cua Driver 0.68.0 gave it on
+// Nil's MacBook (2026-11-29, Isomux Worker 3).
+export const MAC_MESSAGES_RECORD: Record<string, unknown> = {
+  kind: "desktop",
+  bundle_id: "com.apple.MobileSMS",
+  launch_path: "/System/Applications/Messages.app",
+  name: "Messages",
+  running: true,
+  pid: 2315,
+};

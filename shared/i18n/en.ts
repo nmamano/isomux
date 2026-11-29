@@ -174,15 +174,20 @@ export const en = {
   "browser.defaultName": "{browser} on {os}",
   "browser.pairedOn": "Paired {date}",
   "computer.intro":
-    "Let agents use apps on your Windows computer. The computer asks you before an agent uses an app for the first time.",
+    "Let agents use apps on your Windows computer or Mac. The computer asks you before an agent uses an app for the first time.",
   "computer.setup": "Set up a computer",
   "computer.download": "Download the companion for Windows",
+  "computer.downloadMac": "Download the companion for Mac",
   "computer.run":
     "Run it on that computer. If Windows shows “Windows protected your PC”, select More info, then Run anyway.",
+  "computer.runMac":
+    "On a Mac, open isomux-companion in your Downloads folder. The first time, macOS blocks it: in System Settings → Privacy & Security, select Open Anyway.",
   "computer.pairStep":
     "Create a pairing key below and paste it into the companion window.",
+  "computer.switchesMac":
+    "On a Mac, the companion then opens a Cua Driver window: turn on the two switches it asks for.",
   "computer.autostart":
-    "The companion starts each time you sign in to Windows. Close its window to stop it.",
+    "The companion starts each time you sign in. Close its window to stop it.",
   "computer.outdated":
     "The companion on {names} is out of date. It updates itself. If it stays out of date, close it on that computer, then download it again and run it.",
   "computer.connection": "Computers",

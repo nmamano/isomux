@@ -23,6 +23,9 @@ import type { ToolResult } from "./mcp";
 export type PromptAnswer = "session" | "always" | "deny";
 
 export interface CoreDeps {
+  // The computer's platform: key rules and how an app starts differ on the
+  // Mac. Defaults to win32.
+  platform?: NodeJS.Platform;
   driver: {
     call(
       name: string,
@@ -77,26 +80,38 @@ const NAMED_KEYS = new Set([
   ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`),
 ]);
 const MODIFIERS = new Set(["ctrl", "alt", "shift"]);
+const MAC_MODIFIERS = new Set(["ctrl", "alt", "shift", "cmd"]);
 
+// platform: on win32 "cmd" is the Win key and is refused; on darwin "cmd"
+// is the Command key (Mac shortcuts are Cmd+letter). Cua Driver posts a
+// background key to the window's own process, so a system shortcut does not
+// reach the system; the Mac rules below keep them out anyway: no paste in
+// any form, no Cmd+Tab or Cmd+Space, no Cmd with Ctrl (lock) or with
+// Alt+Shift (log out).
 export function parseKeys(
   keys: unknown,
+  platform: NodeJS.Platform,
 ): { key: string; modifiers: string[] } | undefined {
   if (typeof keys !== "string" || keys.length > 40) return undefined;
   const parts = keys.toLowerCase().split("+");
   const key = parts.pop()!;
   const modifiers = parts;
+  const allowed = platform === "darwin" ? MAC_MODIFIERS : MODIFIERS;
   if (
     new Set(modifiers).size !== modifiers.length ||
-    modifiers.some((m) => !MODIFIERS.has(m))
+    modifiers.some((m) => !allowed.has(m))
   )
     return undefined;
+  const has = (m: string) => modifiers.includes(m);
+  if (key === "v" && (has("ctrl") || has("cmd"))) return undefined;
+  if (has("cmd")) {
+    if (has("ctrl") || (has("alt") && has("shift"))) return undefined;
+    if (key === "tab" || key === "space") return undefined;
+  }
   if (NAMED_KEYS.has(key)) return { key, modifiers };
-  // A letter or digit only with Ctrl or Alt: a shortcut, not a character.
-  if (key === "v" && modifiers.includes("ctrl")) return undefined;
-  if (
-    /^[a-z0-9]$/.test(key) &&
-    (modifiers.includes("ctrl") || modifiers.includes("alt"))
-  )
+  // A letter or digit only with Ctrl, Alt or Cmd: a shortcut, not a
+  // character.
+  if (/^[a-z0-9]$/.test(key) && (has("ctrl") || has("alt") || has("cmd")))
     return { key, modifiers };
   return undefined;
 }
@@ -147,6 +162,15 @@ const refuse = (code: string, message: string): never => {
   throw new Refusal(code, message);
 };
 
+// Several driver reasons in one detail of at most DRIVER_TEXT_MAX
+// characters (the office's limit), each cut to its share so none is lost.
+function joinReasons(reasons: string[]): string {
+  const share = Math.floor(
+    (DRIVER_TEXT_MAX - (reasons.length - 1)) / reasons.length,
+  );
+  return reasons.map((r) => r.slice(0, share)).join("\n");
+}
+
 export function createCore(given: CoreDeps): Core {
   const deps: CoreDeps = {
     ...given,
@@ -155,6 +179,8 @@ export function createCore(given: CoreDeps): Core {
   const never = deps.never ?? NEVER_LIST;
   const snapshots = new Map<string, Snapshot>();
   const prompts = new Map<string, Promise<PromptAnswer>>();
+  // The member hears once per run why screenshots do not work.
+  let screenshotFailureLogged = false;
 
   const remember = (id: string, snapshot: Snapshot) => {
     snapshots.delete(id);
@@ -366,9 +392,12 @@ export function createCore(given: CoreDeps): Core {
         "launch_app",
         // The driver reads an AUMID without "!" as an app name, which could
         // start another app: only a packaged app starts by its AUMID.
+        // The Mac driver starts an app by its bundle path as the name.
         identity!.aumid && identity!.packaged
           ? { aumid: identity!.aumid }
-          : { path: identity!.exePath },
+          : deps.platform === "darwin"
+            ? { name: identity!.exePath }
+            : { path: identity!.exePath },
       );
       if (launched.isError) return driverAnswer(launched);
       const windows = Array.isArray(launched.structured?.windows)
@@ -415,6 +444,32 @@ export function createCore(given: CoreDeps): Core {
           args.screenshot === true
             ? result.images.find((i) => i.mimeType === "image/png")?.data
             : undefined;
+        // A read the driver could not do in full (the Mac hides every
+        // window's tree while the screen is locked): its reason tells the
+        // agent why the tree is empty. A screenshot asked for and not taken
+        // (Screen Recording off): its reason tells the agent why.
+        const reasons: string[] = [];
+        const degraded = result.structured?.degraded_reason;
+        if (
+          result.structured?.degraded === true &&
+          typeof degraded === "string"
+        )
+          reasons.push(degraded);
+        const shot = result.structured?.screenshot_error as
+          { reason?: unknown } | undefined;
+        if (
+          args.screenshot === true &&
+          !png &&
+          typeof shot?.reason === "string"
+        ) {
+          reasons.push(shot.reason);
+          if (!screenshotFailureLogged) {
+            screenshotFailureLogged = true;
+            deps.log(
+              `Cua Driver took no screenshot: ${shot.reason.slice(0, DRIVER_TEXT_MAX)}`,
+            );
+          }
+        }
         return {
           kind: "result",
           id: call.id,
@@ -422,6 +477,7 @@ export function createCore(given: CoreDeps): Core {
           tree: result.text,
           ...(snapshot ? { snapshot } : {}),
           ...(png ? { png } : {}),
+          ...(reasons.length ? { detail: joinReasons(reasons) } : {}),
         };
       }
       case "click": {
@@ -469,11 +525,14 @@ export function createCore(given: CoreDeps): Core {
         });
       }
       case "key": {
-        const parsed = parseKeys(args.keys);
+        const parsed = parseKeys(args.keys, deps.platform ?? "win32");
         if (!parsed)
           refuse(
             "bad_keys",
-            "keys must be a named key (return, tab, escape, space, delete, arrows, home, end, pageup, pagedown, f1-f12), optionally with ctrl, alt or shift, or ctrl/alt with a letter or digit.",
+            "keys must be a named key (return, tab, escape, space, delete, arrows, home, end, pageup, pagedown, f1-f12), optionally with ctrl, alt or shift, or ctrl/alt with a letter or digit." +
+              (deps.platform === "darwin"
+                ? " On a Mac also cmd with a letter, a digit or a named key other than tab and space; never a paste, or cmd with ctrl."
+                : ""),
           );
         const token =
           args.element !== undefined
@@ -565,13 +624,23 @@ export function installedIdentity(
     typeof raw.aumid === "string" && raw.aumid.includes("!")
       ? raw.aumid
       : fromShell;
-  const path =
+  let path =
     typeof raw.path === "string"
       ? raw.path
       : raw.kind === "desktop" && typeof raw.bundle_id === "string"
         ? raw.bundle_id
         : "";
-  const absolute = /^([a-zA-Z]:\\|\/)/.test(path);
+  // Cua Driver 0.68 on the Mac: bundle_id is a bundle id, not a path, and
+  // launch_path is the app bundle ("/System/Applications/Messages.app").
+  const macBundle =
+    typeof raw.launch_path === "string" && /^\/.*\.app$/i.test(raw.launch_path)
+      ? raw.launch_path
+      : undefined;
+  let absolute = /^([a-zA-Z]:\\|\/)/.test(path);
+  if (!aumid && !absolute && macBundle) {
+    path = macBundle;
+    absolute = true;
+  }
   if (!aumid && !absolute) return null;
   return {
     ...(aumid ? { aumid, packaged: true } : {}),

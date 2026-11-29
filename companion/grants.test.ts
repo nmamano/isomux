@@ -19,6 +19,8 @@ import {
   calculator,
   charmap,
   desktop,
+  mac,
+  messages,
   packaged,
   photos,
   settings,
@@ -394,3 +396,87 @@ test("a window's own AUMID keys a grant only for a packaged app; a desktop app k
   );
   expect(appKey(v1)).toBe(appKey(v2));
 });
+
+// The Mac (task 545c377a): an app is its bundle ("terminal.app"), so the
+// lists match a name with ".app" stripped as they strip ".exe".
+const MAC_HOME = "/Users/mom/Library/Application Support/Isomux/companion";
+
+const macNeverRows: [string, AppIdentity][] = [
+  // The grant prompt's host: a plain display dialog is a window of osascript.
+  ["osascript", mac("/usr/bin/osascript")],
+  [
+    "the companion as a bundle, wherever it is",
+    mac("/Users/mom/Downloads/isomux-companion.app"),
+  ],
+  [
+    "cua driver in the companion's folder, by path",
+    mac(MAC_HOME + "/cua-driver-0.68.0/CuaDriver.app"),
+  ],
+  ["the installed companion, by path", mac(MAC_HOME + "/isomux-companion")],
+];
+
+test.each(macNeverRows)(
+  "never on the Mac: %s, even with a saved grant",
+  (_label, app) => {
+    const never = { ...NEVER_LIST, pathPrefixes: [MAC_HOME] };
+    const both: Grants = {
+      session: new Set([appKey(app)]),
+      always: new Set([appKey(app)]),
+    };
+    expect(decide(app, none, never)).toBe("never");
+    expect(decide(app, both, never)).toBe("never");
+  },
+);
+
+test("on the Mac, a sibling of the companion's folder and an ordinary app are grantable", () => {
+  const never = { ...NEVER_LIST, pathPrefixes: [MAC_HOME] };
+  expect(decide(mac(MAC_HOME + "-old/CuaDriver.app"), none, never)).toBe("ask");
+  expect(decide(messages, none, never)).toBe("ask");
+  expect(
+    decide(
+      messages,
+      { session: new Set(), always: new Set([appKey(messages)]) },
+      never,
+    ),
+  ).toBe("allowed");
+});
+
+const macWholeRows: [string, AppIdentity, boolean][] = [
+  ["terminal", mac("/System/Applications/Utilities/Terminal.app"), true],
+  ["iterm", mac("/Applications/iTerm.app"), true],
+  ["finder", mac("/System/Library/CoreServices/Finder.app"), true],
+  [
+    "script editor",
+    mac("/System/Applications/Utilities/Script Editor.app"),
+    true,
+  ],
+  ["automator", mac("/System/Applications/Automator.app"), true],
+  ["shortcuts", mac("/System/Applications/Shortcuts.app"), true],
+  ["spotlight", mac("/System/Library/CoreServices/Spotlight.app"), true],
+  ["vs code", mac("/Applications/Visual Studio Code.app"), true],
+  ["cursor", mac("/Applications/Cursor.app"), true],
+  ["xcode", mac("/Applications/Xcode.app"), true],
+  [
+    "screen sharing",
+    mac("/System/Library/CoreServices/Applications/Screen Sharing.app"),
+    true,
+  ],
+  [
+    "activity monitor",
+    mac("/System/Applications/Utilities/Activity Monitor.app"),
+    true,
+  ],
+  ["anydesk", mac("/Applications/AnyDesk.app"), true],
+  ["teamviewer", mac("/Applications/TeamViewer.app"), true],
+  ["messages", messages, false],
+  ["notes", mac("/System/Applications/Notes.app"), false],
+  ["safari", mac("/Applications/Safari.app"), false],
+  ["system settings", mac("/System/Applications/System Settings.app"), false],
+];
+
+test.each(macWholeRows)(
+  "on the Mac, reaches the whole computer, or not: %s",
+  (_label, app, whole) => {
+    expect(reachesWholeComputer(app)).toBe(whole);
+  },
+);

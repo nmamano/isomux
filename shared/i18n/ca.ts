@@ -167,15 +167,20 @@ export const ca: Catalog = {
   "browser.defaultName": "{browser} a {os}",
   "browser.pairedOn": "Vinculat el {date}",
   "computer.intro":
-    "Deixa que els agents facin servir aplicacions al teu ordinador Windows. L'ordinador et pregunta abans que un agent faci servir una aplicació per primera vegada.",
+    "Deixa que els agents facin servir aplicacions al teu ordinador Windows o Mac. L'ordinador et pregunta abans que un agent faci servir una aplicació per primera vegada.",
   "computer.setup": "Configurar un ordinador",
   "computer.download": "Baixar l'acompanyant per a Windows",
+  "computer.downloadMac": "Baixar l'acompanyant per a Mac",
   "computer.run":
     "Obre'l en aquell ordinador. Si Windows mostra «Windows ha protegit el PC», selecciona Més informació i després Executa igualment.",
+  "computer.runMac":
+    "En un Mac, obre isomux-companion a la carpeta Baixades. El primer cop, macOS el bloqueja: a Configuració del Sistema → Privadesa i seguretat, selecciona Obrir igualment.",
   "computer.pairStep":
     "Crea una clau de vinculació a sota i enganxa-la a la finestra de l'acompanyant.",
+  "computer.switchesMac":
+    "En un Mac, l'acompanyant obre després una finestra de Cua Driver: activa els dos interruptors que demana.",
   "computer.autostart":
-    "L'acompanyant s'inicia cada vegada que inicies sessió a Windows. Tanca la seva finestra per aturar-lo.",
+    "L'acompanyant s'inicia cada cop que inicies sessió. Tanca la seva finestra per aturar-lo.",
   "computer.outdated":
     "L'acompanyant de {names} no està actualitzat. S'actualitza sol. Si continua sense actualitzar-se, tanca'l en aquell ordinador, torna a baixar-lo i obre'l.",
   "computer.connection": "Ordinadors",

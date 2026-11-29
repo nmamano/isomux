@@ -64,6 +64,7 @@ import {
 } from "./app-owner-move.ts";
 import { type ExtensionWsData } from "./browser-extension-service";
 import { type ComputerWsData } from "./computer-service";
+import { companionMacZip } from "./companion-build";
 import { computerHandlers } from "./routes/handlers/computer";
 import { browserExtensionHandlers } from "./routes/handlers/browser-extension";
 import { english, translatorForUserId } from "./i18n.ts";
@@ -6467,6 +6468,10 @@ function buildExecutorDeps(
     computerHandlers(computerService!, {
       origin: () => buildPublicOrigin().origin,
       companionExe: () => computerService!.binary("windows-x64"),
+      companionMacZip: async () => {
+        const binary = await computerService!.binary("darwin-arm64");
+        return binary ? companionMacZip(binary) : null;
+      },
     }),
   );
   // Personal preferences. Self-only, same audience posture as view.*: the

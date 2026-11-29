@@ -9,6 +9,8 @@ export function computerHandlers(
     origin(): string;
     // Builds the companion for Windows, or null when it cannot.
     companionExe(): Promise<CompanionBinary | null>;
+    // Builds the Mac companion zip, or null when it cannot.
+    companionMacZip(): Promise<string | null>;
   },
 ): Record<string, RouteHandler> {
   return {
@@ -44,6 +46,20 @@ export function computerHandlers(
           "Content-Disposition": 'attachment; filename="isomux-companion.exe"',
         },
       );
+    },
+    "computer.downloadMac": async () => {
+      const path = await options.companionMacZip();
+      if (!path)
+        return fail(
+          503,
+          "companion_unavailable",
+          "The office could not build the companion. Its log says why.",
+        );
+      return file(path, "application/zip", {
+        "Cache-Control": "no-store",
+        "Content-Disposition":
+          'attachment; filename="isomux-companion-mac.zip"',
+      });
     },
   };
 }

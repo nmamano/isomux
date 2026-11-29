@@ -17,14 +17,28 @@ const RELEASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v
 // One pinned asset per platform the companion runs on. The SHA-256 values
 // are the release's SHA256SUMS, checked against the files on 2026-11-28.
 const ASSETS: Partial<
-  Record<NodeJS.Platform, { file: string; sha256: string; exe: string }>
+  Record<
+    NodeJS.Platform,
+    // strip: leading folders to drop when unpacking.
+    { file: string; sha256: string; exe: string; strip?: number }
+  >
 > = {
   win32: {
     file: `cua-driver-rs-${CUA_DRIVER_VERSION}-windows-x86_64-binary.zip`,
     sha256: "44704faba1e013e3859c8c11500e77d3303950c32634fd8980473516e5ba69ea",
     exe: "cua-driver.exe",
   },
-  // For tests and development only; the companion ships for Windows.
+  // The Mac build holds CuaDriver.app, signed by Cua AI and notarized: the
+  // member's Accessibility and Screen Recording grants are its own
+  // (com.trycua.driver), so the unsigned companion needs none. Checked
+  // against SHA256SUMS on 2026-11-29.
+  darwin: {
+    file: `cua-driver-rs-${CUA_DRIVER_VERSION}-darwin-universal.tar.gz`,
+    sha256: "6ca8510789230d394f7c200fe2782c598a1e23ef1cb4bf34b01c0ab98a571e72",
+    exe: "CuaDriver.app/Contents/MacOS/cua-driver",
+    strip: 1,
+  },
+  // For tests and development only.
   linux: {
     file: `cua-driver-rs-${CUA_DRIVER_VERSION}-linux-x86_64-binary.tar.gz`,
     sha256: "8e18942db45a3376519db960c4bb43c9804b29b93fa2d2491547583921a7c437",
@@ -38,7 +52,8 @@ const HOSTS = new Set([
   "release-assets.githubusercontent.com",
 ]);
 const MAX_REDIRECTS = 5;
-// The zip is about 30 MB; anything far larger is not the release asset.
+// The Windows zip is about 30 MB, the Mac tarball about 70 MB; anything far
+// larger is not the release asset.
 const MAX_BYTES = 200 * 1024 * 1024;
 
 // True for a download URL or redirect the companion follows: https on
@@ -90,6 +105,11 @@ async function run(cmd: string[], env?: Record<string, string>): Promise<void> {
 // Telemetry off, for the driver's own runs and in its saved config.
 export const DRIVER_ENV = { DO_NOT_TRACK: "1" };
 
+// Mac: the companion's copy of CuaDriver.app, which it starts as a daemon.
+export function driverApp(dir: string): string {
+  return join(dir, `cua-driver-${CUA_DRIVER_VERSION}`, "CuaDriver.app");
+}
+
 export function driverPath(dir: string, platform = process.platform): string {
   const asset = ASSETS[platform];
   if (!asset) throw new Error(`no Cua Driver build for ${platform}`);
@@ -127,12 +147,22 @@ export async function ensureDriver(dir: string): Promise<string> {
         ],
         { ISOMUX_ARCHIVE: archive, ISOMUX_TARGET: staging },
       );
-    else await run(["tar", "-xzf", archive, "-C", staging]);
+    else
+      await run([
+        "tar",
+        "-xzf",
+        archive,
+        "-C",
+        staging,
+        ...(asset.strip ? [`--strip-components=${asset.strip}`] : []),
+      ]);
     renameSync(staging, join(dir, `cua-driver-${CUA_DRIVER_VERSION}`));
   } finally {
     rmSync(archive, { force: true });
     rmSync(staging, { recursive: true, force: true });
   }
+  // Before the first start of the driver: on the Mac the daemon starts
+  // through `open`, and its first start would report an install.
   await run([exe, "telemetry", "disable"], DRIVER_ENV);
   return exe;
 }

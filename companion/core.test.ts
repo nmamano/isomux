@@ -28,6 +28,7 @@ import {
   charmap,
   cmd,
   desktop,
+  MAC_MESSAGES_RECORD,
   photos,
   settings,
 } from "./test-fixtures/apps";
@@ -82,6 +83,7 @@ function setup(
     answer?: (app: AppIdentity) => Promise<PromptAnswer>;
     // Pids of the companion's own processes (the grant prompt).
     own?: number[];
+    platform?: NodeJS.Platform;
   } = {},
 ) {
   const windows = new Map<number, Win>([
@@ -161,6 +163,7 @@ function setup(
     grants: store,
     log: (line) => log.push(line),
     ownProcess: (pid) => (options.own ?? []).includes(pid),
+    ...(options.platform ? { platform: options.platform } : {}),
   };
   const core = createCore(deps);
   let id = 0;
@@ -714,4 +717,251 @@ test("open starts a desktop app by its path even when it carries an AUMID", asyn
   expect(
     driver.inputCalls().find((c) => c.name === "launch_app")!.args,
   ).toEqual({ path: charmap.exePath });
+});
+
+// Keys per platform (task 545c377a). On Windows "cmd" would be the Win key,
+// which reaches the shell. On the Mac, Cmd+letter is how apps take
+// shortcuts; paste and the app and Spotlight switchers stay out.
+test.each(["cmd+c", "cmd+left", "cmd+return", "cmd"])(
+  "on Windows, key %p is refused: cmd is the Win key",
+  async (keys) => {
+    const t = setup({ always: [charmap], platform: "win32" });
+    expect(failed(await t.call("key", { window: CHARMAP, keys })).code).toBe(
+      "bad_keys",
+    );
+    expect(t.driver.inputCalls()).toHaveLength(0);
+  },
+);
+
+test("a core given no platform keeps the Windows key rule", async () => {
+  const t = setup({ always: [charmap] });
+  expect(
+    failed(await t.call("key", { window: CHARMAP, keys: "cmd+c" })).code,
+  ).toBe("bad_keys");
+  expect((await t.call("key", { window: CHARMAP, keys: "ctrl+c" })).ok).toBe(
+    true,
+  );
+});
+
+test.each([
+  "cmd+f",
+  "cmd+c",
+  "cmd+z",
+  "cmd+shift+z",
+  "cmd+1",
+  "CMD+F",
+  "cmd+left",
+  "cmd+down",
+  "cmd+return",
+  "cmd+delete",
+  "return",
+  "ctrl+a",
+  "shift+tab",
+])("on the Mac, key %p reaches the driver", async (keys) => {
+  const t = setup({ always: [charmap], platform: "darwin" });
+  expect((await t.call("key", { window: CHARMAP, keys })).ok).toBe(true);
+  const inputs = t.driver.inputCalls();
+  expect(inputs).toHaveLength(1);
+  expect(["press_key", "hotkey"]).toContain(inputs[0].name);
+});
+
+test.each([
+  // paste, in every form: a clipboard read
+  "cmd+v",
+  "cmd+shift+v",
+  "cmd+alt+v",
+  "cmd+alt+shift+v",
+  "ctrl+v",
+  // the system's app switcher and Spotlight
+  "cmd+tab",
+  "cmd+shift+tab",
+  "cmd+space",
+  // cmd with ctrl, and cmd with alt+shift: system shortcuts (lock, log out)
+  "ctrl+cmd+q",
+  "cmd+ctrl+f",
+  "cmd+alt+shift+q",
+  // no key, a repeated modifier, a typed character, the Win key names
+  "cmd",
+  "cmd+cmd+c",
+  "a",
+  "shift+a",
+  "win+r",
+  "meta+r",
+])("on the Mac, key %p is refused", async (keys) => {
+  const t = setup({ always: [charmap], platform: "darwin" });
+  expect(failed(await t.call("key", { window: CHARMAP, keys })).code).toBe(
+    "bad_keys",
+  );
+  expect(t.driver.inputCalls()).toHaveLength(0);
+});
+
+test.each([
+  [
+    "with arguments",
+    { ...MAC_MESSAGES_RECORD, launch_path: "/Applications/Foo.app --args x" },
+  ],
+  [
+    "a relative bundle",
+    { ...MAC_MESSAGES_RECORD, launch_path: "Messages.app" },
+  ],
+  [
+    "an absolute path that is no bundle",
+    { ...MAC_MESSAGES_RECORD, launch_path: "/usr/local/bin/tool" },
+  ],
+  ["no launch_path", { ...MAC_MESSAGES_RECORD, launch_path: undefined }],
+])(
+  "installed apps from the driver: a Mac record %s is no app",
+  (_l, record) => {
+    expect(installedIdentity(record)).toBeNull();
+  },
+);
+
+test("on the Mac, an app id from apps opens that app: the driver gets its bundle path as the name", async () => {
+  // The record as the Mac driver lists it: its bundle_id is no path, its
+  // launch_path is the bundle.
+  const driver = fakeDriver(new Map(), [MAC_MESSAGES_RECORD]);
+  const prompts: AppIdentity[] = [];
+  const core = createCore({
+    platform: "darwin",
+    driver,
+    resolveWindow: () => Promise.resolve(null),
+    resolveApp: (app) => {
+      const found = installedIdentity(MAC_MESSAGES_RECORD);
+      return Promise.resolve(
+        found && appId(found).toLowerCase() === app.toLowerCase()
+          ? found
+          : null,
+      );
+    },
+    prompt: (_agent, app) => {
+      prompts.push(app);
+      return Promise.resolve("session");
+    },
+    grants: new GrantStore(join(dir, "grants-open-mac.json")),
+    log: () => {},
+    ownProcess: () => false,
+  });
+  const listed = await core.handleCall({
+    kind: "call",
+    id: "1",
+    agent: { id: "a", name: "H" },
+    action: "apps",
+    args: {},
+  });
+  if (!listed.ok) throw new Error(listed.error);
+  const app = listed.apps!.find((a) => a.name === "Messages");
+  expect(app?.app).toBe("/System/Applications/Messages.app");
+  const opened = await core.handleCall({
+    kind: "call",
+    id: "2",
+    agent: { id: "a", name: "H" },
+    action: "open",
+    args: { app: app!.app },
+  });
+  expect(opened.ok).toBe(true);
+  // Asked about Messages itself, then started by its bundle.
+  expect(prompts.map((p) => [p.exePath, p.exeName])).toEqual([
+    ["/System/Applications/Messages.app", "messages.app"],
+  ]);
+  expect(
+    driver.inputCalls().find((c) => c.name === "launch_app")!.args,
+  ).toEqual({ name: "/System/Applications/Messages.app" });
+});
+
+test("a read the driver could only do in part gives its reason as detail; a full read gives none", async () => {
+  // Found on the Mac (task 545c377a): with the screen locked, the driver
+  // returns an empty tree and says why only in degraded_reason.
+  const t = setup({ always: [charmap] });
+  const real = t.driver.call.bind(t.driver);
+  let degraded: Record<string, unknown> | undefined;
+  t.driver.call = async (name, args) => {
+    const result = await real(name, args);
+    return name === "get_window_state" && degraded
+      ? { ...result, structured: { ...result.structured, ...degraded } }
+      : result;
+  };
+  const full = await t.call("state", { window: CHARMAP });
+  if (!full.ok) throw new Error(full.error);
+  expect(full.detail).toBeUndefined();
+
+  degraded = {
+    degraded: true,
+    degraded_reason: "screen_locked: the screen is locked",
+  };
+  const locked = await t.call("state", { window: CHARMAP });
+  if (!locked.ok) throw new Error(locked.error);
+  expect(locked.detail).toContain("screen_locked");
+
+  // A reason without the degraded flag is not reported.
+  degraded = { degraded: false, degraded_reason: "stale" };
+  const notDegraded = await t.call("state", { window: CHARMAP });
+  if (!notDegraded.ok) throw new Error(notDegraded.error);
+  expect(notDegraded.detail).toBeUndefined();
+});
+
+test("a screenshot asked for and not taken gives the driver's reason as detail, after a degraded reason; the member hears it once", async () => {
+  // Found on the Mac (task 545c377a, S1): before macOS's capture consent,
+  // get_window_state returns no image and says why in screenshot_error.
+  const t = setup({ always: [charmap] });
+  const real = t.driver.call.bind(t.driver);
+  let extra: Record<string, unknown> = {};
+  let noImage = false;
+  t.driver.call = async (name, args) => {
+    const result = await real(name, args);
+    if (name !== "get_window_state") return result;
+    return {
+      ...result,
+      structured: { ...result.structured, ...extra },
+      ...(noImage ? { images: [] } : {}),
+    };
+  };
+  const shotError = {
+    screenshot_error: {
+      code: "px_capture_unavailable",
+      reason: "direct_capture_consent_required: not asked yet",
+    },
+  };
+
+  noImage = true;
+  extra = shotError;
+  const failed1 = await t.call("state", { window: CHARMAP, screenshot: true });
+  if (!failed1.ok) throw new Error(failed1.error);
+  expect(failed1.png).toBeUndefined();
+  expect(failed1.detail).toContain("direct_capture_consent_required");
+  const logged = t.log.filter((l) =>
+    l.includes("direct_capture_consent_required"),
+  );
+  expect(logged).toHaveLength(1);
+
+  // Not asked for a screenshot: the error is not the agent's concern.
+  const plain = await t.call("state", { window: CHARMAP });
+  if (!plain.ok) throw new Error(plain.error);
+  expect(plain.detail).toBeUndefined();
+
+  // Both a degraded read and a missing screenshot: both reasons, the
+  // degraded one first.
+  extra = {
+    ...shotError,
+    degraded: true,
+    degraded_reason: "screen_locked: the screen is locked",
+  };
+  const both = await t.call("state", { window: CHARMAP, screenshot: true });
+  if (!both.ok) throw new Error(both.error);
+  const detail = both.detail ?? "";
+  expect(detail.indexOf("screen_locked")).toBeGreaterThanOrEqual(0);
+  expect(detail.indexOf("direct_capture_consent_required")).toBeGreaterThan(
+    detail.indexOf("screen_locked"),
+  );
+  // Once per run, also after more failures.
+  expect(
+    t.log.filter((l) => l.includes("direct_capture_consent_required")),
+  ).toHaveLength(1);
+
+  // A screenshot that was taken: a stale error field is not reported.
+  noImage = false;
+  extra = shotError;
+  const shot = await t.call("state", { window: CHARMAP, screenshot: true });
+  if (!shot.ok) throw new Error(shot.error);
+  expect(shot.png).toBeDefined();
+  expect(shot.detail).toBeUndefined();
 });

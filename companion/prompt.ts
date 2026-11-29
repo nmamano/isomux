@@ -93,6 +93,31 @@ function windowsCommand(): string[] {
   ];
 }
 
+// Mac: a plain `display dialog` run by /usr/bin/osascript, with no `tell`
+// block, so the dialog is a window of the osascript child itself (the pid
+// rule in core.ts refuses it). It reads the names with `system attribute`
+// as data; the script maps the button to session, always or deny, and no
+// click within the time limit is deny.
+export const MAC_PROMPT_SCRIPT = `set agentName to system attribute "ISOMUX_AGENT"
+set appName to system attribute "ISOMUX_APP"
+set msg to "Agent " & agentName & " wants to use " & appName & " on this computer." & return & return & "The agent can read this app's windows, and click and type in them."
+if (system attribute "ISOMUX_WHOLE") is "1" then set msg to msg & return & return & "With this app, the agent can also use every other app and file on this computer."
+try
+  set r to display dialog msg with title "Isomux" buttons {"Deny", "Always allow", "Allow until restart"} default button "Deny" cancel button "Deny" giving up after ${PROMPT_TIMEOUT_MS / 1000}
+on error
+  return "deny"
+end try
+if gave up of r then return "deny"
+set b to button returned of r
+if b is "Always allow" then return "always"
+if b is "Allow until restart" then return "session"
+return "deny"
+`;
+
+export function macCommand(): string[] {
+  return ["/usr/bin/osascript", "-e", MAC_PROMPT_SCRIPT];
+}
+
 const ANSWERS: readonly PromptAnswer[] = ["session", "always", "deny"];
 
 export function createPrompt(options: {
@@ -106,7 +131,11 @@ export function createPrompt(options: {
 }): (agent: ComputerAgent, app: AppIdentity) => Promise<PromptAnswer> {
   const command =
     options.command ??
-    (options.platform === "win32" ? windowsCommand() : undefined);
+    (options.platform === "win32"
+      ? windowsCommand()
+      : options.platform === "darwin"
+        ? macCommand()
+        : undefined);
   const timeoutMs = options.timeoutMs ?? PROMPT_TIMEOUT_MS;
   return async (agent, app) => {
     // No way to ask on this computer: nobody can allow it.

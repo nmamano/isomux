@@ -1,0 +1,184 @@
+// What differs per operating system in installing the companion: its
+// folder, how it starts at every sign-in, and how an unpair removes that.
+// Windows: %LOCALAPPDATA%\Isomux\companion and an HKCU Run entry. Mac:
+// ~/Library/Application Support/Isomux/companion and a LaunchAgent that
+// opens the companion in Terminal, so each login shows its window.
+
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { REG } from "./windows-system";
+
+export const LAUNCH_AGENT_LABEL = "com.isomux.companion";
+
+export interface PlatformDeps {
+  platform: NodeJS.Platform;
+  // The companion's folder (companionHome).
+  home: string;
+  // Mac: the folder of the LaunchAgent plist (~/Library/LaunchAgents).
+  launchAgents?: string;
+  // The running program (process.execPath).
+  execPath: string;
+  // Runs a system command; resolves to its exit code.
+  run(cmd: string[]): Promise<number>;
+}
+
+export interface Platform {
+  // The installed companion program.
+  installedExe: string;
+  // Copies the running program to installedExe (unless it runs from
+  // there, or it is bun itself) and makes it start at every sign-in.
+  install(): Promise<void>;
+  // Removes the start at sign-in.
+  uninstall(): Promise<void>;
+}
+
+const EXE_NAME = { win32: "isomux-companion.exe", other: "isomux-companion" };
+const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_VALUE = "IsomuxCompanion";
+
+// The companion's folder for this platform.
+export function companionHome(
+  platform: NodeJS.Platform,
+  env: Record<string, string | undefined>,
+  homedir: string,
+): string {
+  if (platform === "win32")
+    return join(
+      env.LOCALAPPDATA ?? join(homedir, "AppData", "Local"),
+      "Isomux",
+      "companion",
+    );
+  if (platform === "darwin")
+    return join(
+      homedir,
+      "Library",
+      "Application Support",
+      "Isomux",
+      "companion",
+    );
+  return join(homedir, ".local", "share", "isomux-companion");
+}
+
+const xml = (s: string) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+// The LaunchAgent plist that opens exe in Terminal at every login. No
+// KeepAlive: `open` exits at once, so launchd would open Terminal again and
+// again.
+export function launchAgentPlist(exe: string): string {
+  const args = ["/usr/bin/open", "-a", "Terminal", exe]
+    .map((a) => `    <string>${xml(a)}</string>`)
+    .join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${LAUNCH_AGENT_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+${args}
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+`;
+}
+
+// bun itself in development: nothing to install.
+const isBun = (execPath: string) => /[\\/]bun(\.exe)?$/i.test(execPath);
+
+// Copies the running program to target; a running installed copy is kept.
+// The copy goes to a new file renamed over target, never into target
+// itself: macOS keeps a signed program's code signature per file and kills
+// a program rewritten in place at its next start. The rename also never
+// leaves a half program at target.
+function copySelf(execPath: string, target: string): void {
+  if (execPath.toLowerCase() === target.toLowerCase()) return;
+  mkdirSync(dirname(target), { recursive: true });
+  const temp = join(dirname(target), `.${basename(target)}.${process.pid}.tmp`);
+  try {
+    copyFileSync(execPath, temp);
+    chmodSync(temp, 0o755);
+    renameSync(temp, target);
+  } catch {
+    // Windows: the installed copy is running and cannot be replaced: keep it.
+    rmSync(temp, { force: true });
+  }
+}
+
+export function createPlatform(deps: PlatformDeps): Platform {
+  if (deps.platform === "darwin") {
+    const installedExe = join(deps.home, EXE_NAME.other);
+    const plist = join(
+      deps.launchAgents ?? join(homedir(), "Library", "LaunchAgents"),
+      `${LAUNCH_AGENT_LABEL}.plist`,
+    );
+    return {
+      installedExe,
+      async install() {
+        if (isBun(deps.execPath)) return;
+        copySelf(deps.execPath, installedExe);
+        // copyfile keeps the download's quarantine mark; the member already
+        // opened this program once.
+        await deps.run([
+          "/usr/bin/xattr",
+          "-d",
+          "com.apple.quarantine",
+          installedExe,
+        ]);
+        mkdirSync(dirname(plist), { recursive: true });
+        writeFileSync(plist, launchAgentPlist(installedExe));
+        chmodSync(plist, 0o644);
+      },
+      async uninstall() {
+        rmSync(plist, { force: true });
+      },
+    };
+  }
+  if (deps.platform === "win32") {
+    const installedExe = join(deps.home, EXE_NAME.win32);
+    return {
+      installedExe,
+      async install() {
+        if (!deps.execPath.toLowerCase().endsWith(".exe")) return;
+        if (isBun(deps.execPath)) return;
+        copySelf(deps.execPath, installedExe);
+        await deps.run([
+          REG(),
+          "add",
+          RUN_KEY,
+          "/v",
+          RUN_VALUE,
+          "/t",
+          "REG_SZ",
+          "/d",
+          `"${installedExe}"`,
+          "/f",
+        ]);
+      },
+      async uninstall() {
+        await deps.run([REG(), "delete", RUN_KEY, "/v", RUN_VALUE, "/f"]);
+      },
+    };
+  }
+  // Linux runs the companion only in tests and development.
+  return {
+    installedExe: join(deps.home, EXE_NAME.other),
+    async install() {},
+    async uninstall() {},
+  };
+}

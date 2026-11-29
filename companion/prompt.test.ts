@@ -4,7 +4,7 @@ import { test, expect, afterAll } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createPrompt } from "./prompt";
+import { MAC_PROMPT_SCRIPT, createPrompt, macCommand } from "./prompt";
 import { charmap, cmd } from "./test-fixtures/apps";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-prompt-"));
@@ -125,4 +125,26 @@ test("a prompt that crashes leaves no pid in the set", async () => {
   // The child ran: it wrote what it saw before it exited.
   expect(p.seen().pid).toBeGreaterThan(0);
   expect(p.pids.size).toBe(0);
+});
+
+// The Mac prompt (task 545c377a) cannot run here; the live run on a Mac
+// shows the dialog. What can be checked here: the program is fixed, it
+// shows a plain display dialog with no tell block (a tell to another app
+// would put the window in that app's process, out of the pid rule), and it
+// reads the names and the warning switch from its environment.
+test("the Mac prompt is a fixed osascript program that reads the names from its environment", () => {
+  const argv = macCommand();
+  expect(argv[0]).toBe("/usr/bin/osascript");
+  expect(macCommand()).toEqual(argv);
+  expect(argv.join("\n")).toContain(MAC_PROMPT_SCRIPT.trim().split("\n")[0]);
+  const script = MAC_PROMPT_SCRIPT;
+  expect(script).toContain("display dialog");
+  expect(/\btell\b/i.test(script)).toBe(false);
+  for (const name of ["ISOMUX_AGENT", "ISOMUX_APP", "ISOMUX_WHOLE"])
+    expect(script).toContain(`system attribute "${name}"`);
+  // No shell from the script: names stay text.
+  expect(/do shell script/i.test(script)).toBe(false);
+  // The script itself prints the answer the companion reads.
+  for (const answer of ["session", "always", "deny"])
+    expect(script).toContain(`"${answer}"`);
 });

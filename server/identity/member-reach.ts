@@ -248,6 +248,7 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "browser.revokeOne",
       "browser.reload",
       "computer.download",
+      "computer.downloadMac",
       "computer.get",
       "computer.pair",
       "computer.revokeOne",
