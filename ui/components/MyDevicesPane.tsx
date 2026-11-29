@@ -9,7 +9,6 @@
 // to 1 hour, target to the caller's own username, and replaces any prior
 // outstanding self-invite.
 
-import { MemberEmailSection } from "./MemberEmailSection.tsx";
 import { useEffect, useRef, useState } from "react";
 import { renderSVG } from "uqr";
 import { useAppState } from "../store.tsx";
@@ -74,14 +73,6 @@ export function MyDevicesPane() {
         <BlockedNoteBanner
           note={blockedNote}
           onDismiss={() => setBlockedNote(null)}
-        />
-      )}
-
-      {sessionContext && (
-        <MemberEmailSection
-          username={sessionContext.username}
-          canEdit={sessionContext.role === "owner"}
-          pendingSignIn={false}
         />
       )}
 

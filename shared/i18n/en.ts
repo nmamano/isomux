@@ -1179,17 +1179,18 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.mail.relayKey": "Relay key",
   "settings.mail.relayHint":
     "Hosted Isomux sends the mail. Copy the key from your office's page on the Hosted Isomux dashboard: {link}",
-  "settings.mail.saved": "Saved",
   "settings.mail.test": "Send test mail",
   "settings.mail.testSent": "Test mail sent to {email}.",
   "settings.mail.testConfirm":
     "Mail sent to {email}. Open its link in this browser to confirm your address.",
   "settings.mail.turnOff": "Turn off mail",
-  "settings.mail.turnedOff": "Mail is off.",
+  "settings.mail.stateSmtp": "Mail is on, from {from}.",
+  "settings.mail.stateRelay": "Mail is on, through the Isomux mail relay.",
+  "settings.mail.stateOff": "Mail is off.",
   "settings.mail.lastError": "Last error, {when}: {message}",
   "settings.mail.loadFailed": "Could not load the mail settings.",
   "settings.mail.yourEmailHint":
-    "The test mail goes to your own sign-in email.",
+    "The test mail goes to your sign-in email, in <link>You → General</link>.",
   "settings.emailSignIn.title": "Email sign-in",
   "settings.emailSignIn.hint":
     "Members type their email on the sign-in page and get a sign-in link by mail.",
@@ -1200,7 +1201,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.emailSignIn.needsPublicUrl":
     "To turn it on, first turn on external access above, with a Public URL.",
   "settings.emailSignIn.needsOwnEmail":
-    "To turn it on, confirm your own sign-in email first (Settings → You → Sign-in links).",
+    "To turn it on, confirm your own sign-in email first (Settings → You → General).",
   "settings.emailSignIn.notLive":
     "On, but it sends no mail until mail and the Public URL are set up.",
   "settings.emailSignIn.loadFailed":
@@ -1212,8 +1213,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The sign-in email was not sent. {reason} Create a sign-in link above instead.",
   "settings.memberEmail.title": "Sign-in email",
   "settings.memberEmail.placeholder": "name@example.com",
-  "settings.memberEmail.confirmSend": "Send confirmation to {email}?",
-  "settings.memberEmail.confirmSave": "Save {email}?",
+  "settings.memberEmail.hint": "Isomux sends sign-in links to this address.",
   "settings.memberEmail.sent": "Confirmation sent to {email}.",
   "settings.memberEmail.willSend": "Save sends a confirmation link to {email}.",
   "settings.memberEmail.saved": "Saved",
@@ -1222,7 +1222,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.memberEmail.confirmed": "Confirmed",
   "settings.memberEmail.unconfirmed": "Not confirmed",
   "settings.memberEmail.sendAgain": "Send confirmation again",
-  "settings.memberEmail.remove": "Remove",
   "settings.memberEmail.loadFailed": "Could not load the email.",
   "settings.invites.columnKind": "Type",
   "settings.linkKind.owner": "Sign-in link",

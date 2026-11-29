@@ -1064,16 +1064,18 @@ export const zh: Catalog = {
   "settings.mail.relayKey": "中继密钥",
   "settings.mail.relayHint":
     "由 Hosted Isomux 发送邮件。请从 Hosted Isomux 控制台中你的办公室页面复制密钥：{link}",
-  "settings.mail.saved": "已保存",
   "settings.mail.test": "发送测试邮件",
   "settings.mail.testSent": "测试邮件已发送到 {email}。",
   "settings.mail.testConfirm":
     "邮件已发送到 {email}。请在此浏览器中打开其中的链接以确认你的地址。",
   "settings.mail.turnOff": "关闭邮件",
-  "settings.mail.turnedOff": "邮件已关闭。",
+  "settings.mail.stateSmtp": "邮件已开启，发件地址为 {from}。",
+  "settings.mail.stateRelay": "邮件已开启，通过 Isomux 邮件中继发送。",
+  "settings.mail.stateOff": "邮件已关闭。",
   "settings.mail.lastError": "上次错误，{when}：{message}",
   "settings.mail.loadFailed": "无法加载邮件设置。",
-  "settings.mail.yourEmailHint": "测试邮件会发送到你自己的登录邮箱。",
+  "settings.mail.yourEmailHint":
+    "测试邮件会发送到你的登录邮箱，在<link>你 → 常规</link>中设置。",
   "settings.emailSignIn.title": "邮箱登录",
   "settings.emailSignIn.hint":
     "成员在登录页输入邮箱，就会收到一封带登录链接的邮件。",
@@ -1084,7 +1086,7 @@ export const zh: Catalog = {
   "settings.emailSignIn.needsPublicUrl":
     "要开启，请先在上方开启外部访问并填写公开网址。",
   "settings.emailSignIn.needsOwnEmail":
-    "要开启，请先确认你自己的登录邮箱（设置 → 你 → 登录链接）。",
+    "要开启，请先确认你自己的登录邮箱（设置 → 你 → 常规）。",
   "settings.emailSignIn.notLive":
     "已开启，但在设置好邮件和公开网址之前不会发送邮件。",
   "settings.emailSignIn.loadFailed": "无法加载邮箱登录设置。",
@@ -1095,8 +1097,7 @@ export const zh: Catalog = {
     "登录邮件未发送。{reason} 请在上方创建登录链接。",
   "settings.memberEmail.title": "登录邮箱",
   "settings.memberEmail.placeholder": "name@example.com",
-  "settings.memberEmail.confirmSend": "发送确认邮件到 {email}？",
-  "settings.memberEmail.confirmSave": "保存 {email}？",
+  "settings.memberEmail.hint": "Isomux 会把登录链接发送到这个地址。",
   "settings.memberEmail.sent": "确认邮件已发送到 {email}。",
   "settings.memberEmail.willSend": "保存后会向 {email} 发送确认链接。",
   "settings.memberEmail.saved": "已保存",
@@ -1105,7 +1106,6 @@ export const zh: Catalog = {
   "settings.memberEmail.confirmed": "已确认",
   "settings.memberEmail.unconfirmed": "未确认",
   "settings.memberEmail.sendAgain": "重新发送确认邮件",
-  "settings.memberEmail.remove": "移除",
   "settings.memberEmail.loadFailed": "无法加载邮箱。",
   "settings.invites.columnKind": "类型",
   "settings.linkKind.owner": "登录链接",

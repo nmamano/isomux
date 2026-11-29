@@ -91,7 +91,7 @@ import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { useLeaveGuard } from "../page-leave-guard.ts";
 import { InvitesPane, PendingMemberSignInLink } from "./InvitesPane.tsx";
 import { MailSettingsPane } from "./MailSettingsPane.tsx";
-import { MemberEmailField } from "./MemberEmailSection.tsx";
+import { MemberEmailField } from "./MemberEmailField.tsx";
 import { useMemberEmail } from "../hooks/useMemberEmail.ts";
 import { SessionsPane } from "./SessionsPane.tsx";
 import { MyDevicesPane, NewDevicePane } from "./MyDevicesPane.tsx";
@@ -1298,6 +1298,14 @@ export function UserSettingsView({
       <PreferencesPane closeRef={detailCloseRef} />
     ) : selection.section === "office" ? (
       <OfficePane closeRef={detailCloseRef} />
+    ) : selection.section === "mail" && isOwner ? (
+      <MailSettingsPane
+        closeRef={detailCloseRef}
+        onOpenOwnEmail={() =>
+          selfUserId &&
+          select({ kind: "user", id: selfUserId, part: "general" })
+        }
+      />
     ) : selection.section === "deviceLabel" ? (
       <DevicePane
         closeRef={detailCloseRef}
@@ -1327,8 +1335,6 @@ export function UserSettingsView({
         >
           {selection.section === "invites" && isOwner ? (
             <InvitesPane />
-          ) : selection.section === "mail" && isOwner ? (
-            <MailSettingsPane />
           ) : selection.section === "sessions" && isOwner ? (
             <SessionsPane />
           ) : selection.section === "signInLinks" && sessionContext ? (
@@ -1871,9 +1877,11 @@ function UserEditPanel({
   // (load + version-guarded save), keyed by the stable userId so it survives a
   // rename. Saved separately from the user PATCH.
   const mem = useMemoryEditor("member", user.id, !creating);
-  // The member's sign-in email (an owner on another member), saved by the
-  // form's Save against the name before a rename.
-  const email = useMemberEmail(user.name, isOwner && !creating && !isMe);
+  // The member's sign-in email, saved by the form's Save against the name
+  // before a rename: an owner edits anyone's, their own in General; a member
+  // reads their own there.
+  const email = useMemberEmail(user.name, !creating && (isOwner || isMe));
+  const emailField: MemberField = isMe ? "ownEmail" : "email";
   // Live-avatars: visual identity for the user's ghost in the office
   // scene. Color is stored as #rrggbb (normalized at save time);
   // variant is one of GHOST_VARIANTS. Both default to the user record's
@@ -1993,7 +2001,7 @@ function UserEditPanel({
     if (!creating && showToolCallsChanged) fields.push("showToolCalls");
     if (!creating && showAgentMessagesChanged) fields.push("showAgentMessages");
     if (pinsChanged) fields.push("pins");
-    if (email.dirty) fields.push("email");
+    if (email.dirty) fields.push(emailField);
     return fields;
   }
   function isDirty(): boolean {
@@ -2153,7 +2161,7 @@ function UserEditPanel({
       if (email.dirty) {
         const r = await email.save();
         if (!r.ok) {
-          refuse(r.message, "email");
+          refuse(r.message, emailField);
           return;
         }
       }
@@ -2407,6 +2415,17 @@ function UserEditPanel({
                 : "\u00a0"}
             </p>
           </>
+        )}
+
+        {/* Your own sign-in email: you edit it as an owner, read it as a
+            member. Another member's is in their Sign-in part. */}
+        {isMe && (
+          <MemberEmailField
+            editor={email}
+            pendingSignIn={false}
+            disabled={saving}
+            readOnly={!isOwner}
+          />
         )}
 
         {/* Aesthetics last: looks are secondary to the

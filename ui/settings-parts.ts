@@ -12,7 +12,8 @@
 // email's "Send confirmation again" write at once through their own
 // requests, not through the item's Save. No form field maps to the OS user
 // part, so it never shows the dot; the footer stays under it and saves the
-// other parts. The Sign-in part's email is a form field (task 2f39f146).
+// other parts. The Sign-in part's email is a form field (task 2f39f146);
+// your own email is a field of your General part (task 3afe972e).
 // Every other part, the room's Your view included, goes through the item's
 // one Save.
 
@@ -43,7 +44,10 @@ export type MemberField =
   | "memory"
   | "showToolCalls"
   | "showAgentMessages"
-  | "email";
+  // Another member's sign-in email (their Sign-in part).
+  | "email"
+  // Your own sign-in email (your General part).
+  | "ownEmail";
 
 export const MEMBER_FIELD_PART: Record<MemberField, MemberPart> = {
   name: "general",
@@ -59,6 +63,7 @@ export const MEMBER_FIELD_PART: Record<MemberField, MemberPart> = {
   showToolCalls: "chat",
   showAgentMessages: "chat",
   email: "signIn",
+  ownEmail: "general",
 };
 
 // The parts a viewer gets for a member, in order. A part with nothing for

@@ -4,11 +4,15 @@
 // starts empty and an empty field keeps the saved one. A Hosted office may
 // instead paste a key for Hosted Isomux's mail relay (part 6); the key is
 // never sent back either. Server side: the mailSettings.* routes.
+//
+// The fields edit the one saved account and save through the page's save
+// footer, like every Settings part (task 3afe972e). Send test mail and Turn
+// off act at once on what is saved. Your own sign-in email, where the test
+// mail goes, is in You > General.
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
-import { useAppState } from "../store.tsx";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import type {
   MailMode,
@@ -17,18 +21,18 @@ import type {
   MailTestRes,
   MailTls,
 } from "../../shared/contract-shapes.ts";
-import { formatSince } from "./access-shared.tsx";
+import { formatSince, SettingsLink } from "./access-shared.tsx";
 import {
   armedConfirmLook,
   cardActionBtn,
   dialogHint,
   dialogInput,
   dialogLabel,
-  dialogSaveBtn,
   settingsSectionTitle,
 } from "./dialog-styles.ts";
 import { MaskedInput } from "./MaskedInput.tsx";
-import { MemberEmailSection } from "./MemberEmailSection.tsx";
+import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
+import { SettingsFormLayout, SettingsSaveFooter } from "./SettingsItemPage.tsx";
 import { getMailLayout, setMailLayout } from "../device-settings.ts";
 
 // Each preset checked against the provider's own help pages (2026-11-28).
@@ -46,10 +50,28 @@ type Preset = keyof typeof PRESETS | "other";
 const GMAIL_APP_PASSWORDS = "https://myaccount.google.com/apppasswords";
 const CLOUD = "https://cloud.isomux.com";
 
-export function MailSettingsPane() {
+// The form's fields as the saved account fills them; the footer compares
+// the form with it.
+interface MailForm {
+  mode: MailMode;
+  preset: Preset;
+  host: string;
+  port: string;
+  tls: MailTls;
+  user: string;
+  from: string;
+}
+
+export function MailSettingsPane({
+  closeRef,
+  onOpenOwnEmail,
+}: {
+  closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
+  // Opens your own sign-in email (You > General).
+  onOpenOwnEmail: () => void;
+}) {
   const { t, rich } = useI18n();
   const i18n = useI18n();
-  const { sessionContext } = useAppState();
   const [saved, setSaved] = useState<MailSettingsWire | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [preset, setPreset] = useState<Preset>("gmail");
@@ -65,30 +87,58 @@ export function MailSettingsPane() {
   const [mode, setMode] = useState<MailMode>(held.mode);
   const [relayKey, setRelayKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [didSave, setDidSave] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // The result of Send test mail or Turn off.
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(
     null,
   );
   const mounted = useRef(true);
   const offStep = useConfirmStep();
+  const form: MailForm = { mode, preset, host, port, tls, user, from };
+  // The form as the saved account filled it; null until the settings load.
+  const [baseline, setBaseline] = useState<MailForm | null>(null);
+
+  // The baseline as of the last adopt, for an adopt in the same event.
+  const baselineRef = useRef<MailForm | null>(null);
+
+  function fill(next: MailForm) {
+    setMode(next.mode);
+    setPreset(next.preset);
+    setHost(next.host);
+    setPort(next.port);
+    setTls(next.tls);
+    setUser(next.user);
+    setFrom(next.from);
+    setPassword("");
+    setRelayKey("");
+  }
 
   function adopt(next: MailSettingsWire) {
     setSaved(next);
-    setPassword("");
-    setRelayKey("");
     const nextMode = next.mode ?? (next.relayAvailable ? "relay" : "smtp");
-    setMode(nextMode);
     setMailLayout({
       relayAvailable: next.relayAvailable,
       mode: nextMode,
       configured: next.configured,
     });
-    if (!next.configured || next.mode !== "smtp") return;
-    setPreset((next.preset as Preset | null) ?? "other");
-    setHost(next.host ?? "");
-    setPort(String(next.port ?? ""));
-    setTls(next.tls ?? "implicit");
-    setUser(next.user ?? "");
-    setFrom(next.from ?? "");
+    // An account that is not SMTP keeps the SMTP fields the form holds.
+    const smtp = next.configured && next.mode === "smtp";
+    const filled: MailForm = smtp
+      ? {
+          mode: nextMode,
+          preset: (next.preset as Preset | null) ?? "other",
+          host: next.host ?? "",
+          port: String(next.port ?? ""),
+          tls: next.tls ?? "implicit",
+          user: next.user ?? "",
+          from: next.from ?? "",
+        }
+      : { ...(baselineRef.current ?? form), mode: nextMode };
+    baselineRef.current = filled;
+    setBaseline(filled);
+    fill(filled);
   }
 
   function load() {
@@ -117,12 +167,13 @@ export function MailSettingsPane() {
     setTls(PRESETS[next].tls);
   }
 
-  async function run(work: () => Promise<string>) {
+  // Send test mail and Turn off: their result shows under their row.
+  async function run(work: () => Promise<string | null>) {
     setBusy(true);
     setStatus(null);
     try {
       const text = await work();
-      if (mounted.current) setStatus({ ok: true, text });
+      if (mounted.current && text) setStatus({ ok: true, text });
     } catch (e) {
       if (mounted.current)
         setStatus({
@@ -135,8 +186,12 @@ export function MailSettingsPane() {
     }
   }
 
-  const save = () =>
-    run(async () => {
+  async function save() {
+    setBusy(true);
+    setSaving(true);
+    setSaveError(null);
+    setStatus(null);
+    try {
       const body: MailSettingsReq =
         mode === "relay"
           ? {
@@ -159,9 +214,22 @@ export function MailSettingsPane() {
         "/api/mail-settings",
         body,
       );
-      if (mounted.current) adopt(next);
-      return t("settings.mail.saved");
-    });
+      if (mounted.current) {
+        adopt(next);
+        setDidSave(true);
+      }
+    } catch (e) {
+      if (mounted.current)
+        setSaveError(
+          e instanceof ApiError ? e.message : t("common.saveFailed"),
+        );
+    } finally {
+      if (mounted.current) {
+        setBusy(false);
+        setSaving(false);
+      }
+    }
+  }
 
   const turnOff = () =>
     run(async () => {
@@ -178,15 +246,19 @@ export function MailSettingsPane() {
               }
             : s,
         );
+        // The form as it stands is what is saved now: a clean footer.
         setPassword("");
         setRelayKey("");
+        baselineRef.current = form;
+        setBaseline(form);
         setMailLayout({
           relayAvailable: saved?.relayAvailable ?? false,
           mode,
           configured: false,
         });
       }
-      return t("settings.mail.turnedOff");
+      // The state line says mail is off.
+      return null;
     });
 
   const test = () =>
@@ -213,6 +285,28 @@ export function MailSettingsPane() {
   // and dimmed, so the view keeps its layout.
   const loading = !saved;
   const configured = saved ? saved.configured : held.configured;
+  const dirty =
+    baseline !== null &&
+    (!!password ||
+      !!relayKey ||
+      (Object.keys(form) as (keyof MailForm)[]).some(
+        (k) => form[k] !== baseline[k],
+      ));
+  const discardPrompt = useUnsavedChangesPrompt(dirty, {
+    closeRef,
+    onDiscard: () => {
+      if (baseline) fill(baseline);
+      setSaveError(null);
+    },
+  });
+  // What is saved, in one line.
+  const stateLine = !saved
+    ? "\u00a0"
+    : !saved.configured
+      ? t("settings.mail.stateOff")
+      : saved.mode === "relay"
+        ? t("settings.mail.stateRelay")
+        : t("settings.mail.stateSmtp", { from: saved.from ?? "" });
   // A Hosted office chooses first; the SMTP intro then goes with its form.
   const relayShown = saved ? saved.relayAvailable : held.relayAvailable;
   const intro = <p style={dialogHint}>{t("settings.mail.intro")}</p>;
@@ -225,278 +319,313 @@ export function MailSettingsPane() {
   );
 
   return (
-    <div data-mail-settings="">
-      <h4 style={settingsSectionTitle}>{t("settings.mail.title")}</h4>
-      {!relayShown && intro}
-
-      {loadFailed ? (
-        <p style={dialogHint}>{t("settings.mail.loadFailed")}</p>
-      ) : (
-        <fieldset
-          disabled={loading}
-          data-mail-form=""
+    <SettingsFormLayout
+      footer={
+        <SettingsSaveFooter
+          error={saveError}
+          prompt={discardPrompt}
+          dirty={dirty}
+          saving={saving}
+          saved={didSave}
+          canSave={canSave && !loading && !busy}
+          onCancel={() => {
+            if (baseline) fill(baseline);
+            setSaveError(null);
+          }}
+          onSave={() => void save()}
+        />
+      }
+    >
+      <div data-mail-settings="">
+        <h4 style={settingsSectionTitle}>{t("settings.mail.title")}</h4>
+        <p
+          data-mail-state=""
           style={{
-            border: 0,
-            padding: 0,
-            margin: 0,
-            minWidth: 0,
-            opacity: loading ? 0.5 : 1,
+            ...dialogHint,
+            margin: "8px 0 0",
+            color: "var(--text-primary)",
           }}
         >
-          {relayShown && (
-            <div
-              role="radiogroup"
-              style={{
-                display: "flex",
-                gap: 16,
-                flexWrap: "wrap",
-                marginTop: 12,
-              }}
-            >
-              {(["relay", "smtp"] as const).map((m) => (
-                <label
-                  key={m}
-                  style={{ ...dialogLabel, display: "flex", gap: 6 }}
-                >
-                  <input
-                    type="radio"
-                    name="mail-mode"
-                    value={m}
-                    checked={mode === m}
-                    disabled={busy}
-                    onChange={() => setMode(m)}
-                  />
-                  {t(
-                    m === "relay"
-                      ? "settings.mail.modeRelay"
-                      : "settings.mail.modeSmtp",
-                  )}
-                </label>
-              ))}
-            </div>
-          )}
-          {mode === "relay" ? (
-            <>
-              {field(
-                t("settings.mail.relayKey"),
-                <MaskedInput
-                  data-mail-relay-key=""
-                  value={relayKey}
-                  disabled={busy}
-                  onChange={(e) => setRelayKey(e.target.value)}
-                  placeholder={
-                    keyKept ? t("settings.mail.passwordKeep") : undefined
-                  }
-                  style={dialogInput}
-                />,
-              )}
-              <p
-                style={dialogHint}
-                {...(keyKept ? { "data-mail-relay-key-set": "" } : {})}
+          {stateLine}
+        </p>
+        {!relayShown && intro}
+
+        {loadFailed ? (
+          <p style={dialogHint}>{t("settings.mail.loadFailed")}</p>
+        ) : (
+          <fieldset
+            disabled={loading}
+            data-mail-form=""
+            style={{
+              border: 0,
+              padding: 0,
+              margin: 0,
+              minWidth: 0,
+              opacity: loading ? 0.5 : 1,
+            }}
+          >
+            {relayShown && (
+              <div
+                role="radiogroup"
+                style={{
+                  display: "flex",
+                  gap: 16,
+                  flexWrap: "wrap",
+                  marginTop: 12,
+                }}
               >
-                {rich("settings.mail.relayHint", {
-                  link: (
-                    <a href={CLOUD} target="_blank" rel="noreferrer">
-                      {CLOUD.replace("https://", "")}
-                    </a>
-                  ),
-                })}
-              </p>
-            </>
-          ) : (
-            <>
-              {relayShown && intro}
-              {field(
-                t("settings.mail.provider"),
-                <select
-                  value={preset}
-                  disabled={busy}
-                  onChange={(e) => pick(e.target.value as Preset)}
-                  style={dialogInput}
+                {(["relay", "smtp"] as const).map((m) => (
+                  <label
+                    key={m}
+                    style={{ ...dialogLabel, display: "flex", gap: 6 }}
+                  >
+                    <input
+                      type="radio"
+                      name="mail-mode"
+                      value={m}
+                      checked={mode === m}
+                      disabled={busy}
+                      onChange={() => setMode(m)}
+                    />
+                    {t(
+                      m === "relay"
+                        ? "settings.mail.modeRelay"
+                        : "settings.mail.modeSmtp",
+                    )}
+                  </label>
+                ))}
+              </div>
+            )}
+            {mode === "relay" ? (
+              <>
+                {field(
+                  t("settings.mail.relayKey"),
+                  <MaskedInput
+                    data-mail-relay-key=""
+                    value={relayKey}
+                    disabled={busy}
+                    onChange={(e) => setRelayKey(e.target.value)}
+                    placeholder={
+                      keyKept ? t("settings.mail.passwordKeep") : undefined
+                    }
+                    style={dialogInput}
+                  />,
+                )}
+                <p
+                  style={dialogHint}
+                  {...(keyKept ? { "data-mail-relay-key-set": "" } : {})}
                 >
-                  <option value="gmail">Gmail</option>
-                  <option value="fastmail">Fastmail</option>
-                  <option value="icloud">iCloud</option>
-                  <option value="other">
-                    {t("settings.mail.providerOther")}
-                  </option>
-                </select>,
-              )}
-              {preset === "gmail" && (
-                <p style={dialogHint}>
-                  {rich("settings.mail.gmailHint", {
+                  {rich("settings.mail.relayHint", {
                     link: (
-                      <a
-                        href={GMAIL_APP_PASSWORDS}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {GMAIL_APP_PASSWORDS.replace("https://", "")}
+                      <a href={CLOUD} target="_blank" rel="noreferrer">
+                        {CLOUD.replace("https://", "")}
                       </a>
                     ),
                   })}
                 </p>
-              )}
-              {(preset === "fastmail" || preset === "icloud") && (
-                <p style={dialogHint}>{t("settings.mail.appPasswordHint")}</p>
-              )}
-              {preset === "other" && (
-                <>
-                  {field(
-                    t("settings.mail.host"),
+              </>
+            ) : (
+              <>
+                {relayShown && intro}
+                {field(
+                  t("settings.mail.provider"),
+                  <select
+                    value={preset}
+                    disabled={busy}
+                    onChange={(e) => pick(e.target.value as Preset)}
+                    style={dialogInput}
+                  >
+                    <option value="gmail">Gmail</option>
+                    <option value="fastmail">Fastmail</option>
+                    <option value="icloud">iCloud</option>
+                    <option value="other">
+                      {t("settings.mail.providerOther")}
+                    </option>
+                  </select>,
+                )}
+                {preset === "gmail" && (
+                  <p style={dialogHint}>
+                    {rich("settings.mail.gmailHint", {
+                      link: (
+                        <a
+                          href={GMAIL_APP_PASSWORDS}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {GMAIL_APP_PASSWORDS.replace("https://", "")}
+                        </a>
+                      ),
+                    })}
+                  </p>
+                )}
+                {(preset === "fastmail" || preset === "icloud") && (
+                  <p style={dialogHint}>{t("settings.mail.appPasswordHint")}</p>
+                )}
+                {preset === "other" && (
+                  <>
+                    {field(
+                      t("settings.mail.host"),
+                      <input
+                        value={host}
+                        disabled={busy}
+                        onChange={(e) => setHost(e.target.value)}
+                        style={dialogInput}
+                      />,
+                    )}
+                    {field(
+                      t("settings.mail.port"),
+                      <input
+                        value={port}
+                        inputMode="numeric"
+                        disabled={busy}
+                        onChange={(e) =>
+                          setPort(e.target.value.replace(/\D/g, ""))
+                        }
+                        style={dialogInput}
+                      />,
+                    )}
+                    {field(
+                      t("settings.mail.security"),
+                      <select
+                        value={tls}
+                        disabled={busy}
+                        onChange={(e) => setTls(e.target.value as MailTls)}
+                        style={dialogInput}
+                      >
+                        <option value="implicit">
+                          {t("settings.mail.tlsImplicit")}
+                        </option>
+                        <option value="starttls">
+                          {t("settings.mail.tlsStarttls")}
+                        </option>
+                        <option value="none">
+                          {t("settings.mail.tlsNone")}
+                        </option>
+                      </select>,
+                    )}
+                  </>
+                )}
+                {field(
+                  preset === "other"
+                    ? t("settings.mail.userName")
+                    : t("settings.mail.user"),
+                  <input
+                    value={user}
+                    disabled={busy}
+                    onChange={(e) => setUser(e.target.value)}
+                    placeholder={t("settings.memberEmail.placeholder")}
+                    style={dialogInput}
+                  />,
+                )}
+                {field(
+                  t("settings.mail.password"),
+                  <MaskedInput
+                    value={password}
+                    disabled={busy}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={
+                      saved?.passwordSet
+                        ? t("settings.mail.passwordKeep")
+                        : undefined
+                    }
+                    style={dialogInput}
+                  />,
+                )}
+                {preset !== "gmail" &&
+                  field(
+                    t("settings.mail.from"),
                     <input
-                      value={host}
+                      value={from}
                       disabled={busy}
-                      onChange={(e) => setHost(e.target.value)}
-                      style={dialogInput}
-                    />,
-                  )}
-                  {field(
-                    t("settings.mail.port"),
-                    <input
-                      value={port}
-                      inputMode="numeric"
-                      disabled={busy}
-                      onChange={(e) =>
-                        setPort(e.target.value.replace(/\D/g, ""))
+                      onChange={(e) => setFrom(e.target.value)}
+                      placeholder={
+                        user || t("settings.memberEmail.placeholder")
                       }
                       style={dialogInput}
                     />,
                   )}
-                  {field(
-                    t("settings.mail.security"),
-                    <select
-                      value={tls}
-                      disabled={busy}
-                      onChange={(e) => setTls(e.target.value as MailTls)}
-                      style={dialogInput}
-                    >
-                      <option value="implicit">
-                        {t("settings.mail.tlsImplicit")}
-                      </option>
-                      <option value="starttls">
-                        {t("settings.mail.tlsStarttls")}
-                      </option>
-                      <option value="none">{t("settings.mail.tlsNone")}</option>
-                    </select>,
-                  )}
-                </>
-              )}
-              {field(
-                preset === "other"
-                  ? t("settings.mail.userName")
-                  : t("settings.mail.user"),
-                <input
-                  value={user}
-                  disabled={busy}
-                  onChange={(e) => setUser(e.target.value)}
-                  placeholder={t("settings.memberEmail.placeholder")}
-                  style={dialogInput}
-                />,
-              )}
-              {field(
-                t("settings.mail.password"),
-                <MaskedInput
-                  value={password}
-                  disabled={busy}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={
-                    saved?.passwordSet
-                      ? t("settings.mail.passwordKeep")
-                      : undefined
-                  }
-                  style={dialogInput}
-                />,
-              )}
-              {preset !== "gmail" &&
-                field(
-                  t("settings.mail.from"),
-                  <input
-                    value={from}
-                    disabled={busy}
-                    onChange={(e) => setFrom(e.target.value)}
-                    placeholder={user || t("settings.memberEmail.placeholder")}
-                    style={dialogInput}
-                  />,
-                )}
-            </>
-          )}
-
-          <div
-            style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}
-          >
-            <button
-              type="button"
-              disabled={busy || !canSave}
-              onClick={() => void save()}
-              style={dialogSaveBtn}
-            >
-              {busy ? t("common.saving") : t("common.save")}
-            </button>
-            {configured && (
-              <>
-                <button
-                  type="button"
-                  data-mail-test=""
-                  disabled={busy}
-                  onClick={() => void test()}
-                  style={cardActionBtn}
-                >
-                  {t("settings.mail.test")}
-                </button>
-                <button
-                  {...offStep.bind("off")}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => offStep.confirm("off", () => void turnOff())}
-                  style={{
-                    ...cardActionBtn,
-                    ...(offStep.armed === "off" ? armedConfirmLook : {}),
-                  }}
-                >
-                  {t(
-                    offStep.armed === "off"
-                      ? "common.confirmQuestion"
-                      : "settings.mail.turnOff",
-                  )}
-                </button>
               </>
             )}
-          </div>
-          {status && (
-            <p
-              role="status"
-              style={{
-                ...dialogHint,
-                color: status.ok ? undefined : "var(--red-text)",
-              }}
-            >
-              {status.text}
-            </p>
-          )}
-          {saved?.lastError && (
-            <p style={{ ...dialogHint, color: "var(--red-text)" }}>
-              {t("settings.mail.lastError", {
-                when: formatSince(i18n, saved.lastError.at),
-                message: saved.lastError.message,
-              })}
-            </p>
-          )}
 
-          {configured && sessionContext && (
-            <>
-              <p style={{ ...dialogHint, marginTop: 18 }}>
-                {t("settings.mail.yourEmailHint")}
+            {configured && (
+              <>
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    flexWrap: "wrap",
+                    marginTop: 16,
+                  }}
+                >
+                  <button
+                    type="button"
+                    data-mail-test=""
+                    // It tests the saved account, not the edits.
+                    disabled={busy || dirty}
+                    onClick={() => void test()}
+                    style={cardActionBtn}
+                  >
+                    {t("settings.mail.test")}
+                  </button>
+                  <button
+                    {...offStep.bind("off")}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => offStep.confirm("off", () => void turnOff())}
+                    style={{
+                      ...cardActionBtn,
+                      ...(offStep.armed === "off" ? armedConfirmLook : {}),
+                    }}
+                  >
+                    {t(
+                      offStep.armed === "off"
+                        ? "common.confirmQuestion"
+                        : "settings.mail.turnOff",
+                    )}
+                  </button>
+                </div>
+                <p style={{ ...dialogHint, margin: "8px 0 0" }}>
+                  {rich("settings.mail.yourEmailHint", {
+                    link: (chunk) => (
+                      <SettingsLink
+                        label={chunk}
+                        onGo={onOpenOwnEmail}
+                        marker="data-mail-own-email-link"
+                      />
+                    ),
+                  })}
+                </p>
+              </>
+            )}
+            {status && (
+              <p
+                role="status"
+                style={{
+                  ...dialogHint,
+                  margin: "8px 0 0",
+                  color: status.ok ? undefined : "var(--red-text)",
+                }}
+              >
+                {status.text}
               </p>
-              <MemberEmailSection
-                username={sessionContext.username}
-                canEdit
-                pendingSignIn={false}
-              />
-            </>
-          )}
-        </fieldset>
-      )}
-    </div>
+            )}
+            {saved?.lastError && (
+              <p
+                style={{
+                  ...dialogHint,
+                  margin: "8px 0 0",
+                  color: "var(--red-text)",
+                }}
+              >
+                {t("settings.mail.lastError", {
+                  when: formatSince(i18n, saved.lastError.at),
+                  message: saved.lastError.message,
+                })}
+              </p>
+            )}
+          </fieldset>
+        )}
+      </div>
+    </SettingsFormLayout>
   );
 }

@@ -1197,17 +1197,19 @@ Cosas que puedes hacer por él:
   "settings.mail.relayKey": "Clave del relé",
   "settings.mail.relayHint":
     "Hosted Isomux envía el correo. Copia la clave de la página de tu oficina en el panel de Hosted Isomux: {link}",
-  "settings.mail.saved": "Guardado",
   "settings.mail.test": "Enviar correo de prueba",
   "settings.mail.testSent": "Correo de prueba enviado a {email}.",
   "settings.mail.testConfirm":
     "Correo enviado a {email}. Abre su enlace en este navegador para confirmar tu dirección.",
   "settings.mail.turnOff": "Desactivar el correo",
-  "settings.mail.turnedOff": "El correo está desactivado.",
+  "settings.mail.stateSmtp": "El correo está activado, desde {from}.",
+  "settings.mail.stateRelay":
+    "El correo está activado, a través del relé de correo de Isomux.",
+  "settings.mail.stateOff": "El correo está desactivado.",
   "settings.mail.lastError": "Último error, {when}: {message}",
   "settings.mail.loadFailed": "No se pudo cargar la configuración del correo.",
   "settings.mail.yourEmailHint":
-    "El correo de prueba va a tu correo de inicio de sesión.",
+    "El correo de prueba va a tu correo de inicio de sesión, en <link>Tú → General</link>.",
   "settings.emailSignIn.title": "Inicio de sesión por correo",
   "settings.emailSignIn.hint":
     "Los miembros escriben su correo en la página de inicio de sesión y reciben un enlace por correo.",
@@ -1219,7 +1221,7 @@ Cosas que puedes hacer por él:
   "settings.emailSignIn.needsPublicUrl":
     "Para activarlo, primero activa el acceso externo aquí arriba, con una URL pública.",
   "settings.emailSignIn.needsOwnEmail":
-    "Para activarlo, primero confirma tu correo de inicio de sesión (Ajustes → Tú → Enlaces de inicio de sesión).",
+    "Para activarlo, primero confirma tu correo de inicio de sesión (Ajustes → Tú → General).",
   "settings.emailSignIn.notLive":
     "Activado, pero no envía correos hasta que se configuren el correo y la URL pública.",
   "settings.emailSignIn.loadFailed":
@@ -1231,8 +1233,8 @@ Cosas que puedes hacer por él:
     "No se envió el correo de inicio de sesión. {reason} Crea un enlace de inicio de sesión arriba.",
   "settings.memberEmail.title": "Correo de inicio de sesión",
   "settings.memberEmail.placeholder": "nombre@example.com",
-  "settings.memberEmail.confirmSend": "¿Enviar la confirmación a {email}?",
-  "settings.memberEmail.confirmSave": "¿Guardar {email}?",
+  "settings.memberEmail.hint":
+    "Isomux envía los enlaces de inicio de sesión a esta dirección.",
   "settings.memberEmail.sent": "Confirmación enviada a {email}.",
   "settings.memberEmail.willSend":
     "Al guardar se envía un enlace de confirmación a {email}.",
@@ -1242,7 +1244,6 @@ Cosas que puedes hacer por él:
   "settings.memberEmail.confirmed": "Confirmado",
   "settings.memberEmail.unconfirmed": "Sin confirmar",
   "settings.memberEmail.sendAgain": "Volver a enviar la confirmación",
-  "settings.memberEmail.remove": "Eliminar",
   "settings.memberEmail.loadFailed": "No se pudo cargar el correo.",
   "settings.invites.columnKind": "Tipo",
   "settings.linkKind.owner": "Enlace de inicio de sesión",

@@ -624,16 +624,21 @@ export const hint: React.CSSProperties = dialogHint;
 export function SettingsLink({
   label,
   onGo,
+  marker,
 }: {
   // A node, not a string: rich() hands this the chunk between a <link> pair,
   // so the whole sentence stays one catalog entry (ruling 16).
   label: ReactNode;
   onGo?: () => void;
+  // A data attribute that names this link for tests.
+  marker?: `data-${string}`;
 }) {
   if (!onGo) return <strong>{label}</strong>;
   return (
     <button
+      type="button"
       data-settings-link
+      {...(marker ? { [marker]: "" } : {})}
       onClick={onGo}
       style={{
         font: "inherit",

@@ -1193,18 +1193,20 @@ Coses que pots fer per ell:
   "settings.mail.relayKey": "Clau del relé",
   "settings.mail.relayHint":
     "Hosted Isomux envia el correu. Copia la clau de la pàgina de la teva oficina al tauler de Hosted Isomux: {link}",
-  "settings.mail.saved": "Desat",
   "settings.mail.test": "Envia un correu de prova",
   "settings.mail.testSent": "Correu de prova enviat a {email}.",
   "settings.mail.testConfirm":
     "Correu enviat a {email}. Obre'n l'enllaç en aquest navegador per confirmar la teva adreça.",
   "settings.mail.turnOff": "Desactiva el correu",
-  "settings.mail.turnedOff": "El correu està desactivat.",
+  "settings.mail.stateSmtp": "El correu està activat, des de {from}.",
+  "settings.mail.stateRelay":
+    "El correu està activat, a través del relé de correu d'Isomux.",
+  "settings.mail.stateOff": "El correu està desactivat.",
   "settings.mail.lastError": "Últim error, {when}: {message}",
   "settings.mail.loadFailed":
     "No s'ha pogut carregar la configuració del correu.",
   "settings.mail.yourEmailHint":
-    "El correu de prova va al teu correu d'inici de sessió.",
+    "El correu de prova va al teu correu d'inici de sessió, a <link>Tu → General</link>.",
   "settings.emailSignIn.title": "Inici de sessió per correu",
   "settings.emailSignIn.hint":
     "Els membres escriuen el seu correu a la pàgina d'inici de sessió i reben un enllaç per correu.",
@@ -1216,7 +1218,7 @@ Coses que pots fer per ell:
   "settings.emailSignIn.needsPublicUrl":
     "Per activar-lo, primer activa l'accés extern aquí dalt, amb un URL públic.",
   "settings.emailSignIn.needsOwnEmail":
-    "Per activar-lo, primer confirma el teu correu d'inici de sessió (Configuració → Tu → Enllaços d'inici de sessió).",
+    "Per activar-lo, primer confirma el teu correu d'inici de sessió (Configuració → Tu → General).",
   "settings.emailSignIn.notLive":
     "Activat, però no envia cap correu fins que es configurin el correu i l'URL públic.",
   "settings.emailSignIn.loadFailed":
@@ -1228,8 +1230,8 @@ Coses que pots fer per ell:
     "No s'ha enviat el correu d'inici de sessió. {reason} Crea un enllaç d'inici de sessió a dalt.",
   "settings.memberEmail.title": "Correu d'inici de sessió",
   "settings.memberEmail.placeholder": "nom@example.com",
-  "settings.memberEmail.confirmSend": "Enviar la confirmació a {email}?",
-  "settings.memberEmail.confirmSave": "Desar {email}?",
+  "settings.memberEmail.hint":
+    "Isomux envia els enllaços d'inici de sessió a aquesta adreça.",
   "settings.memberEmail.sent": "Confirmació enviada a {email}.",
   "settings.memberEmail.willSend":
     "En desar s'envia un enllaç de confirmació a {email}.",
@@ -1239,7 +1241,6 @@ Coses que pots fer per ell:
   "settings.memberEmail.confirmed": "Confirmat",
   "settings.memberEmail.unconfirmed": "No confirmat",
   "settings.memberEmail.sendAgain": "Torna a enviar la confirmació",
-  "settings.memberEmail.remove": "Elimina",
   "settings.memberEmail.loadFailed": "No s'ha pogut carregar el correu.",
   "settings.invites.columnKind": "Tipus",
   "settings.linkKind.owner": "Enllaç d'inici de sessió",

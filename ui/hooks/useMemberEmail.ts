@@ -30,8 +30,6 @@ export interface MemberEmailEditor {
   // throws. On a refusal the saved state is read again (a mail failure
   // comes after the server stored the address); the draft stays.
   save: () => Promise<MemberEmailSaveResult>;
-  // Remove the saved address at once, whatever the draft holds.
-  remove: () => Promise<MemberEmailSaveResult>;
   // Mail the confirm link to the saved address again. Never writes the
   // draft.
   resend: () => Promise<void>;
@@ -199,7 +197,6 @@ export function useMemberEmail(
     typed,
     reset: () => setDraft(savedRef.current?.email ?? ""),
     save,
-    remove: () => write(""),
     resend,
     busy,
     status,
