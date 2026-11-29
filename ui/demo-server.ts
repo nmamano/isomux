@@ -4018,6 +4018,9 @@ export async function demoApi(
     }
     case "GET /api/me/api-tokens":
       return { apiTokens: [...demoApiTokens] };
+    // The Computer Use tab: the demo has no paired computer.
+    case "GET /api/me/computer":
+      return { computers: [] };
     // The Voice tab: the demo has no OpenAI key.
     case "GET /api/voice":
       return { keySource: null, keyName: null };
