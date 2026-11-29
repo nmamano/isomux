@@ -1,42 +1,32 @@
-// The strip under a back agent's log header (task 5b503e32): it says that the
-// agent works in the back room and names the front agents, the ones people
-// usually talk to. Each chip opens that agent's log. With no front agent the
-// strip does not show. It points the way; the composer stays open.
+// The strip under a back agent's log header (tasks 5b503e32, 4f70fda4): it
+// says that the agent works in the back room, with a link to the front of
+// its room. It points the way; the composer stays open.
 
 import type { AgentInfo, RoomWire } from "../../shared/types.ts";
 import { isBackSeat } from "../../shared/desks.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
-import { styleForModel } from "../model-styles.ts";
-import { StatusLight } from "../office/StatusLight.tsx";
 import { Data } from "../components/Data.tsx";
+import { SettingsLink } from "../components/access-shared.tsx";
 
 export function BackRoomStrip({
   agent,
-  agents,
   rooms,
-  onOpenAgent,
+  onGoFront,
 }: {
   agent: AgentInfo;
-  agents: AgentInfo[];
   rooms: RoomWire[];
-  onOpenAgent: (agentId: string) => void;
+  // Undefined where the chat renders without the office: the word then
+  // reads as plain text, not a dead link.
+  onGoFront: (() => void) | undefined;
 }) {
   const { rich } = useI18n();
   if (!isBackSeat(agent.desk)) return null;
-  const front = agents
-    .filter((a) => a.roomId === agent.roomId && !isBackSeat(a.desk))
-    .sort((a, b) => a.desk - b.desk);
-  if (front.length === 0) return null;
   const room = rooms.find((r) => r.id === agent.roomId)?.name ?? "";
   return (
     <div
       data-back-room-strip
       style={{
-        display: "flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: 8,
         padding: "7px 16px",
         fontSize: 12,
         color: "var(--text-secondary)",
@@ -46,35 +36,11 @@ export function BackRoomStrip({
       }}
     >
       <span {...noTranslate()}>
-        {rich("logView.backRoomStrip", { room: <Data>{room}</Data> })}
+        {rich("logView.backRoomStrip", {
+          room: <Data>{room}</Data>,
+          front: (chunk) => <SettingsLink label={chunk} onGo={onGoFront} />,
+        })}
       </span>
-      {front.map((a) => {
-        const ms = styleForModel(a.modelFamily);
-        return (
-          <button
-            key={a.id}
-            type="button"
-            onClick={() => onOpenAgent(a.id)}
-            {...noTranslate()}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-              padding: "2px 9px",
-              borderRadius: 12,
-              border: `1px solid ${ms.border}`,
-              background: ms.bg,
-              color: "var(--text-primary)",
-              fontWeight: 600,
-              fontSize: 12,
-              cursor: "pointer",
-            }}
-          >
-            <StatusLight state={a.state} size={7} />
-            {a.name}
-          </button>
-        );
-      })}
     </div>
   );
 }

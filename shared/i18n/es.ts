@@ -3249,7 +3249,7 @@ Cosas que puedes hacer por él:
   "logView.backToBackRoom": "← Trastienda",
   "logView.backToBackRoomTitle": "Volver a la trastienda (Esc)",
   "logView.backRoomStrip":
-    "En la trastienda de {room}. La gente habla con el frente:",
+    "En la trastienda de {room}. Ve al <front>frente</front>.",
   "logView.noTopic": "Sin tema",
   "logView.noTopicUsageLimit": "Sin tema: límite de uso alcanzado",
   "logView.noTopicFailed": "Sin tema: no se pudo generar",

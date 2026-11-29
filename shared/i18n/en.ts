@@ -3152,7 +3152,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.backToBackRoom": "← Back room",
   "logView.backToBackRoomTitle": "Back to the back room (Esc)",
   "logView.backRoomStrip":
-    "In the back room of {room}. People talk to the front:",
+    "In the back room of {room}. Go to the <front>front</front>.",
   "logView.noTopic": "No topic",
   "logView.noTopicUsageLimit": "No topic: usage limit reached",
   "logView.noTopicFailed": "No topic: generation failed",

@@ -1441,6 +1441,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         onSwipeRight={swipeAgentPrev}
         sidebarOpen={sidebarShown}
         onShowSidebar={showSidebar}
+        onGoFront={() => showRoom(focusedAgent.roomId)}
       />
     ) : (
       <OfficeView

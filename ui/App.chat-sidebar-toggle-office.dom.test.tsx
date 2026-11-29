@@ -43,7 +43,7 @@ it("hides the back room strip of a back agent's chat only while the sidebar is o
   expect(strip(view)).toBeNull();
 
   await click(collapseButton(view));
-  // Today's chat of a back agent: the strip names the front agents.
+  // Today's chat of a back agent: the strip shows.
   expect(strip(view)).not.toBeNull();
 });
 

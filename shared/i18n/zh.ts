@@ -2890,7 +2890,7 @@ export const zh: Catalog = {
   "logView.backToOfficeTitle": "返回办公室 (Esc)",
   "logView.backToBackRoom": "← 后屋",
   "logView.backToBackRoomTitle": "返回后屋（Esc）",
-  "logView.backRoomStrip": "在 {room} 的后屋。大家通常找前台：",
+  "logView.backRoomStrip": "在 {room} 的后屋。前往<front>前台</front>。",
   "logView.noTopic": "无话题",
   "logView.noTopicUsageLimit": "无话题：已达用量限制",
   "logView.noTopicFailed": "无话题：生成失败",

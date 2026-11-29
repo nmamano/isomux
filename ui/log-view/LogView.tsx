@@ -793,6 +793,7 @@ export function LogView({
   onSwipeRight,
   sidebarOpen = false,
   onShowSidebar,
+  onGoFront,
 }: {
   agent: AgentInfo;
   logs: LogEntry[];
@@ -813,6 +814,9 @@ export function LogView({
   // that shows it again. On a phone: the button after Back that opens the
   // drawer (task 3cced5be).
   onShowSidebar?: () => void;
+  // A back agent's strip links to the front of its room. Absent in fixtures
+  // that render the chat without the office; the word then reads as text.
+  onGoFront?: () => void;
 }) {
   // Loads this chat when the server loads chats on open (task 9ebe887d).
   useAgentLog(agent.id);
@@ -2568,9 +2572,8 @@ export function LogView({
           {!sidebarOpen && (
             <BackRoomStrip
               agent={agent}
-              agents={allAgents}
               rooms={allRooms}
-              onOpenAgent={(agentId) => dispatch({ type: "focus", agentId })}
+              onGoFront={onGoFront}
             />
           )}
 
