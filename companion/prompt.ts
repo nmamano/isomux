@@ -13,12 +13,10 @@ import {
   type UiRunner,
 } from "./ui-runner";
 
-export const PROMPT_TIMEOUT_MS = 60_000;
-
 // A WinForms dialog with three named buttons. It reads the names from
 // $env:ISOMUX_AGENT and $env:ISOMUX_APP as data; nothing is interpolated
 // into this text. $env:ISOMUX_WHOLE = '1' adds the whole-computer line.
-// Closing it, or no click, is Deny.
+// It stays until the member clicks; closing it is Deny.
 export const WINDOWS_PROMPT_SCRIPT = `${FORM_PRELUDE}
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -88,18 +86,20 @@ Show-IsomuxForm $form
 // Mac: a plain `display dialog` run by /usr/bin/osascript, with no `tell`
 // block, so the dialog is a window of the osascript child itself (the pid
 // rule in core.ts refuses it). It reads the names with `system attribute`
-// as data; the script maps the button to session, always or deny, and no
-// click within the time limit is deny.
+// as data; the script maps the button to session, always or deny. It has
+// no time limit: `with timeout` keeps an Apple event timeout (2 minutes by
+// default) from ending a dialog the member has not answered yet as deny.
 export const MAC_PROMPT_SCRIPT = `set agentName to system attribute "ISOMUX_AGENT"
 set appName to system attribute "ISOMUX_APP"
 set msg to "Agent " & agentName & " wants to use " & appName & " on this computer." & return & return & "The agent can read this app's windows, and click and type in them."
 if (system attribute "ISOMUX_WHOLE") is "1" then set msg to msg & return & return & "With this app, the agent can also use every other app and file on this computer."
 try
-  set r to display dialog msg with title "Isomux" buttons {"Deny", "Always allow", "Allow until restart"} default button "Deny" cancel button "Deny" giving up after ${PROMPT_TIMEOUT_MS / 1000}
+  with timeout of 31536000 seconds
+    set r to display dialog msg with title "Isomux" buttons {"Deny", "Always allow", "Allow until restart"} default button "Deny" cancel button "Deny"
+  end timeout
 on error
   return "deny"
 end try
-if gave up of r then return "deny"
 set b to button returned of r
 if b is "Always allow" then return "always"
 if b is "Allow until restart" then return "session"
@@ -114,7 +114,6 @@ const ANSWERS: readonly PromptAnswer[] = ["session", "always", "deny"];
 
 export function createPrompt(options: {
   platform: NodeJS.Platform;
-  timeoutMs?: number;
   // Tests only: the command that shows the prompt; it reads ISOMUX_AGENT and
   // ISOMUX_APP and prints session, always or deny.
   command?: string[];
@@ -130,7 +129,6 @@ export function createPrompt(options: {
         ? macCommand()
         : undefined);
   const runner = options.runner ?? createUiRunner();
-  const timeoutMs = options.timeoutMs ?? PROMPT_TIMEOUT_MS;
   return async (agent, app) => {
     // No way to ask on this computer: nobody can allow it.
     if (!command) return "deny";
@@ -146,23 +144,12 @@ export function createPrompt(options: {
         },
       });
       pipeDone(child.stdin.end());
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timedOut = new Promise<"timeout">((resolve) => {
-        timer = setTimeout(() => resolve("timeout"), timeoutMs);
-      });
+      // No time limit: the prompt ends when the member answers or closes
+      // it, or when the companion exits (runner.killAll).
       const output = new Response(child.stdout).text();
-      const first = await Promise.race([
-        child.exited.then(() => output),
-        timedOut,
-      ]);
-      clearTimeout(timer);
-      if (first === "timeout") {
-        child.kill("SIGKILL");
-        await child.exited;
-        return "deny";
-      }
+      await child.exited;
       if (child.exitCode !== 0) return "deny";
-      const answer = first.trim() as PromptAnswer;
+      const answer = (await output).trim() as PromptAnswer;
       return ANSWERS.includes(answer) ? answer : "deny";
     } catch {
       return "deny";

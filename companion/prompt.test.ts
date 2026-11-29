@@ -1,6 +1,6 @@
 // The first-use prompt runs in a child; names from outside reach it only in
 // its environment, and anything but a clear answer is Deny.
-import { test, expect, afterAll } from "bun:test";
+import { test, expect, afterAll, jest } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,13 +12,12 @@ const dir = mkdtempSync(join(tmpdir(), "companion-prompt-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const child = join(import.meta.dir, "test-fixtures", "fake-prompt.ts");
 let n = 0;
-function prompt(mode: string, timeoutMs = 5000) {
+function prompt(mode: string) {
   const out = join(dir, `seen-${++n}.json`);
   // The companion's one runner: it knows the prompt's pid while it shows.
   const runner = createUiRunner();
   const ask = createPrompt({
     platform: "linux",
-    timeoutMs,
     command: [process.execPath, child, mode, out],
     runner,
   });
@@ -42,7 +41,18 @@ function prompt(mode: string, timeoutMs = 5000) {
     }
     throw new Error("the prompt child never started");
   };
-  return { ask, seen, started, runner };
+  // The same, with no timer: it works while timers are fake.
+  const startedNoTimer = async () => {
+    for (let i = 0; i < 200_000; i++) {
+      try {
+        if (await Bun.file(out).exists()) return seen();
+      } catch {
+        // Not all written yet.
+      }
+    }
+    throw new Error("the prompt child never started");
+  };
+  return { ask, seen, started, startedNoTimer, runner };
 }
 
 test.each(["session", "always", "deny"] as const)(
@@ -75,14 +85,34 @@ test.each(["crash", "maybe"])(
   },
 );
 
-test("no answer in time is Deny, and the prompt is closed", async () => {
-  const p = prompt("hang", 300);
-  const started = Date.now();
-  expect(await p.ask({ id: "a", name: "Helper" }, charmap)).toBe("deny");
-  expect(Date.now() - started).toBeLessThan(3000);
-  const { pid } = p.seen();
+// The prompt has no time limit (task 157aed42): it stays until the member
+// answers or the companion exits (killAll), which is Deny.
+test("no clock closes the prompt: it waits for the member, and the companion's exit closes it as Deny", async () => {
+  const p = prompt("hang");
+  let pending!: Promise<string>;
+  let pid = 0;
+  jest.useFakeTimers();
+  try {
+    pending = p.ask({ id: "a", name: "Helper" }, charmap);
+    pid = (await p.startedNoTimer()).pid;
+    // A day passes for every timer the prompt armed.
+    jest.advanceTimersByTime(24 * 60 * 60 * 1000);
+  } finally {
+    jest.useRealTimers();
+  }
+  const early = await Promise.race([
+    pending,
+    Bun.sleep(300).then(() => "still open" as const),
+  ]);
+  expect(early).toBe("still open");
+  expect(p.runner.owns(pid)).toBe(true);
+  // Signal 0 checks for the process without touching it; it throws when
+  // the process is gone.
+  process.kill(pid, 0);
+  p.runner.killAll();
+  expect(await pending).toBe("deny");
+  expect(p.runner.owns(pid)).toBe(false);
   await Bun.sleep(100);
-  // Signal 0 checks for the process without touching it.
   expect(() => process.kill(pid, 0)).toThrow();
 });
 
@@ -106,20 +136,14 @@ test("the whole-computer line is asked for only for an app that reaches the whol
   }
 });
 
-test.each([
-  ["an answer", "slow", 5000, "session"],
-  ["no answer in time", "hang", 600, "deny"],
-] as const)(
-  "the prompt is the companion's own process while it shows, and not after %s",
-  async (_label, mode, timeoutMs, answer) => {
-    const p = prompt(mode, timeoutMs);
-    const pending = p.ask({ id: "a", name: "Helper" }, charmap);
-    const { pid } = await p.started();
-    expect(p.runner.owns(pid)).toBe(true);
-    expect(await pending).toBe(answer);
-    expect(p.runner.owns(pid)).toBe(false);
-  },
-);
+test("the prompt is the companion's own process while it shows, and not after an answer", async () => {
+  const p = prompt("slow");
+  const pending = p.ask({ id: "a", name: "Helper" }, charmap);
+  const { pid } = await p.started();
+  expect(p.runner.owns(pid)).toBe(true);
+  expect(await pending).toBe("session");
+  expect(p.runner.owns(pid)).toBe(false);
+});
 
 test("a prompt that crashes is not the companion's own process after it", async () => {
   const p = prompt("crash");
@@ -144,6 +168,11 @@ test("the Mac prompt is a fixed osascript program that reads the names from its 
   expect(/\btell\b/i.test(script)).toBe(false);
   for (const name of ["ISOMUX_AGENT", "ISOMUX_APP", "ISOMUX_WHOLE"])
     expect(script).toContain(`system attribute "${name}"`);
+  // No time limit (task 157aed42): no giving up, and an AppleEvent timeout
+  // (120 s by default) cannot end the dialog as Deny.
+  expect(/giving up/i.test(script)).toBe(false);
+  const limit = /with timeout of (\d+) seconds/.exec(script);
+  expect(Number(limit?.[1])).toBeGreaterThanOrEqual(24 * 60 * 60);
   // No shell from the script: names stay text.
   expect(/do shell script/i.test(script)).toBe(false);
   // The script itself prints the answer the companion reads.

@@ -22,6 +22,13 @@ import type { ToolResult } from "./mcp";
 
 export type PromptAnswer = "session" | "always" | "deny";
 
+// How long a call waits for the member's answer at the prompt. The prompt
+// itself stays until the member answers or closes it; a call that stops
+// waiting answers app_unanswered, and a later answer still writes the grant.
+// Well under the office's COMPUTER_CALL_MS, so the office never times out
+// first.
+export const PROMPT_WAIT_MS = 30_000;
+
 export interface CoreDeps {
   // The computer's platform: key rules and how an app starts differ on the
   // Mac. Defaults to win32.
@@ -41,8 +48,8 @@ export interface CoreDeps {
   // An app id from `apps` (an AUMID or an exe full path) -> the app on this
   // computer; null when it is not an app the companion can find.
   resolveApp?(app: string): Promise<AppIdentity | null>;
-  // Asks the member at the computer. Never rejects: an error or no answer
-  // is "deny".
+  // Asks the member at the computer, with no time limit. Never rejects: an
+  // error or a closed prompt is "deny".
   prompt(agent: ComputerCall["agent"], app: AppIdentity): Promise<PromptAnswer>;
   grants: Pick<GrantStore, "grants" | "allowForSession" | "allowAlways">;
   // Defaults to NEVER_LIST.
@@ -54,6 +61,8 @@ export interface CoreDeps {
   // An agent acts in an app the member allowed (after the grant check):
   // the tray shows who uses which app now.
   used?(agent: ComputerCall["agent"], app: string): void;
+  // Tests only: PROMPT_WAIT_MS.
+  promptWaitMs?: number;
 }
 
 export interface Core {
@@ -206,7 +215,8 @@ export function createCore(given: CoreDeps): Core {
   };
 
   // The decision for this app, asking the member when it has no grant yet.
-  // Concurrent calls for one app share one prompt.
+  // Concurrent calls for one app share one prompt, also a call that comes
+  // after an earlier one stopped waiting for it.
   async function authorize(
     agent: ComputerCall["agent"],
     identity: AppIdentity,
@@ -232,7 +242,27 @@ export function createCore(given: CoreDeps): Core {
         .finally(() => prompts.delete(key));
       prompts.set(key, pending);
     }
-    if ((await pending) === "deny")
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let answer: PromptAnswer | "unanswered";
+    try {
+      answer = await Promise.race([
+        pending,
+        new Promise<"unanswered">((resolve) => {
+          timer = setTimeout(
+            () => resolve("unanswered"),
+            deps.promptWaitMs ?? PROMPT_WAIT_MS,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (answer === "unanswered")
+      refuse(
+        "app_unanswered",
+        `The member has not answered the prompt for ${identity.name || identity.exeName} on this computer yet. Ask them to answer it, then try again.`,
+      );
+    if (answer === "deny")
       refuse(
         "app_denied",
         `The member did not allow ${identity.name || identity.exeName} on this computer.`,

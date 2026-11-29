@@ -5,7 +5,9 @@ import { test, expect, afterAll } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { COMPUTER_CALL_MS } from "../server/computer-service";
 import {
+  PROMPT_WAIT_MS,
   appId,
   createCore,
   installedIdentity,
@@ -84,6 +86,7 @@ function setup(
     // Pids of the companion's own processes (the grant prompt).
     own?: number[];
     platform?: NodeJS.Platform;
+    promptWaitMs?: number;
   } = {},
 ) {
   const windows = new Map<number, Win>([
@@ -166,6 +169,9 @@ function setup(
     used: (agent, app) => used.push({ agent, app }),
     ownProcess: (pid) => (options.own ?? []).includes(pid),
     ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.promptWaitMs !== undefined
+      ? { promptWaitMs: options.promptWaitMs }
+      : {}),
   };
   const core = createCore(deps);
   let id = 0;
@@ -345,7 +351,9 @@ test("the grant prompt's own window does not open a prompt of its own", async ()
 
 test("first use asks the member; Deny refuses and keeps nothing", async () => {
   const t = setup({ answer: () => Promise.resolve("deny") });
-  failed(await t.call("state", { window: CALC }));
+  expect(failed(await t.call("state", { window: CALC })).code).toBe(
+    "app_denied",
+  );
   expect(t.prompts).toEqual([{ agent: "Helper", app: calculator }]);
   expect(t.driver.calls).toHaveLength(0);
   expect(t.store.grants().session.size + t.store.grants().always.size).toBe(0);
@@ -411,6 +419,41 @@ test("a pending prompt does not hold up other apps; concurrent calls for one app
   expect((await first).ok).toBe(true);
   expect((await second).ok).toBe(true);
   expect(t.prompts).toHaveLength(1);
+});
+
+// The prompt stays open until the member answers (task 157aed42); the
+// call does not: past the wait it tells the agent the member has not
+// answered yet, and the answer still applies when it comes.
+test("an unanswered prompt: the call answers app_unanswered, the prompt stays, and a later answer applies", async () => {
+  let release!: (answer: PromptAnswer) => void;
+  const pending = new Promise<PromptAnswer>((resolve) => (release = resolve));
+  const t = setup({ answer: () => pending, promptWaitMs: 50 });
+  const within = <T>(p: Promise<T>) =>
+    Promise.race([p, Bun.sleep(2000).then(() => "still waiting" as const)]);
+  const first = await within(t.call("state", { window: CALC }));
+  expect(first).not.toBe("still waiting");
+  expect(failed(first as ComputerResult).code).toBe("app_unanswered");
+  // A retry while the prompt is open joins it: no second prompt.
+  const retry = await within(t.call("state", { window: CALC }));
+  expect(retry).not.toBe("still waiting");
+  expect(failed(retry as ComputerResult).code).toBe("app_unanswered");
+  expect(t.prompts).toHaveLength(1);
+  expect(t.driver.calls).toHaveLength(0);
+  // The member answers after both calls gave up waiting.
+  release("session");
+  await pending;
+  await Bun.sleep(0);
+  expect(t.store.grants().session.has(appKey(calculator))).toBe(true);
+  expect((await t.call("state", { window: CALC })).ok).toBe(true);
+  expect(t.prompts).toHaveLength(1);
+});
+
+// The office cuts a call at COMPUTER_CALL_MS with computer_timeout: the wait
+// must end first, so the agent gets app_unanswered and time is left for the
+// action after an answer that comes at the end of the wait.
+test("the companion stops waiting for the member well before the office stops waiting for the companion", () => {
+  expect(PROMPT_WAIT_MS).toBeGreaterThan(0);
+  expect(PROMPT_WAIT_MS * 2).toBeLessThanOrEqual(COMPUTER_CALL_MS);
 });
 
 test("an element must come from a snapshot this companion read of that same window", async () => {

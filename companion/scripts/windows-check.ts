@@ -11,7 +11,8 @@
 // and Paint (a packaged process) are packaged; a Calculator grant reaches
 // Calculator, and Settings and Paint each get their own prompt and are
 // refused on Deny; the prompt names the app, shows a hostile agent name as
-// text, its own window is refused (by pid), and no answer is Deny.
+// text, its own window is refused (by pid), and it stays open until it is
+// closed (closed is Deny).
 // The self-update steps only Windows has: a running exe is renamed
 // aside and replaced, and the restart command starts the installed exe from
 // a folder whose name holds an apostrophe and a $.
@@ -230,11 +231,11 @@ async function main() {
     }
 
     // The real prompt for Calculator, labelled as the companion labels it,
-    // left unanswered: it must show, name the app and time out as Deny.
+    // left unanswered: it must show, name the app and stay open; the
+    // companion's exit (killAll) ends it as Deny.
     const promptRunner = createUiRunner();
     const ask = createPrompt({
       platform: "win32",
-      timeoutMs: 8000,
       runner: promptRunner,
     });
     const app = calcIdentity ?? {
@@ -312,7 +313,16 @@ async function main() {
         `${prompt?.identity.exeName}, ${refused.ok ? "allowed!" : refused.code}`,
       );
     }
-    check("no answer is Deny", (await shown) === "deny");
+    const open = await Promise.race([
+      shown.then(() => false),
+      Bun.sleep(1000).then(() => true),
+    ]);
+    check("the unanswered prompt is still open", open);
+    promptRunner.killAll();
+    check(
+      "a prompt closed by the companion's exit is Deny",
+      (await shown) === "deny",
+    );
     check("the hostile name ran nothing", !existsSync(MARKER));
   } finally {
     for (const hwnd of opened) ffi.PostMessageW(BigInt(hwnd), 0x0010, 0n, 0n);
