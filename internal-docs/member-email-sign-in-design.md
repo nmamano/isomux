@@ -74,7 +74,7 @@ So the design changes the invariant to "at most one live link per member PER KIN
 
 ## An email no member has
 
-The visitor sees the same answer as for a member's email, and gets no mail. The owners get one Inbox card each, an office ask at P2 with no agent that rings nobody (no pager alarm, push or Ack; Nil, 2026-11-29: "no paging, just normal ask"): "Someone asked to sign in with an email no member has." The card says plainly that anyone can type any address on the wall and Isomux did not check that the person owns it. It shows the address as plain text, never as a link. Buttons, in one row: "Create member" (secondary), then Dismiss (primary, the card's own answer).
+The visitor sees the same answer as for a member's email, and gets no mail. The owners get one Inbox card each, an office ask at P2 with no agent that rings nobody (no pager alarm, push or Ack; Nil, 2026-11-29: "no paging, just normal ask"): "Someone asked to sign in with an email no member has." The card says plainly that anyone can type any address on the wall and Isomux did not check that the person owns it. It shows the address as plain text, never as a link. Buttons, in one row: "Create member", then Dismiss (the card's own answer), with the same fill and border (Nil, 2026-11-29).
 
 - Unknown means no member holds the address, confirmed or not. An address held by a member who signed in before but has not confirmed it makes no card (a quiet drop): the card would be false, and Create member would fail on uniqueness.
 - The address is never in the ask. ask_history keeps prompts forever, and agents read asks. It lives in a side store, `~/.isomux/mail/unknown-email-cards.json` (card key -> address and when it was carded). The card's key and the page key are random, never derived from the address or its HMAC. No ask wire carries the address, for agents or for people: a person's browser reads it from `GET /api/unknown-email-cards/:askId` (`invite:manage`, an owner the card is for).
@@ -153,7 +153,7 @@ Because mail goes only to addresses an owner set on a member, the office cannot 
 | Strangers flood the owner with unknown-email cards | One card per address in 30 days, 5 addresses a day per office, wall limits first; the visitor's answer does not change |
 | A stranger's address reaches agents through the Inbox | The address is only in a side store; no ask wire or ask history carries it; only an owner's browser reads it |
 | Wrong address set for a never-signed-in member | The stranger must find the office URL and type the address; owner UI shows it back; same as a link pasted in the wrong chat today |
-| A stranger types a look-alike address to be invited | The card warns that nothing was checked; Dismiss is primary, Create member secondary; normal member defaults |
+| A stranger types a look-alike address to be invited | The card warns that nothing was checked; normal member defaults |
 | Owner fixes a wrong address after the stranger got a link | Rows that carry an address hash (email, confirm, an owner link mailed from Create member) are bound to it; a change revokes them |
 | Kill a member's live New device or owner link from the wall | One live link per kind, not per member |
 | Link leaked (forwarded mail, archive, scanner) | 15 minutes, single use, spent only on the click (POST), a newer email link replaces it |

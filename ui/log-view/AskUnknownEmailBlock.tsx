@@ -78,8 +78,8 @@ export function UnknownEmailAddressLine({
   );
 }
 
-// Create member, for the card's button row. `style` takes the row's button
-// size, so it lines up with Dismiss; it stays outlined, Dismiss filled.
+// Create member, for the card's button row. `style` is Dismiss's, so both
+// buttons have the same size, fill and border.
 export function UnknownEmailCreateButton({
   address,
   style,

@@ -2178,12 +2178,7 @@ function ReplyAskCard({
             {entry.unknownEmailCard && (
               <UnknownEmailCreateButton
                 address={unknownEmailAddress}
-                style={{
-                  ...secondaryButton,
-                  border: "1px solid var(--border-subtle)",
-                  background: "transparent",
-                  color: "var(--text-primary)",
-                }}
+                style={secondaryButton}
               />
             )}
             {dismissButton}
