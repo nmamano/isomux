@@ -423,7 +423,10 @@ apt_report_hosts() {
   # no summary, so the hosts come from Err:, from the hosts it was still
   # trying (Ign:) and from those it had started a download from since the
   # last file it got (Get: after the last Hit:).
-  hosts=$(awk -v stopped="$stopped" '
+  # A source of apt's mirror method (mirror+file:, mirror+http:) prints its own
+  # URI on the "Failed to fetch" line; the host that failed is only in the
+  # reason after it. When the reason names no host, the source is named.
+  hosts=$(awk -v stopped="$stopped" -v q="'" '
     function host(line,   m) {
       if (match(line, /https?:\/\/[^\/ ]+/)) {
         m = substr(line, RSTART, RLENGTH)
@@ -433,7 +436,26 @@ apt_report_hosts() {
       }
       return ""
     }
-    /^[WE]: Failed to fetch / { h = host($0); if (h != "") failed[++n] = h; next }
+    function fetch_failed(line,   uri, reason, m) {
+      uri = line
+      sub(/^[WE]: Failed to fetch /, "", uri)
+      sub(/ .*$/, "", uri)
+      if (uri ~ /^https?:\/\//) return host(uri)
+      reason = substr(line, index(line, uri) + length(uri))
+      if (match(reason, /(Unable to connect to|Could not connect to) [^: ]+/)) {
+        m = substr(reason, RSTART, RLENGTH)
+        sub(/^.* /, "", m)
+        return m
+      }
+      if (match(reason, "(Could not resolve|Temporary failure resolving) " q "[^" q "]+" q)) {
+        m = substr(reason, RSTART, RLENGTH - 1)
+        sub("^[^" q "]*" q, "", m)
+        return m
+      }
+      sub(/\/(dists|pool)\/.*$/, "", uri)
+      return uri
+    }
+    /^[WE]: Failed to fetch / { h = fetch_failed($0); if (h != "") failed[++n] = h; next }
     stopped && /^Err:[0-9]+ / { h = host($0); if (h != "") failed[++n] = h; next }
     stopped && /^Ign:[0-9]+ / { h = host($0); if (h != "") failed[++n] = h; next }
     stopped && /^Hit:[0-9]+ / { g = 0; next }

@@ -422,6 +422,139 @@ exit 0`,
   });
 });
 
+// Task f3d54756: a source that uses apt's mirror method (mirror+file:,
+// mirror+http:) prints its own URI on the "Failed to fetch" line, and the
+// host that refused is only in apt's reason text after it. The install smoke
+// box uses that method; the installer named no host there, printed no
+// advice, and run.sh then read a refused mirror as a product failure. run.sh
+// reads the advice only on a line without "warning:", so a failed update
+// (status 100) must print it on such a line.
+const ADVICE = SOURCE.match(/^ {2}local advice="([^"]+)"$/m)?.[1] ?? "";
+
+describe("install.sh apt limits: a mirror-method source that could not download says which host", () => {
+  // The update stand-in: stdout and stderr as apt prints them, then status rc.
+  function update(out: string, err: string, rc: number) {
+    const r = runCase({
+      apt: `cat <<'OUT'
+${out}
+Reading package lists...
+OUT
+cat >&2 <<'OUT'
+${err}
+OUT
+exit ${rc}`,
+      body: "rc=0\nrefresh_apt_lists || rc=$?\necho RC=$rc",
+    });
+    expect(r.stdout).toContain(`RC=${rc}`);
+    return r;
+  }
+
+  // The one installer line with the advice, if exactly one.
+  function adviceLine(r: { installer: string[] }) {
+    const lines = r.installer.filter((l) => l.includes(ADVICE));
+    expect(lines).toHaveLength(1);
+    return lines[0];
+  }
+
+  it("names the refused host of the incident, on a line run.sh reads", () => {
+    expect(ADVICE).not.toBe("");
+    // The install step of ci:remote run 20261129T085137Z-506b3078, trimmed.
+    const r = update(
+      `Get:1 file:/etc/apt/mirrors/ubuntu.list Mirrorlist [95 B]
+Get:2 file:/etc/apt/mirrors/ubuntu-security.list Mirrorlist [96 B]
+Ign:3 http://mirrors.edge.kernel.org/ubuntu noble InRelease
+Ign:5 http://mirrors.edge.kernel.org/ubuntu noble-backports InRelease
+Err:3 http://archive.ubuntu.com/ubuntu noble InRelease
+  Could not connect to mirrors.edge.kernel.org:80 (142.0.200.124). - connect (111: Connection refused)
+Err:5 http://archive.ubuntu.com/ubuntu noble-backports InRelease
+  Unable to connect to mirrors.edge.kernel.org:http:`,
+      `E: Failed to fetch mirror+file:/etc/apt/mirrors/ubuntu.list/dists/noble-backports/InRelease  Unable to connect to mirrors.edge.kernel.org:http:
+E: The repository 'mirror+file:/etc/apt/mirrors/ubuntu.list noble-backports InRelease' is no longer signed.`,
+      100,
+    );
+    const line = adviceLine(r);
+    expect(line).toContain("mirrors.edge.kernel.org");
+    expect(line).not.toContain("warning:");
+    // The host, not the mirror list it came from; and not the first mirror
+    // that the Err: lines show (only a stop reads Err: lines).
+    expect(line).not.toContain("ubuntu.list");
+    expect(line).not.toContain("archive.ubuntu.com");
+    expectOneLineNaming(r, ["mirrors.edge.kernel.org"]);
+    expect(r.leftTemps).toEqual([]);
+  });
+
+  // One row per form of apt's reason text that carries a host. Each source
+  // fails twice, so a host is named once however many files it failed.
+  const reasons: [string, string][] = [
+    [
+      "a refused connection",
+      "Could not connect to refused.example:80 (192.0.2.7). - connect (111: Connection refused)",
+    ],
+    [
+      "a connection that timed out",
+      "Could not connect to slow.example:80 (192.0.2.8), connection timed out",
+    ],
+    ["a name that does not resolve", "Could not resolve 'gone.example'"],
+    ["a resolver that is down", "Temporary failure resolving 'nodns.example'"],
+  ];
+  for (const [what, reason] of reasons) {
+    it(`names the host of ${what}`, () => {
+      const host = reason.match(/([a-z]+\.example)/)?.[1] ?? "";
+      expect(host).not.toBe("");
+      const r = update(
+        "Hit:1 http://good.example/ubuntu noble InRelease",
+        `W: Failed to fetch mirror+file:/etc/apt/mirrors/ubuntu.list/dists/noble-updates/InRelease  ${reason}
+W: Failed to fetch mirror+file:/etc/apt/mirrors/ubuntu.list/dists/noble-backports/InRelease  ${reason}
+W: Some index files failed to download. They have been ignored, or old ones used instead.`,
+        0,
+      );
+      // Status 0: apt went on with old lists, so the line is a warning.
+      expect(adviceLine(r)).toContain("warning:");
+      expectOneLineNaming(r, [host]);
+      expect(naming(r, "ubuntu.list")).toEqual([]);
+      expect(naming(r, "good.example")).toEqual([]);
+    });
+  }
+
+  it("names the source as apt printed it when the reason names no host", () => {
+    const r = update(
+      "",
+      `E: Failed to fetch mirror+file:/etc/apt/mirrors/ubuntu.list/dists/noble/InRelease  Connection failed [IP: 192.0.2.1 80]`,
+      100,
+    );
+    const line = adviceLine(r);
+    expect(line).not.toContain("warning:");
+    expect(line).toContain("mirror+file:/etc/apt/mirrors/ubuntu.list");
+    // The source, not one of its files.
+    expect(line).not.toContain("/dists/");
+    expect(line).not.toContain("InRelease");
+  });
+
+  it("names the refused host, not the mirror list's host, for a mirror+http source", () => {
+    const r = update(
+      "",
+      `E: Failed to fetch mirror+http://list.example/mirrors.txt/dists/noble/InRelease  Unable to connect to refused.example:http:`,
+      100,
+    );
+    expect(adviceLine(r)).not.toContain("warning:");
+    expectOneLineNaming(r, ["refused.example"]);
+    expect(naming(r, "list.example")).toEqual([]);
+  });
+
+  // A plain http(s) source keeps its own host, even when the reason names
+  // another one (a proxy).
+  it("keeps naming the host of a plain http source", () => {
+    const r = update(
+      "",
+      `E: Failed to fetch http://plain.example/ubuntu/dists/noble/InRelease  Could not connect to proxy.example:3128 (192.0.2.9), connection timed out`,
+      100,
+    );
+    expect(adviceLine(r)).not.toContain("warning:");
+    expectOneLineNaming(r, ["plain.example"]);
+    expect(naming(r, "proxy.example")).toEqual([]);
+  });
+});
+
 describe("install.sh apt limits: the overall limit stops a download that never ends", () => {
   it("stops an install's download and names the hosts it waited on", () => {
     const r = runCase({
@@ -431,6 +564,7 @@ describe("install.sh apt limits: the overall limit stops a download that never e
       apt: `cat <<'OUT'
 Get:1 http://done.example/ubuntu noble InRelease [126 kB]
 Hit:1 http://good.example/ubuntu noble InRelease
+Get:5 file:/etc/apt/mirrors/ubuntu.list Mirrorlist [95 B]
 Get:2 /tmp/somewhere/probe.deb probe 1.0 [1 kB]
 Get:3 http://slow.example/ubuntu noble/universe amd64 ffmpeg 7.0 [1800 kB]
 Ign:4 http://silent.example/ubuntu noble/main amd64 tmux 3.4
@@ -454,6 +588,8 @@ ${HANG}`,
     expect(naming(r, "good.example")).toEqual([]);
     expect(naming(r, "done.example")).toEqual([]);
     expect(naming(r, "probe.deb")).toEqual([]);
+    // A mirror list is a local file, not a host (task f3d54756).
+    expect(naming(r, "ubuntu.list")).toEqual([]);
     expect(r.leftTemps).toEqual([]);
   });
 
