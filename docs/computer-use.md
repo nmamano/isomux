@@ -31,6 +31,6 @@ On a Mac, the companion window lists what each agent does. Close it to stop all 
 
 Select **Unpair** in Integrations → Computer Use. The companion stops and forgets every app you allowed.
 
-On Windows, **Unpair this computer** in the companion's menu also stops it and forgets every app you allowed, but the computer stays in the list in Integrations until you unpair it there too.
+On Windows, **Unpair this computer** in the companion's menu does the same.
 
 On a Mac, Cua Driver keeps its two switches: to remove them, select Cua Driver in **System Settings → Privacy & Security → Accessibility** and **Screen Recording**, then select **−**. Cua Driver keeps its settings in the `.cua-driver` folder in your home folder.

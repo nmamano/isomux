@@ -41,6 +41,11 @@ export interface OfficeConnection {
   drain(): Promise<void>;
   // Takes calls again.
   undrain(): void;
+  // Asks the office to forget this computer. True when the office answered
+  // "unpaired" (or "refused": it does not list the computer either); false
+  // when not connected, on a close before an answer, or after timeoutMs
+  // (default 5 s). Then the connection stops for good.
+  unpair(timeoutMs?: number): Promise<boolean>;
 }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -107,10 +112,22 @@ export function connect(
   // can stay open here while the office closed it long ago.
   const silenceMs = hooks.silenceMs ?? 45_000;
   let silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  // The office answered this socket's hello (ready or paired).
+  let letIn = false;
+  // An unpair waiting for the office's answer.
+  let unpairing: ((unpaired: boolean) => void) | undefined;
+  let unpairTimer: ReturnType<typeof setTimeout> | undefined;
+  const settleUnpair = (unpaired: boolean) => {
+    const settle = unpairing;
+    unpairing = undefined;
+    clearTimeout(unpairTimer);
+    settle?.(unpaired);
+  };
 
   const stop = (how: "refused" | "closed" | "outdated") => {
     if (stopped) return;
     stopped = true;
+    settleUnpair(false);
     clearTimeout(retryTimer);
     clearTimeout(silenceTimer);
     try {
@@ -198,11 +215,16 @@ export function connect(
     status("connecting");
     const ws = new WebSocket(url);
     socket = ws;
+    letIn = false;
     // A dead peer may never answer a close, so the socket is left at once.
     const heard = () => {
       clearTimeout(silenceTimer);
       silenceTimer = setTimeout(() => {
         if (socket !== ws || stopped) return;
+        if (unpairing) {
+          stop("closed");
+          return;
+        }
         log("Lost the connection to the office. Connecting again...");
         socket = undefined;
         ws.onclose = null;
@@ -240,6 +262,7 @@ export function connect(
           if (typeof m.credential === "string") {
             current = { credential: m.credential };
             attempt = 0;
+            letIn = true;
             hooks.paired?.(m.credential);
             log("Paired with the office.");
             status("connected");
@@ -247,6 +270,7 @@ export function connect(
           return;
         case "ready":
           attempt = 0;
+          letIn = true;
           log("Connected to the office.");
           status("connected");
           hooks.ready?.();
@@ -261,8 +285,16 @@ export function connect(
           log(
             "The office refused this computer. Run the companion again to pair it.",
           );
+          // The office does not list this computer either.
+          settleUnpair(true);
           hooks.refused?.();
           stop("refused");
+          return;
+        case "unpaired":
+          if (!unpairing) return;
+          log("The office forgot this computer.");
+          settleUnpair(true);
+          stop("closed");
           return;
         case "ping":
           attempt = 0;
@@ -278,6 +310,11 @@ export function connect(
       socket = undefined;
       clearTimeout(silenceTimer);
       if (stopped) return;
+      // Closed before the office answered the unpair.
+      if (unpairing) {
+        stop("closed");
+        return;
+      }
       retry();
     };
     ws.onerror = () => {
@@ -295,6 +332,20 @@ export function connect(
     },
     undrain: () => {
       draining = false;
+    },
+    unpair: (timeoutMs = 5000) => {
+      const ws = socket;
+      if (stopped || unpairing || !letIn || ws?.readyState !== WebSocket.OPEN)
+        return Promise.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        unpairing = resolve;
+        unpairTimer = setTimeout(() => stop("closed"), timeoutMs);
+        try {
+          ws.send(JSON.stringify({ kind: "unpair" }));
+        } catch {
+          stop("closed");
+        }
+      });
     },
   };
 }

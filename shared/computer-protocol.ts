@@ -90,6 +90,18 @@ export type ComputerResult =
     }
   | { kind: "result"; id: string; ok: false; code: string; error: string };
 
+// The member unpaired this computer from the companion: the office forgets
+// it (its own computer only, so no id), answers ComputerUnpaired and closes
+// the socket. An office that does not know the frame ignores it.
+// companion -> office
+export interface ComputerUnpair {
+  kind: "unpair";
+}
+// office -> companion
+export interface ComputerUnpaired {
+  kind: "unpaired";
+}
+
 export interface MemberComputerStatus {
   computers: {
     id: string;

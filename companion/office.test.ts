@@ -455,3 +455,90 @@ test("drain: new calls are answered as updating, the call in flight finishes, un
   expect(handled).toEqual(["slow", "after"]);
   expect(office.sockets[0].closed).toBe(false);
 });
+
+// The promise's value, or "pending" after 1 s: a red run reports the
+// assertion, not the test timeout.
+const within = <T>(p: Promise<T>) =>
+  Promise.race([p, Bun.sleep(1000).then(() => "pending" as const)]);
+
+// A connection the office has let in (it answered the hello with ready).
+async function accepted(office: ReturnType<typeof fakeOffice>) {
+  let ready = 0;
+  connection = connect(
+    office.url,
+    { credential: "C".repeat(43) },
+    () => Promise.reject(new Error("x")),
+    hello,
+    { ready: () => ready++, reconnectMs: 20 },
+  );
+  await office.frame(0, "hello");
+  office.sockets[0].ws.send(JSON.stringify({ kind: "ready" }));
+  await office.until(() => (ready ? true : undefined), "ready");
+  return connection;
+}
+
+test("unpair: the office answers unpaired, so true; then the connection stops and does not dial again", async () => {
+  const office = fakeOffice();
+  const c = await accepted(office);
+  const answer = c.unpair(5000);
+  expect(await office.frame(0, "unpair")).toEqual({ kind: "unpair" });
+  office.sockets[0].ws.send(JSON.stringify({ kind: "unpaired" }));
+  office.sockets[0].ws.close(1000);
+  expect(await answer).toBe(true);
+  expect(await within(c.done)).toBe("closed");
+  await Bun.sleep(200);
+  expect(office.sockets).toHaveLength(1);
+});
+
+test("unpair: an office that refuses the computer does not list it either, so true", async () => {
+  const office = fakeOffice();
+  const c = await accepted(office);
+  const answer = c.unpair(5000);
+  await office.frame(0, "unpair");
+  office.sockets[0].ws.send(JSON.stringify({ kind: "refused" }));
+  expect(await answer).toBe(true);
+  expect(await c.done).toBe("refused");
+});
+
+test("unpair: false when the office did not answer: not yet let in, closed first, or silent until the timeout", async () => {
+  // Hello sent, not yet answered: nothing to ask on.
+  const waiting = fakeOffice();
+  connection = connect(
+    waiting.url,
+    { credential: "C".repeat(43) },
+    () => Promise.reject(new Error("x")),
+    hello,
+    { reconnectMs: 20 },
+  );
+  await waiting.frame(0, "hello");
+  let started = Date.now();
+  expect(await connection.unpair(3000)).toBe(false);
+  expect(Date.now() - started).toBeLessThan(2000);
+  expect(waiting.sockets[0].frames.some((f) => f.kind === "unpair")).toBe(
+    false,
+  );
+  connection.close();
+  void server?.stop(true);
+
+  // The office closes the socket before it answers.
+  const closing = fakeOffice();
+  let c = await accepted(closing);
+  let answer = c.unpair(3000);
+  await closing.frame(0, "unpair");
+  started = Date.now();
+  closing.sockets[0].ws.close(1001);
+  expect(await answer).toBe(false);
+  expect(Date.now() - started).toBeLessThan(2000);
+  c.close();
+  void server?.stop(true);
+
+  // The office (an older one) ignores the frame.
+  const silent = fakeOffice();
+  c = await accepted(silent);
+  started = Date.now();
+  answer = c.unpair(150);
+  await silent.frame(0, "unpair");
+  expect(await within(answer)).toBe(false);
+  expect(Date.now() - started).toBeGreaterThanOrEqual(140);
+  expect(Date.now() - started).toBeLessThan(2000);
+});

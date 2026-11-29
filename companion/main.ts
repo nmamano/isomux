@@ -236,6 +236,9 @@ function records(result: ToolResult): Record<string, unknown>[] {
   return Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
 }
 
+const OFFICE_KEEPS_COMPUTER =
+  "This computer is unpaired, but the office did not answer. Unpair it in Integrations too.";
+
 // Set once main() can stop in order: a fatal error stops agent use in order
 // too.
 let stopWith: ((message: string) => Promise<never>) | undefined;
@@ -289,19 +292,34 @@ async function main(): Promise<void> {
   // Stop agent use, in order: no more calls from the office, no driver (on
   // the Mac its daemon too, which is not this process's child) and no
   // prompt, then the icon goes (a killed helper leaves a ghost icon).
+  // tellOffice: first ask the office to forget this computer (the menu's
+  // Unpair); here, so a Stop during the wait still unpairs.
   let stopping: Promise<never> | undefined;
   const shutdown = (
     code: number,
-    after?: { unpair?: boolean; message?: string; keepLock?: boolean },
+    after?: {
+      unpair?: boolean;
+      tellOffice?: boolean;
+      message?: string;
+      keepLock?: boolean;
+    },
   ): Promise<never> =>
     (stopping ??= (async () => {
+      let message = after?.message;
+      if (
+        after?.tellOffice &&
+        !(await live.connection?.unpair().catch(() => false))
+      ) {
+        log(OFFICE_KEEPS_COMPUTER);
+        message ??= OFFICE_KEEPS_COMPUTER;
+      }
       live.connection?.close();
       await live.driver?.stop().catch(() => {});
       await tray.close();
       runner.killAll();
       if (after?.unpair) await uninstall();
       if (!after?.keepLock) rmSync(lockPath, { force: true });
-      if (after?.message) await say(after.message, { hold: true });
+      if (message) await say(message, { hold: true });
       process.exit(code);
     })());
 
@@ -333,7 +351,7 @@ async function main(): Promise<void> {
         void shutdown(0);
       } else if (command === "unpair") {
         log("Unpaired from the notification area.");
-        void shutdown(0, { unpair: true });
+        void shutdown(0, { unpair: true, tellOffice: true });
       } else
         showLog({
           platform: process.platform,

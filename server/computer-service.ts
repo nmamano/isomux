@@ -498,6 +498,10 @@ export class ComputerService {
     } catch {
       return;
     }
+    if (isRecord(m) && m.kind === "unpair") {
+      this.unpair(ws);
+      return;
+    }
     if (!isRecord(m) || m.kind !== "result" || typeof m.id !== "string") return;
     const settle = ws.data.pending?.get(m.id);
     if (!settle) return;
@@ -521,6 +525,32 @@ export class ComputerService {
             : "computer_refused",
         error: text(m.error, TEXT_MAX) ?? "The computer refused the action.",
       });
+  }
+
+  // The member unpaired from the companion: the office forgets the socket's
+  // own computer (the frame names none). Removed already (Integrations) gets
+  // the same answer, with no audit row.
+  private unpair(ws: ServerWebSocket<ComputerWsData>): void {
+    const { member, computer, credentialHash: hash } = ws.data;
+    if (!member || !computer || !hash) return;
+    if (this.store.revokeComputer(member, computer) !== undefined)
+      recordAudit({
+        actor: {
+          kind: "member",
+          id: member,
+          name: this.access.memberName?.(member) ?? member,
+        },
+        operation: "computerCompanion.unpair",
+        targets: [computer],
+        fields: [],
+      });
+    try {
+      ws.send(JSON.stringify({ kind: "unpaired" }));
+    } catch {
+      // closed already
+    }
+    for (const other of [...this.sockets])
+      if (other.data.credentialHash === hash) other.close(1000);
   }
 
   private hello(

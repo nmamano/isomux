@@ -13,6 +13,7 @@ import {
   type ComputerWsData,
 } from "./computer-service";
 import { ComputerStore } from "./computer-store";
+import { officeAuditStore } from "./audit-store";
 import type { CompanionBinary } from "./companion-build";
 import {
   COMPANION_UPDATE_PATH,
@@ -355,6 +356,59 @@ test("unpair closes the live socket and the credential is refused after", () => 
     computerName: "x",
   });
   expect(again.frames.some((f) => f.kind === "refused")).toBe(true);
+  t.stop();
+});
+
+test("the companion's unpair: the office forgets only its own computer, says unpaired, closes, and audits a real removal once", () => {
+  const t = setup();
+  const laptop = t.online("m1", "Laptop");
+  const desk = t.online("m1", "Desk");
+  const other = t.online("m2", "Other");
+  const ids = Object.fromEntries(
+    t.service.status("m1").computers.map((c) => [c.name, c.id]),
+  );
+  const unpairs = () =>
+    officeAuditStore()
+      .list({ actorId: "m1" })
+      .items.filter((e) => e.operation === "computerCompanion.unpair");
+  const before = unpairs().length;
+  // The frame names no computer; an id it carries anyway is not obeyed.
+  laptop.send({ kind: "unpair", id: ids.Desk, computer: ids.Desk });
+  expect(t.service.status("m1").computers.map((c) => c.name)).toEqual(["Desk"]);
+  expect(t.service.status("m2").computers).toHaveLength(1);
+  expect(laptop.frames.at(-1)?.kind).toBe("unpaired");
+  expect(laptop.frames.some((f) => f.kind === "refused")).toBe(false);
+  expect(laptop.closed()).toBe(true);
+  expect(laptop.closeCode()).toBe(1000);
+  expect(desk.closed()).toBe(false);
+  expect(other.closed()).toBe(false);
+  expect(unpairs().length - before).toBe(1);
+  expect(unpairs().filter((e) => e.targets.join() === ids.Laptop)).toHaveLength(
+    1,
+  );
+  // The credential is gone with the record.
+  const again = t.back(laptop.credential, COMPUTER_PROTOCOL);
+  expect(again.frames.some((f) => f.kind === "refused")).toBe(true);
+  // Removed by Integrations a moment before its unpair arrived: the answer is
+  // the same, and no second audit row claims a removal.
+  t.store.revokeComputer("m1", ids.Desk);
+  desk.send({ kind: "unpair" });
+  expect(desk.frames.at(-1)?.kind).toBe("unpaired");
+  expect(desk.closed()).toBe(true);
+  expect(unpairs().length - before).toBe(1);
+  t.stop();
+});
+
+test("an unpair before the hello unpairs nothing", () => {
+  const t = setup();
+  t.online("m1", "Laptop");
+  const stranger = t.socket();
+  stranger.send({ kind: "unpair" });
+  expect(stranger.frames.some((f) => f.kind === "unpaired")).toBe(false);
+  expect(stranger.closed()).toBe(true);
+  expect(t.service.status("m1").computers).toMatchObject([
+    { name: "Laptop", online: true },
+  ]);
   t.stop();
 });
 

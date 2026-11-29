@@ -82,6 +82,7 @@ export const AUDIT_OPERATIONS = [
   "computer.pair",
   "computer.revokeOne",
   "computerCompanion.pair",
+  "computerCompanion.unpair",
   "chatFiles.upload",
   "cron.create",
   "cron.delete",
