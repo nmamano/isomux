@@ -1949,8 +1949,8 @@ function demoAskEntries(): AskMemberWire[] {
         on: true,
       },
     },
-    // An unknown-email card (task 3be8a01f part 4): an office page with no
-    // agent. The card reads its address from GET
+    // An unknown-email card (task 3be8a01f part 4): an office ask with no
+    // agent that rings nobody. The card reads its address from GET
     // /api/unknown-email-cards/:askId; no ask wire carries it.
     {
       id: DEMO_UNKNOWN_EMAIL_ASK,
@@ -1962,7 +1962,6 @@ function demoAskEntries(): AskMemberWire[] {
       updatedAt: now - 20_000,
       priority: "P2",
       office: { feature: "unknown-email", name: "Email sign-in" },
-      page: { state: "ringing", pageId: "d3a0a0010000cafe" },
       unknownEmailCard: true,
     },
     // A member-email action ask (task 3be8a01f part 5): the card shows the

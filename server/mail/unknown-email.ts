@@ -269,7 +269,8 @@ const CARD_PROMPT =
   `Anyone can type any address on the sign-in page: Isomux did not check ` +
   `that this person owns it.`;
 
-// One ringing P2 office page per owner, with the page key from the card key.
+// One P2 office ask per owner that rings nobody (asks.ts ringsNobody: no
+// alarm, push or Ack; task 1251e31d), with the page key from the card key.
 // The prompt carries no address. Then the reconcile, which drops the side
 // entry when no card could be made. Never throws.
 export function openUnknownEmailCards(
@@ -292,7 +293,7 @@ export function openUnknownEmailCards(
         office: { ...UNKNOWN_EMAIL_OFFICE },
         prompt: CARD_PROMPT,
         priority: "P2",
-        page: { recipients: [owner.id], key },
+        page: { recipients: [], key },
       });
       if (!made.ok)
         console.error(`[mail] unknown-email card not opened: ${made.code}`);

@@ -2,8 +2,9 @@
 // end over HTTP with the real ask store.
 //
 // What this freezes:
-//   - an address no member holds, confirmed or not, opens one ringing P2
-//     office card per owner; an address a member holds makes none;
+//   - an address no member holds, confirmed or not, opens one P2 office
+//     card per owner that rings nobody (no page on the wire, no Ack, no
+//     pager entry); an address a member holds makes none;
 //   - the address is on no ask wire and in no file outside the mail dir (not
 //     in ask history), and only unknownEmailCards.get returns it, to the
 //     owner the open card is for;
@@ -168,7 +169,7 @@ const sideStore = () =>
     : "";
 
 describe("unknown email: the card", () => {
-  it("opens one ringing P2 card per owner from the wall; the address only behind the card route, for that owner", async () => {
+  it("opens one P2 card per owner from the wall; the address only behind the card route, for that owner", async () => {
     const { srv, owner } = await office();
     const olga = await secondOwner(srv);
     await wallAndWait(srv, STRANGER);
@@ -179,7 +180,6 @@ describe("unknown email: the card", () => {
     expect(mine.length).toBe(1);
     expect(hers.length).toBe(1);
     expect(mine[0].priority).toBe("P2");
-    expect(mine[0].page).toBeDefined();
     expect(mine[0].unknownEmailCard).toBe(true);
     for (const card of [...mine, ...hers])
       expect(JSON.stringify(card)).not.toContain(STRANGER_LOCAL);
@@ -259,6 +259,88 @@ describe("unknown email: the card", () => {
     // Dismiss deleted it.
     expect(sideStore()).not.toContain(STRANGER_LOCAL);
     expect((await cardAddress(srv, owner, card.id)).status).toBe(404);
+  });
+});
+
+// Task 1251e31d (Nil at sign-off: "no paging, just normal ask"): the card
+// is a page that rings nobody (asks.ts ringsNobody). It keeps the page key the
+// card key lives in, and nothing treats it as a page: no alarm on the wire,
+// no recipients to send to, no page id, no Ack, no pager entry. A WhatsApp
+// page on the same owner is the control: it still rings and is listed.
+describe("unknown email: the card rings nobody", () => {
+  const storedAsk = (srv: TestServer, id: string) =>
+    (
+      JSON.parse(readFileSync(join(srv.stateRoot, "asks.json"), "utf8")) as {
+        id: string;
+        page?: { key?: string; pageId?: string; delivery?: object };
+      }[]
+    ).find((e) => e.id === id);
+
+  it("has no alarm on the wire and is stored as a page with its key, no recipients and no page id", async () => {
+    const { srv, owner } = await office();
+    const olga = await secondOwner(srv);
+    await wallAndWait(srv, STRANGER);
+    const cards = [
+      ...(await openCards(srv, owner)),
+      ...(await openCards(srv, olga)),
+    ];
+    expect(cards.length).toBe(2);
+    for (const card of cards) {
+      expect(card.unknownEmailCard).toBe(true);
+      expect(Object.keys(card).includes("page")).toBe(false);
+      const entry = storedAsk(srv, card.id);
+      expect(typeof entry?.page?.key).toBe("string");
+      expect(Object.keys(entry?.page?.delivery ?? { x: 1 }).length).toBe(0);
+      expect(entry?.page?.pageId).toBeUndefined();
+    }
+    // The card key is still read from the page key: the card route finds
+    // the address.
+    expect((await cardAddress(srv, owner, cards[0].id)).body).toEqual({
+      address: STRANGER,
+    });
+  });
+
+  it("is no page: Ack is 409 not_paged and the pager lists it neither open nor closed", async () => {
+    const { srv, owner } = await office();
+    const ownerId = getUserByName(owner.username)!.id;
+    await wallAndWait(srv, STRANGER);
+    const [card] = await openCards(srv, owner);
+    expect(card).toBeDefined();
+    const waKey = `whatsapp:${ownerId}:dead`;
+    managers.officePagers.whatsapp.raise(
+      ownerId,
+      waKey,
+      "WhatsApp stopped",
+      "The bridge exited.",
+    );
+    try {
+      const wa = (
+        (await api(srv, "/api/asks", { session: owner.rawSessionId }))
+          .body as unknown as AskMemberWire[]
+      ).find((a) => a.office?.feature === "whatsapp");
+      expect(wa?.page?.state).toBe("ringing");
+
+      const acked = await api(srv, `/api/asks/${card.id}/ack`, {
+        method: "POST",
+        session: owner.rawSessionId,
+      });
+      expect([acked.status, code(acked)]).toEqual([409, "not_paged"]);
+
+      const pagerIds = async (q: string) => {
+        const r = await api(srv, `/api/pager${q}`, {
+          session: owner.rawSessionId,
+        });
+        expect(r.status).toBe(200);
+        return (r.body as unknown as { askId?: string }[]).map((e) => e.askId);
+      };
+      expect(await pagerIds("?state=all")).toEqual([wa!.id]);
+
+      expect((await dismiss(srv, owner, card.id)).status).toBeLessThan(300);
+      expect(await closedOutcome(srv, owner, card.id)).toBeDefined();
+      expect(await pagerIds("?state=all")).toEqual([wa!.id]);
+    } finally {
+      managers.officePagers.whatsapp.close(ownerId, waKey);
+    }
   });
 });
 

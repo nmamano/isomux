@@ -132,7 +132,11 @@ import { isRunnableCommand } from "../../shared/runnable-command.ts";
 import { AskAboutButton } from "./AskAboutButton.tsx";
 import { AskActionBlock } from "./AskActionBlock.tsx";
 import { AskRenewLinkBlock } from "./AskRenewLinkBlock.tsx";
-import { AskUnknownEmailBlock } from "./AskUnknownEmailBlock.tsx";
+import {
+  UnknownEmailAddressLine,
+  UnknownEmailCreateButton,
+  useUnknownEmailAddress,
+} from "./AskUnknownEmailBlock.tsx";
 import { AskStepBlock, useStepView } from "./AskStepBlock.tsx";
 import { AskIdChip } from "./AskIdChip.tsx";
 import { AskPageLine } from "./AskPageLine.tsx";
@@ -746,6 +750,11 @@ function ReplyAskCard({
   const [ackError, setAckError] = useState<string | null>(null);
   const promptRef = useRef<HTMLDivElement>(null);
   const openLink = useContext(OfficeLinkOpener);
+  // An unknown-email card's address (undefined while the read is out, null
+  // when refused); no read for any other ask.
+  const unknownEmailAddress = useUnknownEmailAddress(
+    entry.unknownEmailCard ? entry.id : null,
+  );
   // A link this UI does not know is not drawn, nor one to an agent the store
   // does not have. A step on the Integrations page that the card draws
   // (AskStepBlock) is done there, so its link, kept for older clients, is
@@ -2068,7 +2077,10 @@ function ReplyAskCard({
           />
         )}
         {entry.unknownEmailCard && (
-          <AskUnknownEmailBlock askId={entry.id} isMobile={isMobile} />
+          <UnknownEmailAddressLine
+            address={unknownEmailAddress}
+            isMobile={isMobile}
+          />
         )}
         <AskAffordances
           entry={entry}
@@ -2158,9 +2170,22 @@ function ReplyAskCard({
           )}
         {!hideAnswer && tagRow}
         {/* An ask with no agent (task 74e8fc07): nobody reads a reply, so it
-          has only Dismiss, with Ack above while it rings. */}
+          has only Dismiss (and an unknown-email card's Create member), with
+          Ack above while it rings. */}
         {noAgent ? (
           <div style={{ display: "flex", gap: 6, marginTop: 7 }}>
+            {/* An unknown-email card: Create member, then Dismiss. */}
+            {entry.unknownEmailCard && (
+              <UnknownEmailCreateButton
+                address={unknownEmailAddress}
+                style={{
+                  ...secondaryButton,
+                  border: "1px solid var(--border-subtle)",
+                  background: "transparent",
+                  color: "var(--text-primary)",
+                }}
+              />
+            )}
             {dismissButton}
           </div>
         ) : hideAnswer ? null : (

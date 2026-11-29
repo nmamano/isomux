@@ -1,35 +1,33 @@
 // An unknown-email card's body (task 3be8a01f part 4): someone typed an
 // address no member has on the sign-in page. The card reads the address from
 // GET /api/unknown-email-cards/:askId (no ask wire carries it) and shows it as
-// plain text, never as a link. Dismiss is the card's own answer (primary);
-// Create member (secondary) opens the New member form with only the email
-// filled in. Until the address arrives, both are drawn in place (a blank
-// address, the button disabled), so the card does not grow. A refused read
-// (the card closed, or not this owner's) shows neither.
+// plain text, never as a link. AskCard draws the address line in the body and
+// Create member in the card's own row, before Dismiss (task 1251e31d). Create
+// member opens the New member form with only the email filled in. Until the
+// address arrives, both are drawn in place (a blank address, the button
+// disabled), so the card does not grow. A refused read (the card closed, or
+// not this owner's) shows neither; Dismiss stays.
 //
 // Selectors for tests: the address is in a Data span inside
 // [data-unknown-email-address]; the button is [data-unknown-email-create].
 
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type CSSProperties } from "react";
 import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
 import { NewMemberOpener } from "../new-member-opener.ts";
 import type { UnknownEmailCardRes } from "../../shared/contract-shapes.ts";
 
-export function AskUnknownEmailBlock({
-  askId,
-  isMobile,
-}: {
-  askId: string;
-  isMobile: boolean;
-}) {
-  const { rich, t } = useI18n();
-  const openNewMember = useContext(NewMemberOpener);
-  // undefined: the read is out; null: it was refused.
+// The card's address: undefined while the read is out, null when it was
+// refused. A null askId (not an unknown-email card) reads nothing and stays
+// undefined; the caller draws nothing for it.
+export function useUnknownEmailAddress(
+  askId: string | null,
+): string | null | undefined {
   const [address, setAddress] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
+    if (askId === null) return;
     let live = true;
     apiFetch<UnknownEmailCardRes>(
       "GET",
@@ -48,50 +46,67 @@ export function AskUnknownEmailBlock({
     };
   }, [askId]);
 
+  return address;
+}
+
+export function UnknownEmailAddressLine({
+  address,
+  isMobile,
+}: {
+  address: string | null | undefined;
+  isMobile: boolean;
+}) {
+  const { rich } = useI18n();
   if (address === null) return null;
+  return (
+    <p
+      data-unknown-email-address=""
+      style={{ margin: "6px 0 0", fontSize: isMobile ? 13 : 12 }}
+    >
+      {rich("asks.unknownEmail.address", {
+        email: (
+          <Data>
+            {address === undefined ? (
+              <span style={{ opacity: 0.4 }}>{"\u00a0".repeat(20)}</span>
+            ) : (
+              address
+            )}
+          </Data>
+        ),
+      })}
+    </p>
+  );
+}
+
+// Create member, for the card's button row. `style` takes the row's button
+// size, so it lines up with Dismiss; it stays outlined, Dismiss filled.
+export function UnknownEmailCreateButton({
+  address,
+  style,
+}: {
+  address: string | null | undefined;
+  style: CSSProperties;
+}) {
+  const { t } = useI18n();
+  const openNewMember = useContext(NewMemberOpener);
+  if (address === null || !openNewMember) return null;
   const loading = address === undefined;
   return (
-    <div style={{ marginTop: 6 }}>
-      <p
-        data-unknown-email-address=""
-        style={{ margin: 0, fontSize: isMobile ? 13 : 12 }}
-      >
-        {rich("asks.unknownEmail.address", {
-          email: (
-            <Data>
-              {loading ? (
-                <span style={{ opacity: 0.4 }}>{"\u00a0".repeat(20)}</span>
-              ) : (
-                address
-              )}
-            </Data>
-          ),
-        })}
-      </p>
-      {openNewMember && (
-        <button
-          type="button"
-          data-unknown-email-create=""
-          disabled={loading}
-          onClick={() => {
-            if (address) openNewMember(address);
-          }}
-          style={{
-            marginTop: 6,
-            padding: isMobile ? "8px 14px" : "5px 14px",
-            borderRadius: 8,
-            border: "1px solid var(--border-subtle)",
-            background: "transparent",
-            color: "var(--text-primary)",
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: loading ? "default" : "pointer",
-            opacity: loading ? 0.6 : 1,
-          }}
-        >
-          {t("asks.unknownEmail.create")}
-        </button>
-      )}
-    </div>
+    <button
+      type="button"
+      data-unknown-email-create=""
+      disabled={loading}
+      onClick={() => {
+        if (address) openNewMember(address);
+      }}
+      style={{
+        ...style,
+        fontWeight: 600,
+        cursor: loading ? "default" : "pointer",
+        opacity: loading ? 0.6 : 1,
+      }}
+    >
+      {t("asks.unknownEmail.create")}
+    </button>
   );
 }
