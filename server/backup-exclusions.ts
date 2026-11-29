@@ -105,6 +105,17 @@ export const BACKUP_EXCLUSIONS: readonly BackupExclusion[] = [
       `${root}/mail/settings.json.tmp`,
     ],
   },
+  // The HMAC key of the unknown-email seen hashes (task 3be8a01f part 4). A
+  // restore or a move makes a new key: the old hashes stop matching, so at
+  // worst an address gets one more owners' card. The hashes stay in the
+  // backup.
+  {
+    id: "unknown-email-key",
+    archivePatterns: (root) => [
+      `${root}/mail/unknown-email-key`,
+      `${root}/mail/unknown-email-key.tmp`,
+    ],
+  },
   // A removed member's kept variables and connection shapes (task 321e7b8e).
   {
     id: "removed-members",

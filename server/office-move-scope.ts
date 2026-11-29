@@ -96,6 +96,7 @@ export const MOVE_BOUND_UNITS = [
   "extension-pairings",
   "web-push",
   "ssh-authorized-keys",
+  "unknown-email-key",
 ] as const;
 
 /** Sign-in and secret units that move with the office (slice 3). Every id

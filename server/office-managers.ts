@@ -3,6 +3,8 @@
 // server/isomux-office.ts, which reads these bindings and calls createManagers.
 // An ES live binding can be assigned only by its own module, so the state and
 // its one writer live here together.
+import { reconcileUnknownEmailCards } from "./mail/unknown-email.ts";
+import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { join } from "path";
 import {
   LOBBY_ROOM_ID,
@@ -707,7 +709,13 @@ export function createManagers(
   const askHistory = officeAskHistory();
   const asks = createAskStore({
     persistence: createAskFilePersistence(join(STATE_ROOT, "asks.json")),
-    onChange: (change) => pushAskChange(change),
+    onChange: (change) => {
+      pushAskChange(change);
+      // A closed unknown-email card may leave its side entry with no card
+      // (task 3be8a01f part 4).
+      if (change.kind === "removed" && unknownEmailCardKeyOf(change.entry))
+        reconcileUnknownEmailCards(askStore);
+    },
     history: askHistory,
     audienceIds: askAudienceIds,
     // A paged ask's create, ack and close go to both delivery channels, one

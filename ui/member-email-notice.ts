@@ -3,10 +3,13 @@
 // owner typed was not saved. The section opens with that address in its
 // field and the reason under it.
 
-export interface MemberEmailNotice {
-  email: string;
-  error: string;
-}
+// "unsaved": the email was not saved; the field opens with `email` and the
+// reason. "notMailed" (part 4, Create member from an unknown-email card):
+// the email was saved but the sign-in mail was not sent; the reason points
+// to the member's sign-in link button.
+export type MemberEmailNotice =
+  | { kind: "unsaved"; email: string; error: string }
+  | { kind: "notMailed"; error: string };
 
 const notices = new Map<string, MemberEmailNotice>();
 

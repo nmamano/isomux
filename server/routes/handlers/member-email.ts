@@ -1,6 +1,6 @@
 // Member sign-in email and mail settings handlers (task 3be8a01f): opIds
-// memberEmail.{get,set,remove}, mailSettings.{get,set,remove,test} and
-// emailSignIn.{get,set}.
+// memberEmail.{get,set,remove,sendSignInLink}, mailSettings.{get,set,remove,
+// test}, emailSignIn.{get,set} and unknownEmailCards.get.
 // Human-only (invite:manage), checked by the route table: no agent, app or
 // API token reaches them.
 //
@@ -15,6 +15,8 @@ import type {
   MailTestRes,
   MemberEmailRes,
   MemberEmailSetRes,
+  MemberSignInLinkRes,
+  UnknownEmailCardRes,
 } from "../../../shared/contract-shapes.ts";
 import type { UserRecord } from "../../../shared/types.ts";
 import { normalizeEmail } from "../../../shared/member-email.ts";
@@ -22,7 +24,8 @@ import {
   buildPublicOrigin,
   INVITE_TTL_MS,
   mintInvite,
-  revokeInvitesOfKinds,
+  revokeAddressBoundInvites,
+  revokeInviteByPrefix,
 } from "../../auth.ts";
 import { getUserById } from "../../users.ts";
 import {
@@ -40,6 +43,7 @@ import {
   toMailSettingsWire,
 } from "../../mail/mail-settings.ts";
 import { mailLastError, sendMail } from "../../mail/mail-send.ts";
+import { unknownEmailCardAddress } from "../../mail/unknown-email.ts";
 import {
   emailSignInBlockers,
   emailSignInLive,
@@ -53,6 +57,9 @@ export interface MemberEmailDeps {
   officeName(): string | null;
   // The owners' invites lists changed (a confirm link minted or revoked).
   invitesChanged(): void;
+  // Part 4: the card key of the open unknown-email card `askId` when it is
+  // for `userId`, else null.
+  unknownEmailCardKeyFor(askId: string, userId: string): string | null;
 }
 
 type Ctx = Parameters<RouteHandler>[0];
@@ -70,8 +77,10 @@ const BLOCKER_MESSAGES: Record<EmailSignInBlocker, string> = {
 };
 
 function emailSignInWire(userId: string | null): EmailSignInWire {
+  const stored = loadEmailSignIn();
   return {
-    enabled: loadEmailSignIn().enabled,
+    enabled: stored.enabled,
+    notifyUnknown: stored.notifyUnknown,
     live: emailSignInLive(),
     blockers: userId ? emailSignInBlockers(userId) : ["own_email_unconfirmed"],
   };
@@ -187,7 +196,7 @@ export function memberEmailHandlers(
       if (!saved.ok)
         return fail(409, "email_taken", "Another member has this email.");
       if (saved.changed) {
-        if ((await revokeInvitesOfKinds(member.id, ["confirm", "email"])) > 0)
+        if ((await revokeAddressBoundInvites(member.id)) > 0)
           deps.invitesChanged();
         await mailNotice(member, saved.previous);
       }
@@ -210,11 +219,67 @@ export function memberEmailHandlers(
       } satisfies MemberEmailSetRes);
     },
 
+    // Part 4: an owner mails a member who never signed in a sign-in link
+    // (kind owner, 3 days) to the member's address; the row carries the
+    // address hash, so it confirms the address on the first accept and dies
+    // on an address change. Refused (409) when the member has no email or
+    // signed in before, or when mail or the Public URL is missing; 502 when
+    // the send fails.
+    "memberEmail.sendSignInLink": async (ctx) => {
+      const member = subject(ctx);
+      if (!member) return fail(404, "not_found");
+      if (!member.pendingSignIn)
+        return fail(
+          409,
+          "already_signed_in",
+          "This member has signed in before.",
+        );
+      const mine = getMemberEmail(member.id);
+      if (!mine) return fail(409, "no_email", "Set the member's email first.");
+      const refusal = confirmRefusal();
+      if (refusal) return refusal;
+      const minted = await mintInvite({
+        userId: member.id,
+        kind: "owner",
+        createdBy: callerName(ctx),
+        ttlMs: INVITE_TTL_MS,
+        addressHash: addressHash(mine.email),
+      });
+      if (!minted.ok) return fail(409, minted.error);
+      deps.invitesChanged();
+      const sent = await sendMail("invite", mine.email, {
+        memberName: member.name,
+        officeName: officeName(),
+        link: `${buildPublicOrigin().origin}/i/${minted.rawToken}`,
+        language: member.language,
+      });
+      if (!sent.ok) {
+        // Nobody got the link: take it back, so the member's "Create sign-in
+        // link" button shows again (it hides while an owner link is out).
+        if ((await revokeInviteByPrefix(minted.invite.tokenPrefix)) === "ok")
+          deps.invitesChanged();
+        return fail(502, "mail_failed", sent.error);
+      }
+      return ok({ sentTo: mine.email } satisfies MemberSignInLinkRes);
+    },
+
+    // Part 4: an unknown-email card's address, for an owner it is for; 404
+    // for any other ask or caller, and once the card closed.
+    "unknownEmailCards.get": (ctx) => {
+      const userId = ctx.identity.userId;
+      const cardKey = userId
+        ? deps.unknownEmailCardKeyFor(ctx.params.askId ?? "", userId)
+        : null;
+      const address = cardKey ? unknownEmailCardAddress(cardKey) : null;
+      if (!address) return fail(404, "not_found");
+      return ok({ address } satisfies UnknownEmailCardRes);
+    },
+
     "memberEmail.remove": async (ctx) => {
       const member = subject(ctx);
       if (!member) return fail(404, "not_found");
       const previous = removeMemberEmail(member.id);
-      if ((await revokeInvitesOfKinds(member.id, ["confirm", "email"])) > 0)
+      if ((await revokeAddressBoundInvites(member.id)) > 0)
         deps.invitesChanged();
       await mailNotice(member, previous);
       return noContent();
@@ -239,16 +304,28 @@ export function memberEmailHandlers(
     // while one of its preconditions is missing; a turn-off always works.
     "emailSignIn.get": (ctx) => ok(emailSignInWire(ctx.identity.userId)),
 
+    // Each field is optional; a field left out keeps its stored value.
+    // Owners hear about unknown emails (notifyUnknown, part 4) needs no
+    // precondition.
     "emailSignIn.set": (ctx) => {
-      const enabled = isObject(ctx.body) ? ctx.body.enabled : undefined;
-      if (typeof enabled !== "boolean") return fail(422, "invalid_request");
-      if (enabled) {
+      const body = isObject(ctx.body) ? ctx.body : {};
+      const { enabled, notifyUnknown } = body;
+      if (
+        (enabled !== undefined && typeof enabled !== "boolean") ||
+        (notifyUnknown !== undefined && typeof notifyUnknown !== "boolean") ||
+        (enabled === undefined && notifyUnknown === undefined)
+      )
+        return fail(422, "invalid_request");
+      if (enabled === true) {
         const blocker = ctx.identity.userId
           ? emailSignInBlockers(ctx.identity.userId)[0]
           : "own_email_unconfirmed";
         if (blocker) return fail(409, blocker, BLOCKER_MESSAGES[blocker]);
       }
-      saveEmailSignIn(enabled);
+      saveEmailSignIn({
+        ...(enabled !== undefined ? { enabled } : {}),
+        ...(notifyUnknown !== undefined ? { notifyUnknown } : {}),
+      });
       return ok(emailSignInWire(ctx.identity.userId));
     },
 

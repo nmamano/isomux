@@ -1842,6 +1842,8 @@ function demoAutomate(body: unknown): { automate?: string } {
 // on a desktop, its maximum height. Built on the first list so they can
 // name the viewer.
 let demoAsks: AskMemberWire[] | null = null;
+const DEMO_UNKNOWN_EMAIL_ASK = "dea0ac0c";
+const DEMO_UNKNOWN_EMAIL = "someone@example.com";
 
 function demoAskEntries(): AskMemberWire[] {
   if (demoAsks) return demoAsks;
@@ -1946,6 +1948,22 @@ function demoAskEntries(): AskMemberWire[] {
         userId: users.get("stephen")?.id ?? "demo-stephen",
         on: true,
       },
+    },
+    // An unknown-email card (task 3be8a01f part 4): an office page with no
+    // agent. The card reads its address from GET
+    // /api/unknown-email-cards/:askId; no ask wire carries it.
+    {
+      id: DEMO_UNKNOWN_EMAIL_ASK,
+      agentId: "",
+      memberUserId: member,
+      prompt:
+        "Someone asked to sign in with an email no member has\n\nAnyone can type any address on the sign-in page: Isomux did not check that this person owns it.",
+      createdAt: now - 20_000,
+      updatedAt: now - 20_000,
+      priority: "P2",
+      office: { feature: "unknown-email", name: "Email sign-in" },
+      page: { state: "ringing", pageId: "d3a0a0010000cafe" },
+      unknownEmailCard: true,
     },
     // One from the back room, so its plate shows the count dot too.
     {
@@ -2498,6 +2516,7 @@ const DEMO_MAIL_OFF: MailSettingsWire = {
 };
 let demoMailSettings: MailSettingsWire = { ...DEMO_MAIL_OFF };
 let demoEmailSignIn = false;
+let demoNotifyUnknown = true;
 // The chat choices a body carries: true stores the field; false removes it,
 // as server/users.ts does. A key the body leaves out stays as it was.
 function setChatChoices(record: UserRecord, body: unknown): void {
@@ -4406,6 +4425,12 @@ export async function demoApi(
       if (!email)
         throw new ApiError(422, "invalid_email", "Enter one email address.");
       demoMemberEmails.set(key, email);
+      // A member holds the card's address now: the card closes.
+      if (
+        email === DEMO_UNKNOWN_EMAIL &&
+        demoAskEntries().some((e) => e.id === DEMO_UNKNOWN_EMAIL_ASK)
+      )
+        demoRemoveAsk(DEMO_UNKNOWN_EMAIL_ASK, false);
       return {
         email,
         confirmed: false,
@@ -4417,6 +4442,30 @@ export async function demoApi(
       return undefined;
     }
     return { email: demoMemberEmails.get(key) ?? null, confirmed: false };
+  }
+  // memberEmail.sendSignInLink (part 4): the demo sends no mail.
+  const signInLinkMatch = pathname.match(
+    /^\/api\/users\/([^/]+)\/email\/sign-in-link$/,
+  );
+  if (signInLinkMatch && method === "POST") {
+    const key = decodeURIComponent(signInLinkMatch[1]).toLowerCase();
+    const email = demoMemberEmails.get(key);
+    if (!email)
+      throw new ApiError(409, "no_email", "Set the member's email first.");
+    return { sentTo: email };
+  }
+  // unknownEmailCards.get (part 4): the open demo card's address.
+  const unknownCardMatch = pathname.match(
+    /^\/api\/unknown-email-cards\/([^/]+)$/,
+  );
+  if (unknownCardMatch) {
+    const id = decodeURIComponent(unknownCardMatch[1]);
+    if (
+      id !== DEMO_UNKNOWN_EMAIL_ASK ||
+      !demoAskEntries().some((e) => e.id === id)
+    )
+      throw new ApiError(404, "not_found", "Not found.");
+    return { address: DEMO_UNKNOWN_EMAIL };
   }
   if (pathname === "/api/mail-settings/test") {
     const me = sessionContext?.username.toLowerCase() ?? "";
@@ -4435,12 +4484,16 @@ export async function demoApi(
       const enabled = (body as { enabled?: unknown } | undefined)?.enabled;
       if (enabled === true && blockers.length)
         throw new ApiError(409, blockers[0], "Set up mail first.");
-      demoEmailSignIn = enabled === true;
+      if (typeof enabled === "boolean") demoEmailSignIn = enabled;
+      const notify = (body as { notifyUnknown?: unknown } | undefined)
+        ?.notifyUnknown;
+      if (typeof notify === "boolean") demoNotifyUnknown = notify;
     }
     return {
       enabled: demoEmailSignIn,
       live: demoEmailSignIn && demoMailSettings.configured,
       blockers,
+      notifyUnknown: demoNotifyUnknown,
     } satisfies EmailSignInWire;
   }
   if (pathname === "/api/mail-settings") {

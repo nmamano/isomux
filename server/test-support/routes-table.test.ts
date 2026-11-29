@@ -1905,6 +1905,11 @@ const SPEC_ROUTE_CONTRACT: Record<
   "memberEmail.get": { caps: ["invite:manage"], emits: [] },
   "memberEmail.set": { caps: ["invite:manage"], emits: ["invites_list"] },
   "memberEmail.remove": { caps: ["invite:manage"], emits: ["invites_list"] },
+  "memberEmail.sendSignInLink": {
+    caps: ["invite:manage"],
+    emits: ["invites_list"],
+  },
+  "unknownEmailCards.get": { caps: ["invite:manage"], emits: [] },
   "mailSettings.get": { caps: ["invite:manage"], emits: [] },
   "mailSettings.set": { caps: ["invite:manage"], emits: [] },
   "mailSettings.remove": { caps: ["invite:manage"], emits: [] },

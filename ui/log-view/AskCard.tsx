@@ -132,6 +132,7 @@ import { isRunnableCommand } from "../../shared/runnable-command.ts";
 import { AskAboutButton } from "./AskAboutButton.tsx";
 import { AskActionBlock } from "./AskActionBlock.tsx";
 import { AskRenewLinkBlock } from "./AskRenewLinkBlock.tsx";
+import { AskUnknownEmailBlock } from "./AskUnknownEmailBlock.tsx";
 import { AskStepBlock, useStepView } from "./AskStepBlock.tsx";
 import { AskIdChip } from "./AskIdChip.tsx";
 import { AskPageLine } from "./AskPageLine.tsx";
@@ -2065,6 +2066,9 @@ function ReplyAskCard({
             tokenPrefix={entry.signInLinkRenewal.tokenPrefix}
             isMobile={isMobile}
           />
+        )}
+        {entry.unknownEmailCard && (
+          <AskUnknownEmailBlock askId={entry.id} isMobile={isMobile} />
         )}
         <AskAffordances
           entry={entry}

@@ -57,6 +57,7 @@ import { _testResetMailSettings } from "../mail/mail-settings.ts";
 import { _testResetMailSend } from "../mail/mail-send.ts";
 import { _testResetEmailSignIn } from "../mail/email-sign-in-settings.ts";
 import { _testResetEmailSignInLimits } from "../mail/email-sign-in-limits.ts";
+import { _testResetUnknownEmail } from "../mail/unknown-email.ts";
 import { stopEmailSignInQueue } from "../mail/email-sign-in-queue.ts";
 import { registerProductionCronjobManagerForModuleReads } from "../cronjob-manager.ts";
 import type { UserRole } from "../../shared/types.ts";
@@ -261,6 +262,7 @@ async function bootTestServer(
     // in memory and reset with the office process.
     _testResetEmailSignIn();
     _testResetEmailSignInLimits();
+    _testResetUnknownEmail();
     // App-message rate limits live in memory and reset when isomux restarts, so
     // a boot - INCLUDING a no-wipe restart(), which models exactly that - has to
     // clear them. Skipping it on restart would make the harness carry a budget

@@ -312,6 +312,14 @@ import {
 } from "./mail/email-sign-in.ts";
 import { stopEmailSignInQueue } from "./mail/email-sign-in-queue.ts";
 import { openMailFailurePage } from "./mail/mail-failure-page.ts";
+import {
+  openUnknownEmailCards,
+  reconcileUnknownEmailCards,
+  setOnUnknownEmailCard,
+  sweepUnknownEmails,
+} from "./mail/unknown-email.ts";
+import { setOnMemberEmailsChanged } from "./mail/member-emails.ts";
+import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { integrationChangesHandlers } from "./routes/handlers/integration-changes.ts";
 import { voiceHandlers } from "./routes/handlers/voice.ts";
 import { whatsappHandlers } from "./routes/handlers/whatsapp.ts";
@@ -1283,6 +1291,11 @@ function registerBootHooks(): void {
   );
   setOnEmailSignInCap((cap) => openEmailCapPage(askStore, cap));
   setOnEmailLinkMinted(() => emitInvitesList());
+  // Unknown-email cards (task 3be8a01f part 4): opened by the wall's job,
+  // closed by one reconcile on member-email changes, ask closes and boot.
+  setOnUnknownEmailCard((cardKey) => openUnknownEmailCards(askStore, cardKey));
+  setOnMemberEmailsChanged(() => reconcileUnknownEmailCards(askStore));
+  reconcileUnknownEmailCards(askStore);
   setOnOwnerCreated(async ({ username }) => {
     takeOwnerClaimedInThisProcess();
     await seedWelcomeAgentsForFirstOwner!(username);
@@ -4489,6 +4502,11 @@ function buildExecutorDeps(
         buildLiveGuardDeps().userIdForUsername(username),
       officeName: () => agentManager.getOfficeSettings().name,
       invitesChanged: () => emitInvitesList(),
+      unknownEmailCardKeyFor: (askId, userId) => {
+        const entry = askStore?.get(askId);
+        if (!entry || entry.memberUserId !== userId) return null;
+        return unknownEmailCardKeyOf(entry);
+      },
     }),
   );
 
@@ -7582,6 +7600,8 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   setOnMailFailureStreak(() => {});
   setOnEmailSignInCap(() => {});
   setOnEmailLinkMinted(() => {});
+  setOnUnknownEmailCard(() => {});
+  setOnMemberEmailsChanged(() => {});
   setAppOwnerAgentResolver(() => null);
   seedWelcomeAgentsForFirstOwner = null;
   stopFallbackRepick();
@@ -8134,6 +8154,9 @@ export async function runOfficeMain(): Promise<void> {
     } catch (err) {
       console.error("[users] the removed-member purge failed:", err);
     }
+    // Strangers' addresses and seen hashes go after 30 days, with no other
+    // trigger (task 3be8a01f part 4).
+    sweepUnknownEmails(askStore);
   }, 60_000);
   idleSweep.unref?.();
   // Queue delivery watchdog: self-heal sweep so a queued message can never sit

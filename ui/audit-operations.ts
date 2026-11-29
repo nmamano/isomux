@@ -116,6 +116,7 @@ export const AUDIT_OPERATIONS = [
   "mailSettings.set",
   "mailSettings.test",
   "memberEmail.remove",
+  "memberEmail.sendSignInLink",
   "memberEmail.set",
   "mcpOAuth.callback",
   "mcpServers.create",

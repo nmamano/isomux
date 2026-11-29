@@ -108,12 +108,24 @@ function persist(map: Map<string, MemberEmail>): void {
   );
 }
 
+// After every saved change (part 4: an unknown-email card closes once a
+// member holds its address). A throw is logged and swallowed.
+let onChanged: () => void = () => {};
+export function setOnMemberEmailsChanged(cb: () => void): void {
+  onChanged = cb;
+}
+
 // Apply `change` to a copy and save it; memory changes only after the save.
 function write(change: (next: Map<string, MemberEmail>) => void): void {
   const next = new Map(loadWritable());
   change(next);
   persist(next);
   cache = next;
+  try {
+    onChanged();
+  } catch {
+    console.error("[mail] member email change hook threw");
+  }
 }
 
 export function getMemberEmail(userId: string): MemberEmail | null {

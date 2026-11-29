@@ -1,7 +1,8 @@
 // Settings -> Office -> Access -> Email sign-in (task 3be8a01f part 3): the
 // office switch for the email field on the sign-in page. It turns on only
 // with mail set up, a configured Public URL and the owner's own confirmed
-// address; the server says which is missing. A change saves at once.
+// address; the server says which is missing. A second box (part 4) tells
+// owners about emails no member has. A change saves at once.
 // Server side: the emailSignIn.* routes.
 
 import { useEffect, useRef, useState } from "react";
@@ -25,6 +26,7 @@ function isEmailSignInWire(v: unknown): v is EmailSignInWire {
   return (
     typeof s.enabled === "boolean" &&
     typeof s.live === "boolean" &&
+    typeof s.notifyUnknown === "boolean" &&
     Array.isArray(s.blockers) &&
     s.blockers.every((b) => typeof b === "string" && b in BLOCKER_KEYS)
   );
@@ -54,16 +56,17 @@ export function EmailSignInCard() {
     };
   }, []);
 
-  async function toggle(enabled: boolean) {
+  // Saves one field; the other keeps its stored value.
+  async function save(
+    change: { enabled: boolean } | { notifyUnknown: boolean },
+  ) {
     setBusy(true);
     setError(null);
     try {
       const next = await apiFetch<EmailSignInWire>(
         "PUT",
         "/api/email-sign-in",
-        {
-          enabled,
-        },
+        change,
       );
       if (mounted.current && isEmailSignInWire(next)) setState(next);
     } catch (e) {
@@ -107,10 +110,27 @@ export function EmailSignInCard() {
           }}
           disabled={!loaded || busy || blocked}
           checked={!!state?.enabled}
-          onChange={(e) => void toggle(e.target.checked)}
+          onChange={(e) => void save({ enabled: e.target.checked })}
         />
         <span style={{ opacity: !loaded || blocked ? 0.5 : 1 }}>
           {t("settings.emailSignIn.enable")}
+        </span>
+      </label>
+      <label
+        style={{ display: "flex", gap: 6, marginTop: 6, fontSize: 12 }}
+        data-email-sign-in-notify=""
+      >
+        <input
+          type="checkbox"
+          ref={(box) => {
+            if (box) box.indeterminate = !loaded;
+          }}
+          disabled={!loaded || busy}
+          checked={!!state?.notifyUnknown}
+          onChange={(e) => void save({ notifyUnknown: e.target.checked })}
+        />
+        <span style={{ opacity: loaded ? 1 : 0.5 }}>
+          {t("settings.emailSignIn.notifyUnknown")}
         </span>
       </label>
       <p

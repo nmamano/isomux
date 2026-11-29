@@ -739,6 +739,8 @@ export const LEFT_BEHIND_ORDER: readonly {
   { unit: "web-push", kind: "push" },
   { unit: "ssh-authorized-keys", kind: "sshKeys" },
   { unit: "app-sessions", kind: null },
+  // A new key starts on the new box; nobody has to act on it.
+  { unit: "unknown-email-key", kind: null },
 ];
 
 /** The secret store's unit: an older old office leaves it out, and the

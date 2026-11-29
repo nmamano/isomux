@@ -1831,6 +1831,10 @@ export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
   // link the card's Re-enable button extends. Derived from the page key,
   // never stored.
   signInLinkRenewal?: { tokenPrefix: string };
+  // An unknown-email card (task 3be8a01f part 4): its buttons, derived from
+  // the page key. The address is not on any ask wire; an owner's browser
+  // reads it from GET /api/unknown-email-cards/:askId.
+  unknownEmailCard?: true;
 };
 
 // How an ask closed (task ff590b5e). The record of each closed ask is kept in

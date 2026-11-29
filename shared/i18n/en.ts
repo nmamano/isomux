@@ -1188,6 +1188,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.emailSignIn.hint":
     "Members type their email on the sign-in page and get a sign-in link by mail.",
   "settings.emailSignIn.enable": "Enable email sign-in",
+  "settings.emailSignIn.notifyUnknown": "Tell owners about unknown emails",
   "settings.emailSignIn.needsMail":
     "To turn it on, set up mail first (Settings → Office → Mail).",
   "settings.emailSignIn.needsPublicUrl":
@@ -1201,6 +1202,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.members.newEmailHint": "(optional)",
   "settings.members.newEmailShown": "Saved as {email}",
   "settings.members.newEmailInvalid": "Enter one email address.",
+  "settings.members.newEmailNotMailed":
+    "The sign-in email was not sent. {reason} Create a sign-in link above instead.",
   "settings.memberEmail.title": "Sign-in email",
   "settings.memberEmail.placeholder": "name@example.com",
   "settings.memberEmail.confirmSend": "Send confirmation to {email}?",
@@ -1242,6 +1245,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "mail.signIn.subject": "Sign in to {office}",
   "mail.signIn.body":
     "Open this link to sign in to {office} as {member}. It works once, for 15 minutes:\n{link}\n\nIf you did not ask for this, ignore this mail.",
+  "mail.invite.subject": "Sign in to {office}",
+  "mail.invite.body":
+    "You were added to {office}. Open this link to sign in as {member}. It works once, for 3 days:\n{link}\n\nIf you did not expect this mail, ignore it.",
   "settings.sessions.currentSession": "Current session",
   "settings.sessions.currentSessionHint":
     "Use Sign out at the bottom of the sidebar to end your current session.",
@@ -2407,6 +2413,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.fromOffice": "From {name}",
   "asks.renewLink.button": "Re-enable",
   "asks.renewLink.failed": "Could not re-enable the link.",
+  "asks.unknownEmail.address": "Address typed: {email}",
+  "asks.unknownEmail.create": "Create member",
   "asks.discuss": "Discuss in chat",
   "asks.copyId": "Copy ask ID",
   "asks.idCopied": "Copied!",

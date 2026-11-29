@@ -241,7 +241,10 @@ export type Selection =
   // An agent's settings (task 1f79f2e3): its doors open Settings on it.
   | { kind: "agent"; agentId: string; part?: AgentSettingsSection | null }
   // An owner creating a member: the member editor with no record behind it.
-  | { kind: "newMember"; part?: MemberPart | null }
+  // `email` (part 4): opened from an unknown-email card's Create member. The
+  // form starts with only this email filled in, and Create mails it a
+  // sign-in link.
+  | { kind: "newMember"; part?: MemberPart | null; email?: string }
   // The members removed in the last 30 days (task 321e7b8e), owners only.
   | { kind: "removedMembers" };
 
@@ -1213,6 +1216,7 @@ export function UserSettingsView({
         key="newMember"
         user={newMemberDraft}
         creating
+        cardEmail={selection.email}
         isMobile={isMobile}
         part={selection.part}
         onPart={selectPart}
@@ -1641,6 +1645,9 @@ type UserEditPanelProps = {
   onDeleted?: () => void;
   // `part`: open this part of the new member instead of the current one.
   onCreated?: (id: string, part?: MemberPart) => void;
+  // Create mode from an unknown-email card (task 3be8a01f part 4): the email
+  // field starts with this address, and Create mails it a sign-in link.
+  cardEmail?: string;
   // Parent (UserSettingsView) calls `closeRef.current(after?)` when it wants
   // to navigate away from the currently-edited user (switch selection, close
   // the page, ESC, mobile back). The panel decides whether to gate on a
@@ -1669,6 +1676,7 @@ function UserEditPanel({
   onRenamed,
   onDeleted,
   onCreated,
+  cardEmail,
   closeRef,
   part,
   onPart,
@@ -1701,7 +1709,7 @@ function UserEditPanel({
   const editorRooms = ordinaryRooms(allRooms.length > 0 ? allRooms : rooms);
   const [name, setName] = useState(user.name);
   // New member form only: the sign-in email (task 3be8a01f).
-  const [newEmail, setNewEmail] = useState("");
+  const [newEmail, setNewEmail] = useState(cardEmail ?? "");
   const [notifSetting, setNotifSetting] = useState<NotifRoomsSetting>(
     user.notifRooms,
   );
@@ -2302,12 +2310,36 @@ function UserEditPanel({
           );
         } catch (err) {
           setMemberEmailNotice(r.user.name, {
+            kind: "unsaved",
             email,
             error:
               err instanceof ApiError ? err.message : t("common.saveFailed"),
           });
           onCreated?.(r.user.id, "signIn");
           return;
+        }
+        // From an unknown-email card (part 4): mail the address a sign-in
+        // link. If that is refused, the member and the email stay: their
+        // Sign-in part opens with the reason, above the sign-in link button.
+        if (cardEmail) {
+          try {
+            await apiFetch(
+              "POST",
+              `/api/users/${encodeURIComponent(r.user.name)}/email/sign-in-link`,
+            );
+          } catch (err) {
+            setMemberEmailNotice(r.user.name, {
+              kind: "notMailed",
+              error: t("settings.members.newEmailNotMailed", {
+                reason:
+                  err instanceof ApiError
+                    ? err.message
+                    : t("common.saveFailed"),
+              }),
+            });
+            onCreated?.(r.user.id, "signIn");
+            return;
+          }
         }
       }
       onCreated?.(r.user.id);

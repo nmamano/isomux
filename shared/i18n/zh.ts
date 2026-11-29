@@ -1072,6 +1072,7 @@ export const zh: Catalog = {
   "settings.emailSignIn.hint":
     "成员在登录页输入邮箱，就会收到一封带登录链接的邮件。",
   "settings.emailSignIn.enable": "启用邮箱登录",
+  "settings.emailSignIn.notifyUnknown": "有未知邮箱时通知所有者",
   "settings.emailSignIn.needsMail":
     "要开启，请先设置邮件（设置 → 办公室 → 邮件）。",
   "settings.emailSignIn.needsPublicUrl":
@@ -1084,6 +1085,8 @@ export const zh: Catalog = {
   "settings.members.newEmailHint": "（可选）",
   "settings.members.newEmailShown": "将保存为 {email}",
   "settings.members.newEmailInvalid": "请输入一个邮箱地址。",
+  "settings.members.newEmailNotMailed":
+    "登录邮件未发送。{reason} 请在上方创建登录链接。",
   "settings.memberEmail.title": "登录邮箱",
   "settings.memberEmail.placeholder": "name@example.com",
   "settings.memberEmail.confirmSend": "发送确认邮件到 {email}？",
@@ -1124,6 +1127,9 @@ export const zh: Catalog = {
   "mail.signIn.subject": "登录 {office}",
   "mail.signIn.body":
     "打开此链接，以 {member} 的身份登录 {office}。链接只能使用一次，15 分钟内有效：\n{link}\n\n如果这不是你本人的请求，请忽略此邮件。",
+  "mail.invite.subject": "登录 {office}",
+  "mail.invite.body":
+    "你已被添加到 {office}。打开此链接，以 {member} 的身份登录。链接只能使用一次，3 天内有效：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
   "settings.sessions.currentSession": "当前会话",
   "settings.sessions.currentSessionHint":
     "使用侧栏底部的「退出登录」结束当前会话。",
@@ -2176,6 +2182,8 @@ export const zh: Catalog = {
   "asks.fromOffice": "来自 {name}",
   "asks.renewLink.button": "重新启用",
   "asks.renewLink.failed": "无法重新启用该链接。",
+  "asks.unknownEmail.address": "输入的邮箱：{email}",
+  "asks.unknownEmail.create": "创建成员",
   "asks.discuss": "在聊天中讨论",
   "asks.copyId": "复制请示 ID",
   "asks.idCopied": "已复制！",

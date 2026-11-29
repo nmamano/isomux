@@ -1,4 +1,5 @@
-// The office switch for email sign-in (task 3be8a01f part 3), in
+// The office switch for email sign-in (task 3be8a01f part 3), and whether
+// owners hear about unknown emails (part 4, absent = on), in
 // ~/.isomux/mail/sign-in.json (mode 0600): in backups and office moves, as a
 // live setting (office-config.json is read once at boot). Off by default.
 //
@@ -18,6 +19,8 @@ export const EMAIL_SIGN_IN_FILE = join(MAIL_DIR, "sign-in.json");
 
 export interface EmailSignInSettings {
   enabled: boolean;
+  // Tell owners about unknown emails (part 4): absent = on.
+  notifyUnknown: boolean;
 }
 
 // Why the switch cannot turn on now, in the order the UI shows them.
@@ -26,30 +29,40 @@ export type EmailSignInBlocker =
 
 // Read from disk each time: a small file, and no cache to go stale.
 export function loadEmailSignIn(): EmailSignInSettings {
-  if (!existsSync(EMAIL_SIGN_IN_FILE)) return { enabled: false };
+  if (!existsSync(EMAIL_SIGN_IN_FILE))
+    return { enabled: false, notifyUnknown: true };
   try {
     const parsed: unknown = JSON.parse(
       readFileSync(EMAIL_SIGN_IN_FILE, "utf8"),
     );
-    const enabled =
-      !!parsed &&
-      typeof parsed === "object" &&
-      (parsed as Record<string, unknown>).enabled === true;
-    return { enabled };
+    const obj =
+      parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>)
+        : {};
+    return {
+      enabled: obj.enabled === true,
+      notifyUnknown: obj.notifyUnknown !== false,
+    };
   } catch {
     console.error(
       "[mail] could not read mail/sign-in.json; email sign-in is off",
     );
-    return { enabled: false };
+    return { enabled: false, notifyUnknown: true };
   }
 }
 
-// Writes the switch. The caller checked the preconditions for a turn-on.
-export function saveEmailSignIn(enabled: boolean): void {
+// Writes the settings; a field left out keeps its stored value. The caller
+// checked the preconditions for a turn-on.
+export function saveEmailSignIn(change: Partial<EmailSignInSettings>): void {
+  const next = { ...loadEmailSignIn(), ...change };
   ensureMailDir();
   atomicWriteFileSync(
     EMAIL_SIGN_IN_FILE,
-    JSON.stringify({ enabled }, null, 2),
+    JSON.stringify(
+      { enabled: next.enabled, notifyUnknown: next.notifyUnknown },
+      null,
+      2,
+    ),
     0o600,
   );
 }

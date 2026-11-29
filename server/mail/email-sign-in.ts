@@ -3,8 +3,8 @@
 // from the queue after the answer (email-sign-in-queue.ts).
 //
 // The wall matches a confirmed address of any member, and an unconfirmed
-// address of a member who never signed in. Anything else is dropped quietly
-// (part 4 adds the owners' card for an unknown address).
+// address of a member who never signed in. An address no member holds goes
+// to the owners' card (unknown-email.ts); anything else is dropped quietly.
 
 import type { AskStore } from "../asks.ts";
 import type { UserRecord } from "../../shared/types.ts";
@@ -19,6 +19,7 @@ import { sendMail } from "./mail-send.ts";
 import { emailSignInLive } from "./email-sign-in-settings.ts";
 import { officeDayCap, takeOfficeDayMail } from "./email-sign-in-limits.ts";
 import { MAIL_OFFICE } from "./mail-failure-page.ts";
+import { noteUnknownEmail } from "./unknown-email.ts";
 
 export const EMAIL_LINK_TTL_MS = 15 * 60 * 1000;
 
@@ -45,7 +46,12 @@ export async function runEmailSignInJob(
 ): Promise<void> {
   if (!stillCurrent() || !emailSignInLive()) return;
   const userId = findMemberByEmail(email);
-  const member = userId ? getUserById(userId) : undefined;
+  // No member holds the address, confirmed or not: the owners' card (part 4).
+  if (userId === null) {
+    noteUnknownEmail(email, stillCurrent);
+    return;
+  }
+  const member = getUserById(userId);
   if (!member || !matchable(member)) return;
   const taken = takeOfficeDayMail(matchableMemberCount());
   if (!taken.ok) {

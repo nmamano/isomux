@@ -7,7 +7,7 @@ import { loadMailSettings, type MailSettings } from "./mail-settings.ts";
 import { translatorForLanguage } from "../i18n.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 
-export type MailKind = "confirm" | "notice" | "test" | "signIn";
+export type MailKind = "confirm" | "notice" | "test" | "signIn" | "invite";
 
 export interface MailVars {
   memberName: string;
@@ -73,6 +73,7 @@ const MAIL_KEYS = {
   notice: { subject: "mail.notice.subject", body: "mail.notice.body" },
   test: { subject: "mail.test.subject", body: "mail.test.body" },
   signIn: { subject: "mail.signIn.subject", body: "mail.signIn.body" },
+  invite: { subject: "mail.invite.subject", body: "mail.invite.body" },
 } as const;
 
 function render(

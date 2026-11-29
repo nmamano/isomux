@@ -644,6 +644,7 @@ export function peekInvite(rawToken: string):
   if (target === "gone") return { error: "not_found" };
   const confirm = invite.kind === "confirm" ? confirmAddressOf(invite) : null;
   if (invite.kind === "confirm" && !confirm) return { error: "not_found" };
+  if (!addressStillHeld(invite)) return { error: "not_found" };
   if (invite.kind === "email" && !emailLinkUsable(invite, target))
     return { error: "not_found" };
   return {
@@ -897,6 +898,7 @@ export async function acceptInvite(
 
     const target = inviteTarget(invite);
     if (target === "gone") return { ok: false, error: "not_found" };
+    if (!addressStillHeld(invite)) return { ok: false, error: "not_found" };
     if (invite.kind === "email" && !emailLinkUsable(invite, target))
       return { ok: false, error: "not_found" };
     // The accept page asks for a language on a legacy new-member invite and
@@ -943,13 +945,14 @@ export async function acceptInvite(
     let userRollback: (() => void) | null = null;
     if (target) {
       userRecord = target;
-      // A wall link confirms a never-signed-in member's address, before the
-      // first sign-in mark clears. If the confirm cannot be saved, the member
-      // still signs in (they opened the mail) and the mark stays, so the wall
-      // still matches the address and they can try again; the language they
-      // chose is stored either way.
+      // A link bound to an address (a wall link, or an owner link mailed
+      // from Create member) confirms a never-signed-in member's address,
+      // before the first sign-in mark clears. If the confirm cannot be
+      // saved, the member still signs in (they opened the mail) and the mark
+      // stays, so the wall still matches the address and they can try again;
+      // the language they chose is stored either way.
       let keepFirstSignIn = false;
-      if (invite.kind === "email" && target.pendingSignIn) {
+      if (invite.addressHash && target.pendingSignIn) {
         try {
           keepFirstSignIn = !confirmMemberEmail(
             target.id,
@@ -1130,6 +1133,12 @@ function emailLinkUsable(
   return !!current && (current.confirmedAt !== null || !!target.pendingSignIn);
 }
 
+// A row bound to an address (it carries an address hash) works only while
+// its member still holds that address. A row with no hash is bound to none.
+function addressStillHeld(invite: StoredInvite): boolean {
+  return !invite.addressHash || confirmAddressOf(invite) !== null;
+}
+
 function confirmAddressOf(invite: StoredInvite): { address: string } | null {
   if (!invite.userId || !invite.addressHash) return null;
   const current = getMemberEmail(invite.userId);
@@ -1138,18 +1147,17 @@ function confirmAddressOf(invite: StoredInvite): { address: string } | null {
   return { address: current.email };
 }
 
-// Remove the member's unused rows of these kinds (a change or removal of
-// their email kills its confirm and email links). Returns how many went.
-export async function revokeInvitesOfKinds(
+// Remove the member's unused rows that carry an address hash, of any kind
+// (confirm, email, and an owner link mailed from Create member): a change or
+// removal of the member's email kills them. Returns how many went.
+export async function revokeAddressBoundInvites(
   userId: string,
-  kinds: readonly InviteKind[],
 ): Promise<number> {
   return mutate(() => {
     ensureLoaded();
     const keys: string[] = [];
     for (const [k, v] of invites!)
-      if (!v.consumed && v.userId === userId && kinds.includes(v.kind))
-        keys.push(k);
+      if (!v.consumed && v.userId === userId && v.addressHash) keys.push(k);
     if (keys.length > 0) removeInvites(keys);
     return keys.length;
   });
@@ -1355,6 +1363,8 @@ function extendRefusal(v: StoredInvite): "replaced" | "not_extendable" | null {
   if (v.consumed || v.bootstrap || v.newUser) return "not_extendable";
   if (v.expiresAt - v.createdAt < INVITE_TTL_MS) return "not_extendable";
   if (!getUserById(v.userId)) return "not_extendable";
+  // Extending would bring back a link that no longer works.
+  if (!addressStillHeld(v)) return "not_extendable";
   for (const other of invites!.values())
     if (
       other !== v &&

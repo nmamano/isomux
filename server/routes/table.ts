@@ -254,6 +254,8 @@ import type {
   MemberEmailRes,
   MemberEmailReq,
   MemberEmailSetRes,
+  MemberSignInLinkRes,
+  UnknownEmailCardRes,
   MailSettingsWire,
   MailSettingsReq,
   MailTestRes,
@@ -2898,6 +2900,27 @@ export const API_ROUTES: readonly RouteDef[] = [
     path: "/api/users/:username/email",
     auth: cap("invite:manage", officeOwner),
     emits: ["invites_list"],
+  }),
+  // Part 4: mail a member who never signed in a 3-day sign-in link, to their
+  // address (Create member from an unknown-email card). invite:manage, as
+  // minting a sign-in link.
+  defineRoute<void, MemberSignInLinkRes>({
+    opId: "memberEmail.sendSignInLink",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/email/sign-in-link",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
+  }),
+  // Part 4: the address of an unknown-email card, for an owner the card is
+  // for. invite:manage: no agent, app or API token reads it, and no ask wire
+  // carries it.
+  defineRoute<void, UnknownEmailCardRes>({
+    opId: "unknownEmailCards.get",
+    method: "GET",
+    path: "/api/unknown-email-cards/:askId",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
   }),
   defineRoute<void, NoContent>({
     opId: "memberEmail.remove",

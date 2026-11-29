@@ -498,6 +498,8 @@ export const REACH_TABLE: Readonly<Record<string, ReachRule>> = {
       "invites.extend",
       "memberEmail.set",
       "memberEmail.remove",
+      "memberEmail.sendSignInLink",
+      "unknownEmailCards.get",
       "mailSettings.get",
       "mailSettings.set",
       "mailSettings.remove",

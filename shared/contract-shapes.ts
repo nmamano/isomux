@@ -2812,7 +2812,23 @@ export interface EmailSignInWire {
   live: boolean;
   // What stops the caller from turning it on now (empty: nothing).
   blockers: EmailSignInBlockerWire[];
+  // Tell owners about unknown emails (part 4).
+  notifyUnknown: boolean;
 }
+// Each field is optional; a field left out keeps its stored value.
 export interface EmailSignInReq {
-  enabled: boolean;
+  enabled?: boolean;
+  notifyUnknown?: boolean;
+}
+// POST /api/users/:username/email/sign-in-link (part 4) - an office owner
+// mails a member who never signed in a 3-day sign-in link, to the member's
+// address. No body.
+export interface MemberSignInLinkRes {
+  sentTo: string;
+}
+// GET /api/unknown-email-cards/:askId (part 4) - the address of an
+// unknown-email card, for an owner the card is for. Human only: no ask wire
+// carries it.
+export interface UnknownEmailCardRes {
+  address: string;
 }

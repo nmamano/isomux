@@ -26,23 +26,15 @@
 // replaced by a capture, the limits clock injected. Zero LLM.
 
 import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync, existsSync } from "fs";
-import { join } from "path";
-import { startTestServer, type TestServer } from "./harness.ts";
-import type { SeededIdentity } from "./harness.ts";
+import { chmodSync } from "fs";
+import type { TestServer } from "./harness.ts";
 import {
-  buildPublicOrigin,
   listActiveSessionsForUserId,
-  listInvites,
   mintInvite,
   peekInvite,
   INVITE_TTL_MS,
   SELF_INVITE_TTL_MS,
 } from "../auth.ts";
-import {
-  setMailTransportForTest,
-  type OutgoingMail,
-} from "../mail/mail-send.ts";
 import {
   getMemberEmail,
   setMemberEmail,
@@ -62,153 +54,31 @@ import {
 import { officeDayCap } from "../mail/email-sign-in-limits.ts";
 import { getUserByName } from "../users.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
+import {
+  sent,
+  MIN,
+  resetEmailFixture,
+  capture,
+  api,
+  code,
+  setEmail,
+  setSwitch,
+  readSwitch,
+  tokenOf,
+  mailsTo,
+  isLive,
+  acceptForm,
+  postWall,
+  wallAndWait,
+  wallPage,
+  hasEmailForm,
+  office,
+  confirmedMember,
+  pendingMember,
+  emailRowsOf,
+} from "./email-sign-in-fixture.ts";
 
-const ORIGIN = "https://office.example.test";
-const MIN = 60_000;
-
-let server: TestServer | null = null;
-let sent: OutgoingMail[] = [];
-
-afterEach(async () => {
-  try {
-    setMailTransportForTest(null);
-    _testSetEmailLinkClock(null);
-    setOnEmailSignInCap(() => {});
-  } catch {
-    // Stubs: nothing to undo.
-  }
-  setSystemTime();
-  try {
-    chmodSync(MAIL_DIR, 0o700);
-  } catch {
-    // No mail dir in this case.
-  }
-  sent = [];
-  await server?.stop();
-  server = null;
-});
-
-function capture() {
-  setMailTransportForTest(async (mail) => {
-    sent.push(mail);
-  });
-}
-
-async function api(
-  srv: TestServer,
-  path: string,
-  init: { method?: string; session?: string; body?: unknown } = {},
-): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await srv.http(path, {
-    method: init.method ?? "GET",
-    rawSessionId: init.session,
-    headers:
-      init.body !== undefined ? { "Content-Type": "application/json" } : {},
-    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-  });
-  const text = await res.text();
-  let body: Record<string, unknown> = {};
-  try {
-    body = text ? JSON.parse(text) : {};
-  } catch {
-    body = { text };
-  }
-  return { status: res.status, body };
-}
-
-function code(r: { body: Record<string, unknown> }): unknown {
-  return (r.body.error as { code?: unknown } | undefined)?.code;
-}
-
-function setEmail(
-  srv: TestServer,
-  owner: SeededIdentity,
-  name: string,
-  email: string,
-) {
-  return api(srv, `/api/users/${encodeURIComponent(name)}/email`, {
-    method: "PUT",
-    session: owner.rawSessionId,
-    body: { email },
-  });
-}
-
-function setSwitch(srv: TestServer, owner: SeededIdentity, enabled: boolean) {
-  return api(srv, "/api/email-sign-in", {
-    method: "PUT",
-    session: owner.rawSessionId,
-    body: { enabled },
-  });
-}
-
-function readSwitch(srv: TestServer, owner: SeededIdentity) {
-  return api(srv, "/api/email-sign-in", { session: owner.rawSessionId });
-}
-
-function tokenOf(mail: OutgoingMail): string {
-  const link = mail.vars.link ?? "";
-  expect(link.startsWith(`${ORIGIN}/i/`)).toBe(true);
-  expect(mail.text).toContain(link);
-  return link.slice(`${ORIGIN}/i/`.length);
-}
-
-function mailsTo(to: string, kind?: OutgoingMail["kind"]): OutgoingMail[] {
-  return sent.filter((m) => m.to === to && (!kind || m.kind === kind));
-}
-
-function isLive(token: string): boolean {
-  return !("error" in peekInvite(token));
-}
-
-async function acceptForm(
-  srv: TestServer,
-  token: string,
-  session?: string,
-  fields: Record<string, string> = {},
-) {
-  return srv.http("/auth/accept", {
-    method: "POST",
-    rawSessionId: session,
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ token, ...fields }).toString(),
-    redirect: "manual",
-  });
-}
-
-// POST /auth/email-link as the wall's form does.
-function postWall(
-  srv: TestServer,
-  email: string,
-  opts: { headers?: Record<string, string>; session?: string } = {},
-) {
-  return srv.http("/auth/email-link", {
-    method: "POST",
-    rawSessionId: opts.session,
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      ...opts.headers,
-    },
-    body: new URLSearchParams({ email }).toString(),
-    redirect: "manual",
-  });
-}
-
-async function wallAndWait(
-  srv: TestServer,
-  email: string,
-  opts: { headers?: Record<string, string>; session?: string } = {},
-) {
-  const res = await postWall(srv, email, opts);
-  await res.arrayBuffer();
-  await _testEmailSignInIdle();
-  return res;
-}
-
-async function wallPage(srv: TestServer): Promise<string> {
-  const res = await srv.http("/agents", { headers: { Accept: "text/html" } });
-  expect(res.status).toBe(401);
-  return res.text();
-}
+afterEach(resetEmailFixture);
 
 const en = translatorFor("en").t;
 
@@ -243,121 +113,6 @@ async function expectEmailLinkError(
   expect(html).toContain(`- ${en("preAuth.login.title")}</title>`);
   expect(html).not.toContain(en("preAuth.inviteError.heading"));
   expect(html).not.toContain('action="/auth/invite-renewal"');
-}
-
-const hasEmailForm = (html: string) =>
-  /<form[^>]*action="\/auth\/email-link"/.test(html) &&
-  /<input[^>]*name="email"/.test(html);
-
-// Owner Morgan with a confirmed address, mail set up, a configured Public
-// URL, and (unless off) the switch on. trustedProxy lands in
-// office-config.json before the restart that reads it.
-async function office(
-  opts: {
-    switchOn?: boolean;
-    publicUrl?: boolean;
-    mail?: boolean;
-    trustedProxy?: string;
-  } = {},
-): Promise<{ srv: TestServer; owner: SeededIdentity }> {
-  let srv = (server = await startTestServer());
-  const owner = await srv.seedOwner("Morgan");
-  if (opts.publicUrl !== false) {
-    const r = await api(srv, "/api/office/access", {
-      method: "PUT",
-      session: owner.rawSessionId,
-      body: { externalAccess: true, publicOrigin: ORIGIN },
-    });
-    if (r.status !== 200) throw new Error(`access PUT: ${r.status}`);
-    if (opts.trustedProxy) {
-      const file = join(srv.stateRoot, "office-config.json");
-      const cfg = existsSync(file)
-        ? JSON.parse(readFileSync(file, "utf8"))
-        : {};
-      writeFileSync(
-        file,
-        JSON.stringify({ ...cfg, trustedProxy: opts.trustedProxy }),
-      );
-    }
-    srv = server = await srv.restart();
-    if (buildPublicOrigin().origin !== ORIGIN)
-      throw new Error("public origin not set");
-  }
-  capture();
-  if (opts.mail !== false) {
-    const m = await api(srv, "/api/mail-settings", {
-      method: "PUT",
-      session: owner.rawSessionId,
-      body: {
-        host: "127.0.0.1",
-        port: 2525,
-        tls: "none",
-        user: "office@example.com",
-        password: "pw-SECRET-7f3a91",
-        from: "office@example.com",
-      },
-    });
-    if (m.status !== 200) throw new Error(`mail PUT: ${m.status}`);
-  }
-  if (opts.mail !== false && opts.publicUrl !== false) {
-    await setEmail(srv, owner, "Morgan", "morgan@example.com");
-    const confirm = mailsTo("morgan@example.com", "confirm")[0];
-    if (!confirm) throw new Error("no confirm mail for the owner");
-    await acceptForm(srv, tokenOf(confirm), owner.rawSessionId);
-    if (getMemberEmail(getUserByName("Morgan")!.id)?.confirmedAt == null)
-      throw new Error("owner address not confirmed");
-  }
-  if (
-    opts.switchOn !== false &&
-    opts.mail !== false &&
-    opts.publicUrl !== false
-  ) {
-    const s = await setSwitch(srv, owner, true);
-    if (s.status !== 200) throw new Error(`switch PUT: ${s.status}`);
-  }
-  sent = [];
-  return { srv, owner };
-}
-
-// A member who signed in before, with a confirmed address.
-async function confirmedMember(
-  srv: TestServer,
-  owner: SeededIdentity,
-  name: string,
-  email: string,
-): Promise<{ id: string; session: string }> {
-  const m = await srv.seedMember(name);
-  await setEmail(srv, owner, name, email);
-  await acceptForm(srv, tokenOf(mailsTo(email, "confirm")[0]), m.rawSessionId);
-  const id = getUserByName(name)!.id;
-  if (getMemberEmail(id)?.confirmedAt == null)
-    throw new Error(`${name} not confirmed`);
-  sent = [];
-  return { id, session: m.rawSessionId };
-}
-
-// A member who never signed in, with an (unconfirmed) address.
-async function pendingMember(
-  srv: TestServer,
-  owner: SeededIdentity,
-  name: string,
-  email: string,
-): Promise<string> {
-  const r = await api(srv, "/api/users", {
-    method: "POST",
-    session: owner.rawSessionId,
-    body: { name, role: "member" },
-  });
-  if (r.status >= 300) throw new Error(`create ${name}: ${r.status}`);
-  const id = getUserByName(name)!.id;
-  if (!getUserByName(name)?.pendingSignIn) throw new Error("not pending");
-  const s = await setEmail(srv, owner, name, email);
-  if (s.status !== 200) throw new Error(`email ${name}: ${s.status}`);
-  return id;
-}
-
-function emailRowsOf(name: string) {
-  return listInvites().filter((i) => i.username === name && i.kind === "email");
 }
 
 describe("email sign-in: the office switch", () => {
@@ -668,7 +423,7 @@ describe("email sign-in: which addresses match", () => {
     const { srv, owner } = await office();
     await srv.seedMember("Pia");
     await setEmail(srv, owner, "Pia", "pia@example.com"); // confirm not clicked
-    sent = [];
+    sent.length = 0;
     await wallAndWait(srv, "pia@example.com");
     expect(sent).toEqual([]);
     expect(emailRowsOf("Pia")).toEqual([]);

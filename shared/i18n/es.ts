@@ -1206,6 +1206,8 @@ Cosas que puedes hacer por él:
   "settings.emailSignIn.hint":
     "Los miembros escriben su correo en la página de inicio de sesión y reciben un enlace por correo.",
   "settings.emailSignIn.enable": "Habilitar el inicio de sesión por correo",
+  "settings.emailSignIn.notifyUnknown":
+    "Avisar a los propietarios de correos desconocidos",
   "settings.emailSignIn.needsMail":
     "Para activarlo, primero configura el correo (Ajustes → Oficina → Correo).",
   "settings.emailSignIn.needsPublicUrl":
@@ -1219,6 +1221,8 @@ Cosas que puedes hacer por él:
   "settings.members.newEmailHint": "(opcional)",
   "settings.members.newEmailShown": "Se guardará como {email}",
   "settings.members.newEmailInvalid": "Escribe una sola dirección de correo.",
+  "settings.members.newEmailNotMailed":
+    "No se envió el correo de inicio de sesión. {reason} Crea un enlace de inicio de sesión arriba.",
   "settings.memberEmail.title": "Correo de inicio de sesión",
   "settings.memberEmail.placeholder": "nombre@example.com",
   "settings.memberEmail.confirmSend": "¿Enviar la confirmación a {email}?",
@@ -1263,6 +1267,9 @@ Cosas que puedes hacer por él:
   "mail.signIn.subject": "Inicia sesión en {office}",
   "mail.signIn.body":
     "Abre este enlace para iniciar sesión en {office} como {member}. Funciona una vez, durante 15 minutos:\n{link}\n\nSi no lo pediste, ignora este correo.",
+  "mail.invite.subject": "Inicia sesión en {office}",
+  "mail.invite.body":
+    "Te añadieron a {office}. Abre este enlace para iniciar sesión como {member}. Funciona una vez, durante 3 días:\n{link}\n\nSi no esperabas este correo, ignóralo.",
   "settings.sessions.currentSession": "Sesión actual",
   "settings.sessions.currentSessionHint":
     "Usa Cerrar sesión al final de la barra lateral para terminar tu sesión actual.",
@@ -2459,6 +2466,8 @@ Cosas que puedes hacer por él:
   "asks.fromOffice": "De {name}",
   "asks.renewLink.button": "Volver a activar",
   "asks.renewLink.failed": "No se ha podido volver a activar el enlace.",
+  "asks.unknownEmail.address": "Dirección escrita: {email}",
+  "asks.unknownEmail.create": "Crear miembro",
   "asks.discuss": "Comentar en el chat",
   "asks.copyId": "Copiar el ID de la petición",
   "asks.idCopied": "¡Copiado!",

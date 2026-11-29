@@ -1203,6 +1203,8 @@ Coses que pots fer per ell:
   "settings.emailSignIn.hint":
     "Els membres escriuen el seu correu a la pàgina d'inici de sessió i reben un enllaç per correu.",
   "settings.emailSignIn.enable": "Habilita l'inici de sessió per correu",
+  "settings.emailSignIn.notifyUnknown":
+    "Avisa els propietaris dels correus desconeguts",
   "settings.emailSignIn.needsMail":
     "Per activar-lo, primer configura el correu (Configuració → Oficina → Correu).",
   "settings.emailSignIn.needsPublicUrl":
@@ -1216,6 +1218,8 @@ Coses que pots fer per ell:
   "settings.members.newEmailHint": "(opcional)",
   "settings.members.newEmailShown": "Es desarà com a {email}",
   "settings.members.newEmailInvalid": "Escriu una sola adreça de correu.",
+  "settings.members.newEmailNotMailed":
+    "No s'ha enviat el correu d'inici de sessió. {reason} Crea un enllaç d'inici de sessió a dalt.",
   "settings.memberEmail.title": "Correu d'inici de sessió",
   "settings.memberEmail.placeholder": "nom@example.com",
   "settings.memberEmail.confirmSend": "Enviar la confirmació a {email}?",
@@ -1260,6 +1264,9 @@ Coses que pots fer per ell:
   "mail.signIn.subject": "Inicia la sessió a {office}",
   "mail.signIn.body":
     "Obre aquest enllaç per iniciar la sessió a {office} com a {member}. Funciona una vegada, durant 15 minuts:\n{link}\n\nSi no ho has demanat, ignora aquest correu.",
+  "mail.invite.subject": "Inicia la sessió a {office}",
+  "mail.invite.body":
+    "T'han afegit a {office}. Obre aquest enllaç per iniciar la sessió com a {member}. Funciona una vegada, durant 3 dies:\n{link}\n\nSi no esperaves aquest correu, ignora'l.",
   "settings.sessions.currentSession": "Sessió actual",
   "settings.sessions.currentSessionHint":
     "Fes servir Tanca la sessió al final de la barra lateral per acabar la teva sessió actual.",
@@ -2466,6 +2473,8 @@ Coses que pots fer per ell:
   "asks.fromOffice": "De {name}",
   "asks.renewLink.button": "Torna a activar",
   "asks.renewLink.failed": "No s'ha pogut tornar a activar l'enllaç.",
+  "asks.unknownEmail.address": "Adreça escrita: {email}",
+  "asks.unknownEmail.create": "Crea el membre",
   "asks.discuss": "Comenta-ho al xat",
   "asks.copyId": "Copia l'ID de la petició",
   "asks.idCopied": "Copiat!",

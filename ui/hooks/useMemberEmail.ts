@@ -83,16 +83,17 @@ export function useMemberEmail(
     live.current = path;
     // The New member form created this member but could not save the email
     // (task 3be8a01f part 3): the field opens with the typed address, unsaved,
-    // and the reason under it.
+    // and the reason under it. Or it saved the email but the sign-in mail was
+    // refused (part 4): the saved address and the reason.
     const notice = takeMemberEmailNotice(username);
     apiFetch<MemberEmailRes>("GET", path)
       .then((res) => {
         if (live.current !== path) return;
-        take(res, !notice);
-        if (notice) {
-          setDraft(notice.email);
-          setStatus({ ok: false, text: notice.error });
-        }
+        const unsaved = notice?.kind === "unsaved" ? notice : null;
+        take(res, !unsaved);
+        if (unsaved) setDraft(unsaved.email);
+        // Saved, but the sign-in mail was refused (part 4): the reason only.
+        if (notice) setStatus({ ok: false, text: notice.error });
       })
       .catch(() => {
         if (live.current === path) setLoadFailed(true);

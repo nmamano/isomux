@@ -22,6 +22,7 @@ import { readFileSync, renameSync } from "fs";
 import { isAbsolute } from "path";
 import { atomicWriteFileSync } from "./persistence.ts";
 import { renewalPrefixOf } from "./sign-in-link-key.ts";
+import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { errMessage } from "../shared/errors.ts";
 import {
   tokenRooms,
@@ -1661,6 +1662,9 @@ export function askMemberWire(
       : {}),
     ...(renewal !== null
       ? { signInLinkRenewal: { tokenPrefix: renewal } }
+      : {}),
+    ...(unknownEmailCardKeyOf({ office: entry.office, page }) !== null
+      ? { unknownEmailCard: true as const }
       : {}),
   };
 }
