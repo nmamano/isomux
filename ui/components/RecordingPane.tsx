@@ -9,6 +9,7 @@ import { apiFetch, ApiError } from "../api.ts";
 import { useAppState } from "../store.tsx";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
 import { useI18n } from "../i18n.tsx";
+import { SavedMarkRow, useSavedMark } from "./SavedMark.tsx";
 import {
   setRecording,
   setRecordingOptions,
@@ -114,14 +115,11 @@ export function RecordingPane({
         <p style={{ ...hint, marginTop: 4 }}>{t("recording.intro")}</p>
 
         <div style={cardStyle}>
-          <label style={checkLabel}>
-            <input
-              type="checkbox"
-              checked={on}
-              onChange={(e) => setRecording(e.target.checked)}
-            />
-            {t("recording.switch")}
-          </label>
+          <InstantCheck
+            checked={on}
+            onChange={setRecording}
+            label={t("recording.switch")}
+          />
           <p style={{ ...dialogHint, margin: "6px 0 0" }}>
             {t("recording.switchHint")}
           </p>
@@ -132,16 +130,11 @@ export function RecordingPane({
             ] as const
           ).map(([key, label, optionHint]) => (
             <div key={key} style={{ marginTop: 12 }}>
-              <label style={checkLabel}>
-                <input
-                  type="checkbox"
-                  checked={options[key]}
-                  onChange={(e) =>
-                    setRecordingOptions({ [key]: e.target.checked })
-                  }
-                />
-                {t(label)}
-              </label>
+              <InstantCheck
+                checked={options[key]}
+                onChange={(value) => setRecordingOptions({ [key]: value })}
+                label={t(label)}
+              />
               <p style={{ ...dialogHint, margin: "6px 0 0" }}>
                 {t(optionHint)}
               </p>
@@ -245,6 +238,34 @@ function problemText(
     case "too_long":
       return t("recording.problem.tooLong", { max: MAX_RECORDING_WORD_CHARS });
   }
+}
+
+// A checkbox that applies at once in this browser, with its Saved mark.
+function InstantCheck({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+}) {
+  const mark = useSavedMark();
+  return (
+    <SavedMarkRow state={mark.state}>
+      <label style={checkLabel}>
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => {
+            onChange(e.target.checked);
+            mark.saved();
+          }}
+        />
+        {label}
+      </label>
+    </SavedMarkRow>
+  );
 }
 
 const checkLabel = {

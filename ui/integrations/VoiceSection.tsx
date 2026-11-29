@@ -4,7 +4,7 @@
 // another member's card (an owner, task 7a3b4114) it reads and saves that
 // member's choices on their route.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
@@ -25,7 +25,12 @@ import {
   type VoiceStatusRes,
 } from "../../shared/voice.ts";
 import { Data } from "../components/Data.tsx";
-import { errorText, hintText, input } from "./kit.tsx";
+import {
+  SavedMark,
+  useSavedMark,
+  type SavedMarkState,
+} from "../components/SavedMark.tsx";
+import { hintText, input } from "./kit.tsx";
 import { basePath, isGone, type Target } from "./target.ts";
 
 type UsableKey =
@@ -73,7 +78,16 @@ export function VoiceSection({
   // A change shows at once; the self record catches up over the socket.
   const [pending, setPending] = useState<Partial<Prefs>>({});
   const prefs = { ...saved, ...pending };
-  const [saveFailed, setSaveFailed] = useState(false);
+  // Each row's mark shows the result of that row's latest write.
+  const micMark = useSavedMark();
+  const readAloudMark = useSavedMark();
+  // Writes are not serialized: a result that settles after a later write
+  // must not undo it. Numbered per row (the mark) and per key (the choice).
+  const writes = useRef<{
+    count: number;
+    row: Record<"mic" | "readAloud", number>;
+    key: Partial<Record<keyof Prefs, number>>;
+  }>({ count: 0, row: { mic: 0, readAloud: 0 }, key: {} });
   // When the self record changes (this save landing, or a change from
   // another device), the keys it changed leave pending, so it shows here.
   const [seen, setSeen] = useState(saved);
@@ -117,8 +131,14 @@ export function VoiceSection({
   }, [path]);
 
   function save(change: Partial<Prefs>) {
+    const row = "voiceInput" in change ? "mic" : "readAloud";
+    const mark = row === "mic" ? micMark : readAloudMark;
+    const keys = Object.keys(change) as (keyof Prefs)[];
+    const id = ++writes.current.count;
+    writes.current.row[row] = id;
+    for (const key of keys) writes.current.key[key] = id;
     setPending((prev) => ({ ...prev, ...change }));
-    setSaveFailed(false);
+    mark.clear();
     const write = path
       ? apiFetch("PATCH", path, change satisfies MemberVoiceReq).then(() => {
           // No socket event carries another member's record to this card:
@@ -130,17 +150,23 @@ export function VoiceSection({
           "/api/me/preferences",
           change satisfies PreferencesReq,
         );
-    write.catch((caught) => {
-      setPending((prev) => {
-        const next = { ...prev };
-        for (const key of Object.keys(change) as (keyof Prefs)[]) {
-          delete next[key];
-        }
-        return next;
-      });
-      if (member && isGone(caught, member)) onGone?.();
-      else setSaveFailed(true);
-    });
+    write.then(
+      () => {
+        if (writes.current.row[row] === id) mark.saved();
+      },
+      (caught) => {
+        // Only the keys no later write changed go back.
+        const lost = keys.filter((key) => writes.current.key[key] === id);
+        if (lost.length === 0) return;
+        setPending((prev) => {
+          const next = { ...prev };
+          for (const key of lost) delete next[key];
+          return next;
+        });
+        if (member && isGone(caught, member)) onGone?.();
+        else mark.failed(t("integrations.voice.saveFailed"));
+      },
+    );
   }
 
   const source = status?.keySource ?? null;
@@ -175,14 +201,14 @@ export function VoiceSection({
 
   return (
     <section data-integrations-card="voice" inert={loading} aria-busy={loading}>
-      <Row label={t("integrations.voice.mic")}>
+      <Row label={t("integrations.voice.mic")} mark={micMark.state}>
         <Radios
           name="voiceInput"
           value={prefs.voiceInput}
           onChange={(voiceInput) => save({ voiceInput })}
         />
       </Row>
-      <Row label={t("integrations.voice.readAloud")}>
+      <Row label={t("integrations.voice.readAloud")} mark={readAloudMark.state}>
         <Radios
           name="voiceOutput"
           value={prefs.voiceOutput}
@@ -206,11 +232,6 @@ export function VoiceSection({
           </label>
         )}
       </Row>
-      {saveFailed && (
-        <p role="alert" style={{ ...errorText, margin: "10px 0 0" }}>
-          {t("integrations.voice.saveFailed")}
-        </p>
-      )}
       <p
         data-key-source={source ?? "none"}
         style={{ ...hintText, margin: "14px 0 0" }}
@@ -242,7 +263,15 @@ export function VoiceSection({
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({
+  label,
+  mark,
+  children,
+}: {
+  label: string;
+  mark: SavedMarkState;
+  children: ReactNode;
+}) {
   return (
     <div
       role="group"
@@ -259,6 +288,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
         {label}
       </span>
       {children}
+      <SavedMark state={mark} />
     </div>
   );
 }

@@ -12,6 +12,7 @@ import type {
 import type { MessageKey } from "../../shared/i18n/translate.ts";
 import { dialogInput, dialogSaveBtn } from "./dialog-styles.ts";
 import { sectionHeader } from "./access-shared.tsx";
+import { SavedMarkRow, useSavedMark } from "./SavedMark.tsx";
 import { ENTERPRISE_HELP_EMAIL } from "../send-failure.ts";
 import {
   enterpriseLayoutOf,
@@ -85,7 +86,9 @@ export function EnterpriseContractSection() {
   const [loads, setLoads] = useState(0);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The secret form's error; the checkbox's result shows in its mark.
   const [error, setError] = useState<string | null>(null);
+  const mark = useSavedMark();
   const [secret, setSecret] = useState("");
 
   // Read the stored state, then ask the service for today's count.
@@ -138,6 +141,7 @@ export function EnterpriseContractSection() {
   const setEnabled = async (enabled: boolean) => {
     setBusy(true);
     setError(null);
+    mark.clear();
     try {
       setView(
         await apiFetch<EnterpriseViewRes>("PUT", "/api/office/enterprise", {
@@ -145,8 +149,9 @@ export function EnterpriseContractSection() {
         }),
       );
       setSecret("");
+      mark.saved();
     } catch (err) {
-      setError(messageOf(err));
+      mark.failed(messageOf(err));
     } finally {
       setBusy(false);
     }
@@ -199,15 +204,17 @@ export function EnterpriseContractSection() {
 
   return (
     <div style={{ marginTop: 14 }} aria-busy={loading || undefined}>
-      <label style={labelStyle}>
-        <input
-          type="checkbox"
-          checked={shape.enabled}
-          disabled={busy || loading}
-          onChange={(event) => void setEnabled(event.target.checked)}
-        />
-        {t("settings.office.enterprise.label")}
-      </label>
+      <SavedMarkRow state={mark.state}>
+        <label style={labelStyle}>
+          <input
+            type="checkbox"
+            checked={shape.enabled}
+            disabled={busy || loading}
+            onChange={(event) => void setEnabled(event.target.checked)}
+          />
+          {t("settings.office.enterprise.label")}
+        </label>
+      </SavedMarkRow>
       <p style={hintStyle}>
         {rich("settings.office.enterprise.hint", {
           link: (chunk) => (

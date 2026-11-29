@@ -35,6 +35,7 @@ import { MaskedInput } from "./MaskedInput.tsx";
 import { Reserved } from "./Reserved.tsx";
 import { getPagerLayout, setPagerLayout } from "../device-settings.ts";
 import { PushDevicesBlock } from "./PushDevicesBlock.tsx";
+import { SavedMark, useSavedMark } from "./SavedMark.tsx";
 
 const REPEAT_CHOICES = [1, 5, 15, 30, 60, 480, 1440];
 
@@ -68,12 +69,13 @@ export function PagerSettingsPane({
   const [userId, setUserId] = useState("");
   const [repeat, setRepeat] = useState<string>(NEVER);
   const [busy, setBusy] = useState(false);
-  // The result line, shown in the section that acted.
+  // The Discord fields' result line. The repeat saves at once and shows its
+  // result in its own mark.
   const [status, setStatus] = useState<{
     ok: boolean;
     text: string;
-    at: "discord" | "repeat";
   } | null>(null);
+  const repeatMark = useSavedMark();
   const mounted = useRef(true);
   // The server returns only the masked URL, so a removed webhook comes back
   // only from Discord: Remove asks first.
@@ -119,21 +121,17 @@ export function PagerSettingsPane({
   }
   const dirty = Object.keys(change).length > 0;
 
-  async function run(
-    at: "discord" | "repeat",
-    work: () => Promise<{ ok: boolean; text: string }>,
-  ) {
+  async function run(work: () => Promise<{ ok: boolean; text: string }>) {
     setBusy(true);
     setStatus(null);
     try {
       const result = await work();
-      if (mounted.current) setStatus({ ...result, at });
+      if (mounted.current) setStatus(result);
     } catch (e) {
       if (mounted.current) {
         setStatus({
           ok: false,
           text: e instanceof ApiError ? e.message : t("common.saveFailed"),
-          at,
         });
       }
     } finally {
@@ -142,26 +140,40 @@ export function PagerSettingsPane({
   }
 
   const save = (body: PagerSettingsReq) =>
-    run("discord", async () => {
+    run(async () => {
       const next = await apiFetch<PagerSettingsRes>("PATCH", path, body);
       if (mounted.current) adopt(next);
       return { ok: true, text: t("pager.settings.saved") };
     });
 
   // A typed but unsaved webhook URL or user ID stays in its field.
-  const saveRepeat = (value: string) => {
+  const saveRepeat = async (value: string) => {
     setRepeat(value);
-    return run("repeat", async () => {
+    setBusy(true);
+    repeatMark.clear();
+    try {
       const next = await apiFetch<PagerSettingsRes>("PATCH", path, {
         repeatMinutes: value === NEVER ? null : Number(value),
       });
-      if (mounted.current) adoptRepeat(next);
-      return { ok: true, text: t("pager.settings.saved") };
-    });
+      if (mounted.current) {
+        adoptRepeat(next);
+        repeatMark.saved();
+      }
+    } catch (e) {
+      if (mounted.current) {
+        // The select goes back to the stored value.
+        if (saved) adoptRepeat(saved);
+        repeatMark.failed(
+          e instanceof ApiError ? e.message : t("common.saveFailed"),
+        );
+      }
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
   };
 
   const test = () =>
-    run("discord", async () => {
+    run(async () => {
       const res = await apiFetch<PagerTestRes>("POST", `${path}/test`);
       return res.delivered
         ? { ok: true, text: t("pager.settings.testSent") }
@@ -253,8 +265,8 @@ export function PagerSettingsPane({
       </p>
     );
 
-  const statusLine = (at: "discord" | "repeat") =>
-    status?.at === at && (
+  const statusLine = () =>
+    status && (
       <span
         role="status"
         data-testid="pager-status"
@@ -379,7 +391,7 @@ export function PagerSettingsPane({
                 </>
               )}
               {loading && <span style={hint}>{t("common.loading")}</span>}
-              {statusLine("discord")}
+              {statusLine()}
             </div>
           </div>
 
@@ -409,7 +421,7 @@ export function PagerSettingsPane({
                 </option>
               ))}
             </select>
-            {statusLine("repeat")}
+            <SavedMark state={repeatMark.state} />
           </div>
         </div>
       )}

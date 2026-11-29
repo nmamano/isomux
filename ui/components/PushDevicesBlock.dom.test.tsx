@@ -17,6 +17,7 @@ import {
 } from "bun:test";
 import type { ReactElement } from "react";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { savedMarkKind } from "../test-support/saved-mark.ts";
 
 setUpDomTestFile();
 
@@ -50,6 +51,8 @@ const browser = {
   unsubscribed: 0,
   subscribedWith: null as Uint8Array | null,
   events: [] as string[],
+  // Permission prompts shown.
+  asked: 0,
 };
 
 // A subscription bound to `key` (the office key by default).
@@ -94,7 +97,10 @@ function installPushApis() {
       get permission() {
         return browser.permission;
       },
-      requestPermission: async () => browser.permission,
+      requestPermission: async () => {
+        browser.asked++;
+        return browser.permission;
+      },
     },
     configurable: true,
   });
@@ -140,6 +146,7 @@ beforeEach(() => {
   browser.unsubscribed = 0;
   browser.subscribedWith = null;
   browser.events = [];
+  browser.asked = 0;
 });
 
 const mount = async () => {
@@ -163,8 +170,11 @@ describe("push devices block", () => {
     const view = await mount();
     const toggle = () => view.getByTestId("push-toggle");
     expect(toggle().getAttribute("data-on")).toBe("false");
+    // Task b2bfd028: the switch saves at once; its mark is in place, hidden.
+    expect(savedMarkKind(toggle())).toBe("idle");
 
     await act(async () => fireEvent.click(toggle()));
+    expect(savedMarkKind(toggle())).toBe("saved");
     expect(browser.subscribedWith).toEqual(base64UrlDecode(KEY));
     expect(writes).toHaveLength(1);
     const [method, path, body] = writes[0] as [
@@ -196,6 +206,35 @@ describe("push devices block", () => {
     expect(view.getByTestId("push-status").getAttribute("data-ok")).toBe(
       "false",
     );
+    expect(savedMarkKind(view.getByTestId("push-toggle"))).toBe("idle");
+    view.unmount();
+  });
+
+  it("marks the switch Saved when this device turns off", async () => {
+    installPushApis();
+    browser.sub = makeSub();
+    devices = [{ id: THIS_ID, label: "Mac", createdAt: 1 }];
+    const view = await mount();
+    const toggle = () => view.getByTestId("push-toggle");
+    expect(toggle().getAttribute("data-on")).toBe("true");
+    expect(savedMarkKind(toggle())).toBe("idle");
+    await act(async () => fireEvent.click(toggle()));
+    expect(writes).toEqual([["DELETE", `${PATH}/${THIS_ID}`, undefined]]);
+    expect(toggle().getAttribute("data-on")).toBe("false");
+    expect(savedMarkKind(toggle())).toBe("saved");
+    view.unmount();
+  });
+
+  it("says nothing when the member dismisses the permission prompt", async () => {
+    installPushApis();
+    browser.permission = "default";
+    const view = await mount();
+    const toggle = () => view.getByTestId("push-toggle");
+    await act(async () => fireEvent.click(toggle()));
+    expect(browser.asked).toBe(1);
+    expect(writes).toEqual([]);
+    expect(toggle().getAttribute("data-on")).toBe("false");
+    expect(savedMarkKind(toggle())).toBe("idle");
     view.unmount();
   });
 
@@ -246,6 +285,8 @@ describe("push devices block", () => {
     // This browser stays subscribed.
     expect(browser.unsubscribed).toBe(0);
     expect(view.queryAllByTestId("push-device")).toHaveLength(0);
+    // Another device's removal is not this switch's save.
+    expect(savedMarkKind(view.getByTestId("push-toggle"))).toBe("idle");
     view.unmount();
   });
 });

@@ -24,6 +24,7 @@ import {
   dialogHint,
 } from "./dialog-styles.ts";
 import { cardStyle } from "./access-shared.tsx";
+import { SavedMark, useSavedMark } from "./SavedMark.tsx";
 import { getDevice } from "../device-settings.ts";
 import {
   currentDeviceId,
@@ -98,8 +99,10 @@ export function usePushDevices(username: string) {
     }
   }
 
-  const turnOn = () =>
-    run(async () => {
+  // Each resolves true only when this device really turned on or off.
+  const turnOn = async () => {
+    let done = false;
+    await run(async () => {
       // First, inside the tap: iOS asks only from a user gesture.
       const permission = await Notification.requestPermission();
       // A dismissed prompt is not a refusal: nothing to say, tap again.
@@ -114,16 +117,23 @@ export function usePushDevices(username: string) {
       };
       await apiFetch<PushDevice>("POST", path, body);
       await load();
+      done = true;
       return null;
     });
+    return done;
+  };
 
-  const remove = (id: string) =>
-    run(async () => {
+  const remove = async (id: string) => {
+    let done = false;
+    await run(async () => {
       await apiFetch<void>("DELETE", `${path}/${encodeURIComponent(id)}`);
       if (id === thisId) await unsubscribe().catch(() => {});
       await load();
+      done = true;
       return null;
     });
+    return done;
+  };
 
   const test = () =>
     run(async () => {
@@ -253,6 +263,12 @@ export function PushDevicesBlock({ username }: { username: string }) {
   // itself again: Remove asks first.
   const removeStep = useConfirmStep();
   const others = data?.devices.filter((d) => d.id !== thisId) ?? [];
+  // The switch's own result; removing another device does not change it.
+  const mark = useSavedMark();
+  const toggle = async () => {
+    mark.clear();
+    if (await (thisId ? remove(thisId) : turnOn())) mark.saved();
+  };
 
   return (
     <div style={cardStyle} data-testid="push-devices">
@@ -266,7 +282,7 @@ export function PushDevicesBlock({ username }: { username: string }) {
                 aria-checked={on}
                 data-testid="push-toggle"
                 data-on={on}
-                onClick={() => void (thisId ? remove(thisId) : turnOn())}
+                onClick={() => void toggle()}
                 disabled={busy || !data}
                 style={{
                   ...switchButton,
@@ -283,6 +299,7 @@ export function PushDevicesBlock({ username }: { username: string }) {
                 </span>
                 {t("push.settings.switch")}
               </button>
+              <SavedMark state={mark.state} />
               {on && (
                 <button
                   data-testid="push-test"

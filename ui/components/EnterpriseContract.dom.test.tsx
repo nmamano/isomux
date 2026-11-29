@@ -8,6 +8,7 @@ import {
   deferred,
   heldControls,
 } from "../test-support/held-shape.ts";
+import { savedMarkKind, savedMarkOf } from "../test-support/saved-mark.ts";
 import type { EnterpriseViewRes } from "../../shared/contract-shapes.ts";
 
 setUpDomTestFile();
@@ -211,6 +212,62 @@ describe("Settings -> Office -> Enterprise", () => {
       false,
     );
     expect(passwordInput()).toBeNull();
+  });
+
+  // Task b2bfd028: the box saves at once, so its own mark says Saved or why
+  // it failed, beside it and outside the block that only an enabled box opens.
+  it("marks the box Saved after a turn-on", async () => {
+    serve(VIEW_OFF, (call) =>
+      call.method === "PUT" ? Promise.resolve(VIEW_LOCKED) : undefined,
+    );
+    mount(<EnterpriseContractSection />, "owner");
+    await settle();
+    expect(savedMarkKind(body().getByRole("checkbox"))).toBe("idle");
+    await act(async () => {
+      fireEvent.click(body().getByRole("checkbox"));
+    });
+    await settle();
+    expect(passwordInput()).not.toBeNull();
+    expect(savedMarkKind(body().getByRole("checkbox"))).toBe("saved");
+  });
+
+  it("shows why a turn-on failed beside the box, which stays off", async () => {
+    serve(VIEW_OFF, (call) =>
+      call.method === "PUT"
+        ? Promise.reject(new ApiError(500, "internal", "Server down"))
+        : undefined,
+    );
+    mount(<EnterpriseContractSection />, "owner");
+    await settle();
+    await act(async () => {
+      fireEvent.click(body().getByRole("checkbox"));
+    });
+    await settle();
+    const box = body().getByRole("checkbox") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(savedMarkKind(box)).toBe("error");
+    expect(savedMarkOf(box).textContent).toBe("Server down");
+  });
+
+  it("shows a failed turn-off beside the box, not in the secret's alert line", async () => {
+    serve(VIEW_LOCKED, (call) =>
+      call.method === "PUT"
+        ? Promise.reject(new ApiError(500, "internal", "Server down"))
+        : undefined,
+    );
+    mount(<EnterpriseContractSection />, "owner");
+    await settle();
+    await act(async () => {
+      fireEvent.click(body().getByRole("checkbox"));
+    });
+    await settle();
+    const box = body().getByRole("checkbox") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    // The block is still open, with its secret form.
+    expect(passwordInput()).not.toBeNull();
+    expect(savedMarkKind(box)).toBe("error");
+    expect(savedMarkOf(box).textContent).toBe("Server down");
+    expect(body().queryByRole("alert")).toBeNull();
   });
 
   it("offers a retry when it cannot read the setting", async () => {

@@ -2,10 +2,11 @@ import { afterAll, test, expect } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom";
 import { expectMasked } from "../test-support/masked";
 import { asData, sentenceValues } from "../test-support/data-values";
+import { savedMarkKind, savedMarkOf } from "../test-support/saved-mark";
 setUpDomTestFile();
 const { render, fireEvent, act } = await import("@testing-library/react");
 const { PagerSettingsPane } = await import("./PagerSettingsPane");
-const { setApiShim } = await import("../api");
+const { setApiShim, ApiError } = await import("../api");
 afterAll(() => setApiShim(null));
 
 type Res = import("../../shared/contract-shapes").PagerSettingsRes;
@@ -256,5 +257,51 @@ test("on another member's pager, their name shows as a value in the intro and th
   const note = view.container.querySelector('[role="note"]');
   expect(note).not.toBeNull();
   expect(sentenceValues(note!, [MEMBER])).toEqual(asData([MEMBER, MEMBER]));
+  view.unmount();
+});
+
+// Task b2bfd028: the repeat saves at once, so its mark says Saved, or why it
+// failed with the select back on the stored choice.
+test("the repeat's mark says Saved, and a failed change shows why and goes back to the stored choice", async () => {
+  let res: Res = {
+    webhookUrlMasked: null,
+    discordUserId: null,
+    repeatMinutes: 5,
+  };
+  let fail = false;
+  setApiShim(async (method, path, body) => {
+    if (method === "GET" && path === PATH) return res;
+    if (method === "GET" && path === "/api/users/morgan/push-devices") {
+      return { publicKey: "", devices: [] };
+    }
+    if (method === "PATCH" && path === PATH) {
+      if (fail) throw new ApiError(500, "internal", "Disk full");
+      res = { ...res, ...(body as Partial<Res>) };
+      return res;
+    }
+    throw new Error(`no shim for ${method} ${path}`);
+  });
+  const view = render(<PagerSettingsPane username="morgan" />);
+  await act(async () => {});
+  const repeat = () => view.getByTestId("pager-repeat") as HTMLSelectElement;
+  expect(repeat().value).toBe("5");
+  expect(savedMarkKind(repeat())).toBe("idle");
+
+  await act(async () =>
+    fireEvent.change(repeat(), { target: { value: "never" } }),
+  );
+  await act(async () => {});
+  expect(res.repeatMinutes).toBeNull();
+  expect(repeat().value).toBe("never");
+  expect(savedMarkKind(repeat())).toBe("saved");
+
+  fail = true;
+  await act(async () => fireEvent.change(repeat(), { target: { value: "5" } }));
+  await act(async () => {});
+  expect(res.repeatMinutes).toBeNull();
+  expect(savedMarkKind(repeat())).toBe("error");
+  expect(savedMarkOf(repeat()).textContent).toBe("Disk full");
+  // The select shows what is stored, not the choice that failed.
+  expect(repeat().value).toBe("never");
   view.unmount();
 });

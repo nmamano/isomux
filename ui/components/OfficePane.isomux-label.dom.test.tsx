@@ -3,6 +3,7 @@
 // process isolation switch does.
 import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { savedMarkKind, savedMarkOf } from "../test-support/saved-mark.ts";
 
 setUpDomTestFile();
 
@@ -23,8 +24,11 @@ afterAll(() => {
 
 // A fake office whose settings version covers the name and the switch. A PUT
 // with any other version is a 409, as on the server. `label: undefined` is an
-// older server that does not know the field.
+// older server that does not know the field. `failPut` makes the next PUT
+// fail with it.
+let failPut: Error | null = null;
 function fakeOffice(label: boolean | undefined) {
+  failPut = null;
   const state = { name: null as string | null, label };
   const version = () => `s:${JSON.stringify([state.name, state.label])}`;
   const writes: Record<string, unknown>[] = [];
@@ -46,6 +50,7 @@ function fakeOffice(label: boolean | undefined) {
       };
     if (path === "/api/office/settings" && method === "PUT") {
       writes.push(b);
+      if (failPut) throw failPut;
       if (b.version !== version())
         throw new ApiError(409, "version_conflict", "conflict", {
           version: version(),
@@ -75,11 +80,14 @@ it("saves the owner's click at once, with the pane's version, and a later Save g
   await act(async () => {});
   const box = labelBox(view);
   expect(box?.checked).toBe(false);
+  // Task b2bfd028: the mark is in place, hidden, before any change.
+  expect(savedMarkKind(box!)).toBe("idle");
 
   await act(async () => {
     fireEvent.click(box!);
   });
   await waitFor(() => expect(labelBox(view)?.checked).toBe(true));
+  expect(savedMarkKind(labelBox(view)!)).toBe("saved");
   expect(office.state.label).toBe(true);
   expect(office.writes).toEqual([{ version: first, claudeIsomuxLabel: true }]);
 
@@ -112,6 +120,30 @@ it("reports a change by another writer as a conflict and saves nothing", async (
   );
   expect(office.state.label).toBe(false);
   expect(labelBox(view)?.checked).toBe(false);
+  // The pane reports the conflict; the switch's mark says nothing.
+  expect(savedMarkKind(labelBox(view)!)).toBe("idle");
+  view.unmount();
+});
+
+it("shows why a save failed beside the switch, and the next save replaces it", async () => {
+  const office = fakeOffice(false);
+  const view = render(onLanguage(null, createElement(OfficePane)));
+  await act(async () => {});
+  failPut = new ApiError(500, "internal", "Disk full");
+  await act(async () => {
+    fireEvent.click(labelBox(view)!);
+  });
+  await waitFor(() => expect(savedMarkKind(labelBox(view)!)).toBe("error"));
+  expect(savedMarkOf(labelBox(view)!).textContent).toBe("Disk full");
+  expect(labelBox(view)?.checked).toBe(false);
+
+  failPut = null;
+  await act(async () => {
+    fireEvent.click(labelBox(view)!);
+  });
+  await waitFor(() => expect(labelBox(view)?.checked).toBe(true));
+  expect(office.state.label).toBe(true);
+  expect(savedMarkKind(labelBox(view)!)).toBe("saved");
   view.unmount();
 });
 

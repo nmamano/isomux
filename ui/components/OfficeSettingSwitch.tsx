@@ -5,6 +5,7 @@
 import { useState, type ReactElement } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import type { OfficeSettingsRes } from "../../shared/contract-shapes.ts";
+import { SavedMarkRow, useSavedMark } from "./SavedMark.tsx";
 
 export function OfficeSettingSwitch({
   field,
@@ -31,11 +32,11 @@ export function OfficeSettingSwitch({
   onConflict: () => void;
 }): ReactElement | null {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const mark = useSavedMark();
   const change = async (value: boolean) => {
     if (version === null) return;
     setBusy(true);
-    setError("");
+    mark.clear();
     try {
       await apiFetch("PUT", "/api/office/settings", {
         version,
@@ -44,14 +45,15 @@ export function OfficeSettingSwitch({
     } catch (err) {
       if (err instanceof ApiError && err.code === "version_conflict")
         onConflict();
-      else setError(err instanceof ApiError ? err.message : String(err));
+      else mark.failed(err instanceof ApiError ? err.message : String(err));
       setBusy(false);
       return;
     }
     try {
       onSaved(await apiFetch<OfficeSettingsRes>("GET", "/api/office/settings"));
+      mark.saved();
     } catch (err) {
-      setError(String(err));
+      mark.failed(err instanceof ApiError ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -59,23 +61,25 @@ export function OfficeSettingSwitch({
   if (checked === undefined) return null;
   return (
     <div style={{ marginTop: 14 }}>
-      <label
-        style={{
-          display: "flex",
-          gap: 8,
-          alignItems: "center",
-          fontSize: 12,
-          color: "var(--text-primary)",
-        }}
-      >
-        <input
-          type="checkbox"
-          checked={checked === true}
-          disabled={checked === null || version === null || busy}
-          onChange={(event) => void change(event.target.checked)}
-        />
-        {label}
-      </label>
+      <SavedMarkRow state={mark.state}>
+        <label
+          style={{
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            fontSize: 12,
+            color: "var(--text-primary)",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={checked === true}
+            disabled={checked === null || version === null || busy}
+            onChange={(event) => void change(event.target.checked)}
+          />
+          {label}
+        </label>
+      </SavedMarkRow>
       <p
         style={{ fontSize: 10, color: "var(--text-ghost)", margin: "3px 0 0" }}
       >
@@ -92,7 +96,6 @@ export function OfficeSettingSwitch({
           {note}
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

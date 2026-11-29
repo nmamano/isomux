@@ -1,6 +1,7 @@
 import { dialogInput, dialogLabel, dialogCancelBtn } from "./dialog-styles.ts";
 import { useEffect, useId, useMemo, useState } from "react";
-import { apiFetch } from "../api.ts";
+import { apiFetch, ApiError } from "../api.ts";
+import { SavedMarkRow, useSavedMark } from "./SavedMark.tsx";
 import { useI18n } from "../i18n.tsx";
 import { RECORDING_PRIVATE_ATTR } from "../recording-mode.ts";
 import { useAppState } from "../store.tsx";
@@ -268,9 +269,10 @@ function RecordTerminalsSwitch() {
       live = false;
     };
   }, []);
+  const mark = useSavedMark();
   const change = async (value: boolean) => {
     setBusy(true);
-    setError("");
+    mark.clear();
     try {
       // The settings PUT is guarded by the version of a fresh read.
       const { version } = await apiFetch<OfficeSettingsRes>(
@@ -282,23 +284,26 @@ function RecordTerminalsSwitch() {
         recordTerminals: value,
       });
       setOn(value);
+      mark.saved();
     } catch (err) {
-      setError(String(err));
+      mark.failed(err instanceof ApiError ? err.message : String(err));
     } finally {
       setBusy(false);
     }
   };
   return (
     <div style={{ marginBottom: 16 }}>
-      <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <input
-          type="checkbox"
-          checked={on === true}
-          disabled={on === null || busy}
-          onChange={(event) => void change(event.target.checked)}
-        />
-        {t("audit.recordTerminals")}
-      </label>
+      <SavedMarkRow state={mark.state}>
+        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            type="checkbox"
+            checked={on === true}
+            disabled={on === null || busy}
+            onChange={(event) => void change(event.target.checked)}
+          />
+          {t("audit.recordTerminals")}
+        </label>
+      </SavedMarkRow>
       <p style={{ ...HINT, margin: "4px 0 0" }}>
         {t("audit.recordTerminalsHint")}
       </p>

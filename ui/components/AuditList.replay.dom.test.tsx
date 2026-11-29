@@ -8,11 +8,12 @@
 // its speed is the dialog's select.
 import { afterAll, beforeAll, expect, it, mock } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { savedMarkKind, savedMarkOf } from "../test-support/saved-mark.ts";
 setUpDomTestFile();
 const { render, fireEvent, act, waitFor } =
   await import("@testing-library/react");
 const { AuditPane } = await import("./AuditList.tsx");
-const { setApiShim } = await import("../api.ts");
+const { setApiShim, ApiError } = await import("../api.ts");
 afterAll(() => setApiShim(null));
 // The audit log loads the player (xterm) with the first replay. Load it here,
 // outside the test's time budget; that lazy import then resolves from the
@@ -243,6 +244,8 @@ it("turns Record terminals on with the version of a fresh read, once the switch 
   });
   expect(box.disabled).toBe(false);
   expect(box.checked).toBe(false);
+  // Task b2bfd028: the mark is in place, hidden, before any change.
+  expect(savedMarkKind(box)).toBe("idle");
   // Another writer changed the settings since that read.
   version = "v2";
   await act(async () => {
@@ -251,5 +254,30 @@ it("turns Record terminals on with the version of a fresh read, once the switch 
   await act(async () => {});
   expect(puts).toEqual([{ version: "v2", recordTerminals: true }]);
   expect(box.checked).toBe(true);
+  expect(savedMarkKind(box)).toBe("saved");
+  view.unmount();
+});
+
+it("shows why Record terminals did not save beside the switch, which stays off", async () => {
+  setApiShim(async (method, path) => {
+    if (path === "/api/office/settings" && method === "GET")
+      return { name: null, version: "v1", recordTerminals: false };
+    if (path === "/api/office/settings" && method === "PUT")
+      throw new ApiError(500, "internal", "Disk full");
+    return { items: [], nextBefore: null };
+  });
+  const view = render(<AuditPane />);
+  await act(async () => {});
+  const box = view.container.querySelector<HTMLInputElement>(
+    'input[type="checkbox"]',
+  )!;
+  expect(box.disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(box);
+  });
+  await act(async () => {});
+  expect(box.checked).toBe(false);
+  expect(savedMarkKind(box)).toBe("error");
+  expect(savedMarkOf(box).textContent).toBe("Disk full");
   view.unmount();
 });

@@ -4,6 +4,7 @@
 import { beforeEach, afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 import { dataChips } from "../test-support/data-values.ts";
+import { savedMarkKind, savedMarkOf } from "../test-support/saved-mark.ts";
 
 setUpDomTestFile();
 
@@ -11,7 +12,7 @@ const { fireEvent, render, act } = await import("@testing-library/react");
 const { VoiceSection } = await import("./VoiceSection.tsx");
 const { asMember, onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
-const { setApiShim } = await import("../api.ts");
+const { setApiShim, ApiError } = await import("../api.ts");
 const { createElement } = await import("react");
 const { DEFAULT_VOICE_NAME } = await import("../../shared/voice.ts");
 
@@ -20,16 +21,27 @@ type UserRecord = import("../../shared/types.ts").UserRecord;
 let keySource: string | null = null;
 let keyName: string | null = null;
 let patches: unknown[] = [];
+// When set, each PATCH waits for its own answer: settle it with null (saved)
+// or an Error (failed).
+let held: ((failure: Error | null) => void)[] | null = null;
 
 beforeEach(() => {
   keySource = null;
   keyName = null;
   patches = [];
+  held = null;
   setApiShim(async (method, path, body) => {
     if (method === "GET" && path === "/api/voice")
       return { keySource, keyName };
     if (method === "PATCH" && path === "/api/me/preferences") {
       patches.push(body);
+      if (held) {
+        const queue = held;
+        const failure = await new Promise<Error | null>((resolve) =>
+          queue.push(resolve),
+        );
+        if (failure) throw failure;
+      }
       return undefined;
     }
     return {};
@@ -150,6 +162,97 @@ it("saves each change at once", async () => {
     { voiceName: "ash" },
     { voiceOutput: "browser" },
   ]);
+  view.unmount();
+});
+
+// Task b2bfd028: each row saves at once and has its own mark.
+it("marks the row that saved", async () => {
+  const view = render(page());
+  await settle();
+  const mic = () => radio(view.container, "voiceInput", "openai");
+  const readAloud = () => radio(view.container, "voiceOutput", "openai");
+  expect([savedMarkKind(mic()), savedMarkKind(readAloud())]).toEqual([
+    "idle",
+    "idle",
+  ]);
+  fireEvent.click(mic());
+  await settle();
+  expect(patches).toEqual([{ voiceInput: "openai" }]);
+  expect([savedMarkKind(mic()), savedMarkKind(readAloud())]).toEqual([
+    "saved",
+    "idle",
+  ]);
+  view.unmount();
+});
+
+it("shows a failure in the row that failed, and the choice goes back", async () => {
+  held = [];
+  const view = render(page());
+  await settle();
+  const mic = () => radio(view.container, "voiceInput", "browser");
+  const readAloud = () => radio(view.container, "voiceOutput", "openai");
+  fireEvent.click(readAloud());
+  await settle();
+  expect(held.length).toBe(1);
+  await act(async () => held![0](new ApiError(500, "internal", "Disk full")));
+  await settle();
+  expect(readAloud().checked).toBe(false);
+  expect(savedMarkKind(readAloud())).toBe("error");
+  expect(savedMarkOf(readAloud()).textContent?.trim()).not.toBe("");
+  expect(savedMarkKind(mic())).toBe("idle");
+  // The failure shows once, in its row.
+  expect(
+    view.container.querySelectorAll('[data-saved-mark="error"]').length,
+  ).toBe(1);
+  view.unmount();
+});
+
+it("keeps a row's mark and choice on its latest write when an earlier write fails after it", async () => {
+  held = [];
+  const view = render(page({ voiceOutput: "openai", voiceName: "cedar" }));
+  await settle();
+  const select = () =>
+    view.container.querySelector(
+      'select[name="voiceName"]',
+    ) as HTMLSelectElement;
+  fireEvent.change(select(), { target: { value: "ash" } });
+  await settle();
+  fireEvent.change(select(), { target: { value: "coral" } });
+  await settle();
+  expect(patches).toEqual([{ voiceName: "ash" }, { voiceName: "coral" }]);
+  expect(held.length).toBe(2);
+  // The later write lands first, then the earlier one fails.
+  await act(async () => held![1](null));
+  await settle();
+  expect(savedMarkKind(select())).toBe("saved");
+  await act(async () => held![0](new ApiError(500, "internal", "Disk full")));
+  await settle();
+  expect(savedMarkKind(select())).toBe("saved");
+  // Nor does the stale failure take back the newer choice.
+  expect(select().value).toBe("coral");
+  view.unmount();
+});
+
+it("keeps a newer failure in the row's mark when an earlier write lands after it", async () => {
+  held = [];
+  const view = render(page({ voiceOutput: "openai", voiceName: "cedar" }));
+  await settle();
+  const select = () =>
+    view.container.querySelector(
+      'select[name="voiceName"]',
+    ) as HTMLSelectElement;
+  fireEvent.change(select(), { target: { value: "ash" } });
+  await settle();
+  fireEvent.change(select(), { target: { value: "coral" } });
+  await settle();
+  expect(held.length).toBe(2);
+  // The later write fails first, then the earlier one lands.
+  await act(async () => held![1](new ApiError(500, "internal", "Disk full")));
+  await settle();
+  expect(savedMarkKind(select())).toBe("error");
+  await act(async () => held![0](null));
+  await settle();
+  expect(savedMarkKind(select())).toBe("error");
   view.unmount();
 });
 
