@@ -3,6 +3,7 @@ import { MAX_FRAME_DEPTH } from "./browser-frames";
 // Desktop Chrome action contract. Screenshot previews use preview-capture.ts.
 import { validUploadPath, type UploadedFile } from "./browser-upload";
 import { validDownloadUrl, type DownloadedFile } from "./browser-download";
+import type { ChallengeKind } from "./browser-challenge";
 export const BROWSER_ACTION_DEADLINE_MS = 30_000;
 export const MAX_TEXT_CHARS = 20_000;
 export const MAX_SNAPSHOT_CHARS = 20_000;
@@ -112,6 +113,8 @@ interface BrowserSuccess {
   loading?: boolean;
   /** Dialogs that the action opened, in order. */
   dialogs?: BrowserDialog[];
+  /** The page shows a check for humans that did not pass. */
+  challenge?: ChallengeKind;
 }
 
 export type BrowserResult = BrowserSuccess | BrowserFailure;

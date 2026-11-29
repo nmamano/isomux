@@ -95,6 +95,9 @@ for (const phase of [
       mainFrame() {
         return frame;
       }
+      frames() {
+        return [];
+      }
       async opener() {
         return root;
       }
@@ -424,6 +427,11 @@ async function gateSession(
     readonly frame = { url: () => this.current };
     mainFrame() {
       return this.frame;
+    }
+    // Frames under the main frame, as Playwright's page.frames() lists them.
+    childFrames: unknown[] = [];
+    frames() {
+      return [this.frame, ...this.childFrames];
     }
     async opener() {
       return null;
@@ -1108,6 +1116,84 @@ test("a goto away from a page that reached an office between actions works and a
       // A closed transport throws at send.
     }
     expect(h.reached.slice(before)).toEqual([]);
+  } finally {
+    h.stop();
+  }
+});
+
+// Task 3874a2fa: a check for humans the agent cannot pass. A stand-in
+// Playwright child frame at url whose owner element answers probe.
+const checkFrame = (
+  url: string,
+  probe: () => { visible: boolean; passed: boolean },
+) => ({
+  url: () => url,
+  isDetached: () => false,
+  frameElement: async () => ({
+    evaluate: async () => probe(),
+    dispose: async () => {},
+  }),
+});
+const SIGNUP = "https://signup.test";
+const RECAPTCHA_ANCHOR =
+  "https://www.google.com/recaptcha/api2/anchor?ar=1&k=KEY&hl=en&size=normal";
+
+test("an action on a page with a check that did not pass names its provider in the result", async () => {
+  const h = await gateSession();
+  try {
+    await h.warm();
+    h.page.childFrames.push(
+      checkFrame(RECAPTCHA_ANCHOR, () => ({ visible: true, passed: false })),
+    );
+    // Another origin: the goto takes page.goto.
+    const result = await h.sessions.run("agent", {
+      action: "goto",
+      url: `${SIGNUP}/signup`,
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      url: `${SIGNUP}/signup`,
+      challenge: "recaptcha",
+    });
+    // Passed: the field goes.
+    h.page.childFrames.splice(
+      0,
+      1,
+      checkFrame(RECAPTCHA_ANCHOR, () => ({ visible: true, passed: true })),
+    );
+    const after = await h.sessions.run("agent", { action: "screenshot" });
+    expect(after).toMatchObject({ ok: true, url: `${SIGNUP}/signup` });
+    expect(after).not.toHaveProperty("challenge");
+  } finally {
+    h.stop();
+  }
+});
+
+test("a Cloudflare check that passes by leaving its page gives the next page's url and title", async () => {
+  const h = await gateSession();
+  try {
+    await h.warm();
+    h.navigate(`${SITE}/cdn-cgi/challenge`);
+    let probes = 0;
+    h.page.childFrames.push(
+      checkFrame("https://challenges.cloudflare.com/cdn-cgi/x", () => {
+        // The managed challenge passes: its page goes to the site.
+        if (++probes === 1)
+          setTimeout(() => {
+            h.page.childFrames.length = 0;
+            h.navigate(`${SITE}/home`);
+          }, 50);
+        return { visible: true, passed: false };
+      }),
+    );
+    const result = await h.sessions.run("agent", { action: "screenshot" });
+    expect(probes).toBeGreaterThan(0);
+    expect(result).toMatchObject({
+      ok: true,
+      url: `${SITE}/home`,
+      title: `Title of ${SITE}/home`,
+    });
+    expect(result).not.toHaveProperty("challenge");
   } finally {
     h.stop();
   }
@@ -1802,6 +1888,7 @@ async function timeoutSessionFixture(
           return new Promise<string>(() => {});
         },
         mainFrame: () => mainFrame,
+        frames: () => [],
         // A field that fill does not type key by key: one fill, the hook.
         locator: () => ({
           first: () => ({ evaluate: async () => false, fill: timeout }),

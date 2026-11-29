@@ -41,6 +41,7 @@ import {
   StalledWaitError,
   withinDeadline,
 } from "./browser-frames";
+import { findOpenChallenge } from "./browser-challenge";
 import {
   CHECK_REASON,
   CLICK_REASON,
@@ -107,6 +108,8 @@ type Session = {
   opened: boolean;
   // Pages that got EMULATED_VIEWPORT; they are not measured again.
   emulated: WeakSet<Page>;
+  // Check frames that stayed unpassed through a full settle: reported at once.
+  challengeFrames: WeakSet<Frame>;
   dialogs?: ActionDialogs;
   // Playwright left a dialog open between actions. 1.62 kept one it did not
   // answer and refused to evaluate on that page after the member answered it;
@@ -1121,6 +1124,7 @@ export class ExtensionBrowserSessions {
           parents: new Map(),
           opened: false,
           emulated: new WeakSet(),
+          challengeFrames: new WeakSet(),
         };
         const owned = session;
         this.sessions.set(key, session);
@@ -1729,6 +1733,14 @@ export class ExtensionBrowserSessions {
         }
         return withinDeadline(read, deadline - performance.now());
       };
+      // Before the title read: a managed challenge that passes during the
+      // settle leaves its page, and the result describes the page it reaches.
+      const challengePage = session.page;
+      const challenge = await findOpenChallenge(
+        challengePage,
+        deadline - INPUT_RESERVE_MS - performance.now(),
+        session.challengeFrames,
+      );
       let current: Page;
       let title: string;
       let metadataRetry = false;
@@ -1779,6 +1791,7 @@ export class ExtensionBrowserSessions {
         ...(selected ? { selected } : {}),
         ...(checked !== undefined ? { checked } : {}),
         ...(loading ? { loading: true } : {}),
+        ...(challenge && current === challengePage ? { challenge } : {}),
       };
       if (params.action === "text")
         result.text = await readBrowserFrames(

@@ -731,6 +731,27 @@ load handler started another navigation. All of this ends 500 ms before the
 action deadline. A settle that runs out adds `loading: true` to an
 ok result; it never turns a dispatched input into a failure.
 
+**Checks for humans.** Before the title read of each ok result,
+`findOpenChallenge` (server/browser-challenge.ts) classifies the URL of each
+child frame of the selected page: `challenges.cloudflare.com` (Turnstile and
+the managed challenge page), an hCaptcha checkbox or challenge frame, a
+reCAPTCHA anchor that is not `size=invisible`. Only a match costs a CDP call:
+one evaluate of `probeChallengeFrame` on the frame's owner element. The probe
+calls a widget under 10 px a side (invisible Turnstile draws a 1x1 frame) or
+with `checkVisibility()` false hidden, and finds
+its response in the nearest ancestor that holds a response field of that
+provider, crossing shadow roots (Turnstile draws its frame in a closed one).
+With no field, it asks the provider's script (`turnstile`, `hcaptcha`,
+`grecaptcha` or `grecaptcha.enterprise` `getResponse()`). A Cloudflare check
+gets up to 4 s (capped at the deadline minus the input reserve) to pass, polled
+every 250 ms; a frame that stays open after at least one poll goes in the
+session's `challengeFrames` and is not settled again. A checkbox gets one probe. A probe
+that fails or runs out counts as not passed; a frame that went away counts as
+no check. With less than one poll (250 ms) of budget left, as after a slow
+`loading: true` action, there is no check: the next action makes it. A visible unpassed check adds `challenge: <provider>`. The check runs
+before the title read so that a managed challenge that passes and leaves its
+page gives the next page's url and title.
+
 **Select.** `{action:"select", selector, value}` or `label`. Read-only checks
 run first: the element (first match on the main frame, strict in a frame),
 `isEnabled` (includes disabled fieldsets), then the option that `selectOption`
