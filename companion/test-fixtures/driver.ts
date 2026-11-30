@@ -9,6 +9,13 @@ export interface FakeWindow {
   title: string;
   // Tree rows as the driver prints them, without the snapshot header.
   rows: string[];
+  // The delivered screenshot (base64 PNG); PNG_BASE64 when not given.
+  png?: string;
+  // structuredContent.elements, given only for tree_format "elements" or
+  // "both", as the 0.68.0 driver does: {element_index, frame (screen
+  // coordinates, points on a Mac), screenshot_frame (pixels of the delivered
+  // screenshot)} (element_frame.rs).
+  elements?: Record<string, unknown>[];
 }
 
 // The 8-byte PNG signature plus a little body: enough to be "a PNG".
@@ -82,9 +89,13 @@ export function fakeDriver(
             images: [],
           };
         const id = "s" + (++snapshot).toString(16).padStart(8, "0");
+        const format = args.tree_format ?? "markdown";
         const text = [
           `window_id=${String(args.window_id)} pid=${w.pid} elements=${w.rows.length} snapshot_id=${id} ui_tree_revision=1`,
-          `element_token for row [N] = ${id}:N (row [1] is "${id}:1")`,
+          // The driver prints the token hint only for the markdown format.
+          ...(format === "both"
+            ? []
+            : [`element_token for row [N] = ${id}:N (row [1] is "${id}:1")`]),
           "",
           `- Window "${w.title}"`,
           ...w.rows.map((r) => "  - " + r),
@@ -94,11 +105,14 @@ export function fakeDriver(
             snapshot_id: id,
             window_id: args.window_id,
             pid: w.pid,
+            ...(format === "both" || format === "elements"
+              ? { elements: structuredClone(w.elements ?? []) }
+              : {}),
           }),
           images:
             args.include_screenshot === false
               ? []
-              : [{ mimeType: "image/png", data: PNG_BASE64 }],
+              : [{ mimeType: "image/png", data: w.png ?? PNG_BASE64 }],
         };
       }
       if (name === "list_windows") {

@@ -22,9 +22,11 @@ import type {
 } from "../shared/computer-protocol";
 import {
   INSTALLED_APPS,
+  PNG_BASE64,
   fakeDriver,
   type FakeWindow,
 } from "./test-fixtures/driver";
+import { decodePng, encodePng, placeCrop, placePng } from "./test-fixtures/png";
 import {
   calculator,
   charmap,
@@ -1048,4 +1050,442 @@ test("a screenshot asked for and not taken gives the driver's reason as detail, 
   if (!shot.ok) throw new Error(shot.error);
   expect(shot.png).toBeDefined();
   expect(shot.detail).toBeUndefined();
+});
+
+// --- Screenshots of one element or one region (task ef284bd3) ---
+
+// A window like a Messages conversation on a Mac Retina screen: the window
+// sits at screen point (0, 0), is 20x10 points, and the driver delivers a
+// 40x20 pixel screenshot (2 pixels per point). Each element carries its
+// `frame` in screen points and its `screenshot_frame` in delivered pixels,
+// as Cua Driver 0.68.0 computes them (element_frame.rs). Row 1's frame in
+// points also lies inside the image, so a crop by `frame` gives a wrong
+// image rather than none.
+const PICS = 120;
+const picsRows = [
+  "[0] AXImage",
+  "[1] AXImage",
+  '[2] AXStaticText "no bounds"',
+  "[3] AXImage",
+];
+const picsElements = [
+  {
+    element_index: 0,
+    frame: { x: 0.75, y: 0.6, w: 3, h: 2.2 },
+    // Not whole pixels: rounded outward to x 1..8, y 1..6.
+    screenshot_frame: { x: 1.5, y: 1.2, w: 6, h: 4.4 },
+  },
+  {
+    element_index: 1,
+    frame: { x: 5, y: 3, w: 6, h: 4 },
+    screenshot_frame: { x: 10, y: 6, w: 12, h: 8 },
+  },
+  // No accessibility bounds: no frame, no screenshot_frame.
+  { element_index: 2 },
+  // Scrolled out of the window: outside the screenshot.
+  {
+    element_index: 3,
+    frame: { x: 30, y: 0, w: 5, h: 5 },
+    screenshot_frame: { x: 60, y: 0, w: 10, h: 10 },
+  },
+];
+
+function addPics(t: ReturnType<typeof setup>, seed = 7) {
+  const w: Win = {
+    pid: 4400,
+    title: "Messages",
+    rows: [...picsRows],
+    elements: structuredClone(picsElements),
+    png: encodePng(placePng(40, 20, seed), { filters: [0, 1, 2, 3, 4] }),
+    identity: charmap,
+  };
+  t.windows.set(PICS, w);
+  return w;
+}
+
+const reads = (t: ReturnType<typeof setup>) =>
+  t.driver.calls.filter((c) => c.name === "get_window_state").length;
+
+const ok = (result: ComputerResult) => {
+  if (!result.ok) throw new Error(`${result.code}: ${result.error}`);
+  return result;
+};
+
+const pixels = (png: string | undefined) => {
+  expect(png).toBeDefined();
+  const p = decodePng(png!);
+  return { size: [p.width, p.height], data: Buffer.from(p.data) };
+};
+
+test("an element screenshot is cut from the read the element came from, by its screenshot pixels, not its screen points", async () => {
+  const t = setup({ always: [charmap] });
+  const w = addPics(t, 7);
+  const element = await t.read(PICS, 1);
+  const snapshot = element.split(":")[0];
+  // Every read asks for the elements with their frames.
+  expect(
+    t.driver.calls.find((c) => c.name === "get_window_state")!.args.tree_format,
+  ).toBe("both");
+  // The window changes after the read: the crop still shows what the agent
+  // read, so a crop from a new capture shows the wrong seed.
+  w.png = encodePng(placePng(40, 20, 99));
+  const readsBefore = reads(t);
+  const logBefore = t.log.length;
+
+  const crop = ok(
+    await t.call("state", { window: PICS, screenshot: true, element }),
+  );
+  // 12x8 at (10, 6): the screenshot_frame. A crop by frame would be 6x4.
+  const got = pixels(crop.png);
+  expect(got.size).toEqual([12, 8]);
+  expect(got.data.equals(Buffer.from(placeCrop(10, 6, 12, 8, 7)))).toBe(true);
+  // No new read: the same snapshot and no tree come back.
+  expect(reads(t)).toBe(readsBefore);
+  expect(crop.snapshot).toBe(snapshot);
+  expect(crop.tree).toBeUndefined();
+  // The member's log still says the agent read the app.
+  expect(
+    t.log.slice(logBefore).filter((l) => l.includes("Helper")),
+  ).toHaveLength(1);
+
+  // A frame in fractions of a pixel is rounded outward.
+  const fraction = pixels(
+    ok(
+      await t.call("state", {
+        window: PICS,
+        screenshot: true,
+        element: `${snapshot}:0`,
+      }),
+    ).png,
+  );
+  expect(fraction.size).toEqual([7, 5]);
+  expect(fraction.data.equals(Buffer.from(placeCrop(1, 1, 7, 5, 7)))).toBe(
+    true,
+  );
+});
+
+test("an element screenshot needs a snapshot from the window's last read; the last read's image and frames are used", async () => {
+  const t = setup({ always: [charmap] });
+  const w = addPics(t, 7);
+  const first = await t.read(PICS, 1);
+  // A row comes in at the top: every index moves down by one, the picture
+  // of old row 1 is now row 2, and the window shows a new image.
+  w.rows = ['[0] AXImage "new"', ...picsRows];
+  w.elements = [
+    {
+      element_index: 0,
+      frame: { x: 0, y: 0, w: 2, h: 2 },
+      screenshot_frame: { x: 0, y: 0, w: 4, h: 4 },
+    },
+    ...picsElements.map((e) => ({
+      ...structuredClone(e),
+      element_index: e.element_index + 1,
+      ...(e.screenshot_frame
+        ? {
+            screenshot_frame: {
+              ...e.screenshot_frame,
+              y: e.screenshot_frame.y + 4,
+            },
+          }
+        : {}),
+    })),
+  ];
+  w.png = encodePng(placePng(40, 20, 2));
+  const second = await t.read(PICS, 2);
+  const readsBefore = reads(t);
+
+  // The element of the first read: refused, no image, no read.
+  const stale = failed(
+    await t.call("state", { window: PICS, screenshot: true, element: first }),
+  );
+  expect(stale.code).toBe("element_unknown");
+  expect(reads(t)).toBe(readsBefore);
+
+  // The same picture named from the second read: its frame and image.
+  const got = pixels(
+    ok(
+      await t.call("state", {
+        window: PICS,
+        screenshot: true,
+        element: second,
+      }),
+    ).png,
+  );
+  expect(got.size).toEqual([12, 8]);
+  expect(got.data.equals(Buffer.from(placeCrop(10, 10, 12, 8, 2)))).toBe(true);
+});
+
+test("each window keeps the image of its own last read, for the last four windows read", async () => {
+  // Four windows read after PICS (PICS among the last four): its crop works.
+  const kept = setup({ always: [charmap, calculator] });
+  addPics(kept);
+  const element = await kept.read(PICS, 1);
+  for (const window of [CHARMAP, FORM, CALC]) await kept.read(window, 0);
+  expect(
+    pixels(
+      ok(await kept.call("state", { window: PICS, screenshot: true, element }))
+        .png,
+    ).size,
+  ).toEqual([12, 8]);
+
+  // A fifth window read: PICS's image is gone. Its snapshot is still known,
+  // so the answer is ok, with no image and a detail.
+  const evicted = setup({ always: [charmap, calculator, photos] });
+  addPics(evicted);
+  const old = await evicted.read(PICS, 1);
+  for (const window of [CHARMAP, FORM, CALC, PHOTOS])
+    await evicted.read(window, 0);
+  const gone = ok(
+    await evicted.call("state", {
+      window: PICS,
+      screenshot: true,
+      element: old,
+    }),
+  );
+  expect(gone.png).toBeUndefined();
+  expect(gone.detail).toBeDefined();
+});
+
+test("an element screenshot that cannot be cut sends no image, never the whole window", async () => {
+  const t = setup({ always: [charmap] });
+  const w = addPics(t);
+  const snapshot = (await t.read(PICS, 0)).split(":")[0];
+  const shot = (row: number) =>
+    t
+      .call("state", {
+        window: PICS,
+        screenshot: true,
+        element: `${snapshot}:${row}`,
+      })
+      .then(ok);
+  // The control: row 1 of the same read crops.
+  expect((await shot(1)).png).toBeDefined();
+  // No bounds, and bounds outside the screenshot.
+  for (const row of [2, 3]) {
+    const none = await shot(row);
+    expect(none.png).toBeUndefined();
+    expect(none.detail).toBeDefined();
+  }
+
+  // A delivered image the crop cannot read.
+  w.png = PNG_BASE64;
+  const unreadable = (await t.read(PICS, 1)).split(":")[0];
+  const bad = ok(
+    await t.call("state", {
+      window: PICS,
+      screenshot: true,
+      element: `${unreadable}:1`,
+    }),
+  );
+  expect(bad.png).toBeUndefined();
+  expect(bad.detail).toBeDefined();
+
+  // A read that took no screenshot (Screen Recording off).
+  w.png = encodePng(placePng(40, 20, 7));
+  const real = t.driver.call.bind(t.driver);
+  t.driver.call = async (name, args) => {
+    const result = await real(name, args);
+    return name === "get_window_state"
+      ? {
+          ...result,
+          images: [],
+          structured: {
+            ...result.structured,
+            screenshot_error: { code: "px_capture_unavailable", reason: "off" },
+          },
+        }
+      : result;
+  };
+  const blind = (await t.read(PICS, 1)).split(":")[0];
+  const noImage = ok(
+    await t.call("state", {
+      window: PICS,
+      screenshot: true,
+      element: `${blind}:1`,
+    }),
+  );
+  expect(noImage.png).toBeUndefined();
+  expect(noImage.detail).toBeDefined();
+});
+
+test("an element screenshot needs the app's grant at the time of the crop", async () => {
+  const t = setup({ always: [charmap] });
+  addPics(t);
+  const element = await t.read(PICS, 1);
+  t.store.clear();
+  const refused = failed(
+    await t.call("state", { window: PICS, screenshot: true, element }),
+  );
+  expect(refused.code).toBe("app_denied");
+  expect(t.prompts).toHaveLength(1);
+});
+
+test("a region screenshot is cut from a new read, in the screenshot's pixels, and cut to the image", async () => {
+  const t = setup({ always: [charmap] });
+  const w = addPics(t, 3);
+  const readsBefore = reads(t);
+  const region = ok(
+    await t.call("state", {
+      window: PICS,
+      screenshot: true,
+      x: 30,
+      y: 15,
+      width: 20,
+      height: 10,
+    }),
+  );
+  expect(reads(t)).toBe(readsBefore + 1);
+  expect(region.tree).toContain("AXImage");
+  expect(region.snapshot).toBeDefined();
+  const got = pixels(region.png);
+  expect(got.size).toEqual([10, 5]);
+  expect(got.data.equals(Buffer.from(placeCrop(30, 15, 10, 5, 3)))).toBe(true);
+
+  // Outside the screenshot: the read still comes back, with no image.
+  const outside = ok(
+    await t.call("state", {
+      window: PICS,
+      screenshot: true,
+      x: 40,
+      y: 0,
+      width: 5,
+      height: 5,
+    }),
+  );
+  expect(outside.tree).toContain("AXImage");
+  expect(outside.png).toBeUndefined();
+  expect(outside.detail).toBeDefined();
+
+  // An image the crop cannot read: no image, never the whole window.
+  w.png = PNG_BASE64;
+  const bad = ok(
+    await t.call("state", {
+      window: PICS,
+      screenshot: true,
+      x: 0,
+      y: 0,
+      width: 5,
+      height: 5,
+    }),
+  );
+  expect(bad.png).toBeUndefined();
+  expect(bad.detail).toBeDefined();
+});
+
+test("element and region fields that do not fit a screenshot are refused before any read", async () => {
+  const t = setup({ always: [charmap] });
+  addPics(t);
+  const element = await t.read(PICS, 1);
+  const other = await t.read(CHARMAP, 0);
+  const region = { x: 1, y: 1, width: 5, height: 5 };
+  const readsBefore = reads(t);
+  const shapes: Record<string, unknown>[] = [
+    { element },
+    { screenshot: false, element },
+    { ...region },
+    { screenshot: false, ...region },
+    { screenshot: true, element, ...region },
+    { screenshot: true, x: 1, y: 1, width: 5 },
+    { screenshot: true, width: 5, height: 5 },
+    { screenshot: true, ...region, width: 0 },
+    { screenshot: true, ...region, height: -2 },
+    { screenshot: true, ...region, x: -1 },
+    { screenshot: true, ...region, width: "5" },
+    { screenshot: true, ...region, height: 100_000 },
+  ];
+  for (const args of shapes) {
+    const refused = failed(await t.call("state", { window: PICS, ...args }));
+    expect([JSON.stringify(args), refused.code]).toEqual([
+      JSON.stringify(args),
+      expect.stringMatching(/^bad_(field|target)$/),
+    ]);
+  }
+  // An element of another window, and of no snapshot.
+  for (const e of [other, "s7fffffff:1"])
+    expect(
+      failed(
+        await t.call("state", { window: PICS, screenshot: true, element: e }),
+      ).code,
+    ).toBe("element_unknown");
+  expect(reads(t)).toBe(readsBefore);
+});
+
+// The tree shows each row's position in pixels of that read's screenshot,
+// the space of click x,y, so an agent can click without a whole-window
+// screenshot. The companion's value comes right after [N], before any app
+// text, so a label cannot put a position of its own first.
+test("a read's tree gives each row with a position its frame in screenshot pixels, right after [N]; other lines stay as they are", async () => {
+  const t = setup({ always: [charmap] });
+  const w = addPics(t);
+  // A label that carries frame text, with and without a position.
+  w.rows.push(
+    '[4] AXButton "see frame=9,9,9,9"',
+    '[5] AXStaticText "frame=8,8,8,8"',
+  );
+  w.elements!.push({
+    element_index: 4,
+    frame: { x: 1, y: 1, w: 2, h: 2 },
+    screenshot_frame: { x: 2, y: 2, w: 4, h: 4 },
+  });
+  const expected = (snapshot: string) =>
+    [
+      `window_id=${PICS} pid=4400 elements=6 snapshot_id=${snapshot} ui_tree_revision=1`,
+      "",
+      '- Window "Messages"',
+      // Rounded outward: 1.5,1.2,6,4.4 covers x 1..8, y 1..6.
+      "  - [0] frame=1,1,7,5 AXImage",
+      // screenshot_frame, not frame (5,3,6,4 in points).
+      "  - [1] frame=10,6,12,8 AXImage",
+      '  - [2] AXStaticText "no bounds"',
+      // Outside the screenshot (scrolled away): given as the driver says.
+      "  - [3] frame=60,0,10,10 AXImage",
+      '  - [4] frame=2,2,4,4 AXButton "see frame=9,9,9,9"',
+      '  - [5] AXStaticText "frame=8,8,8,8"',
+    ].join("\n");
+
+  const plain = ok(await t.call("state", { window: PICS }));
+  expect(plain.tree).toBe(expected(plain.snapshot!));
+  // The element ids of that tree still work.
+  expect(
+    ok(
+      await t.call("state", {
+        window: PICS,
+        screenshot: true,
+        element: `${plain.snapshot}:1`,
+      }),
+    ).png,
+  ).toBeDefined();
+
+  // A region read gives the same tree.
+  const region = ok(
+    await t.call("state", {
+      window: PICS,
+      screenshot: true,
+      x: 0,
+      y: 0,
+      width: 5,
+      height: 5,
+    }),
+  );
+  expect(region.tree).toBe(expected(region.snapshot!));
+});
+
+test("a read that took no screenshot gives no frames: there are no screenshot pixels to click by", async () => {
+  const t = setup({ always: [charmap] });
+  addPics(t);
+  const real = t.driver.call.bind(t.driver);
+  let framed = 0;
+  t.driver.call = async (name, args) => {
+    const result = await real(name, args);
+    if (name !== "get_window_state") return result;
+    // The enabling state: the driver's answer still carries frames.
+    framed = (
+      result.structured?.elements as { screenshot_frame?: unknown }[]
+    ).filter((e) => e.screenshot_frame).length;
+    return { ...result, images: [] };
+  };
+  const plain = ok(await t.call("state", { window: PICS }));
+  expect(framed).toBe(3);
+  const rows = plain.tree!.split("\n").filter((l) => /^\s*- \[\d+\]/.test(l));
+  expect(rows).toEqual(picsRows.map((r) => "  - " + r));
 });

@@ -19,6 +19,7 @@ import {
   type AppList,
 } from "./grants";
 import type { ToolResult } from "./mcp";
+import { cropPng, pngSize, type PixelRect } from "./png-crop";
 
 export type PromptAnswer = "session" | "always" | "deny";
 
@@ -139,16 +140,81 @@ const DRIVER_TEXT_MAX = 2000;
 const SNAPSHOTS_KEPT = 64;
 const ELEMENT = /^(s[0-9a-f]{8}):(\d{1,6})$/;
 
-type Snapshot = { window: number; rows: Set<number> };
+// How many windows keep the screenshot of their last read, for element
+// screenshots.
+const IMAGES_KEPT = 4;
 
-// The row indexes of a get_window_state markdown tree: "[N] Role ..." lines.
-function parseRows(tree: string): Snapshot["rows"] {
-  const rows: Snapshot["rows"] = new Set();
-  for (const line of tree.split("\n")) {
+// Each row of a snapshot, with its rectangle in pixels of that read's
+// screenshot when the driver gave one.
+type Snapshot = { window: number; rows: Map<number, PixelRect | undefined> };
+
+// The rows of a get_window_state read: the indexes of its markdown tree
+// ("[N] Role ..." lines), and each one's `screenshot_frame` from the
+// structured elements (tree_format "both"). That frame is in pixels of the
+// delivered screenshot, so the Retina scale and any downsizing are already
+// in it; `frame` is in screen points and is not used.
+function parseRows(result: ToolResult): Snapshot["rows"] {
+  const rows: Snapshot["rows"] = new Map();
+  for (const line of result.text.split("\n")) {
     const m = /^\s*(?:-\s*)?\[(\d+)\]\s/.exec(line);
-    if (m) rows.add(Number(m[1]));
+    if (m) rows.set(Number(m[1]), undefined);
+  }
+  const elements = result.structured?.elements;
+  for (const e of Array.isArray(elements)
+    ? (elements as Record<string, unknown>[])
+    : []) {
+    const index = e?.element_index;
+    if (typeof index !== "number" || !rows.has(index)) continue;
+    const f = e.screenshot_frame as Record<string, unknown> | undefined;
+    const n = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+    if (f && n(f.x) && n(f.y) && n(f.w) && n(f.h))
+      rows.set(index, {
+        x: f.x as number,
+        y: f.y as number,
+        w: f.w as number,
+        h: f.h as number,
+      });
   }
   return rows;
+}
+
+// The markdown tree with "frame=x,y,w,h" right after the "[N]" of each row
+// that has a position, in whole pixels of the read's screenshot (the space
+// of click x,y). Right after [N], so the companion's value comes before any
+// app text, which can itself contain "frame=". Other lines stay as they are.
+function withFrames(tree: string, rows: Snapshot["rows"]): string {
+  return tree
+    .split("\n")
+    .map((line) => {
+      const m = /^(\s*(?:-\s*)?\[(\d+)\])(\s)/.exec(line);
+      const frame = m ? rows.get(Number(m[2])) : undefined;
+      if (!m || !frame) return line;
+      const r = wholePixels(frame);
+      return `${m[1]} frame=${r.x},${r.y},${r.w},${r.h}${line.slice(m[1].length)}`;
+    })
+    .join("\n");
+}
+
+// A rectangle grown to whole pixels: its edges are rounded outward, so the
+// crop never cuts off part of the element.
+function wholePixels(r: PixelRect): PixelRect {
+  const x = Math.floor(r.x);
+  const y = Math.floor(r.y);
+  return { x, y, w: Math.ceil(r.x + r.w) - x, h: Math.ceil(r.y + r.h) - y };
+}
+
+// True when rect has at least one pixel of the image in it.
+function meetsImage(png: string, r: PixelRect): boolean {
+  const size = pngSize(png);
+  return (
+    !size ||
+    (r.w > 0 &&
+      r.h > 0 &&
+      r.x < size.width &&
+      r.y < size.height &&
+      r.x + r.w > 0 &&
+      r.y + r.h > 0)
+  );
 }
 
 function snapshotId(result: ToolResult): string | undefined {
@@ -161,6 +227,8 @@ const isWindow = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 const isCoord = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 100_000;
+const isSize = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
 
 class Refusal extends Error {
   constructor(
@@ -190,6 +258,11 @@ export function createCore(given: CoreDeps): Core {
   };
   const never = deps.never ?? NEVER_LIST;
   const snapshots = new Map<string, Snapshot>();
+  // The snapshot of each window's last read.
+  const lastRead = new Map<number, string>();
+  // The screenshot of the last read of the last IMAGES_KEPT windows read, in
+  // memory only: it leaves the computer only as a crop an agent asks for.
+  const images = new Map<number, { snapshot: string; png?: string }>();
   const prompts = new Map<string, Promise<PromptAnswer>>();
   // The member hears once per run why screenshots do not work.
   let screenshotFailureLogged = false;
@@ -199,6 +272,17 @@ export function createCore(given: CoreDeps): Core {
     snapshots.set(id, snapshot);
     while (snapshots.size > SNAPSHOTS_KEPT)
       snapshots.delete(snapshots.keys().next().value!);
+  };
+
+  const keepRead = (window: number, snapshot: string, png?: string) => {
+    lastRead.delete(window);
+    lastRead.set(window, snapshot);
+    while (lastRead.size > SNAPSHOTS_KEPT)
+      lastRead.delete(lastRead.keys().next().value!);
+    images.delete(window);
+    images.set(window, { snapshot, ...(png ? { png } : {}) });
+    while (images.size > IMAGES_KEPT)
+      images.delete(images.keys().next().value!);
   };
 
   // An allowed action: the tray shows who uses which app now. Its trouble
@@ -313,6 +397,61 @@ export function createCore(given: CoreDeps): Core {
         "That element is not from the last state of this window. Read the window again.",
       );
     return value as string;
+  }
+
+  // What a state call asks to see: no image, the whole window, one element
+  // (from the window's last read) or one region (in pixels of the window's
+  // screenshot, like click x and y).
+  function screenshotOf(
+    args: Record<string, unknown>,
+  ):
+    | { kind: "window" }
+    | { kind: "element"; element: string }
+    | { kind: "region"; region: PixelRect }
+    | undefined {
+    if (args.screenshot !== undefined && typeof args.screenshot !== "boolean")
+      refuse("bad_field", "screenshot must be true or false.");
+    const region = ["x", "y", "width", "height"].filter(
+      (k) => args[k] !== undefined,
+    );
+    if (
+      args.screenshot !== true &&
+      (args.element !== undefined || region.length)
+    )
+      refuse(
+        "bad_field",
+        "element, x, y, width and height need screenshot:true.",
+      );
+    if (args.screenshot !== true) return undefined;
+    if (args.element !== undefined && region.length)
+      refuse("bad_target", "Give element or x, y, width and height, not both.");
+    if (args.element !== undefined) {
+      if (typeof args.element !== "string")
+        refuse(
+          "element_unknown",
+          "That element is not from the last state of this window. Read the window again.",
+        );
+      return { kind: "element", element: args.element as string };
+    }
+    if (!region.length) return { kind: "window" };
+    if (region.length < 4)
+      refuse("bad_target", "A region needs x, y, width and height.");
+    if (!isCoord(args.x) || !isCoord(args.y))
+      refuse("bad_field", "x and y must be window pixel numbers.");
+    if (!isSize(args.width) || !isSize(args.height))
+      refuse(
+        "bad_field",
+        "width and height must be pixel numbers above 0 and below 100000.",
+      );
+    return {
+      kind: "region",
+      region: wholePixels({
+        x: args.x as number,
+        y: args.y as number,
+        w: args.width as number,
+        h: args.height as number,
+      }),
+    };
   }
 
   const point = (args: Record<string, unknown>) => {
@@ -466,33 +605,82 @@ export function createCore(given: CoreDeps): Core {
       };
     }
 
+    // A state screenshot of one element or one region: its fields are
+    // checked before the grant and before any read.
+    const shot = action === "state" ? screenshotOf(args) : undefined;
+
     const t = await target(agent, args.window);
     const name = t.identity.name || t.identity.exeName;
     const base = { pid: t.pid, window_id: t.window };
 
     switch (action) {
       case "state": {
-        if (
-          args.screenshot !== undefined &&
-          typeof args.screenshot !== "boolean"
-        )
-          refuse("bad_field", "screenshot must be true or false.");
+        if (shot?.kind === "element") {
+          element(t.window, shot.element);
+          const [snapshot, row] = shot.element.split(":");
+          if (lastRead.get(t.window) !== snapshot)
+            refuse(
+              "element_unknown",
+              "That element is not from the last state of this window. Read the window again.",
+            );
+          deps.log(`${agent.name} reads ${name}`);
+          // No new read: the crop comes from the image of the read the agent
+          // picked the element from, so it shows that element.
+          const kept = images.get(t.window);
+          const frame = snapshots.get(snapshot)!.rows.get(Number(row));
+          const answer = (png?: string, detail?: string): ComputerResult => ({
+            kind: "result",
+            id: call.id,
+            ok: true,
+            snapshot,
+            ...(png ? { png } : {}),
+            ...(detail ? { detail } : {}),
+          });
+          if (!kept || kept.snapshot !== snapshot)
+            return answer(
+              undefined,
+              "No image: the screenshot of that read is no longer kept. Read the window again.",
+            );
+          if (!kept.png)
+            return answer(undefined, "No image: that read took no screenshot.");
+          if (!frame)
+            return answer(
+              undefined,
+              "No image: that element has no position on the screen.",
+            );
+          const rect = wholePixels(frame);
+          if (!meetsImage(kept.png, rect))
+            return answer(
+              undefined,
+              "No image: that element is outside the window's screenshot. Scroll it into view, then read the window again.",
+            );
+          const crop = cropPng(kept.png, rect);
+          return crop
+            ? answer(crop)
+            : answer(undefined, "No image: the screenshot could not be cut.");
+        }
         deps.log(`${agent.name} reads ${name}`);
         // The driver always captures: its pixel clicks are placed on the
         // last screenshot it took. The image goes to the office only when
-        // asked.
-        const result = await deps.driver.call("get_window_state", base);
+        // asked. "both" adds each element's frame to the markdown tree.
+        const result = await deps.driver.call("get_window_state", {
+          ...base,
+          tree_format: "both",
+        });
         if (result.isError) return driverAnswer(result);
         const snapshot = snapshotId(result);
-        if (snapshot)
-          remember(snapshot, {
-            window: t.window,
-            rows: parseRows(result.text),
-          });
-        const png =
-          args.screenshot === true
-            ? result.images.find((i) => i.mimeType === "image/png")?.data
-            : undefined;
+        const captured = result.images.find(
+          (i) => i.mimeType === "image/png",
+        )?.data;
+        const rows = parseRows(result);
+        if (snapshot) {
+          remember(snapshot, { window: t.window, rows });
+          keepRead(t.window, snapshot, captured);
+        }
+        // Frames only with a screenshot: with none, they point to pixels
+        // that do not exist.
+        const tree = captured ? withFrames(result.text, rows) : result.text;
+        let png = shot ? captured : undefined;
         // A read the driver could not do in full (the Mac hides every
         // window's tree while the screen is locked): its reason tells the
         // agent why the tree is empty. A screenshot asked for and not taken
@@ -504,26 +692,35 @@ export function createCore(given: CoreDeps): Core {
           typeof degraded === "string"
         )
           reasons.push(degraded);
-        const shot = result.structured?.screenshot_error as
+        const error = result.structured?.screenshot_error as
           { reason?: unknown } | undefined;
-        if (
-          args.screenshot === true &&
-          !png &&
-          typeof shot?.reason === "string"
-        ) {
-          reasons.push(shot.reason);
+        if (shot && !png && typeof error?.reason === "string") {
+          reasons.push(error.reason);
           if (!screenshotFailureLogged) {
             screenshotFailureLogged = true;
             deps.log(
-              `Cua Driver took no screenshot: ${shot.reason.slice(0, DRIVER_TEXT_MAX)}`,
+              `Cua Driver took no screenshot: ${error.reason.slice(0, DRIVER_TEXT_MAX)}`,
             );
           }
         }
+        // A region: only the crop leaves the computer, never the whole
+        // window.
+        if (shot?.kind === "region" && png) {
+          const rect = shot.region;
+          png = meetsImage(png, rect) ? cropPng(png, rect) : undefined;
+          if (!png)
+            reasons.push(
+              meetsImage(captured!, rect)
+                ? "No image: the screenshot could not be cut."
+                : "No image: that region is outside the window's screenshot.",
+            );
+        }
+        // The elements stay here: the agent gets the markdown tree.
         return {
           kind: "result",
           id: call.id,
           ok: true,
-          tree: result.text,
+          tree,
           ...(snapshot ? { snapshot } : {}),
           ...(png ? { png } : {}),
           ...(reasons.length ? { detail: joinReasons(reasons) } : {}),

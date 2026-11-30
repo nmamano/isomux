@@ -39,7 +39,7 @@ export const COMPUTER_ACTION_FIELDS: Record<ComputerAction, readonly string[]> =
   {
     apps: [],
     open: ["app"],
-    state: ["window", "screenshot"],
+    state: ["window", "screenshot", "element", "x", "y", "width", "height"],
     click: ["window", "element", "x", "y", "button", "double"],
     type: ["window", "element", "text"],
     key: ["window", "element", "keys"],
