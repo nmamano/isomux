@@ -2265,11 +2265,15 @@ describe("the sign-in an agent runs on", () => {
     // Every session reads `percent` (null: nothing learned).
     function readings() {
       let percent: number | null = null;
+      // Readings order by when they are taken, not by the wall clock at
+      // commit, which can step back (task d9d4b821).
+      let last = 0;
       const subscriptionUsage = async (): Promise<SubscriptionUsageResult> =>
         percent === null
           ? { kind: "unknown" }
           : {
               kind: "usage",
+              observedAtMs: (last = Math.max(Date.now(), last + 1)),
               usage: {
                 plan: "max",
                 windows: [
@@ -2368,52 +2372,47 @@ describe("the sign-in an agent runs on", () => {
     }
 
     for (const engine of ["claude", "codex"] as const) {
-      // Quarantined (codex): flaky, task d9d4b821.
-      const itQ = engine === "codex" ? it.skip : it;
-      itQ(
-        `${engine}: the office's reading while her fallback lasts, and hers when it ends with no event`,
-        async () => {
-          const r = readings();
-          const h = makeHarness(makeOffice(), [], r.opts);
-          await takeReading(h, r, engine, "alice");
-          await takeReading(h, r, engine, null);
-          const { id, sessionId, reset } = await restsOnOffice(h, engine);
-          expect(await view(h, id)).toEqual(office);
+      it(`${engine}: the office's reading while her fallback lasts, and hers when it ends with no event`, async () => {
+        const r = readings();
+        const h = makeHarness(makeOffice(), [], r.opts);
+        await takeReading(h, r, engine, "alice");
+        await takeReading(h, r, engine, null);
+        const { id, sessionId, reset } = await restsOnOffice(h, engine);
+        expect(await view(h, id)).toEqual(office);
 
-          // The entry ends by time alone. The conversation is still in the
-          // office folder; the next turn moves it home.
-          const sent = sentTo(h, id).length;
-          await h.office.clock.advance(reset - h.office.clock.now());
-          expect(h.office.store.entry(aliceId(), engine)).toBeNull();
-          expect(await view(h, id)).toEqual(hers);
-          expect(sentTo(h, id).length).toBe(sent);
-          expect(h.mgr.getCurrentSessionId(id)).toBe(sessionId);
-          expect(persisted(id)?.officeFallback).toBe(true);
+        // The entry ends by time alone. The conversation is still in the
+        // office folder; the next turn moves it home.
+        const sent = sentTo(h, id).length;
+        await h.office.clock.advance(reset - h.office.clock.now());
+        expect(h.office.store.entry(aliceId(), engine)).toBeNull();
+        expect(await view(h, id)).toEqual(hers);
+        expect(sentTo(h, id).length).toBe(sent);
+        expect(h.mgr.getCurrentSessionId(id)).toBe(sessionId);
+        expect(persisted(id)?.officeFallback).toBe(true);
 
-          // Her fallback starts and ends again by time. Nobody reads the
-          // agent: a new reading of her account reaches its info, and the
-          // sign-in moves with it.
-          const reset2 = h.office.clock.now() + HOUR;
-          h.office.store.start(aliceId(), engine, { until: reset2 });
-          expect(await view(h, id)).toEqual(office);
-          await h.office.clock.advance(reset2 - h.office.clock.now());
-          await takeReading(h, r, engine, "alice", "Her second taker");
-          expect({
-            signIn: h.mgr.getAgent(id)?.signIn,
-            percent:
-              h.mgr.getAgent(id)?.subscriptionUsage?.windows[0]?.usedPercent,
-          }).toEqual({ signIn: "individual", percent: HER_PERCENT });
+        // Her fallback starts and ends again by time. Nobody reads the
+        // agent: a new reading of her account reaches its info, and the
+        // sign-in moves with it.
+        const reset2 = h.office.clock.now() + HOUR;
+        h.office.store.start(aliceId(), engine, { until: reset2 });
+        expect(await view(h, id)).toEqual(office);
+        await h.office.clock.advance(reset2 - h.office.clock.now());
+        await takeReading(h, r, engine, "alice", "Her second taker");
+        expect({
+          signIn: h.mgr.getAgent(id)?.signIn,
+          percent:
+            h.mgr.getAgent(id)?.subscriptionUsage?.windows[0]?.usedPercent,
+        }).toEqual({ signIn: "individual", percent: HER_PERCENT });
 
-          // That next turn runs on her own sign-in.
-          await turn(h, id, "later");
-          expect(
-            accountOf(
-              sessionWith(h, id, (t) => t.endsWith("later")),
-              engine,
-            ),
-          ).toBe(memberDir(engine));
-        },
-      );
+        // That next turn runs on her own sign-in.
+        await turn(h, id, "later");
+        expect(
+          accountOf(
+            sessionWith(h, id, (t) => t.endsWith("later")),
+            engine,
+          ),
+        ).toBe(memberDir(engine));
+      });
 
       it(`${engine}: the office fallback switched off and on with no event moves the reading with it`, async () => {
         const r = readings();
