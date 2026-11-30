@@ -4,7 +4,6 @@
 import { useEffect } from "react";
 import { useAppState, useDispatch } from "./store.tsx";
 import { apiFetch } from "./api.ts";
-import { readUnknownEmailAddress } from "./unknown-email-addresses.ts";
 import type { AskMemberWire } from "../shared/types.ts";
 import type { AskAgentWire } from "../shared/contract-shapes.ts";
 
@@ -12,8 +11,7 @@ import type { AskAgentWire } from "../shared/contract-shapes.ts";
  * Keep the store's asks slice filled. Mounted once, by App. Keyed on
  * hydrationEpoch for the reason usePagerSync is: every reconnect may have
  * missed deltas. A snapshot that a delta overtook is refused by the reducer,
- * which bumps asksFetchSeq and so re-runs this effect. The snapshot waits,
- * capped, for its unknown-email cards' addresses. A failed read sets
+ * which bumps asksFetchSeq and so re-runs this effect. A failed read sets
  * asksLoadFailed; the Asks tab's Try again bumps asksFetchSeq.
  */
 export function useAsksSync(): void {
@@ -24,14 +22,10 @@ export function useAsksSync(): void {
     if (hydrationEpoch === 0) return;
     let cancelled = false;
     apiFetch<AskMemberWire[]>("GET", "/api/asks").then(
-      async (entries) => {
+      (entries) => {
         if (cancelled) return;
-        if (!Array.isArray(entries)) {
-          dispatch({ type: "asks_load_failed" });
-          return;
-        }
-        await unknownEmailAddressesRead(entries);
-        if (!cancelled) dispatch({ type: "asks_loaded", entries, revision });
+        if (!Array.isArray(entries)) dispatch({ type: "asks_load_failed" });
+        else dispatch({ type: "asks_loaded", entries, revision });
       },
       () => {
         if (!cancelled) dispatch({ type: "asks_load_failed" });
@@ -43,27 +37,6 @@ export function useAsksSync(): void {
     // revision is deliberately not a dependency: see usePagerSync.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, hydrationEpoch, asksFetchSeq]);
-}
-
-// How long the asks wait for their unknown-email cards' addresses at load.
-const UNKNOWN_EMAIL_WAIT_MS = 1_500;
-
-// Resolves when the address of each unknown-email card in the snapshot is
-// read (task cd72cecd), or after UNKNOWN_EMAIL_WAIT_MS: a card drawn with its
-// address does not change width when it lands. Reads in parallel; a kept
-// address resolves at once, so a reconnect does not wait.
-function unknownEmailAddressesRead(entries: AskMemberWire[]): Promise<void> {
-  const reads = entries
-    .filter((entry) => entry.unknownEmailCard)
-    .map((entry) => readUnknownEmailAddress(entry.id));
-  if (reads.length === 0) return Promise.resolve();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const cap = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, UNKNOWN_EMAIL_WAIT_MS);
-  });
-  return Promise.race([Promise.all(reads).then(() => {}), cap]).finally(() =>
-    clearTimeout(timer),
-  );
 }
 
 /**

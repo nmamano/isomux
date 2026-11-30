@@ -11,9 +11,6 @@
 // with the address in their sign-in email field, unsaved (another member: the
 // Sign-in part; the owner themself: General). The owner's Save writes it
 // through the member-email route.
-// Task cd72cecd: the read itself (shared, kept, before the card shows) is in
-// App.inbox-unknown-email-read.dom.test.tsx; a card that arrives live while
-// the Inbox is open is the one that still draws in place while it reads.
 // Markers: [data-ask], [data-unknown-email-address],
 // select[data-unknown-email-add], button[data-unknown-email-create],
 // button[data-ask-dismiss], input[data-new-member-email].
@@ -29,7 +26,6 @@ const {
   boot,
   go,
   inboxButton,
-  inboxOpen,
   setAsks,
   setExtraApi,
   setRole,
@@ -164,19 +160,11 @@ it("Add to member, Create member and Dismiss are one row, in that order; the add
   expect(dismissRow(view, "q2")).toEqual(["dismiss"]);
 });
 
-it("while the address of a card that arrived live is read, the line, a disabled picker and a disabled Create member are already in place", async () => {
-  setAsks([]);
+it("while the address is read, the line, a disabled picker and a disabled Create member are already in place", async () => {
+  setAsks([unknownCard("q1", 3_000)]);
   let answer!: (v: unknown) => void;
   const reads = serveAddress(() => new Promise((r) => (answer = r)));
   const view = await openInbox();
-  expect(inboxOpen(view)).toBe(true);
-  await act(async () => {
-    shimEmit({
-      type: "ask_upserted",
-      entry: unknownCard("q1", 3_000),
-    } as never);
-  });
-  await act(async () => {});
   expect(reads).toEqual(["q1"]);
   const button = () =>
     card(view, "q1")?.querySelector<HTMLButtonElement>(

@@ -17,8 +17,6 @@ const { ApiError, setApiShim } = await import("../api.ts");
 const { connect, setShim, shimEmit } = await import("../ws.ts");
 const { resetTaskLookupForTests } = await import("../task-lookup.ts");
 const { resetInboxSeenForTests } = await import("../inbox-seen.ts");
-const { resetUnknownEmailAddresses } =
-  await import("../unknown-email-addresses.ts");
 const { selfUserRecord } = await import("./language-fixture.tsx");
 const { en } = await import("../../shared/i18n/en.ts");
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
@@ -315,10 +313,7 @@ export function setUpInboxTests() {
     window.history.replaceState(null, "", "/");
     pushState = spyOn(window.history, "pushState");
   });
-  afterEach(() => {
-    pushState?.mockRestore();
-    resetUnknownEmailAddresses();
-  });
+  afterEach(() => pushState?.mockRestore());
 }
 
 // The office's full_state, as at boot. A second one is a reconnect: it bumps

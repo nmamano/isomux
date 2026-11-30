@@ -61,7 +61,6 @@ import {
   useInboxCounts,
 } from "./inbox.ts";
 import { useAsksSync, useOthersAsksSync } from "./asks-sync.ts";
-import { useUnknownEmailPrefetch } from "./unknown-email-addresses.ts";
 import { useRouteAskPrefetch } from "./route-ask-data.ts";
 import { ConnectionBanner } from "./components/ConnectionBanner.tsx";
 import { UpdateOverlay } from "./components/UpdateOverlay.tsx";
@@ -369,7 +368,6 @@ export function App({ routing = true }: { routing?: boolean }) {
     [changePages],
   );
   useAsksSync();
-  useUnknownEmailPrefetch();
   useRouteAskPrefetch();
   useOthersAsksSync();
 

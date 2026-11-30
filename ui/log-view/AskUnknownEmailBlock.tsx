@@ -1,13 +1,11 @@
 // An unknown-email card's body (task 3be8a01f part 4): someone typed an
 // address no member has on the sign-in page. The card reads the address from
-// GET /api/unknown-email-cards/:askId (no ask wire carries it), through
-// ui/unknown-email-addresses.ts, which reads it before the card shows (task
-// cd72cecd), and shows it as plain text, never as a link. AskCard draws the address line in the body and
+// GET /api/unknown-email-cards/:askId (no ask wire carries it) and shows it as
+// plain text, never as a link. AskCard draws the address line in the body and
 // Add to member and Create member in the card's own row, before Dismiss
 // (tasks 1251e31d, d65799fb). Add to member opens a member's sign-in email
 // field with the address, unsaved; Create member opens the New member form
-// with only the email filled in. When the address is not read yet (a
-// card that arrives live, or a read past the load's cap), all are drawn in
+// with only the email filled in. Until the address arrives, all are drawn in
 // place (a blank address, the controls disabled), so the card does not grow.
 // A refused read (the card closed, or not this owner's) shows none; Dismiss
 // stays.
@@ -17,45 +15,43 @@
 // button [data-unknown-email-create].
 
 import { useContext, useEffect, useState, type CSSProperties } from "react";
+import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
 import { MemberEmailOpener, NewMemberOpener } from "../new-member-opener.ts";
 import { useAppState } from "../store.tsx";
 import { isFullUserView } from "../user-merge.ts";
-import {
-  keptUnknownEmailAddress,
-  readUnknownEmailAddress,
-} from "../unknown-email-addresses.ts";
+import type { UnknownEmailCardRes } from "../../shared/contract-shapes.ts";
 
 // The card's address: undefined while the read is out, null when it was
 // refused. A null askId (not an unknown-email card) reads nothing and stays
-// undefined; the caller draws nothing for it. A kept address (read before
-// the card mounted, ui/unknown-email-addresses.ts) is drawn on the first
-// render, so nothing changes width.
+// undefined; the caller draws nothing for it.
 export function useUnknownEmailAddress(
   askId: string | null,
 ): string | null | undefined {
-  // The answer of this card's own read, with the askId it is for.
-  const [read, setRead] = useState<{
-    askId: string;
-    address: string | null;
-  } | null>(null);
-  const kept = askId === null ? undefined : keptUnknownEmailAddress(askId);
+  const [address, setAddress] = useState<string | null | undefined>(undefined);
 
   useEffect(() => {
-    if (askId === null || keptUnknownEmailAddress(askId) !== undefined) return;
+    if (askId === null) return;
     let live = true;
-    void readUnknownEmailAddress(askId).then((address) => {
-      if (live) setRead({ askId, address });
-    });
+    apiFetch<UnknownEmailCardRes>(
+      "GET",
+      `/api/unknown-email-cards/${encodeURIComponent(askId)}`,
+    )
+      .then((res) => {
+        if (live)
+          setAddress(typeof res?.address === "string" ? res.address : null);
+      })
+      .catch(() => {
+        // The card closed or is not this owner's: no address, no button.
+        if (live) setAddress(null);
+      });
     return () => {
       live = false;
     };
   }, [askId]);
 
-  if (askId === null) return undefined;
-  if (kept !== undefined) return kept;
-  return read?.askId === askId ? read.address : undefined;
+  return address;
 }
 
 export function UnknownEmailAddressLine({
