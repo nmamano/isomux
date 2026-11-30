@@ -854,9 +854,9 @@ An agent reads a page; it never needs the sound (Nil, 2026-11-02, after an agent
 
 **Unmute.** Chrome's tab menu has only Mute site / Unmute site, a site content setting that does not undo an extension's tab mute. The popup, opened on a tab whose `mutedInfo` is this extension's mute, shows **Unmute tab** in every state, paired or not, and calls `chrome.tabs.update({muted:false})` itself. `mutedInfo` needs no `tabs` permission.
 
-## Share page with agent (extension 0.9.0, task 68da3968)
+## Send this page to an agent (extension 0.9.0, task 68da3968; renamed 0.10.7, task f0b732e4)
 
-The popup's **Share page with agent** sends the page of its tab to one agent as
+The popup's **Send this page to an agent** sends the page of its tab to one agent as
 the member's message. The agent gets no grant of the tab. `ready` carries
 `share: true` (capability flag, no protocol bump), and `metadata.shareAgents`
 lists every agent the member reaches (`mayReach`) as `{id, name, room}`, by

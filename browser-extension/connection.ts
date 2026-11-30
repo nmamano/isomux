@@ -443,7 +443,7 @@ function renderAgentTabs() {
     }),
   );
 }
-// Share page with agent: the agents the member reaches, by room. The last
+// Send this page to an agent: the agents the member reaches, by room. The last
 // pick is kept per office in chrome.storage.local.
 const sharePicker = element("share-agent") as HTMLSelectElement;
 const shareButton = element("share") as HTMLButtonElement;
