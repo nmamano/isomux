@@ -58,7 +58,7 @@ import { chatApiFor, MEMBERS_CHAT_PAGE_LIMIT as PAGE_LIMIT } from "./api.ts";
 import { useRoomChatTitle } from "./room-chat-rows.ts";
 import type { MembersChatState } from "../store.tsx";
 import type { MembersChatPageRes } from "../../shared/contract-shapes.ts";
-import { SidebarIcon } from "../components/NavIcons.tsx";
+import { SettingsIcon, SidebarIcon } from "../components/NavIcons.tsx";
 import { SidebarUnreadDot } from "./SidebarUnreadDot.tsx";
 import { useDmPeer } from "./member-rows.ts";
 import {
@@ -160,6 +160,23 @@ function continuesMembersChatAuthor(
     message.timestamp - previous.timestamp <= 5 * 60 * 1000
   );
 }
+
+// An icon button in the header (Show sidebar, an owner's member settings): a
+// square as tall as Back beside it, so the header stays thin on a phone too.
+const headerIconBtn: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: PAGE_NAV_HEIGHT,
+  height: PAGE_NAV_HEIGHT,
+  padding: 0,
+  borderRadius: 6,
+  border: "1px solid var(--border-subtle)",
+  background: "var(--btn-surface)",
+  color: "var(--text-dim)",
+  cursor: "pointer",
+  flexShrink: 0,
+};
 
 export function MembersChatPanel({
   chat = LOBBY_CHAT,
@@ -579,23 +596,7 @@ export function MembersChatPanel({
       onClick={onShowSidebar}
       title={t("sidebar.show")}
       aria-label={t("sidebar.show")}
-      style={{
-        position: "relative",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        // A square as tall as Back beside it, so the header stays thin on a
-        // phone too.
-        width: PAGE_NAV_HEIGHT,
-        height: PAGE_NAV_HEIGHT,
-        padding: 0,
-        borderRadius: 6,
-        border: "1px solid var(--border-subtle)",
-        background: "var(--btn-surface)",
-        color: "var(--text-dim)",
-        cursor: "pointer",
-        flexShrink: 0,
-      }}
+      style={{ ...headerIconBtn, position: "relative" }}
     >
       {SidebarIcon}
       <SidebarUnreadDot />
@@ -647,6 +648,9 @@ export function MembersChatPanel({
           <PageNavButton
             label={backName.text}
             noTranslate={backName.noTranslate}
+            // A phone's header also holds the chat switcher: a short Back
+            // leaves room for the names.
+            narrow={isMobile}
             onClick={onClose}
             data-human-chat-back=""
           />
@@ -718,18 +722,13 @@ export function MembersChatPanel({
                 type="button"
                 data-member-settings=""
                 onClick={() => onOpenMemberSettings(peerId)}
-                style={{
-                  flexShrink: 0,
-                  padding: "4px 8px",
-                  border: "1px solid var(--border)",
-                  borderRadius: 6,
-                  background: "var(--bg-code)",
-                  color: "var(--text-primary)",
-                  fontSize: 11,
-                  cursor: "pointer",
-                }}
+                title={t("humanChat.memberSettings", { name: peer.name })}
+                aria-label={t("humanChat.memberSettings", {
+                  name: peer.name,
+                })}
+                style={headerIconBtn}
               >
-                {t("humanChat.memberSettings", { name: peer.name })}
+                {SettingsIcon}
               </button>
             )}
           </>

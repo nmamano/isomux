@@ -130,6 +130,7 @@ import {
 import {
   agentChatKey,
   backTrailOf,
+  humanChatKey,
   chatKeyOf,
   fallbackTarget,
   trailAfter,
@@ -942,6 +943,19 @@ export function App({ routing = true }: { routing?: boolean }) {
     },
     [applyPage, dispatch],
   );
+  // The phone's chat switcher steps to another human chat. Like an agent
+  // cycle it is not a door (Nil, task 58678b09): Back still goes where the
+  // first chat came from. The intent is set only for a step that really
+  // changes the chat.
+  const switchHumanChat = useCallback(
+    (chat: HumanChatKey) => {
+      const to = humanChatKey(chat);
+      if (openHumanChat === null || to !== humanChatKey(openHumanChat))
+        setTrailIntent({ kind: "cycle", to });
+      openHumanChatView(chat);
+    },
+    [openHumanChat, openHumanChatView],
+  );
   // An owner's gear on a member: Settings on that member, over what is open.
   const openMemberSettings = useCallback(
     (userId: string) => {
@@ -1623,7 +1637,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         key={humanChatId(openHumanChat)}
         chat={openHumanChat}
         onBack={closeLog}
-        onSelectChat={openHumanChatView}
+        onSelectChat={switchHumanChat}
         onOpenMemberSettings={openMemberSettings}
         sidebarOpen={sidebarShown}
         onShowSidebar={showSidebar}

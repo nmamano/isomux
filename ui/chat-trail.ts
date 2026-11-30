@@ -3,8 +3,9 @@
 // stack of the views a chat was opened from, top last. Back from a chat pops
 // the top and restores it whole; a chat with no trail (restored at boot,
 // opened by a cold /agents/<id> link) goes up to its agent's room view
-// instead. Tab/Shift+Tab and the phone swipe cycle between agents and keep
-// the trail as it is: Back never undoes a cycle.
+// instead. Tab/Shift+Tab and the phone swipe cycle between agents, and the
+// phone's chat switcher steps between human chats (task 58678b09): both keep
+// the trail as it is, so Back never undoes a cycle.
 //
 // Invariant: the trail is non-empty only while a chat (an agent's or a human
 // chat) is open - a view with no chat clears it - so only the bottom entry
@@ -38,7 +39,8 @@ export type TrailView = {
 /** The views behind the open chat, bottom first; the last is where Back goes. */
 export type ChatTrail = readonly TrailView[];
 
-/** A chat change that must not push: a cycle between agents, a Back that
+/** A chat change that must not push: a cycle between agents or a step in
+ *  the phone's chat switcher (both "cycle"), a Back that
  *  restores a trail entry, the boot restore or a cold /agents/<id> link.
  *  `to` is the chat key the change goes to; the intent counts only for a
  *  change to that key. */
@@ -54,9 +56,14 @@ export const TRAIL_CAP = 50;
  *  chat comes first, as in the content render; a page over a chat keeps the
  *  chat's key; the Inbox chat panel is not a chat. */
 export function chatKeyOf(view: TrailView): string | null {
-  if (view.humanChat !== null) return `human:${humanChatId(view.humanChat)}`;
+  if (view.humanChat !== null) return humanChatKey(view.humanChat);
   if (view.agentId !== null) return agentChatKey(view.agentId);
   return null;
+}
+
+/** The chat key of a human chat, for an intent. */
+export function humanChatKey(chat: HumanChatKey): string {
+  return `human:${humanChatId(chat)}`;
 }
 
 /** The chat key of an agent's chat, for an intent. */

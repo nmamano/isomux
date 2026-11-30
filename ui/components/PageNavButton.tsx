@@ -14,6 +14,7 @@ export function PageNavButton({
   onClick,
   noTranslate = false,
   wide = false,
+  narrow = false,
   ...attrs
 }: {
   label: ReactNode;
@@ -22,6 +23,9 @@ export function PageNavButton({
   noTranslate?: boolean;
   // Outside a header: the label takes the width it has, not 12em.
   wide?: boolean;
+  // A crowded phone header (a human chat's): the label ends sooner, so the
+  // title beside it keeps more room.
+  narrow?: boolean;
 } & DataAttrs): React.ReactElement {
   return (
     <button
@@ -36,7 +40,7 @@ export function PageNavButton({
       <span
         {...(noTranslate ? keepForm() : {})}
         style={{
-          maxWidth: wide ? undefined : "12em",
+          maxWidth: wide ? undefined : narrow ? "5em" : "12em",
           minWidth: 0,
           overflow: "hidden",
           textOverflow: "ellipsis",

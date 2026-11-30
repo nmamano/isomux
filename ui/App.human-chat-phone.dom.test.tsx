@@ -4,7 +4,11 @@
 // on a phone each room's chat button opens that room's chat full screen
 // (task 5b055cf3), counts the unread of every human chat the member sees,
 // and the chat's title switches between them; the header's Back returns to
-// where the member came from, each switch included (task 68ead740). The setup is in
+// where the member came from (task 68ead740), and a switch is not a door:
+// Back skips it (task 58678b09; Nil: "the back arrow should *not* go back to
+// the previous chat when selecting a different member in the top bar"). The
+// header keeps room for the names: a narrow Back, an owner's settings as a
+// gear only. The setup is in
 // ui/test-support/chat-sidebar-fixture.tsx (a boot with no saved view lands
 // in the lobby).
 
@@ -15,13 +19,17 @@ setUpDomTestFile();
 
 const { act } = await import("@testing-library/react");
 const { translatorFor } = await import("../shared/i18n/translate.ts");
+const { render } = await import("@testing-library/react");
+const { PageNavButton } = await import("./components/PageNavButton.tsx");
 const {
   boot,
   click,
+  goBack,
   memberWire,
   requests,
   setMemberDms,
   setMembers,
+  setRole,
   setRoomChats,
   setUpChatSidebarTests,
   setWindowWidth,
@@ -119,7 +127,7 @@ it("on a phone, the chat button counts the room chats the member sees and every 
   ).toBe(en.tn("membersChat.unreadCount", 3));
 });
 
-it("on a phone, the lobby's chat button opens the lobby's chat full screen, the title switches to another room's chat and a 1:1 chat, and Back steps back through each, naming it, to the lobby", async () => {
+it("on a phone, the lobby's chat button opens the lobby's chat full screen, the title switches to another room's chat and a 1:1 chat, and Back skips the switches: it names the lobby and goes there", async () => {
   seedOffice();
   const view = await phone();
   expect(fab(view)).not.toBeNull();
@@ -156,15 +164,7 @@ it("on a phone, the lobby's chat button opens the lobby's chat full screen, the 
       (r) => r.method === "GET" && r.path.startsWith("/api/users/u3/chat"),
     ).length,
   ).toBe(1);
-  // The switcher is a door like any other: each chat it left is behind.
-  expect(backLabel(view)).toBe(en.t("roomChat.title", { room: "Second room" }));
-  await click(view.container.querySelector("[data-human-chat-back]"));
-  expect(humanChat(view)).toBe("room:r2");
-  expect(backLabel(view)).toBe(
-    en.t("roomChat.title", { room: en.t("common.lobby") }),
-  );
-  await click(view.container.querySelector("[data-human-chat-back]"));
-  expect(humanChat(view)).toBe("room:lobby");
+  // A switch is not a door: Back still goes where the first chat came from.
   expect(backLabel(view)).toBe(en.t("common.lobby"));
   await click(view.container.querySelector("[data-human-chat-back]"));
   await act(async () => {
@@ -329,5 +329,99 @@ it("on a desktop, the chat stays in the sidebar's shell and is not placed over t
   const box = view.container.querySelector<HTMLElement>("[data-human-chat]")!;
   expect(box.closest("[data-chat-shell]") !== null).toBe(true);
   expect(box.style.position).not.toBe("fixed");
+  view.unmount();
+});
+
+it("on a phone, a switch from one 1:1 chat to another is not a door: browser Back leaves both for the lobby", async () => {
+  seedOffice();
+  const view = await phone();
+  await click(fab(view));
+  expect(humanChat(view)).toBe("room:lobby");
+  await click(view.container.querySelector("[data-chat-switcher]"));
+  await click(
+    view.baseElement.querySelector('[data-chat-switcher-option="u3"]'),
+  );
+  expect(humanChat(view)).toBe("u3");
+  await click(view.container.querySelector("[data-chat-switcher]"));
+  await click(
+    view.baseElement.querySelector('[data-chat-switcher-option="u4"]'),
+  );
+  expect(humanChat(view)).toBe("u4");
+  await goBack();
+  expect(humanChat(view)).toBeNull();
+  expect(fab(view)).not.toBeNull();
+  view.unmount();
+});
+
+// The label's cap, in em: "12em" -> 12.
+const capEm = (el: Element | null | undefined): number => {
+  const value = (el as HTMLElement | null)?.style.maxWidth ?? "";
+  expect(value).toMatch(/^\d*\.?\d+em$/);
+  return parseFloat(value);
+};
+const backLabelCap = (view: View) =>
+  capEm(
+    view.container.querySelector("[data-human-chat-back]")?.lastElementChild,
+  );
+
+// One boot for the header's two room savers: a narrow Back in both kinds of
+// chat, and the owner's gear.
+it("on a phone, the chat header keeps room for the names: Back's label is capped narrower than a page's in a room chat and a 1:1 chat, and an owner's settings for the peer are a gear only, the same square as the sidebar button, named for the peer", async () => {
+  seedOffice();
+  setRole("owner");
+  const page = render(<PageNavButton label="Lobby" onClick={() => {}} />);
+  const pageCap = capEm(
+    page.container.querySelector("button")?.lastElementChild,
+  );
+  page.unmount();
+  const view = await phone();
+  await click(fab(view));
+  expect(humanChat(view)).toBe("room:lobby");
+  expect(backLabelCap(view)).toBeLessThan(pageCap);
+  await click(view.container.querySelector("[data-chat-switcher]"));
+  await click(
+    view.baseElement.querySelector('[data-chat-switcher-option="u3"]'),
+  );
+  expect(humanChat(view)).toBe("u3");
+  expect(backLabelCap(view)).toBeLessThan(pageCap);
+  // The arrow stays.
+  expect(
+    view.container.querySelector("[data-human-chat-back] svg"),
+  ).not.toBeNull();
+
+  const gear = view.container.querySelector<HTMLButtonElement>(
+    "[data-human-chat] [data-member-settings]",
+  );
+  const square = view.container.querySelector<HTMLButtonElement>(
+    "[data-human-chat] [data-show-sidebar]",
+  );
+  expect(gear).not.toBeNull();
+  expect(square).not.toBeNull();
+  // No words: only the icon draws.
+  expect(gear!.textContent?.trim()).toBe("");
+  expect(gear!.querySelector("svg")).not.toBeNull();
+  const name = en.t("humanChat.memberSettings", { name: "Bea" });
+  expect(gear!.getAttribute("aria-label")).toBe(name);
+  expect(gear!.getAttribute("title")).toBe(name);
+  const look = (b: HTMLElement) => {
+    const st = b.style;
+    return [
+      st.width,
+      st.height,
+      st.padding,
+      st.borderRadius,
+      st.border,
+      st.background,
+      st.color,
+    ].join(" | ");
+  };
+  expect(look(gear!)).toBe(look(square!));
+  await click(gear);
+  expect(
+    view.container.querySelector("[data-testid='settings-content']"),
+  ).not.toBeNull();
+  // The fixture's members are public records, so the phone's item page
+  // cannot draw; that the gear selects Bea is checked on a desktop, in
+  // ui/App.human-chat-view.dom.test.tsx.
   view.unmount();
 });
