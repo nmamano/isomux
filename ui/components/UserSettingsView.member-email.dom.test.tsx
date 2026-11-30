@@ -6,8 +6,10 @@
 // shows the unsaved-edits dot, and Cancel puts the saved address back. A
 // refused address keeps the typed text and opens Sign-in; a mail failure
 // after the server stored the address leaves the form clean. "Send
-// confirmation again" acts at once, and only on the saved address. The rest
-// of the drill-in is in UserSettingsView.drill-in.dom.test.tsx.
+// confirmation again" acts at once, and only on the saved address; it always
+// shows, enabled only when it applies, after the state and outcome lines
+// (task 7af446e2), so nothing under it moves. The rest of the drill-in is in
+// UserSettingsView.drill-in.dom.test.tsx.
 
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -96,7 +98,24 @@ const section = (view: View) =>
 const emailField = (view: View) =>
   section(view)?.querySelector<HTMLInputElement>('input[type="email"]') ?? null;
 const resend = (view: View) =>
-  section(view)?.querySelector("[data-member-email-resend]") ?? null;
+  section(view)?.querySelector<HTMLButtonElement>(
+    "[data-member-email-resend]",
+  ) ?? null;
+/** "Send confirmation again" shows and can be clicked. */
+const resendLive = (view: View) => resend(view)?.disabled === false;
+const stateLine = (view: View) =>
+  section(view)?.querySelector<HTMLElement>("[data-member-email-state]") ??
+  null;
+const outcomeLine = (view: View) =>
+  section(view)?.querySelector<HTMLElement>('[role="status"]') ?? null;
+/** The text of the Data values (emails shown as values) inside `el`. */
+const dataValues = (el: Element | null) =>
+  [...(el?.querySelectorAll("[data-integrations-data]") ?? [])].map(
+    (d) => d.textContent,
+  );
+/** `a` comes before `b` in document order. */
+const precedes = (a: Element | null, b: Element | null) =>
+  a !== null && b !== null && (a.compareDocumentPosition(b) & 4) !== 0;
 /** The section's buttons other than "Send confirmation again". */
 const ownButtons = (view: View) =>
   [...(section(view)?.querySelectorAll("button") ?? [])].filter(
@@ -136,7 +155,7 @@ describe("the member's email in the member form", () => {
     expect({
       field: emailField(view)?.value,
       // The new address is not confirmed yet.
-      resend: resend(view) !== null,
+      resend: resendLive(view),
       buttons: ownButtons(view),
     }).toEqual({ field: "new@example.com", resend: true, buttons: 0 });
     view.unmount();
@@ -183,7 +202,7 @@ describe("the member's email in the member form", () => {
     mailDown = true;
     const view = await mount({ initialUserId: STEPHEN.id });
     await openSignIn(view);
-    expect(resend(view)).toBeNull();
+    expect(resendLive(view)).toBe(false);
     const getsBefore = emailGets("Stephen");
     await type(emailField(view), "new@example.com");
     await save(view);
@@ -193,7 +212,7 @@ describe("the member's email in the member form", () => {
       current: current(view),
       dirty: dirty(view),
       field: emailField(view)?.value,
-      resend: resend(view) !== null,
+      resend: resendLive(view),
       message: shown(view, MAIL_DOWN),
     }).toEqual({
       reread: true,
@@ -206,18 +225,18 @@ describe("the member's email in the member form", () => {
     view.unmount();
   });
 
-  it("the resend is hidden while the field holds an edit; Cancel puts the saved address back; the resend PUTs the saved address at once", async () => {
+  it("the resend is off while the field holds an edit; Cancel puts the saved address back; the resend PUTs the saved address at once", async () => {
     store.set("Stephen", { email: "old@example.com", confirmed: false });
     const view = await mount({ initialUserId: STEPHEN.id });
     await openSignIn(view);
-    expect(resend(view)).not.toBeNull();
+    expect(resendLive(view)).toBe(true);
     await type(emailField(view), "other@example.com");
-    expect(resend(view)).toBeNull();
+    expect(resendLive(view)).toBe(false);
     await click(cancelButton(view));
     expect({
       field: emailField(view)?.value,
       dirty: dirty(view),
-      resend: resend(view) !== null,
+      resend: resendLive(view),
     }).toEqual({ field: "old@example.com", dirty: [], resend: true });
     expect(writes()).toHaveLength(0);
     await click(resend(view));
@@ -333,6 +352,135 @@ describe("the member's email in the member form", () => {
     expect(writeLines()).toEqual(["PATCH /api/users/Stephen"]);
     await openPart(view, "signIn");
     expect(emailField(view)?.value).toBe("old@example.com");
+    view.unmount();
+  });
+});
+
+describe("the order and look of the Sign-in email block (task 7af446e2)", () => {
+  it("after a save that mails: the state, then the outcome naming the address as a value, then the resend", async () => {
+    const view = await mount({ initialUserId: STEPHEN.id });
+    await openSignIn(view);
+    await type(emailField(view), "new@example.com");
+    await save(view);
+    await openPart(view, "signIn");
+    expect({
+      inputFirst: precedes(emailField(view), stateLine(view)),
+      stateThenOutcome: precedes(stateLine(view), outcomeLine(view)),
+      outcomeThenResend: precedes(outcomeLine(view), resend(view)),
+      sentTo: dataValues(outcomeLine(view)),
+      resend: resendLive(view),
+    }).toEqual({
+      inputFirst: true,
+      stateThenOutcome: true,
+      outcomeThenResend: true,
+      sentTo: ["new@example.com"],
+      resend: true,
+    });
+    view.unmount();
+  });
+
+  it("the state stands out from the hint: not confirmed and confirmed each have a colour of their own, no address keeps the hint colour, and the sent outcome is larger and not hint-coloured", async () => {
+    store.set("Stephen", { email: "old@example.com", confirmed: false });
+    const view = await mount({ initialUserId: STEPHEN.id });
+    await openSignIn(view);
+    const unconfirmed = stateLine(view)?.style.color;
+    // The same line, while the field holds an edit, is the willSend hint,
+    // with the typed address as a value.
+    await type(emailField(view), "new@example.com");
+    const hint = stateLine(view)?.style.color;
+    const hintSize = parseFloat(stateLine(view)?.style.fontSize ?? "");
+    const willSendValue = dataValues(stateLine(view));
+    await click(cancelButton(view));
+    await click(resend(view));
+    const outcome = outcomeLine(view)?.style.color;
+    const outcomeSize = parseFloat(outcomeLine(view)?.style.fontSize ?? "");
+    const sentTo = dataValues(outcomeLine(view));
+    view.unmount();
+
+    store.set("Stephen", { email: "old@example.com", confirmed: true });
+    const second = await mount({ initialUserId: STEPHEN.id });
+    await openSignIn(second);
+    const confirmed = stateLine(second)?.style.color;
+    second.unmount();
+
+    // No address: nothing to stand out, the line keeps the hint's look.
+    store.set("Stephen", { email: null, confirmed: false });
+    const third = await mount({ initialUserId: STEPHEN.id });
+    await openPart(third, "signIn");
+    const none = stateLine(third)?.style.color;
+    third.unmount();
+
+    expect({
+      willSendValue,
+      sentTo,
+      distinctColours: new Set([unconfirmed, confirmed, hint]).size,
+      outcomeIsHint: outcome === hint,
+      outcomeLarger: outcomeSize > hintSize,
+      noneIsHint: none === hint,
+    }).toEqual({
+      willSendValue: ["new@example.com"],
+      sentTo: ["old@example.com"],
+      distinctColours: 3,
+      outcomeIsHint: false,
+      outcomeLarger: true,
+      noneIsHint: true,
+    });
+  });
+
+  it("the resend always shows, so nothing moves: off while the email loads and for a confirmed address, on once an unconfirmed one loads", async () => {
+    holdGet.add("Stephen");
+    const view = await mount({ initialUserId: STEPHEN.id });
+    await openPart(view, "signIn");
+    expect(heldGets.map((g) => g.name)).toContain("Stephen");
+    const loading = {
+      resend: resend(view) !== null,
+      live: resendLive(view),
+      // The outcome line holds its place before any outcome.
+      outcome: outcomeLine(view) !== null,
+    };
+    for (const g of heldGets)
+      g.answer({ email: "old@example.com", confirmed: false });
+    await settle();
+    const loaded = {
+      resend: resend(view) !== null,
+      live: resendLive(view),
+      outcome: outcomeLine(view) !== null,
+    };
+    view.unmount();
+
+    holdGet.clear();
+    store.set("Stephen", { email: "old@example.com", confirmed: true });
+    const second = await mount({ initialUserId: STEPHEN.id });
+    await openSignIn(second);
+    const confirmed = {
+      resend: resend(second) !== null,
+      live: resendLive(second),
+      outcome: outcomeLine(second) !== null,
+    };
+    second.unmount();
+
+    expect({ loading, loaded, confirmed }).toEqual({
+      loading: { resend: true, live: false, outcome: true },
+      loaded: { resend: true, live: true, outcome: true },
+      confirmed: { resend: true, live: false, outcome: true },
+    });
+  });
+
+  it("a member who never signed in gets no resend: a save mails nothing", async () => {
+    fakeEmailRoutes(() => true);
+    store.set("Stephen", { email: "old@example.com", confirmed: false });
+    const pending = { ...STEPHEN, pendingSignIn: true as const };
+    const view = await mount(
+      { initialUserId: STEPHEN.id },
+      {
+        users: new Map([
+          ["tester", selfUserRecord(null)],
+          ["stephen", pending],
+        ]),
+      },
+    );
+    await openSignIn(view);
+    expect(resend(view)).toBeNull();
     view.unmount();
   });
 });

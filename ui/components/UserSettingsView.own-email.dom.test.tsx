@@ -95,8 +95,9 @@ describe("an owner's own sign-in email", () => {
       field: emailInput(view, "general")?.value,
       // The new address is not confirmed yet.
       resend:
-        block(view, "general")?.querySelector("[data-member-email-resend]") !=
-        null,
+        block(view, "general")?.querySelector<HTMLButtonElement>(
+          "[data-member-email-resend]",
+        )?.disabled === false,
     }).toEqual({ dirty: [], field: "new@example.com", resend: true });
     view.unmount();
   });

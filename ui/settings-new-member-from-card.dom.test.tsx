@@ -152,9 +152,12 @@ it("the new member opens on their Sign-in part, with a button that mails the sav
   );
   expect(email?.textContent ?? "").toContain(ADDRESS);
   expect(email?.disabled).toBe(false);
+  // The email's outcome line holds its place but says nothing (task 7af446e2).
   expect(
-    view.container.querySelector('[data-member-email] [role="status"]'),
-  ).toBeNull();
+    view.container
+      .querySelector('[data-member-email] [role="status"]')
+      ?.textContent?.trim() ?? "",
+  ).toBe("");
   expect(
     view.container.querySelector("[data-member-sign-in-link-sent]"),
   ).toBeNull();

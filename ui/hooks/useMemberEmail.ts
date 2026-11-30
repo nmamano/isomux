@@ -36,8 +36,11 @@ export interface MemberEmailEditor {
   busy: boolean;
   // The last save's or resend's outcome, for the section's status line. A
   // refused save is the caller's to show.
-  status: { ok: boolean; text: string } | null;
+  status: MemberEmailStatus | null;
 }
+
+// sentTo: the address a confirm link went to, shown as a value in the line.
+export type MemberEmailStatus = { ok: boolean; text: string; sentTo?: string };
 
 export function useMemberEmail(
   username: string,
@@ -49,9 +52,7 @@ export function useMemberEmail(
   const [loadFailed, setLoadFailed] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(
-    null,
-  );
+  const [status, setStatus] = useState<MemberEmailStatus | null>(null);
   // The path the answers belong to: an answer for another path (a rename
   // moved the member, or the panel left) is dropped.
   const live = useRef<string | null>(null);
@@ -114,6 +115,18 @@ export function useMemberEmail(
     }
   }
 
+  // A successful PUT's status line.
+  function outcome(res: MemberEmailSetRes, sent: string): MemberEmailStatus {
+    if (res.mailed !== "confirm")
+      return { ok: true, text: t("settings.memberEmail.saved") };
+    const sentTo = res.email ?? sent;
+    return {
+      ok: true,
+      text: t("settings.memberEmail.sent", { email: sentTo }),
+      sentTo,
+    };
+  }
+
   // Write `next`: an empty one removes the address.
   async function write(next: string): Promise<MemberEmailSaveResult> {
     const at = path;
@@ -132,15 +145,7 @@ export function useMemberEmail(
         });
         if (live.current === at) {
           take({ email: res.email, confirmed: res.confirmed }, true);
-          setStatus({
-            ok: true,
-            text:
-              res.mailed === "confirm"
-                ? t("settings.memberEmail.sent", {
-                    email: res.email ?? next,
-                  })
-                : t("settings.memberEmail.saved"),
-          });
+          setStatus(outcome(res, next));
         }
       }
       return { ok: true };
@@ -168,13 +173,7 @@ export function useMemberEmail(
       const res = await apiFetch<MemberEmailSetRes>("PUT", at, { email });
       if (live.current !== at) return;
       take({ email: res.email, confirmed: res.confirmed }, false);
-      setStatus({
-        ok: true,
-        text:
-          res.mailed === "confirm"
-            ? t("settings.memberEmail.sent", { email: res.email ?? email })
-            : t("settings.memberEmail.saved"),
-      });
+      setStatus(outcome(res, email));
     } catch (e) {
       if (live.current === at)
         setStatus({

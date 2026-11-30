@@ -8,8 +8,9 @@
 
 import { useI18n } from "../i18n.tsx";
 import type { MemberEmailEditor } from "../hooks/useMemberEmail.ts";
+import { Data } from "./Data.tsx";
 import {
-  cardActionBtn,
+  filledSecondaryBtn,
   dialogHint,
   dialogInput,
   dialogLabel,
@@ -36,7 +37,7 @@ export function MemberEmailField({
   // input width of Display name, not a section heading.
   asField?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const { saved } = editor;
   const loading = !saved;
   // A non-breaking space holds the line's height until the email arrives.
@@ -49,6 +50,17 @@ export function MemberEmailField({
         : t("settings.memberEmail.unconfirmed");
   // Save mails a confirm link to a valid new address.
   const mails = !pendingSignIn && editor.dirty && editor.typed !== null;
+  // The state stands out: orange until the member confirms, then green.
+  const stateColor =
+    saved?.email == null
+      ? undefined
+      : saved.confirmed
+        ? "var(--green-text)"
+        : "var(--orange-text)";
+  // Shown always (no layout jump), live only for a clean, unconfirmed,
+  // saved address.
+  const canResend =
+    !!saved?.email && !saved.confirmed && !editor.dirty && !editor.busy;
   return (
     <div data-member-email="" style={asField ? undefined : { marginTop: 18 }}>
       {asField ? (
@@ -76,17 +88,11 @@ export function MemberEmailField({
         </p>
       ) : (
         <>
-          {/* One row, so the button that shows after the load adds no
-              line. Dimmed while loading. */}
-          <div
-            style={{
-              display: "flex",
-              gap: 8,
-              flexWrap: "wrap",
-              alignItems: "center",
-              opacity: loading ? 0.5 : 1,
-            }}
-          >
+          {/* Top to bottom: the address, its state, the last outcome, then
+              "Send confirmation again" as the secondary action. Every line
+              and the button always draw, so nothing moves while the email
+              loads, on a keystroke or on a click. Dimmed while loading. */}
+          <div style={{ opacity: loading ? 0.5 : 1 }}>
             <input
               type="email"
               value={editor.draft}
@@ -95,34 +101,57 @@ export function MemberEmailField({
               disabled={disabled || editor.busy || loading}
               style={{
                 ...dialogInput,
-                flex: "1 1 220px",
-                width: "auto",
                 ...(asField && { maxWidth: 340 }),
               }}
             />
-            {saved?.email &&
-              !pendingSignIn &&
-              !saved.confirmed &&
-              !editor.dirty && (
-                <button
-                  type="button"
-                  data-member-email-resend=""
-                  disabled={editor.busy}
-                  onClick={() => void editor.resend()}
-                  style={cardActionBtn}
-                >
-                  {t("settings.memberEmail.sendAgain")}
-                </button>
-              )}
           </div>
-          <p style={lineStyle} data-member-email-state="">
+          <p
+            style={{
+              ...lineStyle,
+              ...(!mails && stateColor && { color: stateColor }),
+            }}
+            data-member-email-state=""
+          >
             {mails && editor.typed
-              ? t("settings.memberEmail.willSend", { email: editor.typed })
+              ? rich("settings.memberEmail.willSend", {
+                  email: <Data>{editor.typed}</Data>,
+                })
               : state}
           </p>
+          <p
+            role="status"
+            style={{
+              ...lineStyle,
+              // 13 px also when empty, so the first outcome moves nothing.
+              fontSize: 13,
+              color:
+                editor.status?.ok === false
+                  ? "var(--red-text)"
+                  : "var(--text-primary)",
+            }}
+          >
+            {!editor.status
+              ? "\u00a0"
+              : editor.status.sentTo
+                ? rich("settings.memberEmail.sent", {
+                    email: <Data>{editor.status.sentTo}</Data>,
+                  })
+                : editor.status.text}
+          </p>
+          {!pendingSignIn && (
+            <button
+              type="button"
+              data-member-email-resend=""
+              disabled={!canResend}
+              onClick={() => void editor.resend()}
+              style={{ ...filledSecondaryBtn, marginTop: 8 }}
+            >
+              {t("settings.memberEmail.sendAgain")}
+            </button>
+          )}
         </>
       )}
-      {editor.status && (
+      {(editor.loadFailed || readOnly) && editor.status && (
         <p
           role="status"
           style={{
