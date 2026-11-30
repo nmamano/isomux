@@ -23,6 +23,7 @@ import {
   roomSummary,
   roomAgents,
   sidebarRooms,
+  sidebarSearch,
   sidebarSectionsForAnchor,
   sidebarStartsOpen,
   type ChatSidebarSections,
@@ -541,5 +542,121 @@ describe("parseChatSidebarPages", () => {
   it("reads a value that is not a list as none (every row draws), without throwing", () => {
     for (const raw of [null, undefined, "tasks", 3, { tasks: true }, true])
       expect(parseChatSidebarPages(raw), String(raw)).toBeNull();
+  });
+});
+
+describe("sidebarSearch (task 0f0b78ea)", () => {
+  const named = (id: string, name: string, roomId = "r1", desk = 0) =>
+    ({ ...agent(id, roomId, desk), name }) as AgentInfo;
+  const member = (id: string, name: string) => ({ id, name });
+  const noMembers: { id: string; name: string }[] = [];
+  const names = (hits: ReturnType<typeof sidebarSearch>) =>
+    hits.map((h) => (h.kind === "agent" ? h.agent.name : h.member.name));
+
+  it("finds nothing for an empty or blank query", () => {
+    const agents = [named("a", "Scout")];
+    const members = [member("u", "Scout Lee")];
+    for (const q of ["", "   ", "\t\n"])
+      expect(sidebarSearch(q, agents, members).length, JSON.stringify(q)).toBe(
+        0,
+      );
+  });
+
+  it("ignores case and accents on both sides", () => {
+    const agents = [named("a", "José"), named("b", "Zoë"), named("c", "Joe")];
+    expect(names(sidebarSearch("jose", agents, []))).toEqual(["José"]);
+    expect(names(sidebarSearch("ZOE", agents, []))).toEqual(["Zoë"]);
+    // An accent in the query matches a plain name too.
+    expect(names(sidebarSearch("Jóe", agents, []))).toEqual(["Joe"]);
+  });
+
+  it("matches a name that holds every word of the query, in any order and as parts of words", () => {
+    const agents = [
+      named("a", "Isomux Reviewer 3"),
+      named("b", "Isomux Reviewer 4"),
+      named("c", "Isomux Worker 3"),
+    ];
+    expect(names(sidebarSearch("rev 3", agents, []))).toEqual([
+      "Isomux Reviewer 3",
+    ]);
+    expect(names(sidebarSearch("3   rev", agents, []))).toEqual([
+      "Isomux Reviewer 3",
+    ]);
+    // "view" is inside "Reviewer": a part of a word matches.
+    expect(names(sidebarSearch("view", agents, []))).toEqual([
+      "Isomux Reviewer 3",
+      "Isomux Reviewer 4",
+    ]);
+  });
+
+  it("ranks a name that starts with the query first, then one where each word starts a word, then the rest; by name inside each rank", () => {
+    const agents = [
+      named("a", "Boyscout"), // inside a word only
+      named("b", "Far Scout"), // starts a word
+      named("c", "Scouting Bob"), // starts with the query
+      named("d", "Scout"), // starts with the query
+      named("e", "Alpha Scout"), // starts a word
+    ];
+    expect(names(sidebarSearch("scout", agents, []))).toEqual([
+      "Scout",
+      "Scouting Bob",
+      "Alpha Scout",
+      "Far Scout",
+      "Boyscout",
+    ]);
+  });
+
+  it("ranks by every word: each word starting a word beats a word found inside another", () => {
+    const agents = [
+      named("a", "Aisle Review"), // "is" is inside "Aisle": sorts first by name
+      named("b", "Reviewer Isomux"), // both start words, other order
+      named("c", "Isomux Reviewer"), // both start words; not a prefix of "is rev"
+    ];
+    expect(names(sidebarSearch("is rev", agents, []))).toEqual([
+      "Isomux Reviewer",
+      "Reviewer Isomux",
+      "Aisle Review",
+    ]);
+  });
+
+  it("reads a run of spaces in the query as one space for the starts-with rank", () => {
+    const agents = [
+      named("a", "Alpha Isomux Rev"), // each word starts a word
+      named("b", "Isomux Reviewer"), // starts with "isomux rev"
+    ];
+    expect(names(sidebarSearch("  isomux   rev ", agents, []))).toEqual([
+      "Isomux Reviewer",
+      "Alpha Isomux Rev",
+    ]);
+  });
+
+  it("orders two equal names by id, the same on every call", () => {
+    const agents = [named("b", "Twin"), named("a", "Twin")];
+    const hits = sidebarSearch("twin", agents, noMembers);
+    expect(
+      hits.map((h) => (h.kind === "agent" ? h.agent.id : h.member.id)),
+    ).toEqual(["a", "b"]);
+  });
+
+  it("mixes agents and members in one ranked list and keeps each hit's own record", () => {
+    const far = named("a1", "Far Scout");
+    const lee = member("u1", "Scout Lee");
+    const hits = sidebarSearch("scout", [far], [lee]);
+    expect(hits.map((h) => h.kind)).toEqual(["member", "agent"]);
+    const [first, second] = hits;
+    expect(first.kind === "member" && first.member === lee).toBe(true);
+    expect(second.kind === "agent" && second.agent === far).toBe(true);
+  });
+
+  it("finds back-room agents and the Lobby receptionist like any other agent", () => {
+    const agents = [
+      named("front", "Desk Helper", "r1", 0),
+      named("back", "Back Helper", "r1", BACK_SEAT_BASE + 3),
+      named("lobby", "Lobby Helper", LOBBY_ROOM_ID, 0),
+    ];
+    const hits = sidebarSearch("helper", agents, noMembers);
+    expect(
+      hits.map((h) => (h.kind === "agent" ? h.agent.id : h.member.id)).sort(),
+    ).toEqual(["back", "front", "lobby"]);
   });
 });

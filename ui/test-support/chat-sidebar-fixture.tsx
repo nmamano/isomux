@@ -719,3 +719,86 @@ export async function walkSidebar(
   }
   throw new Error("the sidebar walk did not end in 200 clicks");
 }
+
+// The sidebar search (task 0f0b78ea), for ui/App.chat-sidebar-search*.dom
+// tests. Hooks agreed with the worker at the stub (2026-11-30):
+//   nav[data-chat-sidebar] input[type="search"]   the field
+//   [data-sidebar-search-results]                 the results, present only
+//                                                 while the query is not blank
+//   button[data-sidebar-agent="<id>"] and button[data-sidebar-member="<id>"]
+//                                                 a hit's row, in it
+//   [data-sidebar-search-active]                  on the highlighted hit's
+//                                                 row button, one at a time
+//   [data-sidebar-search-none]                    the no-match line
+// The lists block ([data-sidebar-block="lists"]) and the page rows
+// ([data-sidebar-block="top"]) are not in the DOM while results show.
+
+/** The fixture's office, with names a search can tell apart: "scout" finds
+ *  Scout (starts with it), then Bench Scout and Far Scout (a word starts
+ *  with it), by name. */
+export const SEARCH_AGENTS = [
+  agentAt("a1", "r1", 0, { name: "Scout" }),
+  agentAt("a2", "r1", 1, { name: "Ranger" }),
+  agentAt("a3", "r1", BACK_SEAT_BASE, { name: "Builder" }),
+  agentAt("a4", "r2", 0, { name: "Far Scout" }),
+  agentAt("a5", "r2", BACK_SEAT_BASE, { name: "Bench Scout" }),
+  agentAt("a6", LOBBY_ROOM_ID, 0, { name: "Front Desk" }),
+];
+
+const inSidebar = (view: View, selector: string) =>
+  view.baseElement.querySelector<HTMLElement>(
+    `nav[data-chat-sidebar] ${selector}`,
+  );
+export function searchField(view: View): HTMLInputElement {
+  const el = inSidebar(view, 'input[type="search"]') as HTMLInputElement | null;
+  expect(el).not.toBeNull();
+  return el!;
+}
+export async function typeSearch(view: View, query: string): Promise<void> {
+  await act(async () => {
+    fireEvent.change(searchField(view), { target: { value: query } });
+  });
+}
+/** A keydown in the field; false when the handler prevented the default. */
+export async function searchKey(
+  view: View,
+  key: string,
+  init: KeyboardEventInit = {},
+): Promise<boolean> {
+  let kept = true;
+  await act(async () => {
+    kept = fireEvent.keyDown(searchField(view), { key, ...init });
+  });
+  return kept;
+}
+export const searchResults = (view: View) =>
+  inSidebar(view, "[data-sidebar-search-results]");
+/** The hits in order: an agent's id, or "member:<id>". */
+export const searchHits = (view: View) =>
+  [
+    ...(searchResults(view)?.querySelectorAll(
+      "button[data-sidebar-agent], button[data-sidebar-member]",
+    ) ?? []),
+  ].map(
+    (b) =>
+      b.getAttribute("data-sidebar-agent") ??
+      `member:${b.getAttribute("data-sidebar-member")}`,
+  );
+/** The highlighted hits, in the same form (one when a highlight shows). */
+export const searchActive = (view: View) =>
+  [
+    ...(searchResults(view)?.querySelectorAll("[data-sidebar-search-active]") ??
+      []),
+  ].map(
+    (b) =>
+      b.getAttribute("data-sidebar-agent") ??
+      `member:${b.getAttribute("data-sidebar-member")}`,
+  );
+export const searchHitRow = (view: View, agentId: string) =>
+  searchResults(view)?.querySelector<HTMLElement>(
+    `button[data-sidebar-agent="${agentId}"]`,
+  ) ?? null;
+export const listsShown = (view: View) =>
+  inSidebar(view, '[data-sidebar-block="lists"]') !== null;
+export const pageRowsShown = (view: View) =>
+  inSidebar(view, '[data-sidebar-block="top"]') !== null;

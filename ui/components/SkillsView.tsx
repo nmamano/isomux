@@ -33,6 +33,7 @@ import { ENGINE_ACCENT, ENGINE_OPTIONS } from "../engine-options.ts";
 import { Markdown } from "../log-view/Markdown.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Portal } from "./Portal.tsx";
+import { SearchIcon } from "./NavIcons.tsx";
 import { lazyComponent } from "../lazy-component.tsx";
 import {
   UnsavedChangesPrompt,
@@ -209,25 +210,6 @@ function PlusIcon() {
       style={{ display: "block" }}
     >
       <path d="M8 3v10M3 8h10" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      width="13"
-      height="13"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      style={{ display: "block" }}
-    >
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="M10.5 10.5 14 14" />
     </svg>
   );
 }
@@ -1551,7 +1533,7 @@ export function SkillsView({ onClose }: { onClose: () => void }) {
               color: "var(--text-muted)",
             }}
           >
-            <SearchIcon />
+            {SearchIcon}
             <input
               type="search"
               value={query}

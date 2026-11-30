@@ -279,9 +279,11 @@ ${emitThemesCss()}
   }
 
   /* The desktop chat sidebar's rows (ui/components/ChatSidebar.tsx): a
-     background on hover, and a filled one on the open agent and page. */
+     background on hover and on the highlighted search hit, and a filled one
+     on the open agent and page. */
   .chat-sidebar-row { background: transparent; }
-  .chat-sidebar-row:hover {
+  .chat-sidebar-row:hover,
+  .chat-sidebar-row[data-sidebar-search-active] {
     background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   }
   /* Tasks 5dac6b9b, c921308f, 4bf1571c. A row's actions (room header:

@@ -5232,6 +5232,8 @@ Cosas que puedes hacer por él:
   "sidebar.roomSettings": "Ajustes de la sala",
   "sidebar.officeSettings": "Ajustes de la oficina",
   "sidebar.agentSettings": "Ajustes del agente",
+  "sidebar.search": "Buscar agentes y miembros",
+  "sidebar.searchNone": "Sin coincidencias",
   "sidebar.resize":
     "Arrastra para cambiar el ancho. Doble clic para restablecerlo.",
   "nav.inbox": "Bandeja de entrada",

@@ -344,3 +344,21 @@ export const SidebarIcon = (
     <path d="M6 2.5v11" />
   </svg>
 );
+
+/** A magnifier: the search fields (Skills, the sidebar). */
+export const SearchIcon = (
+  <svg
+    aria-hidden="true"
+    width="13"
+    height="13"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    style={{ display: "block" }}
+  >
+    <circle cx="7" cy="7" r="4.5" />
+    <path d="M10.5 10.5 14 14" />
+  </svg>
+);

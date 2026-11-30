@@ -5118,6 +5118,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "sidebar.roomSettings": "Room settings",
   "sidebar.officeSettings": "Office settings",
   "sidebar.agentSettings": "Agent settings",
+  "sidebar.search": "Search agents and members",
+  "sidebar.searchNone": "No matches",
   "sidebar.resize": "Drag to resize. Double-click to reset.",
   // The Inbox and its nav entry (ui/components/InboxView.tsx).
   "nav.inbox": "Inbox",

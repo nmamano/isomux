@@ -4659,6 +4659,8 @@ export const zh: Catalog = {
   "sidebar.roomSettings": "房间设置",
   "sidebar.officeSettings": "办公室设置",
   "sidebar.agentSettings": "智能体设置",
+  "sidebar.search": "搜索智能体和成员",
+  "sidebar.searchNone": "无匹配结果",
   "sidebar.resize": "拖动以调整宽度，双击恢复默认。",
   "nav.inbox": "收件箱",
   "nav.inboxShortcut": "收件箱 (i)",

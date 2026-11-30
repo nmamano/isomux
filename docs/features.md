@@ -114,7 +114,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 
 ### Navigation and shortcuts
 
-- **Sidebar**: the rooms and their agents, one click to open any chat or room.
+- **Sidebar**: the rooms and their agents, one click to open any chat or room. A search field finds an agent or member by name.
 - **Number keys 1–8** jump to agents from office view.
 - **Tab / Shift+Tab** cycle between agents in chat view.
 - **Escape** and **Back** close the page or chat on top and return to where you came from.

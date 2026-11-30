@@ -53,12 +53,14 @@ import {
   roomAgents,
   roomSummary,
   sidebarRooms,
+  sidebarSearch,
   sidebarSectionsForAnchor,
   type ChatSidebarPage,
   type ChatSidebarSections,
   type ChatSidebarShape,
   type ChatSidebarShapeBlock,
   type ChatSidebarShapeItem,
+  type SidebarSearchHit,
 } from "../chat-sidebar.ts";
 import { memberPinKey } from "../../shared/sidebar-pins.ts";
 import {
@@ -79,6 +81,7 @@ import {
   ClockIcon,
   InboxIcon,
   PlugIcon,
+  SearchIcon,
   SettingsIcon,
   SidebarIcon,
   SkillsIcon,
@@ -131,6 +134,9 @@ export interface ChatSidebarProps {
 }
 
 const HEAD_SIZE = 26;
+
+// A search hit's row: its second line and whether Enter opens it.
+type SearchHitRow = { detail?: ReactNode; active: boolean };
 
 // Drag payload types, so a room never drops on the pinned list or back.
 const ROOM_DRAG = "application/x-isomux-sidebar-room";
@@ -425,6 +431,8 @@ function AgentRow({
   onSettings,
   onTogglePin,
   drag,
+  detail,
+  searchActive = false,
 }: {
   agent: AgentInfo;
   current: boolean;
@@ -443,9 +451,14 @@ function AgentRow({
   onTogglePin: (agentId: string) => void;
   // A row of the Pinned list: drag to reorder.
   drag?: DragBindings;
+  // A search hit's second line (its room), in place of the topic.
+  detail?: ReactNode;
+  // The search hit Enter opens.
+  searchActive?: boolean;
 }) {
   const { t } = useI18n();
   const settingsLabel = t("sidebar.agentSettings");
+  const second = detail ?? agent.topic;
   const longPress = useLongPress((x, y) => onContextMenu(x, y, agent));
   return (
     <div className="chat-sidebar-agent" {...drag?.attrs} data-drop={drag?.drop}>
@@ -456,6 +469,7 @@ function AgentRow({
         data-sidebar-agent={agent.id}
         aria-current={current ? "page" : undefined}
         data-sidebar-muted={pinnedInRoom ? "" : undefined}
+        data-sidebar-search-active={searchActive ? "" : undefined}
         onClick={() => {
           if (!longPress.takeClick()) onOpen(agent.id);
         }}
@@ -487,7 +501,6 @@ function AgentRow({
           </span>
         </span>
         <span
-          {...noTranslate()}
           style={{
             flex: 1,
             minWidth: 0,
@@ -498,6 +511,7 @@ function AgentRow({
           }}
         >
           <span
+            {...noTranslate()}
             style={{
               fontWeight: current || (unread && !pinnedInRoom) ? 600 : 400,
               overflow: "hidden",
@@ -507,8 +521,9 @@ function AgentRow({
           >
             {agent.name}
           </span>
-          {agent.topic && (
+          {second && (
             <span
+              {...(detail === undefined ? noTranslate() : {})}
               style={{
                 fontSize: 11.5,
                 color: "var(--text-dim)",
@@ -517,7 +532,7 @@ function AgentRow({
                 whiteSpace: "nowrap",
               }}
             >
-              {agent.topic}
+              {second}
             </span>
           )}
         </span>
@@ -639,6 +654,7 @@ function MemberRow({
   onSettings,
   onTogglePin,
   drag,
+  searchActive = false,
 }: {
   row: MemberChatRow;
   current: boolean;
@@ -649,6 +665,8 @@ function MemberRow({
   onTogglePin: ((key: string) => void) | null;
   // A row of the Pinned list: drag to reorder.
   drag?: DragBindings;
+  // The search hit Enter opens.
+  searchActive?: boolean;
 }) {
   const { t } = useI18n();
   const settingsLabel = t("humanChat.memberSettings", { name: row.name });
@@ -668,6 +686,7 @@ function MemberRow({
         {...(row.removed ? { "data-removed": "" } : {})}
         {...(row.online ? { "data-online": "" } : {})}
         aria-current={current ? "page" : undefined}
+        data-sidebar-search-active={searchActive ? "" : undefined}
         title={
           row.removed ? `${row.name} (${t("humanChat.removed")})` : undefined
         }
@@ -1035,6 +1054,8 @@ export function ChatSidebar({
     hasReceivedInitialState,
     asksLoaded,
     totalOnlineUsers,
+    rooms,
+    isMobile,
   } = useAppState();
   const memberRows = useMemberChatRows();
   const roomChatRows = useRoomChatRows();
@@ -1298,6 +1319,70 @@ export function ChatSidebar({
     },
   };
 
+  // The search (task 0f0b78ea): while the query is not blank, the hits take
+  // the place of the page rows and the lists. The arrows move the highlight,
+  // Enter opens the highlighted hit; an open clears the query.
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const hits = useMemo(
+    () => sidebarSearch(query, agents, memberRows),
+    [query, agents, memberRows],
+  );
+  const searching = query.trim() !== "";
+  // Held on a hit when the hits shrink (an agent leaves).
+  const activeHit = Math.min(active, hits.length - 1);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    resultsRef.current
+      ?.querySelector("[data-sidebar-search-active]")
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [activeHit, query]);
+  const endSearch = () => {
+    setQuery("");
+    setActive(0);
+  };
+  const openHit = (hit: SidebarSearchHit<MemberChatRow>) => {
+    endSearch();
+    if (hit.kind === "agent") onOpenAgent(hit.agent.id);
+    else onOpenHumanChat({ kind: "dm", peerId: hit.member.id });
+  };
+  const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // A key that picks an input method's candidate is not ours (Safari
+    // sends the confirming Enter after compositionend, with keyCode 229).
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (e.key === "Escape") {
+      // App closes the chat or page on Escape: this one only leaves the
+      // search.
+      e.stopPropagation();
+      e.preventDefault();
+      if (query !== "") endSearch();
+      else e.currentTarget.blur();
+      return;
+    }
+    if (hits.length === 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setActive(Math.max(0, Math.min(hits.length - 1, activeHit + step)));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      e.currentTarget.blur();
+      openHit(hits[activeHit]);
+    }
+  };
+  // A hit's second line: its room, and the back room for a back agent.
+  const roomLine = (agent: AgentInfo): ReactNode => {
+    if (agent.roomId === LOBBY_ROOM_ID) return t("common.lobby");
+    const room = rooms.find((r) => r.id === agent.roomId);
+    if (!room) return "";
+    return (
+      <>
+        <span {...noTranslate()}>{room.name}</span>
+        {isBackSeat(agent.desk) && ` · ${t("office.backRoom.title")}`}
+      </>
+    );
+  };
+
   // Pinned and Recent list their agents; every other row is a room row (a
   // room, a back room, the Lobby). A pinned agent's room row is muted. While
   // an open Pinned or Recent section shows an agent, its row there carries
@@ -1306,6 +1391,7 @@ export function ChatSidebar({
     agent: AgentInfo,
     place: "room" | "list",
     drag?: DragBindings,
+    hit?: SearchHitRow,
   ) => {
     const pinned = pinnedSet.has(agent.id);
     const pinnedInRoom = place === "room" && pinned;
@@ -1325,11 +1411,20 @@ export function ChatSidebar({
         pinned={pinned}
         pinnedInRoom={pinnedInRoom}
         pinLabel={t(pinned ? "sidebar.unpin" : "sidebar.pin")}
-        onOpen={onOpenAgent}
+        onOpen={
+          hit
+            ? (id) => {
+                endSearch();
+                onOpenAgent(id);
+              }
+            : onOpenAgent
+        }
         onContextMenu={onAgentContextMenu}
         onSettings={onAgentSettings}
         onTogglePin={pins.togglePin}
         drag={drag}
+        detail={hit?.detail}
+        searchActive={hit?.active}
       />
     );
   };
@@ -1495,7 +1590,11 @@ export function ChatSidebar({
   };
 
   // A member row, in Members or in Pinned (with drag).
-  const memberRow = (row: MemberChatRow, drag?: DragBindings) => (
+  const memberRow = (
+    row: MemberChatRow,
+    drag?: DragBindings,
+    hit?: SearchHitRow,
+  ) => (
     <MemberRow
       key={row.id}
       row={row}
@@ -1503,10 +1602,14 @@ export function ChatSidebar({
         humanChatShown?.kind === "dm" && humanChatShown.peerId === row.id
       }
       pinned={pinnedSet.has(memberPinKey(row.id))}
-      onOpen={(peerId) => onOpenHumanChat({ kind: "dm", peerId })}
+      onOpen={(peerId) => {
+        if (hit) endSearch();
+        onOpenHumanChat({ kind: "dm", peerId });
+      }}
       onSettings={amOwner && !row.removed ? onOpenMemberSettings : null}
       onTogglePin={row.removed ? null : pins.togglePin}
       drag={drag}
+      searchActive={hit?.active}
     />
   );
 
@@ -1649,6 +1752,50 @@ export function ChatSidebar({
           {SidebarIcon}
         </button>
       </div>
+      {/* The search field (task 0f0b78ea), out of the scroller so it stays
+          in view; the Skills page's search look. Disabled until the first
+          full_state: no agent to find before it. */}
+      <div style={{ padding: "8px 6px 0", flexShrink: 0 }}>
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 7,
+            padding: "6px 10px",
+            borderRadius: 8,
+            border: "1px solid var(--border)",
+            background: "var(--bg-input)",
+            color: "var(--text-muted)",
+            opacity: hasReceivedInitialState ? 1 : 0.5,
+          }}
+        >
+          {SearchIcon}
+          <input
+            type="search"
+            value={query}
+            disabled={!hasReceivedInitialState}
+            onChange={(e) => {
+              setQuery(e.currentTarget.value);
+              setActive(0);
+            }}
+            onKeyDown={onSearchKey}
+            placeholder={t("sidebar.search")}
+            aria-label={t("sidebar.search")}
+            autoComplete="off"
+            spellCheck={false}
+            enterKeyHint="go"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              border: "none",
+              outline: "none",
+              background: "transparent",
+              color: "var(--text-primary)",
+              fontSize: isMobile ? 16 : 12.5,
+            }}
+          />
+        </label>
+      </div>
       <div
         style={{
           flex: 1,
@@ -1663,254 +1810,285 @@ export function ChatSidebar({
         {/* The page rows draw at once; the rows the member's permissions
             decide draw as stored until their own record arrives (task
             f66e07e3). */}
-        <div data-sidebar-block="top" style={blockStyle}>
-          {pageShown("apps") && (
-            <NavRow
-              attr="apps"
-              icon={AppsIcon}
-              label={t("common.apps")}
-              current={page === "apps"}
-              onClick={() => onOpenPage("apps")}
-            />
-          )}
-          <NavRow
-            attr="asks"
-            icon={InboxIcon}
-            label={t("nav.inbox")}
-            badge={inbox.newAsks}
-            badgeHold={badgeHeld ? shape.head.inbox : null}
-            current={page === "asks"}
-            onClick={() => onOpenPage("asks")}
-          />
-          {pageShown("tasks") && (
-            <NavRow
-              attr="tasks"
-              icon={TasksIcon}
-              label={t("common.tasks")}
-              current={page === "tasks"}
-              onClick={() => onOpenPage("tasks")}
-            />
-          )}
-          {pageShown("cronjobs") && (
-            <NavRow
-              attr="cronjobs"
-              icon={ClockIcon}
-              label={t("common.automations")}
-              current={page === "cronjobs"}
-              onClick={() => onOpenPage("cronjobs")}
-            />
-          )}
-          {pageShown("skills") && (
-            <NavRow
-              attr="skills"
-              icon={SkillsIcon}
-              label={t("common.skills")}
-              current={page === "skills"}
-              onClick={() => onOpenPage("skills")}
-            />
-          )}
-          <NavRow
-            attr="integrations"
-            icon={PlugIcon}
-            label={t("common.integrations")}
-            current={page === "integrations"}
-            onClick={() => onOpenPage("integrations")}
-          />
-          <NavRow
-            attr="settings"
-            icon={SettingsIcon}
-            label={t("common.settings")}
-            current={page === "settings"}
-            onClick={onOpenSettings}
-          />
-          {/* An owner's sliders over the row's right end, on hover; a sibling
-        of the row, as on agent and member rows. */}
-          <div className="chat-sidebar-office">
-            <NavRow
-              attr="office"
-              icon={BuildingIcon}
-              label={t("sidebar.office")}
-              current={officeShown}
-              onClick={onOffice}
-            />
-            {amOwner && (
-              <span
-                className="chat-sidebar-row-actions"
-                data-in-view={officeShown ? "" : undefined}
+        {searching ? (
+          <div
+            ref={resultsRef}
+            data-sidebar-search-results=""
+            style={{ display: "flex", flexDirection: "column", gap: 1 }}
+          >
+            {hits.map((hit, i) =>
+              hit.kind === "agent"
+                ? agentRow(hit.agent, "list", undefined, {
+                    detail: roomLine(hit.agent),
+                    active: i === activeHit,
+                  })
+                : memberRow(hit.member, undefined, { active: i === activeHit }),
+            )}
+            {hits.length === 0 && (
+              <div
+                data-sidebar-search-none=""
+                style={{
+                  padding: "8px 10px",
+                  fontSize: 12.5,
+                  color: "var(--text-dim)",
+                }}
               >
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  className="chat-sidebar-row-action"
-                  data-sidebar-office-settings=""
-                  title={t("sidebar.officeSettings")}
-                  aria-label={t("sidebar.officeSettings")}
-                  onClick={onOfficeSettings}
-                >
-                  {SettingsIcon}
-                </button>
-              </span>
+                {t("sidebar.searchNone")}
+              </div>
             )}
           </div>
-          <div
-            data-sidebar-divider=""
-            style={{
-              height: 1,
-              background: "var(--border-subtle)",
-              margin: "8px 4px",
-              flexShrink: 0,
-            }}
-          />
-        </div>
-        {/* The lists draw at the first full_state, all in one paint: Pinned
+        ) : (
+          <>
+            <div data-sidebar-block="top" style={blockStyle}>
+              {pageShown("apps") && (
+                <NavRow
+                  attr="apps"
+                  icon={AppsIcon}
+                  label={t("common.apps")}
+                  current={page === "apps"}
+                  onClick={() => onOpenPage("apps")}
+                />
+              )}
+              <NavRow
+                attr="asks"
+                icon={InboxIcon}
+                label={t("nav.inbox")}
+                badge={inbox.newAsks}
+                badgeHold={badgeHeld ? shape.head.inbox : null}
+                current={page === "asks"}
+                onClick={() => onOpenPage("asks")}
+              />
+              {pageShown("tasks") && (
+                <NavRow
+                  attr="tasks"
+                  icon={TasksIcon}
+                  label={t("common.tasks")}
+                  current={page === "tasks"}
+                  onClick={() => onOpenPage("tasks")}
+                />
+              )}
+              {pageShown("cronjobs") && (
+                <NavRow
+                  attr="cronjobs"
+                  icon={ClockIcon}
+                  label={t("common.automations")}
+                  current={page === "cronjobs"}
+                  onClick={() => onOpenPage("cronjobs")}
+                />
+              )}
+              {pageShown("skills") && (
+                <NavRow
+                  attr="skills"
+                  icon={SkillsIcon}
+                  label={t("common.skills")}
+                  current={page === "skills"}
+                  onClick={() => onOpenPage("skills")}
+                />
+              )}
+              <NavRow
+                attr="integrations"
+                icon={PlugIcon}
+                label={t("common.integrations")}
+                current={page === "integrations"}
+                onClick={() => onOpenPage("integrations")}
+              />
+              <NavRow
+                attr="settings"
+                icon={SettingsIcon}
+                label={t("common.settings")}
+                current={page === "settings"}
+                onClick={onOpenSettings}
+              />
+              {/* An owner's sliders over the row's right end, on hover; a sibling
+        of the row, as on agent and member rows. */}
+              <div className="chat-sidebar-office">
+                <NavRow
+                  attr="office"
+                  icon={BuildingIcon}
+                  label={t("sidebar.office")}
+                  current={officeShown}
+                  onClick={onOffice}
+                />
+                {amOwner && (
+                  <span
+                    className="chat-sidebar-row-actions"
+                    data-in-view={officeShown ? "" : undefined}
+                  >
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      className="chat-sidebar-row-action"
+                      data-sidebar-office-settings=""
+                      title={t("sidebar.officeSettings")}
+                      aria-label={t("sidebar.officeSettings")}
+                      onClick={onOfficeSettings}
+                    >
+                      {SettingsIcon}
+                    </button>
+                  </span>
+                )}
+              </div>
+              <div
+                data-sidebar-divider=""
+                style={{
+                  height: 1,
+                  background: "var(--border-subtle)",
+                  margin: "8px 4px",
+                  flexShrink: 0,
+                }}
+              />
+            </div>
+            {/* The lists draw at the first full_state, all in one paint: Pinned
             and Recent need its agents, and the roster and the member's own
             record come before it on the same socket. Drawn earlier, Members
             would show first and then move down (task 3010302f). Until
             then, placeholders hold their place. */}
-        {/* The block fills the space below it in both states (task
+            {/* The block fills the space below it in both states (task
             73b5c130), so its placeholders and its rows take the same box. */}
-        <div
-          ref={listsRef}
-          data-sidebar-block="lists"
-          style={{ ...blockStyle, flexGrow: 1 }}
-        >
-          {hasReceivedInitialState ? (
-            <>
-              {listSection(
-                "pinned",
-                t("sidebar.pinned"),
-                pinned.map((row) =>
-                  row.kind === "agent"
-                    ? agentRow(row.agent, "list", pinDrag(row.key))
-                    : memberRow(row.member, pinDrag(row.key)),
-                ),
-              )}
-              {listSection(
-                "recent",
-                t("sidebar.recent"),
-                recentAgents.map((a) => agentRow(a, "list")),
-              )}
-              {memberRows.length > 0 && (
-                <div>
-                  <SectionHeader
-                    label={t("sidebar.members")}
-                    open={membersOpen}
-                    list
-                    onToggle={() =>
-                      setSections((s) => ({
-                        ...s,
-                        members: s.members === false,
-                      }))
-                    }
-                    attr={{ "data-sidebar-members": "" }}
-                    right={
-                      // The office's online members, you included, as the
-                      // members chat header counts them (task 5799ea81; the
-                      // room bar drew it before task 76e081d5).
-                      totalOnlineUsers > 0 && (
-                        <span
-                          data-sidebar-online-count=""
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 5,
-                            flexShrink: 0,
-                            fontSize: 11,
-                            fontWeight: 400,
-                            color: "var(--text-dim)",
-                            textTransform: "none",
-                            letterSpacing: "normal",
-                          }}
-                        >
-                          <span
-                            aria-hidden
-                            style={{
-                              width: 6,
-                              height: 6,
-                              borderRadius: "50%",
-                              background: "var(--green)",
-                              flexShrink: 0,
-                            }}
-                          />
-                          {t("membersChat.online", {
-                            count: formatNumber(language, totalOnlineUsers),
-                          })}
-                        </span>
-                      )
-                    }
-                  />
-                  {membersOpen && memberRows.map((row) => memberRow(row))}
-                </div>
-              )}
-              {shown.map(roomSection)}
-              <div>
-                <div className="chat-sidebar-room-row">
-                  <SectionHeader
-                    label={t("common.lobby")}
-                    open={sections.lobby}
-                    onToggle={() => flip("lobby")}
-                    attr={{ "data-sidebar-room": LOBBY_ROOM_ID }}
-                  />
-                  <span
-                    className="chat-sidebar-row-actions"
-                    data-in-view={
-                      roomInView === LOBBY_ROOM_ID && sections.lobby
-                        ? ""
-                        : undefined
-                    }
-                  >
-                    {showRoomButton(LOBBY_ROOM_ID)}
-                  </span>
-                </div>
-                {sections.lobby && roomChatRow(LOBBY_ROOM_ID)}
-                {sections.lobby &&
-                  receptionist &&
-                  agentRow(receptionist, "room")}
-              </div>
-              {more.length > 0 && (
+            <div
+              ref={listsRef}
+              data-sidebar-block="lists"
+              style={{ ...blockStyle, flexGrow: 1 }}
+            >
+              {hasReceivedInitialState ? (
                 <>
-                  <div
-                    {...tuckDrop}
-                    className="chat-sidebar-drop-into"
-                    data-drop={
-                      dragging?.kind === "room" && dropAt?.id === null
-                        ? "into"
-                        : undefined
-                    }
-                  >
-                    <SectionHeader
-                      label={t("office.tabs.tuckedRooms")}
-                      open={sections.more}
-                      list
-                      onToggle={() => flip("more")}
-                      attr={{ "data-sidebar-more-rooms": "" }}
-                      right={
-                        <span
-                          style={{ fontSize: 11, color: "var(--text-dim)" }}
-                        >
-                          {more.length}
-                        </span>
-                      }
-                    />
-                  </div>
-                  {sections.more && (
-                    <div
-                      data-sidebar-tucked-rooms=""
-                      style={{ paddingLeft: 8 }}
-                    >
-                      {more.map(roomSection)}
+                  {listSection(
+                    "pinned",
+                    t("sidebar.pinned"),
+                    pinned.map((row) =>
+                      row.kind === "agent"
+                        ? agentRow(row.agent, "list", pinDrag(row.key))
+                        : memberRow(row.member, pinDrag(row.key)),
+                    ),
+                  )}
+                  {listSection(
+                    "recent",
+                    t("sidebar.recent"),
+                    recentAgents.map((a) => agentRow(a, "list")),
+                  )}
+                  {memberRows.length > 0 && (
+                    <div>
+                      <SectionHeader
+                        label={t("sidebar.members")}
+                        open={membersOpen}
+                        list
+                        onToggle={() =>
+                          setSections((s) => ({
+                            ...s,
+                            members: s.members === false,
+                          }))
+                        }
+                        attr={{ "data-sidebar-members": "" }}
+                        right={
+                          // The office's online members, you included, as the
+                          // members chat header counts them (task 5799ea81; the
+                          // room bar drew it before task 76e081d5).
+                          totalOnlineUsers > 0 && (
+                            <span
+                              data-sidebar-online-count=""
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 5,
+                                flexShrink: 0,
+                                fontSize: 11,
+                                fontWeight: 400,
+                                color: "var(--text-dim)",
+                                textTransform: "none",
+                                letterSpacing: "normal",
+                              }}
+                            >
+                              <span
+                                aria-hidden
+                                style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: "50%",
+                                  background: "var(--green)",
+                                  flexShrink: 0,
+                                }}
+                              />
+                              {t("membersChat.online", {
+                                count: formatNumber(language, totalOnlineUsers),
+                              })}
+                            </span>
+                          )
+                        }
+                      />
+                      {membersOpen && memberRows.map((row) => memberRow(row))}
                     </div>
                   )}
+                  {shown.map(roomSection)}
+                  <div>
+                    <div className="chat-sidebar-room-row">
+                      <SectionHeader
+                        label={t("common.lobby")}
+                        open={sections.lobby}
+                        onToggle={() => flip("lobby")}
+                        attr={{ "data-sidebar-room": LOBBY_ROOM_ID }}
+                      />
+                      <span
+                        className="chat-sidebar-row-actions"
+                        data-in-view={
+                          roomInView === LOBBY_ROOM_ID && sections.lobby
+                            ? ""
+                            : undefined
+                        }
+                      >
+                        {showRoomButton(LOBBY_ROOM_ID)}
+                      </span>
+                    </div>
+                    {sections.lobby && roomChatRow(LOBBY_ROOM_ID)}
+                    {sections.lobby &&
+                      receptionist &&
+                      agentRow(receptionist, "room")}
+                  </div>
+                  {more.length > 0 && (
+                    <>
+                      <div
+                        {...tuckDrop}
+                        className="chat-sidebar-drop-into"
+                        data-drop={
+                          dragging?.kind === "room" && dropAt?.id === null
+                            ? "into"
+                            : undefined
+                        }
+                      >
+                        <SectionHeader
+                          label={t("office.tabs.tuckedRooms")}
+                          open={sections.more}
+                          list
+                          onToggle={() => flip("more")}
+                          attr={{ "data-sidebar-more-rooms": "" }}
+                          right={
+                            <span
+                              style={{ fontSize: 11, color: "var(--text-dim)" }}
+                            >
+                              {more.length}
+                            </span>
+                          }
+                        />
+                      </div>
+                      {sections.more && (
+                        <div
+                          data-sidebar-tucked-rooms=""
+                          style={{ paddingLeft: 8 }}
+                        >
+                          {more.map(roomSection)}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </>
+              ) : (
+                <SidebarSkeleton
+                  shape={stored ? stored.lists : CHAT_SIDEBAR_SHAPE_FIRST_VISIT}
+                  fill={!stored}
+                />
               )}
-            </>
-          ) : (
-            <SidebarSkeleton
-              shape={stored ? stored.lists : CHAT_SIDEBAR_SHAPE_FIRST_VISIT}
-              fill={!stored}
-            />
-          )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </nav>
   );
