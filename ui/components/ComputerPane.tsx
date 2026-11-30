@@ -13,6 +13,7 @@ import {
   armedConfirmLook,
 } from "./dialog-styles";
 import { homeScreenDownload } from "../home-screen-download";
+import { guessCompanionOs } from "../browser-name";
 import { dataList } from "./Data";
 
 // Computer use (internal-docs/computer-use.md): the companion download, a
@@ -29,8 +30,17 @@ function downloadMacCompanion(e: MouseEvent) {
   homeScreenDownload(e, COMPANION_MAC, COMPANION_MAC_NAME);
 }
 
+// The download for the member's computer is primary, the other secondary; both
+// primary when the browser does not say. Both links are the same size: the
+// primary one takes the secondary one's border width, transparent.
 const primaryLink = {
   ...dialogSaveBtn,
+  border: "1px solid transparent",
+  display: "inline-block",
+  textDecoration: "none",
+};
+const secondaryLink = {
+  ...filledSecondaryBtn,
   display: "inline-block",
   textDecoration: "none",
 };
@@ -57,6 +67,13 @@ export function ComputerPane() {
   const mounted = useRef(false),
     serial = useRef(0);
   const unpairStep = useConfirmStep();
+  const os = guessCompanionOs(
+    navigator.userAgent,
+    navigator.platform,
+    navigator.maxTouchPoints ?? 0,
+  );
+  const exeHighlighted = os !== "mac",
+    macHighlighted = os !== "windows";
 
   async function refresh() {
     const request = ++serial.current;
@@ -136,7 +153,8 @@ export function ComputerPane() {
                 style={{ display: "inline-flex", flexWrap: "wrap", gap: 8 }}
               >
                 <a
-                  style={primaryLink}
+                  style={exeHighlighted ? primaryLink : secondaryLink}
+                  data-highlighted={exeHighlighted}
                   href={COMPANION_EXE}
                   download={COMPANION_EXE_NAME}
                   onClick={downloadCompanion}
@@ -144,7 +162,8 @@ export function ComputerPane() {
                   {t("computer.download")}
                 </a>
                 <a
-                  style={primaryLink}
+                  style={macHighlighted ? primaryLink : secondaryLink}
+                  data-highlighted={macHighlighted}
                   href={COMPANION_MAC}
                   download={COMPANION_MAC_NAME}
                   onClick={downloadMacCompanion}
