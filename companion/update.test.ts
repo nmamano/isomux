@@ -21,6 +21,7 @@ import {
   type CompanionTarget,
 } from "../shared/computer-protocol";
 import { HANDOVER_FILE } from "./lock";
+import { LAUNCH_AGENT_LABEL } from "./platform";
 import {
   BUILD_CHECK_MS,
   RETRY_AFTER_FAILURE_MS,
@@ -76,6 +77,11 @@ function rig(
     onRunBuild?: () => void;
     onUndrain?: () => void;
     spawnThrows?: boolean;
+    // Mac: the LaunchAgent plist; null leaves it out.
+    launchAgentPlist?: string | null;
+    // The member stops the companion (Stop agent use, Unpair, a signal)
+    // during this step of the update.
+    stopAt?: "drain" | "stopDriver";
   } = {},
 ) {
   const dir = join(root, String(++n));
@@ -100,6 +106,14 @@ function rig(
   }[] = [];
   const seen: { atDrain?: string; atSpawn?: string; handover?: string } = {};
   let clock = 1_000_000;
+  let stopped = false;
+  const launchAgentPlist =
+    over.launchAgentPlist === null
+      ? undefined
+      : (over.launchAgentPlist ??
+        (platform === "darwin"
+          ? join(dir, "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`)
+          : undefined));
   const options: UpdaterOptions = {
     origin: over.origin ?? ORIGIN,
     credential: () => ("credential" in over ? over.credential : CREDENTIAL),
@@ -112,6 +126,7 @@ function rig(
     lockDir,
     drain: async () => {
       events.push("drain");
+      if (over.stopAt === "drain") stopped = true;
       await Bun.sleep(20);
       seen.atDrain = readFileSync(installed, "utf8");
     },
@@ -122,7 +137,10 @@ function rig(
     closeOffice: () => events.push("closeOffice"),
     stopDriver: async () => {
       events.push("stopDriver");
+      if (over.stopAt === "stopDriver") stopped = true;
     },
+    ...(launchAgentPlist ? { launchAgentPlist } : {}),
+    stopped: () => stopped,
     spawn: (command) => {
       events.push("spawn");
       spawned.push(command);
@@ -181,6 +199,8 @@ function rig(
     builds,
     seen,
     others,
+    launchAgentPlist,
+    stoppedNow: () => stopped,
     check: (): Promise<UpdateOutcome> => updater.check(),
     tick: (ms: number) => (clock += ms),
   };
@@ -229,16 +249,125 @@ test("the restart command starts the installed path itself, whatever its charact
   expect(inEnv || quoted).toBe(true);
   if (inEnv) expect(win.cmd.join(" ")).not.toContain("O'Brien");
 
-  const app =
-    "/Users/o'brien/Library/Application Support/Isomux/companion/isomux-companion";
-  // Windows waits for Start-Process; the Mac starts the program itself, in
-  // its own process group (launchd ends the old job's group when it exits)
-  // and does not wait.
+  // Windows waits for Start-Process.
   expect(win.detached).toBeFalsy();
-  expect(restartCommand("darwin", app)).toEqual({ cmd: [app], detached: true });
-
   expect(restartCommand("linux", "/x")).toBeUndefined();
 });
+
+test("Mac: the restart command is a fixed script; the paths and ids reach it as arguments, never as script text", () => {
+  const app =
+    "/Users/o'brien $x/Library/Application Support/Isomux/companion/isomux-companion";
+  const plist = `/Users/o'brien $x/Library/LaunchAgents/${LAUNCH_AGENT_LABEL}.plist`;
+  const mac = restartCommand("darwin", app, {
+    plist,
+    pid: 4242,
+    uid: 501,
+  })!;
+  // Its own process group and no wait: launchd ends the old job's group
+  // when this companion exits, and the script must outlive it.
+  expect(mac.detached).toBe(true);
+  // launchd gives a LaunchAgent a minimal PATH: an absolute shell.
+  expect(mac.cmd.slice(0, 2)).toEqual(["/bin/sh", "-c"]);
+  const script = mac.cmd[2];
+  const args = mac.cmd.slice(3);
+  for (const data of [app, plist, "4242", "501", "/bin/launchctl"]) {
+    expect(args).toContain(data);
+    expect(script).not.toContain(data);
+  }
+  // Same script for every member.
+  expect(
+    restartCommand("darwin", "/a", { plist: "/b", pid: 1, uid: 2 })!.cmd[2],
+  ).toBe(script);
+  // No plist to start through: no update on the Mac (check() skips).
+  expect(restartCommand("darwin", app)).toBeUndefined();
+});
+
+// The Mac restart script, run here with /bin/sh: a fake launchctl records
+// each call (and whether the old companion still ran then) and exits with
+// the code the case gives; a fake companion records that it started.
+test.each([
+  ["kickstart starts the loaded job", 0, 0, ["kickstart"], false],
+  [
+    "no job loaded: bootstrap loads the plist",
+    1,
+    0,
+    ["kickstart", "bootstrap"],
+    false,
+  ],
+  [
+    "launchctl fails: the binary starts as before",
+    1,
+    1,
+    ["kickstart", "bootstrap"],
+    true,
+  ],
+] as const)(
+  "Mac restart script, after the old companion exits: %s",
+  async (_what, kickstartExit, bootstrapExit, verbs, binaryStarts) => {
+    const dir = join(root, `it's script ${++n}`);
+    mkdirSync(dir);
+    const calls = join(dir, "calls");
+    const started = join(dir, "started");
+    const launchctl = join(dir, "fake launchctl");
+    writeFileSync(
+      launchctl,
+      `#!/bin/sh
+state=gone; kill -0 "$WATCH_PID" 2>/dev/null && state=alive
+line="$state|"; for a in "$@"; do line="$line[$a]"; done
+printf '%s\\n' "$line" >> "$CALLS"
+case "$1" in kickstart) exit "$KICKSTART_EXIT";; bootstrap) exit "$BOOTSTRAP_EXIT";; esac
+exit 99
+`,
+    );
+    const exe = join(dir, "isomux companion");
+    writeFileSync(
+      exe,
+      `#!/bin/sh
+printf '%s\\n' "$#" > "$STARTED"
+`,
+    );
+    chmodSync(launchctl, 0o755);
+    chmodSync(exe, 0o755);
+    const plist = join(dir, `${LAUNCH_AGENT_LABEL}.plist`);
+    // The old companion: still running when the script starts.
+    const old = Bun.spawn(["sleep", "0.4"]);
+    const { cmd } = restartCommand("darwin", exe, {
+      plist,
+      pid: old.pid,
+      uid: 501,
+      launchctl,
+    })!;
+    const script = Bun.spawn(cmd, {
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        WATCH_PID: String(old.pid),
+        CALLS: calls,
+        STARTED: started,
+        KICKSTART_EXIT: String(kickstartExit),
+        BOOTSTRAP_EXIT: String(bootstrapExit),
+      },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    // Precondition: the old companion ran when the script started.
+    expect(old.exitCode).toBeNull();
+    await script.exited;
+    const lines = readFileSync(calls, "utf8").trim().split("\n");
+    // Every launchctl call came after the old companion exited.
+    expect(lines.map((l) => l.split("|")[0])).toEqual(verbs.map(() => "gone"));
+    const expected: Record<string, string> = {
+      kickstart: `[kickstart][gui/501/${LAUNCH_AGENT_LABEL}]`,
+      bootstrap: `[bootstrap][gui/501][${plist}]`,
+    };
+    expect(lines.map((l) => l.slice(l.indexOf("|") + 1))).toEqual(
+      verbs.map((v) => expected[v]),
+    );
+    // The binary itself, with no arguments, only when launchctl failed.
+    expect(existsSync(started)).toBe(binaryStarts);
+    if (binaryStarts) expect(readFileSync(started, "utf8").trim()).toBe("0");
+  },
+);
 
 test("swap: the fresh file takes the installed path; when it cannot, the installed binary stays", () => {
   const dir = join(root, `swap-${++n}`);
@@ -261,6 +390,8 @@ test("no check when the running binary is not an installed release, or there is 
     { build: "dev" },
     { execPath: "/somewhere/else/isomux-companion.exe" },
     { credential: undefined },
+    // Mac: no LaunchAgent to start the new version through.
+    { platform: "darwin" as const, launchAgentPlist: null },
   ]) {
     const r = rig(over);
     expect(await r.check()).toBe("skipped");
@@ -328,7 +459,19 @@ test.each(["win32", "darwin"] as const)(
     expect(r.seen.atDrain).toBe("OLD");
     expect(r.seen.atSpawn).toBe("NEW");
     expect(r.seen.handover).toBe(String(process.pid));
-    expect(r.spawned).toEqual([restartCommand(platform, r.installed)!]);
+    expect(r.spawned).toEqual([
+      restartCommand(
+        platform,
+        r.installed,
+        platform === "darwin"
+          ? {
+              plist: r.launchAgentPlist!,
+              pid: process.pid,
+              uid: process.getuid!(),
+            }
+          : undefined,
+      )!,
+    ]);
     expect(readFileSync(r.installed, "utf8")).toBe("NEW");
     // No download left over; at most the old binary set aside.
     for (const other of r.others()) expect(other.bytes).toBe("OLD");
@@ -472,3 +615,21 @@ test("a new binary that does not start still ends this one: the office and drive
   ]);
   expect(readFileSync(r.installed, "utf8")).toBe("NEW");
 });
+
+test.each([
+  ["win32", "drain"],
+  ["win32", "stopDriver"],
+  ["darwin", "drain"],
+  ["darwin", "stopDriver"],
+] as const)(
+  "%s: a Stop, Unpair or quit during the update's %s starts no new version; this one exits",
+  async (platform, stopAt) => {
+    const r = rig({ platform, respond: async () => newBuild(), stopAt });
+    expect(await r.check()).toBe("restarting");
+    // Precondition: the member's stop came in.
+    expect(r.stoppedNow()).toBe(true);
+    expect(r.spawned).toEqual([]);
+    expect(r.events.at(-1)).toBe("exit");
+    expect(r.events).not.toContain("spawn");
+  },
+);

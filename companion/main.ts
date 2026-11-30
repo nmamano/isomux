@@ -321,16 +321,17 @@ async function main(): Promise<void> {
   // prompt, then the icon goes (a killed helper leaves a ghost icon).
   // tellOffice: first ask the office to forget this computer (the menu's
   // Unpair); here, so a Stop during the wait still unpairs.
+  // It always exits 0: each of these stops is the member's choice or is
+  // told to the member, and the Mac LaunchAgent (KeepAlive, SuccessfulExit
+  // false) starts the companion again only after a non-zero exit or a
+  // crash.
   let stopping: Promise<never> | undefined;
-  const shutdown = (
-    code: number,
-    after?: {
-      unpair?: boolean;
-      tellOffice?: boolean;
-      message?: string;
-      keepLock?: boolean;
-    },
-  ): Promise<never> =>
+  const shutdown = (after?: {
+    unpair?: boolean;
+    tellOffice?: boolean;
+    message?: string;
+    keepLock?: boolean;
+  }): Promise<never> =>
     (stopping ??= (async () => {
       let message = after?.message;
       if (
@@ -347,14 +348,14 @@ async function main(): Promise<void> {
       if (after?.unpair) await uninstall();
       if (!after?.keepLock) rmSync(lockPath, { force: true });
       if (message) await say(message);
-      process.exit(code);
+      process.exit(0);
     })());
 
-  stopWith = (message) => shutdown(1, { message });
+  stopWith = (message) => shutdown({ message });
   // Every way out stops the driver. On the Mac, a signal (launchd's SIGTERM
   // at logout, a SIGHUP from a Terminal run) would otherwise leave its
   // daemon running with the member's grants.
-  for (const signal of SIGNALS) process.on(signal, () => void shutdown(0));
+  for (const signal of SIGNALS) process.on(signal, () => void shutdown());
 
   const state: TrayState = { origin, connection: "connecting", activity: [] };
   const activity = createActivity();
@@ -375,10 +376,10 @@ async function main(): Promise<void> {
     onCommand: (command) => {
       if (command === "stop") {
         log("Agent use stopped from the companion's menu.");
-        void shutdown(0);
+        void shutdown();
       } else if (command === "unpair") {
         log("Unpaired from the companion's menu.");
-        void shutdown(0, { unpair: true, tellOffice: true });
+        void shutdown({ unpair: true, tellOffice: true });
       } else
         showLog({
           platform: process.platform,
@@ -389,7 +390,7 @@ async function main(): Promise<void> {
     },
     onFailed: () => {
       log("The companion's icon could not start.");
-      void shutdown(1, {
+      void shutdown({
         message: mac
           ? "The companion stopped because its icon in the menu bar could not start. Without the icon you could not stop agent use. Run the companion again."
           : "The companion stopped because its icon in the notification area could not start. Without the icon you could not stop agent use. Run the companion again.",
@@ -513,6 +514,8 @@ async function main(): Promise<void> {
       closeOffice: () => connection.close(),
       // Mac: also stops the daemon, which is not this process's child.
       stopDriver: () => ready.stop(),
+      launchAgentPlist: platform.launchAgentPlist,
+      stopped: () => stopping !== undefined,
       spawn: (command) => {
         const options = {
           env: { ...process.env, ...command.env },
@@ -522,15 +525,15 @@ async function main(): Promise<void> {
           // No console window for the PowerShell that starts the new version.
           windowsHide: true,
         } as const;
-        // Mac: the new version itself, in its own process group, and no
-        // wait: it runs on after this one exits.
+        // Mac: the restart script, in its own process group, and no wait:
+        // it runs on after this one exits.
         if (command.detached)
           Bun.spawn(command.cmd, { ...options, detached: true }).unref();
         else Bun.spawnSync(command.cmd, options);
       },
       // The icon goes first (a killed helper leaves a ghost icon); the lock
       // stays for the hand-over to the new version.
-      exit: () => void shutdown(0, { keepLock: true }),
+      exit: () => void shutdown({ keepLock: true }),
       log,
     });
     let toldByHand = false;
@@ -551,12 +554,12 @@ async function main(): Promise<void> {
     // Only a pairing code, so no credential to update with. Nothing to
     // unpair.
     log(UPDATE_BY_HAND);
-    await shutdown(1, { message: UPDATE_BY_HAND });
+    await shutdown({ message: UPDATE_BY_HAND });
   }
   if (how === "refused")
     // As after an unpair: no start at sign-in that would only ask for a
     // pairing key again.
-    await shutdown(1, {
+    await shutdown({
       unpair: true,
       message:
         "The office refused this computer, so agents can no longer use it. To pair it again, run the companion again.",
@@ -594,6 +597,7 @@ if (import.meta.main) {
     log(message);
     if (stopWith) await stopWith(message);
     await say(message);
-    process.exit(1);
+    // Told: exit 0, as every stop the companion makes (shutdown).
+    process.exit(0);
   });
 }

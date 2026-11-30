@@ -2,7 +2,8 @@
 // (internal-docs/computer-use.md): at connect, on an "outdated" frame and once
 // a day it asks COMPANION_UPDATE_PATH for a newer build, checks that the new
 // binary runs and reports the build the office named, finishes the calls in
-// flight, swaps the installed file, and starts the new binary.
+// flight, swaps the installed file, and starts the new binary (on the Mac,
+// through launchd).
 import {
   closeSync,
   chmodSync,
@@ -18,6 +19,7 @@ import {
 } from "../shared/computer-protocol";
 import { writeHandover } from "./lock";
 import { socketUrl } from "./office";
+import { LAUNCH_AGENT_LABEL } from "./platform";
 import { POWERSHELL } from "./windows-system";
 
 // A larger download is refused.
@@ -64,6 +66,11 @@ export interface UpdaterOptions {
   closeOffice(): void;
   // Stops the Cua Driver child, so it does not outlive this process.
   stopDriver(): Promise<void>;
+  // Mac: the LaunchAgent plist (Platform.launchAgentPlist).
+  launchAgentPlist?: string;
+  // True once the companion stops for another reason (Stop agent use,
+  // Unpair, a signal): the update then starts nothing.
+  stopped?(): boolean;
   // Starts the new binary (restartCommand).
   spawn(command: RestartCommand): void;
   exit(): void;
@@ -96,13 +103,38 @@ export function updateUrl(
 // path is data, never script text.
 const EXE_ENV = "ISOMUX_COMPANION_EXE";
 
+// Mac: what the restart script needs to start the companion through
+// launchd.
+export interface LaunchAgentRestart {
+  plist: string;
+  // This companion's pid: the script waits until it exits.
+  pid: number;
+  uid: number;
+  // /bin/launchctl; tests only give another.
+  launchctl?: string;
+}
+
+// The Mac restart script. Arguments: $1 the old companion's pid, $2 the
+// uid, $3 the LaunchAgent plist, $4 the installed binary, $5 launchctl;
+// data never goes into the script text. It waits until the old companion
+// exits (at most 30 s; the new one's takeLock waits for it too), then has
+// launchd start the companion: kickstart of the loaded job, else bootstrap
+// of the plist (no job loaded, as in the first session after the install),
+// else the binary itself, as before launchd started it.
+const MAC_RESTART_SCRIPT = `i=0
+while kill -0 "$1" 2>/dev/null && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i+1)); done
+"$5" kickstart "gui/$2/${LAUNCH_AGENT_LABEL}" || "$5" bootstrap "gui/$2" "$3" || exec "$4"
+`;
+
 // How a platform starts the installed binary on its own: Start-Process on
 // Windows (a GUI program, it opens no window but its icon); on the Mac the
-// binary itself in its own process group, so launchd does not end it with
-// the old LaunchAgent job. Undefined elsewhere.
+// restart script in its own process group, so launchd does not end it with
+// the old LaunchAgent job. Undefined elsewhere, and on a Mac with no
+// launchAgent.
 export function restartCommand(
   platform: NodeJS.Platform,
   installedPath: string,
+  launchAgent?: LaunchAgentRestart,
 ): RestartCommand | undefined {
   if (platform === "win32")
     return {
@@ -117,7 +149,23 @@ export function restartCommand(
       ],
       env: { [EXE_ENV]: installedPath },
     };
-  if (platform === "darwin") return { cmd: [installedPath], detached: true };
+  if (platform === "darwin") {
+    if (!launchAgent) return undefined;
+    return {
+      cmd: [
+        "/bin/sh",
+        "-c",
+        MAC_RESTART_SCRIPT,
+        "sh",
+        String(launchAgent.pid),
+        String(launchAgent.uid),
+        launchAgent.plist,
+        installedPath,
+        launchAgent.launchctl ?? "/bin/launchctl",
+      ],
+      detached: true,
+    };
+  }
   return undefined;
 }
 
@@ -271,6 +319,12 @@ export function createUpdater(options: UpdaterOptions): {
     }
     o.closeOffice();
     await o.stopDriver();
+    // The member stopped the companion meanwhile: no new version starts.
+    if (o.stopped?.()) {
+      o.log("The update is installed. It runs at the next start.");
+      o.exit();
+      return "restarting";
+    }
     writeHandover(o.lockDir, process.pid);
     o.log("Starting the new version.");
     // The office socket and the driver are gone: exit either way.
@@ -290,7 +344,17 @@ export function createUpdater(options: UpdaterOptions): {
       if (o.build === "dev" || !same) return "skipped";
       const credential = o.credential();
       const url = updateUrl(o.origin, o.target);
-      const restart = restartCommand(o.platform, o.installedPath);
+      const restart = restartCommand(
+        o.platform,
+        o.installedPath,
+        o.launchAgentPlist
+          ? {
+              plist: o.launchAgentPlist,
+              pid: process.pid,
+              uid: process.getuid?.() ?? 0,
+            }
+          : undefined,
+      );
       if (!credential || !url || !restart) return "skipped";
       if (running) return "busy";
       if (failedAt !== undefined && now() - failedAt < RETRY_AFTER_FAILURE_MS)

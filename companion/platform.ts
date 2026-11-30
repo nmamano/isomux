@@ -3,7 +3,8 @@
 // Windows: %LOCALAPPDATA%\Isomux\companion, an HKCU Run entry, and the
 // name and icon Windows shows for the companion's windows. Mac:
 // ~/Library/Application Support/Isomux/companion and a LaunchAgent that
-// starts the companion with no window (its icon is in the menu bar).
+// starts the companion with no window (its icon is in the menu bar), and
+// again after a crash.
 
 import {
   chmodSync,
@@ -37,6 +38,8 @@ export interface PlatformDeps {
 export interface Platform {
   // The installed companion program.
   installedExe: string;
+  // Mac: the LaunchAgent plist that starts it.
+  launchAgentPlist?: string;
   // Copies the running program to installedExe (unless it runs from
   // there, or it is bun itself) and makes it start at every sign-in.
   install(): Promise<void>;
@@ -84,8 +87,9 @@ const xml = (s: string) =>
 // The LaunchAgent plist that starts exe at every login, in the member's
 // window session (Aqua: the menu bar icon and the prompts need it).
 // Interactive: launchd does not throttle it like a background job, since it
-// answers agents live. No KeepAlive: after Stop agent use it stays stopped
-// until the next login.
+// answers agents live. KeepAlive with SuccessfulExit false: launchd starts
+// it again after a crash (a non-zero exit or a signal), never after an exit
+// 0, so Stop agent use and Unpair stay stopped until the next login.
 export function launchAgentPlist(exe: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -99,6 +103,11 @@ export function launchAgentPlist(exe: string): string {
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
   <key>ProcessType</key>
   <string>Interactive</string>
   <key>LimitLoadToSessionType</key>
@@ -156,6 +165,7 @@ export function createPlatform(deps: PlatformDeps): Platform {
     );
     return {
       installedExe,
+      launchAgentPlist: plist,
       async install() {
         if (isBun(deps.execPath)) return;
         copySelf(deps.execPath, installedExe);

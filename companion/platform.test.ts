@@ -65,8 +65,9 @@ test("the LaunchAgent starts the companion itself at login, once, in the member'
   // No Terminal: the companion lives in the menu bar.
   expect(plist.ProgramArguments).toEqual([exe]);
   expect(plist.RunAtLoad).toBe(true);
-  // Stop agent use stays stopped until the next login.
-  expect("KeepAlive" in plist).toBe(false);
+  // launchd starts it again after a crash (a non-zero exit or a signal),
+  // never after an exit 0: Stop agent use and Unpair stay stopped.
+  expect(plist.KeepAlive).toEqual({ SuccessfulExit: false });
   // It serves live agent calls: no background throttling.
   expect(plist.ProcessType).toBe("Interactive");
   // Its menu bar icon and windows need the window server.
@@ -154,6 +155,8 @@ test("Mac install: the program is copied into its folder, unquarantined, and sta
   expect(xattr?.at(-1)).toBe(installed);
   expect(readFileSync(rig.plistPath, "utf8")).toBe(launchAgentPlist(installed));
   expect(statSync(rig.plistPath).mode & 0o777).toBe(0o644);
+  // The update's restart loads this file when launchd has no job yet.
+  expect(rig.platform.launchAgentPlist).toBe(rig.plistPath);
   expect(
     parsePlist(readFileSync(rig.plistPath, "utf8")).ProgramArguments,
   ).toEqual([installed]);
