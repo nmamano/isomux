@@ -2563,9 +2563,25 @@ export function StoreProvider({
     };
   });
 
-  // Ids are never reused, so the set only grows (ui/ask-closed.ts). It never
+  // The asks closed and not opened again (ui/ask-closed.ts). It never
   // changes identity, so the connect effect still runs once.
   const [closedAsks] = useState(() => new Set<string>());
+  // Every way an ask comes back to the store opens it here too: the push of
+  // a taken-back answer's reopen (task de3b773c), or the list a reconnect
+  // loads when that push was missed. Before the reducer, as the add is.
+  const storeDispatch = useCallback(
+    (action: Action) => {
+      if (
+        action.type === "ask_upserted" ||
+        action.type === "others_ask_upserted"
+      )
+        closedAsks.delete(action.entry.id);
+      if (action.type === "asks_loaded" || action.type === "others_asks_loaded")
+        for (const entry of action.entries) closedAsks.delete(entry.id);
+      dispatch(action);
+    },
+    [closedAsks],
+  );
 
   useEffect(() => {
     let legacyMigrated = false;
@@ -2577,7 +2593,7 @@ export function StoreProvider({
       // commit: the Sending row goes as the message shows.
       acknowledgeAttempts(acknowledgedSendIds(msg));
       // A full_state carries the socket it came on (W1, task 9ebe887d).
-      dispatch(
+      storeDispatch(
         msg.type === "full_state"
           ? { ...msg, socketGen: socketGeneration() }
           : (msg as Action),
@@ -2621,7 +2637,7 @@ export function StoreProvider({
     });
     // An unmounted tree takes no frame (a later test file can still emit).
     return () => disconnect(onMessage);
-  }, [closedAsks]);
+  }, [closedAsks, storeDispatch]);
 
   // Nothing normally closes a replay window here - the server's
   // `log_replay_complete` does, straight through the reducer. This is only the
@@ -2694,7 +2710,7 @@ export function StoreProvider({
 
   return (
     <StateCtx.Provider value={state}>
-      <DispatchCtx.Provider value={dispatch}>
+      <DispatchCtx.Provider value={storeDispatch}>
         <AsksClosedHere.Provider value={closedAsks}>
           <RoomListProvider
             allRooms={state.rooms}

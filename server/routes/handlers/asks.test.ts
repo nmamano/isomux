@@ -63,6 +63,7 @@ function rig(over: Partial<AsksDeps> = {}) {
       pageAskId: () => null,
       getByPageId: () => null,
       listPaged: () => ({ ok: true, items: [] }),
+      reopen: () => {},
     },
     agent: () => ({ roomId: "r1", managerUserId: "u1" }),
     // Every app registered at the same moment: only the name tells two apart.

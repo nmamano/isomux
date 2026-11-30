@@ -14,7 +14,7 @@ import {
   type AskLogRecord,
 } from "./ask-history.ts";
 import { createAskStore, type AskChange, type AskPersistence } from "./asks.ts";
-import type { AskEntry, AskEvent } from "../shared/types.ts";
+import type { AskEntry, AskEvent, AskRef } from "../shared/types.ts";
 
 const dirs: string[] = [];
 const dbs: Database[] = [];
@@ -901,5 +901,253 @@ describe("the page index", () => {
       expect(history.listPaged({ accept: u1, limit: 2, beforePageId })).toEqual(
         { ok: false },
       );
+  });
+});
+
+// A member takes back a queued answer (task de3b773c): the store puts the
+// ask back where it was before that answer, by the kind of answer the ref
+// names. The routes and the queue are in
+// server/test-support/ask-take-back.test.ts.
+describe("a taken-back answer", () => {
+  const ref = (a: AskEntry, extra: Partial<AskRef> = {}): AskRef => ({
+    id: a.id,
+    prompt: a.prompt,
+    ...extra,
+  });
+  // The ids of the agent's closed asks, one per history row.
+  const closedIds = (history: AskHistory, agentId = "a1") =>
+    history.list(agentId, { limit: 200 }).items.map((r) => r.entry.id);
+  const kinds = (history: AskHistory, askId: string) =>
+    history
+      .listEvents("a1", { askId, limit: 50 })
+      .items.map((r) => r.event.kind);
+
+  it("reopens a closed reply, dismiss or postpone as it closed: pushed as an upsert, its history row and members gone, its log reads closed then reopened; the next close writes one row", () => {
+    const { history } = open();
+    const s = storeWith(history);
+    for (const [close, extra] of [
+      [{ outcome: "replied", byUserId: "u1", answer: "Yes" }, {}],
+      [{ outcome: "dismissed", byUserId: "u1" }, { dismissed: true }],
+      [
+        { outcome: "postponed", byUserId: "u1", answer: "Monday" },
+        { postponed: true },
+      ],
+    ] as const) {
+      const a = s.ask("a1", "u1", `Ship ${close.outcome}?`);
+      s.at(200);
+      s.store.remove(a.id, close);
+      expect(closedIds(history)).toContain(a.id);
+      const pushed = s.changes.length;
+      s.at(300);
+      const back = s.store.takeBackAnswer(a.id, ref(a, extra), "u1");
+      expect({ outcome: close.outcome, id: back?.id }).toEqual({
+        outcome: close.outcome,
+        id: a.id,
+      });
+      // Open again as it was when it closed; only updatedAt moves.
+      expect(s.store.get(a.id)).toEqual({ ...a, updatedAt: 300 });
+      expect(s.changes.length).toBe(pushed + 1);
+      expect([s.changes.at(-1)!.kind, s.changes.at(-1)!.entry.id]).toEqual([
+        "upserted",
+        a.id,
+      ]);
+      expect(history.get("a1", a.id)).toBeNull();
+      expect(history.getById(a.id)).toBeNull();
+      expect(history.members(a.id)).toEqual([]);
+      expect(closedIds(history)).not.toContain(a.id);
+      const log = history.listEvents("a1", { askId: a.id, limit: 50 }).items;
+      expect(log.map((r) => r.event.kind)).toEqual([
+        "reopened",
+        "closed",
+        "created",
+      ]);
+      expect(log[0].event).toEqual({
+        kind: "reopened",
+        at: 300,
+        byUserId: "u1",
+      });
+      // An id still names one ask: closed again, it has one row.
+      s.at(400);
+      s.store.remove(a.id, { outcome: "dismissed", byUserId: "u1" });
+      expect(closedIds(history).filter((id) => id === a.id)).toEqual([a.id]);
+      expect(history.get("a1", a.id)!.closure).toEqual({
+        outcome: "dismissed",
+        byUserId: "u1",
+        at: 400,
+      });
+    }
+  });
+
+  it("reopens a paged ask acked, never ringing: by the member who took it back, else by who answered", () => {
+    const { history } = open();
+    const s = storeWith(history);
+    const paged = (prompt: string) => {
+      const made = s.store.create({
+        agentId: "a1",
+        memberUserId: "u1",
+        prompt,
+        page: { recipients: ["u1"] },
+      });
+      if (!made.ok) throw new Error(made.code);
+      return made.entry;
+    };
+    const a = paged("Disk full");
+    const b = paged("Box down");
+    // The enabling state: both ring until the close.
+    expect([a.page?.state, b.page?.state]).toEqual(["ringing", "ringing"]);
+    s.at(200);
+    s.store.remove(a.id, { outcome: "replied", byUserId: "u1", answer: "Ok" });
+    s.store.remove(b.id, { outcome: "replied", byUserId: "u1", answer: "Ok" });
+    s.at(300);
+    s.store.takeBackAnswer(a.id, ref(a), "u2");
+    // An agent with the right to cancel any item takes it back: no member.
+    s.store.takeBackAnswer(b.id, ref(b));
+    const pageOf = (id: string) => {
+      const p = s.store.get(id)?.page;
+      return [p?.state, p?.ackedByUserId];
+    };
+    expect(pageOf(a.id)).toEqual(["acked", "u2"]);
+    expect(pageOf(b.id)).toEqual(["acked", "u1"]);
+  });
+
+  it("takes back a rewrite request (also a rule change, also with automate): the mark goes, an unanswered automate request goes, an answered one stays", () => {
+    const { history } = open();
+    const s = storeWith(history);
+    const plain = s.ask("a1", "u1", "Ship it?");
+    s.store.requestSimplify(plain.id, "u1", "Shorter");
+    const automated = s.ask("a1", "u1", "Ship the tab order?");
+    s.store.requestSimplify(automated.id, "u1", "Picture", "Pick yourself");
+    s.store.markAutomate(automated.id, "u1", "Pick yourself");
+    const rule = s.ask("a1", "u1", "Ship the copy?");
+    s.store.markAutomate(rule.id, "u1", "Pick yourself", {
+      outcome: "replied",
+      text: "Yes",
+    });
+    s.store.requestSimplify(rule.id, "u1", "Only copy changes");
+    // The enabling state.
+    expect(
+      [plain, automated, rule].map(
+        (e) => s.store.get(e.id)?.simplifyRequestedAt !== undefined,
+      ),
+    ).toEqual([true, true, true]);
+    expect(s.store.get(automated.id)?.automateRequest?.words).toBe(
+      "Pick yourself",
+    );
+    s.store.takeBackAnswer(plain.id, ref(plain, { simplify: true }), "u1");
+    s.store.takeBackAnswer(
+      automated.id,
+      ref(automated, { simplify: true, automate: "Pick yourself" }),
+      "u1",
+    );
+    s.store.takeBackAnswer(
+      rule.id,
+      ref(rule, { simplify: true, ruleChange: "A line" }),
+      "u1",
+    );
+    for (const e of [plain, automated, rule])
+      expect(s.store.get(e.id)?.simplifyRequestedAt).toBeUndefined();
+    expect(s.store.get(automated.id)?.automateRequest).toBeUndefined();
+    expect(s.store.get(rule.id)?.automateRequest?.answer?.text).toBe("Yes");
+  });
+
+  it("takes back a rule stage's answer: the automate request goes, the ask is back at its question, and its log reads answered then reopened", () => {
+    const { history } = open();
+    const s = storeWith(history);
+    const a = s.ask("a1", "u1", "Ship it?");
+    s.at(200);
+    s.store.markAutomate(a.id, "u1", "Pick yourself", {
+      outcome: "replied",
+      text: "Yes",
+    });
+    expect(s.store.get(a.id)?.automateRequest?.answer?.text).toBe("Yes");
+    s.at(300);
+    const back = s.store.takeBackAnswer(
+      a.id,
+      ref(a, { automate: "Pick yourself" }),
+      "u1",
+    );
+    expect(back?.id).toBe(a.id);
+    expect(s.store.get(a.id)?.automateRequest).toBeUndefined();
+    expect(kinds(history, a.id)).toEqual(["reopened", "answered", "created"]);
+  });
+
+  it("writes nothing and is null when the ask is not in the state the ref left it in", () => {
+    const { history } = open();
+    const s = storeWith(history);
+    const openAsk = s.ask("a1", "u1", "Still open?");
+    const ruleClosed = s.ask("a1", "u1", "Rule declined?");
+    s.store.markAutomate(ruleClosed.id, "u1", "Pick yourself", {
+      outcome: "replied",
+      text: "Yes",
+    });
+    s.store.remove(ruleClosed.id, { outcome: "dismissed", byUserId: "u1" });
+    // A messaging reply draft: its reply has left the member's phone.
+    const made = s.store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send this reply?",
+      messaging: { app: "whatsapp", routeId: "r1", text: "On my way" },
+    });
+    if (!made.ok) throw new Error(made.code);
+    const draft = made.entry;
+    s.store.remove(draft.id, { outcome: "replied", byUserId: "u1" });
+    expect(history.getById(draft.id)?.entry.messaging?.text).toBe("On my way");
+    const pushed = s.changes.length;
+    const before = [openAsk, ruleClosed].map((e) => kinds(history, e.id));
+    const cases: [string, AskRef][] = [
+      ["an unknown id", { id: "abcd9999", prompt: "?" }],
+      // A reply ref expects a closed ask.
+      ["a reply to an open ask", ref(openAsk)],
+      // A rewrite ref expects the mark.
+      ["a rewrite with no mark", ref(openAsk, { simplify: true })],
+      // A rule-stage ref expects the answered automate request.
+      [
+        "an automate answer with no rule stage",
+        ref(openAsk, { automate: "Pick yourself" }),
+      ],
+      // The rule stage's answer under a later rule dismiss that closed it.
+      [
+        "an automate answer to a closed ask",
+        ref(ruleClosed, { automate: "Pick yourself" }),
+      ],
+      ["a reply to a messaging draft", ref(draft)],
+    ];
+    for (const [label, r] of cases)
+      expect({ label, got: s.store.takeBackAnswer(r.id, r, "u1") }).toEqual({
+        label,
+        got: null,
+      });
+    expect(s.changes.length).toBe(pushed);
+    expect(s.store.get(openAsk.id)).toEqual(openAsk);
+    expect(s.store.get(draft.id)).toBeNull();
+    expect(s.store.get(ruleClosed.id)).toBeNull();
+    expect(closedIds(history)).toContain(ruleClosed.id);
+    expect([openAsk, ruleClosed].map((e) => kinds(history, e.id))).toEqual(
+      before,
+    );
+  });
+
+  it("a history that cannot reopen leaves the ask open, and its next close still leaves one row", () => {
+    const { history } = open();
+    const failing: AskHistory = {
+      ...history,
+      reopen: () => {
+        throw new Error("database locked");
+      },
+    };
+    const s = storeWith(failing);
+    const a = s.ask("a1", "u1", "Ship it?");
+    s.store.remove(a.id, { outcome: "replied", byUserId: "u1", answer: "Yes" });
+    expect(s.store.takeBackAnswer(a.id, ref(a), "u1")?.id).toBe(a.id);
+    expect(s.store.get(a.id)?.id).toBe(a.id);
+    // Open, with the row the failed write left: a second take-back of a
+    // closed answer finds it open and adds nothing.
+    expect(history.getById(a.id)).not.toBeNull();
+    expect(s.store.takeBackAnswer(a.id, ref(a), "u1")).toBeNull();
+    expect(s.store.listAll().filter((e) => e.id === a.id).length).toBe(1);
+    s.at(400);
+    s.store.remove(a.id, { outcome: "dismissed", byUserId: "u1" });
+    expect(closedIds(history).filter((id) => id === a.id)).toEqual([a.id]);
+    expect(history.get("a1", a.id)!.closure.outcome).toBe("dismissed");
   });
 });

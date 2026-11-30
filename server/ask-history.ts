@@ -73,6 +73,14 @@ export interface AskHistory {
     closure: AskClosure,
     memberUserIds?: readonly string[],
   ): void;
+  // The closed ask is open again (task de3b773c): its history row and members
+  // rows go, and `event` is appended to its ask log. Durable write. MUST
+  // THROW on failure.
+  reopen(
+    askId: string,
+    agentId: string,
+    event: Extract<AskEvent, { kind: "reopened" }>,
+  ): void;
   // The members a closed ask was for, and its closer.
   members(askId: string): string[];
   // An event of an ask, open or closed. Durable write. MUST THROW on failure.
@@ -157,12 +165,33 @@ export function createAskHistory(db: Database): AskHistory {
     ).run(askId, agentId, JSON.stringify(event));
   }
 
+  // Removes the closed rows of an ask and their members rows; its events
+  // and its page index row stay.
+  function forget(askId: string) {
+    db.query("DELETE FROM ask_history WHERE id=?").run(askId);
+    db.query("DELETE FROM ask_history_members WHERE ask_id=?").run(askId);
+  }
+
+  const reopen = db.transaction(
+    (
+      askId: string,
+      agentId: string,
+      event: Extract<AskEvent, { kind: "reopened" }>,
+    ) => {
+      forget(askId);
+      insertEvent(agentId, askId, event);
+    },
+  );
+
   const record = db.transaction(
     (
       entry: AskEntry,
       closure: AskClosure,
       memberUserIds: readonly string[] | undefined,
     ) => {
+      // An id names one closed ask: a close left from before a reopen whose
+      // history write failed (task de3b773c) gives way to this one.
+      forget(entry.id);
       db.query(
         "INSERT INTO ask_history(id,agent_id,member_user_id,closed_at,record) VALUES (?,?,?,?,?)",
       ).run(
@@ -217,6 +246,9 @@ export function createAskHistory(db: Database): AskHistory {
   return {
     record(entry, closure, memberUserIds) {
       record(entry, closure, memberUserIds);
+    },
+    reopen(askId, agentId, event) {
+      reopen(askId, agentId, event);
     },
     members(askId) {
       return (
@@ -356,6 +388,7 @@ export function officeAskHistory(): AskHistory {
   return {
     record: (entry, closure, memberUserIds) =>
       current().record(entry, closure, memberUserIds),
+    reopen: (askId, agentId, event) => current().reopen(askId, agentId, event),
     members: (askId) => current().members(askId),
     recordEvent: (agentId, askId, event) =>
       current().recordEvent(agentId, askId, event),

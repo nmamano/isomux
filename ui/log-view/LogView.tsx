@@ -121,6 +121,7 @@ import { citeModeHere } from "./cite-mode.ts";
 import { SkillsPopover, type CommandEntry } from "./SkillsPopover.tsx";
 import type { TaskMap } from "./task-links.tsx";
 import { AskLink, askAnswerText } from "./ask-link.tsx";
+import { fillTakenBackAnswer, givesAnswerBack } from "./ask-take-back.ts";
 import { shortenCwd } from "../cwd-display.ts";
 import { PENDING_PROMPT_LABEL } from "../pending-prompt.ts";
 import { ChatSignInCard } from "./ChatSignInCard.tsx";
@@ -381,8 +382,10 @@ function QueueChips({
   isMobile?: boolean;
 }) {
   const i18n = useI18n();
-  // A removed message's text is lost: the x asks first. Before the early
-  // return, so the hooks keep their order.
+  const dispatch = useDispatch();
+  // A removed message's text is lost: the x asks first, except on an answer
+  // to an ask, which it gives back. Before the early return, so the hooks
+  // keep their order.
   const removeStep = useConfirmStep();
   if (queue.length === 0) return null;
   return (
@@ -477,6 +480,7 @@ function QueueChips({
               ? msg.sender.device
               : undefined;
           const attachmentCount = msg.attachments?.length ?? 0;
+          const givesBack = givesAnswerBack(msg);
           return (
             <div
               key={msg.id}
@@ -540,15 +544,18 @@ function QueueChips({
                 )}
               </div>
               <button
-                {...removeStep.bind(msg.id)}
-                onClick={() =>
-                  removeStep.confirm(msg.id, () => {
-                    apiFetch(
-                      "DELETE",
-                      `/api/agents/${agentId}/queue/${msg.id}`,
-                    ).catch(() => {});
-                  })
-                }
+                {...(givesBack ? {} : removeStep.bind(msg.id))}
+                onClick={() => {
+                  const remove = () => {
+                    apiFetch("DELETE", `/api/agents/${agentId}/queue/${msg.id}`)
+                      .then(() => {
+                        if (givesBack) fillTakenBackAnswer(msg, dispatch);
+                      })
+                      .catch(() => {});
+                  };
+                  if (givesBack) remove();
+                  else removeStep.confirm(msg.id, remove);
+                }}
                 style={{
                   background: secondaryFill,
                   border: secondaryBorder,

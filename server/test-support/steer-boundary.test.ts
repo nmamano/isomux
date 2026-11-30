@@ -337,7 +337,7 @@ describe("steer at a backend with tool-boundary delivery", () => {
     expect(r.ok && r.messageId).toBeTruthy();
     expect(
       mgr.cancelQueued(info.id, (r as { messageId: string }).messageId),
-    ).toBe(true);
+    ).not.toBeNull();
     mgr.enqueueMessage(info.id, { sender: SENDER, text: "plain" });
     expect(session.toolBoundary()).toBeNull();
   });
@@ -464,7 +464,7 @@ describe("steer at a push session (Codex turn/steer)", () => {
 
     // Pending: hidden from the queue, not cancellable, still on disk.
     expect(visibleQueue(mgr, info.id)).toEqual([]);
-    expect(mgr.cancelQueued(info.id, r.messageId)).toBe(false);
+    expect(mgr.cancelQueued(info.id, r.messageId)).toBeNull();
     expect(persistedQueue(info.id)).toHaveLength(1);
 
     // Accepted is not delivered: no chat entry yet.
@@ -617,7 +617,7 @@ describe("steer at a push session (Codex turn/steer)", () => {
     first.resolve(false);
     await sleep(50);
     expect(visibleQueue(mgr, info.id)).toEqual([]);
-    expect(mgr.cancelQueued(info.id, r2.messageId)).toBe(false);
+    expect(mgr.cancelQueued(info.id, r2.messageId)).toBeNull();
 
     second.resolve(true);
     session.push({ kind: "steer_delivered", steerId: second.steerId });

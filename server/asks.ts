@@ -883,6 +883,12 @@ export interface AskStore {
   ): AskEntry | null;
   // Closes the entry and records how (`close`).
   remove(id: string, close: AskCloseInput): AskEntry | null;
+  // The member took back the queued message `ref` (task de3b773c). By the
+  // ref: a reply, dismiss or postpone reopens the closed ask; an answer with
+  // "... and automate" takes back the rule stage's answer; a rewrite request
+  // clears its mark. Null, with nothing written, when the ask is not in the
+  // state the ref left it in.
+  takeBackAnswer(id: string, ref: AskRef, byUserId?: string): AskEntry | null;
   // Every entry of a removed agent, each recorded as agent_removed, except
   // an app's paged ask: it stays open with no agent. Returns how many went.
   removeAgent(agentId: string): number;
@@ -1102,6 +1108,33 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         console.error(`[asks] a change listener threw: ${errMessage(err)}`);
       }
     }
+  }
+
+  // The store's cancelSimplify, also a rewrite request's take-back.
+  function cancelSimplify(
+    id: string,
+    byUserId: string | undefined,
+  ): AskEntry | null {
+    check();
+    const prev = entries.find((e) => e.id === id);
+    if (!prev || prev.simplifyRequestedAt === undefined) return null;
+    const at = now();
+    const entry: AskEntry = { ...prev, updatedAt: at };
+    delete entry.simplifyRequestedAt;
+    // A "Rewrite and automate" withdrawn before the rewrite takes back
+    // its automate request too (task 1b4dfa91); an answered one stays.
+    if (entry.automateRequest && entry.automateRequest.answer === undefined)
+      delete entry.automateRequest;
+    commit(
+      entries.map((e) => (e.id === id ? entry : e)),
+      [{ kind: "upserted", entry }],
+    );
+    recordEvent(entry, {
+      kind: "simplify_withdrawn",
+      at,
+      ...(byUserId !== undefined ? { byUserId } : {}),
+    });
+    return { ...entry };
   }
 
   return {
@@ -1398,26 +1431,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       return { ...entry };
     },
     cancelSimplify(id, byUserId) {
-      check();
-      const prev = entries.find((e) => e.id === id);
-      if (!prev || prev.simplifyRequestedAt === undefined) return null;
-      const at = now();
-      const entry: AskEntry = { ...prev, updatedAt: at };
-      delete entry.simplifyRequestedAt;
-      // A "Rewrite and automate" withdrawn before the rewrite takes back
-      // its automate request too (task 1b4dfa91); an answered one stays.
-      if (entry.automateRequest && entry.automateRequest.answer === undefined)
-        delete entry.automateRequest;
-      commit(
-        entries.map((e) => (e.id === id ? entry : e)),
-        [{ kind: "upserted", entry }],
-      );
-      recordEvent(entry, {
-        kind: "simplify_withdrawn",
-        at,
-        ...(byUserId !== undefined ? { byUserId } : {}),
-      });
-      return { ...entry };
+      return cancelSimplify(id, byUserId);
     },
     setRun(id, command, run) {
       check();
@@ -1465,6 +1479,66 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         entry: { ...entry },
         run: { ...run },
       }));
+    },
+    takeBackAnswer(id, ref, byUserId) {
+      check();
+      // By the ref, never by the ask's state alone: an ask a later queued
+      // answer closed is not reopened for an earlier one's take-back.
+      // A withdrawn rewrite request gives nothing back.
+      if (ref.simplifyUndone) return null;
+      // A rewrite request, also of a rule or with automate.
+      if (ref.simplify) return cancelSimplify(id, byUserId);
+      const at = now();
+      const reopened: Extract<AskEvent, { kind: "reopened" }> = {
+        kind: "reopened",
+        at,
+        ...(byUserId !== undefined ? { byUserId } : {}),
+      };
+      if (ref.automate !== undefined && !ref.ruleDeclined) {
+        // An answer with "... and automate": the ask is open at its rule
+        // stage, and goes back to its question.
+        const prev = entries.find((e) => e.id === id);
+        if (!prev?.automateRequest?.answer) return null;
+        const entry: AskEntry = { ...prev, updatedAt: at };
+        delete entry.automateRequest;
+        commit(
+          entries.map((e) => (e.id === id ? entry : e)),
+          [{ kind: "upserted", entry }],
+        );
+        recordEvent(entry, reopened);
+        return { ...entry };
+      }
+      // A reply, dismiss or postpone, or a rule declined: the ask closed.
+      if (entries.some((e) => e.id === id) || !deps.history) return null;
+      const closed = deps.history.getById(id);
+      // A messaging draft's reply has left the member's phone.
+      if (!closed || closed.entry.messaging) return null;
+      const prev = closed.entry;
+      const entry: AskEntry = { ...prev, updatedAt: at };
+      // The close told the page engines it was resolved: it never rings
+      // again, acked by who took it back, else by who answered.
+      if (prev.page && !ringsNobody(prev)) {
+        const ackedBy =
+          byUserId ?? closed.closure.byUserId ?? prev.page.ackedByUserId;
+        entry.page = {
+          ...prev.page,
+          state: "acked",
+          ackedAt: at,
+          ...(ackedBy !== undefined ? { ackedByUserId: ackedBy } : {}),
+        };
+        if (ackedBy === undefined) delete entry.page.ackedByUserId;
+      }
+      commit([...entries, entry], [{ kind: "upserted", entry }]);
+      // After the commit, as in recordClosed: a failed write is logged, and
+      // the next close replaces the row it left (AskHistory.record).
+      try {
+        deps.history.reopen(id, entry.agentId, reopened);
+      } catch (err) {
+        console.error(
+          `[asks] ${id} reopened but its history could not be updated: ${errMessage(err)}`,
+        );
+      }
+      return { ...entry };
     },
     remove(id, close) {
       check();

@@ -7029,29 +7029,31 @@ export function createAgentManager(deps: ManagerDeps) {
     }));
   }
 
-  // false = nothing was cancelled: no such item, already delivered, or (with
-  // senderAgentId) an item that agent did not send. Ids are unique only within
-  // the live queue, so the sender match is what keeps a reused id safe.
+  // The removed item, or null when nothing was cancelled: no such item,
+  // already delivered, or (with senderAgentId) an item that agent did not
+  // send. Ids are unique only within the live queue, so the sender match is
+  // what keeps a reused id safe.
   function cancelQueued(
     agentId: string,
     messageId: string,
     senderAgentId?: string,
-  ): boolean {
+  ): QueuedMessage | null {
     const managed = agents.get(agentId);
-    if (!managed) return false;
+    if (!managed) return null;
     const idx = managed.messageQueue.findIndex((m) => m.id === messageId);
-    if (idx < 0) return false;
+    if (idx < 0) return null;
+    const item = managed.messageQueue[idx];
     if (senderAgentId !== undefined) {
-      const sender = managed.messageQueue[idx].sender;
+      const sender = item.sender;
       if (sender.kind !== "agent" || sender.agentId !== senderAgentId)
-        return false;
+        return null;
     }
     // Already delivered inside the running turn; only the drain is pending.
-    if (liveClaimed(managed).has(managed.messageQueue[idx])) return false;
+    if (liveClaimed(managed).has(item)) return null;
     managed.messageQueue.splice(idx, 1);
     emitQueueUpdate(agentId, managed);
     persistQueueState(agentId, managed);
-    return true;
+    return item;
   }
 
   // Steering action: stop whatever the agent is doing and flush the queue.

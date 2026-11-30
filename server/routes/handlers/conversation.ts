@@ -42,6 +42,8 @@ import type {
   ScheduledMessageEntry,
   SessionInfo,
   AgentBackendType,
+  AskRef,
+  QueuedMessage,
   QueuedMessageView,
 } from "../../../shared/types.ts";
 import type {
@@ -237,13 +239,17 @@ export interface ConversationDeps {
     device: string | undefined,
     limits: ApiTokenLimits | undefined,
   ): void;
-  // false = nothing cancelled (see agentManager.cancelQueued). With
-  // senderAgentId only an item that agent sent is cancelled.
+  // The removed item, null = nothing cancelled (see
+  // agentManager.cancelQueued). With senderAgentId only an item that agent
+  // sent is cancelled.
   cancelQueued(
     agentId: string,
     messageId: string,
     senderAgentId?: string,
-  ): boolean;
+  ): QueuedMessage | null;
+  // A member's queued answer to an ask was taken back (task de3b773c): the
+  // ask goes back to where it was before that answer.
+  askAnswerTakenBack(ref: AskRef, identity: Identity): void;
   // queueCancelAny for this caller and receiver: may it cancel any item, or
   // only take back its own?
   mayCancelAnyQueued(identity: Identity, agentId: string): boolean;
@@ -711,8 +717,19 @@ export function conversationHandlers(
           ? undefined
           : ctx.identity.agentId;
       const cancelled =
-        (anyItem || !!senderAgentId) &&
-        deps.cancelQueued(ctx.params.id, ctx.params.messageId, senderAgentId);
+        anyItem || !!senderAgentId
+          ? deps.cancelQueued(
+              ctx.params.id,
+              ctx.params.messageId,
+              senderAgentId,
+            )
+          : null;
+      // A member's queued answer to an ask (task de3b773c): the ask goes back
+      // to where it was. The answer routes queue the message and change the
+      // ask with no macrotask between, so this x never lands in between; an
+      // await added there would break that.
+      if (cancelled?.ask && cancelled.sender.kind === "user")
+        deps.askAnswerTakenBack(cancelled.ask, ctx.identity);
       return cancelled
         ? noContent()
         : fail(

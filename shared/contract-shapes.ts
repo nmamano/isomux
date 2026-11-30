@@ -1281,7 +1281,11 @@ export type AskEventWire =
       AskEvent,
       {
         kind:
-          "simplify_requested" | "simplify_withdrawn" | "acked" | "answered";
+          | "simplify_requested"
+          | "simplify_withdrawn"
+          | "acked"
+          | "answered"
+          | "reopened";
       }
     >
   // An answer with "... and automate" (task 1b4dfa91).
@@ -1290,7 +1294,7 @@ export type AskEventWire =
       "kind" | "byUserId"
     >)
   | {
-      kind: "simplify_requested" | "simplify_withdrawn" | "acked";
+      kind: "simplify_requested" | "simplify_withdrawn" | "acked" | "reopened";
       at: number;
       by: string | null;
       // A rewrite request's words (simplify_requested only).

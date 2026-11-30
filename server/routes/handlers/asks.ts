@@ -395,7 +395,8 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         }
       : event.kind === "simplify_requested" ||
           event.kind === "simplify_withdrawn" ||
-          event.kind === "acked"
+          event.kind === "acked" ||
+          event.kind === "reopened"
         ? {
             kind: event.kind,
             at: event.at,

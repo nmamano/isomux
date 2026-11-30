@@ -6295,6 +6295,18 @@ function buildExecutorDeps(
       },
       cancelQueued: (agentId, messageId, senderAgentId) =>
         agentManager.cancelQueued(agentId, messageId, senderAgentId),
+      // The item has left the queue: a store that cannot write is logged,
+      // and the answer is then lost.
+      askAnswerTakenBack: (ref, identity) => {
+        try {
+          askStore?.takeBackAnswer(ref.id, ref, identity.userId ?? undefined);
+        } catch (err) {
+          console.error(
+            `[asks] ${ref.id}: a taken-back answer could not reopen the ask; the answer is lost:`,
+            err,
+          );
+        }
+      },
       mayCancelAnyQueued: (identity, agentId) =>
         queueCancelAny({
           identity,

@@ -1946,7 +1946,10 @@ export type AskEvent =
       outcome: AskAutomateAnswer["outcome"];
       answer?: string;
       automate: string;
-    };
+    }
+  // The member took their queued answer back (task de3b773c): a closed ask
+  // is open again, or an answered rule stage is back at its question.
+  | { kind: "reopened"; at: number; byUserId?: string };
 
 // An entry of an agent's ask log (task 302e7ea4): every event of an ask, the
 // close included, as it happens.
