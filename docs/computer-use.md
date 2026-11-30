@@ -15,7 +15,7 @@ In **Integrations → Computer Use**, download the companion for your computer a
 
 Then select **Create pairing key** in Integrations and paste the key into the companion window. A key works once and expires after five minutes. The companion starts each time you sign in. It has an icon in the notification area of the taskbar on Windows (select **^** if it is hidden), and in the menu bar on a Mac.
 
-When you pair a computer again, the new entry replaces the offline entry with the same computer name. So give each computer its own name: an offline computer with the same name loses its pairing. If the computer's name changes, its old entry stays until you unpair it.
+Pairing a computer again replaces its offline entry.
 
 The companion updates itself from your office.
 
