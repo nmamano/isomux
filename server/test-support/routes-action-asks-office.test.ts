@@ -645,8 +645,7 @@ describe("a storage-prune ask", () => {
     ]);
   });
 
-  // Quarantined: flaky, task e56d0750.
-  it.skip("closes on an apply by hand that covers the step, and stays open on a dry run, another target, an older line or more kept per agent", async () => {
+  it("closes on an apply by hand that covers the step, and stays open on a dry run, another target, an older line or more kept per agent", async () => {
     const o = await office();
     const asker = await spawn(o, "Asker");
     seedOldLogs();
