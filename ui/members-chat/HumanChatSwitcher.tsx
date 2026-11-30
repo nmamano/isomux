@@ -12,6 +12,7 @@ import { useDmPeer, useMemberChatRows } from "./member-rows.ts";
 import { useRoomChatRows, useRoomChatTitle } from "./room-chat-rows.ts";
 import { ChevronDownIcon } from "./icons.tsx";
 import { SettingsIcon } from "../components/NavIcons.tsx";
+import { PAGE_NAV_HEIGHT } from "../components/dialog-styles.ts";
 
 export interface HumanChatSwitcherProps {
   current: HumanChatKey;
@@ -89,13 +90,17 @@ export function HumanChatSwitcher({
           alignItems: "center",
           gap: 6,
           maxWidth: "100%",
-          padding: "4px 8px",
+          // As tall as Back beside it, and the name near Back's size: the
+          // header's buttons read as one row.
+          boxSizing: "border-box",
+          height: PAGE_NAV_HEIGHT,
+          padding: "0 8px",
           border: "1px solid var(--border-subtle)",
           borderRadius: 6,
           background: "var(--btn-surface)",
           color: "var(--text-primary)",
           font: "inherit",
-          fontSize: 16,
+          fontSize: 13,
           fontWeight: 700,
           cursor: "pointer",
         }}

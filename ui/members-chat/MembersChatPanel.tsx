@@ -711,11 +711,32 @@ export function MembersChatPanel({
           ))}
         {peerId !== null ? (
           <>
-            {!peerRemoved && onlineUserIds.includes(peerId) && (
-              <span style={{ fontSize: 11, color: "var(--green)" }}>
-                {t("humanChat.online")}
-              </span>
-            )}
+            {!peerRemoved &&
+              onlineUserIds.includes(peerId) &&
+              (isMobile ? (
+                // A phone's header is narrow: a green dot leaves the room to
+                // the name.
+                <span
+                  role="img"
+                  data-peer-online=""
+                  title={t("humanChat.online")}
+                  aria-label={t("humanChat.online")}
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: "var(--green)",
+                    flexShrink: 0,
+                  }}
+                />
+              ) : (
+                <span
+                  data-peer-online=""
+                  style={{ fontSize: 11, color: "var(--green)" }}
+                >
+                  {t("humanChat.online")}
+                </span>
+              ))}
             <span style={{ flex: 1 }} />
             {amOwner && !peerRemoved && peer.live && onOpenMemberSettings && (
               <button
