@@ -17,11 +17,6 @@ export type Box = {
   y: number;
   w: number;
   h: number;
-  /**
-   * Plain inline text: display inline, with a direct non-blank text node and
-   * no background, border or shadow. Absent means false.
-   */
-  plainText?: boolean;
 };
 
 /**
@@ -41,6 +36,14 @@ export type Change = {
   before: Box | null;
   after: Box;
 };
+
+/**
+ * The height of one line (task 19cfa942): a text line or a button row. A box
+ * at most this tall that only moves sideways or changes width, or that
+ * appears beside a sibling already on its line, is not a jump: it moves
+ * nothing up or down.
+ */
+export const LINE_PX = 40;
 
 /** The two boxes differ past the tolerance in place or size. */
 function differs(a: Box, b: Box, tolerancePx: number): boolean {
@@ -120,11 +123,13 @@ function overlap(a: Box, b: Box): number {
  * viewport, a size change whose part in view stays the same (a list that
  * grows below the fold) is not reported; if it also moved, it is a move.
  *
- * A plain inline text (Box.plainText in both snapshots) that only gets wider
- * (dx, dy, dh within the tolerance) is not a jump: its end grows and moves
- * nothing. It is still reported when a change it can cause is: a kept change
- * on a sibling, an ancestor or a descendant. Two such texts do not keep each
- * other. A text that shrinks or wraps stays a jump.
+ * Inside one line (a box at most LINE_PX tall, in both snapshots), only a
+ * vertical change is a jump: a move sideways or a change of width is not
+ * (task 19cfa942). A line-tall box that appears beside a sibling that was
+ * there while held and is still there (same parent, overlapping it
+ * vertically for at least half the new box's height) is not a jump either:
+ * a value added to a line that is already there. What such a change pushes
+ * up or down is reported on its own.
  */
 export function layoutChanges(
   held: Box[],
@@ -162,6 +167,16 @@ export function layoutChanges(
         !removed(before.get(b.parent)!)),
   );
 
+  // A new box shares a line with a sibling kept from the held snapshot: they
+  // overlap vertically for at least half the new box's height.
+  const onHeldLine = (a: Box) =>
+    [...after.values()].some((k) => {
+      if (k.id === a.id || k.parent !== a.parent || !before.has(k.id))
+        return false;
+      const shared = Math.min(a.y + a.h, k.y + k.h) - Math.max(a.y, k.y);
+      return shared * 2 >= a.h;
+    });
+
   const changes: Change[] = [];
   for (const a of after.values()) {
     const b = before.get(a.id);
@@ -177,7 +192,9 @@ export function layoutChanges(
         (past(dw) || past(dh)) &&
         !(opts.viewport && sameInView(a, b, opts.viewport, tolerancePx));
       const kind = resized ? "resized" : past(dx) || past(dy) ? "moved" : null;
-      if (kind) {
+      const sideways =
+        b.h <= LINE_PX && a.h <= LINE_PX && !past(dy) && !past(dh);
+      if (kind && !sideways) {
         changes.push({
           kind,
           label: a.label,
@@ -198,6 +215,7 @@ export function layoutChanges(
     if (area <= 0) continue;
     const cover = removedOrigins.reduce((sum, r) => sum + overlap(r, a), 0);
     if (cover * 2 >= area) continue;
+    if (a.h <= LINE_PX && onHeldLine(a)) continue;
     changes.push({
       kind: "appeared",
       label: a.label,
@@ -209,45 +227,5 @@ export function layoutChanges(
       after: a,
     });
   }
-  return dropTextGrowth(changes, after, tolerancePx);
-}
-
-/** The changes without plain texts that only grow at their end and cause nothing. */
-function dropTextGrowth(
-  changes: Change[],
-  after: Map<number, Box>,
-  tolerancePx: number,
-): Change[] {
-  const past = (d: number) => Math.abs(d) > tolerancePx;
-  const grows = (c: Change) =>
-    c.kind === "resized" &&
-    c.before?.plainText === true &&
-    c.after.plainText === true &&
-    c.dw > tolerancePx &&
-    !past(c.dx) &&
-    !past(c.dy) &&
-    !past(c.dh);
-  const kept = changes.filter((c) => !grows(c));
-  if (kept.length === changes.length) return changes;
-  // The ids above id in the loaded snapshot, up to a missing (ignored) parent.
-  const ancestors = (id: number) => {
-    const out = new Set<number>();
-    let p = after.get(id)?.parent ?? null;
-    while (p !== null && after.has(p) && !out.has(p)) {
-      out.add(p);
-      p = after.get(p)!.parent;
-    }
-    return out;
-  };
-  const near = (c: Change) => {
-    const id = c.after.id;
-    const up = ancestors(id);
-    return kept.some(
-      (k) =>
-        k.after.parent === c.after.parent ||
-        up.has(k.after.id) ||
-        ancestors(k.after.id).has(id),
-    );
-  };
-  return changes.filter((c) => !grows(c) || near(c));
+  return changes;
 }

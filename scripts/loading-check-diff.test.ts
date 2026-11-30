@@ -9,8 +9,12 @@
 // - with a viewport (task 73b5c130), a resize is reported only when the
 //   box's part inside the viewport changes; moves and appearances are as
 //   without one.
+// - inside one line (task 19cfa942): a box at most LINE_PX tall that only
+//   moves sideways or changes width, or appears beside a held sibling on its
+//   line, is not reported.
 import { describe, expect, it } from "bun:test";
 import {
+  LINE_PX,
   layoutChanges,
   unstableIds,
   type Box,
@@ -205,155 +209,209 @@ describe("layoutChanges: appeared", () => {
   });
 });
 
-describe("layoutChanges: plain text that only grows at its end", () => {
-  // Task f8e77177. A plain inline text (Box.plainText) whose only change is
-  // that it gets wider (|dx|, |dy|, |dh| within the tolerance) is not a
-  // jump, unless a change it can cause is reported: a kept change on its
-  // sibling, an ancestor or a descendant. Candidates do not keep each other.
-  // Fixture: the memory label (2, a block) holds the hint (3, plain text);
-  // the editor (4) is under the root, beside the label.
-  const text = (
-    id: number,
-    parent: number,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-  ): Box => ({ ...box(id, parent, x, y, w, h), plainText: true });
-  const LABEL = box(2, 1, 0, 0, 800, 20);
-  const EDITOR = box(4, 1, 0, 30, 800, 100);
-  const HINT = text(3, 2, 40, 2, 200, 16);
-  const held = [ROOT, LABEL, HINT, EDITOR];
-  const loaded = (hint: Partial<Box>, ...rest: Box[]) => [
-    ROOT,
-    LABEL,
-    { ...HINT, ...hint },
-    EDITOR,
-    ...rest,
-  ];
+describe("layoutChanges: changes inside one line", () => {
+  // Task 19cfa942 (Nil: "The problem is when new fields appear and cause
+  // VERTICAL JUMPS and JANK. just adding a field to an *already Existing*
+  // line is not an issue"). A box at most LINE_PX tall is on one line. Not a
+  // jump: a line-tall box that only moves sideways or only changes width,
+  // and a line-tall box that appears beside a sibling that was there while
+  // held and is still there (same parent, the two overlap vertically for at
+  // least half the new box's height). A taller box keeps the rules above.
+  // A change that moves something below the line is still reported on
+  // what moved.
+  const LINE = box(2, 1, 0, 100, 600, 16);
+  const TALL = LINE_PX + 1;
 
-  it("drops it when it only gets wider, also with sub-tolerance drift", () => {
-    expect(layoutChanges(held, loaded({ w: 217 }))).toStrictEqual([]);
+  it("does not report a line-tall box that only moves sideways; reports it when it moves up or down", () => {
+    const field = box(3, 2, 100, 100, 60, 16);
+    const held = [ROOT, LINE, field];
     expect(
-      layoutChanges(held, loaded({ w: 217, x: 40.5, y: 2.5, h: 16.5 })),
+      layoutChanges(held, [ROOT, LINE, { ...field, x: 160 }]),
+    ).toStrictEqual([]);
+    expect(
+      summary(layoutChanges(held, [ROOT, LINE, { ...field, y: 104 }])),
+    ).toStrictEqual([["moved", "el3"]]);
+    expect(
+      summary(layoutChanges(held, [ROOT, LINE, { ...field, x: 160, y: 104 }])),
+    ).toStrictEqual([["moved", "el3"]]);
+  });
+
+  it("reports a box taller than one line that only moves sideways", () => {
+    // A column pushed sideways by a panel is jank, not a value on a line.
+    const pane = box(2, 1, 0, 0, 800, 600);
+    const tall = box(3, 2, 0, 0, 300, TALL);
+    expect(
+      summary(
+        layoutChanges([ROOT, pane, tall], [ROOT, pane, { ...tall, x: 200 }]),
+      ),
+    ).toStrictEqual([["moved", "el3"]]);
+    // At LINE_PX it is on one line.
+    const line = { ...tall, h: LINE_PX };
+    expect(
+      layoutChanges([ROOT, pane, line], [ROOT, pane, { ...line, x: 200 }]),
+    ).toStrictEqual([]);
+    // On one line in one snapshot only (a height change within the
+    // tolerance): it counts as taller.
+    expect(
+      summary(
+        layoutChanges([ROOT, pane, line], [ROOT, pane, { ...tall, x: 200 }]),
+      ),
+    ).toStrictEqual([["moved", "el3"]]);
+    expect(
+      summary(
+        layoutChanges([ROOT, pane, tall], [ROOT, pane, { ...line, x: 200 }]),
+      ),
+    ).toStrictEqual([["moved", "el3"]]);
+  });
+
+  it("does not report a line-tall box that only changes width; reports a height change and a width change with a vertical move", () => {
+    const field = box(3, 2, 100, 100, 60, 16);
+    const held = [ROOT, LINE, field];
+    // Wider, narrower, and wider to the left (a right-aligned value).
+    for (const change of [{ w: 180 }, { w: 30 }, { x: 40, w: 120 }]) {
+      expect(
+        layoutChanges(held, [ROOT, LINE, { ...field, ...change }]),
+      ).toStrictEqual([]);
+    }
+    // Wraps to a second line.
+    expect(
+      summary(layoutChanges(held, [ROOT, LINE, { ...field, w: 180, h: 32 }])),
+    ).toStrictEqual([["resized", "el3"]]);
+    // Wider and lower.
+    const lower = layoutChanges(held, [
+      ROOT,
+      LINE,
+      { ...field, w: 180, y: 106 },
+    ]);
+    expect(summary(lower)).toStrictEqual([["resized", "el3"]]);
+    expect([
+      lower[0]!.dx,
+      lower[0]!.dy,
+      lower[0]!.dw,
+      lower[0]!.dh,
+    ]).toStrictEqual([0, 6, 120, 0]);
+  });
+
+  it("reports a box taller than one line that only changes width", () => {
+    const pane = box(2, 1, 0, 0, 800, 600);
+    const tall = box(3, 2, 0, 0, 300, TALL);
+    expect(
+      summary(
+        layoutChanges([ROOT, pane, tall], [ROOT, pane, { ...tall, w: 500 }]),
+      ),
+    ).toStrictEqual([["resized", "el3"]]);
+    const line = { ...tall, h: LINE_PX };
+    expect(
+      layoutChanges([ROOT, pane, line], [ROOT, pane, { ...line, w: 500 }]),
     ).toStrictEqual([]);
   });
 
-  it("keeps it when either snapshot does not mark it plain text", () => {
-    for (const [before, after] of [
-      [false, true],
-      [true, false],
-      [undefined, undefined],
-    ] as const) {
-      const h = { ...HINT, plainText: before };
-      const changes = layoutChanges(
-        [ROOT, LABEL, h, EDITOR],
-        loaded({ w: 217, plainText: after }),
-      );
-      expect(summary(changes)).toStrictEqual([["resized", "el3"]]);
-    }
+  it("does not report a line-tall box that appears beside a box already on its line, overlapping it for at least half its height", () => {
+    const label = box(3, 2, 0, 100, 100, 16);
+    const held = [ROOT, LINE, label];
+    const value = box(4, 2, 100, 100, 80, 16);
+    expect(layoutChanges(held, [ROOT, LINE, label, value])).toStrictEqual([]);
+    // Half its height on the label's line: still on it.
+    expect(
+      layoutChanges(held, [ROOT, LINE, label, { ...value, y: 108 }]),
+    ).toStrictEqual([]);
+    // Less than half: a new line.
+    expect(
+      summary(layoutChanges(held, [ROOT, LINE, label, { ...value, y: 109 }])),
+    ).toStrictEqual([["appeared", "el4"]]);
   });
 
-  it("keeps it when it shrinks, wraps, or moves", () => {
-    const cases: [Partial<Box>, number[]][] = [
-      [{ w: 190 }, [0, 0, -10, 0]], // shrinks
-      [{ w: 217, h: 32 }, [0, 0, 17, 16]], // wraps to a second line
-      [{ w: 217, x: 44 }, [4, 0, 17, 0]], // moves right
-      [{ w: 217, y: 6 }, [0, 4, 17, 0]], // moves down
-    ];
-    for (const [hint, delta] of cases) {
-      const changes = layoutChanges(held, loaded(hint));
-      expect(summary(changes)).toStrictEqual([["resized", "el3"]]);
-      const c = changes[0]!;
-      expect([c.dx, c.dy, c.dw, c.dh]).toStrictEqual(delta);
-    }
-  });
-
-  it("keeps it when its growth can cause a reported change near it", () => {
-    // A sibling after it on the line moves right.
-    const after = box(5, 2, 240, 2, 30, 16);
+  it("reports a line-tall box that appears with no held sibling on its line", () => {
+    const value = box(4, 2, 100, 100, 80, 16);
+    // An empty parent.
+    expect(
+      summary(layoutChanges([ROOT, LINE], [ROOT, LINE, value])),
+    ).toStrictEqual([["appeared", "el4"]]);
+    // Its only sibling on the line is new too.
+    const label = box(3, 2, 0, 100, 100, 16);
+    expect(
+      summary(layoutChanges([ROOT, LINE], [ROOT, LINE, label, value])),
+    ).toStrictEqual([
+      ["appeared", "el3"],
+      ["appeared", "el4"],
+    ]);
+    // Its sibling on the line was there while held but is gone at load (and
+    // was not on its place).
+    const gone = box(5, 2, 0, 100, 40, 16);
+    expect(
+      summary(layoutChanges([ROOT, LINE, gone], [ROOT, LINE, value])),
+    ).toStrictEqual([["appeared", "el4"]]);
+    // The box on its line has another parent.
+    const otherLine = box(6, 1, 300, 100, 300, 16);
+    const cousin = box(7, 6, 300, 100, 50, 16);
     expect(
       summary(
         layoutChanges(
-          [...held, after],
-          loaded({ w: 217 }, { ...after, x: 257 }),
+          [ROOT, LINE, otherLine, cousin],
+          [ROOT, LINE, otherLine, cousin, value],
+        ),
+      ),
+    ).toStrictEqual([["appeared", "el4"]]);
+  });
+
+  it("reports a box taller than one line that appears beside a held sibling", () => {
+    // A side panel appears and the main column gets narrower beside it.
+    const shell = box(2, 1, 0, 0, 800, 600);
+    const main = box(3, 2, 0, 0, 800, 600);
+    const side = box(4, 2, 0, 0, 240, 600);
+    expect(
+      summary(
+        layoutChanges(
+          [ROOT, shell, main],
+          [ROOT, shell, { ...main, x: 240, w: 560 }, side],
         ),
       ),
     ).toStrictEqual([
       ["resized", "el3"],
-      ["moved", "el5"],
+      ["appeared", "el4"],
     ]);
-
-    // Its parent (a shrink-wrapped pill, not plain text) gets wider.
-    const pill = box(2, 1, 0, 0, 260, 20);
+    // At the bound: TALL is reported, LINE_PX is on the line.
+    const label = box(5, 2, 0, 0, 100, TALL);
     expect(
       summary(
         layoutChanges(
-          [ROOT, pill, HINT, EDITOR],
-          [ROOT, { ...pill, w: 277 }, { ...HINT, w: 217 }, EDITOR],
+          [ROOT, shell, label],
+          [ROOT, shell, label, box(6, 2, 100, 0, 80, TALL)],
         ),
       ),
-    ).toStrictEqual([
-      ["resized", "el2"],
-      ["resized", "el3"],
-    ]);
-
-    // Its grandparent gets wider: the chain is walked past the parent.
-    const inner = box(6, 2, 0, 0, 800, 20);
-    const deep = { ...HINT, parent: 6 };
-    expect(
-      summary(
-        layoutChanges(
-          [ROOT, pill, inner, deep, EDITOR],
-          [ROOT, { ...pill, w: 277 }, inner, { ...deep, w: 217 }, EDITOR],
-        ),
-      ),
-    ).toStrictEqual([
-      ["resized", "el2"],
-      ["resized", "el3"],
-    ]);
-
-    // A child after the grown text moves inside it.
-    const child = box(7, 3, 200, 2, 30, 16);
-    expect(
-      summary(
-        layoutChanges(
-          [...held, child],
-          loaded({ w: 217 }, { ...child, x: 217 }),
-        ),
-      ),
-    ).toStrictEqual([
-      ["resized", "el3"],
-      ["moved", "el7"],
-    ]);
-  });
-
-  it("drops it when the only other change is elsewhere", () => {
-    // The editor (a sibling of the label, not of the hint) moves down.
-    const changes = layoutChanges(held, [
-      ROOT,
-      LABEL,
-      { ...HINT, w: 217 },
-      { ...EDITOR, y: 60 },
-    ]);
-    expect(summary(changes)).toStrictEqual([["moved", "el4"]]);
-  });
-
-  it("does not let two plain texts that only grow keep each other", () => {
-    // Nested: <span>a <span>count</span></span>, both get wider.
-    const outer = text(5, 2, 40, 2, 200, 16);
-    const inner = text(6, 5, 120, 2, 40, 16);
+    ).toStrictEqual([["appeared", "el6"]]);
+    const short = { ...label, h: LINE_PX };
     expect(
       layoutChanges(
-        [ROOT, LABEL, outer, inner],
-        [ROOT, LABEL, { ...outer, w: 217 }, { ...inner, w: 57 }],
+        [ROOT, shell, short],
+        [ROOT, shell, short, box(6, 2, 100, 0, 80, LINE_PX)],
       ),
     ).toStrictEqual([]);
-    // Siblings on two lines of one block, both get wider.
-    const line2 = text(8, 2, 0, 20, 100, 16);
+  });
+
+  it("an address that fills in on its line: the dots go, it gets wider, the text after it moves right, and nothing is reported; when it wraps the line, the line is", () => {
+    // The unknown-email card's line: "typed <address> on the sign-in page".
+    const data = box(3, 2, 100, 100, 30, 16);
+    const dots = box(4, 3, 103, 106, 20, 4);
+    const dot = box(5, 4, 103, 106, 4, 4);
+    const after = box(6, 2, 130, 100, 200, 16);
+    const held = [ROOT, LINE, data, dots, dot, after];
     expect(
-      layoutChanges([...held, line2], loaded({ w: 217 }, { ...line2, w: 117 })),
+      layoutChanges(held, [
+        ROOT,
+        LINE,
+        { ...data, w: 180 },
+        { ...after, x: 280 },
+      ]),
     ).toStrictEqual([]);
+    // The address wraps: the line gets taller.
+    const wrapped = layoutChanges(held, [
+      ROOT,
+      { ...LINE, h: 32 },
+      { ...data, w: 180 },
+      { ...after, x: 0, y: 116 },
+    ]);
+    expect(summary(wrapped)).toContainEqual(["resized", "el2"]);
   });
 });
 
@@ -406,9 +464,10 @@ describe("layoutChanges: viewport", () => {
       ["resized", "el3"],
     ]);
     expect(layoutChanges(held, loaded, VIEWPORT)).toStrictEqual([]);
-    // Past the right edge: the same.
-    const wideHeld = [ROOT, PANE, box(3, 2, 700, 10, 200, 20)];
-    const wideLoaded = [ROOT, PANE, box(3, 2, 700, 10, 260, 20)];
+    // Past the right edge: the same (a box taller than one line, whose width
+    // change counts).
+    const wideHeld = [ROOT, PANE, box(3, 2, 700, 10, 200, 60)];
+    const wideLoaded = [ROOT, PANE, box(3, 2, 700, 10, 260, 60)];
     expect(summary(layoutChanges(wideHeld, wideLoaded))).toStrictEqual([
       ["resized", "el3"],
     ]);

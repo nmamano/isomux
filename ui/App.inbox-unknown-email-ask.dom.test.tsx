@@ -13,7 +13,7 @@
 // through the member-email route.
 // Markers: [data-ask], [data-unknown-email-address],
 // select[data-unknown-email-add], button[data-unknown-email-create],
-// button[data-ask-dismiss], input[data-new-member-email].
+// button[data-ask-dismiss], input[data-new-member-email], [data-loading-dots].
 
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -160,7 +160,7 @@ it("Add to member, Create member and Dismiss are one row, in that order; the add
   expect(dismissRow(view, "q2")).toEqual(["dismiss"]);
 });
 
-it("while the address is read, the line, a disabled picker and a disabled Create member are already in place", async () => {
+it("while the address is read, the line with the loading dots in the address's place, a disabled picker and a disabled Create member are already in place", async () => {
   setAsks([unknownCard("q1", 3_000)]);
   let answer!: (v: unknown) => void;
   const reads = serveAddress(() => new Promise((r) => (answer = r)));
@@ -178,11 +178,18 @@ it("while the address is read, the line, a disabled picker and a disabled Create
   // Already in the Dismiss row, so the row does not change when it loads.
   expect(dismissRow(view, "q1")).toEqual(["add", "create", "dismiss"]);
   expect(card(view, "q1")?.textContent).not.toContain("zq7stranger");
+  // Task 19cfa942: the address's place on the line shows the loading dots,
+  // and the line says it is busy.
+  const line = () =>
+    card(view, "q1")?.querySelector<HTMLElement>(
+      "[data-unknown-email-address]",
+    ) ?? null;
+  expect(line()?.querySelectorAll("[data-loading-dots]").length).toBe(1);
+  expect(line()?.getAttribute("aria-busy")).toBe("true");
   await act(async () => answer({ address: ADDRESS }));
-  expect(
-    card(view, "q1")?.querySelector("[data-unknown-email-address]")
-      ?.textContent,
-  ).toContain(ADDRESS);
+  expect(line()?.textContent).toContain(ADDRESS);
+  expect(line()?.querySelectorAll("[data-loading-dots]").length).toBe(0);
+  expect(line()?.getAttribute("aria-busy")).not.toBe("true");
   expect(button()?.disabled).toBe(false);
   expect(picker(view, "q1")?.disabled).toBe(false);
   expect(dismissRow(view, "q1")).toEqual(["add", "create", "dismiss"]);

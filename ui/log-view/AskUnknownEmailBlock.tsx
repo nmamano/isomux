@@ -6,7 +6,8 @@
 // (tasks 1251e31d, d65799fb). Add to member opens a member's sign-in email
 // field with the address, unsaved; Create member opens the New member form
 // with only the email filled in. Until the address arrives, all are drawn in
-// place (a blank address, the controls disabled), so the card does not grow.
+// place (the loading dots in the address's place, the controls disabled), so
+// the card does not grow (task 19cfa942).
 // A refused read (the card closed, or not this owner's) shows none; Dismiss
 // stays.
 //
@@ -18,6 +19,7 @@ import { useContext, useEffect, useState, type CSSProperties } from "react";
 import { apiFetch } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
+import { LoadingDots } from "../components/LoadingDots.tsx";
 import { MemberEmailOpener, NewMemberOpener } from "../new-member-opener.ts";
 import { useAppState } from "../store.tsx";
 import { isFullUserView } from "../user-merge.ts";
@@ -66,18 +68,11 @@ export function UnknownEmailAddressLine({
   return (
     <p
       data-unknown-email-address=""
+      aria-busy={address === undefined || undefined}
       style={{ margin: "6px 0 0", fontSize: isMobile ? 13 : 12 }}
     >
       {rich("asks.unknownEmail.address", {
-        email: (
-          <Data>
-            {address === undefined ? (
-              <span style={{ opacity: 0.4 }}>{"\u00a0".repeat(20)}</span>
-            ) : (
-              address
-            )}
-          </Data>
-        ),
+        email: <Data>{address === undefined ? <LoadingDots /> : address}</Data>,
       })}
     </p>
   );
