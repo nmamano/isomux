@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { COMPUTER_CALL_MS } from "../server/computer-service";
 import {
   PROMPT_WAIT_MS,
+  SCROLL_SETTLE,
   appId,
   createCore,
   installedIdentity,
@@ -24,6 +25,7 @@ import {
   INSTALLED_APPS,
   PNG_BASE64,
   fakeDriver,
+  type FakeRead,
   type FakeWindow,
 } from "./test-fixtures/driver";
 import { decodePng, encodePng, placeCrop, placePng } from "./test-fixtures/png";
@@ -89,6 +91,7 @@ function setup(
     own?: number[];
     platform?: NodeJS.Platform;
     promptWaitMs?: number;
+    scrollSettle?: CoreDeps["scrollSettle"];
   } = {},
 ) {
   const windows = new Map<number, Win>([
@@ -174,6 +177,8 @@ function setup(
     ...(options.promptWaitMs !== undefined
       ? { promptWaitMs: options.promptWaitMs }
       : {}),
+    // No real waits between the reads after a scroll.
+    scrollSettle: options.scrollSettle ?? { firstMs: 0, nextMs: 0 },
   };
   const core = createCore(deps);
   let id = 0;
@@ -1488,4 +1493,383 @@ test("a read that took no screenshot gives no frames: there are no screenshot pi
   expect(framed).toBe(3);
   const rows = plain.tree!.split("\n").filter((l) => /^\s*- \[\d+\]/.test(l));
   expect(rows).toEqual(picsRows.map((r) => "  - " + r));
+});
+
+// The scroll check (internal-docs/computer-use.md): the companion reads the
+// window before and after a scroll and tells the agent whether the view
+// moved. A row is evidence only when its key (role, label, value) occurs
+// once in the before read and has a non-empty label or value.
+const LIST = 109;
+type Row = Record<string, unknown>;
+let rowIndex = 0;
+// An element row (it has an element_index; the fake driver gives it a token
+// of its read) or an observation row (display-only text), in screen points.
+const elementRow = (
+  role: string,
+  label: string,
+  x: number,
+  y: number,
+): Row => ({
+  element_index: ++rowIndex,
+  role,
+  label,
+  depth: 2,
+  frame: { x, y, w: 300, h: 24 },
+});
+const textRow = (
+  label: string,
+  x: number,
+  y: number,
+  value?: string,
+  w = 300,
+): Row => ({
+  role: "AXStaticText",
+  label,
+  ...(value !== undefined ? { value } : {}),
+  depth: 4,
+  frame: { x, y, w, h: 24 },
+});
+// Window chrome that never moves: a toolbar button and a sidebar of chats.
+const chrome = (): Row[] => [
+  elementRow("AXButton", "Back", 10, 8),
+  elementRow("AXButton", "Compose", 60, 8),
+];
+const sidebar = (): Row[] =>
+  // Left of the transcript (x 200 on).
+  ["Chat A", "Chat B", "Chat C"].map((c, i) =>
+    textRow(c, 0, 100 + 40 * i, undefined, 150),
+  );
+// Messages `from`..`to` of a chat transcript at x 200, 30 points apart,
+// the first at y `top`.
+const messages = (from: number, to: number, top = 100): Row[] =>
+  Array.from({ length: to - from + 1 }, (_, i) =>
+    textRow(`Message number ${from + i}`, 200, top + 30 * i),
+  );
+const view = (...parts: Row[][]): FakeRead => {
+  const all = parts.flat();
+  return {
+    elements: all.filter((r) => typeof r.element_index === "number"),
+    observations: all.filter((r) => typeof r.element_index !== "number"),
+  };
+};
+
+function scrollSetup(reads: FakeRead[]) {
+  const t = setup({ always: [charmap] });
+  t.windows.set(LIST, {
+    pid: 4400,
+    title: "Messages",
+    rows: ['[0] Button "Back" [actions=[invoke]]'],
+    identity: charmap,
+    reads,
+  });
+  // The companion's own reads for the check.
+  const checkReads = () =>
+    t.driver.calls.filter(
+      (c) =>
+        c.name === "get_window_state" &&
+        c.args.session === "isomux-scroll-check",
+    );
+  return { ...t, checkReads };
+}
+
+test("scroll: the companion tells whether the view moved, from rows that occur once", async () => {
+  const cases: {
+    name: string;
+    direction: string;
+    before: FakeRead;
+    after: FakeRead;
+    want: { moved: boolean; overlap?: boolean };
+  }[] = [
+    {
+      // Scrolling up moves content down: message 10 goes from y 100 to 160.
+      name: "rows shifted in the scroll direction",
+      direction: "up",
+      before: view(chrome(), sidebar(), messages(10, 15)),
+      after: view(chrome(), sidebar(), messages(8, 13)),
+      want: { moved: true, overlap: true },
+    },
+    {
+      name: "the same for down",
+      direction: "down",
+      before: view(chrome(), sidebar(), messages(10, 15)),
+      after: view(chrome(), sidebar(), messages(12, 17)),
+      want: { moved: true, overlap: true },
+    },
+    {
+      // Every message in view replaced, chrome and sidebar where they were.
+      // Unnamed groups that shifted are no evidence of overlap.
+      name: "a page jump with static chrome",
+      direction: "up",
+      before: view(chrome(), sidebar(), messages(20, 25), [
+        elementRow("AXGroup", "", 200, 100),
+      ]),
+      after: view(chrome(), sidebar(), messages(1, 6), [
+        elementRow("AXGroup", "", 200, 160),
+      ]),
+      want: { moved: true, overlap: false },
+    },
+    {
+      // At the top of the chat: nothing moves, a message is appended and a
+      // relative time changes in place.
+      name: "rows added or changed in place",
+      direction: "up",
+      before: view(chrome(), sidebar(), messages(1, 5), [
+        textRow("Sent", 200, 260, "2 min ago"),
+      ]),
+      after: view(chrome(), sidebar(), messages(1, 6), [
+        textRow("Sent", 200, 260, "3 min ago"),
+      ]),
+      want: { moved: false },
+    },
+    {
+      // A new message pushes the transcript up while the agent scrolls up:
+      // rows moved against the scroll are not the scroll.
+      name: "rows moved against the scroll direction",
+      direction: "up",
+      before: view(chrome(), sidebar(), messages(1, 6)),
+      after: view(chrome(), sidebar(), messages(2, 7)),
+      want: { moved: false },
+    },
+    {
+      // Sub-point jitter between two reads of a view that did not move, in
+      // the direction content moves for a scroll down (y falls).
+      name: "frames that differ by less than a point",
+      direction: "down",
+      before: view(chrome(), sidebar(), messages(1, 6)),
+      after: view(
+        chrome(),
+        sidebar(),
+        messages(1, 6).map((r) => ({
+          ...r,
+          frame: {
+            ...(r.frame as object),
+            y: (r.frame as { y: number }).y - 0.6,
+          },
+        })),
+      ),
+      want: { moved: false },
+    },
+    {
+      // Three or more rows changed in place, between messages that stayed
+      // where they were: not a jump.
+      name: "several rows changed in place between rows that stayed",
+      direction: "up",
+      before: view(
+        chrome(),
+        sidebar(),
+        [1, 2, 3, 4].flatMap((k) => [
+          textRow(`Message number ${k}`, 200, 40 + 60 * k),
+          textRow(`Read ${k}`, 200, 70 + 60 * k, "2 min ago"),
+        ]),
+      ),
+      after: view(
+        chrome(),
+        sidebar(),
+        [1, 2, 3, 4].flatMap((k) => [
+          textRow(`Message number ${k}`, 200, 40 + 60 * k),
+          textRow(`Read ${k}`, 200, 70 + 60 * k, "3 min ago"),
+        ]),
+      ),
+      want: { moved: false },
+    },
+    {
+      // Repeated sender names are not evidence: one moved in the scroll
+      // direction, one stayed on its old y in the band of the replaced
+      // messages. The view still jumped.
+      name: "a page jump where repeated labels shift or stay",
+      direction: "up",
+      before: view(chrome(), sidebar(), messages(20, 25, 130), [
+        textRow("Nil", 200, 100),
+        textRow("Nil", 200, 220),
+      ]),
+      after: view(chrome(), sidebar(), messages(1, 6, 130), [
+        textRow("Nil", 200, 160),
+        textRow("Nil", 200, 220),
+      ]),
+      want: { moved: true, overlap: false },
+    },
+    {
+      // A horizontal list: scrolling right moves content left.
+      name: "rows shifted on x for right",
+      direction: "right",
+      before: view(
+        chrome(),
+        ["Col A", "Col B", "Col C", "Col D"].map((c, i) =>
+          textRow(c, 100 + 100 * i, 300),
+        ),
+      ),
+      after: view(
+        chrome(),
+        ["Col C", "Col D", "Col E", "Col F"].map((c, i) =>
+          textRow(c, 100 + 100 * i, 300),
+        ),
+      ),
+      want: { moved: true, overlap: true },
+    },
+  ];
+  for (const c of cases) {
+    const t = scrollSetup([c.before, c.after]);
+    const result = ok(
+      await t.call("scroll", { window: LIST, direction: c.direction }),
+    );
+    // The scroll itself went out once, between the reads.
+    expect([c.name, t.driver.inputCalls().map((i) => i.name)]).toEqual([
+      c.name,
+      ["scroll"],
+    ]);
+    expect([c.name, result.moved, result.overlap]).toEqual([
+      c.name,
+      c.want.moved,
+      c.want.overlap,
+    ]);
+    // When the companion knows, the detail is its own, not the driver's
+    // "not verified".
+    expect([c.name, result.detail]).not.toEqual([
+      c.name,
+      "Sent, effect not verified.",
+    ]);
+    expect(typeof result.detail).toBe("string");
+  }
+});
+
+test("scroll: the companion reads until the view settles, at most three times, and decides on the last read", async () => {
+  const before = view(chrome(), sidebar(), messages(20, 25));
+  // Mid-motion the view kept rows in view; it ended on a jump.
+  const midway = view(chrome(), sidebar(), messages(18, 23));
+  const jumped = view(chrome(), sidebar(), messages(1, 6));
+  const t = scrollSetup([before, midway, jumped, jumped]);
+  const settled = ok(await t.call("scroll", { window: LIST, direction: "up" }));
+  expect([settled.moved, settled.overlap]).toEqual([true, false]);
+  expect(t.checkReads()).toHaveLength(4);
+  // The motion starts late: the first read after the scroll sees the old
+  // view.
+  const late = scrollSetup([before, before, midway, midway]);
+  const started = ok(
+    await late.call("scroll", { window: LIST, direction: "up" }),
+  );
+  expect([started.moved, started.overlap]).toEqual([true, true]);
+  // The view never settles: the third read after the scroll decides.
+  const moving = scrollSetup([
+    before,
+    view(chrome(), sidebar(), messages(19, 24)),
+    midway,
+    jumped,
+    view(chrome(), sidebar(), messages(30, 35)),
+  ]);
+  const capped = ok(
+    await moving.call("scroll", { window: LIST, direction: "up" }),
+  );
+  expect(moving.checkReads()).toHaveLength(4);
+  expect([capped.moved, capped.overlap]).toEqual([true, false]);
+});
+
+test("scroll: the check's reads use their own driver session and no screenshot, and leave the agent's element ids working", async () => {
+  const before = view(chrome(), sidebar(), messages(10, 15));
+  const t = scrollSetup([
+    // The agent's own read first.
+    before,
+    before,
+    view(chrome(), sidebar(), messages(8, 13)),
+  ]);
+  const element = await t.read(LIST, 0);
+  const logged = t.log.length;
+  const result = ok(
+    await t.call("scroll", { window: LIST, element, direction: "up" }),
+  );
+  expect(result.moved).toBe(true);
+  // The scroll call itself carries the agent's element.
+  expect(t.driver.inputCalls()[0].args.element_token).toBe(element);
+  const reads = t.checkReads();
+  expect(reads.length).toBeGreaterThanOrEqual(3);
+  for (const r of reads)
+    expect(r.args).toMatchObject({
+      pid: 4400,
+      window_id: LIST,
+      tree_format: "elements",
+      include_screenshot: false,
+      session: "isomux-scroll-check",
+    });
+  // The agent reads only once; every other read is the check's.
+  expect(
+    t.driver.calls.filter((c) => c.name === "get_window_state"),
+  ).toHaveLength(reads.length + 1);
+  // One log line for the member: the scroll.
+  expect(t.log.length - logged).toBe(1);
+  // The element id from before the scroll still clicks.
+  ok(await t.call("click", { window: LIST, element }));
+  expect(t.driver.inputCalls()[1]).toMatchObject({
+    name: "click",
+    args: { element_token: element },
+  });
+});
+
+test("scroll: the check fits in the office's wait after the scroll's own driver wait, so a delivered scroll is never reported as timed out", async () => {
+  const before = view(chrome(), sidebar(), messages(20, 25));
+  const t = scrollSetup([
+    before,
+    view(chrome(), sidebar(), messages(19, 24)),
+    view(chrome(), sidebar(), messages(18, 23)),
+    view(chrome(), sidebar(), messages(1, 6)),
+  ]);
+  ok(await t.call("scroll", { window: LIST, direction: "up" }));
+  // The most reads a check makes: one before, three after.
+  const reads = t.checkReads();
+  expect(reads).toHaveLength(4);
+  // The scroll itself may take the driver's whole default wait (McpClient,
+  // 60 s); each check read has its own, shorter limit.
+  const SCROLL_CALL_MS = 60_000;
+  expect(t.driver.inputCalls()[0].timeoutMs).toBeUndefined();
+  const limits = reads.map((r) => r.timeoutMs);
+  for (const limit of limits) expect(typeof limit).toBe("number");
+  const worst =
+    reads.length * Math.max(...(limits as number[])) +
+    SCROLL_SETTLE.firstMs +
+    (reads.length - 2) * SCROLL_SETTLE.nextMs;
+  expect(SCROLL_CALL_MS + worst).toBeLessThan(COMPUTER_CALL_MS);
+});
+
+test("scroll: a read that fails, is degraded or has no rows still scrolls and says nothing about movement", async () => {
+  const good = view(chrome(), sidebar(), messages(10, 15));
+  const moved = view(chrome(), sidebar(), messages(8, 13));
+  const cases: { name: string; reads: FakeRead[] }[] = [
+    { name: "before read fails", reads: [{ error: true }, moved] },
+    { name: "after read fails", reads: [good, { error: true }] },
+    {
+      name: "before read degraded",
+      reads: [
+        { ...good, degraded: "screen_locked: the screen is locked" },
+        moved,
+      ],
+    },
+    {
+      name: "after read degraded",
+      reads: [
+        good,
+        { ...moved, degraded: "screen_locked: the screen is locked" },
+      ],
+    },
+    { name: "no rows", reads: [{}, {}] },
+  ];
+  for (const c of cases) {
+    const t = scrollSetup(c.reads);
+    const result = ok(
+      await t.call("scroll", { window: LIST, direction: "up" }),
+    );
+    expect([c.name, t.driver.inputCalls().map((i) => i.name)]).toEqual([
+      c.name,
+      ["scroll"],
+    ]);
+    // The precondition: the check did read.
+    expect([c.name, t.checkReads().length > 0]).toEqual([c.name, true]);
+    expect([c.name, result.moved, result.overlap]).toEqual([
+      c.name,
+      undefined,
+      undefined,
+    ]);
+    // The driver's own words, as before the check existed.
+    expect([c.name, result.detail]).toEqual([
+      c.name,
+      "Sent, effect not verified.",
+    ]);
+  }
 });

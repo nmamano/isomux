@@ -121,12 +121,24 @@ export class ComputerStore {
     return `Computer ${n}`;
   }
   // The computer's name comes from the companion's hello; an empty or bad
-  // one gets "Computer N".
+  // one gets "Computer N". A pairing of a computer again (the companion
+  // pairs only when it has lost its credential) replaces the member's
+  // entries with the same name that are not connected now (`isLive`, by
+  // credential hash), in the same write; a generated name replaces nothing.
+  // `replaced` names the entries it replaced.
   redeem(
     code: string,
     name: string,
     memberExists: (member: string) => boolean,
-  ): { member: string; computer: string; credential: string } | undefined {
+    isLive: (hash: string) => boolean = () => true,
+  ):
+    | {
+        member: string;
+        computer: string;
+        credential: string;
+        replaced: string[];
+      }
+    | undefined {
     const redeemed = this.codes.redeem(code, memberExists);
     if (!redeemed) return undefined;
     const member = redeemed.member;
@@ -141,8 +153,21 @@ export class ComputerStore {
       hash: credentialHash(credential),
       pairedAt: this.now(),
     };
-    this.write(member, [...this.computers(member), computer]);
-    return { member, computer: computer.id, credential };
+    const replaced = clean
+      ? this.computers(member).filter(
+          (c) => c.name === clean && !isLive(c.hash),
+        )
+      : [];
+    this.write(member, [
+      ...this.computers(member).filter((c) => !replaced.includes(c)),
+      computer,
+    ]);
+    return {
+      member,
+      computer: computer.id,
+      credential,
+      replaced: replaced.map((c) => c.id),
+    };
   }
   computerForHash(
     hash: string,

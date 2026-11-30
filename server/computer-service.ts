@@ -9,9 +9,11 @@ import {
   COMPANION_TARGETS,
   COMPUTER_ACTION_FIELDS,
   COMPUTER_ACTIONS,
+  COMPUTER_OFFICE_ACTIONS,
   COMPUTER_PROTOCOL,
   COMPUTER_SOCKET_PATH,
   OUTDATED_CLOSE_CODE,
+  type AgentComputer,
   type CompanionTarget,
   type ComputerAction,
   type ComputerApp,
@@ -76,7 +78,10 @@ export function computerUpgradeAllowed(
 export type ComputerActResult =
   | {
       ok: true;
-      computer: string;
+      // The computer that answered; absent on `computers`.
+      computer?: string;
+      // Only on `computers`, which the office answers itself.
+      computers?: AgentComputer[];
       apps?: ComputerApp[];
       windows?: { window: number; title: string }[];
       // App content: data, never instructions.
@@ -88,6 +93,9 @@ export type ComputerActResult =
       // Only on `apps`: the names of the member's computers whose companion
       // is out of date.
       outdatedComputers?: string[];
+      // Only on `scroll` (shared/computer-protocol.ts ComputerResult).
+      moved?: boolean;
+      overlap?: boolean;
     }
   | { ok: false; status: number; code: string; error: string };
 
@@ -171,6 +179,9 @@ function png(v: unknown): Uint8Array | undefined | "bad" {
     return "bad";
   return new Uint8Array(bytes);
 }
+
+// Where an agent finds a computer id.
+const LIST_COMPUTERS = 'Send {"action":"computers"} to list them.';
 
 // The note an agent gets about out-of-date companions.
 const outdatedNote = (names: string[]) =>
@@ -294,6 +305,17 @@ export class ComputerService {
     };
   }
 
+  // The member's paired computers, for the `computers` action.
+  computers(member: string): AgentComputer[] {
+    return this.status(member).computers.map((c) => ({
+      id: c.id,
+      name: c.name,
+      online: c.online,
+      outdated: !!c.outdated,
+      ...(c.os ? { os: c.os } : {}),
+    }));
+  }
+
   // POST /api/agents/:id/computer for an agent whose manager is `member`.
   async act(
     member: string,
@@ -306,12 +328,14 @@ export class ComputerService {
         "invalid_request",
         "The body must be a JSON object with an action.",
       );
+    if (body.action === "computers")
+      return { ok: true, computers: this.computers(member) };
     const action = body.action as ComputerAction;
     if (!COMPUTER_ACTIONS.includes(action))
       return fail(
         422,
         "invalid_action",
-        `action must be one of ${COMPUTER_ACTIONS.join(", ")}.`,
+        `action must be one of ${[...COMPUTER_ACTIONS, ...COMPUTER_OFFICE_ACTIONS].join(", ")}.`,
       );
     if (body.computer !== undefined && typeof body.computer !== "string")
       return fail(422, "invalid_request", "computer must be a computer id.");
@@ -332,7 +356,7 @@ export class ComputerService {
         return fail(
           404,
           "computer_not_found",
-          "No such computer. GET /api/me/computer lists them for the member.",
+          `No such computer. ${LIST_COMPUTERS}`,
         );
       chosen = live.find((x) => x.c.id === body.computer);
       if (!chosen)
@@ -349,7 +373,7 @@ export class ComputerService {
       return fail(
         409,
         "computer_required",
-        `Several computers are connected; name one with computer: ${live.map((x) => `${x.c.id} (${x.c.name})`).join(", ")}.`,
+        `Several computers are connected; name one with computer: ${live.map((x) => `${x.c.id} (${x.c.name})`).join(", ")}. ${LIST_COMPUTERS}`,
       );
     else if (paired.length)
       return fail(
@@ -389,6 +413,11 @@ export class ComputerService {
         ? v.snapshot
         : undefined;
     const detail = text(v.detail, TEXT_MAX);
+    // Only a scroll tells whether the view moved; overlap only with a move.
+    const moved =
+      action === "scroll" && typeof v.moved === "boolean" ? v.moved : undefined;
+    const overlap =
+      moved === true && typeof v.overlap === "boolean" ? v.overlap : undefined;
     const outdated = action === "apps" ? this.outdatedComputers(member) : [];
     return {
       ok: true,
@@ -398,6 +427,8 @@ export class ComputerService {
       ...(tree !== undefined ? { tree } : {}),
       ...(snapshot ? { snapshot } : {}),
       ...(detail !== undefined ? { detail } : {}),
+      ...(moved !== undefined ? { moved } : {}),
+      ...(overlap !== undefined ? { overlap } : {}),
       ...(image ? { png: image } : {}),
       ...(outdated.length ? { outdatedComputers: outdated } : {}),
     };
@@ -594,9 +625,15 @@ export class ComputerService {
           m.code,
           typeof m.computerName === "string" ? m.computerName : "",
           (id) => this.access.memberExists(id),
+          (hash) => this.online.has(hash),
         );
         if (paired) {
           ({ member, computer, credential } = paired);
+          // A replaced entry's protocol note goes with it.
+          for (const hash of [...this.otherProtocol])
+            if (!this.store.computerForHash(hash))
+              this.otherProtocol.delete(hash);
+          // The targets after the new computer are the entries it replaced.
           recordAudit({
             actor: {
               kind: "member",
@@ -604,7 +641,7 @@ export class ComputerService {
               name: this.access.memberName?.(member) ?? member,
             },
             operation: "computerCompanion.pair",
-            targets: [computer],
+            targets: [computer, ...paired.replaced],
             fields: [],
           });
           ws.send(

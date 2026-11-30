@@ -1,4 +1,5 @@
-// One office call -> checks -> at most one Cua Driver tool call. Every check
+// One office call -> checks -> at most one Cua Driver input call (a scroll
+// also reads the window before and after, for the scroll check). Every check
 // lives here: field validation (only the fixed fields of the action), the
 // window's own app (resolved by the companion, never taken from the office),
 // the grant decision and prompt, and the driver args.
@@ -20,6 +21,13 @@ import {
 } from "./grants";
 import type { ToolResult } from "./mcp";
 import { cropPng, pngSize, type PixelRect } from "./png-crop";
+import {
+  sameRows,
+  scrollEffect,
+  scrollRows,
+  type ScrollDirection,
+  type ScrollRow,
+} from "./scroll-check";
 
 export type PromptAnswer = "session" | "always" | "deny";
 
@@ -29,6 +37,29 @@ export type PromptAnswer = "session" | "always" | "deny";
 // Well under the office's COMPUTER_CALL_MS, so the office never times out
 // first.
 export const PROMPT_WAIT_MS = 30_000;
+
+// The waits before the reads after a scroll: the app draws the move after
+// the input, and a smooth scroll takes a moment.
+export const SCROLL_SETTLE = { firstMs: 150, nextMs: 300 };
+// Reads after a scroll, at most, until two agree.
+const SCROLL_READS = 3;
+// The time limit of each check read. The scroll keeps the driver's own wait,
+// and the whole call must answer before the office stops waiting
+// (COMPUTER_CALL_MS): a read past it gives no `moved`, not a timed-out
+// scroll.
+const CHECK_READ_MS = 5_000;
+// The driver session of the scroll check's reads: a read in another session
+// leaves the agent's element ids and the frame of its pixel clicks as they
+// are (Cua Driver snapshot_store.rs, per-session snapshots).
+const SCROLL_CHECK_SESSION = "isomux-scroll-check";
+
+const SCROLL_DETAIL = {
+  moved: "The view moved.",
+  jumped:
+    "The view moved, and nothing that was in view stays in view: content between may be skipped. Scroll back by a smaller amount to see it.",
+  still:
+    "The view did not move: it is at the end in that direction, or that place does not scroll.",
+};
 
 export interface CoreDeps {
   // The computer's platform: key rules and how an app starts differ on the
@@ -64,6 +95,8 @@ export interface CoreDeps {
   used?(agent: ComputerCall["agent"], app: string): void;
   // Tests only: PROMPT_WAIT_MS.
   promptWaitMs?: number;
+  // Tests only: SCROLL_SETTLE, the waits before the reads after a scroll.
+  scrollSettle?: { firstMs: number; nextMs: number };
 }
 
 export interface Core {
@@ -229,6 +262,9 @@ const isCoord = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 100_000;
 const isSize = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v > 0 && v < 100_000;
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 class Refusal extends Error {
   constructor(
@@ -483,6 +519,51 @@ export function createCore(given: CoreDeps): Core {
         error: detail,
       };
     return { kind: "result", id: "", ok: true, detail };
+  }
+
+  // A read of the window for the scroll check: tree only, in its own driver
+  // session. Undefined when it cannot be compared.
+  async function checkRead(base: {
+    pid: number;
+    window_id: number;
+  }): Promise<ScrollRow[] | undefined> {
+    try {
+      return scrollRows(
+        await deps.driver.call(
+          "get_window_state",
+          {
+            ...base,
+            tree_format: "elements",
+            include_screenshot: false,
+            session: SCROLL_CHECK_SESSION,
+          },
+          CHECK_READ_MS,
+        ),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Reads the window after a scroll until two reads agree (at most
+  // SCROLL_READS), and compares the last one with the read before.
+  async function scrollCheck(
+    base: { pid: number; window_id: number },
+    before: ScrollRow[],
+    direction: ScrollDirection,
+  ): Promise<ReturnType<typeof scrollEffect>> {
+    const settle = deps.scrollSettle ?? SCROLL_SETTLE;
+    await sleep(settle.firstMs);
+    let last = await checkRead(base);
+    for (let n = 1; n < SCROLL_READS && last; n++) {
+      await sleep(settle.nextMs);
+      const next = await checkRead(base);
+      if (!next) return undefined;
+      const settled = sameRows(last, next);
+      last = next;
+      if (settled) break;
+    }
+    return last ? scrollEffect(before, last, direction) : undefined;
   }
 
   async function apps(): Promise<ComputerApp[]> {
@@ -811,12 +892,29 @@ export function createCore(given: CoreDeps): Core {
             ? { element_token: element(t.window, args.element) }
             : (p ?? {});
         deps.log(`${agent.name} scrolls in ${name}`);
-        return input("scroll", {
+        const before = await checkRead(base);
+        const result = await input("scroll", {
           ...base,
           ...where,
           direction: args.direction,
           amount,
         });
+        if (!result.ok || !before) return result;
+        const effect = await scrollCheck(
+          base,
+          before,
+          args.direction as ScrollDirection,
+        );
+        if (!effect) return result;
+        return {
+          ...result,
+          ...effect,
+          detail: !effect.moved
+            ? SCROLL_DETAIL.still
+            : effect.overlap
+              ? SCROLL_DETAIL.moved
+              : SCROLL_DETAIL.jumped,
+        };
       }
     }
     return refuse("unknown_action", "Unknown action.");

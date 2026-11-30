@@ -700,3 +700,183 @@ test("update download: 304 for the current build, 200 with the binary and its bu
   expect((await t.request(auth)).status).toBe(503);
   t.stop();
 });
+
+test("the computers action: the office lists the member's computers itself, with no call to a companion", async () => {
+  const t = setup(2000, { build: () => CURRENT });
+  const list = async (body: Record<string, unknown> = {}) => {
+    const result = await t.service.act("m1", agent, {
+      action: "computers",
+      ...body,
+    });
+    expect(result.ok).toBe(true);
+    return result.ok ? result : undefined;
+  };
+  // None paired: an empty list, not an error.
+  expect((await list())?.computers).toStrictEqual([]);
+  const desk = t.online("m1", "Desk", CURRENT);
+  desk.ws.close();
+  const laptop = t.online("m1", "Laptop", "0.1.0");
+  t.online("m2", "Theirs", CURRENT);
+  const ids = Object.fromEntries(
+    t.service.status("m1").computers.map((c) => [c.name, c.id]),
+  );
+  // A computer id in the body does not matter, also an unknown one.
+  const answer = await list({ computer: "no-such-id" });
+  expect(answer?.computer).toBeUndefined();
+  // Exactly these fields: no pairing time, no companion build.
+  expect(
+    [...answer!.computers!].sort((a, b) => a.name.localeCompare(b.name)),
+  ).toStrictEqual([
+    { id: ids.Desk, name: "Desk", online: false, outdated: false },
+    {
+      id: ids.Laptop,
+      name: "Laptop",
+      online: true,
+      outdated: true,
+      os: "windows",
+    },
+  ]);
+  expect(laptop.calls()).toHaveLength(0);
+  expect(desk.calls()).toHaveLength(0);
+  t.stop();
+});
+
+test("errors that need a computer id point agents to the computers action", async () => {
+  const t = setup();
+  const a = t.online("m1", "A");
+  t.online("m1", "B");
+  const notFound = await t.service.act("m1", agent, {
+    action: "apps",
+    computer: "no-such-id",
+  });
+  expect(notFound).toMatchObject({ ok: false, code: "computer_not_found" });
+  // Agents cannot read the member route.
+  expect(notFound.ok === false && notFound.error).not.toContain(
+    "/api/me/computer",
+  );
+  expect(notFound.ok === false && notFound.error).toContain('"computers"');
+  const required = await t.service.act("m1", agent, { action: "apps" });
+  expect(required).toMatchObject({ ok: false, code: "computer_required" });
+  expect(required.ok === false && required.error).toContain('"computers"');
+  // It still names the connected ones.
+  for (const c of t.service.status("m1").computers)
+    expect(required.ok === false && required.error).toContain(c.id);
+  const invalid = await t.service.act("m1", agent, { action: "screenshot" });
+  expect(invalid).toMatchObject({ ok: false, code: "invalid_action" });
+  expect(invalid.ok === false && invalid.error).toContain("computers");
+  expect(a.calls()).toHaveLength(0);
+  t.stop();
+});
+
+test("pairing a computer again replaces its offline entry with the same name, and only that one", () => {
+  const t = setup();
+  const pairs = () =>
+    officeAuditStore()
+      .list({ actorId: "m1" })
+      .items.filter((e) => e.operation === "computerCompanion.pair");
+  const before = pairs().length;
+  const old = t.online("m1", "Laptop");
+  const oldId = t.service.status("m1").computers[0].id;
+  // Other entries that must stay: another name offline, a generated name
+  // offline, the same name of another member offline.
+  t.online("m1", "Desk").ws.close();
+  t.online("m1", "").ws.close();
+  t.online("m2", "Laptop").ws.close();
+  old.ws.close();
+  const fresh = t.online("m1", "Laptop");
+  const names = () =>
+    t.service
+      .status("m1")
+      .computers.map((c) => c.name)
+      .sort();
+  expect(names()).toEqual(["Computer 1", "Desk", "Laptop"]);
+  const newId = t.service
+    .status("m1")
+    .computers.find((c) => c.name === "Laptop")!.id;
+  expect(newId).not.toBe(oldId);
+  expect(t.service.status("m2").computers).toHaveLength(1);
+  // The replaced credential is refused; the new one is live.
+  const ghost = t.back(old.credential, COMPUTER_PROTOCOL);
+  expect(ghost.frames.some((f) => f.kind === "refused")).toBe(true);
+  expect(fresh.closed()).toBe(false);
+  // One audit row for the new pairing names the replaced computer after the
+  // new one.
+  expect(pairs().length - before).toBe(4);
+  const row = pairs().find((e) => e.targets[0] === newId)!;
+  expect(row.targets).toEqual([newId, oldId]);
+  // A generated name replaces nothing: a second unnamed computer is a new
+  // entry next to the offline "Computer 1".
+  t.online("m1", "").ws.close();
+  expect(names()).toEqual(["Computer 1", "Computer 2", "Desk", "Laptop"]);
+  t.stop();
+});
+
+test("pairing a computer again keeps a connected entry with the same name: two live computers can share a name", () => {
+  const t = setup();
+  const first = t.online("m1", "Laptop");
+  const second = t.online("m1", "Laptop");
+  expect(t.service.status("m1").computers).toMatchObject([
+    { name: "Laptop", online: true },
+    { name: "Laptop", online: true },
+  ]);
+  expect(first.closed()).toBe(false);
+  expect(second.closed()).toBe(false);
+  t.stop();
+});
+
+test("the name a re-pair matches is the saved one: a long name matches its cut form", () => {
+  const t = setup();
+  const long = "A".repeat(60);
+  t.online("m1", long).ws.close();
+  t.online("m1", long);
+  expect(t.service.status("m1").computers).toMatchObject([
+    { name: "A".repeat(40), online: true },
+  ]);
+  t.stop();
+});
+
+test("a scroll's moved and overlap reach the agent only as booleans, overlap only with a move, and only on a scroll", async () => {
+  const t = setup();
+  const s = t.online("m1");
+  const act = async (body: Record<string, unknown>, answer: Frame) => {
+    const pending = t.service.act("m1", agent, body);
+    await s.answer({ ok: true, detail: "d", ...answer });
+    const result = await pending;
+    expect(result.ok).toBe(true);
+    return result.ok
+      ? { moved: result.moved, overlap: result.overlap }
+      : undefined;
+  };
+  const scroll = { action: "scroll", window: 1, direction: "up" };
+  const cases: [
+    Record<string, unknown>,
+    Frame,
+    { moved?: boolean; overlap?: boolean },
+  ][] = [
+    [scroll, { moved: true, overlap: false }, { moved: true, overlap: false }],
+    [scroll, { moved: true, overlap: true }, { moved: true, overlap: true }],
+    [scroll, { moved: false }, { moved: false, overlap: undefined }],
+    // overlap without a move means nothing.
+    [
+      scroll,
+      { moved: false, overlap: true },
+      { moved: false, overlap: undefined },
+    ],
+    [scroll, { overlap: false }, { moved: undefined, overlap: undefined }],
+    // Not booleans.
+    [
+      scroll,
+      { moved: "yes", overlap: 1 },
+      { moved: undefined, overlap: undefined },
+    ],
+    // Not a scroll.
+    [
+      { action: "click", window: 1, x: 1, y: 1 },
+      { moved: true, overlap: true },
+      { moved: undefined, overlap: undefined },
+    ],
+  ];
+  for (const [body, answer, want] of cases)
+    expect([answer, await act(body, answer)]).toEqual([answer, want]);
+  t.stop();
+});

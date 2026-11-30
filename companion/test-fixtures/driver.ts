@@ -16,6 +16,18 @@ export interface FakeWindow {
   // coordinates, points on a Mac), screenshot_frame (pixels of the delivered
   // screenshot)} (element_frame.rs).
   elements?: Record<string, unknown>[];
+  // What successive get_window_state reads of this window see, one entry per
+  // read, the last one repeated: the app's view changing between reads (a
+  // scroll). Overrides `elements` and adds structuredContent.observations
+  // (the display-only rows), the read's degraded reason, or an error.
+  reads?: FakeRead[];
+}
+
+export interface FakeRead {
+  elements?: Record<string, unknown>[];
+  observations?: Record<string, unknown>[];
+  degraded?: string;
+  error?: boolean;
 }
 
 // The 8-byte PNG signature plus a little body: enough to be "a PNG".
@@ -61,7 +73,12 @@ export function fakeDriver(
   windows: Map<number, FakeWindow>,
   installed: Record<string, unknown>[] = [],
 ) {
-  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  // timeoutMs: how long the caller waits for this call (McpClient's limit).
+  const calls: {
+    name: string;
+    args: Record<string, unknown>;
+    timeoutMs?: number;
+  }[] = [];
   let snapshot = 0;
   const ok = (
     text: string,
@@ -78,8 +95,13 @@ export function fakeDriver(
     async call(
       name: string,
       args: Record<string, unknown>,
+      timeoutMs?: number,
     ): Promise<ToolResult> {
-      calls.push({ name, args: structuredClone(args) });
+      calls.push({
+        name,
+        args: structuredClone(args),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      });
       if (name === "get_window_state") {
         const w = windows.get(Number(args.window_id));
         if (!w || w.pid !== args.pid)
@@ -88,8 +110,20 @@ export function fakeDriver(
             text: `window_id ${String(args.window_id)} belongs to another pid.`,
             images: [],
           };
+        const read = w.reads?.length
+          ? w.reads.length > 1
+            ? w.reads.shift()!
+            : w.reads[0]
+          : undefined;
+        if (read?.error)
+          return {
+            isError: true,
+            text: "The window's accessibility tree could not be read.",
+            images: [],
+          };
         const id = "s" + (++snapshot).toString(16).padStart(8, "0");
         const format = args.tree_format ?? "markdown";
+        const structuredRows = format === "both" || format === "elements";
         const text = [
           `window_id=${String(args.window_id)} pid=${w.pid} elements=${w.rows.length} snapshot_id=${id} ui_tree_revision=1`,
           // The driver prints the token hint only for the markdown format.
@@ -105,8 +139,23 @@ export function fakeDriver(
             snapshot_id: id,
             window_id: args.window_id,
             pid: w.pid,
-            ...(format === "both" || format === "elements"
-              ? { elements: structuredClone(w.elements ?? []) }
+            ...(structuredRows
+              ? {
+                  // Each read's tokens carry its own snapshot id.
+                  elements: structuredClone(
+                    read?.elements ?? w.elements ?? [],
+                  ).map((e) =>
+                    typeof e.element_index === "number"
+                      ? { ...e, element_token: `${id}:${e.element_index}` }
+                      : e,
+                  ),
+                }
+              : {}),
+            ...(structuredRows && read?.observations
+              ? { observations: structuredClone(read.observations) }
+              : {}),
+            ...(read?.degraded
+              ? { degraded: true, degraded_reason: read.degraded }
               : {}),
           }),
           images:

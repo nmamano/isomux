@@ -107,3 +107,37 @@ test("a damaged file loads as no computers and does not stop the office", () => 
   expect(store.computers("m1")).toHaveLength(0);
   expect(store.redeem(store.pair("m1").code, "A", exists)?.member).toBe("m1");
 });
+
+test("a re-pair that replaces an entry saves only the new one, and the old credential is gone after a restart", () => {
+  const path = file();
+  const store = new ComputerStore(path);
+  const old = store.redeem(store.pair("m1").code, "Laptop", exists)!;
+  const oldHash = credentialHash(old.credential);
+  // Live: kept.
+  const twin = store.redeem(
+    store.pair("m1").code,
+    "Laptop",
+    exists,
+    (hash) => hash === oldHash,
+  )!;
+  expect(twin.replaced).toEqual([]);
+  expect(store.computers("m1")).toHaveLength(2);
+  // Both offline now: the next pairing of that name replaces both.
+  const fresh = store.redeem(
+    store.pair("m1").code,
+    "Laptop",
+    exists,
+    () => false,
+  )!;
+  expect([...fresh.replaced].sort()).toEqual(
+    [old.computer, twin.computer].sort(),
+  );
+  for (const s of [store, new ComputerStore(path)]) {
+    expect(s.computers("m1").map((c) => c.id)).toEqual([fresh.computer]);
+    expect(s.computerForHash(oldHash)).toBeUndefined();
+    expect(s.computerForHash(credentialHash(twin.credential))).toBeUndefined();
+    expect(s.computerForHash(credentialHash(fresh.credential))?.member).toBe(
+      "m1",
+    );
+  }
+});

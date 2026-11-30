@@ -33,6 +33,10 @@ export const COMPUTER_ACTIONS = [
 ] as const;
 export type ComputerAction = (typeof COMPUTER_ACTIONS)[number];
 
+// Actions the office answers itself, with no call to a companion.
+export const COMPUTER_OFFICE_ACTIONS = ["computers"] as const;
+export type ComputerOfficeAction = (typeof COMPUTER_OFFICE_ACTIONS)[number];
+
 // The only fields a call carries to the companion, per action. Anything else
 // is dropped by the office and refused by the companion.
 export const COMPUTER_ACTION_FIELDS: Record<ComputerAction, readonly string[]> =
@@ -87,6 +91,11 @@ export type ComputerResult =
       png?: string;
       // What the driver said about the action (delivered, not delivered...).
       detail?: string;
+      // Only on `scroll`, when the companion could tell: the view moved.
+      moved?: boolean;
+      // Only with moved: true. Some content stayed in view, at a new place;
+      // false means the scroll may have skipped content.
+      overlap?: boolean;
     }
   | { kind: "result"; id: string; ok: false; code: string; error: string };
 
@@ -100,6 +109,16 @@ export interface ComputerUnpair {
 // office -> companion
 export interface ComputerUnpaired {
   kind: "unpaired";
+}
+
+// One computer in the answer of the `computers` action.
+export interface AgentComputer {
+  id: string;
+  name: string;
+  online: boolean;
+  outdated: boolean;
+  // Only while it is online.
+  os?: string;
 }
 
 export interface MemberComputerStatus {
