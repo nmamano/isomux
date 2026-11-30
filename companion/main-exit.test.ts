@@ -18,7 +18,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { driverPath } from "./driver";
 import { LOCK_FILE } from "./lock";
-import { companionHome } from "./platform";
+import { companionHome, createPlatform } from "./platform";
+import { siblingPath } from "./update";
 
 const root = mkdtempSync(join(tmpdir(), "companion-exit-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -56,6 +57,27 @@ function start(user: string) {
   });
 }
 
+// A driver that answers MCP, so the companion runs on to the office. It
+// writes <driver>-ready once the companion's MCP session is up.
+const MCP_DRIVER = `
+const fs = require("node:fs");
+const marker = process.argv[1];
+let buf = "";
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    const m = JSON.parse(line);
+    if (m.method === "notifications/initialized") fs.writeFileSync(marker + "-ready", "");
+    if (m.id !== undefined)
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "fake", version: "1" } } }) + "\\n");
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+`;
+
 async function until(done: () => boolean, ms: number): Promise<boolean> {
   const end = Date.now() + ms;
   while (!done() && Date.now() < end) await Bun.sleep(20);
@@ -82,25 +104,7 @@ test.skipIf(!linux)(
 test.skipIf(!linux)(
   "a quit (SIGTERM, as Activity Monitor's Quit and logout send) while it runs exits 0",
   async () => {
-    // A driver that answers MCP, so the companion runs on to the office.
-    const c = paired(`
-const fs = require("node:fs");
-const marker = process.argv[1];
-let buf = "";
-process.stdin.on("data", (d) => {
-  buf += d;
-  let i;
-  while ((i = buf.indexOf("\\n")) >= 0) {
-    const line = buf.slice(0, i);
-    buf = buf.slice(i + 1);
-    const m = JSON.parse(line);
-    if (m.method === "notifications/initialized") fs.writeFileSync(marker + "-ready", "");
-    if (m.id !== undefined)
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "fake", version: "1" } } }) + "\\n");
-  }
-});
-process.stdin.on("end", () => process.exit(0));
-`);
+    const c = paired(MCP_DRIVER);
     const child = start(c.user);
     const ready = driverPath(c.home, "linux") + "-ready";
     // Precondition: the companion runs, past the driver start.
@@ -129,5 +133,32 @@ test.skipIf(!linux)(
     expect(out).toContain("ENOTDIR");
     expect(err).not.toContain("error:");
     expect(code).toBe(0);
+  },
+);
+
+test.skipIf(!linux)(
+  "a start that cannot remove the binary left from the last update still runs (task 6d811e71)",
+  async () => {
+    // On Windows the old watchdog runs from isomux-companion.old.exe for a
+    // moment after an update, so the new companion cannot delete it. Here a
+    // non-empty directory stands in: rmSync without recursive throws on it.
+    const c = paired(MCP_DRIVER);
+    const installed = createPlatform({
+      platform: "linux",
+      home: c.home,
+      execPath: process.execPath,
+      run: async () => 0,
+    }).installedExe;
+    const old = siblingPath(installed, "old");
+    mkdirSync(join(old, "held"), { recursive: true });
+    const child = start(c.user);
+    const ready = driverPath(c.home, "linux") + "-ready";
+    // The companion runs on, past the driver start.
+    const reached = await until(() => existsSync(ready), 4000);
+    child.kill("SIGTERM");
+    expect(await child.exited).toBe(0);
+    // Precondition: the .old was still there to fail on.
+    expect(existsSync(join(old, "held"))).toBe(true);
+    expect(reached).toBe(true);
   },
 );

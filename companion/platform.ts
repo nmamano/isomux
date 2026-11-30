@@ -1,7 +1,9 @@
 // What differs per operating system in installing the companion: its
 // folder, how it starts at every sign-in, and how an unpair removes that.
-// Windows: %LOCALAPPDATA%\Isomux\companion, an HKCU Run entry, and the
-// name and icon Windows shows for the companion's windows. Mac:
+// Windows: %LOCALAPPDATA%\Isomux\companion, an HKCU Run entry (its start
+// is the watchdog that starts the companion again after a crash,
+// supervise.ts), and the name and icon Windows shows for the companion's
+// windows. Mac:
 // ~/Library/Application Support/Isomux/companion and a LaunchAgent that
 // starts the companion with no window (its icon is in the menu bar), and
 // again after a crash.
@@ -118,7 +120,7 @@ export function launchAgentPlist(exe: string): string {
 }
 
 // bun itself in development: nothing to install.
-const isBun = (execPath: string) => /[\\/]bun(\.exe)?$/i.test(execPath);
+export const isBun = (execPath: string) => /[\\/]bun(\.exe)?$/i.test(execPath);
 
 // Mac: a bare program opened from Finder runs in a Terminal window. A plain
 // start there (no flag) starts the program again with no Terminal, and

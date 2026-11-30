@@ -5,7 +5,8 @@
 // Mac (bun-darwin-arm64).
 //
 // First run: asks for the pairing key from Integrations > Computer Use,
-// installs itself in its folder (platform.ts), starts at every sign-in,
+// installs itself in its folder (platform.ts), starts at every sign-in and
+// again after a crash (on Windows through its watchdog, supervise.ts),
 // downloads the pinned Cua Driver. It asks in a dialog and lives in the
 // notification area (Windows) or the menu bar (Mac) (tray.ts): its menu
 // shows the office, the connection and which agent uses which app, opens
@@ -54,6 +55,7 @@ import { createPairDialog } from "./pair-dialog";
 import { companionHome, createPlatform, terminalHandOver } from "./platform";
 import { createPrompt } from "./prompt";
 import { createTray, trayStatus, type TrayState } from "./tray";
+import { SUPERVISED_FLAG, supervise, superviseMode } from "./supervise";
 import { createUiRunner, showLog, showMessage } from "./ui-runner";
 import { CHECK_EVERY_MS, createUpdater, siblingPath } from "./update";
 import type { CompanionTarget } from "../shared/computer-protocol";
@@ -244,6 +246,30 @@ async function main(): Promise<void> {
     console.log(COMPANION_BUILD);
     return;
   }
+  // Windows: this process is the watchdog. It starts the companion as its
+  // child and starts it again after a non-zero exit (supervise.ts). No
+  // windowsHide: it would also hide the child's first window, and a GUI
+  // program opens no console.
+  if (
+    superviseMode({
+      platform: process.platform,
+      argv: process.argv,
+      execPath: process.execPath,
+    })
+  ) {
+    await supervise({
+      start: () =>
+        Bun.spawn([process.execPath, SUPERVISED_FLAG], {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+        }).exited,
+      sleep: (ms) => Bun.sleep(ms),
+      now: () => Date.now(),
+      log,
+    });
+    process.exit(0);
+  }
   // Opened from Finder in Terminal: run again with no window.
   const handOver = terminalHandOver({
     platform: process.platform,
@@ -291,8 +317,14 @@ async function main(): Promise<void> {
     );
     return;
   }
-  // Left from the last update.
-  rmSync(siblingPath(platform.installedExe, "old"), { force: true });
+  // Left from the last update. On Windows the old watchdog may still run
+  // from it for a moment, and a running exe cannot be removed: the next
+  // start removes it.
+  try {
+    rmSync(siblingPath(platform.installedExe, "old"), { force: true });
+  } catch {
+    // still in use
+  }
   let config = readConfig();
   let auth: { code: string } | { credential: string };
   let origin: string;

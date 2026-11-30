@@ -15,7 +15,9 @@
 // closed (closed is Deny).
 // The self-update steps only Windows has: a running exe is renamed
 // aside and replaced, and the restart command starts the installed exe from
-// a folder whose name holds an apostrophe and a $.
+// a folder whose name holds an apostrophe and a $; the copy it starts
+// outlives the old companion and its watchdog. The watchdog (supervise.ts)
+// starts a companion killed with taskkill /F again, and ends at its exit 0.
 import { randomBytes } from "node:crypto";
 import {
   copyFileSync,
@@ -35,7 +37,9 @@ import { createResolver, loadWin32 } from "../identity";
 import { McpClient } from "../mcp";
 import { createPrompt } from "../prompt";
 import { createUiRunner } from "../ui-runner";
+import { supervise } from "../supervise";
 import { restartCommand, swapInstalled } from "../update";
+import { systemProgram } from "../windows-system";
 
 const CALCULATOR = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
 const SETTINGS =
@@ -78,6 +82,7 @@ async function main() {
   let driver: McpClient | undefined;
   try {
     await updateCheck(dir);
+    await killCheck(dir);
     const exe = await ensureDriver(dir);
     driver = await McpClient.spawn([exe, "mcp"], {
       env: DRIVER_ENV,
@@ -336,10 +341,11 @@ async function main() {
 }
 
 // The self-update on Windows, with copies of this exe standing in for the
-// companion: one runs (--idle) while it is swapped; a middle copy
-// (--restart) runs the restart command and exits at once, as the old
-// companion does; the installed copy it starts outlives it and leaves a mark
-// (started below).
+// companion: one runs (--idle) while it is swapped; a watchdog copy
+// (--watchdog, the real supervise) starts a middle copy (--restart) that
+// runs the restart command and exits 0 at once, as the old companion does,
+// and the watchdog then exits; the installed copy that command starts
+// outlives both and leaves a mark (started below).
 async function updateCheck(dir: string) {
   const app = join(dir, "O'Brien $x");
   mkdirSync(app);
@@ -367,18 +373,64 @@ async function updateCheck(dir: string) {
     );
   running.kill();
   await running.exited;
-  const middle = Bun.spawn([process.execPath, "--restart", installed], {
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  await middle.exited;
-  const mark = `${installed}.started`;
-  for (let i = 0; i < 150 && !existsSync(mark); i++) await Bun.sleep(100);
+  const watchdog = Bun.spawn(
+    [process.execPath, "--watchdog", "--restart", installed],
+    { stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+  );
+  const [said, code] = await Promise.all([
+    new Response(watchdog.stdout).text(),
+    watchdog.exited,
+  ]);
   check(
-    "the restart command starts the installed exe from a path with ' and $",
+    "the old companion's exit 0 after an update ends its watchdog, with no restart",
+    code === 0 && said.trim() === "",
+    `exit ${code}${said.trim() ? `, log: ${said.trim()}` : ""}`,
+  );
+  const mark = `${installed}.started`;
+  for (let i = 0; i < 300 && !existsSync(mark); i++) await Bun.sleep(100);
+  check(
+    "the restart command starts the installed exe from a path with ' and $, and it outlives the old companion and its watchdog",
     existsSync(mark) &&
       readFileSync(mark, "utf8").toLowerCase() === installed.toLowerCase(),
+  );
+}
+
+// A crash under the watchdog: its first child (--victim) records its pid
+// and waits; taskkill /F ends it as Task Manager's End task does; the
+// watchdog starts it again, and the second child exits 0, which ends the
+// watchdog.
+async function killCheck(dir: string) {
+  const victim = join(dir, "victim");
+  const watchdog = Bun.spawn(
+    [process.execPath, "--watchdog", "--victim", victim],
+    { stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+  );
+  const said = new Response(watchdog.stdout).text();
+  for (let i = 0; i < 100 && !existsSync(`${victim}.1`); i++)
+    await Bun.sleep(100);
+  const pid = existsSync(`${victim}.1`)
+    ? readFileSync(`${victim}.1`, "utf8")
+    : "";
+  const killed = pid
+    ? Bun.spawnSync([systemProgram("taskkill.exe"), "/F", "/PID", pid], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+      }).exitCode
+    : "no pid";
+  const code = await Promise.race([
+    watchdog.exited,
+    Bun.sleep(30_000).then(() => "timeout" as const),
+  ]);
+  if (code === "timeout") watchdog.kill();
+  const lines = (await said).trim().split("\n").filter(Boolean);
+  check(
+    "a companion killed with taskkill /F is started again, and its exit 0 ends the watchdog",
+    killed === 0 &&
+      code === 0 &&
+      existsSync(`${victim}.2`) &&
+      lines.length === 1,
+    `taskkill ${killed}, watchdog ${code}, log: ${lines.join(" | ")}`,
   );
 }
 
@@ -391,13 +443,39 @@ const alive = (pid: number) => {
   }
 };
 
-// Started by updateCheck: the swapped copy idles; the middle copy runs the
-// restart command and exits; the copy that command starts waits until the
-// middle copy is gone, plus 2 s, and only then leaves its mark, so a child
-// killed with its starter leaves none.
+// Started by updateCheck and killCheck: the swapped copy idles; the
+// watchdog copy runs supervise with the rest of its argv as its child, as
+// main.ts starts it (no windowsHide); the middle copy runs the restart
+// command and exits; the copy that command starts waits until the middle
+// copy and its watchdog are gone, plus 2 s, and only then leaves its mark,
+// so a child killed with its starter or with the watchdog's job leaves none.
+// A victim's first start records its pid and waits to be killed; its second
+// start leaves a mark and exits 0.
 const started = process.env.ISOMUX_COMPANION_EXE;
 const restartAt = process.argv.indexOf("--restart");
-if (process.argv.includes("--idle")) {
+const victimAt = process.argv.indexOf("--victim");
+if (process.argv[2] === "--watchdog") {
+  void supervise({
+    start: () =>
+      Bun.spawn([process.execPath, ...process.argv.slice(3)], {
+        env: { ...process.env, ISOMUX_CHECK_WATCHDOG: String(process.pid) },
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+      }).exited,
+    sleep: (ms) => Bun.sleep(ms),
+    now: () => Date.now(),
+    log: (line) => console.log(line),
+  }).then(() => process.exit(0));
+} else if (victimAt > 0) {
+  const victim = process.argv[victimAt + 1];
+  if (existsSync(`${victim}.1`)) {
+    writeFileSync(`${victim}.2`, "");
+    process.exit(0);
+  }
+  writeFileSync(`${victim}.1`, String(process.pid));
+  setTimeout(() => process.exit(0), 60_000);
+} else if (process.argv.includes("--idle")) {
   setTimeout(() => process.exit(0), 20_000);
 } else if (restartAt > 0) {
   const command = restartCommand("win32", process.argv[restartAt + 1])!;
@@ -417,9 +495,10 @@ if (process.argv.includes("--idle")) {
   started.toLowerCase() === process.execPath.toLowerCase()
 ) {
   void (async () => {
-    const starter = Number(process.env.ISOMUX_CHECK_STARTER);
-    for (let i = 0; i < 300 && starter && alive(starter); i++)
-      await Bun.sleep(100);
+    for (const name of ["ISOMUX_CHECK_STARTER", "ISOMUX_CHECK_WATCHDOG"]) {
+      const pid = Number(process.env[name]);
+      for (let i = 0; i < 300 && pid && alive(pid); i++) await Bun.sleep(100);
+    }
     await Bun.sleep(2000);
     writeFileSync(`${process.execPath}.started`, process.execPath);
     process.exit(0);
