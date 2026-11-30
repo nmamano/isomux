@@ -18,8 +18,10 @@ const {
   agentRow,
   boot,
   chatOpen,
+  click,
   listsShown,
   memberWire,
+  navRow,
   pageRowsShown,
   searchField,
   searchHitRow,
@@ -35,7 +37,7 @@ const { loadAll, mount, size } =
 
 setUpChatSidebarTests();
 
-it("typing shows the agents whose name matches, ranked, in place of the lists; a back agent of a folded back room is a hit; clearing the field brings the lists back", async () => {
+it("typing shows the agents whose name matches, ranked, in place of the lists (the page rows stay); a back agent of a folded back room is a hit; clearing the field brings the lists back", async () => {
   setAgents(SEARCH_AGENTS);
   const view = await boot();
   // Enabling condition: r2's back room is folded, so Bench Scout has no row.
@@ -47,7 +49,8 @@ it("typing shows the agents whose name matches, ranked, in place of the lists; a
   await typeSearch(view, "scout");
   expect(searchHits(view)).toEqual(["a1", "a5", "a4"]);
   expect(listsShown(view)).toBe(false);
-  expect(pageRowsShown(view)).toBe(false);
+  // The page rows are not subject to search (Nil, sign-off 2026-11-30).
+  expect(pageRowsShown(view)).toBe(true);
   // Typing opens nothing.
   expect(chatOpen(view)).toBe(false);
 
@@ -57,6 +60,33 @@ it("typing shows the agents whose name matches, ranked, in place of the lists; a
   expect(pageRowsShown(view)).toBe(true);
   // Still folded: the search opened no section.
   expect(agentRow(view, "a5")).toBeNull();
+});
+
+it("the field sits below the page rows and above the lists or the results; a page row opens its page while a query is typed", async () => {
+  setAgents(SEARCH_AGENTS);
+  const view = await boot();
+  const inNav = (selector: string) =>
+    view.baseElement.querySelector<HTMLElement>(
+      `nav[data-chat-sidebar] ${selector}`,
+    );
+  // b comes after a in the document, and not inside it.
+  const after = (a: Element | null, b: Element | null) =>
+    a !== null &&
+    b !== null &&
+    !a.contains(b) &&
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const top = () => inNav('[data-sidebar-block="top"]');
+  const lists = () => inNav('[data-sidebar-block="lists"]');
+
+  expect(after(top(), searchField(view))).toBe(true);
+  expect(after(searchField(view), lists())).toBe(true);
+
+  await typeSearch(view, "scout");
+  expect(after(top(), searchField(view))).toBe(true);
+  expect(after(searchField(view), searchResults(view))).toBe(true);
+
+  await click(navRow(view, "tasks"));
+  expect(view.container.querySelector("[data-tasks-page]")).not.toBeNull();
 });
 
 it("a hit's second line names its room in place of the topic: the back room for a back agent, the Lobby for the receptionist", async () => {

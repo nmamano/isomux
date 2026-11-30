@@ -1320,7 +1320,7 @@ export function ChatSidebar({
   };
 
   // The search (task 0f0b78ea): while the query is not blank, the hits take
-  // the place of the page rows and the lists. The arrows move the highlight,
+  // the place of the lists. The arrows move the highlight,
   // Enter opens the highlighted hit; an open clears the query.
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -1752,50 +1752,6 @@ export function ChatSidebar({
           {SidebarIcon}
         </button>
       </div>
-      {/* The search field (task 0f0b78ea), out of the scroller so it stays
-          in view; the Skills page's search look. Disabled until the first
-          full_state: no agent to find before it. */}
-      <div style={{ padding: "8px 6px 0", flexShrink: 0 }}>
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 7,
-            padding: "6px 10px",
-            borderRadius: 8,
-            border: "1px solid var(--border)",
-            background: "var(--bg-input)",
-            color: "var(--text-muted)",
-            opacity: hasReceivedInitialState ? 1 : 0.5,
-          }}
-        >
-          {SearchIcon}
-          <input
-            type="search"
-            value={query}
-            disabled={!hasReceivedInitialState}
-            onChange={(e) => {
-              setQuery(e.currentTarget.value);
-              setActive(0);
-            }}
-            onKeyDown={onSearchKey}
-            placeholder={t("sidebar.search")}
-            aria-label={t("sidebar.search")}
-            autoComplete="off"
-            spellCheck={false}
-            enterKeyHint="go"
-            style={{
-              flex: 1,
-              minWidth: 0,
-              border: "none",
-              outline: "none",
-              background: "transparent",
-              color: "var(--text-primary)",
-              fontSize: isMobile ? 16 : 12.5,
-            }}
-          />
-        </label>
-      </div>
       <div
         style={{
           flex: 1,
@@ -1810,6 +1766,152 @@ export function ChatSidebar({
         {/* The page rows draw at once; the rows the member's permissions
             decide draw as stored until their own record arrives (task
             f66e07e3). */}
+        <div data-sidebar-block="top" style={blockStyle}>
+          {pageShown("apps") && (
+            <NavRow
+              attr="apps"
+              icon={AppsIcon}
+              label={t("common.apps")}
+              current={page === "apps"}
+              onClick={() => onOpenPage("apps")}
+            />
+          )}
+          <NavRow
+            attr="asks"
+            icon={InboxIcon}
+            label={t("nav.inbox")}
+            badge={inbox.newAsks}
+            badgeHold={badgeHeld ? shape.head.inbox : null}
+            current={page === "asks"}
+            onClick={() => onOpenPage("asks")}
+          />
+          {pageShown("tasks") && (
+            <NavRow
+              attr="tasks"
+              icon={TasksIcon}
+              label={t("common.tasks")}
+              current={page === "tasks"}
+              onClick={() => onOpenPage("tasks")}
+            />
+          )}
+          {pageShown("cronjobs") && (
+            <NavRow
+              attr="cronjobs"
+              icon={ClockIcon}
+              label={t("common.automations")}
+              current={page === "cronjobs"}
+              onClick={() => onOpenPage("cronjobs")}
+            />
+          )}
+          {pageShown("skills") && (
+            <NavRow
+              attr="skills"
+              icon={SkillsIcon}
+              label={t("common.skills")}
+              current={page === "skills"}
+              onClick={() => onOpenPage("skills")}
+            />
+          )}
+          <NavRow
+            attr="integrations"
+            icon={PlugIcon}
+            label={t("common.integrations")}
+            current={page === "integrations"}
+            onClick={() => onOpenPage("integrations")}
+          />
+          <NavRow
+            attr="settings"
+            icon={SettingsIcon}
+            label={t("common.settings")}
+            current={page === "settings"}
+            onClick={onOpenSettings}
+          />
+          {/* An owner's sliders over the row's right end, on hover; a sibling
+    of the row, as on agent and member rows. */}
+          <div className="chat-sidebar-office">
+            <NavRow
+              attr="office"
+              icon={BuildingIcon}
+              label={t("sidebar.office")}
+              current={officeShown}
+              onClick={onOffice}
+            />
+            {amOwner && (
+              <span
+                className="chat-sidebar-row-actions"
+                data-in-view={officeShown ? "" : undefined}
+              >
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  className="chat-sidebar-row-action"
+                  data-sidebar-office-settings=""
+                  title={t("sidebar.officeSettings")}
+                  aria-label={t("sidebar.officeSettings")}
+                  onClick={onOfficeSettings}
+                >
+                  {SettingsIcon}
+                </button>
+              </span>
+            )}
+          </div>
+          <div
+            data-sidebar-divider=""
+            style={{
+              height: 1,
+              background: "var(--border-subtle)",
+              margin: "8px 4px",
+              flexShrink: 0,
+            }}
+          />
+        </div>
+        {/* The search field (task 0f0b78ea), under the page rows: they are
+            not subject to search. It scrolls with them; the Skills page's
+            search look. Disabled until the first full_state: no agent to
+            find before it. */}
+        <div style={{ padding: "0 0 8px", flexShrink: 0 }}>
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 7,
+              padding: "6px 10px",
+              borderRadius: 8,
+              border: "1px solid var(--border)",
+              background: "var(--bg-input)",
+              color: "var(--text-muted)",
+              opacity: hasReceivedInitialState ? 1 : 0.5,
+            }}
+          >
+            {SearchIcon}
+            <input
+              type="search"
+              value={query}
+              disabled={!hasReceivedInitialState}
+              onChange={(e) => {
+                setQuery(e.currentTarget.value);
+                setActive(0);
+              }}
+              onKeyDown={onSearchKey}
+              placeholder={t("sidebar.search")}
+              aria-label={t("sidebar.search")}
+              autoComplete="off"
+              spellCheck={false}
+              enterKeyHint="go"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                border: "none",
+                outline: "none",
+                background: "transparent",
+                color: "var(--text-primary)",
+                fontSize: isMobile ? 16 : 12.5,
+              }}
+            />
+          </label>
+        </div>
+        {/* While the query is not blank, the hits take the place of the
+            lists. */}
         {searching ? (
           <div
             ref={resultsRef}
@@ -1839,105 +1941,6 @@ export function ChatSidebar({
           </div>
         ) : (
           <>
-            <div data-sidebar-block="top" style={blockStyle}>
-              {pageShown("apps") && (
-                <NavRow
-                  attr="apps"
-                  icon={AppsIcon}
-                  label={t("common.apps")}
-                  current={page === "apps"}
-                  onClick={() => onOpenPage("apps")}
-                />
-              )}
-              <NavRow
-                attr="asks"
-                icon={InboxIcon}
-                label={t("nav.inbox")}
-                badge={inbox.newAsks}
-                badgeHold={badgeHeld ? shape.head.inbox : null}
-                current={page === "asks"}
-                onClick={() => onOpenPage("asks")}
-              />
-              {pageShown("tasks") && (
-                <NavRow
-                  attr="tasks"
-                  icon={TasksIcon}
-                  label={t("common.tasks")}
-                  current={page === "tasks"}
-                  onClick={() => onOpenPage("tasks")}
-                />
-              )}
-              {pageShown("cronjobs") && (
-                <NavRow
-                  attr="cronjobs"
-                  icon={ClockIcon}
-                  label={t("common.automations")}
-                  current={page === "cronjobs"}
-                  onClick={() => onOpenPage("cronjobs")}
-                />
-              )}
-              {pageShown("skills") && (
-                <NavRow
-                  attr="skills"
-                  icon={SkillsIcon}
-                  label={t("common.skills")}
-                  current={page === "skills"}
-                  onClick={() => onOpenPage("skills")}
-                />
-              )}
-              <NavRow
-                attr="integrations"
-                icon={PlugIcon}
-                label={t("common.integrations")}
-                current={page === "integrations"}
-                onClick={() => onOpenPage("integrations")}
-              />
-              <NavRow
-                attr="settings"
-                icon={SettingsIcon}
-                label={t("common.settings")}
-                current={page === "settings"}
-                onClick={onOpenSettings}
-              />
-              {/* An owner's sliders over the row's right end, on hover; a sibling
-        of the row, as on agent and member rows. */}
-              <div className="chat-sidebar-office">
-                <NavRow
-                  attr="office"
-                  icon={BuildingIcon}
-                  label={t("sidebar.office")}
-                  current={officeShown}
-                  onClick={onOffice}
-                />
-                {amOwner && (
-                  <span
-                    className="chat-sidebar-row-actions"
-                    data-in-view={officeShown ? "" : undefined}
-                  >
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      className="chat-sidebar-row-action"
-                      data-sidebar-office-settings=""
-                      title={t("sidebar.officeSettings")}
-                      aria-label={t("sidebar.officeSettings")}
-                      onClick={onOfficeSettings}
-                    >
-                      {SettingsIcon}
-                    </button>
-                  </span>
-                )}
-              </div>
-              <div
-                data-sidebar-divider=""
-                style={{
-                  height: 1,
-                  background: "var(--border-subtle)",
-                  margin: "8px 4px",
-                  flexShrink: 0,
-                }}
-              />
-            </div>
             {/* The lists draw at the first full_state, all in one paint: Pinned
             and Recent need its agents, and the roster and the member's own
             record come before it on the same socket. Drawn earlier, Members

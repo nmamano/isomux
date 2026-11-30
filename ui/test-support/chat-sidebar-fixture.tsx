@@ -730,8 +730,9 @@ export async function walkSidebar(
 //   [data-sidebar-search-active]                  on the highlighted hit's
 //                                                 row button, one at a time
 //   [data-sidebar-search-none]                    the no-match line
-// The lists block ([data-sidebar-block="lists"]) and the page rows
-// ([data-sidebar-block="top"]) are not in the DOM while results show.
+// The lists block ([data-sidebar-block="lists"]) is not in the DOM while
+// results show; the page rows ([data-sidebar-block="top"]) stay, above the
+// field (Nil, sign-off 2026-11-30).
 
 /** The fixture's office, with names a search can tell apart: "scout" finds
  *  Scout (starts with it), then Bench Scout and Far Scout (a word starts
