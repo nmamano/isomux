@@ -723,3 +723,40 @@ it("draws colour markup in the collapsed line and in the expanded prompt", () =>
   );
   view.unmount();
 });
+
+// Task 125f2606: the answered ask of a messaging reply draft keeps its app,
+// so the open prompt draws the draft as the card did. An answer from before
+// the field keeps the quote plain.
+it("draws a draft's quote with its app's marks in the expanded prompt, and keeps it plain without the app", () => {
+  const prompt = 'WhatsApp reply to "Mom":\n\n> see *you* at 5';
+  const quoteIn = (id: string, extra: Record<string, unknown>) => {
+    const view = render(
+      onLanguage(
+        "en",
+        <Transcript
+          entries={[answerTo(id, { id: "abcd1234", prompt, ...extra })]}
+        />,
+      ),
+    );
+    const line = view.container.querySelector<HTMLElement>(
+      `[data-log-entry-id="${id}"] [data-ask-link="abcd1234"]`,
+    )!;
+    fireEvent.click(line.querySelector("[data-ask-link-toggle]")!);
+    const quote = line.querySelector<HTMLElement>(
+      "[data-ask-link-full] [data-ask-quote]",
+    )!;
+    const result = [
+      id,
+      quote.querySelector("strong")?.textContent ?? null,
+      quote.textContent,
+    ];
+    view.unmount();
+    return result;
+  };
+  expect(quoteIn("drawn", { messagingApp: "whatsapp" })).toStrictEqual([
+    "drawn",
+    "you",
+    "see you at 5",
+  ]);
+  expect(quoteIn("old", {})).toStrictEqual(["old", null, "see *you* at 5"]);
+});

@@ -2026,6 +2026,9 @@ export interface AskRef {
   recommended?: string;
   // The app that opened the ask, when an app did.
   app?: { name: string };
+  // On a messaging reply draft, its app (task 125f2606), so the chat draws
+  // the draft as the card does.
+  messagingApp?: string;
   // "... and automate" (task 33891b5b): the member's words for the rule,
   // "" when the agent proposes it.
   automate?: string;

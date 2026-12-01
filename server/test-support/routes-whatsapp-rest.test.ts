@@ -203,6 +203,24 @@ describe("a reply draft (slice 2b)", () => {
     expect((await asks()).map((e) => e.id)).toEqual([askId]);
     expect((await reply("Don't send")).status).toBe(204);
     expect(await asks()).toEqual([]);
+    // Task 125f2606: the agent's chat and the closed ask's read keep the
+    // draft's app, so each draws the draft as the app will show it.
+    const answered = srv.agentManager
+      .getAgentLogs(helper.id)
+      .find(
+        (e) =>
+          e.kind === "user_message" &&
+          (e.metadata?.ask as { id?: string } | undefined)?.id === askId,
+      );
+    expect(
+      (answered?.metadata?.ask as { messagingApp?: string } | undefined)
+        ?.messagingApp,
+    ).toBe("whatsapp");
+    const read = await api(srv, `/api/asks/${askId}`, owner.rawSessionId);
+    expect([
+      read.status,
+      (read.body as { messaging?: { app: string } }).messaging?.app,
+    ]).toEqual([200, "whatsapp"]);
   });
 });
 

@@ -111,7 +111,7 @@ function whatsappOutgoingText(text: string, prefix?: string): string {
 }
 
 // The draft as the member reads it: the text as a quote, which the card
-// draws as plain text in the normal font, with the marks WhatsApp will read.
+// draws as WhatsApp will show it.
 function draftPrompt(routeName: string, text: string): string {
   return `WhatsApp reply to ${JSON.stringify(routeName)}:\n\n${quoteDraft(text)}`;
 }

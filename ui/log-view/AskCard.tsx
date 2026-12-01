@@ -1981,6 +1981,7 @@ function ReplyAskCard({
                 files={entry.readFiles}
                 srcFor={askFileSrc(entry)}
                 isMobile={isMobile}
+                draftApp={entry.messaging?.app}
               />
             </div>
           </div>
@@ -2071,6 +2072,7 @@ function ReplyAskCard({
                 files={entry.readFiles}
                 srcFor={askFileSrc(entry)}
                 isMobile={isMobile}
+                draftApp={entry.messaging?.app}
               />
             </div>
           )}

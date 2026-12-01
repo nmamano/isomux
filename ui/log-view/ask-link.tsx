@@ -53,6 +53,9 @@ export function askRefOf(entry: LogEntry): AskRef | null {
     ...(typeof r.automate === "string" ? { automate: r.automate } : {}),
     ...(typeof r.ruleChange === "string" ? { ruleChange: r.ruleChange } : {}),
     ...(r.ruleDeclined === true ? { ruleDeclined: true } : {}),
+    ...(typeof r.messagingApp === "string"
+      ? { messagingApp: r.messagingApp }
+      : {}),
   };
 }
 
@@ -346,7 +349,10 @@ export function AskLink({
           }}
         >
           <div {...noTranslate()}>
-            <AskPrompt content={ask.prompt.trim()} />
+            <AskPrompt
+              content={ask.prompt.trim()}
+              draftApp={ask.messagingApp}
+            />
           </div>
           {options.length > 0 && (
             <ul

@@ -48,9 +48,9 @@ export interface MessagingAnswerInput {
   tag?: "postpone" | "rewrite";
 }
 
-// A draft's text as a quote, each line after "> ". The ask card draws a
-// quote as plain text in the normal font, with its own line breaks and no
-// Markdown, so the member reads the marks the app will read.
+// A draft's text as a quote, each line after "> ". The ask card draws the
+// quote of a draft as its app will show it, with its own line breaks
+// (ui/log-view/draft-format.tsx); its copy button copies the marks.
 export function quoteDraft(text: string): string {
   return text
     .split("\n")

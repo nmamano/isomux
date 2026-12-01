@@ -96,7 +96,7 @@ const outgoing = (route: DiscordRoute, text: string) =>
   route.prefix ? `${route.prefix} ${text}` : text;
 
 // The draft as the member reads it: the text as a quote, which the card
-// draws as plain text in the normal font, with the marks Discord will read.
+// draws as Discord will show it.
 function draftPrompt(routeName: string, channelName: string, text: string) {
   return `Discord reply to ${JSON.stringify(routeName)}, in #${channelName}:\n\n${quoteDraft(text)}`;
 }

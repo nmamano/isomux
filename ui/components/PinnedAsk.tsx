@@ -145,7 +145,7 @@ function ReadOnlyAsk({ ask, isMobile }: { ask: ReadAsk; isMobile: boolean }) {
           overflowWrap: "break-word",
         }}
       >
-        <AskPrompt content={ask.prompt} />
+        <AskPrompt content={ask.prompt} draftApp={ask.messaging?.app} />
       </div>
       {ask.options && ask.options.length > 0 && (
         <div

@@ -10,6 +10,7 @@ import {
 import { FileViewCard } from "./FileViewCard.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import type { AskReadFile } from "../../shared/types.ts";
+import { DraftText, formatsDraft } from "./draft-format.tsx";
 
 // The chat diff card's colors (diff2html's variables, re-routed in dark mode
 // under .d2h-isomux-host), with the light values for a page without its sheet.
@@ -75,17 +76,20 @@ function DiffRow({ line }: { line: DiffLine }) {
 // chat's file card. A name with no file, and every name where the surface
 // passes no files, shows as the name. The ids of the tasks the member sees are
 // chips, as in the chat. `srcFor` is where a file is served from; files come
-// with it.
+// with it. On a messaging reply draft, `draftApp` is the app, and a quote is
+// drawn as that app will show it.
 export function AskPrompt<T extends AskReadFile>({
   content,
   files,
   srcFor,
   isMobile,
+  draftApp,
 }: {
   content: string;
   files?: readonly T[];
   srcFor?: (att: T) => string;
   isMobile?: boolean;
+  draftApp?: string;
 }) {
   const segments = useMemo(() => splitAskPrompt(content), [content]);
   const { tasks } = useAppState();
@@ -104,7 +108,7 @@ export function AskPrompt<T extends AskReadFile>({
         isMobile={isMobile}
       />
     ) : segment.kind === "quote" ? (
-      <QuoteBlock key={i} text={segment.text} />
+      <QuoteBlock key={i} text={segment.text} app={draftApp} />
     ) : segment.kind === "text" ? (
       <InlineMarkdown
         key={i}
@@ -137,9 +141,10 @@ export function AskPrompt<T extends AskReadFile>({
 }
 
 // A quote is a draft: plain text, so what the member reads is what the button
-// copies. It starts under the card's floated id and age, which its background
-// and copy button would otherwise cover.
-function QuoteBlock({ text }: { text: string }) {
+// copies; a messaging reply draft is drawn as its app will show it, and the
+// button copies the text with its marks. It starts under the card's floated
+// id and age, which its background and copy button would otherwise cover.
+function QuoteBlock({ text, app }: { text: string; app?: string }) {
   return (
     <div
       data-ask-quote=""
@@ -157,7 +162,11 @@ function QuoteBlock({ text }: { text: string }) {
         color: "var(--text-primary)",
       }}
     >
-      {text}
+      {app !== undefined && formatsDraft(app) ? (
+        <DraftText app={app} text={text} />
+      ) : (
+        text
+      )}
       <div style={{ position: "absolute", top: 4, right: 4 }}>
         <CopyButton getText={() => text} size={22} />
       </div>

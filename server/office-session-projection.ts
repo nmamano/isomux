@@ -900,6 +900,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       ...(opts.postponed ? { postponed: true } : {}),
       ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
       ...(entry.app ? { app: { name: entry.app.name } } : {}),
+      ...(entry.messaging ? { messagingApp: entry.messaging.app } : {}),
       // The chat shows the answered ask in full (ui/log-view/ask-link.tsx).
       ...(entry.options ? { options: entry.options } : {}),
       ...(entry.recommended !== undefined
