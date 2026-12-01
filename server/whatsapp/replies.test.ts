@@ -28,6 +28,7 @@ import { memberDir } from "./store.ts";
 import type { WhatsAppSendResult } from "./supervisor.ts";
 import { createAskStore } from "../asks.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
+import { splitAskPrompt } from "../../ui/log-view/ask-prompt-diff.ts";
 
 const U = "u-alice";
 const V = "u-bob";
@@ -190,8 +191,34 @@ describe("whatsapp replies: a draft", () => {
     ]);
     expect(entry.recommended).toBeUndefined();
     // The member approves what they can read: the text and the row.
-    expect(entry.prompt).toContain(text);
+    expect(
+      splitAskPrompt(entry.prompt).find((s) => s.kind === "quote"),
+    ).toEqual({ kind: "quote", text });
     expect(entry.prompt).toContain("Mom");
+  });
+
+  // Task 0962b9d2: the card draws the text as a quote (a plain-text draft to
+  // copy: the normal font, its own line breaks, no Markdown), never as code.
+  it("the card shows the text as one quote under the heading, byte for byte: line breaks, blank lines, WhatsApp's marks, a > line, backticks and leading blanks", async () => {
+    const h = harness();
+    const text = [
+      "Plan for *Saturday*:",
+      "1. _pick up_ the cake",
+      "2. ~call~ grandma",
+      "",
+      "> quoted from Dad",
+      "```",
+      "  two blanks first, a `tick` and >",
+      "\tthen a tab",
+      "end",
+    ].join("\n");
+    const r = await h.replies.reply("agent-a", h.momId, text);
+    if (!r.ok || !("askId" in r)) throw new Error("not drafted");
+    const segments = splitAskPrompt(h.asks.get(r.askId)!.prompt);
+    expect(segments.map((s) => s.kind)).toEqual(["text", "quote"]);
+    expect(segments[1]).toEqual({ kind: "quote", text });
+    // The heading names the row.
+    expect(segments[0].kind === "text" && segments[0].text).toContain("Mom");
   });
 
   it("every agent but the row's gets the same 404, and nothing opens", async () => {
@@ -328,6 +355,55 @@ describe("whatsapp replies: the member's answer", () => {
     expect(h.sends).toEqual([]);
   });
 
+  // Task 0962b9d2: Postpone and Rewrite close the draft with nothing sent.
+  it("Postpone: nothing goes out, even when the note's first line is Send; the ask closes as postponed with the member's words and the row's name", async () => {
+    const h = harness();
+    for (const text of [
+      "Circle back at: 6pm",
+      "Send\nafter dinner",
+      undefined,
+    ]) {
+      const entry = await drafted(h);
+      const result = await h.replies.answer(entry, {
+        dismissed: false,
+        text,
+        tag: "postpone",
+      });
+      expect([text, result.kind === "deliver" && result.outcome]).toEqual([
+        text,
+        "postponed",
+      ]);
+      if (result.kind !== "deliver") continue;
+      expect(result.refusal).toBeUndefined();
+      expect(result.text).toContain('"Mom"');
+      if (text !== undefined) expect(result.text).toContain(text.trim());
+    }
+    expect(h.sends).toEqual([]);
+  });
+
+  it("Rewrite: nothing goes out, even for the words Send; the agent gets the member's words and the route id to draft again; the ask closes as replied", async () => {
+    const h = harness();
+    for (const text of ["Shorter, and no emoji", "Send", undefined]) {
+      const entry = await drafted(h);
+      const result = await h.replies.answer(entry, {
+        dismissed: false,
+        text,
+        tag: "rewrite",
+      });
+      expect([text, result.kind === "deliver" && result.outcome]).toEqual([
+        text,
+        "replied",
+      ]);
+      if (result.kind !== "deliver") continue;
+      expect(result.refusal).toBeUndefined();
+      expect(result.text).toContain(h.momId);
+      expect(result.text).toContain('"Mom"');
+      if (text !== undefined) expect(result.text).toContain(text);
+    }
+    expect(h.sends).toEqual([]);
+    expect(openIdRing(h.root, U, "sent").has("3EB01")).toBe(false);
+  });
+
   it("a send that fails is 502, not linked is 502, an unknown result is 504; Send again tries again", async () => {
     const h = harness();
     const cases = [
@@ -442,6 +518,18 @@ describe("whatsapp replies: the member's answer", () => {
       text: "Don't send",
     });
     expect(no).toMatchObject({ kind: "deliver", outcome: "replied" });
+    // Postpone and Rewrite send nothing, so this release takes them too.
+    for (const [tag, outcome] of [
+      ["postpone", "postponed"],
+      ["rewrite", "replied"],
+    ] as const)
+      expect(
+        await h.replies.answer(made.entry, {
+          dismissed: false,
+          text: "Send",
+          tag,
+        }),
+      ).toMatchObject({ kind: "deliver", outcome });
     expect(h.sends).toEqual([]);
     // Its drafts take no place in the WhatsApp row's cap.
     for (let i = 0; i < WHATSAPP_DRAFTS_PER_ROUTE_MAX; i++)

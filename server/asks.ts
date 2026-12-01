@@ -1511,7 +1511,9 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       // A reply, dismiss or postpone, or a rule declined: the ask closed.
       if (entries.some((e) => e.id === id) || !deps.history) return null;
       const closed = deps.history.getById(id);
-      // A messaging draft's reply has left the member's phone.
+      // A closed messaging draft is never reopened, whatever closed it: the
+      // replies module acted on the answer, and a Send may have reached the
+      // contact.
       if (!closed || closed.entry.messaging) return null;
       const prev = closed.entry;
       const entry: AskEntry = { ...prev, updatedAt: at };

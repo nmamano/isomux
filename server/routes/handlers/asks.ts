@@ -25,7 +25,10 @@ import type {
   StepRoute,
   StepRun,
 } from "../../step-asks.ts";
-import type { MessagingAppReplies } from "../../messaging/replies.ts";
+import type {
+  MessagingAnswerInput,
+  MessagingAppReplies,
+} from "../../messaging/replies.ts";
 import type { LogMessage } from "../../../shared/i18n/log-message.ts";
 import {
   askRunLine,
@@ -989,32 +992,38 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
 
   // A messaging reply draft: the replies module sends it (or not) first, and
   // the agent then gets its words. A failed send tells nobody and leaves the
-  // ask open for another Send.
+  // ask open for another Send. Every answer to a draft comes here, a
+  // Postpone and a Rewrite too (task 0962b9d2), so one at a time holds.
   const answerDraft = async (
     ctx: Parameters<RouteHandler>[0],
     entry: AskEntry,
-    input: { dismissed: boolean; text: string | undefined },
+    input: MessagingAnswerInput,
     device: string | undefined,
   ): Promise<HandlerResult> => {
     if (!deps.messaging)
       return messagingDraft(
         "Replies to messaging contacts are not available in this office.",
       );
-    const res = await deps.messaging.answer(entry, input);
-    if (res.kind === "fail") return fail(res.status, res.code, res.error);
-    const dismissed = res.outcome === "dismissed";
-    const result = await deps.deliver(ctx.identity, entry, res.text, {
-      dismissed,
-      device,
-    });
-    if (!result.ok) return fail(result.status, result.code, result.message);
-    close(entry, {
-      outcome: res.outcome,
-      ...answeredBy(ctx.identity, input.text),
-    });
-    return res.refusal
-      ? fail(res.refusal.status, res.refusal.code, res.refusal.error)
-      : noContent();
+    delivering.add(entry.id);
+    try {
+      const res = await deps.messaging.answer(entry, input);
+      if (res.kind === "fail") return fail(res.status, res.code, res.error);
+      const result = await deps.deliver(ctx.identity, entry, res.text, {
+        dismissed: res.outcome === "dismissed",
+        ...(res.outcome === "postponed" ? { postponed: true } : {}),
+        device,
+      });
+      if (!result.ok) return fail(result.status, result.code, result.message);
+      close(entry, {
+        outcome: res.outcome,
+        ...answeredBy(ctx.identity, input.text),
+      });
+      return res.refusal
+        ? fail(res.refusal.status, res.refusal.code, res.refusal.error)
+        : noContent();
+    } finally {
+      delivering.delete(entry.id);
+    }
   };
 
   const answer =
@@ -1035,19 +1044,13 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         });
         return noContent();
       }
-      if (entry.messaging) {
-        delivering.add(entry.id);
-        try {
-          return await answerDraft(
-            ctx,
-            entry,
-            { dismissed, text: checked.text },
-            device,
-          );
-        } finally {
-          delivering.delete(entry.id);
-        }
-      }
+      if (entry.messaging)
+        return answerDraft(
+          ctx,
+          entry,
+          { dismissed, text: checked.text },
+          device,
+        );
       const text = checked.text ?? ASK_DISMISSED_TEXT;
       // The rule stage (task 1b4dfa91): a dismiss does not want the rule and
       // closes the ask; a reply is refused.
@@ -1115,7 +1118,14 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const checked = answerable(ctx, textRule);
     if (!checked.ok) return checked.result;
     const { entry, device, text: words } = checked;
-    if (entry.messaging) return messagingDraft();
+    // A draft cannot be edited: it closes, and the agent drafts again.
+    if (entry.messaging)
+      return answerDraft(
+        ctx,
+        entry,
+        { dismissed: false, text: words, tag: "rewrite" },
+        device,
+      );
     // The rule stage (task 1b4dfa91): a rewrite with words is a change of
     // the proposed rule; with no words, or before the rule, it is refused.
     const ruleChange =
@@ -1178,7 +1188,13 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const checked = answerable(ctx, "note");
     if (!checked.ok) return checked.result;
     const { entry, text: note, device } = checked;
-    if (entry.messaging) return messagingDraft();
+    if (entry.messaging)
+      return answerDraft(
+        ctx,
+        entry,
+        { dismissed: false, text: note, tag: "postpone" },
+        device,
+      );
     if (atRuleStage(entry)) return answered();
     const words = automateFor(entry, checked.automate);
     delivering.add(entry.id);

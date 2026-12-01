@@ -8,6 +8,11 @@ import type { AskEntry } from "../../shared/types.ts";
 import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
 import { randomUUID } from "crypto";
 import type { AskStore } from "../asks.ts";
+import {
+  quoteDraft,
+  taggedDraftAnswer,
+  type MessagingAnswerInput,
+} from "../messaging/replies.ts";
 import { WHATSAPP_CHAT_LOG_MAX, type ChatLog } from "./chat-log.ts";
 import type { IdRing } from "./routes-store.ts";
 import type { WhatsAppRoutes } from "./routes.ts";
@@ -66,7 +71,7 @@ export type WhatsAppAnswerResult =
   | {
       kind: "deliver";
       text: string;
-      outcome: "replied" | "dismissed";
+      outcome: "replied" | "dismissed" | "postponed";
       refusal?: { status: 409; code: string; error: string };
     }
   | { kind: "fail"; status: 409 | 502 | 504; code: string; error: string };
@@ -88,7 +93,7 @@ export interface WhatsAppReplies {
   // The row's member answered the draft `entry` (entry.messaging is set).
   answer(
     entry: AskEntry,
-    input: { dismissed: boolean; text: string | undefined },
+    input: MessagingAnswerInput,
   ): Promise<WhatsAppAnswerResult>;
 }
 
@@ -105,15 +110,10 @@ function whatsappOutgoingText(text: string, prefix?: string): string {
   return prefix ? `${prefix} ${text}` : text;
 }
 
-// The draft as the member reads it: the text in a code block, so the card
-// shows the marks WhatsApp will read, not their Markdown rendering.
+// The draft as the member reads it: the text as a quote, which the card
+// draws as plain text in the normal font, with the marks WhatsApp will read.
 function draftPrompt(routeName: string, text: string): string {
-  const longest = Math.max(
-    0,
-    ...(text.match(/`+/g) ?? []).map((r) => r.length),
-  );
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `WhatsApp reply to ${JSON.stringify(routeName)}:\n\n${fence}\n${text}\n${fence}`;
+  return `WhatsApp reply to ${JSON.stringify(routeName)}:\n\n${quoteDraft(text)}`;
 }
 
 // The words after the answer's first line: a note the member added to Send.
@@ -347,6 +347,9 @@ export function createWhatsAppReplies(
       const route = known ? deps.routes.get(userId, draft.routeId) : null;
       const label = JSON.stringify(route?.name ?? "the contact");
       const words = input.text?.trim() ?? "";
+
+      const tagged = taggedDraftAnswer("WhatsApp", label, draft.routeId, input);
+      if (tagged) return tagged;
 
       if (input.dismissed || !isWhatsAppSendAnswer(input.text ?? ""))
         return {

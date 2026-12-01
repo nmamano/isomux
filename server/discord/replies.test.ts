@@ -18,6 +18,7 @@ import type {
   DiscordRouteCreateReq,
 } from "../../shared/discord.ts";
 import { createAskStore } from "../asks.ts";
+import { splitAskPrompt } from "../../ui/log-view/ask-prompt-diff.ts";
 import type { DiscordBotView } from "./inbound.ts";
 import {
   DISCORD_DONT_SEND_OPTION,
@@ -564,7 +565,8 @@ describe("discord replies: a draft", () => {
       name: "talk",
       replyMode: "ask",
     });
-    const text = "see `you` at 5\n```\nbring the cake";
+    const text =
+      "see `you` at **5**\n```\n\n> from #general\n  bring the _cake_";
     const r = await t.replies.reply("agent-a", route.id, {
       text,
       channelId: SIDE,
@@ -588,9 +590,12 @@ describe("discord replies: a draft", () => {
       DISCORD_DONT_SEND_OPTION,
     ]);
     expect(entry.recommended).toBeUndefined();
-    // The text sits in a fence longer than any run of backticks in it.
-    expect(entry.prompt).toContain(`\`\`\`\`\n${text}\n\`\`\`\``);
-    expect(entry.prompt).toContain("talk");
+    // The card shows the text as one quote under the heading, byte for byte
+    // (task 0962b9d2): a plain-text draft to copy, never code.
+    const segments = splitAskPrompt(entry.prompt);
+    expect(segments.map((s) => s.kind)).toEqual(["text", "quote"]);
+    expect(segments[1]).toEqual({ kind: "quote", text });
+    expect(segments[0].kind === "text" && segments[0].text).toContain("talk");
     expect(t.h.posts).toEqual([]);
   });
 
@@ -700,6 +705,37 @@ describe("discord replies: the member's answer", () => {
       if (input.dismissed)
         expect(result.kind === "deliver" && result.outcome).toBe("dismissed");
     }
+    expect(t.h.posts).toEqual([]);
+  });
+
+  // Task 0962b9d2: Postpone and Rewrite close the draft with nothing sent.
+  it("Postpone and Rewrite: nothing goes out, even for the words Send; Postpone closes as postponed, Rewrite as replied with the route id to draft again; the agent gets the member's words", async () => {
+    const t = harness();
+    const route = t.add({ replyMode: "ask" });
+    for (const [tag, outcome] of [
+      ["postpone", "postponed"],
+      ["rewrite", "replied"],
+    ] as const)
+      for (const text of ["Not before Monday", "Send", undefined]) {
+        const entry = await drafted(t, route, { text: "hi" });
+        const result = await t.replies.answer(entry, {
+          dismissed: false,
+          text,
+          tag,
+        });
+        // The handler closes it; the route's open-draft cap counts it until then.
+        t.h.asks.remove(entry.id, { outcome });
+        expect([
+          tag,
+          text,
+          result.kind === "deliver" && result.outcome,
+        ]).toEqual([tag, text, outcome]);
+        if (result.kind !== "deliver") continue;
+        expect(result.refusal).toBeUndefined();
+        expect(result.text).toContain('"general"');
+        if (tag === "rewrite") expect(result.text).toContain(route.id);
+        if (text !== undefined) expect(result.text).toContain(text);
+      }
     expect(t.h.posts).toEqual([]);
   });
 

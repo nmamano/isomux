@@ -12,9 +12,9 @@ import {
 import type { Action } from "../store.tsx";
 
 // Whether the x gives the answer back, so it needs no confirm. A withdrawn
-// rewrite request gives nothing back. A reply to a messaging draft is not
-// reopened (its words reached the contact), but the chip cannot tell it
-// apart: its x has no confirm either.
+// rewrite request gives nothing back. An answer to a messaging draft is
+// never reopened (a Send may have reached the contact), but the chip cannot
+// tell it apart: its x has no confirm either.
 export function givesAnswerBack(msg: QueuedMessage): boolean {
   return (
     msg.sender.kind === "user" &&

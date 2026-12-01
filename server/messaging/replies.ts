@@ -35,10 +35,58 @@ export type MessagingAnswerResult =
   | {
       kind: "deliver";
       text: string;
-      outcome: "replied" | "dismissed";
+      outcome: "replied" | "dismissed" | "postponed";
       refusal?: { status: 409; code: string; error: string };
     }
   | { kind: "fail"; status: 409 | 502 | 504; code: string; error: string };
+
+// A member's answer to a draft: Send or other words, a dismiss, or a tag
+// (Postpone or Rewrite, task 0962b9d2) with the member's words, if any.
+export interface MessagingAnswerInput {
+  dismissed: boolean;
+  text: string | undefined;
+  tag?: "postpone" | "rewrite";
+}
+
+// A draft's text as a quote, each line after "> ". The ask card draws a
+// quote as plain text in the normal font, with its own line breaks and no
+// Markdown, so the member reads the marks the app will read.
+export function quoteDraft(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+}
+
+// A Postpone or a Rewrite of a draft, the same in every app: the draft
+// closes and nothing is sent, whatever the route, the app or the words (a
+// first line "Send" too). A rewrite asks for a new draft on the route, as
+// a draft cannot be edited. Null for any other answer.
+export function taggedDraftAnswer(
+  appName: string,
+  label: string,
+  routeId: string,
+  input: MessagingAnswerInput,
+): MessagingAnswerResult | null {
+  if (input.dismissed || input.tag === undefined) return null;
+  const words = input.text?.trim() ?? "";
+  if (input.tag === "postpone")
+    return {
+      kind: "deliver",
+      outcome: "postponed",
+      text:
+        `Not sent: the member postponed your ${appName} reply to ${label}.` +
+        (words ? ` Their words: ${words}` : ""),
+    };
+  return {
+    kind: "deliver",
+    outcome: "replied",
+    text:
+      `Not sent: the member asked you to rewrite your ${appName} reply to ${label}` +
+      (words ? `: ${words}` : " in plain words") +
+      `. Draft it again on route ${routeId}.`,
+  };
+}
 
 // The body of a reply: text, and on Discord the channel and the message it
 // answers. Unchecked: each app checks its own fields.
@@ -56,7 +104,7 @@ export interface MessagingAppReplies {
   ): Promise<MessagingReplyResult>;
   answer(
     entry: AskEntry,
-    input: { dismissed: boolean; text: string | undefined },
+    input: MessagingAnswerInput,
   ): Promise<MessagingAnswerResult>;
 }
 

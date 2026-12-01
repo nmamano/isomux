@@ -545,21 +545,56 @@ it("on the Inbox, holds a postpone on a postpone line and sends a rewrite at onc
   ]);
 });
 
-it("on the Inbox, an ask with no agent has only its Dismiss button, and a reply draft to a messaging contact has only the Dismiss tag", async () => {
+it("on the Inbox, an ask with no agent has only its Dismiss button", async () => {
   const { view } = inbox.mount([
     { ...inbox.ask("noagent", "", 5), agentId: "" },
-    {
-      ...inbox.ask("draft", "a1", 4),
-      options: ["Send", "Don't send"],
-      messaging: { app: "whatsapp", routeId: "r1", text: "On my way" },
-    } as AskEntry,
   ]);
   const root = view.container;
   expect([
     tags(root, "noagent"),
     card(root, "noagent").querySelectorAll("[data-ask-dismiss]").length,
   ]).toEqual([[], 1]);
-  expect(tags(root, "draft")).toEqual(["dismiss"]);
+});
+
+// Task 0962b9d2: a reply draft to a messaging contact takes the three tags,
+// with only the suggestions that fit a reply text. The server closes the
+// draft on a rewrite (the agent drafts again as a new ask), so the card goes.
+it("on the Inbox, a reply draft to a messaging contact has the three tags, only Circle back and Shorten as suggestions, and its card goes once a rewrite is sent", async () => {
+  const draft = (id: string, ageMin: number) =>
+    ({
+      ...inbox.ask(id, "a1", ageMin),
+      options: ["Send", "Don't send"],
+      messaging: { app: "whatsapp", routeId: "r1", text: "On my way" },
+    }) as AskEntry;
+  const { view } = inbox.mount([
+    draft("draft", 5),
+    inbox.ask("plain", "a1", 4),
+  ]);
+  const root = view.container;
+  expect(tags(root, "draft")).toEqual(["dismiss", "postpone", "rewrite"]);
+  await click(tagButton(root, "draft", "postpone"));
+  expect(suggestions(root, "draft")).toEqual(["circle-back"]);
+  await click(tagButton(root, "draft", "rewrite"));
+  expect(suggestions(root, "draft")).toEqual(["simplify"]);
+  // A plain ask's hint says Rewrite keeps the ask open; a draft closes.
+  expect(
+    card(root, "draft").querySelectorAll("[data-ask-rewrite-hint]").length,
+  ).toBe(0);
+  await click(tagButton(root, "plain", "rewrite"));
+  expect(
+    card(root, "plain").querySelectorAll("[data-ask-rewrite-hint]").length,
+  ).toBe(1);
+
+  await type(root, "draft", "Warmer, please");
+  await click(sendButton(root, "draft"));
+  expect(posts).toEqual([
+    { path: "/api/asks/draft/rewrite", text: "Warmer, please" },
+  ]);
+  await waitFor(() =>
+    expect(root.querySelectorAll('[data-ask="draft"]').length).toBe(0),
+  );
+  // No push removed it: a plain ask on the same page is still there.
+  expect(root.querySelectorAll('[data-ask="plain"]').length).toBe(1);
 });
 
 // Task 9d79a544: a tap that erases the member's own words shows a line with

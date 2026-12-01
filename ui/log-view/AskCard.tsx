@@ -196,6 +196,13 @@ const SUGGESTIONS: Partial<
   ],
 };
 
+// A reply draft to a messaging contact takes only the suggestions that fit
+// a message (task 0962b9d2).
+const DRAFT_SUGGESTIONS: Partial<Record<AskTag, readonly string[]>> = {
+  postpone: ["circle-back"],
+  rewrite: ["simplify"],
+};
+
 // "... and automate" (task 33891b5b): the opener and the section's send
 // button, named after what the card sends.
 const AUTOMATE_LABEL: Record<AskTag | "reply", PlainMessageKey> = {
@@ -656,14 +663,10 @@ function ReplyAskCard({
   const untouched = draft === undefined;
   // An ask with no agent: a page from the office or an app (task 74e8fc07).
   const noAgent = entry.agentId === "";
-  // The tags this ask takes: none with no agent (it has its own Dismiss),
-  // only Dismiss on a reply draft to a messaging contact, which the server
-  // neither postpones, files nor rewrites.
-  const offered: readonly AskTag[] = noAgent
-    ? []
-    : entry.messaging
-      ? ["dismiss"]
-      : ASK_TAGS;
+  // The tags this ask takes: none with no agent (it has its own Dismiss).
+  // A reply draft to a messaging contact takes the three: Postpone and
+  // Rewrite close it unsent, and on a Rewrite the agent drafts again.
+  const offered: readonly AskTag[] = noAgent ? [] : ASK_TAGS;
   // The agent's tag, when this card offers it; a later release's is ignored.
   const recommendedTag =
     offered.find((tag) => tag === entry.recommendedTag) ?? null;
@@ -1212,7 +1215,8 @@ function ReplyAskCard({
   // Asks the agent to rewrite the ask as the field says, in plain words when
   // it is blank. Sent at once, with no Undo hold: the ask stays, the pushed
   // ask brings the pending banner (with its own Undo), and later the
-  // rewrite. Once sent, the field and its tag start again.
+  // rewrite. Once sent, the field and its tag start again. A reply draft to
+  // a messaging contact closes instead, and its card goes.
   async function rewrite(text: string, automate?: string): Promise<boolean> {
     if (simplifying || sending.current) return false;
     setSimplifying(true);
@@ -1226,6 +1230,11 @@ function ReplyAskCard({
     };
     try {
       await apiFetch("POST", `/api/asks/${entry.id}/rewrite`, body);
+      // A reply draft closes on a rewrite: the agent drafts again.
+      if (entry.messaging) {
+        dispatch({ type: "ask_removed", id: entry.id });
+        return true;
+      }
       dispatch({ type: "set_ask_draft", askId: entry.id, text: null });
       dispatch({ type: "set_ask_tag", askId: entry.id, tag: undefined });
       setReplaced(null);
@@ -1674,7 +1683,14 @@ function ReplyAskCard({
       })}
     </div>
   );
-  const suggestionList = tag === null ? undefined : SUGGESTIONS[tag];
+  const suggestionList =
+    tag === null
+      ? undefined
+      : entry.messaging
+        ? SUGGESTIONS[tag]?.filter(({ name }) =>
+            DRAFT_SUGGESTIONS[tag]?.includes(name),
+          )
+        : SUGGESTIONS[tag];
   const suggestionHue = tag === null ? undefined : tagHue(tag);
   const suggestionRow = suggestionList && suggestionHue && (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
@@ -2398,7 +2414,8 @@ function ReplyAskCard({
                 onUndo={undoReplace}
               />
             )}
-            {tag === "rewrite" && (
+            {/* A draft closes on a rewrite, so it shows no hint. */}
+            {tag === "rewrite" && !entry.messaging && (
               <div
                 data-ask-rewrite-hint=""
                 style={{

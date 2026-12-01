@@ -137,13 +137,15 @@ export function AskPrompt<T extends AskReadFile>({
 }
 
 // A quote is a draft: plain text, so what the member reads is what the button
-// copies.
+// copies. It starts under the card's floated id and age, which its background
+// and copy button would otherwise cover.
 function QuoteBlock({ text }: { text: string }) {
   return (
     <div
       data-ask-quote=""
       style={{
         position: "relative",
+        clear: "right",
         margin: "4px 0",
         padding: "4px 34px 4px 10px",
         minHeight: 24,

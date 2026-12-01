@@ -48,6 +48,8 @@ function rig(over: Partial<AsksDeps> = {}) {
   const deliveredFlags: Array<{ dismissed: boolean; simplify: boolean }> = [];
   // Each delivery's simplify-withdrawn flag.
   const deliveredUndone: boolean[] = [];
+  // Each delivery's postponed flag.
+  const deliveredPostponed: boolean[] = [];
   const deps: AsksDeps = {
     store,
     history: {
@@ -101,6 +103,7 @@ function rig(over: Partial<AsksDeps> = {}) {
         simplify: opts.simplify === true,
       });
       deliveredUndone.push(opts.simplifyUndone === true);
+      deliveredPostponed.push(opts.postponed === true);
       return new Promise((resolve, reject) => held.push({ resolve, reject }));
     },
     ...over,
@@ -135,6 +138,7 @@ function rig(over: Partial<AsksDeps> = {}) {
     delivered,
     deliveredFlags,
     deliveredUndone,
+    deliveredPostponed,
     outcome,
   };
 }
@@ -687,6 +691,7 @@ describe("a WhatsApp reply draft", () => {
       askId: string;
       dismissed: boolean;
       text: string | undefined;
+      tag?: "postpone" | "rewrite";
     }[] = [];
     const results: Array<
       MessagingAnswerResult | Promise<MessagingAnswerResult>
@@ -714,10 +719,17 @@ describe("a WhatsApp reply draft", () => {
       messaging: DRAFT,
     });
     if (!made.ok) throw new Error(made.code);
-    return { ...t, draft: made.entry, calls, results };
+    // Each close's outcome, as the store got it.
+    const closes: string[] = [];
+    const remove = t.store.remove.bind(t.store);
+    t.store.remove = (id, how) => {
+      closes.push(`${id} ${how.outcome}`);
+      return remove(id, how);
+    };
+    return { ...t, draft: made.entry, calls, results, closes };
   }
 
-  it("an owner, the member's API token and an agent get 404 for Send, Don't send and a dismiss: nothing sent, nobody told; the member's Send goes", async () => {
+  it("an owner, the member's API token and an agent get 404 for Send, Don't send, a dismiss, a postpone and a rewrite: nothing sent, nobody told; the member's Send goes", async () => {
     const t = draftRig();
     for (const [who, identity] of [
       ["owner", owner],
@@ -728,6 +740,9 @@ describe("a WhatsApp reply draft", () => {
         ["asks.reply", "Send"],
         ["asks.reply", "Don't send"],
         ["asks.dismiss", undefined],
+        ["asks.postpone", "Later"],
+        ["asks.rewrite", "Shorter"],
+        ["asks.simplify", undefined],
       ] as const)
         expect(
           `${who} ${opId} ${await quick(t.outcome(t.handlers[opId](as(identity, t, t.draft.id, text))))}`,
@@ -854,6 +869,14 @@ describe("a WhatsApp reply draft", () => {
         t.outcome(t.handlers["asks.dismiss"](as(member, t, t.draft.id))),
       ),
     ).toBe("409 ask_busy");
+    for (const opId of [
+      "asks.postpone",
+      "asks.rewrite",
+      "asks.simplify",
+    ] as const)
+      expect(
+        `${opId} ${await quick(t.outcome(t.handlers[opId](as(member, t, t.draft.id))))}`,
+      ).toBe(`${opId} 409 ask_busy`);
     expect(t.calls).toHaveLength(1);
     release({ kind: "deliver", text: "SENT NOTICE", outcome: "replied" });
     await settle();
@@ -862,17 +885,130 @@ describe("a WhatsApp reply draft", () => {
     expect(t.calls).toHaveLength(1);
   });
 
-  it("a simplify or rewrite request, its withdrawal and a postpone are 409 messaging_draft: nothing sent or told", async () => {
+  // Task 0962b9d2: Postpone and Rewrite on a draft send nothing and close it;
+  // the module words the agent's message, and a rewrite is drafted again as
+  // a new ask, so the card gets no rewrite mark.
+  it("a postpone goes to the module with the member's note and the postpone tag; the agent gets the module's words flagged postponed; the ask closes as postponed", async () => {
     const t = draftRig();
-    for (const opId of [
-      "asks.simplify",
-      "asks.rewrite",
-      "asks.postpone",
-      "asks.simplifyUndo",
-    ] as const)
-      expect(
-        `${opId} ${await quick(t.outcome(t.handlers[opId](as(member, t, t.draft.id))))}`,
-      ).toBe(`${opId} 409 messaging_draft`);
+    for (const note of ["Circle back at: 6pm", undefined]) {
+      const made = t.store.create({
+        agentId: "a1",
+        memberUserId: "u1",
+        prompt: "Send to Mom?",
+        options: ["Send", "Don't send"],
+        messaging: DRAFT,
+      });
+      if (!made.ok) throw new Error(made.code);
+      const id = made.entry.id;
+      t.results.push({
+        kind: "deliver",
+        text: `POSTPONED ${note}`,
+        outcome: "postponed",
+      });
+      const pending = t.outcome(
+        t.handlers["asks.postpone"](as(member, t, id, note)),
+      );
+      await settle();
+      expect(t.calls.at(-1)).toEqual({
+        askId: id,
+        dismissed: false,
+        text: note,
+        tag: "postpone",
+      });
+      expect(t.delivered.at(-1)).toBe(`POSTPONED ${note}`);
+      expect([t.deliveredFlags.at(-1), t.deliveredPostponed.at(-1)]).toEqual([
+        { dismissed: false, simplify: false },
+        true,
+      ]);
+      t.held.at(-1)!.resolve({ ok: true });
+      expect(await pending).toBe("noContent");
+      expect(t.closes.at(-1)).toBe(`${id} postponed`);
+      expect(t.store.get(id)).toBeNull();
+    }
+    expect(t.calls).toHaveLength(2);
+  });
+
+  it("a rewrite, with words or blank, and a simplify go to the module with the rewrite tag; the agent gets the module's words with no rewrite or postpone flag; the ask closes as replied, never marked", async () => {
+    const t = draftRig();
+    for (const [opId, words] of [
+      ["asks.rewrite", "Shorter, no emoji"],
+      ["asks.rewrite", undefined],
+      ["asks.rewrite", "   "],
+      ["asks.simplify", undefined],
+    ] as const) {
+      const made = t.store.create({
+        agentId: "a1",
+        memberUserId: "u1",
+        prompt: "Send to Mom?",
+        options: ["Send", "Don't send"],
+        messaging: DRAFT,
+      });
+      if (!made.ok) throw new Error(made.code);
+      const id = made.entry.id;
+      t.results.push({
+        kind: "deliver",
+        text: `REWRITE ${opId} ${words}`,
+        outcome: "replied",
+      });
+      const pending = t.outcome(t.handlers[opId](as(member, t, id, words)));
+      await settle();
+      expect(t.calls.at(-1)).toEqual({
+        askId: id,
+        dismissed: false,
+        // A blank field is no words.
+        text: words?.trim() ? words : undefined,
+        tag: "rewrite",
+      });
+      expect(t.delivered.at(-1)).toBe(`REWRITE ${opId} ${words}`);
+      expect([t.deliveredFlags.at(-1), t.deliveredPostponed.at(-1)]).toEqual([
+        { dismissed: false, simplify: false },
+        false,
+      ]);
+      // Marked or not, the ask is still open until the close.
+      expect(t.store.get(id)?.simplifyRequestedAt).toBeUndefined();
+      t.held.at(-1)!.resolve({ ok: true });
+      expect(await pending).toBe("noContent");
+      expect(t.closes.at(-1)).toBe(`${id} replied`);
+      expect(t.store.get(id)).toBeNull();
+    }
+    expect(t.calls).toHaveLength(4);
+  });
+
+  it("a postpone while the module holds it blocks a Send (409 ask_busy, one call); a refused delivery leaves the draft open", async () => {
+    const t = draftRig();
+    let release!: (r: MessagingAnswerResult) => void;
+    t.results.push(new Promise((r) => (release = r)));
+    const first = t.outcome(
+      t.handlers["asks.postpone"](as(member, t, t.draft.id, "later")),
+    );
+    await settle();
+    expect(t.calls).toHaveLength(1);
+    expect(
+      await quick(
+        t.outcome(t.handlers["asks.reply"](as(member, t, t.draft.id, "Send"))),
+      ),
+    ).toBe("409 ask_busy");
+    expect(t.calls).toHaveLength(1);
+    release({ kind: "deliver", text: "POSTPONED", outcome: "postponed" });
+    await settle();
+    t.held[0].resolve({
+      ok: false,
+      status: 429,
+      code: "usage_cap",
+      message: "capped",
+    });
+    expect(await first).toBe("429 usage_cap");
+    expect(t.closes).toEqual([]);
+    expect(t.store.get(t.draft.id)).not.toBeNull();
+  });
+
+  it("a simplify withdrawal stays 409 messaging_draft: no rewrite is ever pending on a draft; nothing sent or told", async () => {
+    const t = draftRig();
+    expect(
+      await quick(
+        t.outcome(t.handlers["asks.simplifyUndo"](as(member, t, t.draft.id))),
+      ),
+    ).toBe("409 messaging_draft");
     expect([t.delivered, t.calls]).toEqual([[], []]);
     expect(t.store.get(t.draft.id)).not.toBeNull();
   });

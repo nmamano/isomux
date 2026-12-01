@@ -21,12 +21,15 @@ import {
 import type { AskEntry } from "../../shared/types.ts";
 import type { AskStore } from "../asks.ts";
 import type { IdRing } from "../whatsapp/routes-store.ts";
-import type {
-  MessagingAnswerResult,
-  MessagingReplyFailure,
-  MessagingAppReplies,
-  MessagingReplyBody,
-  MessagingReplyResult,
+import {
+  quoteDraft,
+  taggedDraftAnswer,
+  type MessagingAnswerInput,
+  type MessagingAnswerResult,
+  type MessagingReplyFailure,
+  type MessagingAppReplies,
+  type MessagingReplyBody,
+  type MessagingReplyResult,
 } from "../messaging/replies.ts";
 import type { DiscordBotView } from "./inbound.ts";
 import type { DiscordRest, DiscordWriteFailure } from "./rest.ts";
@@ -74,7 +77,7 @@ export interface DiscordReplies extends MessagingAppReplies {
   ): Promise<MessagingReplyResult>;
   answer(
     entry: AskEntry,
-    input: { dismissed: boolean; text: string | undefined },
+    input: MessagingAnswerInput,
   ): Promise<MessagingAnswerResult>;
 }
 
@@ -92,15 +95,10 @@ const noteAfterFirstLine = (text: string) =>
 const outgoing = (route: DiscordRoute, text: string) =>
   route.prefix ? `${route.prefix} ${text}` : text;
 
-// The draft as the member reads it: the text in a code block longer than
-// any run of backticks in it, so the card shows the marks Discord will read.
+// The draft as the member reads it: the text as a quote, which the card
+// draws as plain text in the normal font, with the marks Discord will read.
 function draftPrompt(routeName: string, channelName: string, text: string) {
-  const longest = Math.max(
-    0,
-    ...(text.match(/`+/g) ?? []).map((r) => r.length),
-  );
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `Discord reply to ${JSON.stringify(routeName)}, in #${channelName}:\n\n${fence}\n${text}\n${fence}`;
+  return `Discord reply to ${JSON.stringify(routeName)}, in #${channelName}:\n\n${quoteDraft(text)}`;
 }
 
 // The key in the sent ring that records an ask whose reply went out.
@@ -309,6 +307,9 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       const route = deps.routes.get(userId, draft.routeId);
       const label = JSON.stringify(route?.name ?? "the route");
       const words = input.text?.trim() ?? "";
+
+      const tagged = taggedDraftAnswer("Discord", label, draft.routeId, input);
+      if (tagged) return tagged;
 
       if (input.dismissed || !isSendAnswer(input.text ?? ""))
         return {
