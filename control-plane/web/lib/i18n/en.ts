@@ -172,6 +172,7 @@ export const en = {
   "steps.labelRemoveDns": "Removing your office's address",
   "steps.labelRepointDns": "Updating your office's address",
   "steps.labelPaymentNotice": "Emailing you the deletion date",
+  "steps.labelPaymentReminder": "Emailing you a reminder of the deletion date",
 
   "stepState.waiting": "not started",
   "stepState.active": "in progress",

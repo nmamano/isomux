@@ -50,6 +50,12 @@ export type OperationKind =
    */
   | "payment_notice"
   /**
+   * The one reminder mail, about 3 days before a payment-suspended office is
+   * deleted (payment-notice.ts). Opened by the lifecycle tick's payment arm
+   * after the suspension mail went out; deletion does not wait for it.
+   */
+  | "payment_reminder"
+  /**
    * Re-points the office DNS records at a new provider address. Opened by the
    * asset reconcile when the provider reports a different IPv4 for a live or
    * suspended office (a plan change can move it), never by the chain.
@@ -227,6 +233,12 @@ export const DEADLINES: Record<OperationKind, Deadlines> = {
     absoluteMs: 60 * MINUTE,
     maxRemoteMs: 30_000,
   },
+  // One mail send, like payment_notice. Nothing waits for it.
+  payment_reminder: {
+    inactivityMs: 5 * MINUTE,
+    absoluteMs: 60 * MINUTE,
+    maxRemoteMs: 30_000,
+  },
   // The same Cloudflare mutation as set_dns, with its retry shape.
   repoint_dns: {
     inactivityMs: 5 * MINUTE,
@@ -309,6 +321,7 @@ export function nextKind(
     case "remove_dns":
     case "repoint_dns":
     case "payment_notice":
+    case "payment_reminder":
       return null;
   }
 }

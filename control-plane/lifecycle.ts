@@ -966,6 +966,9 @@ export const PAYMENT_DELETION_HELD = "payment-deletion-held";
 /** Attention key: a payment arrived after the payment deletion started. */
 export const PAYMENT_AFTER_DELETION = "payment-after-deletion";
 
+/** How long before the deletion date the one reminder mail is opened. */
+export const PAYMENT_REMINDER_LEAD_MS = 3 * 24 * 60 * 60 * 1000;
+
 /** The earliest deletion for a box powered off at `poweredOffAt`. */
 export function paymentDeletionAt(poweredOffAt: number): number {
   return Math.max(poweredOffAt, PAYMENT_DELETION_EFFECTIVE_AT) + RETENTION_MS;
@@ -1091,7 +1094,8 @@ const PAID_UP = new Set(["active", "trialing"]);
  *   - 14 days after the mail actually went out (`sentAt`), so a mail that went
  *     out late still gives the customer 14 days.
  * Deletion waits for a mail that went out: we never delete the server of a
- * customer we did not tell.
+ * customer we did not tell. From PAYMENT_REMINDER_LEAD_MS before that date,
+ * it opens one reminder mail; nothing waits for it.
  */
 export function decidePaymentLifecycle(
   inputs: PaymentLifecycleInputs,
@@ -1243,6 +1247,20 @@ export function decidePaymentLifecycle(
   }
   attention.push(clearHeld);
   if (now < promised) {
+    // The one reminder, from 3 days before the date the deletion uses now. A
+    // row in any status blocks it: a skipped or failed reminder is never
+    // reopened, and the deletion does not wait for it.
+    const reminderId = paymentOperationId("payment_reminder", episode);
+    if (
+      now >= promised - PAYMENT_REMINDER_LEAD_MS &&
+      !operations.some((op) => op.id === reminderId)
+    ) {
+      open.push({
+        kind: "payment_reminder",
+        id: reminderId,
+        evidence: { ...stamp, deletesAt: promised },
+      });
+    }
     return {
       open,
       finish: false,
@@ -1280,9 +1298,11 @@ export function decidePaymentLifecycle(
  * paymentDeletionAt. The CASE keeps the jsonb cast off rows that are not
  * dunning stamps.
  * `due`: the mail when it was never opened; the deletion at the latest of the
- * three instants once the mail went out; the held row's raise once the date
+ * three instants once the mail went out; the reminder from 3 days before that
+ * instant until it, once; the held row's raise once the date
  * came with no mail sent, and its clear once that stopped being true.
- * `times`: the next instants the deletion or the held raise fall due.
+ * `times`: the next instants the deletion, the reminder or the held raise
+ * fall due.
  */
 export function paymentScheduleSql(p: {
   now: string;
@@ -1290,9 +1310,11 @@ export function paymentScheduleSql(p: {
   enabled: string;
   effective: string;
   heldKey: string;
+  reminderLead: string;
 }): { cte: string; due: string; times: string } {
   const named = "greatest(p.computed, coalesce(p.deletes_at, p.computed))";
   const deleteAt = `greatest(p.computed, coalesce(p.deletes_at, p.computed), p.sent_at + ${p.retention})`;
+  const remindAt = `${deleteAt} - ${p.reminderLead}`;
   const cte =
     "dunning as (select distinct on (o.instance_id) o.instance_id, " +
     "j.ev ->> 'episode' as episode, j.ev ->> 'subscription' as subscription, " +
@@ -1306,6 +1328,7 @@ export function paymentScheduleSql(p: {
     "n.status as notice_status, (n.ev ->> 'deletesAt')::bigint as deletes_at, " +
     "case when n.status = 'succeeded' then (n.ev ->> 'sentAt')::bigint end as sent_at, " +
     "exists (select 1 from operations c where c.id = 'op-cancel_asset-payment-' || d.episode) as deleting, " +
+    "exists (select 1 from operations m where m.id = 'op-payment_reminder-payment-' || d.episode) as reminded, " +
     "exists (select 1 from attention_reasons r where r.instance_id = d.instance_id " +
     `and r.cleared_at is null and r.source_op_id = ${p.heldKey}) as held_open ` +
     "from dunning d join subscriptions s on s.id = d.subscription and s.instance_id = d.instance_id " +
@@ -1320,6 +1343,7 @@ export function paymentScheduleSql(p: {
   const due =
     "(exists (select 1 from payment p where p.notice_status is null " +
     `or (p.sent_at is not null and not p.deleting and ${p.now} >= ${deleteAt}) ` +
+    `or (p.sent_at is not null and not p.reminded and ${p.now} >= ${remindAt} and ${p.now} < ${deleteAt}) ` +
     `or (p.sent_at is null and not p.held_open and ${p.now} >= ${named})) ` +
     "or exists (select 1 from attention_reasons r where r.cleared_at is null " +
     `and r.source_op_id = ${p.heldKey} and not exists (select 1 from payment p ` +
@@ -1327,6 +1351,8 @@ export function paymentScheduleSql(p: {
   const times =
     `union all select ${deleteAt} from payment p where ${p.enabled} = 1 ` +
     "and p.sent_at is not null and not p.deleting " +
+    `union all select ${remindAt} from payment p where ${p.enabled} = 1 ` +
+    "and p.sent_at is not null and not p.reminded and not p.deleting " +
     `union all select ${named} from payment p where ${p.enabled} = 1 ` +
     "and p.sent_at is null and not p.held_open";
   return { cte, due, times };

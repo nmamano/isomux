@@ -8,14 +8,19 @@
 // through the provisioner's Resend key (welcome-mail.ts), and the handler is
 // registered only when that key is set: without it the operation fails through
 // the no-handler path, attention is raised, and the deletion stays held.
+//
+// The reminder mail (payment_reminder) goes to the same address about 3 days
+// before the deletion, once per suspension. Nothing waits for it.
 
 import { inspect } from "node:util";
 import {
+  decidePaymentLifecycle,
   latestDunningSuspension,
   paymentDeletionAt,
   paymentOperationId,
   RETENTION_MS,
 } from "./lifecycle.ts";
+import { loadPaymentLifecycleInputs } from "./lifecycle-tick.ts";
 import { deadlinesFor } from "./operations.ts";
 import { credentialValues, redactLogText } from "./report.ts";
 import { reservationForInstance } from "./signup.ts";
@@ -208,6 +213,113 @@ export function paymentNoticeHandler(deps: PaymentNoticeDeps): Handler {
         kind: "done",
         // `sentAt` is the instant the deletion counts its last 14 days from.
         // `deletesAt` is the date the mail named, which a late mail moved.
+        evidence: { ...stamp, deletesAt, sent: true, sentAt: ctx.now },
+      };
+    },
+  };
+}
+
+/**
+ * The reminder mail, about 3 days before the deletion. A function of the
+ * office and the date only, like the suspension mail.
+ */
+export function renderPaymentReminder(vars: {
+  officeName: string;
+  officeUrl: string;
+  deletesAt: number;
+}): { subject: string; text: string } {
+  const date = deletionDay(vars.deletesAt);
+  return {
+    subject: `Pay before ${date} to keep your Isomux office`,
+    text:
+      `Hello,\n\n` +
+      `Your Isomux office ${vars.officeName} is still suspended because a ` +
+      `payment failed.\n\n` +
+      `To keep the office, update your card and pay the open invoice before ` +
+      `${date}:\n${vars.officeUrl}\n\n` +
+      `The office then comes back exactly as it was.\n\n` +
+      `On ${date}, we ask the server provider to delete the server. After ` +
+      `that, the data cannot be recovered.\n\n` +
+      `Isomux\n`,
+  };
+}
+
+/**
+ * The one reminder before a payment deletion. It re-decides at SEND time, on
+ * the same read and the same rule as the lifecycle tick (decidePaymentLifecycle
+ * with this row left out): it mails only while that rule would still open this
+ * very row, and names the date it would open it with. So a payment, a resume,
+ * a deletion that started or a date that passed since the row was opened
+ * skips the mail. The id match is also the episode check.
+ */
+export function paymentReminderHandler(deps: PaymentNoticeDeps): Handler {
+  return {
+    kind: "payment_reminder",
+    // Same idempotency as the suspension mail.
+    timeoutIsRetryable: true,
+    async run(ctx: HandlerContext): Promise<HandlerResult> {
+      const stamp = openerStamp(ctx.op.evidence);
+      // No lock: none is held across the mail call. A payment that lands
+      // after this read is the same race as one a minute after the mail.
+      const inputs = await loadPaymentLifecycleInputs(
+        ctx.store,
+        ctx.instance.id,
+        ctx.now,
+        { lock: false },
+      );
+      const decision = inputs
+        ? decidePaymentLifecycle({
+            ...inputs,
+            operations: inputs.operations.filter((op) => op.id !== ctx.op.id),
+          })
+        : null;
+      const item = decision?.open.find((o) => o.id === ctx.op.id);
+      const deletesAt = (item?.evidence as { deletesAt?: unknown } | undefined)
+        ?.deletesAt;
+      if (!inputs || !item || typeof deletesAt !== "number") {
+        const note = decision?.note ?? "no payment suspension to remind about";
+        await ctx.audit("payment_reminder", "succeeded", `skipped: ${note}`);
+        return {
+          kind: "done",
+          evidence: { ...stamp, skipped: "not_due" },
+        };
+      }
+      const account = await ctx.store.sqlGet<{ email: string }>(
+        "select email from accounts a join subscriptions s on s.account_id = a.id " +
+          "where s.id = $1",
+        [inputs.subscription.id],
+      );
+      if (!account) {
+        return {
+          kind: "fatal",
+          reason:
+            "the subscription's account has no row, so no address to mail",
+        };
+      }
+      const reservation = await reservationForInstance(
+        ctx.store,
+        inputs.instance.id,
+      );
+      const mail: PaymentNoticeMail = {
+        to: account.email,
+        ...renderPaymentReminder({
+          officeName: inputs.instance.name,
+          officeUrl: officePageUrl(reservation?.name ?? null),
+          deletesAt,
+        }),
+      };
+      ctx.budget.claim("payment_reminder");
+      await ctx.audit("payment_reminder", "started", "reminder mail");
+      try {
+        await deps.send(mail, ctx.op.id);
+      } catch (err) {
+        await ctx.audit("payment_reminder", "failed", messageOf(err));
+        throw err;
+      }
+      await ctx.audit("payment_reminder", "succeeded", "reminder mail sent");
+      deps.report?.(`payment reminder sent for ${inputs.instance.id}`);
+      return {
+        kind: "done",
         evidence: { ...stamp, deletesAt, sent: true, sentAt: ctx.now },
       };
     },

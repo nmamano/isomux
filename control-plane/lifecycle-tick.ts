@@ -31,6 +31,7 @@ import {
   providerCancelAction,
   type AttentionAction,
   type LifecyclePhase,
+  type PaymentLifecycleInputs,
 } from "./lifecycle.ts";
 import type { InstanceRow, Store } from "./store.ts";
 import type { SubscriptionRow } from "./stripe/billing-store.ts";
@@ -51,6 +52,46 @@ export interface LifecycleTickSummary {
    * resolved something reads differently from one that found nothing. */
   cleared: number;
   phases: Record<string, number>;
+}
+
+/**
+ * What decidePaymentLifecycle reads about one office, or null when no payment
+ * lifecycle can apply (no dunning suspension with a subscription, or the rows
+ * do not agree). The ONE read of these inputs: the lifecycle tick decides on
+ * it, and the payment reminder's sender re-decides on it at send time.
+ *
+ * `lock` takes the subscription row FOR UPDATE and must run inside the
+ * caller's transaction. The operations are re-read after the lock.
+ */
+export async function loadPaymentLifecycleInputs(
+  store: Store,
+  instanceId: string,
+  now: number,
+  opts: { lock: boolean },
+): Promise<PaymentLifecycleInputs | null> {
+  const suspension = latestDunningSuspension(
+    await store.operationsFor(instanceId),
+  );
+  if (!suspension?.subscription) return null;
+  const sub = await store.sqlGet<SubscriptionRow>(
+    `select * from subscriptions where id = $1${opts.lock ? " for update" : ""}`,
+    [suspension.subscription],
+  );
+  if (!sub || sub.instance_id !== instanceId) return null;
+  const instance = await store.getInstance(instanceId);
+  if (!instance) return null;
+  return {
+    instance,
+    asset: await store.assetForInstance(instance.id),
+    operations: await store.operationsFor(instance.id),
+    subscription: {
+      id: sub.id,
+      status: sub.status,
+      endedAt: sub.ended_at,
+      cancellationReason: sub.cancellation_reason,
+    },
+    now,
+  };
 }
 
 /**
@@ -349,35 +390,23 @@ export async function lifecycleTick(
     let committed: Applied | null = null;
     try {
       committed = await store.tx(async () => {
-        const suspension = latestDunningSuspension(
-          await store.operationsFor(scanned.instance_id),
-        );
-        if (!suspension?.subscription) return null;
         // FOR UPDATE, on the row a payment webhook writes first: a payment
         // that lands while this pass decides is serialised against it. Either
         // the webhook commits first and this sees the payment, or this commits
         // first and the webhook's resume sees the deletion (design D1).
-        const sub = await store.sqlGet<SubscriptionRow>(
-          "select * from subscriptions where id = $1 for update",
-          [suspension.subscription],
-        );
-        if (!sub || sub.instance_id !== scanned.instance_id) return null;
-        const instance = await store.getInstance(scanned.instance_id);
-        if (!instance) return null;
-        const decision = decidePaymentLifecycle({
-          instance,
-          asset: await store.assetForInstance(instance.id),
-          // Re-read under the lock.
-          operations: await store.operationsFor(instance.id),
-          subscription: {
-            id: sub.id,
-            status: sub.status,
-            endedAt: sub.ended_at,
-            cancellationReason: sub.cancellation_reason,
-          },
+        const inputs = await loadPaymentLifecycleInputs(
+          store,
+          scanned.instance_id,
           now,
-        });
-        return applyDecision(store, instance, decision, now);
+          { lock: true },
+        );
+        if (!inputs) return null;
+        return applyDecision(
+          store,
+          inputs.instance,
+          decidePaymentLifecycle(inputs),
+          now,
+        );
       });
     } catch (err) {
       summary.failed++;

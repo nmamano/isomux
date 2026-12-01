@@ -24,6 +24,7 @@ import {
   PROMISE_AT_RISK,
   PROMISE_BROKEN,
   RETENTION_MS,
+  type LifecyclePhase,
   type PaymentLifecycleInputs,
 } from "./lifecycle.ts";
 import { resumeOperationId } from "./resume.ts";
@@ -527,5 +528,236 @@ describe("decidePaymentLifecycle: the end", () => {
     });
     expect(raisedKeys(d)).toContain(PROMISE_AT_RISK);
     expectNoDeletion(d);
+  });
+});
+
+// The reminder (task 5f4c2004): one more mail about 3 days before the date.
+// The window is computed from the CURRENT date (the latest of the three
+// instants) on every pass, so it follows a date that moved later. The lead is
+// written out here, not imported: 3 days is the task's number.
+describe("decidePaymentLifecycle: one reminder, 3 days before the date", () => {
+  const LEAD = 3 * DAY;
+  const sentAt = P + 60_000;
+  const due = sentAt + RETENTION_MS;
+  const told = [
+    powerOff(EP, P),
+    notice(EP, { deletesAt: P + RETENTION_MS, sentAt }),
+  ];
+  const REMINDER = paymentOperationId("payment_reminder", EP);
+
+  function reminder(
+    episode: string,
+    status: OperationRow["status"] = "pending",
+  ): OperationRow {
+    return op({
+      id: paymentOperationId("payment_reminder", episode),
+      kind: "payment_reminder" as OperationRow["kind"],
+      status,
+      evidence: JSON.stringify({
+        reason: PAYMENT_LIFECYCLE_REASON,
+        subscription: "sub_1",
+        episode,
+      }),
+    });
+  }
+
+  const reminders = (d: {
+    open: { kind: string; id: string; evidence: Record<string, unknown> }[];
+  }) => d.open.filter((o) => o.kind === "payment_reminder");
+
+  test("opens exactly in [date - 3 days, date), with this episode's id and the date it names", () => {
+    expect(
+      reminders(decide({ operations: told, now: due - LEAD - 1 })),
+    ).toEqual([]);
+    for (const now of [due - LEAD, due - DAY, due - 1]) {
+      const d = decide({ operations: told, now });
+      const opened = reminders(d);
+      expect(opened.length).toBe(1);
+      expect(opened[0]!.id).toBe(REMINDER);
+      expect(opened[0]!.evidence).toMatchObject({
+        reason: PAYMENT_LIFECYCLE_REASON,
+        subscription: "sub_1",
+        episode: EP,
+        deletesAt: due,
+      });
+      expect(d.phase).toBe("suspended");
+      expectNoDeletion(d);
+    }
+    // At the date the deletion owns the pass; the reminder is not opened.
+    const at = decide({ operations: told, now: due });
+    expectDeletion(at);
+    expect(reminders(at)).toEqual([]);
+  });
+
+  test("never before the suspension mail went out", () => {
+    // Inside the window of the computed date, so only the missing send
+    // instant keeps the reminder shut.
+    const now = P + RETENTION_MS - DAY;
+    const unsent: [string, OperationRow[]][] = [
+      ["no mail row", [powerOff(EP, P)]],
+      ...(["pending", "running", "ambiguous", "failed"] as const).map(
+        (status): [string, OperationRow[]] => [
+          status,
+          [
+            powerOff(EP, P),
+            notice(EP, { status, deletesAt: P + RETENTION_MS }),
+          ],
+        ],
+      ),
+      // The handler skipped it (the customer paid then): succeeded, no sentAt.
+      [
+        "skipped",
+        [powerOff(EP, P), notice(EP, { deletesAt: P + RETENTION_MS })],
+      ],
+    ];
+    for (const [label, operations] of unsent) {
+      const d = decide({ operations, now });
+      expect({ label, phase: d.phase }).toEqual({ label, phase: "suspended" });
+      expect({ label, reminders: reminders(d) }).toEqual({
+        label,
+        reminders: [],
+      });
+    }
+    // The enabling condition: the same instant with the mail sent opens it.
+    expect(
+      reminders(
+        decide({
+          operations: [
+            powerOff(EP, P),
+            notice(EP, { deletesAt: P + RETENTION_MS, sentAt: P + 60_000 }),
+          ],
+          now,
+        }),
+      ).length,
+    ).toBe(1);
+  });
+
+  test("once per suspension: a reminder row in any state is never opened again", () => {
+    // The enabling condition: without the row, this instant opens it.
+    expect(reminders(decide({ operations: told, now: due - DAY })).length).toBe(
+      1,
+    );
+    for (const status of [
+      "pending",
+      "running",
+      "ambiguous",
+      "succeeded",
+      "failed",
+    ] as const) {
+      const d = decide({
+        operations: [...told, reminder(EP, status)],
+        now: due - DAY,
+      });
+      expect({ status, reminders: reminders(d) }).toEqual({
+        status,
+        reminders: [],
+      });
+      expect(d.phase).toBe("suspended");
+    }
+  });
+
+  test("a reminder of an older, resumed episode does not stand in for the newer one", () => {
+    const EP2 = "dun-evt_10";
+    const P2 = P + 40 * DAY;
+    const sent2 = P2 + 60_000;
+    const due2 = sent2 + RETENTION_MS;
+    const operations = [
+      ...told,
+      reminder(EP, "succeeded"),
+      powerOn(EP, P + 13 * DAY),
+      powerOff(EP2, P2),
+      notice(EP2, { deletesAt: P2 + RETENTION_MS, sentAt: sent2 }),
+    ];
+    const opened = reminders(decide({ operations, now: due2 - DAY }));
+    expect(opened.map((o) => o.id)).toEqual([
+      paymentOperationId("payment_reminder", EP2),
+    ]);
+    expect(opened[0]!.evidence.deletesAt).toBe(due2);
+  });
+
+  test("follows a date that moved later: a late mail, or a later named date", () => {
+    // A mail sent on day 13: the date is 14 days after it, not after the
+    // power-off, and the reminder waits for that date's window.
+    const late = P + 13 * DAY;
+    const lateOps = [
+      powerOff(EP, P),
+      notice(EP, { deletesAt: P + RETENTION_MS, sentAt: late }),
+    ];
+    const lateDue = late + RETENTION_MS;
+    // Inside the window of the power-off's date, outside the real one.
+    expect(
+      reminders(decide({ operations: lateOps, now: P + RETENTION_MS - DAY })),
+    ).toEqual([]);
+    expect(
+      reminders(decide({ operations: lateOps, now: lateDue - LEAD - 1 })),
+    ).toEqual([]);
+    const atLate = reminders(
+      decide({ operations: lateOps, now: lateDue - LEAD }),
+    );
+    expect(atLate.length).toBe(1);
+    expect(atLate[0]!.evidence.deletesAt).toBe(lateDue);
+
+    // The mail named a later date than either computed one.
+    const named = P + 30 * DAY;
+    const namedOps = [
+      powerOff(EP, P),
+      notice(EP, { deletesAt: named, sentAt }),
+    ];
+    expect(reminders(decide({ operations: namedOps, now: due - DAY }))).toEqual(
+      [],
+    );
+    expect(
+      reminders(decide({ operations: namedOps, now: named - LEAD - 1 })),
+    ).toEqual([]);
+    const atNamed = reminders(
+      decide({ operations: namedOps, now: named - LEAD }),
+    );
+    expect(atNamed.length).toBe(1);
+    expect(atNamed[0]!.evidence.deletesAt).toBe(named);
+  });
+
+  test("never for an office that is no longer the payment lifecycle's to delete", () => {
+    const now = due - DAY;
+    const cases: [
+      string,
+      Partial<Omit<PaymentLifecycleInputs, "now">>,
+      LifecyclePhase,
+    ][] = [
+      [
+        "resumed",
+        { operations: [...told, powerOn(EP, P + 3 * DAY)] },
+        "serving",
+      ],
+      ["paid up", { subscription: { ...UNPAID, status: "active" } }, "serving"],
+      [
+        "trialing",
+        { subscription: { ...UNPAID, status: "trialing" } },
+        "serving",
+      ],
+      ["not suspended", { instance: instance("live") }, "serving"],
+      [
+        "customer cancellation",
+        {
+          subscription: {
+            ...UNPAID,
+            status: "canceled",
+            endedAt: P,
+            cancellationReason: CUSTOMER_CANCELLATION_REASON,
+          },
+        },
+        "serving",
+      ],
+      ["asset gone", { asset: asset({ asset_state: "absent" }) }, "ended"],
+    ];
+    for (const [label, over, phase] of cases) {
+      const d = decide({ operations: told, ...over, now });
+      expect({ label, phase: d.phase }).toEqual({ label, phase });
+      expect({ label, reminders: reminders(d) }).toEqual({
+        label,
+        reminders: [],
+      });
+    }
+    // The enabling condition: the same instant with none of these opens it.
+    expect(reminders(decide({ operations: told, now })).length).toBe(1);
   });
 });

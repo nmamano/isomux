@@ -547,7 +547,7 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
   {
     table: "subscriptions",
     verb: "select",
-    via: "lifecycle-tick.ts cancelledSubscriptions and the transactional subscription re-read (FOR UPDATE in the payment arm); payment-notice.ts paymentNoticeHandler re-reads the subscription before it mails; certificate-credentials.ts liveWithSubscription, from the certificate-contact watch",
+    via: "lifecycle-tick.ts cancelledSubscriptions and the transactional subscription re-read (FOR UPDATE in the payment arm); payment-notice.ts paymentNoticeHandler re-reads the subscription before it mails, and paymentReminderHandler re-reads it through lifecycle-tick.ts loadPaymentLifecycleInputs (no lock); certificate-credentials.ts liveWithSubscription, from the certificate-contact watch",
   },
   {
     table: "subscriptions",
@@ -564,7 +564,7 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
   {
     table: "accounts",
     verb: "select",
-    via: "stripe/reconcile.ts ensureRow reads the account named by fetched Stripe metadata through getAccount, and stripe/billing-store.ts ensureAccount reads by email when that id does not exist; payment-notice.ts paymentNoticeHandler reads the address it mails",
+    via: "stripe/reconcile.ts ensureRow reads the account named by fetched Stripe metadata through getAccount, and stripe/billing-store.ts ensureAccount reads by email when that id does not exist; payment-notice.ts paymentNoticeHandler and paymentReminderHandler read the address they mail",
   },
   {
     table: "accounts",
@@ -735,8 +735,8 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
       "mint-seam.ts fetchInvite -> signup.ts instanceOwnedBy -> " +
       "signup.ts reservationForInstance; the same read the 2026-08-12 " +
       "probe (deploy/probe.ts main) was refused; payment-notice.ts " +
-      "paymentNoticeHandler -> signup.ts reservationForInstance (the office " +
-      "page the mail links)",
+      "paymentNoticeHandler and paymentReminderHandler -> signup.ts " +
+      "reservationForInstance (the office page the mail links)",
   },
   {
     table: "name_reservations",
@@ -1465,9 +1465,15 @@ export const AUDITED_STRIPE_HANDLER_KINDS = ["expire_checkout"] as const;
  * 2026-11-10 (task 6eb1e7d6): `payment_notice` reads instances, subscriptions
  * and accounts (the address) and writes its own operation row and audit rows,
  * a subset of what the matrix already grants for the welcome series and the
- * webhook path. Its mail is not a database verb.
+ * webhook path. Its mail is not a database verb. 2026-12-01 (task 5f4c2004):
+ * `payment_reminder` reads the same tables plus the operations and provider
+ * assets the lifecycle tick's payment arm reads (loadPaymentLifecycleInputs),
+ * and writes its own operation row and audit rows.
  */
-export const AUDITED_MAIL_HANDLER_KINDS = ["payment_notice"] as const;
+export const AUDITED_MAIL_HANDLER_KINDS = [
+  "payment_notice",
+  "payment_reminder",
+] as const;
 
 /**
  * EVERYTHING `cmdRun` CALLS that is not a handler, as the names in its body.
