@@ -13,6 +13,7 @@
 
 import { useSyncExternalStore } from "react";
 import { apiFetch, ApiError } from "../api.ts";
+import { verifyLink } from "../ws.ts";
 import type {
   Attachment,
   QueuedMessage,
@@ -204,7 +205,15 @@ function request(attempt: OutboxAttempt): Promise<unknown> {
 
 function post(attempt: OutboxAttempt) {
   request(attempt).then(
-    () => remove(attempt.id),
+    () => {
+      // The server took it, but its echo on the socket has not come (the
+      // echo usually lands first and drops the attempt): the socket may be
+      // dead while it looks open, so check it now instead of at the next
+      // heartbeat. Read before remove().
+      const echoMissing = attempts.some((a) => a.id === attempt.id);
+      remove(attempt.id);
+      if (echoMissing) verifyLink({ keepConnecting: true });
+    },
     (err: unknown) => {
       // A discarded or edited attempt is gone; nothing to mark.
       if (!attempts.some((a) => a.id === attempt.id)) return;

@@ -6,6 +6,7 @@ const { act, render } = await import("@testing-library/react");
 const { createElement } = await import("react");
 const { StoreProvider, useAppState } = await import("./store.tsx");
 const { setApiShim } = await import("./api.ts");
+const outbox = await import("./log-view/outbox.ts");
 const { TASKS_SUMMARY_WS_PARAM, TASKS_SUMMARY_WS_VALUE } =
   await import("../shared/task-board.ts");
 
@@ -14,7 +15,9 @@ const { TASKS_SUMMARY_WS_PARAM, TASKS_SUMMARY_WS_VALUE } =
 // grace counts as proof the link is alive (task adeb1267).
 // A fake socket starts in CONNECTING, as a real one does; open() moves it to
 // OPEN and fires onopen.
-function withFakeSocket(run: (sockets: FakeSocket[]) => void) {
+function withFakeSocket(
+  run: (sockets: FakeSocket[]) => void | Promise<void>,
+): void | Promise<void> {
   const original = globalThis.WebSocket;
   const sockets: FakeSocket[] = [];
   class Fake {
@@ -46,13 +49,20 @@ function withFakeSocket(run: (sockets: FakeSocket[]) => void) {
   globalThis.WebSocket = Fake as unknown as typeof WebSocket;
   ws.setShim(null);
   jest.useFakeTimers();
-  try {
-    run(sockets);
-  } finally {
+  const restore = () => {
     jest.useRealTimers();
     ws.setShim(() => {});
     globalThis.WebSocket = original;
+  };
+  let result: void | Promise<void>;
+  try {
+    result = run(sockets);
+  } catch (err) {
+    restore();
+    throw err;
   }
+  if (result instanceof Promise) return result.finally(restore);
+  restore();
 }
 type FakeSocket = {
   url: string;
@@ -419,4 +429,182 @@ it("a disconnect for a replaced handler leaves the newer one connected", () => {
     jest.advanceTimersByTime(2_000);
     expect(sockets).toHaveLength(3);
   });
+});
+
+// Phone freeze (task 203cceda): a socket can leave OPEN or CONNECTING with no
+// event at all (iOS WebKit). The heartbeat tick and the CONNECTING timeout
+// replace a socket in any state but OPEN.
+for (const [label, state] of [
+  ["CLOSING", 2],
+  ["CLOSED", 3],
+] as const) {
+  it(`the heartbeat replaces an opened socket that went ${label} with no close event`, () => {
+    withFakeSocket((sockets) => {
+      ws.connect(() => {});
+      open(sockets[0]);
+      sockets[0].readyState = state;
+      jest.advanceTimersByTime(24_000);
+      // Enabling condition: nothing replaced it before the tick.
+      expect(sockets).toHaveLength(1);
+      jest.advanceTimersByTime(1_000);
+      expect(sockets).toHaveLength(2);
+    });
+  });
+
+  it(`the CONNECTING timeout replaces a socket that went ${label} with no event`, () => {
+    withFakeSocket((sockets) => {
+      ws.connect(() => {});
+      jest.advanceTimersByTime(1_000);
+      sockets[0].readyState = state;
+      jest.advanceTimersByTime(6_000);
+      expect(sockets).toHaveLength(1);
+      jest.advanceTimersByTime(1_000);
+      expect(sockets).toHaveLength(2);
+    });
+  });
+}
+
+// A member send goes over HTTP, and the chat shows it only when the socket
+// echoes it. An HTTP success with no echo yet verifies the link: a ping, and a
+// new socket when no frame answers in the grace.
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+
+async function sendWithAnswer(echoFirst = false) {
+  let answer!: () => void;
+  setApiShim(
+    () => new Promise<unknown>((resolve) => (answer = () => resolve({}))),
+  );
+  const attempt = outbox.sendAttempt({ agentId: "a1", text: "hello" });
+  // Enabling condition: the attempt went out and waits for its answer.
+  expect(attempt).not.toBeNull();
+  expect(outbox.outboxFor("a1").map((a) => a.id)).toEqual([attempt!.id]);
+  if (echoFirst) outbox.acknowledgeAttempts([attempt!.id]);
+  answer();
+  await flush();
+  expect(outbox.outboxFor("a1")).toEqual([]);
+}
+
+it("a send the server accepted with no echo yet pings the socket and replaces it when nothing answers", async () => {
+  outbox._resetOutboxForTests();
+  try {
+    await withFakeSocket(async (sockets) => {
+      ws.connect(() => {});
+      open(sockets[0]);
+      await sendWithAnswer();
+      expect(pings(sockets[0])).toBe(1);
+      jest.advanceTimersByTime(2_900);
+      expect(sockets).toHaveLength(1);
+      jest.advanceTimersByTime(200);
+      expect(sockets).toHaveLength(2);
+    });
+  } finally {
+    setApiShim(null);
+  }
+});
+
+it("a send with no echo keeps the socket when a frame answers the ping", async () => {
+  outbox._resetOutboxForTests();
+  try {
+    await withFakeSocket(async (sockets) => {
+      ws.connect(() => {});
+      open(sockets[0]);
+      await sendWithAnswer();
+      expect(pings(sockets[0])).toBe(1);
+      jest.advanceTimersByTime(2_000);
+      sockets[0].onmessage?.({ data: JSON.stringify({ type: "pong" }) });
+      jest.advanceTimersByTime(10_000);
+      expect(sockets).toHaveLength(1);
+    });
+  } finally {
+    setApiShim(null);
+  }
+});
+
+it("a send whose echo came before the answer does not ping", async () => {
+  outbox._resetOutboxForTests();
+  try {
+    await withFakeSocket(async (sockets) => {
+      ws.connect(() => {});
+      open(sockets[0]);
+      await sendWithAnswer(true);
+      expect(pings(sockets[0])).toBe(0);
+      jest.advanceTimersByTime(10_000);
+      expect(sockets).toHaveLength(1);
+    });
+  } finally {
+    setApiShim(null);
+  }
+});
+
+// A member whose message vanished sends again at once. The second check must
+// not move the first one's deadline.
+it("a second send in the grace keeps the first deadline", async () => {
+  outbox._resetOutboxForTests();
+  try {
+    await withFakeSocket(async (sockets) => {
+      ws.connect(() => {});
+      open(sockets[0]);
+      await sendWithAnswer();
+      jest.advanceTimersByTime(2_000);
+      await sendWithAnswer();
+      // Enabling condition: the second send verified the link too.
+      expect(pings(sockets[0])).toBe(2);
+      jest.advanceTimersByTime(1_100);
+      expect(sockets).toHaveLength(2);
+    });
+  } finally {
+    setApiShim(null);
+  }
+});
+
+// The demo and the App DOM tests run on the shim: there is no link to verify,
+// and a reconnect there would hydrate the office again.
+it("under the shim a send with no echo does not connect again", async () => {
+  outbox._resetOutboxForTests();
+  let connects = 0;
+  const commands: string[] = [];
+  ws.setShim(
+    (cmd) => commands.push(cmd.type),
+    () => connects++,
+  );
+  jest.useFakeTimers();
+  try {
+    ws.connect(() => {});
+    jest.advanceTimersByTime(1);
+    // Enabling condition: the shim's connect ran once.
+    expect(connects).toBe(1);
+    await sendWithAnswer();
+    jest.advanceTimersByTime(10_000);
+    expect(connects).toBe(1);
+    expect(commands).not.toContain("ping");
+  } finally {
+    jest.useRealTimers();
+    ws.setShim(() => {});
+    setApiShim(null);
+  }
+});
+
+// A send answered while a replacement socket is still connecting: that socket
+// is the reconnect the check would start, so the check leaves it to finish.
+it("a send with no echo leaves a replacement socket that is still connecting", async () => {
+  outbox._resetOutboxForTests();
+  try {
+    await withFakeSocket(async (sockets) => {
+      ws.connect(() => {});
+      open(sockets[0]);
+      goOnline();
+      jest.advanceTimersByTime(3_000);
+      // Enabling condition: the dead socket was replaced, and the new one has
+      // not opened yet.
+      expect(sockets).toHaveLength(2);
+      expect(sockets[1].readyState).toBe(0);
+      await sendWithAnswer();
+      expect(sockets).toHaveLength(2);
+      expect(sockets[1].closed).toBe(false);
+    });
+  } finally {
+    setApiShim(null);
+  }
 });

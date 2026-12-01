@@ -37,8 +37,8 @@ const HEARTBEAT_INTERVAL_MS = 25_000;
 const PONG_GRACE_MS = 5_000;
 
 // A socket opened while the network is down can stay in CONNECTING long after
-// the network returns (iOS retries the TCP handshake for over a minute). Past
-// this, replace it with a fresh socket.
+// the network returns (iOS retries the TCP handshake for over a minute), or
+// close with no open or close event. Past this, replace it with a fresh socket.
 const CONNECT_TIMEOUT_MS = 8_000;
 
 // Shim: when set, bypasses real WebSocket entirely
@@ -98,7 +98,14 @@ function clearHeartbeat() {
 function startHeartbeat() {
   clearHeartbeat();
   heartbeatTimer = setInterval(() => {
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (!socket) return;
+    // The heartbeat runs only after onopen, and onclose stops it: a socket
+    // that is not open here closed without its close event (iOS can leave
+    // one CLOSING or CLOSED with no event). Replace it.
+    if (socket.readyState !== WebSocket.OPEN) {
+      forceReconnect();
+      return;
+    }
     try {
       socket.send(JSON.stringify({ type: "ping" }));
     } catch {
@@ -124,18 +131,27 @@ function forceReconnect() {
 
 function onVisible() {
   if (document.visibilityState !== "visible") return;
-  checkLink();
+  verifyLink();
 }
 
 // The 'online' event only triggers a check; the banner stays driven by the
 // socket alone. An open socket gets a ping instead of a teardown, because a new
 // socket replays the whole office state.
 function onOnline() {
-  checkLink();
+  verifyLink();
 }
 
-function checkLink() {
-  if (!handler) return;
+// Verify the link: ping an open socket (reconnect when no frame comes within the
+// grace), and replace a socket that is not open. Also called by the member-send
+// outbox when the server accepted a send whose echo has not arrived, with
+// keepConnecting: a socket in its handshake already is the reconnect (its own
+// timeout covers it, and its full_state shows the message), while 'online'
+// replaces one at once (task 0690be6d).
+export function verifyLink(opts: { keepConnecting?: boolean } = {}): void {
+  // The shim has no link to verify (the demo, the DOM tests).
+  if (shimHandler || !handler) return;
+  if (opts.keepConnecting && socket?.readyState === WebSocket.CONNECTING)
+    return;
   // Socket already gone → reconnect without waiting for the 2s backoff.
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     connect(handler, connHandler ?? undefined);
@@ -148,7 +164,9 @@ function checkLink() {
     connect(handler, connHandler ?? undefined);
     return;
   }
-  clearPongTimer();
+  // A grace already running keeps its deadline: a member who sends again
+  // while a dead socket is checked must not push the reconnect back.
+  if (pongTimer !== null) return;
   pongTimer = setTimeout(() => {
     pongTimer = null;
     if (handler) connect(handler, connHandler ?? undefined);
@@ -181,7 +199,7 @@ export function connect(onMessage: MessageHandler, onConn?: ConnHandler) {
   const myGen = ++socketGen;
   if (socket) {
     // Every replacement reports the link down, whatever started it (onclose
-    // backoff, heartbeat, checkLink, CONNECTING timeout). The store stays
+    // backoff, heartbeat, verifyLink, connect timeout). The store stays
     // offline until the new socket's full_state, so the banner shows.
     connHandler?.(false);
     try {
@@ -202,7 +220,9 @@ export function connect(onMessage: MessageHandler, onConn?: ConnHandler) {
   let unacked = 0;
   connectTimer = setTimeout(() => {
     connectTimer = null;
-    if (myGen !== socketGen || ws.readyState !== WebSocket.CONNECTING) return;
+    // Not open by now: still CONNECTING, or closed with no open or close
+    // event (onopen clears this timer, and onclose does too).
+    if (myGen !== socketGen || ws.readyState === WebSocket.OPEN) return;
     connect(onMessage, connHandler ?? undefined);
   }, CONNECT_TIMEOUT_MS);
   ws.onopen = () => {
