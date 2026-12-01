@@ -213,6 +213,10 @@ row is missing, or the row has no date), it is never retried:
 3. The mail names a deletion date at least 14 days after it goes out, and the
    deletion waits for that date. Both rows clear when the mail is sent.
 
+About 3 days before the date, a `payment_reminder` operation sends one
+reminder. The deletion does not wait for it, and a failed reminder is not
+sent again: fix its cause for the next office and resolve its row.
+
 ## Change a card
 
 The customer changes the card and pays an open invoice in Stripe's customer

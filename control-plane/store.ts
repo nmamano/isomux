@@ -51,6 +51,7 @@ import {
   PAYING_SQL,
   PAYMENT_DELETION_EFFECTIVE_AT,
   PAYMENT_DELETION_HELD,
+  PAYMENT_REMINDER_LEAD_MS,
   paymentScheduleSql,
   PROVIDER_CANCEL_REASON_PARTS,
 } from "./lifecycle.ts";
@@ -2255,6 +2256,7 @@ export class Store {
       enabled: "$10",
       effective: "$20",
       heldKey: "$21",
+      reminderLead: "$22",
     });
     const row = await this.sqlGet<{
       tick_due: number;
@@ -2416,6 +2418,7 @@ export class Store {
         PROVIDER_CANCEL_REASON_PARTS.after,
         PAYMENT_DELETION_EFFECTIVE_AT,
         PAYMENT_DELETION_HELD,
+        PAYMENT_REMINDER_LEAD_MS,
       ],
     );
     if (!row) throw new Error("the work schedule query returned no row");

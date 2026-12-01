@@ -45,6 +45,9 @@ const NAMED = P + RETENTION_MS;
 const DUE = SENT + RETENTION_MS;
 
 const NOTICE = paymentOperationId("payment_notice", EP);
+const REMINDER = paymentOperationId("payment_reminder", EP);
+/** The reminder's instant: 3 days before the date (task 5f4c2004). */
+const REMIND_AT = DUE - 3 * DAY;
 const CANCEL = paymentOperationId("cancel_asset", EP);
 const DNS = paymentOperationId("remove_dns", EP);
 
@@ -347,7 +350,32 @@ describe("the work schedule wakes the payment arm and then goes idle", () => {
     const between = await schedule(store, c.now());
     expect(between.tickDue).toBe(false);
     expect(between.cadenceDue).toBe(false);
-    expect(between.nextDueAt).toBe(DUE);
+    // The next work is the reminder, 3 days before the date (task 5f4c2004).
+    expect(between.nextDueAt).toBe(REMIND_AT);
+
+    expect((await schedule(store, REMIND_AT - 1)).cadenceDue).toBe(false);
+    expect((await schedule(store, REMIND_AT)).cadenceDue).toBe(true);
+    c.set(REMIND_AT);
+    await lifecycleTick(store, c.now());
+    const reminder = (await store.getOperation(REMINDER))!;
+    expect(reminder.kind).toBe("payment_reminder");
+    expect(JSON.parse(reminder.evidence)).toMatchObject({
+      reason: PAYMENT_LIFECYCLE_REASON,
+      episode: EP,
+      deletesAt: DUE,
+    });
+    await succeed(store, REMINDER, {
+      reason: PAYMENT_LIFECYCLE_REASON,
+      episode: EP,
+      deletesAt: DUE,
+      sent: true,
+      sentAt: REMIND_AT,
+    });
+    // Once the row exists the pass has nothing to do until the date.
+    const reminded = await schedule(store, REMIND_AT + 1);
+    expect(reminded.tickDue).toBe(false);
+    expect(reminded.cadenceDue).toBe(false);
+    expect(reminded.nextDueAt).toBe(DUE);
 
     expect((await schedule(store, DUE - 1)).cadenceDue).toBe(false);
     expect((await schedule(store, DUE)).cadenceDue).toBe(true);
@@ -364,6 +392,92 @@ describe("the work schedule wakes the payment arm and then goes idle", () => {
     });
     // The provider schedules the cancel at its term end; nothing to do until
     // it reports the asset gone.
+    await setAssetState(store, "cancel_scheduled");
+    expect((await schedule(store, DUE + DAY)).cadenceDue).toBe(false);
+  });
+
+  test("a reminder that failed is never reopened, and the deletion does not wait for it", async () => {
+    const c = clock(REMIND_AT + DAY);
+    const store = await openTestStore(c.now);
+    await seed(store);
+    await put(
+      store,
+      NOTICE,
+      "payment_notice",
+      "succeeded",
+      noticeEvidence(SENT),
+    );
+    // The enabling condition: without the row, this instant is due.
+    expect((await schedule(store, c.now())).cadenceDue).toBe(true);
+    await put(store, REMINDER, "payment_reminder", "failed", {
+      reason: PAYMENT_LIFECYCLE_REASON,
+      subscription: "sub_1",
+      episode: EP,
+      deletesAt: DUE,
+    });
+    const idle = await schedule(store, c.now());
+    expect(idle.cadenceDue).toBe(false);
+    expect(idle.nextDueAt).toBe(DUE);
+    expect((await lifecycleTick(store, c.now())).opened).toBe(0);
+    expect((await store.getOperation(REMINDER))?.status).toBe("failed");
+
+    c.set(DUE);
+    expect((await schedule(store, c.now())).cadenceDue).toBe(true);
+    await lifecycleTick(store, c.now());
+    expect((await store.getOperation(CANCEL))?.kind).toBe("cancel_asset");
+    expect((await store.getOperation(DNS))?.kind).toBe("remove_dns");
+  });
+
+  test("a pass that starts inside the window still sends the reminder, once", async () => {
+    // A provisioner that was down until a day before the date: no floor.
+    const c = clock(DUE - DAY);
+    const store = await openTestStore(c.now);
+    await seed(store);
+    await put(
+      store,
+      NOTICE,
+      "payment_notice",
+      "succeeded",
+      noticeEvidence(SENT),
+    );
+    expect((await schedule(store, c.now())).cadenceDue).toBe(true);
+    const first = await lifecycleTick(store, c.now());
+    expect(first.failed).toBe(0);
+    expect(await opIds(store)).toEqual(
+      [NOTICE, REMINDER, suspensionOperationId(EP)].sort(),
+    );
+    expect(await auditActions(store)).toContain(
+      `lifecycle_payment_reminder:${REMINDER}`,
+    );
+    expect((await lifecycleTick(store, c.now())).opened).toBe(0);
+    expect((await schedule(store, c.now())).cadenceDue).toBe(false);
+  });
+
+  test("a pass that first runs at the date deletes with no reminder, and the schedule goes idle", async () => {
+    // The provisioner was down through the whole window: no reminder row ever
+    // exists, and past the date no reminder is due, so nothing keeps waking.
+    const c = clock(DUE);
+    const store = await openTestStore(c.now);
+    await seed(store);
+    await put(
+      store,
+      NOTICE,
+      "payment_notice",
+      "succeeded",
+      noticeEvidence(SENT),
+    );
+    expect((await schedule(store, c.now())).cadenceDue).toBe(true);
+    await lifecycleTick(store, c.now());
+    expect((await store.getOperation(CANCEL))?.kind).toBe("cancel_asset");
+    expect(await store.getOperation(REMINDER)).toBeNull();
+    await succeed(store, CANCEL, {
+      reason: PAYMENT_LIFECYCLE_REASON,
+      episode: EP,
+    });
+    await succeed(store, DNS, {
+      reason: PAYMENT_LIFECYCLE_REASON,
+      episode: EP,
+    });
     await setAssetState(store, "cancel_scheduled");
     expect((await schedule(store, DUE + DAY)).cadenceDue).toBe(false);
   });

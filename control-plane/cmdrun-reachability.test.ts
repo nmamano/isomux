@@ -132,6 +132,7 @@ describe("the audited roster is the roster the loop is built from", () => {
       mail: { send: async () => {} },
     }).map((handler) => handler.kind);
     expect(base).not.toContain("payment_notice");
+    expect(withMail).toContain("payment_reminder");
     expect(withMail.filter((kind) => !base.includes(kind))).toEqual([
       ...AUDITED_MAIL_HANDLER_KINDS,
     ]);

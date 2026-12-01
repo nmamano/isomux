@@ -3205,7 +3205,14 @@ stamped `reason: "payment"` and their ids derive from the episode
    never reopened on its own; `attention --resend-payment-notice` requeues it
    (support runbook, "A payment deletion is held"). A mail that goes out late
    names the next whole UTC day at least 14 days away, and records it.
-4. At the date it opens `cancel_asset` and `remove_dns`; provider truth then
+4. From 3 days before the date (`PAYMENT_REMINDER_LEAD_MS`), once the
+   mail went out, it opens `payment_reminder`: one reminder to the same
+   address, once per episode (a row in any status blocks a second). At send
+   time the handler re-reads the inputs (`loadPaymentLifecycleInputs`, no
+   lock) and re-runs `decidePaymentLifecycle` without its own row: it mails
+   only while that rule still opens this row, so a payment, a resume or a
+   passed date skips it. The deletion does not wait for it.
+5. At the date it opens `cancel_asset` and `remove_dns`; provider truth then
    records the data end, as for a cancellation.
 
 The arm re-reads the subscription `FOR UPDATE`, the row a payment webhook

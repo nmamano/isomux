@@ -167,6 +167,8 @@ export const ca: Catalog = {
   "steps.labelRemoveDns": "Retirant l'adreça de la teva oficina",
   "steps.labelRepointDns": "Actualitzant l'adreça de la teva oficina",
   "steps.labelPaymentNotice": "Enviant-te per correu la data d'eliminació",
+  "steps.labelPaymentReminder":
+    "Enviant-te per correu un recordatori de la data d'eliminació",
 
   "stepState.waiting": "sense començar",
   "stepState.active": "en curs",
