@@ -191,6 +191,9 @@ function FileChip({
           textDecoration: "none",
           cursor: "pointer",
           maxWidth: "100%",
+          // Without it a long name keeps the link at its full width and
+          // pushes the download button out of the chip.
+          minWidth: 0,
         }}
       >
         <span
