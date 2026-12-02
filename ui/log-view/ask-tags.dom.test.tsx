@@ -557,10 +557,9 @@ it("on the Inbox, an ask with no agent has only its Dismiss button", async () =>
 });
 
 // Task 0962b9d2: a reply draft to a messaging contact takes the three tags.
-// Task 77a09890: with the same suggestions as any other ask, per tag. The
-// server closes the draft on a rewrite (the agent drafts again as a new
+// The server closes the draft on a rewrite (the agent drafts again as a new
 // ask), so the card goes.
-it("on the Inbox, a reply draft to a messaging contact has the three tags, each with the suggestions of any other ask, and its card goes once a rewrite is sent", async () => {
+it("on the Inbox, a reply draft to a messaging contact has the three tags, and its card goes once a rewrite is sent", async () => {
   const draft = (id: string, ageMin: number) =>
     ({
       ...inbox.ask(id, "a1", ageMin),
@@ -573,16 +572,10 @@ it("on the Inbox, a reply draft to a messaging contact has the three tags, each 
   ]);
   const root = view.container;
   expect(tags(root, "draft")).toEqual(["dismiss", "postpone", "rewrite"]);
-  // Per tag, the draft's suggestions are the plain ask's, and the plain ask
-  // has more than one, so the match is not between two cut lists.
-  for (const tag of ["postpone", "rewrite"]) {
-    await click(tagButton(root, "draft", tag));
-    await click(tagButton(root, "plain", tag));
-    const plain = suggestions(root, "plain");
-    expect(plain.length).toBeGreaterThan(1);
-    expect(suggestions(root, "draft")).toEqual(plain);
-  }
-  // A plain ask's hint says Rewrite keeps the ask open; a draft closes.
+  // With Rewrite on, a plain ask's hint says it keeps the ask open; a draft
+  // closes, so it has none.
+  await click(tagButton(root, "draft", "rewrite"));
+  await click(tagButton(root, "plain", "rewrite"));
   expect(
     card(root, "draft").querySelectorAll("[data-ask-rewrite-hint]").length,
   ).toBe(0);
@@ -600,6 +593,70 @@ it("on the Inbox, a reply draft to a messaging contact has the three tags, each 
   );
   // No push removed it: a plain ask on the same page is still there.
   expect(root.querySelectorAll('[data-ask="plain"]').length).toBe(1);
+});
+
+// Task d5b90352 (Nil, 2026-12-02): a tag's suggestions depend on the tag
+// only. Every kind of ask that takes the tag shows the plain ask's list for
+// it (task 77a09890 brought back the ones a messaging draft had lost).
+it("on the Inbox, every kind of ask shows each tag's suggestions as a plain ask does", async () => {
+  const kinds: AskEntry[] = [
+    {
+      ...inbox.ask("whatsapp", "a1", 9),
+      options: ["Send", "Don't send"],
+      messaging: { app: "whatsapp", routeId: "r1", text: "On my way" },
+    },
+    {
+      ...inbox.ask("discord", "a1", 8),
+      messaging: {
+        app: "discord",
+        routeId: "r2",
+        text: "On my way",
+        channelId: "c1",
+        replyTo: "m1",
+      },
+    },
+    {
+      ...inbox.ask("options", "a1", 7),
+      options: ["Yes", "No"],
+      recommended: "Yes",
+    },
+    {
+      ...inbox.ask("postponed", "a1", 6),
+      recommendedTag: "postpone",
+      recommendedText: "Later",
+    },
+    {
+      ...inbox.ask("rewritten", "a1", 5),
+      recommendedTag: "rewrite",
+      recommendedText: "Simpler",
+    },
+    {
+      ...inbox.ask("app", "a1", 4),
+      app: { name: "triage-bot", createdAt: NOW },
+    },
+  ];
+  const { view } = inbox.mount([...kinds, inbox.ask("plain", "a1", 1)]);
+  const root = view.container;
+  // A tag tap on a tag that already sends would send: tap only to put it on.
+  const putOn = async (id: string, tag: string) => {
+    if (chip(root, id) !== tag) await click(tagButton(root, id, tag));
+    expect(chip(root, id)).toBe(tag);
+  };
+  const seen: Record<string, Record<string, (string | undefined)[]>> = {};
+  const want: typeof seen = {};
+  for (const tag of ["postpone", "rewrite"]) {
+    await putOn("plain", tag);
+    const plain = suggestions(root, "plain");
+    // More than one, so the match is not between two cut lists.
+    expect(plain.length).toBeGreaterThan(1);
+    for (const { id } of kinds) {
+      await putOn(id, tag);
+      (seen[id] ??= {})[tag] = suggestions(root, id);
+      (want[id] ??= {})[tag] = plain;
+    }
+  }
+  expect(seen).toEqual(want);
+  expect(posts).toEqual([]);
 });
 
 // Task 9d79a544: a tap that erases the member's own words shows a line with

@@ -181,8 +181,13 @@ const tagHue = (tag: AskTag) => ({
 // place of what it held, and a tap on the one the field holds sends it, as
 // an option's does (task 6439c0f5). "File as a task" is words too: the agent
 // files it. An `open` suggestion asks for words after it, so it never sends.
-const SUGGESTIONS: Partial<
-  Record<AskTag, { name: string; label: PlainMessageKey; open?: true }[]>
+// They depend on the tag only, never on the ask (Nil, 2026-12-02): every ask
+// that takes a tag shows all of that tag's suggestions. AskSuggestions takes
+// no ask, so it cannot filter them for one kind of ask.
+type SuggestedTag = "postpone" | "rewrite";
+const SUGGESTIONS: Record<
+  SuggestedTag,
+  readonly { name: string; label: PlainMessageKey; open?: true }[]
 > = {
   postpone: [
     { name: "file", label: "asks.suggest.file" },
@@ -195,6 +200,8 @@ const SUGGESTIONS: Partial<
     { name: "answer", label: "asks.suggest.answer", open: true },
   ],
 };
+const hasSuggestions = (tag: AskTag | null): tag is SuggestedTag =>
+  tag !== null && tag in SUGGESTIONS;
 
 // "... and automate" (task 33891b5b): the opener and the section's send
 // button, named after what the card sends.
@@ -351,6 +358,75 @@ function OptionMark({ sends, size }: { sends: boolean; size: number }) {
         <path d="M4 20h4L20 8l-4-4L4 16v4zM14 6l4 4" />
       )}
     </svg>
+  );
+}
+
+// The row of a tag's suggestions, in the tag's hue. The one the field holds
+// sends (onSend), filled as the tag that sends; a tap on another gives its
+// words (onWords), with a space after a label that ends with a colon.
+function AskSuggestions({
+  tag,
+  reply,
+  automateOpen,
+  disabled,
+  sendBusy,
+  isMobile,
+  fontSize,
+  onSend,
+  onWords,
+}: {
+  tag: SuggestedTag;
+  reply: string;
+  automateOpen: boolean;
+  disabled: boolean;
+  sendBusy: boolean;
+  isMobile: boolean;
+  fontSize: number;
+  onSend: () => void;
+  onWords: (words: string) => void;
+}) {
+  const { t } = useI18n();
+  const hue = tagHue(tag);
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+      {SUGGESTIONS[tag].map(({ name, label, open }) => {
+        const words = t(label);
+        const sends = !automateOpen && !open && reply.trim() === words.trim();
+        return (
+          <button
+            key={name}
+            type="button"
+            data-ask-suggestion={name}
+            {...(sends ? { "data-ask-suggestion-sends": "" } : {})}
+            disabled={disabled || (sends && sendBusy)}
+            onClick={() =>
+              sends
+                ? onSend()
+                : // A label that ends with a colon asks for words after it.
+                  onWords(words.endsWith(":") ? `${words} ` : words)
+            }
+            style={{
+              // The tag's hue: a suggestion belongs to the tag above it,
+              // not to the options.
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              padding: isMobile ? "4px 9px" : "2px 8px",
+              borderRadius: 4,
+              border: `1px solid ${hue.text}`,
+              background: sends ? hue.text : hue.tint,
+              color: sends ? "var(--bg-base)" : hue.text,
+              fontFamily: "var(--font-ui)",
+              fontSize,
+              cursor: "pointer",
+            }}
+          >
+            <span>{words}</span>
+            <OptionMark sends={sends} size={11} />
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -657,8 +733,9 @@ function ReplyAskCard({
   // An ask with no agent: a page from the office or an app (task 74e8fc07).
   const noAgent = entry.agentId === "";
   // The tags this ask takes: none with no agent (it has its own Dismiss).
-  // A reply draft to a messaging contact takes the three: Postpone and
-  // Rewrite close it unsent, and on a Rewrite the agent drafts again.
+  // A reply draft to a messaging contact takes the three, with the same
+  // suggestions: Postpone and Rewrite close it unsent, and on a Rewrite the
+  // agent drafts again.
   const offered: readonly AskTag[] = noAgent ? [] : ASK_TAGS;
   // The agent's tag, when this card offers it; a later release's is ignored.
   const recommendedTag =
@@ -1676,49 +1753,18 @@ function ReplyAskCard({
       })}
     </div>
   );
-  const suggestionList = tag === null ? undefined : SUGGESTIONS[tag];
-  const suggestionHue = tag === null ? undefined : tagHue(tag);
-  const suggestionRow = suggestionList && suggestionHue && (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-      {suggestionList.map(({ name, label, open }) => {
-        const words = t(label);
-        // The one the field holds sends, filled as the tag that sends.
-        const sends = !automateOpen && !open && reply.trim() === words.trim();
-        return (
-          <button
-            key={name}
-            type="button"
-            data-ask-suggestion={name}
-            {...(sends ? { "data-ask-suggestion-sends": "" } : {})}
-            disabled={answerOff || (sends && tag === "rewrite" && simplifying)}
-            onClick={() =>
-              sends
-                ? sendTagged()
-                : // A label that ends with a colon asks for words after it.
-                  replaceWords(words.endsWith(":") ? `${words} ` : words, tag)
-            }
-            style={{
-              // The tag's hue: a suggestion belongs to the tag above it,
-              // not to the options.
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-              padding: isMobile ? "4px 9px" : "2px 8px",
-              borderRadius: 4,
-              border: `1px solid ${suggestionHue.text}`,
-              background: sends ? suggestionHue.text : suggestionHue.tint,
-              color: sends ? "var(--bg-base)" : suggestionHue.text,
-              fontFamily: "var(--font-ui)",
-              fontSize: buttonFont,
-              cursor: "pointer",
-            }}
-          >
-            <span>{words}</span>
-            <OptionMark sends={sends} size={11} />
-          </button>
-        );
-      })}
-    </div>
+  const suggestionRow = hasSuggestions(tag) && (
+    <AskSuggestions
+      tag={tag}
+      reply={reply}
+      automateOpen={automateOpen}
+      disabled={answerOff}
+      sendBusy={tag === "rewrite" && simplifying}
+      isMobile={isMobile}
+      fontSize={buttonFont}
+      onSend={() => sendTagged()}
+      onWords={(words) => replaceWords(words, tag)}
+    />
   );
 
   // While the card waits for the agent's edit, this banner on top says so,
