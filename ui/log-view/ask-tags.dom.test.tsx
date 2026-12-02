@@ -556,10 +556,11 @@ it("on the Inbox, an ask with no agent has only its Dismiss button", async () =>
   ]).toEqual([[], 1]);
 });
 
-// Task 0962b9d2: a reply draft to a messaging contact takes the three tags,
-// with only the suggestions that fit a reply text. The server closes the
-// draft on a rewrite (the agent drafts again as a new ask), so the card goes.
-it("on the Inbox, a reply draft to a messaging contact has the three tags, only Circle back and Shorten as suggestions, and its card goes once a rewrite is sent", async () => {
+// Task 0962b9d2: a reply draft to a messaging contact takes the three tags.
+// Task 77a09890: with the same suggestions as any other ask, per tag. The
+// server closes the draft on a rewrite (the agent drafts again as a new
+// ask), so the card goes.
+it("on the Inbox, a reply draft to a messaging contact has the three tags, each with the suggestions of any other ask, and its card goes once a rewrite is sent", async () => {
   const draft = (id: string, ageMin: number) =>
     ({
       ...inbox.ask(id, "a1", ageMin),
@@ -572,15 +573,19 @@ it("on the Inbox, a reply draft to a messaging contact has the three tags, only 
   ]);
   const root = view.container;
   expect(tags(root, "draft")).toEqual(["dismiss", "postpone", "rewrite"]);
-  await click(tagButton(root, "draft", "postpone"));
-  expect(suggestions(root, "draft")).toEqual(["circle-back"]);
-  await click(tagButton(root, "draft", "rewrite"));
-  expect(suggestions(root, "draft")).toEqual(["simplify"]);
+  // Per tag, the draft's suggestions are the plain ask's, and the plain ask
+  // has more than one, so the match is not between two cut lists.
+  for (const tag of ["postpone", "rewrite"]) {
+    await click(tagButton(root, "draft", tag));
+    await click(tagButton(root, "plain", tag));
+    const plain = suggestions(root, "plain");
+    expect(plain.length).toBeGreaterThan(1);
+    expect(suggestions(root, "draft")).toEqual(plain);
+  }
   // A plain ask's hint says Rewrite keeps the ask open; a draft closes.
   expect(
     card(root, "draft").querySelectorAll("[data-ask-rewrite-hint]").length,
   ).toBe(0);
-  await click(tagButton(root, "plain", "rewrite"));
   expect(
     card(root, "plain").querySelectorAll("[data-ask-rewrite-hint]").length,
   ).toBe(1);

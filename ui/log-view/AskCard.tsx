@@ -196,13 +196,6 @@ const SUGGESTIONS: Partial<
   ],
 };
 
-// A reply draft to a messaging contact takes only the suggestions that fit
-// a message (task 0962b9d2).
-const DRAFT_SUGGESTIONS: Partial<Record<AskTag, readonly string[]>> = {
-  postpone: ["circle-back"],
-  rewrite: ["simplify"],
-};
-
 // "... and automate" (task 33891b5b): the opener and the section's send
 // button, named after what the card sends.
 const AUTOMATE_LABEL: Record<AskTag | "reply", PlainMessageKey> = {
@@ -1683,14 +1676,7 @@ function ReplyAskCard({
       })}
     </div>
   );
-  const suggestionList =
-    tag === null
-      ? undefined
-      : entry.messaging
-        ? SUGGESTIONS[tag]?.filter(({ name }) =>
-            DRAFT_SUGGESTIONS[tag]?.includes(name),
-          )
-        : SUGGESTIONS[tag];
+  const suggestionList = tag === null ? undefined : SUGGESTIONS[tag];
   const suggestionHue = tag === null ? undefined : tagHue(tag);
   const suggestionRow = suggestionList && suggestionHue && (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
