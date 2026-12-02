@@ -1,4 +1,5 @@
 import type { FlushState } from "./queue-flush.ts";
+import type { EngineTurn } from "./idle-release.ts";
 import type {
   AgentBackendType,
   AgentInfo,
@@ -553,6 +554,15 @@ export interface ManagedAgent {
   // once this is older than the idle threshold. In-memory only; not persisted
   // (a restart lazy-restores everyone regardless).
   lastActiveAt: number;
+  // A turn the engine runs with no isomux-owned turn (Claude starts one when
+  // background work ends), else null. Its events move no desk state, so this
+  // is what keeps a release from cutting it (engineTurnHoldsRelease in
+  // idle-release.ts). In-memory only.
+  engineTurn: EngineTurn | null;
+  // A release closed the process while an engine turn had a tool call open.
+  // The wake after it tells the agent; read once. In-memory only (a restart
+  // wakes with the restart wording, which warns already).
+  releaseCutTool: boolean;
   // The background work a release ended (the idle sweep past
   // BACKGROUND_HOLD_MS, an environment change at a turn start, an account
   // switch), a backend's death ended, or a restart ended (restored from the

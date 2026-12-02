@@ -28,6 +28,7 @@ import { claudeConfigRoot } from "./claude-session-root.ts";
 import {
   BACKGROUND_HOLD_MS,
   IDLE_EVICT_MS,
+  engineTurnHoldsRelease,
   prepareRelease,
 } from "./idle-release.ts";
 import {
@@ -2498,6 +2499,9 @@ export function createAgentManager(deps: ManagerDeps) {
     if (!managed) return;
     stopConnectorRereads(agentId);
     managed.lastActiveAt = Date.now();
+    // The owned turn takes over: an engine turn left open (a late event, a
+    // result that never came) holds no release after it.
+    managed.engineTurn = null;
     // A turn's flags belong to it: one that ended with no turn_completed
     // (a stream that died after a usage limit stop) leaves nothing behind.
     managed.turnFlags = freshTurnFlags();
@@ -3699,6 +3703,55 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
+  // A turn the engine runs with no owned turn (Claude starts one when
+  // background work ends) moves no desk state, so it is tracked here: its
+  // activity stamps the idle clock, and an open tool call holds the release
+  // (engineTurnHoldsRelease). Only the agent's own turn activity counts: a
+  // background subagent's events are background work, which stamps no
+  // activity. Its end releases a process an environment change marked, as
+  // the end of an owned turn does.
+  function trackEngineTurn(
+    agentId: string,
+    managed: ManagedAgent,
+    ev: NormalizedEvent,
+  ): void {
+    if (managed.turnStartedAt !== 0) return;
+    if (ev.kind === "turn_completed") {
+      if (!managed.engineTurn) return;
+      managed.engineTurn = null;
+      managed.lastActiveAt = Date.now();
+      // After the rest of this event's handling (usage, context and
+      // connector refreshes), as an owned turn's release waits for its turn.
+      if (managed.sessionManager.envStale)
+        queueMicrotask(() => {
+          if (isQueueIdleState(managed.info.state)) releaseForEnv(agentId);
+        });
+      return;
+    }
+    if (
+      ev.kind !== "assistant_text" &&
+      ev.kind !== "thinking" &&
+      ev.kind !== "tool_call" &&
+      ev.kind !== "tool_result" &&
+      ev.kind !== "file_view"
+    )
+      return;
+    if ((ev.kind === "tool_call" || ev.kind === "tool_result") && ev.subagent)
+      return;
+    // A result updates an engine turn and never opens one: Codex sends
+    // command completions after its owned turn ended.
+    if (ev.kind === "tool_result" && !managed.engineTurn) return;
+    const now = Date.now();
+    const turn = (managed.engineTurn ??= {
+      lastEventAt: now,
+      openTools: new Set(),
+    });
+    turn.lastEventAt = now;
+    if (ev.kind === "tool_call") turn.openTools.add(ev.toolUseId);
+    if (ev.kind === "tool_result") turn.openTools.delete(ev.toolUseId);
+    managed.lastActiveAt = now;
+  }
+
   // Process one normalized event from a BackendSession stream.
   function processNormalizedEvent(agentId: string, ev: NormalizedEvent) {
     const eventManaged = agents.get(agentId);
@@ -3719,6 +3772,17 @@ export function createAgentManager(deps: ManagerDeps) {
             }))
           : null;
       if (JSON.stringify(prev) === JSON.stringify(next)) return;
+      // One exception to the rule above: an end on Claude with no owned turn.
+      // The engine starts a turn of its own to report it, seconds before that
+      // turn's first event, and the idle sweep must not release the process
+      // in between. That turn stamps the clock anyway, so the stamp extends
+      // no hold.
+      if (
+        eventManaged.info.agentType === "claude" &&
+        eventManaged.turnStartedAt === 0 &&
+        prev?.some((p) => !next?.some((t) => t.id === p.id))
+      )
+        eventManaged.lastActiveAt = now;
       for (const event of officeState.updateAgent(agentId, {
         backgroundTasks: next,
       }))
@@ -3726,6 +3790,7 @@ export function createAgentManager(deps: ManagerDeps) {
       return;
     }
     if (eventManaged) eventManaged.lastNormalizedEventAt = Date.now();
+    if (eventManaged) trackEngineTurn(agentId, eventManaged, ev);
     const newState = deriveStateFromEvent(ev);
     // Activity can arrive after its turn_completed boundary (observed from
     // Codex command completions). Preserve the event below,
@@ -4954,6 +5019,20 @@ export function createAgentManager(deps: ManagerDeps) {
     return ended;
   }
 
+  // The lines for a release that closed the process while a turn the engine
+  // ran on its own had a tool call open (prepareRelease records it), read
+  // once. The call may have run in part, and on Claude the close wrote a
+  // result saying the user rejected it: with the open call on record, that
+  // is proven without the transcript marker. Empty when nothing was cut.
+  function takeReleaseCutLines(managed: ManagedAgent): LogText[] {
+    if (!managed.releaseCutTool) return [];
+    managed.releaseCutTool = false;
+    const lines = [msg("systemEntries.wake.inFlightWarning")];
+    if (managed.info.agentType === "claude")
+      lines.push(msg("systemEntries.wake.shutdownRejection"));
+    return lines;
+  }
+
   // An account switch resumes the conversation on a new process at once,
   // with no wake (session-accounts.ts). When the close carried an
   // environment change or ended background work, the member and the agent
@@ -4966,6 +5045,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const parts: LogText[] = [];
     if (reason === "env") parts.push(msg("systemEntries.wake.env"));
     if (ended) parts.push(backgroundEndedLine(ended));
+    parts.push(...takeReleaseCutLines(managed));
     if (parts.length === 0) return;
     const log = joinLogText(parts, " ");
     managed.wakeNotice = renderLogText(english, log);
@@ -5014,24 +5094,26 @@ export function createAgentManager(deps: ManagerDeps) {
     sessionId: string,
   ): { log: LogText; note: string | null; restartLog?: LogText | null } {
     const ended = takeEndedBackground(managed);
+    // Read on every wake, so a flag a restart's wording covers is not left
+    // for a later one.
+    const cut = takeReleaseCutLines(managed);
     // The agent hears of it too: its environment has the current secrets and
     // variables.
     if (reason === "env") {
-      const env = msg("systemEntries.wake.env");
-      const log = ended
-        ? joinLogText([env, backgroundEndedLine(ended)], " ")
-        : env;
+      const parts: LogText[] = [msg("systemEntries.wake.env")];
+      if (ended) parts.push(backgroundEndedLine(ended));
+      const log = joinLogText([...parts, ...cut], " ");
       return { log, note: renderLogText(english, log) };
     }
     if (reason !== "boot" && reason !== "stream-ended") {
       // Its transcript still calls the work running, and no completion
-      // notice comes: say it ended.
-      if (reason !== "idle" || !ended)
+      // notice comes: say it ended. A cut tool call: say the release cut it.
+      const idleEnded = reason === "idle" ? ended : null;
+      if (!idleEnded && cut.length === 0)
         return { log: msg("systemEntries.wake.idle"), note: null };
-      const log = joinLogText(
-        [msg("systemEntries.wake.idle"), backgroundEndedLine(ended)],
-        " ",
-      );
+      const parts: LogText[] = [msg("systemEntries.wake.idle")];
+      if (idleEnded) parts.push(backgroundEndedLine(idleEnded));
+      const log = joinLogText([...parts, ...cut], " ");
       return { log, note: renderLogText(english, log) };
     }
     const clause = shutdownRejectionClause(managed, sessionId);
@@ -5127,6 +5209,7 @@ export function createAgentManager(deps: ManagerDeps) {
       !managed.info.sessionSwapping &&
       !flushRunning(managed) &&
       managed.messageQueue.length === 0 &&
+      !engineTurnHoldsRelease(managed.engineTurn, Date.now()) &&
       pickAutoResumeSessionId(managed) !== null
     );
   }
@@ -5178,6 +5261,7 @@ export function createAgentManager(deps: ManagerDeps) {
       !inMultiStepFlow(managed) &&
       !managed.sessionManager.abortPromise &&
       !managed.info.sessionSwapping &&
+      !engineTurnHoldsRelease(managed.engineTurn, Date.now()) &&
       pickAutoResumeSessionId(managed) !== null
     );
   }
@@ -5189,9 +5273,10 @@ export function createAgentManager(deps: ManagerDeps) {
   // sendMessage), so no turn starts on a marked process; that release ends
   // running background work, and the wake names it. Without `force` (the
   // agent is idle) a process with background work keeps it: the mark waits
-  // for the next turn, or for the idle sweep, whose hold caps the wait. Not
-  // when the list clears: the engine then starts a turn of its own to report
-  // the work's end, and a release would cut it.
+  // for the next turn, or for the idle sweep, whose hold caps the wait. When
+  // the list clears, the engine starts a turn of its own to report the work's
+  // end: canReleaseForEnv holds the release while that turn may run
+  // (engineTurnHoldsRelease), and its end releases the process.
   function releaseForEnvNow(
     agentId: string,
     managed: ManagedAgent,
@@ -6402,6 +6487,8 @@ export function createAgentManager(deps: ManagerDeps) {
       recentSteers: [],
       queueDedupe: new Map(),
       lastActiveAt: Date.now(),
+      engineTurn: null,
+      releaseCutTool: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,
     };

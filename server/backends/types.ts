@@ -394,7 +394,8 @@ export type NormalizedEvent =
   // semantics), sent only when it changes: Claude from the SDK's
   // background_tasks_changed level, Codex from running child threads and
   // background terminals. OpenCode sends none. Never a turn event: it moves
-  // no state and stamps no activity.
+  // no state and stamps no activity, except a task's end on Claude with no
+  // owned turn (a turn of the engine's own follows).
   | { kind: "background_tasks"; tasks: ReportedBackgroundTask[] }
   // A tool call was auto-denied without an interactive prompt: newer Claude
   // SDKs emit system/permission_denied for the deny short-circuit in

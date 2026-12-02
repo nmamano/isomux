@@ -49,6 +49,7 @@ import type {
   LogEntry,
 } from "../shared/types.ts";
 import type { OfficeEvent } from "../shared/office-state.ts";
+import type { EngineTurn } from "./idle-release.ts";
 import type {
   BackendSession,
   CommandRow,
@@ -181,6 +182,9 @@ export interface SessionHost {
   // The background work the next wake names as ended
   // (ManagedAgent.releasedBackgroundTasks).
   releasedBackgroundTasks?: BackgroundTask[] | null;
+  // A turn the old process ran on its own (ManagedAgent.engineTurn); a new
+  // process starts with none.
+  engineTurn?: EngineTurn | null;
 }
 
 // The process died and took its background work with it. Keeps the list for
@@ -572,6 +576,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     // non-dormant) don't emit a redundant agent_updated. A new process has
     // the current secrets and variables: the live slot starts unmarked.
     host.lastActiveAt = Date.now();
+    host.engineTurn = null;
     if (host.info.dormant) this.emitChanges({ dormant: this.dormantOnWire() });
   }
 

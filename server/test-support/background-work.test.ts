@@ -170,7 +170,9 @@ describe("background work", () => {
     expect(srv.agentManager.getAgentLogs(id)).toHaveLength(logCount);
 
     // A release past the background hold takes the session, and its end
-    // clears the list.
+    // clears the list. On Claude the clear above stamped the idle clock (the
+    // engine reports an end in a turn of its own): wait past the limit.
+    await sleep(80);
     session.push({ kind: "background_tasks", tasks: TASKS });
     await waitUntil(() => updates().length >= 5, "list sent again");
     expect(await srv.agentManager.sweepIdleAgents(50, 0)).toBe(1);

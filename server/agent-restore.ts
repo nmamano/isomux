@@ -517,6 +517,8 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       recentSteers: [],
       queueDedupe: new Map(),
       lastActiveAt: Date.now(),
+      engineTurn: null,
+      releaseCutTool: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,
     };
