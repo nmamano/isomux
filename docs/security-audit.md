@@ -251,8 +251,6 @@ A terminal panel does not get an agent token.
 
 Any agent can spawn agents in the rooms its manager can access. The new agent has the same manager and is never privileged. An agent that is not privileged, and that asks for approval or runs in a sandbox, cannot spawn an agent with more permissions than its own, or one that works outside its folder. An agent can kill the agents that it spawned, and no others.
 
-An agent can download the computer companion and the browser extension, and create pairing codes for, list and unpair its manager's computers and browsers. Each pairing, reload and unpairing writes an audit row that names the agent.
-
 ### 6.2 Privileged agents
 
 An owner can make any agent privileged. A member can make privileged only the agents that they spawned. No agent can set the flag.
