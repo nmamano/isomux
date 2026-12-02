@@ -27,8 +27,37 @@ export const BACKGROUND_HOLD_MS = 6 * 60 * 60_000;
 // thinking, tool calls and results, file views), never a background
 // subagent's events. openTools holds the tool calls with no result yet.
 export interface EngineTurn {
+  // Its first event: the start an in-flight report names.
+  startedAt: number;
   lastEventAt: number;
   openTools: Set<string>;
+}
+
+// How long a flush waits after background work ended with no owned turn, on
+// an engine that starts a turn of its own to report it (Backend.engineTurns):
+// the turn's first event is a whole content block, and a thinking block can
+// take tens of seconds. The turn's first event ends the wait.
+export const ENGINE_TURN_GRACE_MS = 30_000;
+
+// The desk shows a turn the engine runs on its own: busy with no owned turn.
+// Only an engine that declares such turns (Backend.engineTurns) gets there.
+export function engineBusy(
+  managed: Pick<ManagedAgent, "turnStartedAt" | "engineTurn" | "info">,
+): boolean {
+  return (
+    managed.turnStartedAt === 0 &&
+    managed.engineTurn !== null &&
+    (managed.info.state === "thinking" ||
+      managed.info.state === "tool_executing")
+  );
+}
+
+// Whether a flush waits for that turn now (ManagedAgent.engineTurnAwaitedUntil).
+export function engineTurnAwaited(
+  managed: Pick<ManagedAgent, "engineTurnAwaitedUntil">,
+  now: number,
+): boolean {
+  return managed.engineTurnAwaitedUntil > now;
 }
 
 // Whether an engine turn keeps its process from a release (the idle sweep,

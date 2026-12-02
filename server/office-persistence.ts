@@ -29,6 +29,7 @@ import { readdirSync, statSync } from "fs";
 import { join } from "path";
 import { persistedAutoHandoffTokens } from "./auto-handoff.ts";
 import { STATE_ROOT } from "./config.ts";
+import { engineBusy } from "./idle-release.ts";
 import {
   pendingPromptOf,
   type AgentEvent,
@@ -277,12 +278,23 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     return oldest;
   }
 
+  // When the turn in flight started: an owned turn's start, or that of a
+  // turn the engine runs on its own while the desk shows it busy. Null when
+  // none runs.
+  function inFlightStart(managed: ManagedAgent): number | null {
+    if (managed.sessionManager.turnIsLive(managed))
+      return managed.turnStartedAt;
+    if (engineBusy(managed)) return managed.engineTurn!.startedAt;
+    return null;
+  }
+
   function inFlightTurnForLogs(agentId: string): LogInFlightTurn | null {
     const managed = agents.get(agentId);
-    if (!managed || !managed.sessionManager.turnIsLive(managed)) return null;
+    const startedAt = managed ? inFlightStart(managed) : null;
+    if (!managed || startedAt === null) return null;
     const activeTool = oldestActiveTool(managed);
     return {
-      startedAt: managed.turnStartedAt,
+      startedAt,
       activeTool: activeTool ? { ...activeTool } : null,
     };
   }
@@ -290,10 +302,11 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
   function inFlightTurnForManifest(
     managed: ManagedAgent,
   ): ManifestInFlightTurn | null {
-    if (!managed.sessionManager.turnIsLive(managed)) return null;
+    const startedAt = inFlightStart(managed);
+    if (startedAt === null) return null;
     const activeTool = oldestActiveTool(managed);
     return {
-      startedAt: managed.turnStartedAt,
+      startedAt,
       activeTool: activeTool ? { startedAt: activeTool.startedAt } : null,
     };
   }

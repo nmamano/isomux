@@ -51,9 +51,11 @@ function makeManager(fake: FakeBackend) {
 }
 type Manager = ReturnType<typeof makeManager>;
 
-// Every owned turn completes at once.
-function makeFake(): FakeBackend {
+// Every owned turn completes at once. Without engineTurns, an engine turn
+// keeps the desk idle (task bffe3153 covers the flag).
+function makeFake(engineTurns = false): FakeBackend {
   return new FakeBackend({
+    engineTurns,
     session: { onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }) },
   });
 }
@@ -306,9 +308,9 @@ describe("the idle release and a turn the engine runs on its own", () => {
 
   it("the end of background work on Claude counts as activity: the engine reports it in a turn of its own", async () => {
     // The settle comes seconds before that turn's first event; a sweep in
-    // between must not release the process.
+    // between must not release the process. Keyed on Backend.engineTurns.
     setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeHome() });
-    const fake = makeFake();
+    const fake = makeFake(true);
     const mgr = makeManager(fake);
     const id = await spawnLive(mgr);
     const session = fake.sessionForAgent(id)!;

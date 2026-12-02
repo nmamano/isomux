@@ -183,8 +183,10 @@ export interface SessionHost {
   // (ManagedAgent.releasedBackgroundTasks).
   releasedBackgroundTasks?: BackgroundTask[] | null;
   // A turn the old process ran on its own (ManagedAgent.engineTurn); a new
-  // process starts with none.
+  // process starts with none, and waits for none
+  // (ManagedAgent.engineTurnAwaitedUntil).
   engineTurn?: EngineTurn | null;
+  engineTurnAwaitedUntil?: number;
 }
 
 // The process died and took its background work with it. Keeps the list for
@@ -577,6 +579,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     // the current secrets and variables: the live slot starts unmarked.
     host.lastActiveAt = Date.now();
     host.engineTurn = null;
+    host.engineTurnAwaitedUntil = 0;
     if (host.info.dormant) this.emitChanges({ dormant: this.dormantOnWire() });
   }
 
@@ -844,22 +847,37 @@ export class SessionManager<H extends SessionHost = SessionHost> {
   async closeAndDrainSession(host: H, opts: CloseOptions): Promise<void> {
     while (this.current.kind === "swapping") await this.current.settled;
     if (this.current.kind === "dead") return;
-    const oldConsumer = this.teardown(host, this.bound(), opts.swapReason);
+    const { consumer: oldConsumer, endedEngineTurn } = this.teardown(
+      host,
+      this.bound(),
+      opts.swapReason,
+    );
     this.current = { kind: "released", reason: opts.reason };
     // The closed process takes its background work with it.
     this.emitChanges({ dormant: this.dormantOnWire(), backgroundTasks: null });
     this.deps.released?.(host);
+    if (endedEngineTurn)
+      this.deps.updateState(this.agentId, "waiting_for_response");
     if (oldConsumer) await this.drainConsumerBounded(oldConsumer);
   }
 
   // The close steps shared by a release and a swap: cancel the turn, close
-  // `bound`'s process. Returns its consumer, for the caller's drain. The
-  // caller moves the slot.
+  // `bound`'s process. Returns its consumer, for the caller's drain, and
+  // whether the close ended a turn the engine ran on its own while the desk
+  // showed it busy. No event will end that busy state, so the caller settles
+  // the desk to waiting_for_response once it moved the slot: before, the
+  // idle transition's release would find the old process still installed.
   private teardown(
     host: H,
     bound: Bound | null,
     swapReason?: SwapReason,
-  ): Promise<void> | null {
+  ): { consumer: Promise<void> | null; endedEngineTurn: boolean } {
+    const endedEngineTurn =
+      this.pendingTurn === null &&
+      host.turnStartedAt === 0 &&
+      (host.engineTurn ?? null) !== null &&
+      (host.info.state === "thinking" || host.info.state === "tool_executing");
+    host.engineTurn = null;
     this.clearLiveTurn(host);
     this.turnCancelToken++;
     const turn = this.pendingTurn;
@@ -874,7 +892,7 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     } catch {}
     host.reportedPlugins = null;
     host.reportedSkills = null;
-    return bound?.consumer ?? null;
+    return { consumer: bound?.consumer ?? null, endedEngineTurn };
   }
 
   // Swap the agent's session: close the current one, await its consumer to
@@ -936,8 +954,14 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     // The teardown bumps the cancel token (covers concurrent pre-send turns)
     // and the slot goes dormant until the install; sessionSwapping covers
     // the UI for the ~3s drain window.
-    const oldConsumer = this.teardown(host, old, swapReason);
+    const { consumer: oldConsumer, endedEngineTurn } = this.teardown(
+      host,
+      old,
+      swapReason,
+    );
     this.emitChanges({ dormant: this.dormantOnWire(), backgroundTasks: null });
+    if (endedEngineTurn)
+      this.deps.updateState(this.agentId, "waiting_for_response");
     let installedByUs = false;
     let afterFailed: { err: unknown } | null = null;
     try {

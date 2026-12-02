@@ -731,6 +731,10 @@ export interface Backend {
   // or createSession/resumeSession honor `takeToolBoundaryMessage` (pull,
   // Claude).
   readonly toolBoundaryDelivery?: boolean;
+  // True when the engine starts turns of its own (Claude, when background
+  // work ends) and ends each with a turn_completed. Such a turn shows busy
+  // on the desk, and messages wait for its end.
+  readonly engineTurns?: boolean;
   // True when the engine has a native plan mode: sessions implement
   // setPlanMode and createSession/resumeSession honor `planMode`.
   readonly planMode?: boolean;

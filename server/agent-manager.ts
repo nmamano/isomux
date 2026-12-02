@@ -27,7 +27,10 @@ import { createTaskStore } from "./task-store.ts";
 import { claudeConfigRoot } from "./claude-session-root.ts";
 import {
   BACKGROUND_HOLD_MS,
+  ENGINE_TURN_GRACE_MS,
   IDLE_EVICT_MS,
+  engineBusy,
+  engineTurnAwaited,
   engineTurnHoldsRelease,
   prepareRelease,
 } from "./idle-release.ts";
@@ -541,6 +544,9 @@ export interface ManagerDeps {
   // ~/.isomux/turns-in-flight.json). Tests give their offices a file of their
   // own, so a manager that another test file left behind cannot overwrite it.
   turnsInFlightFile?: string;
+  // How long a flush waits for the turn the engine starts after background
+  // work ended (default ENGINE_TURN_GRACE_MS). Tests shorten it.
+  engineTurnGraceMs?: number;
   // Whether the server is stopping (server/server-stop.ts). Defaults to the
   // real one; tests set it.
   serverStopping?: () => boolean;
@@ -2500,8 +2506,10 @@ export function createAgentManager(deps: ManagerDeps) {
     stopConnectorRereads(agentId);
     managed.lastActiveAt = Date.now();
     // The owned turn takes over: an engine turn left open (a late event, a
-    // result that never came) holds no release after it.
+    // result that never came) holds no release after it, and the turn the
+    // engine was about to start is no longer waited for.
     managed.engineTurn = null;
+    endEngineTurnWait(agentId, managed);
     // A turn's flags belong to it: one that ended with no turn_completed
     // (a stream that died after a usage limit stop) leaves nothing behind.
     managed.turnFlags = freshTurnFlags();
@@ -2521,8 +2529,10 @@ export function createAgentManager(deps: ManagerDeps) {
     // before the ~3s abortPromise wait). Re-entering updateState with state
     // already === "thinking" would re-emit an agent_updated event for an
     // unchanged value; this early-return keeps the second call free of side
-    // effects.
-    if (managed.info.state === "thinking") return;
+    // effects. Only an owned turn's "thinking" counts: an engine turn's busy
+    // state (turnStartedAt 0) must not skip stamping this turn's clock.
+    if (managed.info.state === "thinking" && managed.turnStartedAt !== 0)
+      return;
     // Queue delivery enters through the same turn-runner path, so it also
     // claims this live-turn clock before the backend send starts.
     managed.turnStartedAt = Date.now();
@@ -2915,11 +2925,17 @@ export function createAgentManager(deps: ManagerDeps) {
     if (state === "thinking" && managed.info.state !== "thinking") {
       managed.thinkingStartedAt = Date.now();
     }
+    // A busy state with no owned turn is a turn the engine runs on its own
+    // (processNormalizedEvent): the only event with no owned turn that sets
+    // one. It resets nothing an owned turn's start resets: the agent did not
+    // take up the member's work again.
+    const ownedBusy =
+      (state === "thinking" || state === "tool_executing") &&
+      managed.turnStartedAt !== 0;
     // The agent works again: a pending resume after a usage limit is not
     // needed. A pending resume is armed at a turn's end, after that turn's
-    // last busy state, and an event with no live turn never sets a busy state
-    // (processNormalizedEvent).
-    if (state === "thinking" || state === "tool_executing") {
+    // last busy state.
+    if (ownedBusy) {
       dropLimitResume(agentId, managed);
       // A new turn: an error entry from before it is not this turn's.
       managed.lastErrorText = null;
@@ -2933,14 +2949,18 @@ export function createAgentManager(deps: ManagerDeps) {
     // The failure record (AgentInfo.failure): set on entering error, cleared
     // at a real turn start, else the same object and no write.
     const current = managed.info.failure ?? null;
-    const failure = nextFailure({
-      current,
-      prevState: prev,
-      nextState: state,
-      lastError: managed.lastErrorText ?? null,
-      turnMemberIds: managed.info.turnMemberIds,
-      now: Date.now(),
-    });
+    const engineBusyNext =
+      (state === "thinking" || state === "tool_executing") && !ownedBusy;
+    const failure = engineBusyNext
+      ? current
+      : nextFailure({
+          current,
+          prevState: prev,
+          nextState: state,
+          lastError: managed.lastErrorText ?? null,
+          turnMemberIds: managed.info.turnMemberIds,
+          now: Date.now(),
+        });
     for (const event of officeState.updateAgent(
       agentId,
       failure === current ? { state } : { state, failure },
@@ -3703,13 +3723,57 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
+  // The engine starts turns of its own (Backend.engineTurns): Claude.
+  function engineTurnsOn(managed: ManagedAgent): boolean {
+    return getBackend(managed.info.agentType).engineTurns === true;
+  }
+
+  // Background work ended with no owned turn, and the engine starts a turn of
+  // its own to report it. Until its first event the desk stays idle, and a
+  // flush waits (flushStillWanted), so a message does not go into the CLI as
+  // that turn starts. If no turn opens, the deadline flushes, and releases a
+  // process an environment change marked meanwhile (canReleaseForEnv holds
+  // it while the wait runs).
+  const engineTurnWaitTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  function awaitEngineTurn(agentId: string, managed: ManagedAgent): void {
+    const graceMs = deps.engineTurnGraceMs ?? ENGINE_TURN_GRACE_MS;
+    managed.engineTurnAwaitedUntil = Date.now() + graceMs;
+    const prev = engineTurnWaitTimers.get(agentId);
+    if (prev !== undefined) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      engineTurnWaitTimers.delete(agentId);
+      if (agents.get(agentId) !== managed) return;
+      if (managed.engineTurnAwaitedUntil === 0) return;
+      managed.engineTurnAwaitedUntil = 0;
+      if (
+        managed.sessionManager.envStale &&
+        isQueueIdleState(managed.info.state)
+      )
+        releaseForEnv(agentId);
+      requestFlush(agentId, "engine-turn-wait");
+    }, graceMs);
+    (timer as { unref?: () => void }).unref?.();
+    engineTurnWaitTimers.set(agentId, timer);
+  }
+
+  // The wait ends without a flush of its own: the turn opened (its end
+  // flushes), an owned turn started, or the agent went.
+  function endEngineTurnWait(agentId: string, managed: ManagedAgent): void {
+    managed.engineTurnAwaitedUntil = 0;
+    const timer = engineTurnWaitTimers.get(agentId);
+    if (timer !== undefined) clearTimeout(timer);
+    engineTurnWaitTimers.delete(agentId);
+  }
+
   // A turn the engine runs with no owned turn (Claude starts one when
-  // background work ends) moves no desk state, so it is tracked here: its
-  // activity stamps the idle clock, and an open tool call holds the release
-  // (engineTurnHoldsRelease). Only the agent's own turn activity counts: a
-  // background subagent's events are background work, which stamps no
-  // activity. Its end releases a process an environment change marked, as
-  // the end of an owned turn does.
+  // background work ends) is tracked here: its activity stamps the idle
+  // clock, and an open tool call holds the release (engineTurnHoldsRelease).
+  // On an engine that declares such turns (Backend.engineTurns) its events
+  // also move the desk to busy (processNormalizedEvent), so a message waits
+  // for its end; elsewhere (late Codex activity) they move no desk state.
+  // Only the agent's own turn activity counts: a background subagent's
+  // events are background work, which stamps no activity. Its end releases a
+  // process an environment change marked, as the end of an owned turn does.
   function trackEngineTurn(
     agentId: string,
     managed: ManagedAgent,
@@ -3742,7 +3806,16 @@ export function createAgentManager(deps: ManagerDeps) {
     // command completions after its owned turn ended.
     if (ev.kind === "tool_result" && !managed.engineTurn) return;
     const now = Date.now();
+    if (!managed.engineTurn && engineTurnsOn(managed)) {
+      // The desk shows it busy (processNormalizedEvent), so it is a turn in
+      // flight: the reports of one name it (inFlightTurnForLogs), and a
+      // restart that cuts it wakes the agent, as for an owned turn.
+      endEngineTurnWait(agentId, managed);
+      managed.toolCallTimestamps.clear();
+      recordTurnStart(agentId, managed);
+    }
     const turn = (managed.engineTurn ??= {
+      startedAt: now,
       lastEventAt: now,
       openTools: new Set(),
     });
@@ -3772,17 +3845,20 @@ export function createAgentManager(deps: ManagerDeps) {
             }))
           : null;
       if (JSON.stringify(prev) === JSON.stringify(next)) return;
-      // One exception to the rule above: an end on Claude with no owned turn.
-      // The engine starts a turn of its own to report it, seconds before that
-      // turn's first event, and the idle sweep must not release the process
-      // in between. That turn stamps the clock anyway, so the stamp extends
-      // no hold.
+      // One exception to the rule above: an end with no owned turn, on an
+      // engine that starts a turn of its own to report it
+      // (Backend.engineTurns), seconds before that turn's first event. The
+      // idle sweep must not release the process in between: the stamp. That
+      // turn stamps the clock anyway, so the stamp extends no hold. And a
+      // message sent in between waits for that turn (awaitEngineTurn).
       if (
-        eventManaged.info.agentType === "claude" &&
+        engineTurnsOn(eventManaged) &&
         eventManaged.turnStartedAt === 0 &&
         prev?.some((p) => !next?.some((t) => t.id === p.id))
-      )
+      ) {
         eventManaged.lastActiveAt = now;
+        if (!eventManaged.engineTurn) awaitEngineTurn(agentId, eventManaged);
+      }
       for (const event of officeState.updateAgent(agentId, {
         backgroundTasks: next,
       }))
@@ -3790,6 +3866,16 @@ export function createAgentManager(deps: ManagerDeps) {
       return;
     }
     if (eventManaged) eventManaged.lastNormalizedEventAt = Date.now();
+    // The end of a turn the engine ran on its own while the desk showed it
+    // busy. Its idle state is applied after the whole turn_completed
+    // handling below, at the end of this function: the idle transition
+    // starts the waiting message's turn at once (an engine turn has no
+    // pendingTurn for the flush to wait on), and the handling (clearLiveTurn,
+    // the unsaved-delivery clear, the limit resume) must not act on that turn.
+    const engineTurnEnds =
+      ev.kind === "turn_completed" &&
+      eventManaged !== undefined &&
+      engineBusy(eventManaged);
     if (eventManaged) trackEngineTurn(agentId, eventManaged, ev);
     const newState = deriveStateFromEvent(ev);
     // Activity can arrive after its turn_completed boundary (observed from
@@ -3799,10 +3885,20 @@ export function createAgentManager(deps: ManagerDeps) {
     // allowing a late assistant_text / thinking event to leave stale
     // state="thinking" would make beginTurn's idempotency guard skip stamping
     // the NEXT real turn's clock.
-    const eventHasLiveTurn = eventManaged?.turnStartedAt !== 0;
+    // A turn the engine runs on its own counts as live on an engine that
+    // declares such turns (Backend.engineTurns): it always ends with a
+    // turn_completed. Elsewhere (late Codex activity) it does not.
+    const eventHasLiveTurn =
+      eventManaged !== undefined &&
+      (eventManaged.turnStartedAt !== 0 ||
+        (eventManaged.engineTurn !== null && engineTurnsOn(eventManaged)));
     const derivesBusyState =
       newState === "thinking" || newState === "tool_executing";
-    if (newState && (!derivesBusyState || eventHasLiveTurn)) {
+    if (
+      newState &&
+      (!derivesBusyState || eventHasLiveTurn) &&
+      !engineTurnEnds
+    ) {
       // Don't downgrade tool_executing → thinking within the same turn. The
       // original SDK-shape deriveState looked at the whole assistant message
       // and elevated to tool_executing whenever ANY block was a tool_use; in
@@ -4653,6 +4749,18 @@ export function createAgentManager(deps: ManagerDeps) {
         break;
       }
     }
+    // The engine turn's end (engineTurnEnds above), unless the handling
+    // already moved the desk (a failed end goes to error) or an owned turn
+    // took it.
+    if (
+      engineTurnEnds &&
+      newState &&
+      agents.get(agentId) === eventManaged &&
+      eventManaged.turnStartedAt === 0 &&
+      (eventManaged.info.state === "thinking" ||
+        eventManaged.info.state === "tool_executing")
+    )
+      updateState(agentId, newState);
   }
 
   // Toggle an agent's privileged flag. Authorization (a USER
@@ -5262,6 +5370,7 @@ export function createAgentManager(deps: ManagerDeps) {
       !managed.sessionManager.abortPromise &&
       !managed.info.sessionSwapping &&
       !engineTurnHoldsRelease(managed.engineTurn, Date.now()) &&
+      !engineTurnAwaited(managed, Date.now()) &&
       pickAutoResumeSessionId(managed) !== null
     );
   }
@@ -5275,8 +5384,11 @@ export function createAgentManager(deps: ManagerDeps) {
   // agent is idle) a process with background work keeps it: the mark waits
   // for the next turn, or for the idle sweep, whose hold caps the wait. When
   // the list clears, the engine starts a turn of its own to report the work's
-  // end: canReleaseForEnv holds the release while that turn may run
-  // (engineTurnHoldsRelease), and its end releases the process.
+  // end: canReleaseForEnv holds the release until that turn opens
+  // (engineTurnAwaited) and while it may run (engineTurnHoldsRelease), and
+  // its end releases the process. On an engine that declares such turns the
+  // desk shows that turn busy, so no flush starts on the marked process
+  // during it.
   function releaseForEnvNow(
     agentId: string,
     managed: ManagedAgent,
@@ -5517,14 +5629,21 @@ export function createAgentManager(deps: ManagerDeps) {
       if (agents.get(agentId) !== managed) continue; // killed mid-sweep
       if (managed.messageQueue.length === 0) continue;
       const inFlightTurn = inFlightTurnForLogs(agentId);
-      const quiescenceStartedAt =
-        managed.lastNormalizedEventAt || managed.turnStartedAt;
+      // A turn the engine runs on its own has no pendingTurn, and a hang of
+      // it would hold the queue as long: the same arm covers it, quiet since
+      // its own last event, with none of its own calls open.
+      const engineTurn = engineBusy(managed) ? managed.engineTurn : null;
+      const quiescenceStartedAt = engineTurn
+        ? engineTurn.lastEventAt
+        : managed.lastNormalizedEventAt || managed.turnStartedAt;
       const busySignature =
-        managed.sessionManager.pendingTurn !== null &&
+        (engineTurn
+          ? engineTurn.openTools.size === 0
+          : managed.sessionManager.pendingTurn !== null &&
+            inFlightTurn !== null &&
+            inFlightTurn.activeTool === null) &&
         (managed.info.state === "thinking" ||
           managed.info.state === "tool_executing") &&
-        inFlightTurn !== null &&
-        inFlightTurn.activeTool === null &&
         !inMultiStepFlow(managed) &&
         !managed.info.sessionSwapping &&
         !managed.sessionManager.aborting &&
@@ -6488,6 +6607,7 @@ export function createAgentManager(deps: ManagerDeps) {
       queueDedupe: new Map(),
       lastActiveAt: Date.now(),
       engineTurn: null,
+      engineTurnAwaitedUntil: 0,
       releaseCutTool: false,
       releasedBackgroundTasks: null,
       savedBackgroundTasks: null,
@@ -6677,7 +6797,9 @@ export function createAgentManager(deps: ManagerDeps) {
       (managed.messageQueue.length > 0 || handoffWaiting(managed)) &&
       !queueHeld(managed) &&
       isQueueIdleState(managed.info.state) &&
-      !inMultiStepFlow(managed)
+      !inMultiStepFlow(managed) &&
+      // The engine is about to start a turn of its own (awaitEngineTurn).
+      !engineTurnAwaited(managed, Date.now())
     );
   }
 
@@ -8685,10 +8807,14 @@ export function createAgentManager(deps: ManagerDeps) {
     // member wants attention. Before any await, so the stopped turn's end
     // does not start the brief. A setting handoff that waits fails instead.
     cancelWaitingHandoff(agentId, managed);
+    // A turn the engine runs on its own owns no pendingTurn, but the engine
+    // runs it: Stop takes the main path below, whose replacement ends it.
+    const stopsEngineTurn =
+      !managed.sessionManager.pendingTurn && engineBusy(managed);
     // If no turn is in flight, the SDK stream may have died (e.g. subprocess
     // exited) OR runAgentTurn may be assembling built-in notices. Either way reset
     // state so Stop is never a no-op.
-    if (!managed.sessionManager.pendingTurn) {
+    if (!managed.sessionManager.pendingTurn && !stopsEngineTurn) {
       // A parked permission prompt is the case this branch used to answer with
       // silence: no pendingTurn, and state is
       // waiting_for_response rather than a busy state, so the old code returned
@@ -8818,6 +8944,9 @@ export function createAgentManager(deps: ManagerDeps) {
       // replacement: tearing the session down is the only thing that reliably
       // ends the call. No-op for Claude, which always needs a replacement.
       if (deniedPrompt === "failed") needsReplace = true;
+      // The hot path waits for the owned turn's end; an engine turn has none
+      // to wait for, so the replacement ends it.
+      if (stopsEngineTurn) needsReplace = true;
 
       if (!needsReplace) {
         // Hot path (Codex with an active turn): send turn/interrupt and let

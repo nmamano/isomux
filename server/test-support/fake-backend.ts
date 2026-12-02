@@ -352,6 +352,8 @@ export interface FakeBackendConfig {
   // Declare Backend.toolBoundaryDelivery. The session then carries the
   // orchestrator's callback in opts; toolBoundary() plays the SDK hook.
   toolBoundaryDelivery?: boolean;
+  // Declare Backend.engineTurns (the engine starts turns of its own).
+  engineTurns?: boolean;
   // Declare Backend.planMode (a native plan mode the session can switch).
   planMode?: boolean;
   modelOptions?: ModelOption[];
@@ -394,6 +396,7 @@ export interface FakeBackendConfig {
 export class FakeBackend implements Backend {
   readonly capabilities: BackendCapabilities;
   readonly toolBoundaryDelivery: boolean;
+  readonly engineTurns: boolean;
   readonly planMode: boolean;
 
   readonly sessions: FakeSession[] = [];
@@ -432,6 +435,7 @@ export class FakeBackend implements Backend {
     this.cfg = cfg;
     this.capabilities = cfg.capabilities ?? { ...DEFAULT_AGENT_CAPABILITIES };
     this.toolBoundaryDelivery = cfg.toolBoundaryDelivery ?? false;
+    this.engineTurns = cfg.engineTurns ?? false;
     this.planMode = cfg.planMode ?? false;
     if (cfg.signedOut) this.isKnownSignedOut = cfg.signedOut;
     const logout = cfg.logoutCommand;

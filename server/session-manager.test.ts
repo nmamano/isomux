@@ -729,3 +729,64 @@ describe("SessionManager consumer: a stream failure and sign-in", () => {
     });
   }
 });
+
+// A close of the process during a turn the engine runs on its own (task
+// bffe3153): the desk shows that turn busy with no owned turn, and no event
+// will end it, so the close settles the desk. The manager's closers set the
+// state themselves today (newConversation, resume, abort) or need an idle
+// agent; a swap that installs is covered by the post-swap normalization.
+// These cases pin the two settles in the session manager directly.
+describe("SessionManager: a close during a turn the engine runs on its own", () => {
+  const engineTurn = () => ({
+    startedAt: Date.now(),
+    lastEventAt: Date.now(),
+    openTools: new Set<string>(["eng-1"]),
+  });
+
+  it("a release settles the desk to waiting_for_response and drops the engine turn", async () => {
+    const { deps, stateUpdates } = fakeDeps();
+    const sm = new SessionManager<TestHost>("a1", deps);
+    const h = host({ info: { state: "tool_executing", dormant: false } });
+    sm.installSession(h, fakeSession());
+    // After the install, which starts a process with no engine turn.
+    h.engineTurn = engineTurn();
+    await sm.closeAndDrainSession(h, { reason: "idle" });
+    expect(stateUpdates).toEqual(["waiting_for_response"]);
+    expect(h.engineTurn ?? null).toBeNull();
+  });
+
+  it("a release during an owned turn, or busy with no engine turn, leaves the state to its owner", async () => {
+    for (const shape of ["owned", "no-engine-turn"] as const) {
+      const { deps, stateUpdates } = fakeDeps();
+      const sm = new SessionManager<TestHost>("a1", deps);
+      const h = host({
+        info: { state: "thinking", dormant: false },
+        turnStartedAt: shape === "owned" ? Date.now() : 0,
+      });
+      sm.installSession(h, fakeSession());
+      h.engineTurn = shape === "owned" ? engineTurn() : null;
+      if (shape === "owned") sm.createTurnDeferred().catch(() => {});
+      await sm.closeAndDrainSession(h, { reason: "idle" });
+      expect({ shape, stateUpdates }).toEqual({ shape, stateUpdates: [] });
+    }
+  });
+
+  it("a swap that installs nothing (its rebuild fails) settles the desk too", async () => {
+    const { deps, stateUpdates, create, created } = fakeDeps();
+    // The first replacement goes stale during the drain; its rebuild throws.
+    deps.builtOnCurrentToken = () => false;
+    let calls = 0;
+    create.onCall = () => {
+      if (++calls === 2) create.throwWith = new Error("rebuild failed");
+    };
+    const sm = new SessionManager<TestHost>("a1", deps);
+    const h = host({ info: { state: "thinking", dormant: false } });
+    sm.installSession(h, fakeSession());
+    h.engineTurn = engineTurn();
+    await sm.replaceWith(h, "resume-1");
+    expect(calls).toBe(2);
+    expect(sm.session).toBeNull();
+    expect(stateUpdates).toEqual(["waiting_for_response"]);
+    for (const s of created) s.close();
+  });
+});

@@ -11,6 +11,7 @@ import {
 
 const NOW = 1_000_000_000_000;
 const turn = (ageMs: number, open: string[]) => ({
+  startedAt: NOW - ageMs,
   lastEventAt: NOW - ageMs,
   openTools: new Set(open),
 });

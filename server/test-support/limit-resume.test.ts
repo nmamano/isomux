@@ -135,9 +135,11 @@ function makeHarness(
       : never;
     sampleWaitMs?: number;
     capabilities?: Partial<AgentInfo["capabilities"]>;
+    engineTurns?: boolean;
   } = {},
 ): Harness {
   const fake = new FakeBackend({
+    ...(opts.engineTurns ? { engineTurns: true } : {}),
     ...(opts.session ? { session: opts.session } : {}),
     ...(opts.capabilities
       ? {
@@ -489,6 +491,27 @@ describe("resume after a usage limit: when it is dropped", () => {
     );
     await toResume(h, reset);
     expect(resumesSent(h)).toBe(0);
+  });
+
+  // Task bffe3153: a turn the engine starts on its own (Claude, when
+  // background work ends) shows busy, but it does not continue the stopped
+  // work, so it keeps the resume.
+  it("a turn the engine runs on its own does not drop it", async () => {
+    const h = makeHarness([], { engineTurns: true });
+    const info = await spawn(h);
+    const reset = h.clock.now() + HOUR;
+    const s = await limitedTurn(h, info.id, reset);
+    expect(persistedAt(info.id)).toBe(reset + LIMIT_RESUME_DELAY_MS);
+    s.push({ kind: "assistant_text", text: "The render finished." });
+    await waitUntil(() => stateOf(h, info.id) === "thinking", "engine turn");
+    expect(persistedAt(info.id)).toBe(reset + LIMIT_RESUME_DELAY_MS);
+    s.push({ kind: "turn_completed", status: "completed" });
+    await waitUntil(
+      () => stateOf(h, info.id) === "waiting_for_response",
+      "at rest",
+    );
+    await toResume(h, reset);
+    await waitUntil(() => resumesSent(h) === 1, "resume sent");
   });
 
   // Task 2b42971b: the switch is the office's. Turning it off drops every

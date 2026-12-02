@@ -43,6 +43,7 @@ import {
 } from "./internal-types.ts";
 import { loadMessageQueuesRaw, saveMessageQueues } from "./persistence.ts";
 import { queueHeld } from "./queue-flush.ts";
+import { engineTurnAwaited } from "./idle-release.ts";
 import {
   cleanedForSendAgain,
   unsavedItemsToSendAgain,
@@ -1115,10 +1116,12 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       requestFlush(agentId, "idle");
       // A steer at a receiver that wasn't running a turn interrupts nothing -
       // reported as steered:false rather than declined, since no guard rail
-      // refused it and the message is being delivered now either way.
+      // refused it and the message is being delivered now either way. While
+      // the engine is about to start a turn of its own, the message waits for
+      // it (awaitEngineTurn in agent-manager.ts).
       return {
         ok: true,
-        queued: false,
+        queued: engineTurnAwaited(managed, Date.now()),
         messageId: id,
         ...(steerRequested ? { steered: false } : {}),
       };

@@ -555,10 +555,15 @@ export interface ManagedAgent {
   // (a restart lazy-restores everyone regardless).
   lastActiveAt: number;
   // A turn the engine runs with no isomux-owned turn (Claude starts one when
-  // background work ends), else null. Its events move no desk state, so this
-  // is what keeps a release from cutting it (engineTurnHoldsRelease in
-  // idle-release.ts). In-memory only.
+  // background work ends), else null. On an engine that declares such turns
+  // (Backend.engineTurns) its events move the desk to busy; on another (late
+  // Codex activity) they do not, and this is what keeps a release from
+  // cutting it (engineTurnHoldsRelease in idle-release.ts). In-memory only.
   engineTurn: EngineTurn | null;
+  // Until when a flush waits for the turn the engine starts after background
+  // work ended with no owned turn (ENGINE_TURN_GRACE_MS), else 0. The turn's
+  // first event, an owned turn or a new process ends the wait. In-memory only.
+  engineTurnAwaitedUntil: number;
   // A release closed the process while an engine turn had a tool call open.
   // The wake after it tells the agent; read once. In-memory only (a restart
   // wakes with the restart wording, which warns already).
