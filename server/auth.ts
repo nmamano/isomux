@@ -612,7 +612,9 @@ export interface InvitePeek {
   firstSignIn?: true;
   label?: string;
   needsName: boolean; // true for bootstrap or otherwise null-username invites
-  // A confirm row: the page confirms this address, signs no one in.
+  // A confirm row: the page confirms this address. A signed-out browser
+  // also signs in as the member; a browser signed in as the member only
+  // confirms.
   confirm?: { address: string };
   username: string | null;
   role: UserRole;
@@ -697,6 +699,9 @@ export interface AcceptOk {
   role: UserRole;
   isBootstrap: boolean;
   inviteNeedsName: boolean;
+  // The accept confirmed the member's address (a confirm row, or a row bound
+  // to an address for a member who never signed in).
+  confirmedAddress?: true;
 }
 export interface AcceptErr {
   ok: false;
@@ -890,8 +895,6 @@ export async function acceptInvite(
       return { ok: false, error: "not_found" };
     if (invite.consumed) return { ok: false, error: "consumed" };
     if (invite.expiresAt < Date.now()) return { ok: false, error: "expired" };
-    // A confirm link signs no one in (confirmEmailInvite is its only use).
-    if (invite.kind === "confirm") return { ok: false, error: "not_found" };
 
     // Bootstrap invites are stale the moment an owner exists. Rechecked
     // under the mutex so concurrent acceptances serialize: if a sibling
@@ -950,29 +953,34 @@ export async function acceptInvite(
     if (invite.newUser && (userRecord || isRemovedMemberName(chosenName)))
       return { ok: false, error: "name_taken" };
     let userRollback: (() => void) | null = null;
+    let confirmedAddress = false;
     if (target) {
       userRecord = target;
       // A link bound to an address (a wall link, or an owner link mailed
       // from Create member) confirms a never-signed-in member's address,
-      // before the first sign-in mark clears. If the confirm cannot be
-      // saved, the member still signs in (they opened the mail) and the mark
-      // stays, so the wall still matches the address and they can try again;
-      // the language they chose is stored either way.
-      let keepFirstSignIn = false;
-      if (invite.addressHash && target.pendingSignIn) {
+      // before the first sign-in mark clears. A confirm row confirms for any
+      // member (task ad870d94: a member with no session, for example a
+      // restored one, signs in with it). If the confirm cannot be saved, the
+      // member still signs in (they opened the mail) and the address stays
+      // unconfirmed; a never-signed-in member keeps the mark, so the wall
+      // still matches the address and they can try again. The language they
+      // chose is stored either way.
+      if (
+        invite.addressHash &&
+        (target.pendingSignIn || invite.kind === "confirm")
+      ) {
         try {
-          keepFirstSignIn = !confirmMemberEmail(
-            target.id,
-            invite.addressHash ?? "",
-          );
+          confirmedAddress = confirmMemberEmail(target.id, invite.addressHash);
         } catch {
-          keepFirstSignIn = true;
+          confirmedAddress = false;
         }
-        if (keepFirstSignIn)
+        if (!confirmedAddress)
           console.error(
             "[auth] a sign-in email link signed in, but its address was not confirmed",
           );
       }
+      const keepFirstSignIn =
+        !!target.pendingSignIn && !!invite.addressHash && !confirmedAddress;
       userRollback = completeFirstSignIn(
         target.id,
         ctx.language as SupportedLanguageCode | null | undefined,
@@ -1122,6 +1130,7 @@ export async function acceptInvite(
       role: userRecord.role,
       isBootstrap: invite.bootstrap,
       inviteNeedsName: invite.username === null,
+      ...(confirmedAddress ? { confirmedAddress: true as const } : {}),
     };
   });
 }
@@ -1170,9 +1179,10 @@ export async function revokeAddressBoundInvites(
   });
 }
 
-// POST /auth/accept on a confirm row (task 3be8a01f): never makes a session.
-// Confirms the member's address when the browser is signed in as that member
-// (sessionUserId) and the member still holds the address the link went to.
+// POST /auth/accept on a confirm row in a browser signed in as its member
+// (task 3be8a01f): makes no session. Confirms the member's address when
+// sessionUserId is that member and the member still holds the address the
+// link went to. A signed-out browser takes acceptInvite instead.
 export type ConfirmEmailResult =
   | { ok: true; userId: string }
   | {

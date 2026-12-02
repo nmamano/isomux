@@ -28,7 +28,7 @@ export const RELAY_TEMPLATES: Record<
     },
     confirm: {
       subject: "Confirm your sign-in email for {office}",
-      body: "{office} will use {address} to sign in {member}.\n\nTo confirm it, open this link in a browser where you are signed in as {member}:\n{link}\n\nIf you did not expect this mail, ignore it.",
+      body: "{office} will use {address} to sign in {member}.\n\nOpen this link to confirm it and sign in. It works once, for 3 days:\n{link}\n\nIf you did not expect this mail, ignore it.",
     },
     notice: {
       subject: "Your sign-in email for {office} changed",
@@ -50,7 +50,7 @@ export const RELAY_TEMPLATES: Record<
     },
     confirm: {
       subject: "Confirma el teu correu d'inici de sessió per a {office}",
-      body: "{office} farà servir {address} per iniciar la sessió de {member}.\n\nPer confirmar-ho, obre aquest enllaç en un navegador on tinguis la sessió iniciada com a {member}:\n{link}\n\nSi no esperaves aquest correu, ignora'l.",
+      body: "{office} farà servir {address} per iniciar la sessió de {member}.\n\nObre aquest enllaç per confirmar-ho i iniciar la sessió. Funciona una vegada, durant 3 dies:\n{link}\n\nSi no esperaves aquest correu, ignora'l.",
     },
     notice: {
       subject: "El teu correu d'inici de sessió per a {office} ha canviat",
@@ -72,7 +72,7 @@ export const RELAY_TEMPLATES: Record<
     },
     confirm: {
       subject: "Confirma tu correo de inicio de sesión para {office}",
-      body: "{office} usará {address} para iniciar la sesión de {member}.\n\nPara confirmarlo, abre este enlace en un navegador donde tengas la sesión iniciada como {member}:\n{link}\n\nSi no esperabas este correo, ignóralo.",
+      body: "{office} usará {address} para iniciar la sesión de {member}.\n\nAbre este enlace para confirmarlo e iniciar sesión. Funciona una vez, durante 3 días:\n{link}\n\nSi no esperabas este correo, ignóralo.",
     },
     notice: {
       subject: "Tu correo de inicio de sesión para {office} ha cambiado",
@@ -94,7 +94,7 @@ export const RELAY_TEMPLATES: Record<
     },
     confirm: {
       subject: "确认你在 {office} 的登录邮箱",
-      body: "{office} 将使用 {address} 为 {member} 登录。\n\n要确认，请在已以 {member} 身份登录的浏览器中打开此链接：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
+      body: "{office} 将使用 {address} 为 {member} 登录。\n\n打开此链接以确认并登录。链接只能使用一次，3 天内有效：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
     },
     notice: {
       subject: "你在 {office} 的登录邮箱已更改",

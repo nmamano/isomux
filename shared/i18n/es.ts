@@ -1274,7 +1274,7 @@ Cosas que puedes hacer por él:
   "mail.confirm.subject":
     "Confirma tu correo de inicio de sesión para {office}",
   "mail.confirm.body":
-    "{office} usará {address} para iniciar la sesión de {member}.\n\nPara confirmarlo, abre este enlace en un navegador donde tengas la sesión iniciada como {member}:\n{link}\n\nSi no esperabas este correo, ignóralo.",
+    "{office} usará {address} para iniciar la sesión de {member}.\n\nAbre este enlace para confirmarlo e iniciar sesión. Funciona una vez, durante 3 días:\n{link}\n\nSi no esperabas este correo, ignóralo.",
   "mail.notice.subject":
     "Tu correo de inicio de sesión para {office} ha cambiado",
   "mail.notice.body":
@@ -5158,8 +5158,7 @@ Cosas que puedes hacer por él:
   "preAuth.confirmEmail.body":
     "Confirma {address} como correo de inicio de sesión de {member}.",
   "preAuth.confirmEmail.button": "Confirmar",
-  "preAuth.confirmEmail.signInFirst":
-    "Primero inicia sesión como {member} en este navegador y luego vuelve a abrir este enlace.",
+  "preAuth.confirmEmail.signInButton": "Confirmar e iniciar sesión",
   "preAuth.confirmEmail.doneHeading": "Correo confirmado",
   "preAuth.confirmEmail.done":
     "{address} ya es el correo de inicio de sesión de {member}.",

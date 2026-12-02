@@ -1132,7 +1132,7 @@ export const zh: Catalog = {
   "settings.sessionSource.claim": "办公室初始设置",
   "mail.confirm.subject": "确认你在 {office} 的登录邮箱",
   "mail.confirm.body":
-    "{office} 将使用 {address} 为 {member} 登录。\n\n要确认，请在已以 {member} 身份登录的浏览器中打开此链接：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
+    "{office} 将使用 {address} 为 {member} 登录。\n\n打开此链接以确认并登录。链接只能使用一次，3 天内有效：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
   "mail.notice.subject": "你在 {office} 的登录邮箱已更改",
   "mail.notice.body":
     "{office} 不再使用此地址为 {member} 登录。\n\n如果这不在你的预料之中，请告诉 {office} 的所有者。",
@@ -4587,8 +4587,7 @@ export const zh: Catalog = {
   "preAuth.confirmEmail.heading": "确认你的登录邮箱",
   "preAuth.confirmEmail.body": "确认 {address} 为 {member} 的登录邮箱。",
   "preAuth.confirmEmail.button": "确认",
-  "preAuth.confirmEmail.signInFirst":
-    "请先在此浏览器中以 {member} 身份登录，然后再次打开此链接。",
+  "preAuth.confirmEmail.signInButton": "确认并登录",
   "preAuth.confirmEmail.doneHeading": "邮箱已确认",
   "preAuth.confirmEmail.done": "{address} 现在是 {member} 的登录邮箱。",
   "preAuth.confirmEmail.title": "确认邮箱",

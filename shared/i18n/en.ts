@@ -1248,7 +1248,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.sessionSource.claim": "Office setup",
   "mail.confirm.subject": "Confirm your sign-in email for {office}",
   "mail.confirm.body":
-    "{office} will use {address} to sign in {member}.\n\nTo confirm it, open this link in a browser where you are signed in as {member}:\n{link}\n\nIf you did not expect this mail, ignore it.",
+    "{office} will use {address} to sign in {member}.\n\nOpen this link to confirm it and sign in. It works once, for 3 days:\n{link}\n\nIf you did not expect this mail, ignore it.",
   "mail.notice.subject": "Your sign-in email for {office} changed",
   "mail.notice.body":
     "{office} no longer uses this address to sign in {member}.\n\nIf you did not expect this, tell an owner of {office}.",
@@ -5041,8 +5041,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.confirmEmail.body":
     "Confirm {address} as the sign-in email of {member}.",
   "preAuth.confirmEmail.button": "Confirm",
-  "preAuth.confirmEmail.signInFirst":
-    "Sign in as {member} in this browser first, then open this link again.",
+  "preAuth.confirmEmail.signInButton": "Confirm and sign in",
   "preAuth.confirmEmail.doneHeading": "Email confirmed",
   "preAuth.confirmEmail.done":
     "{address} is now the sign-in email of {member}.",

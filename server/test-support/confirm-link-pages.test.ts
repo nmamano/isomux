@@ -7,7 +7,9 @@
 //   - a confirm link (member-email.ts) never shows invite wording: its tab
 //     title, its expired / spent / no-longer-valid page and its wrong-member
 //     page are its own, in the sign-in card, with the way back to the office
-//     and never the renewal button.
+//     and never the renewal button; a refusal while the link still looks
+//     live (a role change after the mail) is that page too, and signs no one
+//     in (task ad870d94).
 //
 // Seam: startTestServer() through email-sign-in-fixture.ts. Zero LLM.
 
@@ -15,7 +17,7 @@ import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
 import type { TestServer } from "./harness.ts";
 import { INVITE_TTL_MS, peekInvite } from "../auth.ts";
 import { setMemberEmail } from "../mail/member-emails.ts";
-import { getUserByName } from "../users.ts";
+import { getUserByName, setUserRole } from "../users.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
 import {
   MIN,
@@ -184,6 +186,19 @@ describe("the confirm link's pages", () => {
       await acceptForm(srv, token, pia.session),
       "preAuth.confirmLinkError.notFound",
     );
+  });
+
+  it("a signed-out browser whose sign-in the link refuses gets the confirm link's own page, and no session", async () => {
+    const { srv, token } = await piaWithLink();
+    // A role change after the mail: the page still offers the link, the
+    // sign-in refuses it.
+    expect(setUserRole("Pia", "owner")).toBe(true);
+    expect(peekInvite(token)).toMatchObject({
+      confirm: { address: "pia2@example.com" },
+    });
+    const res = await acceptForm(srv, token);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    await expectConfirmLinkError(srv, res, "preAuth.confirmLinkError.notFound");
   });
 
   it("a browser signed in as another member gets the confirm link's own refusal", async () => {

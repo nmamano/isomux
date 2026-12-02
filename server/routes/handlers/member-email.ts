@@ -5,8 +5,9 @@
 // API token reaches them.
 //
 // An email set for a member who signed in before is confirmed by a link
-// mailed to it, opened in a browser signed in as the member. A member who
-// never signed in gets no mail: part 3's sign-in wall matches the address.
+// mailed to it. Opened in a signed-out browser, the link also signs in as the
+// member. A member who never signed in gets no mail: part 3's sign-in wall
+// matches the address.
 
 import { fail, noContent, ok, type RouteHandler } from "../executor.ts";
 import type {

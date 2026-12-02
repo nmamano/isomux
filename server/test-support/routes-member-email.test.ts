@@ -10,9 +10,12 @@
 //     and the old confirmed address gets a notice; a member who never signed
 //     in gets no mail; the same confirmed address again changes nothing;
 //   - a change or a removal kills the pending confirm link;
-//   - the confirm link never makes a session: it confirms only in a browser
-//     signed in as that member, and only while the member still holds the
-//     address it was sent to;
+//   - the confirm link works only while the member still holds the address
+//     it was sent to (task ad870d94): in a signed-out browser it signs the
+//     member in and confirms the address, once, whether or not email sign-in
+//     is on; in the member's own browser it only confirms; in another
+//     member's browser it does nothing; the confirm audit row is written only
+//     when the address was really confirmed;
 //   - the test mail goes to the owner's own address and carries their confirm
 //     link while it is unconfirmed;
 //   - deleting a member removes their address; a restored member has none.
@@ -29,7 +32,10 @@ import {
   listActiveSessionsForUserId,
   listInvites,
   peekInvite,
+  validateSession,
 } from "../auth.ts";
+import { officeAuditStore } from "../audit-store.ts";
+import { emailSignInLive } from "../mail/email-sign-in-settings.ts";
 import {
   setMailTransportForTest,
   type OutgoingMail,
@@ -39,10 +45,11 @@ import {
   findMemberByEmail,
   getMemberEmail,
   setMemberEmail,
+  MAIL_DIR,
   MEMBER_EMAILS_FILE,
   _testResetMemberEmails,
 } from "../mail/member-emails.ts";
-import { readFileSync, writeFileSync } from "fs";
+import { chmodSync, readFileSync, writeFileSync } from "fs";
 import { mintApiToken } from "../api-tokens.ts";
 import { getUserByName } from "../users.ts";
 
@@ -208,6 +215,21 @@ async function acceptForm(
 
 function isLive(token: string): boolean {
   return !("error" in peekInvite(token));
+}
+
+// The member a Set-Cookie line signs the browser in as, or null.
+function cookieUser(res: Response): string | null {
+  const line = res.headers.get("set-cookie");
+  const raw = line?.match(/^[^=]+=([^;]*)/)?.[1];
+  return raw ? (validateSession(raw)?.userId ?? null) : null;
+}
+
+// The audit operations of `userId`'s own sign-in records.
+function authAudits(userId: string): string[] {
+  return officeAuditStore()
+    .list({ actorId: userId })
+    .items.map((e) => e.operation)
+    .filter((op) => op === "auth.accept" || op === "auth.confirmEmail");
 }
 
 describe("member email: who may read and set it", () => {
@@ -405,25 +427,70 @@ describe("member email: the confirm link", () => {
     return { ...o, pia, piaId, token };
   }
 
-  it("the page shows what it confirms and spends nothing", async () => {
+  it("the page shows what it confirms, offers a signed-out browser the way in, and spends nothing", async () => {
     const { srv, token } = await piaWithLink();
     expect(peekInvite(token)).toMatchObject({
       confirm: { address: "pia@example.com" },
     });
     const page = await srv.http(`/i/${token}`);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("pia@example.com");
+    const html = await page.text();
+    expect(html).toContain("pia@example.com");
+    // Not a dead end: a form that posts this token to the accept route.
+    const form = html.match(
+      /<form method="POST" action="\/auth\/accept">([\s\S]*?)<\/form>/,
+    );
+    expect(form).not.toBeNull();
+    expect(form![1]).toContain(`name="token" value="${token}"`);
+    expect(form![1]).toMatch(/<button type="submit"/);
     expect(isLive(token)).toBe(true);
   });
 
-  it("a signed-out browser gets no session and the link stays unused", async () => {
+  it("a signed-out browser is signed in as the member and confirms the address, once", async () => {
     const { srv, piaId, token } = await piaWithLink();
+    // Email sign-in is off in this office: the link does not lean on it.
+    expect(emailSignInLive()).toBe(false);
     const before = listActiveSessionsForUserId(piaId).length;
     const res = await acceptForm(srv, token);
-    expect(res.headers.get("set-cookie")).toBeNull();
-    expect(listActiveSessionsForUserId(piaId).length).toBe(before);
-    expect(isLive(token)).toBe(true);
-    expect(getMemberEmail(piaId)?.confirmedAt).toBeNull();
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/");
+    expect(cookieUser(res)).toBe(piaId);
+    const sessions = listActiveSessionsForUserId(piaId);
+    expect(sessions.length).toBe(before + 1);
+    expect(sessions.filter((x) => x.source === "email").length).toBe(1);
+    expect(getMemberEmail(piaId)).toMatchObject({
+      email: "pia@example.com",
+      confirmedAt: expect.any(Number),
+    });
+    expect(peekInvite(token)).toEqual({ error: "consumed", confirmLink: true });
+    expect(authAudits(piaId).sort()).toEqual([
+      "auth.accept",
+      "auth.confirmEmail",
+    ]);
+    // The link works once.
+    const again = await acceptForm(srv, token);
+    expect(again.headers.get("set-cookie")).toBeNull();
+    expect(listActiveSessionsForUserId(piaId).length).toBe(before + 1);
+  });
+
+  it("when the confirm cannot be saved, a signed-out browser is still signed in and nothing records a confirm", async () => {
+    const { srv, piaId, token } = await piaWithLink();
+    chmodSync(MAIL_DIR, 0o500); // the confirm write fails
+    let res: Response;
+    try {
+      res = await acceptForm(srv, token);
+    } finally {
+      chmodSync(MAIL_DIR, 0o700);
+    }
+    expect(res.status).toBe(302);
+    expect(cookieUser(res)).toBe(piaId);
+    expect(getMemberEmail(piaId)).toMatchObject({
+      email: "pia@example.com",
+      confirmedAt: null,
+    });
+    // A link that signs in works once, confirmed or not.
+    expect(peekInvite(token)).toEqual({ error: "consumed", confirmLink: true });
+    expect(authAudits(piaId)).toEqual(["auth.accept"]);
   });
 
   it("a browser signed in as another member is refused and the link stays unused", async () => {
@@ -448,8 +515,8 @@ describe("member email: the confirm link", () => {
     ).toMatchObject({ email: "pia@example.com", confirmed: true });
   });
 
-  it("a link for an address the member no longer holds confirms nothing", async () => {
-    const { piaId, token } = await piaWithLink();
+  it("a link for an address the member no longer holds confirms nothing and signs no one in", async () => {
+    const { srv, piaId, token } = await piaWithLink();
     // The store changed under the live row (no route revoked it).
     const moved = setMemberEmail(piaId, "pia@other.example");
     expect(moved.ok).toBe(true);
@@ -462,6 +529,11 @@ describe("member email: the confirm link", () => {
       ok: false,
       error: "address_changed",
     });
+    // Nor does it sign a signed-out browser in.
+    const before = listActiveSessionsForUserId(piaId).length;
+    const res = await acceptForm(srv, token);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(listActiveSessionsForUserId(piaId).length).toBe(before);
     expect(getMemberEmail(piaId)).toMatchObject({
       email: "pia@other.example",
       confirmedAt: null,

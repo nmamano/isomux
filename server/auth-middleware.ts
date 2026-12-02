@@ -600,10 +600,12 @@ export async function handleAccept(
       peek.language;
     if (selected) i18n = translatorForLanguage(selected);
   }
-  // A confirm link (task 3be8a01f) signs no one in: it confirms the address
-  // in a browser already signed in as its member.
-  if (!("error" in peek) && peek.confirm)
-    return handleConfirmEmailAccept(req, i18n, token, peek, officeName);
+  // A confirm link (task 3be8a01f) in a signed-in browser only confirms the
+  // address (another member's browser gets the conflict page). A signed-out
+  // browser takes the accept below: it confirms and signs in (task ad870d94).
+  const confirmPeek = !("error" in peek) && peek.confirm ? peek : null;
+  if (confirmPeek && sessionUserOf(req))
+    return handleConfirmEmailAccept(req, i18n, token, confirmPeek, officeName);
   // This is an allow-list: a live browser session may accept only for the
   // same stable user. A missing target record therefore refuses rather than
   // making two unresolved values look equal. Peek errors stay on the existing
@@ -635,6 +637,15 @@ export async function handleAccept(
     if (!result.ok) gate.release();
   } else {
     result = await accept();
+  }
+  if (!result.ok && confirmPeek) {
+    return renderConfirmLinkError(
+      i18n,
+      result.error === "expired" || result.error === "consumed"
+        ? result.error
+        : "not_found",
+      officeName,
+    );
   }
   if (!result.ok) {
     if (
@@ -690,6 +701,13 @@ export async function handleAccept(
       targets: [acceptedUser.id],
       fields: [],
     });
+  if (acceptedUser && confirmPeek && result.confirmedAddress)
+    recordAudit({
+      actor: { kind: "setup", id: acceptedUser.id, name: acceptedUser.name },
+      operation: "auth.confirmEmail",
+      targets: [acceptedUser.id],
+      fields: [],
+    });
   if (result.isBootstrap && onOwnerCreated) {
     // Best-effort: never roll back the accept on hook failure.
     try {
@@ -731,8 +749,10 @@ function htmlResponse(body: string, status = 200): Response {
   });
 }
 
-// GET /i/<token> on a confirm row: what it confirms, and a button only in a
-// browser signed in as the member. Nothing is spent here.
+// GET /i/<token> on a confirm row: what it confirms, and its button. In a
+// browser signed in as the member the button confirms; in a signed-out one it
+// confirms and signs in. Another member's browser gets the conflict page.
+// Nothing is spent here.
 function renderConfirmEmailPage(
   i18n: Translator,
   req: Request,
@@ -751,12 +771,13 @@ function renderConfirmEmailPage(
       { current: viewer.username, invitee: member },
       officeName,
     );
-  const action = viewer
-    ? `<form method="POST" action="/auth/accept">
+  const button = viewer
+    ? t("preAuth.confirmEmail.button")
+    : t("preAuth.confirmEmail.signInButton");
+  const action = `<form method="POST" action="/auth/accept">
         <input type="hidden" name="token" value="${escapeAttr(token)}" />
-        <button type="submit" autofocus>${escapeHtml(t("preAuth.confirmEmail.button"))}</button>
-      </form>`
-    : `<p>${escapeHtml(t("preAuth.confirmEmail.signInFirst", { member }))}</p>`;
+        <button type="submit" autofocus>${escapeHtml(button)}</button>
+      </form>`;
   return htmlResponse(
     baseHtml(
       i18n.language,
@@ -777,8 +798,8 @@ function renderConfirmEmailPage(
   );
 }
 
-// POST /auth/accept on a confirm row: confirms only for the member's own
-// browser; never sets a cookie.
+// POST /auth/accept on a confirm row in a signed-in browser: confirms only
+// for the member's own browser; never sets a cookie.
 async function handleConfirmEmailAccept(
   req: Request,
   i18n: Translator,

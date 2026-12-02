@@ -32,7 +32,7 @@ The invitee opens the link and is signed in. No installs, no accounts, no passwo
 
 ## Sign in by email
 
-A member with a sign-in email types it on the sign-in page, and the office mails them a link. The link works once, for 15 minutes, and signs in the browser that opens it. An owner sets the email on the member's `Sign-in` page or in `New member`, and their own in `Settings` → `You` → `General`. A member who signed in before confirms the address first, from a link the office mails them.
+A member with a sign-in email types it on the sign-in page, and the office mails them a link. The link works once, for 15 minutes, and signs in the browser that opens it. An owner sets the email on the member's `Sign-in` page or in `New member`, and their own in `Settings` → `You` → `General`. A member who signed in before confirms the address first, from a link the office mails them. The link also signs them in.
 
 To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the `Isomux mail relay` needs only a key from your office's page), confirm your own sign-in email in `Settings` → `You` → `General`, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
 
