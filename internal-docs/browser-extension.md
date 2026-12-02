@@ -7,9 +7,9 @@ Desktop Chrome is the interactive browser. Server screenshot previews remain sep
 ## Member flow and state
 
 The normal route table declares these self-scoped routes. All six require
-`cap("user:self", authenticated)`, as personal preferences do. An agent token
-cannot use them. Other identities need that actual capability; owning another
-member's office does not select that member's browser.
+`cap("device:manage", authenticated)`: a member, or an agent for its manager's
+browsers (task 1901f7af). API tokens, runs and apps cannot use them. Owning
+another member's office does not select that member's browser.
 
 | Method | Path | Operation |
 | --- | --- | --- |
@@ -617,7 +617,7 @@ the member unpairs it.
 (any connected) and adds `browsers: [{id, name, pairedAt, online}]`. The
 Connection card lists one row per browser: name, Connected/Offline, paired
 date, and Unpair. The new route `DELETE /api/me/browser/browsers/:id` uses
-`cap("user:self", authenticated)` like its siblings. It looks the id up only
+`cap("device:manage", authenticated)` like its siblings. It looks the id up only
 among the caller's browsers; a missing id and another member's id both return
 the same 404 `browser_not_found`. It revokes that browser, sends terminal
 refusal to its socket only, and leaves a pending code alone. `DELETE

@@ -88,6 +88,11 @@ export type Capability =
   // from API, RUN and APP. Its guard admits an owner, or an agent whose
   // manager is an office owner. The export's download stays office:admin.
   | "office:rescue"
+  // Download the computer companion and the browser extension, and read, pair,
+  // reload and unpair the caller's user's own computers and browsers (task
+  // 1901f7af): an agent reaches its manager's. Held by USER and the AGENT
+  // baseline (so the PRIVILEGED set too); absent from API, RUN and APP.
+  | "device:manage"
   | "invite:manage"
   // Show a saved secret's value: the member's own, or an office one for an
   // owner. Held by USER and API only; no agent, run or app set holds it, so
@@ -244,6 +249,7 @@ export const USER_CAPABILITIES: readonly Capability[] = [
   "view:manage",
   "user:self",
   "user:env",
+  "device:manage",
   "integration:manage",
   "user:admin",
   "user:pins",
@@ -278,7 +284,9 @@ export const USER_CAPABILITIES: readonly Capability[] = [
 // and usage checks it can reach, and use the self-affordances on its own chat.
 // It reaches only the schedules it made itself (cron:own). It spawns agents
 // and kills the ones it spawned (agent:spawn), within the limits in
-// server/spawn-agent-limits.ts. It cannot kill other agents, touch settings or
+// server/spawn-agent-limits.ts. It downloads the computer companion and the
+// browser extension, and pairs, lists and unpairs its manager's computers and
+// browsers (device:manage). It cannot kill other agents, touch settings or
 // mint invites - those capabilities are simply absent.
 export const AGENT_CAPABILITIES: readonly Capability[] = [
   "agent:spawn",
@@ -301,6 +309,7 @@ export const AGENT_CAPABILITIES: readonly Capability[] = [
   "pager:write",
   "voice:use",
   "office:rescue",
+  "device:manage",
 ];
 
 // PRIVILEGED AGENT set: the baseline AGENT set PLUS a curated allowlist of the
@@ -343,6 +352,7 @@ export const AGENT_CAPABILITIES: readonly Capability[] = [
 // spawning user is an office owner. It mints no sign-in link.
 // agent:send-as-cron is deliberately absent too: cron attribution belongs only
 // to a live CRON-RUN identity, never to an agent with operator privileges.
+// device:manage comes with the AGENT baseline, so it is not repeated here.
 export const PRIVILEGED_AGENT_CAPABILITIES: readonly Capability[] = [
   ...AGENT_CAPABILITIES,
   "audit:read",
@@ -391,6 +401,9 @@ export function agentCapabilities(privileged: boolean): readonly Capability[] {
 // log:read. A run is a fresh session with no chat and nobody to hand a URL to;
 // registering a long-lived service from an unattended job is not something
 // anyone has asked for, and granting it later is one line.
+//
+// `device:manage` is DELIBERATELY absent too: a run acts for its creator, but
+// nobody asked for a schedule that pairs or unpairs the creator's devices.
 export const RUN_CAPABILITIES: readonly Capability[] = [
   "self:affordance",
   "agent:send-as-cron",
@@ -416,7 +429,9 @@ export const APP_CAPABILITIES: readonly Capability[] = [
 // would post with no app author shape; secret:show is in no agent set, and is
 // named so that a later set that gains it does not hand it to apps.
 // agent:spawn stays with the agent: an app serves strangers, and the spawn
-// limits are measured on the spawning agent.
+// limits are measured on the spawning agent. device:manage stays with the
+// agent too: an app serves strangers, and a pairing code pairs a device to the
+// owner.
 export const APP_NEVER_INHERITED: readonly Capability[] = [
   "agent:spawn",
   "self:affordance",
@@ -426,6 +441,7 @@ export const APP_NEVER_INHERITED: readonly Capability[] = [
   "chat:room",
   "secret:show",
   "office:rescue",
+  "device:manage",
 ];
 
 // An app's set when its owner agent holds ownerSet: the owner's set minus
@@ -453,7 +469,8 @@ export function appCapabilities(
 // office prompt, name and member usage cap, as a privileged agent. user:prompt
 // gives a token its user's special instructions, and an owner's token every
 // member's, as a privileged agent. user:pins gives an owner's token every
-// member's Pinned list, as a privileged agent. user:create
+// member's Pinned list, as a privileged agent. device:manage is absent: the
+// order that gave it to agents (task 1901f7af) was about agents. user:create
 // is the other exception, with the privileged agent's member-only limits. The
 // agent/cron/app sender and self-affordance capabilities are also absent: an API
 // token is its issuing user, not an office participant. Its `log:read` covers

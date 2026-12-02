@@ -2083,7 +2083,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "agents", level: "read" },
     method: "GET",
     path: "/api/me/browser/extension.zip",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2091,7 +2091,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "agents", level: "read" },
     method: "GET",
     path: "/api/me/browser",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2100,7 +2100,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/browser/pair",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2109,7 +2109,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",
     path: "/api/me/browser",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2118,7 +2118,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",
     path: "/api/me/browser/browsers/:id",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2127,18 +2127,20 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/browser/browsers/:id/reload",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
 
   // Computer use (internal-docs/computer-use.md): the member's paired
-  // computers, a pairing key, unpair one, and the companion download.
+  // computers, a pairing key, unpair one, and the companion download. Like the
+  // browser routes above, an agent reaches them for its manager
+  // (device:manage).
   defineRoute({
     opId: "computer.download",
     tokenArea: { area: "agents", level: "read" },
     method: "GET",
     path: "/api/me/computer/companion.exe",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2146,7 +2148,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "agents", level: "read" },
     method: "GET",
     path: "/api/me/computer/companion-mac.zip",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2154,7 +2156,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "agents", level: "read" },
     method: "GET",
     path: "/api/me/computer",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2163,7 +2165,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/computer/pair",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
   defineRoute({
@@ -2172,7 +2174,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",
     path: "/api/me/computer/computers/:id",
-    auth: cap("user:self", authenticated),
+    auth: cap("device:manage", authenticated),
     emits: [],
   }),
 

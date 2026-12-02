@@ -5,7 +5,7 @@ navTitle: Security audit
 
 # Isomux security audit
 
-**Date:** 2026-10-03, last updated 2026-11-25. This audit replaces the audit of 2026-05-17.
+**Date:** 2026-10-03, last updated 2026-12-02. This audit replaces the audit of 2026-05-17.
 
 **Method:** Static review of the Isomux source. No live attack tests were done.
 
@@ -250,6 +250,8 @@ Isomux puts a new token in the environment of each Claude and Codex agent and ea
 A terminal panel does not get an agent token.
 
 Any agent can spawn agents in the rooms its manager can access. The new agent has the same manager and is never privileged. An agent that is not privileged, and that asks for approval or runs in a sandbox, cannot spawn an agent with more permissions than its own, or one that works outside its folder. An agent can kill the agents that it spawned, and no others.
+
+An agent can download the computer companion and the browser extension, and create pairing codes for, list and unpair its manager's computers and browsers. Each pairing, reload and unpairing writes an audit row that names the agent.
 
 ### 6.2 Privileged agents
 

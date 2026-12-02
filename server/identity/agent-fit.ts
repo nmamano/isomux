@@ -86,7 +86,7 @@ export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
       {
         kind: "exempt",
         reason:
-          "pairs, reloads or revokes the member's own browser; each tab offer to an agent checks the fit (mayReachExtension)",
+          "pairs, reloads or revokes a browser of the caller's own user (an agent's manager); each tab offer to an agent checks the fit (mayReachExtension)",
       } as const,
     ]),
   ),
@@ -96,7 +96,7 @@ export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
       {
         kind: "exempt",
         reason:
-          "pairs or unpairs the member's own computer; only agents the member manages reach it",
+          "pairs or unpairs a computer of the caller's own user (an agent's manager); each use by an agent checks the fit (mayUseExtension)",
       } as const,
     ]),
   ),

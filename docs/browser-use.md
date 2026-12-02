@@ -8,7 +8,7 @@ Agents can open pages, click, fill forms and save files such as PDFs to the serv
 
 ## Install and pair
 
-In **Integrations → Browser Use**, follow the steps there to install the extension in Chrome: from the Chrome Web Store when the pane links it, or from the ZIP. Then create a pairing code there, open the extension and enter the office address and the code. A code expires after five minutes. Each member pairs their own browsers, with one code for each computer. Agents use the browsers of their manager, also when another member speaks in the chat, and the browsers of other members who let them in.
+In **Integrations → Browser Use**, follow the steps there to install the extension in Chrome: from the Chrome Web Store when the pane links it, or from the ZIP. Then create a pairing code there, open the extension and enter the office address and the code. A code expires after five minutes. Your agents can download the extension and create a code for you. Each member pairs their own browsers, with one code for each computer. Agents use the browsers of their manager, also when another member speaks in the chat, and the browsers of other members who let them in.
 
 To pair the extension with another office too, pick **Add an office** in the popup's office list. The popup shows the office you pick, with its own settings and tabs. One office at a time can use a tab.
 

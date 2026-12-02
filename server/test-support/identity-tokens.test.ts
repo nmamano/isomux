@@ -81,6 +81,9 @@ const AGENT_EXACT: Capability[] = [
   // The room chats (task 5b055cf3): every agent stop; the handler narrows an
   // agent that is not privileged to its live room.
   "chat:room",
+  // The manager's own browsers and computers (task 1901f7af): download the
+  // extension and the companion, pair, list, reload and unpair.
+  "device:manage",
 ];
 const EXACT_SETS: Array<[string, readonly Capability[], Capability[]]> = [
   ["AGENT", AGENT_CAPABILITIES, AGENT_EXACT],
@@ -171,6 +174,7 @@ const EXACT_SETS: Array<[string, readonly Capability[], Capability[]]> = [
       "webhook:read",
       "webhook:write",
       "voice:use",
+      "device:manage",
     ],
   ],
   [

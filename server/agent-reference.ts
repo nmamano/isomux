@@ -74,6 +74,8 @@ export const AGENT_REFERENCE_TOPICS = {
     "You edit an open ask: its prompt, options, link, step, files or priority",
   "browser-dialogs":
     "You accept a JavaScript dialog that a browser action opens, or a result or error lists `dialogs`",
+  "device-setup":
+    "You download the computer companion or the Chrome extension, or pair, list or unpair your manager's computers and browsers",
 } as const;
 
 export type AgentReferenceTopic = keyof typeof AGENT_REFERENCE_TOPICS;
@@ -106,6 +108,7 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "variable-requests": "connections",
   "ask-edits": "asks",
   "browser-dialogs": "browser",
+  "device-setup": "computer",
 };
 
 // Pages only a privileged agent sees.
@@ -161,6 +164,17 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "agents.previewUrl": "chat-affordances",
   "agents.browser": "browser",
   "agents.computer": "computer",
+  "browser.download": "device-setup",
+  "browser.get": "device-setup",
+  "browser.pair": "device-setup",
+  "browser.revoke": "device-setup",
+  "browser.revokeOne": "device-setup",
+  "browser.reload": "device-setup",
+  "computer.download": "device-setup",
+  "computer.downloadMac": "device-setup",
+  "computer.get": "device-setup",
+  "computer.pair": "device-setup",
+  "computer.revokeOne": "device-setup",
   "agents.contextUsage": "usage",
   "agents.subscriptionUsage": "usage",
   "agents.logs": "conversation-history",

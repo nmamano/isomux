@@ -1,6 +1,6 @@
 # Apps on the member's own computer
 
-`POST /api/agents/:id/computer` uses apps on a computer your manager paired: a Windows computer or a Mac that runs the Isomux companion (Integrations → Computer Use). It reaches only your manager's computers. For Chrome, use the browser route when your manager paired the browser extension; use other browsers here.
+`POST /api/agents/:id/computer` uses apps on a computer your manager paired: a Windows computer or a Mac that runs the Isomux companion (Integrations → Computer Use). It reaches only your manager's computers. For Chrome, use the browser route when your manager paired the browser extension; use other browsers here. To download the companion or pair a computer for your manager, fetch the `device-setup` page.
 
 The member decides which apps agents may use. The first use of an app shows a prompt on that computer (Allow until restart, Always allow, Deny); your call waits for the answer, up to 30 s. With no answer by then it returns `app_unanswered`: the prompt stays open, so ask the member to answer it, then try again. The member can allow any app but the companion. Tell the member what you will do in which app before you start, and in a terminal, which commands you will run. Ask the member to approve a Windows administrator prompt (UAC).
 

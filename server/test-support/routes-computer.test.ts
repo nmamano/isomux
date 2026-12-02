@@ -2,7 +2,14 @@
 // client and checks (companion/office.ts, companion/core.ts), and a fake Cua
 // Driver at the bottom.
 import { afterAll, afterEach, test, expect } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -11,7 +18,9 @@ import {
   type TestServer,
 } from "./harness";
 import { memberRequest, ownedAgent } from "./browser-extension-route-fixture";
-import { getAgentTokenRaw } from "../identity/tokens";
+import { getAgentTokenRaw, mintRunToken } from "../identity/tokens";
+import { mintApiToken } from "../api-tokens";
+import { getUserByName } from "../users";
 import {
   connect,
   parsePairingKey,
@@ -211,25 +220,150 @@ test("pair a computer, an agent reads and clicks an allowed app, another member'
   expect(after.status).toBeGreaterThanOrEqual(400);
 });
 
-test("pairing is a member action: an agent token cannot pair or list computers", async () => {
+// Task 1901f7af: anything a member does for their computers, their agent
+// does for them - download the companion, make a pairing key, list and unpair.
+// It reaches only its manager's computers; a run and an API token reach none.
+test("an agent downloads the companion and pairs, lists and unpairs its manager's computers; nobody else's agent, run or API token does", async () => {
   server = await startTestServer();
   const owner = await server.seedOwner();
-  const agent = await ownedAgent(server, owner, "computer agent");
-  const token = getAgentTokenRaw(agent.id)!;
-  for (const [method, path] of [
-    ["POST", "/api/me/computer/pair"],
-    ["GET", "/api/me/computer"],
-  ] as const) {
-    const res = await server.http(path, {
+  const other = await server.seedMember("Other");
+  const ownerId = getUserByName(owner.username)!.id;
+  const mine = await ownedAgent(server, owner, "computer agent");
+  const theirs = await ownedAgent(server, other, "other agent");
+  const bearer = (raw: string) => (method: string, path: string) =>
+    server!.http(path, {
       method,
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${raw}`,
         "Content-Type": "application/json",
       },
       ...(method === "POST" ? { body: "{}" } : {}),
     });
-    expect(res.status).toBe(403);
-  }
+  const asMine = bearer(getAgentTokenRaw(mine.id)!);
+  const asTheirs = bearer(getAgentTokenRaw(theirs.id)!);
+
+  // Both companion builds are already in the office's cache, so a download
+  // serves them and never cross-compiles.
+  const built = (target: string, file: string, bytes: string) => {
+    const at = join(server!.stateRoot, "companion", target, companionBuild());
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, file), bytes);
+  };
+  built("windows-x64", "isomux-companion.exe", "MZ windows companion");
+  built("darwin-arm64", "isomux-companion", "mac companion");
+  const exe = await asMine("GET", "/api/me/computer/companion.exe");
+  expect(exe.status).toBe(200);
+  expect(await exe.text()).toBe("MZ windows companion");
+  const mac = await asMine("GET", "/api/me/computer/companion-mac.zip");
+  expect(mac.status).toBe(200);
+  expect([...new Uint8Array(await mac.arrayBuffer()).slice(0, 4)]).toEqual([
+    80, 75, 3, 4,
+  ]);
+
+  // The agent's key pairs a companion on its manager's record.
+  const pairing = await asMine("POST", "/api/me/computer/pair");
+  expect(pairing.status).toBe(200);
+  const key = parsePairingKey(String((await pairing.json()).key))!;
+  expect(key).toBeDefined();
+  let credential: string | undefined;
+  companion = connect(
+    socketUrl(key.origin)!,
+    { code: key.code },
+    // No agent uses this computer here.
+    () => Promise.reject(new Error("no call expected")),
+    { companion: "test", os: "windows", computerName: "Mom laptop" },
+    { paired: (c) => (credential = c), refused: () => {}, reconnectMs: 50 },
+  );
+  await until(() => credential, "paired");
+  const names = async (res: Response) => {
+    expect(res.status).toBe(200);
+    return ((await res.json()).computers as { name: string }[]).map(
+      (c) => c.name,
+    );
+  };
+  expect(
+    await names(await memberRequest(server, owner, "GET", "/api/me/computer")),
+  ).toEqual(["Mom laptop"]);
+  const listed = await asMine("GET", "/api/me/computer");
+  expect(listed.status).toBe(200);
+  const computers = (await listed.json()).computers as {
+    id: string;
+    name: string;
+  }[];
+  expect(computers.map((c) => c.name)).toEqual(["Mom laptop"]);
+  const id = computers[0].id;
+
+  // Another member's agent sees only its own manager's (none), and cannot
+  // unpair this one: the same 404 as an unknown id.
+  expect(await names(await asTheirs("GET", "/api/me/computer"))).toEqual([]);
+  const foreign = await asTheirs("DELETE", `/api/me/computer/computers/${id}`);
+  const unknown = await asMine("DELETE", "/api/me/computer/computers/unknown");
+  expect([foreign.status, unknown.status]).toEqual([404, 404]);
+  expect(await foreign.json()).toEqual(await unknown.json());
+  expect(
+    await names(await memberRequest(server, owner, "GET", "/api/me/computer")),
+  ).toEqual(["Mom laptop"]);
+
+  // A cron run and an API token of the same member stay out of every route.
+  const asRun = bearer(mintRunToken("job-1", "run-1", ownerId));
+  const asApi = bearer(
+    (await mintApiToken({ userId: ownerId, name: "t", expiresInDays: null }))
+      .token,
+  );
+  for (const call of [asRun, asApi])
+    for (const [method, path] of [
+      ["GET", "/api/me/computer/companion.exe"],
+      ["GET", "/api/me/computer/companion-mac.zip"],
+      ["GET", "/api/me/computer"],
+      ["POST", "/api/me/computer/pair"],
+      ["DELETE", `/api/me/computer/computers/${id}`],
+    ] as const)
+      expect(`${method} ${path} ${(await call(method, path)).status}`).toBe(
+        `${method} ${path} 403`,
+      );
+
+  // The agent unpairs it: the companion is told to stop.
+  expect(
+    (await asMine("DELETE", `/api/me/computer/computers/${id}`)).status,
+  ).toBe(204);
+  expect(await companion.done).toBe("refused");
+  expect(
+    await names(await memberRequest(server, owner, "GET", "/api/me/computer")),
+  ).toEqual([]);
+
+  // The audit log names the agent as the one who paired and unpaired, on its
+  // manager's record (and the computer it unpaired).
+  const audit = await memberRequest(server, owner, "GET", "/api/audit-log");
+  expect(audit.status).toBe(200);
+  const rows = (
+    (await audit.json()) as {
+      items: {
+        operation: string;
+        actor: { kind: string; id: string };
+        targets: string[];
+      }[];
+    }
+  ).items.filter((row) => row.operation.startsWith("computer."));
+  expect(
+    rows
+      .map((row) => ({
+        operation: row.operation,
+        actor: { kind: row.actor.kind, id: row.actor.id },
+        targets: [...row.targets].sort(),
+      }))
+      .sort((a, b) => a.operation.localeCompare(b.operation)),
+  ).toEqual([
+    {
+      operation: "computer.pair",
+      actor: { kind: "agent", id: mine.id },
+      targets: [ownerId],
+    },
+    {
+      operation: "computer.revokeOne",
+      actor: { kind: "agent", id: mine.id },
+      targets: [id, ownerId].sort(),
+    },
+  ]);
 });
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

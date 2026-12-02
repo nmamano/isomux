@@ -1652,22 +1652,22 @@ const SPEC_ROUTE_CONTRACT: Record<
     emits: ["user_admin_updated", "user_self_updated"],
   },
   "view.listRooms": { caps: ["view:manage"], emits: [] },
+  // The member's own browsers and computers (task 1901f7af): the member, or
+  // their agent acting for them (device:manage); no API token, run or app.
+  "browser.download": { caps: ["device:manage"], emits: [] },
+  "browser.get": { caps: ["device:manage"], emits: [] },
+  "browser.pair": { caps: ["device:manage"], emits: [] },
+  "browser.revoke": { caps: ["device:manage"], emits: [] },
+  "browser.revokeOne": { caps: ["device:manage"], emits: [] },
+  "browser.reload": { caps: ["device:manage"], emits: [] },
+  "computer.download": { caps: ["device:manage"], emits: [] },
+  "computer.downloadMac": { caps: ["device:manage"], emits: [] },
+  "computer.get": { caps: ["device:manage"], emits: [] },
+  "computer.pair": { caps: ["device:manage"], emits: [] },
+  "computer.revokeOne": { caps: ["device:manage"], emits: [] },
   // Personal preferences (task 49d4e2f6). user:self, NOT view:manage - these
   // are record fields, and user:self is the capability that already means
   // "edit a user record" while staying out of both agent capability sets.
-  "browser.download": { caps: ["user:self"], emits: [] },
-  "browser.get": { caps: ["user:self"], emits: [] },
-  "browser.pair": { caps: ["user:self"], emits: [] },
-  "browser.revoke": { caps: ["user:self"], emits: [] },
-  "browser.revokeOne": { caps: ["user:self"], emits: [] },
-  "browser.reload": { caps: ["user:self"], emits: [] },
-  // The member's own computers (computer use); the socket is public like
-  // browser.socket.
-  "computer.download": { caps: ["user:self"], emits: [] },
-  "computer.downloadMac": { caps: ["user:self"], emits: [] },
-  "computer.get": { caps: ["user:self"], emits: [] },
-  "computer.pair": { caps: ["user:self"], emits: [] },
-  "computer.revokeOne": { caps: ["user:self"], emits: [] },
   "prefs.update": {
     caps: ["user:self"],
     emits: ["user_admin_updated", "user_self_updated"],
@@ -2492,6 +2492,19 @@ const APP_REFUSED_OPIDS = [
   "office.copyMoveInLive",
   "office.retryMoveIn",
   "office.cancelMoveIn",
+  // The member's browsers and computers (task 1901f7af): `authenticated`
+  // keeps every app out; nobody asked for app code to pair a member's device.
+  "browser.download",
+  "browser.get",
+  "browser.pair",
+  "browser.revoke",
+  "browser.revokeOne",
+  "browser.reload",
+  "computer.download",
+  "computer.downloadMac",
+  "computer.get",
+  "computer.pair",
+  "computer.revokeOne",
 ];
 
 // An ORDINARY agent may also clear its own conversation, and take back its own
@@ -2626,6 +2639,16 @@ describe("route table: an APP has its live owner agent's reach", () => {
     expect(
       appCapabilities([...PRIVILEGED_AGENT_CAPABILITIES, "secret:show"]),
     ).not.toContain("secret:show");
+  });
+
+  // Task 1901f7af: `authenticated` already refuses an app on the device
+  // routes; the set keeps it out as well, so a later guard change does not
+  // hand a member's devices to app code.
+  it("never holds device:manage, though its owner agent does", () => {
+    expect(AGENT_CAPABILITIES).toContain("device:manage");
+    expect(appWith(ownerAgent(false)).capabilities).not.toContain(
+      "device:manage",
+    );
   });
 });
 

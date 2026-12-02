@@ -16,7 +16,8 @@ import {
 } from "./browser-extension-route-fixture";
 import { afterEach, test, expect } from "bun:test";
 import { startTestServer, type TestServer } from "./harness";
-import { getAgentTokenRaw } from "../identity/tokens";
+import { getAgentTokenRaw, mintRunToken } from "../identity/tokens";
+import { mintApiToken } from "../api-tokens";
 import { extensionUpgradeAllowed } from "../browser-extension-service";
 import { formatSharedPage } from "../../shared/browser-share";
 import { isRepliesOnlyDevice } from "../../shared/identity";
@@ -55,16 +56,6 @@ test("production routes pair, bind Origin, reject office credential use, persist
   expect(mayUseExtension(getUserByName(other.username)!.id, agent.id)).toBe(
     false,
   );
-  const token = getAgentTokenRaw(agent.id)!;
-  expect(
-    (
-      await server.http("/api/me/browser/pair", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: "{}",
-      })
-    ).status,
-  ).toBe(403);
   const { code } = await (
     await memberRequest(server, owner, "POST", "/api/me/browser/pair", {})
   ).json();
@@ -183,17 +174,6 @@ test("several browsers pair, stay connected, and unpair one at a time", async ()
   );
   expect([missing.status, foreign.status]).toEqual([404, 404]);
   expect(await foreign.json()).toEqual(await missing.json());
-  const token = getAgentTokenRaw(
-    (await ownedAgent(server, owner, "browser agent")).id,
-  )!;
-  expect(
-    (
-      await server.http(`/api/me/browser/browsers/${laptopId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    ).status,
-  ).toBe(403);
   const pending = await pair({});
   expect(
     (
@@ -227,6 +207,147 @@ test("several browsers pair, stay connected, and unpair one at a time", async ()
   });
   await late.wait("refused");
   expect(await status()).toMatchObject({ online: false, browsers: [] });
+});
+
+// Task 1901f7af: anything a member does for their browsers, their agent does
+// for them. It reaches only its manager's browsers; a run and an API token
+// reach none.
+test("an agent pairs, lists, reloads and unpairs its manager's browsers; nobody else's agent, run or API token does", async () => {
+  server = await startTestServer();
+  const owner = await server.seedOwner();
+  const other = await server.seedMember("Other");
+  const ownerId = getUserByName(owner.username)!.id;
+  const mine = await ownedAgent(server, owner, "browser agent");
+  const theirs = await ownedAgent(server, other, "other agent");
+  const bearer =
+    (raw: string) => (method: string, path: string, body?: unknown) =>
+      server!.http(path, {
+        method,
+        headers: {
+          Authorization: `Bearer ${raw}`,
+          "Content-Type": "application/json",
+        },
+        ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
+      });
+  const asMine = bearer(getAgentTokenRaw(mine.id)!);
+  const asTheirs = bearer(getAgentTokenRaw(theirs.id)!);
+  const names = async (res: Response) => {
+    expect(res.status).toBe(200);
+    return ((await res.json()).browsers as { name: string }[]).map(
+      (b) => b.name,
+    );
+  };
+  const ownerNames = async () =>
+    names(await memberRequest(server!, owner, "GET", "/api/me/browser"));
+  const pairAs = async (name: string) => {
+    const res = await asMine("POST", "/api/me/browser/pair", { name });
+    expect(res.status).toBe(200);
+    const socket = await extensionSocket(server!, {
+      kind: "hello",
+      version: 4,
+      code: (await res.json()).code,
+    });
+    await socket.wait("ready");
+    return socket;
+  };
+
+  // The agent's code pairs a browser on its manager's record.
+  const kitchen = await pairAs("Kitchen");
+  expect(await ownerNames()).toEqual(["Kitchen"]);
+  const listed = await asMine("GET", "/api/me/browser");
+  expect(listed.status).toBe(200);
+  const browsers = (await listed.json()).browsers as {
+    id: string;
+    name: string;
+  }[];
+  expect(browsers.map((b) => b.name)).toEqual(["Kitchen"]);
+  const id = browsers[0].id;
+  // The reload reaches the handler: the browser is online, with no newer
+  // files.
+  const reload = await asMine("POST", `/api/me/browser/browsers/${id}/reload`);
+  expect(reload.status).toBe(409);
+  expect((await reload.json()).error.code).toBe("not_reloadable");
+
+  // Another member's agent sees only its own manager's (none), and cannot
+  // reload or unpair this one: the same 404 as an unknown id.
+  expect(await names(await asTheirs("GET", "/api/me/browser"))).toEqual([]);
+  for (const [method, suffix] of [
+    ["DELETE", ""],
+    ["POST", "/reload"],
+  ] as const) {
+    const foreign = await asTheirs(
+      method,
+      `/api/me/browser/browsers/${id}${suffix}`,
+    );
+    const unknown = await asMine(
+      method,
+      `/api/me/browser/browsers/unknown${suffix}`,
+    );
+    expect([foreign.status, unknown.status]).toEqual([404, 404]);
+    expect(await foreign.json()).toEqual(await unknown.json());
+  }
+  expect(await ownerNames()).toEqual(["Kitchen"]);
+  expect(kitchen.closed()).toBe(false);
+
+  // A cron run and an API token of the same member stay out of every route.
+  const asRun = bearer(mintRunToken("job-1", "run-1", ownerId));
+  const asApi = bearer(
+    (await mintApiToken({ userId: ownerId, name: "t", expiresInDays: null }))
+      .token,
+  );
+  for (const call of [asRun, asApi])
+    for (const [method, path] of [
+      ["GET", "/api/me/browser/extension.zip"],
+      ["GET", "/api/me/browser"],
+      ["POST", "/api/me/browser/pair"],
+      ["POST", `/api/me/browser/browsers/${id}/reload`],
+      ["DELETE", `/api/me/browser/browsers/${id}`],
+      ["DELETE", "/api/me/browser"],
+    ] as const)
+      expect(`${method} ${path} ${(await call(method, path)).status}`).toBe(
+        `${method} ${path} 403`,
+      );
+  expect(await ownerNames()).toEqual(["Kitchen"]);
+
+  // The agent unpairs one browser, then all of them.
+  const desk = await pairAs("Desk");
+  expect(
+    (await asMine("DELETE", `/api/me/browser/browsers/${id}`)).status,
+  ).toBe(204);
+  await kitchen.wait("refused");
+  expect(await ownerNames()).toEqual(["Desk"]);
+  expect((await asMine("DELETE", "/api/me/browser")).status).toBe(204);
+  await desk.wait("refused");
+  expect(await ownerNames()).toEqual([]);
+
+  // The audit log names the agent for each write, on its manager's record
+  // (and the browser it unpaired).
+  const audit = await memberRequest(server, owner, "GET", "/api/audit-log");
+  expect(audit.status).toBe(200);
+  const rows = (
+    (await audit.json()) as {
+      items: {
+        operation: string;
+        actor: { kind: string; id: string };
+        targets: string[];
+      }[];
+    }
+  ).items.filter((row) => row.operation.startsWith("browser."));
+  expect(
+    rows
+      .map((row) => [
+        row.operation,
+        row.actor.kind,
+        row.actor.id,
+        [...row.targets].sort().join(","),
+      ])
+      .sort(),
+  ).toEqual([
+    ["browser.pair", "agent", mine.id, ownerId],
+    ["browser.pair", "agent", mine.id, ownerId],
+    ["browser.revoke", "agent", mine.id, ownerId],
+    ["browser.revokeOne", "agent", mine.id, [id, ownerId].sort().join(",")],
+  ]);
 });
 
 test("extension socket requires exact Origin and canonical office host", () => {
@@ -489,26 +610,29 @@ test("app host dispatch cannot reach pairing or browser sockets", async () => {
   }
 });
 
-test("extension ZIP download is self-authenticated and metadata is the current member", async () => {
+// Task 1901f7af: the member's agent downloads the extension for them too.
+test("extension ZIP download is for a member and their agent, and metadata is the current member", async () => {
   server = await startTestServer();
   const owner = await server.seedOwner("Package owner");
   const agent = await ownedAgent(server, owner, "Package agent");
   const path = "/api/me/browser/extension.zip";
   expect((await server.http(path)).status).toBe(401);
+  const zip = async (response: Response) => {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("content-disposition")).toContain("attachment");
+    expect(response.headers.get("content-type")).toBe("application/zip");
+    return new Uint8Array(await response.arrayBuffer());
+  };
+  const bytes = await zip(await memberRequest(server, owner, "GET", path));
+  expect([...bytes.slice(0, 4)]).toEqual([80, 75, 3, 4]);
   expect(
-    (
+    await zip(
       await server.http(path, {
         headers: { Authorization: `Bearer ${getAgentTokenRaw(agent.id)}` },
-      })
-    ).status,
-  ).toBe(403);
-  const response = await memberRequest(server, owner, "GET", path);
-  expect(response.status).toBe(200);
-  expect(response.headers.get("cache-control")).toBe("no-store");
-  expect(response.headers.get("content-disposition")).toContain("attachment");
-  expect(response.headers.get("content-type")).toBe("application/zip");
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  expect([...bytes.slice(0, 4)]).toEqual([80, 75, 3, 4]);
+      }),
+    ),
+  ).toEqual(bytes);
   const status = await (
     await memberRequest(server, owner, "GET", "/api/me/browser")
   ).json();
@@ -608,22 +732,11 @@ test("a member reloads a browser whose extension has newer files in place", asyn
   files(laptop, "0.0.2");
   await until(async () => (await browsers())[0].reloadable);
 
-  // Another member, an unknown id and an agent cannot reload it.
+  // Another member and an unknown id cannot reload it.
   const foreign = await reload(other, laptopId);
   const missing = await reload(owner, "unknown");
   expect([foreign.status, missing.status]).toEqual([404, 404]);
   expect(await foreign.json()).toEqual(await missing.json());
-  const token = getAgentTokenRaw(
-    (await ownedAgent(server, owner, "browser agent")).id,
-  )!;
-  expect(
-    (
-      await server.http(`/api/me/browser/browsers/${laptopId}/reload`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    ).status,
-  ).toBe(403);
   expect(laptop.socket.messages.some((m) => m.kind === "reload")).toBe(false);
 
   expect((await reload(owner, laptopId)).status).toBe(204);
