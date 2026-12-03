@@ -4904,6 +4904,8 @@ Cosas que puedes hacer por él:
     "No se ejecutó: el paquete de permisos de {member} solo permite programaciones que envían un mensaje a un agente.",
   "systemEntries.scheduleRun.openCodeJobDeleted":
     "No se puede retomar esta ejecución de OpenCode porque su programación se eliminó y ya no se puede resolver su perfil de entorno compartido.",
+  "systemEntries.scheduleRun.stoppedByPack":
+    "Ejecución detenida: el paquete de permisos de {member} solo permite programaciones que envían un mensaje a un agente.",
   "systemEntries.scheduleRun.jobDeleted":
     "Ejecución detenida: se eliminó la programación.",
   "systemEntries.scheduleRun.sendFailed": "No se pudo enviar: {error}",

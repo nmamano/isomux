@@ -42,7 +42,7 @@ When someone types an email that no member has, each owner gets a card in their 
 
 An owner sets each member's level in `Settings` → `Members` → `Access`, or changes a value under it for a `Custom` permission pack. `Read only` reads every area except logs, files and the environment, with agents at Chat. `Work with agents` adds talking to agents, managing them and writing tasks, with agents up to Office. A member with a pack has no terminal, and messages only agents whose access fits inside the pack. They create no rooms and set no folders: their agents work in their room's folder, so give such a member a room whose folder holds only what their agents may use.
 
-Saving a pack moves the member's agents down to its highest level, stops their apps when the pack does not give apps write, and reloads their open pages. Their schedules need a target agent. The pack is a boundary only for a member who never had an agent at Standard or Privileged: what such an agent left on the server stays.
+Saving a pack moves the member's agents down to its highest level, stops their apps when the pack does not give apps write, turns off their schedules that have no target agent, and reloads their open pages. Their schedules need a target agent. Giving an agent to such a member does the same to the apps and schedules that the agent made. The pack is a boundary only for a member who never had an agent at Standard or Privileged: what such an agent left on the server stays.
 
 ## Add your own devices
 

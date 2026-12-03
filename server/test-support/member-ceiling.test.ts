@@ -10,7 +10,13 @@
 // only while the pack gives apps write. Part 2's side is member-pack.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -18,6 +24,18 @@ import { FakeBackend, type FakeSession } from "./fake-backend.ts";
 import { getUserByName } from "../users.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { STATE_ROOT } from "../config.ts";
+import { appSecretsDir, appSecretsPath } from "../app-secrets.ts";
+import {
+  createMemberUsageCap,
+  setMemberUsageCapForTests,
+} from "../member-usage-cap.ts";
+import { WEEK_MS } from "../office-usage.ts";
+import { buildOfficeEnv } from "../env-loader.ts";
+import { effectiveProviderDirectory } from "../provider-folders.ts";
+import {
+  clearTestManagedOfficeEnv,
+  setTestManagedOfficeEnv,
+} from "./managed-office-env.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
 import type { AgentInfo, Cronjob } from "../../shared/types.ts";
 
@@ -55,11 +73,12 @@ const outcome = (res: Res) => ({
 });
 
 // Morgan owns the office and Casey is a member with access to its first room.
-async function office() {
-  const fakeBackend = new FakeBackend({
+async function office(
+  fakeBackend = new FakeBackend({
     storedSessionState: "durable",
     session: { onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }) },
-  });
+  }),
+) {
   const srv = await startTestServer({ fakeBackend });
   server = srv;
   const owner = await srv.seedOwner("Morgan");
@@ -1042,5 +1061,438 @@ describe("an owner creates a member with a pack", () => {
       expect({ name, status: res.status }).toEqual({ name, status: 400 });
       expect(getUserByName(name)).toBeUndefined();
     }
+  });
+});
+
+// Task 50eae28d: what already runs at Standard stops when its owner becomes
+// a member with a pack. A schedule with no target agent is turned off and
+// its live runs end at the pack save and at a manager change to such a
+// member; a follow-up or an edit into an earlier run is refused, also when
+// the pack lands while the resume waits on its own checks; and an app that
+// moves with its agent to a member whose pack has no apps write stops.
+describe("what runs at Standard stops when its owner gets a pack", () => {
+  const PACK: MemberPack = {
+    areas: { schedules: "write", agents: "write" },
+    agentCeiling: "office",
+  };
+  const HOLD = "HOLD-THIS-TURN";
+  // Completes every turn except one whose prompt holds HOLD, which stays
+  // live; an edit forks into a linked session.
+  const backend = () =>
+    new FakeBackend({
+      storedSessionState: "durable",
+      forkResult: {
+        kind: "fork",
+        sessionId: "forked-session-1",
+        forkedFromSessionId: "unused",
+      },
+      session: {
+        onSend: (text, _a, s) => {
+          if (!text.includes(HOLD)) s.completeTurn({ text: "ok" });
+        },
+      },
+    });
+  const jobBody = (over: Record<string, unknown> = {}) => ({
+    name: "Nightly",
+    schedule: { type: "interval", minutes: 60 },
+    prompt: "do the thing",
+    cwd: freshFolder(),
+    agentType: "claude",
+    modelFamily: "opus",
+    effort: "medium",
+    permissionMode: "bypassPermissions",
+    roomId: server!.agentManager.getRooms()[0].id,
+    ...over,
+  });
+  const jobOf = (o: Office, id: string): Cronjob => {
+    const job = o.srv.cronjobManager.listCronjobs().find((j) => j.id === id);
+    if (!job) throw new Error(`no job ${id}`);
+    return job;
+  };
+  const runOf = (o: Office, jobId: string, runId: string) => {
+    const run = o.srv.cronjobManager.findRun(jobId, runId);
+    if (!run) throw new Error(`no run ${runId}`);
+    return run;
+  };
+  async function create(o: Office, session: string, body: unknown) {
+    const res = await asSession(o, session, "POST", "/api/cronjobs", body);
+    expect(res.status).toBe(201);
+    return res.body as Cronjob;
+  }
+  // The owner's Run now; it has no enabled check.
+  async function runNow(o: Office, job: Cronjob): Promise<string> {
+    const seen = new Set(
+      o.srv.cronjobManager.getRunsForCronjob(job.id).map((r) => r.id),
+    );
+    const res = await asOwner(o, "POST", `/api/cronjobs/${job.id}/runs`, {});
+    expect(res.status).toBeLessThan(300);
+    const fresh = () =>
+      o.srv.cronjobManager
+        .getRunsForCronjob(job.id)
+        .find((r) => !seen.has(r.id));
+    await waitUntil(() => fresh() !== undefined, "the run was recorded");
+    return fresh()!.id;
+  }
+  const followUp = (
+    o: Office,
+    session: string,
+    job: Cronjob,
+    runId: string,
+    text: string,
+  ) =>
+    asSession(
+      o,
+      session,
+      "POST",
+      `/api/cronjobs/${job.id}/runs/${runId}/messages`,
+      {
+        text,
+      },
+    );
+  const edit = (
+    o: Office,
+    session: string,
+    job: Cronjob,
+    runId: string,
+    entryId: string,
+    newText: string,
+  ) =>
+    asSession(
+      o,
+      session,
+      "PATCH",
+      `/api/cronjobs/${job.id}/runs/${runId}/messages/${entryId}`,
+      { newText },
+    );
+  const errorCount = (o: Office, job: Cronjob, runId: string) =>
+    o.srv.cronjobManager
+      .getRunTranscript(job.id, runId)
+      .entries.filter((e) => e.kind === "error").length;
+
+  // A completed run of Casey's schedule with no target agent, and one
+  // follow-up turn in it (its entry is the edit target).
+  async function caseyRunWithFollowUp(o: Office) {
+    const job = await create(o, o.casey, jobBody());
+    const runId = await runNow(o, job);
+    await waitUntil(
+      () => runOf(o, job.id, runId).status === "completed",
+      "the first turn completed",
+    );
+    const sent = await followUp(o, o.casey, job, runId, "first follow-up");
+    expect(sent.status).toBe(200);
+    const entryId = (sent.body as { messageId: string }).messageId;
+    await waitUntil(
+      () =>
+        o.srv.fakeBackend.resumeSessionCount === 1 &&
+        runOf(o, job.id, runId).status === "completed",
+      "the follow-up turn completed",
+    );
+    // The enabling condition of every edit below: the entry is in the run.
+    expect(
+      o.srv.cronjobManager
+        .getRunTranscript(job.id, runId)
+        .entries.filter((e) => e.id === entryId && e.kind === "user_message")
+        .length,
+    ).toBe(1);
+    return { job, runId, entryId };
+  }
+
+  it("a pack save turns off the member's schedules with no target agent, also one already off, and ends their live runs; the rest stays", async () => {
+    const o = await office(backend());
+    const target = await spawn(o, "Target");
+    await lower(o, target, "office");
+    const live = await create(o, o.casey, jobBody({ prompt: `${HOLD} live` }));
+    const off = await create(o, o.casey, jobBody({ prompt: `${HOLD} off` }));
+    expect(
+      (await asCasey(o, "PATCH", `/api/cronjobs/${off.id}`, { enabled: false }))
+        .status,
+    ).toBe(200);
+    const targeted = await create(
+      o,
+      o.casey,
+      jobBody({ target: { kind: "agent", agentId: target.id } }),
+    );
+    const morgans = await create(o, o.owner, jobBody({ prompt: `${HOLD} m` }));
+    const liveRun = await runNow(o, live);
+    const offRun = await runNow(o, off);
+    const morganRun = await runNow(o, morgans);
+    const heldSessions = () =>
+      o.srv.fakeBackend.sessions.filter((s) =>
+        s.sent.some((m) => m.text.includes(HOLD)),
+      );
+    await waitUntil(
+      () => heldSessions().length === 3,
+      "three runs hold a live session",
+    );
+    // The enabling condition: all three runs are live, the other jobs on.
+    expect([
+      runOf(o, live.id, liveRun).status,
+      runOf(o, off.id, offRun).status,
+      runOf(o, morgans.id, morganRun).status,
+    ]).toEqual(["running", "running", "running"]);
+    expect(
+      [live, off, targeted, morgans].map((j) => jobOf(o, j.id).enabled),
+    ).toEqual([true, false, true, true]);
+    const held = heldSessions();
+
+    await packCasey(o, PACK);
+
+    await waitUntil(
+      () =>
+        runOf(o, live.id, liveRun).status !== "running" &&
+        runOf(o, off.id, offRun).status !== "running",
+      "Casey's live runs ended",
+    );
+    expect({
+      enabled: [live, off, targeted, morgans].map(
+        (j) => jobOf(o, j.id).enabled,
+      ),
+      runs: [
+        runOf(o, live.id, liveRun).status,
+        runOf(o, off.id, offRun).status,
+        runOf(o, morgans.id, morganRun).status,
+      ],
+      reasons: [
+        runOf(o, live.id, liveRun).errorReason !== null,
+        runOf(o, off.id, offRun).errorReason !== null,
+      ],
+    }).toEqual({
+      enabled: [false, false, true, true],
+      runs: ["failed", "failed", "running"],
+      reasons: [true, true],
+    });
+    // Casey's two sessions closed; Morgan's stays live.
+    const closedBy = (marker: string) =>
+      held.find((s) =>
+        s.sent.some((m) => m.text.includes(`${HOLD} ${marker}`)),
+      )!.closed;
+    expect([closedBy("live"), closedBy("off"), closedBy("m")]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    held.forEach((s) => s.close());
+  });
+
+  it("a follow-up or an edit into an earlier run is refused while the pack holds: 403 to the member, 409 to an owner, and nothing resumes", async () => {
+    const o = await office(backend());
+    const { job, runId, entryId } = await caseyRunWithFollowUp(o);
+    const fb = o.srv.fakeBackend;
+
+    await packCasey(o, PACK);
+    expect([
+      outcome(await followUp(o, o.casey, job, runId, "more")),
+      outcome(await followUp(o, o.owner, job, runId, "more")),
+      outcome(await edit(o, o.casey, job, runId, entryId, "changed")),
+      outcome(await edit(o, o.owner, job, runId, entryId, "changed")),
+    ]).toEqual([
+      { status: 403, code: ABOVE_AGENT_CEILING },
+      { status: 409, code: ABOVE_MEMBER_CEILING },
+      { status: 403, code: ABOVE_AGENT_CEILING },
+      { status: 409, code: ABOVE_MEMBER_CEILING },
+    ]);
+    // Let any turn a refused call started reach the backend before counting.
+    await Bun.sleep(50);
+    expect({ resumes: fb.resumeSessionCount, forks: fb.forkCount }).toEqual({
+      resumes: 1,
+      forks: 0,
+    });
+
+    // Read live: without the pack the edit resumes the run (the schedule
+    // itself stays off).
+    await packCasey(o, null);
+    expect(
+      (await edit(o, o.casey, job, runId, entryId, "changed")).status,
+    ).toBe(200);
+    await waitUntil(() => fb.resumeSessionCount === 2, "the edit resumed");
+    expect(fb.forkCount).toBe(1);
+  });
+
+  // The route checks before the resume's own awaits; the manager checks
+  // again after the last one, so a pack saved meanwhile still refuses. The
+  // turn waits on the usage cap's reading: a member's follow-up is capped.
+  it("a pack saved while a follow-up waits on the usage cap: the run does not resume", async () => {
+    const o = await office(backend());
+    const claudeHome = join(o.srv.stateRoot, "office-claude-home");
+    setTestManagedOfficeEnv({ CLAUDE_CONFIG_DIR: claudeHome });
+    try {
+      const job = await create(o, o.casey, jobBody());
+      const runId = await runNow(o, job);
+      await waitUntil(
+        () => runOf(o, job.id, runId).status === "completed",
+        "the first turn completed",
+      );
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      let reads = 0;
+      setMemberUsageCapForTests(
+        createMemberUsageCap({
+          reader: {
+            async read() {
+              reads++;
+              await gate;
+              // Behind pace: the cap lets the turn through.
+              return {
+                kind: "weekly",
+                usedPercent: 1,
+                resetsAtMs: Date.now() + WEEK_MS / 2,
+                observedAtMs: Date.now(),
+              };
+            },
+            invalidate() {},
+            close() {},
+          },
+          officeDir: (provider) =>
+            effectiveProviderDirectory(provider, buildOfficeEnv()),
+          load: () => true,
+        }),
+      );
+      const fb = o.srv.fakeBackend;
+      const errorsBefore = errorCount(o, job, runId);
+      const pending = followUp(o, o.casey, job, runId, "more");
+      // The enabling condition: the turn passed the route and waits on the
+      // cap before the pack is saved.
+      await waitUntil(() => reads === 1, "the follow-up waits on the cap");
+      await packCasey(o, PACK);
+      release();
+      const res = await pending;
+      await waitUntil(
+        () =>
+          fb.resumeSessionCount > 0 || errorCount(o, job, runId) > errorsBefore,
+        "the follow-up settled",
+      );
+      expect({
+        status: res.status >= 400,
+        resumes: fb.resumeSessionCount,
+      }).toEqual({ status: true, resumes: 0 });
+    } finally {
+      setMemberUsageCapForTests(null);
+      clearTestManagedOfficeEnv();
+    }
+  });
+
+  it("a pack saved while an edit forks: the run does not resume", async () => {
+    const o = await office(backend());
+    const { job, runId, entryId } = await caseyRunWithFollowUp(o);
+    const fb = o.srv.fakeBackend;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let forks = 0;
+    const fork = fb.forkSessionBeforeMessage.bind(fb);
+    fb.forkSessionBeforeMessage = async (...args) => {
+      forks++;
+      await gate;
+      return fork(...args);
+    };
+    const errorsBefore = errorCount(o, job, runId);
+    expect(
+      (await edit(o, o.casey, job, runId, entryId, "changed")).status,
+    ).toBe(200);
+    // The enabling condition: the edit passed the route and its checks and
+    // waits in the fork before the pack is saved.
+    await waitUntil(() => forks === 1, "the edit waits in the fork");
+    await packCasey(o, PACK);
+    release();
+    await waitUntil(
+      () =>
+        fb.resumeSessionCount > 1 || errorCount(o, job, runId) > errorsBefore,
+      "the edit settled",
+    );
+    expect(fb.resumeSessionCount).toBe(1);
+  });
+
+  it("a manager change to a member with a pack stops the agent's moved apps before their secrets restart them, and turns off its moved schedules; to a member without one, neither", async () => {
+    const o = await office(backend());
+    const calls = o.srv.appSupervisor.calls;
+    // An agent of Morgan's with an app and a schedule with no target agent,
+    // both made through its token. Only a privileged agent manages
+    // schedules.
+    async function maker(name: string, app: string) {
+      const agent = await spawn(o, name);
+      await o.srv.agentManager.setPrivileged(agent.id, true);
+      const token = tokenOf(agent.id);
+      const reg = await asBearer(o, token, "POST", "/api/apps", {
+        name: app,
+        command: "bun run serve.ts",
+        cwd: freshFolder(),
+      });
+      expect(reg.status).toBe(201);
+      const cron = await asBearer(o, token, "POST", "/api/cronjobs", jobBody());
+      expect(cron.status).toBe(201);
+      const job = cron.body as Cronjob;
+      expect(jobOf(o, job.id).createdByAgentId).toBe(agent.id);
+      return { agent, job };
+    }
+    const own = await asOwner(o, "POST", "/api/apps", {
+      name: "morgan-app",
+      command: "bun run serve.ts",
+      cwd: freshFolder(),
+    });
+    expect(own.status).toBe(201);
+    const giveToCasey = async (agent: AgentInfo) =>
+      expect(
+        (
+          await asOwner(o, "PUT", `/api/agents/${agent.id}/manager`, {
+            userId: o.caseyId,
+          })
+        ).status,
+      ).toBe(200);
+
+    // To Casey without a pack: the app runs on and the schedule stays on.
+    const plain = await maker("Plain", "plain-app");
+    let mark = calls.length;
+    await giveToCasey(plain.agent);
+    expect(calls.slice(mark).filter((c) => c.startsWith("stop:"))).toEqual([]);
+    expect(jobOf(o, plain.job.id)).toMatchObject({
+      userId: o.caseyId,
+      enabled: true,
+    });
+
+    // To Casey with a pack that has no apps write. The app reads a secret
+    // of Morgan's, which the move takes out of its file: the secrets sync
+    // restarts a running app whose file changed, so the stop must come
+    // first.
+    await packCasey(o, PACK);
+    const packed = await maker("Packed", "packed-app");
+    const VALUE = "fake-morgan-secret-value-0001";
+    expect(
+      (
+        await asOwner(o, "POST", `/api/users/${o.ownerName}/secrets`, {
+          name: "PACKED_KEY",
+          value: VALUE,
+          hosts: [],
+          form: { kind: "authorization" },
+          apps: ["packed-app"],
+        })
+      ).status,
+    ).toBe(201);
+    const envFile = appSecretsPath(appSecretsDir(STATE_ROOT), "packed-app");
+    const env = () =>
+      existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
+    await waitUntil(() => env().includes(VALUE), "the app reads the secret");
+    expect(
+      o.srv.appSupervisor.states(["packed-app"]).get("packed-app")?.state,
+    ).toBe("running");
+    mark = calls.length;
+
+    await giveToCasey(packed.agent);
+
+    const since = calls.slice(mark);
+    // The enabling condition: the move took the secret out of the file.
+    expect(env().includes(VALUE)).toBe(false);
+    expect({
+      stopped: since.filter((c) => c.startsWith("stop:")),
+      restarted: since.filter(
+        (c) => c === "restart:packed-app" || c === "start:packed-app",
+      ),
+      job: {
+        userId: jobOf(o, packed.job.id).userId,
+        enabled: jobOf(o, packed.job.id).enabled,
+      },
+    }).toEqual({
+      stopped: ["stop:packed-app"],
+      restarted: [],
+      job: { userId: o.caseyId, enabled: false },
+    });
   });
 });

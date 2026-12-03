@@ -4365,6 +4365,8 @@ export const zh: Catalog = {
     "未运行：{member} 的权限包只允许向智能体发送消息的计划。",
   "systemEntries.scheduleRun.openCodeJobDeleted":
     "无法继续此 OpenCode 运行：其定时任务已删除，共享环境配置文件也无法再解析。",
+  "systemEntries.scheduleRun.stoppedByPack":
+    "运行已停止：{member} 的权限包只允许向智能体发送消息的计划。",
   "systemEntries.scheduleRun.jobDeleted": "运行已停止：定时任务已删除。",
   "systemEntries.scheduleRun.sendFailed": "发送失败：{error}",
   "systemEntries.scheduleRun.commandStartFailed": "无法启动命令：{error}",

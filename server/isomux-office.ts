@@ -173,7 +173,11 @@ import {
 } from "./agent-folder.ts";
 import { modelFamilyMismatchError } from "./agent-validators.ts";
 import type { AppRecord, Cronjob, CronjobTarget } from "../shared/types.ts";
-import { LOBBY_ROOM_ID, cronjobRunStreamId } from "../shared/types.ts";
+import {
+  LOBBY_ROOM_ID,
+  cronjobRunStreamId,
+  runsInFolder,
+} from "../shared/types.ts";
 import { errMessage } from "../shared/errors.ts";
 import type { FreeModelProbeTiming } from "./welcome-opencode-model.ts";
 import { checkOpenCodeModels } from "./opencode-model-check.ts";
@@ -1566,13 +1570,43 @@ function refuseAppThatMayNotRun(name: string): void {
   if (inState) throw new AppSupervisorError("folder_not_allowed", inState);
 }
 
-// After a member's pack is saved: their agents move down to the ceiling, and
-// their apps stop when the pack has no apps write.
+// After a member's pack is saved: their agents move down to the ceiling,
+// their apps stop when the pack has no apps write, and their schedules with
+// no target agent turn off.
 function afterMemberPackSaved(userId: string): void {
   memberCeiling.moveMemberAgentsDown(userId).catch((err) => {
     console.error(`[ceiling] the agents of ${userId} did not move down:`, err);
   });
   stopAppsThatMayNotRun((app) => app.userId === userId);
+  turnOffSchedulesAbovePack((job) => job.userId === userId);
+}
+
+// Turns off each job among `which` that runs a session or a command (at
+// Standard) while its owner is a member with a permission pack, and ends its
+// session runs. Its runs are refused anyway (limitRefusal); off, it stops
+// failing at every slot. It stays off if the pack goes.
+function turnOffSchedulesAbovePack(which: (job: Cronjob) => boolean): void {
+  let jobs: Cronjob[];
+  try {
+    jobs = cronjobManager.listCronjobs();
+  } catch (err) {
+    console.error("[ceiling] the schedules could not be read:", err);
+    return;
+  }
+  // One try per job: a throw does not keep the later jobs on.
+  for (const job of jobs) {
+    if (!which(job) || !runsInFolder(job) || !job.userId) continue;
+    const owner = getUserById(job.userId);
+    if (owner?.role !== "member" || !owner.pack) continue;
+    try {
+      cronjobManager.turnOffCronjob(
+        job.id,
+        msg("systemEntries.scheduleRun.stoppedByPack", { member: owner.name }),
+      );
+    } catch (err) {
+      console.error(`[ceiling] the schedule ${job.id} did not turn off:`, err);
+    }
+  }
 }
 
 // Stops each app among `which` whose owner's pack has no apps write, or whose
@@ -3851,16 +3885,26 @@ function madeRecordsMove(agentId: string, from: string | null) {
       } catch (err) {
         console.error(`[manager] the apps of ${agentId} did not move:`, err);
       }
+      // Before appSecrets.syncNow, which would restart a moved app under a
+      // new manager whose pack gives no apps write. By record: a move that
+      // threw half way leaves `apps` empty.
+      stopAppsThatMayNotRun(
+        (app) => app.createdByAgentId === agentId && app.userId === to.id,
+      );
+      const movedJobs = new Set<string>();
       try {
         for (const job of cronjobManager.listCronjobs())
-          if (job.userId === from && cronjobMadeBy(job, agentId))
+          if (job.userId === from && cronjobMadeBy(job, agentId)) {
             cronjobManager.setCronjobOwner(job.id, to.id, to.name);
+            movedJobs.add(job.id);
+          }
       } catch (err) {
         console.error(
           `[manager] the schedules of ${agentId} did not move:`,
           err,
         );
       }
+      turnOffSchedulesAbovePack((job) => movedJobs.has(job.id));
       // The old manager could read each hook's secret, so a hook moves with
       // a new one (task 37b2876b). Rotate before setOwner, in the one try: a
       // rotate that throws stops the loop before that hook moves, so the old

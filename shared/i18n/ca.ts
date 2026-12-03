@@ -4908,6 +4908,8 @@ Coses que pots fer per ell:
     "No s'ha executat: el paquet de permisos de {member} només permet programacions que envien un missatge a un agent.",
   "systemEntries.scheduleRun.openCodeJobDeleted":
     "No es pot reprendre aquesta execució d'OpenCode perquè la seva programació es va eliminar i ja no es pot resoldre el seu perfil d'entorn compartit.",
+  "systemEntries.scheduleRun.stoppedByPack":
+    "Execució aturada: el paquet de permisos de {member} només permet programacions que envien un missatge a un agent.",
   "systemEntries.scheduleRun.jobDeleted":
     "Execució aturada: s'ha eliminat la programació.",
   "systemEntries.scheduleRun.sendFailed": "No s'ha pogut enviar: {error}",

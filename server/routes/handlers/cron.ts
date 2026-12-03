@@ -347,6 +347,20 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       ? ownScheduleRefusal(identity, deps, job, job.userId)
       : fail(404, "not_found");
   };
+  // A follow-up turn in a run of a job with no target agent resumes a
+  // session at Standard: refused while the job's owner has a pack. The
+  // manager checks again right before the resume (resumeRefusal).
+  const resumeRefusal = async (
+    identity: Identity,
+    jobId: string | undefined,
+  ) => {
+    const refusal = await runRefusal(identity, jobId);
+    if (refusal) return refusal;
+    const job = jobById(deps, jobId);
+    return job && runsInFolder(job)
+      ? headlessCeilingRefusal(identity, job.userId, deps)
+      : null;
+  };
   return {
     "cron.list": (ctx) => ok(deps.listCronjobsFor(ctx.identity)),
 
@@ -739,7 +753,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       }
       const { id: jobId, runId } = ctx.params;
       if (!deps.findRun(jobId, runId)) return fail(404, "not_found");
-      const refusal = await runRefusal(ctx.identity, jobId);
+      const refusal = await resumeRefusal(ctx.identity, jobId);
       if (refusal) return refusal;
       const messageId = crypto.randomUUID();
       const { username } = deps.attributionFor(ctx.identity);
@@ -768,7 +782,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       const { id: jobId, runId, logEntryId } = ctx.params;
       const run = deps.findRun(jobId, runId);
       if (!run) return fail(404, "not_found");
-      const refusal = await runRefusal(ctx.identity, jobId);
+      const refusal = await resumeRefusal(ctx.identity, jobId);
       if (refusal) return refusal;
       const noSession = runWithoutSession(run);
       if (noSession) return fail(409, "run_not_resumable", noSession);

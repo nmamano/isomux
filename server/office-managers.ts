@@ -574,20 +574,24 @@ export function createManagers(
   // The refusals of a run start before its maker agent's limits: the
   // office state (`dir`: the job's folder for the rules) and the owner's
   // permission pack.
-  const limitRefusalBeforeMaker = (job: Cronjob, dir: string) => {
-    // No schedule works inside the office state (agent-folder-rules.ts).
-    if (runsInFolder(job) && stateFolderRefusal(dir, STATE_ROOT) !== null)
-      return msg("systemEntries.scheduleRun.startCwd.insideState", {
-        path: job.cwd,
-      });
-    // A schedule that runs a session or a command runs at Standard, above
-    // every agent ceiling of a member permission pack (task 134b8f77).
+  // A schedule that runs a session or a command runs at Standard, above
+  // every agent ceiling of a member permission pack (task 134b8f77): its
+  // runs and their follow-up turns are refused.
+  const packRefusal = (job: Cronjob) => {
     const owner = job.userId ? getUserById(job.userId) : undefined;
     if (runsInFolder(job) && owner?.role === "member" && owner.pack)
       return msg("systemEntries.scheduleRun.aboveMemberCeiling", {
         member: owner.name,
       });
     return null;
+  };
+  const limitRefusalBeforeMaker = (job: Cronjob, dir: string) => {
+    // No schedule works inside the office state (agent-folder-rules.ts).
+    if (runsInFolder(job) && stateFolderRefusal(dir, STATE_ROOT) !== null)
+      return msg("systemEntries.scheduleRun.startCwd.insideState", {
+        path: job.cwd,
+      });
+    return packRefusal(job);
   };
   cronjobManager = createProductionCronjobManager({
     resolveBackend: startOpts.resolveBackend,
@@ -609,6 +613,7 @@ export function createManagers(
       const breach = maker ? scheduleLimitBreach(job, maker) : null;
       return maker && breach ? scheduleRunRefusal(breach, maker, job) : null;
     },
+    resumeRefusal: packRefusal,
     // An isolated member's job: the same checks, with its folder and the
     // maker's resolved through the member's runner.
     memberLimitRefusal: async (job) => {

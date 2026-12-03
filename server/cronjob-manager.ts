@@ -276,6 +276,11 @@ export interface CronjobManagerDeps {
   // Null to start. A refusal makes a failed run, like a missing folder.
   // Omitted: no limit.
   limitRefusal?: (job: Cronjob) => LogText | null;
+  // Why a follow-up turn may not resume a run of this job (the CURRENT job
+  // record): the owner's permission pack allows no session at Standard.
+  // Checked after the last await of the resume, before its session starts.
+  // Omitted: no check.
+  resumeRefusal?: (job: Cronjob) => LogText | null;
   // True once the server is stopping (production: serverStopping, which
   // never resets; a test sets its own). An isolated member's run that waits
   // for its checks starts nothing then.
@@ -758,27 +763,44 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     const history = loadCronjobHistory();
     history[removed.id] = { lastName: removed.name };
     saveCronjobHistory(history);
-    // End the job's session runs: a run token carries the creator's reach
-    // until endRun revokes it. A send to an agent ends by its answer: a
-    // message already queued cannot be taken back, and it holds no token.
+    endJobRuns(id, msg("systemEntries.scheduleRun.jobDeleted"));
+    eventHandler({ type: "cronjob_deleted", id, cronjob: removed });
+    return true;
+  }
+
+  // Ends the session runs of job `id` with `reason`: a run token carries the
+  // creator's reach until endRun revokes it. A send to an agent ends by its
+  // answer: a message already queued cannot be taken back, and it holds no
+  // token. A command run has no kill handle: it ends at its own time limit.
+  function endJobRuns(id: string, reason: LogText): void {
     const inFlight = slots.sessionOwners().filter((a) => a.jobId === id);
     for (const active of inFlight) {
-      writeLog(active, "error", msg("systemEntries.scheduleRun.jobDeleted"));
-      endRun(active, {
-        status: "failed",
-        reason: msg("systemEntries.scheduleRun.jobDeleted"),
-      });
+      writeLog(active, "error", reason);
+      endRun(active, { status: "failed", reason });
     }
     // A run that prepares its start (an isolated member's) has no session
     // log yet: its row carries the reason, and it starts nothing.
     for (const preparing of slots.preparingOwners())
       if (preparing.jobId === id)
-        endRun(preparing, {
-          status: "failed",
-          reason: msg("systemEntries.scheduleRun.jobDeleted"),
-        });
-    eventHandler({ type: "cronjob_deleted", id, cronjob: removed });
+        endRun(preparing, { status: "failed", reason });
+  }
+
+  // Turns job `id` off and ends its session and preparing runs with
+  // `reason`, also when it was already off (Run now can make a live run).
+  function turnOffCronjob(id: string, reason: LogText): boolean {
+    const job = cronjobs.find((c) => c.id === id);
+    if (!job) return false;
+    // The runs end first: a throw from the write's fan-out leaves none live.
+    endJobRuns(id, reason);
+    if (job.enabled) updateCronjob(id, { enabled: false });
     return true;
+  }
+
+  // Why a follow-up turn may not resume a run of job `jobId` now (the
+  // current job record: a manager change may have moved it).
+  function resumeRefusalFor(jobId: string): LogText | null {
+    const job = cronjobs.find((c) => c.id === jobId);
+    return job ? (deps.resumeRefusal?.(job) ?? null) : null;
   }
 
   function getRunsForCronjob(jobId: string): CronjobRun[] {
@@ -2494,6 +2516,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
           message: renderLogText(english, cap.text),
         };
       }
+      // After the last await: a pack saved meanwhile refuses the resume
+      // (before it, turnOffCronjob had no session to end).
+      const packed = resumeRefusalFor(jobId);
+      if (packed) return refuse(packed);
       let session: BackendSession;
       try {
         session = getBackend(run.agentTypeSnapshot).resumeSession(
@@ -2954,6 +2980,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       return;
     }
 
+    // A pack saved during the awaits above refuses the resume.
+    const packed = resumeRefusalFor(jobId);
+    if (packed) {
+      failEdit(packed);
+      return;
+    }
+
     // 4. Resume the new fork. If this fails, do NOT update currentSessionId -
     //    leave the run pointing at the old leaf so a retry can start over.
     let session: BackendSession;
@@ -3247,6 +3280,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     updateCronjob,
     setCronjobOwner,
     deleteCronjob,
+    turnOffCronjob,
     getRunsForCronjob,
     getAllRunsByJob,
     getRunTranscript,
@@ -3273,6 +3307,7 @@ export function createProductionCronjobManager(overrides?: {
   resolveBackend?: typeof defaultResolveBackend;
   limitRefusal?: CronjobManagerDeps["limitRefusal"];
   memberLimitRefusal?: CronjobManagerDeps["memberLimitRefusal"];
+  resumeRefusal?: CronjobManagerDeps["resumeRefusal"];
   prepareSkillFolder?: CronjobManagerDeps["prepareSkillFolder"];
   deliverToAgent?: CronjobManagerDeps["deliverToAgent"];
   reportFailure?: CronjobManagerDeps["reportFailure"];
@@ -3287,6 +3322,9 @@ export function createProductionCronjobManager(overrides?: {
       : {}),
     ...(overrides?.memberLimitRefusal
       ? { memberLimitRefusal: overrides.memberLimitRefusal }
+      : {}),
+    ...(overrides?.resumeRefusal
+      ? { resumeRefusal: overrides.resumeRefusal }
       : {}),
     ...(overrides?.prepareSkillFolder
       ? { prepareSkillFolder: overrides.prepareSkillFolder }

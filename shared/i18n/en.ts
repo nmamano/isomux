@@ -4789,6 +4789,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Not run: {member}'s permission pack allows only schedules that message an agent.",
   "systemEntries.scheduleRun.openCodeJobDeleted":
     "Cannot resume this OpenCode run because its schedule was deleted and its shared environment profile can no longer be resolved.",
+  "systemEntries.scheduleRun.stoppedByPack":
+    "Run stopped: {member}'s permission pack allows only schedules that message an agent.",
   "systemEntries.scheduleRun.jobDeleted":
     "Run stopped: the schedule was deleted.",
   "systemEntries.scheduleRun.sendFailed": "Failed to send: {error}",
