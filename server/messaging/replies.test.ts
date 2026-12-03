@@ -28,14 +28,17 @@ function fakeApp(name: string, calls: string[]): MessagingAppReplies {
 
 function harness() {
   const calls: string[] = [];
-  // Routes by caller: agent-a owns d_1 (Discord) and r_1 (WhatsApp).
-  const own: Record<string, "whatsapp" | "discord"> = {
+  // Routes by caller: agent-a owns d_1 (Discord), r_1 (WhatsApp) and t_1
+  // (Telegram).
+  const own: Record<string, "whatsapp" | "discord" | "telegram"> = {
     "agent-a d_1": "discord",
     "agent-a r_1": "whatsapp",
+    "agent-a t_1": "telegram",
   };
   const replies = createMessagingReplies({
     whatsapp: fakeApp("whatsapp", calls),
     discord: fakeApp("discord", calls),
+    telegram: fakeApp("telegram", calls),
     routeApp: (agentId, routeId) => {
       calls.push(`routeApp ${agentId} ${routeId}`);
       return own[`${agentId} ${routeId}`] ?? null;
@@ -119,11 +122,23 @@ describe("messaging replies: the dispatch", () => {
         text: "Send",
       }),
     ).toMatchObject({ text: "whatsapp" });
-    await replies.answer(entry("telegram"), { dismissed: false, text: "Send" });
+    expect(
+      await replies.answer(entry("telegram"), {
+        dismissed: false,
+        text: "Send",
+      }),
+    ).toMatchObject({ text: "telegram" });
+    // An app this release does not know still goes to WhatsApp, which answers
+    // messaging_app_unknown rather than the office guessing.
+    await replies.answer(entry("carrier-pigeon"), {
+      dismissed: false,
+      text: "Send",
+    });
     expect(calls.filter((c) => c.includes(".answer"))).toEqual([
       "discord.answer ask-discord",
       "whatsapp.answer ask-whatsapp",
-      "whatsapp.answer ask-telegram",
+      "telegram.answer ask-telegram",
+      "whatsapp.answer ask-carrier-pigeon",
     ]);
   });
 });

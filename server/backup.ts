@@ -515,6 +515,12 @@ const BACKUP_EXCLUSIONS: readonly BackupExclusion[] = [
     id: "discord-bots",
     archivePatterns: (root) => rootedDirectory(root, "discord"),
   },
+  // Members' Telegram bot tokens, chat rows and downloaded attachments.
+  // After a restore, members connect their bots again.
+  {
+    id: "telegram-bots",
+    archivePatterns: (root) => rootedDirectory(root, "telegram"),
+  },
   // The pager's Discord webhook URLs. After a restore, each member enters
   // theirs again.
   {

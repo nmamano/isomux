@@ -66,9 +66,13 @@ export function createTelegramPollLoop(deps: TelegramPollDeps): TelegramPollLoop
   let controller: AbortController | null = null;
   let timer: unknown = null;
   let running: Promise<void> | null = null;
+  // stop() and fail() both end the loop; a completed await must see it even
+  // when the state was narrowed to "polling" at the start of the cycle.
+  let stopped = false;
 
   function fail(reason: string): void {
     if (state.kind === "dead") return;
+    stopped = true;
     state = { kind: "dead", reason };
     deps.onStatus?.("dead", reason);
   }
@@ -99,7 +103,7 @@ export function createTelegramPollLoop(deps: TelegramPollDeps): TelegramPollLoop
     try {
       updates = await deps.poll(offset, TELEGRAM_POLL_SECONDS, controller.signal);
     } catch (error) {
-      if (state.kind === "idle" || state.kind === "dead") return;
+      if (stopped) return;
       deps.onError?.(error);
       const failure = classify(error);
       if (failure.kind === "token_refused" || failure.kind === "conflict") {
@@ -117,7 +121,7 @@ export function createTelegramPollLoop(deps: TelegramPollDeps): TelegramPollLoop
       schedule(wait, next);
       return;
     }
-    if (state.kind !== "polling") return;
+    if (stopped) return;
 
     try {
       await deps.deliver(updates);
@@ -141,7 +145,7 @@ export function createTelegramPollLoop(deps: TelegramPollDeps): TelegramPollLoop
       deps.writeOffset(last);
     }
     deps.onStatus?.("connected");
-    if (state.kind !== "polling") return;
+    if (stopped) return;
     state = { kind: "polling", failures: 0 };
     // A long poll that returned immediately (an empty answer) still yields to
     // the event loop, so a stop can be seen.
@@ -159,6 +163,7 @@ export function createTelegramPollLoop(deps: TelegramPollDeps): TelegramPollLoop
       running = cycle();
     },
     stop() {
+      stopped = true;
       state = { kind: "idle" };
       if (timer !== null) {
         clock.clearTimeout(timer);

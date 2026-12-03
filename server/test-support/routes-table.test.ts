@@ -1589,6 +1589,14 @@ const SPEC_ROUTE_CONTRACT: Record<
   "whatsappRoutes.create": { caps: ["user:self"], emits: [] },
   "whatsappRoutes.update": { caps: ["user:self"], emits: [] },
   "whatsappRoutes.delete": { caps: ["user:self"], emits: [] },
+  "telegram.status": { caps: ["user:self"], emits: [] },
+  "telegram.connect": { caps: ["user:self"], emits: ["telegram_status"] },
+  "telegram.disconnect": { caps: ["user:self"], emits: ["telegram_status"] },
+  "telegram.chats": { caps: ["user:self"], emits: [] },
+  "telegramRoutes.list": { caps: ["user:self"], emits: [] },
+  "telegramRoutes.create": { caps: ["user:self"], emits: [] },
+  "telegramRoutes.update": { caps: ["user:self"], emits: [] },
+  "telegramRoutes.delete": { caps: ["user:self"], emits: [] },
   // The member's own Discord bots and routes (task 7fd44c30): never an
   // agent, an API token or an owner acting for them. A connect or a
   // disconnect changes the bots the member's card shows.

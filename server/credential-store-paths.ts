@@ -24,6 +24,7 @@ const STORE_DIRS = [
   "removed-members",
   "whatsapp",
   "discord",
+  "telegram",
 ] as const;
 
 // The app token files: the .env files directly in this directory. The

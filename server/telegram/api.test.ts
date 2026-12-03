@@ -127,7 +127,7 @@ describe("createTelegramApi", () => {
   test("a dropped connection is network, not a refusal", async () => {
     const dropped = (async () => {
       throw new Error("socket hang up");
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
     expect(
       await kindOf(() =>
         createTelegramApi(TOKEN, { fetch: dropped }).getMe(),
@@ -182,13 +182,13 @@ describe("createTelegramApi", () => {
   });
 
   test("downloadFile returns the bytes from the file host", async () => {
-    const fetch = (async (input: RequestInfo | URL) => {
+    const fileFetch = (async (input: RequestInfo | URL) => {
       expect(String(input)).toBe(
         `https://api.telegram.org/file/bot${TOKEN}/documents/a.pdf`,
       );
       return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
     }) as typeof fetch;
-    const api = createTelegramApi(TOKEN, { fetch });
+    const api = createTelegramApi(TOKEN, { fetch: fileFetch });
     expect(await api.downloadFile("documents/a.pdf")).toEqual(
       new Uint8Array([1, 2, 3]),
     );

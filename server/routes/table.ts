@@ -313,6 +313,14 @@ import type {
   VoiceTranscribeRes,
 } from "../../shared/voice.ts";
 import type {
+  TelegramBot,
+  TelegramChatSeen,
+  TelegramConnectReq,
+  TelegramRoute,
+  TelegramRouteCreateReq,
+  TelegramRouteUpdateReq,
+} from "../../shared/telegram.ts";
+import type {
   WhatsAppChatSeen,
   WhatsAppLinkReq,
   WhatsAppRoute,
@@ -2056,6 +2064,77 @@ export const API_ROUTES: readonly RouteDef[] = [
   // An agent replies to its route in a messaging app (WhatsApp, Discord):
   // by the route's setting, the member approves it in their Inbox, or it goes
   // out at once. Only the route's agent: any other agent gets 404.
+  // The member's Telegram bot: the caller's own, by cookie only. A status
+  // never carries the token back.
+  defineRoute<void, TelegramBot | null>({
+    opId: "telegram.status",
+    method: "GET",
+    path: "/api/telegram",
+    auth: cap("user:self", authenticated),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  defineRoute<TelegramConnectReq, TelegramBot>({
+    opId: "telegram.connect",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/telegram",
+    auth: cap("user:self", authenticated),
+    tokenArea: { area: "environment", level: "write" },
+    emits: ["telegram_status"],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "telegram.disconnect",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "DELETE",
+    path: "/api/telegram",
+    auth: cap("user:self", authenticated),
+    tokenArea: { area: "environment", level: "write" },
+    emits: ["telegram_status"],
+  }),
+  defineRoute<void, TelegramChatSeen[]>({
+    opId: "telegram.chats",
+    method: "GET",
+    path: "/api/telegram/chats",
+    auth: cap("user:self", authenticated),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  defineRoute<void, TelegramRoute[]>({
+    opId: "telegramRoutes.list",
+    method: "GET",
+    path: "/api/telegram/routes",
+    auth: cap("user:self", authenticated),
+    tokenArea: { area: "environment", level: "read" },
+    emits: [],
+  }),
+  defineRoute<TelegramRouteCreateReq, TelegramRoute>({
+    opId: "telegramRoutes.create",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/telegram/routes",
+    auth: cap("user:self", authenticated),
+    tokenArea: { area: "environment", level: "write" },
+    emits: [],
+  }),
+  defineRoute<TelegramRouteUpdateReq, TelegramRoute>({
+    opId: "telegramRoutes.update",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "PATCH",
+    path: "/api/telegram/routes/:routeId",
+    auth: cap("user:self", authenticated),
+    tokenArea: { area: "environment", level: "write" },
+    emits: [],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "telegramRoutes.delete",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "DELETE",
+    path: "/api/telegram/routes/:routeId",
+    auth: cap("user:self", authenticated),
+    tokenArea: { area: "environment", level: "write" },
+    emits: [],
+  }),
   defineRoute<MessagingReplyReq, MessagingReplyAccepted>({
     opId: "messaging.reply",
     audit: {

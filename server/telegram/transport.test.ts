@@ -47,7 +47,11 @@ function fakeClock(): FakeClock {
 const update = (id: number): TelegramUpdate => ({ update_id: id });
 
 function harness(
-  poll: () => Promise<TelegramUpdate[]>,
+  poll: (
+    offset: number,
+    seconds: number,
+    signal: AbortSignal,
+  ) => Promise<TelegramUpdate[]>,
   deliver: (updates: readonly TelegramUpdate[]) => void = () => {},
 ) {
   const clock = fakeClock();
