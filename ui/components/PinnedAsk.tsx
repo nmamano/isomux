@@ -3,11 +3,14 @@
 // AskCard; any other ask (closed, or open for another member) is read from
 // GET /api/asks/:askId and drawn read-only, a closed one with how it closed.
 // A secret request never shows an answer, whatever the record holds.
+// While the card's answer waits in its Undo time, the frame's close is hidden
+// and keeps its place: the Undo line's × is the one ×.
 
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "../api.ts";
 import { useI18n, type UiTranslator } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
+import { Data } from "./Data.tsx";
 import { useAppState } from "../store.tsx";
 import { AskCard } from "../log-view/AskCard.tsx";
 import { AskPrompt } from "../log-view/AskPrompt.tsx";
@@ -41,6 +44,10 @@ function outcomeText(
       return answer
         ? rich("asks.dismissedReason", { reason: words(answer) })
         : t("asks.dismissed");
+    case "postponed":
+      return answer
+        ? rich("asks.postponedNote", { note: words(answer) })
+        : t("asks.postponed");
     case "filed":
       return answer
         ? rich("asks.filedAsTaskNote", {
@@ -50,7 +57,9 @@ function outcomeText(
         : rich("asks.filedAsTask", { task: taskChip(taskId ?? "") });
     case "withdrawn":
       return ask.closed.app
-        ? rich("asks.closedWithdrawnApp", { app: words(ask.closed.app) })
+        ? rich("asks.closedWithdrawnApp", {
+            app: <Data>{ask.closed.app}</Data>,
+          })
         : t("asks.closedWithdrawn");
     case "done":
       return t("asks.closedDone");
@@ -123,7 +132,7 @@ function ReadOnlyAsk({ ask, isMobile }: { ask: ReadAsk; isMobile: boolean }) {
       {ask.member && (
         <div style={small}>
           {rich("asks.forMember", {
-            member: <span {...noTranslate()}>{ask.member}</span>,
+            member: <Data>{ask.member}</Data>,
           })}
         </div>
       )}
@@ -175,10 +184,39 @@ function ReadOnlyAsk({ ask, isMobile }: { ask: ReadAsk; isMobile: boolean }) {
       >
         {closed ? outcomeText(i18n, closed, taskChip) : t("asks.stillOpen")}
       </div>
+      {/* "... and automate" (task 33891b5b): the member's words for the
+          rule, or none when the agent proposes it. */}
+      {closed?.closed.automate !== undefined && (
+        <div
+          data-ask-closed-automate=""
+          style={{ ...small, whiteSpace: "pre-wrap" }}
+        >
+          {closed.closed.automate.trim() === ""
+            ? t("asks.automateLineBare")
+            : rich("asks.automateLine", {
+                rule: (
+                  <span {...noTranslate()}>
+                    {closed.closed.automate.trim()}
+                  </span>
+                ),
+              })}
+        </div>
+      )}
+      {/* The instructions line the member saved for it (task 1b4dfa91). */}
+      {closed?.closed.rule !== undefined && (
+        <div
+          data-ask-closed-rule=""
+          style={{ ...small, whiteSpace: "pre-wrap" }}
+        >
+          {rich("asks.rule.saved", {
+            rule: <span {...noTranslate()}>{closed.closed.rule}</span>,
+          })}
+        </div>
+      )}
       {closed?.closed.by && (
         <div style={small}>
           {rich("asks.answeredBy", {
-            member: <span {...noTranslate()}>{closed.closed.by}</span>,
+            member: <Data>{closed.closed.by}</Data>,
           })}
         </div>
       )}
@@ -211,6 +249,8 @@ export function PinnedAsk({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const { answeredAsks } = useAppState();
+  const held = entry !== undefined && answeredAsks.get(id) === "undo";
   const [read, setRead] = useState<ReadState>(null);
   const needsRead = entry === undefined && !inStore;
   useEffect(() => {
@@ -250,6 +290,7 @@ export function PinnedAsk({
             fontSize: isMobile ? 18 : 16,
             lineHeight: 1,
             cursor: "pointer",
+            visibility: held ? "hidden" : undefined,
           }}
         >
           ×

@@ -13,7 +13,7 @@ import type { SpawnAccessRefusal } from "./agent-manager.ts";
 import {
   buildPublicOrigin,
   listActiveSessionsForUserId,
-  listInvitesForUser,
+  listOwnerInvitesForUserId,
   sessionPrefixOfHash,
   wouldRevokeMemberSessionStrandOffice,
   wouldRemovingOwnerStrandOffice,
@@ -41,9 +41,12 @@ import { matchRoute } from "./routes/match.ts";
 import { API_ROUTES } from "./routes/table.ts";
 import type { StepRunDeps } from "./step-asks.ts";
 import { loadBackupSettings } from "./backup.ts";
+import { loadLogRetentionSettings } from "./storage-retention.ts";
 import { getUser, getUserById, wouldDeleteLeaveNoOwner } from "./users.ts";
+import { versionOf } from "../shared/blob-version.ts";
 import { getRemovedMember, listRemovedMembers } from "./removed-members.ts";
 import { getUpdateStatus } from "./update-checker.ts";
+import { getMemberEmail } from "./mail/member-emails.ts";
 import type { StorageOps } from "./office-storage-routes.ts";
 
 // Runs one office route in process as `identity`, through the executor, so
@@ -93,6 +96,10 @@ export function officeStepRuns(deps: {
   officeAccess: StepRunDeps["officeAccess"];
   tokenLimitableRoomIds: StepRunDeps["tokenLimitableRoomIds"];
   storage: StorageOps;
+  // Task 4088f164: the member's OS user, the Run's mode and the names.
+  memberOsUser: StepRunDeps["memberOsUser"];
+  osUserRunMode: StepRunDeps["osUserRunMode"];
+  osUserNames: StepRunDeps["osUserNames"];
 }): StepRunDeps {
   // The asking agent's reach, as its token has it: its manager's rooms.
   function agentReachesRoom(askingAgentId: string, roomId: string): boolean {
@@ -122,7 +129,13 @@ export function officeStepRuns(deps: {
     member: (userId) => {
       const user = getUserById(userId);
       return user
-        ? { name: user.name, role: user.role, allowedRooms: user.allowedRooms }
+        ? {
+            name: user.name,
+            role: user.role,
+            allowedRooms: user.allowedRooms,
+            avatarColor: user.avatarColor,
+            avatarVariant: user.avatarVariant,
+          }
         : null;
     },
     memberSettings: (userId) => {
@@ -134,6 +147,10 @@ export function officeStepRuns(deps: {
             ...(user.voiceInput ? { voiceInput: user.voiceInput } : {}),
             ...(user.voiceOutput ? { voiceOutput: user.voiceOutput } : {}),
             ...(user.voiceName ? { voiceName: user.voiceName } : {}),
+            ...(user.showToolCalls ? { showToolCalls: true as const } : {}),
+            ...(user.showAgentMessages
+              ? { showAgentMessages: true as const }
+              : {}),
             accessible: [...deps.accessibleRoomIdsFor(user)],
             hidden: user.hidden,
             tucked: user.tucked,
@@ -160,8 +177,21 @@ export function officeStepRuns(deps: {
     },
     backupSettings: loadBackupSettings,
     backupDirFromEnv: () => !!process.env.ISOMUX_BACKUP_DIR,
+    logRetention: loadLogRetentionSettings,
     roomName: (roomId) =>
       agentManager.getRooms().find((room) => room.id === roomId)?.name ?? null,
+    // Each scope's text as its GET .../instructions reads it.
+    instructions: (scope, targetId) => {
+      const text =
+        scope === "agent"
+          ? agentManager.getAgent(targetId)?.customInstructions
+          : scope === "room"
+            ? agentManager.getRooms().find((room) => room.id === targetId)
+                ?.prompt
+            : getUserById(targetId)?.memberPrompt;
+      if (text === undefined) return null;
+      return { text, version: versionOf(text ?? "") };
+    },
     memberIdByName: (username) => getUser(username)?.id ?? null,
     roomOpen: (roomId) =>
       roomId === LOBBY_ROOM_ID ||
@@ -187,15 +217,16 @@ export function officeStepRuns(deps: {
         current: v.sessionPrefix === current,
       }));
     },
-    memberInvites: (userId) => {
-      const user = getUserById(userId);
-      return user
-        ? listInvitesForUser(user).map((i) => ({
+    memberInvites: (userId) =>
+      getUserById(userId)
+        ? listOwnerInvitesForUserId(userId).map((i) => ({
             prefix: i.tokenPrefix,
             createdAt: i.createdAt,
+            expiresAt: i.expiresAt,
+            extendable: i.extendable === true,
           }))
-        : [];
-    },
+        : [],
+    memberEmail: (userId) => getMemberEmail(userId)?.email ?? null,
     memberApiTokens: (userId) => {
       const now = Date.now();
       return listApiTokens(userId)
@@ -223,6 +254,9 @@ export function officeStepRuns(deps: {
       deps.storage.planCompress(olderThanDays).candidates.length,
     lastPrune: (target) => deps.storage.lastPrune(target),
     lastCompress: () => deps.storage.lastCompress(),
+    memberOsUser: deps.memberOsUser,
+    osUserRunMode: deps.osUserRunMode,
+    osUserNames: deps.osUserNames,
     // A verdict at the create; the revoke checks again inside the auth mutex.
     signOutStrandsOffice: wouldRemovingOwnerStrandOffice,
     sessionRevokeStrandsOffice: wouldRevokeMemberSessionStrandOffice,

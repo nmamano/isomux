@@ -77,6 +77,7 @@ const MEMBER = {
 const NOW = Date.now();
 const INVITE = {
   tokenPrefix: "ab12cd34",
+  kind: "owner" as const,
   username: "Bru",
   role: "member" as const,
   createdBy: "u1",

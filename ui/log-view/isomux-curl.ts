@@ -73,8 +73,7 @@ export type RouteLabelKey = Extract<ApiCallKey, PlainMessageKey>;
  * file read is never concealed.
  */
 export type IsomuxCurlBodyNote =
-  | { kind: "jq"; readFiles: string[] }
-  | { kind: "heredoc" };
+  { kind: "jq"; readFiles: string[] } | { kind: "heredoc" };
 
 export type IsomuxCurlRequest = {
   /** Uppercased HTTP method ("GET", "POST", ...). */
@@ -797,6 +796,13 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["PATCH", "/api/members-chat/*", "apiCall.membersChat.edit"],
   ["DELETE", "/api/members-chat/*", "apiCall.membersChat.delete"],
   ["POST", "/api/members-chat/read", "apiCall.membersChat.markRead"],
+  ["GET", "/api/rooms/*/chat", "apiCall.roomChat.read"],
+  ["POST", "/api/rooms/*/chat", "apiCall.roomChat.post"],
+  ["PUT", "/api/rooms/*/chat/*/pin", "apiCall.roomChat.pin"],
+  ["PUT", "/api/rooms/*/chat/*/thumbs-up", "apiCall.roomChat.thumbsUp"],
+  ["PATCH", "/api/rooms/*/chat/*", "apiCall.roomChat.edit"],
+  ["DELETE", "/api/rooms/*/chat/*", "apiCall.roomChat.delete"],
+  ["POST", "/api/rooms/*/chat/read", "apiCall.roomChat.markRead"],
   ["GET", "/api/member-chats", "apiCall.memberDms.list"],
   ["GET", "/api/users/*/chat", "apiCall.memberDms.read"],
   ["POST", "/api/users/*/chat", "apiCall.memberDms.post"],
@@ -820,6 +826,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/voice/speak", "apiCall.voice.speak"],
   ["GET", "/api/users/*/voice", "apiCall.memberVoice.read"],
   ["PATCH", "/api/users/*/voice", "apiCall.memberVoice.save"],
+  ["PATCH", "/api/users/*/chat", "apiCall.memberChat.save"],
   ["GET", "/api/users/*/pager-settings", "apiCall.pagerSettings.read"],
   ["PATCH", "/api/users/*/pager-settings", "apiCall.pagerSettings.save"],
   ["POST", "/api/users/*/pager-settings/test", "apiCall.pagerSettings.test"],
@@ -831,6 +838,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["GET", "/agents", "apiCall.agents.list"],
   ["GET", "/api/agents", "apiCall.agents.list"],
   ["GET", "/api/agents/*/avatar.svg", "apiCall.agents.avatar"],
+  ["POST", "/api/backends/*/models", "apiCall.backends.listModels"],
   ["POST", "/api/agents/*/messages", "apiCall.agents.sendMessage"],
   ["POST", "/api/agents/*/asks", "apiCall.asks.create"],
   ["GET", "/api/agents/*/asks", "apiCall.asks.list"],
@@ -848,6 +856,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["GET", "/api/me/opencode", "apiCall.openCode.status"],
   ["POST", "/api/users", "apiCall.users.create"],
   ["PATCH", "/api/users/*", "apiCall.users.rename"],
+  ["GET", "/api/users/*", "apiCall.users.read"],
   // Old routes, gone in task 744fa64a: cards in old transcripts.
   ["GET", "/api/users/*/member-prompt", "apiCall.users.readMemberPrompt"],
   ["GET", "/api/office/settings", "apiCall.office.readSettings"],
@@ -868,8 +877,20 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ],
   ["POST", "/api/office/enterprise/check", "apiCall.office.checkEnterprise"],
   ["POST", "/api/office/lockdown", "apiCall.office.lockdown"],
+  ["POST", "/api/office/restart", "apiCall.office.restart"],
   ["POST", "/api/office/exports", "apiCall.office.startExport"],
   ["GET", "/api/office/exports/*", "apiCall.office.exportStatus"],
+  ["GET", "/api/office/move", "apiCall.office.getMove"],
+  ["DELETE", "/api/office/move", "apiCall.office.cancelMove"],
+  ["GET", "/api/office/move-in", "apiCall.office.getMoveIn"],
+  [
+    "POST",
+    "/api/office/move-in/preflight",
+    "apiCall.office.rerunMoveInPreflight",
+  ],
+  ["POST", "/api/office/move-in/live", "apiCall.office.copyMoveInLive"],
+  ["POST", "/api/office/move-in/pull", "apiCall.office.retryMoveIn"],
+  ["DELETE", "/api/office/move-in", "apiCall.office.cancelMoveIn"],
   ["GET", "/api/rooms/*/github-link", "apiCall.githubSync.get"],
   ["PUT", "/api/rooms/*/github-link", "apiCall.githubSync.set"],
   ["DELETE", "/api/rooms/*/github-link", "apiCall.githubSync.delete"],
@@ -877,8 +898,12 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["PUT", "/api/rooms/*/instructions", "apiCall.rooms.saveInstructions"],
   ["PUT", "/api/agents/*/instructions", "apiCall.agents.saveInstructions"],
   ["GET", "/api/users/*/instructions", "apiCall.users.readInstructions"],
+  ["GET", "/api/users/*/os-user", "apiCall.users.readOsUser"],
   ["GET", "/api/users/*/sessions", "apiCall.users.readSessions"],
+  ["GET", "/api/users/*/sign-in-links", "apiCall.users.readSignInLinks"],
   ["PUT", "/api/users/*/instructions", "apiCall.users.saveInstructions"],
+  ["GET", "/api/users/*/pinned", "apiCall.users.readPinned"],
+  ["PUT", "/api/users/*/pinned", "apiCall.users.savePinned"],
   ["GET", "/api/cron-instructions", "apiCall.cronjobs.readInstructions"],
   ["PUT", "/api/cron-instructions", "apiCall.cronjobs.saveInstructions"],
   ["GET", "/api/users/*/env", "apiCall.env.readUser"],
@@ -949,6 +974,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["GET", "/api/agent-reference", "apiCall.agentReference.read"],
   ["GET", "/api/agent-reference/*", "apiCall.agentReference.read"],
   ["POST", "/api/agents/*/handoff", "apiCall.agents.handoff"],
+  ["POST", "/api/agents/*/command", "apiCall.agents.runCommand"],
   ["GET", "/api/agents/*/scheduled-messages", "apiCall.agents.scheduledList"],
   [
     "DELETE",
@@ -959,6 +985,8 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/agents/*/preview-url", "apiCall.agents.previewUrl"],
   ["POST", "/api/agents/*/browser", "apiCall.agents.browser"],
   ["DELETE", "/api/me/browser/browsers/*", "apiCall.browser.unpairOne"],
+  ["POST", "/api/agents/*/computer", "apiCall.agents.computer"],
+  ["DELETE", "/api/me/computer/computers/*", "apiCall.computer.unpairOne"],
   ["POST", "/api/agents/*/diff", "apiCall.agents.showDiff"],
   ["POST", "/api/agents/*/edit-file", "apiCall.agents.offerFile"],
   ["POST", "/api/agents/*/terminal-command", "apiCall.agents.suggestCommand"],
@@ -1002,6 +1030,8 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["GET", "/api/webhooks/*/deliveries", "apiCall.webhooks.deliveries"],
   ["POST", "/api/webhooks/*/dry-run", "apiCall.webhooks.dryRun"],
   ["POST", "/api/messaging/routes/*/messages", "apiCall.messaging.reply"],
+  ["GET", "/api/messaging/routes/*/messages", "apiCall.messaging.read"],
+  ["GET", "/api/messaging/routes", "apiCall.messaging.routes"],
   ["GET", "/api/discord", "apiCall.messaging.discordList"],
   ["DELETE", "/api/discord/bots/*", "apiCall.messaging.discordDisconnect"],
   ["GET", "/api/discord/bots/*/guilds", "apiCall.messaging.discordGuilds"],
@@ -1009,7 +1039,7 @@ const ROUTE_LABELS: Array<[string, string, RouteLabelKey]> = [
   ["POST", "/api/discord/routes", "apiCall.messaging.discordRoutesCreate"],
   ["PATCH", "/api/discord/routes/*", "apiCall.messaging.discordRoutesUpdate"],
   ["DELETE", "/api/discord/routes/*", "apiCall.messaging.discordRoutesDelete"],
-  // Per-user Sk-menu counters (reachable by privileged agent tokens).
+  // Per-user Skill-menu counters (reachable by privileged agent tokens).
   ["GET", "/api/skill-usage", "apiCall.skillUsage.read"],
   // The Skills page routes (server/agent-reference/skills.md).
   ["GET", "/api/skills", "apiCall.skills.list"],
@@ -1235,6 +1265,8 @@ export function humanizeIsomuxRequest(
           return t("apiCall.agents.previewUrlDetail");
         if (sub === "browser" && m === "POST")
           return t("apiCall.agents.browserDetail");
+        if (sub === "computer" && m === "POST")
+          return t("apiCall.agents.computerDetail");
         if (sub === "diff" && m === "POST")
           return t("apiCall.agents.showDiffDetail");
         if (sub === "edit-file" && m === "POST")
@@ -1249,6 +1281,15 @@ export function humanizeIsomuxRequest(
           return t("apiCall.agents.clearConversation", { who });
         if (sub === "handoff" && m === "POST")
           return t("apiCall.agents.handoffFor", { who });
+        if (sub === "command" && m === "POST") {
+          const command = field("text")?.trim().split(/\s+/)[0];
+          return command
+            ? t("apiCall.agents.runCommandOn", {
+                command: truncateLabel(command, 32),
+                who,
+              })
+            : t("apiCall.agents.runCommand");
+        }
         if (sub === "send-now" && m === "POST")
           return t("apiCall.agents.flushQueue", { who });
         if (sub === "abort" && m === "POST")

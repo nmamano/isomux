@@ -227,7 +227,7 @@ during the metadata read triggers the same bounded selection check. Text, snapsh
 and screenshot payloads use that selected page. Other action or read errors remain
 failures.
 
-Pinned Playwright 1.64.1 runs inside the Bun office process. The public
+Pinned Playwright 1.65.1 runs inside the Bun office process. The public
 `chromium.connectOverCDP(transport, { noDefaults: true })` overload connects
 directly to an authorized assignment through `browser-extension-transport.ts`.
 There is no agent CDP HTTP/WS endpoint, private Playwright patch or Node child.
@@ -275,7 +275,27 @@ closing any page or releasing an unrelated grant.
 
 `POST /api/agents/:id/browser` keeps its existing actions and screenshot-card
 shape. `preview-url` is unchanged. The extension uses the actual desktop viewport;
-it does not apply the headless viewport or download policy. Desktop localhost
+it does not apply the headless viewport or download policy. One exception (task
+d376e203): a tab the agent opened, and the pages its site opens, is measured
+before every action but `goto` until it is emulated. When `innerWidth` is under
+200 or `innerHeight` under 100 (`VIEWPORT_FLOOR`), the session calls
+`page.setViewportSize` with 1280x720 (`EMULATED_VIEWPORT`; one
+`Emulation.setDeviceMetricsOverride`, no `Browser.*` command) and logs
+`viewport_emulated` with the measured size and `visibilityState`. Measuring
+before reads too keeps a snapshot and the click after it on one layout. The
+measure is best effort, bounded as a read's title (`PAGE_ANSWER_MS`): a read on
+a page that does not answer fails there with `page_unanswered`; any other
+stall or error (a navigation that replaces the document) logs
+`viewport_unmeasured` and the action runs without emulation. The
+incident was Windows Chrome with the Agents window probably minimized: clicks
+"outside the viewport", viewport screenshots failing while full-page ones
+worked. Linux keeps a strip window at least 143 px high (inner 57 px) and a
+minimized window at its old size, so the 0 px case is unchecked; the log line
+is the evidence for the next one. The override lasts until the grant ends,
+since the debugger stays attached across clients: the page renders at device
+scale 1, its `screen` size changes mid-session (a bot-detection signal), and
+it keeps the 1280x720 layout after the member restores the window. An offered
+tab is the member's own and is never emulated. Desktop localhost
 means the member's computer. Upload uses the byte-payload workflow below.
 `close` means detach and leave the page open. Extension control
 uses the fixed per-offer expiry selected in the popup, defaulting to Never.
@@ -452,6 +472,14 @@ The file opens after the ownership checks, so a missing, offline or unoffered ta
 Success adds `uploaded: {name, mimeType, size}` to url/title. Invalid paths, non-regular/unreadable/oversized/sensitive files return `invalid_request`; selector/input failures use the existing action error behavior. The action replaces one input’s selection and does not press a submit button. The site can start an upload on its input/change event. Directory and multiple-file selection are not supported by this action.
 
 
+## Page-file downloads (extension 0.10.6, task 2d5e9bc6)
+
+The browser action `{action: "download", path, url?}` saves a file the page fetches to the server path the agent names, never to a name from the page. `prepareBrowserDownload` (`server/browser-download.ts`) runs before the page fetches anything: the write policy on the path and on the real folder plus the name, the folder exists, and nothing (a dangling link too) is at the path. A refusal is `invalid_request`.
+
+The page runs `fetch` in its main world with its own cookies: `url` resolved against the page, or the page's own URL from the cache (`force-cache`), so a tab that shows a PDF gives the bytes it shows. The page keeps the bytes and stops past the 100 MiB cap; the session pulls them in 3 MiB chunks, one Runtime command each. The server is the authority on size: a reported size over the cap is refused before the first pull, each chunk must have exactly the length asked for, and the total must match. The office holds one chunk at a time: `DownloadFile` (`server/download-file.ts`) writes each chunk to `.isomux-download-<random>` in the real folder and at the end links it at the path, which never replaces an entry; the temp file is always removed. On a runner host the runner's `file-write` entry does the same as the agent user, with the bytes as its body. A failed fetch, a size mismatch or a taken path at the link is `action_failed`, with no file. The deadline adds the transfer time of a file at the cap (60 s), because the size is known only after the fetch. Success adds `downloaded: {path, size, mimeType}`; the type is the response's `type/subtype` when it is a plain token, else `application/octet-stream`.
+
+Chrome detaches the debugger with `target_closed` each time a tab loads a PDF: the viewer swaps the renderer and keeps the page target. An owned root or adopted popup goes through the debugger recovery, so the action in flight reports the unknown outcome and the next one works. A popup that loads a PDF while the extension sets it up (a link that opens a PDF in a popup) used to fail its setup and be dropped. Now `debuggerDetached` marks such a popup (no `targetId` yet, reason `target_closed`) as swapped, and its setup runs again when Chrome still has the tab, within `BROWSER_REATTACH_MS`. The decision waits for the tab lookup, because the failed command can come before the detach event. Any other reason, or a closed tab, drops the popup as before; the root grant stays.
+
 ## Script contexts for a later client
 
 Chrome reports a page's existing script contexts only at the first `Runtime.enable` on a debugger session. A later client of the same grant (a retire, or another agent on an All grant) gets no report, and Playwright's main-world evaluation then waits for a context that never comes. The bridge keeps, per CDP session (the tab's, a child frame's or a popup's), the live default contexts from Chrome's own `Runtime.executionContextCreated` events, with or without a client, and drops them on `executionContextDestroyed`, `executionContextsCleared`, the session's detach and a debugger recovery. When Chrome answers a client's `Runtime.enable`, the bridge sends that client, right after the result, each stored context of that session that the client did not already get, exactly as Chrome sent it. Chrome sends no Runtime event before the first enable on a debugger session, so the first client, also after a recovery, gets Chrome's own reports only. A failed enable gets none. Context ids and world names stay out of every log.
@@ -479,7 +507,7 @@ The server accepts a resume only with both fields, an `offerOrigin` that is its 
 
 Desktop Chrome action timeouts preserve the offered assignment, its deadline and ON badge. Playwright receives the operation deadline; a separate watchdog runs one second later so normal TimeoutError cancellation can settle first. Both return action_timeout with unknown-outcome guidance. A timeout never proves that an already-dispatched Chrome command stopped.
 
-The per-grant caller queue checks the grant's action fence before dispatch. The fence is part of the grant's state (`GrantState` in `browser-extension-bridge.ts`) and exists only while a client is attached: a client close, a retire, a debugger recovery or a release ends it with its ceiling. A timed-out operation and its pending CDP commands must settle before a different action runs, until the fence ceiling (`FENCE_CEILING_MS`, 30 s). A one-second cleanup wait bounds the response; if work remains, subsequent calls return action_timeout with a still-settling message and dispatch nothing. If the work has not settled at the ceiling, the office retires the grant's CDP client: the bridge rejects and drops the grant's pending commands, closes the client and keeps the grant. The next action attaches a new client. A dropped command can still reach Chrome while that action runs. A Playwright wait without its own timeout (a title read, a `Locator.count`) is bounded by the action deadline. A timeout of such a wait, or a watchdog timeout, also retires the client once the work settles, because the client then waits for a frame context that it will not see again. A read (`text`, `snapshot`, `screenshot`) or a `goto` that loaded waits at most `PAGE_ANSWER_MS` (5 s) for its title read when no command is in flight at that point: Playwright reads the title in its own isolated world and ignores a failed `Page.createIsolatedWorld`, so that wait would never end (task 6950c897). The logged-in facebook.com and LinkedIn stalls were a tab activated from a prerender (below). The action returns `action_failed` with a reason and retires the client at once (cause `page_unanswered`), with no fence, since nothing is in flight. A wait with a command in flight, and the title read after an input, keep the deadline. Every `client_retired` line carries `isolatedWorld` (`none`, `ok` or `error`: the result of `Page.createIsolatedWorld` for the main frame), `utilityContext` and `mainContext` (whether the client got that world's context and the default one for the main frame; for a later client, `mainContext` comes from the bridge, see "Script contexts for a later client"), and `mainFrameMoved` (the main frame id is not the tab's target id). A generic `action_failed` logs `{reason: "action_failed", action, errorName, errorClass}`, never the message. A `goto` net error returns its `net::ERR_*` code only. There is no command retry or replay. Off, expiry and actual connection loss still release the grant; after a connection loss the extension can resume the offer, never its commands. Individual access loss releases an individual grant; on All it rejects that caller while preserving other eligible callers.
+The per-grant caller queue checks the grant's action fence before dispatch. The fence is part of the grant's state (`GrantState` in `browser-extension-bridge.ts`) and exists only while a client is attached: a client close, a retire, a debugger recovery or a release ends it with its ceiling. A timed-out operation and its pending CDP commands must settle before a different action runs, until the fence ceiling (`FENCE_CEILING_MS`, 30 s). A one-second cleanup wait bounds the response; if work remains, subsequent calls return action_timeout with a still-settling message and dispatch nothing. Chrome does not answer a command that was in flight on a frame session that detached, so a frame or popup session that ends takes the frames nested in it and their pending commands with it (log `session_detached`; task bb64ddbd). If the work has not settled at the ceiling, the office retires the grant's CDP client: the bridge rejects and drops the grant's pending commands, closes the client and keeps the grant. The next action attaches a new client. A dropped command can still reach Chrome while that action runs. A Playwright wait without its own timeout (a title read, a `Locator.count`) is bounded by the action deadline. A timeout of such a wait, or a watchdog timeout, also retires the client once the work settles, because the client then waits for a frame context that it will not see again. A read (`text`, `snapshot`, `screenshot`) or a `goto` that loaded waits at most `PAGE_ANSWER_MS` (5 s) for its title read when no command is in flight at that point: Playwright reads the title in its own isolated world and ignores a failed `Page.createIsolatedWorld`, so that wait would never end (task 6950c897). The logged-in facebook.com and LinkedIn stalls were a tab activated from a prerender (below). The action returns `action_failed` with a reason and retires the client at once (cause `page_unanswered`), with no fence, since nothing is in flight. A wait with a command in flight, and the title read after an input, keep the deadline. Every `client_retired` line carries `isolatedWorld` (`none`, `ok` or `error`: the result of `Page.createIsolatedWorld` for the main frame), `utilityContext` and `mainContext` (whether the client got that world's context and the default one for the main frame; for a later client, `mainContext` comes from the bridge, see "Script contexts for a later client"), and `mainFrameMoved` (the main frame id is not the tab's target id). A generic `action_failed` logs `{reason: "action_failed", action, errorName, errorClass}`, never the message. A `goto` net error returns its `net::ERR_*` code only, after Chrome commits its error page (at most `ERROR_PAGE_COMMIT_MS`, 1 s; none for `net::ERR_ABORTED`): that commit interrupted a goto sent at once (task 6bc36bc6). A leave from an office page waits for it the same way. There is no command retry or replay. Off, expiry and actual connection loss still release the grant; after a connection loss the extension can resume the offer, never its commands. Individual access loss releases an individual grant; on All it rejects that caller while preserving other eligible callers.
 
 For goto only, the bridge sends Page.stopLoading to the assignment’s owned root or active popup, then drains the original navigation command. Fill uses Runtime checks and Input.insertText; click uses Runtime/DOM checks and Input.dispatchMouseEvent; press uses Input.dispatchKeyEvent; payload upload uses Runtime.callFunctionOn. These commands have no generic cancellation claim: they remain fenced until their actual result, ownership loss or the ceiling. A command whose response deadline expires remains a tombstone; its late response resolves the barrier and is not delivered twice to Playwright. At `FENCE_CEILING_MS` after its own timeout, an unanswered command retires the client as above. A retained client disconnect does not revoke the user offer, and replacement clients cannot attach over pending commands.
 
@@ -521,7 +549,7 @@ The bridge fixes both with no extension change. It resumes a waiting frame (`Run
 
 ### A tab activated from a prerender (task 69602671, 2026-10-27)
 
-Chrome prerenders a page it expects the member to open, for example a site they often type in the omnibox, or a link with a speculation rule. When the tab shows that page, its main frame id is no longer its target id. Playwright finds the main frame by the page's target id, so it never sets the page up: `url()` is empty and every read waits (microsoft/playwright#41397, closed as not planned; 1.64.1 still fails). An attached debugger turns prerendering off, so the id moves only before the offer and stays fixed while the extension holds the tab.
+Chrome prerenders a page it expects the member to open, for example a site they often type in the omnibox, or a link with a speculation rule. When the tab shows that page, its main frame id is no longer its target id. Playwright finds the main frame by the page's target id, so it never sets the page up: `url()` is empty and every read waits (microsoft/playwright#41397, closed as not planned; 1.65.1 still fails). An attached debugger turns prerendering off, so the id moves only before the offer and stays fixed while the extension holds the tab.
 
 The bridge shows the client the tab under its main frame id. When a client's browser-level `Target.setAutoAttach` arrives, the bridge reads the tab's `Page.getFrameTree` (its own command, outside the office gate), then announces the tab, then its popups, then answers. A popup that opens meanwhile goes out once, after the tab. The tab's main-frame `Page.frameNavigated` also gives the id; a failed frame tree keeps the id known so far. `Target.getTargets`, `Target.getTargetInfo` and the opener of a popup the tab opened use that id. The office gate's main-document check and the script-context diagnostics compare frame ids with it. Checks of Chrome's own target ids keep Chrome's ids.
 
@@ -690,7 +718,9 @@ action dispatched no input: it returns `action_failed` with a fixed reason
 (`browser-input.ts` picks it from the call log, which never leaves the module)
 and no settling fence. Scrolling or page scripts can still have changed the
 page. A timeout after an `Input` command keeps the unknown outcome and the
-fence. Playwright colors its call log when the process allows color, so the
+fence. Since Playwright 1.65, actionability also waits for the element to be
+not inert (no `inert` attribute on it or an ancestor); 1.64 reported such an
+element as covered. Playwright colors its call log when the process allows color, so the
 reason parser strips ANSI escapes first.
 
 **Settle.** Listeners on the main frame and the action's frame start before
@@ -701,12 +731,33 @@ load handler started another navigation. All of this ends 500 ms before the
 action deadline. A settle that runs out adds `loading: true` to an
 ok result; it never turns a dispatched input into a failure.
 
+**Checks for humans.** Before the title read of each ok result,
+`findOpenChallenge` (server/browser-challenge.ts) classifies the URL of each
+child frame of the selected page: `challenges.cloudflare.com` (Turnstile and
+the managed challenge page), an hCaptcha checkbox or challenge frame, a
+reCAPTCHA anchor that is not `size=invisible`. Only a match costs a CDP call:
+one evaluate of `probeChallengeFrame` on the frame's owner element. The probe
+calls a widget under 10 px a side (invisible Turnstile draws a 1x1 frame) or
+with `checkVisibility()` false hidden, and finds
+its response in the nearest ancestor that holds a response field of that
+provider, crossing shadow roots (Turnstile draws its frame in a closed one).
+With no field, it asks the provider's script (`turnstile`, `hcaptcha`,
+`grecaptcha` or `grecaptcha.enterprise` `getResponse()`). A Cloudflare check
+gets up to 4 s (capped at the deadline minus the input reserve) to pass, polled
+every 250 ms; a frame that stays open after at least one poll goes in the
+session's `challengeFrames` and is not settled again. A checkbox gets one probe. A probe
+that fails or runs out counts as not passed; a frame that went away counts as
+no check. With less than one poll (250 ms) of budget left, as after a slow
+`loading: true` action, there is no check: the next action makes it. A visible unpassed check adds `challenge: <provider>`. The check runs
+before the title read so that a managed challenge that passes and leaves its
+page gives the next page's url and title.
+
 **Select.** `{action:"select", selector, value}` or `label`. Read-only checks
 run first: the element (first match on the main frame, strict in a frame),
 `isEnabled` (includes disabled fieldsets), then the option that `selectOption`
 picks, which is the first match in document order. Public utility-world reads
 find it: a candidate locator that holds every match in document order, then
-`getAttribute` and `textContent` per candidate, matched as Playwright 1.64
+`getAttribute` and `textContent` per candidate, matched as Playwright 1.65
 matches (value equal to `option.value`; label equal to `option.label` or equal
 after `normalizeWhiteSpace`; Chrome's `option.text` strips and collapses ASCII
 whitespace, and a `label=""` attribute gives an empty label). `isEnabled` on
@@ -740,9 +791,9 @@ with its popup or frame session. While one is listed on any page or frame of
 the grant, every action but `tabs` and `close` returns `action_failed` with
 the list in `error.dialogs`, after the office-page refusals and the fence
 checks, and sends nothing. Playwright 1.62 kept a dialog it did not answer
-and refused to evaluate on that page after it closed. 1.64 drops it on
-`Page.javascriptDialogClosed` and evaluates again (checked 2026-11-11 against
-real Chrome). The next action still retires a client that left one open
+and refused to evaluate on that page after it closed. 1.64 and 1.65 drop it
+on `Page.javascriptDialogClosed` and evaluate again (checked 2026-11-11 against
+real Chrome; 1.65.1 keeps the same handler). The next action still retires a client that left one open
 (cause `held_dialog`) and attaches a fresh one, as a guard: it costs one
 attach, and keeps the tab working if a later Playwright keeps the dialog
 again. Agents cannot answer such a dialog; the member does. Not tracked: a
@@ -889,3 +940,12 @@ named, the background answers for the office that holds the popup's tab, else
 the last office named (`selectedOffice`), else the first paired. Share goes to
 the picked office. On a tab another office holds, Use this tab is off and
 locked and names that office.
+
+## Human pace (task 806eadc5, 2026-11-15)
+
+Sites such as Amazon answer a scraper-like request pattern with a robot check. Nil chose pace over concealment: no driver patch, no pointer paths, no wheel mimicry. All of it is in `browser-extension-session.ts`; tests pin the values through the `BrowserPace` constructor argument.
+
+- **Page-load gap.** Per offer handle (unique across browsers) and origin, the session keeps the end time of the last action during which a main-frame navigation request went to that origin, whatever the action's outcome (a goto, a click that loads a page, a 204). A `goto` to that origin waits until a gap of 2 to 5 s (random, drawn per goto) has passed. The wait runs before the action deadline starts and before every check, so the checks see the state after it. Records older than 60 s go at each write.
+- **In-page goto.** A `goto` within the current `httpOrigin` (an opaque origin never qualifies) on an open gate runs `location.assign` in the page, so the site gets `Sec-Fetch-Site: same-origin` and a `Referer`, as from a link click. A goto through `chrome.debugger` arrives as `cross-site` with no `Referer` whatever its `transitionType`. A change of the hash only stays with `page.goto`. The bridge gate checks only `Page.navigate` URLs; the session refuses an office URL before either path, and the target origin is the current, ungated one, so the in-page path reaches no origin that `Page.navigate` could not. Redirects close the gate at `requestWillBeSent` as before. Endings match `page.goto`: a failed load rejects with its `net::ERR_*` code, a download is a generic failure, a 204 or 205 is `net::ERR_ABORTED`, and an error page that commits is "The page did not load." When no navigation starts within 1 s (Chrome holds the script while another navigation is on its way, or the page cancels it), `page.goto` runs; a held script can run only in the old document.
+- **Click press.** `click` holds mouse-down to mouse-up for 50 to 120 ms (Playwright `delay`), at the element centre as before. `check` keeps Playwright's short press: `setChecked` has no delay option.
+- **Typing.** `fill` types key by key (`pressSequentially`, 80 ms apart) when the text is 1 to 40 characters of 0x20-0x7E and the field is a `textarea` or an `input` of type text, email, url, tel or password, not read-only, with no `list`, no `role=combobox` and `aria-autocomplete` absent or `none`, and it has the focus after Playwright's `focus` (a disabled or hidden field does not, and keys would go to the focused element), and the keys fit in what is left of the deadline (each key counted as its delay plus 50 ms). A filled value is selected first, so the keys replace it with no Delete key. When the value after the keys is not the text (an input mask), `fill` sets it. Everything else keeps one `fill`. The waits before any key (focus, the field check, the one `fill`) end `INPUT_RESERVE_MS` before the deadline. A timeout there with no `Input.*` command sent returns `action_failed` "The text was not filled: <reason>" only when Playwright's call log names a state after its last check (missing, hidden, disabled, read-only): a check still running at the deadline can have set the value by script, as for a date input, and keeps `action_timeout`. A `press` with a selector ends its wait the same way and returns "The key was not pressed: <reason>" when no key was sent. The incident behind it (task d376e203) was a selector that matched nothing reported as a timeout with an unknown outcome. An inert field takes no focus, and since Playwright 1.65 its `fill` waits to the deadline; 1.64 returned ok with no text. No log line carries key text.

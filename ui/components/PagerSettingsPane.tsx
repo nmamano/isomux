@@ -10,7 +10,9 @@
 import { useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
+import { Data } from "./Data.tsx";
 import { useCan } from "../hooks/useCan.ts";
+import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import type {
   PagerSettingsReq,
   PagerSettingsRes,
@@ -19,16 +21,16 @@ import type {
 import type { PagerDeliveryFailure } from "../../shared/types.ts";
 import type { MessageKey } from "../../shared/i18n/en.ts";
 import {
+  armedConfirmLook,
   cardActionBtn,
   dialogHint,
   dialogInput,
   dialogLabel,
   dialogSaveBtn,
   disabledFieldLook,
-  disabledLook,
 } from "./dialog-styles.ts";
 import { sectionHeader, hint, cardStyle } from "./access-shared.tsx";
-import { HelpTip } from "../integrations/kit.tsx";
+import { HelpTip, Placeholder } from "../integrations/kit.tsx";
 import { MaskedInput } from "./MaskedInput.tsx";
 import { Reserved } from "./Reserved.tsx";
 import { getPagerLayout, setPagerLayout } from "../device-settings.ts";
@@ -45,9 +47,6 @@ export const PAGER_FAILURE_KEYS = {
   network: "pager.failure.network",
 } as const satisfies Record<PagerDeliveryFailure, MessageKey>;
 const NEVER = "never";
-// The space a saved webhook's row takes while the settings load: the shape of
-// a masked URL (server/pager-settings.ts maskWebhookUrl).
-const HELD_WEBHOOK = "https://discord.com/api/webhooks/…0000";
 
 // `member`: the member's name when an owner sets another member's pager
 // (task 7a3b4114). The copy then names them, and this device's
@@ -59,7 +58,7 @@ export function PagerSettingsPane({
   username: string;
   member?: string;
 }) {
-  const { t, tn } = useI18n();
+  const { t, tn, rich } = useI18n();
   // A pack that gives pager at read shows the settings, not their changes.
   const pagerWrite = useCan("pager", "write");
   const path = `/api/users/${encodeURIComponent(username)}/pager-settings`;
@@ -76,6 +75,9 @@ export function PagerSettingsPane({
     at: "discord" | "repeat";
   } | null>(null);
   const mounted = useRef(true);
+  // The server returns only the masked URL, so a removed webhook comes back
+  // only from Discord: Remove asks first.
+  const removeStep = useConfirmStep();
   // While the settings load, the pane shows the form it showed last on this
   // device with nothing to act on, so it keeps its height when they arrive.
   const [held] = useState(getPagerLayout);
@@ -181,9 +183,10 @@ export function PagerSettingsPane({
   }
 
   // The saved webhook, or the line that says there is none. `masked` null:
-  // none. The held copy, while loading, carries no test ids.
-  const webhookCurrent = (masked: string | null, live = true) =>
-    masked ? (
+  // none. The held copy, while loading (`masked` undefined: the row of a saved
+  // one), carries no test ids, and bars stand for what the answer will say.
+  const webhookCurrent = (masked: string | null | undefined, live = true) =>
+    masked !== null ? (
       <div
         data-testid={live ? "pager-webhook-current" : undefined}
         style={{
@@ -201,7 +204,7 @@ export function PagerSettingsPane({
             color: "var(--green-text)",
           }}
         >
-          {t("pager.settings.webhookSaved")}
+          {live ? t("pager.settings.webhookSaved") : <Placeholder />}
         </span>
         <code
           style={{
@@ -213,19 +216,31 @@ export function PagerSettingsPane({
             wordBreak: "break-all",
           }}
         >
-          {masked}
+          {masked ?? <Placeholder width="16em" />}
         </code>
         {pagerWrite && (
           <button
             data-testid={live ? "pager-webhook-remove" : undefined}
-            onClick={() => void save({ webhookUrl: null })}
+            {...(live ? removeStep.bind("webhook") : null)}
+            onClick={() =>
+              removeStep.confirm(
+                "webhook",
+                () => void save({ webhookUrl: null }),
+              )
+            }
             disabled={busy}
             style={{
               ...secondaryBtn,
-              ...(busy ? disabledLook : null),
+              ...(live && removeStep.armed === "webhook"
+                ? armedConfirmLook
+                : null),
             }}
           >
-            {t("pager.settings.webhookRemove")}
+            {t(
+              live && removeStep.armed === "webhook"
+                ? "common.confirmQuestion"
+                : "pager.settings.webhookRemove",
+            )}
           </button>
         )}
       </div>
@@ -234,7 +249,7 @@ export function PagerSettingsPane({
         style={{ ...dialogHint, margin: "6px 0 0" }}
         data-testid={live ? "pager-webhook-current" : undefined}
       >
-        {t("pager.settings.webhookNone")}
+        {live ? t("pager.settings.webhookNone") : <Placeholder />}
       </p>
     );
 
@@ -258,7 +273,9 @@ export function PagerSettingsPane({
       <h4 style={sectionHeader}>{t("settings.sidebar.pager")}</h4>
       <p style={{ ...hint, marginTop: 4 }}>
         {member
-          ? t("pager.settings.introTheirs", { member })
+          ? rich("pager.settings.introTheirs", {
+              member: <Data>{member}</Data>,
+            })
           : t("pager.settings.intro")}
       </p>
 
@@ -302,8 +319,8 @@ export function PagerSettingsPane({
               }}
             />
             {loading ? (
-              <Reserved>
-                {webhookCurrent(held.webhook ? HELD_WEBHOOK : null, false)}
+              <Reserved dim>
+                {webhookCurrent(held.webhook ? undefined : null, false)}
               </Reserved>
             ) : (
               webhookCurrent(saved?.webhookUrlMasked ?? null)
@@ -314,7 +331,9 @@ export function PagerSettingsPane({
               <HelpTip
                 text={
                   member
-                    ? t("pager.settings.userIdHintTheirs", { member })
+                    ? rich("pager.settings.userIdHintTheirs", {
+                        member: <Data>{member}</Data>,
+                      })
                     : `${t("pager.settings.userIdHint")} ${t("pager.settings.phoneHint")}`
                 }
               />
@@ -345,7 +364,6 @@ export function PagerSettingsPane({
                     disabled={busy || !dirty}
                     style={{
                       ...dialogSaveBtn,
-                      ...(busy || !dirty ? disabledLook : null),
                     }}
                   >
                     {busy ? t("common.saving") : t("common.save")}
@@ -354,12 +372,7 @@ export function PagerSettingsPane({
                     data-testid="pager-test"
                     onClick={() => void test()}
                     disabled={busy || dirty || !saved?.webhookUrlMasked}
-                    style={{
-                      ...cardActionBtn,
-                      ...(busy || dirty || !saved?.webhookUrlMasked
-                        ? disabledLook
-                        : null),
-                    }}
+                    style={cardActionBtn}
                   >
                     {t("pager.settings.test")}
                   </button>

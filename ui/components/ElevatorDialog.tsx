@@ -16,8 +16,10 @@ import {
   type PanelButton,
 } from "../../shared/elevator-panel.ts";
 import {
-  PANEL_NAME_TTL_MS,
+  PANEL_RECHECK_MS,
   commitPanel,
+  hideLocked,
+  markUnanswered,
   readFloorBrowser,
   readNames,
   readPanel,
@@ -42,13 +44,15 @@ import {
   type FloorBrowser,
   type SafariEnv,
 } from "../safari-link.ts";
+import { PHONE_TOP } from "../safe-area.ts";
 
 // The lobby elevator: one button per office on this browser's panel
 // (shared/elevator-panel.ts) - the offices it rode through, their floors and
 // this office's own floors (the store, which floors_updated keeps live) - a
 // way to open one, remove one, and add another office by its address. The
 // server checks the address and takes the office name from it
-// (POST /api/floors). A ride carries the panel to the next office.
+// (POST /api/floors). A ride carries the panel to the next office. An office
+// that answers as locked is not on the panel: nobody can enter it.
 
 // `ownOrigin`, `openFloor` and `env` default to this page's origin, a
 // same-tab navigation and this browser; tests pass their own.
@@ -97,7 +101,12 @@ export function ElevatorDialog({
   const [names, setNames] = useState<Record<string, PanelName>>(() =>
     readNames(),
   );
-  const buttons = panelButtons(panel, here, floors);
+  // Lookups of this open that ended with no answer (busy, a network error,
+  // any other refusal): their rows show without one.
+  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
+  const allButtons = panelButtons(panel, here, floors);
+  const slots = markUnanswered(hideLocked(allButtons, names), names, settled);
+  const waiting = slots.some((slot) => slot.waiting);
   // From the iOS Home Screen app a ride leaves for the member's browser,
   // which holds their sign-in to the other office.
   const choosesBrowser = floorBrowserApplies(env);
@@ -133,44 +142,57 @@ export function ElevatorDialog({
     return () => window.removeEventListener("keydown", handleKey, true);
   }, [onClose]);
 
-  // Each personal entry without a fresh name: ask this office's server, at
-  // most MAX_NAME_ASKS at a time. A failed lookup is kept as no name until it
-  // is stale; a busy one is asked again at the next open.
-  const personal = buttons
-    .filter((b) => b.kind === "visited" || b.kind === "snapshot")
-    .map((b) => b.url);
-  const personalKey = personal.join(" ");
+  // Each other office without a fresh answer, this office's floors
+  // included: ask this office's server, at most MAX_NAME_ASKS at a time. A
+  // failed lookup is kept as no name until it is stale; a busy one is asked
+  // again at the next open. A locked office's row stays hidden until a new
+  // answer says otherwise. A floor shows only the lock, never this name.
+  // Each answer goes into `names` too, so a row shows even when storage
+  // keeps nothing.
+  const others = allButtons.filter((b) => b.kind !== "here").map((b) => b.url);
+  const othersKey = others.join(" ");
   useEffect(() => {
     let cancelled = false;
-    const kept = readNames();
+    const kept = { ...names, ...readNames() };
     const now = Date.now();
-    const queue = personal.filter(
-      (url) => !kept[url] || now - kept[url].at >= PANEL_NAME_TTL_MS,
+    const queue = others.filter(
+      (url) => !kept[url] || now - kept[url].at >= PANEL_RECHECK_MS,
     );
-    const keep = buttons.map((b) => b.url);
+    const keep = allButtons.map((b) => b.url);
     const next = async (): Promise<void> => {
       const url = queue.shift();
       if (url === undefined || cancelled) return;
+      let entry: PanelName | null = null;
       try {
         const res = await apiFetch<FloorNameRes>(
           "GET",
           `/api/floors/name?url=${encodeURIComponent(url)}`,
         );
-        rememberName(url, res.name, keep);
+        entry = rememberName(url, res.name, keep);
       } catch (e) {
-        if (e instanceof ApiError && e.code === "office_unreachable")
-          rememberName(url, null, keep);
+        if (e instanceof ApiError && e.code === "office_locked")
+          entry = rememberName(url, null, keep, Date.now(), true);
+        else if (e instanceof ApiError && e.code === "office_unreachable")
+          entry = rememberName(url, null, keep);
       }
-      if (!cancelled) setNames(readNames());
+      if (!cancelled) {
+        const answer = entry;
+        if (answer)
+          setNames((prev) => ({ ...prev, ...readNames(), [url]: answer }));
+        else {
+          setNames((prev) => ({ ...prev, ...readNames() }));
+          setSettled((prev) => new Set(prev).add(url));
+        }
+      }
       return next();
     };
     for (let i = 0; i < MAX_NAME_ASKS; i++) void next();
     return () => {
       cancelled = true;
     };
-    // The list of personal entries is the only input that matters.
+    // The list of other offices is the only input that matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personalKey]);
+  }, [othersKey]);
 
   function ride(url: string) {
     openFloor(floorHref(`${url}/#${rideFragment(here, floors)}`, env, browser));
@@ -264,7 +286,9 @@ export function ElevatorDialog({
         backdropFilter: "blur(10px)",
         display: "flex",
         justifyContent: "center",
-        paddingTop: "max(16px, env(safe-area-inset-top, 0px))",
+        paddingTop: isMobile
+          ? `max(16px, ${PHONE_TOP})`
+          : "max(16px, env(safe-area-inset-top, 0px))",
         paddingBottom: "max(16px, env(safe-area-inset-bottom, 0px))",
         boxSizing: "border-box",
         overflowY: "auto",
@@ -310,7 +334,12 @@ export function ElevatorDialog({
           {t("lobby.elevator.hint")}
         </p>
 
+        {/* An office with no answer yet holds a blank row in its place, so
+            the list keeps its size as answers land (an unreachable office
+            can take 8 s). A locked answer removes its blank row: nobody can
+            enter that office, and the blank row showed no name. */}
         <div
+          aria-busy={waiting ? "true" : undefined}
           style={{
             display: "flex",
             flexDirection: "column",
@@ -318,20 +347,24 @@ export function ElevatorDialog({
             marginTop: 16,
           }}
         >
-          {buttons.map((button, i) => (
-            <PanelRow
-              key={button.url}
-              button={button}
-              index={i}
-              name={nameOf(button)}
-              onOpen={() => ride(button.url)}
-              onRemove={() =>
-                button.floor
-                  ? void remove(button.floor)
-                  : removePersonal(button.url)
-              }
-            />
-          ))}
+          {slots.map(({ button, waiting: blank }, i) =>
+            blank ? (
+              <BlankRow key={button.url} url={button.url} />
+            ) : (
+              <PanelRow
+                key={button.url}
+                button={button}
+                index={i}
+                name={nameOf(button)}
+                onOpen={() => ride(button.url)}
+                onRemove={() =>
+                  button.floor
+                    ? void remove(button.floor)
+                    : removePersonal(button.url)
+                }
+              />
+            ),
+          )}
         </div>
 
         {choosesBrowser && (
@@ -444,8 +477,7 @@ export function ElevatorDialog({
               color: "var(--bg-base)",
               fontSize: 12,
               fontWeight: 600,
-              cursor: adding || !address.trim() ? "default" : "pointer",
-              opacity: adding || !address.trim() ? 0.5 : 1,
+              cursor: "pointer",
             }}
           >
             {adding ? t("lobby.elevator.adding") : t("lobby.elevator.add")}
@@ -489,6 +521,111 @@ export function ElevatorDialog({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// A row's face: the office's number, its name and host, and for this office
+// the "here" mark.
+const faceStyle = {
+  flex: 1,
+  minWidth: 0,
+  display: "flex",
+  alignItems: "center",
+  gap: 10,
+  padding: "8px 10px",
+  borderRadius: 10,
+  color: "var(--text-primary)",
+  textAlign: "left",
+} as const;
+
+// The frame of a ride button, which a blank row copies.
+const rideFrame = {
+  border: "1px solid var(--border)",
+  background: "var(--bg-input)",
+} as const;
+
+// The side of a row's remove button.
+const REMOVE_SIZE = 30;
+
+const nameLine = {
+  display: "block",
+  fontSize: 13,
+  fontWeight: 600,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+} as const;
+
+const hostLine = {
+  display: "block",
+  fontSize: 11,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+} as const;
+
+// A row's text: the label, and under it the host when the label is a name.
+// An invisible name line and host line sit in the same cell, so every row
+// has the height of two lines, with the text centered in it: a blank row, a
+// named row and a host-only row are all the same height.
+function RowText({
+  label,
+  host,
+}: {
+  label: string | null;
+  host: string | null;
+}) {
+  return (
+    <span
+      style={{
+        minWidth: 0,
+        flex: 1,
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr)",
+        lineHeight: "normal",
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{ gridArea: "1 / 1", visibility: "hidden" }}
+      >
+        <span style={nameLine}>{"\u00a0"}</span>
+        <span style={hostLine}>{"\u00a0"}</span>
+      </span>
+      {label !== null && (
+        <span style={{ gridArea: "1 / 1", alignSelf: "center", minWidth: 0 }}>
+          <span {...noTranslate()} style={nameLine}>
+            {label}
+          </span>
+          {host !== null && (
+            <span
+              {...noTranslate()}
+              style={{ ...hostLine, color: "var(--text-muted)" }}
+            >
+              {host}
+            </span>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
+
+// The place of an office whose first answer has not come: a ride row's frame
+// with nothing in it, and room for the remove button.
+function BlankRow({ url }: { url: string }) {
+  return (
+    <div
+      data-panel-url={url}
+      data-panel-waiting
+      aria-hidden="true"
+      style={{ display: "flex", alignItems: "center", gap: 6 }}
+    >
+      <div style={{ ...faceStyle, ...rideFrame }}>
+        <RowText label={null} host={null} />
+      </div>
+      <span style={{ flex: "none", width: REMOVE_SIZE, height: REMOVE_SIZE }} />
     </div>
   );
 }
@@ -539,36 +676,7 @@ function PanelRow({ button, index, name, onOpen, onRemove }: PanelRowProps) {
       >
         {index + 1}
       </span>
-      <span style={{ minWidth: 0, flex: 1 }}>
-        <span
-          {...noTranslate()}
-          style={{
-            display: "block",
-            fontSize: 13,
-            fontWeight: 600,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {label}
-        </span>
-        {name !== null && (
-          <span
-            {...noTranslate()}
-            style={{
-              display: "block",
-              fontSize: 11,
-              color: "var(--text-muted)",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {host}
-          </span>
-        )}
-      </span>
+      <RowText label={label} host={name !== null ? host : null} />
       {isHere && (
         <span
           style={{
@@ -583,17 +691,6 @@ function PanelRow({ button, index, name, onOpen, onRemove }: PanelRowProps) {
       )}
     </>
   );
-  const faceStyle = {
-    flex: 1,
-    minWidth: 0,
-    display: "flex",
-    alignItems: "center",
-    gap: 10,
-    padding: "8px 10px",
-    borderRadius: 10,
-    color: "var(--text-primary)",
-    textAlign: "left",
-  } as const;
   return (
     <div
       data-panel-url={button.url}
@@ -618,12 +715,7 @@ function PanelRow({ button, index, name, onOpen, onRemove }: PanelRowProps) {
             type="button"
             data-floor-action="open"
             onClick={onOpen}
-            style={{
-              ...faceStyle,
-              border: "1px solid var(--border)",
-              background: "var(--bg-input)",
-              cursor: "pointer",
-            }}
+            style={{ ...faceStyle, ...rideFrame, cursor: "pointer" }}
           >
             {face}
           </button>
@@ -638,8 +730,8 @@ function PanelRow({ button, index, name, onOpen, onRemove }: PanelRowProps) {
               flex: "none",
               // Armed, it widens to the left: the row's right edge, and the
               // pointer on the button, stay where they were.
-              minWidth: 30,
-              height: 30,
+              minWidth: REMOVE_SIZE,
+              height: REMOVE_SIZE,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",

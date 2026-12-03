@@ -22,14 +22,12 @@ import { openOfficeDatabase } from "./audit-store.ts";
 import { API_CAPABILITIES, type Identity } from "./identity/index.ts";
 import {
   ASK_PAGES_MAX_OPEN_PER_SOURCE,
-  ASK_TASK_TITLE_MAX,
   askAgentWire,
   askMemberWire,
   askAudienceFor,
   askMemberIds,
   askReplyNote,
   askShownToOwnerAsOther,
-  askTaskFields,
   askVisibleTo,
   checkOptions,
   type AskAudienceDeps,
@@ -196,6 +194,27 @@ describe("the three shapes", () => {
       { ...BASE, memberUserId: "u1", originalPrompt: 5 },
       false,
     ],
+    // When the agent last replaced the step (task 9e392b0a).
+    [
+      "step edit time",
+      {
+        ...BASE,
+        memberUserId: "u1",
+        step: { kind: "browser-pairing" },
+        stepAt: 5,
+      },
+      true,
+    ],
+    [
+      "step edit time that is not a number",
+      {
+        ...BASE,
+        memberUserId: "u1",
+        step: { kind: "browser-pairing" },
+        stepAt: "5",
+      },
+      false,
+    ],
     [
       "personal secret with no member",
       { ...BASE, secret: { ...SECRET, scope: "personal" } },
@@ -321,6 +340,46 @@ describe("the three shapes", () => {
       },
       false,
     ],
+    // A previous manager's pass-on card (task 65bfe3a8): one app, the new
+    // manager and the paired request, and nothing an MCP request carries.
+    ...(
+      [
+        ["pass-on card", {}, true],
+        ["pass-on card with no app", { app: undefined }, false],
+        ["pass-on card whose app is a bare name", { app: "uptime" }, false],
+        ["pass-on card with no new manager", { toUserId: undefined }, false],
+        ["pass-on card with an empty new manager", { toUserId: "" }, false],
+        ["pass-on card with no pair", { pairRequestId: undefined }, false],
+        ["pass-on card with an empty pair", { pairRequestId: "" }, false],
+        [
+          "pass-on card with a URL",
+          { url: "https://mcp.example.com/mcp" },
+          false,
+        ],
+        ["pass-on card with a secret name", { secret: "TOKEN" }, false],
+      ] as const
+    ).map(
+      ([label, change, loads]) =>
+        [
+          label,
+          {
+            ...BASE,
+            memberUserId: "u1",
+            secret: {
+              ...SECRET,
+              scope: "personal",
+              hosts: [],
+              kind: "pass-on",
+              app: APP_SRC,
+              ownerUserId: "u1",
+              toUserId: "u2",
+              pairRequestId: "req-9",
+              ...change,
+            },
+          },
+          loads,
+        ] as [string, unknown, boolean],
+    ),
     // Options too are bounded on write only.
     [
       "eleven options",
@@ -448,6 +507,35 @@ describe("the three shapes", () => {
       { ...BASE, memberUserId: "u1", messaging: { ...DRAFT, app: "telegram" } },
       true,
     ],
+    // A tag the agent recommends (task 1466ea8b): any non-empty name loads,
+    // so a tag a later release adds does not move the file aside on a
+    // downgrade; the card ignores a name it does not know.
+    ...(
+      [
+        [
+          "recommended tag with its text",
+          { recommendedTag: "dismiss", recommendedText: "Not needed" },
+          true,
+        ],
+        ["recommended tag with no text", { recommendedTag: "rewrite" }, true],
+        [
+          "recommended tag a later release adds",
+          { recommendedTag: "automate", recommendedText: "Decide alone" },
+          true,
+        ],
+        ["recommended tag that is empty", { recommendedTag: "" }, false],
+        ["recommended tag that is not a string", { recommendedTag: 1 }, false],
+        [
+          "recommended text that is not a string",
+          { recommendedTag: "dismiss", recommendedText: 1 },
+          false,
+        ],
+      ] as const
+    ).map(([label, fields, loads]): [string, unknown, boolean] => [
+      label,
+      { ...BASE, memberUserId: "u1", ...fields },
+      loads,
+    ]),
     ...(
       [
         ["draft that is not an object", "x"],
@@ -1122,7 +1210,7 @@ describe("the note before the member's words", () => {
   });
 
   // And its withdrawal (task fc2021b7).
-  it("tells a simplify request and its withdrawal from each other and from a reply, a dismiss and a filed task, for an app's ask too", () => {
+  it("tells a simplify request and its withdrawal from each other and from a reply and a dismiss, for an app's ask too", () => {
     const ask = { id: "abcd1234", prompt: "Ship it?" };
     const app = { name: "triage-bot" };
     const notes = (flag: { simplify: true } | { simplifyUndone: true }) => {
@@ -1132,7 +1220,6 @@ describe("the note before the member's words", () => {
       for (const other of [
         askReplyNote(ask),
         askReplyNote({ ...ask, dismissed: true }),
-        askReplyNote({ ...ask, taskId: "feed0001" }),
       ])
         expect(note).not.toBe(other);
       const appNote = askReplyNote({ ...ask, ...flag, app });
@@ -1150,227 +1237,29 @@ describe("the note before the member's words", () => {
     expect(appUndone).not.toBe(appSimplify);
   });
 
-  it("names the task an ask was filed as, apart from a reply and a dismiss", () => {
-    const filed = askReplyNote({
-      id: "abcd1234",
-      prompt: "Ship it?",
-      taskId: "feed0001",
-    });
-    expect(filed).toContain("abcd1234");
-    expect(filed).toContain("feed0001");
-    expect(filed).toContain(JSON.stringify("Ship it?"));
-    expect(filed).not.toBe(
-      askReplyNote({ id: "abcd1234", prompt: "Ship it?" }),
-    );
-    expect(filed).not.toBe(
-      askReplyNote({ id: "abcd1234", prompt: "Ship it?", dismissed: true }),
-    );
-    // The opening session is still named when the note reaches a later one.
-    expect(
-      askReplyNote(
-        { id: "abcd1234", prompt: "x", taskId: "feed0001", sessionId: "s-1" },
+  // The file-task route is gone (task e7728a51). A ref that still carries
+  // a task id (a message queued before the upgrade) reads as the plain
+  // note, naming no task.
+  it("reads a ref with a task id as the plain reply or dismiss note, naming no task", () => {
+    const ask = { id: "abcd1234", prompt: "Ship it?" };
+    const app = { name: "triage-bot" };
+    for (const flags of [
+      {},
+      { dismissed: true },
+      { app },
+      { sessionId: "s-1" },
+    ]) {
+      const plain = askReplyNote({ ...ask, ...flags }, "s-2");
+      const stray = askReplyNote(
+        { ...ask, ...flags, taskId: "feed0001" },
         "s-2",
-      ),
-    ).toContain("s-1");
-  });
-});
-
-describe("the task an ask is filed as", () => {
-  const ask = (over: Partial<AskEntry>): AskEntry => ({
-    id: "abcd1234",
-    agentId: "a1",
-    memberUserId: "u1",
-    prompt: "Ship it?",
-    createdAt: 1,
-    updatedAt: 1,
-    ...over,
-  });
-  const codePoints = (s: string) => Array.from(s).length;
-  const loneSurrogate =
-    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
-  it("takes the title from the prompt's first non-blank line, whitespace collapsed", () => {
-    const { title } = askTaskFields(
-      ask({ prompt: "\n  \n  Ship   the\tbuild?  \nThe tests are green." }),
-      "Asker",
-    );
-    expect(title).toBe("Ship the build?");
-  });
-
-  // Task 3f5ce667: the title is plain text from the first line that says
-  // what the ask is about. A colour span that leads a line is a label, known
-  // from the markup alone (no label words): a line of only a label is
-  // skipped, and a label before text on its line gives way to that text.
-  it("takes a plain-text title past a leading colour label", () => {
-    const titleOf = (prompt: string) =>
-      askTaskFields(ask({ prompt }), "Asker").title;
-    const cases: [string, string][] = [
-      // A line of only a label is skipped, its inner markup too.
-      [
-        ":green[**Quick stamp**]\nShip the build?\nCI is green.",
-        "Ship the build?",
-      ],
-      [":green[A]\n\n:orange[B]\nShip the build?", "Ship the build?"],
-      // A retired colour name is markup too, so it is a label.
-      [":blue[Decide]\nShip the build?", "Ship the build?"],
-      // A label before text on its line: the text, past the separators.
-      [":green[Quick stamp] Ship X?", "Ship X?"],
-      [":green[Quick stamp] - Ship X?", "Ship X?"],
-      [":green[Quick stamp] — Ship X?", "Ship X?"],
-      [":red[Decide]: Ship X?", "Ship X?"],
-      [":purple[Decide] · Ship X?", "Ship X?"],
-      [":purple[Decide] | Ship X?", "Ship X?"],
-      ["  :green[Decide] Ship X?", "Ship X?"],
-      // A colour span later on the line is part of the subject.
-      ["The build is :red[broken] on main", "The build is broken on main"],
-      ["Ship :green[now]", "Ship now"],
-      // Other inline markup gives its text.
-      [
-        "**Merge** `t-3f5ce667` into [main](https://example.com)?",
-        "Merge t-3f5ce667 into main?",
-      ],
-      // A name that is no colour is not markup: it stays as typed, and its
-      // line is the subject (a second line shows it was not skipped).
-      [":foo[Quick stamp] Ship X?\nCI is green.", ":foo[Quick stamp] Ship X?"],
-      // With no label, a line's leading marks are its own text.
-      [
-        "-5 degrees on the box. Ship anyway?",
-        "-5 degrees on the box. Ship anyway?",
-      ],
-      ["...and then it hung?", "...and then it hung?"],
-      // A prompt of only labels: the first label's text, never its markup.
-      [":green[**Quick stamp**]\n\n:red[Decide]", "Quick stamp"],
-    ];
-    expect(cases.map(([prompt]) => [prompt, titleOf(prompt)])).toEqual(cases);
-  });
-
-  it("gives a prompt with no text a plain title that names the ask", () => {
-    const markup = /[[\]()*`!:]/;
-    const fromAgent = askTaskFields(
-      ask({ prompt: "![chart](/api/files/x.png)" }),
-      "Asker",
-    ).title;
-    const fromApp = askTaskFields(
-      ask({
-        prompt: "\n![chart](/api/files/x.png)\n",
-        app: { name: "deploy-bot", createdAt: 1 },
-      }),
-      "Asker",
-    ).title;
-    expect({
-      agent: [fromAgent.includes("abcd1234"), fromAgent.includes("Asker")],
-      app: [fromApp.includes("abcd1234"), fromApp.includes("deploy-bot")],
-      markup: [markup.test(fromAgent), markup.test(fromApp)],
-    }).toEqual({
-      agent: [true, true],
-      app: [true, true],
-      markup: [false, false],
-    });
-  });
-
-  it("cuts the plain text, not the markup", () => {
-    // The markup takes the line past the limit; its text fits, so it is
-    // whole.
-    const fits = "a".repeat(ASK_TASK_TITLE_MAX - 2);
-    expect(
-      askTaskFields(ask({ prompt: `:green[Label] **${fits}**` }), "Asker")
-        .title,
-    ).toBe(fits);
-    // Text past the limit is cut to it, with no markup left.
-    const long = "a".repeat(ASK_TASK_TITLE_MAX + 5);
-    const { title } = askTaskFields(
-      ask({ prompt: `:green[Label] **${long}**` }),
-      "Asker",
-    );
-    expect({
-      points: codePoints(title),
-      head: title.startsWith("a".repeat(ASK_TASK_TITLE_MAX - 1)),
-      markup: /[*:[\]]/.test(title),
-    }).toEqual({ points: ASK_TASK_TITLE_MAX, head: true, markup: false });
-  });
-
-  it("cuts a long first line by code points, never through a character", () => {
-    // An exact fit stays whole.
-    const fits = "a".repeat(ASK_TASK_TITLE_MAX);
-    expect(askTaskFields(ask({ prompt: fits }), "Asker").title).toBe(fits);
-    // An emoji (two UTF-16 units) sits across the cut: a cut by units would
-    // split it.
-    const line = `${"a".repeat(ASK_TASK_TITLE_MAX - 2)}${"😀".repeat(20)}`;
-    const { title } = askTaskFields(ask({ prompt: line }), "Asker");
-    expect(loneSurrogate.test(title)).toBe(false);
-    expect(codePoints(title)).toBeLessThanOrEqual(ASK_TASK_TITLE_MAX);
-    // A visible cut: the title is shorter than the line and ends with a mark
-    // that is not the line's own text.
-    const kept = Array.from(title).slice(0, -1).join("");
-    expect(line.startsWith(kept)).toBe(true);
-    expect(codePoints(kept)).toBeGreaterThanOrEqual(ASK_TASK_TITLE_MAX - 2);
-    expect(line.startsWith(title)).toBe(false);
-  });
-
-  it("holds the whole prompt first, then what the card showed, then where it came from", () => {
-    const prompt = "Merge the branch?\n\nCI is green on 807b5ad5.";
-    const full = ask({
-      prompt,
-      options: ["Merge now", "Wait for Nil"],
-      recommended: "Wait for Nil",
-      link: "/tasks",
-      commands: ["git log --oneline -3"],
-      editFiles: [{ cwd: "/w", path: "/w/notes.md" }],
-      readFiles: [
-        {
-          filename: "ab12.png",
-          originalName: "plot.png",
-          mediaType: "image/png",
-          size: 7,
-        },
-        REFERENCE,
-      ],
-    });
-    const { description } = askTaskFields(full, "Asker");
-    expect(description.startsWith(prompt)).toBe(true);
-    const lines = description.split("\n");
-    for (const part of [
-      "Merge now",
-      "Wait for Nil",
-      "/tasks",
-      "git log --oneline -3",
-      "/w/notes.md",
-      "plot.png",
-      // A reference by its path: the task outlives the ask, and the path is
-      // the way back to the file.
-      REFERENCE.path,
-    ])
-      expect([part, lines.filter((l) => l.includes(part)).length]).toEqual([
-        part,
-        1,
+      );
+      expect([JSON.stringify(flags), stray]).toEqual([
+        JSON.stringify(flags),
+        plain,
       ]);
-    // The recommended option is marked: its line changes with the mark, the
-    // other option's line does not.
-    const unmarked = askTaskFields(
-      { ...full, recommended: undefined },
-      "Asker",
-    ).description.split("\n");
-    const lineOf = (ls: string[], part: string) =>
-      ls.find((l) => l.includes(part));
-    expect(lineOf(lines, "Merge now")).toBe(lineOf(unmarked, "Merge now"));
-    expect(lineOf(lines, "Wait for Nil")).not.toBe(
-      lineOf(unmarked, "Wait for Nil"),
-    );
-    // The last line names the agent and the ask.
-    const last = lines[lines.length - 1];
-    expect(last).toContain("Asker");
-    expect(last).toContain("abcd1234");
-  });
-
-  it("adds the member's note when there is one, and nothing for a bare ask", () => {
-    const bare = askTaskFields(ask({}), "Asker").description;
-    const noted = askTaskFields(ask({}), "Asker", "After the launch.");
-    expect(noted.description).toContain("After the launch.");
-    expect(bare).not.toContain("After the launch.");
-    // A bare ask is the prompt and the line it came from, nothing else.
-    expect(bare.split("\n").filter((l) => l.trim() !== "")).toHaveLength(2);
-    // The note does not change the title.
-    expect(noted.title).toBe("Ship it?");
+      expect(stray).not.toContain("feed0001");
+    }
   });
 });
 
@@ -2439,5 +2328,320 @@ describe("a page id and a raise count (task 74e8fc07, slice 3)", () => {
         pageId: entry.page!.pageId,
       });
     }
+  });
+});
+
+// The rule stage of "... and automate" in the store (task 1b4dfa91):
+// markAutomate keeps the answer on the open entry (an answered event, and
+// the stop of a ringing page's alarm), every close of an entry at its rule
+// stage records the member's answer (plus the rule only on a done step),
+// and the load refuses a malformed request rather than reopen the ask for
+// a second answer. Seam: the store on a temp file, with the history as a
+// recording fake.
+describe("an ask's automate request (task 1b4dfa91)", () => {
+  const LINE = "Tab order: go with your pick.";
+  const STEP = {
+    kind: "instructions-line" as const,
+    scope: "agent" as const,
+    line: LINE,
+    targetId: "a1",
+  };
+  function ruleStore() {
+    const { dir, path } = fileIn();
+    const closures: { askId: string; closure: Record<string, unknown> }[] = [];
+    const events: { askId: string; event: AskEvent }[] = [];
+    const pages: string[] = [];
+    const history = {
+      record: (entry: AskEntry, closure: Record<string, unknown>) =>
+        closures.push({ askId: entry.id, closure }),
+      recordEvent: (_agentId: string, askId: string, event: AskEvent) =>
+        events.push({ askId, event }),
+      has: () => false,
+      recordPage: () => {},
+      pageAskId: () => null,
+    } as unknown as AskHistory;
+    const open = () =>
+      createAskStore({
+        persistence: createAskFilePersistence(path),
+        now: () => 5_000,
+        history,
+        onPage: (entry, event) => pages.push(`${event} ${entry.id}`),
+      });
+    const store = open();
+    const made = (over: Partial<Parameters<typeof store.create>[0]> = {}) => {
+      const r = store.create({
+        agentId: "a1",
+        memberUserId: "u1",
+        prompt: "Ship it?",
+        ...over,
+      });
+      if (!r.ok) throw new Error(`create failed: ${r.code}`);
+      return r.entry;
+    };
+    // An entry at its rule stage, optionally with its rule.
+    const answered = (withRule: boolean) => {
+      const entry = made();
+      store.markAutomate(entry.id, "u1", "Pick yourself.", {
+        outcome: "replied",
+        text: "Ship now",
+      });
+      if (withRule)
+        store.edit(
+          entry.id,
+          entry.prompt,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { step: STEP },
+        );
+      return store.get(entry.id)!;
+    };
+    return { dir, path, store, made, answered, closures, events, pages, open };
+  }
+  const ANSWER = {
+    outcome: "replied",
+    byUserId: "u1",
+    answer: "Ship now",
+    automate: "Pick yourself.",
+  };
+
+  it("markAutomate with an answer keeps the entry open with the request, records one answered event, and acks a ringing page as the answerer", () => {
+    const s = ruleStore();
+    const paged = s.made({ page: { recipients: ["u1"] } });
+    s.pages.length = 0;
+    const after = s.store.markAutomate(paged.id, "u1", "Pick yourself.", {
+      outcome: "replied",
+      text: "Ship now",
+    });
+    expect(after?.automateRequest).toEqual({
+      at: 5_000,
+      byUserId: "u1",
+      words: "Pick yourself.",
+      answer: { outcome: "replied", text: "Ship now", at: 5_000 },
+    });
+    expect(s.store.get(paged.id)?.automateRequest?.answer?.outcome).toBe(
+      "replied",
+    );
+    expect([
+      s.store.get(paged.id)?.page?.state,
+      s.store.get(paged.id)?.page?.ackedByUserId,
+    ]).toEqual(["acked", "u1"]);
+    expect(s.pages).toEqual([`acked ${paged.id}`]);
+    expect(
+      s.events
+        .filter((e) => e.event.kind === ("answered" as string))
+        .map((e) => e.event),
+    ).toEqual([
+      {
+        kind: "answered",
+        at: 5_000,
+        byUserId: "u1",
+        outcome: "replied",
+        answer: "Ship now",
+        automate: "Pick yourself.",
+      } as unknown as AskEvent,
+    ]);
+    expect(s.closures).toEqual([]);
+  });
+
+  it("markAutomate without an answer (Rewrite and automate) keeps the words only, with no answered event; a gone entry gives null", () => {
+    const s = ruleStore();
+    const entry = s.made();
+    const after = s.store.markAutomate(entry.id, "u1", "Pick yourself.");
+    expect(after?.automateRequest).toEqual({
+      at: 5_000,
+      byUserId: "u1",
+      words: "Pick yourself.",
+    });
+    expect(
+      s.events.filter((e) => e.event.kind === ("answered" as string)).length,
+    ).toBe(0);
+    expect(s.store.markAutomate("nope0000", "u1", "x")).toBe(null);
+  });
+
+  it("every close at the rule stage records the answer; only a done step adds the rule", () => {
+    const s = ruleStore();
+    const cases: [string, AskEntry, Parameters<typeof s.store.remove>[1]][] =
+      [];
+    const done = s.answered(true);
+    cases.push(["done", done, { outcome: "done" }]);
+    const declined = s.answered(true);
+    cases.push([
+      "declined",
+      declined,
+      { outcome: "dismissed", byUserId: "u1", answer: "Not worth it" },
+    ]);
+    const withdrawn = s.answered(true);
+    cases.push(["withdrawn", withdrawn, { outcome: "withdrawn" }]);
+    const noRule = s.answered(false);
+    cases.push(["withdrawn, no rule", noRule, { outcome: "withdrawn" }]);
+    for (const [, entry, close] of cases) s.store.remove(entry.id, close);
+    const removedAgent = s.store.create({
+      agentId: "a9",
+      memberUserId: "u1",
+      prompt: "Gone?",
+    });
+    if (!removedAgent.ok) throw new Error("create failed");
+    s.store.markAutomate(removedAgent.entry.id, "u1", "Pick yourself.", {
+      outcome: "replied",
+      text: "Ship now",
+    });
+    s.store.removeAgent("a9");
+    const got = (id: string) => {
+      const c = s.closures.find((x) => x.askId === id)?.closure ?? {};
+      const { at: _at, ...rest } = c;
+      return rest;
+    };
+    expect({
+      done: got(done.id),
+      declined: got(declined.id),
+      withdrawn: got(withdrawn.id),
+      noRule: got(noRule.id),
+      removedAgent: got(removedAgent.entry.id),
+    }).toEqual({
+      done: { ...ANSWER, rule: LINE },
+      declined: ANSWER,
+      withdrawn: ANSWER,
+      noRule: ANSWER,
+      removedAgent: ANSWER,
+    });
+  });
+
+  it("an entry with no automate request closes as asked", () => {
+    const s = ruleStore();
+    const plain = s.made();
+    s.store.remove(plain.id, { outcome: "done" });
+    const { at: _at, ...rest } = s.closures[0].closure;
+    expect(rest).toEqual({ outcome: "done" });
+    // Words only (a Rewrite and automate the member never answered).
+    const waiting = s.made();
+    s.store.markAutomate(waiting.id, "u1", "Pick yourself.");
+    s.store.remove(waiting.id, { outcome: "withdrawn" });
+    const { at: _at2, ...rest2 } = s.closures[1].closure;
+    expect(rest2).toEqual({ outcome: "withdrawn" });
+  });
+
+  it("a new store reads the rule stage back; a malformed request is not loaded as an open ask", () => {
+    const s = ruleStore();
+    const entry = s.answered(true);
+    expect(s.open().get(entry.id)).toEqual(entry);
+    const stored = JSON.parse(readFileSync(s.path, "utf-8")) as AskEntry[];
+    const good = stored.find((e) => e.id === entry.id)!;
+    const bad: unknown[] = [
+      { ...good.automateRequest, words: 5 },
+      { ...good.automateRequest, at: "now" },
+      { ...good.automateRequest, answer: { outcome: "done", at: 1 } },
+      {
+        ...good.automateRequest,
+        answer: { outcome: "replied", text: 5, at: 1 },
+      },
+      { ...good.automateRequest, answer: { outcome: "replied" } },
+      "yes",
+    ];
+    for (const automateRequest of bad) {
+      writeFileSync(
+        s.path,
+        JSON.stringify([{ ...good, automateRequest }], null, 2),
+      );
+      const loaded = s.open();
+      // Whatever the load does with it, the ask is not open as a plain ask
+      // the member could answer again.
+      const back = (() => {
+        try {
+          return loaded.get(entry.id);
+        } catch {
+          return null;
+        }
+      })();
+      expect({
+        automateRequest,
+        plainAgain:
+          back !== null &&
+          back !== undefined &&
+          back.automateRequest?.answer === undefined,
+      }).toEqual({ automateRequest, plainAgain: false });
+    }
+  });
+});
+
+// Task 9e392b0a: the agent replaces the step of a step ask in place. The
+// store stamps when the step last changed (stepAt), so a step that counts
+// what was made since the ask opened counts from the edit.
+describe("an edit of a step ask's step", () => {
+  const STEP = {
+    kind: "whatsapp-route" as const,
+    chatName: "Laura",
+    agentId: "a2",
+  };
+  const WITH_PHONE = { ...STEP, phone: "447700900456" };
+  const stepAtOf = (e: AskEntry | null) =>
+    (e as { stepAt?: unknown } | null)?.stepAt;
+
+  it("stamps the edit's time only when the step changes, records the old step once, and keeps the stamp across a reload", () => {
+    const { path } = fileIn();
+    let clock = 1_000;
+    const events: AskEvent[] = [];
+    const history = {
+      record: () => {},
+      recordEvent: (_agentId: string, _askId: string, event: AskEvent) =>
+        events.push(event),
+      has: () => false,
+      recordPage: () => {},
+      pageAskId: () => null,
+    } as unknown as AskHistory;
+    const open = () =>
+      createAskStore({
+        persistence: createAskFilePersistence(path),
+        now: () => clock,
+        history,
+      });
+    const store = open();
+    const made = store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Route Laura?",
+      step: STEP,
+    });
+    if (!made.ok) throw new Error(made.code);
+    const id = made.entry.id;
+    const editStep = (step?: AskEntry["step"], prompt = "Route Laura?") =>
+      store.edit(
+        id,
+        prompt,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        step ? { step } : {},
+      );
+    const edits = () => events.filter((e) => e.kind === "edited");
+
+    // The same step again: nothing changed.
+    clock = 2_000;
+    editStep({ ...STEP });
+    expect([stepAtOf(store.get(id)), edits()]).toEqual([undefined, []]);
+
+    clock = 3_000;
+    editStep(WITH_PHONE);
+    expect([store.get(id)?.step, stepAtOf(store.get(id))]).toEqual([
+      WITH_PHONE,
+      3_000,
+    ]);
+    expect(edits().map((e) => e.kind === "edited" && e.before)).toEqual([
+      { step: STEP },
+    ]);
+
+    // An edit of the prompt alone keeps the stamp.
+    clock = 4_000;
+    editStep(undefined, "Route Laura now?");
+    expect(stepAtOf(store.get(id))).toBe(3_000);
+
+    const reloaded = open().get(id);
+    expect([reloaded?.step, stepAtOf(reloaded)]).toEqual([WITH_PHONE, 3_000]);
   });
 });

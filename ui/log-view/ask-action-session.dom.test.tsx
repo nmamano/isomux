@@ -1,10 +1,11 @@
 // Action asks (task 43b67f3a): the card of one session of a member revoked.
 // It reads the session from the sessions the office keeps live, loaded by the
-// card when no page has yet. The other kinds' cards are in
-// ask-action.dom.test.tsx and ask-action-office.dom.test.tsx; this file keeps
-// those under the DOM time cap.
+// card when no page has yet. The other kinds' cards are in the other
+// ui/log-view/ask-action*.dom.test.tsx files; this file keeps those under the
+// DOM time cap.
 import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { dataChips } from "../test-support/data-values.ts";
 
 setUpDomTestFile();
 
@@ -185,6 +186,8 @@ it("a session-revoke card names the session by its device, else its user agent, 
     prefix: text("ses00001").includes("7Tqn6nKy"),
     whose: text("ses00001").includes("Casey"),
   }).toEqual({ prefix: true, whose: true });
+  // Whose it is names the member as data (task 7075171e).
+  expect(dataChips(block("ses00001"))).toEqual(["Casey"]);
   expect(text("ses00002")).toContain("Laptop");
   expect(text("ses00003")).toContain("de05uI--");
   expect(

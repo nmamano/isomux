@@ -5,6 +5,7 @@ import type {
   UsageBucketWire,
   UsageReportWire,
   MemoryReadRes,
+  OfficeSettingsRes,
 } from "../shared/contract-shapes.ts";
 import type {
   CronjobRun,
@@ -20,7 +21,14 @@ import {
 import { IN_ROOT_ORDER, OUT_OF_ROOT_ORDER } from "../shared/storage-labels.ts";
 import { injectedMemorySize } from "../shared/memory-size.ts";
 import { MEMORY_CAPS } from "../shared/memory-caps.ts";
-import { DEMO_ROOM_NAMES, demoApi, sendInitialState } from "./demo-server.ts";
+import {
+  DEMO_ROOM_NAMES,
+  demoApi,
+  sendInitialState,
+  setDemoFloors,
+  setDemoStill,
+} from "./demo-server.ts";
+import type { Floor } from "../shared/floors.ts";
 import {
   discordPlacesMatching,
   type DiscordGuildSeen,
@@ -393,6 +401,30 @@ describe("demo fixture data", () => {
       expect(Object.keys(app)).not.toContain("page");
     }
   });
+
+  // Task 69c5f413: an owner's switch saved in the demo stays saved, and a
+  // save of one switch leaves the others as they were.
+  it("keeps the office switches a settings save writes", async () => {
+    const read = async () =>
+      (await demoApi("GET", "/api/office/settings")) as OfficeSettingsRes;
+    const before = await read();
+    expect(typeof before.limitResume).toBe("boolean");
+    expect(typeof before.processIsolation).toBe("boolean");
+    await demoApi("PUT", "/api/office/settings", {
+      version: before.version,
+      limitResume: !before.limitResume,
+    });
+    const after = await read();
+    expect(after).toEqual({
+      ...before,
+      version: after.version,
+      limitResume: !before.limitResume,
+    });
+    await demoApi("PUT", "/api/office/settings", {
+      version: after.version,
+      limitResume: before.limitResume,
+    });
+  });
 });
 
 describe("demo Discord card", () => {
@@ -466,12 +498,12 @@ describe("demo Discord card", () => {
   });
 });
 
-describe("demo members chat", () => {
+describe("demo room chats", () => {
   it("keeps pin mutations and the served strip consistent", async () => {
-    const message = (await demoApi("POST", "/api/members-chat", {
+    const message = (await demoApi("POST", "/api/rooms/lobby/chat", {
       text: "pin fixture",
     })) as MembersChatMessage;
-    const path = `/api/members-chat/${message.id}/pin`;
+    const path = `/api/rooms/lobby/chat/${message.id}/pin`;
     const pinned = (await demoApi("PUT", path, {
       active: true,
     })) as MembersChatMessage;
@@ -480,27 +512,27 @@ describe("demo members chat", () => {
       active: true,
     })) as MembersChatMessage;
     expect(repeated.pinnedAt).toBe(pinned.pinnedAt);
-    const page = (await demoApi("GET", "/api/members-chat")) as {
+    const page = (await demoApi("GET", "/api/rooms/lobby/chat")) as {
       pinned: MembersChatMessage[];
     };
     expect(page.pinned.some((pin) => pin.id === message.id)).toBe(true);
     const invalid = await Promise.allSettled([
       demoApi("PUT", path, { active: "yes" }),
-      demoApi("PUT", "/api/members-chat/missing/pin", { active: true }),
+      demoApi("PUT", "/api/rooms/lobby/chat/missing/pin", { active: true }),
     ]);
     expect(invalid.map((result) => result.status)).toEqual([
       "rejected",
       "rejected",
     ]);
     await demoApi("PUT", path, { active: false });
-    const after = (await demoApi("GET", "/api/members-chat")) as {
+    const after = (await demoApi("GET", "/api/rooms/lobby/chat")) as {
       pinned: MembersChatMessage[];
     };
     expect(after.pinned.some((pin) => pin.id === message.id)).toBe(false);
   });
 
   it("serves a canned page and lands a post as the demo viewer", async () => {
-    const page = (await demoApi("GET", "/api/members-chat")) as {
+    const page = (await demoApi("GET", "/api/rooms/lobby/chat")) as {
       messages: MembersChatMessage[];
       hasMore: boolean;
       unread: number;
@@ -510,11 +542,11 @@ describe("demo members chat", () => {
     expect(new Set(page.messages.map((m) => m.kind))).toEqual(
       new Set(["user", "api", "agent"]),
     );
-    const posted = (await demoApi("POST", "/api/members-chat", {
+    const posted = (await demoApi("POST", "/api/rooms/lobby/chat", {
       text: "hello from the demo",
     })) as MembersChatMessage;
     expect(posted.userName).toBe("Ricky");
-    const reactionPath = `/api/members-chat/${posted.id}/thumbs-up`;
+    const reactionPath = `/api/rooms/lobby/chat/${posted.id}/thumbs-up`;
     const reacted = (await demoApi("PUT", reactionPath, {
       active: true,
     })) as MembersChatMessage;
@@ -530,17 +562,42 @@ describe("demo members chat", () => {
     })) as MembersChatMessage;
     expect(removed.thumbsUp).toEqual([]);
 
-    const after = (await demoApi("GET", "/api/members-chat")) as {
+    const after = (await demoApi("GET", "/api/rooms/lobby/chat")) as {
       messages: MembersChatMessage[];
     };
     expect(after.messages.at(-1)?.id).toBe(posted.id);
     let threw = false;
     try {
-      await demoApi("POST", "/api/members-chat", { text: "   " });
+      await demoApi("POST", "/api/rooms/lobby/chat", { text: "   " });
     } catch {
       threw = true;
     }
     expect(threw).toBe(true);
+  });
+
+  // Task 5b055cf3: every room has its own chat; a new one starts empty.
+  it("keeps each room's chat to itself", async () => {
+    const { room } = (await demoApi("POST", "/api/rooms", {
+      name: "Chat room",
+    })) as { room: { id: string } };
+    const path = `/api/rooms/${room.id}/chat`;
+    const empty = (await demoApi("GET", path)) as {
+      messages: MembersChatMessage[];
+    };
+    expect(empty.messages).toHaveLength(0);
+    const posted = (await demoApi("POST", path, {
+      text: "only in this room",
+    })) as MembersChatMessage;
+    const here = (await demoApi("GET", path)) as {
+      messages: MembersChatMessage[];
+    };
+    const lobby = (await demoApi("GET", "/api/rooms/lobby/chat")) as {
+      messages: MembersChatMessage[];
+    };
+    expect({
+      here: here.messages.map((m) => m.id),
+      inLobby: lobby.messages.some((m) => m.id === posted.id),
+    }).toEqual({ here: [posted.id], inLobby: false });
   });
 });
 
@@ -606,6 +663,36 @@ it("shows demo task history and restores a deleted task once", async () => {
   expect(
     demoApi("POST", `/api/tasks/${task.id}/restore`, undefined),
   ).rejects.toMatchObject({ status: 409 });
+});
+
+// Task c9cf3a4b: scripts/loading-check.mjs keeps the demo still, so the ghost
+// cannot move between its snapshots and read as a layout jump. This test runs
+// before the cycle test below: the cycle timer is module state.
+it("keeps Stephen's ghost at one stop while the demo is still", () => {
+  const seen: ServerMessage[] = [];
+  const listen = (data: string) => seen.push(JSON.parse(data));
+  addRawListener(listen);
+  jest.useFakeTimers();
+  try {
+    setDemoStill(true);
+    sendInitialState();
+    const full = seen.find((m) => m.type === "full_state");
+    if (full?.type !== "full_state") throw new Error("no full_state sent");
+    const roomIds = new Set(ordinaryRooms(full.rooms).map((r) => r.id));
+    const stopCount = full.agents.filter((a) => roomIds.has(a.roomId)).length;
+    // The condition this test needs: more than one stop, so a cycle would move.
+    expect(stopCount).toBeGreaterThan(1);
+    jest.advanceTimersByTime(4000 * stopCount);
+  } finally {
+    setDemoStill(false);
+    jest.useRealTimers();
+    removeRawListener(listen);
+  }
+  const stops: PresenceInfo[] = seen.flatMap((m) =>
+    m.type === "presence_list" ? m.entries : [],
+  );
+  expect(stops.length).toBeGreaterThan(0);
+  expect(new Set(stops.map((s) => s.focusedAgentId)).size).toBe(1);
 });
 
 // Task d587f975: Stephen's phone ghost walks the whole office, so a visitor
@@ -676,4 +763,144 @@ it("serves a ringing paged ask in the Inbox, and no page list", async () => {
   expect(ringing[0].page?.pageId).toMatch(/^[0-9a-f]{16}$/);
   const pages = await demoApi("GET", "/api/pager", undefined).catch(() => null);
   expect(Array.isArray(pages) && pages.length > 0).toBe(false);
+});
+
+// Task 35596be5: an owner saves a member's Pinned list from that member's
+// Settings page, so the demo serves the route the panel calls.
+it("stores a member's Pinned list on PUT /api/users/:username/pinned and sends the record", async () => {
+  const seen: ServerMessage[] = [];
+  const listen = (data: string) => seen.push(JSON.parse(data));
+  addRawListener(listen);
+  try {
+    sendInitialState();
+    const self = seen.find((m) => m.type === "session_context");
+    if (self?.type !== "session_context") throw new Error("no session");
+    // The condition: the demo's self is not the member we edit.
+    expect(self.context?.username).not.toBe("Stephen");
+    seen.length = 0;
+
+    await demoApi("PUT", "/api/users/Stephen/pinned", {
+      pinned: ["demo-receptionist", "demo-michael"],
+    });
+    const admin = seen.filter((m) => m.type === "user_admin_updated");
+    expect(admin.length).toBe(1);
+    if (admin[0].type !== "user_admin_updated") throw new Error("unreachable");
+    expect(admin[0].user.name).toBe("Stephen");
+    expect(admin[0].user.pinnedAgents).toEqual([
+      "demo-receptionist",
+      "demo-michael",
+    ]);
+    // Another member's list does not reach the self record.
+    expect(seen.filter((m) => m.type === "user_self_updated").length).toBe(0);
+
+    // The demo's self: the self record follows too.
+    seen.length = 0;
+    await demoApi(
+      "PUT",
+      `/api/users/${encodeURIComponent(self.context!.username)}/pinned`,
+      { pinned: ["demo-michael"] },
+    );
+    const own = seen.filter((m) => m.type === "user_self_updated");
+    expect(own.length).toBe(1);
+    if (own[0].type !== "user_self_updated") throw new Error("unreachable");
+    expect(own[0].user.pinnedAgents).toEqual(["demo-michael"]);
+  } finally {
+    removeRawListener(listen);
+  }
+  await expect(
+    demoApi("PUT", "/api/users/Nobody/pinned", { pinned: [] }),
+  ).rejects.toMatchObject({ status: 404, code: "user_not_found" });
+  await expect(
+    demoApi("PUT", "/api/users/Stephen/pinned", { pinned: "x" }),
+  ).rejects.toMatchObject({ status: 422, code: "invalid_pinned" });
+});
+
+// Task 6801e903: the loading check turns the demo elevator's floors on, so a
+// check of the elevator dialog holds its rows' name lookups and then shows
+// them. The shipped demo keeps none: a ride would send a visitor to a made-up
+// address.
+describe("demo floors", () => {
+  const DESIGN = "https://design.example.com";
+  const OPS = "https://ops.example.com";
+  const nameOf = (url: string) =>
+    demoApi("GET", `/api/floors/name?url=${encodeURIComponent(url)}`);
+  const initialFloors = () => {
+    const seen: ServerMessage[] = [];
+    const listen = (data: string) => seen.push(JSON.parse(data));
+    addRawListener(listen);
+    try {
+      sendInitialState();
+    } finally {
+      removeRawListener(listen);
+    }
+    const full = seen.find((m) => m.type === "full_state");
+    if (full?.type !== "full_state") throw new Error("no full_state sent");
+    return full.floors ?? [];
+  };
+  const urls = (floors: Floor[]) => floors.map((f) => f.url).sort();
+
+  it("off (the shipped demo): no floors, and every address is unreachable", async () => {
+    setDemoFloors(false);
+    expect(initialFloors().length).toBe(0);
+    const { floors } = (await demoApi("GET", "/api/floors")) as {
+      floors: Floor[];
+    };
+    expect(floors.length).toBe(0);
+    for (const url of [DESIGN, OPS, "https://other.example.com"])
+      await expect(nameOf(url)).rejects.toMatchObject({
+        code: "office_unreachable",
+      });
+  });
+
+  it("on: two floors with names, removable, and reset by the next call", async () => {
+    const seen: ServerMessage[] = [];
+    const listen = (data: string) => seen.push(JSON.parse(data));
+    try {
+      setDemoFloors(true);
+      expect(urls(initialFloors())).toEqual([DESIGN, OPS]);
+      const { floors } = (await demoApi("GET", "/api/floors")) as {
+        floors: Floor[];
+      };
+      expect(urls(floors)).toEqual([DESIGN, OPS]);
+      // Each floor has its own id, so a remove names one.
+      expect(new Set(floors.map((f) => f.id)).size).toBe(2);
+      for (const url of [DESIGN, OPS]) {
+        const { name } = (await nameOf(url)) as { name: string | null };
+        expect(name).toBeTruthy();
+      }
+      await expect(nameOf("https://other.example.com")).rejects.toMatchObject({
+        code: "office_unreachable",
+      });
+      // Adding a floor still needs another office to answer.
+      await expect(
+        demoApi("POST", "/api/floors", { url: "https://other.example.com" }),
+      ).rejects.toMatchObject({ code: "office_unreachable" });
+
+      const gone = floors.find((f) => f.url === DESIGN)!;
+      addRawListener(listen);
+      await demoApi("DELETE", `/api/floors/${gone.id}`);
+      removeRawListener(listen);
+      const updates = seen.flatMap((m) =>
+        m.type === "floors_updated" ? [m.floors] : [],
+      );
+      expect(updates.length).toBe(1);
+      expect(urls(updates[0]!)).toEqual([OPS]);
+      const after = (await demoApi("GET", "/api/floors")) as {
+        floors: Floor[];
+      };
+      expect(urls(after.floors)).toEqual([OPS]);
+      await expect(
+        demoApi("DELETE", `/api/floors/${gone.id}`),
+      ).rejects.toMatchObject({ code: "floor_not_found" });
+
+      // The next call starts again from both floors.
+      setDemoFloors(true);
+      expect(urls(initialFloors())).toEqual([DESIGN, OPS]);
+    } finally {
+      removeRawListener(listen);
+      setDemoFloors(false);
+    }
+    // Off again: today's demo.
+    expect(initialFloors().length).toBe(0);
+  });
 });

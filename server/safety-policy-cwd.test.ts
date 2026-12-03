@@ -694,9 +694,13 @@ const cases: Case[] = [
   },
   {
     // Neutral paths; the shape of a line the hook refused (task 03588f78).
+    // The directory flow resolves; the function's `sed -i "$1"` takes its
+    // script from an argument, which can write anywhere, so the line denies
+    // as non-literal (task 0b12c74c), not for the directory.
     name: "verbatim cp before a function that writes through a variable",
     command: functionLines.cpBeforeFunction,
-    denied: false,
+    denied: true,
+    reason: nonLiteral,
   },
   {
     name: "relative write before a function definition",
@@ -771,14 +775,12 @@ const cases: Case[] = [
     "until false; do cd ..; done",
     "select d in a b; do cd ..; done",
     "{ for i in 1 2; do cd ..; done; }",
-  ].map(
-    (loop): Case => ({
-      name: `loop repeats its cd: ${loop.split(";")[0]}`,
-      command: `cd ~/q/r; ${loop}; cd .isomux; cat > x`,
-      denied: true,
-      reason: changedCwd,
-    }),
-  ),
+  ].map((loop): Case => ({
+    name: `loop repeats its cd: ${loop.split(";")[0]}`,
+    command: `cd ~/q/r; ${loop}; cd .isomux; cat > x`,
+    denied: true,
+    reason: changedCwd,
+  })),
   {
     name: "loop without cd keeps writes resolved",
     command: "cd /tmp && cat > a; for i in 1 2; do echo $i; done; cat > b",
@@ -827,7 +829,9 @@ const cases: Case[] = [
   },
   {
     name: "unknown command name can move the parent",
-    command: "$CMD ~/.isomux; cat > x",
+    // A neutral operand: the words of an unknown command are write targets
+    // too (task 0b12c74c), and ~/.isomux would deny before the cd does.
+    command: "$CMD /tmp; cat > .isomux/x",
     denied: true,
     reason: changedCwd,
   },
@@ -846,6 +850,81 @@ const cases: Case[] = [
     command: "X=cd; f() { :; }; $X ~/.isomux; cat > x",
     denied: true,
   },
+  // scp and rsync name a remote file with a colon before the first slash
+  // (task 01013d0c). A remote target is not a local write, so a shell
+  // directory change cannot make it unresolvable. A host part with a bracket
+  // counts as remote only in the form both programs read as a host
+  // (OpenSSH colon(), rsync parse_hostspec()); in every other form it is a
+  // local path and stays checked.
+  ...[
+    'cd "$D" && scp -q /tmp/x/w.zip nilo@host:/c/x/w.zip',
+    'S="ssh -q nilo@host"; $S "mkdir -p /c/x" && scp -q /tmp/x/w.zip nilo@host:/c/x/w.zip',
+    'cd "$D" && scp -q /tmp/x/w.zip host:',
+    'cd "$D" && scp w.zip host:x',
+    'cd "$D" && scp /tmp/x/w.zip "nilo@host":/c/x/w.zip',
+    "cd \"$D\" && scp /tmp/x/w.zip '[::1]:/x'",
+    "cd \"$D\" && scp /tmp/x/w.zip 'u@[::1]:x'",
+    'cd "$D" && scp /tmp/x/w.zip scp://u@host:2222/x',
+    'cd "$D" && rsync -a /tmp/x/w.zip host:/c/x/',
+    'cd "$D" && rsync -a /tmp/x/w.zip host::mod/x',
+    'cd "$D" && rsync -a /tmp/x/w.zip rsync://host/mod/',
+    "cd \"$D\" && rsync -a /tmp/x/w.zip 'u@[::1]:/x'",
+    // A local path with a colon after a slash.
+    'cd "$D" && scp /tmp/x/w.zip /tmp/a:b',
+    // The remote host's directory is not the local state root.
+    "cd ~/.isomux && scp /tmp/x/w.zip host:agents.json",
+    "cd ~/.isomux && rsync /tmp/x/w.zip host:agents.json",
+  ].map((command): Case => ({
+    name: `remote copy target: ${command}`,
+    command,
+    denied: false,
+  })),
+  ...[
+    'cd "$D" && scp /tmp/x/w.zip ./a:b',
+    'cd "$D" && scp /tmp/x/w.zip sub/a:b',
+    // A leading colon is part of a file name.
+    'cd "$D" && scp /tmp/x/w.zip :x',
+    // A bracket that is not the form both programs read as a host.
+    "cd \"$D\" && scp /tmp/x/w.zip 'a[b:c'",
+    "cd \"$D\" && rsync /tmp/x/w.zip 'a[b:c'",
+    "cd \"$D\" && scp /tmp/x/w.zip 'a@[b:c'",
+    "cd \"$D\" && scp /tmp/x/w.zip '[a]b:c'",
+    "cd \"$D\" && rsync /tmp/x/w.zip '[]:c'",
+    // An output redirection is a local file whatever its name.
+    'cd "$D" && scp /tmp/x/w.zip host:y > host:z',
+    // cp and install have no remote syntax.
+    'cd "$D" && cp /tmp/x/w.zip host:y',
+    'cd "$D" && install /tmp/x/w.zip host:y',
+  ].map((command): Case => ({
+    name: `local copy target: ${command}`,
+    command,
+    denied: true,
+    reason: changedCwd,
+  })),
+  // An expansion can hold a slash before the colon, or split the word so
+  // that a local path is the last operand.
+  ...[
+    'cd "$D" && scp /tmp/x/w.zip "$H":/x',
+    'cd "$D" && scp /tmp/x/w.zip host:$P',
+  ].map((command): Case => ({
+    name: `expanded copy target: ${command}`,
+    command,
+    denied: true,
+    reason: nonLiteral,
+  })),
+  ...[
+    "scp /tmp/x/w.zip ~/.isomux/a:b",
+    "rsync /tmp/x/w.zip ~/.isomux/a:b",
+    "scp /tmp/x/w.zip 'a[b:/../.isomux/y'",
+    "rsync /tmp/x/w.zip 'a[b:/../.isomux/y'",
+    "scp /tmp/x/w.zip 'a@[b:/../.isomux/y'",
+  ].map((command): Case => ({
+    name: `local copy target in the state root: ${command}`,
+    command,
+    cwd: home,
+    denied: true,
+    reason: protectedWrite,
+  })),
 ];
 
 function check(

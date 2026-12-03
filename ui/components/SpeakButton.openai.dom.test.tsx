@@ -5,6 +5,7 @@
 // never silence (Nil, 2026-10-21: the speech API shuts down 2027-01-06).
 import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile, stubGlobal } from "../test-support/dom.ts";
+import { dataChips } from "../test-support/data-values.ts";
 
 setUpDomTestFile();
 
@@ -406,10 +407,13 @@ it("the key line links to Variables with environment read, and names an owner wi
     await settle();
     const alert = view.getByRole("alert");
     // The line itself: the switch to browser voices is there in every case.
-    const line = alert.querySelector("span")!.textContent.trim();
+    const span = alert.querySelector("span")!;
+    const line = span.textContent.trim();
     const row = {
       environment: environment ?? "no pack",
       text: line,
+      // The variable's name is Data (AGENTS.md "UI rules", task ea76bd44).
+      data: dataChips(span),
       link: alert.querySelector('a[href="/integrations/variables"]') !== null,
       useBrowser:
         alert.querySelector('[data-voice-action="use-browser"]') !== null,
@@ -422,15 +426,21 @@ it("the key line links to Variables with environment read, and names an owner wi
   const writer = await lineFor("missing", "write");
   const reader = await lineFor("missing", "read");
   const without = await lineFor("missing", "none");
-  expect(full).toMatchObject({ link: true, useBrowser: true });
+  expect(full).toMatchObject({
+    link: true,
+    useBrowser: true,
+    data: ["OPENAI_VOICE_API_KEY"],
+  });
   expect(writer).toEqual({ ...full, environment: "write" });
   expect(reader.link).toBe(true);
   expect(reader.text).not.toBe(full.text);
   expect(reader.text).toContain("OPENAI_VOICE_API_KEY");
+  expect(reader.data).toEqual(["OPENAI_VOICE_API_KEY"]);
   expect(without).toEqual({ ...reader, environment: "none", link: false });
 
   const refused = await lineFor("rejected");
   expect(refused.link).toBe(true);
+  expect(refused.data).toEqual([]);
   expect(await lineFor("rejected", "none")).toEqual({
     ...refused,
     environment: "none",
@@ -553,5 +563,42 @@ it("speaks the stand-ins while recording mode is on", async () => {
     browser.unmount();
   } finally {
     setRecording(false);
+  }
+});
+
+// Task 5ea0e610: a reply with nothing to read aloud (only code or images)
+// disables Speak, on OpenAI and on the browser voices, since a click did
+// nothing. Stop is never taken away: a reply that is speaking keeps it.
+it("disables Speak on a reply with nothing to read aloud, and never disables Stop", async () => {
+  install({ speechSynthesis: true });
+  const codeOnly = "```ts\nconst a = 1;\n```\n\n![shot](https://x.test/a.png)";
+  for (const voiceOutput of ["openai", "browser"] as const) {
+    const view = render(page([codeOnly, "Hello there."], voiceOutput));
+    expect({
+      voiceOutput,
+      silent: buttonOf(view.container, 0).disabled,
+      words: buttonOf(view.container, 1).disabled,
+    }).toEqual({ voiceOutput, silent: true, words: false });
+    // A click on the silent reply reads nothing.
+    fireEvent.click(buttonOf(view.container, 0));
+    await settle();
+    expect({
+      voiceOutput,
+      stop: isStopShown(buttonOf(view.container, 0)),
+    }).toEqual({ voiceOutput, stop: false });
+
+    // The reply that speaks changes to one with nothing to read: Stop stays.
+    fireEvent.click(buttonOf(view.container, 1));
+    await settle();
+    expect(isStopShown(buttonOf(view.container, 1))).toBe(true);
+    view.rerender(page([codeOnly, codeOnly], voiceOutput));
+    await settle();
+    const stop = buttonOf(view.container, 1);
+    expect({
+      voiceOutput,
+      stop: isStopShown(stop),
+      disabled: stop.disabled,
+    }).toEqual({ voiceOutput, stop: true, disabled: false });
+    view.unmount();
   }
 });

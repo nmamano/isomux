@@ -4,6 +4,7 @@
 import { afterAll, beforeEach, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 import { expectMasked } from "../test-support/masked.ts";
+import { dataChips } from "../test-support/data-values.ts";
 import { expectPortalLink } from "../test-support/discord-portal.ts";
 
 setUpDomTestFile();
@@ -54,6 +55,12 @@ afterAll(() => {
 let posts: { path: string; body: unknown }[] = [];
 let gets: string[] = [];
 let answer: (path: string) => Promise<unknown> = async () => undefined;
+// A GET this test answers itself (a held list), else the default below.
+let getAnswer: ((path: string) => Promise<unknown> | undefined) | null = null;
+// Who looks at the card: alice, the manager, unless a test sets another.
+const ALICE = { userId: "u1", username: "alice", role: "member" } as const;
+const BOB = { userId: "u3", username: "bob", role: "member" } as const;
+let viewer: { userId: string; username: string; role: string } = ALICE;
 // The secrets a scope's list answers with (an MCP server request's
 // credential choice): one for the server's host, one for another.
 const SCOPE_SECRETS = [
@@ -75,12 +82,16 @@ beforeEach(() => {
   posts = [];
   gets = [];
   answer = async () => ({ name: "GH_TOKEN" });
+  getAnswer = null;
+  viewer = ALICE;
   setApiShim(async (method, path, body) => {
     if (method === "POST") {
       posts.push({ path, body });
       return answer(path);
     }
     gets.push(path);
+    const own = getAnswer?.(path);
+    if (own !== undefined) return own;
     if (path.endsWith("/secrets")) return { secrets: SCOPE_SECRETS };
     return undefined;
   });
@@ -104,6 +115,7 @@ const APP_ASK: AskEntry = {
 const USERS = [
   { id: "u1", name: "alice", role: "member" },
   { id: "u2", name: "nil", role: "owner" },
+  { id: "u3", name: "bob", role: "member" },
 ].map((u) => ({
   ...u,
   avatarColor: "#336699",
@@ -121,13 +133,11 @@ function Seed({
   const dispatch = useDispatch();
   useEffect(() => {
     dispatch({ type: "users_list", users: USERS });
-    // The viewer is alice, the manager.
+    // The viewer is alice, the manager, unless the test set another.
     dispatch({
       type: "session_context",
       context: {
-        userId: "u1",
-        username: "alice",
-        role: "member",
+        ...viewer,
       } as import("../../shared/types.ts").SessionContext,
     });
     dispatch({ type: "asks_loaded", entries: [entry], revision: 0 });
@@ -226,6 +236,18 @@ it("a refusal keeps the field and names the reason; a closed request takes the c
     t("cards.secretRequest.forbidden"),
   );
   expect(valueInput(view)!.value).toBe(FAKE);
+
+  // A host on the never-list is named as Data, as on the Secrets tab
+  // (AGENTS.md "UI rules", task ea76bd44).
+  answer = async () => {
+    throw new ApiError(400, "host_not_allowed", "x", {
+      host: "api.openai.com",
+    });
+  };
+  await act(async () => {
+    fireEvent.click(saveButton(view));
+  });
+  expect(dataChips(view.getByRole("alert"))).toEqual(["api.openai.com"]);
 
   answer = async () => {
     throw new ApiError(404, "not_found", "Not found");
@@ -552,6 +574,58 @@ it("an office OAuth request signs in to the office server", async () => {
   }
 });
 
+// A sign-in the office refuses to start (a service that refuses the
+// automatic client registration): the save closed the ask, so no card is
+// left to say why. The browser goes to the Integrations page with the
+// reason instead, where the server's row shows it and offers the sign-in.
+// A start that fails with no reason of the office's (the network) lands
+// there too, with the generic code: no failure leaves the member with
+// nothing.
+for (const [label, refusal, code] of [
+  [
+    "with the reason",
+    () =>
+      new ApiError(502, "sign_in_failed", "refused", {
+        reason: "registration_refused",
+      }),
+    "registration_refused",
+  ],
+  ["with no reason", () => new TypeError("Failed to fetch"), "unexpected"],
+] as const) {
+  it(`a sign-in start that fails ${label} sends the browser to the Integrations page`, async () => {
+    answer = async (path) => {
+      if (path.endsWith("/sign-in")) throw refusal();
+      return { name: "docs" };
+    };
+    const assign = spyOn(window.location, "assign").mockImplementation(
+      () => {},
+    );
+    try {
+      const view = await mount(false, OAUTH_ASK("personal"));
+      await act(async () => {
+        fireEvent.click(saveAndSignIn(view));
+      });
+      await waitFor(() =>
+        expect(assign).toHaveBeenCalledWith(`/integrations?mcpSignIn=${code}`),
+      );
+      // The save closed the ask: no card is left to show the failure.
+      expect(card(view)).toBeNull();
+      expect(posts.map((p) => p.path)).toEqual([
+        "/api/agents/a%201/secret-requests/req-1/save",
+        "/api/users/alice/mcp-servers/docs/sign-in",
+      ]);
+      // The note names the server and its owner, as after a started sign-in.
+      expect(takeSignIn()).toEqual({
+        server: "docs",
+        target: { kind: "self", username: "alice" },
+      });
+      view.unmount();
+    } finally {
+      assign.mockRestore();
+    }
+  });
+}
+
 it("the request's OAuth is only the starting choice: with None the save makes a plain server and no sign-in starts", async () => {
   signInAnswers();
   const assign = spyOn(window.location, "assign").mockImplementation(() => {});
@@ -825,4 +899,283 @@ it("draws the request's outside page as a new-tab link above the masked field, a
     expect(card(other)!.innerHTML).not.toContain("javascript:");
     other.unmount();
   }
+});
+
+// Task 124eb47e: a request that proposes a token exchange shows where the
+// token goes (the web address parameter) and the token address's host, so
+// the member sees every host the app secret or its token reaches.
+it("a proposed token exchange names its token host and the web address parameter", async () => {
+  const entry: AskEntry = {
+    ...SECRET_ASK,
+    secret: {
+      ...(SECRET_ASK.secret as SecretValueRequest),
+      name: "WECOM_APP",
+      hosts: ["qyapi.example.com", "auth.example.com"],
+      form: { kind: "query", param: "access_token" },
+      exchange: {
+        url: "https://auth.example.com/cgi-bin/gettoken",
+        body: { kind: "oauth", clientAuth: "body" },
+        id: "fake-corp-id",
+        params: {},
+        tokenField: "access_token",
+        expiryField: "expires_in",
+      },
+    },
+  };
+  const view = await mount(false, entry);
+  expect(
+    card(view)?.querySelector("[data-secret-request-exchange]")?.textContent,
+  ).toContain("auth.example.com");
+  expect(card(view)?.textContent).toContain("access_token");
+  view.unmount();
+  // A request without an exchange has no such line.
+  const plain = await mount();
+  expect(
+    card(plain)?.querySelector("[data-secret-request-exchange]"),
+  ).toBeNull();
+  plain.unmount();
+});
+
+// Task 7075171e: the values in the card's hint sentences are data - the app,
+// the header or web address parameter the value goes in, and the token
+// host - one chip each.
+it("the hint sentences show the app, the header or parameter, and the token host as data", async () => {
+  for (const scope of ["personal", "office"] as const) {
+    const app = await mount(false, {
+      ...APP_ASK,
+      secret: { ...(APP_ASK.secret as SecretValueRequest), scope },
+    });
+    expect(dataChips(card(app))).toContain("game-video");
+    app.unmount();
+  }
+  const header = await mount(false, {
+    ...SECRET_ASK,
+    secret: {
+      ...(SECRET_ASK.secret as SecretValueRequest),
+      form: { kind: "header", header: "X-Api-Key" },
+    },
+  });
+  expect(dataChips(card(header))).toContain("X-Api-Key");
+  header.unmount();
+  const exchange = await mount(false, {
+    ...SECRET_ASK,
+    secret: {
+      ...(SECRET_ASK.secret as SecretValueRequest),
+      hosts: ["qyapi.example.com", "auth.example.com"],
+      form: { kind: "query", param: "access_token" },
+      exchange: {
+        url: "https://auth.example.com/cgi-bin/gettoken",
+        body: { kind: "oauth", clientAuth: "body" },
+        id: "fake-corp-id",
+        params: {},
+        tokenField: "access_token",
+        expiryField: "expires_in",
+      },
+    },
+  });
+  expect(dataChips(card(exchange))).toContain("access_token");
+  expect(
+    dataChips(card(exchange)?.querySelector("[data-secret-request-exchange]")),
+  ).toEqual(["auth.example.com"]);
+  exchange.unmount();
+});
+
+// The previous manager's pass-on card (task 65bfe3a8): no value to type, the
+// server copies theirs. It names the new manager and the app; its save sends
+// an empty body.
+const PASS_ON_ASK: AskEntry = {
+  ...SECRET_ASK,
+  prompt: "game-video moved to nil with its agent.",
+  secret: {
+    requestId: "req-1",
+    kind: "pass-on",
+    scope: "personal",
+    name: "YOUTUBE_CLIENT_SECRET",
+    hosts: [],
+    form: { kind: "authorization" },
+    reason: "game-video moved to nil with its agent.",
+    ownerUserId: "u1",
+    app: { name: "game-video", createdAt: 1000 },
+    toUserId: "u2",
+    pairRequestId: "req-0",
+  },
+};
+const passOnButton = (view: ReturnType<typeof render>) =>
+  view.getByRole("button", {
+    name: t("cards.secretRequest.passOn"),
+  }) as HTMLButtonElement;
+
+it("a pass-on card: no field, names the new manager and the app, and Pass on sends an empty body", async () => {
+  answer = async () => ({ name: "YOUTUBE_CLIENT_SECRET" });
+  const view = await mount(false, PASS_ON_ASK);
+  expect(card(view)!.querySelectorAll("input, textarea, select").length).toBe(
+    0,
+  );
+  expect(dataChips(card(view)!)).toEqual(
+    expect.arrayContaining(["nil", "game-video"]),
+  );
+  expect(card(view)!.textContent).toContain(
+    t("cards.secretRequest.passOnTitle", {
+      name: "YOUTUBE_CLIENT_SECRET",
+      member: "nil",
+    }),
+  );
+  expect(
+    view.queryByRole("button", { name: t("cards.secretRequest.save") }),
+  ).toBeNull();
+  expect(passOnButton(view).disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(passOnButton(view));
+  });
+  expect(posts).toEqual([
+    { path: "/api/agents/a%201/secret-requests/req-1/save", body: {} },
+  ]);
+  expect(card(view)).toBeNull();
+  view.unmount();
+});
+
+it("a pass-on card whose secret is gone keeps the card and says why, not a bare failure", async () => {
+  answer = async () => {
+    throw new ApiError(409, "secret_gone", "gone");
+  };
+  const view = await mount(false, PASS_ON_ASK);
+  await act(async () => {
+    fireEvent.click(passOnButton(view));
+  });
+  const alert = view.getByRole("alert").textContent ?? "";
+  expect(alert.length).toBeGreaterThan(0);
+  expect(alert).not.toBe(t("settings.secrets.saveFailed"));
+  view.unmount();
+});
+
+// A request the agent named another member for (task 8956535e): the value
+// goes to the manager (alice), and bob, who holds it, may pick one of his own
+// saved secrets or variables instead of typing it. The pick is a select
+// marked data-secret-copy-from: "" types a value, a name copies that one.
+const TO_BOB = (entry: AskEntry): AskEntry => ({
+  ...entry,
+  memberUserId: "u3",
+  secret: { ...entry.secret!, ownerUserId: "u1" },
+});
+const copyPicker = (view: ReturnType<typeof render>) =>
+  card(view)?.querySelector<HTMLSelectElement>("[data-secret-copy-from]") ??
+  null;
+const copyOptions = (view: ReturnType<typeof render>) =>
+  [...copyPicker(view)!.options]
+    .map((o) => o.value)
+    .filter((v) => v !== "")
+    .sort();
+
+it("a non-owner picks one of their own saved secrets, a same-name one first; the value field and the hosts go, and Save sends the name alone", async () => {
+  viewer = BOB;
+  const view = await mount(false, TO_BOB(SECRET_ASK));
+  await waitFor(() => expect(gets).toContain("/api/users/bob/secrets"));
+  await waitFor(() => expect(copyPicker(view)?.value).toBe("GH_TOKEN"));
+  expect(copyOptions(view)).toEqual(["DOCS_TOKEN", "GH_TOKEN"]);
+  // A copy keeps its own hosts: nothing to type or edit.
+  expect(valueInput(view)).toBeNull();
+  expect(card(view)!.querySelectorAll("textarea").length).toBe(0);
+  expect(saveButton(view).disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(saveButton(view));
+  });
+  expect(posts).toEqual([
+    {
+      path: "/api/agents/a%201/secret-requests/req-1/save",
+      body: { copyFrom: "GH_TOKEN" },
+    },
+  ]);
+  expect(card(view)).toBeNull();
+  view.unmount();
+});
+
+it("a non-owner who picks to type a value gets the masked field back, and the save sends the value", async () => {
+  viewer = BOB;
+  const view = await mount(false, TO_BOB(SECRET_ASK));
+  await waitFor(() => expect(copyPicker(view)?.value).toBe("GH_TOKEN"));
+  fireEvent.change(copyPicker(view)!, { target: { value: "" } });
+  expectMasked(valueInput(view));
+  fireEvent.change(valueInput(view)!, { target: { value: FAKE } });
+  await act(async () => {
+    fireEvent.click(saveButton(view));
+  });
+  // A typed value keeps the hosts field, as the manager's save does.
+  expect(posts.map((p) => p.body)).toEqual([
+    { value: FAKE, hosts: ["api.github.com"] },
+  ]);
+  view.unmount();
+});
+
+it("a list that arrives after the member started typing does not take the typed value away", async () => {
+  viewer = BOB;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  getAnswer = (path) =>
+    path === "/api/users/bob/secrets"
+      ? held.then(() => ({ secrets: SCOPE_SECRETS }))
+      : undefined;
+  const view = await mount(false, TO_BOB(SECRET_ASK));
+  await waitFor(() => expect(gets).toContain("/api/users/bob/secrets"));
+  // The choice draws at once, disabled at "type a value", so the card does
+  // not grow when the list arrives (AGENTS.md "UI rules").
+  expect([copyPicker(view)?.value, copyPicker(view)?.disabled]).toEqual([
+    "",
+    true,
+  ]);
+  expectMasked(valueInput(view));
+  fireEvent.change(valueInput(view)!, { target: { value: FAKE } });
+  await act(async () => {
+    release();
+    await held;
+  });
+  await waitFor(() =>
+    expect(copyOptions(view)).toEqual(["DOCS_TOKEN", "GH_TOKEN"]),
+  );
+  expect([copyPicker(view)!.value, copyPicker(view)!.disabled]).toEqual([
+    "",
+    false,
+  ]);
+  expect(valueInput(view)!.value).toBe(FAKE);
+  view.unmount();
+});
+
+it("the owner, and any request but a secret or a variable, gets no copy choice", async () => {
+  const own = await mount(false, {
+    ...SECRET_ASK,
+    secret: { ...SECRET_ASK.secret!, ownerUserId: "u1" },
+  });
+  await act(async () => {});
+  expect(copyPicker(own)).toBeNull();
+  expectMasked(valueInput(own));
+  own.unmount();
+  viewer = BOB;
+  const mcp = await mount(false, TO_BOB(MCP_ASK("personal")));
+  await waitFor(() => expect(gets).toContain("/api/users/alice/secrets"));
+  await act(async () => {});
+  expect(copyPicker(mcp)).toBeNull();
+  // Nor does it read the viewer's own list.
+  expect(gets).not.toContain("/api/users/bob/secrets");
+  mcp.unmount();
+});
+
+it("a non-owner picks one of their own variables by name; no variable value reaches the card", async () => {
+  viewer = BOB;
+  const values = {
+    BOB_VAR: "bob-variable-FAKE-1",
+    OPENAI_API_KEY: "bob-openai-FAKE-2",
+  };
+  getAnswer = (path) =>
+    path === "/api/users/bob/env"
+      ? Promise.resolve({ mode: "managed", values })
+      : undefined;
+  const view = await mount(false, TO_BOB(VARIABLE_ASK("OPENAI_API_KEY")));
+  await waitFor(() => expect(copyPicker(view)?.value).toBe("OPENAI_API_KEY"));
+  expect(copyOptions(view)).toEqual(["BOB_VAR", "OPENAI_API_KEY"]);
+  for (const value of Object.values(values))
+    expect(view.container.innerHTML).not.toContain(value);
+  await act(async () => {
+    fireEvent.click(saveButton(view));
+  });
+  expect(posts.map((p) => p.body)).toEqual([{ copyFrom: "OPENAI_API_KEY" }]);
+  view.unmount();
 });

@@ -33,8 +33,7 @@ export interface LimiterOptions {
 }
 
 export type LimitDecision =
-  | { allowed: true }
-  | { allowed: false; retryAfterSeconds: number };
+  { allowed: true } | { allowed: false; retryAfterSeconds: number };
 
 export interface Limiter {
   take: (key: string, now?: number) => LimitDecision;
@@ -145,6 +144,30 @@ export const enterpriseSeatIpLimiter = createLimiter({
  * use up a customer's quota and refuse its offices' adds. */
 export const enterpriseSeatSecretLimiter = createLimiter({
   limit: 600,
+  windowMs: TEN_MINUTES,
+  maxKeys: MAX_KEYS,
+});
+
+/** The mail relay (/api/mail/v1/send), per client address. Each Hosted box
+ * has its own address, and an office sends a few mails an hour: it bounds the
+ * database load of calls with made-up keys (task 3be8a01f part 6). */
+export const mailRelayIpLimiter = createLimiter({
+  limit: 120,
+  windowMs: TEN_MINUTES,
+  maxKeys: MAX_KEYS,
+});
+
+/** The mail relay, per key, keyed on a hash of the whole bearer. A burst
+ * bound under the office's daily cap (300, counted in the database). */
+export const mailRelayKeyLimiter = createLimiter({
+  limit: 60,
+  windowMs: TEN_MINUTES,
+  maxKeys: MAX_KEYS,
+});
+
+/** POST /api/mail-relay-key, per account: a person makes a key now and then. */
+export const mailRelayMakeLimiter = createLimiter({
+  limit: 30,
   windowMs: TEN_MINUTES,
   maxKeys: MAX_KEYS,
 });

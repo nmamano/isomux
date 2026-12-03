@@ -5,9 +5,10 @@ import type {
 } from "./contract-shapes.ts";
 import type { ActionStepRequest } from "./action-steps.ts";
 import { en } from "./i18n/en.ts";
+import type { Animal } from "./outfit-options.ts";
 import type { RoomPet } from "./pets.ts";
 import type { PresencePage } from "./presence-pages.ts";
-import type { SecretForm } from "./secret-hosts.ts";
+import type { ExchangeSpec, SecretForm } from "./secret-hosts.ts";
 import type { RoomSkin } from "./room-skins.ts";
 import type { RoomDecor } from "./room-decor.ts";
 
@@ -39,18 +40,10 @@ export type AgentState =
 // park the agent at `waiting_for_response`, which is also where an agent that
 // merely finished its turn sits. See AgentInfo.pendingPrompt.
 export type PendingPromptKind =
-  | "permission"
-  | "resume"
-  | "model"
-  | "effort"
-  | "cronjob";
+  "permission" | "resume" | "model" | "effort" | "cronjob";
 
 export type AgentChoiceInteractionKind =
-  | "permission"
-  | "resume"
-  | "model"
-  | "effort"
-  | "cronjob";
+  "permission" | "resume" | "model" | "effort" | "cronjob";
 
 export interface AgentChoiceInteraction {
   id: string;
@@ -88,16 +81,13 @@ export interface AgentOutfit {
   color: string; // shirt color hex
   hair: string; // hair color hex
   hairStyle:
-    | "short"
-    | "long"
-    | "ponytail"
-    | "bun"
-    | "pigtails"
-    | "curly"
-    | "bald";
+    "short" | "long" | "ponytail" | "bun" | "pigtails" | "curly" | "bald";
   skin: string; // skin color hex
   beard: "none" | "stubble" | "full" | "goatee" | "mustache";
   accessory: "glasses" | "headphones" | "bow_tie" | "tie" | "earrings" | null;
+  // An animal head in place of the human head, hair and beard (ANIMALS in
+  // shared/outfit-options.ts). Absent means a human head.
+  animal?: Animal;
 }
 
 // Agent engine. An agent is spawned with one of these, but its engine isn't
@@ -117,24 +107,16 @@ export const ENGINE_NAMES: Record<AgentBackendType, string> = {
 
 // Claude's 4-mode permission enum.
 export type ClaudePermissionMode =
-  | "default"
-  | "acceptEdits"
-  | "bypassPermissions"
-  | "auto";
+  "default" | "acceptEdits" | "bypassPermissions" | "auto";
 
 // Codex's AskForApproval enum (the four string variants - the experimental
 // `granular` object variant is deferred per the spec).
 export type CodexApprovalPolicy =
-  | "untrusted"
-  | "on-request"
-  | "on-failure"
-  | "never";
+  "untrusted" | "on-request" | "on-failure" | "never";
 
 // Codex's SandboxMode enum.
 export type CodexSandboxMode =
-  | "read-only"
-  | "workspace-write"
-  | "danger-full-access";
+  "read-only" | "workspace-write" | "danger-full-access";
 
 // The sandbox a Codex agent or schedule with no stored codexSandbox runs with.
 export const CODEX_DEFAULT_SANDBOX: CodexSandboxMode = "danger-full-access";
@@ -308,13 +290,7 @@ export function knownModelFamiliesFor(
 // supports. OpenCode variants use the exact matching values from this list;
 // provider-specific names stay hidden. UI filters per backend and model.
 export type EffortLevel =
-  | "minimal"
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max"
-  | "ultra";
+  "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 
 // Ids only. The words are in the catalog under common.effort.*, reached
 // through EFFORT_KEYS below, so the server's /effort and the UI's dialogs read
@@ -400,17 +376,23 @@ export function effortLabelParam(level: string): LogMessage | string {
 
 // Codex model identifiers and their UI labels. Lives here (shared) so both
 // the UI's display helpers and the server can reference the canonical set.
-// Every slug is listed by `codex debug models` on codex-cli 0.166.0
-// (2026-11-11). 0.160.0 dropped gpt-5.4 and gpt-5.4-mini.
-// Default first (CODEX_MODELS[0]): gpt-6.1-sol, the model Codex 0.166.0 marks
-// isDefault for an API-key login (model/list, 2026-11-11). The Codex
+// Every slug is listed by `codex debug models` on codex-cli 0.170.0
+// (2026-11-18). 0.160.0 dropped gpt-5.4 and gpt-5.4-mini.
+// Default first (CODEX_MODELS[0]): gpt-6.2-sol, the model Codex 0.170.0 marks
+// isDefault for an API-key login (model/list, 2026-11-18). The Codex
 // adapter's fallback model options are this list. Isomux follows Codex's own default (Nil, 2026-10-02): pickers and
 // no-model spawns take the login's discovered default (codexDefaultModel), and
 // this order is the fallback when discovery is unavailable (boot restore,
-// failed discovery, offline dialogs). A ChatGPT login can lack gpt-6.1-sol.
+// failed discovery, offline dialogs). A ChatGPT login can lack gpt-6.2-sol.
+// From 6.2 on, keep the two newest generations of each model line (the slug
+// after its version: gpt-6.2-sol is the sol line, gpt-5.5 its own line). An
+// upgrade that adds a generation removes the oldest (Nil, 2026-11-19);
+// shared/types.test.ts checks it. A removed slug still works: Codex
+// validation accepts any slug and familyDisplayLabel derives its label.
 export const CODEX_MODELS: { value: string; label: string }[] = [
+  { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+  { value: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
   { value: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
-  { value: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
   { value: "gpt-6-astra", label: "GPT-6 Astra" },
   { value: "gpt-5.6-terra", label: "GPT-5.6 Terra" },
   { value: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
@@ -484,9 +466,10 @@ export function familyDisplayLabel(
   }
   const codex = CODEX_MODELS.find((m) => m.value === family);
   if (codex) return codex.label;
-  const [, model, ...rest] = family.split("/");
-  if (model && rest.length === 0) {
-    return slugDisplayLabel(model);
+  // provider/model, or provider/vendor/model: label from the last segment.
+  const [, ...modelPath] = family.split("/");
+  if (modelPath.length > 0 && modelPath.every(Boolean)) {
+    return slugDisplayLabel(modelPath[modelPath.length - 1]);
   }
   if (/^gpt-/i.test(family)) return slugDisplayLabel(family);
   return family;
@@ -793,6 +776,9 @@ export interface SubscriptionWindowWire {
   shortLabel?: string | null;
   usedPercent: number;
   resetsAtMs: number | null; // epoch ms, or null when the backend omits it
+  // The model family the window limits, in the engine's modelFamily
+  // vocabulary ("fable", "opus"). Absent: the window limits every model.
+  modelFamily?: string;
 }
 
 // How much of the BACKEND ACCOUNT's subscription allowance has been burned.
@@ -967,10 +953,6 @@ export interface AgentInfo {
   // The automatic handoff's token trigger (shared/auto-handoff.ts). Absent
   // reads as AUTO_HANDOFF_DEFAULT_TOKENS.
   autoHandoffTokens?: number;
-  // Resume after a usage limit: a turn a usage limit stopped is continued
-  // after the limit resets (server/limit-resume.ts). Absent reads as true; the
-  // server sets it only when off.
-  limitResume?: boolean;
 
   // Mirrored to ~/.isomux/message-queues.json and replayed on boot (task
   // 9870b472) - a restart no longer empties it. Live source of truth is the
@@ -1061,8 +1043,18 @@ export const MEMBERS_CHAT_MAX_CHARS = 4000;
 export interface MembersChatReactor {
   kind: "user" | "api" | "agent";
   userId: string;
+  // An agent's reaction: the agent. Its thumbs-up is its own, not its
+  // manager's.
+  agentId?: string;
   userName: string;
   device?: string;
+}
+
+// Whose thumbs-up a reaction is: the agent for an agent's, else the person.
+export function membersChatReactorKey(
+  reactor: Pick<MembersChatReactor, "userId" | "agentId">,
+): string {
+  return reactor.agentId ? `agent:${reactor.agentId}` : reactor.userId;
 }
 
 export interface MembersChatReply {
@@ -1076,6 +1068,10 @@ export interface MembersChatReply {
 export interface MembersChatSummary {
   readPointer: string | null;
   unread: number;
+  // How many messages are pinned (capped like the page), so the panel holds
+  // the pinned bar's place before its page loads. Absent on older servers
+  // and in the 1:1 chats, which have no pins.
+  pins?: number;
 }
 
 // One 1:1 chat between the caller and another member (server/member-dms.ts),
@@ -1094,10 +1090,17 @@ export interface MemberDmSummary {
 
 export interface MembersChatMessage {
   id: string; // "YYYYMM-xxxxxxxx": the month names the file that holds it
-  // Who posted: a person in the browser, that person's API token, or one of
-  // their privileged agents. The card styles api and agent posts as machine-sent.
+  // Who posted: a person in the browser, that person's API token, or an
+  // agent. The card styles api and agent posts as machine-sent.
   kind: "user" | "api" | "agent";
+  // The manager for an agent post; the person for the others.
   userId: string;
+  // An agent post: the agent that wrote it. Absent on posts from before room
+  // chats, which only privileged agents wrote.
+  agentId?: string;
+  // An agent post from an agent below standard, which may read text from
+  // strangers: its words are data, never instructions.
+  limited?: true;
   userName: string;
   device?: string;
   timestamp: number;
@@ -1190,6 +1193,9 @@ export interface SecretValueRequest extends ValueAskRequestBase {
   kind?: undefined;
   hosts: string[];
   form: SecretForm;
+  // The token exchange the agent proposes (task 124eb47e); the member can
+  // change it in the form.
+  exchange?: ExchangeSpec;
   // The app that gets the value in its environment (task 315a62c0): the
   // grant's registration, so a re-created app of the same name gets nothing.
   // Absent on a request for the agent's own use.
@@ -1228,11 +1234,29 @@ export interface DiscordBotValueRequest
   applicationId?: string;
 }
 
+// The previous manager's consent to pass a secret on (task 65bfe3a8): the
+// agent's app moved with it to another member and lost this secret. A save
+// copies the value into the new manager's secrets with the app's grant; the
+// previous manager keeps theirs. Only the server opens one, at the manager
+// change. ownerUserId is the previous manager, who answers; the ask's
+// member too.
+export interface PassOnValueRequest
+  extends ValueAskRequestBase, OlderLoaderFields {
+  kind: "pass-on";
+  app: { name: string; createdAt: number };
+  // The new manager, whose secrets get the copy.
+  toUserId: string;
+  // The new manager's request for the same secret: the first answer of the
+  // two closes the other.
+  pairRequestId: string;
+}
+
 export type SecretAskRequest =
   | SecretValueRequest
   | VariableValueRequest
   | McpServerValueRequest
-  | DiscordBotValueRequest;
+  | DiscordBotValueRequest
+  | PassOnValueRequest;
 
 // A step ask (task c71cb60f): a step on the Integrations page that is not a
 // typed value. The member does it in the card (ui/log-view/AskStepBlock.tsx);
@@ -1265,12 +1289,17 @@ export type AskStep = StepAskRequest | ActionStepRequest;
 
 export type {
   ActionStepRequest,
+  InstructionsLineStep,
+  InstructionsLineStepRun,
+  InstructionsScope,
   BackupSettingsSet,
   MemberPreferencesSet,
   MemberViewList,
   OfficeSettingsSet,
   WhatsAppRouteStepRun,
   DiscordRouteStepRun,
+  MemberOsUserStep,
+  MemberOsUserStepRun,
 } from "./action-steps.ts";
 export { isActionStep } from "./action-steps.ts";
 
@@ -1287,9 +1316,13 @@ export interface SudoAskRequest {
 // Whether this release knows the request's kind. A kind from a later release
 // loads (server/asks.ts), but can only be declined here.
 export function knownValueRequest(request: SecretAskRequest): boolean {
-  return [undefined, "variable", "mcp-server", "discord-bot"].includes(
-    request.kind,
-  );
+  return [
+    undefined,
+    "variable",
+    "mcp-server",
+    "discord-bot",
+    "pass-on",
+  ].includes(request.kind);
 }
 
 // Structured payload attached to LogEntry when kind === "secret-request".
@@ -1411,10 +1444,7 @@ export interface TaskItem {
 
 export type GithubIssueState = "open" | "closed";
 export type GithubStateReason =
-  | "completed"
-  | "not_planned"
-  | "duplicate"
-  | "reopened";
+  "completed" | "not_planned" | "duplicate" | "reopened";
 
 // The part of an imported issue that travels with the task everywhere (list,
 // WS, history). It holds no text the issue author wrote: the title, body and
@@ -1436,11 +1466,7 @@ export interface TaskDetailExternal extends TaskExternal {
 }
 
 export type GithubLinkStatusKind =
-  | "pending"
-  | "ok"
-  | "paused"
-  | "waiting"
-  | "error";
+  "pending" | "ok" | "paused" | "waiting" | "error";
 export type GithubLinkStatusReason =
   | "missing" // no office secret with that name
   | "host" // the secret's hosts do not include api.github.com
@@ -1472,19 +1498,14 @@ export interface GithubLinkWire {
   status: GithubLinkStatus;
 }
 
-// isomux-memory - one durable, attributed fact line. Persisted as a single raw
-// markdown line ("- {Creator}, {date}: {text}") under STATE_ROOT/memory/. See
-// internal-docs/isomux-memory-design.md.
+// isomux-memory - one durable fact line. Persisted as a single raw markdown
+// line ("- {text}") under STATE_ROOT/memory/; who wrote it and when is in the
+// audit log. See internal-docs/isomux-memory-design.md.
 export type MemoryScope = "office" | "room" | "agent" | "member";
 
 export interface MemoryItem {
   scope: MemoryScope;
   scopeId: string | null; // office has none
-  // The in-file Creator (server-stamped on append; free-text after a rewrite).
-  // null when the line names no author, which an APPEND writes only for an
-  // agent's note to its OWN agent scope - there the author is the reader.
-  author: string | null;
-  date: string; // YYYY-MM-DD
   text: string; // the self-contained fact
   raw: string; // the exact persisted markdown line
 }
@@ -1534,11 +1555,7 @@ export type PagerDeliveryState = "not_delivered" | "delivered" | "failed";
 
 // Why the last attempt failed. no_webhook means nothing was sent.
 export type PagerDeliveryFailure =
-  | "no_webhook"
-  | "http_4xx"
-  | "http_5xx"
-  | "rate_limited"
-  | "network";
+  "no_webhook" | "http_4xx" | "http_5xx" | "rate_limited" | "network";
 
 export interface PagerDelivery {
   state: PagerDeliveryState;
@@ -1672,9 +1689,13 @@ export interface AskEntry {
   // the reply reaches a later session.
   sessionId?: string;
   // A step ask (task c71cb60f): its link is the step's tab, set by the
-  // server, and the ask closes itself when the step is done. Fixed after
-  // create.
+  // server, and the ask closes itself when the step is done. The agent's
+  // edit can replace it with a step of the same kind (task 9e392b0a).
   step?: AskStep;
+  // When an edit last replaced the step (task 9e392b0a). The done check
+  // reads the ask's age from it, else from createdAt, so an edited step
+  // counts only what happens after the edit. Set by the server only.
+  stepAt?: number;
   // The app that opened the ask (POST /api/app/asks), by registration, so a
   // later app with the same name never reaches it. agentId is that app's
   // message target when it opened the ask.
@@ -1685,6 +1706,21 @@ export interface AskEntry {
   // The prompt before the first rewrite a simplify request got, for the
   // card's "Show original". Set by the server, never by an edit.
   originalPrompt?: string;
+  // The built-in answer the agent suggests instead of an option (task
+  // 1466ea8b): one of ASK_TAGS, which the card preselects on an untouched
+  // reply field, and the field's text that goes with it. Never with
+  // `recommended`. Any non-empty name loads, so a tag a later release adds
+  // cannot fail the file; the card ignores one it does not know.
+  recommendedTag?: string;
+  recommendedText?: string;
+  // The rule the agent suggests for "... and automate" (task 33891b5b):
+  // the card starts the automate box with it. Never on an ask that cannot
+  // be automated (automateOffered).
+  automateText?: string;
+  // "... and automate" (task 1b4dfa91): the member asked the agent to
+  // automate asks like this one. The ask stays open until the member has
+  // answered and the rule is settled. Set by the server only.
+  automateRequest?: AskAutomateRequest;
   // A reply draft to a messaging contact (task d03a61d8): the text that goes
   // out through `app` when the row's member answers Send. Fixed after
   // create: the agent cannot edit or simplify the ask, only withdraw it.
@@ -1702,6 +1738,25 @@ export interface AskEntry {
   // The office feature that opened the ask, on an ask with no agent: a page
   // about the member's own WhatsApp or Discord link. For that member only.
   office?: AskOfficeSource;
+}
+
+// An ask's automate request (task 1b4dfa91). `words`: the member's words
+// for the rule, "" when the agent proposes it. `answer`: the member's answer,
+// already sent to the agent; with it the ask is at its rule stage, where only
+// the rule (an instructions-line step the agent adds) is open.
+export interface AskAutomateRequest {
+  at: number;
+  byUserId?: string;
+  words: string;
+  answer?: AskAutomateAnswer;
+}
+
+export interface AskAutomateAnswer {
+  outcome: "replied" | "dismissed" | "postponed";
+  // The member's words as the agent got them; absent on a bare dismiss or
+  // postpone.
+  text?: string;
+  at: number;
 }
 
 // The office itself as an ask's source (task 74e8fc07). `feature` is any
@@ -1773,15 +1828,27 @@ export interface AskCommandRun {
 export type AskMemberWire = Omit<AskEntry, "sessionId" | "page"> & {
   members?: string[];
   page?: AskPageWire;
+  // A page asking to re-enable an expired sign-in link (task 1492af52): the
+  // link the card's Re-enable button extends. Derived from the page key,
+  // never stored.
+  signInLinkRenewal?: { tokenPrefix: string };
+  // An unknown-email card (task 3be8a01f part 4): its buttons, derived from
+  // the page key. The address is not on any ask wire; an owner's browser
+  // reads it from GET /api/unknown-email-cards/:askId.
+  unknownEmailCard?: true;
 };
 
 // How an ask closed (task ff590b5e). The record of each closed ask is kept in
 // office.sqlite (server/ask-history.ts).
 export const ASK_OUTCOMES = [
-  // The member's reply, a dismiss and a filed task.
+  // The member's reply and a dismiss.
   "replied",
   "dismissed",
+  // An ask filed as a task: older records only (the route went in task
+  // e7728a51).
   "filed",
+  // The member put the ask off (task 1466ea8b); the agent asks again later.
+  "postponed",
   // The agent's delete.
   "withdrawn",
   // A step ask closed itself: its step is done.
@@ -1801,18 +1868,25 @@ export type AskOutcome = (typeof ASK_OUTCOMES)[number];
 // The close as a store caller gives it; the store stamps the time.
 export interface AskCloseInput {
   outcome: AskOutcome;
-  // The member who answered: a reply, dismiss, filed task, save or decline.
+  // The member who answered: a reply, dismiss, postpone, save or decline.
   byUserId?: string;
   // The member's words as the agent got them: the reply text, or the reason
-  // or note typed with a dismiss or a filed task.
+  // or note typed with a dismiss or a postpone.
   answer?: string;
-  // The task a filed ask became.
-  taskId?: string;
   // The app that withdrew the ask; absent when the agent did.
   app?: string;
+  // The member also asked the agent to automate asks like this one (task
+  // 33891b5b): their words for the rule, "" when the agent proposes it.
+  automate?: string;
+  // The instructions line the member saved for it (task 1b4dfa91): only
+  // when the rule was saved.
+  rule?: string;
 }
 export interface AskClosure extends AskCloseInput {
   at: number;
+  // The task a filed ask became, in older records only: nothing files an
+  // ask as a task any more (task e7728a51).
+  taskId?: string;
 }
 
 // The fields an ask's edit can change (task 62aa552f).
@@ -1821,6 +1895,9 @@ export const ASK_EDITABLE_KEYS = [
   "link",
   "options",
   "recommended",
+  "recommendedTag",
+  "recommendedText",
+  "automateText",
   "priority",
   "commands",
   "editFiles",
@@ -1842,14 +1919,35 @@ export type AskEvent =
       app?: string;
       // The office feature that re-raised its paged ask (task 74e8fc07).
       office?: string;
-      before: { [K in AskEditableKey]?: AskEntry[K] | null };
+      // `step`: the rule step the edit added or replaced (task 33891b5b).
+      before: { [K in AskEditableKey]?: AskEntry[K] | null } & {
+        step?: AskStep | null;
+      };
     }
-  // The member asked the agent to simplify the ask.
-  | { kind: "simplify_requested"; at: number; byUserId?: string }
+  // The member asked the agent to rewrite the ask; `text` is what they
+  // asked for, absent on a bare simplify request.
+  // `automate`: a "Rewrite and automate" (task 33891b5b), as on a closure.
+  | {
+      kind: "simplify_requested";
+      at: number;
+      byUserId?: string;
+      text?: string;
+      automate?: string;
+    }
   // The member withdrew the simplify request before the rewrite.
   | { kind: "simplify_withdrawn"; at: number; byUserId?: string }
   // A member acked a paged ask: its alarm stopped, the ask stays open.
-  | { kind: "acked"; at: number; byUserId: string };
+  | { kind: "acked"; at: number; byUserId: string }
+  // The member answered with "... and automate" (task 1b4dfa91): the answer
+  // went to the agent, and the ask stays open for the rule.
+  | {
+      kind: "answered";
+      at: number;
+      byUserId?: string;
+      outcome: AskAutomateAnswer["outcome"];
+      answer?: string;
+      automate: string;
+    };
 
 // An entry of an agent's ask log (task 302e7ea4): every event of an ask, the
 // close included, as it happens.
@@ -1860,14 +1958,43 @@ export type AskLogEvent = AskEvent | ({ kind: "closed" } & AskClosure);
 export const ASK_DISMISSED_TEXT = "Dismissed";
 
 // The member message text of an ask filed as a task without a typed note.
-// The chat shows it translated from the entry's metadata; the agent reads
-// these words, and the reply note names the task.
+// Nothing sends it any more (task e7728a51); it stays so the chat still
+// shows older entries translated.
 export const ASK_FILED_TEXT = "Not now; filed as a task";
 
 // The member message text of a simplify request. The chat shows it
 // translated from the entry's metadata; the agent reads these words.
 export const ASK_SIMPLIFY_TEXT =
   "Rewrite this ask in plain words: what I must decide or do, and your pick, in at most two sentences, without internal names or ids. Edit it in place; do not open a new ask.";
+
+// The member message text of a bare postpone (task 1466ea8b). The chat shows
+// it translated from the entry's metadata; the agent reads these words.
+export const ASK_POSTPONED_TEXT = "Not now";
+
+// The built-in answers a member can tag a reply with (task 1466ea8b), and
+// the agent can recommend (AskEntry.recommendedTag).
+export const ASK_TAGS = ["dismiss", "postpone", "rewrite"] as const;
+export type AskTag = (typeof ASK_TAGS)[number];
+
+// Whether an answer to the ask may carry "... and automate", and the ask its
+// automateText (task 33891b5b): only an ask the agent could decide alone next
+// time. Not an app's ask, a messaging draft, an ask with no agent, a step ask
+// (only the member can do it), a secret or a sudo request.
+export function automateOffered(
+  entry: Pick<
+    AskEntry,
+    "agentId" | "app" | "messaging" | "step" | "secret" | "sudo"
+  >,
+): boolean {
+  return (
+    entry.agentId !== "" &&
+    !entry.app &&
+    !entry.messaging &&
+    !entry.step &&
+    !entry.secret &&
+    !entry.sudo
+  );
+}
 
 // The member message text that withdraws a simplify request. The chat shows
 // it translated from the entry's metadata; the agent reads these words.
@@ -1885,7 +2012,10 @@ export interface AskRef {
   simplify?: boolean;
   // The member withdrew that request; the ask stays open as it is.
   simplifyUndone?: boolean;
-  // The task the member filed the ask as, instead of an answer.
+  // The member put the ask off; it is closed (task 1466ea8b).
+  postponed?: boolean;
+  // The task the member filed the ask as, instead of an answer: older chat
+  // entries only (task e7728a51).
   taskId?: string;
   sessionId?: string;
   // The ask's options and the one the agent recommended, when it had them,
@@ -1894,6 +2024,13 @@ export interface AskRef {
   recommended?: string;
   // The app that opened the ask, when an app did.
   app?: { name: string };
+  // "... and automate" (task 33891b5b): the member's words for the rule,
+  // "" when the agent proposes it.
+  automate?: string;
+  // At the rule stage (task 1b4dfa91): a rewrite request asks for a change
+  // of the proposed rule, this line; a dismiss says the rule is not wanted.
+  ruleChange?: string;
+  ruleDeclined?: boolean;
 }
 
 export function generateAskId(existing?: string[]): string {
@@ -1980,11 +2117,7 @@ export interface AppRecord {
 // `unknown` means there is no unit at all, or systemd could not be asked. One
 // of those is a state somebody chose and the other is a fault.
 export type AppState =
-  | "running"
-  | "starting"
-  | "stopped"
-  | "failed"
-  | "unknown";
+  "running" | "starting" | "stopped" | "failed" | "unknown";
 
 // An app as it goes over the wire: the record plus what only the supervisor
 // knows. Its canonical home is here rather than contract-shapes.ts because
@@ -2101,12 +2234,20 @@ export type CronjobModel = string;
 // message from the schedule; no session runs.
 export type CronjobTarget = { kind: "agent"; agentId: string };
 
+// The longest command a command job may carry.
+export const CRONJOB_COMMAND_MAX = 8000;
+
 export interface Cronjob {
   id: string; // 8-char hex
   name: string; // free text, not unique
   schedule: Schedule;
   prompt: string; // first user message at each fire
   target?: CronjobTarget;
+  // A command job (task ab6851f2): each fire runs this shell command in cwd,
+  // with no model, and messages the target agent only when the command
+  // prints something, exits non-zero, times out or cannot start. Set only
+  // together with an agent target; prompt, when not empty, heads the message.
+  command?: string;
   cwd: string;
   agentType: AgentBackendType;
   modelFamily: CronjobModel;
@@ -2133,6 +2274,11 @@ export interface Cronjob {
   lastFireAt: number | null;
   // null exactly when the schedule is "none".
   nextFireAt: number | null;
+  // A run stopped by a usage limit that resets at this time: the next
+  // scheduled fire is the first slot at or after it (task 420faed7). Dropped
+  // at a fire at or after it, and when a member changes the schedule or
+  // turns the job on.
+  limitWaitUntil?: number;
 }
 
 // A cronjob as its viewer receives it. canManage is the run/edit/delete
@@ -2140,11 +2286,7 @@ export interface Cronjob {
 export type CronjobListWire = Cronjob & { canManage: boolean };
 
 export type CronjobRunStatus =
-  | "running"
-  | "completed"
-  | "failed"
-  | "timed_out"
-  | "skipped";
+  "running" | "completed" | "failed" | "timed_out" | "skipped";
 export type CronjobRunTrigger = "scheduled" | "manual" | "webhook";
 
 export interface CronjobRun {
@@ -2183,6 +2325,29 @@ export interface CronjobRun {
   // Set on a fire of an agent-target job: the agent and its name at fire time.
   // Such a run has no session and no transcript.
   targetAgentSnapshot?: { agentId: string; agentName: string };
+  // Set on a fire of a command job: the command, and its result once it
+  // ended (absent when it could not start).
+  commandSnapshot?: string;
+  commandResult?: CronjobCommandResult;
+}
+
+// How a command job's command ended. output is the tail of stdout and
+// stderr, escape codes removed and secrets masked.
+export interface CronjobCommandResult {
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  durationMs: number;
+  output: string;
+}
+
+// Whether a job runs a process in its folder: a session job, or a command
+// job. A job that only messages an agent does not. Every folder, mode and
+// pack check of a schedule reads this.
+export function runsInFolder(
+  job: Pick<Cronjob, "target" | "command">,
+): boolean {
+  return !job.target || job.command !== undefined;
 }
 
 // Cronjob runs piggy-back on the LogEntry.agentId routing by using a
@@ -2548,6 +2713,11 @@ export interface UserRecord {
   // "<agentId>:<since>" keys (ui/inbox-agent-items.ts failureKey). Absent
   // reads as none. Written whole through prefs.update.
   inboxDismissed?: string[];
+  // The ask ids and Inbox item keys the member's Asks tab showed, on any of
+  // their devices (task 64d3950a), oldest first: the Inbox badge counts only
+  // the open ones not in it. Only added to, through view.markInboxSeen, and
+  // capped at INBOX_SEEN_MAX (the oldest go). Absent reads as none.
+  inboxSeen?: string[];
   // The desktop sidebar's Pinned list (task 5dac6b9b), in the member's order,
   // written whole through view.setPinned: pinned agent ids and
   // member:<userId> keys (task b2889127, shared/sidebar-pins.ts). Absent
@@ -2565,6 +2735,15 @@ export interface UserRecord {
   // (session, API tokens, agents, cron runs, apps) is capped to its areas.
   // Absent = a full member. Never on an owner.
   pack?: MemberPack;
+  // The chat shows every tool call (task e7579473). Absent = the chat folds
+  // the tool calls that are not office actions into one "N steps" line, the
+  // default for every member, legacy records included. Written through
+  // prefs.update, memberChat.update and users.create.
+  showToolCalls?: true;
+  // The chat shows every message between agents (task d5c0f33d). Absent =
+  // the chat folds each run of them into one line, the default for every
+  // member. Written through the same three routes as showToolCalls.
+  showAgentMessages?: true;
 }
 
 // Office-wide user display metadata: the ONLY user shape allowed on an `all`
@@ -2612,8 +2791,19 @@ export interface SessionContext {
 
 // Wire shape for an outstanding invite (owner UI). Raw token never crosses
 // the wire - only the 8-char display prefix.
+// What a sign-in link is for (task 3be8a01f). A member has at most one live
+// link of each kind: a new link replaces only the older one of its kind.
+// owner: made by an owner or the admin socket. self: New device. email: asked
+// for on the sign-in wall. confirm: confirms a member's email address.
+export type InviteKind = "owner" | "self" | "email" | "confirm";
+
+// How a session was signed in (task 3be8a01f). Absent on sessions made
+// before the field existed.
+export type SessionSource = "invite" | "device" | "email" | "admin" | "claim";
+
 export interface InviteWire {
   tokenPrefix: string;
+  kind: InviteKind;
   username: string | null; // null when the invitee chooses their name (legacy)
   label?: string;
   role: UserRole;
@@ -2621,6 +2811,11 @@ export interface InviteWire {
   createdAt: number;
   expiresAt: number;
   bootstrap?: true; // present on bootstrap invites so the UI can label them
+  // Owner list only (task 1492af52): the link has expired, and an owner can
+  // still extend it.
+  expired?: true;
+  // An owner can give the link another 3 days (POST /api/invites/:prefix/extend).
+  extendable?: true;
   // Legacy new-member invites only: room grants attached at mint time, which
   // seed the created record's allowedRooms on accept. Present only when
   // non-empty. Sign-in links for existing members never carry grants.
@@ -2685,6 +2880,8 @@ export interface SessionWire {
   // until the device names itself. Read-only exposure: there
   // is no API to set it directly.
   device: string | null;
+  // How the session was signed in; absent on sessions older than the field.
+  source?: SessionSource;
 }
 
 // Backend-reported effort option for a model. `level` is the backend-specific
@@ -2704,6 +2901,9 @@ export interface BackendModelWire {
   isDefault?: boolean;
   hidden?: boolean;
   isFree?: boolean;
+  // OpenCode only: the model's provider is set up in OpenCode's config, not
+  // found from an env key or a sign-in. Absent when OpenCode did not say.
+  providerFromConfig?: boolean;
   supportedEfforts: BackendEffortOptionWire[];
   defaultEffort?: string;
 }
@@ -2711,15 +2911,9 @@ export interface BackendModelWire {
 export type ProviderAccountProvider = "codex" | "claude";
 export type ProviderAccountScope = "office" | "personal";
 export type ProviderAccountStatus =
-  | "connected"
-  | "not_connected"
-  | "unavailable";
+  "connected" | "not_connected" | "unavailable";
 export type ProviderLoginStatus =
-  | "idle"
-  | "waiting_external"
-  | "succeeded"
-  | "failed"
-  | "interrupted";
+  "idle" | "waiting_external" | "succeeded" | "failed" | "interrupted";
 
 // The holder's own sign-in while it holds the directory. Only on the
 // wire of the member who started it: the link and the code are theirs.
@@ -2782,6 +2976,20 @@ export interface ProviderLoginStartRes {
 
 export interface ProviderLoginCallbackReq {
   scope: ProviderAccountScope;
+  code: string;
+}
+
+// The member routes of an owner (task f183fac3) act on the member's personal
+// sign-in only: a scope, if sent, must be "personal".
+export interface MemberProviderScopeReq {
+  scope?: "personal";
+}
+
+export interface MemberProviderLoginStartReq extends MemberProviderScopeReq {
+  method?: "browser" | "device";
+}
+
+export interface MemberProviderLoginCallbackReq extends MemberProviderScopeReq {
   code: string;
 }
 
@@ -2879,6 +3087,12 @@ export interface UpdateProgressWire {
   // When the updater started this attempt, epoch ms. Null or absent while
   // requested, and for a record from an older updater.
   started?: number | null;
+  // The release tag the attempt goes to. Null or absent while requested and
+  // for a record from an older updater.
+  target?: string | null;
+  // A failed attempt only: the updater's own message. Every session gets
+  // this event, so the updater's sanitize and redaction is the boundary.
+  message?: string | null;
 }
 
 export type UpdateApply =
@@ -2898,11 +3112,7 @@ export type UnavailableEngines = Partial<
 // Office features this host cannot run. Apps need systemd (server/app-hosting.ts).
 // Why agents do not run in their own PID namespace (server/process-isolation.ts).
 export type ProcessIsolationReason =
-  | "needs_linux"
-  | "no_bwrap"
-  | "denied"
-  | "apparmor"
-  | "turned_off";
+  "needs_linux" | "no_bwrap" | "denied" | "apparmor" | "turned_off";
 
 export type UnavailableFeatures = Partial<Record<"apps", "needs_linux">>;
 
@@ -2923,8 +3133,10 @@ export type ServerMessage =
       // older servers, where every engine is available.
       unavailableEngines?: UnavailableEngines;
       unavailableFeatures?: UnavailableFeatures;
-      // Absent on older servers.
-      membersChat?: MembersChatSummary;
+      // Each room chat the caller reaches (the lobby and every open room
+      // they can access), by room id. Absent on older servers and for a
+      // member pack without the membersChat area.
+      roomChats?: Record<string, MembersChatSummary>;
       // The caller's 1:1 chats with other members. Absent on older servers
       // and for a member pack without the directMessages area.
       memberDms?: MemberDmSummary[];
@@ -2995,7 +3207,7 @@ export type ServerMessage =
         name: string;
         description?: string;
         aliasFor?: string;
-        // No-arg commands EXECUTE on click in the "Sk" popover instead of
+        // No-arg commands EXECUTE on click in the "Skill" popover instead of
         // copying `/name ` into the composer (see SkillsPopover).
         autoRun?: boolean;
       }[];
@@ -3042,19 +3254,25 @@ export type ServerMessage =
   // changes (both re-project from scratch). A single task mutation does NOT ride
   // this - it arrives as one of the two deltas below, which is ~1KB instead of
   // the whole board.
-  // Members chat (the humans-only stream). A message event
-  // carries a post or an in-place update. updateOnly replaces held messages
-  // without appending an unloaded message or raising unread.
+  // A room chat (task 5b055cf3). A message event carries a post or an
+  // in-place update. updateOnly replaces held messages without appending an
+  // unloaded message or raising unread.
   | {
-      type: "members_chat_message";
+      type: "room_chat_message";
+      roomId: string;
       message: MembersChatMessage;
       updateOnly?: boolean;
     }
-  | { type: "members_chat_deleted"; id: string }
+  | { type: "room_chat_deleted"; roomId: string; id: string }
   // The lobby elevator's floors after an add or a remove.
   | { type: "floors_updated"; floors: Floor[] }
   // The recipient's own read pointer moved (from any of their devices).
-  | { type: "members_chat_read"; readPointer: string | null; unread: number }
+  | {
+      type: "room_chat_read";
+      roomId: string;
+      readPointer: string | null;
+      unread: number;
+    }
   // 1:1 chats between two members. Each member gets their own copy, with
   // peerId naming the other member; dm_read reaches only the reader.
   | {

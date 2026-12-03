@@ -14,6 +14,17 @@ export const dialogLabel: Readonly<CSSProperties> = Object.freeze({
   marginBottom: 5,
 });
 
+// A section heading inside a settings part (for example Appearance in
+// General): one look on the member, agent and room pages.
+export const settingsSectionTitle: Readonly<CSSProperties> = Object.freeze({
+  fontSize: 13,
+  fontWeight: 700,
+  color: "var(--text-primary)",
+  margin: "24px 0 0",
+  paddingBottom: 5,
+  borderBottom: "1px solid var(--border-subtle)",
+});
+
 export const dialogInput: Readonly<CSSProperties> = Object.freeze({
   width: "100%",
   padding: "9px 12px",
@@ -64,6 +75,47 @@ export const filledSecondaryBtn: Readonly<CSSProperties> = Object.freeze({
 
 export const dialogCancelBtn = filledSecondaryBtn;
 
+// The control that leaves a page (PageNavButton): Close in a page header, a
+// phone's back-to-list row. The secondary fill, sized for a 44 px header.
+const PAGE_NAV_PAD_Y = 4;
+const PAGE_NAV_LINE = 16;
+/** PageNavButton's height (border-box): a header button beside it takes it. */
+export const PAGE_NAV_HEIGHT = PAGE_NAV_LINE + 2 * PAGE_NAV_PAD_Y + 2;
+export const pageNavBtn: Readonly<CSSProperties> = Object.freeze({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 5,
+  padding: `${PAGE_NAV_PAD_Y}px 10px`,
+  borderRadius: 6,
+  border: secondaryBorder,
+  background: secondaryFill,
+  color: "var(--text-secondary)",
+  fontSize: 12,
+  lineHeight: `${PAGE_NAV_LINE}px`,
+  whiteSpace: "nowrap",
+  flexShrink: 0,
+  cursor: "pointer",
+});
+
+// A small icon button on a chat composer's 20 px input line (Attach files):
+// a filled 24 px box whose negative margin keeps the line's height.
+export const composerToolBtn: Readonly<CSSProperties> = Object.freeze({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  minWidth: 24,
+  height: 24,
+  margin: "-2px 0",
+  padding: 0,
+  boxSizing: "border-box",
+  borderRadius: 6,
+  border: "none",
+  background: secondaryFill,
+  color: "var(--text-muted)",
+  cursor: "pointer",
+  flexShrink: 0,
+});
+
 export function tintedFill(color: string): string {
   return `color-mix(in srgb, ${color} 12%, transparent)`;
 }
@@ -104,6 +156,28 @@ export const disabledLook: Readonly<CSSProperties> = Object.freeze({
   color: "var(--text-hint)",
   cursor: "not-allowed",
 });
+
+// Every disabled <button> takes disabledLook from one global rule
+// (disabledButtonCss, mounted with the app CSS), so a new button needs no
+// style of its own. A button that sets this attribute opts out of the rule.
+// Use it only on a control that shows its own disabled state instead (a
+// slider group that dims, a menu row that dims its text, a spinner that
+// spins), never to keep a disabled button looking enabled.
+export const OWN_DISABLED_LOOK_ATTR = "data-own-disabled-look";
+// Spread on such a button: `<button {...ownDisabledLook}>`.
+export const ownDisabledLook = Object.freeze({ [OWN_DISABLED_LOOK_ATTR]: "" });
+
+// The global rule: disabledLook as CSS, each property !important so it wins
+// over the inline style every button sets.
+export function disabledButtonCss(): string {
+  const declarations = Object.entries(disabledLook)
+    .map(
+      ([key, value]) =>
+        `${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: ${value} !important;`,
+    )
+    .join(" ");
+  return `button:disabled:not([${OWN_DISABLED_LOOK_ATTR}]) { ${declarations} }`;
+}
 
 // A disabled field (read only for this member). A fill change alone is too
 // faint in the dark themes, so the field drops its fill and its border goes

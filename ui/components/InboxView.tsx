@@ -6,7 +6,8 @@ import { useAppState } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
 import { useInboxCounts } from "../inbox.ts";
 import { CHAT_PANEL_RIGHT, CHAT_PANEL_WIDTH } from "../AppWidgetPage.tsx";
-import { INBOX_CHAT_PHONE_SHARE } from "./AgentChatPanel.tsx";
+import { PHONE_TOP } from "../safe-area.ts";
+import { PageCloseButton } from "../page-close.tsx";
 
 export function InboxView({
   onClose,
@@ -23,18 +24,14 @@ export function InboxView({
   // Every open ask, whatever the Asks filters: the number the bar's title
   // gives, which a phone never shows (task 760818d5).
   const { asks: openAsks } = useInboxCounts();
-  // The open chat panel sits over the bottom right corner. The content keeps
-  // clear of it: on a desktop the content ends left of the panel, with a
-  // 20px gap; on a phone it ends above the panel (its share of the height,
-  // above the larger of its two bottom insets, usePhonePanelBox and
-  // .agent-chat-panel), with an 8px gap.
-  const chatRoom = !chatOpen
-    ? undefined
-    : isMobile
-      ? {
-          paddingBottom: `calc(${INBOX_CHAT_PHONE_SHARE * 100}dvh + max(20px, env(safe-area-inset-bottom)) + 8px)`,
-        }
-      : { paddingRight: CHAT_PANEL_WIDTH + CHAT_PANEL_RIGHT + 20 };
+  // The open chat panel sits over the bottom right corner. On a desktop the
+  // content keeps clear of it and ends left of the panel, with a 20px gap. On
+  // a phone the panel covers the content (AgentChatPanel), which keeps its
+  // height, so the asks keep their scroll for when it closes.
+  const chatRoom =
+    chatOpen && !isMobile
+      ? { paddingRight: CHAT_PANEL_WIDTH + CHAT_PANEL_RIGHT + 20 }
+      : undefined;
 
   return (
     <div
@@ -56,9 +53,7 @@ export function InboxView({
           alignItems: "center",
           gap: 10,
           padding: isMobile ? "4px 12px" : "0 20px",
-          paddingTop: isMobile
-            ? "max(4px, env(safe-area-inset-top, 0px))"
-            : undefined,
+          paddingTop: isMobile ? PHONE_TOP : undefined,
           minHeight: 44,
           background: "var(--bg-hud)",
           backdropFilter: "blur(16px)",
@@ -67,19 +62,7 @@ export function InboxView({
           zIndex: 500,
         }}
       >
-        <button
-          onClick={onClose}
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            fontSize: 18,
-            cursor: "pointer",
-            padding: "2px 8px",
-          }}
-        >
-          &larr;
-        </button>
+        <PageCloseButton onClick={onClose} data-page-close="" />
         <span
           style={{ fontSize: 15, fontWeight: 700, letterSpacing: "-0.02em" }}
         >

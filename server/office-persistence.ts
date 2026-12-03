@@ -25,7 +25,7 @@ import {
   type PendingPromptKind,
   type RoomWire,
 } from "../shared/types.ts";
-import { statSync } from "fs";
+import { readdirSync, statSync } from "fs";
 import { join } from "path";
 import { persistedAutoHandoffTokens } from "./auto-handoff.ts";
 import { STATE_ROOT } from "./config.ts";
@@ -50,7 +50,7 @@ import { storedTopic } from "./stored-session-text.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
 import { buildUsageReportData, type UsageAudience } from "./usage-report.ts";
 import type { CeilingAgent } from "./member-ceiling.ts";
-import { homedir } from "os";
+import { agentHome } from "./agent-folder.ts";
 
 export interface OfficePersistenceDeps {
   agents: Map<string, ManagedAgent>;
@@ -82,7 +82,13 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
   }
 
   function createRoom(name?: string, skin?: RoomSkin | null): string {
-    const events = officeState.createRoom(name, skin);
+    // A closed room's chat stays on disk under its id (server/room-chats.ts):
+    // a new room must not take that id and open with the old chat.
+    let chatIds: string[] = [];
+    try {
+      chatIds = readdirSync(join(STATE_ROOT, "room-chats"));
+    } catch {}
+    const events = officeState.createRoom(name, skin, chatIds);
     const created = events.find((e) => e.type === "room_created");
     if (!created) throw new Error("failed to create room");
     for (const event of events) emit(event);
@@ -347,7 +353,6 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
       ...spawnTreeFields(a.info),
       ...(a.info.autoHandoff === false ? { autoHandoff: false } : {}),
       ...persistedAutoHandoffTokens(a.info.autoHandoffTokens),
-      ...(a.info.limitResume === false ? { limitResume: false } : {}),
       ...(a.limitResumeAt !== null ? { limitResumeAt: a.limitResumeAt } : {}),
       ...(a.heardFrom?.size ? { heardFrom: [...a.heardFrom] } : {}),
       ...(a.heardFromMembers?.size
@@ -367,8 +372,9 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     return tasks?.length ? { backgroundTasks: tasks } : {};
   }
 
-  // Set by stop(): a stopped harness server's sessions can still deliver
-  // events, and a write then would put that office over the next boot's files.
+  // Set by the manager's stop(): a stopped harness server's sessions can still
+  // deliver events, and persistAll then would put that office over the next
+  // boot's agents, manifest and history files.
   let stopped = false;
   function stopPersisting() {
     stopped = true;
@@ -439,7 +445,6 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
         ...spawnTreeFields(a.info),
         ...(a.info.autoHandoff === false ? { autoHandoff: false } : {}),
         ...persistedAutoHandoffTokens(a.info.autoHandoffTokens),
-        ...(a.info.limitResume === false ? { limitResume: false } : {}),
       };
     }
     saveAgentHistory(history);
@@ -577,10 +582,18 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     if (agents.has(agentId)) return null;
     const entry = loadAgentHistory()[agentId];
     if (!entry) return null;
+    // A legacy entry without a folder: its manager's home (agent-folder.ts).
+    // A member whose OS user is not ready has none, and the revive refuses.
+    let cwd: string;
+    try {
+      cwd = entry.cwd ?? agentHome(entry.userId);
+    } catch {
+      return null;
+    }
     return {
       id: agentId,
       name: entry.name,
-      cwd: entry.cwd ?? homedir(),
+      cwd,
       // A killed agent has no room until a revive picks one; the revive
       // judges it again in that room.
       roomId: "",

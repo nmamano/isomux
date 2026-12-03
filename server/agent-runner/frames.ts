@@ -4,6 +4,8 @@
 // and the payload. One Unix connection carries one operation, and its first
 // frame is a JSON request.
 
+import type { SessionFilesPrepare } from "../engine-session-store.ts";
+
 export const FRAME_JSON = 1;
 export const FRAME_STDIN = 2;
 export const FRAME_STDOUT = 3;
@@ -88,22 +90,54 @@ export type RunnerRequest =
       stderr?: "pipe" | "ignore";
       // Wrap argv in its own PID namespace (server/process-isolation.ts).
       isolate?: boolean;
+      // Run before argv starts (prepareResume, server/engine-session-store.ts).
+      prepare?: SessionFilesPrepare;
     }
-  | { op: "entry"; name: string; input: unknown }
+  // stream: the input is the first line of the entry's stdin, and the
+  // client's stdin frames follow it (a fixed entry that takes a body).
+  | { op: "entry"; name: string; input: unknown; stream?: boolean }
   | ({ op: "fs" } & FsRequest)
-  | { op: "info" };
+  | { op: "info" }
+  // Close the listener and exit 0 (a member runner: its unit starts the new
+  // bundle). Answered with "exiting" before the listener closes.
+  | { op: "exit" };
+
+// The largest file a readText returns. The server holds the whole file, and
+// the agent user controls it. The client counts the bytes too: a runner
+// reply is member data.
+export const RUNNER_READ_MAX = 256 * 1024 * 1024;
+
+// The longest path a realpath answers (Linux PATH_MAX).
+export const RUNNER_PATH_MAX = 4096;
 
 // File operations in agent space, done by the runner as the agent user. A
-// readText answers with stdout frames; a writeText takes its bytes as stdin
+// readText or readBytes answers with stdout frames, a stat with the fs
+// message's stat; a writeText takes its bytes as stdin
 // frames up to stdin-end. Each answers with an "fs" message or an "error"
 // whose code is the errno name.
 export type FsRequest =
   | { call: "readText"; path: string }
-  | { call: "writeText"; path: string; mode: number; exclusive?: boolean }
+  | { call: "readBytes"; path: string; max: number }
+  | { call: "stat"; path: string }
+  | {
+      call: "writeText";
+      path: string;
+      mode: number;
+      exclusive?: boolean;
+      // Through a new file and a rename (atomic-write.ts). A runner that
+      // predates it writes in place.
+      atomic?: boolean;
+    }
   | { call: "mkdir"; path: string; mode: number }
-  | { call: "rm"; path: string }
+  | { call: "rm"; path: string; recursive?: boolean }
   | { call: "exists"; path: string }
-  | { call: "chmod"; path: string; mode: number };
+  | { call: "enter"; path: string }
+  // The path with every link resolved, as the agent user sees it, as stdout
+  // bytes (at most RUNNER_PATH_MAX).
+  | { call: "realpath"; path: string }
+  | { call: "chmod"; path: string; mode: number }
+  // Move path to `to`, never onto an existing entry (EEXIST).
+  | { call: "rename"; path: string; to: string };
 
 // Control messages after the request.
 export type ClientControl =
@@ -115,10 +149,12 @@ export type ClientControl =
 export type RunnerControl =
   | { type: "spawned"; pid: number }
   | { type: "exit"; code: number | null; signal: string | null }
-  | { type: "fs"; value?: boolean }
+  // stat: the fields of AgentFileStat (server/agent-host.ts).
+  | { type: "fs"; value?: boolean; stat?: unknown }
   // This many stdin bytes are in the child's pipe.
   | { type: "stdin-ack"; bytes: number }
   | { type: "error"; code: string; message: string }
+  | { type: "exiting" }
   | {
       type: "info";
       uid: number;
@@ -126,4 +162,7 @@ export type RunnerControl =
       user: string;
       home: string;
       env: Record<string, string>;
+      // The sha256 of the runtime this runner runs (member-runtime.ts); null
+      // when it runs from the code tree.
+      bundleHash: string | null;
     };

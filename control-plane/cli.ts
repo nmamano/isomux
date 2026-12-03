@@ -74,6 +74,7 @@ import {
   recordManualInvoice,
   releaseHeldInvoice,
 } from "./enterprise-invoices.ts";
+import { revokeMailRelayKeys } from "./mail-relay.ts";
 import { CreateLatch, migrateLegacyIntents } from "./create-latch.ts";
 import { CreateCoordinator } from "./create-coordinator.ts";
 import { IntentJournal } from "./intents.ts";
@@ -477,7 +478,6 @@ function makeTicker(
                   runsDir: RUNS_DIR,
                   keysDir: KEYS_DIR,
                   exec,
-                  secrets: adapter,
                   loginUser: adapter.loginUser,
                 },
                 instance,
@@ -653,11 +653,6 @@ async function cmdRecycle(args: Map<string, string>): Promise<void> {
   );
 
   const pair = await generateKeyPair(KEYS_DIR, runId, exec);
-  const secretId = await adapter.createSshSecret(
-    `isomux-cp-${runId}`,
-    pair.publicKeyLine,
-  );
-  audit.record("create_key_secret", instanceId, "succeeded");
 
   // The recovery record is written and fsynced BEFORE the reinstall, for the
   // same reason the create intent is: a crash after Contabo accepts the request
@@ -676,7 +671,6 @@ async function cmdRecycle(args: Map<string, string>): Promise<void> {
     algorithm: pair.algorithm,
     blob: pair.blob,
     knownHostsFile: path.join(KEYS_DIR, `${runId}.known_hosts`),
-    secretId,
     state: "reinstall_requested",
   };
   saveRun(rec);
@@ -688,7 +682,7 @@ async function cmdRecycle(args: Map<string, string>): Promise<void> {
   const startedAt = Date.now();
   await adapter.reinstall(instanceId, {
     imageId: UBUNTU_2404_IMAGE_ID,
-    publicKeys: [secretId],
+    publicKeys: [{ algorithm: pair.algorithm, blob: pair.blob }],
     loginUser: DEFAULT_LOGIN_USER,
   });
   audit.record("reinstall", instanceId, "succeeded");
@@ -1339,6 +1333,20 @@ async function cmdEnterpriseInvoiced(args: Map<string, string>): Promise<void> {
   reporter.line("recorded as invoiced by hand");
 }
 
+/** Revoke an office's mail relay key (task 3be8a01f part 6):
+ * --instance <id> [--by <name>]. The office's relay mails stop until its
+ * owner makes a new key on the office page. */
+async function cmdMailRelayRevoke(args: Map<string, string>): Promise<void> {
+  const store = await openStore();
+  const instance = required(args, "instance");
+  const n = await revokeMailRelayKeys(
+    store,
+    instance,
+    args.get("by") ?? "operator",
+  );
+  reporter.line(`revoked ${n} mail relay key(s) on ${instance}`);
+}
+
 async function cmdAttention(args: Map<string, string>): Promise<void> {
   const { store } = await openStoreForRuntime();
   const ack = args.get("ack");
@@ -1646,6 +1654,8 @@ async function main(): Promise<void> {
       return cmdEnterpriseRelease(args);
     case "enterprise-invoiced":
       return cmdEnterpriseInvoiced(args);
+    case "mail-relay-revoke":
+      return cmdMailRelayRevoke(args);
     case "expiry-test":
       return cmdExpiryTest(args);
     default: {
@@ -1655,7 +1665,7 @@ async function main(): Promise<void> {
       if (migration) return cmdMigrate(migration);
       reporter.line(
         "usage: bun control-plane/cli.ts <list|recycle|connect|resume|provision|run|tick|ops|" +
-          "attention|operator|enterprise-negotiated|enterprise-release|enterprise-invoiced|finish|mint|status|revoke|expiry-test|bootstrap|set-database-identity|migrate-all|regovern|" +
+          "attention|operator|enterprise-negotiated|enterprise-release|enterprise-invoiced|mail-relay-revoke|finish|mint|status|revoke|expiry-test|bootstrap|set-database-identity|migrate-all|regovern|" +
           `${OWNER_MIGRATIONS.map((m) => m.command).join("|")}> [--flags]`,
       );
       process.exit(2);

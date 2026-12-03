@@ -5,12 +5,16 @@
 // EditAgentDialog.access.dom.test.tsx; which stops each engine and model
 // runs is engineRunsAccess, in shared/agent-access.test.ts; how the keys skip
 // a disabled stop in the middle of the row is in StepSlider.dom.test.tsx.
-// The engine and the stops describe is the dialog's wiring of that rule
-// (task e77304b1, merge C1).
+// The engine and the stops describe is the form's wiring of that rule
+// (task e77304b1, merge C1): on the Agent settings page the engine and the
+// model are on Engine, the slider on Access (task 59538509).
+// The folder hint follows the stop the slider shows (task 6c2bb97c).
 import { describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import type { AgentInfo } from "../../shared/types.ts";
+import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
+import { translatorFor } from "../../shared/i18n/translate.ts";
 
 setUpDomTestFile();
 const { act, fireEvent } = await import("@testing-library/react");
@@ -20,6 +24,7 @@ const {
   agentAt,
   change,
   cleanup,
+  openSection,
   pick,
   renderEdit,
   save,
@@ -29,6 +34,8 @@ const {
   stopDisabled,
   stopRadio,
 } = await import("../test-support/access-slider-fixture.tsx");
+const { enginesDisabled, pickEngine } =
+  await import("../test-support/engine-tiles.ts");
 
 function codexAt(access: AgentAccess, modelFamily: string): AgentInfo {
   return {
@@ -165,24 +172,25 @@ describe("the access slider", () => {
 
 describe("the engine and the stops", () => {
   // Which stops each engine and model runs is engineRunsAccess
-  // (shared/agent-access.test.ts); here, that the dialog asks it with the
+  // (shared/agent-access.test.ts); here, that the form asks it with the
   // engine and the model the member picked.
   it("below Standard, the engines that cannot run the stop are disabled", async () => {
     shim();
-    const view = renderEdit(agentAt("standard"));
+    const view = renderEdit(
+      agentAt("standard"),
+      undefined,
+      undefined,
+      "engine",
+    );
     try {
       await settle();
-      const select = view.container.querySelector<HTMLSelectElement>(
-        ".agent-engine-control select",
-      )!;
-      const engines = () =>
-        Object.fromEntries(
-          [...select.options].map((o) => [o.value, o.disabled]),
-        );
+      const engines = () => enginesDisabled(view.container);
       expect(engines()).toMatchObject({ claude: false, codex: false });
       // Codex runs every stop on one model.
       for (const stop of ["office", "folder", "web"] as const) {
+        await openSection(view.container, "access");
         await pick(view.container, stop);
+        await openSection(view.container, "engine");
         expect({ stop, engines: engines() }).toMatchObject({
           stop,
           engines: { claude: false, codex: false, opencode: false },
@@ -197,21 +205,30 @@ describe("the engine and the stops", () => {
   // can be picked, and the stops follow the model picked, not the saved one.
   it("below Standard, a Codex model that is not proven is disabled; the stops follow the picked model", async () => {
     shim();
-    const view = renderEdit({
-      ...agentAt("standard", "codex"),
-      modelFamily: "gpt-5.6-sol",
-    });
+    const view = renderEdit(
+      {
+        ...agentAt("standard", "codex"),
+        modelFamily: "gpt-5.6-sol",
+      },
+      undefined,
+      undefined,
+      "engine",
+    );
     try {
       await settle();
       const models = modelSelect(view.container);
       const disabledModels = () =>
         [...models().options].filter((o) => o.disabled).map((o) => o.value);
-      expect(disabledModels()).toEqual([]);
+      expect(disabledModels().length).toBe(0);
+      await openSection(view.container, "access");
       expect(stopDisabled(view.container, "office")).toBe(true);
+      await openSection(view.container, "engine");
       await change(models(), "gpt-5.5");
+      await openSection(view.container, "access");
       expect(stopDisabled(view.container, "office")).toBe(false);
       await pick(view.container, "office");
       expect(stopChecked(view.container, "office")).toBe(true);
+      await openSection(view.container, "engine");
       expect(
         [...models().options].filter((o) => !o.disabled).map((o) => o.value),
       ).toEqual(["gpt-5.5"]);
@@ -222,13 +239,10 @@ describe("the engine and the stops", () => {
 
   it("a switch to Codex at office lands on the proven model", async () => {
     shim();
-    const view = renderEdit(agentAt("office"));
+    const view = renderEdit(agentAt("office"), undefined, undefined, "engine");
     try {
       await settle();
-      const engine = view.container.querySelector<HTMLSelectElement>(
-        ".agent-engine-control select",
-      )!;
-      await change(engine, "codex");
+      await pickEngine(view.container, "codex");
       await settle();
       expect(modelSelect(view.container)().value).toBe("gpt-5.5");
     } finally {
@@ -247,3 +261,89 @@ function modelSelect(container: HTMLElement): () => HTMLSelectElement {
     return select;
   };
 }
+
+// The folder hint follows the stop (task 6c2bb97c): below Standard the agent
+// reaches no file outside its folder, so the hint says only where it starts
+// work; at Standard and Privileged it also says the agent reaches files
+// outside. It follows the live slider, not the saved stop.
+describe("the folder hint", () => {
+  const { t } = translatorFor("en");
+  const WITHOUT_SHELL = t("dialogs.agent.cwdHint");
+  const WITH_SHELL = t("dialogs.agent.cwdHintWithShell");
+  const expected = (stop: AgentAccess) =>
+    BELOW.includes(stop) ? WITHOUT_SHELL : WITH_SHELL;
+
+  // The hint is the folder field's paragraph that shows one of the two
+  // messages; exactly one shows.
+  function folderHint(container: HTMLElement): string {
+    const field = container.querySelector(".agent-directory-field");
+    if (!field) throw new Error("no folder field");
+    const shown = [...field.querySelectorAll("p")]
+      .map((p) => p.textContent ?? "")
+      .filter((text) => text === WITHOUT_SHELL || text === WITH_SHELL);
+    if (shown.length !== 1)
+      throw new Error(`${shown.length} folder hints shown`);
+    return shown[0]!;
+  }
+
+  it("the two messages differ in every language", () => {
+    expect(SUPPORTED_LANGUAGES.length).toBeGreaterThan(1);
+    // The languages whose two messages are the same.
+    const same = SUPPORTED_LANGUAGES.map(({ code }) => code).filter((code) => {
+      const tr = translatorFor(code);
+      return (
+        tr.t("dialogs.agent.cwdHint") === tr.t("dialogs.agent.cwdHintWithShell")
+      );
+    });
+    expect(same).toEqual([]);
+  });
+
+  it("a saved agent at each stop shows the hint of that stop", async () => {
+    const seen: Record<string, string> = {};
+    for (const stop of STOPS) {
+      // cleanup drops the shim: each render gets its own.
+      shim();
+      const view = renderEdit(agentAt(stop));
+      try {
+        await settle();
+        expect(stopChecked(view.container, stop)).toBe(true);
+        // The stop is on Access, the folder on General.
+        await openSection(view.container, "general");
+        seen[stop] = folderHint(view.container);
+      } finally {
+        cleanup(view);
+      }
+    }
+    expect(seen).toEqual(
+      Object.fromEntries(STOPS.map((stop) => [stop, expected(stop)])),
+    );
+  });
+
+  it("the hint changes when the slider crosses Standard, both ways", async () => {
+    shim();
+    const view = renderEdit(agentAt("folder"));
+    try {
+      await settle();
+      // The stop is on Access, the folder on General.
+      const hintNow = async () => {
+        await openSection(view.container, "general");
+        const hint = folderHint(view.container);
+        await openSection(view.container, "access");
+        return hint;
+      };
+      const seen: Array<[string, string]> = [["folder", await hintNow()]];
+      for (const stop of ["standard", "web", "privileged", "chat"] as const) {
+        await pick(view.container, stop);
+        expect(stopChecked(view.container, stop)).toBe(true);
+        seen.push([stop, await hintNow()]);
+      }
+      expect(seen).toEqual(
+        (["folder", "standard", "web", "privileged", "chat"] as const).map(
+          (stop) => [stop, expected(stop)],
+        ),
+      );
+    } finally {
+      cleanup(view);
+    }
+  });
+});

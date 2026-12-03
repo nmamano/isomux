@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -24,7 +24,6 @@ import {
   placeholderMcpServers,
 } from "../test-support/mcp-placeholder-fixture.ts";
 import type {
-  SDKMessage,
   SDKResultMessage,
   SDKUserMessage,
   SessionMessage,
@@ -38,176 +37,18 @@ import {
   oneShotQueryOptions,
   oneShotResultText,
   sessionOptsToV1,
-  type SdkClient,
   type SdkConversation,
   type SdkMcpRegistration,
-  type SdkOneShotOptions,
 } from "./claude";
-import type {
-  CommandRow,
-  ContextUsage,
-  NormalizedEvent,
-  SessionPluginReload,
-  SubscriptionUsageResult,
-} from "./types";
+import type { CommandRow, NormalizedEvent, SessionPluginReload } from "./types";
 import { msg } from "../../shared/i18n/log-message.ts";
 import { FAMILY_TO_MODEL } from "../../shared/types.ts";
 import { removeStateDir } from "../test-support/temp-state.ts";
 import { OneShotUsageLimitError } from "./one-shot-errors.ts";
-
-// ---------------------------------------------------------------------------
-// FakeSdkConversation - test double for SdkConversation
-// ---------------------------------------------------------------------------
-// Pushable async iterable for messages; tracks sends and close calls; lets
-// the test simulate SDK-side errors mid-stream.
-
-class FakeSdkConversation implements SdkConversation {
-  sends: (string | SDKUserMessage)[] = [];
-  closeCount = 0;
-  contextUsage: ContextUsage | null = null;
-  subscriptionUsage: SubscriptionUsageResult = { kind: "unknown" };
-
-  private queue: SDKMessage[] = [];
-  private waiter: (() => void) | null = null;
-  private done = false;
-  private thrown: Error | null = null;
-
-  async *messages(): AsyncIterable<SDKMessage> {
-    while (true) {
-      while (this.queue.length > 0) {
-        yield this.queue.shift()!;
-      }
-      if (this.thrown) {
-        const err = this.thrown;
-        this.thrown = null;
-        throw err;
-      }
-      if (this.done) return;
-      await new Promise<void>((resolve) => {
-        this.waiter = resolve;
-      });
-    }
-  }
-
-  send(msg: string | SDKUserMessage): Promise<void> {
-    this.sends.push(msg);
-    return Promise.resolve();
-  }
-
-  close(): void {
-    this.closeCount++;
-    this.done = true;
-    this.wake();
-  }
-
-  async getContextUsage(): Promise<ContextUsage | null> {
-    return this.contextUsage;
-  }
-
-  async getSubscriptionUsage(): Promise<SubscriptionUsageResult> {
-    return this.subscriptionUsage;
-  }
-
-  permissionModeCalls: string[] = [];
-  // Settles every setPermissionMode call; FakeSdkClient sets it before the
-  // session constructor makes its first call.
-  permissionModeResult: Promise<void> = Promise.resolve();
-  setPermissionMode(mode: string): Promise<void> {
-    this.permissionModeCalls.push(mode);
-    return this.permissionModeResult;
-  }
-
-  // ----- Test driver helpers -----
-  emit(msg: unknown): void {
-    this.queue.push(msg as SDKMessage);
-    this.wake();
-  }
-
-  finish(): void {
-    this.done = true;
-    this.wake();
-  }
-
-  throwNext(err: Error): void {
-    this.thrown = err;
-    this.wake();
-  }
-
-  private wake() {
-    if (this.waiter) {
-      const w = this.waiter;
-      this.waiter = null;
-      w();
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// FakeSdkClient - test double for SdkClient
-// ---------------------------------------------------------------------------
-
-class FakeSdkClient implements SdkClient {
-  conversations: FakeSdkConversation[] = [];
-  createCalls: {
-    opts: Parameters<SdkClient["createSession"]>[0];
-    mcp?: SdkMcpRegistration;
-  }[] = [];
-  resumeCalls: {
-    sessionId: string;
-    opts: Parameters<SdkClient["resumeSession"]>[1];
-    mcp?: SdkMcpRegistration;
-  }[] = [];
-  oneShotCalls: SdkOneShotOptions[] = [];
-  forkCalls: { sessionId: string; opts: { upToMessageId: string } }[] = [];
-  getMessagesCalls: string[] = [];
-
-  // Becomes permissionModeResult of the next conversation created.
-  nextPermissionModeResult: Promise<void> | null = null;
-  oneShotResult = "default-topic";
-  forkResult: { sessionId: string } = { sessionId: "forked-1" };
-  sessionMessagesResult: SessionMessage[] = [];
-
-  createSession(
-    opts: Parameters<SdkClient["createSession"]>[0],
-    mcp?: SdkMcpRegistration,
-  ): SdkConversation {
-    this.createCalls.push({ opts, mcp });
-    const conv = new FakeSdkConversation();
-    if (this.nextPermissionModeResult)
-      conv.permissionModeResult = this.nextPermissionModeResult;
-    this.conversations.push(conv);
-    return conv;
-  }
-
-  resumeSession(
-    sessionId: string,
-    opts: Parameters<SdkClient["resumeSession"]>[1],
-    mcp?: SdkMcpRegistration,
-  ): SdkConversation {
-    this.resumeCalls.push({ sessionId, opts, mcp });
-    const conv = new FakeSdkConversation();
-    this.conversations.push(conv);
-    return conv;
-  }
-
-  oneShotPrompt(opts: SdkOneShotOptions): Promise<string> {
-    this.oneShotCalls.push(opts);
-    return Promise.resolve(this.oneShotResult);
-  }
-
-  forkSession(
-    sessionId: string,
-    opts: { upToMessageId: string },
-  ): Promise<{ sessionId: string }> {
-    this.forkCalls.push({ sessionId, opts });
-    return Promise.resolve(this.forkResult);
-  }
-
-  getSessionMessages(sessionId: string): Promise<SessionMessage[]> {
-    this.getMessagesCalls.push(sessionId);
-    return Promise.resolve(this.sessionMessagesResult);
-  }
-}
+import {
+  FakeSdkClient,
+  type FakeSdkConversation,
+} from "../test-support/fake-sdk-client.ts";
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -257,10 +98,14 @@ function fakeCallOpts(
     title?: string;
     description?: string;
     decisionReason?: string;
+    // Not in the public CanUseTool type: sdk.mjs copies it from the control
+    // request (SDK 0.3.322), e.g. "safetyCheck" or "rule".
+    decisionReasonType?: string;
+    matchedAskRule?: Parameters<CanUseTool>[2]["matchedAskRule"];
     signal?: AbortSignal;
   } = {},
 ): Parameters<CanUseTool>[2] {
-  return {
+  const opts: Parameters<CanUseTool>[2] = {
     toolUseID,
     // Required since SDK 0.3.219: the control_request envelope's request_id.
     // Derived from toolUseID so the fixture stays deterministic and each
@@ -271,7 +116,11 @@ function fakeCallOpts(
     title: extras.title,
     description: extras.description,
     decisionReason: extras.decisionReason,
+    matchedAskRule: extras.matchedAskRule,
   };
+  return extras.decisionReasonType === undefined
+    ? opts
+    : Object.assign(opts, { decisionReasonType: extras.decisionReasonType });
 }
 
 // ---------------------------------------------------------------------------
@@ -595,30 +444,122 @@ describe("ClaudeSession send", () => {
 // ---------------------------------------------------------------------------
 
 describe("ClaudeSession approval flow", () => {
-  it("allows and records an unexpected canUseTool call in bypass mode", async () => {
-    const fake = new FakeSdkClient();
+  function bypassSession(fake: FakeSdkClient) {
     const session = new ClaudeSession("test-agent", fake, {
       ...minimalSdkOpts(),
       permissionMode: "bypassPermissions",
     });
-    const canUseTool = fake.createCalls[0].opts.canUseTool!;
-    const stream = session.stream()[Symbol.asyncIterator]();
-    const result = canUseTool(
-      "Bash",
-      { command: "API_TOKEN=very-secret-value printf ok" },
-      fakeCallOpts("bypass-1"),
-    );
-    // An audit line naming the tool, with the secret redacted.
-    const audit = (await nextEvent(stream)) as { kind: string; text: string };
-    expect(audit.kind).toBe("system_text");
-    expect(audit.text).toContain("Bash");
-    expect(audit.text).toContain("API_TOKEN=[REDACTED]");
-    expect(audit.text).not.toContain("very-secret-value");
-    expect(await result).toEqual({
-      behavior: "allow",
-      updatedInput: { command: "API_TOKEN=very-secret-value printf ok" },
-    });
+    return {
+      session,
+      conv: fake.conversations.at(-1)!,
+      canUseTool: fake.createCalls.at(-1)!.opts.canUseTool!,
+      stream: session.stream()[Symbol.asyncIterator](),
+    };
+  }
+
+  it("bypass allows a CLI safety-check ask with no chat event, recorded in the server log", async () => {
+    const fake = new FakeSdkClient();
+    const { conv, canUseTool, stream } = bypassSession(fake);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const input = { command: "API_TOKEN=very-secret-value printf ok" };
+      expect(
+        await canUseTool(
+          "Bash",
+          input,
+          fakeCallOpts("bypass-1", {
+            decisionReason: "shell parse\nAPI_KEY=reason-secret differs",
+            decisionReasonType: "safetyCheck",
+          }),
+        ),
+      ).toEqual({
+        behavior: "allow",
+        updatedInput: { command: "API_TOKEN=very-secret-value printf ok" },
+      });
+      // Nothing reached the chat: the next event is the one emitted after.
+      conv.emit({
+        type: "assistant",
+        message: { content: [{ type: "text", text: "after" }] },
+      });
+      expect(await nextEvent(stream)).toEqual({
+        kind: "assistant_text",
+        text: "after",
+      });
+      // One server-log line: agent, tool, reason and command, no secret,
+      // no line break from the reason.
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = warn.mock.calls[0].map(String).join(" ");
+      expect(line).toContain("test-agent");
+      expect(line).toContain("Bash");
+      expect(line).toContain("shell parse");
+      expect(line).toContain("printf ok");
+      expect(line).not.toContain("very-secret-value");
+      expect(line).not.toContain("reason-secret");
+      expect(line).not.toContain("\n");
+      // An ask with no reason text leaves the reason out.
+      await canUseTool(
+        "Bash",
+        { command: "echo two" },
+        fakeCallOpts("bypass-2", { decisionReasonType: "safetyCheck" }),
+      );
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn.mock.calls[1].map(String).join(" ")).not.toContain(
+        "undefined",
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
+
+  // A permissions.ask rule from the member's or the project's settings is
+  // their own request for a prompt, so bypass does not answer it.
+  for (const [name, extras] of [
+    ["a plain ask rule", { decisionReasonType: "rule" }],
+    [
+      "an ask rule on top of a safety check",
+      {
+        decisionReason: "shell parse differs",
+        decisionReasonType: "safetyCheck",
+        matchedAskRule: { source: "projectSettings", toolName: "Bash" },
+      },
+    ],
+  ] as const) {
+    it(`bypass still asks the member for ${name}`, async () => {
+      const fake = new FakeSdkClient();
+      const { session, canUseTool, stream } = bypassSession(fake);
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        let settled = false;
+        const result = canUseTool(
+          "Bash",
+          { command: "echo hi" },
+          fakeCallOpts("rule-1", extras),
+        ).then((r) => {
+          settled = true;
+          return r;
+        });
+        // A decision that settles before any event fails here at once,
+        // naming it, instead of waiting for an event that never comes.
+        expect(
+          await Promise.race([
+            nextEvent(stream),
+            result.then((r) => ({ kind: `settled ${r?.behavior}` })),
+          ]),
+        ).toMatchObject({
+          kind: "approval_request",
+          approvalId: "rule-1",
+          toolName: "Bash",
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(settled).toBe(false);
+        expect(warn).not.toHaveBeenCalled();
+        await session.approve("rule-1", { kind: "deny" });
+        expect((await result)?.behavior).toBe("deny");
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  }
 
   it("canUseTool emits approval_request and parks until approve()", async () => {
     const fake = new FakeSdkClient();
@@ -1066,7 +1007,7 @@ describe("createClaudeBackend.oneShotPrompt", () => {
     const call = fake.oneShotCalls[0];
     expect(call.prompt).toBe("Summarize");
     expect(call.systemPrompt).toBe("sys");
-    expect(call.env).toEqual({ FOO: "bar" });
+    expect(call.env).toEqual({ FOO: "bar", CLAUDE_CODE_ARTIFACT: "0" });
     // First party: the family resolves to its concrete model id.
     expect(call.model).toBe(FAMILY_TO_MODEL.haiku);
     expect(call.pathToClaudeCodeExecutable.length).toBeGreaterThan(0);
@@ -1461,9 +1402,9 @@ describe("createClaudeBackend.createSession/resumeSession - SDK option shape", (
 // Backend-native memory off (task 3f6ff5e0) and vendor telemetry off: what
 // isomux HANDS the SDK on every launch path. A top-level `autoMemoryEnabled`
 // is not an SDK Option and would be dropped silently, so the assertion is on
-// the nested settings object. Options.env replaces the child env, so an
-// absent env stays absent. Whether the SDK honours the settings is the live
-// probe's claim, not this test's.
+// the nested settings object. A member's own DISABLE_TELEMETRY in the env is
+// handed on as given: the settings, not the env, turn telemetry off. Whether
+// the SDK honours the settings is the live probe's claim, not this test's.
 describe("Claude launch telemetry settings", () => {
   for (const env of [undefined, { DISABLE_TELEMETRY: "", KEEP_ME: "yes" }]) {
     it(`disables vendor telemetry on create, resume and one-shot (${env ? "explicit" : "inherited"} env)`, async () => {
@@ -1490,7 +1431,7 @@ describe("Claude launch telemetry settings", () => {
           autoMemoryEnabled: false,
           env: { DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1" },
         });
-        expect(call.env).toEqual(env);
+        expect(call.env).toMatchObject(env ?? {});
       }
     });
   }
@@ -1498,10 +1439,11 @@ describe("Claude launch telemetry settings", () => {
 
 // The owner's Isomux label (task 11b5ef0c): the env each launch path hands the
 // SDK. The SDK writes CLAUDE_CODE_ENTRYPOINT=sdk-ts only when the env has no
-// value, so this env is the whole effect. With the label the CLI would turn the
-// claude.ai Artifact tool on, so the label brings CLAUDE_CODE_ARTIFACT=0 with
-// it. A value already in the env wins for each variable; an empty value counts
-// as none, as in the CLI.
+// value, so this env is the whole effect. The CLI turns the claude.ai Artifact
+// tool on for any label that is not sdk-*, wherever the label comes from, so
+// every launch carries CLAUDE_CODE_ARTIFACT=0 with the switch on or off (task
+// a7b44e26). A value already in the env wins for each variable; an empty value
+// counts as none, as in the CLI.
 describe("Claude Isomux label", () => {
   const LABEL = "CLAUDE_CODE_ENTRYPOINT";
   const ARTIFACT = "CLAUDE_CODE_ARTIFACT";
@@ -1530,6 +1472,21 @@ describe("Claude Isomux label", () => {
       fake.oneShotCalls[0].env,
     ];
   }
+  // Runs `body` with the office host's base env set to `base`.
+  async function withBase(
+    base: Record<string, string>,
+    body: () => Promise<void>,
+  ): Promise<void> {
+    const { officeAgentHost, setOfficeAgentHost } =
+      await import("../agent-host.ts");
+    const host = officeAgentHost();
+    setOfficeAgentHost({ ...host, baseEnv: () => base });
+    try {
+      await body();
+    } finally {
+      setOfficeAgentHost(host);
+    }
+  }
 
   it("labels every launch and turns the Artifact tool off when the env has neither value", async () => {
     const envs: Record<string, string>[] = [
@@ -1549,34 +1506,50 @@ describe("Claude Isomux label", () => {
     }
   });
 
-  it("keeps a value the env already has", async () => {
-    // A member's own Artifact choice: kept, and the label is still added.
+  it("turns the Artifact tool off under a label the env already has, with the switch on or off", async () => {
+    // A member's or the office's own label (this office sets
+    // CLAUDE_CODE_ENTRYPOINT=isomux per member): kept, and the Artifact tool
+    // still goes off.
+    for (const on of [true, false]) {
+      const env = { KEEP_ME: "yes", [LABEL]: "isomux" };
+      const given = { ...env };
+      for (const sent of await launches(() => on, env))
+        expect(sent).toEqual({
+          KEEP_ME: "yes",
+          [LABEL]: "isomux",
+          [ARTIFACT]: "0",
+        });
+      expect(env).toEqual(given);
+    }
+  });
+
+  it("keeps a member's own Artifact choice, with the switch on or off", async () => {
     for (const sent of await launches(() => true, { [ARTIFACT]: "1" }))
       expect(sent).toEqual({ [LABEL]: "isomux", [ARTIFACT]: "1" });
-    // A member's own label: the switch adds nothing, not even the Artifact
-    // value, so that member keeps what their own label gives.
-    for (const sent of await launches(() => true, { [LABEL]: "mine" }))
-      expect(sent).toEqual({ [LABEL]: "mine" });
+    for (const sent of await launches(() => false, { [ARTIFACT]: "1" }))
+      expect(sent).toEqual({ [ARTIFACT]: "1" });
+    for (const sent of await launches(() => false, {
+      [LABEL]: "mine",
+      [ARTIFACT]: "1",
+    }))
+      expect(sent).toEqual({ [LABEL]: "mine", [ARTIFACT]: "1" });
   });
 
-  it("changes nothing while the switch is off", async () => {
-    const env = { KEEP_ME: "yes" };
-    for (const sent of await launches(() => false, env))
-      expect(sent).toEqual({ KEEP_ME: "yes" });
-    // An env-less caller still hands the SDK no env (it inherits the
-    // server's environment as before).
-    for (const sent of await launches(() => false))
-      expect(sent).toBeUndefined();
+  it("adds no label while the switch is off, and still turns the Artifact tool off", async () => {
+    const envs: Record<string, string>[] = [
+      { KEEP_ME: "yes" },
+      { KEEP_ME: "yes", [ARTIFACT]: "" },
+    ];
+    for (const env of envs)
+      for (const sent of await launches(() => false, env))
+        expect(sent).toEqual({ KEEP_ME: "yes", [ARTIFACT]: "0" });
   });
 
-  it("labels an env-less caller on the server's whole environment, and keeps the server's own label", async () => {
-    const { getAgentHost, setAgentHost } = await import("../agent-host.ts");
-    const host = getAgentHost();
-    let base: Record<string, string> = { PATH: "/srv/bin", HOME: "/srv" };
-    setAgentHost({ ...host, baseEnv: () => base });
-    try {
-      // Options.env replaces the child's environment: the label goes on a
-      // copy of the inherited one, never on its own.
+  it("puts the values on a copy of the server's whole environment for an env-less caller, with the switch on or off", async () => {
+    // Options.env replaces the child's environment: the values go on a copy
+    // of the inherited one, never on their own.
+    const base = { PATH: "/srv/bin", HOME: "/srv" };
+    await withBase(base, async () => {
       for (const sent of await launches(() => true))
         expect(sent).toEqual({
           PATH: "/srv/bin",
@@ -1584,15 +1557,24 @@ describe("Claude Isomux label", () => {
           [LABEL]: "isomux",
           [ARTIFACT]: "0",
         });
-      expect(base).toEqual({ PATH: "/srv/bin", HOME: "/srv" });
-      base = { PATH: "/srv/bin", [LABEL]: "cli" };
-      for (const sent of await launches(() => true)) {
-        expect(sent?.[LABEL]).toBe("cli");
-        expect(sent?.[ARTIFACT]).toBeUndefined();
-      }
-    } finally {
-      setAgentHost(host);
-    }
+      for (const sent of await launches(() => false))
+        expect(sent).toEqual({
+          PATH: "/srv/bin",
+          HOME: "/srv",
+          [ARTIFACT]: "0",
+        });
+    });
+    expect(base).toEqual({ PATH: "/srv/bin", HOME: "/srv" });
+    // The server's own label wins, and the Artifact tool still goes off.
+    await withBase({ PATH: "/srv/bin", [LABEL]: "cli" }, async () => {
+      for (const on of [true, false])
+        for (const sent of await launches(() => on))
+          expect(sent).toEqual({
+            PATH: "/srv/bin",
+            [LABEL]: "cli",
+            [ARTIFACT]: "0",
+          });
+    });
   });
 
   it("reads the switch at each launch, so a change reaches the next one", async () => {
@@ -1772,14 +1754,15 @@ describe("Claude cloud defaults at the SDK boundary", () => {
   }
 
   it("uses the agent host base environment when the caller has no env", async () => {
-    const { getAgentHost, setAgentHost } = await import("../agent-host.ts");
-    const previous = getAgentHost();
+    const { officeAgentHost, setOfficeAgentHost } =
+      await import("../agent-host.ts");
+    const previous = officeAgentHost();
     const env = {
       CLAUDE_CODE_USE_BEDROCK: "1",
       AWS_REGION: "us-west-2",
       RUNNER_ONLY: "kept",
     };
-    setAgentHost({ ...previous, kind: "runner", baseEnv: () => env });
+    setOfficeAgentHost({ ...previous, kind: "runner", baseEnv: () => env });
     try {
       const fake = new FakeSdkClient();
       const backend = createClaudeBackend(fake);
@@ -1804,13 +1787,14 @@ describe("Claude cloud defaults at the SDK boundary", () => {
           ...env,
           ANTHROPIC_DEFAULT_SONNET_MODEL: "us.anthropic.claude-sonnet-5-5",
           ANTHROPIC_DEFAULT_HAIKU_MODEL: "us.anthropic.claude-haiku-5-5",
+          CLAUDE_CODE_ARTIFACT: "0",
         });
       }
       expect(env).not.toHaveProperty("ANTHROPIC_DEFAULT_SONNET_MODEL");
       created.close();
       resumed.close();
     } finally {
-      setAgentHost(previous);
+      setOfficeAgentHost(previous);
     }
   });
 });
@@ -2020,25 +2004,32 @@ describe("ClaudeSession plan mode", () => {
     const conv = fake.conversations[0];
     const canUseTool = fake.createCalls[0].opts.canUseTool!;
     const kinds = streamKinds(session);
-    // EnterPlanMode: the CLI reports plan with no /plan from the member.
-    conv.emit({ type: "system", subtype: "status", permissionMode: "plan" });
-    await tick();
-    let result: Awaited<ReturnType<CanUseTool>> | null = null;
-    void canUseTool(
-      "ExitPlanMode",
-      { plan: PLAN },
-      fakeCallOpts("exit-model"),
-    ).then((r) => (result = r));
-    await tick();
-    // Settled with no member answer: nothing waits for an approval.
-    expect(result).toMatchObject({ behavior: "allow" });
-    conv.emit({
-      type: "system",
-      subtype: "status",
-      permissionMode: "bypassPermissions",
-    });
-    conv.finish();
-    expect(await kinds).toEqual(["system_text"]);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // EnterPlanMode: the CLI reports plan with no /plan from the member.
+      conv.emit({ type: "system", subtype: "status", permissionMode: "plan" });
+      await tick();
+      let result: Awaited<ReturnType<CanUseTool>> | null = null;
+      void canUseTool(
+        "ExitPlanMode",
+        { plan: PLAN },
+        fakeCallOpts("exit-model"),
+      ).then((r) => (result = r));
+      await tick();
+      // Settled with no member answer: nothing waits for an approval.
+      expect(result).toMatchObject({ behavior: "allow" });
+      conv.emit({
+        type: "system",
+        subtype: "status",
+        permissionMode: "bypassPermissions",
+      });
+      conv.finish();
+      // The bypass allow goes to the server log, not the chat.
+      expect(await kinds).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("reports the plan state the CLI announces, once per change", async () => {

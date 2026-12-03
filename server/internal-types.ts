@@ -1,5 +1,6 @@
 import type { FlushState } from "./queue-flush.ts";
 import type {
+  AgentBackendType,
   AgentInfo,
   AgentChoiceInteraction,
   BackgroundTask,
@@ -22,6 +23,7 @@ import type { SessionManager } from "./session-manager.ts";
 import type { LogPart } from "../shared/i18n/log-message.ts";
 import type { OfficeEvent } from "../shared/office-state.ts";
 import type { BillingAccount } from "./member-usage-cap.ts";
+import type { FallbackAccount } from "./provider-fallback.ts";
 import type { AutoHandoffTrigger } from "./auto-handoff.ts";
 
 // A committed context-fullness sample (design: internal-docs/
@@ -54,17 +56,42 @@ export type AutoHandoffPhase = {
   briefStarted: boolean;
 } & (
   | {
-      manual?: undefined;
+      // A full context (internal-docs/auto-handoff-design.md sections 2-6).
+      kind: "auto";
       trigger: AutoHandoffTrigger;
       // The sample that armed it, for the prompt and the member's lines.
       totalTokens: number;
       percentage: number;
     }
   | {
+      // A member's /handoff (section 7).
+      kind: "manual";
       // The member who typed /handoff, and the text after the command.
       manual: ManualHandoffRequest;
     }
+  | {
+      // A setting change that started a new conversation (section 8).
+      kind: "setting";
+      setting: SettingHandoffRequest;
+    }
 );
+
+// What a setting handoff names: the change, and the conversation the brief
+// is written from.
+export interface SettingHandoffRequest {
+  change:
+    | { kind: "engine"; from: AgentBackendType; to: AgentBackendType }
+    | { kind: "manager"; from: string | null; to: string }
+    | { kind: "folder"; from: string; to: string };
+  // The member who made the change, when known.
+  changedBy?: string;
+  // The conversation the rules and the open work are in. Two changes in a
+  // row keep the first one's source.
+  previousSessionId: string;
+  // The change cut a running turn of that conversation: its last request
+  // may be unfinished.
+  cutTurn: boolean;
+}
 
 export interface ManualHandoffRequest {
   username?: string;
@@ -90,6 +117,12 @@ export interface TurnFlags {
   // This turn wrote the OpenCode free usage limit notice, which stands in
   // for its error line.
   freeLimitNotice: boolean;
+  // An isolated member's folder was checked after this turn failed
+  // (member-folder-hint.ts): once per turn.
+  folderChecked: boolean;
+  // A usage limit stopped this turn (usage_limit_stop, any engine, with or
+  // without a reset time). A failed turn's recovery skips it.
+  limitStopped: boolean;
 }
 
 export function freshTurnFlags(): TurnFlags {
@@ -98,6 +131,8 @@ export function freshTurnFlags(): TurnFlags {
     limitStopResetsAtMs: null,
     limitStopFallback: false,
     freeLimitNotice: false,
+    folderChecked: false,
+    limitStopped: false,
   };
 }
 
@@ -273,13 +308,19 @@ export interface ManagedAgent {
   settingsNotice: SettingsNoticeArm | null;
   // Automatic handoff (internal-docs/auto-handoff-design.md). All in memory
   // and all per conversation: resetContextUsage clears them, except that
-  // newConversation sets the last two for a conversation an automatic
-  // handoff opened.
+  // newConversation sets autoHandoffOpened and autoHandoffNotice for a
+  // conversation an automatic handoff opened.
   // The running attempt, or null.
   autoHandoffPhase: AutoHandoffPhase | null;
-  // This conversation used its attempt (it failed) or paused the mode. The
+  // The loop guard paused the mode for this conversation (section 6). The
   // fullness notices fire as before once this is set.
-  autoHandoffSpent: boolean;
+  autoHandoffPaused: boolean;
+  // Brief turns of this conversation that failed in a row, temporary failures
+  // not counted. From AUTO_HANDOFF_BACKOFF_FAILURES on, each failure sets
+  // autoHandoffWait. A sample below the trigger zeroes both.
+  autoHandoffFailures: number;
+  // Completed turns above the trigger that still pass without arming.
+  autoHandoffWait: number;
   // While the brief turn runs: its text after the last tool call, its turn
   // status, and whether a usage limit stopped it. Filled by the
   // normalized-event handler.
@@ -292,8 +333,15 @@ export interface ManagedAgent {
   // above the trigger pauses the mode for this conversation (the loop guard).
   autoHandoffOpened: boolean;
   // The fresh session's one-shot notice; consumed by runAgentTurn on the
-  // never-before-send rule, like wakeNotice.
+  // never-before-send rule, like wakeNotice. A failed setting handoff puts
+  // its pointer to the previous conversation here too.
   autoHandoffNotice: string | null;
+  // The conversation a setting handoff reads, while the current conversation
+  // was opened by a setting change and ran no turn but its brief turn. A
+  // second change in that window reads the same conversation. Cleared at
+  // every conversation boundary (resetContextUsage) and when the failure
+  // pointer goes out.
+  settingHandoffSource: { sessionId: string; cutTurn: boolean } | null;
   // The running turn's flags (TurnFlags). beginTurn replaces the record, so
   // nothing in it outlives its turn. Write through managed.turnFlags, never
   // a local copy: a write to a replaced record is lost.
@@ -346,8 +394,21 @@ export interface ManagedAgent {
   // captured at its launch.
   launchedUsageKey?: string | null;
   // The key derived for the agent while it has no session, and the stored
-  // session id it was derived for.
-  idleUsageKey?: { sessionId: string | null; key: string | null };
+  // session id and fallback state (session-accounts.ts nextAccountStamp) it
+  // was derived for.
+  idleUsageKey?: {
+    sessionId: string | null;
+    stamp: string;
+    key: string | null;
+  };
+  // The account the agent's next turn runs on while it has no session
+  // (session-accounts.ts nextAccount), cached the same way: its sign-in and
+  // its idle usage key both come from it.
+  idleNextAccount?: {
+    sessionId: string | null;
+    stamp: string;
+    account: FallbackAccount | null;
+  };
   // The key `subscriptionUsage` belongs to. Undefined until first resolved.
   subscriptionKey?: string | null;
   // Monotonic sample-initiation counter plus the highest seq committed, so a
@@ -430,6 +491,10 @@ export interface ManagedAgent {
   // recovery of an errored backend. Later messages join the same durable
   // queue instead of starting a second resume against the same transcript.
   autoResumeInProgress: boolean;
+  // A turn that ended in error started the recovery of its queue
+  // (recoverQueueAfterFailedTurn). Once per failure streak: a completed turn
+  // or an incoming message that claims the recovery clears it.
+  failedTurnRecoveryUsed: boolean;
   // The queue's flush state (server/queue-flush.ts): the running flush and the
   // holds. requestFlush is the only way to start a flush. Only a flush's own
   // finally clears its run - the queue watchdog recovers a wedged flush by
@@ -612,6 +677,24 @@ export class BackendNotConfiguredError extends Error {
   }
 }
 
+// The engine has no stored conversation for the id the session resumed.
+// When that id is the agent's current session, the office drops it and
+// starts a new conversation (agent-manager recoverGoneSession); elsewhere
+// it reads as its parent class.
+// `beforeSend`: a send threw it before the engine took the message (Codex's
+// thread/resume), so no unsaved-delivery record holds the message. Otherwise
+// the turn failed after the engine took it (agent-manager turn_completed).
+export class StoredSessionNotFoundError extends BackendNotConfiguredError {
+  readonly sessionId: string;
+  readonly beforeSend: boolean;
+  constructor(message: string, sessionId: string, beforeSend: boolean) {
+    super(message);
+    this.name = "StoredSessionNotFoundError";
+    this.sessionId = sessionId;
+    this.beforeSend = beforeSend;
+  }
+}
+
 // Thrown before a send when the agent's engine is known to be signed out, so
 // the message never reaches the provider. The catch sites show the sign-in
 // notice and card instead of `message`.
@@ -623,9 +706,10 @@ export class BackendSignedOutError extends BackendNotConfiguredError {
 }
 
 /**
- * A turn failed after its backend sent auth_needed. The turn's error line and
- * the sign-in card are already in the chat, so the caller that owns the turn
- * keeps the desk waiting and writes nothing. Keeps the backend's message.
+ * A turn failed after its backend sent auth_needed. The sign-in card (and the
+ * error line, when Isomux wrote the error) is already in the chat, so the
+ * caller that owns the turn keeps the desk waiting and writes nothing. Keeps
+ * the backend's message.
  */
 export class AuthNeededError extends Error {
   constructor(message: string) {
@@ -642,6 +726,16 @@ export class ProviderCapacityError extends Error {
   }
 }
 
+/** A Codex turn stopped because the provider sent no answer
+ * (CODEX_TURN_SILENCE_MS). A subclass, so every capacity check treats it the
+ * same: the session stays usable and the queue is delivered next. */
+export class ProviderNoAnswerError extends ProviderCapacityError {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProviderNoAnswerError";
+  }
+}
+
 // True while the agent is part-way through a two-step pending flow (the
 // previous turn ended asking for a permission decision / resume pick / model
 // pick / effort pick). The next user message gets interpreted as the pick, so
@@ -655,6 +749,17 @@ export function inMultiStepFlow(managed: ManagedAgent): boolean {
     managed.pendingModelPick ||
     managed.pendingEffortPick ||
     managed.pendingInteraction?.kind === "cronjob"
+  );
+}
+
+// Whether the agent waits for a member's answer (a picker, a multi-step flow
+// or a permission prompt). A sender that must not answer it is refused while
+// it is open (409 awaits_member_answer).
+export function awaitsMemberAnswer(managed: ManagedAgent): boolean {
+  return (
+    inMultiStepFlow(managed) ||
+    !!managed.pendingInteraction ||
+    managed.queuedPermissions.length > 0
   );
 }
 
@@ -713,14 +818,12 @@ export type AbortResult =
 //     in a multi-step flow).
 //   rate_limited - too many interruptions of this receiver in the recent
 //     window; letting them through would keep it from ever finishing a turn.
-//   auto_handoff - an automatic handoff is under way; the message waits for
-//     the fresh session.
+//   auto_handoff - an automatic handoff, or the handoff of a setting change
+//     (auto-handoff-design.md section 8), is under way; the message waits
+//     for the fresh session.
 //   handoff - a member's /handoff is under way; the same.
 export type SteerDeclineReason =
-  | "multi_step_flow"
-  | "rate_limited"
-  | "auto_handoff"
-  | "handoff";
+  "multi_step_flow" | "rate_limited" | "auto_handoff" | "handoff";
 
 // Result of enqueueMessage. `status` is the HTTP status the WS/HTTP layer
 // should forward for the failure case. `steered` / `steerDeclined` are present
@@ -760,8 +863,7 @@ export type UserSendAcceptance =
 // A cron run-message outcome (task 44872c41). `deduped`: a resend whose
 // clientMessageId matched an accepted attempt; nothing was sent again.
 export type RunSendResult =
-  | { ok: true; deduped?: boolean }
-  | Extract<UserSendAcceptance, { ok: false }>;
+  { ok: true; deduped?: boolean } | Extract<UserSendAcceptance, { ok: false }>;
 
 // ManagedAgent.unsavedDelivery. `sessionId` is the engine's id of the session
 // that accepted the items, null while that session had not reported one.

@@ -14,15 +14,20 @@ import { basename, dirname, join } from "path";
 import { randomUUID } from "crypto";
 import { errMessage } from "../../../shared/errors.ts";
 import { STATE_ROOT } from "../../config.ts";
-import { inAgentSpace } from "../../agent-host.ts";
+import {
+  inAgentSpace,
+  officeAgentHost,
+  type AgentHost,
+} from "../../agent-host.ts";
+import { memberCodexHookPath } from "../../member-runtime.ts";
+import { memberShareOf, reinstallMemberRuntime } from "../../member-hosts.ts";
 import { SHARE_ROOT, SPLIT_CONFIG } from "../../split/roots.ts";
 import { chmodShare } from "../../split/share-mode.ts";
 import {
   buildCodexSafetyHook,
   hashCodexSafetyHookSources,
 } from "./safety-hook-build.ts";
-import { SAFETY_WARNING } from "./safety-hook.ts";
-import { getCodexPinnedVersion } from "./native-bin.ts";
+import { getCodexPinnedVersion } from "../../engine-binaries.ts";
 
 // The installed hook. In split mode it is in the share, where the agent user
 // can run it and cannot change it (design section 3.1.1); the golden copy
@@ -38,21 +43,35 @@ const GOLDEN_HOOK_PATH = join(
   "bin/.isomux-codex-safety-hook.golden",
 );
 const TRUST_SENTINEL = "# isomux-managed-codex-safety-hook";
+// No Codex App Server starts without the hook: an office agent's, an
+// isolated member's (internal-docs/member-os-user-design.md, slice 2d-i) or
+// an office client's (the sign-in card, usage, the model list).
+export const HOOK_SETUP_REFUSAL =
+  "Codex not started: Isomux could not set up its safety check for this agent. Tell the office owner.";
 const HOOK_REFUSAL =
   "Codex not started: the installed safety hook differs from this checkout's source, and only the office server installs it.";
-export const CODEX_HOOK_TRUST_HASH_PROVEN_VERSION = "0.166.0";
+export const CODEX_HOOK_TRUST_HASH_PROVEN_VERSION = "0.170.0";
 
 export interface CodexSafetyHookIdentity {
   sourcePath: string;
   displayOrder: number;
 }
 
-export interface CodexSafetyPreflightResult {
-  warning: string | null;
+// The hook is configured, or Codex must not start: `refusal` is the error
+// the start throws.
+export type CodexSafetyPreflightResult =
+  | { hookIdentity: CodexSafetyHookIdentity; refusal?: undefined }
+  | { hookIdentity: null; refusal: string };
+
+// What the hook configuration in agent space sends back. It does not
+// decide: its caller refuses on a null identity.
+export interface CodexHookConfigResult {
   hookIdentity: CodexSafetyHookIdentity | null;
-  // Set when this process may not start Codex: the live hook does not match
-  // this checkout and only the office server may write it.
-  refusal?: string;
+}
+
+function refuseSetup(why: string): CodexSafetyPreflightResult {
+  console.error(`[codex safety] ${why}; ${HOOK_SETUP_REFUSAL}`);
+  return { hookIdentity: null, refusal: HOOK_SETUP_REFUSAL };
 }
 
 interface PreparedArtifact {
@@ -405,7 +424,7 @@ function rewriteTrustBlocks(
 ): string {
   const lines = text.split("\n");
   const kept: string[] = [];
-  for (let index = 0; index < lines.length; ) {
+  for (let index = 0; index < lines.length;) {
     const owned = ownedKeyPatterns.some((pattern) =>
       pattern.test(lines[index]),
     );
@@ -530,8 +549,7 @@ function verifyConfiguration(
     readFileSync(join(codexHome, "config.toml"), "utf8"),
   ) as Record<string, unknown>;
   const state = (config.hooks as Record<string, unknown> | undefined)?.state as
-    | Record<string, { enabled?: unknown; trusted_hash?: unknown }>
-    | undefined;
+    Record<string, { enabled?: unknown; trusted_hash?: unknown }> | undefined;
   const trust = state?.[trustKey(hooksPath, matcherIndex)];
   if (trust?.enabled !== true || trust.trusted_hash !== trustedHash) {
     throw new Error("post-write trust verification failed");
@@ -557,8 +575,8 @@ async function repairInstalledArtifact(
   if (SPLIT_CONFIG)
     chmodShare(dirname(CODEX_SAFETY_HOOK_PATH), INSTALLED_DIR_MODE);
   // Unique per call: two repairs in one process within the same millisecond
-  // must not share a temporary file, or the second one fails and its tool
-  // call runs without the safety check.
+  // must not share a temporary file, or the second one fails and its Codex
+  // does not start.
   const temporary = `${CODEX_SAFETY_HOOK_PATH}.new-${process.pid}-${randomUUID()}`;
   try {
     await Bun.write(temporary, Bun.file(artifact.path));
@@ -570,20 +588,19 @@ async function repairInstalledArtifact(
 }
 
 // The hooks.json and config.toml merge in CODEX_HOME, which is agent space:
-// in split mode the agent user runs it (server/agent-runner/entries).
+// in split mode the agent user runs it (server/agent-runner/entries). Its
+// logs name only the failure: the caller refuses the start.
 export function configureCodexHooks(
   codexHome: string,
   hookPath: string,
   trustedHash: string,
-): CodexSafetyPreflightResult {
+): CodexHookConfigResult {
   let merged: ReturnType<typeof mergeHooksFile>;
   try {
     merged = mergeHooksFile(codexHome, hookPath);
   } catch (err) {
-    console.error(
-      `[codex safety] hooks.json merge failed: ${errMessage(err)}; ${SAFETY_WARNING}`,
-    );
-    return { warning: SAFETY_WARNING, hookIdentity: null };
+    console.error(`[codex safety] hooks.json merge failed: ${errMessage(err)}`);
+    return { hookIdentity: null };
   }
   try {
     mergeTrustConfig(
@@ -596,13 +613,12 @@ export function configureCodexHooks(
     );
   } catch (err) {
     console.error(
-      `[codex safety] config.toml write failed: ${errMessage(err)}; ${SAFETY_WARNING}`,
+      `[codex safety] config.toml write failed: ${errMessage(err)}`,
     );
-    return { warning: SAFETY_WARNING, hookIdentity: null };
+    return { hookIdentity: null };
   }
   try {
     return {
-      warning: null,
       hookIdentity: verifyConfiguration(
         codexHome,
         hookPath,
@@ -613,9 +629,9 @@ export function configureCodexHooks(
     };
   } catch (err) {
     console.error(
-      `[codex safety] hook configuration verification failed: ${errMessage(err)}; ${SAFETY_WARNING}`,
+      `[codex safety] hook configuration verification failed: ${errMessage(err)}`,
     );
-    return { warning: SAFETY_WARNING, hookIdentity: null };
+    return { hookIdentity: null };
   }
 }
 
@@ -631,27 +647,157 @@ async function configureInAgentSpace(
       () => configureCodexHooks(codexHome, CODEX_SAFETY_HOOK_PATH, trustedHash),
     );
   } catch (err) {
-    console.error(
-      `[codex safety] hook configuration failed: ${errMessage(err)}; ${SAFETY_WARNING}`,
-    );
-    return { warning: SAFETY_WARNING, hookIdentity: null };
+    return refuseSetup(`hook configuration failed: ${errMessage(err)}`);
   }
-  // Agent-space data: accept only a complete identity.
+  const hookIdentity = completeIdentity(result);
+  if (hookIdentity) return { hookIdentity };
+  return refuseSetup("the hook configuration returned no identity");
+}
+
+// Agent-space data: accept only a complete identity.
+function completeIdentity(result: unknown): CodexSafetyHookIdentity | null {
   const identity = (result as { hookIdentity?: unknown } | null)
     ?.hookIdentity as Partial<CodexSafetyHookIdentity> | null | undefined;
-  if (
-    identity &&
+  return identity &&
     typeof identity.sourcePath === "string" &&
     Number.isInteger(identity.displayOrder)
-  )
-    return {
-      warning: null,
-      hookIdentity: {
+    ? {
         sourcePath: identity.sourcePath,
         displayOrder: identity.displayOrder as number,
+      }
+    : null;
+}
+
+// The prepared hook artifact (its golden copy and sha256), which a member
+// runtime carries (member-runtime.ts).
+export async function codexHookArtifact(): Promise<{
+  path: string;
+  sha256: string;
+}> {
+  const artifact = await preparedArtifact();
+  return { path: artifact.path, sha256: artifact.sha256 };
+}
+
+// What the member preflight reaches; tests replace it.
+export interface MemberHookDeps {
+  artifact(): Promise<{ sha256: string }>;
+  // The member's share, or null when they have no OS user.
+  shareOf(userId: string): string | null;
+  // The sha256 of the hook file in the share; rejects when it is missing.
+  installedHash(path: string): Promise<string>;
+  reinstall(userId: string): Promise<void>;
+  // A runner entry on the member's host (agent-host.ts inAgentSpace).
+  runEntry(name: string, input: unknown, host: AgentHost): Promise<unknown>;
+}
+
+const DEFAULT_MEMBER_HOOK_DEPS: MemberHookDeps = {
+  artifact: codexHookArtifact,
+  shareOf: memberShareOf,
+  installedHash: sha256File,
+  reinstall: reinstallMemberRuntime,
+  runEntry: (name, input, host) =>
+    inAgentSpace(
+      name,
+      input,
+      () => {
+        throw new Error("a member's hook entry runs only in their runner");
       },
-    };
-  return { warning: SAFETY_WARNING, hookIdentity: null };
+      host,
+    ),
+};
+let memberHookDeps = DEFAULT_MEMBER_HOOK_DEPS;
+
+// Tests: replace some of the member preflight's dependencies; null restores
+// the defaults and forgets the trust hashes.
+export function setMemberHookDeps(over: Partial<MemberHookDeps> | null): void {
+  memberHookDeps = over
+    ? { ...DEFAULT_MEMBER_HOOK_DEPS, ...over }
+    : DEFAULT_MEMBER_HOOK_DEPS;
+  memberTrust.clear();
+}
+
+// Codex's trust hash names the hook's command path, so each member's is
+// measured by their own runner, once per path.
+const memberTrust = new Map<string, Promise<string>>();
+
+function memberTrustedHash(hookPath: string, host: AgentHost): Promise<string> {
+  let measured = memberTrust.get(hookPath);
+  if (!measured) {
+    measured = memberHookDeps
+      .runEntry("codex-trust-hash", { commandPath: hookPath }, host)
+      .then((hash) => {
+        if (typeof hash !== "string" || !hash.startsWith("sha256:"))
+          throw new Error("the Codex hook trust measurement returned no hash");
+        return hash;
+      });
+    const kept = measured;
+    kept.catch(() => {
+      if (memberTrust.get(hookPath) === kept) memberTrust.delete(hookPath);
+    });
+    memberTrust.set(hookPath, kept);
+  }
+  return measured;
+}
+
+// The preflight for an isolated member's Codex: the hook in their runtime
+// (member-runtime.ts), configured in their CODEX_HOME by their runner. Every
+// failure refuses: their Codex never runs without the hook. A hook file
+// that is missing or has other bytes than the artifact gets one reinstall
+// of the runtime first.
+async function memberCodexSafetyHook(
+  codexHome: string,
+  host: AgentHost,
+): Promise<CodexSafetyPreflightResult> {
+  const d = memberHookDeps;
+  const member = host.member!;
+  const refuse = (why: string) => refuseSetup(`${member}: ${why}`);
+  try {
+    let artifact: { sha256: string };
+    try {
+      artifact = await d.artifact();
+    } catch (err) {
+      return refuse(`artifact unavailable: ${errMessage(err)}`);
+    }
+    const share = d.shareOf(member);
+    if (!share) return refuse("the member has no share");
+    const hookPath = memberCodexHookPath(share);
+    const installed = () => d.installedHash(hookPath).catch(() => null);
+    let hash = await installed();
+    if (hash !== artifact.sha256) {
+      try {
+        await d.reinstall(member);
+      } catch (err) {
+        return refuse(`runtime reinstall failed: ${errMessage(err)}`);
+      }
+      hash = await installed();
+      if (hash === null) return refuse(`no hook at ${hookPath}`);
+      if (hash !== artifact.sha256)
+        return refuse(
+          `hook content mismatch: expected ${artifact.sha256}, received ${hash}`,
+        );
+    }
+    let trustedHash: string;
+    try {
+      trustedHash = await memberTrustedHash(hookPath, host);
+    } catch (err) {
+      return refuse(`trust measurement failed: ${errMessage(err)}`);
+    }
+    let result: unknown;
+    try {
+      result = await d.runEntry(
+        "codex-hook-config",
+        { codexHome, hookPath, trustedHash },
+        host,
+      );
+    } catch (err) {
+      return refuse(`hook configuration failed: ${errMessage(err)}`);
+    }
+    const hookIdentity = completeIdentity(result);
+    if (!hookIdentity) return refuse("the runner sent an incomplete identity");
+    return { hookIdentity };
+  } catch (err) {
+    return refuse(`unexpected preflight failure: ${errMessage(err)}`);
+  }
 }
 
 // Read only: why the live hook does not match this checkout's source, or
@@ -690,31 +836,30 @@ async function compareLiveHook(
     const mismatch = await liveHookMismatch();
     if (mismatch) {
       console.error(`[codex safety] ${mismatch}; ${HOOK_REFUSAL}`);
-      return { warning: null, hookIdentity: null, refusal: HOOK_REFUSAL };
+      return { hookIdentity: null, refusal: HOOK_REFUSAL };
     }
     trustedHash = await measuredTrustedHash();
   } catch (err) {
-    console.error(
-      `[codex safety] artifact unavailable: ${errMessage(err)}; ${SAFETY_WARNING}`,
-    );
-    return { warning: SAFETY_WARNING, hookIdentity: null };
+    return refuseSetup(`artifact unavailable: ${errMessage(err)}`);
   }
   return configureInAgentSpace(codexHome, trustedHash);
 }
 
+// `host`: the host the Codex App Server starts on. An isolated member's
+// takes memberCodexSafetyHook. Every failure refuses: Codex never runs
+// without the hook.
 export async function ensureCodexSafetyHook(
   codexHome: string,
+  host: AgentHost = officeAgentHost(),
 ): Promise<CodexSafetyPreflightResult> {
+  if (host.member !== undefined) return memberCodexSafetyHook(codexHome, host);
   try {
     if (!hookWriter) return await compareLiveHook(codexHome);
     let artifact: PreparedArtifact;
     try {
       artifact = await preparedArtifact();
     } catch (err) {
-      console.error(
-        `[codex safety] artifact unavailable: ${errMessage(err)}; ${SAFETY_WARNING}`,
-      );
-      return { warning: SAFETY_WARNING, hookIdentity: null };
+      return refuseSetup(`artifact unavailable: ${errMessage(err)}`);
     }
 
     let installedHash: string | null = null;
@@ -729,10 +874,7 @@ export async function ensureCodexSafetyHook(
       try {
         await repairInstalledArtifact(artifact);
       } catch (err) {
-        console.error(
-          `[codex safety] repair write failed: ${errMessage(err)}; ${SAFETY_WARNING}`,
-        );
-        return { warning: SAFETY_WARNING, hookIdentity: null };
+        return refuseSetup(`repair write failed: ${errMessage(err)}`);
       }
     }
     try {
@@ -747,18 +889,14 @@ export async function ensureCodexSafetyHook(
       }
       chmodSync(CODEX_SAFETY_HOOK_PATH, INSTALLED_HOOK_MODE);
     } catch (err) {
-      console.error(
-        `[codex safety] installed artifact verification failed: ${errMessage(err)}; ${SAFETY_WARNING}`,
+      return refuseSetup(
+        `installed artifact verification failed: ${errMessage(err)}`,
       );
-      return { warning: SAFETY_WARNING, hookIdentity: null };
     }
 
     return await configureInAgentSpace(codexHome, artifact.trustedHash);
   } catch (err) {
-    console.error(
-      `[codex safety] unexpected preflight failure: ${errMessage(err)}; ${SAFETY_WARNING}`,
-    );
-    return { warning: SAFETY_WARNING, hookIdentity: null };
+    return refuseSetup(`unexpected preflight failure: ${errMessage(err)}`);
   }
 }
 

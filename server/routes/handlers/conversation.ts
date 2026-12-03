@@ -51,6 +51,7 @@ import type {
   ResumeReq,
   NewConversationReq,
   HandoffReq,
+  RunCommandReq,
 } from "../../../shared/contract-shapes.ts";
 import type {
   SendNowResult,
@@ -114,6 +115,25 @@ export type HandoffResult =
       detail?: Record<string, unknown>;
     };
 
+// Who calls POST /api/agents/:id/command, from the token. The dependency
+// turns an agent id into the queue's agent sender (name and room from the
+// server, never the body).
+export type CommandCaller =
+  | { kind: "user"; username?: string; device?: string }
+  | { kind: "agent"; agentId: string };
+
+// The runCommand outcome (command-handlers RunCommandResult).
+export type RunCommandOutcome =
+  | { ok: true; ran: true }
+  | { ok: true; queued: true; messageId: string }
+  | {
+      ok: false;
+      status: 404 | 409 | 422 | 429 | 500;
+      code: string;
+      message: string;
+      detail?: Record<string, unknown>;
+    };
+
 export interface ConversationDeps {
   resolveAppContext(
     identity: Identity,
@@ -140,7 +160,13 @@ export interface ConversationDeps {
     clientMessageId: string | undefined,
     // The sender's limits: a command needs the area of its HTTP twin.
     limits: ApiTokenLimits | undefined,
+    // The text must not answer a pending prompt (promptAnswerRefused).
+    refusePromptAnswer: boolean,
   ): Promise<UserSendAcceptance>;
+  // Whether the sender's text must not answer the agent's pending prompt:
+  // a member with their own OS user writing to an agent that is not theirs
+  // (server/identity/member-reach.ts).
+  promptAnswerRefused(identity: Identity, agentId: string): boolean;
   // A member's own session had a message accepted for the agent: the agent
   // moves to the front of that member's Recent list (task 5dac6b9b).
   noteRecentAgent?(userId: string, agentId: string): void;
@@ -243,6 +269,13 @@ export interface ConversationDeps {
   // fire-and-forget) so the brief's transactional enqueue failure surfaces as a
   // real HTTP error rather than a false success.
   handoff(agentId: string, text: string): Promise<HandoffResult>;
+  // Run "/<name> args" on the agent for `caller`: a skill or an engine
+  // command, never an Isomux command.
+  runCommand(
+    agentId: string,
+    text: string,
+    caller: CommandCaller,
+  ): Promise<RunCommandOutcome>;
   resume(agentId: string, sessionId: string): void;
   listSessions(agentId: string): {
     sessions: SessionInfo[];
@@ -590,7 +623,10 @@ export function conversationHandlers(
           // An outside model's message, or a replies-only token's, never
           // answers a pending prompt.
           {
-            refusePromptAnswer: ctx.via === "mcp" || repliesOnly,
+            refusePromptAnswer:
+              ctx.via === "mcp" ||
+              repliesOnly ||
+              deps.promptAnswerRefused(ctx.identity, ctx.params.id),
             limits: ctx.identity.apiTokenLimits,
             attachments: b.attachments,
           },
@@ -635,6 +671,7 @@ export function conversationHandlers(
         b.sendNow === true,
         b.clientMessageId,
         ctx.identity.apiTokenLimits,
+        deps.promptAnswerRefused(ctx.identity, ctx.params.id),
       );
       if (!r.ok) return refusal(ctx.identity, r);
       // Only a member's own session counts for Recent: not their agents,
@@ -760,6 +797,42 @@ export function conversationHandlers(
       const r = await deps.handoff(ctx.params.id, b.text);
       if (!r.ok) return fail(r.status, r.code, r.message, r.detail);
       return ok({ ok: true });
+    },
+
+    // Run a skill or an engine command on the agent. The guard
+    // (conversationReset) decided who may; the token decides who the sender
+    // is, never the body.
+    "agents.runCommand": async (ctx) => {
+      const b = (ctx.body ?? {}) as Partial<RunCommandReq>;
+      if (typeof b.text !== "string" || !/^\/\S/.test(b.text)) {
+        return fail(422, "invalid_text", "text must start with /<name>");
+      }
+      let caller: CommandCaller;
+      if (ctx.identity.scope === "agent") {
+        caller = { kind: "agent", agentId: ctx.identity.agentId ?? "" };
+      } else {
+        const username = deps.attributionFor(ctx.identity).username;
+        caller =
+          ctx.identity.scope === "api"
+            ? {
+                kind: "user",
+                username,
+                device: formatApiTokenDevice(
+                  ctx.identity.apiTokenName ?? "unknown",
+                  ctx.identity.apiTokenId ??
+                    "reply unavailable: missing token id",
+                  false,
+                ),
+              }
+            : { kind: "user", username };
+      }
+      const r = await deps.runCommand(ctx.params.id, b.text, caller);
+      if (!r.ok) return fail(r.status, r.code, r.message, r.detail);
+      return ok(
+        "queued" in r
+          ? { queued: true, messageId: r.messageId }
+          : { ran: true },
+      );
     },
 
     "agents.resume": (ctx) => {

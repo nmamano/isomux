@@ -7,6 +7,7 @@
 // installed office's own window cannot install either: it sends the member to
 // a browser (Nil, 2026-10-30).
 
+import { iosBrowser, type IosBrowser } from "../shared/in-app-view.ts";
 import { isIos, readPushEnv, type PushEnv } from "./push-subscription.ts";
 import { isTouchPrimary } from "./touch-primary.ts";
 
@@ -22,10 +23,22 @@ export interface InstallEnv {
   promptSupported: boolean;
   // A phone or tablet (isHandheld).
   handheld: boolean;
+  // The iOS browser this page runs in (iosBrowser); null off iOS and in a
+  // Home Screen window, whose user agent names no browser.
+  iosBrowser: IosBrowser | null;
+}
+
+// The browsers that get Add to Home Screen steps.
+export type StepsBrowser = Exclude<IosBrowser, "in-app">;
+
+// The steps to show here: an unknown or in-app browser gets the generic ones.
+export function stepsBrowser(env: InstallEnv): StepsBrowser {
+  const browser = env.iosBrowser;
+  return browser === null || browser === "in-app" ? "other" : browser;
 }
 
 // "browser": open the page in a browser, which installs it with one of the
-// other two.
+// other two (from an installed window, or from another app's browser).
 export type InstallMode = "prompt" | "ios-steps" | "browser" | null;
 
 // The Chromium event; not in the DOM typings.
@@ -42,13 +55,17 @@ export function readInstallEnv(): InstallEnv {
       standalone: false,
       promptSupported: false,
       handheld: false,
+      iosBrowser: null,
     };
   const env = readPushEnv();
+  const ios = isIos(env);
   return {
-    ios: isIos(env),
+    ios,
     standalone: env.standalone,
     promptSupported: "onbeforeinstallprompt" in window,
     handheld: isHandheld(env, isTouchPrimary()),
+    // The Home Screen window's user agent names no browser.
+    iosBrowser: ios && !env.standalone ? iosBrowser(env.userAgent) : null,
   };
 }
 
@@ -69,7 +86,8 @@ export function installMode(
   officeWindow = false,
 ): InstallMode {
   if (env.standalone) return officeWindow ? "browser" : null;
-  if (env.ios) return "ios-steps";
+  // Another app's browser has no Add to Home Screen.
+  if (env.ios) return env.iosBrowser === "in-app" ? "browser" : "ios-steps";
   return env.promptSupported && held ? "prompt" : null;
 }
 

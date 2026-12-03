@@ -101,6 +101,8 @@ const NAV_ORDER = [
   "access-and-invites",
   "llm-providers",
   "browser-use",
+  "computer-use",
+  "isolation-model",
   "security-audit",
   "data-retention",
 ];

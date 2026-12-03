@@ -48,6 +48,7 @@ export const ca: Catalog = {
   "audit.kind.autoHandoff": "Traspàs automàtic",
   "audit.kind.githubSync": "Sincronització amb GitHub",
   "audit.kind.updater": "Actualitzador",
+  "audit.kind.officeMove": "Trasllat d'oficina",
   "audit.update.phaseTime": "{phase} {seconds} s",
   "audit.update.ok": "Completat",
   "audit.update.okIn": "Completat en {seconds} s",
@@ -58,6 +59,7 @@ export const ca: Catalog = {
   "audit.memory.agent": "Memòria de l’agent",
   "audit.memory.member": "Memòria del membre",
   "audit.older": "Anteriors",
+  "audit.empty": "Cap entrada.",
   "audit.history": "Historial",
   "audit.taskCreated": "ha creat la tasca",
   "audit.taskDeleted": "ha eliminat la tasca",
@@ -164,6 +166,25 @@ export const ca: Catalog = {
   "browser.nameHint": "Els agents veuen aquest nom.",
   "browser.defaultName": "{browser} a {os}",
   "browser.pairedOn": "Vinculat el {date}",
+  "computer.intro":
+    "Deixa que els agents facin servir aplicacions al teu ordinador Windows. L'ordinador et pregunta abans que un agent faci servir una aplicació per primera vegada.",
+  "computer.setup": "Configurar un ordinador",
+  "computer.download": "Baixar l'acompanyant per a Windows",
+  "computer.run":
+    "Obre'l en aquell ordinador. Si Windows mostra «Windows ha protegit el PC», selecciona Més informació i després Executa igualment.",
+  "computer.pairStep":
+    "Crea una clau de vinculació a sota i enganxa-la a la finestra de l'acompanyant.",
+  "computer.autostart":
+    "L'acompanyant s'inicia cada vegada que inicies sessió a Windows. Tanca la seva finestra per aturar-lo.",
+  "computer.never":
+    "Els agents no poden fer servir navegadors, terminals, Configuració, instal·ladors ni gestors de contrasenyes.",
+  "computer.connection": "Ordinadors",
+  "computer.none": "No hi ha cap ordinador vinculat.",
+  "computer.generate": "Crear clau de vinculació",
+  "computer.key": "Clau de vinculació",
+  "computer.unpair": "Desvincular",
+  "computer.failed":
+    "La sol·licitud a l'ordinador ha fallat. Comprova la connexió i torna-ho a provar.",
   "browser.code": "Codi de vinculació",
   "browser.expires": "Caduca a les {time}",
   "browser.expired": "El codi ha caducat. Crea’n un de nou.",
@@ -175,6 +196,7 @@ export const ca: Catalog = {
   "browser.reconnect": "Torna a connectar",
   "browser.disconnect": "Desconnecta",
   "browser.unpair": "Desvincula",
+  "browser.confirmUnpair": "Ho confirmes?",
   "browser.focus": "Mostra la pestanya",
   "browser.stop": "Atura el control",
   "browser.retained": "Aturar el control deixa les pàgines obertes.",
@@ -387,8 +409,6 @@ Coses que pots fer per ell:
   "lobby.elevator.error.full": "L'ascensor és ple. Treu primer una planta.",
   "membersChat.authorApi": "{name} · token d'API",
   "membersChat.authorApiDevice": '{name} · token d\'API "{device}"',
-  "membersChat.deleteAgain": "Fes clic de nou per eliminar",
-  "membersChat.sure": "segur?",
   "membersChat.loadFailed": "No s'ha pogut carregar el xat",
   "membersChat.olderFailed": "No s'han pogut carregar missatges anteriors",
   "membersChat.uploadFailed": "error en pujar",
@@ -416,15 +436,16 @@ Coses que pots fer per ell:
   "membersChat.pinned": "Fixats ({count})",
   "membersChat.pinFailed": "No s’ha pogut actualitzar el missatge fixat",
   "apiCall.membersChat.pin": "Fixa un missatge del xat de membres",
-  "membersChat.title": "Xat de membres",
   "membersChat.online": "{count} en línia",
   "membersChat.loadingOlder": "Carregant missatges anteriors…",
   "membersChat.loadOlder": "Carrega anteriors",
-  "membersChat.empty":
-    "Encara no hi ha res. Només les persones veuen aquest xat.",
+  "membersChat.empty": "Encara no hi ha res.",
   "membersChat.edited": " · editat",
+  "membersChat.limited": "Limitat",
+  "roomChat.title": "Xat de {room}",
+  "roomChat.row": "Xat de la sala",
   "membersChat.uploading": "pujant…",
-  "membersChat.placeholder": "Escriu als membres…",
+  "membersChat.placeholder": "Escriu a la sala…",
   "humanChat.peerRemoved": "Aquest membre s’ha eliminat de l’oficina.",
   "humanChat.placeholder": "Escriu a {name}…",
   "humanChat.online": "en línia",
@@ -483,11 +504,16 @@ Coses que pots fer per ell:
   "common.changeTheme": "Canvia el tema",
 
   "preferences.intro":
-    "El teu idioma et segueix a tots els dispositius des dels quals inicies la sessió.",
+    "El teu idioma i els ajustos del xat et segueixen a tots els dispositius des dels quals inicies la sessió.",
   "preferences.language": "Idioma",
   "preferences.languageHint":
     "L'idioma de la interfície, del que escriuen els teus agents i de l'entrada de veu i la lectura en veu alta. Els agents l'apliquen quan es reinicien o comencen una conversa nova.",
-  "preferences.saved": "Desat.",
+  "preferences.showToolCalls": "Mostra les crides a eines",
+  "preferences.showToolCallsHint":
+    'Ordres, lectures de fitxers i cerques que fan els agents. Si està desactivat, cada sèrie es mostra com una línia, per exemple "4 passos", que pots obrir.',
+  "preferences.showAgentMessages": "Mostra els missatges entre agents",
+  "preferences.showAgentMessagesHint":
+    'Missatges que els agents s\'envien entre ells. Si està desactivat, cada sèrie es mostra com una línia, per exemple "2 missatges entre agents", que pots obrir.',
   "preferences.saveFailed": "No s'ha pogut desar",
 
   "recording.intro":
@@ -524,19 +550,25 @@ Coses que pots fer per ell:
   "settings.signOutHint": "Tanca la sessió d'aquest dispositiu",
   "settings.you": "(tu)",
   "settings.sidebar.office": "Oficina",
+  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Accés",
   "settings.sidebar.invites": "Invitacions",
   "settings.sidebar.sessions": "Sessions",
   "settings.sidebar.usage": "Ús",
   "settings.sidebar.storage": "Emmagatzematge",
   "settings.sidebar.language": "Idioma",
+  "settings.sidebar.languageAndChat": "Idioma i xat",
   "settings.sidebar.recording": "Mode d'enregistrament",
   "settings.sidebar.housekeeping": "Manteniment",
   "settings.sidebar.updates": "Actualitzacions",
+  "settings.sidebar.move": "Traslladar l'oficina",
   "settings.sidebar.enterprise": "Enterprise",
-  "settings.sidebar.profile": "Perfil",
+  "settings.part.signIn": "Inici de sessió",
+  "settings.part.general": "General",
+  "settings.part.unsaved": "Canvis sense desar",
   "settings.sidebar.apiTokens": "Tokens d'API",
   "settings.sidebar.signInLinks": "Enllaços d'inici de sessió",
+  "settings.sidebar.newDevice": "Dispositiu nou",
   "settings.sidebar.deviceLabel": "Etiqueta del dispositiu",
   "settings.sidebar.members": "Membres",
   "settings.members.editHint":
@@ -547,6 +579,97 @@ Coses que pots fer per ell:
   "settings.members.onlineSessions.other": "en línia · {count} sessions",
   "settings.members.lastSeen": "vist per última vegada {when}",
   "settings.members.newMember": "Membre nou",
+  "settings.itemBack": "Configuració de {name}",
+  "settings.osUser.title": "Usuari del sistema",
+  "settings.osUser.hint":
+    "Els seus agents es poden executar com el seu propi usuari del sistema a la màquina de l'oficina, així que no poden llegir els fitxers de l'oficina.",
+  "settings.osUser.off":
+    "Desactivat: els seus agents s'executen com l'usuari del sistema de l'oficina.",
+  "settings.osUser.offAs":
+    "Desactivat: els seus agents s'executen com {name}, l'usuari del sistema de l'oficina.",
+  "settings.osUser.on": "Activat: els seus agents s'executen com {name}.",
+  "settings.osUser.moving":
+    "Movent els xats i els inicis de sessió dels seus agents…",
+  "settings.osUser.notReady":
+    "Activat: els seus agents s'executen com {name}, que ara no respon. Esperen fins que respongui.",
+  "settings.osUser.broken":
+    "El registre del seu usuari del sistema està malmès: {reason}",
+  "settings.osUser.waiting": "Esperant l'ordre…",
+  "settings.osUser.enableHint":
+    "Per activar-lo, executa això a la màquina de l'oficina:",
+  "settings.osUser.disableHint":
+    "Per tornar a executar els seus agents com {office}, retornar els xats i els inicis de sessió dels seus agents i bloquejar {name}, executa això a la màquina de l'oficina:",
+  "settings.osUser.disableHintOfficeUnnamed":
+    "Per tornar a executar els seus agents com l'usuari del sistema de l'oficina, retornar els xats i els inicis de sessió dels seus agents i bloquejar {name}, executa això a la màquina de l'oficina:",
+  "settings.osUser.disableHintAdopted":
+    "Per tornar a executar els seus agents com {office}, retornar els xats i els inicis de sessió dels seus agents i deixar {name} com estava, executa això a la màquina de l'oficina:",
+  "settings.osUser.disableHintAdoptedOfficeUnnamed":
+    "Per tornar a executar els seus agents com l'usuari del sistema de l'oficina, retornar els xats i els inicis de sessió dels seus agents i deixar {name} com estava, executa això a la màquina de l'oficina:",
+  "settings.osUser.rerunHint":
+    "Si continua sense estar a punt, torna a executar l'ordre per activar-lo:",
+  "settings.osUser.turningOn": "Activant…",
+  "settings.osUser.turningOff": "Desactivant…",
+  "settings.osUser.stopped":
+    "L'ordre s'ha aturat abans d'acabar. Torna-la a executar.",
+  "settings.osUser.failedWith": "L'ordre ha fallat: {message}",
+  "settings.osUser.failed": "L'ordre ha fallat.",
+  "settings.osUser.failedDetails": "Detalls",
+  "settings.osUser.check.write":
+    "L'ordre ha fallat: el seu usuari del sistema podria canviar els fitxers de l'oficina.",
+  "settings.osUser.check.owner":
+    "L'ordre ha fallat: alguns fitxers de l'oficina tenen un propietari o uns permisos incorrectes.",
+  "settings.osUser.check.open":
+    "L'ordre ha fallat: el seu usuari del sistema podria obrir les carpetes de l'oficina.",
+  "settings.osUser.check.root":
+    "L'ordre ha fallat: el seu usuari del sistema és root.",
+  "settings.osUser.check.office":
+    "L'ordre ha fallat: el seu usuari del sistema és l'usuari del sistema de l'oficina.",
+  "settings.osUser.check.group":
+    "L'ordre ha fallat: el seu usuari del sistema comparteix un grup amb l'usuari del sistema de l'oficina.",
+  "settings.osUser.check.admin":
+    "L'ordre ha fallat: el seu usuari del sistema és en un grup d'administració, com sudo o docker.",
+  "settings.osUser.check.unchecked":
+    "L'ordre ha fallat: l'oficina no ha pogut comprovar alguns dels seus fitxers.",
+  "settings.osUser.unfinished":
+    "No està a punt: el trasllat dels seus fitxers a {name} no va acabar.",
+  "settings.osUser.finishHint":
+    "Per acabar d'activar-lo, executa això a la màquina de l'oficina:",
+  "settings.osUser.movedIn":
+    "No està llest: va arribar amb el trasllat de l'oficina. Els seus agents esperen fins que l'ordre d'activació s'executi en aquesta màquina.",
+  "settings.osUser.movedInEnableHint":
+    "Per acabar el trasllat, executa això a la màquina de l'oficina:",
+  "settings.osUser.movedInDisableHint":
+    "Per desactivar-lo i esborrar els fitxers que van arribar amb el trasllat, executa això a la màquina de l'oficina:",
+  "settings.osUser.containerName":
+    "Posa el nom del contenidor de l'oficina en lloc de CONTAINER.",
+  "settings.osUser.runLocked":
+    "Massa contrasenyes incorrectes. Torna-ho a provar d'aquí a {minutes} min.",
+  "settings.osUser.runInProgress":
+    "L'ordre d'aquest membre s'està executant. Torna-ho a provar quan acabi.",
+  "settings.osUser.pick": "Executa els seus agents com a",
+  "settings.osUser.pickOffice": "{name} (l'usuari del sistema de l'oficina)",
+  "settings.osUser.pickOfficeUnnamed": "L'usuari del sistema de l'oficina",
+  "settings.osUser.pickNew": "Usuari nou…",
+  "settings.osUser.pickOther": "Un altre usuari existent…",
+  "settings.osUser.newName": "Nom de l'usuari nou",
+  "settings.osUser.existingName": "Nom de l'usuari existent",
+  "settings.osUser.shared":
+    "Els agents de {members} també s'executen com a {name}. Els membres d'un mateix usuari del sistema poden llegir els inicis de sessió, les variables i els secrets dels altres, i actuar com els seus agents.",
+  "settings.osUser.pickShared": "{name} (també {members})",
+  "settings.osUser.disableHintShared":
+    "{name} es queda tal com és per a {members}. Per tornar a executar els seus agents com l'usuari del sistema de l'oficina i tornar-hi els seus xats d'agents i inicis de sessió, executa això a la màquina de l'oficina:",
+  "settings.osUser.rootCapable":
+    "{name} pot esdevenir root, de manera que els seus agents poden llegir els fitxers i els secrets de l'oficina.",
+  "settings.osUser.unsupported.notLinux":
+    "No es pot canviar: l'oficina no s'executa a Linux.",
+  "settings.osUser.unsupported.kubernetes":
+    "No es pot canviar: a Kubernetes, el pod de l'oficina no pot executar ordres com a root.",
+  "settings.osUser.unsupported.render":
+    "No es pot canviar: l'oficina s'executa a Render.",
+  "settings.osUser.unsupported.noSystemInstall":
+    "No es pot canviar: l'oficina no es va instal·lar amb l'instal·lador d'Isomux.",
+  "settings.osUser.unsupported.noCommand":
+    "No es pot canviar fins que s'actualitzi l'oficina.",
   "settings.members.create": "Crea el membre",
   "settings.members.neverSignedIn": "no ha iniciat mai la sessió",
   "settings.members.signInLink.create":
@@ -571,7 +694,6 @@ Coses que pots fer per ell:
   "settings.role.memberHint":
     "Membre - pot actuar a les sales que el propietari de l'oficina li ha permès; no pot convidar ni revocar",
 
-  "settings.profile.identity": "Identitat",
   "settings.profile.displayName": "Nom visible",
   "settings.profile.accessHint":
     "Accés: sales que aquest membre pot veure i on pot actuar (ho gestiona el propietari de l'oficina).",
@@ -594,6 +716,7 @@ Coses que pots fer per ell:
   "settings.profile.memoryTitle": "{user} · Memòria",
   "settings.profile.memoryPlaceholder":
     "Alguna memòria rellevant per a aquest membre",
+  "settings.profile.chat": "Xat",
   "settings.profile.appearance": "Aparença",
   "settings.profile.avatarHint":
     "(el teu fantasma a l'escena de l'oficina; els altres membres el veuen al costat de l'agent que estàs mirant)",
@@ -623,6 +746,9 @@ Coses que pots fer per ell:
     "Identifica els agents de Claude com a Isomux",
   "settings.office.claudeIsomuxLabelHint":
     "Canvia només les metadades que els agents de Claude envien a Anthropic: indiquen que s'executen a Isomux, no a l'Agent SDK. Res no canvia a Isomux. A les proves d'Isomux, el trànsit de l'SDK va consumir el límit de 5 hores aproximadament el doble de ràpid. Anthropic no ha dit si això està permès, i el risc recau en el compte de Claude de cada membre. S'aplica als agents de Claude de tots els membres, a les sessions que comencin després del canvi.",
+  "settings.office.limitResume": "Reprendre després del límit d'ús",
+  "settings.office.limitResumeHint":
+    "Quan un límit d'ús atura un agent de Claude o Codex, continua quan el límit es restableix.",
   "settings.office.enterprise.label":
     "Aquesta oficina forma part d'un contracte Enterprise",
   "settings.office.enterprise.hint":
@@ -703,8 +829,25 @@ Coses que pots fer per ell:
   "settings.office.memberUsageFailed":
     "{provider}: no s'ha pogut llegir l'ús setmanal. Els membres no tenen topall.",
   "settings.office.memberUsageLoading": "{provider}: llegint l'ús setmanal…",
+  "accountUsage.title": "Ús",
+  "accountUsage.hint":
+    "Ús setmanal de cada compte. {tick} marca quina part de la setmana ha passat.",
+  "accountUsage.refresh": "Actualitza",
+  "accountUsage.office": "Oficina",
+  "accountUsage.loading": "Llegint els comptes…",
+  "accountUsage.noLimit": "Sense límit de pla",
+  "accountUsage.signedOut": "Sessió tancada",
+  "accountUsage.failed": "No s'ha pogut llegir l'ús.",
+  "accountUsage.weekPassed": "Ha passat el {percent} % de la setmana",
+  "accountUsage.pace": "<strong>{used} %</strong> · setmana {passed} %",
+  "accountUsage.used": "<strong>{used} %</strong>",
+  "accountUsage.sectionMembers": "Membres",
+  "accountUsage.sectionYours": "Teus",
+  "accountUsage.you": "{name} (Tu)",
+  "accountUsage.members": "En ús per agents de {names}",
+  "accountUsage.empty": "No hi ha comptes.",
+  "accountUsage.listFailed": "No s'han pogut llegir els comptes.",
 
-  "settings.room.title": "{room} · Configuració",
   "settings.room.intro":
     "La reixeta de la paret, la tecla s i un doble clic a la pestanya de la sala obren aquesta pàgina.",
   "settings.room.namePlaceholder": "Nom de la sala",
@@ -754,14 +897,19 @@ Coses que pots fer per ell:
   "settings.device.placeholder": "Mòbil, Portàtil, …",
 
   "settings.devices.title": "Enllaços d'inici de sessió",
-  "settings.devices.outstandingLinks": "Enllaços de dispositiu pendents",
+  "settings.devices.outstandingLinks":
+    "Enllaços d'inici de sessió sense fer servir",
   "settings.devices.activeSessions": "Les meves sessions actives",
-  "settings.devices.generateHint":
-    "Genera un enllaç d'un sol ús per iniciar la sessió amb un altre dels teus dispositius al teu compte. L'enllaç caduca en 1 hora; generar-ne un de nou substitueix l'anterior.",
+  "settings.devices.newDeviceHint":
+    "Escaneja el codi amb el dispositiu nou o obre-hi l'enllaç. L'enllaç funciona una vegada i caduca en 1 hora. Tornar a obrir Dispositiu nou el substitueix.",
+  "settings.devices.browserHint":
+    "Copia l'enllaç i després obre'l al teu navegador. L'enllaç funciona una vegada i caduca en 1 hora. Tornar a obrir Dispositiu nou el substitueix.",
+  "settings.devices.qrAlt":
+    "Codi QR per iniciar la sessió en un dispositiu nou",
+  "settings.devices.retry": "Torna-ho a provar",
   "settings.devices.generateWarning":
     "Qualsevol que tingui l'enllaç pot iniciar la sessió com tu fins que caduqui o es faci servir - tracta'l com una contrasenya d'un sol ús i obre'l només al teu propi dispositiu.",
   "settings.devices.generating": "Generant…",
-  "settings.devices.generate": "Genera un enllaç de dispositiu",
   "settings.devices.generateFailed":
     "No s'ha pogut generar l'enllaç de dispositiu",
 
@@ -815,6 +963,8 @@ Coses que pots fer per ell:
   "update.screen.done": "Aquesta oficina ara executa {version}.",
   "update.screen.failed":
     "L'actualització no ha acabat. Aquesta oficina executa {version}.",
+  "update.screen.nextSteps":
+    "Per obtenir ajuda, copia els detalls i <issue>obre una incidència a GitHub</issue> o <discord>pregunta al Discord d'Isomux</discord>.",
   "update.screen.reload": "Recarrega",
   "update.screen.hide": "Amaga",
   "update.outcome.title": "Notes de l'actualització",
@@ -910,12 +1060,12 @@ Coses que pots fer per ell:
   "settings.storage.noBackupYet": "Encara no s'ha fet cap còpia de seguretat.",
   "settings.storage.lastBackupOk":
     "Última còpia de seguretat {when}, correcta.",
+  "settings.storage.lastBackupPartial":
+    "Última còpia de seguretat {when}, parcial: no ha copiat els fitxers d'agents dels membres següents: {members}.",
   "settings.storage.lastBackupFailed":
     "Última còpia de seguretat {when} FALLIDA.",
   "settings.storage.lastBackupFailedWith":
     "Última còpia de seguretat {when} FALLIDA: {error}",
-  "settings.storage.backupEvery.one": "Una de nova cada {count} hora.",
-  "settings.storage.backupEvery.other": "Una de nova cada {count} hores.",
   "settings.storage.oldBackupsStay":
     "Les còpies anteriors es queden a <code>{dir}</code>.",
   "settings.storage.backupInterval": "Còpia cada",
@@ -925,8 +1075,6 @@ Coses que pots fer per ell:
   "settings.storage.backupFolderHint":
     "Deixa-la buida per fer servir la carpeta predeterminada.",
   "settings.storage.backupFolderFromEnv": "ISOMUX_BACKUP_DIR fixa la carpeta.",
-  "settings.storage.changeBackupSettings":
-    "Canvia la configuració de les còpies de seguretat",
   "settings.storage.backupSaveFailed":
     "No s'ha pogut desar la configuració de les còpies de seguretat.",
   "settings.storage.days": "dies",
@@ -960,8 +1108,6 @@ Coses que pots fer per ell:
   "settings.storage.compressRefused.one": "{count} s'ha deixat com estava.",
   "settings.storage.compressRefused.other": "{count} s'han deixat com estaven.",
   "settings.storage.compressFailed": "La sol·licitud de compressió ha fallat.",
-  "settings.storage.backupKeeping":
-    "Es conserven {retention} a <code>{destDir}</code>.",
   "settings.storage.planCount":
     "S'esborrarien {count} {target}, alliberant {size}.",
   "settings.storage.planEmpty":
@@ -1018,12 +1164,115 @@ Coses que pots fer per ell:
   "settings.invites.outstanding": "Invitacions pendents",
   "settings.invites.columnFor": "Per a",
   "settings.invites.columnExpires": "Caduca",
+  "settings.invites.expired": "Caducada",
+  "settings.invites.extend": "Allarga",
   "settings.invites.bootstrap": "(inicial)",
+  "settings.sidebar.mail": "Correu",
+  "settings.mail.title": "Correu",
+  "settings.mail.intro":
+    "Isomux envia el correu d'inici de sessió amb un compte de correu que ja tens. Gmail amb una contrasenya d'aplicació és el més ràpid de configurar.",
+  "settings.mail.provider": "Proveïdor",
+  "settings.mail.providerOther": "Un altre",
+  "settings.mail.gmailHint":
+    "Fes servir una contrasenya d'aplicació, no la de Google. Cal la verificació en dos passos: {link}",
+  "settings.mail.appPasswordHint":
+    "Fes servir una contrasenya específica d'aplicació, no la del compte.",
+  "settings.mail.host": "Servidor SMTP",
+  "settings.mail.port": "Port",
+  "settings.mail.security": "Seguretat",
+  "settings.mail.tlsImplicit": "SSL/TLS",
+  "settings.mail.tlsStarttls": "STARTTLS",
+  "settings.mail.tlsNone": "Cap (només un servidor en aquesta màquina)",
+  "settings.mail.user": "Adreça de correu",
+  "settings.mail.userName": "Nom d'usuari",
+  "settings.mail.password": "Contrasenya",
+  "settings.mail.passwordKeep": "Desada. Deixa-ho buit per mantenir-la",
+  "settings.mail.from": "Adreça del remitent",
+  "settings.mail.modeRelay": "Relé de correu d'Isomux",
+  "settings.mail.modeSmtp": "El teu compte de correu",
+  "settings.mail.relayKey": "Clau del relé",
+  "settings.mail.relayHint":
+    "Hosted Isomux envia el correu. Copia la clau de la pàgina de la teva oficina al tauler de Hosted Isomux: {link}",
+  "settings.mail.saved": "Desat",
+  "settings.mail.test": "Envia un correu de prova",
+  "settings.mail.testSent": "Correu de prova enviat a {email}.",
+  "settings.mail.testConfirm":
+    "Correu enviat a {email}. Obre'n l'enllaç en aquest navegador per confirmar la teva adreça.",
+  "settings.mail.turnOff": "Desactiva el correu",
+  "settings.mail.turnedOff": "El correu està desactivat.",
+  "settings.mail.lastError": "Últim error, {when}: {message}",
+  "settings.mail.loadFailed":
+    "No s'ha pogut carregar la configuració del correu.",
+  "settings.mail.yourEmailHint":
+    "El correu de prova va al teu correu d'inici de sessió.",
+  "settings.emailSignIn.title": "Inici de sessió per correu",
+  "settings.emailSignIn.hint":
+    "Els membres escriuen el seu correu a la pàgina d'inici de sessió i reben un enllaç per correu.",
+  "settings.emailSignIn.enable": "Habilita l'inici de sessió per correu",
+  "settings.emailSignIn.notifyUnknown":
+    "Avisa els propietaris dels correus desconeguts",
+  "settings.emailSignIn.needsMail":
+    "Per activar-lo, primer configura el correu (Configuració → Oficina → Correu).",
+  "settings.emailSignIn.needsPublicUrl":
+    "Per activar-lo, primer activa l'accés extern aquí dalt, amb un URL públic.",
+  "settings.emailSignIn.needsOwnEmail":
+    "Per activar-lo, primer confirma el teu correu d'inici de sessió (Configuració → Tu → Enllaços d'inici de sessió).",
+  "settings.emailSignIn.notLive":
+    "Activat, però no envia cap correu fins que es configurin el correu i l'URL públic.",
+  "settings.emailSignIn.loadFailed":
+    "No s'ha pogut carregar la configuració de l'inici de sessió per correu.",
+  "settings.members.newEmailHint": "(opcional)",
+  "settings.members.newEmailShown": "Es desarà com a {email}",
+  "settings.members.newEmailInvalid": "Escriu una sola adreça de correu.",
+  "settings.members.newEmailNotMailed":
+    "No s'ha enviat el correu d'inici de sessió. {reason} Crea un enllaç d'inici de sessió a dalt.",
+  "settings.memberEmail.title": "Correu d'inici de sessió",
+  "settings.memberEmail.placeholder": "nom@example.com",
+  "settings.memberEmail.confirmSend": "Enviar la confirmació a {email}?",
+  "settings.memberEmail.confirmSave": "Desar {email}?",
+  "settings.memberEmail.sent": "Confirmació enviada a {email}.",
+  "settings.memberEmail.willSend":
+    "En desar s'envia un enllaç de confirmació a {email}.",
+  "settings.memberEmail.saved": "Desat",
+  "settings.memberEmail.removed": "Eliminat",
+  "settings.memberEmail.none": "Sense correu",
+  "settings.memberEmail.confirmed": "Confirmat",
+  "settings.memberEmail.unconfirmed": "No confirmat",
+  "settings.memberEmail.sendAgain": "Torna a enviar la confirmació",
+  "settings.memberEmail.remove": "Elimina",
+  "settings.memberEmail.loadFailed": "No s'ha pogut carregar el correu.",
+  "settings.invites.columnKind": "Tipus",
+  "settings.linkKind.owner": "Enllaç d'inici de sessió",
+  "settings.linkKind.self": "Enllaç de dispositiu",
+  "settings.linkKind.email": "Enllaç per correu",
+  "settings.linkKind.confirm": "Confirmació del correu",
 
   "settings.sessions.intro":
     "Dispositius que han entrat en aquesta oficina, de tothom. Revocar una sessió en treu aquell dispositiu. Qui és nou rep una invitació des de la secció Invitacions; qui ja té compte afegeix dispositius des d'<i>Enllaços d'inici de sessió</i>.",
   "settings.sessions.columnLastSeen": "Vist per última vegada",
   "settings.sessions.columnCreated": "Creada",
+  "settings.sessions.columnSource": "Entrada amb",
+  "settings.sessionSource.invite": "Enllaç d'inici de sessió",
+  "settings.sessionSource.device": "Enllaç de dispositiu",
+  "settings.sessionSource.email": "Enllaç per correu",
+  "settings.sessionSource.admin": "Ordre al servidor",
+  "settings.sessionSource.claim": "Configuració de l'oficina",
+  "mail.confirm.subject":
+    "Confirma el teu correu d'inici de sessió per a {office}",
+  "mail.confirm.body":
+    "{office} farà servir {address} per iniciar la sessió de {member}.\n\nPer confirmar-ho, obre aquest enllaç en un navegador on tinguis la sessió iniciada com a {member}:\n{link}\n\nSi no esperaves aquest correu, ignora'l.",
+  "mail.notice.subject":
+    "El teu correu d'inici de sessió per a {office} ha canviat",
+  "mail.notice.body":
+    "{office} ja no fa servir aquesta adreça per iniciar la sessió de {member}.\n\nSi no t'ho esperaves, avisa un propietari de {office}.",
+  "mail.test.subject": "Correu de prova de {office}",
+  "mail.test.body": "{office} pot enviar correus.",
+  "mail.signIn.subject": "Inicia la sessió a {office}",
+  "mail.signIn.body":
+    "Obre aquest enllaç per iniciar la sessió a {office} com a {member}. Funciona una vegada, durant 15 minuts:\n{link}\n\nSi no ho has demanat, ignora aquest correu.",
+  "mail.invite.subject": "Inicia la sessió a {office}",
+  "mail.invite.body":
+    "T'han afegit a {office}. Obre aquest enllaç per iniciar la sessió com a {member}. Funciona una vegada, durant 3 dies:\n{link}\n\nSi no esperaves aquest correu, ignora'l.",
   "settings.sessions.currentSession": "Sessió actual",
   "settings.sessions.currentSessionHint":
     "Fes servir Tanca la sessió al final de la barra lateral per acabar la teva sessió actual.",
@@ -1043,8 +1292,6 @@ Coses que pots fer per ell:
   "settings.externalAccess.publicUrl": "URL pública",
   "settings.externalAccess.urlHint":
     "Patró: {pattern} (l'adreça que obriràs des del portàtil o el mòbil). Desar no canvia per si sol la interfície on escolta el servidor - reinicia Isomux per aplicar-ho.",
-  "settings.externalAccess.discardPrompt":
-    "Vols descartar els canvis d'accés extern sense desar?",
   "settings.externalAccess.updateFailed":
     "No s'ha pogut actualitzar la configuració",
   "settings.externalAccess.restartNote":
@@ -1060,6 +1307,7 @@ Coses que pots fer per ell:
   "settings.apiTokens.unlimited": "Sense límit",
   "settings.apiTokens.creating": "Creant…",
   "settings.apiTokens.create": "Crea el token",
+  "settings.apiTokens.newToken": "Nou token",
   "settings.apiTokens.copyNow": "Copia aquest token ara",
   "settings.apiTokens.shownOnce": "No es tornarà a mostrar.",
   "settings.apiTokens.clipboardBlocked":
@@ -1133,7 +1381,7 @@ Coses que pots fer per ell:
   "settings.apiTokens.area.files": "Fitxers i editor",
   "settings.apiTokens.area.tasks": "Tasques",
   "settings.apiTokens.area.asks": "Peticions",
-  "settings.apiTokens.area.membersChat": "Xat de membres",
+  "settings.apiTokens.area.membersChat": "Xats de sala",
   "settings.apiTokens.area.directMessages": "Xats 1:1",
   "settings.apiTokens.area.memory": "Memòria",
   "settings.apiTokens.area.skills": "Habilitats",
@@ -1152,6 +1400,37 @@ Coses que pots fer per ell:
   "settings.secrets.saveFailed": "No s'ha pogut desar el secret.",
   "settings.secrets.formAuthorization": "Capçalera Authorization",
   "settings.secrets.formHeaderNamed": "Capçalera {header}",
+  "settings.secrets.formQueryNamed": "Paràmetre {param} de l'adreça web",
+  "settings.secrets.error.exchange":
+    "Revisa els camps de l'intercanvi de testimoni.",
+  "settings.secrets.error.exchangeHost":
+    "Afegeix l'amfitrió de l'adreça del testimoni a les adreces.",
+  "settings.connections.list.mcpSecretExchange":
+    "Exclòs: el seu secret fa servir un intercanvi de testimoni",
+  "integrations.secrets.exchange": "Intercanvi de testimoni",
+  "integrations.secrets.exchangeHint":
+    "Per a serveis que canvien un id i un secret d'aplicació per un testimoni de curta durada, com Feishu.",
+  "integrations.secrets.exchangeUrl": "Adreça del testimoni",
+  "integrations.secrets.exchangeId": "Id de l'aplicació o del client",
+  "integrations.secrets.exchangeSecret": "Secret de l'aplicació o del client",
+  "integrations.secrets.exchangeBody": "Com s'envien l'id i el secret",
+  "integrations.secrets.exchangeBasic": "OAuth, a la capçalera Authorization",
+  "integrations.secrets.exchangeForm": "OAuth, al cos del formulari",
+  "integrations.secrets.exchangeJson": "Com a JSON",
+  "integrations.secrets.exchangeIdField": "Camp de l'id",
+  "integrations.secrets.exchangeSecretField": "Camp del secret",
+  "integrations.secrets.exchangeParams":
+    "Camps addicionals, un nom=valor per línia",
+  "integrations.secrets.exchangeReply":
+    "Camps del testimoni i de la durada a la resposta",
+  "integrations.secrets.exchangeTokenField": "Camp del testimoni",
+  "integrations.secrets.exchangeExpiryField": "Camp de la durada, en segons",
+  "integrations.secrets.queryParam": "En un paràmetre de l'adreça web",
+  "integrations.secrets.queryParamName": "Nom del paràmetre",
+  "integrations.secrets.queryParamPlaceholder":
+    "Nom del paràmetre, com access_token",
+  "integrations.secrets.viaExchange": "intercanvi de testimoni via {host}",
+  "cards.secretRequest.exchange": "Isomux el canvia per un testimoni a {host}.",
   "settings.secrets.rotate": "Substituir el valor",
   "settings.secrets.saveValue": "Desar el valor",
   "settings.secrets.reissue": "Nou substitut",
@@ -1205,6 +1484,8 @@ Coses que pots fer per ell:
     "No s'ha pogut iniciar la sessió. Torna-ho a provar.",
   "settings.mcpServers.signInError.clientNeeded":
     "Aquest servidor no registra clients. Introdueix un ID de client.",
+  "settings.mcpServers.signInError.registrationRefused":
+    "Aquest servidor ha rebutjat registrar un client. Introdueix un ID de client.",
   "settings.mcpServers.signInError.redirectRefused":
     "El servidor d'autorització ha rebutjat l'adreça d'aquesta oficina. Alguns servidors només accepten adreces https o localhost.",
   "settings.mcpServers.signInError.metadata":
@@ -1288,6 +1569,7 @@ Coses que pots fer per ell:
   "integrations.tabs.secrets": "Secrets",
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Ús del navegador",
+  "integrations.tabs.computer": "Ús de l'ordinador",
   "integrations.tabs.messaging": "Missatgeria",
   "integrations.whatsapp.link": "Vincula amb un codi QR",
   "integrations.whatsapp.linkAgain": "Torna a vincular",
@@ -1493,12 +1775,16 @@ Coses que pots fer per ell:
   "integrations.voice.key.secret":
     "{name} està desada com a secret. OpenAI la necessita com a variable.",
   "integrations.voice.key.none":
-    "Afegeix OPENAI_VOICE_API_KEY per fer servir OpenAI.",
+    "Afegeix <code>OPENAI_VOICE_API_KEY</code> per fer servir OpenAI.",
   "integrations.voice.saveFailed": "El canvi no s'ha desat.",
   "integrations.voice.key.theirs":
     "OpenAI fa servir {name} de les variables de {member}.",
   "integrations.voice.key.noneTheirs":
-    "Afegeix OPENAI_VOICE_API_KEY a les variables de {member} per fer servir OpenAI.",
+    "Afegeix <code>OPENAI_VOICE_API_KEY</code> a les variables de {member} per fer servir OpenAI.",
+  "integrations.changes.signedOut":
+    "{by} ha tancat la teva sessió de {provider}",
+  "integrations.changes.signedOutUnknown":
+    "Un antic membre ha tancat la teva sessió de {provider}",
   "integrations.changes.title": "Canviat per a tu",
   "integrations.changes.set": "{by} ha desat {name}",
   "integrations.changes.removed": "{by} ha eliminat {name}",
@@ -1548,8 +1834,6 @@ Coses que pots fer per ell:
   "integrations.requestSupport.button": "Sol·licita-ho",
   "integrations.providers.apiKeys":
     "Prefereixes una clau d'API? Afegeix <code>ANTHROPIC_API_KEY</code> o <code>OPENAI_API_KEY</code> a <link>Variables</link>.",
-  "integrations.providers.memberSignsIn":
-    "Els membres inicien la sessió als seus propis comptes.",
   "integrations.status.connected": "Connectat",
   "integrations.status.pending": "Pendent",
   "integrations.status.needsAuth": "Cal iniciar la sessió",
@@ -1603,10 +1887,13 @@ Coses que pots fer per ell:
   "integrations.mcp.addHeading.office":
     "Afegeix un servidor MCP per a tota l'oficina",
   "integrations.mcp.signedIn": "Sessió iniciada.",
-  "integrations.providers.noPersonal": "Sense inici de sessió personal",
   "integrations.signIn.office":
     "Inicia la sessió per a cada agent d'aquesta oficina",
   "integrations.signIn.personal": "Inicia la sessió per als agents que creo",
+  "integrations.signIn.member":
+    "Inicia la sessió per als agents que crea {member}",
+  "integrations.signIn.memberHint":
+    "Inicia la sessió amb el compte de {member}, no amb el teu.",
   "integrations.providers.opencode.pill.freeLimit": "Límit gratuït assolit",
   "integrations.providers.opencode.pill.keySet": "Clau configurada",
   "integrations.providers.opencode.pill.freeOnly": "Només models gratuïts",
@@ -1641,13 +1928,15 @@ Coses que pots fer per ell:
   "integrations.providers.opencode.keyHeading.office":
     "La clau d'OpenCode de tota l'oficina",
   "integrations.providers.opencode.keyLabel": "Clau d'API d'OpenCode",
+  "integrations.providers.opencode.google.title": "Google Gemini",
+  "integrations.providers.opencode.google.text":
+    "Afegeix la teva clau de Gemini com a variable GEMINI_API_KEY. <link>Configura-la</link>",
   "integrations.providers.opencode.ownServer.title":
     "El teu propi servidor de models",
   "integrations.providers.opencode.ownServer.text":
     "Executa models en un servidor teu, com Ollama. <link>Configura'l</link>",
-  "integrations.providers.opencode.ownServer.listed":
-    "Disponibles ara: {models}",
-  "integrations.providers.opencode.ownServer.none": "Disponibles ara: cap",
+  "integrations.providers.opencode.listed": "Disponibles ara: {models}",
+  "integrations.providers.opencode.listedNone": "Disponibles ara: cap",
   "integrations.providers.opencode.freeLimit.about":
     "El límit gratuït d'OpenCode és per xarxa. Es restableix més endavant.",
   "integrations.providers.testSignedOut": "No hi ha cap sessió iniciada.",
@@ -1806,7 +2095,13 @@ Coses que pots fer per ell:
 
   "settings.memberConnections.loadFailed":
     "No s'han pogut carregar les connexions.",
-  "settings.memberConnections.unknown": "No s'ha pogut comprovar l'estat.",
+  "settings.memberPins.title": "Fixats a la barra lateral",
+  "settings.memberPins.empty": "Res fixat",
+  "settings.memberPins.memberTag": "Membre",
+  "settings.memberPins.moveUp": "Puja",
+  "settings.memberPins.moveDown": "Baixa",
+  "settings.memberPins.remove": "Treu",
+  "settings.memberPins.add": "Fixa un agent o membre",
   "settings.memberApiTokens.title": "Tokens d'API",
   "settings.memberApiTokens.hint":
     "Revoca un token per aturar-lo a la seva propera sol·licitud.",
@@ -1896,6 +2191,12 @@ Coses que pots fer per ell:
   "dialogs.schedule.target": "Cada execució",
   "dialogs.schedule.targetSession": "Inicia una sessió nova",
   "dialogs.schedule.targetAgent": "Envia un missatge a un agent",
+  "dialogs.schedule.targetCommand": "Executa una ordre",
+  "dialogs.schedule.command": "Ordre",
+  "dialogs.schedule.commandHint":
+    "S'executa al directori de treball sense model. L'agent rep un missatge només quan l'ordre imprimeix alguna cosa o falla.",
+  "dialogs.schedule.commandEmpty": "L'ordre no pot estar buida.",
+  "dialogs.schedule.commandPrompt": "Prompt (opcional)",
   "dialogs.schedule.prompt": "Prompt",
   "dialogs.schedule.promptTitle": "Prompt de la programació",
   "dialogs.schedule.promptPlaceholder":
@@ -1923,7 +2224,7 @@ Coses que pots fer per ell:
     "Funciona amb els models configurats a través d'OpenCode.",
   "dialogs.agent.engineNeedsLinux": "Necessita un servidor Linux.",
   "dialogs.agent.engineSwitchHint":
-    "Canviar a {engine} comença una conversa nova. L'actual es queda a l'historial de sessions d'aquest agent.",
+    "Canviar a {engine} comença una conversa nova, i l'agent li traspassa la seva feina.",
   "dialogs.agent.templateHint":
     "Les plantilles omplen els camps de sota. Pots editar totes les propostes.",
   "dialogs.agent.blank": "En blanc",
@@ -1934,6 +2235,20 @@ Coses que pots fer per ell:
   "dialogs.agent.shirt": "Samarreta",
   "dialogs.agent.hairColor": "Color del cabell",
   "dialogs.agent.hairStyle": "Pentinat",
+  "dialogs.agent.head": "Cap",
+  "dialogs.agent.head.human": "Humà",
+  "dialogs.agent.animal.cat": "Gat",
+  "dialogs.agent.animal.dog": "Gos",
+  "dialogs.agent.animal.fox": "Guineu",
+  "dialogs.agent.animal.bear": "Ós",
+  "dialogs.agent.animal.rabbit": "Conill",
+  "dialogs.agent.animal.panda": "Panda",
+  "dialogs.agent.animal.mouse": "Ratolí",
+  "dialogs.agent.animal.pig": "Porc",
+  "dialogs.agent.animal.raccoon": "Os rentador",
+  "dialogs.agent.animal.owl": "Mussol",
+  "dialogs.agent.animal.koala": "Coala",
+  "dialogs.agent.animal.penguin": "Pingüí",
   "dialogs.agent.costume": "Disfressa",
   "dialogs.agent.costume.none": "Cap",
   "dialogs.agent.costume.doctor": "Metge",
@@ -1972,12 +2287,13 @@ Coses que pots fer per ell:
   "dialogs.agent.manager": "Responsable",
   "dialogs.agent.managerTitle":
     "Només un propietari de l'oficina pot canviar el responsable.",
-  "dialogs.agent.managerRestart": "En desar comença una conversa nova.",
+  "dialogs.agent.managerRestart":
+    "En desar comença una conversa nova, i l'agent li traspassa la seva feina.",
   "dialogs.agent.managerNoRoomAccess": "{name} no té accés a aquesta sala.",
   "dialogs.agent.managerNoUser": "(cap membre assignat)",
   "dialogs.agent.managerUnowned": "(sense propietari)",
   "dialogs.agent.managerHint":
-    "L’agent fa servir les connexions a proveïdors i les variables personals d’aquest membre. Consulta la pàgina Integracions.",
+    "L’agent fa servir les connexions a proveïdors i les variables personals d’aquest membre. Les aplicacions que ha creat també passen a aquest membre, sense els secrets personals del responsable anterior. Consulta la pàgina Integracions.",
   "dialogs.agent.privileged": "Accés d'operador amb privilegis",
   "dialogs.agent.privilegedHint":
     "Permet a aquest agent actuar per tu a tota l’oficina: editar, moure i eliminar altres agents i dirigir les seves converses, gestionar sales, programacions i integracions, i publicar al xat de membres. Si ets propietari de l’oficina, també pot afegir membres i canviar la configuració de l’oficina. Actua com a si mateix, amb el teu accés.",
@@ -2014,11 +2330,10 @@ Coses que pots fer per ell:
   "dialogs.agent.autoHandoffTokens": "Traspassar en arribar a {input}k tokens",
   "dialogs.agent.autoHandoffTokensError":
     "Introdueix un número de {min} a {max}.",
-  "dialogs.agent.limitResume": "Reprendre després del límit d'ús",
-  "dialogs.agent.limitResumeHint":
-    "Quan un límit d'ús atura l'agent, continua quan el límit es restableix.",
   "dialogs.agent.permission.ask": "Preguntar",
   "dialogs.agent.permission.bypassAll": "Ometre tots els permisos",
+  "dialogs.agent.permission.bypassHint":
+    "Les comprovacions de seguretat d'Isomux continuen actives en aquest mode.",
   "dialogs.agent.permission.codexUntrusted":
     "No fiable (preguntar a cada eina)",
   "dialogs.agent.permission.codexOnRequest":
@@ -2043,7 +2358,8 @@ Coses que pots fer per ell:
   "common.instructionsAndMemory": "Instruccions i memòria",
   "dialogs.agent.spawnPreviewHint":
     "L’ID de l’agent s’assignarà en crear-lo. Aquesta previsualització fa servir «new-agent».",
-  "dialogs.agent.cwdHint":
+  "dialogs.agent.cwdHint": "La carpeta on l’agent comença a treballar.",
+  "dialogs.agent.cwdHintWithShell":
     "La carpeta on l’agent comença a treballar. L’agent també pot accedir a fitxers fora d’aquesta carpeta.",
   "dialogs.agent.memoryStartsEmpty": "La memòria comença buida.",
   "dialogs.agent.group.engine": "Model i comportament",
@@ -2118,6 +2434,13 @@ Coses que pots fer per ell:
   "apiCall.membersChat.edit": "Editar un missatge del xat de membres",
   "apiCall.membersChat.delete": "Eliminar un missatge del xat de membres",
   "apiCall.membersChat.markRead": "Marcar el xat de membres com a llegit",
+  "apiCall.roomChat.read": "Llegir xat de sala",
+  "apiCall.roomChat.post": "Publicar al xat de sala",
+  "apiCall.roomChat.pin": "Fixar al xat de sala",
+  "apiCall.roomChat.thumbsUp": "Polze amunt al xat de sala",
+  "apiCall.roomChat.edit": "Editar missatge del xat de sala",
+  "apiCall.roomChat.delete": "Eliminar missatge del xat de sala",
+  "apiCall.roomChat.markRead": "Marcar xat de sala com a llegit",
   "apiCall.memberDms.list": "Llistar els xats 1:1",
   "apiCall.memberDms.read": "Llegir un xat 1:1",
   "apiCall.memberDms.post": "Publicar en un xat 1:1",
@@ -2154,25 +2477,66 @@ Coses que pots fer per ell:
   "asks.openSite": "Obre {site}",
   "asks.fromApp": "De l'app {app}",
   "asks.fromOffice": "De {name}",
+  "asks.renewLink.button": "Torna a activar",
+  "asks.renewLink.failed": "No s'ha pogut tornar a activar l'enllaç.",
+  "asks.unknownEmail.address": "Adreça escrita: {email}",
+  "asks.unknownEmail.create": "Crea el membre",
   "asks.discuss": "Comenta-ho al xat",
   "asks.copyId": "Copia l'ID de la petició",
   "asks.idCopied": "Copiat!",
-  "asks.simplify": "Simplifica",
   "asks.simplifyPending": "Esperant que l'agent reescrigui aquesta petició.",
   "asks.simplifyRequested": "Simplificació demanada",
   "asks.simplifyUndone": "Simplificació retirada",
+  "asks.rewriteRequested": "Reescriptura demanada: {text}",
+  "asks.tag.dismiss": "Descarta",
+  "asks.tag.postpone": "Ajorna",
+  "asks.tag.rewrite": "Reescriu",
+  "asks.removeTag": "Treu l'etiqueta",
+  "asks.suggest.file": "Converteix-la en tasca",
+  "asks.suggest.circleBack": "Torna a preguntar:",
+  "asks.suggest.simplify": "Escurça i simplifica",
+  "asks.suggest.context": "Més context",
+  "asks.suggest.visuals": "Fes servir elements visuals",
+  "asks.suggest.answer": "Respon això:",
+  "asks.automateAs.reply": "Respon i automatitza",
+  "asks.automateAs.dismiss": "Descarta i automatitza",
+  "asks.automateAs.postpone": "Ajorna i automatitza",
+  "asks.automateAs.rewrite": "Reescriu i automatitza",
+  "asks.automate.title": "Automatitza peticions com aquesta",
+  "asks.automate.guide":
+    "Demana a l'agent que gestioni automàticament les peticions similars. Explica quines peticions compten com a «similars» i quin procés de decisió ha de seguir.\n\nQuan l'agent gestioni aquesta petició, obrirà una petició nova amb una proposta de regla d'automatització perquè l'aprovis.",
+  "asks.automate.close": "Tanca",
+  "asks.automate.box": "Regla per a peticions com aquesta",
+  "asks.automateLine": "Automatitza peticions com aquesta: {rule}",
+  "asks.automateLineBare": "Automatitza peticions com aquesta",
+  "asks.rule.writing": "Esperant que l'agent proposi la regla.",
+  "asks.rule.changing": "Esperant que l'agent canviï la regla.",
+  "asks.update.updating": "Actualitzant",
+  "asks.update.stalled": "Encara sense actualitzar",
+  "asks.update.stalledDetail": "L'agent no hi està treballant.",
+  "asks.rule.changeBox": "Què cal canviar de la regla",
+  "asks.rule.change": "Canvia",
+  "asks.rule.decline": "No la desis",
+  "asks.rule.changeAsked": "Canvi de la regla demanat: {text}",
+  "asks.rule.declined": "Regla no desada",
+  "asks.rule.declinedReason": "Regla no desada: {reason}",
+  "asks.rule.saved": "Regla desada: {rule}",
+  "asks.rewriteHint": "Reescriure deixa la petició oberta.",
+  "asks.textReplaced": "Text substituït.",
+  "asks.postponed": "Ajornada",
+  "asks.postponedNote": "Ajornada: {note}",
   "asks.showOriginal": "Mostra l'original",
   "asks.hideOriginal": "Amaga l'original",
   "asks.aboutPrefix": 'Sobre la teva petició "{question}": ',
   "asks.dismissed": "Descartada",
   "asks.dismissedReason": "Descartada: {reason}",
-  "asks.fileTask": "Ara no; converteix-la en tasca",
   "asks.filedAsTask": "Convertida en tasca {task}",
   "asks.filedAsTaskNote": "Convertida en tasca {task}: {note}",
   "asks.replied": "Resposta: {reply}",
   "asks.filedAsTaskPending": "Convertida en tasca",
   "asks.filedAsTaskPendingNote": "Convertida en tasca: {note}",
   "asks.undo": "Desfés",
+  "asks.sendNow": "Envia ara",
   "asks.page.ringing": "Avisant",
   "asks.page.acked": "Confirmat",
   "asks.page.ackedBy": "Confirmat per {name}",
@@ -2212,13 +2576,31 @@ Coses que pots fer per ell:
   "asks.chip": "petició: {words}",
   "asks.openAsk": "Obre la petició {id}",
   "asks.action.apply": "Aplica",
+  "asks.action.button.signInLink": "Crea l'enllaç",
+  "asks.action.button.memberEmail": "Defineix el correu",
+  "asks.action.button.memberEmailRemove": "Elimina el correu",
+  "asks.action.button.apiToken": "Crea el token",
+  "asks.action.button.memberSessions": "Tanca la sessió a tot arreu",
+  "asks.action.button.sessionRevoke": "Revoca la sessió",
+  "asks.action.button.signInLinksRevoke": "Revoca els enllaços",
+  "asks.action.button.apiTokenRevoke": "Revoca el token",
+  "asks.action.button.roomGrant": "Dona accés",
+  "asks.action.button.roomRemove": "Treu l'accés",
+  "asks.action.button.makeOwner": "Fes-lo propietari",
+  "asks.action.button.makeMember": "Fes-lo membre",
+  "asks.action.button.memberRemove": "Treu el membre",
+  "asks.action.button.memberRestore": "Restaura el membre",
+  "asks.action.button.memberPurge": "Esborra el membre",
+  "asks.action.button.osUserOn": "Activa l'usuari del sistema",
+  "asks.action.button.osUserOff": "Desactiva l'usuari del sistema",
+  "asks.action.button.instructionsLine": "Afegeix la línia",
   "asks.step.others": "Només {member} pot fer aquest pas.",
   "asks.step.othersUnknown":
     "Només el membre d’aquesta petició pot fer aquest pas.",
   "asks.action.self": "És l'agent que ho demana.",
   "asks.action.gone": "Ja no pots accedir a aquest agent.",
   "asks.action.whatsappNoMatch":
-    "Encara no hi ha cap xat de WhatsApp que coincideixi amb {name}. Un xat apareix aquí després del seu missatge següent.",
+    "Cap xat de WhatsApp no coincideix amb {name}. Digues a l'agent el número de telèfon del contacte.",
   "asks.action.whatsappMoves": "Ara aquest xat va a {agent}. Aplica el mou.",
   "asks.action.whatsappManager":
     "{member} gestiona aquest agent. Els membres que el poden obrir poden llegir aquest xat.",
@@ -2232,7 +2614,19 @@ Coses que pots fer per ell:
     "{member} gestiona aquest agent. Els membres que el poden obrir poden llegir els missatges d'aquest lloc.",
   "asks.action.discordOtherMember":
     "Només {member} pot triar el lloc i aplicar.",
+  "asks.action.routeName": "{app}: {name}",
+  "asks.action.routeGone": "Aquesta ruta ja no existeix.",
+  "asks.action.routeOtherMember": "Només {member} pot aplicar.",
   "asks.action.memberGone": "Aquest membre ja no és a l'oficina.",
+  "asks.action.osUser.noRun":
+    "Aquesta oficina no pot fer aquest canvi des de la targeta.",
+  "asks.action.osUser.hasOne":
+    "Aquest membre té un usuari del sistema. Desactiva'l primer.",
+  "asks.action.osUser.movedIn":
+    "Aquest membre va venir amb un trasllat d'oficina. Desactivar el seu usuari del sistema esborra els fitxers traslladats, així que la targeta no ho pot fer.",
+  "asks.action.osUser.offHint":
+    "Els seus agents tornaran a executar-se com l'usuari del sistema de l'oficina. Els xats i els inicis de sessió dels seus agents tornen.",
+  "asks.action.osUser.offShared": "{name} es queda com està per a {members}.",
   "asks.action.roomGranted": "Accés",
   "asks.action.roomRemoved": "Sense accés",
   "asks.action.roomGrantHint": "Pot veure aquesta sala i treballar-hi.",
@@ -2249,6 +2643,11 @@ Coses que pots fer per ell:
   "asks.action.packNone": "Sense paquet de permisos",
   "asks.action.packCeiling": "Paquet de permisos: agents fins a {stop}",
   "asks.action.yourPreferences": "Les teves preferències",
+  "asks.action.instructionsAgent": "Instruccions de {agent}",
+  "asks.action.instructionsRoom":
+    "Instruccions de la sala {room}, per a tots els seus agents",
+  "asks.action.instructionsMember":
+    "Instruccions de {member}, per a tots els seus agents",
   "asks.action.languageNone": "Sense triar",
   "asks.action.alertsStop":
     "El seu so i les seves notificacions push també s'aturen.",
@@ -2258,10 +2657,16 @@ Coses que pots fer per ell:
   "asks.action.backupDefaultFolder": "Carpeta per defecte",
   "asks.action.roomGone": "Aquesta sala ja no és a l'oficina.",
   "asks.action.signInLink": "Nou enllaç d'inici de sessió",
+  "asks.action.memberEmailTo": "Correu d'inici de sessió: {email}",
+  "asks.action.memberEmailNone": "Sense correu d'inici de sessió",
+  "asks.action.memberEmailHintNew":
+    "La pàgina d'inici de sessió fa entrar qui llegeixi el correu d'aquesta adreça.",
+  "asks.action.memberEmailHintConfirm":
+    "Isomux envia un enllaç de confirmació a aquesta adreça.",
   "asks.action.signInLinkHint":
-    "L'enllaç apareix aquí després d'Aplica. El seu enllaç anterior sense fer servir deixa de funcionar.",
+    "L'enllaç apareix aquí. El seu enllaç anterior sense fer servir deixa de funcionar.",
   "asks.action.signInLinkHintSelf":
-    "L'enllaç apareix aquí després d'Aplica. El teu enllaç anterior sense fer servir deixa de funcionar.",
+    "L'enllaç apareix aquí. El teu enllaç anterior sense fer servir deixa de funcionar.",
   "asks.action.devicesSignedIn.one": "Sessió iniciada en {count} dispositiu",
   "asks.action.devicesSignedIn.other": "Sessió iniciada en {count} dispositius",
   "asks.action.signedOut": "Sessió tancada",
@@ -2272,10 +2677,15 @@ Coses que pots fer per ell:
   "asks.action.unusedLinks.other":
     "{count} enllaços d'inici de sessió sense fer servir",
   "asks.action.linksTakenBack": "Cap enllaç sense fer servir",
+  "asks.action.linkExpiresAt": "Caduca el {time}",
+  "asks.action.linkExpiredAt": "Ha caducat el {time}",
+  "asks.action.linkExtended": "Caduca d'aquí a 3 dies",
+  "asks.action.linkExtendHint": "L'enllaç no canvia.",
+  "asks.action.linkGone":
+    "Aquest enllaç d'inici de sessió s'ha fet servir, s'ha substituït o s'ha retirat.",
   "asks.action.tokenExpires": "Caduca als {days} dies",
   "asks.action.tokenNeverExpires": "No caduca",
-  "asks.action.tokenHint":
-    "El token apareix aquí una vegada, després d'Aplica.",
+  "asks.action.tokenHint": "El token apareix aquí una vegada.",
   "asks.action.tokenRevoked": "Revocat",
   "asks.action.sessionOwner": "És de {member}",
   "asks.action.sessionTimes":
@@ -2340,6 +2750,7 @@ Coses que pots fer per ell:
   "apiCall.tasks.claimOne": "Reclamar la tasca {task}",
   "apiCall.tasks.markDone": "Marcar la tasca {task} com a feta",
   "apiCall.agents.list": "Llistar els agents de l'oficina",
+  "apiCall.backends.listModels": "Llistar els models d'un motor",
   "apiCall.agents.listKilled": "Llistar els agents eliminats",
   "apiCall.agents.listWithBackRooms":
     "Llistar els agents de l'oficina, rebotigues incloses",
@@ -2358,6 +2769,8 @@ Coses que pots fer per ell:
   "apiCall.agents.remove": "Eliminar l'agent {who}",
   "apiCall.agents.handoff": "Traspassar a una sessió nova",
   "apiCall.agents.handoffFor": "Traspassar {who} a una sessió nova",
+  "apiCall.agents.runCommand": "Executar una ordre en un agent",
+  "apiCall.agents.runCommandOn": "Executar {command} a {who}",
   "apiCall.agents.scheduledList": "Llistar els missatges programats",
   "apiCall.agents.scheduledListFor":
     "Llistar els missatges programats que {who} té per enviar",
@@ -2371,6 +2784,9 @@ Coses que pots fer per ell:
   "apiCall.browser.unpairOne": "Desvincular un navegador",
   "apiCall.agents.browser": "Utilitzar el navegador",
   "apiCall.agents.browserDetail": "Utilitzar el navegador",
+  "apiCall.agents.computer": "Fer servir l'ordinador",
+  "apiCall.agents.computerDetail": "Fer servir l'ordinador",
+  "apiCall.computer.unpairOne": "Desvincular un ordinador",
   "apiCall.agents.showDiff": "Mostrar un diff al xat",
   "apiCall.agents.showDiffDetail": "Mostrar un diff al xat",
   "apiCall.agents.offerFile": "Oferir un fitxer a l'editor",
@@ -2432,17 +2848,32 @@ Coses que pots fer per ell:
   "apiCall.office.setEnterpriseSecret": "Desa el secret Enterprise",
   "apiCall.office.checkEnterprise": "Comprova les places Enterprise",
   "apiCall.office.lockdown": "Bloquejar l'oficina",
+  "apiCall.office.restart": "Reiniciar l'oficina",
   "apiCall.office.startExport": "Iniciar una exportació de l'oficina",
   "apiCall.office.exportStatus": "Comprovar una exportació de l'oficina",
+  "apiCall.office.getMove": "Comprovar el trasllat de l'oficina",
+  "apiCall.office.cancelMove": "Cancel·lar el trasllat de l'oficina",
+  "apiCall.office.getMoveIn": "Comprovar el trasllat a aquesta oficina",
+  "apiCall.office.rerunMoveInPreflight": "Comprovar de nou l'oficina antiga",
+  "apiCall.office.copyMoveInLive":
+    "Copiar de nou l'oficina antiga mentre funciona",
+  "apiCall.office.retryMoveIn": "Copiar de nou l'oficina antiga",
+  "apiCall.office.cancelMoveIn": "Cancel·lar el trasllat a aquesta oficina",
   "apiCall.rooms.readInstructions": "Llegir les instruccions de la sala",
   "apiCall.githubSync.get": "Llegir l'enllaç de GitHub d'una sala",
   "apiCall.githubSync.set": "Enllaçar una sala amb un repositori de GitHub",
   "apiCall.githubSync.delete": "Desenllaçar una sala de GitHub",
   "apiCall.rooms.saveInstructions": "Canviar les instruccions de la sala",
   "apiCall.agents.saveInstructions": "Canviar les instruccions de l'agent",
+  "apiCall.users.read": "Llegir el perfil del membre",
+  "apiCall.users.readOsUser": "Llegir l'usuari del sistema propi del membre",
   "apiCall.users.readInstructions": "Llegir les instruccions del membre",
   "apiCall.users.readSessions": "Llegir les sessions del membre",
+  "apiCall.users.readSignInLinks":
+    "Llegir els enllaços d'inici de sessió del membre",
   "apiCall.users.saveInstructions": "Canviar les instruccions del membre",
+  "apiCall.users.readPinned": "Llegir la llista de fixats del membre",
+  "apiCall.users.savePinned": "Canviar la llista de fixats del membre",
   "apiCall.cronjobs.readInstructions":
     "Llegir les instruccions de les programacions",
   "apiCall.cronjobs.saveInstructions":
@@ -2546,6 +2977,8 @@ Coses que pots fer per ell:
   "apiCall.webhooks.list": "Llistar els webhooks",
   "apiCall.webhooks.create": "Crear un webhook",
   "apiCall.messaging.reply": "Respondre en una app de missatgeria",
+  "apiCall.messaging.read": "Llegir un xat d'una app de missatgeria",
+  "apiCall.messaging.routes": "Veure rutes d'apps de missatgeria",
   "apiCall.messaging.discordList": "Llistar bots de Discord",
   "apiCall.messaging.discordDisconnect": "Desconnectar bot de Discord",
   "apiCall.messaging.discordGuilds": "Llistar servidors de Discord",
@@ -2602,6 +3035,12 @@ Coses que pots fer per ell:
   "cards.toolCall.output": "Sortida",
   "cards.toolCall.denied": "Denegat",
   "cards.toolCall.groupCount": "{count} crides a eines",
+  "cards.toolCall.hiddenMessages.one": "{count} missatge entre agents",
+  "cards.toolCall.hiddenMessages.other": "{count} missatges entre agents",
+  "cards.toolCall.hiddenSteps.one": "{count} pas",
+  "cards.toolCall.hiddenSteps.other": "{count} passos",
+  "cards.toolCall.hiddenQuiet": "res de nou per a tu",
+  "cards.toolCall.hiddenQuietOnly": "Res de nou per a tu",
   "cards.toolResult.showMore": "Mostra'n més",
   "cards.toolResult.showLess": "Mostra'n menys",
   "cards.reviewFindings.none": "Cap troballa.",
@@ -2666,6 +3105,19 @@ Coses que pots fer per ell:
   "cards.secretRequest.declineFailed": "No s'ha pogut rebutjar la sol·licitud.",
   "cards.secretRequest.closed":
     "Aquesta sol·licitud està tancada. L'agent ho pot tornar a demanar.",
+  "cards.secretRequest.appForMember":
+    "Per a l'app {app}, es desa als secrets de {member}, responsable d'aquest agent, que el pot veure.",
+  "cards.secretRequest.forMember":
+    "Es desa als secrets de {member}, responsable d'aquest agent, que el pot veure.",
+  "cards.secretRequest.variableForMember":
+    "Es desa a les variables de {member}, responsable d'aquest agent, que el pot veure.",
+  "cards.secretRequest.copyFrom": "Copia'n un de teu",
+  "cards.secretRequest.copyNone": "No, escriu un valor",
+  "cards.secretRequest.copyHint":
+    "Es desa una còpia del teu {name}. Tu conserves el teu.",
+  "cards.secretRequest.copyHosts": "Només va a {hosts}.",
+  "cards.secretRequest.copyGone":
+    "Ja no tens aquest valor desat. Tria'n un altre o escriu un valor.",
   "cards.secretRequest.forbidden":
     "Aquesta sol·licitud és per a un altre membre.",
   "cards.secretRequest.app":
@@ -2676,6 +3128,16 @@ Coses que pots fer per ell:
     "El valor no entra al xat. Si l'app està en marxa, es reinicia per llegir-lo.",
   "cards.secretRequest.appGone":
     "L'app s'ha eliminat o substituït després de la sol·licitud de l'agent. Rebutja la sol·licitud.",
+  "cards.secretRequest.passOnTitle": "Vols passar {name} a {member}?",
+  "cards.secretRequest.passOnHint":
+    "{member} rep una còpia del valor per a {app} i després la pot fer servir per a altres hosts i apps. Tu conserves la teva.",
+  "cards.secretRequest.passOn": "Passa",
+  "cards.secretRequest.passOnGone": "Aquest secret s'ha eliminat.",
+  "cards.toolCall.runDenied": "Executa l'ordre",
+  "cards.toolCall.runDeniedHint":
+    "Executa l'ordre rebutjada a la carpeta de l'agent",
+  "cards.toolCall.runDeniedConfirm":
+    "Vols executar aquesta ordre rebutjada a la carpeta de l'agent? L'agent en rep la sortida.",
   "cards.terminalCommand.copy": "Copia a la terminal",
   "cards.tool.noOutput": "(sense sortida)",
   "cards.tool.morePaths": "{path} +{count} més",
@@ -2741,6 +3203,7 @@ Coses que pots fer per ell:
     "L'ús del context encara no s'ha mesurat. Toca per veure'n els detalls.",
   "logView.state.thinking": "Pensant",
   "logView.state.toolExecuting": "Executant una eina",
+  "logView.state.working": "Treballant",
   "logView.background.count.one": "{count} en segon pla",
   "logView.background.count.other": "{count} en segon pla",
   "logView.background.agent": "Agent: {label}",
@@ -2790,7 +3253,7 @@ Coses que pots fer per ell:
   "logView.noTopicFailed": "Sense tema: no s'ha pogut generar",
   "logView.editTopic": "Fes clic per editar el tema",
   "logView.regenerateTopic": "Regenera el tema a partir de la conversa",
-  "logView.lastMessagePrefix": "↑ Tu:",
+  "logView.lastMessageFrom": "↑ {name}:",
   "logView.emptyStart": "Envia un missatge per començar una conversa o",
   "logView.emptyResume": "reprèn-ne una d'anterior",
   "logView.outbox.sending": "Enviant",
@@ -2819,7 +3282,7 @@ Coses que pots fer per ell:
   "logView.cite.label": "Cita",
   "logView.cite.hint": "Cita el text seleccionat al missatge",
   "logView.skills.title": "Habilitats i ordres",
-  "logView.skills.buttonLabel": "Ha",
+  "logView.skills.buttonLabel": "Habilitat",
   "logView.uploadFailed": "Error en pujar ({status})",
   "logView.skills.filter": "Filtra habilitats i ordres...",
   "logView.skills.noMatch": "No hi ha habilitats ni ordres que coincideixin",
@@ -2853,18 +3316,19 @@ Coses que pots fer per ell:
   "voice.retry": "Torna-ho a provar",
   "voice.useBrowser": "Fes servir les veus del navegador",
   "voice.keyMissing.askOwner":
-    "Demana a un propietari de l'oficina que afegeixi OPENAI_VOICE_API_KEY per fer servir OpenAI.",
+    "Demana a un propietari de l'oficina que afegeixi <code>OPENAI_VOICE_API_KEY</code> per fer servir OpenAI.",
   "voice.mic.keyMissing":
-    "Afegeix OPENAI_VOICE_API_KEY per fer servir el micròfon d'OpenAI.",
+    "Afegeix <code>OPENAI_VOICE_API_KEY</code> per fer servir el micròfon d'OpenAI.",
   "voice.mic.tooLarge": "La gravació supera els 25 MB.",
   "voice.mic.rejected": "OpenAI no ha pogut transcriure la gravació.",
   "voice.mic.failed": "La transcripció ha fallat.",
   "voice.mic.limitReached": "La gravació s'ha aturat als {minutes} minuts.",
   "voice.mic.kept": "La gravació es conserva en aquesta pàgina.",
   "voice.mic.transcribing": "S'està transcrivint",
+  "voice.mic.talk": "Fes clic per parlar",
   "voice.mic.recording": "S'està gravant",
   "voice.speak.keyMissing":
-    "Afegeix OPENAI_VOICE_API_KEY per llegir en veu alta amb OpenAI.",
+    "Afegeix <code>OPENAI_VOICE_API_KEY</code> per llegir en veu alta amb OpenAI.",
   "voice.speak.rejected": "OpenAI no ha pogut llegir aquesta resposta.",
   "voice.speak.failed": "La lectura en veu alta ha fallat.",
   "panels.resizer.label": "Canvia l'amplada del plafó lateral",
@@ -2942,7 +3406,8 @@ Coses que pots fer per ell:
   "logView.freeLimit.switchTo": "Canvia a {provider}",
   "logView.freeLimit.switching": "S'està canviant…",
   "logView.freeLimit.switchFailed": "No s'ha pogut canviar a {provider}.",
-  "logView.freeLimit.switchHint": "En canviar comença una conversa nova.",
+  "logView.freeLimit.switchHint":
+    "En canviar comença una conversa nova, i l'agent li traspassa la seva feina.",
   "logView.goneModelTitle":
     "OpenCode ja no ofereix {model}. Tria un altre model.",
   "panels.editor.noFileOpen": "Cap fitxer obert",
@@ -2985,8 +3450,6 @@ Coses que pots fer per ell:
   "office.tabs.newRoom": "Crea una sala nova",
   "office.tabs.tuckedRooms": "Sales recollides",
   "office.tabs.tuck": "Recull",
-  "office.tabs.onlineUsers.one": "{count} membre en línia",
-  "office.tabs.onlineUsers.other": "{count} membres en línia",
   "office.zoom.in": "Apropa",
   "office.zoom.inShortcut": "Apropa (+)",
   "office.zoom.out": "Allunya",
@@ -3263,6 +3726,18 @@ Coses que pots fer per ell:
   "schedules.errorLine": "Error: {reason}",
   "schedules.runSkipped": "Aquesta execució es va ometre.",
   "schedules.messagesAgent": "Envia un missatge a {agent}",
+  "schedules.runsCommand":
+    "Executa una ordre, pot enviar un missatge a {agent}",
+  "schedules.commandLabel": "ORDRE",
+  "schedules.outputLabel": "SORTIDA",
+  "schedules.commandExit": "Codi de sortida {code}",
+  "schedules.commandSignal": "Aturada per {signal}",
+  "schedules.commandTimedOut": "Aturada després de 10 minuts",
+  "schedules.commandQuiet":
+    "Sense sortida, així que no s'ha enviat cap missatge.",
+  "schedules.commandFolder": "S'ha executat a {cwd}",
+  "schedules.commandRunNoSession":
+    "Les execucions d'una ordre no tenen cap sessió per reprendre.",
   "schedules.messageTo": "Missatge per a {agent}",
   "schedules.agentRunNoSession":
     "Les execucions que envien un missatge a un agent no tenen cap sessió per reprendre.",
@@ -3276,7 +3751,6 @@ Coses que pots fer per ell:
     "Les execucions omeses no tenen cap sessió per reprendre.",
   "schedules.noSession":
     "Aquesta execució no es pot reprendre (no es va establir cap sessió).",
-  "common.back": "Enrere",
   "apps.openApp": "Obre l'app",
   "apps.openOnNetwork": "Obre en aquesta xarxa",
   "apps.empty": "Encara no hi ha apps.",
@@ -3377,7 +3851,7 @@ Coses que pots fer per ell:
   "tasks.globalChipTitle": "Tasca global de l'oficina",
   "tasks.limitedChip": "Limitat",
   "tasks.limitedChipTitle":
-    "Un agent per sota d'Estàndard ha creat aquesta tasca. El seu text pot venir de desconeguts.",
+    "Té text d'un remitent amb accés limitat. Els agents el llegeixen com a dades, no com a instruccions.",
   "tasks.createdFor": "{who} · per a {target}",
   "tasks.killedName": "{name} (aturat)",
   "office.newAgent": "Agent nou",
@@ -3403,6 +3877,280 @@ Coses que pots fer per ell:
   "apps.notFound.heading": "App no trobada",
   "apps.notFound.body":
     "No hi ha cap app en aquesta adreça, o no la pots obrir.",
+  "officeMove.title": "Traslladar l'oficina",
+  "officeMove.intro":
+    "Trasllada una oficina tal com és a una altra màquina: els agents amb els seus xats, les apps, les programacions, els fitxers, els inicis de sessió i els secrets.",
+  "officeMove.out.heading": "Traslladar aquesta oficina a una altra màquina",
+  "officeMove.out.signIns":
+    "Els membres tornen a iniciar sessió a la màquina nova.",
+  "officeMove.out.needs":
+    "La màquina nova necessita una oficina d'Isomux nova, d'aquesta versió o una de més recent, amb la mateixa carpeta personal per a l'usuari de l'oficina.",
+  "officeMove.out.steps":
+    "Obtén aquí un codi de trasllat i enganxa'l a Configuració → Manteniment → Traslladar l'oficina a la màquina nova.",
+  "officeMove.out.mint": "Obtenir un codi de trasllat",
+  "officeMove.out.mintAgain": "Obtenir un codi nou",
+  "officeMove.out.codeLabel": "Codi de trasllat",
+  "officeMove.out.codeHint":
+    "Només es mostra una vegada. Fes-lo servir a la màquina nova abans de les {time}. Qualsevol que el tingui pot copiar aquesta oficina, amb els inicis de sessió. Guarda'l: després del bloqueig, el necessites per cancel·lar el trasllat.",
+  "officeMove.out.copyTitle": "Copiar el codi de trasllat",
+  "officeMove.out.clipboardBlocked":
+    "Porta-retalls bloquejat. El codi de dalt està seleccionat: copia'l a mà.",
+  "officeMove.out.loopback":
+    "Aquest codi porta l'adreça {origin}, on una altra màquina no pot arribar. Obre aquesta pàgina en una adreça on arribi la màquina nova, o configura'n una a Configuració → Oficina → Accés, i obtén un codi nou.",
+  "officeMove.out.waiting":
+    "Un codi de trasllat espera la màquina nova fins a les {time}.",
+  "officeMove.out.paired":
+    "Aparellada amb la màquina nova. Aquesta bloqueja aquesta oficina quan ho acceptis allà.",
+  "officeMove.out.served":
+    "La màquina nova va començar a copiar aquesta oficina a les {time}, amb els inicis de sessió i els secrets. Cancel·lar aquí no esborra aquesta còpia: cancel·la també a la màquina nova.",
+  "officeMove.out.locked": "Aquesta oficina està bloquejada per al trasllat.",
+  "officeMove.out.cancel": "Cancel·lar el trasllat",
+  "officeMove.in.heading": "Traslladar una oficina aquí",
+  "officeMove.in.body":
+    "Una còpia d'una altra oficina substitueix aquesta. Obtén un codi de trasllat a l'oficina antiga, a Configuració → Manteniment → Traslladar l'oficina, i enganxa'l aquí.",
+  "officeMove.in.blocked":
+    "Només una oficina nova pot rebre un trasllat. Aquesta oficina té:",
+  "officeMove.in.reason.users.one": "{count} membre més",
+  "officeMove.in.reason.users.other": "{count} membres més",
+  "officeMove.in.reason.agents.one": "{count} agent creat aquí",
+  "officeMove.in.reason.agents.other": "{count} agents creats aquí",
+  "officeMove.in.reason.apps.one": "{count} app",
+  "officeMove.in.reason.apps.other": "{count} apps",
+  "officeMove.in.reason.tasks.one": "{count} tasca",
+  "officeMove.in.reason.tasks.other": "{count} tasques",
+  "officeMove.in.codeLabel": "Codi de trasllat",
+  "officeMove.in.start": "Començar",
+  "officeMove.in.from": "Des de {origin}",
+  "officeMove.in.boxes": "Oficina antiga: {old}. Aquesta oficina: {here}.",
+  "officeMove.in.boxHome": "carpeta personal",
+  "officeMove.in.boxData": "carpeta de dades",
+  "officeMove.in.boxVersion": "versió",
+  "officeMove.in.step.pairing": "Connectant amb l'oficina antiga…",
+  "officeMove.in.step.preflight": "Comprovant l'oficina antiga…",
+  "officeMove.in.step.locking": "Bloquejant l'oficina antiga…",
+  "officeMove.in.step.waiting": "Esperant que l'oficina antiga es bloquegi…",
+  "officeMove.in.step.manifest": "Llistant els fitxers de l'oficina antiga…",
+  "officeMove.in.confirm.heading": "Comprova i bloqueja",
+  "officeMove.in.confirm.body":
+    "El bloqueig atura l'oficina antiga: mostra una pàgina de trasllat fins que acaba la còpia. Els seus agents, apps i serveis s'aturen allà i s'inicien aquí.",
+  "officeMove.in.confirm.checkedAt":
+    "Comprovat a les {time}. El bloqueig necessita una comprovació dels últims 15 minuts.",
+  "officeMove.in.confirm.turns":
+    "Agents que treballen ara: {names}. Els seus torns s'aturen amb el bloqueig i continuen aquí.",
+  "officeMove.in.confirm.noTurns": "Cap agent no treballa.",
+  "officeMove.in.confirm.turnsUnknown":
+    "L'oficina antiga no va dir quins agents treballen.",
+  "officeMove.in.confirm.units":
+    "Serveis que van crear els agents: {names}. S'aturen allà i s'inicien aquí.",
+  "officeMove.in.confirm.unitsUnknown":
+    "L'oficina antiga no va poder llistar els serveis que van crear els agents.",
+  "officeMove.in.confirm.restartOff":
+    "El servei de l'oficina antiga, {unit}, no es reinicia sol, així que l'oficina antiga no es pot bloquejar. Configura-hi Restart=always i torna a comprovar.",
+  "officeMove.in.confirm.restartNone":
+    "L'oficina antiga no s'executa com un servei que es reinicia sol, així que no es pot bloquejar.",
+  "officeMove.in.confirm.restartUnknown":
+    "L'oficina antiga no va dir com es reinicia el seu servei, així que no es pot bloquejar. Actualitza l'oficina antiga i torna a comprovar.",
+  "officeMove.in.confirm.memberOsUsers":
+    "Membres amb usuari del sistema propi: {names}. La versió d'Isomux de l'oficina antiga no pot traslladar els seus fitxers, així que no es pot bloquejar. Actualitza l'oficina antiga, o desactiva'l allà per a cadascun a Configuració → Membres → el membre → Usuari del sistema, i torna a comprovar.",
+  "officeMove.in.confirm.memberOsUsersBroken":
+    "L'oficina antiga no pot llegir quins membres tenen usuari del sistema propi, així que no es pot bloquejar.",
+  "officeMove.in.confirm.hostRefs":
+    "Aquests fitxers d'apps anomenen l'adreça de l'oficina antiga. Canvia'ls després del trasllat:",
+  "officeMove.in.confirm.hostRefsMore": "i més",
+  "officeMove.in.confirm.size": "Uns {size} per copiar.",
+  "officeMove.in.confirm.sizeAtLeast": "Almenys {size} per copiar.",
+  "officeMove.in.confirm.sudo":
+    "Instal·lat a la màquina antiga amb sudo: {packages}. Instal·la-ho aquí també.",
+  "officeMove.in.confirm.sudoUnknown":
+    "L'oficina antiga no va poder dir què es va instal·lar amb sudo.",
+  "officeMove.in.lock": "Bloquejar l'oficina antiga i copiar",
+  "officeMove.in.checkAgain": "Tornar a comprovar",
+  "officeMove.in.copying": "Copiant: {done} de {total}.",
+  "officeMove.in.copyingStart": "Copiant…",
+  "officeMove.in.live.manifest": "Copiant l'oficina antiga mentre funciona…",
+  "officeMove.in.live.copying":
+    "Copiant l'oficina antiga mentre funciona: {done} de {total}.",
+  "officeMove.in.live.lockStops":
+    "Bloqueja quan acabi aquesta còpia, i l'oficina antiga s'atura menys temps. Si bloqueges ara, es conserva el que s'ha copiat.",
+  "officeMove.in.live.ready":
+    "Copiada a les {time}, mentre l'oficina antiga funcionava. Després del bloqueig, només es copia el que ha canviat.",
+  "officeMove.in.live.stopped":
+    "El bloqueig va aturar aquesta còpia. Es conserva el que s'ha copiat.",
+  "officeMove.in.live.failed":
+    "Aquesta còpia ha fallat. Torna a copiar, o bloqueja: el bloqueig copia el que falta.",
+  "officeMove.in.live.unsupported":
+    "La versió de l'oficina antiga no admet una còpia mentre funciona, així que el bloqueig ho copia tot i l'oficina antiga s'atura més temps.",
+  "officeMove.in.copyAgain": "Tornar a copiar",
+  "officeMove.in.kept.one":
+    "{count} fitxer ({size}) ja es va copiar mentre funcionava l'oficina antiga.",
+  "officeMove.in.kept.other":
+    "{count} fitxers ({size}) ja es van copiar mentre funcionava l'oficina antiga.",
+  "officeMove.in.checking": "Comprovant la còpia…",
+  "officeMove.in.staged":
+    "La còpia és completa i comprovada: {files} fitxers, {size}.",
+  "officeMove.in.incomplete.one": "A la còpia li falta {count} fitxer:",
+  "officeMove.in.incomplete.other": "A la còpia li falten {count} fitxers:",
+  "officeMove.in.more": "i {count} més",
+  "officeMove.in.outside.heading":
+    "Carpetes fora de la carpeta personal de l'oficina, copiades al mateix camí aquí:",
+  "officeMove.in.outside.sizeUnknown": "mida desconeguda",
+  "officeMove.in.outside.reason.inHome":
+    "Quedaria dins la carpeta personal d'aquesta oficina.",
+  "officeMove.in.outside.reason.link": "{at} és un enllaç.",
+  "officeMove.in.outside.reason.notDir": "{at} no és una carpeta.",
+  "officeMove.in.outside.reason.owner":
+    "Un altre usuari és el propietari de {at}.",
+  "officeMove.in.outside.reason.unsafeParent":
+    "Altres usuaris poden escriure a {at}.",
+  "officeMove.in.outside.reason.notEmpty":
+    "{at} no és buida. Mou-ne els fitxers a un altre lloc.",
+  "officeMove.in.outside.reason.noWrite":
+    "Aquesta oficina no pot escriure a {at}.",
+  "officeMove.in.outside.command": "Executa com a root en aquesta màquina:",
+  "officeMove.in.outside.lockWaits":
+    "El bloqueig espera fins que cada carpeta es pugui copiar aquí.",
+  "officeMove.in.outside.fixFirst":
+    "Arregla aquestes carpetes i torna-ho a provar:",
+  "officeMove.in.members.heading":
+    "Membres amb usuari del sistema propi. Els seus fitxers també es traslladen, i després del trasllat els seus agents esperen fins que executis una ordre com a root per a cadascun aquí:",
+  "officeMove.in.members.lockWaits":
+    "El bloqueig espera fins que cada membre es pugui traslladar.",
+  "officeMove.in.members.fixFirst":
+    "Corregeix el que bloqueja aquests membres i torna-ho a provar:",
+  "officeMove.in.members.old.broken":
+    "A l'oficina antiga, el registre del seu usuari del sistema està malmès.",
+  "officeMove.in.members.old.unfinished":
+    "A l'oficina antiga, l'activació no va acabar. Torna a executar-hi l'ordre d'activació.",
+  "officeMove.in.members.old.busy":
+    "A l'oficina antiga, els seus fitxers s'estan traslladant. Torna a comprovar quan acabi.",
+  "officeMove.in.members.old.movedIn":
+    "Van arribar a l'oficina antiga amb un trasllat anterior, i l'ordre d'activació encara no s'hi ha executat.",
+  "officeMove.in.members.old.adopted":
+    "A l'oficina antiga, s'executen com un usuari del sistema existent, que no es pot traslladar. Desactiva-hi primer el seu usuari del sistema.",
+  "officeMove.in.members.old.sharedUser":
+    "A l'oficina antiga, comparteixen un usuari del sistema amb altres membres, que no es pot traslladar. Desactiva-hi primer el seu usuari del sistema per a tots menys un.",
+  "officeMove.in.members.old.badHome":
+    "A l'oficina antiga, la seva carpeta personal no es pot traslladar.",
+  "officeMove.in.members.old.runnerDown":
+    "A l'oficina antiga, el seu usuari del sistema no respon.",
+  "officeMove.in.members.old.wrongRunner":
+    "A l'oficina antiga, un altre usuari del sistema respon per ells.",
+  "officeMove.in.members.old.oldRuntime":
+    "A l'oficina antiga, el seu usuari del sistema encara executa la versió anterior d'Isomux. Torna a comprovar d'aquí a un minut.",
+  "officeMove.in.members.old.unknown":
+    "L'oficina antiga encara no pot traslladar els seus fitxers.",
+  "officeMove.in.members.here.unchecked":
+    "Aquesta oficina encara no els ha comprovat. Torna a comprovar.",
+  "officeMove.in.members.here.unsupported":
+    "Aquesta màquina no pot crear usuaris del sistema per a membres.",
+  "officeMove.in.members.here.otherHome":
+    "La seva carpeta personal ha de mantenir el seu camí, i en aquesta màquina seria {home}, no {oldHome}.",
+  "officeMove.in.members.here.nameTaken":
+    "Ja existeix en aquesta màquina un usuari del sistema anomenat {osUser}.",
+  "officeMove.in.members.here.homeExists":
+    "{home} ja existeix en aquesta màquina. Mou-lo a un altre lloc.",
+  "officeMove.in.members.here.unknown":
+    "Els seus fitxers no poden arribar a aquesta màquina.",
+  "officeMove.in.outside.left":
+    "Carpetes fora de la carpeta personal que es queden a la màquina antiga:",
+  "officeMove.in.outside.leftReason.temp": "temporal",
+  "officeMove.in.outside.leftReason.link": "un enllaç",
+  "officeMove.in.outside.leftReason.office": "una carpeta d'Isomux",
+  "officeMove.in.outside.leftReason.owner": "d'un altre usuari",
+  "officeMove.report.outsideMoved":
+    "Carpetes fora de la carpeta personal que s'han mogut:",
+  "officeMove.report.outsideLeft":
+    "Carpetes fora de la carpeta personal que s'han quedat a la màquina antiga:",
+  "officeMove.report.members":
+    "Membres els fitxers dels quals s'han traslladat. Els seus agents esperen fins que executis la seva ordre:",
+  "officeMove.report.memberSettings":
+    "Consulta Configuració → Membres → el membre → Usuari del sistema.",
+  "officeMove.report.membersSettings":
+    "Configuració → Membres → el membre → Usuari del sistema mostra la mateixa ordre.",
+  "officeMove.in.acceptMissing": "Acabar sense aquests fitxers",
+  "officeMove.in.finishWarning":
+    "Acabar substitueix aquesta oficina per la còpia i la reinicia. Després l'oficina antiga mostra que s'ha traslladat.",
+  "officeMove.in.finish": "Acabar el trasllat",
+  "officeMove.in.failed": "El trasllat s'ha aturat.",
+  "officeMove.in.tryAgain": "Tornar-ho a provar",
+  "officeMove.in.restarting":
+    "L'oficina es reinicia amb la còpia. Aquesta pàgina torna en un minut.",
+  "officeMove.in.lost": "L'oficina no ha tornat.",
+  "officeMove.in.reload": "Recarregar",
+  "officeMove.in.cancel": "Cancel·lar el trasllat",
+  "officeMove.in.lockedNote":
+    "L'oficina antiga continua bloquejada. Per tornar-la a iniciar allà, introdueix el codi de trasllat a la seva pàgina.",
+  "officeMove.report.heading": "Aquesta oficina s'ha traslladat aquí",
+  "officeMove.report.from": "Traslladada des de {origin} el {time} per {name}.",
+  "officeMove.report.missing.one": "{count} fitxer no s'ha traslladat:",
+  "officeMove.report.missing.other": "{count} fitxers no s'han traslladat:",
+  "officeMove.report.excluded": "S'ha quedat enrere, per tornar a configurar:",
+  "officeMove.report.excludedItem.one": "{unit} ({count} fitxer)",
+  "officeMove.report.excludedItem.other": "{unit} ({count} fitxers)",
+  "officeMove.report.secrets.one":
+    "{count} secret per tornar a configurar, a Integracions → Secrets.",
+  "officeMove.report.secrets.other":
+    "{count} secrets per tornar a configurar, a Integracions → Secrets.",
+  "officeMove.report.leftBehind.signIn":
+    "Els membres tornen a iniciar sessió: crea un enllaç d'inici de sessió per a cadascun a Configuració → Invitacions.",
+  "officeMove.report.leftBehind.invites":
+    "Les invitacions i els enllaços d'inici de sessió creats a l'oficina antiga no funcionen aquí: crea'n de nous.",
+  "officeMove.report.leftBehind.extension":
+    "Torna a vincular Chrome a Integracions → Ús del navegador.",
+  "officeMove.report.leftBehind.push":
+    "Torna a activar les Notificacions a cada dispositiu, a Integracions → Avisos.",
+  "officeMove.report.leftBehind.sshKeys":
+    "Les claus SSH que inicien sessió a la màquina antiga s'hi han quedat. Aquesta màquina conserva les seves.",
+  "officeMove.report.renamed":
+    "El teu compte ara es diu {name}: l'oficina antiga tenia un membre amb el teu nom.",
+  "officeMove.report.unitSetAside":
+    "El servei propi de l'oficina antiga, {name}, s'ha apartat.",
+  "officeMove.report.unitsRestored": "Serveis restaurats: {names}.",
+  "officeMove.report.unitFailed": "{name} no s'ha iniciat: {reason}",
+  "officeMove.report.unitsPending":
+    "Els serveis es restauren a la propera inicialització.",
+  "officeMove.report.aside":
+    "L'oficina que hi havia aquí abans del trasllat està apartada a {path} ({size}).",
+  "officeMove.report.asideDeleteWarning":
+    "Eliminar esborra per sempre els fitxers de la llista de dalt.",
+  "officeMove.report.asideDelete": "Eliminar l'oficina apartada",
+  "moveSwap.title": "trasllat aturat",
+  "moveSwap.heading": "El trasllat a aquesta oficina s'ha aturat a mitges",
+  "moveSwap.body":
+    "L'oficina s'inicia quan acaba el trasllat. Corregeix l'error de sota i torna-ho a provar.",
+  "moveSwap.errorLabel": "Error",
+  "moveSwap.retry": "Torna-ho a provar",
+  "moveSwap.wait": "Espera 30 segons i torna-ho a provar.",
+  "moveSwap.restarting":
+    "El trasllat continua. Torna a carregar aquesta pàgina d'aquí a un minut.",
+  "moving.title": "oficina en trasllat",
+  "moving.heading": "Aquesta oficina s'està traslladant a una altra màquina",
+  "moving.body": "S'obre a la màquina nova quan acaba la còpia.",
+  "moving.cancelHint":
+    "Per aturar el trasllat i mantenir l'oficina aquí, introdueix el codi de trasllat.",
+  "moving.codeLabel": "Codi de trasllat",
+  "moving.cancel": "Cancel·lar el trasllat",
+  "moving.wrongCode": "Aquest no és el codi d'aquest trasllat.",
+  "moving.cancelledHeading": "El trasllat està cancel·lat",
+  "moving.cancelledBody":
+    "L'oficina torna a arrencar aquí. Torna a carregar aquesta pàgina d'aquí a un minut.",
+  "moving.servedWarning":
+    "Pot ser que la màquina nova ja tingui una còpia completa de l'oficina.",
+  "moving.unreadableBody":
+    "Aquí no es pot cancel·lar el trasllat. Demana a qui gestiona aquesta màquina que l'acabi.",
+  "moving.movedTitle": "oficina traslladada",
+  "moving.movedHeading": "Aquesta oficina s'ha traslladat a una altra màquina",
+  "moving.movedBody": "Ara funciona a {origin}.",
+  "moving.movedCancelHint":
+    "Per tornar a arrencar l'oficina aquí, introdueix el codi del trasllat.",
+  "moving.movedWarning":
+    "Aleshores l'oficina funcionarà a les dues màquines, amb els seus agents, inicis de sessió, programacions, webhooks, bots de Discord i vincles de WhatsApp.",
+  "moving.confirmMovedLabel": "Sé que l'oficina funcionarà a les dues màquines",
+  "moving.confirmMovedRequired":
+    "Marca la casella per tornar a arrencar l'oficina aquí.",
+  "moving.startHereAgain": "Torna a arrencar l'oficina aquí",
+  "moving.restartedHeading": "L'oficina torna a arrencar aquí",
+  "moving.restartedBody": "Torna a carregar aquesta pàgina d'aquí a un minut.",
   "locked.title": "oficina bloquejada",
   "locked.heading": "Aquesta oficina està bloquejada",
   "locked.body":
@@ -3682,13 +4430,45 @@ Coses que pots fer per ell:
     "Respon `{replySpec}` per triar fins on ho permets, per exemple `{index} {example}`.",
   "choices.permission.denyByMessage":
     "O escriu qualsevol altre missatge per denegar-ho amb aquest motiu.",
-  "systemEntries.newConversation": "Conversa nova iniciada.",
   "systemEntries.handedOff": "Traspassat a una sessió nova.",
   "systemEntries.handoff.failed":
     "El traspàs no s'ha completat. Aquesta conversa continua.",
   "systemEntries.handoff.canceled": "Traspàs cancel·lat.",
+  "systemEntries.settingHandoff.writing":
+    "S'està escrivint un resum de traspàs a partir de la conversa anterior.",
+  "systemEntries.settingHandoff.failed":
+    "No s'ha escrit cap resum de traspàs. Envia un missatge i l'agent llegeix la seva conversa anterior.",
+  "systemEntries.settingHandoff.failedSignedOut":
+    "No s'ha escrit cap resum de traspàs: {engine} no té la sessió iniciada. Inicia la sessió i després envia un missatge.",
+  "systemEntries.settingHandoff.failedLimit":
+    "No s'ha escrit cap resum de traspàs: s'ha arribat a un límit d'ús. Quan el límit es restableixi, envia un missatge i l'agent llegeix la seva conversa anterior.",
+  "systemEntries.settingHandoff.failedStopped":
+    "S'ha aturat el resum de traspàs. Envia un missatge i l'agent llegeix la seva conversa anterior.",
   "systemEntries.managerChanged":
     "{actor} ha fet responsable {member}. Conversa nova iniciada.",
+  "systemEntries.hostMove.folder":
+    "L'agent no pot treballar a {from} amb el seu nou responsable, així que ara treballa a {to}.",
+  "systemEntries.hostMove.appsStayed":
+    "Aquestes aplicacions es queden amb el responsable anterior, perquè les seves carpetes no es poden fer servir amb el nou responsable: {apps}.",
+  "systemEntries.hostMove.failed":
+    "El canvi de responsable ha fallat, i no ha canviat res: {reason}",
+  "systemEntries.managerMove.released":
+    "{app} ha passat a {member} i ja no rep aquests secrets de {previous}: {names}.",
+  "systemEntries.managerMove.reopened": "S'ha demanat a {member}: {names}.",
+  "systemEntries.managerMove.giveApp":
+    "{member} pot donar a {app} el seu propi {name} a la pàgina Integracions.",
+  "systemEntries.managerMove.usesOwn":
+    "L'agent ara fa servir el {name} de {member}.",
+  "systemEntries.managerMove.notReopened":
+    "La sol·licitud de {name} no s'ha tornat a obrir.",
+  "systemEntries.managerMove.botWithdrawn":
+    "S'ha retirat la sol·licitud del bot de Discord de {previous}.",
+  "systemEntries.managerMove.askReason":
+    "{app} ha passat a tu i ja no rep el {name} de {previous}.",
+  "systemEntries.managerMove.passOnReason":
+    "{app} ha passat a {member} amb el seu agent i ja no rep el teu {name}.",
+  "systemEntries.managerMove.passOn":
+    "S'ha demanat a {previous} que passi: {names}.",
   "systemEntries.autoHandoff.writingTokens":
     "El context és a {thousands}k tokens. S'està escrivint un resum de traspàs per a una sessió nova.",
   "systemEntries.autoHandoff.writingPercent":
@@ -3701,10 +4481,10 @@ Coses que pots fer per ell:
     "Traspassat automàticament amb el context al {percent}%.",
   "systemEntries.autoHandoff.doneCompaction":
     "Traspassat automàticament amb el context al {percent}%, abans de la compactació automàtica.",
-  "systemEntries.autoHandoff.failed":
-    "El traspàs automàtic no s'ha completat. Aquesta conversa continua.",
   "systemEntries.autoHandoff.retry":
     "El traspàs automàtic no s'ha completat. Isomux ho torna a provar després de la propera resposta de l'agent.",
+  "systemEntries.autoHandoff.backoff":
+    "El traspàs automàtic ha fallat {failures} vegades seguides. Ho torna a provar després de {turns} respostes més.",
   "systemEntries.autoHandoff.paused":
     "El traspàs automàtic està en pausa en aquesta conversa: ha començat per sobre del llindar de traspàs.",
   "systemEntries.secretRequest.saved": "Secret {name} desat.",
@@ -3737,6 +4517,17 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.memberRoomSet":
     "Accés a sales canviat per a {member}.",
   "systemEntries.stepAsk.memberRoleSet": "Rol canviat per a {member}.",
+  "systemEntries.stepAsk.memberOsUserOn":
+    "Usuari del sistema activat per a {member}.",
+  "systemEntries.stepAsk.memberOsUserOff":
+    "Usuari del sistema desactivat per a {member}.",
+  "systemEntries.stepAsk.signInLinkExtended":
+    "Enllaç d'inici de sessió de {member} allargat.",
+  "systemEntries.stepAsk.memberEmailSet":
+    "S'ha definit el correu d'inici de sessió de {member}.",
+  "systemEntries.stepAsk.memberEmailRemoved":
+    "S'ha eliminat el correu d'inici de sessió de {member}.",
+  "systemEntries.stepAsk.memberAvatarSet": "Avatar canviat per a {member}.",
   "systemEntries.stepAsk.memberPackSet":
     "Paquet de permisos canviat per a {member}.",
   "systemEntries.stepAsk.preferencesSet": "Preferències canviades.",
@@ -3765,9 +4556,17 @@ Coses que pots fer per ell:
   "systemEntries.stepAsk.storageCompressed": "Converses antigues comprimides.",
   "systemEntries.stepAsk.whatsappRouted":
     "El xat de WhatsApp {chat} ara va a {agent}.",
+  "systemEntries.stepAsk.messagingRouteSet": "Ruta {route} canviada.",
+  "systemEntries.stepAsk.storageRetentionSet": "Neteja automàtica canviada.",
+  "systemEntries.stepAsk.instructionsLineAdded":
+    "Línia afegida a les instruccions.",
   "systemEntries.stepAsk.discordRouted":
     "El lloc de Discord {place} ara va a {agent}.",
   "systemEntries.secretRequest.declined": "Sol·licitud de {name} rebutjada.",
+  "systemEntries.secretRequest.passedOn":
+    "{previous} ha passat {name} a {member} per a {app}.",
+  "systemEntries.secretRequest.passOnDeclined":
+    "{previous} no ha passat {name}.",
   "systemEntries.sudoRequest.started": "S'executa com a root: {command}",
   "systemEntries.sudoRequest.exited":
     "Ha acabat amb el codi de sortida {code}: {command}",
@@ -3783,6 +4582,12 @@ Coses que pots fer per ell:
     "Executat des de la petició, acabat per {signal}: {command}",
   "systemEntries.askRun.lost":
     "Executat des de la petició, resultat desconegut: {command}",
+  "systemEntries.deniedRun.exited":
+    "Executada l'ordre rebutjada, codi de sortida {code}: {command}",
+  "systemEntries.deniedRun.timedOut":
+    "Executada l'ordre rebutjada, aturada després de 10 minuts: {command}",
+  "systemEntries.deniedRun.killed":
+    "Executada l'ordre rebutjada, acabada per {signal}: {command}",
   "systemEntries.sudoRequest.lockedOut":
     "Sol·licitud sudo tancada després de {attempts} intents rebutjats: {command}",
   "systemEntries.sudoRequest.declined": "Sol·licitud sudo rebutjada: {command}",
@@ -3796,6 +4601,8 @@ Coses que pots fer per ell:
     "L'agent fa servir la sessió de {provider} de tota l'oficina fins al {at} ({relative}), mentre la sessió pròpia del responsable és al seu límit d'ús.",
   "systemEntries.providerFallback.backToOwn":
     "L'agent torna a la sessió pròpia de {provider} del responsable.",
+  "systemEntries.providerFallback.toOwn":
+    "L'agent passa a la sessió pròpia de {provider} del responsable.",
   "systemEntries.usageLimit.stopped":
     "S'ha arribat al límit d'ús. Es reinicia el {at} ({relative}).",
   "systemEntries.usageCap.pace":
@@ -3813,6 +4620,8 @@ Coses que pots fer per ell:
     "El backend de l'agent s'ha aturat perquè el servidor d'Isomux s'estava aturant o reiniciant (codi de sortida {code}). La conversa està desada i es pot reprendre.",
   "systemEntries.backendFailure.signal":
     "El backend de l'agent s'ha aturat amb el senyal {signal} (codi de sortida {code}). La conversa està desada i es pot reprendre.",
+  "systemEntries.backendFailure.providerNoAnswer":
+    "Codex no ha mostrat activitat durant {minutes} minuts, així que Isomux ha aturat el torn.",
   "systemEntries.backendFailure.providerCapacity":
     "El proveïdor del model està saturat. És un problema del costat del proveïdor, no de la subscripció ni dels límits d'ús d'aquest compte. Torna-ho a provar d'aquí a un minut o tria un altre model. La conversa està desada i es pot reprendre.",
   "systemEntries.providerCapacityRetry":
@@ -3828,6 +4637,8 @@ Coses que pots fer per ell:
     "L'alliberament va acabar la teva feina en segon pla: {tasks}.",
   "systemEntries.wake.backgroundEndedToo":
     "Això també va acabar la teva feina en segon pla: {tasks}.",
+  "systemEntries.wake.backgroundEndedRestart":
+    "El reinici del servidor va acabar la feina en segon pla de l'agent: {tasks}.",
   "systemEntries.wake.env":
     "S'ha reprès la teva sessió amb els secrets i les variables actuals.",
   "systemEntries.wake.afterRestart":
@@ -3886,6 +4697,10 @@ Coses que pots fer per ell:
     "S'ha iniciat una sessió nova (l'anterior va acabar abans de desar-se). Isomux torna a enviar {count} missatges.",
   "systemEntries.freshSessionBeforeFlush":
     "S'ha iniciat una sessió nova abans de buidar la cua de missatges.",
+  "systemEntries.unsetModelFilled":
+    "No hi havia cap model. Aquest agent ara fa servir {model}, el predeterminat de {engine}.",
+  "systemEntries.unsetModelNone":
+    "Aquest agent no té model, i Isomux no ha trobat cap model de {engine} per a ell. Obre la configuració de l'agent per triar-ne un.",
   "systemEntries.flushStartFailed":
     "No s'ha pogut iniciar la sessió per buidar la cua: {error}\nEscriu /clear per començar de zero, o /resume per triar una altra sessió.",
   "systemEntries.restartingForSettings":
@@ -4016,13 +4831,13 @@ Coses que pots fer per ell:
   "systemEntries.claudeSession.missing":
     "No es pot reprendre la sessió de Claude {session}…: no s’ha trobat el seu fitxer. Camins comprovats: {paths}.",
   "systemEntries.loginInstructions.generic":
-    "Per autenticar-te:\n1. Obre la terminal integrada\n2. Executa `claude`\n3. Escriu `/login`\n4. Segueix el procés d'autenticació\n\nQuan acabis, s'aplica de seguida a tots els agents d'Isomux.",
+    "Obre Integracions → Proveïdors de models per iniciar sessió i després fes servir `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "Per autenticar Claude Code:\n1. Obre la terminal integrada\n2. Executa `{command}`\n3. Escriu `/login`\n4. Segueix el procés d'autenticació\n\nQuan acabis, s'aplica de seguida a tots els agents d'Isomux.\n\nAlternativa: afegeix `ANTHROPIC_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`.",
+    "Inicia sessió a Claude a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: afegeix `ANTHROPIC_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code té la sessió iniciada. Escriu `/clear` per renovar la sessió d'aquest agent i aplicar la nova autenticació.",
   "systemEntries.loginInstructions.codex":
-    "Per iniciar la sessió a Codex, fes clic a [Copia a la terminal] a la targeta de sota:\n\n- `{command} login --device-auth`\n\nPrem Retorn per executar-lo, segueix les indicacions i després fes servir `/clear` en aquesta conversa per aplicar la nova autenticació. Els altres agents de Codex l'apliquen al seu proper `/clear`.\n\nAlternativa: afegeix `OPENAI_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`.",
+    "Inicia sessió a Codex a Integracions → Proveïdors de models i després fes servir `/clear`.\n\nAlternativa: afegeix `OPENAI_API_KEY` a la pàgina Integracions (pestanya Variables) i després fes servir `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex té la sessió iniciada. Escriu `/clear` per renovar la sessió d'aquest agent i aplicar la nova autenticació.",
   "systemEntries.loginInstructions.codexKeyRejected":
@@ -4045,6 +4860,12 @@ Coses que pots fer per ell:
     "El cwd no és vàlid: no és un directori: {path}. Fes clic al nom de l'agent a la capçalera de la vista del registre per corregir-ho.",
   "systemEntries.cwdInvalid.inaccessible":
     "El cwd no és vàlid: no es pot accedir a {path}: {message}. Fes clic al nom de l'agent a la capçalera de la vista del registre per corregir-ho.",
+  "systemEntries.memberFolderUnreachable":
+    "Aquest agent s'executa com l'usuari del sistema {user}, que no pot obrir la seva carpeta {path}. Per donar-li accés de lectura, executa aquestes ordres com a root o com a propietari de les carpetes: {commands}. Aquestes ordres també permeten a aquest usuari obrir qualsevol carpeta que tots els usuaris poden obrir dins de les carpetes superiors. Per evitar-ho, fes servir una carpeta fora de qualsevol carpeta personal, o tanca aquestes carpetes amb `chmod o-rwx`. O fes clic al nom de l'agent a la capçalera de la vista del registre per triar una altra carpeta.",
+  "systemEntries.memberFolderOfficeOnly":
+    "Aquest agent s'executa com l'usuari del sistema {user}, que no pot obrir la seva carpeta {path}. Aquesta carpeta és dins de la carpeta personal o de dades de l'oficina, o en conté una: compartir-la permetria a {user} llegir els fitxers de l'oficina. Fes clic al nom de l'agent a la capçalera de la vista del registre per triar una altra carpeta.",
+  "systemEntries.memberSkillUnreadable":
+    "No s'ha pogut llegir l'habilitat de projecte /{name} de la carpeta d'aquest agent.",
   "systemEntries.folderNotAllowed":
     "Aquest agent no es pot iniciar a la seva carpeta. {reason}",
   "systemEntries.resumeFolderNotAllowed":
@@ -4070,6 +4891,8 @@ Coses que pots fer per ell:
   "systemEntries.scheduleRun.jobDeleted":
     "Execució aturada: s'ha eliminat la programació.",
   "systemEntries.scheduleRun.sendFailed": "No s'ha pogut enviar: {error}",
+  "systemEntries.scheduleRun.commandStartFailed":
+    "No es pot iniciar l'ordre: {error}",
   "systemEntries.scheduleRun.agentUnreachable":
     "L'agent ja no existeix, o el propietari de la programació no té accés a la seva sala.",
   "systemEntries.scheduleRun.agentStopped":
@@ -4121,6 +4944,8 @@ Coses que pots fer per ell:
     "Execució aturada: ha durat més de {minutes} minuts.",
   "systemEntries.scheduleRun.skippedInFlight":
     "Omesa: l'execució anterior d'aquesta programació encara estava en curs.",
+  "systemEntries.scheduleRun.startNotReady":
+    "No es pot iniciar: l'usuari del sistema propi de {member} no està llest. Si torna a passar, pregunta a un propietari de l'oficina.",
   "systemEntries.scheduleRun.serverRestarted":
     "Execució aturada: el servidor d'Isomux s'ha reiniciat.",
   "systemEntries.scheduleRun.sessionFailed":
@@ -4164,6 +4989,8 @@ Coses que pots fer per ell:
     "Tancar la sessió no està disponible als agents d'OpenCode.",
   "systemEntries.signOutNoScope":
     "Tancar la sessió no està disponible perquè no s'ha pogut resoldre l'àmbit d'aquest compte de {provider}.",
+  "systemEntries.officeSignInInIntegrations":
+    "Gestiona la sessió de {provider} de l’oficina a Integracions → Proveïdors de models (De tota l’oficina).",
   "systemEntries.runInTerminal": "Executa `{command}` al terminal integrat.",
   "updateNotice.pill.updateAvailable": "hi ha una actualització",
   "updateNotice.pill.newRelease": "versió nova",
@@ -4236,6 +5063,17 @@ Coses que pots fer per ell:
   "common.titleFirstTimeSetup": "configuració inicial",
   "common.titleInvite": "invitació",
   "common.ogTitleFirstTimeSetup": "Isomux - configuració inicial",
+  "preAuth.login.emailLabel": "Correu electrònic",
+  "preAuth.login.emailButton": "Envia'm un enllaç d'inici de sessió",
+  "preAuth.emailLink.title": "revisa el correu",
+  "preAuth.emailLink.heading": "Revisa el correu",
+  "preAuth.emailLink.body":
+    "Si un membre de {office} té aquest correu, li hem enviat un enllaç d'inici de sessió. Funciona durant 15 minuts.",
+  "preAuth.emailLink.back": "Torna a l'inici de sessió",
+  "preAuth.inviteError.newEmailLink":
+    "Obtén un enllaç nou a la pàgina d'inici de sessió",
+  "preAuth.emailLinkError.expired": "Enllaç d'inici de sessió caducat",
+  "preAuth.emailLinkError.consumed": "Enllaç d'inici de sessió ja utilitzat",
   "preAuth.login.title": "iniciar la sessió",
   "preAuth.login.openInvite":
     "Obre un enllaç d'invitació per iniciar la sessió en aquest dispositiu.",
@@ -4284,6 +5122,11 @@ Coses que pots fer per ell:
     "Obre aquest enllaç per reclamar la propietat d'una oficina Isomux.",
   "preAuth.invite.ogDescriptionAccept":
     "Obre aquest enllaç per iniciar la sessió en una oficina Isomux en aquest dispositiu.",
+  "preAuth.inApp.title": "Aquest enllaç s'ha obert dins d'una altra app.",
+  "preAuth.inApp.once": "Iniciar la sessió aquí només funciona una vegada.",
+  "preAuth.inApp.steps": "Copia l'enllaç i obre'l al teu navegador habitual.",
+  "preAuth.inApp.copy": "Copia l'enllaç",
+  "preAuth.inApp.anyway": "Inicia la sessió aquí igualment",
   "preAuth.inviteError.heading": "Invitació no disponible",
   "preAuth.inviteError.consumed": "Aquesta invitació ja s'ha fet servir.",
   "preAuth.inviteError.expired": "Aquesta invitació ha caducat.",
@@ -4296,6 +5139,27 @@ Coses que pots fer per ell:
   "preAuth.inviteError.seatRefused":
     "Aquesta oficina ara no pot afegir membres. Demana-ho a un propietari de l'oficina.",
   "preAuth.inviteError.generic": "Aquesta invitació ja no és vàlida.",
+  "preAuth.inviteError.askOwner": "Demana al propietari que la torni a activar",
+  "preAuth.confirmEmail.heading": "Confirma el teu correu d'inici de sessió",
+  "preAuth.confirmEmail.body":
+    "Confirma {address} com a correu d'inici de sessió de {member}.",
+  "preAuth.confirmEmail.button": "Confirma",
+  "preAuth.confirmEmail.signInFirst":
+    "Primer inicia la sessió com a {member} en aquest navegador i després torna a obrir aquest enllaç.",
+  "preAuth.confirmEmail.doneHeading": "Correu confirmat",
+  "preAuth.confirmEmail.done":
+    "{address} ja és el correu d'inici de sessió de {member}.",
+  "preAuth.confirmEmail.title": "confirmar el correu",
+  "preAuth.confirmLinkError.expired": "Enllaç de confirmació caducat",
+  "preAuth.confirmLinkError.consumed": "Enllaç de confirmació ja utilitzat",
+  "preAuth.confirmLinkError.notFound": "L'enllaç de confirmació ja no és vàlid",
+  "preAuth.confirmEmail.conflictHeading":
+    "Aquest enllaç és per a un altre membre",
+  "preAuth.confirmEmail.conflictBody":
+    "Has iniciat la sessió com a {current}. Obre aquest enllaç en un navegador amb la sessió de {invitee} iniciada.",
+  "preAuth.inviteRenewal.heading": "Sol·licitud enviada",
+  "preAuth.inviteRenewal.sent":
+    "El propietari ha rebut la teva sol·licitud. Quan torni a activar la invitació, obre el mateix enllaç un altre cop.",
   "preAuth.conflict.heading": "Aquesta invitació és per a un altre membre",
   "preAuth.conflict.body":
     "Has iniciat la sessió com a {current}. Aquesta invitació és per a {invitee}: obre-la al seu dispositiu o en un altre perfil del navegador.",
@@ -4359,7 +5223,9 @@ Coses que pots fer per ell:
   "sidebar.recent": "Recents",
   "sidebar.pin": "Fixa a la barra lateral",
   "sidebar.unpin": "Treu de la barra lateral",
+  "sidebar.showRoom": "Mostra la sala",
   "sidebar.roomSettings": "Configuració de la sala",
+  "sidebar.officeSettings": "Configuració de l'oficina",
   "sidebar.agentSettings": "Configuració de l'agent",
   "sidebar.resize":
     "Arrossega per canviar l'amplada. Doble clic per restablir-la.",
@@ -4375,6 +5241,7 @@ Coses que pots fer per ell:
   "apiCall.voice.transcribe": "Transcriure una gravació",
   "apiCall.voice.speak": "Llegir un text en veu alta",
   "apiCall.memberVoice.read": "Llegir els ajustos de veu",
+  "apiCall.memberChat.save": "Desar els ajustos del xat",
   "apiCall.memberVoice.save": "Desar els ajustos de veu",
   "push.test": "Notificació de prova d'Isomux.",
   "push.turnEnd.title": "{agent} ha acabat",
@@ -4500,11 +5367,15 @@ Coses que pots fer per ell:
   "appWidget.unavailable": "El xat no està disponible.",
   "appWidget.install": "Instal·la com a app",
   "appWidget.installInBrowser":
-    "Per instal·lar-la, obre aquesta pàgina en un navegador on tinguis la sessió iniciada.",
+    "Per instal·lar-la, obre aquesta pàgina al teu navegador.",
   "appWidget.copyLink": "Copia l'enllaç",
-  "appWidget.openInSafari": "Obre a Safari",
-  "appWidget.installSteps":
-    "Toca Comparteix {share} a la barra d'eines o a la barra d'adreces (al Safari, pot ser a {more}) i després Afegeix a la pantalla d'inici {add}. Si no la veus, desplaça't cap avall o toca Mostra'n més.",
+  "appWidget.getSignInLink": "Obtén un enllaç d'inici de sessió",
+  "appWidget.installSteps.safari":
+    "Toca Comparteix {share} a la barra d'eines o a la barra d'adreces (pot ser a {more}) i després Afegeix a la pantalla d'inici {add}. Si no la veus, desplaça't cap avall o toca Mostra'n més.",
+  "appWidget.installSteps.chrome":
+    "Toca Comparteix {share} a la dreta de la barra d'adreces i després Afegeix a la pantalla d'inici {add}. Si no la veus, desplaça't cap avall o toca Edita les accions.",
+  "appWidget.installSteps.menu":
+    "Al menú del navegador, toca Comparteix {share} i després Afegeix a la pantalla d'inici {add}. Si no la veus, desplaça't cap avall o toca Edita les accions.",
   "appWidget.installConfirm": "Instal·la {appName}",
   "officeInstall.notice": "Isomux funciona millor com a app.",
   "officeInstall.noticeSteps": "Isomux funciona millor com a app. {steps}",

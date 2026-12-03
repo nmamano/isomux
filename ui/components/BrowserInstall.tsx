@@ -1,63 +1,72 @@
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n } from "../i18n.tsx";
-import { safariHref, type SafariEnv } from "../safari-link.ts";
-import { dialogSaveBtn, filledSecondaryBtn } from "./dialog-styles.ts";
+import { dialogSaveBtn } from "./dialog-styles.ts";
+import { readInstallEnv } from "../app-install.ts";
+import { useAppState } from "../store.tsx";
 
-// "Install as app" in an installed office's window: no page installs from
-// there, so the member opens the app's page in a browser, where it installs.
-// The browser must hold a session: Safari may not, so the link can also be
-// copied into another one. Used by the app page and the Apps page.
+// "Install as app" where no page installs: an installed window, or another
+// app's browser. The member copies the page's link into their browser, where
+// it installs. No link opens a browser: none can open the member's default
+// one (task 5765f58e). Used by the app page, the Apps page and the office.
+// In another app's browser of an office with sign-in, the member's browser is
+// not signed in, so the page's link would land on sign-in: the button gets a
+// one-time sign-in link instead (Settings > New device, with no QR code;
+// tasks 260686c9, 149f9eac).
 
-// The office's dialog buttons (Nil, 2026-10-30): Copy link is the primary
-// action, Open in Safari the secondary one. The link is drawn as a button.
+// The office's primary dialog button (Nil, 2026-10-30).
 const PRIMARY: CSSProperties = { ...dialogSaveBtn, fontFamily: "inherit" };
-const SECONDARY: CSSProperties = {
-  ...filledSecondaryBtn,
-  fontFamily: "inherit",
-  textDecoration: "none",
-  display: "inline-block",
-};
 
 export function BrowserInstall({
   text,
   href,
-  safari,
+  onSignInLink,
 }: {
-  text: string;
-  // The app's page with the install hash: the browser opens its steps.
+  text: ReactNode;
+  // The page to install: an app's page with the install hash (the browser
+  // opens its steps), or the office.
   href: string;
-  safari: SafariEnv;
+  // Set (useSignInLinkInstall): the button gets a sign-in link in place of
+  // Copy link.
+  onSignInLink?: () => void;
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
-  const inSafari = safariHref(href, safari);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <p style={{ margin: 0 }}>{text}</p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <button
-          type="button"
-          style={PRIMARY}
-          onClick={() => {
-            void navigator.clipboard
-              ?.writeText(href)
-              .then(() => setCopied(true))
-              .catch(() => {});
-          }}
-        >
-          {copied ? t("common.copied") : t("appWidget.copyLink")}
-        </button>
-        {inSafari !== href && (
-          <a
-            href={inSafari}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={SECONDARY}
+        {onSignInLink ? (
+          <button
+            type="button"
+            data-browser-install="sign-in"
+            style={PRIMARY}
+            onClick={onSignInLink}
           >
-            {t("appWidget.openInSafari")}
-          </a>
+            {t("appWidget.getSignInLink")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-browser-install="copy"
+            style={PRIMARY}
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(href)
+                .then(() => setCopied(true))
+                .catch(() => {});
+            }}
+          >
+            {copied ? t("common.copied") : t("appWidget.copyLink")}
+          </button>
         )}
       </div>
     </div>
   );
+}
+
+// Whether "Install as app" here gets a sign-in link: another app's browser of
+// an office with sign-in. Without sign-in, the page's link opens as is.
+export function useSignInLinkInstall(): boolean {
+  const { sessionContext } = useAppState();
+  return sessionContext !== null && readInstallEnv().iosBrowser === "in-app";
 }

@@ -3,6 +3,14 @@
 // removed members (list, restore, purge). Moved out of buildExecutorDeps in
 // server/isomux-office.ts, which registers them and keeps their
 // userDeleteNotSelfOwner and userDeleteNotLastOwner preconditions.
+import { removeMemberEmail } from "./mail/member-emails.ts";
+import { hasMemberOsUser, memberOsUserState } from "./member-os-users.ts";
+import {
+  memberOsUserView,
+  readMemberUserCandidates,
+} from "./member-os-user-view.ts";
+import type { MemberOsUserRun } from "./member-os-user-run.ts";
+import { memberUsersSupport, takenOsUserNames } from "./member-user-admin.ts";
 import type { MemberRestoreRes } from "../shared/contract-shapes.ts";
 import type { AgentInfo, UserRecord, WebhookRecord } from "../shared/types.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
@@ -24,6 +32,7 @@ import {
   agentManager,
   cronjobManager,
   extensionService,
+  computerService,
   webPushStore,
   whatsappSupervisor,
   discordSupervisor,
@@ -51,6 +60,7 @@ import {
   memberNameRefusal,
   deleteUser,
   deleteUserById,
+  ISOLATED_REMOVAL_ERROR,
   getUser,
   getUserById,
   listUsers,
@@ -70,6 +80,10 @@ import {
   type EnterpriseRefusalOutcome,
 } from "./enterprise-seats-routes.ts";
 import { AGENTS_CANNOT_MOVE_DOWN } from "./identity/agent-fit.ts";
+import {
+  isHostMoveRefusal,
+  type ManagerTransferResult,
+} from "./agent-host-move.ts";
 
 // What the users routes read from server/isomux-office.ts.
 export interface UsersRoutesDeps
@@ -84,6 +98,8 @@ export interface UsersRoutesDeps
       | "snapshotWebhookAudience"
     >,
     Pick<ReturnType<typeof createSessionProjection>, "clampViewFields"> {
+  // The owner's Run on the Members page.
+  memberOsUserRun: MemberOsUserRun;
   accessibleRoomIdsFor: (
     user: UserRecord,
     allowedRoomsOverride?: readonly string[],
@@ -103,7 +119,7 @@ export interface UsersRoutesDeps
     agentId: string,
     toUserId: string,
     changedBy: string,
-  ) => Promise<AgentInfo | null | "unknown_member" | "cannot_move_down">;
+  ) => Promise<ManagerTransferResult>;
   // The member permission pack's agent ceiling (server/member-ceiling.ts):
   // the agents a pack would leave above it with an engine that cannot run at
   // it, and the moves and app stops after a save.
@@ -112,6 +128,11 @@ export interface UsersRoutesDeps
   // The Enterprise Contract seats (server/enterprise-seats.ts): every add
   // takes a seat first, a removal releases one.
   enterpriseSeats: () => EnterpriseSeats;
+  // view.setPinned's store and fan-out for one member (isomux-office.ts
+  // applyPinnedAgents). false: the record is gone.
+  applyPinnedAgents: (userId: string, pinned: string[]) => boolean;
+  // A member's avatar may be the change a step ask waits for.
+  stepsChanged: () => void;
 }
 
 // A refused seat as the users routes' error shape.
@@ -245,6 +266,8 @@ export function createUsersRoutes(
 ): Record<string, RouteHandler> {
   const {
     accessibleRoomIdsFor,
+    applyPinnedAgents,
+    stepsChanged,
     announceAppAudienceChanges,
     announceWebhookAudienceChanges,
     attributionFor,
@@ -266,6 +289,7 @@ export function createUsersRoutes(
     transferAgentManager,
     agentsThatCannotMoveDown,
     afterMemberPackSaved,
+    memberOsUserRun,
   } = deps;
   // Restore (task 321e7b8e): what passed to the heir at the removal and the
   // heir still owns comes back to the member, as it is now; the rest stays
@@ -299,7 +323,9 @@ export function createUsersRoutes(
       const live = agentManager.getAgent(agentId);
       if (live?.userId === heirId) {
         const moved = await transferAgentManager(agentId, userId, changedBy);
-        (typeof moved === "object" && moved !== null
+        (typeof moved === "object" &&
+        moved !== null &&
+        !isHostMoveRefusal(moved)
           ? movedBack
           : stayed
         ).agentIds.push(agentId);
@@ -364,9 +390,55 @@ export function createUsersRoutes(
   // (selfOrOwner / officeOwner); the two delete preconditions add owner!=self +
   // not-last-owner.
   return usersHandlers({
+    readPinned: (username) => {
+      const user = getUser(username);
+      return user ? (user.pinnedAgents ?? []) : null;
+    },
+    setPinned: (username, pinned) => {
+      const user = getUser(username);
+      return user ? applyPinnedAgents(user.id, pinned) : false;
+    },
     readMemberPrompt: (username) => {
       const user = getUser(username);
       return user ? { memberPrompt: user.memberPrompt } : null;
+    },
+    readMemberOsUser: async (username) => {
+      const user = getUser(username);
+      if (!user) return null;
+      const run = await memberOsUserRun.mode();
+      const support = memberUsersSupport();
+      // Task e15a82e7: the existing users to pick, only where the page shows
+      // them (memberOsUserView).
+      const off =
+        user.role !== "owner" &&
+        support.ok &&
+        memberOsUserState(user.id).kind === "none";
+      const candidates =
+        off && support.shape === "installer"
+          ? await readMemberUserCandidates()
+          : null;
+      // Task 3b5234dc: the names a new user cannot take, for its default.
+      const osUserNames = off ? await takenOsUserNames() : null;
+      // The member may be gone during the probe.
+      const now = getUserById(user.id);
+      return now
+        ? memberOsUserView(now, { support, run, candidates, osUserNames })
+        : null;
+    },
+    runMemberOsUser: async (username, body) => {
+      const user = getUser(username);
+      return user ? memberOsUserRun.run(user, body) : null;
+    },
+    readMemberProfile: (username) => {
+      const user = getUser(username);
+      return user
+        ? {
+            id: user.id,
+            name: user.name,
+            role: user.role,
+            language: user.language,
+          }
+        : null;
     },
     create: async ({
       name,
@@ -376,6 +448,8 @@ export function createUsersRoutes(
       avatarVariant,
       allowedRooms,
       pack,
+      showToolCalls,
+      showAgentMessages,
     }) => {
       // Room grants: members only (owners reach every room by rule, and
       // materialized owner grants are the demotion bomb), live rooms only -
@@ -418,6 +492,8 @@ export function createUsersRoutes(
           avatarVariant,
           allowedRooms: grants,
           ...(pack && role === "member" ? { pack } : {}),
+          ...(showToolCalls ? { showToolCalls: true as const } : {}),
+          ...(showAgentMessages ? { showAgentMessages: true as const } : {}),
           // A new owner is notified for every room by default, like the
           // first owner; a member for the rooms granted here.
           ...(role === "owner" ? { notifRooms: roomIds } : {}),
@@ -717,6 +793,11 @@ export function createUsersRoutes(
         }
       }
       if (presenceTouched || audienceMayChange) pushPresenceListToEachWs();
+      if (
+        user.avatarColor !== pre.avatarColor ||
+        user.avatarVariant !== pre.avatarVariant
+      )
+        stepsChanged();
       // As setAccess: the member's agents move down, their apps stop and
       // their pages reload.
       if (changes.pack !== undefined) afterMemberPackSaved(user.id);
@@ -838,6 +919,13 @@ export function createUsersRoutes(
       // moves nothing. They run again with the record removal below: the
       // awaits between can let a sign-out or another delete land.
       // owner!=self is enforced by userDeleteNotSelfOwner upstream.
+      if (target && hasMemberOsUser(target.id))
+        return {
+          ok: false as const,
+          status: 409 as const,
+          code: "member_os_user",
+          error: ISOLATED_REMOVAL_ERROR,
+        };
       if (target && wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord;
       if (target && (await ownerRemovalWouldStrandOffice(target.id))) {
         return lastOwnerSession;
@@ -928,6 +1016,8 @@ export function createUsersRoutes(
         await revokeApiTokensOfUser(target.id);
         // A paired browser would connect again after a restore.
         extensionService?.store.revoke(target.id);
+        computerService?.store.revoke(target.id);
+        computerService?.disconnect(target.id);
       }
       // The lockout checks again, in one auth mutex link with the removal.
       // A refusal here leaves the member with the steps above done, like
@@ -966,6 +1056,13 @@ export function createUsersRoutes(
         if (!refusal) {
           await evictSessionsForUserId(target.id);
           if ((await revokeInvitesForUser(target)) > 0) emitInvitesList();
+          // A removed member keeps no sign-in email: it is free for another
+          // member, and a restored member comes back without one.
+          try {
+            removeMemberEmail(target.id);
+          } catch {
+            console.error("[users] a removed member's email was not cleared");
+          }
         }
       }
       announceAppAudienceChanges(appAudienceBefore);

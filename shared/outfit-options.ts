@@ -17,6 +17,33 @@ export function costumeOf(value: unknown): NonNullable<AgentOutfit["costume"]> {
     : "none";
 }
 
+// An animal head in place of the human head, hair and beard. An outfit
+// without the field has a human head.
+export const ANIMALS = [
+  "cat",
+  "dog",
+  "fox",
+  "bear",
+  "rabbit",
+  "panda",
+  "mouse",
+  "pig",
+  "raccoon",
+  "owl",
+  "koala",
+  "penguin",
+] as const;
+export type Animal = (typeof ANIMALS)[number];
+
+// Absent or unknown (the agents route takes the outfit's inner shape as is)
+// gives null: a human head.
+export function animalOf(value: unknown): Animal | null {
+  return typeof value === "string" &&
+    (ANIMALS as readonly string[]).includes(value)
+    ? (value as Animal)
+    : null;
+}
+
 export const SHIRT_COLORS = [
   "#4A90D9",
   "#E85D75",

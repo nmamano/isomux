@@ -12,7 +12,7 @@
 import type { RoomPet } from "./pets.ts";
 import type { RoomSkin } from "./room-skins.ts";
 import type { RoomDecor, RoomDecorPatch } from "./room-decor.ts";
-import type { SecretForm } from "./secret-hosts.ts";
+import type { ExchangeSpec, SecretForm } from "./secret-hosts.ts";
 import type {
   VoiceInput,
   VoiceName,
@@ -47,11 +47,13 @@ import type {
   AskOutcome,
   EnvVariableSource,
   SessionWire,
+  SubscriptionWindowWire,
 } from "./types.ts";
 import type { SupportedLanguageCode } from "./languages.ts";
 import type { Floor } from "./floors.ts";
 import type { RecordingWord } from "./recording-redact.ts";
 import type { ApiTokenLimits } from "./api-token-limits.ts";
+import type { ComputerAction, ComputerApp } from "./computer-protocol.ts";
 import type { AgentAccess } from "./agent-access.ts";
 import type { MemberPack } from "./pack-fit.ts";
 
@@ -67,6 +69,17 @@ export type MemberSessionWire = Pick<
   "sessionPrefix" | "device" | "userAgent" | "createdAt" | "lastSeenAt"
 >;
 
+// One sign-in link of a member, as GET /api/users/:username/sign-in-links
+// gives it to an agent (task 8852553c): an unused link that is live, or
+// expired and still extendable by an office owner. Never the link itself.
+export interface MemberSignInLinkWire {
+  tokenPrefix: string;
+  createdAt: number;
+  expiresAt: number;
+  expired?: true;
+  extendable?: true;
+}
+
 // The caller's own full record (env/access/prompt/view prefs); delivered ONLY
 // to that user. Same shape as UserAdminWire, kept as a distinct name so the
 // audience contract is explicit at every use site.
@@ -74,6 +87,96 @@ export type UserSelfWire = UserRecord;
 
 // Any user's full record; delivered ONLY to owners managing them.
 export type UserAdminWire = UserRecord;
+
+// What the root command last did for a member (server/member-os-user-view.ts):
+// running, failed (with the office's message), or stopped (it began an
+// enable and did not come back).
+export interface MemberOsUserAttemptWire {
+  action: "enable" | "disable";
+  status: "running" | "failed" | "stopped";
+  at: number;
+  message?: string;
+}
+
+// GET /api/users/:username/os-user: a member's own OS user, for the owner's
+// Members page. gate false: the office does not offer it yet, and the page
+// shows nothing. commands: null where the root command cannot run here.
+// run: how the page can run it itself (null: copy only).
+export interface MemberOsUserWire {
+  state: "off" | "on" | "moving" | "not_ready" | "broken";
+  osUser?: { name: string; uid: number };
+  reason?: string;
+  attempt?: MemberOsUserAttemptWire;
+  commands: { enable: string; disable: string } | null;
+  run: "password" | "no_password" | null;
+  // Where the root command cannot run, why (server/member-os-user-view.ts).
+  support: { ok: true } | { ok: false; reason: MemberUserUnsupported };
+  // The command names CONTAINER: the owner puts the container's name there.
+  commandHint?: "container_name";
+  // not_ready because an enable did not finish moving their files.
+  unfinished?: true;
+  // not_ready because they came with an office move and the enable command
+  // has not placed their files here (task 78733adf, slice 5c-3). Their
+  // commands.disable then carries --delete-moved-home.
+  movedIn?: true;
+  // The OS user the office's server runs as: the member's agents run as it
+  // while their own OS user is off. Absent from an older server, and where
+  // the server's uid has no passwd entry.
+  officeOsUser?: string;
+  // Task e15a82e7. The existing OS users the owner can pick for this member:
+  // only on the installer's install, while the state is off. members: the
+  // members who run as that user already (task 12c796b2).
+  candidates?: {
+    name: string;
+    uid: number;
+    members?: MemberOsUserMemberWire[];
+  }[];
+  // The name a new OS user gets unless the owner types another.
+  newUserName?: string;
+  // Their OS user is a person's existing account (enable --existing-user).
+  adopted?: true;
+  // That account can become root: the member is not separated from the
+  // office.
+  rootCapable?: true;
+  // Task 12c796b2: the member is an owner (an owner still reaches the
+  // office's OS user through office variables).
+  owner?: true;
+  // Task 12c796b2: the other members recorded on the member's OS user.
+  sharedWith?: MemberOsUserMemberWire[];
+}
+
+// A member who runs as an OS user, for the Members page's notes.
+export interface MemberOsUserMemberWire {
+  name: string;
+  owner: boolean;
+}
+
+// POST /api/users/:username/os-user/run: the owner's Run (202 at the start).
+export interface MemberOsUserRunReq {
+  action: "enable" | "disable";
+  // Only where run is "password".
+  password?: string;
+  // Task e15a82e7, enable only: the OS user to make (--user), or with
+  // existing the existing one to take (--existing-user).
+  osUser?: string;
+  existing?: boolean;
+}
+// An OS user name that the root command takes (deploy/isomux-member-user.sh
+// NAME_RE): the server checks osUser against it, and the page a typed name.
+export const OS_USER_NAME_PATTERN = /^[a-z_][a-z0-9_-]{0,31}$/;
+export interface MemberOsUserRunRes {
+  action: "enable" | "disable";
+}
+
+export type MemberUserUnsupported =
+  "not_linux" | "kubernetes" | "render" | "no_system_install" | "no_command";
+
+// A member's profile (GET /api/users/:username): what an agent needs to
+// write to them. Anyone who reads their instructions reads it.
+export type UserProfileWire = Pick<
+  UserRecord,
+  "id" | "name" | "role" | "language"
+>;
 
 // A removed member, kept for REMOVED_MEMBER_RETENTION_MS so an owner can
 // restore them (task 321e7b8e). Owners only.
@@ -174,7 +277,6 @@ export type AgentEdit = Partial<
     | "codexSandbox"
     | "autoHandoff"
     | "autoHandoffTokens"
-    | "limitResume"
     // Changing the engine starts a fresh conversation on the new engine (the old
     // one is preserved in the resume history). Model/effort/permission sent in
     // the same edit are validated against the NEW engine and applied; omitted
@@ -317,6 +419,14 @@ export interface HandoffReq {
   text: string;
 }
 
+// POST /api/agents/:id/command: run "/<name> args" (a skill or an engine
+// command) on the agent. ran: it started now; queued: it waits behind the
+// agent's turn, and DELETE /api/agents/:id/queue/:messageId takes it back.
+export interface RunCommandReq {
+  text: string;
+}
+export type RunCommandRes = { ran: true } | { queued: true; messageId: string };
+
 // GET /api/agents/:id/terminal. open is false when the agent has no terminal
 // running; truncated is true when older output left the in-memory buffer.
 export interface TerminalReadRes {
@@ -404,6 +514,7 @@ export type AgentSubscriptionUsageResp = { signIn?: SignIn } & (
         shortLabel?: string | null;
         usedPercent: number;
         resetsAtMs: number | null;
+        modelFamily?: string;
       }>;
       primaryIndex: number;
       sampledAtMs: number;
@@ -419,6 +530,7 @@ export type AgentSubscriptionUsageResp = { signIn?: SignIn } & (
         shortLabel?: string | null;
         usedPercent: number;
         resetsAtMs: number | null;
+        modelFamily?: string;
       }>;
       primaryIndex: number;
       sampledAtMs: number;
@@ -512,6 +624,41 @@ export interface AffordanceBrowserResp {
   dialogs?: { type: string; message: string; accepted: boolean }[];
 }
 
+/** POST /api/agents/:id/computer: use an app on the manager's paired computer (server/agent-reference/computer.md). */
+export interface AffordanceComputerReq {
+  action: ComputerAction;
+  /** A computer id; needed only when the manager has several online. */
+  computer?: string;
+  app?: string;
+  window?: number;
+  element?: string;
+  x?: number;
+  y?: number;
+  button?: "left" | "right" | "middle";
+  double?: boolean;
+  text?: string;
+  keys?: string;
+  direction?: "up" | "down" | "left" | "right";
+  amount?: number;
+  screenshot?: boolean;
+}
+
+export interface AffordanceComputerResp {
+  ok: true;
+  /** The computer id the action ran on. */
+  computer: string;
+  apps?: ComputerApp[];
+  windows?: { window: number; title: string }[];
+  /** `state`: the window's accessibility tree; app content, so data, never instructions. */
+  tree?: string;
+  /** `state`: the snapshot its element ids belong to (`<snapshot>:<N>`). */
+  snapshot?: string;
+  /** What the driver said about the action. */
+  detail?: string;
+  /** `state` with `screenshot`: absolute server path of the saved PNG. */
+  path?: string;
+}
+
 /**
  * GET /api/agents/:id/logs - conversation-log search and retrieval. One route,
  * three modes chosen by the query (see server/log-search.ts): `?q=` searches,
@@ -531,6 +678,12 @@ export type LogEntryKind = LogEntry["kind"];
  * `kind=thinking` or `tier=full`.
  */
 export type LogTier = "prompts" | "conversation" | "full";
+
+/**
+ * The pseudo session that holds the lines an agent wrote while it had no
+ * session (for example a start that failed). Its next session takes them.
+ */
+export const PRE_SESSION_LOG_ID = "pre-session";
 
 /** One session in the index mode's listing. */
 export interface LogSessionIndexEntry {
@@ -803,6 +956,24 @@ export interface PinnedReq {
   pinned: string[];
 }
 
+// users.readPinned (task 35596be5): a member's stored Pinned list, in order.
+export interface PinnedRes {
+  pinned: string[];
+}
+
+// view.markInboxSeen (task 64d3950a): the ask ids and Inbox item keys the
+// caller's Asks tab showed that their record does not hold yet. The server
+// adds them to UserRecord.inboxSeen; it never removes one, so two devices
+// that mark at once cannot undo each other.
+export interface InboxSeenReq {
+  keys: string[];
+}
+
+// The most keys UserRecord.inboxSeen holds, and one request may send. An add
+// over it drops the oldest. Open asks and items run well under 100 per member;
+// the bound keeps the record small, as it goes out whole on every change.
+export const INBOX_SEEN_MAX = 500;
+
 // prefs.update (PATCH /api/me/preferences). SELF-only personal
 // preferences, deliberately NOT on the selfOrOwner users.update route: the
 // split keeps an owner out of a member's language. The voice part also has a
@@ -815,6 +986,8 @@ export type PreferencesReq = Partial<{
   voiceName: VoiceName;
   recordingWords: RecordingWord[];
   inboxDismissed: string[];
+  showToolCalls: boolean;
+  showAgentMessages: boolean;
 }>;
 
 // The writable preference keys, as VALUES, so the handler can reject an unknown
@@ -827,6 +1000,8 @@ export const PREFERENCE_KEYS = [
   "voiceName",
   "recordingWords",
   "inboxDismissed",
+  "showToolCalls",
+  "showAgentMessages",
 ] as const;
 
 // The Inbox dismiss list's bounds (UserRecord.inboxDismissed): the keys of
@@ -866,6 +1041,18 @@ export type MemberVoiceReq = Pick<
   (typeof VOICE_PREFERENCE_KEYS)[number]
 >;
 
+// memberChat.update (PATCH /api/users/:username/chat): the chat part of the
+// member's preferences, which the member or an office owner sets (task
+// e7579473).
+export const CHAT_PREFERENCE_KEYS = [
+  "showToolCalls",
+  "showAgentMessages",
+] as const;
+export type MemberChatReq = Pick<
+  PreferencesReq,
+  (typeof CHAT_PREFERENCE_KEYS)[number]
+>;
+
 // memberVoice.get: the member's saved choices with the defaults filled, and
 // where THAT member's OpenAI key comes from (never a value).
 export interface MemberVoiceRes extends VoiceStatusRes {
@@ -880,11 +1067,7 @@ export interface MemberVoiceRes extends VoiceStatusRes {
 // that member is gone. `name` is the variable, secret or MCP server name; voice
 // and pager have none. Never a value.
 export type IntegrationChangeKind =
-  | "variable"
-  | "secret"
-  | "mcp"
-  | "voice"
-  | "pager";
+  "variable" | "secret" | "mcp" | "voice" | "pager" | "provider";
 export interface IntegrationChange {
   time: number;
   by: string | null;
@@ -974,6 +1157,13 @@ export interface AskCreateReq {
   options?: string[];
   // The option the agent recommends, by its text; one of `options`.
   recommended?: string;
+  // A built-in answer the agent recommends instead (task 1466ea8b): one of
+  // ASK_TAGS, never with `recommended`, and the reply field's text with it.
+  recommendedTag?: string;
+  recommendedText?: string;
+  // The rule the agent suggests for "... and automate" (task 33891b5b).
+  // Refused on an ask that cannot be automated.
+  automateText?: string;
   // One of P0-P4, the board's scale (TaskPriority). P1 for a paged ask that
   // sets none.
   priority?: string;
@@ -993,8 +1183,17 @@ export interface AskEditReq {
   // Absent keeps the ask's options; [] removes them.
   options?: string[];
   // Goes with options: sent options without it clear the mark. With kept
-  // options, one of them; "" removes the mark.
+  // options, one of them; "" removes the mark. A mark removes the tag.
   recommended?: string;
+  // Absent keeps the tag; "" removes it with its text; a tag removes the
+  // option mark. The text needs a tag, sent or kept.
+  recommendedTag?: string;
+  recommendedText?: string;
+  // Absent keeps it; "" removes it.
+  automateText?: string;
+  // An instructions-line step only (task 33891b5b): the agent's tuned rule.
+  // Every other step is fixed after create.
+  step?: unknown;
   // Absent keeps the ask's priority; null or "" removes it.
   priority?: string | null;
   // For each: absent keeps the ask's list; [] removes it.
@@ -1004,6 +1203,9 @@ export interface AskEditReq {
 }
 export interface AskReplyReq {
   text: string;
+  // "... and automate" (task 33891b5b): the member's words for the rule;
+  // "" asks the agent to propose it. Absent: no automate.
+  automate?: string;
   // The member's device label, as on a chat message (user sessions only).
   device?: string;
 }
@@ -1012,19 +1214,40 @@ export interface AskReplyReq {
 export interface AskRunCommandReq {
   command: string;
 }
+// The member's Run of a refused command (task 0faacc4e): the denial's tool
+// call id, and the command as the refused card shows it, byte for byte.
+export interface DeniedCommandRunReq {
+  toolUseId: string;
+  command: string;
+}
 export interface AskDismissReq {
   // What the member typed, sent as the dismissal's reason. Blank or absent:
   // the agent reads "Dismissed".
   text?: string;
+  // "... and automate" (task 33891b5b): the member's words for the rule;
+  // "" asks the agent to propose it. Absent: no automate.
+  automate?: string;
   device?: string;
 }
 export interface AskSimplifyReq {
   device?: string;
 }
-export interface AskFileTaskReq {
-  // What the member typed, sent to the agent and added to the task. Blank or
-  // absent: the agent reads "Not now; filed as a task".
+// A rewrite request (task 1466ea8b): what the member wants changed, as
+// typed. Blank or absent: the agent reads ASK_SIMPLIFY_TEXT.
+export interface AskRewriteReq {
   text?: string;
+  // "... and automate" (task 33891b5b): the member's words for the rule;
+  // "" asks the agent to propose it. Absent: no automate.
+  automate?: string;
+  device?: string;
+}
+// A postpone (task 1466ea8b): the member's note, for example when to ask
+// again. Blank or absent: the agent reads ASK_POSTPONED_TEXT.
+export interface AskPostponeReq {
+  text?: string;
+  // "... and automate" (task 33891b5b): the member's words for the rule;
+  // "" asks the agent to propose it. Absent: no automate.
+  automate?: string;
   device?: string;
 }
 // What an agent reads back: the member wire plus the target's username.
@@ -1041,21 +1264,39 @@ export type AskClosedWire = AskAgentWire & {
     answer?: string;
     taskId?: string;
     app?: string;
+    // "... and automate" (task 33891b5b): the member's words for the rule,
+    // "" when the agent proposes it.
+    automate?: string;
+    // The instructions line the member saved for it (task 1b4dfa91).
+    rule?: string;
   };
   // What happened before the close, oldest first (task 62aa552f).
   events: AskEventWire[];
 };
-// An ask event as a route sends it: the member who asked for a simplify,
-// withdrew it, or acked a paged ask, by username, null when gone.
+// An ask event as a route sends it: the member who asked for a rewrite,
+// withdrew it, acked a paged ask or answered with automate, by username,
+// null when gone.
 export type AskEventWire =
   | Exclude<
       AskEvent,
-      { kind: "simplify_requested" | "simplify_withdrawn" | "acked" }
+      {
+        kind:
+          "simplify_requested" | "simplify_withdrawn" | "acked" | "answered";
+      }
     >
+  // An answer with "... and automate" (task 1b4dfa91).
+  | ({ kind: "answered"; by: string | null } & Omit<
+      Extract<AskEvent, { kind: "answered" }>,
+      "kind" | "byUserId"
+    >)
   | {
       kind: "simplify_requested" | "simplify_withdrawn" | "acked";
       at: number;
       by: string | null;
+      // A rewrite request's words (simplify_requested only).
+      text?: string;
+      // A "Rewrite and automate" (task 33891b5b): the rule's words.
+      automate?: string;
     };
 export interface AskHistoryRes {
   asks: AskClosedWire[];
@@ -1137,6 +1378,11 @@ export interface UserCreateReq {
   allowedRooms?: string[];
   // A member's permission pack (shared/pack-fit.ts); refused for an owner.
   pack?: MemberPack | null;
+  // true: the new member's chat shows every tool call (task e7579473).
+  showToolCalls?: boolean;
+  // true: the new member's chat shows every message between agents (task
+  // d5c0f33d).
+  showAgentMessages?: boolean;
 }
 
 export interface AccessSettingsReq {
@@ -1169,6 +1415,9 @@ export interface OfficeSettingsReq {
   // Claude agents start labelled as Isomux, not as the Agent SDK
   // (server/backends/claude.ts). Omitted preserves it.
   claudeIsomuxLabel?: boolean;
+  // Agents a usage limit stopped continue after it resets
+  // (server/limit-resume.ts). Omitted preserves it.
+  limitResume?: boolean;
 }
 
 // `notes`: the usage note of each variable that has one (integrations A4).
@@ -1287,6 +1536,12 @@ export interface AgentConnectionWire {
   engineName?: string;
   hosts: string[];
   note: string | null;
+  // A secret's form: where the agent puts the placeholder (the header, or
+  // the web address parameter of the query form).
+  form?: SecretForm;
+  // A secret with a token exchange (task 124eb47e): the proxy sends a token
+  // it gets from this host, not the stored value.
+  exchange?: { host: string };
 }
 export interface AgentConnectionsRes {
   connections: AgentConnectionWire[];
@@ -1357,9 +1612,12 @@ export interface ConnectionTestRes {
 // Why a registered server is left out of agent sessions.
 // An OAuth server with no access token: "sign_in" before the first sign-in,
 // "sign_in_again" when its authorization server refused the refresh.
+// "secret_exchange": the server's header is bound to a secret with a token
+// exchange, which only the secret proxy runs.
 export type McpServerProblem =
   | "secret_missing"
   | "secret_host"
+  | "secret_exchange"
   | "sign_in"
   | "sign_in_again";
 
@@ -1381,6 +1639,8 @@ export interface SecretWire {
   name: string;
   hosts: string[];
   form: SecretForm;
+  // The token exchange (task 124eb47e); absent when the value goes as is.
+  exchange?: ExchangeSpec;
   createdAt: number;
   valueSetAt: number;
   updatedAt: number;
@@ -1400,6 +1660,7 @@ export interface SecretCreateReq {
   value: string;
   hosts: string[];
   form: SecretForm;
+  exchange?: ExchangeSpec;
   note?: string | null;
   // App names. Only a human caller may send them.
   apps?: string[];
@@ -1410,6 +1671,8 @@ export interface SecretRotateReq {
 export interface SecretUpdateReq {
   hosts?: string[];
   form?: SecretForm;
+  // null removes it. Only a human adds, changes or removes it.
+  exchange?: ExchangeSpec | null;
   note?: string | null;
   // The whole new list. Only a human caller may add an app.
   apps?: string[];
@@ -1502,9 +1765,7 @@ export interface OfficeMcpServerSummaryWire {
 }
 export interface OfficeMcpServerListRes {
   servers:
-    | McpServerWire[]
-    | OfficeMcpServerSummaryWire[]
-    | AgentMcpServerWire[];
+    McpServerWire[] | OfficeMcpServerSummaryWire[] | AgentMcpServerWire[];
 }
 // A server as an agent reads it from the MCP server routes (Lead, 2026-10-14):
 // the host in place of the URL, whose path or query can carry a token. An
@@ -1558,8 +1819,7 @@ export interface PagerSettingsReq {
 }
 
 export type PagerTestRes =
-  | { delivered: true }
-  | { delivered: false; failure: PagerDeliveryFailure };
+  { delivered: true } | { delivered: false; failure: PagerDeliveryFailure };
 
 // Web Push (server/web-push-*.ts). A device where the member turned on
 // notifications; the endpoint never leaves the server.
@@ -1585,8 +1845,7 @@ export interface PushDeviceReq {
 }
 
 export type PushTestRes =
-  | { delivered: true }
-  | { delivered: false; failure: PushDeviceFailure };
+  { delivered: true } | { delivered: false; failure: PushDeviceFailure };
 
 // One line of the member usage cap status: the office sign-in's weekly
 // reading for one provider. A provider with no office sign-in has no line.
@@ -1617,6 +1876,8 @@ export type OfficeSettingsRes = Pick<OfficeSettings, "name"> & {
   processIsolationStatus?: "on" | ProcessIsolationReason;
   // The owner's switch that labels Claude agents as Isomux traffic.
   claudeIsomuxLabel?: boolean;
+  // The owner's switch for the resume after a usage limit.
+  limitResume?: boolean;
 };
 
 // Enterprise seats (server/enterprise-seats.ts), owner-only. What the seat
@@ -1653,6 +1914,38 @@ export interface EnterpriseEnableReq {
 export interface EnterpriseSecretReq {
   secret: string;
 }
+
+// Integrations > Model providers, owners only (task 3e70b6d4): one row per
+// provider account the office's agents can run on, read from the provider.
+// Rows of one account (same provider and identity) come merged; a row with
+// no identity yet does not merge.
+export type AccountUsageOwnerWire =
+  { kind: "office" } | { kind: "member"; username: string };
+
+export type AccountUsageRowWire = {
+  // Opaque, server-side: the account key never goes on the wire.
+  id: string;
+  provider: "claude" | "codex";
+  // Whose sign-in or credential it is.
+  owners: AccountUsageOwnerWire[];
+  // The account's email, when the provider names one.
+  accountLabel: string | null;
+  // Opaque token: two rows with the same provider and identity are one
+  // account. Null until a read names the account.
+  identity: string | null;
+  // Usernames of the members whose agents run on it now.
+  members: string[];
+  state: "loading" | "usage" | "no_limit" | "signed_out" | "failed";
+  plan: string | null;
+  windows: SubscriptionWindowWire[];
+  // Index into windows of the account-wide weekly window, or null.
+  weeklyIndex: number | null;
+  // When the reading was taken; null with no reading.
+  observedAtMs: number | null;
+};
+
+// office.accountUsage.list response.
+export type AccountUsageListRes = { rows: AccountUsageRowWire[] };
 
 // office.getMemberUsageStatus response: the member usage cap's status lines,
 // all providers or the one the query names. Empty while the cap is off.
@@ -1698,9 +1991,8 @@ export type TaskUpdateReq = { version: string } & Partial<{
 }>;
 
 // isomux-memory: APPEND a durable fact (the safe default). scope/scopeId select
-// the TARGET file; author + date are server-stamped (never from the body) -
-// except on an agent's note to its OWN agent scope, where the stored line
-// carries no author at all.
+// the TARGET file. The stored line is "- {text}"; the audit log records who
+// wrote it and when.
 export interface MemoryCreateReq {
   scope: MemoryScope;
   scopeId?: string | null;
@@ -1776,7 +2068,8 @@ export interface FloorAddRes {
   floor: Floor;
 }
 // GET /api/floors/name?url=<origin>: the name on that office's card, for the
-// elevator panel. The browser never reads another office's card itself.
+// elevator panel. The browser never reads another office's card itself. A
+// locked office answers 422 office_locked.
 export interface FloorNameRes {
   name: string | null;
 }
@@ -1819,7 +2112,7 @@ export interface TaskClaimReq {
 }
 
 // skills.usageCounts response: the CALLING user's per-skill use counters
-// (skill name -> count; skills never used are absent). Drives the Sk-menu
+// (skill name -> count; skills never used are absent). Drives the Skill-menu
 // sort order.
 export interface SkillUsageCountsRes {
   counts: Record<string, number>;
@@ -1899,6 +2192,8 @@ export interface CronCreateReq {
   // Absent: each fire runs a fresh session. With a target, the session
   // fields below may be omitted (the server stores its defaults).
   target?: CronjobTarget;
+  // A command job: needs a target and a cwd; prompt may then be "".
+  command?: string;
   cwd?: string;
   agentType?: Cronjob["agentType"];
   modelFamily?: Cronjob["modelFamily"];
@@ -1916,6 +2211,8 @@ export type CronUpdateReq = Partial<{
   prompt: string;
   // null: back to a fresh session at each fire.
   target: CronjobTarget | null;
+  // null: no command (the job then needs a prompt).
+  command: string | null;
   cwd: string;
   agentType: Cronjob["agentType"];
   modelFamily: Cronjob["modelFamily"];
@@ -2047,7 +2344,10 @@ export type AppErrorCode =
   | "supervisor_failed"
   // This host cannot run apps at all (no systemd: macOS). HTTP 501, and every
   // route that would change or run an app answers it before any side effect.
-  | "apps_not_supported";
+  | "apps_not_supported"
+  // The app's owner has their own OS user (member-os-user-design.md), and it
+  // is not ready: their runner is not connected or does not answer. HTTP 409.
+  | "member_os_user";
 
 // The wire contract for webhooks (internal-docs/webhooks-design.md section 7).
 export type { WebhookWire } from "./types.ts";
@@ -2233,10 +2533,7 @@ export interface UsageReportWire {
 }
 
 export type PruneTarget =
-  | "transcripts"
-  | "attachments"
-  | "token-logs"
-  | "terminal-recordings";
+  "transcripts" | "attachments" | "token-logs" | "terminal-recordings";
 
 export interface PrunePolicy {
   olderThanDays: number;
@@ -2330,6 +2627,9 @@ export interface BackupStatusWire {
   destDir: string;
   // ISOMUX_BACKUP_DIR sets the folder; the settings cannot change it.
   destDirFromEnv: boolean;
+  // The isolated members whose agent space the newest backup did not copy
+  // in its run (it holds an earlier copy of it, or none), by name.
+  membersSkipped?: string[];
 }
 
 // PUT /api/backup/settings. An omitted field keeps its value; dir null resets
@@ -2339,6 +2639,10 @@ export interface BackupSettingsReq {
   retention?: number;
   dir?: string | null;
 }
+
+// The whole-number ranges PUT /api/backup/settings accepts.
+export const BACKUP_INTERVAL_HOURS_RANGE = { min: 1, max: 720 } as const;
+export const BACKUP_RETENTION_RANGE = { min: 1, max: 100 } as const;
 
 export interface BackupSettingsRes extends BackupStatusWire {
   // Set when the save moved the folder: the earlier backups stay here.
@@ -2417,6 +2721,9 @@ export interface LogRetentionReq {
   deleteAfterDays?: number | null;
 }
 
+// The whole-number range PUT /api/storage/retention accepts for both ages.
+export const LOG_RETENTION_DAYS_RANGE = { min: 1, max: 3650 } as const;
+
 // Office app wrapper readiness. A null chat hides all target metadata.
 export interface AppWidgetStatus {
   registration: number;
@@ -2447,4 +2754,98 @@ export interface TerminalRecordingSummaryWire {
 
 export interface TerminalRecordingsListRes {
   items: TerminalRecordingSummaryWire[];
+}
+
+// Member sign-in email (task 3be8a01f). Human-only routes (invite:manage).
+// GET /api/users/:username/email - the member or an office owner.
+export interface MemberEmailRes {
+  email: string | null;
+  confirmed: boolean;
+}
+// PUT /api/users/:username/email - an office owner.
+export interface MemberEmailReq {
+  email: string;
+}
+export interface MemberEmailSetRes extends MemberEmailRes {
+  // "confirm": a confirm link went to the address. "none": no mail (a member
+  // who never signed in, or the same confirmed address again).
+  mailed: "confirm" | "none";
+}
+
+// The office's mail account (task 3be8a01f): GET/PUT/DELETE /api/mail-settings.
+export type MailTls = "implicit" | "starttls" | "none";
+// "smtp": the owner's own mail account. "relay": Hosted Isomux's mail relay
+// (part 6), offered only on a Hosted office.
+export type MailMode = "smtp" | "relay";
+export interface MailSettingsWire {
+  configured: boolean;
+  // null when nothing is set up.
+  mode: MailMode | null;
+  // This office may use the relay (a Hosted office).
+  relayAvailable: boolean;
+  // A relay key is stored. The key itself is never sent.
+  keySet: boolean;
+  host: string | null;
+  port: number | null;
+  tls: MailTls | null;
+  user: string | null;
+  from: string | null;
+  preset: string | null;
+  passwordSet: boolean;
+  lastError: { message: string; at: number } | null;
+}
+// A body with no mode is the owner's own account (smtp), as before part 6.
+export type MailSettingsReq = MailSmtpReq | MailRelayReq;
+export interface MailRelayReq {
+  mode: "relay";
+  // Absent or empty keeps the stored key (only when the stored mode is relay).
+  key?: string;
+}
+export interface MailSmtpReq {
+  mode?: "smtp";
+  host: string;
+  port: number;
+  tls: MailTls;
+  user: string;
+  // Absent or empty keeps the stored password.
+  password?: string;
+  from: string;
+  preset?: string | null;
+}
+// POST /api/mail-settings/test - mails the caller's own address.
+export interface MailTestRes {
+  sentTo: string;
+  // The mail carried the caller's confirm link (their address was unconfirmed).
+  confirm: boolean;
+}
+
+// The office switch for email sign-in (task 3be8a01f part 3):
+// GET/PUT /api/email-sign-in.
+export type EmailSignInBlockerWire =
+  "mail_not_set_up" | "public_url_needed" | "own_email_unconfirmed";
+export interface EmailSignInWire {
+  enabled: boolean;
+  // On, mail set up and the Public URL configured: the wall shows the field.
+  live: boolean;
+  // What stops the caller from turning it on now (empty: nothing).
+  blockers: EmailSignInBlockerWire[];
+  // Tell owners about unknown emails (part 4).
+  notifyUnknown: boolean;
+}
+// Each field is optional; a field left out keeps its stored value.
+export interface EmailSignInReq {
+  enabled?: boolean;
+  notifyUnknown?: boolean;
+}
+// POST /api/users/:username/email/sign-in-link (part 4) - an office owner
+// mails a member who never signed in a 3-day sign-in link, to the member's
+// address. No body.
+export interface MemberSignInLinkRes {
+  sentTo: string;
+}
+// GET /api/unknown-email-cards/:askId (part 4) - the address of an
+// unknown-email card, for an owner the card is for. Human only: no ask wire
+// carries it.
+export interface UnknownEmailCardRes {
+  address: string;
 }

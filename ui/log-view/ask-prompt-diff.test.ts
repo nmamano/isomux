@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   splitAskPrompt,
+  unplacedAskFiles,
   WORD_DIFF_MAX_CHARS,
   type DiffLine,
   type DiffWord,
@@ -240,5 +241,105 @@ describe("word marks", () => {
     expect(bare([r2, a2]).map((l) => l.kind)).toEqual(["removed", "added"]);
     expect(r2.words).toBeUndefined();
     expect(a2.words).toBeUndefined();
+  });
+});
+
+// A Markdown quote in an ask prompt is a draft (task 9ed41b65): the card
+// shows it as a block whose text is the draft alone, without the ">" marks,
+// so a copy carries exactly what should be sent. A quote is a run of lines
+// that each start with ">" after at most 3 spaces; each line loses that
+// indent, one ">" and one space or tab after it. Blank lines at the run's
+// edges go; a run with no other line is no quote. A ">" line in a closed ```
+// fence stays as it is.
+describe("splitAskPrompt quotes", () => {
+  const quote = (text: string): PromptSegment => ({ kind: "quote", text });
+  const text = (t: string): PromptSegment => ({ kind: "text", text: t });
+
+  it("splits a quote out of the text, without its marks, and the line breaks next to it belong to the block", () => {
+    expect(
+      splitAskPrompt(
+        "Draft for Ana:\n> Hi **Ana**,\n>\n> Thanks for `the` call.\n>   Two spaces kept.\nSend it?",
+      ),
+    ).toStrictEqual([
+      text("Draft for Ana:"),
+      quote("Hi **Ana**,\n\nThanks for `the` call.\n  Two spaces kept."),
+      text("Send it?"),
+    ]);
+  });
+
+  it.each([
+    ["a mark with no space", ">Hi", "Hi"],
+    ["a tab after the mark", ">\tHi", "Hi"],
+    ["three spaces before the mark", "   > Hi", "Hi"],
+    ["a nested mark, which loses one level", ">> Hi", "> Hi"],
+    ["a nested mark with a space", "> > Hi", "> Hi"],
+    ["a blank line at each edge", ">\n> Hi\n>\n>", "Hi"],
+  ])("strips %s", (_name, prompt, draft) => {
+    expect(splitAskPrompt(prompt)).toStrictEqual([quote(draft)]);
+  });
+
+  it.each([
+    ["four spaces before the mark", "Text\n    > Hi\nEnd"],
+    ["a run of blank quote lines only", "Text\n>\n>\nEnd"],
+    [
+      "a quote line in a closed plain fence",
+      "Draft:\n```\n> Hi Ana\nThanks\n```\nend",
+    ],
+    ["a quote line in a closed fence with a language", "```text\n> Hi\n```"],
+  ])("keeps %s as text, byte for byte", (_name, prompt) => {
+    expect(splitAskPrompt(prompt)).toStrictEqual([text(prompt)]);
+  });
+
+  it("ends a quote at a line with no mark, and a line between two runs makes two quotes", () => {
+    expect(splitAskPrompt("> a\nnot quoted\n> b")).toStrictEqual([
+      quote("a"),
+      text("not quoted"),
+      quote("b"),
+    ]);
+    expect(splitAskPrompt("> a\n\n> b\n")).toStrictEqual([
+      quote("a"),
+      quote("b"),
+    ]);
+  });
+
+  it("reads CRLF line breaks as line breaks", () => {
+    expect(splitAskPrompt("Draft:\r\n> Hi\r\n> there\r\nOK")).toStrictEqual([
+      text("Draft:"),
+      quote("Hi\nthere"),
+      text("OK"),
+    ]);
+  });
+
+  it("keeps a quote line in a ```diff block as a diff line", () => {
+    const segments = splitAskPrompt("```diff\n> quoted\n- a\n+ b\n```");
+    expect(segments.map((s) => s.kind)).toEqual(["diff"]);
+    expect(bare(diffLines(segments))[0]).toStrictEqual({
+      kind: "context",
+      text: "> quoted",
+    });
+  });
+
+  it("does not let an unclosed fence protect its quote lines", () => {
+    expect(splitAskPrompt("```\n> Hi")).toStrictEqual([
+      text("```"),
+      quote("Hi"),
+    ]);
+  });
+
+  it("keeps quotes, reference lines and diff blocks apart, in order", () => {
+    expect(
+      splitAskPrompt("> Hi\n![](a.png)\n> Bye\n```diff\n- x\n```"),
+    ).toStrictEqual([
+      quote("Hi"),
+      { kind: "files", names: ["a.png"] },
+      quote("Bye"),
+      { kind: "diff", lines: [{ kind: "removed", text: "x" }] },
+    ]);
+  });
+
+  it("does not place a file named by a reference inside a quote", () => {
+    const file = { originalName: "a.png", filename: "f1.png" };
+    expect(splitAskPrompt("> ![](a.png)")).toStrictEqual([quote("![](a.png)")]);
+    expect(unplacedAskFiles("> ![](a.png)", [file])).toStrictEqual([file]);
   });
 });

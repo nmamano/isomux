@@ -25,6 +25,7 @@ import {
   type ProxySupervisorOptions,
 } from "./supervisor.ts";
 import { createCertificateAuthority } from "./x509.ts";
+import { exclusiveTestPort } from "../test-support/test-port.ts";
 
 const TEST_CHILD = join(
   import.meta.dir,
@@ -152,36 +153,6 @@ function alive(pid: number): boolean {
   }
 }
 
-// A free port below the kernel's ephemeral range. A port-0 listener of any
-// other process on the host never gets it, so it stays free while a child is
-// down (task e341af70: a restart test lost its port that way).
-async function quietPort(): Promise<number> {
-  let first = 49152;
-  try {
-    first = Number(
-      readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").split(
-        /\s+/,
-      )[0],
-    );
-  } catch {
-    // Not Linux: the IANA range, which macOS uses.
-  }
-  const low = Math.max(1024, first - 8000);
-  for (let tries = 0; tries < 50 && low < first; tries++) {
-    const port = low + Math.floor(Math.random() * (first - low));
-    const probe: Server = createServer(() => {});
-    const bound = await new Promise<boolean>((resolve) => {
-      probe.once("error", () => resolve(false));
-      probe.listen(port, "127.0.0.1", () => resolve(true));
-    });
-    if (bound) {
-      await new Promise<void>((resolve) => probe.close(() => resolve()));
-      return port;
-    }
-  }
-  throw new Error(`no free port below the ephemeral range (${first})`);
-}
-
 // The /proc/net/tcp rows: a socket inode names one socket, so a later
 // listener on the same port has another inode. Linux only.
 function tcpRows(): { port: number; state: string; inode: string }[] {
@@ -230,7 +201,7 @@ describe("the supervisor", () => {
   test(
     "a killed child comes back on the same port",
     async () => {
-      const saved = await quietPort();
+      const saved = exclusiveTestPort();
       const { supervisor, ports, listens } = supervise({ savedPort: saved });
       try {
         const port = await supervisor.start();
@@ -282,7 +253,7 @@ describe("the supervisor", () => {
   });
 
   test("a saved port that is free is kept, with no port change", async () => {
-    const free = await quietPort();
+    const free = exclusiveTestPort();
     const { supervisor, ports } = supervise({ savedPort: free });
     try {
       expect(await supervisor.start()).toBe(free);
@@ -327,6 +298,73 @@ describe("the supervisor", () => {
       await supervisor.stop();
     }
   });
+
+  // Slice 2d-ii of task b94dfd25: a member's connect waits until the child
+  // applies a snapshot that ties the member's uid. The ack must mean the tie
+  // is in force: the next request after it is already refused. The child
+  // reads the real peer uid, which only Linux can tell.
+  test.skipIf(process.platform !== "linux")(
+    "whenTied resolves once the child applies the tie, and not before",
+    async () => {
+      const ownUid = process.getuid!();
+      const BOB_VALUE = "fake-bob-FAKEbobFAKEbobFAKEbob0001";
+      const BOB_PLACEHOLDER = "fake_PLACEHOLDER_bob_0001";
+      const base = snapshot();
+      const withBob = (members: ProxySnapshot["members"]) => ({
+        ...base,
+        secrets: [
+          ...base.secrets,
+          {
+            scope: "user:bob",
+            ownerId: "bob",
+            name: "BOB_TOKEN",
+            value: BOB_VALUE,
+            hosts: ["api.stub.test"],
+            form: { kind: "authorization" as const },
+            placeholder: BOB_PLACEHOLDER,
+          },
+        ],
+        members,
+      });
+      let current = withBob([]);
+      const { supervisor } = supervise({
+        snapshot: () => current,
+        seams: {
+          standIns: { "api.stub.test:443": https.port },
+          upstreamRoots: https.ca.certPem,
+        },
+      });
+      const status = async (port: number) => {
+        https.seen.length = 0;
+        const socket = await tlsThrough(port, "api.stub.test", officeCa);
+        const response = await exchange(
+          socket,
+          new ByteReader(socket),
+          `GET /headers HTTP/1.1\r\nHost: api.stub.test\r\nAuthorization: Bearer ${BOB_PLACEHOLDER}\r\n\r\n`,
+        );
+        socket.destroy();
+        return response?.status;
+      };
+      try {
+        // No child yet: the one that starts reads the current snapshot.
+        expect(await supervisor.whenTied(ownUid, 100)).toBe(true);
+        const port = await supervisor.start();
+        expect(await status(port)).toBe(200);
+        // A uid that no snapshot ties: false after the wait.
+        expect(await supervisor.whenTied(ownUid + 5, 300)).toBe(false);
+        current = withBob([{ uid: ownUid, userId: "alice" }]);
+        // The ack takes milliseconds; the wait stays well inside the test's
+        // own time limit, so a missing ack fails here and not by timeout.
+        expect(await supervisor.whenTied(ownUid, 1500)).toBe(true);
+        // No retry: the request right after the ack is Alice's, and Bob's
+        // placeholder is refused.
+        expect(await status(port)).toBe(403);
+        expect(https.seen).toEqual([]);
+      } finally {
+        await supervisor.stop();
+      }
+    },
+  );
 
   test("when the server dies by SIGKILL, the child exits and its listener closes", async () => {
     const parent = Bun.spawn(
@@ -454,7 +492,7 @@ test(
     const ROTATED = "ghp_FAKEwhiledownFAKEwhiledownFAKEwhi01";
     let current = snapshot();
     const { supervisor, listens, logged } = supervise({
-      savedPort: await quietPort(),
+      savedPort: exclusiveTestPort(),
       snapshot: () => current,
       seams: {
         standIns: { "api.stub.test:443": https.port },
@@ -497,7 +535,7 @@ test(
   async () => {
     let broken = false;
     const { supervisor, listens, logged } = supervise({
-      savedPort: await quietPort(),
+      savedPort: exclusiveTestPort(),
       snapshot: () => {
         if (broken) throw new Error("the store could not be read");
         return snapshot();

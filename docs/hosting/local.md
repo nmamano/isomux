@@ -64,4 +64,11 @@ brew upgrade isomux
 brew services restart isomux
 ```
 
+## Secrets on macOS
+
+Go programs such as `gh` cannot use a secret, because on macOS Go does not
+trust the office's certificate. Agents use curl or git for a secret's
+hosts instead. To use gh, keep GitHub's hosts out of your secrets and sign in
+with `gh auth login`. Every agent can then read that token.
+
 <!-- include: backup -->

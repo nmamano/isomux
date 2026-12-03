@@ -31,6 +31,7 @@ import {
   createFakeAppSupervisor,
   type FakeAppSupervisor,
 } from "./fake-app-supervisor.ts";
+import { fakeMemberAppSupervisor } from "./fake-member-runner.ts";
 import { assertSafeToDelete, removeStateDir } from "./temp-state.ts";
 import {
   sessionCookieName,
@@ -51,6 +52,13 @@ import { _testResetAppHostDomain } from "../app-domain.ts";
 import { _testResetAppAuth } from "../app-auth.ts";
 import { _resetSetupKeyForTests, setupKeyFile } from "../setup-key.ts";
 import { _testResetApiTokens } from "../api-tokens.ts";
+import { _testResetMemberEmails } from "../mail/member-emails.ts";
+import { _testResetMailSettings } from "../mail/mail-settings.ts";
+import { _testResetMailSend } from "../mail/mail-send.ts";
+import { _testResetEmailSignIn } from "../mail/email-sign-in-settings.ts";
+import { _testResetEmailSignInLimits } from "../mail/email-sign-in-limits.ts";
+import { _testResetUnknownEmail } from "../mail/unknown-email.ts";
+import { stopEmailSignInQueue } from "../mail/email-sign-in-queue.ts";
 import { registerProductionCronjobManagerForModuleReads } from "../cronjob-manager.ts";
 import type { UserRole } from "../../shared/types.ts";
 
@@ -245,6 +253,16 @@ async function bootTestServer(
     _testResetTokens();
     _testResetApiTokens();
     _testResetSkillUsage();
+    // The member emails are read again from disk; the mail send's test
+    // transport, last error and failure count live in the office process.
+    _testResetMemberEmails();
+    _testResetMailSettings();
+    _testResetMailSend();
+    // The email sign-in switch is read again from disk; its rate limits live
+    // in memory and reset with the office process.
+    _testResetEmailSignIn();
+    _testResetEmailSignInLimits();
+    _testResetUnknownEmail();
     // App-message rate limits live in memory and reset when isomux restarts, so
     // a boot - INCLUDING a no-wipe restart(), which models exactly that - has to
     // clear them. Skipping it on restart would make the harness carry a budget
@@ -292,13 +310,24 @@ async function bootTestServer(
       listCodexModels: async () => {
         throw new Error("test harness: no Codex model discovery");
       },
+      // The same for an OpenCode agent with no model set: no real opencode.
+      listOpenCodeModels: async () => {
+        throw new Error("test harness: no OpenCode model discovery");
+      },
       appSupervisor,
+      // The same for an isolated member's apps: no member runner, no user
+      // manager (fake-member-runner.ts).
+      memberAppSupervisor: fakeMemberAppSupervisor(),
       createCodexAccountClient: unavailableAccountClient,
       createClaudeAccountClient: unavailableAccountClient,
       skipSchedulers: true,
       skipBackups: true,
       skipAdminSocket: true,
       skipUpdateChecker: true,
+      // No test opens a TLS handshake to the box's :443 (on a dev box, the
+      // production terminator) or looks up an app name in DNS: a test of the
+      // warm-up passes its own through opts.startServer.warmAppCertificate.
+      warmAppCertificate: async () => false,
       // No test sends a page to Discord: a test that saves a webhook passes
       // its own stub through opts.startServer.pagerFetch.
       pagerFetch: async () => {
@@ -376,6 +405,7 @@ async function bootTestServer(
       const mint = await mintInvite({
         userId: created.user.id,
         createdBy: null,
+        kind: "owner",
         ttlMs: INVITE_TTL_MS,
       });
       if (!mint.ok) throw new Error(`seedMember: mint failed: ${mint.error}`);
@@ -533,6 +563,8 @@ async function bootTestServer(
         // files in this process must not inherit this boot's origin.
         _testResetBootState();
         _testResetAppHostDomain();
+        // A stop that lost the race above still drops the pending jobs.
+        stopEmailSignInQueue();
       }
     }
 

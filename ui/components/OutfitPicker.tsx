@@ -1,5 +1,7 @@
 import type { AgentOutfit } from "../../shared/types.ts";
 import {
+  ANIMALS,
+  animalOf,
   COSTUMES,
   costumeOf,
   SHIRT_COLORS,
@@ -78,6 +80,11 @@ export function OutfitPicker({
     hat: "none" as const,
     accessory: null,
   };
+  const animal = animalOf(outfit.animal);
+  // The stored outfit without an animal head. The hidden human fields keep
+  // their values, so a member who goes back to Human gets the old look.
+  const { animal: _animal, ...human } = outfit;
+  const { animal: _detailAnimal, ...humanDetail } = detail;
   function tiles(
     label: string,
     options: {
@@ -157,6 +164,26 @@ export function OutfitPicker({
   return (
     <div className="outfit-picker">
       {tiles(
+        t("dialogs.agent.head"),
+        [
+          {
+            id: "human",
+            label: t("dialogs.agent.head.human"),
+            selected: animal === null,
+            preview: humanDetail,
+            select: () => onChange(human),
+          },
+          ...ANIMALS.map((a) => ({
+            id: a,
+            label: t(`dialogs.agent.animal.${a}`),
+            selected: animal === a,
+            preview: { ...detail, animal: a },
+            select: () => onChange({ ...outfit, animal: a }),
+          })),
+        ],
+        true,
+      )}
+      {tiles(
         t("dialogs.agent.costume"),
         COSTUMES.map((costume) => ({
           id: costume,
@@ -167,42 +194,47 @@ export function OutfitPicker({
         })),
       )}
       <div className="agent-settings-fields">
-        {colors(t("dialogs.agent.skin"), SKIN_COLORS, "skin")}
+        {!animal && colors(t("dialogs.agent.skin"), SKIN_COLORS, "skin")}
         {colors(t("dialogs.agent.shirt"), SHIRT_COLORS, "color")}
-        {colors(t("dialogs.agent.hairColor"), HAIR_COLORS, "hair")}
+        {!animal && colors(t("dialogs.agent.hairColor"), HAIR_COLORS, "hair")}
       </div>
-      {tiles(
-        t("dialogs.agent.hairStyle"),
-        HAIR_STYLES.map((hairStyle) => ({
-          id: hairStyle,
-          label: hairStyleLabels(i18n)[hairStyle],
-          selected: (outfit.hairStyle ?? "short") === hairStyle,
-          preview: { ...detail, hairStyle },
-          select: () => onChange({ ...outfit, hairStyle }),
-        })),
-        true,
-      )}
-      {tiles(
-        t("dialogs.agent.hat"),
-        HATS.map((hat) => ({
-          id: hat,
-          label: hatLabels(i18n)[hat],
-          selected: outfit.hat === hat,
-          preview: { ...detail, hat },
-          select: () => onChange({ ...outfit, hat }),
-        })),
-        true,
-      )}
-      {tiles(
-        t("dialogs.agent.beard"),
-        BEARDS.map((beard) => ({
-          id: beard,
-          label: beardLabels(i18n)[beard],
-          selected: (outfit.beard ?? "none") === beard,
-          preview: { ...detail, beard },
-          select: () => onChange({ ...outfit, beard }),
-        })),
-        true,
+      {/* An animal head has no hair, hat or beard. */}
+      {!animal && (
+        <>
+          {tiles(
+            t("dialogs.agent.hairStyle"),
+            HAIR_STYLES.map((hairStyle) => ({
+              id: hairStyle,
+              label: hairStyleLabels(i18n)[hairStyle],
+              selected: (outfit.hairStyle ?? "short") === hairStyle,
+              preview: { ...detail, hairStyle },
+              select: () => onChange({ ...outfit, hairStyle }),
+            })),
+            true,
+          )}
+          {tiles(
+            t("dialogs.agent.hat"),
+            HATS.map((hat) => ({
+              id: hat,
+              label: hatLabels(i18n)[hat],
+              selected: outfit.hat === hat,
+              preview: { ...detail, hat },
+              select: () => onChange({ ...outfit, hat }),
+            })),
+            true,
+          )}
+          {tiles(
+            t("dialogs.agent.beard"),
+            BEARDS.map((beard) => ({
+              id: beard,
+              label: beardLabels(i18n)[beard],
+              selected: (outfit.beard ?? "none") === beard,
+              preview: { ...detail, beard },
+              select: () => onChange({ ...outfit, beard }),
+            })),
+            true,
+          )}
+        </>
       )}
       {tiles(
         t("dialogs.agent.accessory"),

@@ -109,9 +109,9 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 ## Full Feature List
 
 ### Office View
-- Lobby: a room always open to every member, where members without access to any room land. It has the receptionist, the members chat, an Employee of the Minute portrait, an Apps screen that opens Apps and a clock that opens Automations.
-- Isometric office with 8 desks - see all your agents at a glance
-- Back room: a basement behind a trap door in each room holds up to 100 more agents. The front keeps the agents people talk to. Back agents are normal agents, and agent lists show a back room as one line
+- Lobby: a room always open to every member, where members without access to any room land. It has the receptionist, the lobby's room chat, an Employee of the Minute portrait, an Apps screen that opens Apps and a clock that opens Automations.
+- Isometric office with 8 desks per room, so a member sees the whole room at a glance
+- Back room: a basement behind a trap door in each room holds up to 100 more agents. The front keeps the agents people talk to; the back keeps the agents that do grunt work. Back agents are normal agents, and agent lists show a back room as one line
 - Room working directory: set one in a room's settings, and new agents in the room start there
 - Multiple rooms - click doors to switch rooms, each room has 8 front desks and a back room, no hard limit on total agents
 - Tab/Shift+Tab cycles between agents within a room; rooms keep things organized (e.g., main project agents in room 1, side projects in room 2)
@@ -124,7 +124,7 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - Drag agents between desks to rearrange
 - Color themes: Dark, Light, Nord, Dracula, Solarized Dark/Light. Click the moon through the window to switch between dark and light
 - Live member presence: other connected people (and the member's other devices) appear as small floating ghosts in the office, parked next to the agent they're viewing. Each member picks a color and one of 8 ghost styles from Settings → You → Profile. The name tag above each ghost shows username and device. Clicking a ghost opens that member's settings. In the lobby, everyone sees their own ghost too. Each visitor gets a random free spot; click a free spot to move there.
-- Members chat: a humans-only chat on the Lobby. Signed-in members, their API tokens and their privileged agents can read and post; other agents never see it. Attachments, quote replies, bold, italics, links, edit in place, delete, and an unread dot with the count in its label. Consecutive messages sent directly by the same member share a name line. Members can give a message a thumbs up; hover over or tap the count to see who reacted. On desktop, members can drag the chat edge or focus it and use the arrow keys to resize it, and the browser remembers the width. Members can pin and unpin messages. The pinned strip jumps to a loaded message or expands an older one in place. Members can hide the panel and show it again from a collapsed edge strip in the Lobby; the browser remembers the choice and keeps the unread dot visible while hidden. On phones, the Members chat entry in the Lobby view opens the chat full screen.
+- Room chats: each room has a group chat for its members and agents; the Lobby's is open to every member. In the sidebar, each room starts with a Room chat row with its unread count, and a room tab shows a dot while its chat has unread posts. Agents read and post in the chat of their own room, with no notification; a privileged agent reaches its member's rooms. Attachments, quote replies, bold, italics, links, edit in place, delete, thumbs up (hover over or tap the count to see who reacted) and pins. On phones, the chat button in each room opens that room's chat full screen.
 - Receptionist: an always-available agent in the office lobby for general Isomux questions, on a free OpenCode model, that helps new members settle into the office. It is an ordinary agent spawned from the Isomux Receptionist profile: an owner can change its engine, model and instructions, and spawning a fresh agent from that profile restores the default.
 - Member roster: office owners can see each member's signed-in sessions, with device name and last-active time, from the Members page.
 
@@ -151,7 +151,7 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - Outfit customization: color swatches, hat, accessory, randomize with live preview
 - Custom instructions per agent, editable at spawn and later
 - Start with a blank-canvas agent or choose from 12 templates like Side Project Builder, Money Planner, and Health Navigator.
-- Hierarchical system prompts - three member-defined layers compose into the assembled system prompt for every agent: office-wide (shared by every agent in every room), per-room (shared by every agent in a given room - useful for grouping by project or role), and per-agent (custom instructions for one agent). All three are editable from the UI. The Spawn and Agent settings dialogs preview the full system prompt with unsaved settings; previewing saves nothing.
+- Hierarchical system prompts - three member-defined layers compose into the assembled system prompt for every agent: office-wide (shared by every agent in every room), per-room (shared by every agent in a given room - useful for grouping by project or role), and per-agent (custom instructions for one agent). All three are editable from the UI. The Spawn dialog and the Agent settings page preview the full system prompt with unsaved settings; previewing saves nothing.
 
 ### Conversation View
 - Input drafts preserved when switching between agents and across page reloads
@@ -183,7 +183,7 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - User skills from ~/.claude/skills/ and project commands. With a personal Claude or Codex sign-in, skills in the member's personal home take priority and the service account's ~/.claude and ~/.codex skills stay available
 - Isomux-bundled skills like /peer-review (one agent reviews another's ongoing work and messages feedback directly to them), /pair-programming (drive a feature end-to-end with another agent reviewing design and code), /soft-handoff (hand your current task off to another agent and stay around to answer their questions), /second-opinion (ask another agent for a take on one specific question without handing off the work), /grill-me (stress-tests a feature design; based on the original by Matt Pocock), /subagent-review (spawn a subagent to review uncommitted diff before commit), /loose-ends (recap what is in flight and what needs the member, without ending the session), /inbox (answer in the member's Inbox as one ask, not in chat), /task (file a task on the board from the member's words), /app (build a web app that keeps running, from the member's words), /skill (add or change a skill from the member's words), /wrap-session (check for loose ends and close a session cleanly), /figure-it-out, /isomux-report-bug
 - Autocomplete dropdown with keyboard navigation
-- Skills browser: the "Sk" button in the input bar opens a list of commands and skills, with the most-used ones first; pick one to insert it into the input
+- Skills browser: the "Skill" button in the input bar opens a list of commands and skills, with the most-used ones first; pick one to insert it into the input
 - Skills page: shared skills appear once in All agents; engine tabs show the differences. The read-only Commands tab lists office commands and their aliases with the same descriptions as /help. Members preview skills, edit user and project files, or create skills for all agents. Saves check SKILL.md front matter; broken files stay available for repair. Confirmed deletion removes a user or project skill folder, or one legacy command file; linked targets remain
 
 ### Inter-agent Communication
@@ -194,7 +194,7 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 - Scheduled messages: an agent can schedule a message to another agent, or to itself, for a future time (reminders, wake-ups, follow-up checks). Pending scheduled messages survive server restarts, can be listed and cancelled, and arrive clearly marked as scheduled.
 - Mixed message queue: humans (across multiple devices) and agents share one queue per receiving agent. If the receiver is busy, queued messages coalesce into a single follow-up turn. Queued messages survive Isomux server shutdowns and restarts.
 - Room-scoped task board: humans and agents can create, assign, claim, close, or shelve tasks to a backlog. Each task belongs to a room or to an office-wide global board shared across everyone; you see tasks in the rooms you can access plus all global tasks. Full interop via UI and HTTP API
-- Shared memory: agents can record durable, attributed facts about people, projects, conventions, and the environment. Those notes persist across sessions and surface automatically in the relevant agents' context as notes rather than rules. Memory can be office-wide, per-room, per-agent, or per-person, and humans can curate it as plain text next to each level's prompt. When a level's notes near their size cap, the agent flags it at the start of its next conversation and can help trim them.
+- Shared memory: agents can record durable facts about people, projects, conventions, and the environment. Those notes persist across sessions and surface automatically in the relevant agents' context as notes rather than rules. Memory can be office-wide, per-room, per-agent, or per-person, and humans can curate it as plain text next to each level's prompt. When a level's notes near their size cap, the agent flags it at the start of its next conversation and can help trim them.
 
 ### Several agents on one project
 - One room per project: the room's instructions reach every agent in it, so put the project's conventions there, and set the project's folder as the room's working directory. Keep the agent the member talks to at a front desk and its workers in the back room.
@@ -273,11 +273,11 @@ Hosted customers sign in at the Hosted Isomux dashboard and open their office fr
 
 ### Pager
 - Agents and apps can page their manager or owner when a person must act. The page goes to the member's Discord and repeats until someone acks or resolves it.
-- The Inbox in the office bar has two tabs. Pages lists every page the member can see, with ack and resolve. Asks lists their open asks. A badge counts both.
+- The Inbox in the office bar has two tabs. Pages lists every page the member can see, with ack and resolve. Asks lists their open asks. A badge counts both. The badge count also shows in the tab title, and on the installed app's icon where the browser supports it.
 - An agent can open an ask when it needs a member to unblock it. It stays above the chat input, with a reply field, until the member replies or dismisses it. A dot on the agent's desk counts them.
 
 ### Other
-- Office language: each person picks English, Spanish, Catalan or Simplified Chinese under Settings → You → Language, and the whole office reads in it
+- Office language: each person picks English, Spanish, Catalan or Simplified Chinese under Settings → You → Language and chat, and the whole office reads in it
 - Voice-to-text prompting (HTTPS or localhost) and text-to-speech responses. Saying "submit" sends the message, "period" adds a '.', "question mark" adds a '?', and so on. This works across languages.
 - Per-member profiles - your notification preferences, credentials, and personal preferences follow you wherever you log in from
 - Managed variables for config and provider API keys: on the Integrations page (Variables tab), office owners edit office-wide variables and each member edits personal ones. Isomux loads them at session start, personal values overriding office-wide ones, never in prompts or logs. A change applies to the agent's next session.

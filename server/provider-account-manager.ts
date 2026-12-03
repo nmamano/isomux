@@ -1,4 +1,8 @@
 import { homedir } from "node:os";
+import {
+  memberOfficeFolder,
+  effectiveProviderDirectory,
+} from "./provider-folders.ts";
 import { unlinkSync } from "node:fs";
 import type { MemberProviderStatus } from "../shared/contract-shapes.ts";
 import { isAbsolute, resolve } from "node:path";
@@ -30,14 +34,14 @@ import type {
 import {
   activatePersonalProvider,
   deactivatePersonalProvider,
-  ensurePersonalProviderHome,
+  ensurePersonalProviderHomeOnHost,
   isPersonalProviderActive,
   personalProviderHome,
 } from "./provider-homes.ts";
 import { providerFallback } from "./provider-fallback.ts";
 import { memberUsageCap } from "./member-usage-cap.ts";
 import { clearClaudeConnectors } from "./claude-connectors.ts";
-import { getAgentHost } from "./agent-host.ts";
+import { officeAgentHost } from "./agent-host.ts";
 
 const CLAUDE_CONFIG_INVALID =
   "CLAUDE_CONFIG_DIR must be an absolute directory.";
@@ -89,17 +93,6 @@ export type EffectiveProviderAccountTarget = Pick<
   "provider" | "scope" | "dir"
 >;
 
-export function effectiveProviderDirectory(
-  provider: ProviderAccountProvider,
-  env: Record<string, string | undefined>,
-): string {
-  return provider === "claude"
-    ? resolve(
-        env.CLAUDE_CONFIG_DIR?.trim() ||
-          resolve(getAgentHost().home(), ".claude"),
-      )
-    : resolve(withIsomuxCodexHome(env).CODEX_HOME ?? ISOMUX_CODEX_HOME);
-}
 type LoginStartOutcome =
   | { ok: true; value: ProviderLoginStartRes }
   | {
@@ -199,7 +192,11 @@ export class ProviderAccountManager {
       name?: string;
     }> = listUsers,
     private readonly personalHome: typeof personalProviderHome = personalProviderHome,
-    private readonly ensurePersonalHome: typeof ensurePersonalProviderHome = ensurePersonalProviderHome,
+    // A test may answer at once; the real one is async for a member's host.
+    private readonly ensurePersonalHome: (
+      userId: string,
+      provider: ProviderAccountProvider,
+    ) => string | Promise<string> = ensurePersonalProviderHomeOnHost,
     private readonly personalActive: typeof isPersonalProviderActive = isPersonalProviderActive,
     private readonly activatePersonal: typeof activatePersonalProvider = activatePersonalProvider,
     private readonly deactivatePersonal: typeof deactivatePersonalProvider = deactivatePersonalProvider,
@@ -222,7 +219,7 @@ export class ProviderAccountManager {
     provider: ProviderAccountProvider,
   ): EffectiveProviderAccountTarget {
     const office = this.target(userId, provider, "office");
-    const env = this.envForUser(userId) ?? getAgentHost().baseEnv();
+    const env = this.envForUser(userId) ?? officeAgentHost().baseEnv();
     if (provider === "claude" && isClaudeCloudSelected(env)) {
       const target = isClaudeCloudSelected(this.userEnv(userId))
         ? this.target(userId, provider, "personal")
@@ -230,7 +227,12 @@ export class ProviderAccountManager {
       return { provider, scope: target.scope, dir: target.dir };
     }
     const effectiveDir = effectiveProviderDirectory(provider, env);
-    if (effectiveDir === resolve(office.dir)) {
+    // A member with their own OS user runs on the office sign-in in their
+    // own space (server/office-login-sync.ts): the office's scope.
+    if (
+      effectiveDir === resolve(office.dir) ||
+      effectiveDir === memberOfficeFolder(userId, provider)
+    ) {
       return { provider, scope: "office", dir: effectiveDir };
     }
     const personal = this.target(userId, provider, "personal");
@@ -260,6 +262,20 @@ export class ProviderAccountManager {
       return null;
     }
     return isClaudeCloudSelected(target.env) ? null : resolve(target.dir);
+  }
+
+  // The directory of the member's personal sign-in for a provider, for the
+  // owners' account usage card. Null when it cannot be resolved (a
+  // collision).
+  personalDirectory(
+    userId: string,
+    provider: ProviderAccountProvider,
+  ): string | null {
+    try {
+      return resolve(this.target(userId, provider, "personal").dir);
+    } catch {
+      return null;
+    }
   }
 
   // The Claude config directory of a scope's sign-in for this member, cloud
@@ -316,10 +332,9 @@ export class ProviderAccountManager {
           key: `codex:${officeDir}`,
           dir: officeDir,
           shared: this.users().length > 1,
-          env: {
-            ...(this.envForUser(userId) ?? getAgentHost().baseEnv()),
-            CODEX_HOME: officeDir,
-          },
+          // The office's env, as for Claude: a member's env would start the
+          // reader on their host, which cannot reach the office's folder.
+          env: { ...officeEnv, CODEX_HOME: officeDir },
           externalCli: officeDir === resolve(homedir(), ".codex"),
           explicitDirectory: false,
         };
@@ -356,7 +371,7 @@ export class ProviderAccountManager {
         dir,
         shared: false,
         env: {
-          ...(this.envForUser(userId) ?? getAgentHost().baseEnv()),
+          ...(this.envForUser(userId) ?? officeAgentHost().baseEnv()),
           CODEX_HOME: dir,
         },
         autoPersonal,
@@ -412,7 +427,7 @@ export class ProviderAccountManager {
       dir,
       shared: false,
       env: {
-        ...(this.envForUser(userId) ?? getAgentHost().baseEnv()),
+        ...(this.envForUser(userId) ?? officeAgentHost().baseEnv()),
         CLAUDE_CONFIG_DIR: dir,
         // This card measures the member's connection, like its personal home.
         // Office cloud selection belongs to the office card.
@@ -544,7 +559,7 @@ export class ProviderAccountManager {
       if (
         source &&
         !(await codexEnvApiKeyWins(
-          this.envForUser(userId) ?? getAgentHost().baseEnv(),
+          this.envForUser(userId) ?? officeAgentHost().baseEnv(),
         ))
       )
         source = null;
@@ -859,7 +874,7 @@ export class ProviderAccountManager {
     } catch (err) {
       return this.failure(422, "browser_login_unavailable", err);
     }
-    if (target.autoPersonal) this.ensurePersonalHome(userId, provider);
+    if (target.autoPersonal) await this.ensurePersonalHome(userId, provider);
     const existing = this.active.get(target.key);
     if (existing && existing.userId !== userId)
       return {

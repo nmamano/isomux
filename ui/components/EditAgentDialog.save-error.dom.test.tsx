@@ -2,7 +2,9 @@
 // "does nothing" and the dialog still asks to discard). The refusal shows
 // once, as an alert next to Save, so it is in view where the member clicked;
 // the field it is about is marked and scrolled into view, never focused, and
-// carries no second copy. A folder refusal points to the working directory
+// carries no second copy. On the Agent settings page (task 59538509) the
+// refusal is in the footer, so it shows on every section, and Save keeps the
+// page open. A folder refusal points to the working directory
 // when the member may change it.
 import { describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
@@ -13,6 +15,7 @@ const {
   REFUSAL,
   agentAt,
   cleanup,
+  openSection,
   pick,
   renderEdit,
   renderSpawn,
@@ -20,6 +23,7 @@ const {
   save,
   settle,
   shim,
+  stopRadio,
   user,
   viewer,
 } = await import("../test-support/access-slider-fixture.tsx");
@@ -123,26 +127,33 @@ describe("a refused save", () => {
     }
   });
 
-  it("marks the working directory, scrolls it into view without focus, and points to it; editing the folder clears both, and the next Save stores the pick and closes", async () => {
+  it("marks the working directory, scrolls it into view without focus, and points to it; editing the folder clears both, and the next Save stores the pick and the page stays open", async () => {
     let closed = 0;
     const opts: Parameters<typeof shim>[0] = {
       refuse: { route: "PUT :id/access", code: "folder_not_allowed" },
     };
     const calls = shim(opts);
     const scrolls = watchScrolls();
-    const view = renderEdit(agentAt("standard"), () => closed++);
+    const view = renderEdit(
+      agentAt("standard"),
+      () => closed++,
+      undefined,
+      "general",
+    );
     try {
       await settle();
-      const cwd = cwdInput(view.container);
       // The enabling condition: nothing is marked before the save.
       expect({
-        invalid: invalid(cwd),
+        invalid: invalid(cwdInput(view.container)),
         alerts: refusalAlerts(view.container).length,
       }).toEqual({ invalid: false, alerts: 0 });
+      await openSection(view.container, "access");
       await pick(view.container, "web");
       const save1 = saveButton(view.container);
       save1.focus();
       await save(view.container);
+      // The refusal opens General, where the folder is.
+      const cwd = cwdInput(view.container);
       const [alert] = refusalAlerts(view.container);
       expect({
         invalid: invalid(cwd),
@@ -173,7 +184,7 @@ describe("a refused save", () => {
         access: (calls.at(-1)?.body as { access?: unknown } | undefined)
           ?.access,
       }).toEqual({
-        closed: 1,
+        closed: 0,
         order: ["PATCH :id", "PUT :id/access"],
         access: "web",
       });
@@ -236,13 +247,20 @@ describe("a refused save", () => {
       await settle();
       await pick(view.container, "folder");
       await save(view.container);
-      const cwd = cwdInput(view.container);
+      const slider = stopRadio(view.container, "folder");
       const [alert] = refusalAlerts(view.container);
-      expect({
-        ...shown(view.container, cwd),
+      const onAccess = {
+        ...shown(view.container, slider),
         text: alert?.textContent?.trim(),
-        cwd: invalid(cwd),
+      };
+      // The name and the folder are on General; the refusal stays next to
+      // Save there.
+      await openSection(view.container, "general");
+      expect({
+        ...onAccess,
+        cwd: invalid(cwdInput(view.container)),
         name: invalid(nameInput(view.container)),
+        alertsOnGeneral: refusalAlerts(view.container).length,
       }).toEqual({
         alerts: 1,
         times: 1,
@@ -250,6 +268,7 @@ describe("a refused save", () => {
         text: REFUSAL,
         cwd: false,
         name: false,
+        alertsOnGeneral: 1,
       });
     } finally {
       cleanup(view);
@@ -259,26 +278,27 @@ describe("a refused save", () => {
   it("a taken name: the reason next to Save, the Name field marked and scrolled into view, and editing the name clears it", async () => {
     shim({ refuse: { route: "PATCH :id", code: "name_taken" } });
     const scrolls = watchScrolls();
-    const view = renderEdit(agentAt("standard"));
+    const view = renderEdit(
+      agentAt("standard"),
+      undefined,
+      undefined,
+      "general",
+    );
     try {
       await settle();
       const name = nameInput(view.container);
+      // A rename alone: every save on the page waits for the server.
       await type(name, "Taken");
-      // A rename alone is fire-and-forget today; a cwd change makes the save
-      // wait for the server, so the refusal can reach the dialog.
-      await type(cwdInput(view.container), "/srv/elsewhere");
       await save(view.container);
       expect({
         ...shown(view.container, name),
         name: invalid(name),
-        cwd: invalid(cwdInput(view.container)),
         scrolled: scrolls.scrolled.includes(name),
       }).toEqual({
         alerts: 1,
         times: 1,
         beside: true,
         name: true,
-        cwd: false,
         scrolled: true,
       });
       await type(name, "Free");
@@ -286,6 +306,9 @@ describe("a refused save", () => {
         name: invalid(name),
         alerts: refusalAlerts(view.container).length,
       }).toEqual({ name: false, alerts: 0 });
+      // Only the name was marked: not the working directory, on the same
+      // part.
+      expect(invalid(cwdInput(view.container))).toBe(false);
     } finally {
       scrolls.restore();
       cleanup(view);

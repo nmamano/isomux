@@ -16,14 +16,14 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
   localAgentHost,
-  setAgentHost,
+  setOfficeAgentHost,
   type AgentChild,
 } from "../agent-host.ts";
 import { spawnClaudeThroughHost } from "../backends/claude/agent-spawn.ts";
 import { JsonRpcLiteClient } from "../backends/codex/client.ts";
 import { configureCodexHooks } from "../backends/codex/safety-hook-install.ts";
 import { inspectOpenCodeDatabaseInAgentSpace } from "../backends/opencode/storage.ts";
-import { CLAUDE_NATIVE_BIN } from "../cwd-utils.ts";
+import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
 import { expectRejection } from "../test-support/expect-rejection.ts";
 import { RunnerAgentHost, RunnerProcess } from "./client.ts";
 import { STDIN_WINDOW_BYTES } from "./frames.ts";
@@ -47,7 +47,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  setAgentHost(localAgentHost);
+  setOfficeAgentHost(localAgentHost);
   runner?.stop();
   runner = null;
   rmSync(dir, { recursive: true, force: true });
@@ -221,7 +221,7 @@ describe("runner child", () => {
     const script = join(dir, "silent-codex.sh");
     writeFileSync(script, "#!/bin/sh\nexec cat > /dev/null\n");
     chmodSync(script, 0o755);
-    setAgentHost(host);
+    setOfficeAgentHost(host);
     const client = new JsonRpcLiteClient({
       codexBin: script,
       args: [],
@@ -340,15 +340,14 @@ describe("agent-space entries", () => {
     const local = join(dir, "local-home");
     const remote = join(dir, "remote-home");
     const expected = configureCodexHooks(local, hookPath, trustedHash);
-    setAgentHost(host);
+    setOfficeAgentHost(host);
     const result = await host.runEntry("codex-hook-config", {
       codexHome: remote,
       hookPath,
       trustedHash,
     });
-    expect(expected.warning).toBeNull();
+    expect(expected.hookIdentity).not.toBeNull();
     expect(result).toEqual({
-      warning: null,
       hookIdentity: {
         sourcePath: join(remote, "hooks.json"),
         displayOrder: expected.hookIdentity!.displayOrder,
@@ -361,7 +360,7 @@ describe("agent-space entries", () => {
   });
 
   it("inspects OpenCode storage in agent space and returns only the state", async () => {
-    setAgentHost(host);
+    setOfficeAgentHost(host);
     const databasePath = join(dir, "data", "opencode.db");
     mkdirSync(join(dir, "data"));
     expect(
@@ -416,4 +415,74 @@ describe("Claude through the agent host", () => {
     expect(signalled).toBe("SIGTERM");
     expect(listeners.size).toBe(0);
   });
+});
+
+// Slice 1c-ii-a of task b94dfd25: a streamed entry and the readText bound.
+describe("a streamed entry", () => {
+  it("carries a body larger than one frame and than the stdin window to files-in", async () => {
+    const home = join(dir, "home");
+    const agentRoot = join(home, ".isomux-agent");
+    mkdirSync(agentRoot, { recursive: true, mode: 0o700 });
+    const dest = join(home, "big.bin");
+    const data = Buffer.alloc(
+      Math.max(STDIN_WINDOW_BYTES, 1024 * 1024) * 3 + 17,
+    );
+    for (let i = 0; i < data.length; i++) data[i] = i % 251;
+    const header = Buffer.from(
+      JSON.stringify({ dest, size: data.length, mode: 0o600 }),
+    );
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(header.length);
+    async function* body() {
+      yield Buffer.concat([len, header]);
+      for (let i = 0; i < data.length; i += 65536)
+        yield data.subarray(i, i + 65536);
+      yield Buffer.alloc(4);
+    }
+    const nonce = "5717ea5e5717ea5e";
+    expect(
+      await host.runEntryStream(
+        "files-in",
+        { nonce, total: data.length, home, agentRoot },
+        body(),
+        30_000,
+      ),
+    ).toMatchObject({ files: 1, bytes: data.length });
+    await host.runEntry("files-place", { nonce, agentRoot });
+    expect(readFileSync(dest).equals(data)).toBe(true);
+  });
+});
+
+describe("the readText bound", () => {
+  const failure = (p: Promise<unknown>) =>
+    p.then(
+      () => "resolved",
+      (error: NodeJS.ErrnoException) => error.code ?? "rejected",
+    );
+
+  async function bounded(readMax: number): Promise<RunnerAgentHost> {
+    runner?.stop();
+    runner = startRunner({
+      socketPath,
+      serverUid: process.getuid!(),
+      readPeerUid: () => process.getuid!(),
+      killGraceMs: 300,
+      readMax,
+    });
+    return RunnerAgentHost.connect(socketPath);
+  }
+
+  it("reads a file at the bound and refuses one byte over it with EFBIG", async () => {
+    const small = await bounded(1024);
+    writeFileSync(join(dir, "at"), "x".repeat(1024));
+    writeFileSync(join(dir, "over"), "x".repeat(1025));
+    expect(await small.fs.readText(join(dir, "at"))).toHaveLength(1024);
+    expect(await failure(small.fs.readText(join(dir, "over")))).toBe("EFBIG");
+  });
+
+  it("stops at the bound on a file whose size the fstat does not show", async () => {
+    // /dev/zero reports size 0 and never ends: only a bounded read stops.
+    const small = await bounded(1024);
+    expect(await failure(small.fs.readText("/dev/zero"))).not.toBe("resolved");
+  }, 5000);
 });

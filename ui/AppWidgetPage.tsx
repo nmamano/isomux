@@ -21,6 +21,7 @@ import {
 import { AGENT_LINK_PREFIX } from "../shared/office-links.ts";
 import { ApiError, apiFetch } from "./api.ts";
 import { isEnterpriseLocked, sendFailureText } from "./send-failure.ts";
+import { sendFailureNode } from "./send-failure-node.tsx";
 import { useAppState } from "./store.tsx";
 import { useI18n } from "./i18n.tsx";
 import { CSS } from "./styles.ts";
@@ -28,6 +29,8 @@ import {
   ChatTranscript,
   useChatTranscript,
 } from "./log-view/ChatTranscript.tsx";
+import { useHideAgentMessages } from "./hooks/useHideAgentMessages.ts";
+import { useHideToolCalls } from "./hooks/useHideToolCalls.ts";
 import { LiveCharacter } from "./office/LiveCharacter.tsx";
 import {
   chatVisibleEntries,
@@ -35,8 +38,13 @@ import {
 } from "./log-view/chat-entries.ts";
 import { isSendNowKey, sendQueueNow } from "./log-view/send-now.ts";
 import { OpenIcon } from "./components/AppsView.tsx";
+import { LinkedImageLightbox } from "./log-view/attachment-download.tsx";
 import { readSafariEnv } from "./safari-link.ts";
-import { BrowserInstall } from "./components/BrowserInstall.tsx";
+import {
+  BrowserInstall,
+  useSignInLinkInstall,
+} from "./components/BrowserInstall.tsx";
+import { NewDevicePane } from "./components/MyDevicesPane.tsx";
 import {
   homeScreenOfficeReturn,
   officeReturnHref,
@@ -47,6 +55,7 @@ import {
   installMode,
   promptInstall,
   readInstallEnv,
+  stepsBrowser,
   subscribeInstallPrompt,
 } from "./app-install.ts";
 import {
@@ -59,9 +68,7 @@ import {
   APP_RELOAD_MESSAGE,
   APP_RELOAD_POLL_MS,
   APP_RELOAD_POLL_TRIES,
-  APP_WIDGET_ALLOW,
   APP_WIDGET_RECHECK_MS,
-  APP_WIDGET_SANDBOX,
   beginAppHandshake,
   framePath,
   frameStart,
@@ -73,12 +80,18 @@ import {
   screenshotHint,
   type AppWidgetBoot,
 } from "./app-widget-state.ts";
+import { takeBufferedFrameMessages, useAppFrame } from "./app-frame.ts";
 import { isTouchPrimary } from "./touch-primary.ts";
 import { useComposerVoice } from "./hooks/useComposerVoice.ts";
 import { joinSpoken } from "./spoken-punctuation.ts";
 import { MicIcon } from "./components/MicIcon.tsx";
 import { VoiceInputAlert } from "./log-view/VoiceInputAlert.tsx";
 import { visibleArea } from "./visible-area.ts";
+
+// setTimeout runs a longer delay at once, and an app session lasts 30 days.
+// A clamped timer fires early only to read the status again; the recheck
+// interval keeps it current while the page is visible.
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 // The chat panel (WidgetChat in its section), on the app page and over the
 // Office's Inbox (AgentChatPanel, task e3c25581): each injects these rules. The
@@ -94,7 +107,6 @@ export const CHAT_PANEL_CSS = `
 .app-widget-panel-phone { left:8px; right:8px; width:auto; max-width:none; height:min(80dvh,calc(100dvh - max(20px,env(safe-area-inset-bottom)) - 84px)); }
 .app-widget-panel button:where(:not(.app-widget-log *)),.app-widget-panel a:where(:not(.app-widget-log *)),.app-widget-panel select { font:inherit; }
 .app-widget-panel button:where(:not(.app-widget-log *)) { cursor:pointer; border:1px solid var(--border); border-radius:9px; padding:9px 14px; background:var(--bg-surface-solid); color:var(--text-primary); }
-.app-widget-panel button:where(:not(.app-widget-log *)):disabled { cursor:default; opacity:.55; }
 .app-widget-steps { padding:9px 14px; font-size:13px; border-bottom:1px solid var(--border); }
 .app-widget-steps p { margin:0; display:flex; align-items:center; gap:8px; }
 .app-widget-steps svg { flex-shrink:0; color:var(--accent-text); }
@@ -119,6 +131,16 @@ export const CHAT_PANEL_CSS = `
 .app-widget-image img { width:104px; height:80px; object-fit:contain; display:block; }
 .app-widget-panel .app-widget-image button { font-size:12px; padding:3px 8px; }
 .app-widget-hint { flex:1; min-width:0; font-size:12px; color:var(--text-secondary); margin:0; }
+/* On a phone the hint took three lines of a small panel. Without it, Send or
+   Queue message fits on the Attach image row from 375px wide; a longer label
+   wraps to its own row. */
+.app-widget-panel-phone .app-widget-hint { display:none; }
+.app-widget-panel-phone .app-widget-actions { gap:8px; }
+.app-widget-panel-phone .app-widget-attach { flex:0 1 auto; gap:8px; }
+.app-widget-panel-phone .app-widget-send { gap:8px; }
+.app-widget-panel-phone .app-widget-status:empty { display:none; }
+.app-widget-panel-phone .app-widget-actions button { padding:9px 10px; }
+.app-widget-panel-phone .app-widget-actions .app-widget-mic { padding:9px 8px; }
 .app-widget-queue-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
 .app-widget-queue { display:inline-block; padding:3px 10px; border:1px solid var(--accent); border-radius:999px; color:var(--accent-text); font-size:13px; font-weight:600; }
 .app-widget-status { font-size:12px; color:var(--text-secondary); }
@@ -133,11 +155,10 @@ export const CHAT_PANEL_CSS = `
 // server/agent-reference/apps.md tells apps where .app-widget-dock sits and
 // its size: update it when they change.
 const WIDGET_CSS = `
-.app-widget { position:fixed; inset:0; background:var(--bg-base); color:var(--text-primary); font-family:var(--font-ui); }
-.app-widget-frame { border:0; width:100%; height:100%; display:block; }
+.app-widget { color:var(--text-primary); font-family:var(--font-ui); }
+.app-widget-frame { position:fixed; inset:0; border:0; width:100%; height:100%; display:block; }
 .app-widget button:where(:not(.app-widget-log *)),.app-widget a:where(:not(.app-widget-log *)) { font:inherit; }
 .app-widget button:where(:not(.app-widget-log *)) { cursor:pointer; border:1px solid var(--border); border-radius:9px; padding:9px 14px; background:var(--bg-surface-solid); color:var(--text-primary); }
-.app-widget button:where(:not(.app-widget-log *)):disabled { cursor:default; opacity:.55; }
 .app-widget-dock { display:flex; gap:8px; position:fixed; right:20px; bottom:max(20px,env(safe-area-inset-bottom)); z-index:3; }
 .app-widget-dock > * { border-radius:9px; box-shadow:0 3px 18px #0004; }
 .app-widget-launcher { display:flex; align-items:center; gap:8px; }
@@ -153,7 +174,7 @@ const WIDGET_CSS = `
 .app-widget-install p { margin:0; }
 .app-widget .app-widget-install-close { display:flex; padding:4px; border:0; background:none; color:var(--text-secondary); }
 .app-widget-install-close:hover { color:var(--text-primary); }
-.app-widget-unavailable { position:fixed; bottom:20px; right:20px; padding:12px; background:var(--bg-surface-solid); border-radius:8px; }
+.app-widget-unavailable { position:fixed; bottom:calc(max(20px,env(safe-area-inset-bottom)) + 60px); right:20px; padding:12px; background:var(--bg-surface-solid); border-radius:8px; }
 `;
 
 // window.sessionStorage and window.localStorage themselves throw where
@@ -205,19 +226,14 @@ function BackIcon() {
 // fell to zero height there and the chat seemed to close. The visible area is
 // held inside the window, and the page scroll iOS adds is undone, as LogView
 // does. With no dock (the office's Inbox panel) the box ends 8px above the
-// visible bottom. `inset` is the box's bottom edge as a distance from the
-// window's bottom, for a panel placed by its bottom (AgentChatPanel).
+// visible bottom.
 export function usePhonePanelBox(
   active: boolean,
   open: boolean,
   dock: RefObject<HTMLDivElement | null> | null,
   share = 0.8,
-): { top: number; height: number; inset: number } | null {
-  const [box, setBox] = useState<{
-    top: number;
-    height: number;
-    inset: number;
-  } | null>(null);
+): { top: number; height: number } | null {
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
   // Before paint, so the panel never shows at the old box.
   useLayoutEffect(() => {
     const vv = window.visualViewport;
@@ -239,11 +255,7 @@ export function usePhonePanelBox(
         dockEdge <= visibleBottom + 1;
       const bottom = dockShown ? layout - dockClear : visibleBottom - 8;
       const top = Math.max(visibleTop + 8, bottom - share * layout);
-      setBox({
-        top,
-        height: Math.max(0, bottom - top),
-        inset: layout - bottom,
-      });
+      setBox({ top, height: Math.max(0, bottom - top) });
     };
     update();
     vv.addEventListener("resize", update);
@@ -261,10 +273,11 @@ export function usePhonePanelBox(
 export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
   const { t } = useI18n();
   const state = useAppState();
-  const frame = useRef<HTMLIFrameElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
   const dock = useRef<HTMLDivElement>(null);
-  const [appUrl, setAppUrl] = useState<string | null>(null);
+  // A shell that started the frame gives the app's URL at once, so the
+  // messages it held can be matched to the frame (task ac70b38c).
+  const [appUrl, setAppUrl] = useState<string | null>(boot.appUrl ?? null);
   const requestSeq = useRef(0);
   const recovering = useRef(false);
   const recoveryStopped = useRef(false);
@@ -272,7 +285,21 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
   // Set while a status from the office is live: a recheck that then fails for
   // a moment keeps the frame and the chat.
   const hasLive = useRef(false);
-  const [frameUrl, setFrameUrl] = useState<string | null>(null);
+  // The frame the shell started, if any: its src as the widget computes it.
+  const [adoptedSrc] = useState(() =>
+    boot.appUrl
+      ? frameStart(
+          boot.appUrl,
+          widgetAppPath(
+            boot.name,
+            window.location.pathname,
+            window.location.search,
+            window.location.hash === INSTALL_HASH ? "" : window.location.hash,
+          ),
+        )
+      : null,
+  );
+  const [frameUrl, setFrameUrl] = useState<string | null>(adoptedSrc);
   const [unavailable, setUnavailable] = useState(false);
   const [open, setOpen] = useState(false);
   // What the member sees (task d7ac4f73): the frame's last report, or null
@@ -283,6 +310,15 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
   // rechecks must not move it back to the first page.
   const [frameKey, setFrameKey] = useState(0);
   const [remountSrc, setRemountSrc] = useState<string | null>(null);
+  // Set below, once frameLoaded exists: the frame's load handler.
+  const onFrameLoad = useRef<() => void>(() => {});
+  const frame = useAppFrame({
+    src: remountSrc ?? frameUrl,
+    adoptedSrc,
+    frameKey,
+    title: boot.name,
+    onLoad: () => onFrameLoad.current(),
+  });
   // Armed by an in-place reload request, cleared by the frame's next load.
   const reloadFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The app's revision when the target agent's turn started.
@@ -326,6 +362,10 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
     ),
   );
   const [stepsOpen, setStepsOpen] = useState(installAsked);
+  // The install popover shows New device (a sign-in link for the member's
+  // browser), opened from its button; it mints on mount, so only on the tap.
+  const [newDevice, setNewDevice] = useState(false);
+  const signInLink = useSignInLinkInstall();
   const keepInstall = useRef(installAsked);
   useEffect(() => {
     keepInstall.current = installAsked || stepsOpen;
@@ -478,7 +518,10 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
       () => {
         void refresh();
       },
-      Math.max(0, status.sessionExpiresAt - Date.now()),
+      Math.min(
+        MAX_TIMER_DELAY_MS,
+        Math.max(0, status.sessionExpiresAt - Date.now()),
+      ),
     );
     return () => clearTimeout(timer);
   }, [status?.sessionExpiresAt, refresh]);
@@ -493,9 +536,11 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
       const reported = isAppViewReport(event, frameWindow, appUrl);
       if (reported) frameView.current = reported;
     };
+    // What the frame sent before the widget listened, held by the shell.
+    for (const event of takeBufferedFrameMessages()) listener(event);
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);
-  }, [recover, appUrl]);
+  }, [recover, appUrl, frame]);
 
   const target = liveStatus?.chat;
   // Loads this chat when the server loads chats on open (task 9ebe887d).
@@ -556,7 +601,7 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
       reloadFallback.current = null;
       remountFrame(reported.path);
     }, APP_RELOAD_FALLBACK_MS);
-  }, [appUrl, remountFrame]);
+  }, [appUrl, remountFrame, frame]);
   // Reload once the app serves, checking every second for up to a minute.
   const reloadWhenServing = useCallback(
     async (first: AppWidgetStatus) => {
@@ -673,6 +718,22 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
       void reloadWhenServing(next);
     });
   };
+  // A layout effect: it runs before the frame hook's effect, which may call
+  // it at once for a load that came before the widget listened.
+  useLayoutEffect(() => {
+    onFrameLoad.current = frameLoaded;
+  });
+  // A file dropped outside the chat must not open in place of the page. The
+  // frame takes drops over the app itself.
+  useEffect(() => {
+    const keep = (event: DragEvent) => event.preventDefault();
+    window.addEventListener("dragover", keep);
+    window.addEventListener("drop", keep);
+    return () => {
+      window.removeEventListener("dragover", keep);
+      window.removeEventListener("drop", keep);
+    };
+  }, []);
   const currentView = (): AppView =>
     frameView.current ?? {
       path: (remountSrc ?? frameUrl) ? framePath(remountSrc ?? frameUrl!) : "/",
@@ -680,6 +741,7 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
 
   const closeInstall = () => {
     setStepsOpen(false);
+    setNewDevice(false);
     setInstallAsked(false);
   };
   const toggleChat = (next: boolean) => {
@@ -717,39 +779,31 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
   };
   const toggleInstall = () => {
     if (install === "prompt") runInstall();
-    else setStepsOpen(!stepsOpen);
+    else {
+      setStepsOpen(!stepsOpen);
+      setNewDevice(false);
+    }
   };
   const installSteps =
     install === "browser" ? (
-      <BrowserInstall
-        text={t("appWidget.installInBrowser")}
-        href={`${window.location.origin}/${boot.name}${INSTALL_HASH}`}
-        safari={safariEnv}
-      />
+      newDevice ? (
+        <NewDevicePane forBrowser />
+      ) : (
+        <BrowserInstall
+          text={t("appWidget.installInBrowser")}
+          href={`${window.location.origin}/${boot.name}${INSTALL_HASH}`}
+          onSignInLink={signInLink ? () => setNewDevice(true) : undefined}
+        />
+      )
     ) : (
       <p>
-        <InstallStepsText />
+        <InstallStepsText browser={stepsBrowser(readInstallEnv())} />
       </p>
     );
   return (
-    <main
-      className="app-widget"
-      onDragOver={(event) => event.preventDefault()}
-      onDrop={(event) => event.preventDefault()}
-    >
+    <main className="app-widget">
       <style>{CSS + CHAT_PANEL_CSS + WIDGET_CSS}</style>
-      {frameUrl && (
-        <iframe
-          key={frameKey}
-          ref={frame}
-          onLoad={frameLoaded}
-          className="app-widget-frame"
-          title={boot.name}
-          src={remountSrc ?? frameUrl}
-          sandbox={APP_WIDGET_SANDBOX}
-          allow={APP_WIDGET_ALLOW}
-        />
-      )}
+      <LinkedImageLightbox />
       {unavailable && (
         <p role="status" className="app-widget-unavailable">
           {t("appWidget.unavailable")}
@@ -1044,6 +1098,8 @@ export function WidgetChat({
   const transcript = useChatTranscript(
     logs,
     agent.state === "thinking" || agent.state === "tool_executing",
+    useHideToolCalls(),
+    useHideAgentMessages(),
   );
   const key = boot
     ? widgetDraftKey(boot, agent.id)
@@ -1590,7 +1646,9 @@ export function WidgetChat({
               {!connected
                 ? t("app.reconnecting")
                 : failed
-                  ? (failedText ?? t("logView.outbox.notSent"))
+                  ? failedText
+                    ? sendFailureNode(failedText)
+                    : t("logView.outbox.notSent")
                   : ""}
             </span>
             <button

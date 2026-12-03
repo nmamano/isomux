@@ -1,6 +1,6 @@
 // Users resource handlers. The
 // user-management surface on the unified REST surface (opIds users.{create,
-// update,setAccess,delete}).
+// update,setAccess,delete,readPinned,setPinned}).
 //
 // users.update carries the record fields (name/role/avatar) via
 // UserUpdateReq, and for a human owner caller also a member's pack and
@@ -32,9 +32,12 @@ import {
 import type {
   MemberRestoreReq,
   MemberRestoreRes,
+  PinnedRes,
   RemovedMemberWire,
   UserAdminWire,
   UserCreateReq,
+  MemberOsUserWire,
+  UserProfileWire,
   UserSelfWire,
   UserUpdateReq,
 } from "../../../shared/contract-shapes.ts";
@@ -45,6 +48,8 @@ import {
   refuseOldFields,
 } from "./instructions.ts";
 import type { Identity } from "../../identity/index.ts";
+import type { MemberOsUserRunResult } from "../../member-os-user-run.ts";
+import { parsePinnedBody } from "./view.ts";
 import { parseMemberPack, type MemberPack } from "../../../shared/pack-fit.ts";
 
 const INVALID_PACK_MESSAGE =
@@ -80,6 +85,14 @@ export type UserRecordChanges = UserUpdateReq & {
 
 export interface UsersDeps {
   readMemberPrompt(username: string): { memberPrompt: string | null } | null;
+  readMemberProfile(username: string): UserProfileWire | null;
+  readMemberOsUser(username: string): Promise<MemberOsUserWire | null>;
+  // The owner's Run on the Members page (server/member-os-user-run.ts); null
+  // for an unknown member.
+  runMemberOsUser(
+    username: string,
+    body: unknown,
+  ): Promise<MemberOsUserRunResult | null>;
   // Owner creates a member (officeOwner already passed). Validates the name and
   // the room grants, creates the record with pendingSignIn, emits users_list.
   create(
@@ -128,6 +141,12 @@ export interface UsersDeps {
   // Delete now: the record and everything kept go. Emits removed_members.
   purge(input: { id: string }): Promise<DeleteOutcome>;
   attributionFor(identity: Identity): { createdBy: string };
+  // A member's sidebar Pinned list (task 35596be5). null: no such member.
+  readPinned(username: string): string[] | null;
+  // Store `pinned` as the member's Pinned list through the store rules of
+  // view.setPinned (server/sidebar-agents.ts pinnedAgentsToStore) and send
+  // the private record events on a change. false: no such member.
+  setPinned(username: string, pinned: string[]): boolean;
 }
 
 // Reject a present-but-wrong-typed optional field with 422 BEFORE the core (the
@@ -191,6 +210,24 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
           "invalid_request",
           "allowedRooms must be an array of room ids",
         );
+      if (
+        body.showToolCalls !== undefined &&
+        typeof body.showToolCalls !== "boolean"
+      )
+        return fail(
+          422,
+          "invalid_request",
+          "showToolCalls must be true or false",
+        );
+      if (
+        body.showAgentMessages !== undefined &&
+        typeof body.showAgentMessages !== "boolean"
+      )
+        return fail(
+          422,
+          "invalid_request",
+          "showAgentMessages must be true or false",
+        );
       // A permission pack, in the same write as the member.
       const pack =
         body.pack === undefined || body.pack === null
@@ -207,6 +244,8 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
         avatarVariant: body.avatarVariant,
         allowedRooms: body.allowedRooms,
         ...(pack ? { pack } : {}),
+        ...(body.showToolCalls ? { showToolCalls: true } : {}),
+        ...(body.showAgentMessages ? { showAgentMessages: true } : {}),
       });
       return r.ok ? created({ user: r.user }) : fail(r.status, r.code, r.error);
     },
@@ -214,6 +253,26 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
     // The member's instructions. The write passes ONLY the text and its
     // version to the core, never the body: the route has no body-key check,
     // and a proxy agent's role check would read its owner's role.
+    "users.read": (ctx) => {
+      const user = deps.readMemberProfile(ctx.params.username);
+      return user ? ok({ user }) : fail(404, "not_found", "Member not found.");
+    },
+
+    "users.osUser.get": async (ctx) => {
+      const view = await deps.readMemberOsUser(ctx.params.username);
+      return view ? ok(view) : fail(404, "not_found", "Member not found.");
+    },
+
+    // The answer is the start; the page reads the end through the GET. No
+    // answer, error or log line carries the body.
+    "users.osUser.run": async (ctx) => {
+      const result = await deps.runMemberOsUser(ctx.params.username, ctx.body);
+      if (!result) return fail(404, "not_found", "Member not found.");
+      return result.ok
+        ? ok({ action: result.action }, 202)
+        : fail(result.status, result.code, result.message, result.detail);
+    },
+
     "users.readInstructions": (ctx) => {
       const prompt = deps.readMemberPrompt(ctx.params.username);
       return prompt
@@ -237,6 +296,23 @@ export function usersHandlers(deps: UsersDeps): Record<string, RouteHandler> {
           ? instructionsConflict(r.version)
           : fail(r.status, r.code, r.error);
       return ok(instructionsRes(r.user.memberPrompt));
+    },
+
+    // Any member's sidebar Pinned list, for an office owner's reach (task
+    // 35596be5). The PUT takes view.setPinned's body.
+    "users.readPinned": (ctx) => {
+      const pinned = deps.readPinned(ctx.params.username);
+      return pinned
+        ? ok({ pinned } satisfies PinnedRes)
+        : fail(404, "user_not_found");
+    },
+
+    "users.setPinned": (ctx) => {
+      const body = parsePinnedBody(ctx.body);
+      if (!body.ok) return body.result;
+      return deps.setPinned(ctx.params.username, body.pinned)
+        ? noContent()
+        : fail(404, "user_not_found");
     },
 
     "users.update": async (ctx) => {

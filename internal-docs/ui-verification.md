@@ -19,13 +19,51 @@ box-sizing/theme vars are silently wrong; headless Chrome ignores
 `--window-size`, use `Emulation.setDeviceMetricsOverride`. Delete harness
 files before committing.
 
+## Loading state
+
+`bash scripts/loading-check.sh <out-dir under /tmp> [--phone] [--light]
+[--warm] [--root <css>] [--name <name>] [-- <selector to click>...]` shows a
+view of the demo while its data is held, then loaded, and lists what jumped.
+With no selectors the demo is held from boot (the office state and every
+fetch); with selectors, the hold starts before the last click, the one that
+opens the view. At phone width the sidebar is a drawer: open it first, as in
+`--phone -- '[data-show-sidebar]' '[data-sidebar-nav="integrations"]'`. An element that takes no pointer events (a lobby control
+over its prop) is clicked with the mouse at its center. Views that draw placeholders in the shape this device last
+drew (the sidebar, the office) need `--warm`: the demo loads once, runs the clicks
+with nothing held, and is left before the checked load. Without it a boot check is a first visit, and only
+the default shape can draw.
+`ui/demo-hold.ts` holds every answer of the demo server until release.
+The check also keeps the demo still (`setDemoStill` in `ui/demo-server.ts`):
+Stephen's ghost stays at its first stop. A new demo timer must stop there too.
+It also gives the elevator two floors (`setDemoFloors`), whose name lookups
+wait for the hold; the shipped demo has none.
+An endless animation that only moves its element (a bob, a shake) is paused
+at its start before each snapshot.
+
+The report names each element that moved or changed size relative to its
+parent (a size change outside the window, such as a list that grows below
+the fold, is left out), and each new element in space no removed
+placeholder held. Plain inline text (no background, border or shadow) that
+only gets wider at its end is not reported, unless a sibling, parent or
+child of it also changed. Elements
+that still change after load (timers, animations) are left out. It writes
+`loading-<name>.png` (Loading and Loaded, a red box on each jump) for the
+sign-off packet. Exit 0: no jump; 1: jumps; 2: the check failed. A view whose
+data the demo does not serve needs a demo arm first. It needs Google Chrome
+and playwright-core: `--playwright <path to playwright-core/index.mjs>`, else
+the bare `playwright-core` package, else the path in the script.
+
 ## Demo-bundle dialog testing
 
 The demo drives the REAL EditAgentDialog: click a desk sprite (the nameplate
-is NOT clickable) to open the log view, then the "Agent" header button opens
-Agent Settings. Fields are inputs/textareas 2..6 in global DOM order (0/1 are
-office search + chat composer). Layout is viewport-dependent - fix the
-viewport before hardcoding any coordinate. An A/B "before" bundle builds
+is NOT clickable) to open the log view, then the agent's name in the header
+opens Settings drilled into the agent. It shows one part at a time: click
+`button[data-settings-part="<id>"]` (general, access, instructions,
+engine), then find a field inside its section class (`.agent-engine-section`
+and so on) rather than by DOM order. A room and a member drill in the same
+way; the open part's fields are in `[data-settings-part-body="<id>"]`. A new agent's form is still a dialog
+(click an empty desk). Layout is viewport-dependent - fix the viewport before
+hardcoding any coordinate. An A/B "before" bundle builds
 straight from the main checkout with `--outdir /tmp` (non-mutating).
 
 ## From a worktree

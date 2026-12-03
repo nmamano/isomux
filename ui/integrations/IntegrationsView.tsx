@@ -37,6 +37,7 @@ import {
   useMyConnectionsFailed,
 } from "./my-connections.tsx";
 import { ProvidersSection, useProviderAccounts } from "./ProvidersSection.tsx";
+import { AccountUsageCard } from "../components/AccountUsageCard.tsx";
 import { McpSection, SignInNotice } from "./McpSection.tsx";
 import { SecretsSection } from "./SecretsSection.tsx";
 import { VariablesSection } from "./VariablesSection.tsx";
@@ -45,13 +46,19 @@ import { WhatsAppSection } from "./WhatsAppSection.tsx";
 import { DiscordSection } from "./DiscordSection.tsx";
 import { ChangedForYou, useIntegrationChanges } from "./ChangedForYou.tsx";
 import { GithubSection } from "./GithubSection.tsx";
-import { ConnectorList, EngineMcpList } from "./ClaudeLists.tsx";
+import {
+  ConnectorList,
+  EngineMcpList,
+  MemberClaudeLists,
+} from "./ClaudeLists.tsx";
 import { takeSignIn, type SignInNote } from "./sign-in-return.ts";
-import { Btn, Data, card, hintText, input } from "./kit.tsx";
+import { Btn, card, hintText, input } from "./kit.tsx";
+import { Data } from "../components/Data.tsx";
 import { targetKey, type Role, type Target } from "./target.ts";
 import { BuildingIcon, PersonIcon } from "../components/NavIcons.tsx";
 import { getIntegrationsTab, setIntegrationsTab } from "../device-settings.ts";
 import { BrowserPane } from "../components/BrowserPane.tsx";
+import { ComputerPane } from "../components/ComputerPane.tsx";
 import { PagerSettingsPane } from "../components/PagerSettingsPane.tsx";
 import { TAB_LABEL } from "../office-link.tsx";
 import { hasRequestSupport, RequestSupport } from "./RequestSupport.tsx";
@@ -62,6 +69,8 @@ import {
   SidebarGroupRows,
   type SidebarGroup,
 } from "../components/SidebarGroups.tsx";
+import { SidebarPage } from "../components/SidebarPage.tsx";
+import { disabledFieldLook } from "../components/dialog-styles.ts";
 import {
   INTEGRATIONS_TABS,
   type IntegrationsTab,
@@ -101,6 +110,7 @@ const TAB_AREA: Record<IntegrationsTab, ApiTokenArea | null> = {
   variables: "environment",
   voice: "voice",
   browser: "agents",
+  computer: "agents",
   github: null,
   pager: "pager",
   "api-tokens": null,
@@ -114,6 +124,7 @@ const TAB_INTRO = {
   variables: "integrations.tabIntro.variables",
   voice: "integrations.tabIntro.voice",
   browser: "browser.intro",
+  computer: "computer.intro",
   github: "integrations.tabIntro.github",
   // Pager and API tokens: the panes carry their own intro. Messaging has none.
   pager: null,
@@ -151,14 +162,16 @@ function IntegrationsPage({
   // a tab outside the member's pack not at all; a remembered or requested one
   // the viewer lacks falls back like an unknown tab.
   const selfUser = useSelfUser();
-  const tabs = INTEGRATIONS_TABS.filter((id) => {
+  // The list draws GitHub issues for a member too, disabled, so the rows
+  // keep their place; `tabs` holds only what the viewer may open.
+  const listed = INTEGRATIONS_TABS.filter((id) => {
     const area = TAB_AREA[id];
     return (
       (sessionContext || !SELF_TABS.includes(id)) &&
-      (role === "owner" || id !== "github") &&
       (area === null || canUse(selfUser, area, "read"))
     );
   });
+  const tabs = listed.filter((id) => role === "owner" || id !== "github");
   const canEnvironment = canUse(selfUser, "environment", "read");
   // Refresh runs the account check, a change on environment.
   const environmentWrite = canUse(selfUser, "environment", "write");
@@ -301,15 +314,17 @@ function IntegrationsPage({
               onGone={memberGone}
               signIn={signInFor(target)}
             />
-            {target.kind !== "member" && (
-              <ConnectorList
-                scope={target.kind === "office" ? "office" : "personal"}
-              />
-            )}
-            {target.kind !== "member" && (
-              <EngineMcpList
-                scope={target.kind === "office" ? "office" : "personal"}
-              />
+            {target.kind === "member" ? (
+              <MemberClaudeLists username={target.username} />
+            ) : (
+              <>
+                <ConnectorList
+                  scope={target.kind === "office" ? "office" : "personal"}
+                />
+                <EngineMcpList
+                  scope={target.kind === "office" ? "office" : "personal"}
+                />
+              </>
             )}
           </div>
         );
@@ -353,6 +368,7 @@ function IntegrationsPage({
       // The Browser Use, GitHub issues, API tokens and Messaging tabs draw
       // their panes on the page below.
       case "browser":
+      case "computer":
       case "github":
       case "api-tokens":
       case "messaging":
@@ -396,266 +412,189 @@ function IntegrationsPage({
   // One unlabelled group: the page title already names it.
   const group: SidebarGroup<IntegrationsTab> = {
     id: "integrations",
-    rows: tabs.map((id) => ({
+    rows: listed.map((id) => ({
       key: id,
       label: t(TAB_LABEL[id]),
       selected: id === tab,
       target: id,
+      disabled: !tabs.includes(id),
     })),
   };
   const intro = TAB_INTRO[tab];
-  const showSidebar = !isMobile || listShown;
-  const showDetail = !isMobile || !listShown;
-
   return (
-    <div
-      data-integrations-page=""
-      style={{
-        height: isMobile
-          ? "calc(100dvh - var(--banner-h, 0px))"
-          : "calc(100vh - var(--banner-h, 0px))",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--bg-base)",
-        color: "var(--text-primary)",
-      }}
+    <SidebarPage
+      rootAttrs={{ "data-integrations-page": "" }}
+      title={t("common.integrations")}
+      onClose={onClose}
+      listShown={listShown}
+      onBackToList={() => setListShown(true)}
+      backLabel={t("common.integrations")}
+      backAttrs={{ "data-integrations-back": "" }}
+      listLabel={t("common.integrations")}
+      list={
+        <SidebarGroupRows
+          group={group}
+          first
+          onSelect={setTab}
+          rowAttrs={(row) => ({ "data-integrations-tab": row.target })}
+        />
+      }
     >
       <div
         style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          padding: isMobile ? "0 12px" : "0 20px",
-          paddingTop: isMobile ? "env(safe-area-inset-top, 0px)" : undefined,
-          minHeight: 44,
-          background: "var(--bg-hud)",
-          backdropFilter: "blur(16px)",
-          borderBottom: "1px solid var(--border-subtle)",
-          flexShrink: 0,
-          zIndex: 500,
+          maxWidth: 900,
+          padding: isMobile ? "14px 14px 40px" : "20px 24px 60px",
         }}
       >
-        {/* On a phone the open tab has its own back row to the list, so
-            this control says Close, as on Settings. */}
-        <button
-          onClick={onClose}
-          data-page-close=""
-          aria-label={isMobile ? undefined : t("common.back")}
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            fontSize: isMobile ? 13 : 18,
-            cursor: "pointer",
-            padding: "2px 8px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {isMobile ? <>&larr; {t("common.close")}</> : <>&larr;</>}
-        </button>
-        <h1 style={{ fontSize: 13, fontWeight: 600, margin: 0 }}>
-          {t("common.integrations")}
-        </h1>
-      </div>
-
-      {/* Body: sidebar + the open tab, as in Settings. On a phone exactly
-          one shows. */}
-      <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
-        {showSidebar && (
-          <nav
-            aria-label={t("common.integrations")}
-            style={{
-              width: isMobile ? "100%" : 260,
-              flexShrink: 0,
-              borderRight: isMobile
-                ? undefined
-                : "1px solid var(--border-subtle)",
-              overflowY: "auto",
-              overscrollBehavior: "contain",
-              padding: "12px 0",
-            }}
-          >
-            <SidebarGroupRows
-              group={group}
-              first
-              onSelect={setTab}
-              rowAttrs={(row) => ({ "data-integrations-tab": row.target })}
+        {intro !== null && (
+          <>
+            <p style={{ ...hintText, margin: "0 0 16px" }}>
+              {role === "owner"
+                ? t("integrations.ownerIntro")
+                : t("integrations.memberIntro")}
+            </p>
+            <p style={{ ...hintText, margin: "0 0 16px" }}>
+              {t(intro)}
+              {tab === "secrets" && (
+                <>
+                  <br />
+                  {t("integrations.secretsHonesty")}
+                  <br />
+                  <span data-secrets-model-keys="">
+                    {rich("integrations.secrets.modelKeys", {
+                      code: (chunk) => <Data>{chunk}</Data>,
+                      link: (chunk) => (
+                        <Btn
+                          kind="link"
+                          onClick={() => setTab("variables")}
+                          data-go-variables
+                        >
+                          {chunk}
+                        </Btn>
+                      ),
+                    })}
+                  </span>
+                </>
+              )}
+              {tab === "variables" && (
+                <>
+                  <br />
+                  {rich("integrations.variables.modelKeys", {
+                    code: (chunk) => <Data>{chunk}</Data>,
+                  })}
+                </>
+              )}
+            </p>
+          </>
+        )}
+        {/* No note, or none for a card on this page. */}
+        {signIn &&
+          !signInFor(office) &&
+          !signInFor(personal) &&
+          tab === "mcp" && (
+            <SignInNotice
+              code={signIn.code}
+              server={null}
+              style={{ margin: "0 0 14px" }}
             />
-          </nav>
-        )}
-
-        {showDetail && (
-          <div
+          )}
+        {connectionsFailed && tab === "mcp" && (
+          <p
+            role="alert"
+            data-connections-failed
             style={{
-              flex: 1,
-              minWidth: 0,
-              overflowY: "auto",
-              overscrollBehavior: "contain",
+              ...hintText,
+              color: "var(--red-text)",
+              margin: "0 0 14px",
             }}
           >
-            {isMobile && (
-              <button
-                onClick={() => setListShown(true)}
-                data-integrations-back=""
-                style={{
-                  background: "none",
-                  border: "none",
-                  color: "var(--text-muted)",
-                  fontSize: 13,
-                  cursor: "pointer",
-                  padding: "10px 14px 0",
-                }}
-              >
-                &larr; {t("common.integrations")}
-              </button>
-            )}
-            <div
-              style={{
-                maxWidth: 900,
-                padding: isMobile ? "14px 14px 40px" : "20px 24px 60px",
-              }}
-            >
-              {intro !== null && (
-                <>
-                  <p style={{ ...hintText, margin: "0 0 16px" }}>
-                    {role === "owner"
-                      ? t("integrations.ownerIntro")
-                      : t("integrations.memberIntro")}
-                  </p>
-                  <p style={{ ...hintText, margin: "0 0 16px" }}>
-                    {t(intro)}
-                    {tab === "secrets" && (
-                      <>
-                        <br />
-                        {t("integrations.secretsHonesty")}
-                        <br />
-                        <span data-secrets-model-keys="">
-                          {rich("integrations.secrets.modelKeys", {
-                            code: (chunk) => <Data>{chunk}</Data>,
-                            link: (chunk) => (
-                              <Btn
-                                kind="link"
-                                onClick={() => setTab("variables")}
-                                data-go-variables
-                              >
-                                {chunk}
-                              </Btn>
-                            ),
-                          })}
-                        </span>
-                      </>
-                    )}
-                    {tab === "variables" && (
-                      <>
-                        <br />
-                        {rich("integrations.variables.modelKeys", {
-                          code: (chunk) => <Data>{chunk}</Data>,
-                        })}
-                      </>
-                    )}
-                  </p>
-                </>
-              )}
-              {/* No note, or none for a card on this page. */}
-              {signIn &&
-                !signInFor(office) &&
-                !signInFor(personal) &&
-                tab === "mcp" && (
-                  <SignInNotice
-                    code={signIn.code}
-                    server={null}
-                    style={{ margin: "0 0 14px" }}
-                  />
-                )}
-              {connectionsFailed && tab === "mcp" && (
-                <p
-                  role="alert"
-                  data-connections-failed
-                  style={{
-                    ...hintText,
-                    color: "var(--red-text)",
-                    margin: "0 0 14px",
-                  }}
-                >
-                  {t("integrations.connectionsFailed")}
-                </p>
-              )}
-
-              {MEMBER_TABS.includes(tab) ? (
-                personalCard
-              ) : tab === "browser" ? (
-                // Only a session has its own Chrome to pair.
-                sessionContext && <BrowserPane />
-              ) : tab === "github" ? (
-                <GithubSection onSecrets={() => setTab("secrets")} />
-              ) : tab === "api-tokens" ? (
-                sessionContext && <ApiTokensPane />
-              ) : tab === "messaging" ? (
-                // The viewer's own phone and bots, on a Personal card as on
-                // Voice: never another member's, so the card has no picker.
-                sessionContext && (
-                  <PersonalCard
-                    cardRef={personalRef}
-                    target={selfTarget}
-                    role={role}
-                    others={others.map((user) => user.name)}
-                    gone={null}
-                    onClickCapture={actOn(selfTarget)}
-                    agentScope={false}
-                  >
-                    <WhatsAppSection />
-                    <DiscordSection />
-                  </PersonalCard>
-                )
-              ) : CARD_TABS.includes(tab) ? (
-                <>
-                  <section
-                    data-integrations-card="office"
-                    style={card}
-                    onClickCapture={actOn(office)}
-                  >
-                    <CardHead
-                      icon={BuildingIcon}
-                      title={t("integrations.office")}
-                      sub={
-                        role === "owner"
-                          ? t("integrations.officeWho")
-                          : t("integrations.officeWhoMember")
-                      }
-                      action={
-                        tab === "providers" && environmentWrite ? (
-                          <Btn
-                            small
-                            disabled={accounts.refreshing}
-                            onClick={accounts.refresh}
-                            data-providers-refresh
-                          >
-                            {accounts.refreshing
-                              ? t("settings.connections.refreshing")
-                              : t("settings.connections.refresh")}
-                          </Btn>
-                        ) : undefined
-                      }
-                    />
-                    {section(office)}
-                  </section>
-
-                  {personalCard}
-
-                  {tab === "providers" && (
-                    <ProvidersFooter onVariables={() => setTab("variables")} />
-                  )}
-                  <p style={{ ...hintText, marginTop: 8 }}>
-                    {t("integrations.applies")}
-                  </p>
-                </>
-              ) : null}
-              {hasRequestSupport(tab) && <RequestSupport tab={tab} />}
-            </div>
-          </div>
+            {t("integrations.connectionsFailed")}
+          </p>
         )}
+
+        {MEMBER_TABS.includes(tab) ? (
+          personalCard
+        ) : tab === "browser" ? (
+          // Only a session has its own Chrome to pair.
+          sessionContext && <BrowserPane />
+        ) : tab === "computer" ? (
+          // Only a session pairs its own computer.
+          sessionContext && <ComputerPane />
+        ) : tab === "github" ? (
+          <GithubSection onSecrets={() => setTab("secrets")} />
+        ) : tab === "api-tokens" ? (
+          sessionContext && <ApiTokensPane />
+        ) : tab === "messaging" ? (
+          // The viewer's own phone and bots, on a Personal card as on
+          // Voice: never another member's, so the card has no picker.
+          sessionContext && (
+            <PersonalCard
+              cardRef={personalRef}
+              target={selfTarget}
+              role={role}
+              others={others.map((user) => user.name)}
+              gone={null}
+              onClickCapture={actOn(selfTarget)}
+              agentScope={false}
+            >
+              <WhatsAppSection />
+              <DiscordSection />
+            </PersonalCard>
+          )
+        ) : CARD_TABS.includes(tab) ? (
+          <>
+            {/* Usage of every account, above the sign-ins (Nil, 2026-11-20):
+                the office's and, for an owner, every member's. */}
+            {tab === "providers" && sessionContext && (
+              <AccountUsageCard
+                style={{ ...card, marginBottom: 16 }}
+                viewer={{ username: self, owner: role === "owner" }}
+              />
+            )}
+            <section
+              data-integrations-card="office"
+              style={card}
+              onClickCapture={actOn(office)}
+            >
+              <CardHead
+                icon={BuildingIcon}
+                title={t("integrations.office")}
+                sub={
+                  role === "owner"
+                    ? t("integrations.officeWho")
+                    : t("integrations.officeWhoMember")
+                }
+                action={
+                  tab === "providers" ? (
+                    <Btn
+                      small
+                      disabled={!environmentWrite || accounts.refreshing}
+                      onClick={accounts.refresh}
+                      data-providers-refresh
+                    >
+                      {accounts.refreshing
+                        ? t("settings.connections.refreshing")
+                        : t("settings.connections.refresh")}
+                    </Btn>
+                  ) : undefined
+                }
+              />
+              {section(office)}
+            </section>
+
+            {personalCard}
+
+            {tab === "providers" && (
+              <ProvidersFooter onVariables={() => setTab("variables")} />
+            )}
+            <p style={{ ...hintText, marginTop: 8 }}>
+              {t("integrations.applies")}
+            </p>
+          </>
+        ) : null}
+        {hasRequestSupport(tab) && <RequestSupport tab={tab} />}
       </div>
-    </div>
+    </SidebarPage>
   );
 }
 
@@ -757,11 +696,14 @@ function PersonalCard({
 }) {
   const { t, rich } = useI18n();
   const other = target.kind === "member";
+  // A member gets it disabled on You, with the same options, so the card
+  // head keeps its size.
   const picker =
-    onPick && role === "owner" && others.length > 0 ? (
+    onPick && others.length > 0 ? (
       <select
         data-integrations-picker
         aria-label={t("integrations.picker")}
+        disabled={role !== "owner"}
         value={other ? target.username : ""}
         onChange={(e) => onPick(e.target.value || null)}
         style={{
@@ -771,6 +713,7 @@ function PersonalCard({
           fontSize: 12,
           fontWeight: 500,
           color: "var(--text-primary)",
+          ...(role === "owner" ? null : disabledFieldLook),
         }}
       >
         <option value="">{t("common.you")}</option>

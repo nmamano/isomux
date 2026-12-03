@@ -31,6 +31,7 @@ import {
 } from "./store.ts";
 import { INCIDENTS_DDL } from "./incidents-ddl.ts";
 import { ENTERPRISE_DDL } from "./enterprise-ddl.ts";
+import { MAIL_RELAY_DDL } from "./mail-relay-ddl.ts";
 import { SUBSCRIPTION_PLAN_PRICE_DDL } from "./subscription-plan-price-ddl.ts";
 import type { SqlArgs } from "./store.ts";
 import {
@@ -462,6 +463,20 @@ export async function migrateEnterpriseTables(
   }
 }
 
+/** Owner-role migration for Hosted Isomux's mail relay (mail-relay.ts, task
+ * 3be8a01f part 6): its two tables. */
+export async function migrateMailRelayTables(
+  dsn: string,
+  options: MigrationOptions = {},
+): Promise<void> {
+  const pool = await openPool(dsn, options);
+  try {
+    await inTransaction(pool, dsn, [MAIL_RELAY_DDL]);
+  } finally {
+    await pool.end().catch(() => {});
+  }
+}
+
 /**
  * Every owner-role migration, as its CLI command, in the order it shipped and
  * the order `migrate-all` runs them. deploy.sh runs `migrate-all` with the new
@@ -539,6 +554,11 @@ export const OWNER_MIGRATIONS: readonly {
     command: "migrate-enterprise",
     run: migrateEnterpriseTables,
     ready: "enterprise account tables",
+  },
+  {
+    command: "migrate-mail-relay",
+    run: migrateMailRelayTables,
+    ready: "mail relay tables",
   },
 ];
 

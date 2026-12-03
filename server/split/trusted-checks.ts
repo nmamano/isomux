@@ -16,27 +16,27 @@ import {
   readAcl,
   type AclEntry,
 } from "./acl.ts";
+import {
+  describeFailure,
+  type CheckFailure,
+  type CheckId,
+} from "../../shared/trusted-checks.ts";
 
-export type CheckId =
-  | "agent-user"
-  | "agent-not-root"
-  | "agent-not-server"
-  | "server-group-private"
-  | "missing"
-  | "acl-unreadable"
-  | "private-owner"
-  | "private-agent-write"
-  | "state-root-closed"
-  | "share-owner"
-  | "share-group"
-  | "share-setgid"
-  | "share-agent-write"
-  | "share-entry-type";
+export { describeFailure, type CheckFailure, type CheckId };
 
-export interface CheckFailure {
-  check: CheckId;
-  path?: string;
-  detail: string;
+// The first `limit` failures, described, then how many more there are.
+export function describeFailureLines(
+  failures: CheckFailure[],
+  limit = 5,
+): string[] {
+  const lines = failures.slice(0, limit).map(describeFailure);
+  const more = failures.length - limit;
+  if (more > 0) lines.push(`and ${more} more`);
+  return lines;
+}
+
+export function describeFailures(failures: CheckFailure[], limit = 5): string {
+  return describeFailureLines(failures, limit).join("; ");
 }
 
 export interface FileFacts {
@@ -75,6 +75,7 @@ export interface TrustedCheckInput {
 
 const S_ISGID = 0o2000;
 const WRITE = 2;
+export const SEARCH = 1;
 // The one socket the share may hold, relative to SHARE_ROOT.
 const SHARE_SOCKET = join("authority", "authority.sock");
 // The kernel's limit on links followed in one resolution (ELOOP).
@@ -133,23 +134,17 @@ export function agentAccess(
   return acl.find((entry) => entry.tag === ACL_OTHER)?.perm ?? 0;
 }
 
-export function runTrustedChecks(input: TrustedCheckInput): CheckFailure[] {
-  const fs = input.fs ?? realFs;
-  const { agent, serverUid } = input;
-  const failures: CheckFailure[] = [];
-  const fail = (check: CheckId, detail: string, path?: string) =>
-    failures.push({ check, path, detail });
+export type FailFn = (check: CheckId, detail: string, path?: string) => void;
 
-  if (agent.uid === 0) fail("agent-not-root", "the agent user is root");
-  if (agent.uid === serverUid)
-    fail("agent-not-server", "the agent user is the server user");
-  if (agent.gid === input.serverGid || agent.groups.includes(input.serverGid))
-    fail(
-      "server-group-private",
-      "the agent user is in the server user's primary group",
-    );
-  if (failures.length > 0) return failures;
-
+// The checks of private paths: owned by root or `ownerUid`, with no write for
+// `agent`. Shared by split mode and the member checks (server/member-hosts.ts).
+export function privateChecks(
+  fs: FsProbe,
+  ownerUid: number,
+  agent: AgentIdentity,
+  fail: FailFn,
+) {
+  const serverUid = ownerUid;
   const facts = (path: string): FileFacts | null => {
     try {
       return fs.lstat(path);
@@ -165,6 +160,25 @@ export function runTrustedChecks(input: TrustedCheckInput): CheckFailure[] {
       fail("acl-unreadable", (error as Error).message, path);
       return { ok: false as const, entries: null };
     }
+  };
+  // Whether the agent can search `dir` and every directory above it. The
+  // probe is silent: checkEntry already named any error on the way, and an
+  // error counts as searchable (fail closed).
+  const searchCache = new Map<string, boolean>();
+  const searchable = (dir: string): boolean => {
+    const known = searchCache.get(dir);
+    if (known !== undefined) return known;
+    let result = dir === sep || searchable(dirname(dir));
+    if (result)
+      try {
+        const entry = fs.lstat(dir);
+        result =
+          (agentAccess(entry, fs.acl(dir, "access"), agent) & SEARCH) !== 0;
+      } catch {
+        result = true;
+      }
+    searchCache.set(dir, result);
+    return result;
   };
   // Write the agent gets on the entry, or on a new entry a directory's
   // default ACL would create (as the entry's owner and group).
@@ -184,11 +198,13 @@ export function runTrustedChecks(input: TrustedCheckInput): CheckFailure[] {
   // Private: owned by root or the server user, no agent write. A path is
   // resolved the way the kernel resolves it: every directory on the way and
   // every link it follows is a private entry, and so is everything on the way
-  // to each link's target.
+  // to each link's target. These checks count only entries the agent reaches
+  // by name: the kernel needs search on every directory on the way.
   const checked = new Set<string>();
   const checkEntry = (path: string, entry: FileFacts): void => {
     if (checked.has(path)) return;
     checked.add(path);
+    if (path !== sep && !searchable(dirname(path))) return;
     if (entry.uid !== 0 && entry.uid !== serverUid)
       fail("private-owner", `owned by uid ${entry.uid}`, path);
     // A link's own mode bits mean nothing: its directory decides who can
@@ -259,6 +275,8 @@ export function runTrustedChecks(input: TrustedCheckInput): CheckFailure[] {
     if ((visited.get(real) ?? -1) >= remaining) return;
     const entry = facts(real);
     if (!entry || entry.kind !== "dir") return;
+    // Nothing below a directory the agent cannot search is reachable by name.
+    if (!searchable(real)) return;
     visited.set(real, remaining);
     let names: string[];
     try {
@@ -270,6 +288,29 @@ export function runTrustedChecks(input: TrustedCheckInput): CheckFailure[] {
     for (const name of names)
       walkPrivate(join(real, name), remaining - 1, visited);
   };
+
+  return { facts, acl, agentWrites, resolvePrivate, walkPrivate };
+}
+
+export function runTrustedChecks(input: TrustedCheckInput): CheckFailure[] {
+  const fs = input.fs ?? realFs;
+  const { agent, serverUid } = input;
+  const failures: CheckFailure[] = [];
+  const fail = (check: CheckId, detail: string, path?: string) =>
+    failures.push({ check, path, detail });
+
+  if (agent.uid === 0) fail("agent-not-root", "the agent user is root");
+  if (agent.uid === serverUid)
+    fail("agent-not-server", "the agent user is the server user");
+  if (agent.gid === input.serverGid || agent.groups.includes(input.serverGid))
+    fail(
+      "server-group-private",
+      "the agent user is in the server user's primary group",
+    );
+  if (failures.length > 0) return failures;
+
+  const { facts, acl, agentWrites, resolvePrivate, walkPrivate } =
+    privateChecks(fs, serverUid, agent, fail);
 
   // State root: private, and closed to the agent user entirely.
   const stateReal = resolvePrivate(input.stateRoot);

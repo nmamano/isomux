@@ -5,10 +5,13 @@ setUpDomTestFile();
 const { act, render, fireEvent, waitFor } =
   await import("@testing-library/react");
 const { EditAgentDialog } = await import("./EditAgentDialog.tsx");
+const { settingsAt } = await import("../test-support/settings-item.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { DEFAULT_AGENT_CAPABILITIES } = await import("../../shared/types.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { openSection } =
+  await import("../test-support/claude-limits-fixture.tsx");
 type AgentInfo = import("../../shared/types.ts").AgentInfo;
 const room = {
   id: "r1",
@@ -68,6 +71,9 @@ describe("agent form prompt preview", () => {
         // The Codex form lists its engine's models.
         if (method === "POST" && path.startsWith("/api/backends/"))
           return { models: [] };
+        // The Settings page around the agent's form reads its own panes'
+        // data (task 1f79f2e3): reads, not writes, and they fail here.
+        if (method === "GET") throw new Error(`Not this test's read: ${path}`);
         writes.push({ method, path, body });
         if (path === "/api/agents/system-prompt-preview")
           return { prompt: "Assembled draft" };
@@ -76,20 +82,21 @@ describe("agent form prompt preview", () => {
       const view = render(
         onLanguage(
           "en",
-          <EditAgentDialog
-            onClose={() => {}}
-            {...(mode === "edit"
-              ? { agent }
-              : {
-                  deskIndex: 0,
-                  roomId: room.id,
-                  defaultCwd: "~",
-                  spawnAgentType:
-                    mode === "spawn-codex"
-                      ? ("codex" as const)
-                      : ("claude" as const),
-                })}
-          />,
+          mode === "edit" ? (
+            settingsAt({
+              kind: "agent",
+              agentId: agent.id,
+              part: "instructions",
+            })
+          ) : (
+            <EditAgentDialog
+              onClose={() => {}}
+              deskIndex={0}
+              roomId={room.id}
+              defaultCwd="~"
+              spawnAgentType={mode === "spawn-codex" ? "codex" : "claude"}
+            />
+          ),
           {
             rooms: [room],
             agents: mode === "edit" ? [agent] : [],
@@ -110,11 +117,10 @@ describe("agent form prompt preview", () => {
             )?.value,
           ).toBe("Saved memory"),
         );
+      // On the Agent settings page each field is in its own section (task
+      // 59538509): the edit moves between them, and the preview button is
+      // in Instructions and memory.
       await act(async () => {
-        fireEvent.change(
-          view.container.querySelector(".agent-identity-section input")!,
-          { target: { value: "Draft name" } },
-        );
         fireEvent.change(
           view.container.querySelector(".agent-instructions-section textarea")!,
           { target: { value: "Draft instructions" } },
@@ -124,6 +130,16 @@ describe("agent form prompt preview", () => {
             view.container.querySelector(".agent-memory-field textarea")!,
             { target: { value: "" } },
           );
+      });
+      if (mode === "edit") await openSection(view.container, "general");
+      await act(async () => {
+        fireEvent.change(
+          view.container.querySelector(".agent-identity-section input")!,
+          { target: { value: "Draft name" } },
+        );
+      });
+      if (mode === "edit") await openSection(view.container, "engine");
+      await act(async () => {
         // A mode or sandbox changed in the form and not saved (task
         // 11e311db): the preview shows the form's.
         if (mode === "edit")
@@ -135,6 +151,7 @@ describe("agent form prompt preview", () => {
             target: { value: "read-only" },
           });
       });
+      if (mode === "edit") await openSection(view.container, "instructions");
       await act(async () => {
         fireEvent.click(
           view.getByRole("button", {
@@ -270,7 +287,7 @@ describe("spawn template list", () => {
   });
 });
 
-// Task 379ae5db: the dialog writes the agent's text with the new field names,
+// Task 379ae5db: the form writes the agent's text with the new field names,
 // in its one PATCH, and the spawn POST carries it the same way.
 describe("agent form instructions fields", () => {
   for (const mode of ["spawn", "edit"] as const) {
@@ -289,17 +306,21 @@ describe("agent form instructions fields", () => {
       const view = render(
         onLanguage(
           "en",
-          <EditAgentDialog
-            onClose={() => {}}
-            {...(mode === "edit"
-              ? { agent }
-              : {
-                  deskIndex: 0,
-                  roomId: room.id,
-                  defaultCwd: "~",
-                  spawnAgentType: "claude" as const,
-                })}
-          />,
+          mode === "edit" ? (
+            settingsAt({
+              kind: "agent",
+              agentId: agent.id,
+              part: "instructions",
+            })
+          ) : (
+            <EditAgentDialog
+              onClose={() => {}}
+              deskIndex={0}
+              roomId={room.id}
+              defaultCwd="~"
+              spawnAgentType="claude"
+            />
+          ),
           {
             rooms: [room],
             agents: mode === "edit" ? [agent] : [],
@@ -321,8 +342,12 @@ describe("agent form instructions fields", () => {
           { target: { value: "New instructions" } },
         );
       });
+      // The page's Save, or the spawn dialog's last button (Spawn).
       await act(async () => {
-        fireEvent.click([...view.container.querySelectorAll("button")].at(-1)!);
+        fireEvent.click(
+          view.container.querySelector("[data-settings-save]") ??
+            [...view.container.querySelectorAll("button")].at(-1)!,
+        );
       });
       await waitFor(() => expect(writes.length).toBeGreaterThan(0));
       const first = writes[0];

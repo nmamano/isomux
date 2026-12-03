@@ -4,6 +4,8 @@ import { useAppState, useDispatch } from "../store.tsx";
 import { LogEntryCard } from "../log-view/LogEntryCard.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { sendFailureText } from "../send-failure.ts";
+import { sendFailureNode } from "../send-failure-node.tsx";
+import { Data } from "./Data.tsx";
 import {
   cronjobRunStreamId,
   type CronjobRun,
@@ -25,8 +27,13 @@ import {
   COMPOSER_MOBILE_FONT_SIZE,
   composerMaxHeight,
   fitComposer,
+  placeComposerCaret,
 } from "../composer-height.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
+import { CommandRunDetails } from "./CommandRunDetails.tsx";
+import { PHONE_TOP } from "../safe-area.ts";
+import { isConfirmArmed } from "../hooks/useConfirmStep.ts";
+import { PageNavButton } from "./PageNavButton.tsx";
 
 // Keys, not words: a table of finished text would freeze the language it was
 // built in (internal-docs/i18n-loop.md, the S5 id-to-key pattern).
@@ -223,10 +230,11 @@ export function CronjobRunView({
     );
 
   // ESC closes the view, unless the user is editing a message - then ESC
-  // cancels the edit (handled inside EditableUserMessage).
+  // cancels the edit (handled inside EditableUserMessage) - or an armed
+  // confirm step has the focus - then ESC ends that confirm.
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape" && !editingLogEntryId) {
+      if (e.key === "Escape" && !editingLogEntryId && !isConfirmArmed()) {
         e.stopPropagation();
         onClose();
       }
@@ -284,12 +292,17 @@ export function CronjobRunView({
       agents.find((a) => a.id === sentTo.agentId)?.name ||
       sentTo.agentId
     : null;
+  // A run of a command job ran a command, not a session, whether or not it
+  // messaged its agent.
+  const isCommandRun = run?.commandSnapshot !== undefined;
+  const commandResult = run?.commandResult;
   const canResume =
     mayManage &&
     !!run &&
     !isRunning &&
     run.status !== "skipped" &&
     !sentTo &&
+    !isCommandRun &&
     hasResumableSession;
 
   // Auto-scroll to bottom on new entries when the user hasn't scrolled up.
@@ -351,9 +364,7 @@ export function CronjobRunView({
     requestAnimationFrame(() => {
       const ta = textareaRef.current;
       if (!ta) return;
-      ta.focus({ preventScroll: true });
-      ta.setSelectionRange(ta.value.length, ta.value.length);
-      autoResize(ta);
+      placeComposerCaret(ta, ta.value.length, isMobile);
     });
   }
 
@@ -405,28 +416,22 @@ export function CronjobRunView({
         style={{
           display: "flex",
           alignItems: "center",
+          gap: 10,
           padding: isMobile ? "0 8px" : "0 20px",
-          paddingTop: isMobile ? "env(safe-area-inset-top, 0px)" : undefined,
+          paddingTop: isMobile ? PHONE_TOP : undefined,
           minHeight: 48,
           background: "var(--bg-surface)",
           borderBottom: "1px solid var(--border-strong)",
           flexShrink: 0,
         }}
       >
-        <button
+        <PageNavButton
+          // Back to the Automations list, under the run on the same page.
+          label={t("common.automations")}
           onClick={onClose}
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            fontSize: 18,
-            cursor: "pointer",
-            padding: "2px 8px",
-            flexShrink: 0,
-          }}
-        >
-          ←
-        </button>
+          data-page-close=""
+          data-cronjob-run-close=""
+        />
         {run ? (
           isMobile ? (
             <div
@@ -582,16 +587,29 @@ export function CronjobRunView({
               fontFamily: "var(--font-ui)",
             }}
           >
-            <div
-              style={{
-                fontSize: 10,
-                color: "var(--text-muted)",
-                marginBottom: 4,
-              }}
-            >
-              {t("schedules.promptLabel")}
-            </div>
-            <div style={{ whiteSpace: "pre-wrap" }}>{run.promptSnapshot}</div>
+            {/* A command job's prompt is optional. */}
+            {(!isCommandRun || run.promptSnapshot.trim() !== "") && (
+              <>
+                <div
+                  style={{
+                    fontSize: 10,
+                    color: "var(--text-muted)",
+                    marginBottom: 4,
+                  }}
+                >
+                  {t("schedules.promptLabel")}
+                </div>
+                <div style={{ whiteSpace: "pre-wrap" }}>
+                  {run.promptSnapshot}
+                </div>
+              </>
+            )}
+            {isCommandRun && (
+              <CommandRunDetails
+                command={run.commandSnapshot ?? ""}
+                result={commandResult}
+              />
+            )}
             {sentToName !== null ? (
               <div
                 style={{
@@ -600,7 +618,22 @@ export function CronjobRunView({
                   color: "var(--text-ghost)",
                 }}
               >
-                {t("schedules.messageTo", { agent: sentToName })}
+                {i18n.rich("schedules.messageTo", {
+                  agent: <Data>{sentToName}</Data>,
+                })}
+              </div>
+            ) : isCommandRun ? (
+              <div
+                {...noTranslate()}
+                style={{
+                  marginTop: 8,
+                  fontSize: 10,
+                  color: "var(--text-ghost)",
+                }}
+              >
+                {i18n.rich("schedules.commandFolder", {
+                  cwd: <Data>{shortenCwd(run.cwdSnapshot)}</Data>,
+                })}
               </div>
             ) : (
               <div
@@ -634,19 +667,22 @@ export function CronjobRunView({
           </div>
         )}
         {entries.length === 0 ? (
-          <div
-            style={{
-              textAlign: "center",
-              color: "var(--text-ghost)",
-              padding: 40,
-            }}
-          >
-            {t(
-              run?.status === "skipped"
-                ? "schedules.runSkipped"
-                : "schedules.noEntries",
-            )}
-          </div>
+          // A command run has no transcript: its details above are the run.
+          isCommandRun ? null : (
+            <div
+              style={{
+                textAlign: "center",
+                color: "var(--text-ghost)",
+                padding: 40,
+              }}
+            >
+              {t(
+                run?.status === "skipped"
+                  ? "schedules.runSkipped"
+                  : "schedules.noEntries",
+              )}
+            </div>
+          )
         ) : (
           entries.map((entry) => {
             const td = turnData.get(entry.id);
@@ -746,7 +782,10 @@ export function CronjobRunView({
                 fontWeight: 600,
               }}
             >
-              ⚠ {t("logView.editFailedBanner", { error: editError })}
+              ⚠{" "}
+              {i18n.rich("logView.editFailedBanner", {
+                error: sendFailureNode(editError),
+              })}
             </div>
           )}
           {saveError && (
@@ -875,15 +914,17 @@ export function CronjobRunView({
             textAlign: "center",
           }}
         >
-          {sentTo
-            ? t("schedules.agentRunNoSession")
-            : isRunning
-              ? t("schedules.waitToFollowUp")
-              : t(
-                  run?.status === "skipped"
-                    ? "schedules.skippedNoSession"
-                    : "schedules.noSession",
-                )}
+          {isCommandRun
+            ? t("schedules.commandRunNoSession")
+            : sentTo
+              ? t("schedules.agentRunNoSession")
+              : isRunning
+                ? t("schedules.waitToFollowUp")
+                : t(
+                    run?.status === "skipped"
+                      ? "schedules.skippedNoSession"
+                      : "schedules.noSession",
+                  )}
         </div>
       )}
     </div>

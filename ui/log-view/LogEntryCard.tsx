@@ -11,13 +11,16 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import type {
+  AskCommandRun,
   LogEntry,
   Attachment,
   SubagentOrigin,
 } from "../../shared/types.ts";
 import { isApiTokenDevice } from "../../shared/identity.ts";
+import { isNoUpdateReply } from "../../shared/no-update.ts";
 import { messagingAppName } from "../../shared/messaging.ts";
 import { Markdown } from "./Markdown.tsx";
+import { SystemMessage } from "./SystemMessage.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
 import { useI18n, type UiTranslator } from "../i18n.tsx";
 import type { Translator } from "../../shared/i18n/translate.ts";
@@ -41,11 +44,14 @@ import { IsomuxCurlHeader, IsomuxCurlFields } from "./IsomuxCurlSummary.tsx";
 import { AgentAvatar, AgentLink, MemberAvatar } from "./chat-avatars.tsx";
 import { ChatJump } from "./load-rest.ts";
 import { jumpToLogEntry } from "./jump-to-entry.ts";
+import { commandForPermissionDenial } from "../../shared/permission-denial.ts";
+import { isRunnableCommand } from "../../shared/runnable-command.ts";
+import { AskRunResult } from "./AskRunResult.tsx";
 import {
-  commandForPermissionDenial,
   isFoldedToolResult,
   isomuxRequestForToolCall,
   DetachedSubagentSteps,
+  HideToolCalls,
   type DetachedSubagentStep,
 } from "./tool-call-groups.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
@@ -68,6 +74,7 @@ import {
 } from "../../shared/review-findings.ts";
 import { secondaryBorder, secondaryFill } from "../components/dialog-styles.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
+import { Data } from "../components/Data.tsx";
 
 function EditIcon() {
   return (
@@ -225,6 +232,22 @@ function findMatchingToolResult(
   );
 }
 
+// What a turn's copy takes from one entry, or null for an entry it skips (a
+// reply that is only the no-update keyword among them).
+function copyPart(e: LogEntry): string | null {
+  if (e.kind === "user_message") return e.content;
+  if (e.kind === "text")
+    return isNoUpdateReply(e) ? null : unescapeDollars(e.content);
+  if (e.kind === "tool_call")
+    return `**${e.content}**\n${toolInputText(e.metadata?.input)}`;
+  return null;
+}
+
+// Whether serializeEntries has anything to copy from these entries.
+function hasCopyableEntry(entries: LogEntry[]): boolean {
+  return entries.some((e) => copyPart(e) !== null);
+}
+
 /** Serialize visible conversation entries for the clipboard. */
 export function serializeEntries(
   i18n: Translator,
@@ -232,13 +255,8 @@ export function serializeEntries(
 ): string {
   const parts: string[] = [];
   for (const e of entries) {
-    if (e.kind === "user_message") {
-      parts.push(e.content);
-    } else if (e.kind === "text") {
-      parts.push(unescapeDollars(e.content));
-    } else if (e.kind === "tool_call") {
-      parts.push(`**${e.content}**\n${toolInputText(e.metadata?.input)}`);
-    }
+    const part = copyPart(e);
+    if (part !== null) parts.push(part);
   }
   return parts.join("\n\n");
 }
@@ -248,10 +266,7 @@ export function serializeEntries(
 // the last exchange. `self` is the viewer's name; only myMessages reads it.
 // labelSpeakers names who said what and applies `format`.
 export type ChatCopyScope =
-  | "messages"
-  | "myMessages"
-  | "everything"
-  | "lastExchange";
+  "messages" | "myMessages" | "everything" | "lastExchange";
 
 export function chatCopyText(
   i18n: Translator,
@@ -283,14 +298,12 @@ export function chatCopyEntries(
   if (scope === "myMessages") {
     // A viewer with no name (an office without sign-in) gets every message a
     // member sent.
-    const me = self?.trim().toLowerCase();
+    const anyMember = !self?.trim();
     return entries.filter(
       (e) =>
         e.kind === "user_message" &&
         senderIsHuman(e.metadata) &&
-        (!me ||
-          (e.metadata?.username as string | undefined)?.trim().toLowerCase() ===
-            me),
+        (anyMember || isViewerMessage(e.metadata, self)),
     );
   }
   if (scope === "messages")
@@ -326,7 +339,7 @@ function labelSpeakers(
       block = e.content;
       who =
         describeMessageSender(i18n, e.metadata).label ?? i18n.t("common.you");
-    } else if (e.kind === "text") {
+    } else if (e.kind === "text" && !isNoUpdateReply(e)) {
       block =
         format === "plain"
           ? markdownToPlainText(e.content)
@@ -556,6 +569,7 @@ function AttachmentDisplay({
 function DurationLabel({ ms, isMobile }: { ms: number; isMobile?: boolean }) {
   return (
     <span
+      {...noTranslate()}
       style={{
         marginLeft: "auto",
         fontSize: isMobile ? 12 : 10,
@@ -594,6 +608,18 @@ export function senderIsHuman(
   // script rather than the composer, so it reads as machine-sent (and is not
   // editable) like the app, agent and cron senders above.
   return !isApiTokenDevice(metadata?.device as string | undefined);
+}
+
+// Whether a message carries the viewer's name (trim, any case). False when
+// the viewer has no name (an office without sign-in) or the message has none.
+export function isViewerMessage(
+  metadata: Record<string, unknown> | undefined,
+  self: string | null | undefined,
+): boolean {
+  const me = self?.trim().toLowerCase();
+  if (!me) return false;
+  const username = metadata?.username as string | undefined;
+  return username?.trim().toLowerCase() === me;
 }
 
 // The device part of a member's sender label ("Windows", or an app widget's
@@ -683,8 +709,7 @@ export function describeMessageSender(
   // A member's messaging contact, by the name of the member's row. The member
   // is the row's owner, not the sender.
   const senderMessagingName = metadata?.sender_messaging_route_name as
-    | string
-    | undefined;
+    string | undefined;
   if (senderMessagingName) {
     return {
       label: messagingSenderLabel(
@@ -732,6 +757,7 @@ export const LogEntryCard = memo(function LogEntryCard({
   onRestoreFailedEdit,
   onOpenInEditor,
   onCopyToTerminal,
+  onRunDeniedCommand,
   tasks,
   onOpenTask,
   messageExpanded,
@@ -757,6 +783,9 @@ export const LogEntryCard = memo(function LogEntryCard({
   onRestoreFailedEdit?: (text: string) => void;
   onOpenInEditor?: (path: string) => void;
   onCopyToTerminal?: (command: string) => void;
+  // The refused card's Run (task 0faacc4e). Passed only to viewers who may
+  // use the agent's terminal.
+  onRunDeniedCommand?: RunDeniedCommand;
   tasks?: TaskMap;
   onOpenTask?: (id: string) => void;
 }) {
@@ -767,6 +796,7 @@ export const LogEntryCard = memo(function LogEntryCard({
   // is shown reads it; the detectors below keep reading entry.content.
   const display = logEntryText(i18n, entry);
   const detached = useContext(DetachedSubagentSteps).get(entry.id);
+  const hideToolCalls = useContext(HideToolCalls);
   switch (entry.kind) {
     case "user_message": {
       const {
@@ -781,8 +811,7 @@ export const LogEntryCard = memo(function LogEntryCard({
       // A message from another agent: one compact row. From a member: their
       // avatar before the name.
       const senderAgentName = entry.metadata?.sender_agent_name as
-        | string
-        | undefined;
+        string | undefined;
       const sent = senderAgentName ? (
         <PeerMessage
           content={content}
@@ -860,6 +889,9 @@ export const LogEntryCard = memo(function LogEntryCard({
     case "agent_outbound":
       return null;
     case "text":
+      // A reply that is only the no-update keyword draws nothing: the chat
+      // folds it into a line (task 51c187f4).
+      if (isNoUpdateReply(entry)) return null;
       return (
         <AssistantText
           content={entry.content}
@@ -886,8 +918,7 @@ export const LogEntryCard = memo(function LogEntryCard({
     case "tool_call": {
       const matchingResult = findMatchingToolResult(entry, turnEntries);
       const durationMs = matchingResult?.metadata?.duration_ms as
-        | number
-        | undefined;
+        number | undefined;
       const resultIsError = matchingResult?.metadata?.isError === true;
       return (
         <ToolCall
@@ -910,6 +941,7 @@ export const LogEntryCard = memo(function LogEntryCard({
       return (
         <ToolResult
           entry={entry}
+          bare={hideToolCalls && (entry.attachments?.length ?? 0) > 0}
           detached={detached}
           isLastInTurn={isLastInTurn}
           turnEntries={turnEntries}
@@ -975,12 +1007,37 @@ export const LogEntryCard = memo(function LogEntryCard({
             decisionReason?: string;
           }
         | undefined;
+      // The end of a refused command's Run (task 0faacc4e): the line, and
+      // how the run went, as under an ask's command.
+      const deniedRun = entry.metadata?.deniedCommandRun as
+        AskCommandRun | undefined;
+      if (deniedRun) {
+        return (
+          <div>
+            <SystemMessage
+              content={display}
+              message={entry.message}
+              isMobile={isMobile}
+            />
+            <div
+              style={{
+                margin: "0 0 8px",
+                borderRadius: 10,
+                border: "1px solid var(--border)",
+                overflow: "hidden",
+              }}
+            >
+              <AskRunResult run={deniedRun} isMobile={!!isMobile} />
+            </div>
+          </div>
+        );
+      }
       if (permissionDenied) {
         return (
           <PermissionDeniedCard
             denial={permissionDenied}
             turnEntries={turnEntries}
-            onCopyToTerminal={onCopyToTerminal}
+            onRunDeniedCommand={onRunDeniedCommand}
             isMobile={isMobile}
           />
         );
@@ -989,8 +1046,7 @@ export const LogEntryCard = memo(function LogEntryCard({
       // agent-manager's task_lifecycle case). Render with a status dot so
       // settle outcomes scan at a glance; everything else stays SystemMessage.
       const taskEvent = entry.metadata?.taskEvent as
-        | { phase?: string; report?: unknown }
-        | undefined;
+        { phase?: string; report?: unknown } | undefined;
       if (taskEvent) {
         return (
           <TaskBreadcrumb
@@ -1008,7 +1064,14 @@ export const LogEntryCard = memo(function LogEntryCard({
       // A notice from isomux (metadata.notice names it, e.g. "settings"):
       // a system message whatever its line count.
       if (typeof entry.metadata?.notice === "string") {
-        return <SystemMessage content={display} isMobile={isMobile} notice />;
+        return (
+          <SystemMessage
+            content={display}
+            message={entry.message}
+            isMobile={isMobile}
+            notice
+          />
+        );
       }
       // Subprocess stderr surfaced by a backend adapter (Codex prefixes it
       // "[codex stderr]"). Multiline SystemMessage renders through Markdown
@@ -1021,7 +1084,13 @@ export const LogEntryCard = memo(function LogEntryCard({
       if (findings) {
         return <ReviewFindingsCard findings={findings} isMobile={isMobile} />;
       }
-      return <SystemMessage content={display} isMobile={isMobile} />;
+      return (
+        <SystemMessage
+          content={display}
+          message={entry.message}
+          isMobile={isMobile}
+        />
+      );
     }
     case "diff": {
       if (!entry.diff)
@@ -1194,12 +1263,14 @@ export function RawToolCallGroupCard({
   turnEntries,
   isMobile,
   onCopyToTerminal,
+  onRunDeniedCommand,
 }: {
   entries: LogEntry[];
   isLastInTurn?: boolean;
   turnEntries?: LogEntry[];
   isMobile?: boolean;
   onCopyToTerminal?: (command: string) => void;
+  onRunDeniedCommand?: RunDeniedCommand;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -1232,6 +1303,7 @@ export function RawToolCallGroupCard({
             turnEntries={turnEntries}
             isMobile={isMobile}
             onCopyToTerminal={onCopyToTerminal}
+            onRunDeniedCommand={onRunDeniedCommand}
           />
         ))}
       </div>
@@ -1290,13 +1362,14 @@ export function RawToolCallGroupCard({
   );
 }
 
-function TurnCopyButton({ turnEntries }: { turnEntries?: LogEntry[] }) {
+export function TurnCopyButton({ turnEntries }: { turnEntries?: LogEntry[] }) {
   const i18n = useI18n();
   const getText = useCallback(
     () => (turnEntries ? serializeEntries(i18n, turnEntries) : ""),
     [i18n, turnEntries],
   );
-  if (!turnEntries) return null;
+  // A turn of only no-update replies has nothing to copy.
+  if (!turnEntries || !hasCopyableEntry(turnEntries)) return null;
   return (
     // Centred, so a one-row card holds it.
     <div
@@ -1404,13 +1477,17 @@ export function UserMessage({
           data-chat-export="omit"
           onClick={onEdit}
           title={editTitle ?? t("cards.userMessage.editAndBranch")}
+          // The Copy button's box, beside it.
           style={{
-            background: "transparent",
-            border: "none",
+            width: 24,
+            height: 24,
+            background: "var(--btn-surface)",
+            border: "1px solid var(--border-medium)",
             cursor: "pointer",
             color: "var(--text-ghost)",
-            padding: 2,
-            borderRadius: 4,
+            padding: 0,
+            borderRadius: 6,
+            flexShrink: 0,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -1861,6 +1938,7 @@ export function EditableUserMessage({
         </button>
         <button
           onClick={() => text.trim() && onSubmit?.(entryId, text.trim())}
+          disabled={!text.trim()}
           style={{
             padding: "4px 14px",
             borderRadius: 6,
@@ -2240,14 +2318,17 @@ function ToolResult({
   isLastInTurn,
   turnEntries,
   isMobile,
+  bare,
 }: {
   entry: LogEntry;
+  // Only the attachments, for a member who does not show tool calls.
+  bare?: boolean;
   detached?: DetachedSubagentStep;
   isLastInTurn?: boolean;
   turnEntries?: LogEntry[];
   isMobile?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const [open, setOpen] = useState(false);
   const [echoOpen, setEchoOpen] = useState(false);
   const content = entry.content;
@@ -2287,6 +2368,55 @@ function ToolResult({
   // Only unpaired or errored results reach this branch; the rest fold into
   // their tool_call card, which carries the pill itself.
   const subagent = subagentOf(entry);
+
+  // The output text above the attachments, when the card shows it.
+  const textShown = !bare && showText && !!content;
+  const attachments =
+    entry.attachments &&
+    entry.attachments.length > 0 &&
+    (isAttachmentEcho && !echoOpen ? (
+      <button
+        onClick={() => setEchoOpen(true)}
+        title={t("cards.fileView.earlierAttachment")}
+        style={{
+          display: "block",
+          marginTop: textShown ? 6 : 0,
+          padding: "2px 8px",
+          border: "1px solid var(--border-light)",
+          background: "var(--expand-btn)",
+          borderRadius: 4,
+          color: "var(--text-faint)",
+          fontSize: isMobile ? 12 : 10,
+          cursor: "pointer",
+        }}
+      >
+        {/* Two whole frames, one per branch: a named file, or a count of
+            images. Never a sentence joined around the data. */}
+        {entry.attachments.length === 1
+          ? rich("cards.fileView.viewedFile", {
+              file: <Data>{entry.attachments[0].originalName}</Data>,
+            })
+          : t("cards.fileView.viewedImages", {
+              count: entry.attachments.length,
+            })}
+      </button>
+    ) : (
+      <AttachmentDisplay
+        attachments={entry.attachments}
+        agentId={entry.agentId}
+        isMobile={isMobile}
+        hasContent={textShown}
+      />
+    ));
+  // A member who does not show tool calls sees the images alone (task
+  // e7579473): no tool box, no output text.
+  if (bare)
+    return (
+      <div style={{ margin: "4px 0", position: "relative" }}>
+        {attachments}
+        {isLastInTurn && <TurnCopyButton turnEntries={turnEntries} />}
+      </div>
+    );
 
   return (
     <div
@@ -2345,42 +2475,7 @@ function ToolResult({
             : t("cards.toolResult.showMore")}
         </button>
       )}
-      {entry.attachments &&
-        entry.attachments.length > 0 &&
-        (isAttachmentEcho && !echoOpen ? (
-          <button
-            onClick={() => setEchoOpen(true)}
-            title={t("cards.fileView.earlierAttachment")}
-            style={{
-              display: "block",
-              marginTop: showText && content ? 6 : 0,
-              padding: "2px 8px",
-              border: "1px solid var(--border-light)",
-              background: "var(--expand-btn)",
-              borderRadius: 4,
-              color: "var(--text-faint)",
-              fontSize: isMobile ? 12 : 10,
-              cursor: "pointer",
-            }}
-          >
-            {/* Two whole frames, one per branch: a named file, or a count of
-                images. Never a sentence joined around the data. */}
-            {entry.attachments.length === 1
-              ? t("cards.fileView.viewedFile", {
-                  file: entry.attachments[0].originalName,
-                })
-              : t("cards.fileView.viewedImages", {
-                  count: entry.attachments.length,
-                })}
-          </button>
-        ) : (
-          <AttachmentDisplay
-            attachments={entry.attachments}
-            agentId={entry.agentId}
-            isMobile={isMobile}
-            hasContent={showText && !!content}
-          />
-        ))}
+      {attachments}
       {isLastInTurn && <TurnCopyButton turnEntries={turnEntries} />}
     </div>
   );
@@ -2498,34 +2593,6 @@ function StderrBlock({
 
 // A multi-line entry is command output (/help, /context) and renders as
 // Markdown; a `notice` keeps the one-line style and its line breaks.
-function SystemMessage({
-  content,
-  isMobile,
-  notice,
-}: {
-  content: string;
-  isMobile?: boolean;
-  notice?: boolean;
-}) {
-  const isMultiline = !notice && content.includes("\n");
-  return (
-    <div
-      style={{
-        margin: "8px 0",
-        padding: "6px 0",
-        textAlign: isMultiline ? "left" : "center",
-        color: isMultiline ? "var(--text-dim)" : "var(--text-ghost)",
-        fontSize: isMultiline ? (isMobile ? 15 : 13) : isMobile ? 13 : 11,
-        fontFamily: isMultiline ? "'JetBrains Mono',monospace" : undefined,
-        fontStyle: isMultiline ? "normal" : "italic",
-        ...(!isMultiline && { whiteSpace: "pre-wrap" }),
-      }}
-    >
-      {isMultiline ? <Markdown content={content} /> : content}
-    </div>
-  );
-}
-
 // One-line background-task lifecycle breadcrumb (metadata.taskEvent on a
 // system entry). Same unobtrusive centered style as single-line SystemMessage,
 // plus a CSS status dot - a plain <span>, deliberately not a Unicode glyph
@@ -2624,16 +2691,23 @@ function TaskBreadcrumb({
   );
 }
 
+// The refused card's Run (task 0faacc4e): POSTs the run of the refused
+// command; rejects when the server refuses it.
+export type RunDeniedCommand = (
+  toolUseId: string,
+  command: string,
+) => Promise<void>;
+
 // Compact card for a tool call auto-denied without an interactive prompt
 // (metadata.permissionDenied on a system entry - auto-mode classifier, deny
 // rule, dontAsk). Styled distinctly from both SystemMessage and the error
 // block: a red-edged card, since the denial is a policy outcome the member
 // should notice, not an agent failure. No Unicode glyph for the marker (iOS
 // Safari emoji-renders glyphs, overriding CSS color).
-function PermissionDeniedCard({
+export function PermissionDeniedCard({
   denial,
   turnEntries,
-  onCopyToTerminal,
+  onRunDeniedCommand,
   isMobile,
 }: {
   denial: {
@@ -2643,14 +2717,49 @@ function PermissionDeniedCard({
     decisionReason?: string;
   };
   turnEntries?: LogEntry[];
-  onCopyToTerminal?: (command: string) => void;
+  onRunDeniedCommand?: RunDeniedCommand;
   isMobile?: boolean;
 }) {
   const { t } = useI18n();
   // Prefer the deciding component's human-readable reason; the message (what
   // the model was told) is the fallback and stays available on hover.
   const reason = denial.decisionReason || denial.message;
-  const command = commandForPermissionDenial(denial, turnEntries);
+  const found = commandForPermissionDenial(denial, turnEntries);
+  const command =
+    found !== null && isRunnableCommand(found) && onRunDeniedCommand
+      ? found
+      : null;
+  // The confirm is open; a Run is on its way; the last Run's refusal.
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    if (sending || !command || !denial.toolUseId || !onRunDeniedCommand) return;
+    setSending(true);
+    setError(null);
+    try {
+      await onRunDeniedCommand(denial.toolUseId, command);
+      setConfirming(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setConfirming(false);
+    } finally {
+      setSending(false);
+    }
+  };
+  const button = {
+    padding: isMobile ? "6px 14px" : "4px 12px",
+    borderRadius: 6,
+    fontSize: 12,
+    fontFamily: "var(--font-ui)",
+    cursor: "pointer",
+    flexShrink: 0,
+  } as const;
+  const green = {
+    border: "1px solid var(--green-border)",
+    background: "var(--green-bg)",
+    color: "var(--green-text)",
+  } as const;
   return (
     <div
       style={{
@@ -2689,25 +2798,99 @@ function PermissionDeniedCard({
           {reason}
         </span>
       )}
-      {command && onCopyToTerminal && (
+      {command && !confirming && (
         <button
-          onClick={() => onCopyToTerminal(command)}
-          style={{
-            marginLeft: "auto",
-            padding: "4px 12px",
-            borderRadius: 6,
-            border: "1px solid var(--green-border)",
-            background: "var(--green-bg)",
-            color: "var(--green-text)",
-            fontSize: 12,
-            fontFamily: "var(--font-ui)",
-            cursor: "pointer",
-            flexShrink: 0,
+          type="button"
+          data-denied-run="open"
+          onClick={() => {
+            setError(null);
+            setConfirming(true);
           }}
-          title={t("cards.terminalCommand.copyHint")}
+          style={{ ...button, ...green, marginLeft: "auto" }}
+          title={t("cards.toolCall.runDeniedHint")}
         >
-          {t("cards.terminalCommand.copy")}
+          {t("cards.toolCall.runDenied")}
         </button>
+      )}
+      {command && confirming && (
+        <div
+          data-denied-run-confirm=""
+          style={{
+            flexBasis: "100%",
+            marginTop: 4,
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "var(--bg-subtle)",
+            border: "1px solid var(--border)",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <span
+            style={{
+              flexBasis: "100%",
+              color: "var(--text-primary)",
+              fontSize: isMobile ? 14 : 12,
+            }}
+          >
+            {t("cards.toolCall.runDeniedConfirm")}
+          </span>
+          <code
+            style={{
+              flex: "1 1 100%",
+              minWidth: 0,
+              fontFamily: "'JetBrains Mono',monospace",
+              fontSize: 13,
+              color: "var(--text-secondary)",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-all",
+            }}
+          >
+            {command}
+          </code>
+          <button
+            type="button"
+            data-denied-run="cancel"
+            onClick={() => setConfirming(false)}
+            style={{
+              ...button,
+              marginLeft: "auto",
+              border: "1px solid var(--border-medium)",
+              background: "var(--btn-surface)",
+              color: "var(--text-primary)",
+            }}
+          >
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            data-denied-run="confirm"
+            disabled={sending}
+            onClick={() => void run()}
+            style={{ ...button, ...green, fontWeight: 600 }}
+          >
+            {t(
+              sending
+                ? "cards.terminalCommand.running"
+                : "cards.terminalCommand.run",
+            )}
+          </button>
+        </div>
+      )}
+      {error && (
+        <span
+          role="alert"
+          data-denied-run-error=""
+          style={{
+            flexBasis: "100%",
+            color: "var(--red-text)",
+            fontSize: isMobile ? 13 : 12,
+          }}
+        >
+          {error}
+        </span>
       )}
     </div>
   );

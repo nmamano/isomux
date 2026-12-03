@@ -38,8 +38,10 @@ import { AskCard, AskUndoHost } from "../log-view/AskCard.tsx";
 import { AskResultCard } from "../log-view/AskResultCard.tsx";
 import { PinnedAsk } from "./PinnedAsk.tsx";
 import { AgentInboxItemCard } from "./AgentInboxItemCard.tsx";
+import { AgentAvatar } from "../log-view/chat-avatars.tsx";
 import { useAgentInboxItems, useInboxDismissed } from "../inbox.ts";
 import { failureKey, type AgentInboxItem } from "../inbox-agent-items.ts";
+import { markInboxSeen, useInboxSeenRecord } from "../inbox-seen.ts";
 import { apiFetch } from "../api.ts";
 import {
   ASKS_SORTS,
@@ -48,9 +50,7 @@ import {
   setAsksMember,
   type AsksMember,
   getAsksSort,
-  getAsksSeen,
   getAsksSortDir,
-  markAsksSeen,
   setAsksFilter,
   setAsksSort,
   setAsksSortDir,
@@ -78,8 +78,7 @@ interface AgentRun {
   entries: AskMemberWire[];
 }
 export type AskGroup =
-  | AgentRun
-  | { agent: null; source: string; entries: AskMemberWire[] };
+  AgentRun | { agent: null; source: string; entries: AskMemberWire[] };
 // Two runs with the same key show one name: the age sort's runs split on it,
 // and a run after held cards joins the run before on it.
 const runKey = (run: AskGroup) =>
@@ -302,7 +301,15 @@ export function askGroups(
 }
 
 // How long an answer waits before it is sent, so the member can undo it.
-export const ASK_UNDO_MS = 5000;
+export const ASK_UNDO_MS = 12500;
+
+// The Undo toasts' gap from the bottom of the Inbox.
+const UNDO_BOTTOM = {
+  mobile: "max(12px, env(safe-area-inset-bottom))",
+  desktop: "16px",
+};
+// Space under the list for one Undo toast and a gap above it.
+const UNDO_CLEARANCE = 64;
 
 export function AsksView({
   onFocusAgent,
@@ -384,18 +391,20 @@ export function AsksView({
     document.addEventListener("visibilitychange", onChange);
     return () => document.removeEventListener("visibilitychange", onChange);
   }, []);
-  // The agent items are seen as the asks are, by their key. With no ask
-  // loaded the earlier marks are all kept, as markAsksSeen keeps them.
+  // The agent items are seen as the asks are, by their key. The marks go on
+  // the member's record (task 64d3950a), so nothing is sent before it is in.
+  const seenRecord = useInboxSeenRecord();
   useEffect(() => {
-    if (!pageVisible) return;
-    const itemKeys = allItems.map((item) => item.key);
-    markAsksSeen(
-      [...visibleAsks(asks, agents).map((e) => e.id), ...itemKeys],
-      asks.length > 0
-        ? [...asks.map((e) => e.id), ...itemKeys]
-        : [...getAsksSeen(), ...itemKeys],
+    if (!pageVisible || !seenRecord) return;
+    markInboxSeen(
+      seenRecord.memberId,
+      [
+        ...visibleAsks(asks, agents).map((e) => e.id),
+        ...allItems.map((item) => item.key),
+      ],
+      seenRecord.recorded,
     );
-  }, [asks, agents, allItems, pageVisible]);
+  }, [asks, agents, allItems, pageVisible, seenRecord]);
   const [openFilter, setOpenFilter] = useState<
     "room" | "priority" | "agent" | null
   >(null);
@@ -865,12 +874,14 @@ export function AsksView({
         </div>
       </div>
 
-      {/* List */}
+      {/* List. Its bottom padding lets the last ask scroll above an Undo
+          toast. It is fixed, so nothing moves when a toast goes. */}
       <div
         style={{
           flex: 1,
           overflowY: "auto",
           padding: isMobile ? "10px 12px" : "16px 20px",
+          paddingBottom: `calc(${UNDO_BOTTOM[isMobile ? "mobile" : "desktop"]} + ${UNDO_CLEARANCE}px)`,
         }}
       >
         {focusAskId && (
@@ -1012,6 +1023,9 @@ export function AsksView({
                         textAlign: "left",
                       }}
                     >
+                      {/* The agent's face, as the chat shows it beside a
+                          sender. */}
+                      <AgentAvatar agentId={run.agent.id} />
                       {run.agent.name}
                     </button>
                     <span
@@ -1048,7 +1062,7 @@ export function AsksView({
           position: "absolute",
           left: 0,
           right: 0,
-          bottom: isMobile ? "max(12px, env(safe-area-inset-bottom))" : 16,
+          bottom: UNDO_BOTTOM[isMobile ? "mobile" : "desktop"],
           padding: isMobile ? "0 12px" : "0 20px",
           display: "flex",
           flexDirection: "column",

@@ -27,6 +27,7 @@
 //      --experimental, so missing this flag would silently strip experimental
 //      fields on the wire.
 
+import type { OfficeAuth } from "../../office-login-sync.ts";
 import {
   belowStandard,
   INLINE_IMAGE_TYPES,
@@ -36,7 +37,6 @@ import {
 import { readFileSync, statSync } from "fs";
 import { basename, join } from "path";
 import {
-  CODEX_EMPTY_CWD_ROOT,
   codexBelowStandardDiscovery,
   codexBelowStandardRefusal,
   codexEmptyCwd,
@@ -46,15 +46,20 @@ import {
   codexConfinedTools,
   codexConfineEnvValue,
 } from "./confine-env.ts";
-import { getAgentHost } from "../../agent-host.ts";
+import { officeAgentHost, type AgentHost } from "../../agent-host.ts";
+import { MAX_READ_FILE_BYTES } from "../../affordance-checks.ts";
 import { FOLDER_FILES_MCP_SERVER } from "../../folder-files.ts";
 import { filterMissingToolOutputRepeats } from "../../../shared/codex-diagnostics.ts";
 
 import { saveFile } from "../../persistence.ts";
 import {
   copyAttachmentsInto,
+  createSendOrder,
+  folderDelivery,
+  prepareDelivery,
   resolveAttachmentNotices,
   formatAttachmentLines,
+  type AttachmentNotice,
 } from "../../attachment-prompt.ts";
 import { mimeTypeForFilename } from "../../mime-types.ts";
 import { markdownInlineCode } from "../../../shared/format-human.ts";
@@ -79,7 +84,10 @@ import {
   type ReportedBackgroundTask,
   type SubagentOrigin,
 } from "../../../shared/types.ts";
-import { BackendNotConfiguredError } from "../../internal-types.ts";
+import {
+  BackendNotConfiguredError,
+  StoredSessionNotFoundError,
+} from "../../internal-types.ts";
 import {
   codexRolloutFileExists,
   codexSessionsDir,
@@ -88,7 +96,7 @@ import {
 } from "../../cwd-utils.ts";
 import {
   codexInstructionsUpdate,
-  rolloutLines,
+  codexRolloutLines,
 } from "./instructions-update.ts";
 
 import type {
@@ -126,17 +134,19 @@ import {
   type NotificationHandler,
   type ServerRequestHandler,
 } from "./client.ts";
-import { SAFETY_WARNING } from "./safety-hook.ts";
-import type {
-  CodexSafetyHookIdentity,
-  CodexSafetyPreflightResult,
-} from "./safety-hook-install.ts";
+import {
+  parseCodexRefusal,
+  SAFETY_WARNING,
+  type CodexRefusal,
+} from "./safety-hook.ts";
+import { safetyDenialEvent } from "../safety-denial.ts";
+import type { CodexSafetyHookIdentity } from "./safety-hook-install.ts";
 import {
   codexWrapperCommandForShell,
   ensureCodexWrapperScript,
   codexEnvApiKeyWins,
-  getCodexLoginCommands,
   isCodexAuthenticated,
+  isCodexAuthenticatedOnHost,
 } from "./native-bin.ts";
 
 import type { InitializeParams } from "./_generated/InitializeParams.ts";
@@ -157,28 +167,31 @@ import type { RateLimitWindow } from "./_generated/v2/RateLimitWindow.ts";
 import type { PlanType } from "./_generated/PlanType.ts";
 import type { IsolationForm } from "../../process-isolation.ts";
 import { OneShotUsageLimitError } from "../one-shot-errors.ts";
+import { hostForEnv, isMemberEnv } from "../../member-hosts.ts";
+import { codexEmptyCwdRoot } from "../empty-folder.ts";
+
+// The longest wait for an image that an isolated member's host reads.
+const CODEX_HOST_IMAGE_MS = 30_000;
 
 // Isomux runs codex against its own isolated CODEX_HOME (~/.isomux/codex-home/
-// by default), separate from the user's interactive `~/.codex/`. That means
-// the user needs a one-time `codex login` against isomux's CODEX_HOME - the
-// [Copy to terminal] card alongside this message has the exact command.
-//
-// The terminal card targets the default `~/.isomux/codex-home/`. Users with a
-// managed personal variable `CODEX_HOME`
-// (e.g. `~/.isomux-users/<name>/.codex` for billing isolation, see
-// internal-docs/isolation-design.md) need to prefix the pasted command
-// with their own `CODEX_HOME=<path>` before pressing Enter - the wrapper's
-// default only kicks in when CODEX_HOME is unset.
-// Same wrapper command the [Copy to terminal] card uses, so the prose and the
-// card never disagree - `~/.isomux/bin/codex` at the default root (byte-for-
-// byte prod), the active wrapper path under an ISOMUX_HOME override.
-const codexLoginCmd = codexWrapperCommandForShell();
+// by default), separate from the user's interactive `~/.codex/`. The member
+// signs in on the sign-in card or in Integrations, never with a terminal
+// command (task 741023b9).
 // The sign-in walkthrough. The JSON-RPC reply to a token refresh request is
 // for the engine, so it carries the English render.
 function loginInstructions(): LogMessage {
-  return msg("systemEntries.loginInstructions.codex", {
-    command: codexLoginCmd,
-  });
+  return msg("systemEntries.loginInstructions.codex");
+}
+
+// Each Codex agent start writes the `~/.isomux/bin/codex` wrapper, so a
+// terminal sign-in or sign-out with it works on a box that never showed a
+// sign-out card. A failed write does not stop the agent.
+function writeCodexWrapper(): void {
+  try {
+    ensureCodexWrapperScript();
+  } catch (err) {
+    console.error(`[codex] cannot write the codex wrapper: ${errMessage(err)}`);
+  }
 }
 
 // A provider refusal as the member line (task 2bd836d5), or null when the
@@ -186,9 +199,7 @@ function loginInstructions(): LogMessage {
 // usage limits, capacity and Codex's own failures keep their paths.
 export function codexProviderRefusal(
   error:
-    | { message?: string | null; codexErrorInfo?: unknown }
-    | null
-    | undefined,
+    { message?: string | null; codexErrorInfo?: unknown } | null | undefined,
   provider: string,
 ): LogMessage | null {
   if (!error || !isCodexRefusal(error.codexErrorInfo)) return null;
@@ -202,6 +213,9 @@ const CODEX_REFUSAL_KINDS = new Set([
   // Codex 0.165 stops retrying and keeps the provider's words (0.164 sent
   // the 4xx as an HTTP variant, a refusal by the rule below).
   "modelNotFound",
+  // Codex 0.169: a provider's workspace inference hook denied the request.
+  // Codex does not retry it and keeps the provider's words.
+  "inferenceHookDenied",
   "cyberPolicy",
   // Codex 0.160 (codex-rs/protocol/src/error.rs); not in the generated
   // CodexErrorInfo yet.
@@ -255,6 +269,27 @@ const BENIGN_STDERR_LINES = [
   /until the project is trusted, but skills still load/i,
   /could not create PATH aliases/i,
 ];
+
+// Codex logs a call a PreToolUse hook blocked as a tracing record on stderr,
+// with the hook's reason verbatim ("Command blocked by ..." or "Tool call
+// blocked by ..."). A refused card says the same, so the record goes out only
+// when no card claims it (task 0cdfd44b). A record starts at a line with a
+// timestamp and a level, and takes the lines after it that start none.
+const HOOK_BLOCKED_RECORD = "blocked by PreToolUse hook: ";
+const TRACING_RECORD_START =
+  /^\d{4}-\d{2}-\d{2}T\S*\s+(?:ERROR|WARN|INFO|DEBUG|TRACE)\s/;
+// Reasons of cards whose record has not come yet, oldest first.
+const MAX_CLAIMED_REFUSAL_REASONS = 32;
+
+function tracingRecords(lines: string[]): string[] {
+  const records: string[][] = [];
+  for (const line of lines) {
+    const last = records.at(-1);
+    if (last && !TRACING_RECORD_START.test(line)) last.push(line);
+    else records.push([line]);
+  }
+  return records.map((record) => record.join("\n"));
+}
 
 // A 403 is the provider refusing the request, not a sign-in failure (task
 // 2bd836d5): Codex logs it on stderr, and a match there would interrupt the
@@ -1039,7 +1074,9 @@ interface PendingApproval {
 export interface CodexTransport {
   // isolate: the App Server runs in its own PID namespace
   // (server/process-isolation.ts).
-  start(options?: { isolate?: boolean }): Promise<CodexSafetyPreflightResult>;
+  start(options?: {
+    isolate?: boolean;
+  }): Promise<CodexSafetyHookIdentity | null>;
   initialize(params: InitializeParams): Promise<InitializeResponse>;
   request<T = unknown>(method: string, params?: unknown): Promise<T>;
   respondWithError(
@@ -1065,6 +1102,7 @@ const CODEX_ONE_SHOT_FOLDER = "one-shot";
 type CodexOneShotClientFactory = (opts: {
   cwd?: string;
   env?: { [key: string]: string | undefined };
+  officeAuth?: OfficeAuth;
 }) => CodexTransport;
 
 const defaultCodexOneShotClientFactory: CodexOneShotClientFactory = (opts) =>
@@ -1091,6 +1129,8 @@ export interface CodexSessionInitOpts {
   permissionMode: string;
   sandbox?: string; // SandboxMode enum string; falls back to CODEX_DEFAULT_SANDBOX
   env?: { [key: string]: string | undefined };
+  // The office login of a member office folder (server/office-login-sync.ts).
+  officeAuth?: OfficeAuth;
   resumeThreadId?: string;
   // Remote MCP servers for the thread config (codexThreadConfig).
   mcpServers?: AgentMcpServer[];
@@ -1115,6 +1155,8 @@ export interface CodexSessionInitOpts {
   scheduleRetry?: (delayMs: number, run: () => void) => () => void;
   // Deterministic timer seam for the turn watchdog (CODEX_TURN_ERROR_WATCHDOG_MS).
   scheduleTurnWatchdog?: (delayMs: number, run: () => void) => () => void;
+  // Deterministic timer seam for the no-answer watchdog (CODEX_TURN_SILENCE_MS).
+  scheduleSilenceWatchdog?: (delayMs: number, run: () => void) => () => void;
   // Deterministic timer seam for the background-terminal poll
   // (CODEX_BACKGROUND_POLL_MS).
   scheduleBackgroundPoll?: (delayMs: number, run: () => void) => () => void;
@@ -1131,6 +1173,24 @@ export const CODEX_BACKGROUND_POLL_MS = 30_000;
 // How long a turn may stay silent after a terminal error notification before
 // the session ends it as failed itself.
 export const CODEX_TURN_ERROR_WATCHDOG_MS = 60_000;
+// How long a running turn may stay silent on our thread before the session
+// ends it as a provider that never answered (task 95802f3b). Codex itself
+// never times out a model request that gets no answer: the turn stays open
+// with no event, and a steer it accepted waits with it. Its longest healthy
+// silence is a command poll: codex 0.166.0 caps an exec_command wait at 30 s
+// and an empty write_stdin poll at 300 s, then asks the model again, so an
+// open command does not hold the turn. 0.166.0 has no blocking shell tool:
+// with features.unified_exec off, the model still gets exec_command, and a
+// "shell" call answers "unsupported call: shell".
+export const CODEX_TURN_SILENCE_MS = 10 * 60_000;
+// Open items that wait on a tool codex does not bound itself, so a silent
+// turn waits on that tool, not on the provider.
+const SILENCE_HOLDING_ITEM_TYPES = new Set([
+  "mcpToolCall",
+  "dynamicToolCall",
+  "collabAgentToolCall",
+  "sleep",
+]);
 const CODEX_TURN_WATCHDOG_FALLBACK =
   "Codex sent an error and then stopped responding.";
 
@@ -1176,6 +1236,13 @@ type CodexTurn =
 const IDLE_TURN: CodexTurn = { kind: "idle" };
 const RUNNING_TURN: CodexTurn = { kind: "running" };
 
+// Agents whose skipped instructions check is logged: once per process.
+const unsearchedMemberRollouts = new Set<string>();
+
+// codex-rs's thread/resume error for a thread with no rollout file, followed
+// by the thread id (checked in the bundled binary, 2026-11-15).
+const CODEX_ROLLOUT_NOT_FOUND = "no rollout found for thread id ";
+
 export class CodexSession implements BackendSession {
   private client: CodexTransport;
   private threadId: string | null = null;
@@ -1183,6 +1250,9 @@ export class CodexSession implements BackendSession {
   // Steer ids sent with turn/steer that codex has not recorded yet.
   private readonly pendingSteerIds = new Set<string>();
   private buffer: NormalizedEvent[] = [];
+  // Events behind an image that an isolated member's host still reads
+  // (enqueueLater): a slot without evs holds the line.
+  private pendingOut: { evs?: NormalizedEvent[] }[] = [];
   private resolveWake: (() => void) | null = null;
   private ended = false;
   private closed = false;
@@ -1218,6 +1288,10 @@ export class CodexSession implements BackendSession {
   // turn/completed handler maps it back to status="failed" + the standard
   // auth summary so the user sees a clear failure, not a vague "interrupted".
   private selfInterruptedForAuth = false;
+  // Set when a turn watchdog sent turn/interrupt for the turn it ends. Codex
+  // then tells the model the user interrupted it, so the turn's end carries
+  // backendStopped.
+  private watchdogInterruptSent = false;
   private capacityErrorThisAttempt: string | null = null;
   // The refusal line of this attempt's terminal error notification. Codex
   // sends the same error again on the failed turn/completed, which shows it.
@@ -1225,6 +1299,14 @@ export class CodexSession implements BackendSession {
   // This attempt's last terminal error notification, for the turn watchdog.
   private terminalErrorThisAttempt: TurnErrorLike | null = null;
   private cancelTurnWatchdog: (() => void) | null = null;
+  // The no-answer watchdog (CODEX_TURN_SILENCE_MS): armed while a turn is
+  // starting or running, and re-armed by traffic on our thread.
+  private cancelSilenceWatchdog: (() => void) | null = null;
+  // Ids of the open items that hold the no-answer watchdog.
+  private readonly silenceHoldingItems = new Set<string>();
+  // The member's abort sent turn/interrupt for the running turn: the
+  // no-answer watchdog waits for that turn's end.
+  private abortInFlight = false;
   // The turn the watchdog ended. Its own turn/completed can still arrive,
   // even after the next turn started, and is dropped. A known id is kept
   // until that completion; an unknown id (null) drops the first completion
@@ -1238,6 +1320,12 @@ export class CodexSession implements BackendSession {
   // replaces it: its sentence names the server's time zone, and agent-manager
   // words the reset for each reader (endUsageLimitedTurn).
   private heldLimitEvents: NormalizedEvent[] = [];
+  // Hook-blocked stderr records of this turn that no refused card claimed
+  // yet, and the reasons of cards whose record has not come yet. stderr and
+  // hook/completed come on different pipes, so either can come first. A
+  // claimed reason outlives the turn: its record can come after the turn end.
+  private heldRefusalRecords: string[] = [];
+  private claimedRefusalReasons: string[] = [];
   // Items of this attempt the chat already shows: completed items and tool
   // cards shown at item/started. A capacity retry runs only while it is 0.
   private shownItemsThisAttempt = 0;
@@ -1347,6 +1435,9 @@ export class CodexSession implements BackendSession {
   // error state THEN - matches Claude's lazy-auth UX where the agent
   // looks idle from spawn until the user actually messages it.
   private bootstrapError: Error | null = null;
+  // The resumed thread id, when bootstrap failed because Codex has no
+  // rollout for it (thread/resume).
+  private bootstrapSessionNotFound: string | null = null;
   // Exact hooks.json source and matcher position installed for this process.
   // hook/completed does not include the command, so both fields are required
   // to distinguish Isomux's run from a user hook in the same file.
@@ -1378,11 +1469,14 @@ export class CodexSession implements BackendSession {
     const clientOpts: JsonRpcLiteClientOptions = {
       cwd:
         this.belowStandard && !this.inFolder
-          ? join(CODEX_EMPTY_CWD_ROOT, opts.agentId)
+          ? join(
+              codexEmptyCwdRoot(hostForEnv(opts.env).agentRoot()),
+              opts.agentId,
+            )
           : opts.cwd,
       env: this.inFolder
         ? {
-            ...(opts.env ?? getAgentHost().baseEnv()),
+            ...(opts.env ?? officeAgentHost().baseEnv()),
             [CODEX_CONFINE_ENV]: codexConfineEnvValue({
               access: opts.access!,
               folder: opts.cwd,
@@ -1390,6 +1484,7 @@ export class CodexSession implements BackendSession {
             }),
           }
         : opts.env,
+      ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
     };
     this.client = opts.client ?? new JsonRpcLiteClient(clientOpts);
     this.client.onStderr((chunk) => this.handleStderr(chunk));
@@ -1402,7 +1497,6 @@ export class CodexSession implements BackendSession {
   }
 
   private async bootstrap(): Promise<void> {
-    let safety: CodexSafetyPreflightResult | null = null;
     try {
       // The folder the thread runs in below standard: the agent's own at
       // folder and web, an empty one at chat and office.
@@ -1415,12 +1509,11 @@ export class CodexSession implements BackendSession {
         if (refusal) throw new Error(refusal);
         threadCwd = this.inFolder
           ? this.opts.cwd
-          : await codexEmptyCwd(this.opts.agentId);
+          : await codexEmptyCwd(this.opts.agentId, this.opts.env);
       }
-      safety = await this.client.start(
+      this.safetyHookIdentity = await this.client.start(
         this.opts.isolation === "session" ? { isolate: true } : {},
       );
-      this.safetyHookIdentity = safety.hookIdentity;
       const initParams: InitializeParams = {
         clientInfo: {
           name: CLIENT_INFO_NAME,
@@ -1539,9 +1632,6 @@ export class CodexSession implements BackendSession {
         }
         this.enqueue({ kind: "plan_mode", on });
       }
-      if (safety.warning) {
-        this.enqueue({ kind: "system_text", text: safety.warning });
-      }
       if (sandboxChoice.fellBack) {
         this.enqueue({
           kind: "system_text",
@@ -1557,15 +1647,18 @@ export class CodexSession implements BackendSession {
       // never-started thread (nothing to persist, nothing to resume).
       this.bootstrapError =
         err instanceof Error ? err : new Error(errMessage(err));
+      const resumed = this.opts.resumeThreadId;
+      if (
+        resumed &&
+        errMessage(err).includes(`${CODEX_ROLLOUT_NOT_FOUND}${resumed}`)
+      )
+        this.bootstrapSessionNotFound = resumed;
       this.enqueue({
         kind: "system_init",
         sessionId: "",
         slashCommands: [],
         model: this.opts.modelFamily,
       });
-      if (safety?.warning) {
-        this.enqueue({ kind: "system_text", text: safety.warning });
-      }
       this.markEnded();
     }
   }
@@ -1578,11 +1671,22 @@ export class CodexSession implements BackendSession {
     threadId: string,
     rolloutPath: string | null,
   ): Promise<void> {
+    // An isolated member's Codex home is searched only through their host,
+    // which has no rollout search yet: without a path, skip the check.
+    if (!rolloutPath && isMemberEnv(this.opts.env)) {
+      if (!unsearchedMemberRollouts.has(this.opts.agentId)) {
+        unsearchedMemberRollouts.add(this.opts.agentId);
+        console.log(
+          `[codex] ${this.opts.agentId}: the resume named no rollout file; the instructions check is skipped`,
+        );
+      }
+      return;
+    }
     try {
       const path = rolloutPath || findCodexRolloutPath(threadId, this.opts.env);
       if (!path) throw new Error("no rollout file for the thread");
       const update = await codexInstructionsUpdate(
-        rolloutLines(path),
+        codexRolloutLines(path, this.opts.env),
         this.opts.systemPrompt,
       );
       if (!update) return;
@@ -1708,7 +1812,7 @@ export class CodexSession implements BackendSession {
       while (this.buffer.length > 0) {
         yield this.buffer.shift()!;
       }
-      if (this.ended) return;
+      if (this.ended && this.pendingOut.length === 0) return;
       await new Promise<void>((resolve) => {
         this.resolveWake = resolve;
       });
@@ -1716,6 +1820,32 @@ export class CodexSession implements BackendSession {
   }
 
   async send(text: string, attachments?: AttachmentSpec[]): Promise<void> {
+    // A member's agent at folder and web: their runner makes the copies, and
+    // every send waits for the one before it.
+    if (this.inFolder && hostForEnv(this.opts.env).member !== undefined) {
+      const delivery = folderDelivery(this.opts.cwd, () =>
+        hostForEnv(this.opts.env),
+      );
+      return this.sendOrder(
+        () => prepareDelivery(this.opts.agentId, attachments ?? [], delivery),
+        (prepared) =>
+          this.sendNow(
+            text,
+            attachments,
+            prepared.kind === "copied" ? prepared.notices : null,
+          ),
+      );
+    }
+    return this.sendNow(text, attachments, null);
+  }
+
+  private readonly sendOrder = createSendOrder();
+
+  private async sendNow(
+    text: string,
+    attachments: AttachmentSpec[] | undefined,
+    copies: AttachmentNotice[] | null,
+  ): Promise<void> {
     // Wait for bootstrap (initialize + thread/start) to finish so callers
     // who fire send() immediately after a session swap don't race. After
     // bootstrap, threadId is either set (success) or still null (bootstrap
@@ -1731,9 +1861,15 @@ export class CodexSession implements BackendSession {
       // that flips the agent to error state. The actionable text (auth prompt,
       // bundled-binary missing hint, etc.) is already in bootstrapError.message
       // and gets surfaced verbatim - no "Error:" wrapping.
-      throw new BackendNotConfiguredError(
-        this.bootstrapError?.message ?? "Codex bootstrap failed; cannot send",
-      );
+      const message =
+        this.bootstrapError?.message ?? "Codex bootstrap failed; cannot send";
+      if (this.bootstrapSessionNotFound)
+        throw new StoredSessionNotFoundError(
+          message,
+          this.bootstrapSessionNotFound,
+          true,
+        );
+      throw new BackendNotConfiguredError(message);
     }
 
     const input = buildCodexUserInput(
@@ -1742,6 +1878,7 @@ export class CodexSession implements BackendSession {
       this.opts.agentId,
       this.belowStandard,
       this.inFolder ? this.opts.cwd : null,
+      copies,
     );
     this.capacityRetryCount = 0;
     this.capacityErrorThisAttempt = null;
@@ -1783,6 +1920,7 @@ export class CodexSession implements BackendSession {
       this.authSignalsAllowedThisTurn = false;
       this.authSignalEmittedThisTurn = false;
       this.selfInterruptedForAuth = false;
+      this.watchdogInterruptSent = false;
       if (this.turn === starting) this.setTurn(IDLE_TURN);
       throw err;
     }
@@ -1868,10 +2006,89 @@ export class CodexSession implements BackendSession {
     });
   }
 
-  // The one writer of this.turn: a backoff it replaces stops its timer.
+  // The one writer of this.turn: a backoff it replaces stops its timer. It
+  // also owns the no-answer watchdog: armed when a turn starts, cleared when
+  // the turn ends or waits in backoff.
   private setTurn(next: CodexTurn): void {
     if (this.turn.kind === "backoff" && this.turn !== next) this.turn.cancel();
+    const wasLive =
+      this.turn.kind === "starting" || this.turn.kind === "running";
     this.turn = next;
+    if (next.kind === "starting" || next.kind === "running") {
+      if (!wasLive) this.armSilenceWatchdog();
+    } else {
+      this.clearSilenceWatchdog();
+      this.silenceHoldingItems.clear();
+      this.abortInFlight = false;
+    }
+  }
+
+  private armSilenceWatchdog(): void {
+    this.cancelSilenceWatchdog?.();
+    const schedule =
+      this.opts.scheduleSilenceWatchdog ??
+      ((delayMs: number, run: () => void) => {
+        const timer = setTimeout(run, delayMs);
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      });
+    this.cancelSilenceWatchdog = schedule(CODEX_TURN_SILENCE_MS, () => {
+      this.cancelSilenceWatchdog = null;
+      this.fireSilenceWatchdog();
+    });
+  }
+
+  private clearSilenceWatchdog(): void {
+    this.cancelSilenceWatchdog?.();
+    this.cancelSilenceWatchdog = null;
+  }
+
+  // Nothing on our thread for CODEX_TURN_SILENCE_MS: unless the turn waits
+  // on something other than the provider, end it as failed, as the error
+  // watchdog does, so the queue is delivered.
+  private fireSilenceWatchdog(): void {
+    if (this.closed) return;
+    if (
+      this.turn.kind === "starting" ||
+      this.pendingApprovals.size > 0 ||
+      this.silenceHoldingItems.size > 0 ||
+      this.abortInFlight
+    ) {
+      this.armSilenceWatchdog();
+      return;
+    }
+    if (this.turn.kind !== "running") return;
+    const turnId = this.activeTurnId;
+    this.abandonedTurn = { id: turnId };
+    if (this.threadId && turnId) {
+      this.watchdogInterruptSent = true;
+      this.client
+        .request("turn/interrupt", { threadId: this.threadId, turnId })
+        .catch(() => {});
+    }
+    this.activeTurnId = null;
+    this.settleTurn(
+      "failed",
+      null,
+      undefined,
+      msg("systemEntries.backendFailure.providerNoAnswer", {
+        minutes: CODEX_TURN_SILENCE_MS / 60_000,
+      }),
+    );
+  }
+
+  // Tracks the open items that hold the no-answer watchdog.
+  private noteSilenceHoldingItem(item: unknown, started: boolean): void {
+    const it = item as { type?: unknown; id?: unknown } | null;
+    if (
+      typeof it?.type !== "string" ||
+      typeof it.id !== "string" ||
+      !SILENCE_HOLDING_ITEM_TYPES.has(it.type)
+    )
+      return;
+    if (started && this.turn.kind !== "idle")
+      this.silenceHoldingItems.add(it.id);
+    else this.silenceHoldingItems.delete(it.id);
   }
 
   // A turn_completed is owed to the orchestrator: codex accepted a turn of
@@ -1933,6 +2150,7 @@ export class CodexSession implements BackendSession {
     this.abandonedTurn = { id: turnId };
     // Direct, not requestSelfInterruptForAuth: that latch remaps the status.
     if (this.threadId && turnId) {
+      this.watchdogInterruptSent = true;
       this.client
         .request("turn/interrupt", { threadId: this.threadId, turnId })
         .catch(() => {});
@@ -1950,6 +2168,7 @@ export class CodexSession implements BackendSession {
     error: string,
   ): boolean {
     if (this.turn.kind !== "backoff") return false;
+    this.flushHeldRefusalRecords();
     this.endTurn();
     this.clearCapacityRetry();
     this.clearTurnWatchdog();
@@ -2152,6 +2371,7 @@ export class CodexSession implements BackendSession {
       // or no send happened yet).
       return;
     }
+    this.abortInFlight = true;
     try {
       await this.client.request("turn/interrupt", {
         threadId: this.threadId,
@@ -2227,6 +2447,7 @@ export class CodexSession implements BackendSession {
     if (this.closed) return;
     this.closed = true;
     this.clearTurnWatchdog();
+    this.clearSilenceWatchdog();
     this.cancelBackgroundPoll?.();
     this.cancelBackgroundPoll = null;
     this.finishCapacityBackoff(
@@ -2448,8 +2669,28 @@ export class CodexSession implements BackendSession {
   }
 
   private enqueue(ev: NormalizedEvent): void {
+    // Behind an image that an isolated member's runner still reads: wait in
+    // line, so the events keep their order.
+    if (this.pendingOut.length > 0) {
+      this.pendingOut.push({ evs: [ev] });
+      return;
+    }
     this.buffer.push(ev);
     this.wake();
+  }
+
+  // An event whose content is read first (an image through an isolated
+  // member's host). Its place in the order is kept; the promise never
+  // rejects.
+  private enqueueLater(read: Promise<NormalizedEvent[]>): void {
+    const slot: { evs?: NormalizedEvent[] } = {};
+    this.pendingOut.push(slot);
+    void read.then((evs) => {
+      slot.evs = evs;
+      while (this.pendingOut.length > 0 && this.pendingOut[0].evs)
+        this.buffer.push(...this.pendingOut.shift()!.evs!);
+      this.wake();
+    });
   }
 
   // End a turn a usage limit stopped: the reset time goes ahead of the
@@ -2537,6 +2778,42 @@ export class CodexSession implements BackendSession {
       .catch(() => {});
   }
 
+  // imageView and imageGeneration of an isolated member's session: the
+  // image is read through their host, at most MAX_READ_FILE_BYTES and within
+  // CODEX_HOST_IMAGE_MS, so the kernel refuses what the member cannot read.
+  private async attachmentFromHost(
+    host: AgentHost,
+    rawPath: unknown,
+  ): Promise<AttachmentSpec | null> {
+    if (typeof rawPath !== "string" || !rawPath.startsWith("/")) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const read = (async () => {
+        const st = await host.fs.stat(rawPath);
+        if (st.type !== "file" || st.size > MAX_READ_FILE_BYTES) return null;
+        return host.fs.readBytes(rawPath, MAX_READ_FILE_BYTES);
+      })();
+      read.catch(() => {});
+      const data = await Promise.race([
+        read,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), CODEX_HOST_IMAGE_MS);
+        }),
+      ]);
+      if (!data) return null;
+      return saveFile(
+        this.opts.agentId,
+        data,
+        mimeTypeForFilename(rawPath),
+        basename(rawPath),
+      );
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private attachmentFromPath(rawPath: unknown): AttachmentSpec | null {
     if (typeof rawPath !== "string" || rawPath.length === 0) return null;
     try {
@@ -2567,16 +2844,26 @@ export class CodexSession implements BackendSession {
   }
 
   // Ends the turn: one turn_completed for codex's turn/completed and for the
-  // turn watchdog alike.
+  // turn watchdogs alike. `noAnswer` is the no-answer watchdog's line.
   private settleTurn(
     rawStatus: "completed" | "interrupted" | "failed",
     turnError: TurnErrorLike | null | undefined,
     fallbackError?: string,
+    noAnswer?: LogMessage,
   ): void {
     const rawError = turnError?.message ?? undefined;
     const capacityError = this.capacityErrorThisAttempt;
     const wasSelfInterruptForAuth = this.selfInterruptedForAuth;
+    // Isomux interrupted the turn and codex ended it as interrupted, so codex
+    // tells the model the user did. A watchdog's end is synthesized; codex
+    // gets the interrupt all the same.
+    const backendStopped =
+      this.watchdogInterruptSent ||
+      (wasSelfInterruptForAuth && rawStatus === "interrupted");
+    this.watchdogInterruptSent = false;
     this.terminalErrorThisAttempt = null;
+    // hook/completed comes before turn/completed: no card claims these now.
+    this.flushHeldRefusalRecords();
     // The turn ends in any state, even before turn/start returned.
     this.endTurn();
     this.lateToolResultNoticeArmed = true;
@@ -2627,9 +2914,13 @@ export class CodexSession implements BackendSession {
       {
         kind: "turn_completed",
         status,
-        error: capacityError ?? error,
-        ...(capacityError ? { causedByProviderCapacity: true } : {}),
-        ...(refusal !== null && !capacityError
+        error: noAnswer ?? capacityError ?? error,
+        ...(noAnswer ? { providerNoAnswer: true as const } : {}),
+        ...(backendStopped ? { backendStopped: true as const } : {}),
+        ...(capacityError && !noAnswer
+          ? { causedByProviderCapacity: true }
+          : {}),
+        ...(refusal !== null && !capacityError && !noAnswer
           ? { providerRefusal: true }
           : {}),
       },
@@ -2682,6 +2973,11 @@ export class CodexSession implements BackendSession {
       // surface as subagent tool activity. Everything else from foreign
       // threads - turn lifecycle, token usage, deltas - stays dropped, so
       // parent turn bookkeeping is untouched.
+      // A known child's Isomux hook run: its refused calls get cards too.
+      if (n.method === "hook/completed") {
+        const origin = this.childThreads.get(eventThreadId as string);
+        if (origin) this.handleHookCompleted(params, origin);
+      }
       if (n.method === "item/started" || n.method === "item/completed") {
         const origin = this.childThreads.get(eventThreadId as string);
         if (origin && params?.item) {
@@ -2712,6 +3008,13 @@ export class CodexSession implements BackendSession {
       eventThreadId === this.threadId
     )
       this.armTurnWatchdog();
+    // Any traffic on our thread is an answer: the no-answer window restarts.
+    if (
+      this.cancelSilenceWatchdog &&
+      this.threadId &&
+      eventThreadId === this.threadId
+    )
+      this.armSilenceWatchdog();
 
     switch (n.method) {
       case "turn/started": {
@@ -2790,9 +3093,7 @@ export class CodexSession implements BackendSession {
         // drift - this handler was previously broken by exactly that kind of
         // schema mismatch (was reading `params.usage`, never existed in v2).
         const notif = params as
-          | ThreadTokenUsageUpdatedNotification
-          | null
-          | undefined;
+          ThreadTokenUsageUpdatedNotification | null | undefined;
         const tu = notif?.tokenUsage;
         if (!tu) break;
         // `total` drives the cumulative usage_update event (lifetime billing).
@@ -2873,6 +3174,7 @@ export class CodexSession implements BackendSession {
         // Everything else waits for item/completed.
         const item = params?.item;
         this.noteSteerRecorded(item);
+        this.noteSilenceHoldingItem(item, true);
         if (
           item &&
           this.translateStartedItem(item) &&
@@ -2885,6 +3187,7 @@ export class CodexSession implements BackendSession {
         const item = params?.item;
         if (item) {
           this.noteSteerRecorded(item);
+          this.noteSilenceHoldingItem(item, false);
           if (this.turn.kind !== "idle") this.shownItemsThisAttempt += 1;
           this.translateCompletedItem(item);
           if (
@@ -2922,9 +3225,7 @@ export class CodexSession implements BackendSession {
       // hence mergeRateLimits rather than an assignment.
       case "account/rateLimits/updated": {
         const notif = params as
-          | AccountRateLimitsUpdatedNotification
-          | null
-          | undefined;
+          AccountRateLimitsUpdatedNotification | null | undefined;
         if (notif?.rateLimits) this.mergeRateLimits(notif.rateLimits);
         break;
       }
@@ -2999,37 +3300,9 @@ export class CodexSession implements BackendSession {
         }
         break;
       }
-      case "hook/completed": {
-        const run = params?.run as
-          | {
-              sourcePath?: unknown;
-              displayOrder?: unknown;
-              status?: unknown;
-              entries?: unknown;
-            }
-          | undefined;
-        const identity = this.safetyHookIdentity;
-        const isIsomuxRun =
-          !!identity &&
-          run?.sourcePath === identity.sourcePath &&
-          Number(run?.displayOrder) === identity.displayOrder;
-        if (!isIsomuxRun) break;
-        const entries = Array.isArray(run?.entries)
-          ? (run.entries as Array<{ kind?: unknown; text?: unknown }>)
-          : [];
-        const caughtFault = entries.some(
-          (entry) => entry.text === SAFETY_WARNING,
-        );
-        const executionFailure =
-          run?.status === "failed" ||
-          entries.some(
-            (entry) => entry.kind === "error" || entry.kind === "warning",
-          );
-        if (caughtFault || executionFailure) {
-          this.enqueue({ kind: "system_text", text: SAFETY_WARNING });
-        }
+      case "hook/completed":
+        this.handleHookCompleted(params);
         break;
-      }
       // Warning/GuardianWarningNotification carry a ready `message`. Route it
       // through the auth-aware funnel: an auth-shaped warning IS the one allowed
       // auth signal for the turn (the coalescing/self-interrupt is intended).
@@ -3093,6 +3366,96 @@ export class CodexSession implements BackendSession {
   }
 
   // Shows the card of a tool item at item/started (CARD_AT_START_ITEMS).
+  // A hook/completed: only the Isomux hook's own run counts (the identity
+  // of its hooks.json entry). A run Codex blocked whose warning entry is the
+  // hook's report (safety-hook.ts) is a refused call, which Codex shows as no
+  // item: the call, its refused card and its result (task fcfffe51). Any
+  // other warning or error entry, or a failed run, is a fault of the check.
+  private handleHookCompleted(
+    params: Record<string, unknown> | null | undefined,
+    subagent?: SubagentOrigin,
+  ): void {
+    const run = params?.run as
+      | {
+          sourcePath?: unknown;
+          displayOrder?: unknown;
+          status?: unknown;
+          entries?: unknown;
+        }
+      | undefined;
+    const identity = this.safetyHookIdentity;
+    const isIsomuxRun =
+      !!identity &&
+      run?.sourcePath === identity.sourcePath &&
+      Number(run?.displayOrder) === identity.displayOrder;
+    if (!isIsomuxRun) return;
+    const entries = Array.isArray(run?.entries)
+      ? (run.entries as Array<{ kind?: unknown; text?: unknown }>)
+      : [];
+    const blocked = run?.status === "blocked";
+    let refusal: CodexRefusal | null = null;
+    let fault = run?.status === "failed";
+    for (const entry of entries) {
+      if (entry.text === SAFETY_WARNING || entry.kind === "error") fault = true;
+      if (entry.kind !== "warning") continue;
+      const parsed: CodexRefusal | null =
+        blocked && typeof entry.text === "string" && !refusal
+          ? parseCodexRefusal(entry.text)
+          : null;
+      if (parsed) refusal = parsed;
+      else fault = true;
+    }
+    if (fault) {
+      this.enqueue({ kind: "system_text", text: SAFETY_WARNING });
+      return;
+    }
+    if (refusal) this.showRefusal(refusal, entries, subagent);
+  }
+
+  // The cards of a call the Isomux hook refused: its call (unless shown),
+  // its refused card, and its result with the reason the model got.
+  private showRefusal(
+    refusal: CodexRefusal,
+    entries: Array<{ kind?: unknown; text?: unknown }>,
+    subagent?: SubagentOrigin,
+  ): void {
+    const reason = entries
+      .filter((entry) => entry.kind === "feedback")
+      .map((entry) => (typeof entry.text === "string" ? entry.text : ""))
+      .join("\n");
+    const { toolUseId, toolName } = refusal;
+    const origin = subagent ? { subagent } : {};
+    this.claimRefusalRecord(reason);
+    if (!this.shownToolCalls.delete(toolUseId)) {
+      // Run runs in the terminal's folder: a call in another folder names
+      // it, and gets no Run (permission-denial.ts).
+      const threadCwd = this.belowStandardThread?.cwd ?? this.opts.cwd;
+      const elsewhere = !!refusal.cwd && refusal.cwd !== threadCwd;
+      this.enqueue({
+        kind: "tool_call",
+        toolUseId,
+        name: toolName,
+        input: elsewhere
+          ? { ...refusal.toolInput, workdir: refusal.cwd }
+          : refusal.toolInput,
+        ...origin,
+      });
+    }
+    this.enqueue(
+      safetyDenialEvent(
+        { toolUseId, toolName, reason },
+        subagent?.parentToolUseId,
+      ),
+    );
+    this.enqueue({
+      kind: "tool_result",
+      toolUseId,
+      content: reason,
+      isError: true,
+      ...origin,
+    });
+  }
+
   // True when it emitted a card.
   private translateStartedItem(
     rawItem: unknown,
@@ -3138,6 +3501,10 @@ export class CodexSession implements BackendSession {
     if (subagent && !SUBAGENT_VISIBLE_ITEMS.has(item?.type as string)) return;
     switch (item?.type) {
       case "agentMessage": {
+        // Codex 0.170 adds `moderation` (show, hide or block) from the
+        // provider's ChatGPT moderation metadata, for how ChatGPT presents a
+        // recovered answer. Codex's own TUI ignores it and shows the text, and
+        // Isomux does the same.
         const text = item.text as string | undefined;
         if (text) this.enqueue({ kind: "assistant_text", text });
         break;
@@ -3226,47 +3593,67 @@ export class CodexSession implements BackendSession {
         break;
       }
       case "imageView": {
-        const att = this.attachmentFromPath(item.path);
-        if (att) {
-          this.enqueue({
-            kind: "file_view",
-            title: att.originalName,
-            attachments: [att],
-          });
-        } else {
-          this.enqueue({
-            kind: "system_text",
-            text: `Codex viewed an image, but Isomux could not display it.`,
-          });
+        const viewed = (att: AttachmentSpec | null): NormalizedEvent =>
+          att
+            ? {
+                kind: "file_view",
+                title: att.originalName,
+                attachments: [att],
+              }
+            : {
+                kind: "system_text",
+                text: `Codex viewed an image, but Isomux could not display it.`,
+              };
+        const host = hostForEnv(this.opts.env);
+        if (host.kind !== "local") {
+          this.enqueueLater(
+            this.attachmentFromHost(host, item.path).then((att) => [
+              viewed(att),
+            ]),
+          );
+          break;
         }
+        this.enqueue(viewed(this.attachmentFromPath(item.path)));
         break;
       }
       case "imageGeneration": {
-        const att = this.attachmentFromPath(item.savedPath);
-        if (att) {
-          const title =
-            typeof item.revisedPrompt === "string" && item.revisedPrompt.trim()
-              ? item.revisedPrompt
-              : att.originalName;
-          this.enqueue({
-            kind: "file_view",
-            title,
-            attachments: [att],
-          });
-        } else if (item.status === "failed") {
-          const result = typeof item.result === "string" ? item.result : "";
-          this.enqueueSignalled({
-            kind: "system_text",
-            text: result
-              ? `Codex image generation failed: ${result}`
-              : `Codex image generation failed.`,
-          });
-        } else {
-          this.enqueue({
-            kind: "system_text",
-            text: `Codex generated an image, but Isomux could not display it.`,
-          });
+        const generated = (att: AttachmentSpec | null): NormalizedEvent[] => {
+          if (att) {
+            const title =
+              typeof item.revisedPrompt === "string" &&
+              item.revisedPrompt.trim()
+                ? item.revisedPrompt
+                : att.originalName;
+            return [{ kind: "file_view", title, attachments: [att] }];
+          }
+          if (item.status === "failed") {
+            const result = typeof item.result === "string" ? item.result : "";
+            return authSignal(
+              {
+                kind: "system_text",
+                text: result
+                  ? `Codex image generation failed: ${result}`
+                  : `Codex image generation failed.`,
+              },
+              detectCodexAuthError,
+            );
+          }
+          return [
+            {
+              kind: "system_text",
+              text: `Codex generated an image, but Isomux could not display it.`,
+            },
+          ];
+        };
+        const host = hostForEnv(this.opts.env);
+        if (host.kind !== "local") {
+          this.enqueueLater(
+            this.attachmentFromHost(host, item.savedPath).then(generated),
+          );
+          break;
         }
+        for (const ev of generated(this.attachmentFromPath(item.savedPath)))
+          this.enqueue(ev);
         break;
       }
       case "contextCompaction":
@@ -3536,14 +3923,59 @@ export class CodexSession implements BackendSession {
     );
     // A chunk is one pipe read and can carry several lines, so drop the
     // benign ones line by line and keep the rest.
-    const kept = text
+    const lines = text
       .split("\n")
-      .filter((line) => !BENIGN_STDERR_LINES.some((re) => re.test(line)))
+      .filter((line) => !BENIGN_STDERR_LINES.some((re) => re.test(line)));
+    const kept = tracingRecords(lines)
+      .filter((record) => !this.holdRefusalRecord(record))
       .join("\n");
     if (!kept.trim()) return;
     // Route through the auth-aware gate so codex's websocket retry burst
     // produces at most one user-visible signal per turn (Claude-SDK parity).
     this.enqueueAuthAwareSystemText(`[codex stderr] ${kept}`);
+  }
+
+  // True when a hook-blocked record leaves the chunk: a card claimed it, or
+  // it waits for one until the turn end. With no turn in flight, an
+  // unclaimed record goes out at once.
+  private holdRefusalRecord(record: string): boolean {
+    if (!record.includes(HOOK_BLOCKED_RECORD)) return false;
+    const claimed = this.claimedRefusalReasons.findIndex((reason) =>
+      record.includes(reason),
+    );
+    if (claimed >= 0) {
+      this.claimedRefusalReasons.splice(claimed, 1);
+      return true;
+    }
+    if (!this.owesTurnEnd()) return false;
+    this.heldRefusalRecords.push(record);
+    return true;
+  }
+
+  // A refused card claims one record with its reason: a held one, else the
+  // next that comes. An empty reason claims none.
+  private claimRefusalRecord(reason: string): void {
+    if (!reason) return;
+    const held = this.heldRefusalRecords.findIndex((record) =>
+      record.includes(reason),
+    );
+    if (held >= 0) {
+      this.heldRefusalRecords.splice(held, 1);
+      return;
+    }
+    this.claimedRefusalReasons.push(reason);
+    if (this.claimedRefusalReasons.length > MAX_CLAIMED_REFUSAL_REASONS) {
+      this.claimedRefusalReasons.shift();
+    }
+  }
+
+  // Records no card claimed go out as any other stderr.
+  private flushHeldRefusalRecords(): void {
+    const held = this.heldRefusalRecords;
+    this.heldRefusalRecords = [];
+    for (const record of held) {
+      this.enqueueAuthAwareSystemText(`[codex stderr] ${record}`);
+    }
   }
 
   private handleSubprocessExit(
@@ -3552,6 +3984,8 @@ export class CodexSession implements BackendSession {
   ): void {
     if (this.closed) return;
     this.flushHeldLimitEvents();
+    this.flushHeldRefusalRecords();
+    this.claimedRefusalReasons = [];
     if (
       this.finishCapacityBackoff(
         "failed",
@@ -3568,6 +4002,7 @@ export class CodexSession implements BackendSession {
     this.authSignalsAllowedThisTurn = false;
     this.authSignalEmittedThisTurn = false;
     this.selfInterruptedForAuth = false;
+    this.watchdogInterruptSent = false;
     // If a turn was in flight when codex died, synthesize a failed
     // turn_completed so the orchestrator's pendingTurn unblocks.
     if (this.endTurn()) {
@@ -3895,17 +4330,21 @@ function buildCodexUserInput(
   agentId: string,
   belowStandard = false,
   folder: string | null = null,
+  // The copies a member's runner made (prepareDelivery), in place of the
+  // office's copy into `folder`.
+  copies: AttachmentNotice[] | null = null,
 ): Array<Record<string, unknown>> {
   const inputs: Array<Record<string, unknown>> = [];
   if (text) {
     inputs.push({ type: "text", text, text_elements: [] });
   }
   if (belowStandard && folder !== null) {
-    const copies = copyAttachmentsInto(agentId, attachments ?? [], folder);
-    const lines = formatAttachmentLines(copies);
+    const made =
+      copies ?? copyAttachmentsInto(agentId, attachments ?? [], folder);
+    const lines = formatAttachmentLines(made);
     if (lines.length > 0)
       inputs.push({ type: "text", text: lines.join("\n"), text_elements: [] });
-    for (const copy of copies)
+    for (const copy of made)
       if (INLINE_IMAGE_TYPES.has(copy.mediaType))
         inputs.push({ type: "localImage", path: copy.path });
     if (inputs.length === 0)
@@ -3983,6 +4422,7 @@ export async function listCodexModels(
     ...launcher,
     cwd: opts.cwd,
     env: opts.env,
+    ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
   });
   const started = client.start();
   if (!signal) return listModelsOver(client, started, opts);
@@ -4068,6 +4508,7 @@ export const codexBackend: Backend = {
   },
 
   createSession(opts: CreateSessionOptions): BackendSession {
+    writeCodexWrapper();
     return new CodexSession({
       agentId: opts.agentId,
       cwd: opts.cwd,
@@ -4083,10 +4524,12 @@ export const codexBackend: Backend = {
       access: opts.access,
       isolation: opts.isolation,
       officeTools: opts.officeTools,
+      ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
     });
   },
 
   resumeSession(sessionId: string, opts: CreateSessionOptions): BackendSession {
+    writeCodexWrapper();
     return new CodexSession({
       agentId: opts.agentId,
       cwd: opts.cwd,
@@ -4103,14 +4546,23 @@ export const codexBackend: Backend = {
       access: opts.access,
       isolation: opts.isolation,
       officeTools: opts.officeTools,
+      ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
     });
   },
 
+  // An isolated member's rollouts are in their agent space, which these sync
+  // checks do not read: trusted. Codex's thread/resume error then drops the
+  // id (agent-manager recoverGoneSession). Proved by the rig case in
+  // member-rig.integration.test.ts, "recovers a member's agent whose
+  // stored conversation is gone or empty, and treats a signed-out member
+  // Codex as an office one".
   inspectStoredSession(sessionId, opts) {
+    if (isMemberEnv(opts.env)) return "durable";
     return inspectCodexStoredSession(sessionId, opts.env);
   },
 
   checkSessionResumable(sessionId, opts): LogMessage | null {
+    if (isMemberEnv(opts.env)) return null;
     // Explicit-resume paths only block on missing-file. Header-only and corrupt
     // rollouts surface through Codex's own thread/resume error with a more
     // specific message.
@@ -4252,9 +4704,13 @@ export const codexBackend: Backend = {
       const refusal = codexBelowStandardRefusal(opts.access!, opts.modelFamily);
       if (refusal) throw new Error(refusal);
       // One folder for every one-shot: nothing writes to it.
-      cwd = await codexEmptyCwd(CODEX_ONE_SHOT_FOLDER);
+      cwd = await codexEmptyCwd(CODEX_ONE_SHOT_FOLDER, opts.env);
     }
-    const client = codexOneShotClientFactory({ cwd, env: opts.env });
+    const client = codexOneShotClientFactory({
+      cwd,
+      env: opts.env,
+      ...(opts.officeAuth ? { officeAuth: opts.officeAuth } : {}),
+    });
     try {
       await client.start();
       await client.initialize({
@@ -4320,8 +4776,7 @@ export const codexBackend: Backend = {
           if (params?.threadId !== threadId) return;
           if (n.method === "item/completed") {
             const item = params?.item as
-              | { type?: string; text?: string }
-              | undefined;
+              { type?: string; text?: string } | undefined;
             if (
               item?.type === "agentMessage" &&
               typeof item.text === "string"
@@ -4330,8 +4785,7 @@ export const codexBackend: Backend = {
             }
           } else if (n.method === "turn/completed") {
             const turn = params?.turn as
-              | { status?: string; error?: TurnErrorLike | null }
-              | undefined;
+              { status?: string; error?: TurnErrorLike | null } | undefined;
             if (turn?.status && turn.status !== "completed") {
               fail(
                 `Codex one-shot turn ${turn.status}: ${turn.error?.message ?? "no detail"}`,
@@ -4384,7 +4838,14 @@ export const codexBackend: Backend = {
 
   // Without credentials Codex still takes the turn and retries the provider
   // until it reports a raw 401.
+  // An isolated member's sign-in is read through their host, which this
+  // sync check cannot wait for: unknown, so Codex reports its own failure,
+  // as for a signed-out office agent. Proved by the rig case in
+  // member-rig.integration.test.ts, "recovers a member's agent whose
+  // stored conversation is gone or empty, and treats a signed-out member
+  // Codex as an office one".
   isKnownSignedOut(env?: { [key: string]: string | undefined }): boolean {
+    if (isMemberEnv(env)) return false;
     return !isCodexAuthenticated(env);
   },
 
@@ -4408,7 +4869,10 @@ export const codexBackend: Backend = {
     // After a rejection auth.json proves nothing: Codex re-reads it before it
     // gives up on a 401, so a failing session already holds what is on disk,
     // and a dead token stays there.
-    if (!opts?.credentialsRejected && isCodexAuthenticated(opts?.env)) {
+    if (
+      !opts?.credentialsRejected &&
+      (await isCodexAuthenticatedOnHost(opts?.env))
+    ) {
       return {
         kind: "already_authed",
         cardEligible: false,
@@ -4419,7 +4883,6 @@ export const codexBackend: Backend = {
       kind: "login",
       cardEligible: true,
       text: loginInstructions(),
-      commands: getCodexLoginCommands(),
     };
   },
 

@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -15,8 +15,10 @@ import {
   ciVerdict,
   hasDocker,
   killStage,
+  printSummary,
   runPipeline,
 } from "./ci";
+import { STALL_LINE, stallLine } from "./test-shards";
 
 const roots: string[] = [];
 const descendants: string[] = [];
@@ -206,8 +208,12 @@ it("overlaps independent CI stages and keeps later checks after a failure", asyn
   const results = await runPipeline(
     async (name) => {
       if (name === "bun test") expect(buildComplete).toBe(true);
-      else if (name === "opencode live") expect(testsComplete).toBe(true);
-      else expect(completed).toBe(0);
+      else if (name === "opencode live") {
+        // Beside bun test, not after it: after the build settles, while bun
+        // test still runs.
+        expect(buildComplete).toBe(true);
+        expect(testsComplete).toBe(false);
+      } else expect(completed).toBe(0);
       active += 1;
       if (active > 1) concurrent = true;
       calls.push(name);
@@ -251,7 +257,7 @@ it("overlaps independent CI stages and keeps later checks after a failure", asyn
   );
 });
 
-it("skips tests only when the UI build fails", async () => {
+it("skips bun test, not the OpenCode live tier, when the UI build fails", async () => {
   const calls: string[] = [];
   const results = await runPipeline(
     async (name) => {
@@ -275,6 +281,7 @@ it("skips tests only when the UI build fails", async () => {
     "tsc",
     "build:ui",
     "ci:web",
+    "opencode live",
   ]);
   expect(calls).toContain("audit");
   expect(results.find((result) => result.name === "bun test")).toEqual({
@@ -284,17 +291,22 @@ it("skips tests only when the UI build fails", async () => {
     status: "skipped",
     reason: "build:ui failed",
   });
-  expect(
-    results.find((result) => result.name === "opencode live")?.status,
-  ).toBe("skipped");
+  // The live tier reads no UI build: it reports its own verdict.
+  expect(results.find((result) => result.name === "opencode live")).toEqual({
+    name: "opencode live",
+    log: "opencode live.log",
+    seconds: 0,
+    status: "passed",
+    exitCode: 0,
+  });
 });
 
-it("skips, without failing, the OpenCode live tier when bun test fails", async () => {
+it("runs the OpenCode live tier, with its own verdict, when bun test fails", async () => {
   const calls: string[] = [];
   const results = await runPipeline(
     async (name) => {
       calls.push(name);
-      const failed = name === "bun test";
+      const failed = name === "bun test" || name === "opencode live";
       return {
         name,
         log: `${name}.log`,
@@ -308,16 +320,17 @@ it("skips, without failing, the OpenCode live tier when bun test fails", async (
   );
 
   expect(calls).toContain("bun test");
-  expect(calls).not.toContain("opencode live");
-  const live = results.find((result) => result.name === "opencode live");
-  expect(live?.status).toBe("skipped");
-  expect(live?.log).toBe("opencode live.skipped.log");
-  expect(live?.reason).toContain("bun test");
+  expect(calls).toContain("opencode live");
+  // Both reds count: the live tier's failure is not hidden behind bun test's.
   expect(
     results
       .filter((result) => result.status === "failed")
-      .map((result) => result.name),
-  ).toEqual(["bun test"]);
+      .map((result) => result.name)
+      .sort(),
+  ).toEqual(["bun test", "opencode live"]);
+  expect(results.find((result) => result.name === "opencode live")?.log).toBe(
+    "opencode live.log",
+  );
 });
 
 it("waits for a running container stage and reports its failure", async () => {
@@ -542,4 +555,204 @@ it("fails CI only on failed stages and shows the failed and warned logs", () => 
   ]);
   expect(warnedOnly.failed).toHaveLength(0);
   expect(names(warnedOnly.shown)).toEqual(["audit"]);
+});
+
+// Task d381f3e2: run.sh exits 75 for an infra failure (network, vm) and
+// prints its cause line. The install smoke stage then runs once more, with
+// its own ceiling; a product failure (any other exit) and a wall-clock kill
+// are never retried. The stage log keeps both tries.
+describe("install smoke retry", () => {
+  // A stage command whose try N prints "try N output", sleeps SLEEPS[N-1]
+  // seconds, prints the cause line when CAUSES[N-1] is not "-", and exits
+  // with CODES[N-1]. The count of tries is in the counter file.
+  function tries(codes: number[], causes: string[], sleeps: number[] = []) {
+    const root = mkdtempSync(join(tmpdir(), "isomux-ci-retry-"));
+    roots.push(root);
+    const counter = join(root, "tries");
+    const script = `
+      n=$(( $(cat "$1" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$1"
+      shift; codes=($1); causes=($2); sleeps=($3)
+      echo "try $n output"
+      [[ -z \${sleeps[n-1]:-} ]] || sleep "\${sleeps[n-1]}"
+      [[ \${causes[n-1]:--} == - ]] || echo "[smoke:installer-gate] cause: \${causes[n-1]}"
+      exit "\${codes[n-1]}"`;
+    return {
+      command: [
+        "bash",
+        "-c",
+        script,
+        "bash",
+        counter,
+        codes.join(" "),
+        causes.join(" "),
+        sleeps.join(" "),
+      ],
+      count: () => Number(readFileSync(counter, "utf8").trim()),
+    };
+  }
+  const stageLog = (result: { log: string }) =>
+    readFileSync(result.log, "utf8");
+
+  it("passes on a second try after an infra failure and names the first cause", async () => {
+    const t = tries([75, 0], ["network(stub-sign-1)", "-"]);
+    const { result, out } = await fakeStep(
+      t.command,
+      60_000,
+      false,
+      false,
+      "install smoke",
+    );
+    expect(t.count()).toBe(2);
+    expect(result.status).toBe("passed");
+    expect(result.exitCode).toBe(0);
+    expect(result.reason).toContain("network(stub-sign-1)");
+    // CI's own output says that the stage runs again, and why.
+    expect(out).toContain("network(stub-sign-1)");
+    const log = stageLog(result);
+    expect(log.indexOf("try 1 output")).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf("try 2 output")).toBeGreaterThan(
+      log.indexOf("try 1 output"),
+    );
+  }, 15_000);
+
+  it("fails after two infra failures and names both causes", async () => {
+    const t = tries([75, 75], ["network(stub-sign-1)", "vm(stub-sign-2)"]);
+    const { result } = await fakeStep(
+      t.command,
+      60_000,
+      false,
+      false,
+      "install smoke",
+    );
+    expect(t.count()).toBe(2);
+    expect(result.status).toBe("failed");
+    expect(result.exitCode).toBe(75);
+    expect(result.reason).toContain("network(stub-sign-1)");
+    expect(result.reason).toContain("vm(stub-sign-2)");
+    expect(stageLog(result)).toContain("try 2 output");
+  }, 15_000);
+
+  it("retries an exit 75 that printed no cause line, and says so", async () => {
+    const t = tries([75, 0], ["-", "-"]);
+    const { result } = await fakeStep(
+      t.command,
+      60_000,
+      false,
+      false,
+      "install smoke",
+    );
+    expect(t.count()).toBe(2);
+    expect(result.status).toBe("passed");
+    expect(typeof result.reason).toBe("string");
+    expect(result.reason.length).toBeGreaterThan(0);
+    expect(result.reason).not.toContain("undefined");
+  }, 15_000);
+
+  it("never retries a product failure", async () => {
+    const t = tries([1, 0], ["product(stub-sign-1)", "-"]);
+    const { result } = await fakeStep(
+      t.command,
+      60_000,
+      false,
+      false,
+      "install smoke",
+    );
+    expect(t.count()).toBe(1);
+    expect(result.status).toBe("failed");
+    expect(result.exitCode).toBe(1);
+  }, 15_000);
+
+  it("never retries a wall-clock kill, and records it as the cause timeout", async () => {
+    const t = tries([75, 0], ["network(stub-sign-1)", "-"], [30]);
+    const { result } = await fakeStep(
+      t.command,
+      600,
+      false,
+      false,
+      "install smoke",
+    );
+    expect(t.count()).toBe(1);
+    expect(result.status).toBe("failed");
+    expect(result.exitCode).toBe(124);
+    expect(result.reason).toMatch(/cause: timeout\b/);
+  }, 15_000);
+
+  it("gives the second try its own ceiling", async () => {
+    // Each try takes 0.9 s against a 1.5 s ceiling; both together exceed it.
+    const t = tries([75, 0], ["network(stub-sign-1)", "-"], [0.9, 0.9]);
+    const { result } = await fakeStep(
+      t.command,
+      1_500,
+      false,
+      false,
+      "install smoke",
+    );
+    expect(t.count()).toBe(2);
+    expect(result.seconds).toBeGreaterThan(1.5);
+    expect(result.status).toBe("passed");
+  }, 15_000);
+
+  it("retries only the stage that asks for it", async () => {
+    const t = tries([75, 0], ["network(stub-sign-1)", "-"]);
+    const { result } = await fakeStep(t.command, 60_000, false, false, "lint");
+    expect(t.count()).toBe(1);
+    expect(result.status).toBe("failed");
+    expect(result.exitCode).toBe(75);
+  }, 15_000);
+});
+
+it("lifts the box stall lines of the bun test stage into the CI summary, and no other stage's", () => {
+  const root = mkdtempSync(join(tmpdir(), "isomux-ci-summary-"));
+  roots.push(root);
+  const line = stallLine({
+    startMono: 1_000,
+    endMono: 6_500,
+    seconds: 5.5,
+    wallStart: Date.UTC(2026, 10, 28, 4, 45, 15),
+    wallSeconds: 5.5,
+  });
+  // The enabling state: a real stall line.
+  expect(line).toMatch(STALL_LINE);
+  const runnerLog = (stall: boolean) => {
+    const log = join(root, `bun-test-${stall}.log`);
+    writeFileSync(
+      log,
+      [
+        "# a.test.ts [6.00s]",
+        "(fail) x [5516.00ms]",
+        "✗ a.test.ts (exit 1)",
+        "",
+        " 0 pass",
+        " 1 fail",
+        "Ran 1 tests across 1 files. [6.10s]",
+        ...(stall ? [line] : []),
+        "",
+      ].join("\n"),
+    );
+    return log;
+  };
+  const summary = (name: "bun test" | "build:ui", log: string) => {
+    const lines: string[] = [];
+    const log0 = console.log;
+    console.log = (...args: unknown[]) => void lines.push(args.join(" "));
+    try {
+      printSummary(
+        [{ name, log, seconds: 6, status: "failed", exitCode: 1 }],
+        6,
+        () => join(root, "no-heap.json"),
+      );
+    } finally {
+      console.log = log0;
+    }
+    return lines.join("\n").split("\n");
+  };
+  const quiet = summary("bun test", runnerLog(false));
+  const stalled = summary("bun test", runnerLog(true));
+  // The stall adds its line and nothing else.
+  expect(stalled.filter((l) => l.includes(line))).toHaveLength(1);
+  expect(stalled.filter((l) => !l.includes(line))).toEqual(quiet);
+  // Another stage's log is not a runner output.
+  expect(summary("build:ui", runnerLog(true))).toEqual(
+    summary("build:ui", runnerLog(false)),
+  );
 });

@@ -45,6 +45,10 @@ import {
 import { RoomTabBar } from "./RoomTabBar.tsx";
 import { DeskUnit } from "./DeskUnit.tsx";
 import { EmptySlot } from "./EmptySlot.tsx";
+import { DeskPlaceholder } from "./DeskPlaceholder.tsx";
+import { useOfficeShapeWriter } from "./office-shape-writer.ts";
+import { getOfficeShape } from "../device-settings.ts";
+import { OFFICE_SHAPE_DEFAULT } from "../office-shape.ts";
 import { GhostBody, GhostTag } from "./Ghost.tsx";
 import {
   useGhostTransitions,
@@ -63,7 +67,11 @@ import type {
   SwapDesksReq,
 } from "../../shared/contract-shapes.ts";
 import { SunIcon, MoonIcon } from "../components/ThemeIcons.tsx";
-import { MobileHeader, getRoomCounts } from "../components/MobileHeader.tsx";
+import {
+  BarCountsHold,
+  MobileHeader,
+  getRoomCounts,
+} from "../components/MobileHeader.tsx";
 import { NavActions, type NavAction } from "../components/NavActions.tsx";
 import {
   TasksIcon,
@@ -105,14 +113,19 @@ import {
   promptInstall,
   readInstallEnv,
 } from "../app-install.ts";
-import { useCan } from "../hooks/useCan.ts";
+import { useCan, useCreatesRooms } from "../hooks/useCan.ts";
 
 // Pixel size of a single ghost (width). ~50% of the agent character
 // (52×68) so it reads as "small floating watcher" against the desks.
 // Height scales proportionally inside the SVG viewBox.
 const GHOST_SIZE = 40;
 
+// A wall door while the office state loads: a name bar, no control.
+const LOADING_DOOR = { label: "", loading: true };
+
 /** HTML drop zone positioned over an SVG door - SVG elements are unreliable drag-and-drop targets */
+// With no handlers (the office state is loading), it holds its place and
+// takes no pointer (task ea29a8e2).
 function DoorDropZone({
   side,
   onDrop,
@@ -120,10 +133,14 @@ function DoorDropZone({
   onClick,
 }: {
   side: "left" | "right";
-  onDrop: (deskIndex: number) => boolean;
-  onDragOverChange: (over: boolean) => void;
-  onClick: () => void;
-}) {
+} & (
+  | {
+      onDrop: (deskIndex: number) => boolean;
+      onDragOverChange: (over: boolean) => void;
+      onClick: () => void;
+    }
+  | { onDrop?: never; onDragOverChange?: never; onClick?: never }
+)) {
   const [reject, setReject] = useState(false);
   // Pixel positions within the 950×700 scene container, derived from the SVG door transforms
   const style: React.CSSProperties =
@@ -144,6 +161,14 @@ function DoorDropZone({
           height: 155,
           zIndex: 200,
         };
+  if (!onClick || !onDrop || !onDragOverChange)
+    return (
+      <div
+        data-no-pan
+        data-door-drop={side}
+        style={{ ...style, pointerEvents: "none" }}
+      />
+    );
   return (
     <div
       data-no-pan
@@ -216,6 +241,8 @@ interface OfficeViewProps {
   // Absent in fixtures that render the office without the Integrations page.
   onOpenIntegrations?: () => void;
   onOpenUpdate: () => void;
+  // Settings > New device, from Install as app in another app's browser.
+  onOpenNewDevice?: () => void;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   viewportControlsRef?: React.RefObject<ViewportControls | null>;
@@ -223,10 +250,12 @@ interface OfficeViewProps {
   // office: the bar leaves out the buttons the sidebar repeats.
   sidebarOpen?: boolean;
   // Given while the sidebar is hidden on a desktop: the bar's button that
-  // shows it again.
+  // shows it again. On a phone: the bar's button that opens the drawer.
   onShowSidebar?: () => void;
-  // The phone lobby's chat button: Members chat, full screen.
-  onOpenMembersChat?: () => void;
+  // The phone's chat button in every room: that room's chat (or, without
+  // room chats, a 1:1 chat), full screen. Absent when the member has no
+  // human chat to open.
+  onOpenChat?: () => void;
 }
 
 export function OfficeView({
@@ -248,12 +277,13 @@ export function OfficeView({
   onOpenInbox,
   onOpenIntegrations,
   onOpenUpdate,
+  onOpenNewDevice,
   onSwipeLeft,
   onSwipeRight,
   viewportControlsRef,
   sidebarOpen = false,
   onShowSidebar,
-  onOpenMembersChat,
+  onOpenChat,
 }: OfficeViewProps) {
   const {
     agents,
@@ -273,6 +303,7 @@ export function OfficeView({
     asks,
     answeredAsks,
     hasReceivedInitialState,
+    asksLoaded,
   } = useAppState();
   const askCountByAgent = useMemo(
     () => askCounts(openAsks(asks, answeredAsks)),
@@ -357,9 +388,9 @@ export function OfficeView({
   // these, so a skin repaints them with no branch in the drawing; the tab bar,
   // the HUD and the panels sit outside that container and never see them.
   const skinVars = useRoomSkinVars();
-  const canWriteRooms = useCan("rooms", "write");
+  const createsRooms = useCreatesRooms();
   const newRoomDoor =
-    embed || !canWriteRooms
+    embed || !createsRooms
       ? null
       : {
           label: t("office.newRoom.door"),
@@ -395,6 +426,23 @@ export function OfficeView({
   );
   const showBackRoom =
     !!backRoomOpen && !lobbyOpen && !!currentRoomId && currentHasBackRoom;
+  // Until the office state arrives, the room scene draws what does not
+  // depend on it, and placeholders of the desks this device last drew
+  // (task ea29a8e2); nothing in it acts. Written back on a page hide.
+  const loading = !hasReceivedInitialState;
+  const [heldShape] = useState(() => getOfficeShape() ?? OFFICE_SHAPE_DEFAULT);
+  const loadingDesks = heldShape.desks;
+  // The bar's counts wait for full_state; the phone menu's dot also for the
+  // asks (task 73b5c130).
+  const countsHold = loading ? heldShape.counts : null;
+  const dotHold = loading || !asksLoaded ? heldShape.dot : null;
+  const rootEl = useRef<HTMLDivElement | null>(null);
+  useOfficeShapeWriter(rootEl, {
+    ready: hasReceivedInitialState,
+    asksLoaded,
+    // The front room's desks are in view: not the lobby, not the back room.
+    desksInView: !lobbyOpen && !showBackRoom,
+  });
   // The trap door and the ladder move between the floors; other ways to the
   // back room and out of it switch with no animation.
   const floorEl = useRef<HTMLDivElement | null>(null);
@@ -593,6 +641,7 @@ export function OfficeView({
 
   return (
     <div
+      ref={rootEl}
       style={{
         height: isMobile
           ? "calc(100dvh - var(--banner-h, 0px))"
@@ -610,9 +659,12 @@ export function OfficeView({
       {embed ? null : isMobile ? (
         <MobileHeader
           counts={counts}
+          countsHold={countsHold}
+          dotHold={dotHold}
           actions={officeActions}
           updateAvailable={updateAvailable}
           onOpenUpdate={onOpenUpdate}
+          onShowSidebar={onShowSidebar}
         />
       ) : (
         <div
@@ -655,53 +707,57 @@ export function OfficeView({
                 <SidebarUnreadDot />
               </button>
             )}
-            <div style={{ display: "flex", gap: 12 }}>
-              {(
-                [
-                  {
-                    k: "working",
-                    // The sidebar's header counts the whole office's.
-                    n: sidebarOpen ? 0 : counts.working,
-                    c: "var(--green-text)",
-                    l: "office.status.working",
-                  },
-                  {
-                    k: "error",
-                    n: counts.error,
-                    c: "var(--red-text)",
-                    l: "office.status.error",
-                  },
-                ] as const
-              )
-                .filter((s) => s.n > 0)
-                .map((s) => (
-                  <div
-                    key={s.k}
-                    data-bar-count={s.k}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 5,
-                      fontSize: 10,
-                      fontWeight: 600,
-                      color: s.c,
-                      fontFamily: "var(--font-ui)",
-                      letterSpacing: "0.02em",
-                    }}
-                  >
-                    <span
+            {countsHold !== null && countsHold > 0 ? (
+              <BarCountsHold width={countsHold} />
+            ) : (
+              <div data-bar-counts="" style={{ display: "flex", gap: 12 }}>
+                {(
+                  [
+                    {
+                      k: "working",
+                      // The sidebar's header counts the whole office's.
+                      n: sidebarOpen ? 0 : counts.working,
+                      c: "var(--green-text)",
+                      l: "office.status.working",
+                    },
+                    {
+                      k: "error",
+                      n: counts.error,
+                      c: "var(--red-text)",
+                      l: "office.status.error",
+                    },
+                  ] as const
+                )
+                  .filter((s) => s.n > 0)
+                  .map((s) => (
+                    <div
+                      key={s.k}
+                      data-bar-count={s.k}
                       style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: "50%",
-                        background: s.c,
-                        boxShadow: `0 0 6px ${s.c}`,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 5,
+                        fontSize: 10,
+                        fontWeight: 600,
+                        color: s.c,
+                        fontFamily: "var(--font-ui)",
+                        letterSpacing: "0.02em",
                       }}
-                    />
-                    {s.n} {t(s.l)}
-                  </div>
-                ))}
-            </div>
+                    >
+                      <span
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: "50%",
+                          background: s.c,
+                          boxShadow: `0 0 6px ${s.c}`,
+                        }}
+                      />
+                      {s.n} {t(s.l)}
+                    </div>
+                  ))}
+              </div>
+            )}
             {updateAvailable && (
               <span
                 onClick={onOpenUpdate}
@@ -757,7 +813,7 @@ export function OfficeView({
         style={{ flex: 1, display: "flex", minHeight: 0, position: "relative" }}
       >
         {/* Over the top of the scene, under the room tabs: no control there. */}
-        {!embed && <OfficeInstallNotice />}
+        {!embed && <OfficeInstallNotice onOpenNewDevice={onOpenNewDevice} />}
         {showBackRoom ? (
           <BackRoomScreen
             roomName={rooms.find((r) => r.id === currentRoomId)?.name ?? ""}
@@ -936,54 +992,69 @@ export function OfficeView({
                     {decorateScene && <GroundShadows />}
                     <WallDoors
                       leftDoor={
-                        currentRoomIndex > 0
-                          ? {
-                              label:
-                                tabs[currentRoomIndex - 1]?.name ??
-                                t("common.roomFallback", {
-                                  number: currentRoomIndex,
-                                }),
-                              onClick: () =>
-                                doorGo("left", tabs[currentRoomIndex - 1].id),
-                              dragOver: leftDoorDragOver,
-                              reject: leftDoorReject,
-                              passCount: leftDoorUses,
-                            }
-                          : currentRoomIndex === 0
+                        // While loading, both doors are drawn with no name
+                        // and no control: the rooms beside are not known.
+                        loading
+                          ? LOADING_DOOR
+                          : currentRoomIndex > 0
                             ? {
-                                label: t("common.lobby"),
-                                passCount: leftDoorUses,
-                                onClick: () =>
-                                  dispatch({
-                                    type: "set_lobby_open",
-                                    open: true,
+                                label:
+                                  tabs[currentRoomIndex - 1]?.name ??
+                                  t("common.roomFallback", {
+                                    number: currentRoomIndex,
                                   }),
+                                onClick: () =>
+                                  doorGo("left", tabs[currentRoomIndex - 1].id),
+                                dragOver: leftDoorDragOver,
+                                reject: leftDoorReject,
+                                passCount: leftDoorUses,
                               }
-                            : null
+                            : currentRoomIndex === 0
+                              ? {
+                                  label: t("common.lobby"),
+                                  passCount: leftDoorUses,
+                                  onClick: () =>
+                                    dispatch({
+                                      type: "set_lobby_open",
+                                      open: true,
+                                    }),
+                                }
+                              : null
                       }
                       rightDoor={
-                        currentRoomIndex >= 0 &&
-                        currentRoomIndex < tabs.length - 1
-                          ? {
-                              label:
-                                tabs[currentRoomIndex + 1]?.name ??
-                                t("common.roomFallback", {
-                                  number: currentRoomIndex + 2,
-                                }),
-                              onClick: () =>
-                                doorGo("right", tabs[currentRoomIndex + 1].id),
-                              dragOver: rightDoorDragOver,
-                              reject: rightDoorReject,
-                              passCount: rightDoorUses,
-                            }
-                          : currentRoomIndex === tabs.length - 1
-                            ? newRoomDoor
-                            : null
+                        loading
+                          ? LOADING_DOOR
+                          : currentRoomIndex >= 0 &&
+                              currentRoomIndex < tabs.length - 1
+                            ? {
+                                label:
+                                  tabs[currentRoomIndex + 1]?.name ??
+                                  t("common.roomFallback", {
+                                    number: currentRoomIndex + 2,
+                                  }),
+                                onClick: () =>
+                                  doorGo(
+                                    "right",
+                                    tabs[currentRoomIndex + 1].id,
+                                  ),
+                                dragOver: rightDoorDragOver,
+                                reject: rightDoorReject,
+                                passCount: rightDoorUses,
+                              }
+                            : currentRoomIndex === tabs.length - 1
+                              ? newRoomDoor
+                              : null
                       }
                     />
                     <RoomProps />
                     {decorateScene && <Seasonal items={seasonalItems} />}
-                    {currentRoomIndex > 0 && (
+                    {loading && (
+                      <>
+                        <DoorDropZone side="left" />
+                        <DoorDropZone side="right" />
+                      </>
+                    )}
+                    {!loading && currentRoomIndex > 0 && (
                       <DoorDropZone
                         side="left"
                         // viewport.wrapClick is a stable callback that wraps a click
@@ -1015,7 +1086,8 @@ export function OfficeView({
                         }}
                       />
                     )}
-                    {currentRoomIndex >= 0 &&
+                    {!loading &&
+                      currentRoomIndex >= 0 &&
                       currentRoomIndex < tabs.length - 1 && (
                         <DoorDropZone
                           side="right"
@@ -1049,9 +1121,11 @@ export function OfficeView({
                           }}
                         />
                       )}
-                    {/* Every room but the lobby. */}
-                    {currentHasBackRoom && (
+                    {/* Every room but the lobby; while loading, drawn with
+                        nothing to open. */}
+                    {(loading || currentHasBackRoom) && (
                       <TrapDoor
+                        loading={loading}
                         attention={backAttention}
                         backFull={backAgents.length >= BACK_ROOM_SEATS}
                         onOpen={() => floorGo("down", onOpenBackRoom)}
@@ -1067,6 +1141,14 @@ export function OfficeView({
                     )}
                     {/* eslint-disable react-hooks/refs -- viewport.wrapClick is a stable callback */}
                     {Array.from({ length: DESK_COUNT }, (_, i) => {
+                      if (loading) {
+                        const desk = loadingDesks.find((d) => d.desk === i);
+                        return desk ? (
+                          <DeskPlaceholder key={`loading-${i}`} desk={desk} />
+                        ) : (
+                          <EmptySlot key={`empty-${i}`} deskIndex={i} />
+                        );
+                      }
                       const agent = roomAgents.find((a) => a.desk === i);
                       if (agent) {
                         return (
@@ -1183,8 +1265,8 @@ export function OfficeView({
           </div>
         )}
         {/* A phone has no sidebar: this button opens the human chats. */}
-        {!embed && lobbyOpen && isMobile && onOpenMembersChat && (
-          <MembersChatButton onClick={onOpenMembersChat} />
+        {!embed && isMobile && onOpenChat && (
+          <MembersChatButton onClick={onOpenChat} />
         )}
       </div>
     </div>

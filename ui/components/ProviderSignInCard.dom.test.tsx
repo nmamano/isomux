@@ -1,5 +1,6 @@
 import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { dataChips } from "../test-support/data-values.ts";
 import type { ProviderAccountWire } from "../../shared/types.ts";
 
 setUpDomTestFile();
@@ -71,6 +72,9 @@ it("shows a shared login queue to members and reserves its cancel control for ow
   expect(queue.textContent).toContain("Ana");
   expect(queue.textContent).toContain("Claude");
   expect(queue.textContent).toContain("4");
+  // The holder's name is Data; the product and the count are words
+  // (AGENTS.md "UI rules", task ea76bd44).
+  expect(dataChips(queue)).toEqual(["Ana"]);
   expect(view.container.querySelector("[data-cancel-shared-login]")).toBeNull();
   expect(view.container.querySelector("[data-own-login-controls]")).toBeNull();
   expect(
@@ -131,6 +135,37 @@ it("composes a provider-aware queue explanation from structured 409 data", async
   expect(alert.textContent).toContain("Claude");
   expect(alert.textContent).toContain("4");
   expect(alert.textContent).not.toContain("Codex");
+  expect(dataChips(alert)).toEqual(["Ana"]);
+});
+
+// The other form of the queue sentence, under a minute.
+it("names the holder of a sign-in started under a minute ago as data", () => {
+  const view = render(
+    createElement(ProviderSignInCard, {
+      provider: "claude",
+      scopes: ["office"],
+      accounts: [
+        {
+          provider: "claude",
+          scope: "office",
+          accountStatus: "not_connected",
+          loginStatus: "waiting_external",
+          canBrowserLogin: true,
+          loginQueue: { holderName: "Ana", startedAt: Date.now() - 10_000 },
+        },
+      ],
+    }),
+  );
+  const queue = view.container.querySelector("[data-provider-login-queue]")!;
+  // Enabling condition: the under-a-minute sentence.
+  expect(queue.textContent).toContain(
+    t("settings.signIn.queueHeldUnderMinute", {
+      name: "Ana",
+      provider: "Claude",
+    }),
+  );
+  expect(dataChips(queue)).toEqual(["Ana"]);
+  view.unmount();
 });
 
 // The card draws a sign-in from the account it is given, which the store
@@ -433,6 +468,15 @@ for (const late of [false, true]) {
     ).toContain(
       t("settings.signIn.connectedAs", { account: "person@example.test" }),
     );
+    // The chat card gives the account the Data look the Integrations page
+    // gives it: one sentence, one look (AGENTS.md "UI rules", task ea76bd44).
+    expect(
+      dataChips(
+        view.container.querySelector(
+          '[data-provider-account-state="connected"]',
+        )!,
+      ),
+    ).toEqual(["person@example.test"]);
     expect(view.queryByRole("alert")).toBeNull();
     expect(
       view.queryByRole("button", {
@@ -671,6 +715,12 @@ it("leaves a member only the status and Test of an office sign-in", () => {
     askOwner: false,
   });
   expect(half(member, "office").textContent).toContain("ana@example.com");
+  // Sign out keeps its place beside Test, disabled (task 3d517a07).
+  expect(
+    [...half(member, "office").querySelectorAll("button")].filter(
+      (b) => b.disabled,
+    ).length,
+  ).toBe(1);
   expect(controls(half(member, "personal"))).toEqual({
     signIn: false,
     signOut: true,
@@ -688,9 +738,9 @@ it("leaves a member only the status and Test of an office sign-in", () => {
 
 // A member whose permission pack gives environment at read only (task
 // 119d0b47): every sign-in route is environment write, so neither scope has a
-// control. The chat card's line about an office owner keeps the office rule:
+// usable control. The chat card's line about an office owner keeps the office rule:
 // an owner cannot sign in a member's personal account.
-it("leaves a member at environment read the status of each sign-in and no control", async () => {
+it("leaves a member at environment read the status of each sign-in and no usable control", async () => {
   const { StateCtx } = await import("../store.tsx");
   const { selfUserRecord, stateWithSelfUser } =
     await import("../test-support/language-fixture.tsx");
@@ -747,11 +797,15 @@ it("leaves a member at environment read the status of each sign-in and no contro
       signIn: !!root.querySelector("[data-start-provider-login]"),
       signOut: !!root.querySelector("[data-provider-sign-out]"),
       test: !!root.querySelector("[data-sign-in-test]"),
+      // The page draws what the viewer cannot use, disabled, in its place
+      // (task 3d517a07); the chat card leaves it out.
+      disabled: [...root.querySelectorAll("button")].filter((b) => b.disabled)
+        .length,
       askOwner: !!root.querySelector("[data-ask-office-owner]"),
       status: !!root.querySelector("[data-provider-account-state]"),
     };
   };
-  const none = { signIn: false, signOut: false, test: false };
+  const none = { signIn: false, signOut: false, test: false, disabled: 0 };
 
   // The chat card, signed out: at write the member signs in their own.
   const view = render(card("write", "not_connected", false));
@@ -773,11 +827,37 @@ it("leaves a member at environment read the status of each sign-in and no contro
     status: true,
   });
 
-  // The Integrations page, signed in: Test and Sign out at write only.
+  // The Integrations page, signed out: Sign in at write on their own only;
+  // the office's, and both at read, draw disabled.
+  view.rerender(card("write", "not_connected", true));
+  expect(controls(view, "office")).toEqual({
+    ...none,
+    disabled: 1,
+    askOwner: false,
+    status: true,
+  });
+  expect(controls(view, "personal")).toEqual({
+    ...none,
+    signIn: true,
+    askOwner: false,
+    status: true,
+  });
+  view.rerender(card("read", "not_connected", true));
+  for (const scope of ["office", "personal"] as const)
+    expect(controls(view, scope)).toEqual({
+      ...none,
+      disabled: 1,
+      askOwner: false,
+      status: true,
+    });
+
+  // Signed in: Test and Sign out at write; Sign out of the office's, and
+  // both at read, draw disabled.
   view.rerender(card("write", "connected", true));
   expect(controls(view, "office")).toEqual({
     ...none,
     test: true,
+    disabled: 1,
     askOwner: false,
     status: true,
   });
@@ -792,6 +872,7 @@ it("leaves a member at environment read the status of each sign-in and no contro
   for (const scope of ["office", "personal"] as const)
     expect(controls(view, scope)).toEqual({
       ...none,
+      disabled: 2,
       askOwner: false,
       status: true,
     });

@@ -1,24 +1,37 @@
-import { snapshotOfficeDatabase } from "./sqlite-snapshot.ts";
-import { OFFICE_DATABASE } from "./audit-store.ts";
-// Backup of ~/.isomux to a verified local tarball. The office owner sets how
-// often (default every 24 hours), how many copies to keep (default 7) and the
+// Backup of ~/.isomux to a folder copy in a local backup folder (task
+// 1426371a; before it, a verified tarball). The office owner sets how often
+// (default every 24 hours), how many copies to keep (default 7) and the
 // folder; ISOMUX_BACKUP_DIR, when set, fixes the folder. Each check reads the
-// settings once, so a change needs no restart.
+// settings once, so a change needs no restart. The layout of a copy is in
+// server/backup-copies.ts; restore is in internal-docs/backup-restore.md.
 //
-// A backup is published in three steps: write a uniquely named partial file,
-// walk the whole archive with `tar -tzf`, then rename it and write a verification
-// marker. The marker records the final file's size and mtime, when the run
-// started (the interval counts from that) and the office's state root (two
-// offices can share a folder; each counts only its own). A final file with
-// no matching marker is not a backup: the process may have stopped between the
-// rename and the marker write, or an older release may have written it directly.
-// The next tick verifies such legacy/orphaned files before it trusts them.
+// A run walks the state root once to plan, without the credential stores and
+// what Isomux makes again (backup-exclusions.ts) and without the live
+// database. A file with the same size, mtime and ctime as in the previous
+// copy's manifest is a hard link to that copy's file; every other file is
+// copied, and the database is a fresh snapshot. Every copy is whole, so any
+// copy can be deleted by hand. The free-space check is from the plan, before
+// any write, and again during the copy. On a filesystem without hard links
+// every file is copied.
 //
-// Retention runs only after publication and considers only verified finals. A
-// failed run therefore cannot displace a good backup. Restore is documented in
-// internal-docs/backup-restore.md.
+// The run writes into a 0700 partial folder, checks it against its manifest,
+// writes the marker (backup.json) and then renames it: the rename publishes
+// it. A file that is gone since the plan is skipped with a warning; a file
+// or folder the office cannot read fails the run, as tar's "Cannot open" did.
+// A file that changes during its copy is kept as copied, and its manifest
+// line has no times, so the next run copies it again. Two source paths that
+// are one inode become two files in the copy. Nothing changes a file after it
+// is linked: every copy that shares it would change.
+//
+// Retention runs only after publication and counts only verified copies of
+// this office: folder copies with a marker, and the tar.gz copies of older
+// releases with a matching .verified.json, which age out. A failed run
+// therefore cannot displace a good backup.
 
-import { basename, dirname, isAbsolute, join, relative } from "path";
+import { randomUUID } from "crypto";
+import { promisify } from "util";
+import { gunzip, gzip } from "zlib";
+import { basename, dirname, isAbsolute, join, relative, sep } from "path";
 import {
   accessSync,
   constants as fsConstants,
@@ -26,35 +39,78 @@ import {
   closeSync,
   chmodSync,
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
-  mkdtempSync,
-  rmSync,
   openSync,
+  promises as fsp,
   readFileSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   statfsSync,
   statSync,
+  symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "fs";
-import { errMessage } from "../shared/errors.ts";
 import {
-  BACKEND_CREDENTIAL_PATHS,
-  type BackendCredentialPath,
-} from "./backend-credential-paths.ts";
+  BACKUP_INTERVAL_HOURS_RANGE,
+  BACKUP_RETENTION_RANGE,
+} from "../shared/contract-shapes.ts";
+import { errMessage } from "../shared/errors.ts";
+import { OFFICE_DATABASE } from "./audit-store.ts";
+import { pacer } from "./backup-pacer.ts";
+import {
+  COPY_MANIFEST,
+  COPY_MARKER,
+  readCopyMarker,
+  type CopyMarker,
+} from "./backup-copies.ts";
+import {
+  BACKUP_EXCLUSIONS,
+  escapeGlob,
+  regenerableBackupPaths,
+  tarGlobSource,
+} from "./backup-exclusions.ts";
 import { STATE_ROOT } from "./config.ts";
+import { memberSpaceExcluded } from "./member-space-exclusions.ts";
+import { MOVE_MEMBERS_DIR } from "./office-move.ts";
+import {
+  copyMemberSpace,
+  findPreviousMemberTree,
+  type MemberBackupSource,
+  type MemberCopyResult,
+  type PreviousMemberTree,
+} from "./member-backup.ts";
 import { loadBackupSettingsRaw, saveBackupSettingsRaw } from "./persistence.ts";
+import { snapshotOfficeDatabase } from "./sqlite-snapshot.ts";
 
 const RETENTION = 7;
 const HOUR_MS = 60 * 60 * 1000;
 const CHECK_INTERVAL_MS = HOUR_MS;
 // The newest backup is stale this long after one interval has passed.
 const HEALTH_SLACK_MS = 2 * HOUR_MS;
-const FIRST_BACKUP_MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
+// The margin the free-space check keeps, and how often (in bytes copied)
+// the run checks again.
 const MIN_HEADROOM_BYTES = 256 * 1024 * 1024; // 256 MiB
 const FILENAME_PATTERN = /^isomux-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.tar\.gz$/;
 const PARTIAL_PATTERN = /^\.isomux-backup-.*\.partial$/;
+
+/** An entry a backup run makes in the backup folder: a copy (a tar.gz or a
+ *  folder), its check record, a partial copy, a database snapshot. An office
+ *  move deletes these of the new machine's empty office
+ *  (office-move-swap.ts), and nothing else of the folder. */
+export function isBackupEntryName(name: string): boolean {
+  return (
+    /^isomux-\d{4}-\d{2}-\d{2}(?:-\d+)?(?:\.tar\.gz(?:\.verified\.json|\.invalid\.json)?)?$/.test(
+      name,
+    ) ||
+    PARTIAL_PATTERN.test(name) ||
+    name.startsWith(".sqlite-snapshot-")
+  );
+}
 
 // Next to the state root and named after it: ~/.isomux backs up to
 // ~/isomux-backups, as it always has. An office started with its own
@@ -87,9 +143,6 @@ export const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
   retention: RETENTION,
   dir: null,
 };
-
-export const BACKUP_INTERVAL_HOURS_RANGE = { min: 1, max: 720 } as const;
-export const BACKUP_RETENTION_RANGE = { min: 1, max: 100 } as const;
 
 export type BackupDirSource = "env" | "setting" | "default";
 
@@ -153,7 +206,6 @@ function currentBackupConfig(
     stateRootName: basename(stateRoot),
     retention: settings.retention,
     intervalMs: settings.intervalHours * HOUR_MS,
-    firstBackupMinFreeBytes: FIRST_BACKUP_MIN_FREE_BYTES,
     minHeadroomBytes: MIN_HEADROOM_BYTES,
   });
 }
@@ -199,8 +251,8 @@ function backupDirError(dir: string, stateRoot: string): string | null {
 
 // Why a settings input is refused on its shape alone, or null: the interval
 // and the count in range, the folder an absolute path or null. It touches no
-// disk, so the backup-settings ask (server/step-asks.ts) checks with it at
-// create; the save checks the folder itself after it.
+// disk, so the backup-settings ask (server/step-asks-office.ts) checks with
+// it at create; the save checks the folder itself after it.
 export function backupSettingsShapeError(input: {
   intervalHours?: unknown;
   retention?: unknown;
@@ -314,6 +366,9 @@ let running = false;
 const preparedDirs = new Set<string>();
 
 export interface BackupStatus {
+  // The members of the newest copy whose space it did not copy in its run
+  // (carried from an earlier copy, or skipped), by name.
+  membersSkipped?: string[];
   backupDir: string;
   // ISOMUX_BACKUP_DIR set the folder.
   backupDirFromEnv: boolean;
@@ -333,16 +388,22 @@ export interface BackupConfig {
   stateRootName: string;
   retention: number;
   intervalMs: number;
-  firstBackupMinFreeBytes: number;
   minHeadroomBytes: number;
 }
 
-interface BackupDeps {
+export interface BackupDeps {
   now(): number;
-  spawn(argv: string[]): Subprocess;
+  // Called before the run and again during the copy, so a test can make
+  // space run out mid-run.
   availableBytes(dir: string): number;
-  // Defaults to asking `tar --version`.
-  tarFlavor?(): Promise<TarFlavor>;
+  // Only the check of an older tar.gz copy (`tar -tzf`) spawns.
+  spawn?(argv: string[]): Subprocess;
+  // Hard-links an unchanged file to the previous copy's file (fs.linkSync).
+  link?: (existing: string, newPath: string) => void;
+  // Copies a new or changed file (fs.promises.copyFile).
+  copyFile?: (src: string, dst: string) => Promise<void>;
+  // Runs after the plan walk and before the first write.
+  afterPlan?(): void | Promise<void>;
 }
 
 interface Subprocess {
@@ -351,11 +412,7 @@ interface Subprocess {
   stderr: ReadableStream<Uint8Array>;
 }
 
-// GNU tar on Linux; bsdtar (libarchive) is the macOS system tar. They differ in
-// the options below and in what a non-zero exit means.
-type TarFlavor = "gnu" | "bsd";
-
-const DEFAULT_DEPS: BackupDeps = {
+const DEFAULT_DEPS: Required<BackupDeps> = {
   now: () => Date.now(),
   spawn: (argv) => Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" }),
   availableBytes: (dir) => {
@@ -365,6 +422,10 @@ const DEFAULT_DEPS: BackupDeps = {
     if (Number(fs.bsize) > 0) return Number(fs.bavail) * Number(fs.bsize);
     return dfAvailableBytes(dir);
   },
+  link: (existing, newPath) => linkSync(existing, newPath),
+  // A reflink where the filesystem has them (btrfs, XFS), else a copy.
+  copyFile: (src, dst) => fsp.copyFile(src, dst, fsConstants.COPYFILE_FICLONE),
+  afterPlan: () => {},
 };
 
 export function dfAvailableBytes(dir: string): number {
@@ -379,32 +440,20 @@ export function dfAvailableBytes(dir: string): number {
   return kib * 1024;
 }
 
-async function detectTarFlavor(): Promise<TarFlavor> {
-  const tar = Bun.spawn(["tar", "--version"], {
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const [version] = await Promise.all([
-    new Response(tar.stdout).text(),
-    tar.exited,
-  ]);
-  if (/bsdtar|libarchive/.test(version)) return "bsd";
-  if (/GNU tar/.test(version)) return "gnu";
-  throw new Error(
-    `unsupported tar: ${version.split("\n")[0] || "no version output"}`,
-  );
-}
-
 interface VerifiedBackup {
+  kind: "folder" | "tar";
   file: string;
   path: string;
-  size: number;
+  // When it finished: the marker's finishedAt for a folder copy, the
+  // archive's mtime for a tar.gz.
   mtimeMs: number;
-  // When the run that wrote it started. Absent in markers from older
+  // When the run that wrote it started. Absent in tar.gz markers from older
   // releases and for archives certified after the fact.
   startedAt?: number;
   // The state root of the office that wrote it. Absent as for startedAt.
   office?: string;
+  // A folder copy's id (backup-copies.ts).
+  id?: string;
 }
 
 interface VerificationMarker {
@@ -416,138 +465,10 @@ interface VerificationMarker {
 
 // The office a marker names: its state root. Two offices can share a backup
 // folder, and each one's retention, status and schedule count only its own
-// archives, plus the unnamed ones from before markers named an office.
+// copies, plus the unnamed tar.gz ones from before markers named an office.
 function officeOf(config: BackupConfig): string {
   return join(config.stateRootParent, config.stateRootName);
 }
-
-interface BackupExclusion {
-  id: string;
-  archivePatterns: (stateRootName: string) => string[];
-}
-
-function rootedDirectory(root: string, path: string): string[] {
-  return [`${root}/${path}`, `${root}/${path}/*`];
-}
-
-function backendExclusions(entry: BackendCredentialPath): BackupExclusion[] {
-  if (entry.backup === "keep") return [];
-  return [{ id: entry.id, archivePatterns: entry.archivePatterns }];
-}
-
-// One list drives the tar exclusions. Locations are rooted because GNU
-// tar exclusion wildcards otherwise match the same directory name inside an
-// app's customer-owned data. Backend credential names use the shared matcher
-// from backend-credential-paths.ts and can occur in a configured home at any
-// depth. Transcripts and logs stay: they can incidentally contain user text,
-// but they are not credential stores and removing them would destroy history
-// without making an archive secret-free.
-const BACKUP_EXCLUSIONS: readonly BackupExclusion[] = [
-  {
-    id: "app-runtime-credentials",
-    archivePatterns: (root) => rootedDirectory(root, "apps/units"),
-  },
-  // The container app supervisor keeps each app's raw token beside its runtime
-  // state (deploy/container/supervisor.py); the .tmp is the token mid-write.
-  {
-    id: "container-app-tokens",
-    archivePatterns: (root) => [
-      `${root}/container-runtime/*.token.json`,
-      `${root}/container-runtime/*.token.tmp`,
-    ],
-  },
-  {
-    id: "personal-environment",
-    archivePatterns: (root) => rootedDirectory(root, "user-env"),
-  },
-  // The whole directory, so a temp file mid-write stays out too.
-  {
-    id: "office-environment",
-    archivePatterns: (root) => rootedDirectory(root, "office-env"),
-  },
-  // Secret values (internal-docs/secrets-design.md), office and members.
-  {
-    id: "secret-store",
-    archivePatterns: (root) => rootedDirectory(root, "secrets"),
-  },
-  // A removed member's kept variables and connection shapes (task 321e7b8e).
-  {
-    id: "removed-members",
-    archivePatterns: (root) => rootedDirectory(root, "removed-members"),
-  },
-  // Remote MCP server registrations (integrations A2): the URL path of some
-  // hosted servers carries a token. After a restore, members add them again.
-  {
-    id: "mcp-server-registrations",
-    archivePatterns: (root) => rootedDirectory(root, "mcp-servers"),
-  },
-  {
-    id: "codex-shell-snapshots",
-    archivePatterns: (root) => [
-      ...rootedDirectory(root, "codex-home/shell_snapshots"),
-      `${root}/*/.codex/shell_snapshots`,
-      `${root}/*/.codex/shell_snapshots/*`,
-      `${root}/*/codex-home/shell_snapshots`,
-      `${root}/*/codex-home/shell_snapshots/*`,
-      `${root}/provider-homes/*/codex/shell_snapshots`,
-      `${root}/provider-homes/*/codex/shell_snapshots/*`,
-    ],
-  },
-  // Webhook signing secrets (D5). After a restore, the owner rotates once per
-  // hook. The temp file is the secrets file in the middle of a write.
-  {
-    id: "webhook-secrets",
-    archivePatterns: (root) => [
-      `${root}/webhooks/secrets.json`,
-      `${root}/webhooks/secrets.json.tmp`,
-    ],
-  },
-  // Members' WhatsApp sessions (full access to each member's WhatsApp) and
-  // the downloaded bridge package (task d03a61d8). After a restore, members
-  // link again; the package downloads again at the first link.
-  {
-    id: "whatsapp-sessions",
-    archivePatterns: (root) => rootedDirectory(root, "whatsapp"),
-  },
-  // Members' Discord bot tokens, routes and cursors (task 7fd44c30). After a
-  // restore, members connect their bots again.
-  {
-    id: "discord-bots",
-    archivePatterns: (root) => rootedDirectory(root, "discord"),
-  },
-  // Members' Telegram bot tokens, chat rows and downloaded attachments.
-  // After a restore, members connect their bots again.
-  {
-    id: "telegram-bots",
-    archivePatterns: (root) => rootedDirectory(root, "telegram"),
-  },
-  // The pager's Discord webhook URLs. After a restore, each member enters
-  // theirs again.
-  {
-    id: "pager-discord-webhooks",
-    archivePatterns: (root) => [
-      `${root}/pager-settings.json`,
-      `${root}/pager-settings.json.tmp`,
-      `${root}/pager-settings.json.corrupt-*`,
-    ],
-  },
-  // The Web Push VAPID private key and the device endpoints. After a
-  // restore, the server makes new keys and members turn notifications on
-  // again.
-  {
-    id: "web-push",
-    archivePatterns: (root) => [
-      `${root}/web-push.json`,
-      `${root}/web-push.json.tmp`,
-      `${root}/web-push.json.corrupt-*`,
-    ],
-  },
-  {
-    id: "legacy-tls-key",
-    archivePatterns: (root) => [`${root}/tls/cert.key`],
-  },
-  ...BACKEND_CREDENTIAL_PATHS.flatMap(backendExclusions),
-];
 
 export function getBackupStatus(): BackupStatus {
   return statusFromDisk(
@@ -593,8 +514,39 @@ function statusFromDisk(
         : null,
     lastBackupFile: newest?.file ?? null,
     running: isRunning,
+    ...membersSkippedOf(newest),
   };
 }
+
+// The members the newest copy did not copy, by name, when there are any.
+function membersSkippedOf(newest: VerifiedBackup | null): {
+  membersSkipped?: string[];
+} {
+  if (newest?.kind !== "folder") return {};
+  const marker = readCopyMarker(dirname(newest.path), newest.file);
+  const ids = marker?.membersSkipped ?? [];
+  if (ids.length === 0) return {};
+  const sources = memberSources;
+  return {
+    membersSkipped: ids.map((id) => (sources ? sources.name(id) : id)),
+  };
+}
+
+// The isolated members whose agent space each copy also holds
+// (member-backup.ts), set at boot. Null: no member's space.
+export interface BackupMemberSources {
+  list(): MemberBackupSource[];
+  name(userId: string): string;
+}
+let memberSources: BackupMemberSources | null = null;
+
+export function setBackupMemberSources(next: BackupMemberSources | null): void {
+  memberSources = next;
+}
+
+// ---- Older tar.gz copies -------------------------------------------------
+// Releases before task 1426371a wrote tar.gz archives. They stay readable,
+// count in retention beside the folder copies and age out; none is written.
 
 function markerPath(archivePath: string): string {
   return `${archivePath}.verified.json`;
@@ -604,7 +556,7 @@ function invalidMarkerPath(archivePath: string): string {
   return `${archivePath}.invalid.json`;
 }
 
-function readVerifiedBackup(dir: string, file: string): VerifiedBackup | null {
+function readVerifiedArchive(dir: string, file: string): VerifiedBackup | null {
   if (!FILENAME_PATTERN.test(file)) return null;
   const path = join(dir, file);
   try {
@@ -622,9 +574,9 @@ function readVerifiedBackup(dir: string, file: string): VerifiedBackup | null {
     )
       return null;
     return {
+      kind: "tar",
       file,
       path,
-      size: stat.size,
       mtimeMs: stat.mtimeMs,
       ...(typeof marker.startedAt === "number"
         ? { startedAt: marker.startedAt }
@@ -636,13 +588,29 @@ function readVerifiedBackup(dir: string, file: string): VerifiedBackup | null {
   }
 }
 
-// This office's verified backups in its folder, oldest first.
+function readVerifiedFolder(dir: string, file: string): VerifiedBackup | null {
+  const marker = readCopyMarker(dir, file);
+  if (!marker) return null;
+  return {
+    kind: "folder",
+    file,
+    path: join(dir, file),
+    mtimeMs: marker.finishedAt,
+    startedAt: marker.startedAt,
+    office: marker.office,
+    id: marker.id,
+  };
+}
+
+// This office's verified backups of both kinds in its folder, oldest first.
 function listVerifiedBackups(config: BackupConfig): VerifiedBackup[] {
   const dir = config.backupDir;
   if (!existsSync(dir)) return [];
   const office = officeOf(config);
   return readdirSync(dir)
-    .map((file) => readVerifiedBackup(dir, file))
+    .map(
+      (file) => readVerifiedFolder(dir, file) ?? readVerifiedArchive(dir, file),
+    )
     .filter(
       (item): item is VerifiedBackup =>
         item !== null && (item.office === undefined || item.office === office),
@@ -654,110 +622,7 @@ function newestVerifiedBackup(config: BackupConfig): VerifiedBackup | null {
   return listVerifiedBackups(config).at(-1) ?? null;
 }
 
-function dateStr(now: number): string {
-  const d = new Date(now);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-function allocateFinalPath(dir: string, now: number): string {
-  const stem = `isomux-${dateStr(now)}`;
-  let sequence = 1;
-  for (;;) {
-    const suffix = sequence === 1 ? "" : `-${sequence}`;
-    const path = join(dir, `${stem}${suffix}.tar.gz`);
-    if (!existsSync(path) && !existsSync(markerPath(path))) return path;
-    sequence++;
-  }
-}
-
-function partialPath(dir: string, now: number): string {
-  return join(
-    dir,
-    `.isomux-backup-${process.pid}-${now}-${Math.random().toString(36).slice(2)}.partial`,
-  );
-}
-
-// A state root named like a glob (".isomux[1]") must match only itself, or
-// its credential exclusions would miss. Both tars honor a backslash escape.
-function escapeGlob(name: string): string {
-  return name.replace(/[\\*?[\]]/g, "\\$&");
-}
-
-function archiveExclusionArgs(stateRootName: string): string[] {
-  return BACKUP_EXCLUSIONS.flatMap((entry) =>
-    entry
-      .archivePatterns(escapeGlob(stateRootName))
-      .map((pattern) => `--exclude=${pattern}`),
-  );
-}
-
-function prepareBackupDirectory(dir: string): void {
-  mkdirSync(dir, { recursive: true });
-  // This runs once, before the scheduler can own a partial. A partial can
-  // survive only when the previous server process died during tar, so every
-  // matching file here is an orphan that the new process must reclaim.
-  for (const file of readdirSync(dir)) {
-    if (file.startsWith(".sqlite-snapshot-")) {
-      rmSync(join(dir, file), { recursive: true, force: true });
-      continue;
-    }
-    if (!PARTIAL_PATTERN.test(file)) continue;
-    unlinkSync(join(dir, file));
-  }
-}
-
-function requiredFreeBytes(
-  newest: VerifiedBackup | null,
-  config: BackupConfig,
-): number {
-  if (!newest) return config.firstBackupMinFreeBytes;
-  return newest.size + Math.max(config.minHeadroomBytes, newest.size / 4);
-}
-
-async function runTar(
-  argv: string[],
-  deps: BackupDeps,
-): Promise<{
-  exitCode: number;
-  stderr: string;
-  firstLine: string;
-}> {
-  const proc = deps.spawn(argv);
-  const [exitCode, stderr, firstLine] = await Promise.all([
-    proc.exited,
-    new Response(proc.stderr).text(),
-    readFirstLine(proc.stdout),
-  ]);
-  return { exitCode, stderr: stderr.trim().slice(0, 500), firstLine };
-}
-
-// Reads the whole stream, so a long listing never blocks tar on a full pipe,
-// but keeps only its first line.
-async function readFirstLine(
-  stream: ReadableStream<Uint8Array>,
-): Promise<string> {
-  const decoder = new TextDecoder();
-  let head = "";
-  let complete = false;
-  for await (const chunk of stream) {
-    if (complete) continue;
-    head += decoder.decode(chunk, { stream: true });
-    const end = head.indexOf("\n");
-    if (end >= 0) {
-      head = head.slice(0, end);
-      complete = true;
-    }
-  }
-  return head;
-}
-
-function writeMarker(
-  archivePath: string,
-  run?: { startedAt: number; office: string },
-): void {
+function writeMarker(archivePath: string): void {
   const stat = statSync(archivePath);
   const finalMarker = markerPath(archivePath);
   const tempMarker = `${finalMarker}.${process.pid}.tmp`;
@@ -766,7 +631,7 @@ function writeMarker(
     try {
       writeFileSync(
         fd,
-        `${JSON.stringify({ size: stat.size, mtimeMs: stat.mtimeMs, ...run })}\n`,
+        `${JSON.stringify({ size: stat.size, mtimeMs: stat.mtimeMs })}\n`,
       );
     } finally {
       closeSync(fd);
@@ -803,6 +668,43 @@ function writeInvalidMarker(archivePath: string): void {
   );
 }
 
+async function runTar(
+  argv: string[],
+  deps: BackupDeps,
+): Promise<{
+  exitCode: number;
+  stderr: string;
+  firstLine: string;
+}> {
+  const proc = (deps.spawn ?? DEFAULT_DEPS.spawn)(argv);
+  const [exitCode, stderr, firstLine] = await Promise.all([
+    proc.exited,
+    new Response(proc.stderr).text(),
+    readFirstLine(proc.stdout),
+  ]);
+  return { exitCode, stderr: stderr.trim().slice(0, 500), firstLine };
+}
+
+// Reads the whole stream, so a long listing never blocks tar on a full pipe,
+// but keeps only its first line.
+async function readFirstLine(
+  stream: ReadableStream<Uint8Array>,
+): Promise<string> {
+  const decoder = new TextDecoder();
+  let head = "";
+  let complete = false;
+  for await (const chunk of stream) {
+    if (complete) continue;
+    head += decoder.decode(chunk, { stream: true });
+    const end = head.indexOf("\n");
+    if (end >= 0) {
+      head = head.slice(0, end);
+      complete = true;
+    }
+  }
+  return head;
+}
+
 async function verifyArchive(
   path: string,
   stateRootName: string,
@@ -823,6 +725,11 @@ async function verifyArchive(
   }
 }
 
+// A tar.gz with no matching marker: the process may have stopped between the
+// rename and the marker write, or an older release may have written it
+// directly. It is walked once; a valid one gets a marker and joins retention,
+// an invalid one gets an .invalid.json marker and is checked again only when
+// its size or mtime changes.
 async function certifyUnmarkedArchives(
   config: BackupConfig,
   deps: BackupDeps,
@@ -830,7 +737,7 @@ async function certifyUnmarkedArchives(
   if (!existsSync(config.backupDir)) return;
   const candidates = readdirSync(config.backupDir)
     .filter((file) => FILENAME_PATTERN.test(file))
-    .filter((file) => !readVerifiedBackup(config.backupDir, file))
+    .filter((file) => !readVerifiedArchive(config.backupDir, file))
     .map((file) => ({ file, path: join(config.backupDir, file) }))
     .filter((candidate) => !invalidMarkerMatches(candidate.path))
     .sort((a, b) => statSync(b.path).mtimeMs - statSync(a.path).mtimeMs);
@@ -847,12 +754,553 @@ async function certifyUnmarkedArchives(
   }
 }
 
-function pruneVerified(config: BackupConfig): void {
-  const files = listVerifiedBackups(config);
-  while (files.length > config.retention) {
-    const oldest = files.shift()!;
-    unlinkSync(oldest.path);
-    unlinkSync(markerPath(oldest.path));
+// ---- Folder copies -------------------------------------------------------
+
+function dateStr(now: number): string {
+  const d = new Date(now);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+// The day's next name: after every name of that day in the folder, of both
+// kinds, so names grow through the day even after a prune or a copy deleted
+// by hand, and a folder copy never takes the name of a tar.gz.
+function allocateFinalPath(dir: string, now: number): string {
+  const stem = `isomux-${dateStr(now)}`;
+  const same = new RegExp(
+    `^${stem}(?:-(\\d+))?(?:\\.tar\\.gz(?:\\.verified\\.json|\\.invalid\\.json)?)?$`,
+  );
+  let last = 0;
+  for (const name of readdirSync(dir)) {
+    const match = same.exec(name);
+    if (match) last = Math.max(last, match[1] ? Number(match[1]) : 1);
+  }
+  return join(dir, last === 0 ? stem : `${stem}-${last + 1}`);
+}
+
+function partialPath(dir: string, now: number): string {
+  return join(
+    dir,
+    `.isomux-backup-${process.pid}-${now}-${Math.random().toString(36).slice(2)}.partial`,
+  );
+}
+
+function errCode(err: unknown): string | undefined {
+  return (err as NodeJS.ErrnoException | null)?.code;
+}
+
+// Sets u+rwx on each folder of a tree, so a read-only folder (a Go module
+// cache is 0555) can be emptied. Symlinks are never followed.
+function* foldersToOpen(root: string): Generator<string> {
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    try {
+      const mode = lstatSync(dir).mode;
+      if ((mode & 0o700) !== 0o700) chmodSync(dir, (mode & 0o7777) | 0o700);
+      for (const entry of readdirSync(dir, { withFileTypes: true }))
+        if (entry.isDirectory()) stack.push(join(dir, entry.name));
+    } catch {}
+    yield dir;
+  }
+}
+
+// Removes a copy or a partial: a folder (its read-only folders opened first)
+// or a file (a partial of an older release). Paced, and the removal itself
+// runs off the event loop: a partial can hold as many entries as the state
+// root.
+async function removeCopyTree(path: string): Promise<void> {
+  if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+    const pace = pacer();
+    for (const _ of foldersToOpen(path)) await pace();
+  }
+  await fsp.rm(path, { recursive: true, force: true });
+}
+
+async function prepareBackupDirectory(dir: string): Promise<void> {
+  mkdirSync(dir, { recursive: true });
+  // This runs once, before the scheduler can own a partial. A partial can
+  // survive only when the previous server process stopped during a run or a
+  // prune, so every matching entry here is an orphan to reclaim. The
+  // snapshot folders are from releases that staged the database there.
+  for (const file of readdirSync(dir)) {
+    if (file.startsWith(".sqlite-snapshot-") || PARTIAL_PATTERN.test(file))
+      await removeCopyTree(join(dir, file));
+  }
+}
+
+// What the run leaves out, as a test on a path relative to the state root:
+// the credential stores (tar globs, as older releases passed them to tar),
+// what Isomux makes again (literal paths), the live database and the backup
+// folder itself when ISOMUX_BACKUP_DIR puts it inside the state root.
+function exclusionTest(
+  config: BackupConfig,
+  stateRoot: string,
+): (rel: string) => boolean {
+  const root = config.stateRootName;
+  const sources = BACKUP_EXCLUSIONS.flatMap((entry) =>
+    entry.archivePatterns(escapeGlob(root)),
+  ).map(tarGlobSource);
+  // As tar did not enter an excluded folder, a pattern covers all it holds.
+  const glob = new RegExp(`^(?:${sources.join("|")})(?:/.*)?$`);
+  const literal = new Set([
+    ...regenerableBackupPaths(stateRoot),
+    OFFICE_DATABASE,
+    `${OFFICE_DATABASE}-wal`,
+    `${OFFICE_DATABASE}-shm`,
+  ]);
+  const backupRel = relative(stateRoot, config.backupDir);
+  if (backupRel && !backupRel.startsWith("..") && !isAbsolute(backupRel))
+    literal.add(backupRel.split(sep).join("/"));
+  return (rel) =>
+    literal.has(rel) || glob.test(`${root}/${rel}`) || movedHomeExcluded(rel);
+}
+
+// Slice 5c-2 (task 78733adf): the home of a member who came with an office
+// move waits in move-members/<id>/home until the enable command places it.
+// The copy holds what her member backup holds: her agent space, less what
+// memberSpaceExcluded leaves out. The rest of her home stays out.
+// Her agent space's name in her home (agent-host.ts MEMBER_AGENT_DIR).
+const MEMBER_AGENT_SPACE = ".isomux-agent";
+function movedHomeExcluded(rel: string): boolean {
+  const parts = rel.split("/");
+  if (parts[0] !== MOVE_MEMBERS_DIR || parts[2] !== "home" || parts.length < 4)
+    return false;
+  if (parts[3] !== MEMBER_AGENT_SPACE) return true;
+  return memberSpaceExcluded(parts.slice(4).join("/"));
+}
+
+interface ManifestFile {
+  s: number;
+  m?: string;
+  c?: string;
+}
+
+// One manifest line. p: the path in the copy's state root; k: d (folder),
+// f (file) or l (symlink); s: the size in the copy; m and c: the source's
+// mtime and ctime in ns when the file in the copy is the source as it was at
+// those times (absent when it changed during the copy, and for the database
+// snapshot, so the next run copies it again).
+interface ManifestLine extends Partial<ManifestFile> {
+  p: string;
+  k: "d" | "f" | "l";
+}
+
+// The callback forms of node:zlib run on the thread pool; Bun.gzipSync and
+// the *Sync forms would hold the event loop for a manifest of the whole
+// state root (~0.2 s each way at 167k entries).
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
+
+// The manifest's files, parsed line by line and paced.
+async function readManifest(
+  copyDir: string,
+): Promise<Map<string, ManifestFile> | null> {
+  try {
+    const text = (
+      await gunzipAsync(await fsp.readFile(join(copyDir, COPY_MANIFEST)))
+    ).toString("utf8");
+    const files = new Map<string, ManifestFile>();
+    const pace = pacer();
+    for (let start = 0; start < text.length;) {
+      let end = text.indexOf("\n", start);
+      if (end < 0) end = text.length;
+      const line = text.slice(start, end);
+      start = end + 1;
+      await pace();
+      if (!line) continue;
+      const entry = JSON.parse(line) as ManifestLine;
+      if (entry.k === "f" && typeof entry.s === "number")
+        files.set(entry.p, { s: entry.s, m: entry.m, c: entry.c });
+    }
+    return files;
+  } catch {
+    return null;
+  }
+}
+
+async function writeManifest(
+  path: string,
+  manifest: ManifestLine[],
+): Promise<void> {
+  const lines: string[] = [];
+  const pace = pacer();
+  for (const line of manifest) {
+    lines.push(JSON.stringify(line));
+    await pace();
+  }
+  lines.push("");
+  await fsp.writeFile(path, await gzipAsync(lines.join("\n")), {
+    mode: 0o600,
+  });
+}
+
+interface PlanEntry {
+  rel: string;
+  kind: "d" | "f" | "l";
+  mode: number;
+  size: number;
+  atimeNs: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  target?: string;
+  // A file the previous copy holds as it is now: the path to link to.
+  linkFrom?: string;
+}
+
+interface Plan {
+  entries: PlanEntry[];
+  folders: number;
+  copyBytes: number;
+}
+
+interface PreviousCopy {
+  name: string;
+  id: string;
+  root: string;
+  files: Map<string, ManifestFile>;
+}
+
+function cannotRead(rel: string, err: unknown): Error {
+  return new Error(`cannot read ${rel || "."}: ${errMessage(err)}`, {
+    cause: err,
+  });
+}
+
+// One walk of the state root with sync calls, paced (above). Sockets, FIFOs and devices are left out, as tar
+// left sockets out. An entry that is gone since its folder was listed is
+// skipped; one that cannot be read fails the run, as tar's "Cannot open" did.
+async function planCopy(
+  stateRoot: string,
+  excluded: (rel: string) => boolean,
+  previous: PreviousCopy | null,
+): Promise<Plan> {
+  const rootStat = statSync(stateRoot, { bigint: true });
+  const entries: PlanEntry[] = [
+    {
+      rel: "",
+      kind: "d",
+      mode: Number(rootStat.mode),
+      size: 0,
+      atimeNs: rootStat.atimeNs,
+      mtimeNs: rootStat.mtimeNs,
+      ctimeNs: rootStat.ctimeNs,
+    },
+  ];
+  let folders = 1;
+  let copyBytes = 0;
+  const pace = pacer();
+  const stack = [""];
+  while (stack.length > 0) {
+    const dirRel = stack.pop()!;
+    let names: string[];
+    try {
+      names = readdirSync(join(stateRoot, dirRel));
+    } catch (err) {
+      if (errCode(err) === "ENOENT") continue;
+      throw cannotRead(dirRel, err);
+    }
+    for (const name of names) {
+      await pace();
+      const rel = dirRel ? `${dirRel}/${name}` : name;
+      if (excluded(rel)) continue;
+      const path = join(stateRoot, rel);
+      let st;
+      try {
+        st = lstatSync(path, { bigint: true });
+      } catch (err) {
+        if (errCode(err) === "ENOENT") continue;
+        throw cannotRead(rel, err);
+      }
+      const base = {
+        rel,
+        mode: Number(st.mode),
+        size: Number(st.size),
+        atimeNs: st.atimeNs,
+        mtimeNs: st.mtimeNs,
+        ctimeNs: st.ctimeNs,
+      };
+      if (st.isDirectory()) {
+        entries.push({ ...base, kind: "d", size: 0 });
+        folders++;
+        stack.push(rel);
+      } else if (st.isSymbolicLink()) {
+        let target: string;
+        try {
+          target = readlinkSync(path);
+        } catch (err) {
+          if (errCode(err) === "ENOENT") continue;
+          throw cannotRead(rel, err);
+        }
+        entries.push({ ...base, kind: "l", target });
+      } else if (st.isFile()) {
+        const before = previous?.files.get(rel);
+        if (
+          previous &&
+          before &&
+          before.s === base.size &&
+          before.m === String(st.mtimeNs) &&
+          before.c === String(st.ctimeNs)
+        )
+          entries.push({
+            ...base,
+            kind: "f",
+            linkFrom: join(previous.root, rel),
+          });
+        else {
+          entries.push({ ...base, kind: "f" });
+          copyBytes += base.size;
+        }
+      }
+    }
+  }
+  return { entries, folders, copyBytes };
+}
+
+const nsToSeconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
+
+// The file in the previous copy is still what its manifest says: a file of
+// that size, with that mtime to the ms (utimes is not exact to the ns). A file
+// someone edited in place inside a copy is copied again, not spread.
+function previousFileIntact(path: string, entry: PlanEntry): boolean {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  return (
+    st !== undefined &&
+    st.isFile() &&
+    st.size === entry.size &&
+    Math.abs(st.mtimeMs - Number(entry.mtimeNs / 1000n) / 1000) < 1
+  );
+}
+
+const LINK_UNSUPPORTED = new Set([
+  "EPERM",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "ENOSYS",
+  "EXDEV",
+]);
+
+interface WriteResult {
+  manifest: ManifestLine[];
+  files: number;
+  bytes: number;
+  newBytes: number;
+  linked: number;
+}
+
+async function writeCopy(
+  plan: Plan,
+  stateRoot: string,
+  copyRoot: string,
+  config: BackupConfig,
+  deps: BackupDeps,
+): Promise<WriteResult> {
+  const link = deps.link ?? DEFAULT_DEPS.link;
+  const copyFile = deps.copyFile ?? DEFAULT_DEPS.copyFile;
+  const out: WriteResult = {
+    manifest: [],
+    files: 0,
+    bytes: 0,
+    newBytes: 0,
+    linked: 0,
+  };
+  let linking = true;
+  let sinceCheck = 0;
+  const pace = pacer();
+  const copy = async (entry: PlanEntry, dst: string): Promise<void> => {
+    const src = join(stateRoot, entry.rel);
+    try {
+      await copyFile(src, dst);
+    } catch (err) {
+      if (errCode(err) === "ENOENT" && !existsSync(src)) {
+        console.warn(`[backup] ${entry.rel} is gone since the plan; skipped`);
+        return;
+      }
+      // The copy can fail on either side: ENOSPC, EIO or EDQUOT are the
+      // backup disk's.
+      throw new Error(`cannot copy ${entry.rel}: ${errMessage(err)}`, {
+        cause: err,
+      });
+    }
+    const after = lstatSync(src, { bigint: true, throwIfNoEntry: false });
+    const size = lstatSync(dst).size;
+    const times = after ?? entry;
+    chmodSync(dst, entry.mode & 0o7777);
+    utimesSync(dst, nsToSeconds(times.atimeNs), nsToSeconds(times.mtimeNs));
+    const unchanged =
+      after !== undefined &&
+      Number(after.size) === entry.size &&
+      after.mtimeNs === entry.mtimeNs &&
+      after.ctimeNs === entry.ctimeNs;
+    out.manifest.push({
+      p: entry.rel,
+      k: "f",
+      s: size,
+      ...(unchanged
+        ? { m: String(entry.mtimeNs), c: String(entry.ctimeNs) }
+        : {}),
+    });
+    out.files++;
+    out.bytes += size;
+    out.newBytes += size;
+    sinceCheck += size;
+    if (sinceCheck >= config.minHeadroomBytes) {
+      sinceCheck = 0;
+      const available = deps.availableBytes(config.backupDir);
+      if (available < config.minHeadroomBytes)
+        throw new Error(
+          `free space ran out during the copy: ${available} bytes available`,
+        );
+    }
+  };
+  for (const entry of plan.entries) {
+    await pace();
+    const dst = join(copyRoot, entry.rel);
+    if (entry.kind === "d") {
+      mkdirSync(dst, { mode: 0o700 });
+      if (entry.rel) out.manifest.push({ p: entry.rel, k: "d" });
+      continue;
+    }
+    if (entry.kind === "l") {
+      symlinkSync(entry.target!, dst);
+      const size = lstatSync(dst).size;
+      out.manifest.push({ p: entry.rel, k: "l", s: size });
+      out.files++;
+      out.bytes += size;
+      out.newBytes += size;
+      continue;
+    }
+    if (entry.linkFrom && linking) {
+      // The source as the plan saw it: gone means skipped, changed means a
+      // copy of what it holds now.
+      const now = lstatSync(join(stateRoot, entry.rel), {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      if (!now) {
+        console.warn(`[backup] ${entry.rel} is gone since the plan; skipped`);
+        continue;
+      }
+      if (
+        Number(now.size) !== entry.size ||
+        now.mtimeNs !== entry.mtimeNs ||
+        now.ctimeNs !== entry.ctimeNs
+      )
+        entry.linkFrom = undefined;
+    }
+    if (
+      entry.linkFrom &&
+      linking &&
+      previousFileIntact(entry.linkFrom, entry)
+    ) {
+      try {
+        link(entry.linkFrom, dst);
+        out.manifest.push({
+          p: entry.rel,
+          k: "f",
+          s: entry.size,
+          m: String(entry.mtimeNs),
+          c: String(entry.ctimeNs),
+        });
+        out.files++;
+        out.bytes += entry.size;
+        out.linked++;
+        continue;
+      } catch (err) {
+        const code = errCode(err);
+        if (code && LINK_UNSUPPORTED.has(code)) {
+          linking = false;
+          console.warn(
+            `[backup] hard links refused (${code}); this run copies every file`,
+          );
+        } else if (code !== "EMLINK") throw err;
+      }
+    }
+    await copy(entry, dst);
+  }
+  return out;
+}
+
+// The copy is what the manifest says: every entry there with its kind, each
+// file of the size written, and no entry the manifest does not name.
+async function verifyCopy(
+  copyRoot: string,
+  manifest: ManifestLine[],
+): Promise<void> {
+  const expected = new Map(manifest.map((line) => [line.p, line]));
+  let found = 0;
+  const pace = pacer();
+  const stack = [""];
+  while (stack.length > 0) {
+    // Also per folder: an empty one has no names to pace.
+    await pace();
+    const dirRel = stack.pop()!;
+    for (const name of readdirSync(join(copyRoot, dirRel))) {
+      found++;
+      await pace();
+      const rel = dirRel ? `${dirRel}/${name}` : name;
+      const want = expected.get(rel);
+      if (!want)
+        throw new Error(`copy verification: ${rel} is not in the manifest`);
+      const st = lstatSync(join(copyRoot, rel));
+      const kind = st.isDirectory()
+        ? "d"
+        : st.isSymbolicLink()
+          ? "l"
+          : st.isFile()
+            ? "f"
+            : null;
+      if (kind !== want.k)
+        throw new Error(`copy verification: ${rel} is not a ${want.k}`);
+      if (kind === "f" && st.size !== want.s)
+        throw new Error(
+          `copy verification: ${rel} has ${st.size} bytes, expected ${want.s}`,
+        );
+      if (kind === "d") stack.push(rel);
+    }
+  }
+  if (found !== expected.size)
+    throw new Error(
+      `copy verification: ${expected.size - found} entries of the manifest are missing`,
+    );
+}
+
+// The newest folder copy of this office, with its manifest, or null: then
+// every file is copied (the first run, only tar.gz copies, or a manifest that
+// does not read).
+async function previousCopy(
+  config: BackupConfig,
+): Promise<PreviousCopy | null> {
+  const newest = listVerifiedBackups(config)
+    .filter((b) => b.kind === "folder")
+    .at(-1);
+  if (!newest) return null;
+  const files = await readManifest(newest.path);
+  if (!files) return null;
+  return {
+    name: newest.file,
+    id: newest.id!,
+    root: join(newest.path, config.stateRootName),
+    files,
+  };
+}
+
+async function pruneVerified(config: BackupConfig): Promise<void> {
+  const items = listVerifiedBackups(config);
+  while (items.length > config.retention) {
+    const oldest = items.shift()!;
+    if (oldest.kind === "tar") {
+      unlinkSync(oldest.path);
+      unlinkSync(markerPath(oldest.path));
+      continue;
+    }
+    // Unpublished first: a prune stopped half-way leaves a partial, which the
+    // next start removes, never a broken copy that still has its marker.
+    const doomed = partialPath(config.backupDir, Date.now());
+    renameSync(oldest.path, doomed);
+    await removeCopyTree(doomed);
   }
 }
 
@@ -876,9 +1324,17 @@ export function backupStatusForTest(
   );
 }
 
-export function prepareBackupDirectoryForTest(dir: string): void {
-  prepareBackupDirectory(dir);
+export { backupFolderUsage } from "./backup-copies.ts";
+
+export async function prepareBackupDirectoryForTest(
+  dir: string,
+): Promise<void> {
+  await prepareBackupDirectory(dir);
 }
+
+// Rough bytes per manifest line before gzip: the free-space check counts it.
+const MANIFEST_BYTES_PER_ENTRY = 100;
+const FOLDER_BYTES = 4096;
 
 async function runBackup(
   config: BackupConfig,
@@ -886,93 +1342,179 @@ async function runBackup(
 ): Promise<string> {
   mkdirSync(config.backupDir, { recursive: true });
   await certifyUnmarkedArchives(config, deps);
-  const newest = newestVerifiedBackup(config);
-  const required = requiredFreeBytes(newest, config);
+  const startedAt = deps.now();
+  const stateRoot = officeOf(config);
+  const database = join(stateRoot, OFFICE_DATABASE);
+  const databaseSize = lstatSync(database, { throwIfNoEntry: false })?.size;
+  const previous = await previousCopy(config);
+  const plan = await planCopy(
+    stateRoot,
+    exclusionTest(config, stateRoot),
+    previous,
+  );
+
+  // From the plan, before any write: what it copies, its folders and its
+  // manifest, plus a margin.
+  const copyBytes = plan.copyBytes + (databaseSize ?? 0);
+  const required =
+    copyBytes +
+    plan.folders * FOLDER_BYTES +
+    plan.entries.length * MANIFEST_BYTES_PER_ENTRY +
+    Math.max(config.minHeadroomBytes, copyBytes / 4);
   const available = deps.availableBytes(config.backupDir);
   if (available < required) {
     throw new Error(
       `not enough free space: ${available} bytes available, ${Math.ceil(required)} required; existing verified backups were kept`,
     );
   }
+  await (deps.afterPlan ?? DEFAULT_DEPS.afterPlan)();
 
-  const flavor = await (deps.tarFlavor ?? detectTarFlavor)();
-  const now = deps.now();
-  const partial = partialPath(config.backupDir, now);
-  const final = allocateFinalPath(config.backupDir, now);
-  const staging = mkdtempSync(join(config.backupDir, ".sqlite-snapshot-"));
-  const stagedRoot = join(staging, config.stateRootName);
-  const database = join(
-    config.stateRootParent,
-    config.stateRootName,
-    OFFICE_DATABASE,
-  );
-  const hasDatabase = existsSync(database);
+  // 0700 whatever the umask and the source modes: every file is inside it.
+  const partial = partialPath(config.backupDir, startedAt);
+  mkdirSync(partial, { mode: 0o700 });
   try {
-    if (hasDatabase) {
-      mkdirSync(stagedRoot, { mode: 0o700 });
-      await snapshotOfficeDatabase(
-        database,
-        join(stagedRoot, ".office-snapshot"),
-      );
+    chmodSync(partial, 0o700);
+    const copyRoot = join(partial, config.stateRootName);
+    const written = await writeCopy(plan, stateRoot, copyRoot, config, deps);
+    if (databaseSize !== undefined) {
+      const target = join(copyRoot, OFFICE_DATABASE);
+      await snapshotOfficeDatabase(database, target);
+      chmodSync(target, 0o600);
+      const size = lstatSync(target).size;
+      written.manifest.push({ p: OFFICE_DATABASE, k: "f", s: size });
+      written.files++;
+      written.bytes += size;
+      written.newBytes += size;
     }
-    // Reserve the target at its final privacy mode before tar writes. GNU tar
-    // truncates an existing file without changing its mode, so the archive is
-    // never group/world-readable during a long write. Rename preserves it.
-    closeSync(openSync(partial, "wx", 0o600));
-    const created = await runTar(
-      [
-        "tar",
-        "-czf",
-        partial,
-        // bsdtar rejects these two, and its exclusions are always globs.
-        // Unanchored at the start, its patterns can only exclude more.
-        ...(flavor === "gnu" ? ["--anchored", "--wildcards"] : []),
-        ...archiveExclusionArgs(config.stateRootName),
-        ...[
-          OFFICE_DATABASE,
-          OFFICE_DATABASE + "-wal",
-          OFFICE_DATABASE + "-shm",
-        ].map(
-          (name) => `--exclude=${escapeGlob(config.stateRootName)}/${name}`,
-        ),
-        ...(hasDatabase
-          ? flavor === "gnu"
-            ? ["--transform=s|/\\.office-snapshot$|/office.sqlite|"]
-            : ["-s", "|/\\.office-snapshot$|/office.sqlite|"]
-          : []),
-        "-C",
-        config.stateRootParent,
-        config.stateRootName,
-        ...(hasDatabase
-          ? ["-C", staging, `${config.stateRootName}/.office-snapshot`]
-          : []),
-      ],
-      deps,
-    );
-    // GNU tar exits 1 only when a file changed while it was read. bsdtar
-    // exits 1 for every error, so any non-zero bsdtar exit is a failure.
-    if (created.exitCode >= 2 || (flavor === "bsd" && created.exitCode !== 0)) {
-      throw new Error(
-        `tar exit ${created.exitCode}: ${created.stderr || "no error text"}`,
-      );
+    // Each folder's mode and times after its children: a read-only folder
+    // takes no more children.
+    const pace = pacer();
+    for (let i = plan.entries.length - 1; i >= 0; i--) {
+      await pace();
+      const entry = plan.entries[i];
+      if (entry.kind !== "d") continue;
+      const dst = join(copyRoot, entry.rel);
+      utimesSync(dst, nsToSeconds(entry.atimeNs), nsToSeconds(entry.mtimeNs));
+      chmodSync(dst, entry.mode & 0o7777);
     }
-    if (created.exitCode === 1) {
-      console.warn(
-        "[backup] tar exit 1 (file changed during archive; verifying before publication)",
-      );
-    }
-    chmodSync(partial, 0o600);
-    await verifyArchive(partial, config.stateRootName, deps);
+    await verifyCopy(copyRoot, written.manifest);
+    const members = await copyMembers(config, deps, partial, startedAt);
+    written.files += members.files;
+    written.bytes += members.bytes;
+    written.newBytes += members.newBytes;
+
+    await writeManifest(join(partial, COPY_MANIFEST), written.manifest);
+    const marker: CopyMarker = {
+      kind: "folder",
+      id: randomUUID(),
+      startedAt,
+      finishedAt: deps.now(),
+      office: stateRoot,
+      files: written.files,
+      bytes: written.bytes,
+      newBytes: written.newBytes,
+      linkedFrom:
+        previous && (written.linked > 0 || members.linked)
+          ? { name: previous.name, id: previous.id }
+          : null,
+      ...(members.skipped.length > 0
+        ? { membersSkipped: members.skipped }
+        : {}),
+    };
+    writeFileSync(join(partial, COPY_MARKER), `${JSON.stringify(marker)}\n`, {
+      mode: 0o600,
+    });
+    // The rename publishes it.
+    const final = allocateFinalPath(config.backupDir, startedAt);
     renameSync(partial, final);
-    writeMarker(final, { startedAt: now, office: officeOf(config) });
-    pruneVerified(config);
+    await pruneVerified(config);
     return basename(final);
   } finally {
-    rmSync(staging, { recursive: true, force: true });
-    try {
-      unlinkSync(partial);
-    } catch {}
+    if (existsSync(partial)) await removeCopyTree(partial);
   }
+}
+
+// Each isolated member's space, after the office's copy is written and
+// verified: one at a time, each one checked for free space on its own (the
+// office's copy was checked alone, before any write), and nothing of hers
+// can fail the run (member-backup.ts).
+async function copyMembers(
+  config: BackupConfig,
+  deps: BackupDeps,
+  partial: string,
+  startedAt: number,
+): Promise<{
+  files: number;
+  bytes: number;
+  newBytes: number;
+  skipped: string[];
+  linked: boolean;
+}> {
+  const out = {
+    files: 0,
+    bytes: 0,
+    newBytes: 0,
+    skipped: [] as string[],
+    linked: false,
+  };
+  let sources: MemberBackupSource[];
+  try {
+    sources = memberSources?.list() ?? [];
+  } catch (err) {
+    console.error("[backup] the isolated members could not be listed:", err);
+    return out;
+  }
+  if (sources.length === 0) return out;
+  const copies = listVerifiedBackups(config)
+    .filter((b) => b.kind === "folder")
+    .reverse()
+    .map((b) => ({ name: b.file, path: b.path }));
+  const newest = copies[0]?.name;
+  for (const source of sources) {
+    let previous: PreviousMemberTree | null = null;
+    let result: MemberCopyResult;
+    try {
+      previous = findPreviousMemberTree(copies, source.userId);
+      result = await copyMemberSpace(source, {
+        partial,
+        startedAt,
+        previous,
+        fits: (bytes, folders, entries) =>
+          deps.availableBytes(config.backupDir) >=
+          bytes +
+            folders * FOLDER_BYTES +
+            entries * MANIFEST_BYTES_PER_ENTRY +
+            Math.max(config.minHeadroomBytes, bytes / 4),
+        checkSpace: () => {
+          const available = deps.availableBytes(config.backupDir);
+          if (available < config.minHeadroomBytes)
+            throw new Error(
+              `free space ran out during a member's copy: ${available} bytes available`,
+            );
+        },
+        ...(deps.link ? { link: deps.link } : {}),
+        now: () => deps.now(),
+      });
+    } catch (err) {
+      // copyMemberSpace answers for everything of theirs; this is a fault of
+      // the office's own, and it fails their part only.
+      console.error(`[backup] ${source.userId}: agent space not copied:`, err);
+      result = {
+        userId: source.userId,
+        state: "skipped",
+        files: 0,
+        bytes: 0,
+        newBytes: 0,
+      };
+    }
+    out.files += result.files;
+    out.bytes += result.bytes;
+    out.newBytes += result.newBytes;
+    if (result.state !== "copied") out.skipped.push(source.userId);
+    // Her files link to the newest copy only when her tree came from it.
+    if (previous?.copyName === newest && result.files > 0) out.linked = true;
+  }
+  return out;
 }
 
 let preTick: (() => Promise<void>) | null = null;
@@ -982,7 +1524,7 @@ async function tick() {
   running = true;
   try {
     // Before the folder is prepared, so a folder problem does not stop it,
-    // and before the archive, so the archive holds its result.
+    // and before the copy, so the copy holds its result.
     if (preTick) {
       try {
         await preTick();
@@ -994,19 +1536,25 @@ async function tick() {
     const config = currentBackupConfig();
     if (!preparedDirs.has(config.backupDir)) {
       lastAttemptAt = Date.now();
-      prepareBackupDirectory(config.backupDir);
+      await prepareBackupDirectory(config.backupDir);
       preparedDirs.add(config.backupDir);
       lastAttemptError = null;
     }
-    // On the first run after this feature ships, certify a legacy archive
-    // before deciding it is due. Otherwise an upgrade would read the newest
-    // archive once to verify it and immediately write a duplicate.
+    // Certify an unmarked tar.gz before deciding a backup is due, so an
+    // archive left by an older release counts for the schedule.
     await certifyUnmarkedArchives(config, DEFAULT_DEPS);
     if (!backupDue(config, Date.now())) return;
     lastAttemptAt = Date.now();
     const file = await runBackup(config);
     lastAttemptError = null;
-    console.log(`[backup] wrote and verified ${file}`);
+    // A copy without a member's agent space of this run is partial.
+    const skipped =
+      readCopyMarker(config.backupDir, file)?.membersSkipped ?? [];
+    if (skipped.length > 0)
+      console.warn(
+        `[backup] wrote and verified ${file}, partial: the agent space of ${skipped.length} member(s) was not copied in this run (${skipped.join(", ")})`,
+      );
+    else console.log(`[backup] wrote and verified ${file}`);
   } catch (err) {
     lastAttemptError = errMessage(err);
     console.error("[backup] failed; existing verified backups were kept:", err);
@@ -1028,8 +1576,8 @@ export async function tickOnceForTest(): Promise<void> {
 }
 
 export function startBackupScheduler() {
-  // A low-space refusal happens before tar reads the state root. Retrying it
-  // hourly is therefore a cheap statfs check, not an hourly full archive.
+  // A low-space refusal happens before anything is written. Retrying it
+  // hourly costs one metadata walk of the state root, not a copy.
   schedulerStarted = true;
   void tick();
   setInterval(() => void tick(), CHECK_INTERVAL_MS);

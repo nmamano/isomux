@@ -5,16 +5,22 @@
 // A member's message starts each work turn and parks it until the test
 // completes it; the fake session answers a brief prompt as the test says.
 
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync } from "fs";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "bun:test";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
-import { removeStateDir } from "./temp-state.ts";
+import { resetStateRoot } from "./temp-state.ts";
 import { createAgentManager } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { translatorForLanguage } from "../i18n.ts";
 import { FakeBackend, type FakeSession } from "./fake-backend.ts";
-import { createMember, getUserByName } from "../users.ts";
+import { createMember } from "../users.ts";
 import {
   AUTO_HANDOFF_FRESH_NOTICE,
   handoffBriefPrompt,
@@ -37,10 +43,7 @@ import type {
   RoomWire,
 } from "../../shared/types.ts";
 
-beforeEach(() => {
-  removeStateDir(STATE_ROOT);
-  mkdirSync(STATE_ROOT, { recursive: true });
-});
+beforeEach(() => resetStateRoot(STATE_ROOT));
 
 const activeFakes: FakeBackend[] = [];
 afterEach(() => {
@@ -264,11 +267,8 @@ describe("/handoff on an idle agent", () => {
       expectInOrder(first, ["[Handoff from your previous session]", BRIEF]);
       expect(first).not.toContain(AUTO_HANDOFF_FRESH_NOTICE);
       expect(texts(fresh).some(isManualBrief)).toBe(false);
-      // The manual line, not the automatic one nor a new conversation's.
+      // The manual line, not the automatic one.
       expect(systemLines(h)).toContain(handedOff);
-      expect(systemLines(h)).not.toContain(
-        en.t("systemEntries.newConversation"),
-      );
       expect(
         lineKeys(h).some((k) => k.startsWith("systemEntries.autoHandoff.")),
       ).toBe(false);
@@ -519,6 +519,40 @@ describe("/handoff refusals", () => {
     await settle();
     expect(h.fake.sessions).toHaveLength(2);
   });
+
+  // The automatic handoff's case is in auto-handoff.test.ts; this one shows
+  // the rule holds for each kind of brief turn (task 774df066).
+  it("during the brief turn, a send-now waits for the fresh session and the brief turn completes", async () => {
+    const h = makeHarness();
+    let briefSession: FakeSession | null = null;
+    h.brief.answer = (s) => {
+      briefSession = s;
+    };
+    const info = await spawn(h);
+    const old = await finishedTurn(h, info.id);
+    void h.mgr.sendMessage(info.id, "/handoff");
+    await waitUntil(() => briefSession !== null, "brief turn sent");
+    // The brief turn runs, so a send-now has a turn to stop.
+    expect(stateOf(h, info.id)).toBe("thinking");
+    await h.mgr.sendMessage(
+      info.id,
+      "NOW-DURING",
+      undefined,
+      undefined,
+      undefined,
+      { sendNow: true },
+    );
+    await settle();
+    expect(systemLines(h)).not.toContain(failedLine);
+    expect(stateOf(h, info.id)).toBe("thinking");
+    expect(queueOf(h, info.id)).toEqual(["NOW-DURING"]);
+    briefSession!.completeTurn({ text: BRIEF });
+    const fresh = await freshSession(h, info.id, old);
+    expect(texts(old).filter(isManualBrief)).toHaveLength(1);
+    expectInOrder(fresh.sent[0].text, [BRIEF, "NOW-DURING"]);
+    expect(sent(old, "NOW-DURING")).toBe(false);
+    expect(systemLines(h)).toContain(handedOff);
+  });
 });
 
 describe("/handoff failures: no switch, and the conversation continues", () => {
@@ -559,9 +593,17 @@ describe("/handoff failures: no switch, and the conversation continues", () => {
         "failure line",
       );
       expect(systemLines(h)).not.toContain(handedOff);
-      expect(systemLines(h)).not.toContain(
-        en.t("systemEntries.autoHandoff.failed"),
-      );
+      // No line of the automatic handoff: a failed /handoff is not a failed
+      // automatic attempt (no retry, no back-off).
+      expect(
+        h.logs.some((e) =>
+          (e.message ?? []).some(
+            (part) =>
+              typeof part !== "string" &&
+              part.key.startsWith("systemEntries.autoHandoff."),
+          ),
+        ),
+      ).toBe(false);
       // The message goes to the old conversation, not a fresh one.
       await waitUntil(
         () => sent(h.fake.sessionForAgent(info.id), "DURING-MSG"),
@@ -653,10 +695,7 @@ describe("/handoff failures: no switch, and the conversation continues", () => {
 });
 
 describe("/handoff: whose turn the brief turn is", () => {
-  // The user store outlives the state dir reset in a multi-file run.
   function memberId(name: string): string {
-    const known = getUserByName(name);
-    if (known) return known.id;
     const created = createMember(name, { role: "member" });
     if (!created.ok) throw new Error(created.error);
     return created.user.id;
@@ -695,3 +734,7 @@ describe("/handoff: whose turn the brief turn is", () => {
     expect(during).toEqual([morgan]);
   });
 });
+
+// Later files in the same bun process: none of this file's members or their
+// files on disk (task 3a93528c).
+afterAll(() => resetStateRoot(STATE_ROOT));

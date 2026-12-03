@@ -6,6 +6,7 @@
 // ui/App.ask-mcp-sign-in.dom.test.tsx.
 import { afterAll, afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { dataChips } from "../test-support/data-values.ts";
 
 setUpDomTestFile();
 
@@ -13,7 +14,8 @@ const { act, render, fireEvent, waitFor } =
   await import("@testing-library/react");
 const { useEffect } = await import("react");
 const { StoreProvider, useDispatch } = await import("../store.tsx");
-const { setApiShim } = await import("../api.ts");
+const { ApiError, setApiShim } = await import("../api.ts");
+const { oauthSecretNames } = await import("../../shared/mcp-servers.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { OfficeLinkOpener } = await import("../office-link.tsx");
@@ -301,6 +303,35 @@ it("signs in to an MCP server from the card with the ask's id, for the scope the
   view.unmount();
 });
 
+// AGENTS.md "UI rules" (task ea76bd44): a refused sign-in names the secret
+// in its way as Data, with the look it has on the Integrations page.
+it("names the secret in the way of a refused MCP sign-in as data", async () => {
+  setApiShim(async (method) => {
+    if (method !== "GET")
+      throw new ApiError(502, "sign_in_failed", "x", {
+        reason: "secret_exists",
+      });
+    return undefined;
+  });
+  const { view, card } = await mount([
+    stepAsk(
+      "0000bb04",
+      { kind: "mcp-sign-in", name: "mail", scope: "office" },
+      "/integrations/mcp",
+    ),
+  ]);
+  await act(async () =>
+    fireEvent.click(
+      card("0000bb04").querySelector(
+        '[data-ask-step="mcp-sign-in"] [data-ask-mcp-sign-in]',
+      )!,
+    ),
+  );
+  const alert = card("0000bb04").querySelector('[role="alert"]')!;
+  expect(dataChips(alert)).toEqual([oauthSecretNames("mail").refreshToken]);
+  view.unmount();
+});
+
 it("links the room the step names, not the asking agent's room", async () => {
   const { view, inStep } = await mount([
     stepAsk(
@@ -369,6 +400,10 @@ it("draws no control on another member's ask for a step on that member's own acc
     expect(card(id).querySelector('[data-testid="browser-pair"]')).toBeNull();
     expect(card(id).querySelector('[data-testid="browser-name"]')).toBeNull();
     expect(card(id).querySelector("[data-ask-office-link]")).toBeNull();
+    // The step names its member as data (task 7075171e).
+    expect(dataChips(card(id).querySelector("[data-ask-step-others]"))).toEqual(
+      ["Casey"],
+    );
   }
   // Nothing read the viewer's own browser for Casey's pairing.
   expect(reads).not.toContain("/api/me/browser");

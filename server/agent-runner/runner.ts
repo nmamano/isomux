@@ -5,12 +5,26 @@
 // user's identity and environment. It never runs a shell of its own.
 //
 //   bun server/agent-runner/runner.ts --socket <path> --server-uid <uid>
+//     [--socket-mode <octal>]
+//
+// A member runner runs from its bundle (member-main.ts), which passes the
+// bundle's path and hash.
 
 import { spawn, type ChildProcess } from "child_process";
-import { chmodSync, existsSync, lstatSync, unlinkSync } from "fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { chmodSync, constants, existsSync, lstatSync, unlinkSync } from "fs";
+import {
+  access,
+  chmod,
+  mkdir,
+  open as openFile,
+  realpath,
+  rename,
+  rm,
+  stat as statFile,
+  writeFile,
+} from "fs/promises";
 import { homedir, userInfo } from "os";
-import { join } from "path";
+import { isAbsolute, join } from "path";
 import type { Readable } from "stream";
 import {
   isolatedArgv,
@@ -23,6 +37,11 @@ import {
   socketFileDescriptor,
 } from "../unix-socket-server.ts";
 import {
+  prepareResume,
+  type SessionFilesPrepare,
+} from "../engine-session-store.ts";
+import { writeFileAtomic } from "./atomic-write.ts";
+import {
   createFrameDecoder,
   encodeData,
   encodeJson,
@@ -30,6 +49,7 @@ import {
   FRAME_STDERR,
   FRAME_STDIN,
   FRAME_STDOUT,
+  RUNNER_READ_MAX,
   type ClientControl,
   type Frame,
   type FsRequest,
@@ -37,20 +57,70 @@ import {
   type RunnerRequest,
 } from "./frames.ts";
 
+// The prepare of a spawn (server/engine-session-store.ts): absolute paths;
+// entries relative, with no "..".
+function isSessionFilesPrepare(value: unknown): value is SessionFilesPrepare {
+  const p = value as Partial<SessionFilesPrepare> | null;
+  return (
+    typeof p === "object" &&
+    p !== null &&
+    typeof p.root === "string" &&
+    isAbsolute(p.root) &&
+    (p.store === null ||
+      (typeof p.store === "string" && isAbsolute(p.store))) &&
+    Array.isArray(p.entries) &&
+    p.entries.every(
+      (entry) =>
+        typeof entry === "string" &&
+        entry !== "" &&
+        !isAbsolute(entry) &&
+        !entry.split("/").includes(".."),
+    )
+  );
+}
+
 // The fixed entries. Each one reads one JSON value on stdin and writes one on
 // stdout.
 export const ENTRY_NAMES = new Set([
+  "attachment-copy",
+  "backup-files",
+  "backup-list",
   "diff",
   "bun-path",
   "diagnose",
   "codex-hook-config",
   "codex-trust-hash",
   "empty-folder",
+  "files-in",
+  "files-place",
+  "files-undo",
+  "files-done",
+  "files-out",
+  "files-remove",
+  "file-read",
+  "file-write",
+  "home-files",
+  "home-list",
+  "claude-cwd-move",
+  "engine-session-keep",
+  "engine-session-prepare",
   "folder-files",
   "opencode-inspect",
+  "project-skills",
+  "project-skill",
   "session-move",
+  "skill-catalog",
+  "skill-folder",
+  "tree-in",
+  "tree-place",
+  "url-probe",
+  "user-skills",
+  "user-skill",
 ]);
 const ENTRY_DIR = join(import.meta.dir, "entries");
+
+export { RUNNER_READ_MAX };
+let readMax = RUNNER_READ_MAX;
 
 // After the server's connection closes, the process group gets SIGTERM, and
 // SIGKILL if it is still there after this delay.
@@ -61,8 +131,20 @@ const HIGH_WATER_BYTES = 4 * 1024 * 1024;
 export interface RunnerOptions {
   socketPath: string;
   serverUid: number;
+  // Default 0660: the server user reaches the split runner through its
+  // group. A member runner uses 0666 in its 0711 directory; the peer check
+  // refuses every uid but the server's.
+  socketMode?: number;
+  // The runner's bundle (member-main.ts): entries start as
+  // [bun, bundle, "entry", name], and info reports bundleHash. Absent: the
+  // .ts entries of the code tree.
+  bundle?: { path: string; hash: string };
   readPeerUid?: (fd: number) => number | null;
   killGraceMs?: number;
+  // Tests: the readText bound in place of RUNNER_READ_MAX.
+  readMax?: number;
+  // Called after an "exit" op has closed the listener; default exits 0.
+  onExit?: () => void;
 }
 
 interface Connection {
@@ -162,6 +244,8 @@ function startChild(
     env: Record<string, string | undefined>;
     stderr: "pipe" | "ignore";
     input?: Buffer;
+    // Keep stdin open after the input: the client's stdin frames follow.
+    stream?: boolean;
     isolate?: boolean;
   },
 ): void {
@@ -187,6 +271,9 @@ function startChild(
   }
   socket.data.child = child;
   socket.data.group = child.pid ?? null;
+  // Before any stdin frame can reach the pipe.
+  if (options.stream && options.input !== undefined)
+    child.stdin?.write(options.input);
   socket.data.isolated = isolate;
   // bwrap's JSON status: without an exit-code line, an outer bwrap that
   // exited on its own failed its setup and never ran the command.
@@ -200,7 +287,8 @@ function startChild(
   });
   child.once("spawn", () => {
     send(socket, [encodeJson({ type: "spawned", pid: child.pid! })]);
-    if (options.input !== undefined) child.stdin?.end(options.input);
+    if (options.input !== undefined && !options.stream)
+      child.stdin?.end(options.input);
   });
   child.stdin?.on("error", () => {});
   const forward = (stream: NodeJS.ReadableStream | null, type: number) => {
@@ -234,6 +322,45 @@ function validMode(mode: unknown): mode is number {
   );
 }
 
+function tooBig(path: string, max: number): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${path} is larger than ${max} bytes`), {
+    code: "EFBIG",
+  });
+}
+
+// At most max bytes, read from the fd: the file can grow after the fstat,
+// so one byte more than the bound is read and refused. The open does not
+// block on a FIFO. regular: refuse what is not a regular file (readBytes).
+async function readBounded(
+  path: string,
+  max: number,
+  regular: boolean,
+): Promise<Buffer> {
+  const file = await openFile(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stats = await file.stat();
+    if (regular && !stats.isFile())
+      throw Object.assign(new Error(`${path} is not a regular file`), {
+        code: "EINVAL",
+      });
+    if (stats.size > max) throw tooBig(path, max);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(1024 * 1024, max + 1 - total);
+      const buffer = Buffer.alloc(want);
+      const { bytesRead } = await file.read(buffer, 0, want, null);
+      if (bytesRead === 0) break;
+      chunks.push(buffer.subarray(0, bytesRead));
+      total += bytesRead;
+      if (total > max) throw tooBig(path, max);
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    await file.close();
+  }
+}
+
 async function runFs(
   socket: RunnerSocket,
   request: FsRequest,
@@ -242,26 +369,95 @@ async function runFs(
   try {
     switch (request.call) {
       case "readText":
-        send(socket, encodeData(FRAME_STDOUT, await readFile(request.path)));
+        send(
+          socket,
+          encodeData(
+            FRAME_STDOUT,
+            await readBounded(request.path, readMax, false),
+          ),
+        );
         finish(socket, { type: "fs" });
         return;
-      case "writeText":
-        await writeFile(request.path, data ?? Buffer.alloc(0), {
-          mode: request.mode,
-          flag: request.exclusive ? "wx" : "w",
+      case "readBytes":
+        send(
+          socket,
+          encodeData(
+            FRAME_STDOUT,
+            await readBounded(
+              request.path,
+              Math.min(request.max, readMax),
+              true,
+            ),
+          ),
+        );
+        finish(socket, { type: "fs" });
+        return;
+      case "stat": {
+        const stats = await statFile(request.path);
+        finish(socket, {
+          type: "fs",
+          stat: {
+            type: stats.isFile()
+              ? "file"
+              : stats.isDirectory()
+                ? "dir"
+                : "other",
+            size: stats.size,
+            mtimeMs: stats.mtimeMs,
+            ino: stats.ino,
+          },
         });
+        return;
+      }
+      case "writeText":
+        if (request.atomic === true && request.exclusive !== true)
+          await writeFileAtomic(
+            request.path,
+            data ?? Buffer.alloc(0),
+            request.mode,
+          );
+        else
+          await writeFile(request.path, data ?? Buffer.alloc(0), {
+            mode: request.mode,
+            flag: request.exclusive ? "wx" : "w",
+          });
         break;
       case "mkdir":
         await mkdir(request.path, { recursive: true, mode: request.mode });
         break;
       case "rm":
-        await rm(request.path, { force: true });
+        await rm(request.path, {
+          force: true,
+          recursive: request.recursive === true,
+        });
         break;
       case "exists":
         finish(socket, { type: "fs", value: existsSync(request.path) });
         return;
       case "chmod":
         await chmod(request.path, request.mode);
+        break;
+      case "rename":
+        // Never onto an existing entry: a rename replaces an empty folder
+        // or a file without a word.
+        try {
+          lstatSync(request.to);
+          throw Object.assign(new Error(`${request.to} exists`), {
+            code: "EEXIST",
+          });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        await rename(request.path, request.to);
+        break;
+      case "enter":
+        await access(request.path, constants.X_OK);
+        break;
+      case "realpath":
+        send(
+          socket,
+          encodeData(FRAME_STDOUT, Buffer.from(await realpath(request.path))),
+        );
         break;
     }
     finish(socket, { type: "fs" });
@@ -279,10 +475,30 @@ function handleFs(socket: RunnerSocket, request: FsRequest): void {
   if (
     typeof request.path !== "string" ||
     !request.path.startsWith("/") ||
-    !["readText", "writeText", "mkdir", "rm", "exists", "chmod"].includes(
-      request.call,
-    ) ||
-    (needsMode && !validMode((request as { mode?: unknown }).mode))
+    ![
+      "readText",
+      "readBytes",
+      "stat",
+      "writeText",
+      "mkdir",
+      "rm",
+      "exists",
+      "chmod",
+      "enter",
+      "realpath",
+      "rename",
+    ].includes(request.call) ||
+    (request.call === "rename" &&
+      (typeof request.to !== "string" ||
+        !request.to.startsWith("/") ||
+        request.to.split("/").includes("..") ||
+        request.path.split("/").includes(".."))) ||
+    (needsMode && !validMode((request as { mode?: unknown }).mode)) ||
+    (request.call === "readBytes" &&
+      !(Number.isSafeInteger(request.max) && request.max >= 0)) ||
+    (request.call === "rm" &&
+      request.recursive !== undefined &&
+      typeof request.recursive !== "boolean")
   ) {
     fail(socket, "bad_request", "fs needs a call, an absolute path and a mode");
     return;
@@ -294,7 +510,20 @@ function handleFs(socket: RunnerSocket, request: FsRequest): void {
   void runFs(socket, request);
 }
 
-function handleRequest(socket: RunnerSocket, request: RunnerRequest): void {
+function handleRequest(
+  socket: RunnerSocket,
+  request: RunnerRequest,
+  options: RunnerOptions,
+  exit: () => void,
+): void {
+  if (request.op === "exit") {
+    send(socket, [encodeJson({ type: "exiting" })]);
+    socket.data.ended = true;
+    socket.data.drainWaiters.push(() => socket.end());
+    flush(socket);
+    exit();
+    return;
+  }
   if (request.op === "info") {
     const user = userInfo();
     finish(socket, {
@@ -308,11 +537,12 @@ function handleRequest(socket: RunnerSocket, request: RunnerRequest): void {
           (entry): entry is [string, string] => typeof entry[1] === "string",
         ),
       ),
+      bundleHash: options.bundle?.hash ?? null,
     });
     return;
   }
   if (request.op === "spawn") {
-    const { argv, cwd, env, fullEnv, stderr, isolate } = request;
+    const { argv, cwd, env, fullEnv, stderr, isolate, prepare } = request;
     if (
       !Array.isArray(argv) ||
       argv.length === 0 ||
@@ -321,11 +551,15 @@ function handleRequest(socket: RunnerSocket, request: RunnerRequest): void {
       (cwd !== undefined && typeof cwd !== "string") ||
       (env !== undefined && !isStringRecord(env)) ||
       (fullEnv !== undefined && !isStringRecord(fullEnv)) ||
-      (isolate !== undefined && typeof isolate !== "boolean")
+      (isolate !== undefined && typeof isolate !== "boolean") ||
+      (prepare !== undefined && !isSessionFilesPrepare(prepare))
     ) {
       fail(socket, "bad_request", "spawn needs argv, and string cwd and env");
       return;
     }
+    // A resumed engine session: its files back from the store and touched,
+    // as this runner's user, before the engine starts.
+    if (prepare) prepareResume(prepare);
     startChild(socket, argv, {
       cwd,
       env: fullEnv ?? { ...process.env, ...env },
@@ -343,21 +577,36 @@ function handleRequest(socket: RunnerSocket, request: RunnerRequest): void {
       fail(socket, "unknown_entry", "no such entry");
       return;
     }
+    const bundle = options.bundle;
     startChild(
       socket,
-      [process.execPath, join(ENTRY_DIR, `${request.name}.ts`)],
-      {
-        env: process.env,
-        stderr: "pipe",
-        input: Buffer.from(JSON.stringify(request.input ?? null)),
-      },
+      bundle
+        ? [process.execPath, bundle.path, "entry", request.name]
+        : [process.execPath, join(ENTRY_DIR, `${request.name}.ts`)],
+      request.stream === true
+        ? {
+            env: process.env,
+            stderr: "pipe",
+            input: Buffer.from(`${JSON.stringify(request.input ?? null)}\n`),
+            stream: true,
+          }
+        : {
+            env: process.env,
+            stderr: "pipe",
+            input: Buffer.from(JSON.stringify(request.input ?? null)),
+          },
     );
     return;
   }
   fail(socket, "bad_request", "unknown operation");
 }
 
-function handleFrame(socket: RunnerSocket, frame: Frame): void {
+function handleFrame(
+  socket: RunnerSocket,
+  frame: Frame,
+  options: RunnerOptions,
+  exit: () => void,
+): void {
   const data = socket.data;
   if (!data.started) {
     data.started = true;
@@ -372,7 +621,7 @@ function handleFrame(socket: RunnerSocket, frame: Frame): void {
       fail(socket, "bad_request", "the request is not JSON");
       return;
     }
-    handleRequest(socket, request);
+    handleRequest(socket, request, options, exit);
     return;
   }
   const pendingWrite = data.pendingWrite;
@@ -477,6 +726,19 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
   const readPeerUid =
     options.readPeerUid ?? ((fd) => readPeerCredentials(fd)?.uid ?? null);
   const graceMs = options.killGraceMs ?? KILL_GRACE_MS;
+  readMax = options.readMax ?? RUNNER_READ_MAX;
+  const open = new Set<RunnerSocket>();
+  let exiting = false;
+  // Stop accepting, end every process group this runner started (SIGTERM,
+  // SIGKILL after the grace), then exit: no process of the old runtime
+  // outlives it. The "exiting" answer still drains on its connection.
+  const exit = () => {
+    if (exiting) return;
+    exiting = true;
+    listener.stop(false);
+    for (const socket of open) stopGroup(socket.data, graceMs);
+    setTimeout(options.onExit ?? (() => process.exit(0)), graceMs + 100);
+  };
   if (existsSync(options.socketPath)) {
     if (!lstatSync(options.socketPath).isSocket())
       throw new Error(`${options.socketPath} exists and is not a socket`);
@@ -503,6 +765,7 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
           groupStopped: false,
           pendingWrite: null,
         };
+        open.add(socket);
         const fd = socketFileDescriptor(socket);
         const uid = fd === null ? null : readPeerUid(fd);
         if (uid !== options.serverUid) {
@@ -523,16 +786,18 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
           socket.terminate();
           return;
         }
-        for (const frame of frames) handleFrame(socket, frame);
+        for (const frame of frames) handleFrame(socket, frame, options, exit);
       },
       drain(socket) {
         flush(socket);
       },
       close(socket) {
+        open.delete(socket);
         socket.data.ended = true;
         stopGroup(socket.data, graceMs);
       },
       error(socket) {
+        open.delete(socket);
         socket.data.ended = true;
         stopGroup(socket.data, graceMs);
       },
@@ -540,11 +805,11 @@ export function startRunner(options: RunnerOptions): { stop(): void } {
   });
   // Group access lets the server user connect; the peer check refuses every
   // other uid in that group.
-  chmodSync(options.socketPath, 0o660);
+  chmodSync(options.socketPath, options.socketMode ?? 0o660);
   return { stop: () => listener.stop(true) };
 }
 
-function parseArgs(argv: string[]): RunnerOptions {
+export function parseRunnerArgs(argv: string[]): RunnerOptions {
   const value = (flag: string): string => {
     const at = argv.indexOf(flag);
     const found = at >= 0 ? argv[at + 1] : undefined;
@@ -553,11 +818,24 @@ function parseArgs(argv: string[]): RunnerOptions {
   };
   const uidText = value("--server-uid");
   if (!/^\d+$/.test(uidText)) throw new Error("--server-uid must be a uid");
-  return { socketPath: value("--socket"), serverUid: Number(uidText) };
+  const options: RunnerOptions = {
+    socketPath: value("--socket"),
+    serverUid: Number(uidText),
+  };
+  if (argv.includes("--socket-mode")) {
+    const modeText = value("--socket-mode");
+    if (!/^0?[0-7]{3}$/.test(modeText))
+      throw new Error("--socket-mode must be an octal mode");
+    options.socketMode = parseInt(modeText, 8);
+  }
+  return options;
 }
 
-if (import.meta.main) {
-  const options = parseArgs(process.argv.slice(2));
+export function runnerMain(
+  argv: string[],
+  bundle?: { path: string; hash: string },
+): void {
+  const options = { ...parseRunnerArgs(argv), bundle };
   if (options.serverUid === process.getuid?.()) {
     console.error(
       "[agent-runner] the server uid is this process's own uid; refusing to start.",
@@ -567,3 +845,5 @@ if (import.meta.main) {
   startRunner(options);
   console.log(`[agent-runner] listening on ${options.socketPath}`);
 }
+
+if (import.meta.main) runnerMain(process.argv.slice(2));

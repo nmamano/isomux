@@ -9,6 +9,7 @@ const { StateCtx, DispatchCtx, initialState, reducer } =
 const browser = await import("../reload-browser.ts");
 const { UpdateOverlay } = await import("./UpdateOverlay.tsx");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { REPO_URL } = await import("../repo.ts");
 const { initialUpdateWatch, watchOnClicked, watchOnStatus } =
   await import("../update-watch.ts");
 
@@ -170,6 +171,176 @@ describe("update screen", () => {
     expect(
       view.queryByRole("button", { name: t("update.screen.reload") }),
     ).toBeNull();
+  });
+});
+
+// The failed screen shows an owner the updater's step and message, and copies
+// them as a plain-text report, so nobody needs a shell to learn why an update
+// stopped (task 0cee48c9).
+describe("failed update details", () => {
+  const MESSAGE =
+    "checkout is dirty: /opt/isomux (changed: a.txt) - refusing to update over local changes";
+  const failedP = (over: Partial<Progress> = {}): Progress => ({
+    attempt: A1,
+    phase: "validate",
+    result: "failed",
+    target: NEW,
+    message: MESSAGE,
+    ...over,
+  });
+  // Clicks the copy button; returns what it put on the clipboard.
+  async function copyReport(view: ReturnType<typeof show>): Promise<string> {
+    let copied = "unset";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void (copied = text) },
+    });
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: t("common.copy") }));
+    });
+    return copied;
+  }
+  const copyButton = (view: ReturnType<typeof show>) =>
+    view.queryByRole("button", { name: t("common.copy") });
+
+  it("an owner reads the message, and copies a report with the step", async () => {
+    const view = show(watching(false), status(OLD, failedP()));
+    expect(
+      view.queryByText(t("update.screen.failed", { version: OLD })),
+    ).not.toBeNull();
+    // The message whole, in an element of its own.
+    expect(view.queryByText(MESSAGE)).not.toBeNull();
+    // The screen does not name the step (the message says why); the copied
+    // report does.
+    expect(
+      /\bvalidate\b/.test(view.getByRole("dialog").textContent ?? ""),
+    ).toBe(false);
+    const lines = (await copyReport(view)).split("\n");
+    // One fact per line: the version it runs, the target, the step, the
+    // message.
+    const lineWith = (s: string) => lines.filter((l) => l.includes(s));
+    expect(lineWith(MESSAGE)).toHaveLength(1);
+    expect(lineWith(OLD)).toHaveLength(1);
+    expect(lineWith(NEW)).toHaveLength(1);
+    expect(lineWith(OLD)[0]).not.toBe(lineWith(NEW)[0]);
+    expect(lines.filter((l) => /\bvalidate\b/.test(l))).toHaveLength(1);
+  });
+
+  it("a member sees the failure without the details", () => {
+    const view = show(watching(false), status(OLD, failedP()), "member");
+    expect(
+      view.queryByText(t("update.screen.failed", { version: OLD })),
+    ).not.toBeNull();
+    const text = view.getByRole("dialog").textContent ?? "";
+    expect(text.includes(MESSAGE)).toBe(false);
+    expect(text.includes("validate")).toBe(false);
+    expect(copyButton(view)).toBeNull();
+  });
+
+  it("with no message, the screen shows no step but the report keeps it", async () => {
+    const view = show(
+      watching(false),
+      status(OLD, failedP({ message: undefined })),
+    );
+    expect(
+      /\bvalidate\b/.test(view.getByRole("dialog").textContent ?? ""),
+    ).toBe(false);
+    expect(copyButton(view)).not.toBeNull();
+    const copied = await copyReport(view);
+    expect(copied).toMatch(/\bvalidate\b/);
+    expect(copied).toContain(NEW);
+  });
+
+  it("with no step, no details", () => {
+    // A container office: the server came back on the old version and no
+    // record names a step.
+    let w = watchOnStatus(initialUpdateWatch, status(OLD, null));
+    w = watchOnStatus(
+      w,
+      status(OLD, { attempt: null, phase: null, result: "requested" }),
+    );
+    w = watchOnStatus(w, status(OLD, null));
+    const view = show(w, status(OLD, null));
+    expect(
+      view.queryByText(t("update.screen.failed", { version: OLD })),
+    ).not.toBeNull();
+    expect(copyButton(view)).toBeNull();
+  });
+});
+
+// An owner's failed screen says where to get help: a new GitHub issue or the
+// Isomux Discord (task c3c866e8). Only where the copy button is, so the
+// owner has a report to take there.
+describe("failed update help links", () => {
+  const failedP = (over: Partial<Progress> = {}): Progress => ({
+    attempt: A1,
+    phase: "validate",
+    result: "failed",
+    target: NEW,
+    message: "checkout is dirty: /opt/isomux",
+    ...over,
+  });
+  const links = (view: ReturnType<typeof show>) =>
+    Array.from(view.container.querySelectorAll("a"));
+  // One link to the repo's issues and one to a Discord invite, each with a
+  // name, each in a new tab so the office tab stays.
+  function expectHelpLinks(view: ReturnType<typeof show>) {
+    const all = links(view);
+    const issue = all.filter((a) =>
+      (a.getAttribute("href") ?? "").startsWith(`${REPO_URL}/issues`),
+    );
+    const discord = all.filter((a) =>
+      /^https:\/\/discord\.gg\/\w+$/.test(a.getAttribute("href") ?? ""),
+    );
+    expect(issue.length).toBe(1);
+    expect(discord.length).toBe(1);
+    for (const a of [issue[0]!, discord[0]!]) {
+      expect((a.textContent ?? "").trim().length > 0).toBe(true);
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(a.getAttribute("rel") ?? "").toContain("noopener");
+    }
+  }
+
+  it("an owner gets both links with the updater's message", () => {
+    expectHelpLinks(show(watching(false), status(OLD, failedP())));
+  });
+
+  it("an owner gets both links when the updater sent no message", () => {
+    expectHelpLinks(
+      show(watching(false), status(OLD, failedP({ message: undefined }))),
+    );
+  });
+
+  it("a member gets no links", () => {
+    const view = show(watching(false), status(OLD, failedP()), "member");
+    expect(
+      view.queryByText(t("update.screen.failed", { version: OLD })),
+    ).not.toBeNull();
+    expect(links(view).length).toBe(0);
+  });
+
+  it("with no step (no report to copy), no links", () => {
+    let w = watchOnStatus(initialUpdateWatch, status(OLD, null));
+    w = watchOnStatus(
+      w,
+      status(OLD, { attempt: null, phase: null, result: "requested" }),
+    );
+    w = watchOnStatus(w, status(OLD, null));
+    const view = show(w, status(OLD, null));
+    expect(
+      view.queryByText(t("update.screen.failed", { version: OLD })),
+    ).not.toBeNull();
+    expect(links(view).length).toBe(0);
+  });
+
+  it("a running or finished update shows no links", () => {
+    const busy = show(watching(false), status(OLD, running("build")));
+    expect(busy.queryByText(t("update.screen.install"))).not.toBeNull();
+    expect(links(busy).length).toBe(0);
+    busy.unmount();
+    const done = show(watching(false), status(NEW, ok, true));
+    expect(done.queryByText(t("update.outcome.title"))).not.toBeNull();
+    expect(links(done).length).toBe(0);
   });
 });
 

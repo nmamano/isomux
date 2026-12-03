@@ -2,6 +2,8 @@
 // call (edit request, terminal command, read file, preview URL, browser,
 // diff, ask outcomes). Moved out of createAgentManager
 // (server/agent-manager.ts), which wires it.
+import { agentShare, copyToMemberShare } from "./member-share-files.ts";
+import { hostFor } from "./member-hosts.ts";
 import { readFileSync } from "fs";
 import { basename } from "path";
 import {
@@ -26,7 +28,6 @@ import {
   type CommandCheck,
   type PathRefusal,
 } from "./affordance-checks.ts";
-import { getAgentHost } from "./agent-host.ts";
 import type { ManagerDeps } from "./agent-manager.ts";
 import { loopbackPort } from "./auth.ts";
 import { CREDENTIAL_PATH_MESSAGE } from "./credential-store-paths.ts";
@@ -46,7 +47,12 @@ import {
 import type { createMessageQueue } from "./message-queue.ts";
 import { mimeTypeForFilename } from "./mime-types.ts";
 import { getFilePath, saveFile as savePersistedFile } from "./persistence.ts";
-import { capturePreview, type PreviewCaptureDeps } from "./preview-capture.ts";
+import {
+  capturePreview,
+  capturePreviewOnHost,
+  type PreviewCaptureDeps,
+} from "./preview-capture.ts";
+import { memberFolderHost } from "./agent-folder.ts";
 import { getUserById } from "./users.ts";
 import { withMemberPack } from "./identity/member-pack.ts";
 
@@ -70,6 +76,8 @@ const TERMINAL_COMMAND_ERRORS: Record<
 export type AskReadFileCopy =
   | { ok: true; attachment: Attachment }
   | { ok: false; kind: "io_error"; path: string; message: string }
+  // An isolated member's file that grew past the cap after its probe.
+  | { ok: false; kind: "too_large"; path: string; size: number }
   | { ok: false; kind: "save_failed"; path: string };
 
 export interface AgentAffordancesDeps {
@@ -89,6 +97,8 @@ export interface AgentAffordancesDeps {
   enqueueMessage: ReturnType<typeof createMessageQueue>["enqueueMessage"];
   // The manager's browser action, with its default when none is paired.
   runBrowserAction: NonNullable<ManagerDeps["runBrowserAction"]>;
+  // Defaults to "no computer" (tests that build affordances without it).
+  runComputerAction?: ManagerDeps["runComputerAction"];
 }
 
 export function createAgentAffordances(deps: AgentAffordancesDeps) {
@@ -99,6 +109,15 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     enqueueMessage,
     runBrowserAction,
   } = deps;
+  const runComputerAction: NonNullable<ManagerDeps["runComputerAction"]> =
+    deps.runComputerAction ??
+    (() =>
+      Promise.resolve({
+        ok: false,
+        status: 409,
+        code: "no_computer",
+        error: "Computer use is not available in this office.",
+      }));
 
   // The remote MCP servers a member's agents get (server/mcp-servers.ts).
   // Never throws: a problem leaves servers out.
@@ -215,14 +234,20 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
   // live event also asks each client that has this chat on screen to open the
   // file once (task 043bf145); the server never opens a panel itself. The
   // probe makes a typo'd path a system message instead of a dead card.
-  function emitAgentEditRequest(
+  async function emitAgentEditRequest(
     agentId: string,
     rawPath: string,
     opts?: { open?: boolean },
-  ): { ok: true } | { ok: false; status: number; error: string } {
+  ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     const managed = agents.get(agentId);
     if (!managed) return { ok: false, status: 404, error: "agent not found" };
-    const probe = probeEditFile(rawPath, managed.info.cwd);
+    const probe = await probeEditFile(
+      rawPath,
+      managed.info.cwd,
+      hostFor(managed.info.userId),
+    );
+    if (!agents.has(agentId))
+      return { ok: false, status: 404, error: "agent not found" };
     if (!probe.ok) {
       if (probe.kind === "bad_path")
         return { ok: false, status: 400, error: "missing or empty path" };
@@ -333,6 +358,19 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     emitAgentAskOutcome(agentId, line, { askRun: askId }, memberUserId, notice);
   }
 
+  // The end of a member's Run of a refused command (task 0faacc4e): the
+  // system entry with the run in `metadata`, and `notice` to the agent from
+  // the member who ran it.
+  function emitAgentDeniedCommandRun(
+    agentId: string,
+    line: LogMessage,
+    metadata: Record<string, unknown>,
+    memberUserId: string,
+    notice: string,
+  ): void {
+    emitAgentAskOutcome(agentId, line, metadata, memberUserId, notice);
+  }
+
   // An ask's outcome the agent did not see happen: a system line in its
   // chat (with `metadata`), and the same line to the agent as an office
   // notice from `member`, whose turn and usage cap it is.
@@ -366,15 +404,29 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
   // (hash-deduped via saveFile). The read-file chip and an ask's read file
   // both show this copy, so the member sees the bytes of the moment the agent
   // sent it. Null when the agent is gone.
-  function copyAskReadFile(
+  // An office agent's file is read with this process's fs, as before; an
+  // isolated member's through their host, at most MAX_READ_FILE_BYTES.
+  async function copyAskReadFile(
     agentId: string,
     absPath: string,
-  ): AskReadFileCopy | null {
-    if (!agents.has(agentId)) return null;
+  ): Promise<AskReadFileCopy | null> {
+    const managed = agents.get(agentId);
+    if (!managed) return null;
+    const host = hostFor(managed.info.userId);
     let data: Buffer;
     try {
-      data = readFileSync(absPath);
+      data =
+        host.kind === "local"
+          ? readFileSync(absPath)
+          : await host.fs.readBytes(absPath, MAX_READ_FILE_BYTES);
     } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "EFBIG")
+        return {
+          ok: false,
+          kind: "too_large",
+          path: absPath,
+          size: MAX_READ_FILE_BYTES + 1,
+        };
       return {
         ok: false,
         kind: "io_error",
@@ -382,6 +434,7 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
         message: errMessage(err),
       };
     }
+    if (!agents.has(agentId)) return null;
     const originalName = basename(absPath);
     const mediaType = mimeTypeForFilename(originalName);
     const attachment = savePersistedFile(
@@ -401,15 +454,21 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
   // Claude SDK's tool_result image extraction would surface it. Mirrors
   // emitAgentEditRequest's error-surface pattern: path/size/io failures become
   // system messages, not HTTP errors.
-  function emitAgentReadFile(
+  async function emitAgentReadFile(
     agentId: string,
     rawPath: string,
-  ):
-    | { ok: true }
-    | { ok: false; status: number; code?: string; error: string } {
+  ): Promise<
+    { ok: true } | { ok: false; status: number; code?: string; error: string }
+  > {
     const managed = agents.get(agentId);
     if (!managed) return { ok: false, status: 404, error: "agent not found" };
-    const probe = probeReadFile(rawPath, managed.info.cwd);
+    const probe = await probeReadFile(
+      rawPath,
+      managed.info.cwd,
+      hostFor(managed.info.userId),
+    );
+    if (!agents.has(agentId))
+      return { ok: false, status: 404, error: "agent not found" };
     if (!probe.ok) {
       if (probe.kind === "bad_path")
         return { ok: false, status: 400, error: "missing or empty path" };
@@ -423,7 +482,7 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
       addLogEntry(agentId, "system", pathRefusalText(probe, "read"));
       return { ok: true };
     }
-    const copied = copyAskReadFile(agentId, probe.path);
+    const copied = await copyAskReadFile(agentId, probe.path);
     if (!copied) return { ok: false, status: 404, error: "agent not found" };
     if (!copied.ok) {
       addLogEntry(
@@ -456,8 +515,23 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     filename: string,
   ): { att: Attachment; path: string } | null {
     const att = savePersistedFile(agentId, png, "image/png", filename);
-    const path = att ? getFilePath(agentId, att.filename) : null;
-    return att && path ? { att, path } : null;
+    const stored = att ? getFilePath(agentId, att.filename) : null;
+    if (!att || !stored) return null;
+    // A member's agent cannot read LOGS_DIR: it gets the copy in their share,
+    // under the same name, or the save fails (member-share-files.ts).
+    const share = agentShare(agentId);
+    if (!share) return { att, path: stored };
+    try {
+      return {
+        att,
+        path: copyToMemberShare(share, agentId, att.filename, stored),
+      };
+    } catch (error) {
+      console.error(
+        `[preview] ${agentId}: cannot copy ${att.filename} to the member's share: ${(error as Error).message}`,
+      );
+      return null;
+    }
   }
 
   // Screenshot a URL (headless Chrome CLI via preview-capture.ts)
@@ -484,7 +558,12 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
         code: "not_found",
         error: "agent not found",
       };
-    const result = await capturePreview(body, { appGrant });
+    // An isolated member's agent captures as the member, through the host
+    // of its manager; every other agent as the office user.
+    const memberHost = memberFolderHost(managed.info.userId);
+    const result = memberHost
+      ? await capturePreviewOnHost(body, memberHost, { appGrant })
+      : await capturePreview(body, { appGrant });
     if (!result.ok) return result;
     const saved = saveScreenshot(agentId, result.png, result.filename);
     if (!saved) return SAVE_FAILED;
@@ -553,6 +632,51 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     return payload;
   }
 
+  // Use an app on the manager's paired computer (server/computer-service.ts)
+  // for POST /api/agents/:id/computer. Like the browser action it answers
+  // with data; a screenshot becomes a `file-view` card and the response
+  // names the saved file. The office picks the file name.
+  async function runAgentComputerAction(
+    agentId: string,
+    body: unknown,
+  ): Promise<
+    | ({ ok: true; path?: string } & Record<string, unknown>)
+    | { ok: false; status: number; code: string; error: string }
+  > {
+    const managed = agents.get(agentId);
+    if (!managed)
+      return {
+        ok: false,
+        status: 404,
+        code: "not_found",
+        error: "agent not found",
+      };
+    const member = managed.info.userId;
+    if (!member)
+      return {
+        ok: false,
+        status: 409,
+        code: "no_computer",
+        error: "This agent has no manager, so it has no computer to use.",
+      };
+    const result = await runComputerAction(
+      member,
+      { id: agentId, name: managed.info.name },
+      body,
+    );
+    if (!result.ok) return result;
+    const { png, ...payload } = result;
+    if (!png) return payload;
+    const filename = `computer-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    const saved = saveScreenshot(agentId, Buffer.from(png), filename);
+    if (!saved) return SAVE_FAILED;
+    // No caption: like a read-file card, the card shows the file.
+    addLogEntry(agentId, "file-view", saved.att.filename, undefined, [
+      saved.att,
+    ]);
+    return { ...payload, path: saved.path };
+  }
+
   // Run the same diff machinery as /isomux-diff and emit the result into the
   // agent's chat stream. Used by POST /api/agents/:id/diff so an agent can show
   // the member a styled diff card without the member invoking the slash command.
@@ -563,7 +687,7 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
   ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     const managed = agents.get(agentId);
     if (!managed) return { ok: false, status: 404, error: "agent not found" };
-    const result = await getAgentHost().isomuxDiff({
+    const result = await hostFor(managed.info.userId).isomuxDiff({
       dir,
       agentCwd: managed.info.cwd,
       commit,
@@ -631,11 +755,13 @@ export function createAgentAffordances(deps: AgentAffordancesDeps) {
     emitAgentSecretRequestSettled,
     emitAgentSudoRequestReport,
     emitAgentAskRunReport,
+    emitAgentDeniedCommandRun,
     emitAgentStepAskDone,
     copyAskReadFile,
     emitAgentReadFile,
     emitAgentPreviewUrl,
     runAgentBrowserAction,
+    runAgentComputerAction,
     emitAgentDiff,
   };
 }

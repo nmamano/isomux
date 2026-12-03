@@ -10,7 +10,10 @@ import {
   STATE_LABEL_KEYS,
   escalationColor,
   formatElapsed,
+  stateLabelKey,
 } from "./ActivityIndicator.tsx";
+import { useHideAgentMessages } from "../hooks/useHideAgentMessages.ts";
+import { useHideToolCalls } from "../hooks/useHideToolCalls.ts";
 import { StatusShape } from "../components/StatusShape.tsx";
 import { coalesceCodexDiagnostics } from "../../shared/codex-diagnostics.ts";
 import { chatVisibleEntries, chatVisibleQueue } from "./chat-entries.ts";
@@ -44,7 +47,9 @@ import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { VoiceInputAlert } from "./VoiceInputAlert.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { sendFailureText } from "../send-failure.ts";
+import { sendFailureNode } from "../send-failure-node.tsx";
 import type { TopicReq } from "../../shared/contract-shapes.ts";
+import type { AgentSettingsSection } from "../components/EditAgentDialog.tsx";
 import { isTopicSource } from "../../shared/session-label.ts";
 import { useAppState, useDispatch, useFeatures } from "../store.tsx";
 import {
@@ -66,6 +71,7 @@ import type { ChatCopyFormat } from "./plain-copy.ts";
 import {
   PINNED_BAR_HEIGHT,
   pinnedHumanMessageId,
+  pinnedMessageSenderLabel,
   pinnedViewport,
 } from "./pinned-message.ts";
 import { ChatTranscript, useChatTranscript } from "./ChatTranscript.tsx";
@@ -105,6 +111,13 @@ import {
 } from "../device-settings.ts";
 import { useSelectionCite } from "./useSelectionCite.ts";
 import { CiteSelectionButton } from "./CiteSelectionButton.tsx";
+import {
+  chatCitePinnedBox,
+  JUMP_GAP,
+  JUMP_RIGHT,
+  JUMP_SIZE,
+} from "./chat-cite-box.ts";
+import { citeModeHere } from "./cite-mode.ts";
 import { SkillsPopover, type CommandEntry } from "./SkillsPopover.tsx";
 import type { TaskMap } from "./task-links.tsx";
 import { AskLink, askAnswerText } from "./ask-link.tsx";
@@ -116,20 +129,25 @@ import { COMMAND_DESCRIPTION_KEYS } from "../../shared/i18n/command-keys.ts";
 import { keyFrom } from "../../shared/i18n/translate.ts";
 import { choiceCardText } from "../../shared/i18n/log-message.ts";
 import { noTranslate } from "../no-translate.ts";
+import { QueueChipText } from "./QueueChipText.tsx";
 import { useInboxNavAction } from "../inbox.ts";
 import {
   COMPOSER_MOBILE_FONT_SIZE,
   composerMaxHeight,
   fitComposer,
+  placeComposerCaret,
 } from "../composer-height.ts";
 import {
   armedConfirmLook,
+  composerToolBtn,
+  ownDisabledLook,
   secondaryBorder,
   secondaryFill,
   tintedFill,
 } from "../components/dialog-styles.ts";
 import { useCan, useHasPack } from "../hooks/useCan.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
+import { PHONE_TOP } from "../safe-area.ts";
 
 // The terminal and editor libraries load when a panel first opens, not with
 // the office.
@@ -503,18 +521,10 @@ function QueueChips({
                 {/* An answer to an ask says so, as the sent message will. */}
                 {msg.ask && <AskLink ask={msg.ask} isMobile={isMobile} />}
                 {msg.text && (
-                  <div
-                    {...noTranslate()}
-                    style={{
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-word",
-                      lineHeight: 1.4,
-                      maxHeight: isMobile ? "4.2em" : "3.5em",
-                      overflow: "hidden",
-                    }}
-                  >
-                    {askAnswerText(i18n.t, msg.ask, msg.text)}
-                  </div>
+                  <QueueChipText
+                    text={askAnswerText(i18n.t, msg.ask, msg.text)}
+                    isMobile={isMobile}
+                  />
                 )}
                 {attachmentCount > 0 && (
                   <div
@@ -584,7 +594,7 @@ function HeaderTimer({
   stateChangedAt?: number;
 }) {
   const { t } = useI18n();
-  const labelKey = STATE_LABEL_KEYS[state];
+  const labelKey = stateLabelKey(state, useHideToolCalls());
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 100);
@@ -610,6 +620,7 @@ function HeaderTimer({
       >
         {labelKey && t(labelKey)}
         <span
+          {...noTranslate()}
           style={{
             width: "5ch",
             marginLeft: "0.35em",
@@ -786,7 +797,8 @@ export function LogView({
   agent: AgentInfo;
   logs: LogEntry[];
   onBack: () => void;
-  onEditAgent: () => void;
+  // Opens the agent's settings, on `section` when given.
+  onEditAgent: (section?: AgentSettingsSection) => void;
   onOpenTasks?: () => void;
   onOpenTask?: (id: string) => void;
   // Absent in fixtures that render the chat without the Inbox.
@@ -798,7 +810,8 @@ export function LogView({
   // and the back room strip, and its rows of the header's Tasks and Inbox.
   sidebarOpen?: boolean;
   // Given while the sidebar is collapsed on a desktop: the header's button
-  // that shows it again.
+  // that shows it again. On a phone: the button after Back that opens the
+  // drawer (task 3cced5be).
   onShowSidebar?: () => void;
 }) {
   // Loads this chat when the server loads chats on open (task 9ebe887d).
@@ -811,6 +824,7 @@ export function LogView({
   const inboxAction = useInboxNavAction(onOpenInbox, agent.id);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
   const {
     drafts,
     draftAttachments,
@@ -1004,6 +1018,16 @@ export function LogView({
     (command: string) =>
       dispatch({ type: "copy_to_terminal", agentId: agent.id, command }),
     [dispatch, agent.id],
+  );
+  // The refused card's Run (task 0faacc4e); its end comes as a chat entry.
+  const runDeniedCommand = useCallback(
+    async (toolUseId: string, command: string) => {
+      await apiFetch("POST", `/api/agents/${agent.id}/denied-command-runs`, {
+        toolUseId,
+        command,
+      });
+    },
+    [agent.id],
   );
   const terminalQuiet = quietTerminalCommands.has(agent.id);
   // An agent's card sent with `open: true` (task 043bf145) does what its
@@ -1239,18 +1263,17 @@ export function LogView({
 
   // Auto-resize textarea and place cursor at end when draft is restored
   useEffect(() => {
-    if (textareaRef.current && input) {
-      autoResize(textareaRef.current);
-      const len = textareaRef.current.value.length;
-      textareaRef.current.setSelectionRange(len, len);
+    const ta = textareaRef.current;
+    if (ta && input) {
+      placeComposerCaret(ta, ta.value.length, isMobile, { focus: false });
     }
     // Mount-only - we read `input` at mount and don't re-apply selection on
     // every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // An ask card's "Discuss in chat" put a prefix in the draft and asks for
-  // focus with the caret after it. React runs this effect inside the click,
+  // An ask card's "Discuss in chat" put the ask at the end of the draft and
+  // asks for focus with the caret after it. React runs this effect inside the click,
   // and a phone opens the keyboard only for a focus in the tap itself, so no
   // frame is waited for. It runs after the effect above, which on a fresh
   // mount puts the caret at the end. The request is spent in every case, so
@@ -1261,10 +1284,7 @@ export function LogView({
     dispatch({ type: "composer_focus_handled", agentId: agent.id });
     const ta = textareaRef.current;
     if (!ta) return;
-    ta.focus({ preventScroll: true });
-    const caret = Math.min(composerFocusCaret, ta.value.length);
-    ta.setSelectionRange(caret, caret);
-    fitComposer(ta, isMobile);
+    placeComposerCaret(ta, composerFocusCaret, isMobile);
   }, [composerFocusCaret, agent.id, dispatch, isMobile]);
 
   // Ctrl+` to toggle terminal panel
@@ -1306,14 +1326,16 @@ export function LogView({
 
   // Cite-from-selection: when the member highlights text in the chat log, show
   // a floating "Cite" pill that inserts the selection into the draft as a
-  // triple-quoted block. Gated to pointer-fine devices because mobile scroll
-  // is already finicky and must not regress. The
+  // triple-quoted block. citeMode says where the pill goes on this device:
+  // next to the selection with a mouse, pinned just above the message box at
+  // the right on iOS touch, and nowhere on other touch platforms. The
   // hook is a pure observer (no scroll/focus side-effects); the click handler
   // below (handleCite) is the only place we mutate draft / focus / selection.
   // Scroll-hide lives in handleScroll below - keeping the hook
   // selection-only, with the chat's existing scroll path owning geometry
   // invalidation.
-  const citeEnabled = !touchPrimary && !editingLogEntryId;
+  const chatCiteMode = useMemo(() => citeModeHere(), []);
+  const citeEnabled = chatCiteMode !== null && !editingLogEntryId;
   const { cite, clearCite } = useSelectionCite(scrollRef, citeEnabled);
 
   const lastScrollTopRef = useRef(0);
@@ -1335,11 +1357,17 @@ export function LogView({
     // could listen at document level, but routing through this existing
     // handler avoids a second DOM listener and keeps the hook focused on
     // selection. Guard avoids a redundant render on every scroll event.
-    if (cite) clearCite();
+    // A pinned pill does not follow the selection, so it stays.
+    if (cite && chatCiteMode === "anchored") clearCite();
   }
 
   const isBusy = agent.state === "thinking" || agent.state === "tool_executing";
-  const transcript = useChatTranscript(logs, isBusy);
+  const transcript = useChatTranscript(
+    logs,
+    isBusy,
+    useHideToolCalls(),
+    useHideAgentMessages(),
+  );
   // Recent then complete (task 9ebe887d slice 3): the whole-chat Copy
   // choices wait for the whole chat; last exchange needs only a member
   // message in the loaded entries.
@@ -1817,9 +1845,7 @@ export function LogView({
     requestAnimationFrame(() => {
       const ta2 = textareaRef.current;
       if (!ta2) return;
-      ta2.focus({ preventScroll: true });
-      ta2.setSelectionRange(caretPos, caretPos);
-      autoResize(ta2);
+      placeComposerCaret(ta2, caretPos, isMobile);
     });
   }
 
@@ -1831,9 +1857,7 @@ export function LogView({
     requestAnimationFrame(() => {
       const ta = textareaRef.current;
       if (!ta) return;
-      ta.focus({ preventScroll: true });
-      ta.setSelectionRange(newDraft.length, newDraft.length);
-      autoResize(ta);
+      placeComposerCaret(ta, newDraft.length, isMobile);
     });
   }
   const restoreFailedEditRef = useRef(restoreFailedEdit);
@@ -1879,9 +1903,7 @@ export function LogView({
       requestAnimationFrame(() => {
         const ta = textareaRef.current;
         if (!ta) return;
-        ta.focus({ preventScroll: true });
-        ta.setSelectionRange(caretPos, caretPos);
-        autoResize(ta);
+        placeComposerCaret(ta, caretPos, isMobile);
       });
       return;
     }
@@ -1900,9 +1922,7 @@ export function LogView({
     requestAnimationFrame(() => {
       const ta2 = textareaRef.current;
       if (!ta2) return;
-      ta2.focus({ preventScroll: true });
-      ta2.setSelectionRange(caretPos, caretPos);
-      autoResize(ta2);
+      placeComposerCaret(ta2, caretPos, isMobile);
     });
   }
 
@@ -2113,7 +2133,7 @@ export function LogView({
             >
               <span
                 {...noTranslate()}
-                onClick={onEditAgent}
+                onClick={() => onEditAgent()}
                 style={{
                   fontWeight: 600,
                   color: "var(--text-primary)",
@@ -2150,7 +2170,7 @@ export function LogView({
                 {agent.goneModel && (
                   <GoneModelMark
                     model={agent.goneModel}
-                    onClick={onEditAgent}
+                    onClick={() => onEditAgent("engine")}
                   />
                 )}
                 {/* The shared predicate keeps the engine cue consistent with
@@ -2254,23 +2274,37 @@ export function LogView({
                       );
                     }}
                     disabled={topicGenerating}
+                    // It spins while the topic is generated.
+                    {...ownDisabledLook}
                     title={i18n.t("logView.regenerateTopic")}
                     style={{
-                      background: "none",
+                      background: secondaryFill,
                       border: "none",
+                      borderRadius: 5,
                       cursor: topicGenerating ? "default" : "pointer",
                       color: "var(--text-secondary)",
                       fontSize: 15,
-                      padding: "0 4px",
-                      opacity: 0.8,
+                      width: 20,
+                      height: 20,
+                      padding: 0,
                       lineHeight: 1,
-                      display: "inline-block",
-                      animation: topicGenerating
-                        ? "topicSpin 1s linear infinite"
-                        : undefined,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
                     }}
                   >
-                    ↻
+                    {/* The glyph spins, not its box. */}
+                    <span
+                      style={{
+                        display: "inline-block",
+                        animation: topicGenerating
+                          ? "topicSpin 1s linear infinite"
+                          : undefined,
+                      }}
+                    >
+                      ↻
+                    </span>
                   </button>
                 )}
                 {editingTopic && (
@@ -2396,7 +2430,7 @@ export function LogView({
                 flexDirection: "row",
                 alignItems: "stretch",
                 padding: "0 12px 0 0",
-                paddingTop: "env(safe-area-inset-top, 0px)",
+                paddingTop: PHONE_TOP,
                 background: "var(--bg-surface)",
                 borderBottom: "1px solid var(--border-strong)",
                 flexShrink: 0,
@@ -2421,6 +2455,30 @@ export function LogView({
               >
                 ←
               </button>
+              {onShowSidebar && (
+                <button
+                  type="button"
+                  data-show-sidebar=""
+                  onClick={onShowSidebar}
+                  title={i18n.t("sidebar.show")}
+                  aria-label={i18n.t("sidebar.show")}
+                  style={{
+                    position: "relative",
+                    display: "flex",
+                    alignItems: "center",
+                    padding: "0 12px",
+                    border: "none",
+                    borderRight: "1px solid var(--border-medium)",
+                    background: "var(--btn-surface)",
+                    color: "var(--text-dim)",
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  {SidebarIcon}
+                  <SidebarUnreadDot />
+                </button>
+              )}
               <div
                 style={{
                   display: "flex",
@@ -2435,7 +2493,7 @@ export function LogView({
                   <StatusLight state={agent.state} size={8} />
                   <span
                     {...noTranslate()}
-                    onClick={onEditAgent}
+                    onClick={() => onEditAgent()}
                     style={{
                       fontWeight: 600,
                       color: "var(--text-primary)",
@@ -2452,7 +2510,7 @@ export function LogView({
                   {agent.goneModel && (
                     <GoneModelMark
                       model={agent.goneModel}
-                      onClick={onEditAgent}
+                      onClick={() => onEditAgent("engine")}
                     />
                   )}
                   {STATE_LABEL_KEYS[agent.state] && (
@@ -2563,7 +2621,7 @@ export function LogView({
                   }}
                 />
                 <div
-                  onClick={onEditAgent}
+                  onClick={() => onEditAgent()}
                   style={{
                     width: 62,
                     height: 78,
@@ -2621,7 +2679,13 @@ export function LogView({
                     fontWeight: 600,
                   }}
                 >
-                  {i18n.t("logView.lastMessagePrefix")}
+                  {i18n.t("logView.lastMessageFrom", {
+                    name: pinnedMessageSenderLabel(
+                      i18n,
+                      pinnedMessage.metadata,
+                      sessionContext?.username ?? getUsername(),
+                    ),
+                  })}
                 </span>
                 <span
                   style={{
@@ -2719,11 +2783,17 @@ export function LogView({
                   onCopyToTerminal: features.terminal
                     ? copyToTerminal
                     : undefined,
+                  onRunDeniedCommand: features.terminal
+                    ? runDeniedCommand
+                    : undefined,
                   tasks: taskMap,
                   onOpenTask,
                 })}
                 onCopyToTerminal={
                   features.terminal ? copyToTerminal : undefined
+                }
+                onRunDeniedCommand={
+                  features.terminal ? runDeniedCommand : undefined
                 }
                 interaction={
                   interaction && (
@@ -2753,7 +2823,9 @@ export function LogView({
                   return (
                     <>
                       {entry.metadata?.pickModel === true && (
-                        <PickModelButton onClick={onEditAgent} />
+                        <PickModelButton
+                          onClick={() => onEditAgent("engine")}
+                        />
                       )}
                       {providers.length > 0 &&
                         (isOwner ? (
@@ -2800,6 +2872,8 @@ export function LogView({
           keeps its content height. The box above keeps the pinned bar's
           height, always, so the bar never covers the stack's toggle. */}
           <div
+            ref={composerRef}
+            data-chat-composer=""
             style={{
               position: "relative",
               display: "flex",
@@ -2833,10 +2907,10 @@ export function LogView({
                 }}
                 style={{
                   position: "absolute",
-                  bottom: "calc(100% + 12px)",
-                  right: 32,
-                  width: 36,
-                  height: 36,
+                  bottom: `calc(100% + ${JUMP_GAP}px)`,
+                  right: JUMP_RIGHT,
+                  width: JUMP_SIZE,
+                  height: JUMP_SIZE,
                   borderRadius: "50%",
                   border: "1px solid var(--border-medium)",
                   background: "var(--bg-surface)",
@@ -2892,7 +2966,9 @@ export function LogView({
               >
                 <span>⚠</span>
                 <span>
-                  {i18n.t("logView.editFailedBanner", { error: editError })}
+                  {i18n.rich("logView.editFailedBanner", {
+                    error: sendFailureNode(editError),
+                  })}
                 </span>
               </div>
             )}
@@ -3058,21 +3134,13 @@ export function LogView({
                 }}
               />
             )}
-            <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+            <div
+              data-chat-input-row=""
+              style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+            >
               <button
                 onClick={() => fileInputRef.current?.click()}
-                style={{
-                  background: "none",
-                  border: "none",
-                  padding: 0,
-                  color: "var(--text-muted)",
-                  cursor: "pointer",
-                  lineHeight: "20px",
-                  fontSize: 16,
-                  flexShrink: 0,
-                  opacity: 0.7,
-                  transition: "opacity 0.15s",
-                }}
+                style={composerToolBtn}
                 title={i18n.t("logView.attachFiles")}
               >
                 <svg
@@ -3099,34 +3167,25 @@ export function LogView({
                   // A plain-text face on purpose: decorative Unicode glyphs
                   // get hijacked by iOS Safari's emoji renderer (see
                   // StatusShape), and plain text needs no such
-                  // gating. The face is a catalog value because it abbreviates
-                  // a word - "Sk" for Skills, "Ha" for Habilitats and
-                  // Habilidades - and its own tooltip is already translated.
+                  // gating. The face is a translated word ("Skill"), and the
+                  // button grows to fit it (minWidth, not width).
                   <button
                     data-skills-toggle
                     onClick={() => setSkillsOpen((o) => !o)}
                     style={{
-                      background: "none",
-                      border: "none",
-                      padding: 0,
+                      ...composerToolBtn,
+                      padding: "0 5px",
+                      background: skillsOpen
+                        ? tintedFill("var(--green)")
+                        : composerToolBtn.background,
                       color: skillsOpen
                         ? "var(--green-text)"
                         : "var(--text-muted)",
-                      cursor: "pointer",
-                      // Flex-center the glyph in the same 20px box the paperclip
-                      // occupies, then nudge up to optically match the svg's
-                      // baseline-driven position (it sat visibly low before).
-                      display: "flex",
-                      alignItems: "center",
-                      height: 20,
-                      position: "relative",
-                      top: -2,
                       fontSize: 12,
                       fontWeight: 700,
                       fontFamily: "'JetBrains Mono',monospace",
-                      flexShrink: 0,
-                      opacity: skillsOpen ? 1 : 0.7,
-                      transition: "opacity 0.15s, color 0.15s",
+                      whiteSpace: "nowrap",
+                      transition: "color 0.15s, background 0.15s",
                     }}
                     title={i18n.t("logView.skills.title")}
                   >
@@ -3253,10 +3312,10 @@ export function LogView({
                     borderRadius: 6,
                     border: listening
                       ? "1px solid var(--red)"
-                      : "1px solid var(--border)",
+                      : secondaryBorder,
                     background: listening
                       ? "rgba(255,50,50,0.15)"
-                      : "transparent",
+                      : secondaryFill,
                     color: listening ? "var(--red-text)" : "var(--text-muted)",
                     cursor:
                       recorded.state === "transcribing"
@@ -3554,7 +3613,7 @@ export function LogView({
             left: 0,
             right: 0,
             height: "100%",
-            paddingTop: "env(safe-area-inset-top, 0px)",
+            paddingTop: PHONE_TOP,
             boxSizing: "border-box",
             background: "var(--bg-base)",
             zIndex: 30,
@@ -3594,7 +3653,7 @@ export function LogView({
             // has no soft-key bar (CodeMirror 6 handles touch input natively),
             // so we don't need the keyboard-aware bottom-pad gymnastics that
             // TerminalPanel does.
-            paddingTop: "env(safe-area-inset-top, 0px)",
+            paddingTop: PHONE_TOP,
             paddingBottom: "env(safe-area-inset-bottom, 0px)",
             boxSizing: "border-box",
             background: "var(--bg-base)",
@@ -3621,8 +3680,14 @@ export function LogView({
       {cite && scrollRef.current && (
         <CiteSelectionButton
           cite={cite}
-          containerRect={scrollRef.current.getBoundingClientRect()}
+          containerRect={
+            (chatCiteMode === "pinned" &&
+              composerRef.current &&
+              chatCitePinnedBox(composerRef.current)) ||
+            scrollRef.current.getBoundingClientRect()
+          }
           onClick={() => handleCite(cite.text)}
+          pinned={chatCiteMode === "pinned" ? "bottom" : undefined}
         />
       )}
     </div>

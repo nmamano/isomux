@@ -44,6 +44,7 @@ import {
   CODEX_BACKGROUND_POLL_MS,
   CODEX_LIMIT_RESET_READ_MS,
   CODEX_TURN_ERROR_WATCHDOG_MS,
+  CODEX_TURN_SILENCE_MS,
   CodexSession,
   codexBackend,
   mergeRateLimitSnapshots,
@@ -69,15 +70,24 @@ import type {
   OneShotOptions,
 } from "../types.ts";
 import type { RateLimitSnapshot } from "./_generated/v2/RateLimitSnapshot.ts";
-import type { CodexSafetyPreflightResult } from "./safety-hook-install.ts";
+import type { CodexSafetyHookIdentity } from "./safety-hook-install.ts";
 import {
   codexSandboxProbe,
   resetCodexSandboxProbeForTests,
 } from "./sandbox-probe.ts";
-import { SAFETY_WARNING } from "./safety-hook.ts";
-import { removeStateDir } from "../../test-support/temp-state.ts";
+import { CODEX_REFUSAL_PREFIX, SAFETY_WARNING } from "./safety-hook.ts";
+import {
+  removeStateDir,
+  resetStateRoot,
+} from "../../test-support/temp-state.ts";
 import { effectiveCodexConfig } from "../../test-support/codex-config.ts";
 import { CODEX_EMPTY_CWD_ROOT } from "./access.ts";
+import type { AgentFs } from "../../agent-host.ts";
+import { buildEnvForUserId } from "../../env-loader.ts";
+import { createMember } from "../../users.ts";
+import { isolateMember } from "../../test-support/member-host-fixture.ts";
+import { setAgentShareResolver } from "../../member-share-files.ts";
+import { chmodShare } from "../../split/share-mode.ts";
 import { OneShotUsageLimitError } from "../one-shot-errors.ts";
 import {
   FOLDER_FILES_MCP_PATH,
@@ -146,24 +156,27 @@ class FakeCodexTransport implements CodexTransport {
   ) => ({
     data: (params.cwds ?? []).map((cwd) => ({ cwd, skills: [], errors: [] })),
   });
-  startResult: CodexSafetyPreflightResult = {
-    warning: null,
-    hookIdentity: null,
-  };
+  // What start() resolves to: the installed hook's identity (task 00f25e1e).
+  startResult: CodexSafetyHookIdentity | null = null;
+  // When set, start() rejects with it (the safety preflight refused).
+  startError: Error | null = null;
 
   private notificationHandler: NotificationHandler | null = null;
   private serverRequestHandler: ServerRequestHandler | null = null;
   private stderrHandler: ((chunk: string) => void) | null = null;
   private exitHandler:
-    | ((code: number | null, signal: NodeJS.Signals | null) => void)
-    | null = null;
+    ((code: number | null, signal: NodeJS.Signals | null) => void) | null =
+    null;
 
   // ----- CodexTransport (production surface) -----
   // The options of each start (task 8db21c8b: isolate).
   readonly startOptions: ({ isolate?: boolean } | undefined)[] = [];
-  start(options?: { isolate?: boolean }): Promise<CodexSafetyPreflightResult> {
+  start(options?: {
+    isolate?: boolean;
+  }): Promise<CodexSafetyHookIdentity | null> {
     this.started = true;
     this.startOptions.push(options);
+    if (this.startError) return Promise.reject(this.startError);
     return Promise.resolve(this.startResult);
   }
 
@@ -753,6 +766,28 @@ describe("CodexSession bootstrap", () => {
     expect(err).toBeInstanceOf(BackendNotConfiguredError);
     expect((err as Error).message).toMatch(/401 Unauthorized/);
   });
+
+  // Task 00f25e1e: a refused safety preflight (start() rejects) takes the
+  // same deferred path: the agent looks idle, the refusal shows at the first
+  // send, and no thread starts.
+  it("a refused safety preflight defers like a bootstrap failure and starts no thread", async () => {
+    const fake = new FakeCodexTransport();
+    fake.startError = new Error("safety preflight refused");
+    const { session, it } = start(fake);
+    const init = expectKind(await nextEvent(it, "system_init"), "system_init");
+    expect(init.sessionId).toBe("");
+    const err = await session.send("hi").then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect((err as Error).message).toContain("safety preflight refused");
+    expect(fake.started).toBe(true);
+    expect(
+      fake.requests.filter(
+        (r) => r.method === "thread/start" || r.method === "thread/resume",
+      ).length,
+    ).toBe(0);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1008,6 +1043,36 @@ describe("CodexSession sandbox in a container", () => {
 // read refuses the start. The live proof of the tools the model then sees is
 // server/backends/codex-access.live.test.ts.
 // ---------------------------------------------------------------------------
+// Every feature the thread below Standard turns off (codex/access.ts).
+const FEATURES_OFF = Object.fromEntries(
+  [
+    "shell_tool",
+    "unified_exec",
+    "view_image",
+    "goals",
+    "multi_agent",
+    "multi_agent_v2",
+    "sleep_tool",
+    "apps",
+    "plugins",
+    "remote_plugin",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "in_app_browser",
+    "image_generation",
+    "tool_suggest",
+    "skill_search",
+    "skill_mcp_dependency_install",
+    "memories",
+    "request_permissions_tool",
+    "code_mode",
+    "code_mode_only",
+    "standalone_web_search",
+    "agent_message_board_mcp",
+  ].map((key) => [key, false]),
+);
+
 describe("Codex below Standard", () => {
   const READ_ONLY_NO_NETWORK = { type: "readOnly", networkAccess: false };
   const OFFICE_MCP = {
@@ -1018,36 +1083,11 @@ describe("Codex below Standard", () => {
   const USER_SKILL = "/home/m/.codex/skills/planted/SKILL.md";
   const SYSTEM_SKILL = "/home/m/.codex/skills/.system/imagegen/SKILL.md";
   const BASE = {
-    features: Object.fromEntries(
-      [
-        "shell_tool",
-        "unified_exec",
-        "view_image",
-        "goals",
-        "multi_agent",
-        "multi_agent_v2",
-        "sleep_tool",
-        "apps",
-        "plugins",
-        "remote_plugin",
-        "browser_use",
-        "browser_use_external",
-        "computer_use",
-        "in_app_browser",
-        "image_generation",
-        "tool_suggest",
-        "skill_search",
-        "skill_mcp_dependency_install",
-        "memories",
-        "request_permissions_tool",
-        "code_mode",
-        "code_mode_only",
-        "standalone_web_search",
-      ].map((key) => [key, false]),
-    ),
+    features: FEATURES_OFF,
     web_search: "disabled",
     project_doc_max_bytes: 0,
     memories: { use_memories: false, generate_memories: false },
+    agents: { enabled: false },
   };
 
   const made: string[] = [];
@@ -1626,6 +1666,96 @@ describe("Codex below Standard", () => {
         removeStateDir(join(STATE_ROOT, "logs", id));
       }
     });
+
+    // Slice 2d-ii-b of task b94dfd25: a member's agent at folder gets the copy
+    // from their runner (from the share copy, never LOGS_DIR), and a send
+    // without uploads does not pass a send whose copy is still being made.
+    it("a member's agent: their runner copies from the share, and the sends keep their order", async () => {
+      const id = agentId();
+      const files = join(STATE_ROOT, "logs", id, "files");
+      const share = mkdtempSync(join(tmpdir(), "codex-member-share-"));
+      // Setgid, as root makes a share.
+      chmodShare(share, 0o2750);
+      const made = createMember(`CodexAtt${Date.now()}`, { role: "member" });
+      if (!made.ok) throw new Error(made.error);
+      const iso = await isolateMember(made.user.id);
+      setAgentShareResolver((agent) => (agent === id ? share : null));
+      try {
+        mkdirSync(files, { recursive: true });
+        writeFileSync(join(files, "notes.md"), "NOTES 2d-ii-b\n");
+        const entries: { name: string; source: unknown }[] = [];
+        let open = () => {};
+        const gate = new Promise<void>((resolve) => {
+          open = resolve;
+        });
+        (iso.member.host as { runEntry: unknown }).runEntry = async (
+          name: string,
+          input: Record<string, unknown>,
+        ) => {
+          entries.push({ name, source: input.source });
+          await gate;
+          // Not the name the office's own copy would take.
+          const dir = join(input.folder as string, "attachments");
+          mkdirSync(dir, { recursive: true });
+          const target = join(dir, `runner-${input.name as string}`);
+          writeFileSync(target, readFileSync(input.source as string));
+          return { path: target };
+        };
+        const fake = new FakeCodexTransport();
+        memberAt(fake);
+        const ctx = at(
+          "folder",
+          { agentId: id, env: buildEnvForUserId(made.user.id) },
+          fake,
+        );
+        await nextEvent(ctx.it, "system_init");
+        const texts = () =>
+          fake.requests
+            .filter(
+              (r) => r.method === "turn/start" || r.method === "turn/steer",
+            )
+            .map((r) =>
+              (r.params as { input: Record<string, unknown>[] }).input
+                .filter((i) => i.type === "text")
+                .map((i) => i.text)
+                .join("\n"),
+            );
+        const first = ctx.session.send("FIRST", [
+          {
+            filename: "notes.md",
+            originalName: "notes.md",
+            mediaType: "text/markdown",
+            size: 14,
+          },
+        ]);
+        const second = ctx.session.send("SECOND");
+        await Bun.sleep(30);
+        expect(texts()).toEqual([]);
+        open();
+        await Promise.all([first, second]);
+        const sent = texts();
+        expect(sent.map((t) => (t.includes("FIRST") ? 1 : 2))).toEqual([1, 2]);
+        expect(sent[0]).toContain(
+          join(ctx.folder, "attachments", "runner-notes.md"),
+        );
+        // The office made no copy of its own in the member's folder.
+        expect(existsSync(join(ctx.folder, "attachments", "notes.md"))).toBe(
+          false,
+        );
+        expect(sent[0]).not.toContain(join(STATE_ROOT, "logs"));
+        expect(entries).toEqual([
+          {
+            name: "attachment-copy",
+            source: join(share, "files", id, "notes.md"),
+          },
+        ]);
+      } finally {
+        setAgentShareResolver(null);
+        iso.dispose();
+        rmSync(share, { recursive: true, force: true });
+        removeStateDir(join(STATE_ROOT, "logs", id));
+      }
+    });
   });
 
   // Chat and office have no file tools: an image goes inline, any other file
@@ -1826,10 +1956,8 @@ describe("Codex one-shot prompt", () => {
       });
       // No server is added, the office one included.
       expect(Object.keys(config.mcp_servers as object)).toEqual(["planted"]);
-      expect(
-        Object.values(config.features as object).every((v) => v === false),
-      ).toBe(true);
-      expect(Object.keys(config.features as object)).toHaveLength(23);
+      expect(config.features).toEqual(FEATURES_OFF);
+      expect(config.agents).toEqual({ enabled: false });
       expect(
         (f.requests[3].params as Record<string, unknown>).sandboxPolicy,
       ).toEqual({ type: "readOnly", networkAccess: false });
@@ -1846,10 +1974,7 @@ describe("Codex one-shot prompt", () => {
     constructor(
       private readonly codexErrorInfo: string,
       private readonly via:
-        | "error"
-        | "turn/completed"
-        | "both"
-        | "both, plain last",
+        "error" | "turn/completed" | "both" | "both, plain last",
     ) {
       super();
     }
@@ -3281,33 +3406,9 @@ describe("CodexSession misc notifications", () => {
     expect(next.text).toBe("[warning] after hook");
   });
 
-  it("surfaces the exact pre-spawn safety warning after system_init", async () => {
-    const fake = new FakeCodexTransport();
-    fake.startResult = { warning: SAFETY_WARNING, hookIdentity: null };
-    const { it } = start(fake);
-    expectKind(await nextEvent(it, "system init"), "system_init");
-    expect(
-      expectKind(await nextEvent(it, "safety warning"), "system_text").text,
-    ).toBe(SAFETY_WARNING);
-  });
-
-  it("keeps the pre-spawn safety warning visible when bootstrap also fails", async () => {
-    const fake = new FakeCodexTransport();
-    fake.startResult = { warning: SAFETY_WARNING, hookIdentity: null };
-    fake.bootstrapError = new Error("thread start failed");
-    const { it } = start(fake);
-    expectKind(await nextEvent(it, "failed system init"), "system_init");
-    expect(
-      expectKind(await nextEvent(it, "safety warning"), "system_text").text,
-    ).toBe(SAFETY_WARNING);
-  });
-
   it("warns only for the installed Isomux hook/completed identity", async () => {
     const fake = new FakeCodexTransport();
-    fake.startResult = {
-      warning: null,
-      hookIdentity: { sourcePath: "/tmp/codex/hooks.json", displayOrder: 1 },
-    };
+    fake.startResult = { sourcePath: "/tmp/codex/hooks.json", displayOrder: 1 };
     const { it } = await bootstrapped(fake);
     fake.fireNotification("hook/completed", {
       threadId: FIXTURE_THREAD_ID,
@@ -3342,10 +3443,7 @@ describe("CodexSession misc notifications", () => {
 
   it("surfaces the checker caught-fault systemMessage for its owned run", async () => {
     const fake = new FakeCodexTransport();
-    fake.startResult = {
-      warning: null,
-      hookIdentity: { sourcePath: "/tmp/codex/hooks.json", displayOrder: 2 },
-    };
+    fake.startResult = { sourcePath: "/tmp/codex/hooks.json", displayOrder: 2 };
     const { it } = await bootstrapped(fake);
     fake.fireNotification("hook/completed", {
       threadId: FIXTURE_THREAD_ID,
@@ -4242,6 +4340,43 @@ describe("CodexSession auth coalescing", () => {
     expect(done.status).toBe("failed");
     expect(done.error).toBeUndefined();
     expect(fake.interruptCount()).toBe(1);
+    // Codex aborted the turn on our interrupt, so its history now says the
+    // user interrupted it: the turn end says the backend did.
+    expect(done.backendStopped).toBe(true);
+  });
+
+  // Codex failed the turn before it took our interrupt: it wrote no
+  // interruption note, so there is nothing to correct.
+  it("an auth interrupt that codex did not act on does not mark the turn as stopped by the backend", async () => {
+    const { session, fake, it } = await bootstrapped();
+    await session.send("do the thing");
+    fake.fireNotification("turn/started", { turn: { id: "turn-1" } });
+    fake.fireStderr("ERROR: 401 Unauthorized while connecting to OpenAI");
+    expectKind(await nextEvent(it, "auth_needed"), "auth_needed");
+    expect(fake.interruptCount()).toBe(1);
+    fake.fireNotification("turn/completed", {
+      turn: { status: "failed", error: null },
+    });
+    const done = expectKind(
+      await nextEvent(it, "turn_completed"),
+      "turn_completed",
+    );
+    expect(done.status).toBe("failed");
+    expect(done.backendStopped).toBeUndefined();
+
+    // The latch does not leak into the next turn: codex's own interrupted
+    // end (the member's stop) is not the backend's.
+    await session.send("next");
+    fake.fireNotification("turn/started", { turn: { id: "turn-2" } });
+    fake.fireNotification("turn/completed", {
+      turn: { status: "interrupted", error: null },
+    });
+    const next = expectKind(
+      await nextEvent(it, "next turn_completed"),
+      "turn_completed",
+    );
+    expect(next.status).toBe("interrupted");
+    expect(next.backendStopped).toBeUndefined();
   });
 
   // Only the sign-in failure loses its line: a turn that ends on another
@@ -4262,6 +4397,7 @@ describe("CodexSession auth coalescing", () => {
     );
     expect(done.status).toBe("failed");
     expect(done.error).toContain("model exploded");
+    expect(done.backendStopped).toBeUndefined();
   });
 
   it("a retrying auth-shaped provider error is a sign-in signal, not a notice", async () => {
@@ -4533,7 +4669,11 @@ describe("CodexSession turn watchdog", () => {
     await watchdog.runNext();
     expect(
       expectKind(await nextEvent(it, "watchdog end"), "turn_completed"),
-    ).toMatchObject({ status: "failed", error: "stream broke" });
+    ).toMatchObject({
+      status: "failed",
+      error: "stream broke",
+      backendStopped: true,
+    });
     expect(
       fake.requests
         .filter((r) => r.method === "turn/interrupt")
@@ -4555,9 +4695,9 @@ describe("CodexSession turn watchdog", () => {
       threadId: FIXTURE_THREAD_ID,
       turn: { id: "turn-2", status: "completed" },
     });
-    expect(
-      expectKind(await nextEvent(it, "next turn"), "turn_completed").status,
-    ).toBe("completed");
+    const next = expectKind(await nextEvent(it, "next turn"), "turn_completed");
+    expect(next.status).toBe("completed");
+    expect(next.backendStopped).toBeUndefined();
   });
 
   it("only traffic on our own thread keeps the turn alive", async () => {
@@ -4606,9 +4746,12 @@ describe("CodexSession turn watchdog", () => {
       threadId: FIXTURE_THREAD_ID,
       turn: { status: "failed", error: { message: "stream broke" } },
     });
-    expect(
-      expectKind(await nextEvent(it, "codex end"), "turn_completed"),
-    ).toMatchObject({ status: "failed", error: "stream broke" });
+    const codexEnd = expectKind(
+      await nextEvent(it, "codex end"),
+      "turn_completed",
+    );
+    expect(codexEnd).toMatchObject({ status: "failed", error: "stream broke" });
+    expect(codexEnd.backendStopped).toBeUndefined();
 
     // Any timer still live from the first turn fires during a healthy one.
     await session.send("next");
@@ -4631,7 +4774,11 @@ describe("CodexSession turn watchdog", () => {
     terminalError(fake, "stream broke");
     expectKind(await nextEvent(it, "terminal error"), "error");
     await watchdog.runNext();
-    expectKind(await nextEvent(it, "watchdog end"), "turn_completed");
+    // No interrupt went to codex, so it wrote no interruption note.
+    expect(
+      expectKind(await nextEvent(it, "watchdog end"), "turn_completed")
+        .backendStopped,
+    ).toBeUndefined();
     expect(fake.interruptCount()).toBe(0);
 
     fake.fireNotification("turn/completed", {
@@ -4754,6 +4901,347 @@ describe("CodexSession turn watchdog", () => {
 });
 
 // ---------------------------------------------------------------------------
+// No-answer watchdog (task 95802f3b). A model request that the provider never
+// answers leaves codex silent with no timeout of its own: no error, no retry,
+// no turn/completed. When our thread stays silent for CODEX_TURN_SILENCE_MS
+// while nothing the turn legitimately waits on is open, the session stops the
+// turn and ends it as failed with providerNoAnswer, so the orchestrator keeps
+// the session usable and delivers what is queued.
+// ---------------------------------------------------------------------------
+describe("CodexSession no-answer watchdog", () => {
+  const NO_ANSWER = msg("systemEntries.backendFailure.providerNoAnswer", {
+    minutes: CODEX_TURN_SILENCE_MS / 60_000,
+  });
+  async function silent(overrides: Partial<CodexSessionInitOpts> = {}) {
+    const silence = retryClock("silence");
+    const ctx = await bootstrapped(undefined, {
+      ...overrides,
+      scheduleSilenceWatchdog: (delayMs, run) =>
+        silence.scheduleRetry(delayMs, run),
+    });
+    return { ...ctx, silence };
+  }
+  const armed = (clock: ReturnType<typeof retryClock>) =>
+    clock.pending.filter((t) => !t.cancelled);
+  function turnStarted(fake: FakeCodexTransport, id = "turn-1"): void {
+    fake.fireNotification("turn/started", {
+      threadId: FIXTURE_THREAD_ID,
+      turn: { id },
+    });
+  }
+  function itemStarted(
+    fake: FakeCodexTransport,
+    item: Record<string, unknown>,
+  ): void {
+    fake.fireNotification("item/started", {
+      item,
+      threadId: FIXTURE_THREAD_ID,
+    });
+  }
+  // Nothing else was queued: the next event is the next thing Codex sends.
+  async function expectNothingQueued(
+    fake: FakeCodexTransport,
+    it: AsyncIterator<NormalizedEvent>,
+  ): Promise<void> {
+    fake.fireStderr("marker");
+    expect(expectKind(await nextEvent(it, "marker"), "system_text").text).toBe(
+      "[codex stderr] marker",
+    );
+  }
+  // Skip whatever the last notification showed (a card, or nothing).
+  async function drainTo(
+    fake: FakeCodexTransport,
+    it: AsyncIterator<NormalizedEvent>,
+    tag: string,
+  ): Promise<void> {
+    fake.fireStderr(tag);
+    for (let i = 0; i < 10; i++) {
+      const ev = await nextEvent(it, tag);
+      if (ev.kind === "system_text" && ev.text === `[codex stderr] ${tag}`)
+        return;
+    }
+    throw new Error(`no ${tag} marker`);
+  }
+  // The fire held the turn: a new timer of the full window, no interrupt and
+  // no event.
+  async function expectHeld(
+    fake: FakeCodexTransport,
+    it: AsyncIterator<NormalizedEvent>,
+    silence: ReturnType<typeof retryClock>,
+  ): Promise<void> {
+    expect(armed(silence).map((t) => t.delayMs)).toEqual([
+      CODEX_TURN_SILENCE_MS,
+    ]);
+    expect(fake.interruptCount()).toBe(0);
+    await expectNothingQueued(fake, it);
+  }
+  async function expectNoAnswerEnd(
+    fake: FakeCodexTransport,
+    it: AsyncIterator<NormalizedEvent>,
+  ): Promise<void> {
+    const done = expectKind(
+      await nextEvent(it, "no-answer end"),
+      "turn_completed",
+    );
+    expect(done.status).toBe("failed");
+    expect(done.providerNoAnswer).toBe(true);
+    expect(done.error).toEqual(NO_ANSWER);
+    expect(done.causedByProviderCapacity).toBeFalsy();
+    expect(done.backendStopped).toBe(true);
+    expect(
+      fake.requests
+        .filter((r) => r.method === "turn/interrupt")
+        .map((r) => r.params),
+    ).toEqual([{ threadId: FIXTURE_THREAD_ID, turnId: "turn-1" }]);
+  }
+
+  it("stops a turn that stays silent, once, and drops the stopped turn's late completion", async () => {
+    const { session, fake, it, silence } = await silent();
+    await session.send("go");
+    turnStarted(fake);
+    expect(armed(silence).map((t) => t.delayMs)).toEqual([
+      CODEX_TURN_SILENCE_MS,
+    ]);
+    await silence.runNext();
+    await expectNoAnswerEnd(fake, it);
+    // The turn is over: nothing is armed for it any more.
+    expect(armed(silence)).toHaveLength(0);
+
+    // The stopped turn's own completion lands after the next turn started:
+    // it must not end the new turn.
+    await session.send("again");
+    fake.fireNotification("turn/completed", {
+      threadId: FIXTURE_THREAD_ID,
+      turn: { id: "turn-1", status: "interrupted" },
+    });
+    turnStarted(fake, "turn-2");
+    fake.fireNotification("turn/completed", {
+      threadId: FIXTURE_THREAD_ID,
+      turn: { id: "turn-2", status: "completed" },
+    });
+    const next = expectKind(await nextEvent(it, "next turn"), "turn_completed");
+    expect(next.status).toBe("completed");
+    expect(next.providerNoAnswer).toBeUndefined();
+    expect(next.backendStopped).toBeUndefined();
+  });
+
+  it("only traffic on our own thread keeps the turn alive", async () => {
+    const { session, fake, it, silence } = await silent();
+    await session.send("go");
+    turnStarted(fake);
+    const first = armed(silence)[0];
+
+    fireItem(
+      fake,
+      { type: "agentMessage", id: "a-1", text: "working" },
+      FIXTURE_THREAD_ID,
+    );
+    expectKind(await nextEvent(it, "our activity"), "assistant_text");
+    expect(first.cancelled).toBe(true);
+    expect(armed(silence).map((t) => t.delayMs)).toEqual([
+      CODEX_TURN_SILENCE_MS,
+    ]);
+    const second = armed(silence)[0];
+
+    // A threadless push and a foreign thread's traffic say nothing about
+    // our turn.
+    fake.fireNotification("warning", { message: "heads up" });
+    expectKind(await nextEvent(it, "threadless notice"), "system_text");
+    fake.fireNotification("turn/started", {
+      threadId: "thread-other",
+      turn: { id: "turn-other" },
+    });
+    expect(second.cancelled).toBe(false);
+    expect(armed(silence)).toHaveLength(1);
+
+    await silence.runNext();
+    await expectNoAnswerEnd(fake, it);
+  });
+
+  it("a turn that ends in time leaves nothing armed, and the next turn arms again", async () => {
+    const { session, fake, it, silence } = await silent();
+    await session.send("go");
+    turnStarted(fake);
+    fake.fireNotification("turn/completed", {
+      threadId: FIXTURE_THREAD_ID,
+      turn: { id: "turn-1", status: "completed" },
+    });
+    expectKind(await nextEvent(it, "turn end"), "turn_completed");
+    expect(armed(silence)).toHaveLength(0);
+
+    await session.send("next");
+    expect(armed(silence)).toHaveLength(1);
+  });
+
+  // Items codex does not bound itself: the turn waits on a tool, not on the
+  // provider.
+  const holding: Record<string, unknown>[] = [
+    {
+      type: "mcpToolCall",
+      id: "hold-1",
+      server: "srv",
+      tool: "slow",
+      status: "inProgress",
+      arguments: {},
+    },
+    {
+      type: "dynamicToolCall",
+      id: "hold-1",
+      namespace: null,
+      tool: "slow",
+      arguments: {},
+      status: "inProgress",
+      contentItems: null,
+      success: null,
+    },
+    {
+      type: "collabAgentToolCall",
+      id: "hold-1",
+      tool: "wait",
+      status: "inProgress",
+      senderThreadId: FIXTURE_THREAD_ID,
+      receiverThreadIds: [],
+      prompt: null,
+      agentsStates: {},
+    },
+    { type: "sleep", id: "hold-1", durationMs: 900_000 },
+  ];
+  for (const item of holding) {
+    it(`an open ${item.type as string} holds the turn until it completes`, async () => {
+      const { session, fake, it, silence } = await silent();
+      await session.send("go");
+      turnStarted(fake);
+      itemStarted(fake, item);
+      // Drain whatever card the start shows.
+      await drainTo(fake, it, "drain");
+      await silence.runNext();
+      await expectHeld(fake, it, silence);
+      await silence.runNext();
+      await expectHeld(fake, it, silence);
+
+      fake.fireNotification("item/completed", {
+        item: { ...item, status: "completed" },
+        threadId: FIXTURE_THREAD_ID,
+      });
+      // The completion is traffic: drain what it shows, then stay silent.
+      await drainTo(fake, it, "drain2");
+      await silence.runNext();
+      await expectNoAnswerEnd(fake, it);
+    });
+  }
+
+  it("an open command does not hold the turn: codex goes back to the model while it runs", async () => {
+    const { session, fake, it, silence } = await silent();
+    await session.send("go");
+    turnStarted(fake);
+    itemStarted(fake, {
+      type: "commandExecution",
+      id: "cmd-1",
+      command: "sleep 3600",
+      cwd: "/work",
+      processId: "42",
+      status: "inProgress",
+      aggregatedOutput: null,
+      exitCode: null,
+    });
+    expectKind(await nextEvent(it, "command card"), "tool_call");
+    await silence.runNext();
+    // Stopped, not held.
+    expect(fake.interruptCount()).toBe(1);
+    await expectNoAnswerEnd(fake, it);
+  });
+
+  it("an open approval holds the turn until it is answered", async () => {
+    const { session, fake, it, silence } = await silent();
+    await session.send("go");
+    turnStarted(fake);
+    const answer = fireExecApproval(fake, "na-appr", "ls", null);
+    ignoreUnanswered(answer);
+    expectKind(await nextEvent(it, "approval"), "approval_request");
+    await silence.runNext();
+    await expectHeld(fake, it, silence);
+
+    await session.approve("na-appr", { kind: "deny" });
+    await answer;
+    await silence.runNext();
+    await expectNoAnswerEnd(fake, it);
+  });
+
+  it("holds while turn/start is in flight", async () => {
+    const { session, fake, it, silence } = await silent();
+    fake.holdTurnStart = true;
+    const sent = session.send("go");
+    for (let i = 0; i < 100 && !fake.turnStartPending; i++)
+      await Promise.resolve();
+    expect(fake.turnStartPending).toBe(true);
+    expect(armed(silence)).toHaveLength(1);
+    await silence.runNext();
+    await expectHeld(fake, it, silence);
+
+    fake.releaseTurnStart();
+    await sent;
+    turnStarted(fake);
+    await silence.runNext();
+    await expectNoAnswerEnd(fake, it);
+  });
+
+  it("holds while the member's abort is in flight", async () => {
+    const { session, fake, it, silence } = await silent();
+    await session.send("go");
+    turnStarted(fake);
+    await session.abort();
+    expect(fake.interruptCount()).toBe(1);
+    await silence.runNext();
+    expect(armed(silence)).toHaveLength(1);
+    // Only the member's interrupt: the watchdog sent none of its own.
+    expect(fake.interruptCount()).toBe(1);
+    await expectNothingQueued(fake, it);
+
+    fake.fireNotification("turn/completed", {
+      threadId: FIXTURE_THREAD_ID,
+      turn: { id: "turn-1", status: "interrupted" },
+    });
+    const done = expectKind(await nextEvent(it, "abort end"), "turn_completed");
+    expect(done.status).toBe("interrupted");
+    expect(done.providerNoAnswer).toBeUndefined();
+    expect(done.backendStopped).toBeUndefined();
+    expect(armed(silence)).toHaveLength(0);
+  });
+
+  it("is off during capacity backoff and on again for the retry turn", async () => {
+    const retries = retryClock();
+    const { session, fake, it, silence } = await silent({
+      scheduleRetry: (delayMs, run) => retries.scheduleRetry(delayMs, run),
+    });
+    await session.send("go");
+    turnStarted(fake);
+    fake.fireNotification("error", {
+      error: { message: "full", codexErrorInfo: "serverOverloaded" },
+      willRetry: false,
+      threadId: FIXTURE_THREAD_ID,
+      turnId: "turn-1",
+    });
+    fake.fireNotification("turn/completed", {
+      threadId: FIXTURE_THREAD_ID,
+      turn: { id: "turn-1", status: "failed" },
+    });
+    expectKind(
+      await nextEvent(it, "capacity retry"),
+      "provider_capacity_retry",
+    );
+    expect(armed(silence)).toHaveLength(0);
+
+    await retries.runNext();
+    expect(fake.requests.filter((r) => r.method === "turn/start")).toHaveLength(
+      2,
+    );
+    expect(armed(silence).map((t) => t.delayMs)).toEqual([
+      CODEX_TURN_SILENCE_MS,
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // file_view (imageView). Uses a temp source file (cleaned in afterAll); the
 // attachment copy lands under the test's temp STATE_ROOT (preload-managed).
 // ---------------------------------------------------------------------------
@@ -4779,6 +5267,60 @@ describe("CodexSession image view", () => {
     fireItem(fake, { type: "imageView", path: "/no/such/file/nope.png" });
     // A notice in place of the file_view, not a hang or a broken card.
     expectKind(await nextEvent(it, "system_text"), "system_text");
+  });
+
+  // Slice 2a of task b94dfd25: an isolated member's image is read through
+  // their host, and the events after it keep their place while it is read.
+  it("an isolated member's image is read through their host, before the events that follow it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "isomux-codex-img-"));
+    tempDirs.push(dir);
+    const imgPath = join(dir, "member.png");
+    writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+    const made = createMember(`CodexImage${Date.now()}`, { role: "member" });
+    if (!made.ok) throw new Error(made.error);
+    const iso = await isolateMember(made.user.id);
+    try {
+      const reads: string[] = [];
+      const host = iso.member.host as unknown as { fs: AgentFs };
+      const base = host.fs;
+      host.fs = {
+        ...base,
+        readBytes: async (path, max) => {
+          reads.push(path);
+          // A slow runner: the message fired after the image arrives first.
+          await Bun.sleep(50);
+          return base.readBytes(path, max);
+        },
+      };
+      const { fake, it } = await bootstrapped(undefined, {
+        env: buildEnvForUserId(made.user.id),
+      });
+      const genPath = join(dir, "generated.png");
+      writeFileSync(genPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0b]));
+      fireItem(fake, { type: "imageView", path: imgPath });
+      fireItem(fake, {
+        type: "imageGeneration",
+        savedPath: genPath,
+        status: "completed",
+      });
+      fireItem(fake, { type: "agentMessage", text: "after the images" });
+      const events = [
+        await nextEvent(it, "file_view"),
+        await nextEvent(it, "generated file_view"),
+        await nextEvent(it, "message"),
+      ];
+      expect(events.map((ev) => ev.kind)).toEqual([
+        "file_view",
+        "file_view",
+        "assistant_text",
+      ]);
+      // Both through the member's host. The two reads run at once, so only
+      // the events have an order (task b94dfd25 2d-ii-b: 4 of 15 runs read
+      // the generated image first).
+      expect([...reads].sort()).toEqual([imgPath, genPath].sort());
+    } finally {
+      iso.dispose();
+    }
   });
 });
 
@@ -5745,6 +6287,8 @@ describe("CodexSession provider refusals", () => {
       "misalignmentPolicyViolation",
       // Codex 0.165+ sends a provider 404 for the model as its own kind.
       "modelNotFound",
+      // Codex 0.169+: a provider's inference hook denied the request.
+      "inferenceHookDenied",
       { httpConnectionFailed: { httpStatusCode: 400 } },
       FORBIDDEN,
       { httpConnectionFailed: { httpStatusCode: 499 } },
@@ -6425,3 +6969,396 @@ describe("CodexSession process isolation", () => {
     expect(starts).toEqual([true, false, false]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Refused cards (task fcfffe51). Codex shows a hook-refused call as no item:
+// the Isomux hook's run reports it in hook/completed (a "blocked" run whose
+// warning entry is the hook's report, safety-hook.ts), and the session shows
+// the call, its refused card and its result, as Claude's do.
+// ---------------------------------------------------------------------------
+describe("CodexSession refused cards", () => {
+  const HOOK = { sourcePath: "/tmp/codex/hooks.json", displayOrder: 1 };
+  const COMMAND = "git push --force origin main";
+  const REASON =
+    "BLOCKED by Isomux safety hooks\n\nReason: Force push can destroy remote history.\n\nCommand: git push --force origin main";
+  const report = (more: Record<string, unknown> = {}) =>
+    `${CODEX_REFUSAL_PREFIX}${JSON.stringify({
+      toolUseId: "call_d0",
+      toolName: "Bash",
+      toolInput: { command: COMMAND },
+      cwd: DEFAULT_OPTS.cwd,
+      ...more,
+    })}`;
+  const run = (
+    entries: unknown[],
+    more: { status?: string; displayOrder?: number; threadId?: string } = {},
+  ) => ({
+    threadId: more.threadId ?? FIXTURE_THREAD_ID,
+    turnId: "t-refused",
+    run: {
+      id: "pre-tool-use:1:/tmp/codex/hooks.json:call_d0",
+      eventName: "preToolUse",
+      sourcePath: HOOK.sourcePath,
+      displayOrder: more.displayOrder ?? HOOK.displayOrder,
+      status: more.status ?? "blocked",
+      entries,
+    },
+  });
+  const blocked = (text = report()) => [
+    { kind: "feedback", text: REASON },
+    { kind: "warning", text },
+  ];
+
+  async function session() {
+    const fake = new FakeCodexTransport();
+    fake.startResult = HOOK;
+    return bootstrapped(fake);
+  }
+
+  // Every event up to a warning fired after the case's notifications.
+  async function eventsBefore(
+    fake: FakeCodexTransport,
+    it: AsyncIterator<NormalizedEvent>,
+  ): Promise<NormalizedEvent[]> {
+    fake.fireNotification("warning", { message: "sentinel" });
+    const seen: NormalizedEvent[] = [];
+    for (;;) {
+      const ev = await nextEvent(it, "the sentinel warning");
+      if (ev.kind === "system_text" && ev.text === "[warning] sentinel")
+        return seen;
+      seen.push(ev);
+    }
+  }
+
+  const refusedCard = {
+    kind: "permission_denied" as const,
+    toolUseId: "call_d0",
+    toolName: "Bash",
+    message: REASON.replace(/\s+/g, " ").trim(),
+    decisionReason: "Force push can destroy remote history.",
+  };
+
+  it("shows the refused call, its refused card and its result, in that order, and no safety warning", async () => {
+    const { fake, it } = await session();
+    fake.fireNotification("hook/completed", run(blocked()));
+    const seen = await eventsBefore(fake, it);
+    // MUTANT: the report's warning entry raises SAFETY_WARNING. MUTANT: no
+    // tool_call, so the card has no command for Run.
+    expect(seen.map((ev) => ev.kind)).toEqual([
+      "tool_call",
+      "permission_denied",
+      "tool_result",
+    ]);
+    expect(seen[0]).toEqual({
+      kind: "tool_call",
+      toolUseId: "call_d0",
+      name: "Bash",
+      input: { command: COMMAND },
+    });
+    expect(seen[1]).toEqual(refusedCard);
+    expect(seen[2]).toMatchObject({
+      kind: "tool_result",
+      toolUseId: "call_d0",
+      content: REASON,
+      isError: true,
+    });
+  });
+
+  // A1: Run runs in the terminal's folder, so the card names the folder
+  // when the call ran elsewhere (permission-denial.ts then offers no Run).
+  it("names the folder of a refused call that ran outside the session's folder", async () => {
+    const { fake, it } = await session();
+    fake.fireNotification(
+      "hook/completed",
+      run(blocked(report({ cwd: "/srv/other" }))),
+    );
+    const [call] = await eventsBefore(fake, it);
+    expect(call).toEqual({
+      kind: "tool_call",
+      toolUseId: "call_d0",
+      name: "Bash",
+      input: { command: COMMAND, workdir: "/srv/other" },
+    });
+  });
+
+  it("shows no second card for a call it already shows", async () => {
+    const { fake, it } = await session();
+    fake.fireNotification("item/started", {
+      item: {
+        type: "commandExecution",
+        id: "call_d0",
+        command: COMMAND,
+        status: "inProgress",
+      },
+    });
+    fake.fireNotification("hook/completed", run(blocked()));
+    const seen = await eventsBefore(fake, it);
+    expect(seen.map((ev) => ev.kind)).toEqual([
+      "tool_call",
+      "permission_denied",
+      "tool_result",
+    ]);
+    expect(seen[1]).toEqual(refusedCard);
+  });
+
+  it("shows the card of a known child thread's refusal with the child's origin", async () => {
+    const { fake, it } = await session();
+    fake.fireNotification("thread/started", {
+      thread: {
+        id: "child-3",
+        parentThreadId: FIXTURE_THREAD_ID,
+        agentNickname: "reviewer",
+        agentRole: null,
+        preview: "review the diff",
+      },
+    });
+    fake.fireNotification(
+      "hook/completed",
+      run(blocked(), { threadId: "child-3" }),
+    );
+    const seen = await eventsBefore(fake, it);
+    const origin = {
+      parentToolUseId: "child-3",
+      type: "reviewer",
+      description: "review the diff",
+    };
+    // MUTANT: a foreign thread's hook/completed is dropped, as before.
+    expect(seen.map((ev) => ev.kind)).toEqual([
+      "tool_call",
+      "permission_denied",
+      "tool_result",
+    ]);
+    expect(seen[0]).toMatchObject({ toolUseId: "call_d0", subagent: origin });
+    expect(seen[1]).toEqual({ ...refusedCard, agentId: "child-3" });
+    expect(seen[2]).toMatchObject({ toolUseId: "call_d0", subagent: origin });
+  });
+
+  // Only the Isomux hook's own run is believed: a user hook can print the
+  // same text, and so can a thread that is not ours.
+  it("shows nothing for a user hook's run or an unknown thread's, whatever they print", async () => {
+    const { fake, it } = await session();
+    fake.fireNotification(
+      "hook/completed",
+      run(blocked(), { displayOrder: 0 }),
+    );
+    fake.fireNotification(
+      "hook/completed",
+      run(blocked(), { threadId: "stranger-thread" }),
+    );
+    expect(await eventsBefore(fake, it)).toEqual([]);
+    // The control: the same notification from the Isomux run is shown.
+    fake.fireNotification("hook/completed", run(blocked()));
+    expect((await eventsBefore(fake, it)).map((ev) => ev.kind)).toEqual([
+      "tool_call",
+      "permission_denied",
+      "tool_result",
+    ]);
+  });
+
+  // A4: a report Codex did not act on, or one that does not read back, is a
+  // fault of the check: the safety warning, and no card.
+  for (const [label, entries, status] of [
+    ["a report in a run Codex did not block", blocked(), "completed"],
+    [
+      "a report that does not parse",
+      blocked(`${CODEX_REFUSAL_PREFIX}{`),
+      "blocked",
+    ],
+    ["a report with no call id", blocked(report({ toolUseId: "" })), "blocked"],
+  ] as const)
+    it(`warns, and shows no card, for ${label}`, async () => {
+      const { fake, it } = await session();
+      fake.fireNotification("hook/completed", run([...entries], { status }));
+      const seen = await eventsBefore(fake, it);
+      expect(seen).toEqual([{ kind: "system_text", text: SAFETY_WARNING }]);
+    });
+
+  // Codex's raw line of a refused call (task 0cdfd44b): its tracing record on
+  // stderr, with the hook's reason verbatim. The refused card says the same,
+  // so the record goes out only when no card claims it. stderr and the
+  // hook/completed come on different pipes, so either can come first.
+  const CONFINED = "Bash reaches only files inside your folder.";
+  const OTHER_COMMAND = "git reset --hard origin/main";
+  const OTHER = REASON.replace(COMMAND, OTHER_COMMAND);
+  const KEEP = "2026-11-15T19:28:24Z WARN codex_core::other: keep me";
+  const record = (
+    reason = REASON,
+    {
+      phrasing = "Command",
+      time = "2026-11-15T19:28:23Z",
+      command = reason === OTHER ? OTHER_COMMAND : COMMAND,
+    } = {},
+  ) =>
+    `${time} ERROR codex_core::tools::router: error=${phrasing} blocked by PreToolUse hook: ${reason}. Command: ${command}`;
+  const line = (text: string) => ({
+    kind: "system_text" as const,
+    text: `[codex stderr] ${text}`,
+  });
+  const isRecordLine = (ev: NormalizedEvent) =>
+    ev.kind === "system_text" &&
+    typeof ev.text === "string" &&
+    ev.text.includes("blocked by PreToolUse hook");
+
+  async function inTurn() {
+    const ctx = await session();
+    await ctx.session.send("push it");
+    ctx.fake.fireNotification("turn/started", { turn: { id: "t-refused" } });
+    return ctx;
+  }
+
+  // Every event up to and with the turn's turn_completed.
+  async function throughTurnEnd(
+    fake: FakeCodexTransport,
+    it: AsyncIterator<NormalizedEvent>,
+  ): Promise<NormalizedEvent[]> {
+    fake.fireNotification("turn/completed", {
+      turn: { status: "completed", error: null },
+    });
+    const seen: NormalizedEvent[] = [];
+    for (;;) {
+      const ev = await nextEvent(it, "turn_completed");
+      seen.push(ev);
+      if (ev.kind === "turn_completed") return seen;
+    }
+  }
+
+  // Both orders, for a shell refusal and for a confinement refusal (whose
+  // reason has no "BLOCKED by Isomux" head, and Codex's other phrasing).
+  for (const [label, reason, phrasing] of [
+    ["a shell refusal", REASON, "Command"],
+    ["a confinement refusal", CONFINED, "Tool call"],
+  ] as const)
+    for (const stderrFirst of [true, false])
+      it(`drops the raw line of ${label} whose card shows (${stderrFirst ? "stderr" : "card"} first), and keeps the chunk's other lines`, async () => {
+        const { fake, it } = await inTurn();
+        // Codex colors its records; the color must not hide one.
+        const colored = record(reason, { phrasing }).replace(
+          " ERROR ",
+          " \x1b[31mERROR\x1b[0m ",
+        );
+        const fireRecord = () => fake.fireStderr(`${colored}\n${KEEP}\n`);
+        const fireCard = () =>
+          fake.fireNotification(
+            "hook/completed",
+            run([
+              { kind: "feedback", text: reason },
+              { kind: "warning", text: report() },
+            ]),
+          );
+        if (stderrFirst) {
+          fireRecord();
+          fireCard();
+        } else {
+          fireCard();
+          fireRecord();
+        }
+        const seen = await throughTurnEnd(fake, it);
+        const cards: NormalizedEvent["kind"][] = [
+          "tool_call",
+          "permission_denied",
+          "tool_result",
+        ];
+        // MUTANT: the record goes out as today ([codex stderr] + record).
+        // MUTANT: the whole chunk is dropped with the record.
+        expect(seen.map((ev) => ev.kind)).toEqual(
+          stderrFirst
+            ? ["system_text", ...cards, "turn_completed"]
+            : [...cards, "system_text", "turn_completed"],
+        );
+        expect(seen.find((ev) => ev.kind === "system_text")).toEqual(
+          line(KEEP),
+        );
+      });
+
+  for (const stderrFirst of [true, false])
+    it(`shows at the turn end, as today, a raw line no card claims (${stderrFirst ? "stderr" : "card"} first)`, async () => {
+      const { fake, it } = await inTurn();
+      // A card for another call does not claim it, held or still to come.
+      const fireRecord = () => fake.fireStderr(`${record(OTHER)}\n`);
+      if (stderrFirst) fireRecord();
+      fake.fireNotification("hook/completed", run(blocked()));
+      if (!stderrFirst) fireRecord();
+      const seen = await throughTurnEnd(fake, it);
+      // MUTANT: every blocked record is dropped, card or not. MUTANT: a card
+      // claims any record, whatever its reason (stderr first: any held one).
+      expect(seen.map((ev) => ev.kind)).toEqual([
+        "tool_call",
+        "permission_denied",
+        "tool_result",
+        "system_text",
+        "turn_completed",
+      ]);
+      expect(seen[3]).toEqual(line(record(OTHER)));
+    });
+
+  it("lets one card claim one raw line only", async () => {
+    const { fake, it } = await inTurn();
+    fake.fireNotification("hook/completed", run(blocked()));
+    fake.fireStderr(`${record()}\n`);
+    fake.fireStderr(`${record(REASON, { time: "2026-11-15T19:28:25Z" })}\n`);
+    const seen = await throughTurnEnd(fake, it);
+    // MUTANT: a claimed reason is never used up, so it drops both.
+    expect(seen.filter(isRecordLine)).toEqual([
+      line(record(REASON, { time: "2026-11-15T19:28:25Z" })),
+    ]);
+  });
+
+  it("claims no raw line with a card whose reason is empty", async () => {
+    const { fake, it } = await inTurn();
+    const before = record();
+    fake.fireStderr(`${before}\n`);
+    // No feedback entry: the card's reason is "".
+    fake.fireNotification(
+      "hook/completed",
+      run([{ kind: "warning", text: report() }]),
+    );
+    fake.fireStderr(`${record(OTHER)}\n`);
+    const seen = await throughTurnEnd(fake, it);
+    // MUTANT: "" claims the held record (record.includes("")). MUTANT: ""
+    // is kept and claims the next record.
+    expect(seen.filter(isRecordLine)).toEqual([
+      line(before),
+      line(record(OTHER)),
+    ]);
+    expect(seen.at(-1)?.kind).toBe("turn_completed");
+  });
+
+  it("drops a raw line that comes after the turn end when its card showed, and shows one no card claims at once", async () => {
+    const { fake, it } = await inTurn();
+    fake.fireNotification("hook/completed", run(blocked()));
+    expect((await throughTurnEnd(fake, it)).map((ev) => ev.kind)).toEqual([
+      "tool_call",
+      "permission_denied",
+      "tool_result",
+      "turn_completed",
+    ]);
+    fake.fireStderr(`${record()}\n`);
+    fake.fireStderr(`${record(OTHER)}\n`);
+    // MUTANT: the turn end forgets the card, so its late record shows.
+    // MUTANT: a record with no turn in flight is held for a later turn end.
+    expect(await eventsBefore(fake, it)).toEqual([line(record(OTHER))]);
+  });
+
+  it("shows a held raw line before the failed turn when Codex exits", async () => {
+    const { fake, it } = await inTurn();
+    fake.fireStderr(`${record()}\n`);
+    fake.fireExit(1);
+    const seen: NormalizedEvent[] = [];
+    for (;;) {
+      const ev = await nextEvent(it, "turn_completed");
+      seen.push(ev);
+      if (ev.kind === "turn_completed") break;
+    }
+    // MUTANT: the exit drops the held record.
+    expect(seen.filter(isRecordLine)).toEqual([line(record())]);
+    expect(seen.map((ev) => ev.kind)).toEqual([
+      "system_text",
+      "turn_completed",
+    ]);
+    expect(seen.at(-1)).toMatchObject({ status: "failed" });
+  });
+});
+
+// Later files in the same bun process: none of this file's members or their
+// files on disk (task 3a93528c).
+afterAll(() => resetStateRoot(STATE_ROOT));

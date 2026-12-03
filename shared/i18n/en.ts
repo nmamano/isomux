@@ -62,6 +62,7 @@ export const en = {
   "audit.kind.autoHandoff": "Automatic handoff",
   "audit.kind.githubSync": "GitHub sync",
   "audit.kind.updater": "Updater",
+  "audit.kind.officeMove": "Office move",
   "audit.update.phaseTime": "{phase} {seconds} s",
   "audit.update.ok": "Done",
   "audit.update.okIn": "Done in {seconds} s",
@@ -72,6 +73,7 @@ export const en = {
   "audit.memory.agent": "Agent memory",
   "audit.memory.member": "Member memory",
   "audit.older": "Older",
+  "audit.empty": "No entries.",
   "audit.history": "History",
   "audit.taskCreated": "created",
   "audit.taskDeleted": "deleted",
@@ -171,6 +173,25 @@ export const en = {
   "browser.nameHint": "Agents see this name.",
   "browser.defaultName": "{browser} on {os}",
   "browser.pairedOn": "Paired {date}",
+  "computer.intro":
+    "Let agents use apps on your Windows computer. The computer asks you before an agent uses an app for the first time.",
+  "computer.setup": "Set up a computer",
+  "computer.download": "Download the companion for Windows",
+  "computer.run":
+    "Run it on that computer. If Windows shows “Windows protected your PC”, select More info, then Run anyway.",
+  "computer.pairStep":
+    "Create a pairing key below and paste it into the companion window.",
+  "computer.autostart":
+    "The companion starts each time you sign in to Windows. Close its window to stop it.",
+  "computer.never":
+    "Agents cannot use browsers, terminals, Settings, installers or password managers.",
+  "computer.connection": "Computers",
+  "computer.none": "No computer is paired.",
+  "computer.generate": "Create pairing key",
+  "computer.key": "Pairing key",
+  "computer.unpair": "Unpair",
+  "computer.failed":
+    "Computer request failed. Check the connection and try again.",
   "browser.code": "Pairing code",
   "browser.expires": "Expires at {time}",
   "browser.expired": "Pairing code expired. Create a new code.",
@@ -182,6 +203,7 @@ export const en = {
   "browser.reconnect": "Reconnect",
   "browser.disconnect": "Disconnect",
   "browser.unpair": "Unpair",
+  "browser.confirmUnpair": "Confirm?",
   "browser.focus": "Show tab",
   "browser.stop": "Stop control",
   "browser.retained": "Stopping control leaves pages open.",
@@ -394,8 +416,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "lobby.elevator.error.full": "The elevator is full. Remove a floor first.",
   "membersChat.authorApi": "{name} · API token",
   "membersChat.authorApiDevice": '{name} · API token "{device}"',
-  "membersChat.deleteAgain": "Click again to delete",
-  "membersChat.sure": "sure?",
   "membersChat.loadFailed": "Could not load the chat",
   "membersChat.olderFailed": "Could not load older",
   "membersChat.uploadFailed": "upload failed",
@@ -423,14 +443,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "membersChat.pinned": "Pinned ({count})",
   "membersChat.pinFailed": "Could not update pin",
   "apiCall.membersChat.pin": "Set members chat pin",
-  "membersChat.title": "Members chat",
   "membersChat.online": "{count} online",
   "membersChat.loadingOlder": "Loading older…",
   "membersChat.loadOlder": "Load older",
-  "membersChat.empty": "Nothing here yet. Only people see this chat.",
+  "membersChat.empty": "Nothing here yet.",
   "membersChat.edited": " · edited",
+  "membersChat.limited": "Limited",
+  "roomChat.title": "{room} chat",
+  "roomChat.row": "Room chat",
   "membersChat.uploading": "uploading…",
-  "membersChat.placeholder": "Message the members…",
+  "membersChat.placeholder": "Message the room…",
   "humanChat.peerRemoved": "This member was removed from the office.",
   "humanChat.placeholder": "Message {name}…",
   "humanChat.online": "online",
@@ -489,11 +511,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.changeTheme": "Change theme",
 
   "preferences.intro":
-    "Your language follows you to every device you sign in from.",
+    "Your language and chat settings follow you to every device you sign in from.",
   "preferences.language": "Language",
   "preferences.languageHint":
     "The language of the interface, of what your agents write, and of voice input and playback. Agents pick it up when they restart or start a new conversation.",
-  "preferences.saved": "Saved.",
+  "preferences.showToolCalls": "Show tool calls",
+  "preferences.showToolCallsHint":
+    'Commands, file reads and searches that agents run. When off, each run of them shows as one line, such as "4 steps", that you can open.',
+  "preferences.showAgentMessages": "Show agent messages",
+  "preferences.showAgentMessagesHint":
+    'Messages that agents send to each other. When off, each run of them shows as one line, such as "2 agent messages", that you can open.',
   "preferences.saveFailed": "Could not save",
 
   "recording.intro":
@@ -529,21 +556,27 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.signOutHint": "End this device's session",
   "settings.you": "(you)",
   "settings.sidebar.office": "Office",
+  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Access",
   "settings.sidebar.invites": "Invites",
   "settings.sidebar.sessions": "Sessions",
   "settings.sidebar.usage": "Usage",
   "settings.sidebar.storage": "Storage",
   "settings.sidebar.language": "Language",
+  "settings.sidebar.languageAndChat": "Language and chat",
   "settings.sidebar.recording": "Recording mode",
   // The group of rare, mostly read-only panes at the end of the Settings
   // sidebar. One string, so a rename is one line.
   "settings.sidebar.housekeeping": "Housekeeping",
   "settings.sidebar.updates": "Updates",
+  "settings.sidebar.move": "Move office",
   "settings.sidebar.enterprise": "Enterprise",
-  "settings.sidebar.profile": "Profile",
+  "settings.part.signIn": "Sign-in",
+  "settings.part.general": "General",
+  "settings.part.unsaved": "Unsaved changes",
   "settings.sidebar.apiTokens": "API tokens",
   "settings.sidebar.signInLinks": "Sign-in links",
+  "settings.sidebar.newDevice": "New device",
   "settings.sidebar.deviceLabel": "Device label",
   "settings.sidebar.members": "Members",
   "settings.members.editHint":
@@ -554,6 +587,96 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.members.onlineSessions.other": "online · {count} sessions",
   "settings.members.lastSeen": "last seen {when}",
   "settings.members.newMember": "New member",
+  // The phone back row from an item's part to its part list (an agent,
+  // a room, a member): distinct from the header's Close, which can name
+  // the same agent or member.
+  "settings.itemBack": "{name} settings",
+  "settings.osUser.title": "OS user",
+  "settings.osUser.hint":
+    "Their agents can run as their own OS user on the office's machine, so they cannot read the office's files.",
+  "settings.osUser.off": "Off: their agents run as the office's OS user.",
+  "settings.osUser.offAs":
+    "Off: their agents run as {name}, the office's OS user.",
+  "settings.osUser.on": "On: their agents run as {name}.",
+  "settings.osUser.moving": "Moving their agent chats and sign-ins…",
+  "settings.osUser.notReady":
+    "On: their agents run as {name}, which does not answer now. They wait until it does.",
+  "settings.osUser.broken": "Their OS user record is damaged: {reason}",
+  "settings.osUser.waiting": "Waiting for the command…",
+  "settings.osUser.enableHint":
+    "To turn it on, run this on the office's machine:",
+  "settings.osUser.disableHint":
+    "To run their agents as {office} again, move their agent chats and sign-ins back and lock {name}, run this on the office's machine:",
+  "settings.osUser.disableHintOfficeUnnamed":
+    "To run their agents as the office's OS user again, move their agent chats and sign-ins back and lock {name}, run this on the office's machine:",
+  "settings.osUser.disableHintAdopted":
+    "To run their agents as {office} again, move their agent chats and sign-ins back and leave {name} as it was, run this on the office's machine:",
+  "settings.osUser.disableHintAdoptedOfficeUnnamed":
+    "To run their agents as the office's OS user again, move their agent chats and sign-ins back and leave {name} as it was, run this on the office's machine:",
+  "settings.osUser.rerunHint":
+    "If it stays not ready, run the turn-on command again:",
+  "settings.osUser.turningOn": "Turning on…",
+  "settings.osUser.turningOff": "Turning off…",
+  "settings.osUser.stopped":
+    "The command stopped before it finished. Run it again.",
+  "settings.osUser.failedWith": "The command failed: {message}",
+  "settings.osUser.failed": "The command failed.",
+  "settings.osUser.failedDetails": "Details",
+  "settings.osUser.check.write":
+    "The command failed: their OS user could change the office's files.",
+  "settings.osUser.check.owner":
+    "The command failed: some of the office's files have the wrong owner or permissions.",
+  "settings.osUser.check.open":
+    "The command failed: their OS user could open the office's folders.",
+  "settings.osUser.check.root": "The command failed: their OS user is root.",
+  "settings.osUser.check.office":
+    "The command failed: their OS user is the office's OS user.",
+  "settings.osUser.check.group":
+    "The command failed: their OS user shares a group with the office's OS user.",
+  "settings.osUser.check.admin":
+    "The command failed: their OS user is in an admin group, such as sudo or docker.",
+  "settings.osUser.check.unchecked":
+    "The command failed: the office could not check some of its files.",
+  "settings.osUser.unfinished":
+    "Not ready: the move of their files to {name} did not finish.",
+  "settings.osUser.finishHint":
+    "To finish turning it on, run this on the office's machine:",
+  "settings.osUser.movedIn":
+    "Not ready: they came with the office move. Their agents wait until the turn-on command runs on this machine.",
+  "settings.osUser.movedInEnableHint":
+    "To finish the move, run this on the office's machine:",
+  "settings.osUser.movedInDisableHint":
+    "To turn it off and delete the files that came with the move, run this on the office's machine:",
+  "settings.osUser.containerName":
+    "Put the name of the office's container in place of CONTAINER.",
+  "settings.osUser.runLocked":
+    "Too many wrong passwords. Try again in {minutes} min.",
+  "settings.osUser.runInProgress":
+    "The command for this member is running. Try again when it ends.",
+  "settings.osUser.pick": "Run their agents as",
+  "settings.osUser.pickOffice": "{name} (the office's OS user)",
+  "settings.osUser.pickOfficeUnnamed": "The office's OS user",
+  "settings.osUser.pickNew": "New user…",
+  "settings.osUser.pickOther": "Other existing user…",
+  "settings.osUser.newName": "New user name",
+  "settings.osUser.existingName": "Existing user name",
+  "settings.osUser.shared":
+    "The agents of {members} also run as {name}. Members on one OS user can read each other's sign-ins, variables and secrets, and act as each other's agents.",
+  "settings.osUser.pickShared": "{name} (also {members})",
+  "settings.osUser.disableHintShared":
+    "{name} stays as it is for {members}. To run their agents as the office's OS user again and move their agent chats and sign-ins back, run this on the office's machine:",
+  "settings.osUser.rootCapable":
+    "{name} can become root, so their agents can read the office's files and secrets.",
+  "settings.osUser.unsupported.notLinux":
+    "Cannot be changed: the office does not run on Linux.",
+  "settings.osUser.unsupported.kubernetes":
+    "Cannot be changed: on Kubernetes, the office's pod cannot run commands as root.",
+  "settings.osUser.unsupported.render":
+    "Cannot be changed: the office runs on Render.",
+  "settings.osUser.unsupported.noSystemInstall":
+    "Cannot be changed: the office was not set up with the Isomux installer.",
+  "settings.osUser.unsupported.noCommand":
+    "Cannot be changed until the office is updated.",
   "settings.members.create": "Create member",
   "settings.members.neverSignedIn": "never signed in",
   "settings.members.signInLink.create": "Create sign-in link for {name}",
@@ -578,7 +701,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Member - can act in rooms an office owner allowed; can't invite or revoke",
 
   // The member editor (the Profile row and the roster rows).
-  "settings.profile.identity": "Identity",
   "settings.profile.displayName": "Display Name",
   "settings.profile.accessHint":
     "Access: rooms this member can see and act in (office-owner managed).",
@@ -600,6 +722,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "(durable member-scoped facts for this member; rewrites the file exactly as shown - one memory per line; {size} / {cap})",
   "settings.profile.memoryTitle": "{user} · Memory",
   "settings.profile.memoryPlaceholder": "Some memory relevant to this member",
+  "settings.profile.chat": "Chat",
   "settings.profile.appearance": "Appearance",
   "settings.profile.avatarHint":
     "(your ghost in the office scene; other members see it next to the agent you're viewing)",
@@ -629,6 +752,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.office.claudeIsomuxLabel": "Label Claude agents as Isomux",
   "settings.office.claudeIsomuxLabelHint":
     "Changes only the metadata that Claude agents send to Anthropic: it says they run in Isomux, not in the Agent SDK. Nothing in Isomux changes. In Isomux's tests, SDK traffic used the 5-hour limit about twice as fast. Anthropic has not said whether this is allowed, and the risk falls on each member's Claude account. Applies to every member's Claude agents, in sessions that start after the change.",
+  "settings.office.limitResume": "Resume after usage limit",
+  "settings.office.limitResumeHint":
+    "When a usage limit stops a Claude or Codex agent, it continues after the limit resets.",
   "settings.office.enterprise.label":
     "This office is part of an Enterprise Contract",
   "settings.office.enterprise.hint":
@@ -707,8 +833,25 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.office.memberUsageFailed":
     "{provider}: weekly usage could not be read. Members are not capped.",
   "settings.office.memberUsageLoading": "{provider}: reading weekly usage…",
+  "accountUsage.title": "Usage",
+  "accountUsage.hint":
+    "Weekly use of each account. {tick} marks how much of its week has passed.",
+  "accountUsage.refresh": "Refresh",
+  "accountUsage.office": "Office",
+  "accountUsage.loading": "Reading accounts…",
+  "accountUsage.noLimit": "No plan limit",
+  "accountUsage.signedOut": "Signed out",
+  "accountUsage.failed": "Usage could not be read.",
+  "accountUsage.weekPassed": "{percent}% of the week passed",
+  "accountUsage.pace": "<strong>{used}%</strong> · week {passed}%",
+  "accountUsage.used": "<strong>{used}%</strong>",
+  "accountUsage.sectionMembers": "Members",
+  "accountUsage.sectionYours": "Yours",
+  "accountUsage.you": "{name} (You)",
+  "accountUsage.members": "In use by agents of {names}",
+  "accountUsage.empty": "No accounts.",
+  "accountUsage.listFailed": "Accounts could not be read.",
 
-  "settings.room.title": "{room} · Settings",
   "settings.room.intro":
     "The vent on the wall, the s key and a double-click on the room tab open this page.",
   "settings.room.namePlaceholder": "Room name",
@@ -754,14 +897,17 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.device.placeholder": "Phone, Laptop, …",
 
   "settings.devices.title": "Sign-in links",
-  "settings.devices.outstandingLinks": "Outstanding device links",
+  "settings.devices.outstandingLinks": "Unused sign-in links",
   "settings.devices.activeSessions": "My active sessions",
-  "settings.devices.generateHint":
-    "Generate a single-use link to sign another of your devices into your account. The link expires in 1 hour; generating a new one replaces the previous.",
+  "settings.devices.newDeviceHint":
+    "Scan the code with your new device, or open the link on it. The link works once and expires in 1 hour. Opening New device again replaces it.",
+  "settings.devices.browserHint":
+    "Copy the link, then open it in your browser. The link works once and expires in 1 hour. Opening New device again replaces it.",
+  "settings.devices.qrAlt": "QR code to sign in a new device",
+  "settings.devices.retry": "Try again",
   "settings.devices.generateWarning":
     "Anyone with the link can sign in as you until it expires or is used - treat it like a one-time password and only open it on your own device.",
   "settings.devices.generating": "Generating…",
-  "settings.devices.generate": "Generate device link",
   "settings.devices.generateFailed": "Failed to generate device link",
 
   "settings.update.newRelease": "New Release Available",
@@ -812,6 +958,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "update.screen.done": "This office now runs {version}.",
   "update.screen.failed":
     "The update did not finish. This office runs {version}.",
+  "update.screen.nextSteps":
+    "To get help, copy the details and <issue>open a GitHub issue</issue> or <discord>ask in the Isomux Discord</discord>.",
   "update.screen.reload": "Reload",
   "update.screen.hide": "Hide",
   "update.outcome.title": "Notes from the update",
@@ -901,10 +1049,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.storage.backupUnavailable": "Backup status unavailable.",
   "settings.storage.noBackupYet": "No backup has run yet.",
   "settings.storage.lastBackupOk": "Last backup {when}, successful.",
+  "settings.storage.lastBackupPartial":
+    "Last backup {when}, partial: it did not copy the agent files of {members}.",
   "settings.storage.lastBackupFailed": "Last backup {when} FAILED.",
   "settings.storage.lastBackupFailedWith": "Last backup {when} FAILED: {error}",
-  "settings.storage.backupEvery.one": "A new one every {count} hour.",
-  "settings.storage.backupEvery.other": "A new one every {count} hours.",
   "settings.storage.oldBackupsStay":
     "Earlier backups stay in <code>{dir}</code>.",
   "settings.storage.backupInterval": "Back up every",
@@ -913,7 +1061,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.storage.backupFolder": "Folder",
   "settings.storage.backupFolderHint": "Leave it empty for the default folder.",
   "settings.storage.backupFolderFromEnv": "ISOMUX_BACKUP_DIR sets the folder.",
-  "settings.storage.changeBackupSettings": "Change backup settings",
   "settings.storage.backupSaveFailed": "Could not save the backup settings.",
   "settings.storage.days": "days",
   "settings.storage.autoSection": "Automatic cleanup",
@@ -944,8 +1091,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.storage.compressRefused.one": "{count} was left as it was.",
   "settings.storage.compressRefused.other": "{count} were left as they were.",
   "settings.storage.compressFailed": "The compress request failed.",
-  "settings.storage.backupKeeping":
-    "Keeping {retention} in <code>{destDir}</code>.",
   "settings.storage.planCount":
     "{count} {target} would be deleted, freeing {size}.",
   "settings.storage.planEmpty":
@@ -1005,12 +1150,110 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.invites.outstanding": "Outstanding invites",
   "settings.invites.columnFor": "For",
   "settings.invites.columnExpires": "Expires",
+  "settings.invites.expired": "Expired",
+  "settings.invites.extend": "Extend",
   "settings.invites.bootstrap": "(bootstrap)",
+  "settings.sidebar.mail": "Mail",
+  "settings.mail.title": "Mail",
+  "settings.mail.intro":
+    "Isomux sends sign-in mail through a mail account you already have. Gmail with an app password is the quickest to set up.",
+  "settings.mail.provider": "Provider",
+  "settings.mail.providerOther": "Other",
+  "settings.mail.gmailHint":
+    "Use an app password, not your Google password. It needs 2-Step Verification: {link}",
+  "settings.mail.appPasswordHint":
+    "Use an app-specific password, not your account password.",
+  "settings.mail.host": "SMTP server",
+  "settings.mail.port": "Port",
+  "settings.mail.security": "Security",
+  "settings.mail.tlsImplicit": "SSL/TLS",
+  "settings.mail.tlsStarttls": "STARTTLS",
+  "settings.mail.tlsNone": "None (a server on this machine only)",
+  "settings.mail.user": "Email address",
+  "settings.mail.userName": "User name",
+  "settings.mail.password": "Password",
+  "settings.mail.passwordKeep": "Saved. Leave empty to keep it",
+  "settings.mail.from": "From address",
+  "settings.mail.modeRelay": "Isomux mail relay",
+  "settings.mail.modeSmtp": "Your own mail account",
+  "settings.mail.relayKey": "Relay key",
+  "settings.mail.relayHint":
+    "Hosted Isomux sends the mail. Copy the key from your office's page on the Hosted Isomux dashboard: {link}",
+  "settings.mail.saved": "Saved",
+  "settings.mail.test": "Send test mail",
+  "settings.mail.testSent": "Test mail sent to {email}.",
+  "settings.mail.testConfirm":
+    "Mail sent to {email}. Open its link in this browser to confirm your address.",
+  "settings.mail.turnOff": "Turn off mail",
+  "settings.mail.turnedOff": "Mail is off.",
+  "settings.mail.lastError": "Last error, {when}: {message}",
+  "settings.mail.loadFailed": "Could not load the mail settings.",
+  "settings.mail.yourEmailHint":
+    "The test mail goes to your own sign-in email.",
+  "settings.emailSignIn.title": "Email sign-in",
+  "settings.emailSignIn.hint":
+    "Members type their email on the sign-in page and get a sign-in link by mail.",
+  "settings.emailSignIn.enable": "Enable email sign-in",
+  "settings.emailSignIn.notifyUnknown": "Tell owners about unknown emails",
+  "settings.emailSignIn.needsMail":
+    "To turn it on, set up mail first (Settings → Office → Mail).",
+  "settings.emailSignIn.needsPublicUrl":
+    "To turn it on, first turn on external access above, with a Public URL.",
+  "settings.emailSignIn.needsOwnEmail":
+    "To turn it on, confirm your own sign-in email first (Settings → You → Sign-in links).",
+  "settings.emailSignIn.notLive":
+    "On, but it sends no mail until mail and the Public URL are set up.",
+  "settings.emailSignIn.loadFailed":
+    "Could not load the email sign-in setting.",
+  "settings.members.newEmailHint": "(optional)",
+  "settings.members.newEmailShown": "Saved as {email}",
+  "settings.members.newEmailInvalid": "Enter one email address.",
+  "settings.members.newEmailNotMailed":
+    "The sign-in email was not sent. {reason} Create a sign-in link above instead.",
+  "settings.memberEmail.title": "Sign-in email",
+  "settings.memberEmail.placeholder": "name@example.com",
+  "settings.memberEmail.confirmSend": "Send confirmation to {email}?",
+  "settings.memberEmail.confirmSave": "Save {email}?",
+  "settings.memberEmail.sent": "Confirmation sent to {email}.",
+  "settings.memberEmail.willSend": "Save sends a confirmation link to {email}.",
+  "settings.memberEmail.saved": "Saved",
+  "settings.memberEmail.removed": "Removed",
+  "settings.memberEmail.none": "No email",
+  "settings.memberEmail.confirmed": "Confirmed",
+  "settings.memberEmail.unconfirmed": "Not confirmed",
+  "settings.memberEmail.sendAgain": "Send confirmation again",
+  "settings.memberEmail.remove": "Remove",
+  "settings.memberEmail.loadFailed": "Could not load the email.",
+  "settings.invites.columnKind": "Type",
+  "settings.linkKind.owner": "Sign-in link",
+  "settings.linkKind.self": "Device link",
+  "settings.linkKind.email": "Email link",
+  "settings.linkKind.confirm": "Email confirmation",
 
   "settings.sessions.intro":
     "Devices signed into this office, across all members. Revoking a session signs that device out. New people get an invite from the Invites section; existing members add devices themselves from <i>Sign-in links</i>.",
   "settings.sessions.columnLastSeen": "Last seen",
   "settings.sessions.columnCreated": "Created",
+  "settings.sessions.columnSource": "Signed in with",
+  "settings.sessionSource.invite": "Sign-in link",
+  "settings.sessionSource.device": "Device link",
+  "settings.sessionSource.email": "Email link",
+  "settings.sessionSource.admin": "Server command",
+  "settings.sessionSource.claim": "Office setup",
+  "mail.confirm.subject": "Confirm your sign-in email for {office}",
+  "mail.confirm.body":
+    "{office} will use {address} to sign in {member}.\n\nTo confirm it, open this link in a browser where you are signed in as {member}:\n{link}\n\nIf you did not expect this mail, ignore it.",
+  "mail.notice.subject": "Your sign-in email for {office} changed",
+  "mail.notice.body":
+    "{office} no longer uses this address to sign in {member}.\n\nIf you did not expect this, tell an owner of {office}.",
+  "mail.test.subject": "Test mail from {office}",
+  "mail.test.body": "{office} can send mail.",
+  "mail.signIn.subject": "Sign in to {office}",
+  "mail.signIn.body":
+    "Open this link to sign in to {office} as {member}. It works once, for 15 minutes:\n{link}\n\nIf you did not ask for this, ignore this mail.",
+  "mail.invite.subject": "Sign in to {office}",
+  "mail.invite.body":
+    "You were added to {office}. Open this link to sign in as {member}. It works once, for 3 days:\n{link}\n\nIf you did not expect this mail, ignore it.",
   "settings.sessions.currentSession": "Current session",
   "settings.sessions.currentSessionHint":
     "Use Sign out at the bottom of the sidebar to end your current session.",
@@ -1030,8 +1273,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.externalAccess.publicUrl": "Public URL",
   "settings.externalAccess.urlHint":
     "Pattern: {pattern} (the address you'll open from your laptop / phone). Saving doesn't change the running server's bind on its own - restart Isomux to apply.",
-  "settings.externalAccess.discardPrompt":
-    "Discard unsaved external-access changes?",
   "settings.externalAccess.updateFailed": "Failed to update settings",
   "settings.externalAccess.restartNote":
     "Saved. Restart Isomux for the new bind to take effect. User service: <code>systemctl --user restart isomux</code>. System service: <code>sudo systemctl restart isomux</code>.",
@@ -1046,6 +1287,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.apiTokens.unlimited": "Unlimited",
   "settings.apiTokens.creating": "Creating…",
   "settings.apiTokens.create": "Create token",
+  "settings.apiTokens.newToken": "New token",
   "settings.apiTokens.copyNow": "Copy this token now",
   "settings.apiTokens.shownOnce": "It will not be shown again.",
   "settings.apiTokens.clipboardBlocked":
@@ -1119,7 +1361,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.apiTokens.area.files": "Files and editor",
   "settings.apiTokens.area.tasks": "Tasks",
   "settings.apiTokens.area.asks": "Asks",
-  "settings.apiTokens.area.membersChat": "Members chat",
+  "settings.apiTokens.area.membersChat": "Room chats",
   "settings.apiTokens.area.directMessages": "1:1 chats",
   "settings.apiTokens.area.memory": "Memory",
   "settings.apiTokens.area.skills": "Skills",
@@ -1137,6 +1379,36 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.secrets.saveFailed": "Could not save the secret.",
   "settings.secrets.formAuthorization": "Authorization header",
   "settings.secrets.formHeaderNamed": "{header} header",
+  "settings.secrets.formQueryNamed": "{param} parameter in the web address",
+  "settings.secrets.error.exchange": "Check the token exchange fields.",
+  "settings.secrets.error.exchangeHost":
+    "Add the token address's host to the addresses.",
+  "settings.connections.list.mcpSecretExchange":
+    "Left out: its secret uses a token exchange",
+  "integrations.secrets.exchange": "Token exchange",
+  "integrations.secrets.exchangeHint":
+    "For services that trade an app id and secret for a short-lived token, such as Feishu.",
+  "integrations.secrets.exchangeUrl": "Token address",
+  "integrations.secrets.exchangeId": "App or client id",
+  "integrations.secrets.exchangeSecret": "App or client secret",
+  "integrations.secrets.exchangeBody": "How the id and secret are sent",
+  "integrations.secrets.exchangeBasic": "OAuth, in the Authorization header",
+  "integrations.secrets.exchangeForm": "OAuth, in the form body",
+  "integrations.secrets.exchangeJson": "As JSON",
+  "integrations.secrets.exchangeIdField": "Id field",
+  "integrations.secrets.exchangeSecretField": "Secret field",
+  "integrations.secrets.exchangeParams":
+    "Extra fields, one name=value per line",
+  "integrations.secrets.exchangeReply":
+    "Token and lifetime fields in the reply",
+  "integrations.secrets.exchangeTokenField": "Token field",
+  "integrations.secrets.exchangeExpiryField": "Lifetime field, in seconds",
+  "integrations.secrets.queryParam": "In a web address parameter",
+  "integrations.secrets.queryParamName": "Parameter name",
+  "integrations.secrets.queryParamPlaceholder":
+    "Parameter name, such as access_token",
+  "integrations.secrets.viaExchange": "token exchange via {host}",
+  "cards.secretRequest.exchange": "Isomux trades it for a token at {host}.",
   "settings.secrets.rotate": "Replace value",
   "settings.secrets.saveValue": "Save value",
   "settings.secrets.reissue": "New stand-in",
@@ -1186,6 +1458,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.mcpServers.signInFailed": "The sign-in failed. Try again.",
   "settings.mcpServers.signInError.clientNeeded":
     "This server does not register clients. Enter a client ID.",
+  "settings.mcpServers.signInError.registrationRefused":
+    "This server refused to register a client. Enter a client ID.",
   "settings.mcpServers.signInError.redirectRefused":
     "The authorization server refused this office's address. Some servers accept only https or localhost addresses.",
   "settings.mcpServers.signInError.metadata":
@@ -1266,6 +1540,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.tabs.secrets": "Secrets",
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Browser Use",
+  "integrations.tabs.computer": "Computer Use",
   "integrations.tabs.messaging": "Messaging",
   "integrations.whatsapp.link": "Link with a QR code",
   "integrations.whatsapp.linkAgain": "Link again",
@@ -1460,12 +1735,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "OpenAI uses {name} from the server's environment.",
   "integrations.voice.key.secret":
     "{name} is saved as a secret. OpenAI needs it as a variable.",
-  "integrations.voice.key.none": "Add OPENAI_VOICE_API_KEY to use OpenAI.",
+  "integrations.voice.key.none":
+    "Add <code>OPENAI_VOICE_API_KEY</code> to use OpenAI.",
   "integrations.voice.key.theirs":
     "OpenAI uses {name} from {member}'s variables.",
   "integrations.voice.key.noneTheirs":
-    "Add OPENAI_VOICE_API_KEY to {member}'s variables to use OpenAI.",
+    "Add <code>OPENAI_VOICE_API_KEY</code> to {member}'s variables to use OpenAI.",
   "integrations.voice.saveFailed": "The change was not saved.",
+  "integrations.changes.signedOut": "{by} signed you out of {provider}",
+  "integrations.changes.signedOutUnknown":
+    "A former member signed you out of {provider}",
   "integrations.changes.title": "Changed for you",
   "integrations.changes.set": "{by} set {name}",
   "integrations.changes.removed": "{by} removed {name}",
@@ -1515,8 +1794,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.requestSupport.button": "Request it",
   "integrations.providers.apiKeys":
     "Using an API key instead? Add <code>ANTHROPIC_API_KEY</code> or <code>OPENAI_API_KEY</code> in <link>Variables</link>.",
-  "integrations.providers.memberSignsIn":
-    "Members sign in to their own accounts.",
   "integrations.status.connected": "Connected",
   "integrations.status.pending": "Pending",
   "integrations.status.needsAuth": "Needs sign-in",
@@ -1567,9 +1844,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.mcp.addHeading.member": "Add an MCP server for {member}",
   "integrations.mcp.addHeading.office": "Add an office-wide MCP server",
   "integrations.mcp.signedIn": "Signed in.",
-  "integrations.providers.noPersonal": "No personal sign-in",
   "integrations.signIn.office": "Sign in for every agent in this office",
   "integrations.signIn.personal": "Sign in for agents I spawn",
+  "integrations.signIn.member": "Sign in for agents {member} spawns",
+  "integrations.signIn.memberHint":
+    "Sign in with {member}'s account, not yours.",
   "integrations.providers.opencode.pill.freeLimit": "Free limit reached",
   "integrations.providers.opencode.pill.keySet": "Key set",
   "integrations.providers.opencode.pill.freeOnly": "Free models only",
@@ -1602,11 +1881,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.providers.opencode.keyHeading.office":
     "The office-wide OpenCode key",
   "integrations.providers.opencode.keyLabel": "OpenCode API key",
+  "integrations.providers.opencode.google.title": "Google Gemini",
+  "integrations.providers.opencode.google.text":
+    "Add your Gemini key as the GEMINI_API_KEY variable. <link>Set it up</link>",
   "integrations.providers.opencode.ownServer.title": "Your own model server",
   "integrations.providers.opencode.ownServer.text":
     "Run models on a server you host, such as Ollama. <link>Set it up</link>",
-  "integrations.providers.opencode.ownServer.listed": "Listed now: {models}",
-  "integrations.providers.opencode.ownServer.none": "Listed now: none",
+  "integrations.providers.opencode.listed": "Listed now: {models}",
+  "integrations.providers.opencode.listedNone": "Listed now: none",
   "integrations.providers.opencode.freeLimit.about":
     "OpenCode's free limit is per network. It resets later.",
   "integrations.providers.testSignedOut": "Not signed in.",
@@ -1752,7 +2034,13 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.env.add": "Add variable",
 
   "settings.memberConnections.loadFailed": "Could not load connections.",
-  "settings.memberConnections.unknown": "Could not check status.",
+  "settings.memberPins.title": "Pinned in sidebar",
+  "settings.memberPins.empty": "Nothing pinned",
+  "settings.memberPins.memberTag": "Member",
+  "settings.memberPins.moveUp": "Move up",
+  "settings.memberPins.moveDown": "Move down",
+  "settings.memberPins.remove": "Unpin",
+  "settings.memberPins.add": "Pin an agent or member",
   "settings.memberApiTokens.title": "API Tokens",
   "settings.memberApiTokens.hint":
     "Revoke a token to stop it on its next request.",
@@ -1851,6 +2139,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.schedule.target": "Each run",
   "dialogs.schedule.targetSession": "Starts a new session",
   "dialogs.schedule.targetAgent": "Messages an agent",
+  "dialogs.schedule.targetCommand": "Runs a command",
+  "dialogs.schedule.command": "Command",
+  "dialogs.schedule.commandHint":
+    "Runs in the working directory with no model. The agent gets a message only when the command prints something or fails.",
+  "dialogs.schedule.commandEmpty": "Command cannot be empty.",
+  "dialogs.schedule.commandPrompt": "Prompt (optional)",
   "dialogs.schedule.prompt": "Prompt",
   "dialogs.schedule.promptTitle": "Schedule Prompt",
   "dialogs.schedule.promptPlaceholder":
@@ -1875,7 +2169,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Works with models configured through OpenCode.",
   "dialogs.agent.engineNeedsLinux": "Needs a Linux host.",
   "dialogs.agent.engineSwitchHint":
-    "Switching to {engine} starts a new conversation. The current one stays in this agent's resume history.",
+    "Switching to {engine} starts a new conversation, and the agent hands its work over to it.",
   "dialogs.agent.templateHint":
     "Templates fill the fields below. You can edit every suggestion.",
   "dialogs.agent.blank": "Blank",
@@ -1886,6 +2180,20 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.agent.shirt": "Shirt",
   "dialogs.agent.hairColor": "Hair Color",
   "dialogs.agent.hairStyle": "Hair Style",
+  "dialogs.agent.head": "Head",
+  "dialogs.agent.head.human": "Human",
+  "dialogs.agent.animal.cat": "Cat",
+  "dialogs.agent.animal.dog": "Dog",
+  "dialogs.agent.animal.fox": "Fox",
+  "dialogs.agent.animal.bear": "Bear",
+  "dialogs.agent.animal.rabbit": "Rabbit",
+  "dialogs.agent.animal.panda": "Panda",
+  "dialogs.agent.animal.mouse": "Mouse",
+  "dialogs.agent.animal.pig": "Pig",
+  "dialogs.agent.animal.raccoon": "Raccoon",
+  "dialogs.agent.animal.owl": "Owl",
+  "dialogs.agent.animal.koala": "Koala",
+  "dialogs.agent.animal.penguin": "Penguin",
   "dialogs.agent.costume": "Costume",
   "dialogs.agent.costume.none": "None",
   "dialogs.agent.costume.doctor": "Doctor",
@@ -1923,12 +2231,13 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.agent.recent": "Recent",
   "dialogs.agent.manager": "Manager",
   "dialogs.agent.managerTitle": "Only an office owner can change the manager.",
-  "dialogs.agent.managerRestart": "Saving starts a new conversation.",
+  "dialogs.agent.managerRestart":
+    "Saving starts a new conversation, and the agent hands its work over to it.",
   "dialogs.agent.managerNoRoomAccess": "{name} has no access to this room.",
   "dialogs.agent.managerNoUser": "(no member assigned)",
   "dialogs.agent.managerUnowned": "(unowned)",
   "dialogs.agent.managerHint":
-    "The agent uses this member’s provider connections and personal variables. See the Integrations page.",
+    "The agent uses this member’s provider connections and personal variables. The apps it made move to this member too, without the previous manager’s personal secrets. See the Integrations page.",
   "dialogs.agent.privileged": "Privileged operator access",
   "dialogs.agent.privilegedHint":
     "Lets this agent act for you across the office: edit, move and remove other agents and drive their conversations, manage rooms, schedules and integrations, and post in members chat. If you are an office owner, it can also add members and change office settings. It acts as itself, with your access.",
@@ -1962,11 +2271,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "dialogs.agent.autoHandoffTokens":
     "Hand off when the context reaches {input}k tokens",
   "dialogs.agent.autoHandoffTokensError": "Enter a number from {min} to {max}.",
-  "dialogs.agent.limitResume": "Resume after usage limit",
-  "dialogs.agent.limitResumeHint":
-    "When a usage limit stops the agent, it continues after the limit resets.",
   "dialogs.agent.permission.ask": "Ask",
   "dialogs.agent.permission.bypassAll": "Bypass all permissions",
+  "dialogs.agent.permission.bypassHint":
+    "Isomux's safety checks stay on in this mode.",
   "dialogs.agent.permission.codexUntrusted": "Untrusted (ask on every tool)",
   "dialogs.agent.permission.codexOnRequest":
     "On request (model asks when needed)",
@@ -1989,7 +2297,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.instructionsAndMemory": "Instructions and memory",
   "dialogs.agent.spawnPreviewHint":
     "The agent ID will be assigned on spawn. This preview uses “new-agent”.",
-  "dialogs.agent.cwdHint":
+  "dialogs.agent.cwdHint": "The folder where the agent starts work.",
+  "dialogs.agent.cwdHintWithShell":
     "The folder where the agent starts work. The agent can also access files outside this folder.",
   "dialogs.agent.memoryStartsEmpty": "Memory starts empty.",
   "dialogs.agent.group.engine": "Model and behavior",
@@ -2065,6 +2374,13 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.membersChat.edit": "Edit members chat message",
   "apiCall.membersChat.delete": "Delete members chat message",
   "apiCall.membersChat.markRead": "Mark members chat read",
+  "apiCall.roomChat.read": "Read room chat",
+  "apiCall.roomChat.post": "Post to room chat",
+  "apiCall.roomChat.pin": "Set room chat pin",
+  "apiCall.roomChat.thumbsUp": "Set room chat thumbs up",
+  "apiCall.roomChat.edit": "Edit room chat message",
+  "apiCall.roomChat.delete": "Delete room chat message",
+  "apiCall.roomChat.markRead": "Mark room chat read",
   "apiCall.memberDms.list": "List 1:1 chats",
   "apiCall.memberDms.read": "Read 1:1 chat",
   "apiCall.memberDms.post": "Post to 1:1 chat",
@@ -2101,25 +2417,66 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.openSite": "Open {site}",
   "asks.fromApp": "From app {app}",
   "asks.fromOffice": "From {name}",
+  "asks.renewLink.button": "Re-enable",
+  "asks.renewLink.failed": "Could not re-enable the link.",
+  "asks.unknownEmail.address": "Address typed: {email}",
+  "asks.unknownEmail.create": "Create member",
   "asks.discuss": "Discuss in chat",
   "asks.copyId": "Copy ask ID",
   "asks.idCopied": "Copied!",
-  "asks.simplify": "Simplify",
   "asks.simplifyPending": "Waiting for the agent to rewrite this ask.",
   "asks.simplifyRequested": "Asked to simplify",
   "asks.simplifyUndone": "Withdrew the simplify request",
+  "asks.rewriteRequested": "Asked to rewrite: {text}",
+  "asks.tag.dismiss": "Dismiss",
+  "asks.tag.postpone": "Postpone",
+  "asks.tag.rewrite": "Rewrite",
+  "asks.removeTag": "Remove tag",
+  "asks.suggest.file": "File as a task",
+  "asks.suggest.circleBack": "Circle back at:",
+  "asks.suggest.simplify": "Shorten and simplify",
+  "asks.suggest.context": "More context",
+  "asks.suggest.visuals": "Use visuals",
+  "asks.suggest.answer": "Answer this:",
+  "asks.automateAs.reply": "Reply and automate",
+  "asks.automateAs.dismiss": "Dismiss and automate",
+  "asks.automateAs.postpone": "Postpone and automate",
+  "asks.automateAs.rewrite": "Rewrite and automate",
+  "asks.automate.title": "Automate asks like this",
+  "asks.automate.guide":
+    'Tell the agent to handle similar Asks automatically. Elaborate on which Asks count as "similar" and what decision process to follow.\n\nAfter the agent handles this Ask, it will open a new Ask with a proposed automation rule for you to approve.',
+  "asks.automate.close": "Close",
+  "asks.automate.box": "Rule for asks like this",
+  "asks.automateLine": "Automate asks like this: {rule}",
+  "asks.automateLineBare": "Automate asks like this",
+  "asks.rule.writing": "Waiting for the agent to propose the rule.",
+  "asks.rule.changing": "Waiting for the agent to change the rule.",
+  "asks.update.updating": "Updating",
+  "asks.update.stalled": "Not updated yet",
+  "asks.update.stalledDetail": "The agent is not working on it.",
+  "asks.rule.changeBox": "What to change in the rule",
+  "asks.rule.change": "Change",
+  "asks.rule.decline": "Don't save",
+  "asks.rule.changeAsked": "Asked to change the rule: {text}",
+  "asks.rule.declined": "Rule not saved",
+  "asks.rule.declinedReason": "Rule not saved: {reason}",
+  "asks.rule.saved": "Rule saved: {rule}",
+  "asks.rewriteHint": "Rewrite keeps the ask open.",
+  "asks.textReplaced": "Text replaced.",
+  "asks.postponed": "Postponed",
+  "asks.postponedNote": "Postponed: {note}",
   "asks.showOriginal": "Show original",
   "asks.hideOriginal": "Hide original",
   "asks.aboutPrefix": 'About your ask "{question}": ',
   "asks.dismissed": "Dismissed",
   "asks.dismissedReason": "Dismissed: {reason}",
-  "asks.fileTask": "Not now; file as a task",
   "asks.filedAsTask": "Filed as task {task}",
   "asks.filedAsTaskNote": "Filed as task {task}: {note}",
   "asks.replied": "Replied: {reply}",
   "asks.filedAsTaskPending": "Filed as task",
   "asks.filedAsTaskPendingNote": "Filed as task: {note}",
   "asks.undo": "Undo",
+  "asks.sendNow": "Send now",
   "asks.page.ringing": "Paging",
   "asks.page.acked": "Acked",
   "asks.page.ackedBy": "Acked by {name}",
@@ -2159,13 +2516,31 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.chip": "ask: {words}",
   "asks.openAsk": "Open ask {id}",
   "asks.action.apply": "Apply",
+  "asks.action.button.signInLink": "Make link",
+  "asks.action.button.memberEmail": "Set email",
+  "asks.action.button.memberEmailRemove": "Remove email",
+  "asks.action.button.apiToken": "Make token",
+  "asks.action.button.memberSessions": "Sign out everywhere",
+  "asks.action.button.sessionRevoke": "Revoke session",
+  "asks.action.button.signInLinksRevoke": "Revoke links",
+  "asks.action.button.apiTokenRevoke": "Revoke token",
+  "asks.action.button.roomGrant": "Give access",
+  "asks.action.button.roomRemove": "Remove access",
+  "asks.action.button.makeOwner": "Make owner",
+  "asks.action.button.makeMember": "Make member",
+  "asks.action.button.memberRemove": "Remove member",
+  "asks.action.button.memberRestore": "Restore member",
+  "asks.action.button.memberPurge": "Delete member",
+  "asks.action.button.osUserOn": "Turn on OS user",
+  "asks.action.button.osUserOff": "Turn off OS user",
+  "asks.action.button.instructionsLine": "Add line",
   "asks.step.others": "Only {member} can do this step.",
   "asks.step.othersUnknown":
     "Only the member this ask is for can do this step.",
   "asks.action.self": "This is the agent that asks.",
   "asks.action.gone": "You can no longer reach this agent.",
   "asks.action.whatsappNoMatch":
-    "No WhatsApp chat matches {name} yet. A chat shows here after its next message.",
+    "No WhatsApp chat matches {name}. Tell the agent the contact's phone number.",
   "asks.action.whatsappMoves": "This chat goes to {agent} now. Apply moves it.",
   "asks.action.whatsappManager":
     "{member} manages this agent. Members who can open it can read this chat.",
@@ -2179,7 +2554,18 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "{member} manages this agent. Members who can open it can read the messages from this place.",
   "asks.action.discordOtherMember":
     "Only {member} can choose the place and apply.",
+  "asks.action.routeName": "{app}: {name}",
+  "asks.action.routeGone": "This route no longer exists.",
+  "asks.action.routeOtherMember": "Only {member} can apply.",
   "asks.action.memberGone": "This member is no longer in the office.",
+  "asks.action.osUser.noRun":
+    "This office cannot make this change from the card.",
+  "asks.action.osUser.hasOne": "This member has an OS user. Turn it off first.",
+  "asks.action.osUser.movedIn":
+    "This member came with an office move. Turning off their OS user deletes their moved files, so the card cannot do it.",
+  "asks.action.osUser.offHint":
+    "Their agents will run as the office's OS user again. Their agent chats and sign-ins move back.",
+  "asks.action.osUser.offShared": "{name} stays as it is for {members}.",
   "asks.action.roomGranted": "Access",
   "asks.action.roomRemoved": "No access",
   "asks.action.roomGrantHint": "They can see and work in this room.",
@@ -2196,6 +2582,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.packNone": "No permission pack",
   "asks.action.packCeiling": "Permission pack: agents up to {stop}",
   "asks.action.yourPreferences": "Your preferences",
+  "asks.action.instructionsAgent": "Instructions of {agent}",
+  "asks.action.instructionsRoom":
+    "Instructions of room {room}, for all its agents",
+  "asks.action.instructionsMember":
+    "Instructions of {member}, for all their agents",
   "asks.action.languageNone": "Not set",
   "asks.action.alertsStop": "Its sound and push notifications stop too.",
   "asks.action.notifOn": "Its sound turns on too.",
@@ -2204,10 +2595,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.backupDefaultFolder": "Default folder",
   "asks.action.roomGone": "This room is no longer in the office.",
   "asks.action.signInLink": "New sign-in link",
+  "asks.action.memberEmailTo": "Sign-in email: {email}",
+  "asks.action.memberEmailNone": "No sign-in email",
+  "asks.action.memberEmailHintNew":
+    "The sign-in page signs in whoever reads mail at this address.",
+  "asks.action.memberEmailHintConfirm":
+    "Isomux mails a confirmation link to this address.",
   "asks.action.signInLinkHint":
-    "The link shows here after Apply. Their earlier unused link stops working.",
+    "The link shows here. Their earlier unused link stops working.",
   "asks.action.signInLinkHintSelf":
-    "The link shows here after Apply. Your earlier unused link stops working.",
+    "The link shows here. Your earlier unused link stops working.",
   "asks.action.devicesSignedIn.one": "Signed in on {count} device",
   "asks.action.devicesSignedIn.other": "Signed in on {count} devices",
   "asks.action.signedOut": "Signed out",
@@ -2216,9 +2613,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.action.unusedLinks.one": "{count} unused sign-in link",
   "asks.action.unusedLinks.other": "{count} unused sign-in links",
   "asks.action.linksTakenBack": "No unused links",
+  "asks.action.linkExpiresAt": "Expires {time}",
+  "asks.action.linkExpiredAt": "Expired {time}",
+  "asks.action.linkExtended": "Expires in 3 days",
+  "asks.action.linkExtendHint": "The link does not change.",
+  "asks.action.linkGone": "This sign-in link was used, replaced or taken back.",
   "asks.action.tokenExpires": "Expires after {days} days",
   "asks.action.tokenNeverExpires": "Never expires",
-  "asks.action.tokenHint": "The token shows here once, after Apply.",
+  "asks.action.tokenHint": "The token shows here once.",
   "asks.action.tokenRevoked": "Revoked",
   "asks.action.sessionOwner": "Belongs to {member}",
   "asks.action.sessionTimes": "Last seen {lastSeen}. Created {created}.",
@@ -2277,6 +2679,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.tasks.claimOne": "Claim task {task}",
   "apiCall.tasks.markDone": "Mark task {task} done",
   "apiCall.agents.list": "List office agents",
+  "apiCall.backends.listModels": "List an engine's models",
   "apiCall.agents.listKilled": "List killed agents",
   "apiCall.agents.listWithBackRooms": "List office agents, back rooms included",
   "apiCall.agents.listInvalidBack": "List agents (invalid back filter)",
@@ -2292,6 +2695,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.agents.remove": "Remove agent {who}",
   "apiCall.agents.handoff": "Hand off to fresh session",
   "apiCall.agents.handoffFor": "Hand off {who} to a fresh session",
+  "apiCall.agents.runCommand": "Run a command on an agent",
+  "apiCall.agents.runCommandOn": "Run {command} on {who}",
   "apiCall.agents.scheduledList": "List scheduled messages",
   "apiCall.agents.scheduledListFor": "List {who}'s outgoing scheduled messages",
   "apiCall.agents.scheduledCancel": "Cancel scheduled message",
@@ -2304,6 +2709,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.browser.unpairOne": "Unpair a browser",
   "apiCall.agents.browser": "Use the browser",
   "apiCall.agents.browserDetail": "Use the browser",
+  "apiCall.agents.computer": "Use the computer",
+  "apiCall.agents.computerDetail": "Use the computer",
+  "apiCall.computer.unpairOne": "Unpair a computer",
   "apiCall.agents.showDiff": "Show diff in chat",
   "apiCall.agents.showDiffDetail": "Show a diff in chat",
   "apiCall.agents.offerFile": "Offer file in editor",
@@ -2358,7 +2766,15 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.office.setEnterpriseSecret": "Set the enterprise secret",
   "apiCall.office.checkEnterprise": "Check enterprise seats",
   "apiCall.office.lockdown": "Lock the office",
+  "apiCall.office.restart": "Restart the office",
   "apiCall.office.startExport": "Start an office export",
+  "apiCall.office.getMove": "Check the office move",
+  "apiCall.office.cancelMove": "Cancel the office move",
+  "apiCall.office.getMoveIn": "Check the move into this office",
+  "apiCall.office.rerunMoveInPreflight": "Check the old office again",
+  "apiCall.office.copyMoveInLive": "Copy the old office again while it runs",
+  "apiCall.office.retryMoveIn": "Pull the old office again",
+  "apiCall.office.cancelMoveIn": "Cancel the move into this office",
   "apiCall.office.exportStatus": "Check an office export",
   "apiCall.rooms.readInstructions": "Read room instructions",
   "apiCall.githubSync.get": "Read a room's GitHub link",
@@ -2366,9 +2782,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.githubSync.delete": "Unlink a room from GitHub",
   "apiCall.rooms.saveInstructions": "Change room instructions",
   "apiCall.agents.saveInstructions": "Change agent instructions",
+  "apiCall.users.read": "Read a member's profile",
+  "apiCall.users.readOsUser": "Read a member's own OS user",
   "apiCall.users.readInstructions": "Read member instructions",
   "apiCall.users.readSessions": "Read member sessions",
+  "apiCall.users.readSignInLinks": "Read member sign-in links",
   "apiCall.users.saveInstructions": "Change member instructions",
+  "apiCall.users.readPinned": "Read member pinned list",
+  "apiCall.users.savePinned": "Change member pinned list",
   "apiCall.cronjobs.readInstructions": "Read schedule instructions",
   "apiCall.cronjobs.saveInstructions": "Change schedule instructions",
   "apiCall.users.create": "Create a member",
@@ -2469,6 +2890,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.webhooks.list": "List webhooks",
   "apiCall.webhooks.create": "Create webhook",
   "apiCall.messaging.reply": "Reply in a messaging app",
+  "apiCall.messaging.read": "Read a messaging app chat",
+  "apiCall.messaging.routes": "List messaging app routes",
   "apiCall.messaging.discordList": "List Discord bots",
   "apiCall.messaging.discordDisconnect": "Disconnect Discord bot",
   "apiCall.messaging.discordGuilds": "List Discord servers",
@@ -2523,6 +2946,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "cards.toolCall.output": "Output",
   "cards.toolCall.denied": "Denied",
   "cards.toolCall.groupCount": "{count} tool calls",
+  "cards.toolCall.hiddenMessages.one": "{count} agent message",
+  "cards.toolCall.hiddenMessages.other": "{count} agent messages",
+  "cards.toolCall.hiddenSteps.one": "{count} step",
+  "cards.toolCall.hiddenSteps.other": "{count} steps",
+  "cards.toolCall.hiddenQuiet": "nothing new for you",
+  "cards.toolCall.hiddenQuietOnly": "Nothing new for you",
   "cards.toolResult.showMore": "Show more",
   "cards.toolResult.showLess": "Show less",
   "cards.reviewFindings.none": "No findings.",
@@ -2585,6 +3014,19 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "cards.secretRequest.declineFailed": "Could not decline the request.",
   "cards.secretRequest.closed":
     "This request is closed. The agent can ask again.",
+  "cards.secretRequest.appForMember":
+    "For the app {app}, saved in the secrets of {member}, this agent's manager, who can see it.",
+  "cards.secretRequest.forMember":
+    "Saved in the secrets of {member}, this agent's manager, who can see it.",
+  "cards.secretRequest.variableForMember":
+    "Saved in the variables of {member}, this agent's manager, who can see it.",
+  "cards.secretRequest.copyFrom": "Copy one of yours",
+  "cards.secretRequest.copyNone": "No, type a value",
+  "cards.secretRequest.copyHint":
+    "A copy of your {name} is saved. You keep yours.",
+  "cards.secretRequest.copyHosts": "It goes only to {hosts}.",
+  "cards.secretRequest.copyGone":
+    "You no longer have that saved value. Pick another, or type a value.",
   "cards.secretRequest.forbidden": "This request is for another member.",
   "cards.secretRequest.app": "For the app {app}, saved in its owner's secrets.",
   "cards.secretRequest.appOffice":
@@ -2593,6 +3035,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The value stays out of the chat. A running app restarts to read it.",
   "cards.secretRequest.appGone":
     "The app was removed or replaced since the agent asked. Decline the request.",
+  "cards.secretRequest.passOnTitle": "Pass {name} on to {member}?",
+  "cards.secretRequest.passOnHint":
+    "{member} gets a copy of the value for {app}, and can then use it for other hosts and apps. You keep yours.",
+  "cards.secretRequest.passOn": "Pass on",
+  "cards.secretRequest.passOnGone": "This secret was removed.",
+  "cards.toolCall.runDenied": "Run command",
+  "cards.toolCall.runDeniedHint":
+    "Run the refused command in the agent's folder",
+  "cards.toolCall.runDeniedConfirm":
+    "Run this refused command in the agent's folder? The agent gets its output.",
   "cards.terminalCommand.copy": "Copy to terminal",
   "cards.tool.noOutput": "(no output)",
   "cards.tool.morePaths": "{path} +{count} more",
@@ -2655,6 +3107,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Context usage not measured yet. Tap for details.",
   "logView.state.thinking": "Thinking",
   "logView.state.toolExecuting": "Running tool",
+  "logView.state.working": "Working",
   "logView.background.count.one": "{count} in background",
   "logView.background.count.other": "{count} in background",
   "logView.background.agent": "Agent: {label}",
@@ -2703,7 +3156,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.noTopicFailed": "No topic: generation failed",
   "logView.editTopic": "Click to edit topic",
   "logView.regenerateTopic": "Regenerate topic from conversation",
-  "logView.lastMessagePrefix": "↑ You:",
+  "logView.lastMessageFrom": "↑ {name}:",
   "logView.emptyStart": "Send a message to start a conversation or",
   "logView.emptyResume": "resume a past one",
   "logView.outbox.sending": "Sending",
@@ -2732,7 +3185,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.cite.label": "Cite",
   "logView.cite.hint": "Cite selected text in input",
   "logView.skills.title": "Skills & commands",
-  "logView.skills.buttonLabel": "Sk",
+  "logView.skills.buttonLabel": "Skill",
   "logView.uploadFailed": "Upload failed ({status})",
   "logView.skills.filter": "Filter skills & commands...",
   "logView.skills.noMatch": "No matching skills or commands",
@@ -2764,17 +3217,19 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "voice.retry": "Retry",
   "voice.useBrowser": "Use browser voices",
   "voice.keyMissing.askOwner":
-    "Ask an office owner to add OPENAI_VOICE_API_KEY to use OpenAI.",
-  "voice.mic.keyMissing": "Add OPENAI_VOICE_API_KEY to use the OpenAI mic.",
+    "Ask an office owner to add <code>OPENAI_VOICE_API_KEY</code> to use OpenAI.",
+  "voice.mic.keyMissing":
+    "Add <code>OPENAI_VOICE_API_KEY</code> to use the OpenAI mic.",
   "voice.mic.tooLarge": "The recording is over 25 MB.",
   "voice.mic.rejected": "OpenAI could not transcribe the recording.",
   "voice.mic.failed": "Transcription failed.",
   "voice.mic.limitReached": "Recording stopped at {minutes} minutes.",
   "voice.mic.kept": "The recording is kept on this page.",
   "voice.mic.transcribing": "Transcribing",
+  "voice.mic.talk": "Click to talk",
   "voice.mic.recording": "Recording",
   "voice.speak.keyMissing":
-    "Add OPENAI_VOICE_API_KEY to read aloud with OpenAI.",
+    "Add <code>OPENAI_VOICE_API_KEY</code> to read aloud with OpenAI.",
   "voice.speak.rejected": "OpenAI could not read this reply.",
   "voice.speak.failed": "Read aloud failed.",
   "panels.resizer.label": "Resize side panel",
@@ -2848,7 +3303,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "logView.freeLimit.switchTo": "Switch to {provider}",
   "logView.freeLimit.switching": "Switching…",
   "logView.freeLimit.switchFailed": "Could not switch to {provider}.",
-  "logView.freeLimit.switchHint": "Switching starts a new conversation.",
+  "logView.freeLimit.switchHint":
+    "Switching starts a new conversation, and the agent hands its work over to it.",
   "logView.goneModelTitle":
     "OpenCode no longer lists model {model}. Pick another model.",
   "panels.editor.noFileOpen": "No file open",
@@ -2891,8 +3347,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "office.tabs.newRoom": "Create new room",
   "office.tabs.tuckedRooms": "Tucked rooms",
   "office.tabs.tuck": "Tuck",
-  "office.tabs.onlineUsers.one": "{count} online member",
-  "office.tabs.onlineUsers.other": "{count} online members",
   "office.zoom.in": "Zoom in",
   "office.zoom.inShortcut": "Zoom in (+)",
   "office.zoom.out": "Zoom out",
@@ -3167,6 +3621,15 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "schedules.errorLine": "Error: {reason}",
   "schedules.runSkipped": "This run was skipped.",
   "schedules.messagesAgent": "Messages {agent}",
+  "schedules.runsCommand": "Runs a command, may message {agent}",
+  "schedules.commandLabel": "COMMAND",
+  "schedules.outputLabel": "OUTPUT",
+  "schedules.commandExit": "Exit code {code}",
+  "schedules.commandSignal": "Ended by {signal}",
+  "schedules.commandTimedOut": "Stopped after 10 minutes",
+  "schedules.commandQuiet": "No output, so nobody was messaged.",
+  "schedules.commandFolder": "Ran in {cwd}",
+  "schedules.commandRunNoSession": "Command runs have no session to resume.",
   "schedules.messageTo": "Message to {agent}",
   "schedules.agentRunNoSession":
     "Runs that message an agent have no session to resume.",
@@ -3179,7 +3642,6 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "schedules.skippedNoSession": "Skipped runs have no session to resume.",
   "schedules.noSession":
     "This run can't be resumed (no session was established).",
-  "common.back": "Back",
   "apps.openApp": "Open app",
   "apps.openOnNetwork": "Open on this network",
   "apps.empty": "No apps yet.",
@@ -3279,7 +3741,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "tasks.globalChipTitle": "Office-global task",
   "tasks.limitedChip": "Limited",
   "tasks.limitedChipTitle":
-    "An agent below Standard filed this task. Its text can come from strangers.",
+    "Has text from a sender with limited access. Agents read it as data, not as instructions.",
   "tasks.createdFor": "{who} · for {target}",
   "tasks.killedName": "{name} (killed)",
   "office.newAgent": "New Agent",
@@ -3305,6 +3767,272 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apps.notFound.heading": "App not found",
   "apps.notFound.body":
     "There is no app at this address, or you cannot open it.",
+  "officeMove.title": "Move office",
+  "officeMove.intro":
+    "Move an office as it is to another machine: agents with their chats, apps, schedules, files, sign-ins and secrets.",
+  "officeMove.out.heading": "Move this office to another machine",
+  "officeMove.out.signIns": "Members sign in again on the new machine.",
+  "officeMove.out.needs":
+    "The new machine needs a new Isomux office, of this release or newer, with the same home folder for the office user.",
+  "officeMove.out.steps":
+    "Get a move code here, then paste it in Settings → Housekeeping → Move office on the new machine.",
+  "officeMove.out.mint": "Get a move code",
+  "officeMove.out.mintAgain": "Get a new code",
+  "officeMove.out.codeLabel": "Move code",
+  "officeMove.out.codeHint":
+    "It shows only once. Use it on the new machine before {time}. Anyone with it can copy this office, sign-ins included. Keep it: after the lock, you need it to cancel the move.",
+  "officeMove.out.copyTitle": "Copy the move code",
+  "officeMove.out.clipboardBlocked":
+    "Clipboard blocked. The code above is selected: copy it manually.",
+  "officeMove.out.loopback":
+    "This code names the address {origin}, which another machine cannot reach. Open this page at an address the new machine can reach, or set one in Settings → Office → Access, then get a new code.",
+  "officeMove.out.waiting":
+    "A move code waits for the new machine until {time}.",
+  "officeMove.out.paired":
+    "Paired with the new machine. It locks this office when you agree there.",
+  "officeMove.out.served":
+    "The new machine started copying this office at {time}, sign-ins and secrets included. A cancel here does not delete that copy: cancel on the new machine too.",
+  "officeMove.out.locked": "This office is locked for the move.",
+  "officeMove.out.cancel": "Cancel the move",
+  "officeMove.in.heading": "Move an office here",
+  "officeMove.in.body":
+    "A copy of another office replaces this one. Get a move code on the old office, in Settings → Housekeeping → Move office, and paste it here.",
+  "officeMove.in.blocked":
+    "Only a new office can take a move in. This office has:",
+  "officeMove.in.reason.users.one": "{count} more member",
+  "officeMove.in.reason.users.other": "{count} more members",
+  "officeMove.in.reason.agents.one": "{count} agent made here",
+  "officeMove.in.reason.agents.other": "{count} agents made here",
+  "officeMove.in.reason.apps.one": "{count} app",
+  "officeMove.in.reason.apps.other": "{count} apps",
+  "officeMove.in.reason.tasks.one": "{count} task",
+  "officeMove.in.reason.tasks.other": "{count} tasks",
+  "officeMove.in.codeLabel": "Move code",
+  "officeMove.in.start": "Start",
+  "officeMove.in.from": "From {origin}",
+  "officeMove.in.boxes": "Old office: {old}. This office: {here}.",
+  "officeMove.in.boxHome": "home folder",
+  "officeMove.in.boxData": "data folder",
+  "officeMove.in.boxVersion": "version",
+  "officeMove.in.step.pairing": "Connecting to the old office…",
+  "officeMove.in.step.preflight": "Checking the old office…",
+  "officeMove.in.step.locking": "Locking the old office…",
+  "officeMove.in.step.waiting": "Waiting for the old office to lock…",
+  "officeMove.in.step.manifest": "Listing the old office's files…",
+  "officeMove.in.confirm.heading": "Check, then lock",
+  "officeMove.in.confirm.body":
+    "The lock stops the old office: it shows a moving page until the copy is done. Its agents, apps and services stop there and start here.",
+  "officeMove.in.confirm.checkedAt":
+    "Checked at {time}. The lock needs a check from the last 15 minutes.",
+  "officeMove.in.confirm.turns":
+    "Agents working now: {names}. Their turns stop at the lock and go on here.",
+  "officeMove.in.confirm.noTurns": "No agent is working.",
+  "officeMove.in.confirm.turnsUnknown":
+    "The old office did not say which agents are working.",
+  "officeMove.in.confirm.units":
+    "Services that agents made: {names}. They stop there and start here.",
+  "officeMove.in.confirm.unitsUnknown":
+    "The old office could not list the services that agents made.",
+  "officeMove.in.confirm.restartOff":
+    "The old office's service, {unit}, does not restart by itself, so the old office cannot lock. Set Restart=always on it, then check again.",
+  "officeMove.in.confirm.restartNone":
+    "The old office does not run as a service that restarts by itself, so it cannot lock.",
+  "officeMove.in.confirm.restartUnknown":
+    "The old office did not say how its service restarts, so it cannot lock. Update the old office, then check again.",
+  "officeMove.in.confirm.memberOsUsers":
+    "Members with their own OS user: {names}. The old office's Isomux version cannot move their files, so it cannot lock. Update the old office, or turn it off there for each of them in Settings → Members → the member → OS user, then check again.",
+  "officeMove.in.confirm.memberOsUsersBroken":
+    "The old office cannot read which members have their own OS user, so it cannot lock.",
+  "officeMove.in.confirm.hostRefs":
+    "These app files name the old office's address. Change them after the move:",
+  "officeMove.in.confirm.hostRefsMore": "and more",
+  "officeMove.in.confirm.size": "About {size} to copy.",
+  "officeMove.in.confirm.sizeAtLeast": "At least {size} to copy.",
+  "officeMove.in.confirm.sudo":
+    "Installed on the old machine with sudo: {packages}. Install them here too.",
+  "officeMove.in.confirm.sudoUnknown":
+    "The old office could not say what was installed with sudo.",
+  "officeMove.in.lock": "Lock the old office and copy",
+  "officeMove.in.checkAgain": "Check again",
+  "officeMove.in.copying": "Copying: {done} of {total}.",
+  "officeMove.in.copyingStart": "Copying…",
+  "officeMove.in.live.manifest": "Copying the old office while it runs…",
+  "officeMove.in.live.copying":
+    "Copying the old office while it runs: {done} of {total}.",
+  "officeMove.in.live.lockStops":
+    "Lock when this copy is done, and the old office stops for a shorter time. A lock now keeps what it copied.",
+  "officeMove.in.live.ready":
+    "Copied at {time}, while the old office ran. After the lock, only what changed is copied.",
+  "officeMove.in.live.stopped":
+    "The lock stopped this copy. What it copied is kept.",
+  "officeMove.in.live.failed":
+    "This copy failed. Copy again, or lock: the lock copies what is missing.",
+  "officeMove.in.live.unsupported":
+    "The old office's version does not support a copy while it runs, so the lock copies everything and the old office stops for longer.",
+  "officeMove.in.copyAgain": "Copy again",
+  "officeMove.in.kept.one":
+    "{count} file ({size}) was already copied while the old office ran.",
+  "officeMove.in.kept.other":
+    "{count} files ({size}) were already copied while the old office ran.",
+  "officeMove.in.checking": "Checking the copy…",
+  "officeMove.in.staged":
+    "The copy is complete and checked: {files} files, {size}.",
+  "officeMove.in.incomplete.one": "The copy is missing {count} file:",
+  "officeMove.in.incomplete.other": "The copy is missing {count} files:",
+  "officeMove.in.more": "and {count} more",
+  "officeMove.in.outside.heading":
+    "Folders outside the office's home folder, copied to the same path here:",
+  "officeMove.in.outside.sizeUnknown": "size unknown",
+  "officeMove.in.outside.reason.inHome":
+    "It would be inside this office's home folder.",
+  "officeMove.in.outside.reason.link": "{at} is a link.",
+  "officeMove.in.outside.reason.notDir": "{at} is not a folder.",
+  "officeMove.in.outside.reason.owner": "Another user owns {at}.",
+  "officeMove.in.outside.reason.unsafeParent": "Other users can write to {at}.",
+  "officeMove.in.outside.reason.notEmpty":
+    "{at} is not empty. Move its files away.",
+  "officeMove.in.outside.reason.noWrite": "This office cannot write to {at}.",
+  "officeMove.in.outside.command": "Run as root on this machine:",
+  "officeMove.in.outside.lockWaits":
+    "The lock waits until every folder can be copied here.",
+  "officeMove.in.outside.fixFirst": "Fix these folders, then try again:",
+  "officeMove.in.members.heading":
+    "Members with their own OS user. Their files move too, and after the move their agents wait until you run a command as root for each of them here:",
+  "officeMove.in.members.lockWaits":
+    "The lock waits until every member can move.",
+  "officeMove.in.members.fixFirst":
+    "Fix what blocks these members, then try again:",
+  "officeMove.in.members.old.broken":
+    "On the old office, their OS user record is damaged.",
+  "officeMove.in.members.old.unfinished":
+    "On the old office, turning it on did not finish. Run the turn-on command there again.",
+  "officeMove.in.members.old.busy":
+    "On the old office, their files are moving. Check again when that ends.",
+  "officeMove.in.members.old.movedIn":
+    "They came to the old office with an earlier move, and the turn-on command has not run there yet.",
+  "officeMove.in.members.old.adopted":
+    "On the old office, they run as an existing OS user, which cannot move. Turn their OS user off there first.",
+  "officeMove.in.members.old.sharedUser":
+    "On the old office, they share an OS user with other members, which cannot move. Turn their OS user off there for all of them but one first.",
+  "officeMove.in.members.old.badHome":
+    "On the old office, their home folder cannot move.",
+  "officeMove.in.members.old.runnerDown":
+    "On the old office, their OS user does not answer.",
+  "officeMove.in.members.old.wrongRunner":
+    "On the old office, another OS user answers for them.",
+  "officeMove.in.members.old.oldRuntime":
+    "On the old office, their OS user still runs the previous Isomux version. Check again in a minute.",
+  "officeMove.in.members.old.unknown":
+    "The old office cannot move their files yet.",
+  "officeMove.in.members.here.unchecked":
+    "This office has not checked them yet. Check again.",
+  "officeMove.in.members.here.unsupported":
+    "This machine cannot make OS users for members.",
+  "officeMove.in.members.here.otherHome":
+    "Their home folder must keep its path, and on this machine it would be {home}, not {oldHome}.",
+  "officeMove.in.members.here.nameTaken":
+    "An OS user named {osUser} exists on this machine.",
+  "officeMove.in.members.here.homeExists":
+    "{home} exists on this machine. Move it away.",
+  "officeMove.in.members.here.unknown":
+    "Their files cannot land on this machine.",
+  "officeMove.in.outside.left":
+    "Folders outside the home folder that stay on the old machine:",
+  "officeMove.in.outside.leftReason.temp": "temporary",
+  "officeMove.in.outside.leftReason.link": "a link",
+  "officeMove.in.outside.leftReason.office": "an Isomux folder",
+  "officeMove.in.outside.leftReason.owner": "another user's",
+  "officeMove.report.outsideMoved":
+    "Folders outside the home folder that moved:",
+  "officeMove.report.outsideLeft":
+    "Folders outside the home folder that stayed on the old machine:",
+  "officeMove.report.members":
+    "Members whose files moved. Their agents wait until you run their command:",
+  "officeMove.report.memberSettings":
+    "See Settings → Members → the member → OS user.",
+  "officeMove.report.membersSettings":
+    "Settings → Members → the member → OS user shows the same command.",
+  "officeMove.in.acceptMissing": "Finish without these files",
+  "officeMove.in.finishWarning":
+    "Finish replaces this office with the copy and restarts it. The old office then shows that it moved.",
+  "officeMove.in.finish": "Finish the move",
+  "officeMove.in.failed": "The move stopped.",
+  "officeMove.in.tryAgain": "Try again",
+  "officeMove.in.restarting":
+    "The office restarts with the copy. This page comes back in a minute.",
+  "officeMove.in.lost": "The office has not come back.",
+  "officeMove.in.reload": "Reload",
+  "officeMove.in.cancel": "Cancel the move",
+  "officeMove.in.lockedNote":
+    "The old office stays locked. To start it there again, enter the move code on its page.",
+  "officeMove.report.heading": "This office moved here",
+  "officeMove.report.from": "Moved from {origin} on {time} by {name}.",
+  "officeMove.report.missing.one": "{count} file did not move:",
+  "officeMove.report.missing.other": "{count} files did not move:",
+  "officeMove.report.excluded": "Left behind, to set up again:",
+  "officeMove.report.excludedItem.one": "{unit} ({count} file)",
+  "officeMove.report.excludedItem.other": "{unit} ({count} files)",
+  "officeMove.report.secrets.one":
+    "{count} secret to set again, in Integrations → Secrets.",
+  "officeMove.report.secrets.other":
+    "{count} secrets to set again, in Integrations → Secrets.",
+  "officeMove.report.leftBehind.signIn":
+    "Members sign in again: create a sign-in link for each of them in Settings → Invites.",
+  "officeMove.report.leftBehind.invites":
+    "Invites and sign-in links made on the old office do not work here: create new ones.",
+  "officeMove.report.leftBehind.extension":
+    "Pair Chrome again in Integrations → Browser Use.",
+  "officeMove.report.leftBehind.push":
+    "Turn Notifications on again on each device, in Integrations → Pager.",
+  "officeMove.report.leftBehind.sshKeys":
+    "The SSH keys that log in to the old machine stayed there. This machine keeps its own.",
+  "officeMove.report.renamed":
+    "Your account is now named {name}: the old office had a member with your name.",
+  "officeMove.report.unitSetAside":
+    "The old office's own service, {name}, was set aside.",
+  "officeMove.report.unitsRestored": "Services put back: {names}.",
+  "officeMove.report.unitFailed": "{name} did not start: {reason}",
+  "officeMove.report.unitsPending": "Services are put back at the next start.",
+  "officeMove.report.aside":
+    "The office that was here before the move is set aside in {path} ({size}).",
+  "officeMove.report.asideDeleteWarning":
+    "Delete removes the files listed above for good.",
+  "officeMove.report.asideDelete": "Delete the set-aside office",
+  "moveSwap.title": "move stopped",
+  "moveSwap.heading": "The move into this office stopped halfway",
+  "moveSwap.body":
+    "The office starts when the move ends. Fix the error below, then try again.",
+  "moveSwap.errorLabel": "Error",
+  "moveSwap.retry": "Try again",
+  "moveSwap.wait": "Wait 30 seconds, then try again.",
+  "moveSwap.restarting": "The move goes on. Reload this page in a minute.",
+  "moving.title": "office moving",
+  "moving.heading": "This office is moving to another machine",
+  "moving.body": "It opens on the new machine when the copy is done.",
+  "moving.cancelHint":
+    "To stop the move and keep the office here, enter the move code.",
+  "moving.codeLabel": "Move code",
+  "moving.cancel": "Cancel the move",
+  "moving.wrongCode": "That is not this move's code.",
+  "moving.cancelledHeading": "The move is cancelled",
+  "moving.cancelledBody":
+    "The office starts again here. Reload this page in a minute.",
+  "moving.servedWarning":
+    "The new machine may already hold a full copy of the office.",
+  "moving.unreadableBody":
+    "The move cannot be cancelled here. Ask the person who runs this machine to end it.",
+  "moving.movedTitle": "office moved",
+  "moving.movedHeading": "This office moved to another machine",
+  "moving.movedBody": "It now runs at {origin}.",
+  "moving.movedCancelHint":
+    "To start the office here again, enter the move code.",
+  "moving.movedWarning":
+    "The office will then run on both machines, with its agents, sign-ins, schedules, webhooks, Discord bots and WhatsApp links.",
+  "moving.confirmMovedLabel": "I know the office will run on both machines",
+  "moving.confirmMovedRequired": "Tick the box to start the office here again.",
+  "moving.startHereAgain": "Start the office here again",
+  "moving.restartedHeading": "The office starts here again",
+  "moving.restartedBody": "Reload this page in a minute.",
   "locked.title": "office locked",
   "locked.heading": "This office is locked",
   "locked.body":
@@ -3611,13 +4339,43 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   // Lifecycle entries the server writes into an agent's log. Most have no
   // actor - a backend event or a route call produced them - so they are worded
   // for the agent's owner (internal-docs/i18n-loop.md, S7).
-  "systemEntries.newConversation": "New conversation started.",
   "systemEntries.handedOff": "Handed off to a fresh session.",
   "systemEntries.handoff.failed":
     "Handoff did not complete. This conversation continues.",
   "systemEntries.handoff.canceled": "Handoff canceled.",
+  "systemEntries.settingHandoff.writing":
+    "Writing a handoff brief from the previous conversation.",
+  "systemEntries.settingHandoff.failed":
+    "No handoff brief was written. Send a message, and the agent reads its previous conversation.",
+  "systemEntries.settingHandoff.failedSignedOut":
+    "No handoff brief was written: {engine} is not signed in. Sign in, then send a message.",
+  "systemEntries.settingHandoff.failedLimit":
+    "No handoff brief was written: a usage limit was reached. When the limit resets, send a message, and the agent reads its previous conversation.",
+  "systemEntries.settingHandoff.failedStopped":
+    "The handoff brief was stopped. Send a message, and the agent reads its previous conversation.",
   "systemEntries.managerChanged":
     "{actor} made {member} the manager. New conversation started.",
+  "systemEntries.hostMove.folder":
+    "The agent cannot work in {from} under its new manager, so it now works in {to}.",
+  "systemEntries.hostMove.appsStayed":
+    "These apps stay with the previous manager, because their folders cannot be used under the new manager: {apps}.",
+  "systemEntries.hostMove.failed":
+    "The manager change failed, and nothing changed: {reason}",
+  "systemEntries.managerMove.released":
+    "{app} moved to {member} and no longer gets these secrets of {previous}: {names}.",
+  "systemEntries.managerMove.reopened": "Asked {member} for: {names}.",
+  "systemEntries.managerMove.giveApp":
+    "{member} can give {app} their own {name} on the Integrations page.",
+  "systemEntries.managerMove.usesOwn": "The agent now uses {member}'s {name}.",
+  "systemEntries.managerMove.notReopened":
+    "The request for {name} did not open again.",
+  "systemEntries.managerMove.botWithdrawn":
+    "The request for {previous}'s Discord bot was withdrawn.",
+  "systemEntries.managerMove.askReason":
+    "{app} moved to you and no longer gets {previous}'s {name}.",
+  "systemEntries.managerMove.passOnReason":
+    "{app} moved to {member} with its agent and no longer gets your {name}.",
+  "systemEntries.managerMove.passOn": "Asked {previous} to pass on: {names}.",
   "systemEntries.autoHandoff.writingTokens":
     "Context is at {thousands}k tokens. Writing a handoff brief for a fresh session.",
   "systemEntries.autoHandoff.writingPercent":
@@ -3630,10 +4388,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Handed off automatically at {percent}% context.",
   "systemEntries.autoHandoff.doneCompaction":
     "Handed off automatically at {percent}% context, before auto-compaction.",
-  "systemEntries.autoHandoff.failed":
-    "Automatic handoff did not complete. This conversation continues.",
   "systemEntries.autoHandoff.retry":
     "Automatic handoff did not complete. Isomux tries again after the agent's next reply.",
+  "systemEntries.autoHandoff.backoff":
+    "Automatic handoff failed {failures} times in a row. It tries again after {turns} more replies.",
   "systemEntries.autoHandoff.paused":
     "Automatic handoff is paused for this conversation: it started above the handoff threshold.",
   "systemEntries.secretRequest.saved": "Secret {name} saved.",
@@ -3664,6 +4422,14 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.stepAsk.agentAccessSet": "Access set for {agent}.",
   "systemEntries.stepAsk.memberRoomSet": "Room access set for {member}.",
   "systemEntries.stepAsk.memberRoleSet": "Role set for {member}.",
+  "systemEntries.stepAsk.memberOsUserOn": "OS user turned on for {member}.",
+  "systemEntries.stepAsk.memberOsUserOff": "OS user turned off for {member}.",
+  "systemEntries.stepAsk.signInLinkExtended":
+    "Sign-in link of {member} extended.",
+  "systemEntries.stepAsk.memberEmailSet": "Sign-in email of {member} set.",
+  "systemEntries.stepAsk.memberEmailRemoved":
+    "Sign-in email of {member} removed.",
+  "systemEntries.stepAsk.memberAvatarSet": "Avatar set for {member}.",
   "systemEntries.stepAsk.memberPackSet": "Permission pack set for {member}.",
   "systemEntries.stepAsk.preferencesSet": "Preferences set.",
   "systemEntries.stepAsk.roomViewSet": "Visibility and alerts set for {room}.",
@@ -3686,9 +4452,17 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.stepAsk.storageCompressed": "Old conversations compressed.",
   "systemEntries.stepAsk.whatsappRouted":
     "WhatsApp chat {chat} now goes to {agent}.",
+  "systemEntries.stepAsk.messagingRouteSet": "Route {route} changed.",
+  "systemEntries.stepAsk.storageRetentionSet": "Automatic cleanup changed.",
+  "systemEntries.stepAsk.instructionsLineAdded":
+    "Line added to the instructions.",
   "systemEntries.stepAsk.discordRouted":
     "Discord place {place} now goes to {agent}.",
   "systemEntries.secretRequest.declined": "Request for {name} declined.",
+  "systemEntries.secretRequest.passedOn":
+    "{previous} passed {name} on to {member} for {app}.",
+  "systemEntries.secretRequest.passOnDeclined":
+    "{previous} did not pass {name} on.",
   "systemEntries.sudoRequest.started": "Running as root: {command}",
   "systemEntries.sudoRequest.exited": "Ended with exit code {code}: {command}",
   "systemEntries.sudoRequest.timedOut": "Stopped after 30 minutes: {command}",
@@ -3701,6 +4475,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.askRun.killed":
     "Ran from the ask, ended by {signal}: {command}",
   "systemEntries.askRun.lost": "Ran from the ask, result unknown: {command}",
+  "systemEntries.deniedRun.exited":
+    "Ran the refused command, exit code {code}: {command}",
+  "systemEntries.deniedRun.timedOut":
+    "Ran the refused command, stopped after 10 minutes: {command}",
+  "systemEntries.deniedRun.killed":
+    "Ran the refused command, ended by {signal}: {command}",
   "systemEntries.sudoRequest.lockedOut":
     "Sudo request closed after {attempts} refused attempts: {command}",
   "systemEntries.sudoRequest.declined": "Sudo request declined: {command}",
@@ -3714,6 +4494,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The agent uses the office {provider} sign-in until {at} ({relative}), while the manager's own sign-in is at its usage limit.",
   "systemEntries.providerFallback.backToOwn":
     "The agent is back on the manager's own {provider} sign-in.",
+  "systemEntries.providerFallback.toOwn":
+    "The agent is now on the manager's own {provider} sign-in.",
   "systemEntries.usageLimit.stopped":
     "Usage limit reached. Resets {at} ({relative}).",
   "systemEntries.usageCap.pace":
@@ -3731,6 +4513,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The agent backend stopped because the Isomux server was shutting down or restarting (exit code {code}). The conversation is saved and can be resumed.",
   "systemEntries.backendFailure.signal":
     "The agent backend was stopped by signal {signal} (exit code {code}). The conversation is saved and can be resumed.",
+  "systemEntries.backendFailure.providerNoAnswer":
+    "Codex showed no activity for {minutes} minutes, so Isomux stopped the turn.",
   "systemEntries.backendFailure.providerCapacity":
     "The model provider is at capacity. That is on the provider's side, not this account's subscription or rate limits. Retry in a minute or pick another model. The conversation is saved and can be resumed.",
   "systemEntries.providerCapacityRetry":
@@ -3746,6 +4530,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "The release ended your background work: {tasks}.",
   "systemEntries.wake.backgroundEndedToo":
     "That also ended your background work: {tasks}.",
+  "systemEntries.wake.backgroundEndedRestart":
+    "The server restart ended the agent's background work: {tasks}.",
   "systemEntries.wake.env":
     "Resumed your session with the current secrets and variables.",
   "systemEntries.wake.afterRestart":
@@ -3801,6 +4587,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Started a fresh session (the previous one ended before it was saved). Isomux sends {count} messages again.",
   "systemEntries.freshSessionBeforeFlush":
     "Started a fresh session before flushing queued messages.",
+  "systemEntries.unsetModelFilled":
+    "No model was set. This agent now uses {model}, the {engine} default.",
+  "systemEntries.unsetModelNone":
+    "This agent has no model, and Isomux found no {engine} model for it. Open agent settings to select one.",
   "systemEntries.flushStartFailed":
     "Cannot start session to flush queue: {error}\nType /clear to start fresh, or /resume to pick another session.",
   "systemEntries.restartingForSettings":
@@ -3927,13 +4717,13 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.claudeSession.missing":
     "Cannot resume Claude session {session}…: its file was not found. Paths checked: {paths}.",
   "systemEntries.loginInstructions.generic":
-    "To authenticate:\n1. Open the built-in terminal\n2. Run `claude`\n3. Type `/login`\n4. Follow the auth flow\n\nOnce complete, it takes effect immediately for all Isomux agents.",
+    "Open Integrations → Model providers to sign in, then `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "To authenticate Claude Code:\n1. Open the built-in terminal\n2. Run `{command}`\n3. Type `/login`\n4. Follow the auth flow\n\nOnce complete, it takes effect immediately for all Isomux agents.\n\nAlternative: add `ANTHROPIC_API_KEY` on the Integrations page (Variables tab), then `/clear`.",
+    "Sign in to Claude in Integrations → Model providers, then `/clear`.\n\nAlternative: add `ANTHROPIC_API_KEY` on the Integrations page (Variables tab), then `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code is signed in. Type `/clear` to refresh this agent's session and pick up the new auth.",
   "systemEntries.loginInstructions.codex":
-    "To sign in to Codex, click [Copy to terminal] on the card below:\n\n- `{command} login --device-auth`\n\nPress Enter to run, follow the prompts, then `/clear` this conversation to apply the new auth. Other codex agents apply on their next `/clear`.\n\nAlternative: add `OPENAI_API_KEY` on the Integrations page (Variables tab), then `/clear`.",
+    "Sign in to Codex in Integrations → Model providers, then `/clear`.\n\nAlternative: add `OPENAI_API_KEY` on the Integrations page (Variables tab), then `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex is signed in. Type `/clear` to refresh this agent's session and pick up the new auth.",
   "systemEntries.loginInstructions.codexKeyRejected":
@@ -3956,6 +4746,12 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "cwd is invalid: Not a directory: {path}. Click the agent name in the log view header to fix it.",
   "systemEntries.cwdInvalid.inaccessible":
     "cwd is invalid: Cannot access {path}: {message}. Click the agent name in the log view header to fix it.",
+  "systemEntries.memberFolderUnreachable":
+    "This agent runs as the OS user {user}, which cannot open its folder {path}. To give it read access, run these commands as root or as the folders' owner: {commands}. These commands also let that user open any folder that all users can open inside the parent folders. To prevent this, use a folder outside any home, or close those folders with `chmod o-rwx`. Or click the agent name in the log view header to pick another folder.",
+  "systemEntries.memberFolderOfficeOnly":
+    "This agent runs as the OS user {user}, which cannot open its folder {path}. This folder is in the office's home or data folder, or contains one of them: sharing it would let {user} read the office's files. Click the agent name in the log view header to pick another folder.",
+  "systemEntries.memberSkillUnreadable":
+    "The project skill /{name} could not be read from this agent's folder.",
   "systemEntries.folderNotAllowed":
     "This agent cannot start in its folder. {reason}",
   "systemEntries.resumeFolderNotAllowed":
@@ -3981,6 +4777,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "systemEntries.scheduleRun.jobDeleted":
     "Run stopped: the schedule was deleted.",
   "systemEntries.scheduleRun.sendFailed": "Failed to send: {error}",
+  "systemEntries.scheduleRun.commandStartFailed":
+    "Cannot start the command: {error}",
   "systemEntries.scheduleRun.agentUnreachable":
     "The agent no longer exists, or the schedule's owner has no access to its room.",
   "systemEntries.scheduleRun.agentStopped":
@@ -4030,6 +4828,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Run stopped: it ran longer than {minutes} minutes.",
   "systemEntries.scheduleRun.skippedInFlight":
     "Skipped: the previous run of this schedule was still running.",
+  "systemEntries.scheduleRun.startNotReady":
+    "Cannot start: {member}'s own OS user is not ready. If this happens again, ask an office owner.",
   "systemEntries.scheduleRun.serverRestarted":
     "Run stopped: the Isomux server restarted.",
   "systemEntries.scheduleRun.sessionFailed": "Cannot start session: {error}",
@@ -4072,6 +4872,10 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Sign-out is not available for OpenCode agents.",
   "systemEntries.signOutNoScope":
     "Sign-out is not available because this {provider} account scope could not be resolved.",
+  // /login or /logout on an agent of a member with their own OS user that
+  // runs on the office sign-in (server/agent-auth.ts).
+  "systemEntries.officeSignInInIntegrations":
+    "Manage the office {provider} sign-in in Integrations → Model providers (Office-wide).",
   "systemEntries.runInTerminal": "Run `{command}` in the built-in terminal.",
 
   // The commit-mode update notice (shared/update-notice.ts). Worded by
@@ -4147,6 +4951,16 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "common.titleFirstTimeSetup": "first-time setup",
   "common.titleInvite": "invite",
   "common.ogTitleFirstTimeSetup": "Isomux - first-time setup",
+  "preAuth.login.emailLabel": "Email",
+  "preAuth.login.emailButton": "Email me a sign-in link",
+  "preAuth.emailLink.title": "check your email",
+  "preAuth.emailLink.heading": "Check your email",
+  "preAuth.emailLink.body":
+    "If a member of {office} has this email, we sent them a sign-in link. It works for 15 minutes.",
+  "preAuth.emailLink.back": "Back to sign-in",
+  "preAuth.inviteError.newEmailLink": "Get a new link on the sign-in page",
+  "preAuth.emailLinkError.expired": "Sign-in link expired",
+  "preAuth.emailLinkError.consumed": "Sign-in link already used",
   "preAuth.login.title": "sign in",
   "preAuth.login.openInvite": "Open an invite link to sign in on this device.",
   "preAuth.login.alreadySignedIn":
@@ -4192,6 +5006,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Open this link to claim ownership of an Isomux office.",
   "preAuth.invite.ogDescriptionAccept":
     "Open this link to sign in to an Isomux office on this device.",
+  "preAuth.inApp.title": "This link opened inside another app.",
+  "preAuth.inApp.once": "A sign-in here works only once.",
+  "preAuth.inApp.steps": "Copy the link and open it in your normal browser.",
+  "preAuth.inApp.copy": "Copy link",
+  "preAuth.inApp.anyway": "Sign in here anyway",
   "preAuth.inviteError.heading": "Invite unavailable",
   "preAuth.inviteError.consumed": "This invite has already been used.",
   "preAuth.inviteError.expired": "This invite has expired.",
@@ -4204,6 +5023,26 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "preAuth.inviteError.seatRefused":
     "This office cannot add members right now. Ask an office owner.",
   "preAuth.inviteError.generic": "This invite is no longer valid.",
+  "preAuth.inviteError.askOwner": "Ask the owner to re-activate it",
+  "preAuth.confirmEmail.heading": "Confirm your sign-in email",
+  "preAuth.confirmEmail.body":
+    "Confirm {address} as the sign-in email of {member}.",
+  "preAuth.confirmEmail.button": "Confirm",
+  "preAuth.confirmEmail.signInFirst":
+    "Sign in as {member} in this browser first, then open this link again.",
+  "preAuth.confirmEmail.doneHeading": "Email confirmed",
+  "preAuth.confirmEmail.done":
+    "{address} is now the sign-in email of {member}.",
+  "preAuth.confirmEmail.title": "confirm email",
+  "preAuth.confirmLinkError.expired": "Confirmation link expired",
+  "preAuth.confirmLinkError.consumed": "Confirmation link already used",
+  "preAuth.confirmLinkError.notFound": "Confirmation link no longer valid",
+  "preAuth.confirmEmail.conflictHeading": "This link is for a different member",
+  "preAuth.confirmEmail.conflictBody":
+    "You are signed in as {current}. Open this link in a browser signed in as {invitee}.",
+  "preAuth.inviteRenewal.heading": "Request sent",
+  "preAuth.inviteRenewal.sent":
+    "The owner got your request. When they re-enable the invite, open the same link again.",
   "preAuth.conflict.heading": "This invite is for a different member",
   "preAuth.conflict.body":
     "You are signed in as {current}. This invite is for {invitee}: open it on their device or in a separate browser profile.",
@@ -4271,7 +5110,9 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "sidebar.recent": "Recent",
   "sidebar.pin": "Pin to sidebar",
   "sidebar.unpin": "Unpin from sidebar",
+  "sidebar.showRoom": "Show room",
   "sidebar.roomSettings": "Room settings",
+  "sidebar.officeSettings": "Office settings",
   "sidebar.agentSettings": "Agent settings",
   "sidebar.resize": "Drag to resize. Double-click to reset.",
   // The Inbox and its nav entry (ui/components/InboxView.tsx).
@@ -4288,6 +5129,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "apiCall.voice.transcribe": "Transcribe a recording",
   "apiCall.voice.speak": "Read text aloud",
   "apiCall.memberVoice.read": "Read voice settings",
+  "apiCall.memberChat.save": "Save chat settings",
   "apiCall.memberVoice.save": "Save voice settings",
   "push.test": "Test notification from Isomux.",
   "push.turnEnd.title": "{agent} finished",
@@ -4406,12 +5248,15 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "appWidget.backToOffice": "Back to office",
   "appWidget.unavailable": "Chat is unavailable.",
   "appWidget.install": "Install as app",
-  "appWidget.installInBrowser":
-    "To install, open this page in a browser where you are signed in.",
+  "appWidget.installInBrowser": "To install, open this page in your browser.",
   "appWidget.copyLink": "Copy link",
-  "appWidget.openInSafari": "Open in Safari",
-  "appWidget.installSteps":
-    "Tap Share {share} in the toolbar or the address bar (in Safari, it can be under {more}), then Add to Home Screen {add}. If you do not see it, scroll down or tap View More.",
+  "appWidget.getSignInLink": "Get a sign-in link",
+  "appWidget.installSteps.safari":
+    "Tap Share {share} in the toolbar or the address bar (it can be under {more}), then Add to Home Screen {add}. If you do not see it, scroll down or tap View More.",
+  "appWidget.installSteps.chrome":
+    "Tap Share {share} on the right of the address bar, then Add to Home Screen {add}. If you do not see it, scroll down or tap Edit Actions.",
+  "appWidget.installSteps.menu":
+    "In the browser menu, tap Share {share}, then Add to Home Screen {add}. If you do not see it, scroll down or tap Edit Actions.",
   "appWidget.installConfirm": "Install {appName}",
   "officeInstall.notice": "Isomux works better as an app.",
   "officeInstall.noticeSteps": "Isomux works better as an app. {steps}",

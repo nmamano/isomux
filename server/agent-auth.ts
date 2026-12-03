@@ -9,15 +9,16 @@ import type {
   LogEntry,
   UserRole,
 } from "../shared/types.ts";
+import { ENGINE_NAMES } from "../shared/types.ts";
 import { errMessage } from "../shared/errors.ts";
 import { msg, msgN, type LogText } from "../shared/i18n/log-message.ts";
 import type { ManagerDeps } from "./agent-manager.ts";
-import { getAgentHost } from "./agent-host.ts";
+import { officeAgentHost } from "./agent-host.ts";
 import {
   claudeSignInState,
   isClaudeCloudSelected,
 } from "./backends/claude-install-check.ts";
-import { isCodexAuthenticated } from "./backends/codex/native-bin.ts";
+import { isCodexAuthenticatedOnHost } from "./backends/codex/native-bin.ts";
 import type { Backend, LoginInstructions } from "./backends/types.ts";
 import { claudeConfigRoot } from "./claude-session-root.ts";
 import {
@@ -32,9 +33,10 @@ import {
 import { getSessionClaudeConfigDir } from "./persistence.ts";
 import { holdBackend } from "./queue-flush.ts";
 import {
+  memberOfficeFolderOwner,
   effectiveProviderDirectory,
-  type EffectiveProviderAccountTarget,
-} from "./provider-account-manager.ts";
+} from "./provider-folders.ts";
+import { type EffectiveProviderAccountTarget } from "./provider-account-manager.ts";
 
 export function detectAuthErrorForEnvironment(
   agentType: AgentBackendType,
@@ -56,8 +58,8 @@ export function detectAuthErrorForEnvironment(
  * language (ruling 11); a name is a placeholder in the sentences above rather
  * than two sentences per provider.
  */
-export function providerDisplayName(provider: string): string {
-  return provider === "claude" ? "Claude" : "Codex";
+export function providerDisplayName(provider: AgentBackendType): string {
+  return ENGINE_NAMES[provider];
 }
 
 export interface AgentAuthDeps {
@@ -159,7 +161,8 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     // An "unknown" Claude answer is not known-unauthenticated.
     if (managed.info.agentType === "claude")
       return (await claudeSignInState(env)) === "signed_out";
-    if (managed.info.agentType === "codex") return !isCodexAuthenticated(env);
+    if (managed.info.agentType === "codex")
+      return !(await isCodexAuthenticatedOnHost(env));
     return false;
   }
   async function agentLoginInstructions(
@@ -222,7 +225,6 @@ export function createAgentAuth(deps: AgentAuthDeps) {
         managed?.info.agentType === "claude") &&
       managed.info.userId &&
       instructions.cardEligible &&
-      instructions.commands?.length &&
       deps.listProviderAccounts
     ) {
       try {
@@ -277,11 +279,14 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     if (
       managed &&
       instructions.kind === "login" &&
-      officeSignInWithheld(managed, fallbackProviderTarget(managed), username)
-    ) {
-      addLogEntry(agentId, "system", msg("settings.signIn.askOfficeOwner"));
+      officeSignInElsewhere(
+        agentId,
+        managed,
+        fallbackProviderTarget(managed),
+        username,
+      )
+    )
       return;
-    }
     addLogEntry(agentId, "system", instructions.text);
     for (const command of instructions.commands ?? []) {
       emitAgentTerminalCommand(agentId, command);
@@ -314,6 +319,28 @@ export function createAgentAuth(deps: AgentAuthDeps) {
     const userId = managed.info.userId;
     if (!userId || target?.scope !== "office") return false;
     return findUser(username ? { username } : { userId })?.role !== "owner";
+  }
+
+  // An agent of a member with their own OS user on the office sign-in runs
+  // in a folder of theirs that Isomux keeps signed in
+  // (server/office-login-sync.ts): no command there signs the office in or
+  // out. An owner manages it in Integrations; a member asks an owner.
+  function officeSignInElsewhere(
+    agentId: string,
+    managed: ManagedAgent,
+    target: EffectiveProviderAccountTarget | null,
+    username: string | undefined,
+  ): boolean {
+    let line: LogText;
+    if (officeSignInWithheld(managed, target, username))
+      line = msg("settings.signIn.askOfficeOwner");
+    else if (target?.scope === "office" && memberOfficeFolderOwner(target.dir))
+      line = msg("systemEntries.officeSignInInIntegrations", {
+        provider: providerDisplayName(managed.info.agentType),
+      });
+    else return false;
+    addLogEntry(agentId, "system", line);
+    return true;
   }
 
   // The sign-in card renders only for the agent's manager. Another person
@@ -476,7 +503,7 @@ export function createAgentAuth(deps: AgentAuthDeps) {
       scope: "office",
       dir: effectiveProviderDirectory(
         provider,
-        env ?? getAgentHost().baseEnv(),
+        env ?? officeAgentHost().baseEnv(),
       ),
     };
   }
@@ -529,10 +556,7 @@ export function createAgentAuth(deps: AgentAuthDeps) {
         }
       } catch {}
     }
-    if (officeSignInWithheld(managed, target, username)) {
-      addLogEntry(agentId, "system", msg("settings.signIn.askOfficeOwner"));
-      return;
-    }
+    if (officeSignInElsewhere(agentId, managed, target, username)) return;
     // The backend names the command, so it resolves the binary the same way
     // its sign-in does. Without one, the member gets no command to run.
     let baseCommand: string | undefined;

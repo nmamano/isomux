@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentOutfit, AgentState } from "../../shared/types.ts";
-import { Character } from "./Character.tsx";
+import { ANIMALS } from "../../shared/outfit-options.ts";
+import { Window } from "happy-dom";
+import { ANIMAL_PAW } from "./AnimalHead.tsx";
+import { Character, faceLitColor } from "./Character.tsx";
 
 const OUTFIT = {
   color: "#4A90D9",
@@ -71,5 +74,220 @@ describe("Character costumes", () => {
         expect(portrait).not.toContain("data-costume-head");
       else expect(portrait).toContain(`data-costume-head="${costume}"`);
     }
+  });
+});
+
+describe("Character animal heads", () => {
+  // Every pose, the plaque portrait and the chat avatar crop (the avatar SVG
+  // route renders the same crop).
+  const views: [string, (outfit: AgentOutfit) => string][] = [
+    ...(["idle", "thinking", "waiting_for_response", "error"] as const).map(
+      (state): [string, (outfit: AgentOutfit) => string] => [
+        state,
+        (outfit) =>
+          renderToStaticMarkup(<Character state={state} outfit={outfit} />),
+      ],
+    ),
+    [
+      "portrait",
+      (outfit) =>
+        renderToStaticMarkup(
+          <Character state="idle" outfit={outfit} portrait height={40} />,
+        ),
+    ],
+    [
+      "headCrop",
+      (outfit) =>
+        renderToStaticMarkup(
+          <Character state="idle" outfit={outfit} portrait headCrop={64} />,
+        ),
+    ],
+  ];
+  const HUMAN_ONLY: Partial<AgentOutfit> = {
+    skin: "#5C3A28",
+    hair: "#E84393",
+    hairStyle: "pigtails",
+    beard: "full",
+    hat: "cap",
+  };
+
+  it("draws the animal's head and ignores skin, hair, beard and hat in every view", () => {
+    for (const animal of ANIMALS) {
+      for (const [view, draw] of views) {
+        const markup = draw({ ...OUTFIT, animal });
+        expect({
+          view,
+          head: markup.includes(`data-animal-head="${animal}"`),
+        }).toEqual({ view, head: true });
+        expect({
+          view,
+          markup: draw({ ...OUTFIT, ...HUMAN_ONLY, animal }),
+        }).toEqual({ view, markup });
+      }
+    }
+  });
+
+  it("keeps the human fields in play without an animal", () => {
+    // The enabling condition of the test above: each of those fields does
+    // change a human drawing.
+    for (const [view, draw] of views) {
+      for (const [field, value] of Object.entries(HUMAN_ONLY)) {
+        expect({
+          view,
+          field,
+          same: draw({ ...OUTFIT, [field]: value }) === draw(OUTFIT),
+        }).toEqual({ view, field, same: false });
+      }
+    }
+  });
+
+  it("draws a human head for an unknown animal", () => {
+    for (const [, draw] of views) {
+      const human = draw(OUTFIT);
+      expect(human).not.toContain("data-animal-head");
+      for (const animal of ["dragon", "toString", ""])
+        expect(draw({ ...OUTFIT, animal } as unknown as AgentOutfit)).toBe(
+          human,
+        );
+    }
+  });
+
+  it("gives each species its own head", () => {
+    const idle = views[0][1];
+    const heads = new Set(ANIMALS.map((animal) => idle({ ...OUTFIT, animal })));
+    expect(heads.size).toBe(ANIMALS.length);
+  });
+
+  it("keeps a costume's head covering on an animal", () => {
+    for (const [view, draw] of views) {
+      const markup = draw({ ...OUTFIT, animal: "fox", costume: "astronaut" });
+      expect({
+        view,
+        animal: markup.includes('data-animal-head="fox"'),
+        costume: markup.includes('data-costume-head="astronaut"'),
+      }).toEqual({ view, animal: true, costume: true });
+    }
+  });
+
+  it("paints the arms with the paw colour", () => {
+    for (const animal of ANIMALS) {
+      const paw = new RegExp(`<rect[^>]*fill="${ANIMAL_PAW[animal]}"`, "i");
+      for (const state of ["thinking", "waiting_for_response"] as const) {
+        const markup = renderToStaticMarkup(
+          <Character state={state} outfit={{ ...OUTFIT, animal }} />,
+        );
+        expect({ animal, state, paw: paw.test(markup) }).toEqual({
+          animal,
+          state,
+          paw: true,
+        });
+      }
+    }
+  });
+});
+
+// The screen light of the working pose on an animal head. An animal head has
+// several colours (a panda's white fur and black patches), so a wash in ONE lit
+// face colour paints over the markings. The light must ADD the same gain to
+// every pixel of the head that a human face gets, and only inside the face the
+// head draws: outside it the backdrop is empty, and added light there is a dark
+// smudge. Read through a parsed DOM, asserting strings only.
+describe("Character animal heads under the screen light", () => {
+  const parse = (markup: string) => {
+    const doc = new Window().document;
+    doc.body.innerHTML = markup;
+    return doc;
+  };
+  const working = (outfit: AgentOutfit) =>
+    parse(renderToStaticMarkup(<Character state="thinking" outfit={outfit} />));
+  const light = (doc: ReturnType<typeof parse>) => {
+    const el = doc.querySelector("[data-face-light]");
+    if (!el) throw new Error("no face light in the working pose");
+    const ref = (attr: string) =>
+      /^url\(#(.+)\)$/.exec(el.getAttribute(attr) ?? "")?.[1] ?? "";
+    const stops = [
+      ...(doc.getElementById(ref("fill"))?.querySelectorAll("stop") ?? []),
+    ];
+    return {
+      blend:
+        el
+          .getAttribute("style")
+          ?.match(/mix-blend-mode:\s*([^;]+)/)?.[1]
+          .trim() ?? "none",
+      colors: stops.map((s) => s.getAttribute("stop-color")),
+      opacities: stops.map((s) => s.getAttribute("stop-opacity")),
+      clip: doc.getElementById(ref("clip-path")),
+    };
+  };
+  // The geometry of a shape: every attribute but its paint, its placement and
+  // its marker.
+  const geometry = (el: {
+    getAttributeNames(): string[];
+    getAttribute(name: string): string | null;
+  }) =>
+    el
+      .getAttributeNames()
+      .filter((n) => !["fill", "transform", "data-animal-face"].includes(n))
+      .map((n) => `${n}=${el.getAttribute(n)}`)
+      .sort()
+      .join(" ");
+
+  // What faceLitColor adds to black is the gain itself: the human face gets
+  // its skin plus that, so an animal light in that colour, added, is the same
+  // light.
+  const GAIN = faceLitColor("#000000");
+
+  it("adds the human face's light to every pixel of an animal head", () => {
+    const human = light(working(OUTFIT));
+    expect(human.opacities.length).toBe(3);
+    for (const animal of ANIMALS) {
+      const { blend, colors, opacities } = light(
+        working({ ...OUTFIT, animal }),
+      );
+      expect({ animal, blend, colors, opacities }).toEqual({
+        animal,
+        blend: "plus-lighter",
+        colors: Array(3).fill(GAIN),
+        opacities: human.opacities,
+      });
+    }
+  });
+
+  it("lights only the face the head draws, placed on the head", () => {
+    for (const animal of ANIMALS) {
+      const doc = working({ ...OUTFIT, animal });
+      const head = doc.querySelector(`[data-animal-head="${animal}"]`);
+      const drawn = head?.querySelectorAll("[data-animal-face]") ?? [];
+      const clip = light(doc).clip;
+      const clipped = clip ? [...clip.children] : [];
+      expect({
+        animal,
+        drawn: [...drawn].map(geometry),
+        clipped: clipped.map((el) => el.getAttribute("data-animal-face")),
+        clipShape: clipped.map(geometry),
+        clipAt: clipped.map((el) => el.getAttribute("transform")),
+      }).toEqual({
+        animal,
+        drawn: [drawn[0] ? geometry(drawn[0]) : "missing"],
+        clipped: [animal],
+        clipShape: [drawn[0] ? geometry(drawn[0]) : "missing"],
+        clipAt: [head?.getAttribute("transform") ?? "missing"],
+      });
+    }
+  });
+
+  it("keeps a human face's light in its own lit skin, unblended, on the head it draws", () => {
+    const doc = working(OUTFIT);
+    const head = doc.querySelector(`ellipse[fill="${OUTFIT.skin}"]`);
+    const lit = light(doc);
+    expect({
+      blend: lit.blend,
+      colors: lit.colors,
+      clip: lit.clip ? [...lit.clip.children].map(geometry) : [],
+    }).toEqual({
+      blend: "none",
+      colors: Array(3).fill(faceLitColor(OUTFIT.skin)),
+      clip: [head ? geometry(head) : "missing"],
+    });
   });
 });

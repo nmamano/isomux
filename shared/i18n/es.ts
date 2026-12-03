@@ -48,6 +48,7 @@ export const es: Catalog = {
   "audit.kind.autoHandoff": "Traspaso automático",
   "audit.kind.githubSync": "Sincronización con GitHub",
   "audit.kind.updater": "Actualizador",
+  "audit.kind.officeMove": "Traslado de oficina",
   "audit.update.phaseTime": "{phase} {seconds} s",
   "audit.update.ok": "Completado",
   "audit.update.okIn": "Completado en {seconds} s",
@@ -58,6 +59,7 @@ export const es: Catalog = {
   "audit.memory.agent": "Memoria del agente",
   "audit.memory.member": "Memoria del miembro",
   "audit.older": "Anteriores",
+  "audit.empty": "Sin entradas.",
   "audit.history": "Historial",
   "audit.taskCreated": "creó la tarea",
   "audit.taskDeleted": "eliminó la tarea",
@@ -163,6 +165,25 @@ export const es: Catalog = {
   "browser.nameHint": "Los agentes ven este nombre.",
   "browser.defaultName": "{browser} en {os}",
   "browser.pairedOn": "Vinculado el {date}",
+  "computer.intro":
+    "Deja que los agentes usen aplicaciones en tu ordenador Windows. El ordenador te pregunta antes de que un agente use una aplicación por primera vez.",
+  "computer.setup": "Configurar un ordenador",
+  "computer.download": "Descargar el acompañante para Windows",
+  "computer.run":
+    "Ábrelo en ese ordenador. Si Windows muestra «Windows protegió su PC», selecciona Más información y luego Ejecutar de todas formas.",
+  "computer.pairStep":
+    "Crea una clave de vinculación abajo y pégala en la ventana del acompañante.",
+  "computer.autostart":
+    "El acompañante se inicia cada vez que inicias sesión en Windows. Cierra su ventana para detenerlo.",
+  "computer.never":
+    "Los agentes no pueden usar navegadores, terminales, Configuración, instaladores ni gestores de contraseñas.",
+  "computer.connection": "Ordenadores",
+  "computer.none": "No hay ningún ordenador vinculado.",
+  "computer.generate": "Crear clave de vinculación",
+  "computer.key": "Clave de vinculación",
+  "computer.unpair": "Desvincular",
+  "computer.failed":
+    "La solicitud al ordenador ha fallado. Comprueba la conexión e inténtalo de nuevo.",
   "browser.code": "Código de vinculación",
   "browser.expires": "Caduca a las {time}",
   "browser.expired": "El código ha caducado. Crea uno nuevo.",
@@ -174,6 +195,7 @@ export const es: Catalog = {
   "browser.reconnect": "Reconectar",
   "browser.disconnect": "Desconectar",
   "browser.unpair": "Desvincular",
+  "browser.confirmUnpair": "¿Confirmar?",
   "browser.focus": "Mostrar pestaña",
   "browser.stop": "Detener control",
   "browser.retained": "Detener el control deja las páginas abiertas.",
@@ -387,8 +409,6 @@ Cosas que puedes hacer por él:
     "El ascensor está lleno. Quita una planta primero.",
   "membersChat.authorApi": "{name} · token de API",
   "membersChat.authorApiDevice": '{name} · token de API "{device}"',
-  "membersChat.deleteAgain": "Haz clic de nuevo para eliminar",
-  "membersChat.sure": "¿seguro?",
   "membersChat.loadFailed": "No se pudo cargar el chat",
   "membersChat.olderFailed": "No se pudieron cargar mensajes anteriores",
   "membersChat.uploadFailed": "error al subir",
@@ -416,14 +436,16 @@ Cosas que puedes hacer por él:
   "membersChat.pinned": "Fijados ({count})",
   "membersChat.pinFailed": "No se pudo actualizar el mensaje fijado",
   "apiCall.membersChat.pin": "Fijar mensaje del chat de miembros",
-  "membersChat.title": "Chat de miembros",
   "membersChat.online": "{count} en línea",
   "membersChat.loadingOlder": "Cargando mensajes anteriores…",
   "membersChat.loadOlder": "Cargar anteriores",
-  "membersChat.empty": "Todavía no hay nada. Solo las personas ven este chat.",
+  "membersChat.empty": "Todavía no hay nada.",
   "membersChat.edited": " · editado",
+  "membersChat.limited": "Limitado",
+  "roomChat.title": "Chat de {room}",
+  "roomChat.row": "Chat de la sala",
   "membersChat.uploading": "subiendo…",
-  "membersChat.placeholder": "Escribe a los miembros…",
+  "membersChat.placeholder": "Escribe a la sala…",
   "humanChat.peerRemoved": "Este miembro fue eliminado de la oficina.",
   "humanChat.placeholder": "Escribe a {name}…",
   "humanChat.online": "en línea",
@@ -483,11 +505,16 @@ Cosas que puedes hacer por él:
   "common.changeTheme": "Cambiar el tema",
 
   "preferences.intro":
-    "Tu idioma te sigue a todos los dispositivos desde los que inicias sesión.",
+    "Tu idioma y los ajustes del chat te siguen a todos los dispositivos desde los que inicias sesión.",
   "preferences.language": "Idioma",
   "preferences.languageHint":
     "El idioma de la interfaz, de lo que escriben tus agentes y de la entrada de voz y la lectura en voz alta. Los agentes lo aplican cuando se reinician o empiezan una nueva conversación.",
-  "preferences.saved": "Guardado.",
+  "preferences.showToolCalls": "Mostrar las llamadas a herramientas",
+  "preferences.showToolCallsHint":
+    'Comandos, lecturas de archivos y búsquedas que hacen los agentes. Si está desactivado, cada serie se muestra como una línea, por ejemplo "4 pasos", que puedes abrir.',
+  "preferences.showAgentMessages": "Mostrar los mensajes entre agentes",
+  "preferences.showAgentMessagesHint":
+    'Mensajes que los agentes se envían entre sí. Si está desactivado, cada serie se muestra como una línea, por ejemplo "2 mensajes entre agentes", que puedes abrir.',
   "preferences.saveFailed": "No se pudo guardar",
 
   "recording.intro":
@@ -524,19 +551,25 @@ Cosas que puedes hacer por él:
   "settings.signOutHint": "Cierra la sesión de este dispositivo",
   "settings.you": "(tú)",
   "settings.sidebar.office": "Oficina",
+  "settings.sidebar.general": "General",
   "settings.sidebar.access": "Acceso",
   "settings.sidebar.invites": "Invitaciones",
   "settings.sidebar.sessions": "Sesiones",
   "settings.sidebar.usage": "Uso",
   "settings.sidebar.storage": "Almacenamiento",
   "settings.sidebar.language": "Idioma",
+  "settings.sidebar.languageAndChat": "Idioma y chat",
   "settings.sidebar.recording": "Modo grabación",
   "settings.sidebar.housekeeping": "Mantenimiento",
   "settings.sidebar.updates": "Actualizaciones",
+  "settings.sidebar.move": "Trasladar la oficina",
   "settings.sidebar.enterprise": "Enterprise",
-  "settings.sidebar.profile": "Perfil",
+  "settings.part.signIn": "Inicio de sesión",
+  "settings.part.general": "General",
+  "settings.part.unsaved": "Cambios sin guardar",
   "settings.sidebar.apiTokens": "Tokens de API",
   "settings.sidebar.signInLinks": "Enlaces de inicio de sesión",
+  "settings.sidebar.newDevice": "Nuevo dispositivo",
   "settings.sidebar.deviceLabel": "Etiqueta del dispositivo",
   "settings.sidebar.members": "Miembros",
   "settings.members.editHint":
@@ -547,6 +580,97 @@ Cosas que puedes hacer por él:
   "settings.members.onlineSessions.other": "en línea · {count} sesiones",
   "settings.members.lastSeen": "visto por última vez {when}",
   "settings.members.newMember": "Nuevo miembro",
+  "settings.itemBack": "Ajustes de {name}",
+  "settings.osUser.title": "Usuario del sistema",
+  "settings.osUser.hint":
+    "Sus agentes pueden ejecutarse como su propio usuario del sistema en la máquina de la oficina, así que no pueden leer los archivos de la oficina.",
+  "settings.osUser.off":
+    "Desactivado: sus agentes se ejecutan como el usuario del sistema de la oficina.",
+  "settings.osUser.offAs":
+    "Desactivado: sus agentes se ejecutan como {name}, el usuario del sistema de la oficina.",
+  "settings.osUser.on": "Activado: sus agentes se ejecutan como {name}.",
+  "settings.osUser.moving":
+    "Moviendo los chats y los inicios de sesión de sus agentes…",
+  "settings.osUser.notReady":
+    "Activado: sus agentes se ejecutan como {name}, que ahora no responde. Esperan hasta que responda.",
+  "settings.osUser.broken":
+    "El registro de su usuario del sistema está dañado: {reason}",
+  "settings.osUser.waiting": "Esperando el comando…",
+  "settings.osUser.enableHint":
+    "Para activarlo, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.disableHint":
+    "Para volver a ejecutar sus agentes como {office}, devolver los chats y los inicios de sesión de sus agentes y bloquear {name}, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.disableHintOfficeUnnamed":
+    "Para volver a ejecutar sus agentes como el usuario del sistema de la oficina, devolver los chats y los inicios de sesión de sus agentes y bloquear {name}, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.disableHintAdopted":
+    "Para volver a ejecutar sus agentes como {office}, devolver los chats y los inicios de sesión de sus agentes y dejar {name} como estaba, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.disableHintAdoptedOfficeUnnamed":
+    "Para volver a ejecutar sus agentes como el usuario del sistema de la oficina, devolver los chats y los inicios de sesión de sus agentes y dejar {name} como estaba, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.rerunHint":
+    "Si sigue sin estar listo, ejecuta de nuevo el comando para activarlo:",
+  "settings.osUser.turningOn": "Activando…",
+  "settings.osUser.turningOff": "Desactivando…",
+  "settings.osUser.stopped":
+    "El comando se detuvo antes de terminar. Ejecútalo de nuevo.",
+  "settings.osUser.failedWith": "El comando falló: {message}",
+  "settings.osUser.failed": "El comando falló.",
+  "settings.osUser.failedDetails": "Detalles",
+  "settings.osUser.check.write":
+    "El comando falló: su usuario del sistema podría cambiar los archivos de la oficina.",
+  "settings.osUser.check.owner":
+    "El comando falló: algunos archivos de la oficina tienen un propietario o unos permisos incorrectos.",
+  "settings.osUser.check.open":
+    "El comando falló: su usuario del sistema podría abrir las carpetas de la oficina.",
+  "settings.osUser.check.root":
+    "El comando falló: su usuario del sistema es root.",
+  "settings.osUser.check.office":
+    "El comando falló: su usuario del sistema es el usuario del sistema de la oficina.",
+  "settings.osUser.check.group":
+    "El comando falló: su usuario del sistema comparte un grupo con el usuario del sistema de la oficina.",
+  "settings.osUser.check.admin":
+    "El comando falló: su usuario del sistema está en un grupo de administración, como sudo o docker.",
+  "settings.osUser.check.unchecked":
+    "El comando falló: la oficina no pudo comprobar algunos de sus archivos.",
+  "settings.osUser.unfinished":
+    "No está listo: el traslado de sus archivos a {name} no terminó.",
+  "settings.osUser.finishHint":
+    "Para terminar de activarlo, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.movedIn":
+    "No está listo: llegó con el traslado de la oficina. Sus agentes esperan hasta que el comando de activación se ejecute en esta máquina.",
+  "settings.osUser.movedInEnableHint":
+    "Para terminar el traslado, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.movedInDisableHint":
+    "Para desactivarlo y borrar los archivos que llegaron con el traslado, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.containerName":
+    "Pon el nombre del contenedor de la oficina en lugar de CONTAINER.",
+  "settings.osUser.runLocked":
+    "Demasiadas contraseñas incorrectas. Vuelve a intentarlo en {minutes} min.",
+  "settings.osUser.runInProgress":
+    "El comando de este miembro está en ejecución. Vuelve a intentarlo cuando termine.",
+  "settings.osUser.pick": "Ejecutar sus agentes como",
+  "settings.osUser.pickOffice": "{name} (el usuario del sistema de la oficina)",
+  "settings.osUser.pickOfficeUnnamed": "El usuario del sistema de la oficina",
+  "settings.osUser.pickNew": "Usuario nuevo…",
+  "settings.osUser.pickOther": "Otro usuario existente…",
+  "settings.osUser.newName": "Nombre del usuario nuevo",
+  "settings.osUser.existingName": "Nombre del usuario existente",
+  "settings.osUser.shared":
+    "Los agentes de {members} también se ejecutan como {name}. Los miembros de un mismo usuario del sistema pueden leer los inicios de sesión, las variables y los secretos de los demás, y actuar como sus agentes.",
+  "settings.osUser.pickShared": "{name} (también {members})",
+  "settings.osUser.disableHintShared":
+    "{name} se queda como está para {members}. Para volver a ejecutar sus agentes como el usuario del sistema de la oficina y devolver sus chats de agentes e inicios de sesión, ejecuta esto en la máquina de la oficina:",
+  "settings.osUser.rootCapable":
+    "{name} puede convertirse en root, así que sus agentes pueden leer los archivos y los secretos de la oficina.",
+  "settings.osUser.unsupported.notLinux":
+    "No se puede cambiar: la oficina no se ejecuta en Linux.",
+  "settings.osUser.unsupported.kubernetes":
+    "No se puede cambiar: en Kubernetes, el pod de la oficina no puede ejecutar comandos como root.",
+  "settings.osUser.unsupported.render":
+    "No se puede cambiar: la oficina se ejecuta en Render.",
+  "settings.osUser.unsupported.noSystemInstall":
+    "No se puede cambiar: la oficina no se instaló con el instalador de Isomux.",
+  "settings.osUser.unsupported.noCommand":
+    "No se puede cambiar hasta que se actualice la oficina.",
   "settings.members.create": "Crear miembro",
   "settings.members.neverSignedIn": "nunca ha iniciado sesión",
   "settings.members.signInLink.create":
@@ -571,7 +695,6 @@ Cosas que puedes hacer por él:
   "settings.role.memberHint":
     "Miembro - puede actuar en las salas que el propietario de la oficina le permitió; no puede invitar ni revocar",
 
-  "settings.profile.identity": "Identidad",
   "settings.profile.displayName": "Nombre visible",
   "settings.profile.accessHint":
     "Acceso: salas que este miembro puede ver y en las que puede actuar (lo gestiona el propietario de la oficina).",
@@ -594,6 +717,7 @@ Cosas que puedes hacer por él:
   "settings.profile.memoryTitle": "{user} · Memoria",
   "settings.profile.memoryPlaceholder":
     "Alguna memoria relevante para este miembro",
+  "settings.profile.chat": "Chat",
   "settings.profile.appearance": "Apariencia",
   "settings.profile.avatarHint":
     "(tu fantasma en la escena de la oficina; los demás miembros lo ven junto al agente que estás viendo)",
@@ -624,6 +748,9 @@ Cosas que puedes hacer por él:
     "Identificar los agentes de Claude como Isomux",
   "settings.office.claudeIsomuxLabelHint":
     "Cambia solo los metadatos que los agentes de Claude envían a Anthropic: indican que se ejecutan en Isomux, no en el Agent SDK. Nada cambia en Isomux. En las pruebas de Isomux, el tráfico del SDK consumió el límite de 5 horas aproximadamente el doble de rápido. Anthropic no ha dicho si esto está permitido, y el riesgo recae en la cuenta de Claude de cada miembro. Se aplica a los agentes de Claude de todos los miembros, en las sesiones que empiecen después del cambio.",
+  "settings.office.limitResume": "Reanudar tras el límite de uso",
+  "settings.office.limitResumeHint":
+    "Cuando un límite de uso detiene a un agente de Claude o Codex, continúa cuando el límite se restablece.",
   "settings.office.enterprise.label":
     "Esta oficina forma parte de un contrato Enterprise",
   "settings.office.enterprise.hint":
@@ -705,8 +832,25 @@ Cosas que puedes hacer por él:
   "settings.office.memberUsageFailed":
     "{provider}: no se pudo leer el uso semanal. Los miembros no tienen tope.",
   "settings.office.memberUsageLoading": "{provider}: leyendo el uso semanal…",
+  "accountUsage.title": "Uso",
+  "accountUsage.hint":
+    "Uso semanal de cada cuenta. {tick} marca qué parte de la semana ha pasado.",
+  "accountUsage.refresh": "Actualizar",
+  "accountUsage.office": "Oficina",
+  "accountUsage.loading": "Leyendo las cuentas…",
+  "accountUsage.noLimit": "Sin límite de plan",
+  "accountUsage.signedOut": "Sesión cerrada",
+  "accountUsage.failed": "No se pudo leer el uso.",
+  "accountUsage.weekPassed": "Ha pasado el {percent} % de la semana",
+  "accountUsage.pace": "<strong>{used} %</strong> · semana {passed} %",
+  "accountUsage.used": "<strong>{used} %</strong>",
+  "accountUsage.sectionMembers": "Miembros",
+  "accountUsage.sectionYours": "Tuyos",
+  "accountUsage.you": "{name} (Tú)",
+  "accountUsage.members": "En uso por agentes de {names}",
+  "accountUsage.empty": "No hay cuentas.",
+  "accountUsage.listFailed": "No se pudieron leer las cuentas.",
 
-  "settings.room.title": "{room} · Ajustes",
   "settings.room.intro":
     "La rejilla de la pared, la tecla s y un doble clic en la pestaña de la sala abren esta página.",
   "settings.room.namePlaceholder": "Nombre de la sala",
@@ -755,14 +899,18 @@ Cosas que puedes hacer por él:
   "settings.device.placeholder": "Móvil, Portátil, …",
 
   "settings.devices.title": "Enlaces de inicio de sesión",
-  "settings.devices.outstandingLinks": "Enlaces de dispositivo pendientes",
+  "settings.devices.outstandingLinks": "Enlaces de inicio de sesión sin usar",
   "settings.devices.activeSessions": "Mis sesiones activas",
-  "settings.devices.generateHint":
-    "Genera un enlace de un solo uso para iniciar sesión con otro de tus dispositivos en tu cuenta. El enlace caduca en 1 hora; generar uno nuevo sustituye al anterior.",
+  "settings.devices.newDeviceHint":
+    "Escanea el código con tu nuevo dispositivo o abre el enlace en él. El enlace funciona una vez y caduca en 1 hora. Abrir Nuevo dispositivo de nuevo lo sustituye.",
+  "settings.devices.browserHint":
+    "Copia el enlace y luego ábrelo en tu navegador. El enlace funciona una vez y caduca en 1 hora. Abrir Nuevo dispositivo de nuevo lo sustituye.",
+  "settings.devices.qrAlt":
+    "Código QR para iniciar sesión en un nuevo dispositivo",
+  "settings.devices.retry": "Reintentar",
   "settings.devices.generateWarning":
     "Cualquiera con el enlace puede iniciar sesión como tú hasta que caduque o se use - trátalo como una contraseña de un solo uso y ábrelo solo en tu propio dispositivo.",
   "settings.devices.generating": "Generando…",
-  "settings.devices.generate": "Generar enlace de dispositivo",
   "settings.devices.generateFailed":
     "No se pudo generar el enlace de dispositivo",
 
@@ -819,6 +967,8 @@ Cosas que puedes hacer por él:
   "update.screen.done": "Esta oficina ahora ejecuta {version}.",
   "update.screen.failed":
     "La actualización no terminó. Esta oficina ejecuta {version}.",
+  "update.screen.nextSteps":
+    "Para obtener ayuda, copia los detalles y <issue>abre una incidencia en GitHub</issue> o <discord>pregunta en el Discord de Isomux</discord>.",
   "update.screen.reload": "Recargar",
   "update.screen.hide": "Ocultar",
   "update.outcome.title": "Notas de la actualización",
@@ -915,12 +1065,12 @@ Cosas que puedes hacer por él:
     "Aún no se ha hecho ninguna copia de seguridad.",
   "settings.storage.lastBackupOk":
     "Última copia de seguridad {when}, correcta.",
+  "settings.storage.lastBackupPartial":
+    "Última copia de seguridad {when}, parcial: no copió los archivos de agentes de {members}.",
   "settings.storage.lastBackupFailed":
     "Última copia de seguridad {when} FALLIDA.",
   "settings.storage.lastBackupFailedWith":
     "Última copia de seguridad {when} FALLIDA: {error}",
-  "settings.storage.backupEvery.one": "Una nueva cada {count} hora.",
-  "settings.storage.backupEvery.other": "Una nueva cada {count} horas.",
   "settings.storage.oldBackupsStay":
     "Las copias anteriores se quedan en <code>{dir}</code>.",
   "settings.storage.backupInterval": "Copia cada",
@@ -930,8 +1080,6 @@ Cosas que puedes hacer por él:
   "settings.storage.backupFolderHint":
     "Déjala vacía para usar la carpeta predeterminada.",
   "settings.storage.backupFolderFromEnv": "ISOMUX_BACKUP_DIR fija la carpeta.",
-  "settings.storage.changeBackupSettings":
-    "Cambiar la configuración de las copias de seguridad",
   "settings.storage.backupSaveFailed":
     "No se pudo guardar la configuración de las copias de seguridad.",
   "settings.storage.days": "días",
@@ -965,8 +1113,6 @@ Cosas que puedes hacer por él:
   "settings.storage.compressRefused.one": "{count} se dejó como estaba.",
   "settings.storage.compressRefused.other": "{count} se dejaron como estaban.",
   "settings.storage.compressFailed": "La solicitud de compresión falló.",
-  "settings.storage.backupKeeping":
-    "Se conservan {retention} en <code>{destDir}</code>.",
   "settings.storage.planCount":
     "Se borrarían {count} {target}, liberando {size}.",
   "settings.storage.planEmpty":
@@ -1022,12 +1168,114 @@ Cosas que puedes hacer por él:
   "settings.invites.outstanding": "Invitaciones pendientes",
   "settings.invites.columnFor": "Para",
   "settings.invites.columnExpires": "Caduca",
+  "settings.invites.expired": "Caducada",
+  "settings.invites.extend": "Ampliar",
   "settings.invites.bootstrap": "(inicial)",
+  "settings.sidebar.mail": "Correo",
+  "settings.mail.title": "Correo",
+  "settings.mail.intro":
+    "Isomux envía el correo de inicio de sesión con una cuenta de correo que ya tienes. Gmail con una contraseña de aplicación es lo más rápido de configurar.",
+  "settings.mail.provider": "Proveedor",
+  "settings.mail.providerOther": "Otro",
+  "settings.mail.gmailHint":
+    "Usa una contraseña de aplicación, no la de Google. Requiere la verificación en dos pasos: {link}",
+  "settings.mail.appPasswordHint":
+    "Usa una contraseña específica de aplicación, no la de la cuenta.",
+  "settings.mail.host": "Servidor SMTP",
+  "settings.mail.port": "Puerto",
+  "settings.mail.security": "Seguridad",
+  "settings.mail.tlsImplicit": "SSL/TLS",
+  "settings.mail.tlsStarttls": "STARTTLS",
+  "settings.mail.tlsNone": "Ninguna (solo un servidor en esta máquina)",
+  "settings.mail.user": "Dirección de correo",
+  "settings.mail.userName": "Nombre de usuario",
+  "settings.mail.password": "Contraseña",
+  "settings.mail.passwordKeep": "Guardada. Déjalo vacío para mantenerla",
+  "settings.mail.from": "Dirección del remitente",
+  "settings.mail.modeRelay": "Relé de correo de Isomux",
+  "settings.mail.modeSmtp": "Tu propia cuenta de correo",
+  "settings.mail.relayKey": "Clave del relé",
+  "settings.mail.relayHint":
+    "Hosted Isomux envía el correo. Copia la clave de la página de tu oficina en el panel de Hosted Isomux: {link}",
+  "settings.mail.saved": "Guardado",
+  "settings.mail.test": "Enviar correo de prueba",
+  "settings.mail.testSent": "Correo de prueba enviado a {email}.",
+  "settings.mail.testConfirm":
+    "Correo enviado a {email}. Abre su enlace en este navegador para confirmar tu dirección.",
+  "settings.mail.turnOff": "Desactivar el correo",
+  "settings.mail.turnedOff": "El correo está desactivado.",
+  "settings.mail.lastError": "Último error, {when}: {message}",
+  "settings.mail.loadFailed": "No se pudo cargar la configuración del correo.",
+  "settings.mail.yourEmailHint":
+    "El correo de prueba va a tu correo de inicio de sesión.",
+  "settings.emailSignIn.title": "Inicio de sesión por correo",
+  "settings.emailSignIn.hint":
+    "Los miembros escriben su correo en la página de inicio de sesión y reciben un enlace por correo.",
+  "settings.emailSignIn.enable": "Habilitar el inicio de sesión por correo",
+  "settings.emailSignIn.notifyUnknown":
+    "Avisar a los propietarios de correos desconocidos",
+  "settings.emailSignIn.needsMail":
+    "Para activarlo, primero configura el correo (Ajustes → Oficina → Correo).",
+  "settings.emailSignIn.needsPublicUrl":
+    "Para activarlo, primero activa el acceso externo aquí arriba, con una URL pública.",
+  "settings.emailSignIn.needsOwnEmail":
+    "Para activarlo, primero confirma tu correo de inicio de sesión (Ajustes → Tú → Enlaces de inicio de sesión).",
+  "settings.emailSignIn.notLive":
+    "Activado, pero no envía correos hasta que se configuren el correo y la URL pública.",
+  "settings.emailSignIn.loadFailed":
+    "No se pudo cargar el ajuste de inicio de sesión por correo.",
+  "settings.members.newEmailHint": "(opcional)",
+  "settings.members.newEmailShown": "Se guardará como {email}",
+  "settings.members.newEmailInvalid": "Escribe una sola dirección de correo.",
+  "settings.members.newEmailNotMailed":
+    "No se envió el correo de inicio de sesión. {reason} Crea un enlace de inicio de sesión arriba.",
+  "settings.memberEmail.title": "Correo de inicio de sesión",
+  "settings.memberEmail.placeholder": "nombre@example.com",
+  "settings.memberEmail.confirmSend": "¿Enviar la confirmación a {email}?",
+  "settings.memberEmail.confirmSave": "¿Guardar {email}?",
+  "settings.memberEmail.sent": "Confirmación enviada a {email}.",
+  "settings.memberEmail.willSend":
+    "Al guardar se envía un enlace de confirmación a {email}.",
+  "settings.memberEmail.saved": "Guardado",
+  "settings.memberEmail.removed": "Eliminado",
+  "settings.memberEmail.none": "Sin correo",
+  "settings.memberEmail.confirmed": "Confirmado",
+  "settings.memberEmail.unconfirmed": "Sin confirmar",
+  "settings.memberEmail.sendAgain": "Volver a enviar la confirmación",
+  "settings.memberEmail.remove": "Eliminar",
+  "settings.memberEmail.loadFailed": "No se pudo cargar el correo.",
+  "settings.invites.columnKind": "Tipo",
+  "settings.linkKind.owner": "Enlace de inicio de sesión",
+  "settings.linkKind.self": "Enlace de dispositivo",
+  "settings.linkKind.email": "Enlace por correo",
+  "settings.linkKind.confirm": "Confirmación del correo",
 
   "settings.sessions.intro":
     "Dispositivos que han entrado en esta oficina, de todas las personas. Revocar una sesión saca a ese dispositivo. Quien es nuevo recibe una invitación desde la sección Invitaciones; quien ya tiene cuenta añade dispositivos desde <i>Enlaces de inicio de sesión</i>.",
   "settings.sessions.columnLastSeen": "Visto por última vez",
   "settings.sessions.columnCreated": "Creada",
+  "settings.sessions.columnSource": "Entrada con",
+  "settings.sessionSource.invite": "Enlace de inicio de sesión",
+  "settings.sessionSource.device": "Enlace de dispositivo",
+  "settings.sessionSource.email": "Enlace por correo",
+  "settings.sessionSource.admin": "Comando en el servidor",
+  "settings.sessionSource.claim": "Configuración de la oficina",
+  "mail.confirm.subject":
+    "Confirma tu correo de inicio de sesión para {office}",
+  "mail.confirm.body":
+    "{office} usará {address} para iniciar la sesión de {member}.\n\nPara confirmarlo, abre este enlace en un navegador donde tengas la sesión iniciada como {member}:\n{link}\n\nSi no esperabas este correo, ignóralo.",
+  "mail.notice.subject":
+    "Tu correo de inicio de sesión para {office} ha cambiado",
+  "mail.notice.body":
+    "{office} ya no usa esta dirección para iniciar la sesión de {member}.\n\nSi no lo esperabas, avisa a un propietario de {office}.",
+  "mail.test.subject": "Correo de prueba de {office}",
+  "mail.test.body": "{office} puede enviar correos.",
+  "mail.signIn.subject": "Inicia sesión en {office}",
+  "mail.signIn.body":
+    "Abre este enlace para iniciar sesión en {office} como {member}. Funciona una vez, durante 15 minutos:\n{link}\n\nSi no lo pediste, ignora este correo.",
+  "mail.invite.subject": "Inicia sesión en {office}",
+  "mail.invite.body":
+    "Te añadieron a {office}. Abre este enlace para iniciar sesión como {member}. Funciona una vez, durante 3 días:\n{link}\n\nSi no esperabas este correo, ignóralo.",
   "settings.sessions.currentSession": "Sesión actual",
   "settings.sessions.currentSessionHint":
     "Usa Cerrar sesión al final de la barra lateral para terminar tu sesión actual.",
@@ -1047,8 +1295,6 @@ Cosas que puedes hacer por él:
   "settings.externalAccess.publicUrl": "URL pública",
   "settings.externalAccess.urlHint":
     "Patrón: {pattern} (la dirección que abrirás desde el portátil o el móvil). Guardar no cambia por sí solo la interfaz donde escucha el servidor - reinicia Isomux para aplicarlo.",
-  "settings.externalAccess.discardPrompt":
-    "¿Descartar los cambios de acceso externo sin guardar?",
   "settings.externalAccess.updateFailed":
     "No se han podido actualizar los ajustes",
   "settings.externalAccess.restartNote":
@@ -1064,6 +1310,7 @@ Cosas que puedes hacer por él:
   "settings.apiTokens.unlimited": "Sin límite",
   "settings.apiTokens.creating": "Creando…",
   "settings.apiTokens.create": "Crear el token",
+  "settings.apiTokens.newToken": "Nuevo token",
   "settings.apiTokens.copyNow": "Copia este token ahora",
   "settings.apiTokens.shownOnce": "No se volverá a mostrar.",
   "settings.apiTokens.clipboardBlocked":
@@ -1137,7 +1384,7 @@ Cosas que puedes hacer por él:
   "settings.apiTokens.area.files": "Archivos y editor",
   "settings.apiTokens.area.tasks": "Tareas",
   "settings.apiTokens.area.asks": "Peticiones",
-  "settings.apiTokens.area.membersChat": "Chat de miembros",
+  "settings.apiTokens.area.membersChat": "Chats de sala",
   "settings.apiTokens.area.directMessages": "Chats 1:1",
   "settings.apiTokens.area.memory": "Memoria",
   "settings.apiTokens.area.skills": "Habilidades",
@@ -1156,6 +1403,39 @@ Cosas que puedes hacer por él:
   "settings.secrets.saveFailed": "No se pudo guardar el secreto.",
   "settings.secrets.formAuthorization": "Cabecera Authorization",
   "settings.secrets.formHeaderNamed": "Cabecera {header}",
+  "settings.secrets.formQueryNamed": "Parámetro {param} de la dirección web",
+  "settings.secrets.error.exchange":
+    "Revisa los campos del intercambio de token.",
+  "settings.secrets.error.exchangeHost":
+    "Añade el host de la dirección del token a las direcciones.",
+  "settings.connections.list.mcpSecretExchange":
+    "Excluido: su secreto usa un intercambio de token",
+  "integrations.secrets.exchange": "Intercambio de token",
+  "integrations.secrets.exchangeHint":
+    "Para servicios que cambian un id y un secreto de aplicación por un token de corta duración, como Feishu.",
+  "integrations.secrets.exchangeUrl": "Dirección del token",
+  "integrations.secrets.exchangeId": "Id de la aplicación o del cliente",
+  "integrations.secrets.exchangeSecret":
+    "Secreto de la aplicación o del cliente",
+  "integrations.secrets.exchangeBody": "Cómo se envían el id y el secreto",
+  "integrations.secrets.exchangeBasic": "OAuth, en la cabecera Authorization",
+  "integrations.secrets.exchangeForm": "OAuth, en el cuerpo del formulario",
+  "integrations.secrets.exchangeJson": "Como JSON",
+  "integrations.secrets.exchangeIdField": "Campo del id",
+  "integrations.secrets.exchangeSecretField": "Campo del secreto",
+  "integrations.secrets.exchangeParams":
+    "Campos adicionales, un nombre=valor por línea",
+  "integrations.secrets.exchangeReply":
+    "Campos del token y de la duración en la respuesta",
+  "integrations.secrets.exchangeTokenField": "Campo del token",
+  "integrations.secrets.exchangeExpiryField":
+    "Campo de la duración, en segundos",
+  "integrations.secrets.queryParam": "En un parámetro de la dirección web",
+  "integrations.secrets.queryParamName": "Nombre del parámetro",
+  "integrations.secrets.queryParamPlaceholder":
+    "Nombre del parámetro, como access_token",
+  "integrations.secrets.viaExchange": "intercambio de token vía {host}",
+  "cards.secretRequest.exchange": "Isomux lo cambia por un token en {host}.",
   "settings.secrets.rotate": "Reemplazar el valor",
   "settings.secrets.saveValue": "Guardar el valor",
   "settings.secrets.reissue": "Nuevo sustituto",
@@ -1207,6 +1487,8 @@ Cosas que puedes hacer por él:
     "No se pudo iniciar sesión. Inténtalo de nuevo.",
   "settings.mcpServers.signInError.clientNeeded":
     "Este servidor no registra clientes. Introduce un ID de cliente.",
+  "settings.mcpServers.signInError.registrationRefused":
+    "Este servidor rechazó registrar un cliente. Introduce un ID de cliente.",
   "settings.mcpServers.signInError.redirectRefused":
     "El servidor de autorización rechazó la dirección de esta oficina. Algunos servidores solo aceptan direcciones https o localhost.",
   "settings.mcpServers.signInError.metadata":
@@ -1288,6 +1570,7 @@ Cosas que puedes hacer por él:
   "integrations.tabs.secrets": "Secretos",
   "integrations.tabs.variables": "Variables",
   "integrations.tabs.browser": "Uso del navegador",
+  "integrations.tabs.computer": "Uso del ordenador",
   "integrations.tabs.messaging": "Mensajería",
   "integrations.whatsapp.link": "Vincular con un código QR",
   "integrations.whatsapp.linkAgain": "Volver a vincular",
@@ -1488,12 +1771,16 @@ Cosas que puedes hacer por él:
     "OpenAI usa {name} del entorno del servidor.",
   "integrations.voice.key.secret":
     "{name} está guardada como secreto. OpenAI la necesita como variable.",
-  "integrations.voice.key.none": "Añade OPENAI_VOICE_API_KEY para usar OpenAI.",
+  "integrations.voice.key.none":
+    "Añade <code>OPENAI_VOICE_API_KEY</code> para usar OpenAI.",
   "integrations.voice.saveFailed": "El cambio no se guardó.",
   "integrations.voice.key.theirs":
     "OpenAI usa {name} de las variables de {member}.",
   "integrations.voice.key.noneTheirs":
-    "Añade OPENAI_VOICE_API_KEY a las variables de {member} para usar OpenAI.",
+    "Añade <code>OPENAI_VOICE_API_KEY</code> a las variables de {member} para usar OpenAI.",
+  "integrations.changes.signedOut": "{by} cerró tu sesión de {provider}",
+  "integrations.changes.signedOutUnknown":
+    "Un antiguo miembro cerró tu sesión de {provider}",
   "integrations.changes.title": "Cambiado para ti",
   "integrations.changes.set": "{by} guardó {name}",
   "integrations.changes.removed": "{by} eliminó {name}",
@@ -1543,8 +1830,6 @@ Cosas que puedes hacer por él:
   "integrations.requestSupport.button": "Solicitarlo",
   "integrations.providers.apiKeys":
     "¿Prefieres una clave de API? Añade <code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code> en <link>Variables</link>.",
-  "integrations.providers.memberSignsIn":
-    "Los miembros inician sesión en sus propias cuentas.",
   "integrations.status.connected": "Conectado",
   "integrations.status.pending": "Pendiente",
   "integrations.status.needsAuth": "Requiere inicio de sesión",
@@ -1597,10 +1882,13 @@ Cosas que puedes hacer por él:
   "integrations.mcp.addHeading.office":
     "Añadir un servidor MCP para toda la oficina",
   "integrations.mcp.signedIn": "Sesión iniciada.",
-  "integrations.providers.noPersonal": "Sin inicio de sesión personal",
   "integrations.signIn.office":
     "Inicia sesión para cada agente de esta oficina",
   "integrations.signIn.personal": "Inicia sesión para los agentes que creo",
+  "integrations.signIn.member":
+    "Inicia sesión para los agentes que crea {member}",
+  "integrations.signIn.memberHint":
+    "Inicia sesión con la cuenta de {member}, no con la tuya.",
   "integrations.providers.opencode.pill.freeLimit": "Límite gratuito alcanzado",
   "integrations.providers.opencode.pill.keySet": "Clave configurada",
   "integrations.providers.opencode.pill.freeOnly": "Solo modelos gratuitos",
@@ -1634,14 +1922,15 @@ Cosas que puedes hacer por él:
   "integrations.providers.opencode.keyHeading.office":
     "La clave de OpenCode de toda la oficina",
   "integrations.providers.opencode.keyLabel": "Clave de API de OpenCode",
+  "integrations.providers.opencode.google.title": "Google Gemini",
+  "integrations.providers.opencode.google.text":
+    "Añade tu clave de Gemini como la variable GEMINI_API_KEY. <link>Configúrala</link>",
   "integrations.providers.opencode.ownServer.title":
     "Tu propio servidor de modelos",
   "integrations.providers.opencode.ownServer.text":
     "Ejecuta modelos en un servidor tuyo, como Ollama. <link>Configúralo</link>",
-  "integrations.providers.opencode.ownServer.listed":
-    "Disponibles ahora: {models}",
-  "integrations.providers.opencode.ownServer.none":
-    "Disponibles ahora: ninguno",
+  "integrations.providers.opencode.listed": "Disponibles ahora: {models}",
+  "integrations.providers.opencode.listedNone": "Disponibles ahora: ninguno",
   "integrations.providers.opencode.freeLimit.about":
     "El límite gratuito de OpenCode es por red. Se restablece más adelante.",
   "integrations.providers.testSignedOut": "No hay sesión iniciada.",
@@ -1799,7 +2088,13 @@ Cosas que puedes hacer por él:
 
   "settings.memberConnections.loadFailed":
     "No se han podido cargar las conexiones.",
-  "settings.memberConnections.unknown": "No se pudo comprobar el estado.",
+  "settings.memberPins.title": "Fijados en la barra lateral",
+  "settings.memberPins.empty": "Nada fijado",
+  "settings.memberPins.memberTag": "Miembro",
+  "settings.memberPins.moveUp": "Subir",
+  "settings.memberPins.moveDown": "Bajar",
+  "settings.memberPins.remove": "Quitar",
+  "settings.memberPins.add": "Fijar un agente o miembro",
   "settings.memberApiTokens.title": "Tokens de API",
   "settings.memberApiTokens.hint":
     "Revoca un token para detenerlo en su próxima solicitud.",
@@ -1889,6 +2184,12 @@ Cosas que puedes hacer por él:
   "dialogs.schedule.target": "Cada ejecución",
   "dialogs.schedule.targetSession": "Inicia una sesión nueva",
   "dialogs.schedule.targetAgent": "Envía un mensaje a un agente",
+  "dialogs.schedule.targetCommand": "Ejecuta un comando",
+  "dialogs.schedule.command": "Comando",
+  "dialogs.schedule.commandHint":
+    "Se ejecuta en el directorio de trabajo sin modelo. El agente recibe un mensaje solo cuando el comando imprime algo o falla.",
+  "dialogs.schedule.commandEmpty": "El comando no puede estar vacío.",
+  "dialogs.schedule.commandPrompt": "Prompt (opcional)",
   "dialogs.schedule.prompt": "Prompt",
   "dialogs.schedule.promptTitle": "Prompt de la programación",
   "dialogs.schedule.promptPlaceholder":
@@ -1915,7 +2216,7 @@ Cosas que puedes hacer por él:
     "Funciona con los modelos configurados a través de OpenCode.",
   "dialogs.agent.engineNeedsLinux": "Necesita un servidor Linux.",
   "dialogs.agent.engineSwitchHint":
-    "Cambiar a {engine} empieza una conversación nueva. La actual se queda en el historial de sesiones de este agente.",
+    "Cambiar a {engine} empieza una conversación nueva, y el agente le traspasa su trabajo.",
   "dialogs.agent.templateHint":
     "Las plantillas rellenan los campos de abajo. Puedes editar todas las sugerencias.",
   "dialogs.agent.blank": "En blanco",
@@ -1926,6 +2227,20 @@ Cosas que puedes hacer por él:
   "dialogs.agent.shirt": "Camiseta",
   "dialogs.agent.hairColor": "Color del pelo",
   "dialogs.agent.hairStyle": "Peinado",
+  "dialogs.agent.head": "Cabeza",
+  "dialogs.agent.head.human": "Humana",
+  "dialogs.agent.animal.cat": "Gato",
+  "dialogs.agent.animal.dog": "Perro",
+  "dialogs.agent.animal.fox": "Zorro",
+  "dialogs.agent.animal.bear": "Oso",
+  "dialogs.agent.animal.rabbit": "Conejo",
+  "dialogs.agent.animal.panda": "Panda",
+  "dialogs.agent.animal.mouse": "Ratón",
+  "dialogs.agent.animal.pig": "Cerdo",
+  "dialogs.agent.animal.raccoon": "Mapache",
+  "dialogs.agent.animal.owl": "Búho",
+  "dialogs.agent.animal.koala": "Koala",
+  "dialogs.agent.animal.penguin": "Pingüino",
   "dialogs.agent.costume": "Disfraz",
   "dialogs.agent.costume.none": "Ninguno",
   "dialogs.agent.costume.doctor": "Médico",
@@ -1964,12 +2279,13 @@ Cosas que puedes hacer por él:
   "dialogs.agent.manager": "Responsable",
   "dialogs.agent.managerTitle":
     "Solo un propietario de la oficina puede cambiar el responsable.",
-  "dialogs.agent.managerRestart": "Al guardar empieza una conversación nueva.",
+  "dialogs.agent.managerRestart":
+    "Al guardar empieza una conversación nueva, y el agente le traspasa su trabajo.",
   "dialogs.agent.managerNoRoomAccess": "{name} no tiene acceso a esta sala.",
   "dialogs.agent.managerNoUser": "(sin miembro asignado)",
   "dialogs.agent.managerUnowned": "(sin propietario)",
   "dialogs.agent.managerHint":
-    "El agente usa las conexiones a proveedores y las variables personales de este miembro. Consulta la página Integraciones.",
+    "El agente usa las conexiones a proveedores y las variables personales de este miembro. Las aplicaciones que creó también pasan a este miembro, sin los secretos personales del responsable anterior. Consulta la página Integraciones.",
   "dialogs.agent.privileged": "Acceso de operador con privilegios",
   "dialogs.agent.privilegedHint":
     "Permite a este agente actuar por ti en toda la oficina: editar, mover y eliminar otros agentes y dirigir sus conversaciones, gestionar salas, programaciones e integraciones, y publicar en el chat de miembros. Si eres propietario de la oficina, también puede añadir miembros y cambiar la configuración de la oficina. Actúa como sí mismo, con tu acceso.",
@@ -2007,11 +2323,10 @@ Cosas que puedes hacer por él:
   "dialogs.agent.autoHandoffTokens": "Traspasar al llegar a {input}k tokens",
   "dialogs.agent.autoHandoffTokensError":
     "Introduce un número de {min} a {max}.",
-  "dialogs.agent.limitResume": "Reanudar tras el límite de uso",
-  "dialogs.agent.limitResumeHint":
-    "Cuando un límite de uso detiene al agente, continúa cuando el límite se restablece.",
   "dialogs.agent.permission.ask": "Preguntar",
   "dialogs.agent.permission.bypassAll": "Omitir todos los permisos",
+  "dialogs.agent.permission.bypassHint":
+    "Las comprobaciones de seguridad de Isomux siguen activas en este modo.",
   "dialogs.agent.permission.codexUntrusted":
     "No fiable (preguntar en cada herramienta)",
   "dialogs.agent.permission.codexOnRequest":
@@ -2036,7 +2351,8 @@ Cosas que puedes hacer por él:
   "common.instructionsAndMemory": "Instrucciones y memoria",
   "dialogs.agent.spawnPreviewHint":
     "El ID del agente se asignará al crearlo. Esta vista previa usa «new-agent».",
-  "dialogs.agent.cwdHint":
+  "dialogs.agent.cwdHint": "La carpeta donde el agente empieza a trabajar.",
+  "dialogs.agent.cwdHintWithShell":
     "La carpeta donde el agente empieza a trabajar. El agente también puede acceder a archivos fuera de esta carpeta.",
   "dialogs.agent.memoryStartsEmpty": "La memoria empieza vacía.",
   "dialogs.agent.group.engine": "Modelo y comportamiento",
@@ -2111,6 +2427,13 @@ Cosas que puedes hacer por él:
   "apiCall.membersChat.edit": "Editar un mensaje del chat de miembros",
   "apiCall.membersChat.delete": "Eliminar un mensaje del chat de miembros",
   "apiCall.membersChat.markRead": "Marcar el chat de miembros como leído",
+  "apiCall.roomChat.read": "Leer chat de sala",
+  "apiCall.roomChat.post": "Publicar en chat de sala",
+  "apiCall.roomChat.pin": "Fijar en chat de sala",
+  "apiCall.roomChat.thumbsUp": "Pulgar arriba en chat de sala",
+  "apiCall.roomChat.edit": "Editar mensaje del chat de sala",
+  "apiCall.roomChat.delete": "Eliminar mensaje del chat de sala",
+  "apiCall.roomChat.markRead": "Marcar chat de sala como leído",
   "apiCall.memberDms.list": "Listar chats 1:1",
   "apiCall.memberDms.read": "Leer un chat 1:1",
   "apiCall.memberDms.post": "Publicar en un chat 1:1",
@@ -2147,25 +2470,66 @@ Cosas que puedes hacer por él:
   "asks.openSite": "Abrir {site}",
   "asks.fromApp": "De la app {app}",
   "asks.fromOffice": "De {name}",
+  "asks.renewLink.button": "Volver a activar",
+  "asks.renewLink.failed": "No se ha podido volver a activar el enlace.",
+  "asks.unknownEmail.address": "Dirección escrita: {email}",
+  "asks.unknownEmail.create": "Crear miembro",
   "asks.discuss": "Comentar en el chat",
   "asks.copyId": "Copiar el ID de la petición",
   "asks.idCopied": "¡Copiado!",
-  "asks.simplify": "Simplificar",
   "asks.simplifyPending": "Esperando a que el agente reescriba esta petición.",
   "asks.simplifyRequested": "Simplificación pedida",
   "asks.simplifyUndone": "Simplificación retirada",
+  "asks.rewriteRequested": "Reescritura pedida: {text}",
+  "asks.tag.dismiss": "Descartar",
+  "asks.tag.postpone": "Aplazar",
+  "asks.tag.rewrite": "Reescribir",
+  "asks.removeTag": "Quitar la etiqueta",
+  "asks.suggest.file": "Convertir en tarea",
+  "asks.suggest.circleBack": "Volver a preguntar:",
+  "asks.suggest.simplify": "Acorta y simplifica",
+  "asks.suggest.context": "Más contexto",
+  "asks.suggest.visuals": "Usa elementos visuales",
+  "asks.suggest.answer": "Responde a esto:",
+  "asks.automateAs.reply": "Responder y automatizar",
+  "asks.automateAs.dismiss": "Descartar y automatizar",
+  "asks.automateAs.postpone": "Aplazar y automatizar",
+  "asks.automateAs.rewrite": "Reescribir y automatizar",
+  "asks.automate.title": "Automatizar peticiones como esta",
+  "asks.automate.guide":
+    "Pide al agente que gestione automáticamente las peticiones similares. Explica qué peticiones cuentan como «similares» y qué proceso de decisión debe seguir.\n\nCuando el agente gestione esta petición, abrirá una petición nueva con una regla de automatización propuesta para que la apruebes.",
+  "asks.automate.close": "Cerrar",
+  "asks.automate.box": "Regla para peticiones como esta",
+  "asks.automateLine": "Automatizar peticiones como esta: {rule}",
+  "asks.automateLineBare": "Automatizar peticiones como esta",
+  "asks.rule.writing": "Esperando a que el agente proponga la regla.",
+  "asks.rule.changing": "Esperando a que el agente cambie la regla.",
+  "asks.update.updating": "Actualizando",
+  "asks.update.stalled": "Aún sin actualizar",
+  "asks.update.stalledDetail": "El agente no está trabajando en ello.",
+  "asks.rule.changeBox": "Qué cambiar en la regla",
+  "asks.rule.change": "Cambiar",
+  "asks.rule.decline": "No guardar",
+  "asks.rule.changeAsked": "Cambio de la regla pedido: {text}",
+  "asks.rule.declined": "Regla no guardada",
+  "asks.rule.declinedReason": "Regla no guardada: {reason}",
+  "asks.rule.saved": "Regla guardada: {rule}",
+  "asks.rewriteHint": "Reescribir deja la petición abierta.",
+  "asks.textReplaced": "Texto reemplazado.",
+  "asks.postponed": "Aplazada",
+  "asks.postponedNote": "Aplazada: {note}",
   "asks.showOriginal": "Mostrar el original",
   "asks.hideOriginal": "Ocultar el original",
   "asks.aboutPrefix": 'Sobre tu petición "{question}": ',
   "asks.dismissed": "Descartada",
   "asks.dismissedReason": "Descartada: {reason}",
-  "asks.fileTask": "Ahora no; convertir en tarea",
   "asks.filedAsTask": "Convertida en tarea {task}",
   "asks.filedAsTaskNote": "Convertida en tarea {task}: {note}",
   "asks.replied": "Respondida: {reply}",
   "asks.filedAsTaskPending": "Convertida en tarea",
   "asks.filedAsTaskPendingNote": "Convertida en tarea: {note}",
   "asks.undo": "Deshacer",
+  "asks.sendNow": "Enviar ahora",
   "asks.page.ringing": "Avisando",
   "asks.page.acked": "Confirmado",
   "asks.page.ackedBy": "Confirmado por {name}",
@@ -2205,13 +2569,31 @@ Cosas que puedes hacer por él:
   "asks.chip": "petición: {words}",
   "asks.openAsk": "Abrir la petición {id}",
   "asks.action.apply": "Aplicar",
+  "asks.action.button.signInLink": "Crear enlace",
+  "asks.action.button.memberEmail": "Definir correo",
+  "asks.action.button.memberEmailRemove": "Eliminar correo",
+  "asks.action.button.apiToken": "Crear el token",
+  "asks.action.button.memberSessions": "Cerrar sesión en todas partes",
+  "asks.action.button.sessionRevoke": "Revocar la sesión",
+  "asks.action.button.signInLinksRevoke": "Revocar los enlaces",
+  "asks.action.button.apiTokenRevoke": "Revocar el token",
+  "asks.action.button.roomGrant": "Dar acceso",
+  "asks.action.button.roomRemove": "Quitar el acceso",
+  "asks.action.button.makeOwner": "Hacer propietario",
+  "asks.action.button.makeMember": "Hacer miembro",
+  "asks.action.button.memberRemove": "Quitar el miembro",
+  "asks.action.button.memberRestore": "Restaurar el miembro",
+  "asks.action.button.memberPurge": "Borrar el miembro",
+  "asks.action.button.osUserOn": "Activar el usuario del sistema",
+  "asks.action.button.osUserOff": "Desactivar el usuario del sistema",
+  "asks.action.button.instructionsLine": "Añadir la línea",
   "asks.step.others": "Solo {member} puede hacer este paso.",
   "asks.step.othersUnknown":
     "Solo el miembro de esta petición puede hacer este paso.",
   "asks.action.self": "Es el agente que lo pide.",
   "asks.action.gone": "Ya no puedes acceder a este agente.",
   "asks.action.whatsappNoMatch":
-    "Aún no hay ningún chat de WhatsApp que coincida con {name}. Un chat aparece aquí después de su siguiente mensaje.",
+    "Ningún chat de WhatsApp coincide con {name}. Dile al agente el número de teléfono del contacto.",
   "asks.action.whatsappMoves":
     "Ahora este chat va a {agent}. Aplicar lo mueve.",
   "asks.action.whatsappManager":
@@ -2227,7 +2609,19 @@ Cosas que puedes hacer por él:
     "{member} gestiona este agente. Los miembros que pueden abrirlo pueden leer los mensajes de este lugar.",
   "asks.action.discordOtherMember":
     "Solo {member} puede elegir el lugar y aplicar.",
+  "asks.action.routeName": "{app}: {name}",
+  "asks.action.routeGone": "Esta ruta ya no existe.",
+  "asks.action.routeOtherMember": "Solo {member} puede aplicar.",
   "asks.action.memberGone": "Este miembro ya no está en la oficina.",
+  "asks.action.osUser.noRun":
+    "Esta oficina no puede hacer este cambio desde la tarjeta.",
+  "asks.action.osUser.hasOne":
+    "Este miembro tiene un usuario del sistema. Desactívalo primero.",
+  "asks.action.osUser.movedIn":
+    "Este miembro llegó con un traslado de oficina. Desactivar su usuario del sistema borra los archivos trasladados, así que la tarjeta no puede hacerlo.",
+  "asks.action.osUser.offHint":
+    "Sus agentes volverán a ejecutarse como el usuario del sistema de la oficina. Los chats y los inicios de sesión de sus agentes vuelven.",
+  "asks.action.osUser.offShared": "{name} se queda como está para {members}.",
   "asks.action.roomGranted": "Acceso",
   "asks.action.roomRemoved": "Sin acceso",
   "asks.action.roomGrantHint": "Puede ver esta sala y trabajar en ella.",
@@ -2244,6 +2638,11 @@ Cosas que puedes hacer por él:
   "asks.action.packNone": "Sin paquete de permisos",
   "asks.action.packCeiling": "Paquete de permisos: agentes hasta {stop}",
   "asks.action.yourPreferences": "Tus preferencias",
+  "asks.action.instructionsAgent": "Instrucciones de {agent}",
+  "asks.action.instructionsRoom":
+    "Instrucciones de la sala {room}, para todos sus agentes",
+  "asks.action.instructionsMember":
+    "Instrucciones de {member}, para todos sus agentes",
   "asks.action.languageNone": "Sin elegir",
   "asks.action.alertsStop":
     "Su sonido y sus notificaciones push también se detienen.",
@@ -2253,10 +2652,16 @@ Cosas que puedes hacer por él:
   "asks.action.backupDefaultFolder": "Carpeta predeterminada",
   "asks.action.roomGone": "Esta sala ya no está en la oficina.",
   "asks.action.signInLink": "Nuevo enlace de inicio de sesión",
+  "asks.action.memberEmailTo": "Correo de inicio de sesión: {email}",
+  "asks.action.memberEmailNone": "Sin correo de inicio de sesión",
+  "asks.action.memberEmailHintNew":
+    "La página de inicio de sesión deja entrar a quien lea el correo de esta dirección.",
+  "asks.action.memberEmailHintConfirm":
+    "Isomux envía un enlace de confirmación a esta dirección.",
   "asks.action.signInLinkHint":
-    "El enlace aparece aquí después de Aplicar. Su enlace anterior sin usar deja de funcionar.",
+    "El enlace aparece aquí. Su enlace anterior sin usar deja de funcionar.",
   "asks.action.signInLinkHintSelf":
-    "El enlace aparece aquí después de Aplicar. Tu enlace anterior sin usar deja de funcionar.",
+    "El enlace aparece aquí. Tu enlace anterior sin usar deja de funcionar.",
   "asks.action.devicesSignedIn.one": "Sesión iniciada en {count} dispositivo",
   "asks.action.devicesSignedIn.other":
     "Sesión iniciada en {count} dispositivos",
@@ -2267,9 +2672,15 @@ Cosas que puedes hacer por él:
   "asks.action.unusedLinks.other":
     "{count} enlaces de inicio de sesión sin usar",
   "asks.action.linksTakenBack": "Ningún enlace sin usar",
+  "asks.action.linkExpiresAt": "Caduca el {time}",
+  "asks.action.linkExpiredAt": "Caducó el {time}",
+  "asks.action.linkExtended": "Caduca dentro de 3 días",
+  "asks.action.linkExtendHint": "El enlace no cambia.",
+  "asks.action.linkGone":
+    "Este enlace de inicio de sesión se usó, se sustituyó o se retiró.",
   "asks.action.tokenExpires": "Caduca a los {days} días",
   "asks.action.tokenNeverExpires": "No caduca",
-  "asks.action.tokenHint": "El token aparece aquí una vez, después de Aplicar.",
+  "asks.action.tokenHint": "El token aparece aquí una vez.",
   "asks.action.tokenRevoked": "Revocado",
   "asks.action.sessionOwner": "Es de {member}",
   "asks.action.sessionTimes":
@@ -2334,6 +2745,7 @@ Cosas que puedes hacer por él:
   "apiCall.tasks.claimOne": "Reclamar la tarea {task}",
   "apiCall.tasks.markDone": "Marcar la tarea {task} como hecha",
   "apiCall.agents.list": "Listar los agentes de la oficina",
+  "apiCall.backends.listModels": "Listar los modelos de un motor",
   "apiCall.agents.listKilled": "Listar los agentes eliminados",
   "apiCall.agents.listWithBackRooms":
     "Listar los agentes de la oficina, trastiendas incluidas",
@@ -2352,6 +2764,8 @@ Cosas que puedes hacer por él:
   "apiCall.agents.remove": "Eliminar el agente {who}",
   "apiCall.agents.handoff": "Traspasar a una sesión nueva",
   "apiCall.agents.handoffFor": "Traspasar a {who} a una sesión nueva",
+  "apiCall.agents.runCommand": "Ejecutar un comando en un agente",
+  "apiCall.agents.runCommandOn": "Ejecutar {command} en {who}",
   "apiCall.agents.scheduledList": "Listar los mensajes programados",
   "apiCall.agents.scheduledListFor":
     "Listar los mensajes programados que {who} tiene por enviar",
@@ -2365,6 +2779,9 @@ Cosas que puedes hacer por él:
   "apiCall.browser.unpairOne": "Desvincular un navegador",
   "apiCall.agents.browser": "Usar el navegador",
   "apiCall.agents.browserDetail": "Usar el navegador",
+  "apiCall.agents.computer": "Usar el ordenador",
+  "apiCall.agents.computerDetail": "Usar el ordenador",
+  "apiCall.computer.unpairOne": "Desvincular un ordenador",
   "apiCall.agents.showDiff": "Mostrar un diff en el chat",
   "apiCall.agents.showDiffDetail": "Mostrar un diff en el chat",
   "apiCall.agents.offerFile": "Ofrecer un archivo en el editor",
@@ -2426,17 +2843,33 @@ Cosas que puedes hacer por él:
   "apiCall.office.setEnterpriseSecret": "Guardar el secreto Enterprise",
   "apiCall.office.checkEnterprise": "Comprobar las plazas Enterprise",
   "apiCall.office.lockdown": "Bloquear la oficina",
+  "apiCall.office.restart": "Reiniciar la oficina",
   "apiCall.office.startExport": "Iniciar una exportación de la oficina",
   "apiCall.office.exportStatus": "Comprobar una exportación de la oficina",
+  "apiCall.office.getMove": "Comprobar el traslado de la oficina",
+  "apiCall.office.cancelMove": "Cancelar el traslado de la oficina",
+  "apiCall.office.getMoveIn": "Comprobar el traslado a esta oficina",
+  "apiCall.office.rerunMoveInPreflight":
+    "Comprobar de nuevo la oficina antigua",
+  "apiCall.office.copyMoveInLive":
+    "Copiar de nuevo la oficina antigua mientras funciona",
+  "apiCall.office.retryMoveIn": "Copiar de nuevo la oficina antigua",
+  "apiCall.office.cancelMoveIn": "Cancelar el traslado a esta oficina",
   "apiCall.rooms.readInstructions": "Leer las instrucciones de la sala",
   "apiCall.githubSync.get": "Leer el enlace de GitHub de una sala",
   "apiCall.githubSync.set": "Enlazar una sala con un repositorio de GitHub",
   "apiCall.githubSync.delete": "Desenlazar una sala de GitHub",
   "apiCall.rooms.saveInstructions": "Cambiar las instrucciones de la sala",
   "apiCall.agents.saveInstructions": "Cambiar las instrucciones del agente",
+  "apiCall.users.read": "Leer el perfil del miembro",
+  "apiCall.users.readOsUser": "Leer el usuario del sistema propio del miembro",
   "apiCall.users.readInstructions": "Leer las instrucciones del miembro",
   "apiCall.users.readSessions": "Leer las sesiones del miembro",
+  "apiCall.users.readSignInLinks":
+    "Leer los enlaces de inicio de sesión del miembro",
   "apiCall.users.saveInstructions": "Cambiar las instrucciones del miembro",
+  "apiCall.users.readPinned": "Leer la lista de fijados del miembro",
+  "apiCall.users.savePinned": "Cambiar la lista de fijados del miembro",
   "apiCall.cronjobs.readInstructions":
     "Leer las instrucciones de las programaciones",
   "apiCall.cronjobs.saveInstructions":
@@ -2542,6 +2975,8 @@ Cosas que puedes hacer por él:
   "apiCall.webhooks.list": "Listar los webhooks",
   "apiCall.webhooks.create": "Crear un webhook",
   "apiCall.messaging.reply": "Responder en una app de mensajería",
+  "apiCall.messaging.read": "Leer un chat de una app de mensajería",
+  "apiCall.messaging.routes": "Ver rutas de apps de mensajería",
   "apiCall.messaging.discordList": "Listar bots de Discord",
   "apiCall.messaging.discordDisconnect": "Desconectar bot de Discord",
   "apiCall.messaging.discordGuilds": "Listar servidores de Discord",
@@ -2599,6 +3034,12 @@ Cosas que puedes hacer por él:
   "cards.toolCall.output": "Salida",
   "cards.toolCall.denied": "Denegado",
   "cards.toolCall.groupCount": "{count} llamadas a herramientas",
+  "cards.toolCall.hiddenMessages.one": "{count} mensaje entre agentes",
+  "cards.toolCall.hiddenMessages.other": "{count} mensajes entre agentes",
+  "cards.toolCall.hiddenSteps.one": "{count} paso",
+  "cards.toolCall.hiddenSteps.other": "{count} pasos",
+  "cards.toolCall.hiddenQuiet": "nada nuevo para ti",
+  "cards.toolCall.hiddenQuietOnly": "Nada nuevo para ti",
   "cards.toolResult.showMore": "Ver más",
   "cards.toolResult.showLess": "Ver menos",
   "cards.reviewFindings.none": "Sin hallazgos.",
@@ -2663,6 +3104,19 @@ Cosas que puedes hacer por él:
   "cards.secretRequest.declineFailed": "No se pudo rechazar la solicitud.",
   "cards.secretRequest.closed":
     "Esta solicitud está cerrada. El agente puede volver a pedirlo.",
+  "cards.secretRequest.appForMember":
+    "Para la app {app}, se guarda en los secretos de {member}, responsable de este agente, que puede verlo.",
+  "cards.secretRequest.forMember":
+    "Se guarda en los secretos de {member}, responsable de este agente, que puede verlo.",
+  "cards.secretRequest.variableForMember":
+    "Se guarda en las variables de {member}, responsable de este agente, que puede verlo.",
+  "cards.secretRequest.copyFrom": "Copiar uno tuyo",
+  "cards.secretRequest.copyNone": "No, escribir un valor",
+  "cards.secretRequest.copyHint":
+    "Se guarda una copia de tu {name}. Tú conservas el tuyo.",
+  "cards.secretRequest.copyHosts": "Solo va a {hosts}.",
+  "cards.secretRequest.copyGone":
+    "Ya no tienes ese valor guardado. Elige otro o escribe un valor.",
   "cards.secretRequest.forbidden": "Esta solicitud es para otro miembro.",
   "cards.secretRequest.app":
     "Para la app {app}, se guarda en los secretos de su propietario.",
@@ -2672,6 +3126,16 @@ Cosas que puedes hacer por él:
     "El valor no entra en el chat. Si la app está en marcha, se reinicia para leerlo.",
   "cards.secretRequest.appGone":
     "La app se eliminó o se sustituyó después de la solicitud del agente. Rechaza la solicitud.",
+  "cards.secretRequest.passOnTitle": "¿Pasar {name} a {member}?",
+  "cards.secretRequest.passOnHint":
+    "{member} recibe una copia del valor para {app} y después puede usarla para otros hosts y apps. Tú conservas la tuya.",
+  "cards.secretRequest.passOn": "Pasar",
+  "cards.secretRequest.passOnGone": "Este secreto se eliminó.",
+  "cards.toolCall.runDenied": "Ejecutar comando",
+  "cards.toolCall.runDeniedHint":
+    "Ejecuta el comando rechazado en la carpeta del agente",
+  "cards.toolCall.runDeniedConfirm":
+    "¿Ejecutar este comando rechazado en la carpeta del agente? El agente recibe su salida.",
   "cards.terminalCommand.copy": "Copiar en la terminal",
   "cards.tool.noOutput": "(sin salida)",
   "cards.tool.morePaths": "{path} +{count} más",
@@ -2736,6 +3200,7 @@ Cosas que puedes hacer por él:
     "El uso del contexto todavía no se ha medido. Toca para ver los detalles.",
   "logView.state.thinking": "Pensando",
   "logView.state.toolExecuting": "Ejecutando una herramienta",
+  "logView.state.working": "Trabajando",
   "logView.background.count.one": "{count} en segundo plano",
   "logView.background.count.other": "{count} en segundo plano",
   "logView.background.agent": "Agente: {label}",
@@ -2785,7 +3250,7 @@ Cosas que puedes hacer por él:
   "logView.noTopicFailed": "Sin tema: no se pudo generar",
   "logView.editTopic": "Haz clic para editar el tema",
   "logView.regenerateTopic": "Regenerar el tema a partir de la conversación",
-  "logView.lastMessagePrefix": "↑ Tú:",
+  "logView.lastMessageFrom": "↑ {name}:",
   "logView.emptyStart": "Envía un mensaje para empezar una conversación o",
   "logView.emptyResume": "reanuda una anterior",
   "logView.outbox.sending": "Enviando",
@@ -2814,7 +3279,7 @@ Cosas que puedes hacer por él:
   "logView.cite.label": "Citar",
   "logView.cite.hint": "Citar el texto seleccionado en el mensaje",
   "logView.skills.title": "Habilidades y comandos",
-  "logView.skills.buttonLabel": "Ha",
+  "logView.skills.buttonLabel": "Habilidad",
   "logView.uploadFailed": "Error al subir ({status})",
   "logView.skills.filter": "Filtrar habilidades y comandos...",
   "logView.skills.noMatch": "No hay habilidades ni comandos que coincidan",
@@ -2848,18 +3313,19 @@ Cosas que puedes hacer por él:
   "voice.retry": "Reintentar",
   "voice.useBrowser": "Usar las voces del navegador",
   "voice.keyMissing.askOwner":
-    "Pide a un propietario de la oficina que añada OPENAI_VOICE_API_KEY para usar OpenAI.",
+    "Pide a un propietario de la oficina que añada <code>OPENAI_VOICE_API_KEY</code> para usar OpenAI.",
   "voice.mic.keyMissing":
-    "Añade OPENAI_VOICE_API_KEY para usar el micrófono de OpenAI.",
+    "Añade <code>OPENAI_VOICE_API_KEY</code> para usar el micrófono de OpenAI.",
   "voice.mic.tooLarge": "La grabación supera los 25 MB.",
   "voice.mic.rejected": "OpenAI no pudo transcribir la grabación.",
   "voice.mic.failed": "La transcripción falló.",
   "voice.mic.limitReached": "La grabación se detuvo a los {minutes} minutos.",
   "voice.mic.kept": "La grabación se guarda en esta página.",
   "voice.mic.transcribing": "Transcribiendo",
+  "voice.mic.talk": "Haz clic para hablar",
   "voice.mic.recording": "Grabando",
   "voice.speak.keyMissing":
-    "Añade OPENAI_VOICE_API_KEY para leer en voz alta con OpenAI.",
+    "Añade <code>OPENAI_VOICE_API_KEY</code> para leer en voz alta con OpenAI.",
   "voice.speak.rejected": "OpenAI no pudo leer esta respuesta.",
   "voice.speak.failed": "La lectura en voz alta falló.",
   "panels.resizer.label": "Cambiar el ancho del panel lateral",
@@ -2936,7 +3402,8 @@ Cosas que puedes hacer por él:
   "logView.freeLimit.switchTo": "Cambiar a {provider}",
   "logView.freeLimit.switching": "Cambiando…",
   "logView.freeLimit.switchFailed": "No se pudo cambiar a {provider}.",
-  "logView.freeLimit.switchHint": "Al cambiar empieza una conversación nueva.",
+  "logView.freeLimit.switchHint":
+    "Al cambiar empieza una conversación nueva, y el agente le traspasa su trabajo.",
   "logView.goneModelTitle": "OpenCode ya no ofrece {model}. Elige otro modelo.",
   "panels.editor.noFileOpen": "Ningún archivo abierto",
   "panels.editor.emptyHint":
@@ -2978,8 +3445,6 @@ Cosas que puedes hacer por él:
   "office.tabs.newRoom": "Crear una sala nueva",
   "office.tabs.tuckedRooms": "Salas recogidas",
   "office.tabs.tuck": "Recoger",
-  "office.tabs.onlineUsers.one": "{count} miembro en línea",
-  "office.tabs.onlineUsers.other": "{count} miembros en línea",
   "office.zoom.in": "Acercar",
   "office.zoom.inShortcut": "Acercar (+)",
   "office.zoom.out": "Alejar",
@@ -3255,6 +3720,17 @@ Cosas que puedes hacer por él:
   "schedules.errorLine": "Error: {reason}",
   "schedules.runSkipped": "Esta ejecución se omitió.",
   "schedules.messagesAgent": "Envía un mensaje a {agent}",
+  "schedules.runsCommand":
+    "Ejecuta un comando, puede enviar un mensaje a {agent}",
+  "schedules.commandLabel": "COMANDO",
+  "schedules.outputLabel": "SALIDA",
+  "schedules.commandExit": "Código de salida {code}",
+  "schedules.commandSignal": "Terminado por {signal}",
+  "schedules.commandTimedOut": "Detenido tras 10 minutos",
+  "schedules.commandQuiet": "Sin salida, así que no se envió ningún mensaje.",
+  "schedules.commandFolder": "Se ejecutó en {cwd}",
+  "schedules.commandRunNoSession":
+    "Las ejecuciones de un comando no tienen ninguna sesión que reanudar.",
   "schedules.messageTo": "Mensaje para {agent}",
   "schedules.agentRunNoSession":
     "Las ejecuciones que envían un mensaje a un agente no tienen sesión que reanudar.",
@@ -3268,7 +3744,6 @@ Cosas que puedes hacer por él:
     "Las ejecuciones omitidas no tienen ninguna sesión que reanudar.",
   "schedules.noSession":
     "Esta ejecución no se puede reanudar (no se estableció ninguna sesión).",
-  "common.back": "Atrás",
   "apps.openApp": "Abrir la app",
   "apps.openOnNetwork": "Abrir en esta red",
   "apps.empty": "Aún no hay apps.",
@@ -3370,7 +3845,7 @@ Cosas que puedes hacer por él:
   "tasks.globalChipTitle": "Tarea global de la oficina",
   "tasks.limitedChip": "Limitado",
   "tasks.limitedChipTitle":
-    "Un agente por debajo de Estándar creó esta tarea. Su texto puede venir de desconocidos.",
+    "Tiene texto de un remitente con acceso limitado. Los agentes lo leen como datos, no como instrucciones.",
   "tasks.createdFor": "{who} · para {target}",
   "tasks.killedName": "{name} (detenido)",
   "office.newAgent": "Agente nuevo",
@@ -3396,6 +3871,282 @@ Cosas que puedes hacer por él:
   "apps.notFound.heading": "App no encontrada",
   "apps.notFound.body":
     "No hay ninguna app en esta dirección, o no puedes abrirla.",
+  "officeMove.title": "Trasladar la oficina",
+  "officeMove.intro":
+    "Traslada una oficina tal como está a otra máquina: los agentes con sus chats, las apps, las programaciones, los archivos, los inicios de sesión y los secretos.",
+  "officeMove.out.heading": "Trasladar esta oficina a otra máquina",
+  "officeMove.out.signIns":
+    "Los miembros vuelven a iniciar sesión en la nueva máquina.",
+  "officeMove.out.needs":
+    "La nueva máquina necesita una oficina de Isomux nueva, de esta versión o una más reciente, con la misma carpeta personal para el usuario de la oficina.",
+  "officeMove.out.steps":
+    "Obtén aquí un código de traslado y pégalo en Ajustes → Mantenimiento → Trasladar la oficina en la nueva máquina.",
+  "officeMove.out.mint": "Obtener un código de traslado",
+  "officeMove.out.mintAgain": "Obtener un código nuevo",
+  "officeMove.out.codeLabel": "Código de traslado",
+  "officeMove.out.codeHint":
+    "Solo se muestra una vez. Úsalo en la nueva máquina antes de las {time}. Cualquiera que lo tenga puede copiar esta oficina, con los inicios de sesión. Guárdalo: después del bloqueo, lo necesitas para cancelar el traslado.",
+  "officeMove.out.copyTitle": "Copiar el código de traslado",
+  "officeMove.out.clipboardBlocked":
+    "Portapapeles bloqueado. El código de arriba está seleccionado: cópialo a mano.",
+  "officeMove.out.loopback":
+    "Este código lleva la dirección {origin}, a la que otra máquina no puede llegar. Abre esta página en una dirección a la que llegue la nueva máquina, o configura una en Ajustes → Oficina → Acceso, y obtén un código nuevo.",
+  "officeMove.out.waiting":
+    "Un código de traslado espera a la nueva máquina hasta las {time}.",
+  "officeMove.out.paired":
+    "Emparejada con la nueva máquina. Esta bloquea esta oficina cuando lo aceptes allí.",
+  "officeMove.out.served":
+    "La nueva máquina empezó a copiar esta oficina a las {time}, con los inicios de sesión y los secretos. Cancelar aquí no borra esa copia: cancela también en la nueva máquina.",
+  "officeMove.out.locked": "Esta oficina está bloqueada para el traslado.",
+  "officeMove.out.cancel": "Cancelar el traslado",
+  "officeMove.in.heading": "Trasladar una oficina aquí",
+  "officeMove.in.body":
+    "Una copia de otra oficina sustituye a esta. Obtén un código de traslado en la oficina antigua, en Ajustes → Mantenimiento → Trasladar la oficina, y pégalo aquí.",
+  "officeMove.in.blocked":
+    "Solo una oficina nueva puede recibir un traslado. Esta oficina tiene:",
+  "officeMove.in.reason.users.one": "{count} miembro más",
+  "officeMove.in.reason.users.other": "{count} miembros más",
+  "officeMove.in.reason.agents.one": "{count} agente creado aquí",
+  "officeMove.in.reason.agents.other": "{count} agentes creados aquí",
+  "officeMove.in.reason.apps.one": "{count} app",
+  "officeMove.in.reason.apps.other": "{count} apps",
+  "officeMove.in.reason.tasks.one": "{count} tarea",
+  "officeMove.in.reason.tasks.other": "{count} tareas",
+  "officeMove.in.codeLabel": "Código de traslado",
+  "officeMove.in.start": "Empezar",
+  "officeMove.in.from": "Desde {origin}",
+  "officeMove.in.boxes": "Oficina antigua: {old}. Esta oficina: {here}.",
+  "officeMove.in.boxHome": "carpeta personal",
+  "officeMove.in.boxData": "carpeta de datos",
+  "officeMove.in.boxVersion": "versión",
+  "officeMove.in.step.pairing": "Conectando con la oficina antigua…",
+  "officeMove.in.step.preflight": "Comprobando la oficina antigua…",
+  "officeMove.in.step.locking": "Bloqueando la oficina antigua…",
+  "officeMove.in.step.waiting":
+    "Esperando a que la oficina antigua se bloquee…",
+  "officeMove.in.step.manifest": "Listando los archivos de la oficina antigua…",
+  "officeMove.in.confirm.heading": "Comprueba y bloquea",
+  "officeMove.in.confirm.body":
+    "El bloqueo detiene la oficina antigua: muestra una página de traslado hasta que termina la copia. Sus agentes, apps y servicios se detienen allí y se inician aquí.",
+  "officeMove.in.confirm.checkedAt":
+    "Comprobado a las {time}. El bloqueo necesita una comprobación de los últimos 15 minutos.",
+  "officeMove.in.confirm.turns":
+    "Agentes trabajando ahora: {names}. Sus turnos se detienen con el bloqueo y siguen aquí.",
+  "officeMove.in.confirm.noTurns": "Ningún agente está trabajando.",
+  "officeMove.in.confirm.turnsUnknown":
+    "La oficina antigua no dijo qué agentes están trabajando.",
+  "officeMove.in.confirm.units":
+    "Servicios que crearon los agentes: {names}. Se detienen allí y se inician aquí.",
+  "officeMove.in.confirm.unitsUnknown":
+    "La oficina antigua no pudo listar los servicios que crearon los agentes.",
+  "officeMove.in.confirm.restartOff":
+    "El servicio de la oficina antigua, {unit}, no se reinicia solo, así que la oficina antigua no puede bloquearse. Configura Restart=always en él y vuelve a comprobar.",
+  "officeMove.in.confirm.restartNone":
+    "La oficina antigua no se ejecuta como un servicio que se reinicia solo, así que no puede bloquearse.",
+  "officeMove.in.confirm.restartUnknown":
+    "La oficina antigua no dijo cómo se reinicia su servicio, así que no puede bloquearse. Actualiza la oficina antigua y vuelve a comprobar.",
+  "officeMove.in.confirm.memberOsUsers":
+    "Miembros con usuario del sistema propio: {names}. La versión de Isomux de la oficina antigua no puede trasladar sus archivos, así que no puede bloquearse. Actualiza la oficina antigua, o desactívalo allí para cada uno en Ajustes → Miembros → el miembro → Usuario del sistema, y vuelve a comprobar.",
+  "officeMove.in.confirm.memberOsUsersBroken":
+    "La oficina antigua no puede leer qué miembros tienen usuario del sistema propio, así que no puede bloquearse.",
+  "officeMove.in.confirm.hostRefs":
+    "Estos archivos de apps nombran la dirección de la oficina antigua. Cámbialos después del traslado:",
+  "officeMove.in.confirm.hostRefsMore": "y más",
+  "officeMove.in.confirm.size": "Unos {size} para copiar.",
+  "officeMove.in.confirm.sizeAtLeast": "Al menos {size} para copiar.",
+  "officeMove.in.confirm.sudo":
+    "Instalado en la máquina antigua con sudo: {packages}. Instálalo aquí también.",
+  "officeMove.in.confirm.sudoUnknown":
+    "La oficina antigua no pudo decir qué se instaló con sudo.",
+  "officeMove.in.lock": "Bloquear la oficina antigua y copiar",
+  "officeMove.in.checkAgain": "Volver a comprobar",
+  "officeMove.in.copying": "Copiando: {done} de {total}.",
+  "officeMove.in.copyingStart": "Copiando…",
+  "officeMove.in.live.manifest":
+    "Copiando la oficina antigua mientras funciona…",
+  "officeMove.in.live.copying":
+    "Copiando la oficina antigua mientras funciona: {done} de {total}.",
+  "officeMove.in.live.lockStops":
+    "Bloquea cuando termine esta copia, y la oficina antigua se detiene menos tiempo. Si bloqueas ahora, se conserva lo copiado.",
+  "officeMove.in.live.ready":
+    "Copiada a las {time}, mientras la oficina antigua funcionaba. Tras el bloqueo, solo se copia lo que ha cambiado.",
+  "officeMove.in.live.stopped":
+    "El bloqueo detuvo esta copia. Se conserva lo copiado.",
+  "officeMove.in.live.failed":
+    "Esta copia falló. Copia de nuevo, o bloquea: el bloqueo copia lo que falta.",
+  "officeMove.in.live.unsupported":
+    "La versión de la oficina antigua no admite una copia mientras funciona, así que el bloqueo lo copia todo y la oficina antigua se detiene más tiempo.",
+  "officeMove.in.copyAgain": "Copiar de nuevo",
+  "officeMove.in.kept.one":
+    "{count} archivo ({size}) ya se copió mientras funcionaba la oficina antigua.",
+  "officeMove.in.kept.other":
+    "{count} archivos ({size}) ya se copiaron mientras funcionaba la oficina antigua.",
+  "officeMove.in.checking": "Comprobando la copia…",
+  "officeMove.in.staged":
+    "La copia está completa y comprobada: {files} archivos, {size}.",
+  "officeMove.in.incomplete.one": "A la copia le falta {count} archivo:",
+  "officeMove.in.incomplete.other": "A la copia le faltan {count} archivos:",
+  "officeMove.in.more": "y {count} más",
+  "officeMove.in.outside.heading":
+    "Carpetas fuera de la carpeta personal de la oficina, copiadas a la misma ruta aquí:",
+  "officeMove.in.outside.sizeUnknown": "tamaño desconocido",
+  "officeMove.in.outside.reason.inHome":
+    "Quedaría dentro de la carpeta personal de esta oficina.",
+  "officeMove.in.outside.reason.link": "{at} es un enlace.",
+  "officeMove.in.outside.reason.notDir": "{at} no es una carpeta.",
+  "officeMove.in.outside.reason.owner": "Otro usuario es dueño de {at}.",
+  "officeMove.in.outside.reason.unsafeParent":
+    "Otros usuarios pueden escribir en {at}.",
+  "officeMove.in.outside.reason.notEmpty":
+    "{at} no está vacía. Mueve sus archivos a otro sitio.",
+  "officeMove.in.outside.reason.noWrite":
+    "Esta oficina no puede escribir en {at}.",
+  "officeMove.in.outside.command": "Ejecuta como root en esta máquina:",
+  "officeMove.in.outside.lockWaits":
+    "El bloqueo espera hasta que cada carpeta se pueda copiar aquí.",
+  "officeMove.in.outside.fixFirst":
+    "Arregla estas carpetas y vuelve a intentarlo:",
+  "officeMove.in.members.heading":
+    "Miembros con usuario del sistema propio. Sus archivos también se trasladan, y tras el traslado sus agentes esperan hasta que ejecutes un comando como root para cada uno aquí:",
+  "officeMove.in.members.lockWaits":
+    "El bloqueo espera hasta que cada miembro se pueda trasladar.",
+  "officeMove.in.members.fixFirst":
+    "Corrige lo que bloquea a estos miembros y vuelve a intentarlo:",
+  "officeMove.in.members.old.broken":
+    "En la oficina antigua, el registro de su usuario del sistema está dañado.",
+  "officeMove.in.members.old.unfinished":
+    "En la oficina antigua, la activación no terminó. Vuelve a ejecutar allí el comando de activación.",
+  "officeMove.in.members.old.busy":
+    "En la oficina antigua, sus archivos se están trasladando. Vuelve a comprobar cuando termine.",
+  "officeMove.in.members.old.movedIn":
+    "Llegaron a la oficina antigua con un traslado anterior, y el comando de activación aún no se ha ejecutado allí.",
+  "officeMove.in.members.old.adopted":
+    "En la oficina antigua, se ejecutan como un usuario del sistema existente, que no se puede trasladar. Desactiva allí primero su usuario del sistema.",
+  "officeMove.in.members.old.sharedUser":
+    "En la oficina antigua, comparten un usuario del sistema con otros miembros, que no se puede trasladar. Desactiva allí primero su usuario del sistema para todos menos uno.",
+  "officeMove.in.members.old.badHome":
+    "En la oficina antigua, su carpeta personal no se puede trasladar.",
+  "officeMove.in.members.old.runnerDown":
+    "En la oficina antigua, su usuario del sistema no responde.",
+  "officeMove.in.members.old.wrongRunner":
+    "En la oficina antigua, otro usuario del sistema responde por ellos.",
+  "officeMove.in.members.old.oldRuntime":
+    "En la oficina antigua, su usuario del sistema aún ejecuta la versión anterior de Isomux. Vuelve a comprobar en un minuto.",
+  "officeMove.in.members.old.unknown":
+    "La oficina antigua aún no puede trasladar sus archivos.",
+  "officeMove.in.members.here.unchecked":
+    "Esta oficina aún no los ha comprobado. Vuelve a comprobar.",
+  "officeMove.in.members.here.unsupported":
+    "Esta máquina no puede crear usuarios del sistema para miembros.",
+  "officeMove.in.members.here.otherHome":
+    "Su carpeta personal debe mantener su ruta, y en esta máquina sería {home}, no {oldHome}.",
+  "officeMove.in.members.here.nameTaken":
+    "Ya existe en esta máquina un usuario del sistema llamado {osUser}.",
+  "officeMove.in.members.here.homeExists":
+    "{home} ya existe en esta máquina. Muévelo a otro sitio.",
+  "officeMove.in.members.here.unknown":
+    "Sus archivos no pueden llegar a esta máquina.",
+  "officeMove.in.outside.left":
+    "Carpetas fuera de la carpeta personal que se quedan en la máquina antigua:",
+  "officeMove.in.outside.leftReason.temp": "temporal",
+  "officeMove.in.outside.leftReason.link": "un enlace",
+  "officeMove.in.outside.leftReason.office": "una carpeta de Isomux",
+  "officeMove.in.outside.leftReason.owner": "de otro usuario",
+  "officeMove.report.outsideMoved":
+    "Carpetas fuera de la carpeta personal que se movieron:",
+  "officeMove.report.outsideLeft":
+    "Carpetas fuera de la carpeta personal que se quedaron en la máquina antigua:",
+  "officeMove.report.members":
+    "Miembros cuyos archivos se trasladaron. Sus agentes esperan hasta que ejecutes su comando:",
+  "officeMove.report.memberSettings":
+    "Consulta Ajustes → Miembros → el miembro → Usuario del sistema.",
+  "officeMove.report.membersSettings":
+    "Ajustes → Miembros → el miembro → Usuario del sistema muestra el mismo comando.",
+  "officeMove.in.acceptMissing": "Terminar sin estos archivos",
+  "officeMove.in.finishWarning":
+    "Terminar sustituye esta oficina por la copia y la reinicia. Luego la oficina antigua muestra que se trasladó.",
+  "officeMove.in.finish": "Terminar el traslado",
+  "officeMove.in.failed": "El traslado se detuvo.",
+  "officeMove.in.tryAgain": "Reintentar",
+  "officeMove.in.restarting":
+    "La oficina se reinicia con la copia. Esta página vuelve en un minuto.",
+  "officeMove.in.lost": "La oficina no ha vuelto.",
+  "officeMove.in.reload": "Recargar",
+  "officeMove.in.cancel": "Cancelar el traslado",
+  "officeMove.in.lockedNote":
+    "La oficina antigua sigue bloqueada. Para volver a iniciarla allí, introduce el código de traslado en su página.",
+  "officeMove.report.heading": "Esta oficina se trasladó aquí",
+  "officeMove.report.from": "Trasladada desde {origin} el {time} por {name}.",
+  "officeMove.report.missing.one": "{count} archivo no se trasladó:",
+  "officeMove.report.missing.other": "{count} archivos no se trasladaron:",
+  "officeMove.report.excluded": "Se quedó atrás, para volver a configurar:",
+  "officeMove.report.excludedItem.one": "{unit} ({count} archivo)",
+  "officeMove.report.excludedItem.other": "{unit} ({count} archivos)",
+  "officeMove.report.secrets.one":
+    "{count} secreto para volver a configurar, en Integraciones → Secretos.",
+  "officeMove.report.secrets.other":
+    "{count} secretos para volver a configurar, en Integraciones → Secretos.",
+  "officeMove.report.leftBehind.signIn":
+    "Los miembros vuelven a iniciar sesión: crea un enlace de inicio de sesión para cada uno en Ajustes → Invitaciones.",
+  "officeMove.report.leftBehind.invites":
+    "Las invitaciones y los enlaces de inicio de sesión creados en la oficina antigua no funcionan aquí: crea otros nuevos.",
+  "officeMove.report.leftBehind.extension":
+    "Vuelve a vincular Chrome en Integraciones → Uso del navegador.",
+  "officeMove.report.leftBehind.push":
+    "Vuelve a activar las Notificaciones en cada dispositivo, en Integraciones → Avisos.",
+  "officeMove.report.leftBehind.sshKeys":
+    "Las claves SSH que inician sesión en la máquina antigua se quedaron allí. Esta máquina conserva las suyas.",
+  "officeMove.report.renamed":
+    "Tu cuenta ahora se llama {name}: la oficina antigua tenía un miembro con tu nombre.",
+  "officeMove.report.unitSetAside":
+    "El servicio propio de la oficina antigua, {name}, se apartó.",
+  "officeMove.report.unitsRestored": "Servicios restaurados: {names}.",
+  "officeMove.report.unitFailed": "{name} no se inició: {reason}",
+  "officeMove.report.unitsPending":
+    "Los servicios se restauran en el próximo inicio.",
+  "officeMove.report.aside":
+    "La oficina que había aquí antes del traslado está apartada en {path} ({size}).",
+  "officeMove.report.asideDeleteWarning":
+    "Eliminar borra para siempre los archivos de la lista de arriba.",
+  "officeMove.report.asideDelete": "Eliminar la oficina apartada",
+  "moveSwap.title": "traslado detenido",
+  "moveSwap.heading": "El traslado a esta oficina se detuvo a medias",
+  "moveSwap.body":
+    "La oficina se inicia cuando termina el traslado. Corrige el error de abajo y vuelve a intentarlo.",
+  "moveSwap.errorLabel": "Error",
+  "moveSwap.retry": "Volver a intentarlo",
+  "moveSwap.wait": "Espera 30 segundos y vuelve a intentarlo.",
+  "moveSwap.restarting":
+    "El traslado continúa. Recarga esta página en un minuto.",
+  "moving.title": "oficina en traslado",
+  "moving.heading": "Esta oficina se está trasladando a otra máquina",
+  "moving.body": "Se abre en la máquina nueva cuando termina la copia.",
+  "moving.cancelHint":
+    "Para detener el traslado y mantener la oficina aquí, introduce el código de traslado.",
+  "moving.codeLabel": "Código de traslado",
+  "moving.cancel": "Cancelar el traslado",
+  "moving.wrongCode": "Ese no es el código de este traslado.",
+  "moving.cancelledHeading": "El traslado está cancelado",
+  "moving.cancelledBody":
+    "La oficina vuelve a arrancar aquí. Recarga esta página en un minuto.",
+  "moving.servedWarning":
+    "Puede que la nueva máquina ya tenga una copia completa de la oficina.",
+  "moving.unreadableBody":
+    "Aquí no se puede cancelar el traslado. Pide a quien gestiona esta máquina que lo termine.",
+  "moving.movedTitle": "oficina trasladada",
+  "moving.movedHeading": "Esta oficina se ha trasladado a otra máquina",
+  "moving.movedBody": "Ahora funciona en {origin}.",
+  "moving.movedCancelHint":
+    "Para volver a arrancar la oficina aquí, introduce el código del traslado.",
+  "moving.movedWarning":
+    "La oficina funcionará entonces en las dos máquinas, con sus agentes, inicios de sesión, programaciones, webhooks, bots de Discord y vínculos de WhatsApp.",
+  "moving.confirmMovedLabel":
+    "Sé que la oficina funcionará en las dos máquinas",
+  "moving.confirmMovedRequired":
+    "Marca la casilla para volver a arrancar la oficina aquí.",
+  "moving.startHereAgain": "Volver a arrancar la oficina aquí",
+  "moving.restartedHeading": "La oficina vuelve a arrancar aquí",
+  "moving.restartedBody": "Recarga esta página en un minuto.",
   "locked.title": "oficina bloqueada",
   "locked.heading": "Esta oficina está bloqueada",
   "locked.body":
@@ -3677,13 +4428,45 @@ Cosas que puedes hacer por él:
     "Responde `{replySpec}` para elegir cuánto permites, por ejemplo `{index} {example}`.",
   "choices.permission.denyByMessage":
     "O escribe cualquier otro mensaje para denegar con ese motivo.",
-  "systemEntries.newConversation": "Conversación nueva iniciada.",
   "systemEntries.handedOff": "Traspasado a una sesión nueva.",
   "systemEntries.handoff.failed":
     "El traspaso no se completó. Esta conversación continúa.",
   "systemEntries.handoff.canceled": "Traspaso cancelado.",
+  "systemEntries.settingHandoff.writing":
+    "Escribiendo un resumen de traspaso a partir de la conversación anterior.",
+  "systemEntries.settingHandoff.failed":
+    "No se escribió ningún resumen de traspaso. Envía un mensaje y el agente lee su conversación anterior.",
+  "systemEntries.settingHandoff.failedSignedOut":
+    "No se escribió ningún resumen de traspaso: {engine} no tiene la sesión iniciada. Inicia sesión y luego envía un mensaje.",
+  "systemEntries.settingHandoff.failedLimit":
+    "No se escribió ningún resumen de traspaso: se alcanzó un límite de uso. Cuando el límite se restablezca, envía un mensaje y el agente lee su conversación anterior.",
+  "systemEntries.settingHandoff.failedStopped":
+    "Se detuvo el resumen de traspaso. Envía un mensaje y el agente lee su conversación anterior.",
   "systemEntries.managerChanged":
     "{actor} hizo responsable a {member}. Conversación nueva iniciada.",
+  "systemEntries.hostMove.folder":
+    "El agente no puede trabajar en {from} con su nuevo responsable, así que ahora trabaja en {to}.",
+  "systemEntries.hostMove.appsStayed":
+    "Estas aplicaciones se quedan con el responsable anterior, porque sus carpetas no se pueden usar con el nuevo responsable: {apps}.",
+  "systemEntries.hostMove.failed":
+    "El cambio de responsable falló, y no cambió nada: {reason}",
+  "systemEntries.managerMove.released":
+    "{app} pasó a {member} y ya no recibe estos secretos de {previous}: {names}.",
+  "systemEntries.managerMove.reopened": "Se pidió a {member}: {names}.",
+  "systemEntries.managerMove.giveApp":
+    "{member} puede dar a {app} su propio {name} en la página Integraciones.",
+  "systemEntries.managerMove.usesOwn":
+    "El agente usa ahora el {name} de {member}.",
+  "systemEntries.managerMove.notReopened":
+    "La solicitud de {name} no se volvió a abrir.",
+  "systemEntries.managerMove.botWithdrawn":
+    "Se retiró la solicitud del bot de Discord de {previous}.",
+  "systemEntries.managerMove.askReason":
+    "{app} pasó a ti y ya no recibe el {name} de {previous}.",
+  "systemEntries.managerMove.passOnReason":
+    "{app} pasó a {member} con su agente y ya no recibe tu {name}.",
+  "systemEntries.managerMove.passOn":
+    "Se pidió a {previous} que pasara: {names}.",
   "systemEntries.autoHandoff.writingTokens":
     "El contexto está en {thousands}k tokens. Escribiendo un resumen de traspaso para una sesión nueva.",
   "systemEntries.autoHandoff.writingPercent":
@@ -3696,10 +4479,10 @@ Cosas que puedes hacer por él:
     "Traspasado automáticamente con el contexto al {percent}%.",
   "systemEntries.autoHandoff.doneCompaction":
     "Traspasado automáticamente con el contexto al {percent}%, antes de la compactación automática.",
-  "systemEntries.autoHandoff.failed":
-    "El traspaso automático no se completó. Esta conversación continúa.",
   "systemEntries.autoHandoff.retry":
     "El traspaso automático no se completó. Isomux lo intenta de nuevo tras la próxima respuesta del agente.",
+  "systemEntries.autoHandoff.backoff":
+    "El traspaso automático falló {failures} veces seguidas. Lo vuelve a intentar después de {turns} respuestas más.",
   "systemEntries.autoHandoff.paused":
     "El traspaso automático está en pausa en esta conversación: empezó por encima del umbral de traspaso.",
   "systemEntries.secretRequest.saved": "Secreto {name} guardado.",
@@ -3732,6 +4515,17 @@ Cosas que puedes hacer por él:
   "systemEntries.stepAsk.memberRoomSet":
     "Acceso a salas cambiado para {member}.",
   "systemEntries.stepAsk.memberRoleSet": "Rol cambiado para {member}.",
+  "systemEntries.stepAsk.memberOsUserOn":
+    "Usuario del sistema activado para {member}.",
+  "systemEntries.stepAsk.memberOsUserOff":
+    "Usuario del sistema desactivado para {member}.",
+  "systemEntries.stepAsk.signInLinkExtended":
+    "Enlace de inicio de sesión de {member} ampliado.",
+  "systemEntries.stepAsk.memberEmailSet":
+    "Se definió el correo de inicio de sesión de {member}.",
+  "systemEntries.stepAsk.memberEmailRemoved":
+    "Se eliminó el correo de inicio de sesión de {member}.",
+  "systemEntries.stepAsk.memberAvatarSet": "Avatar cambiado para {member}.",
   "systemEntries.stepAsk.memberPackSet":
     "Paquete de permisos cambiado para {member}.",
   "systemEntries.stepAsk.preferencesSet": "Preferencias cambiadas.",
@@ -3761,9 +4555,16 @@ Cosas que puedes hacer por él:
     "Conversaciones antiguas comprimidas.",
   "systemEntries.stepAsk.whatsappRouted":
     "El chat de WhatsApp {chat} ahora va a {agent}.",
+  "systemEntries.stepAsk.messagingRouteSet": "Ruta {route} cambiada.",
+  "systemEntries.stepAsk.storageRetentionSet": "Limpieza automática cambiada.",
+  "systemEntries.stepAsk.instructionsLineAdded":
+    "Línea añadida a las instrucciones.",
   "systemEntries.stepAsk.discordRouted":
     "El lugar de Discord {place} ahora va a {agent}.",
   "systemEntries.secretRequest.declined": "Solicitud de {name} rechazada.",
+  "systemEntries.secretRequest.passedOn":
+    "{previous} pasó {name} a {member} para {app}.",
+  "systemEntries.secretRequest.passOnDeclined": "{previous} no pasó {name}.",
   "systemEntries.sudoRequest.started": "Ejecutando como root: {command}",
   "systemEntries.sudoRequest.exited":
     "Terminó con código de salida {code}: {command}",
@@ -3778,6 +4579,12 @@ Cosas que puedes hacer por él:
     "Ejecutado desde la petición, terminado por {signal}: {command}",
   "systemEntries.askRun.lost":
     "Ejecutado desde la petición, resultado desconocido: {command}",
+  "systemEntries.deniedRun.exited":
+    "Ejecutado el comando rechazado, código de salida {code}: {command}",
+  "systemEntries.deniedRun.timedOut":
+    "Ejecutado el comando rechazado, detenido tras 10 minutos: {command}",
+  "systemEntries.deniedRun.killed":
+    "Ejecutado el comando rechazado, terminado por {signal}: {command}",
   "systemEntries.sudoRequest.lockedOut":
     "Solicitud sudo cerrada tras {attempts} intentos rechazados: {command}",
   "systemEntries.sudoRequest.declined": "Solicitud sudo rechazada: {command}",
@@ -3791,6 +4598,8 @@ Cosas que puedes hacer por él:
     "El agente usa la sesión de {provider} de toda la oficina hasta el {at} ({relative}), mientras la sesión propia del responsable está en su límite de uso.",
   "systemEntries.providerFallback.backToOwn":
     "El agente vuelve a la sesión propia de {provider} del responsable.",
+  "systemEntries.providerFallback.toOwn":
+    "El agente pasa a la sesión propia de {provider} del responsable.",
   "systemEntries.usageLimit.stopped":
     "Se alcanzó el límite de uso. Se reinicia el {at} ({relative}).",
   "systemEntries.usageCap.pace":
@@ -3808,6 +4617,8 @@ Cosas que puedes hacer por él:
     "El backend del agente se detuvo porque el servidor de Isomux se estaba apagando o reiniciando (código de salida {code}). La conversación está guardada y se puede retomar.",
   "systemEntries.backendFailure.signal":
     "El backend del agente se detuvo con la señal {signal} (código de salida {code}). La conversación está guardada y se puede retomar.",
+  "systemEntries.backendFailure.providerNoAnswer":
+    "Codex no mostró actividad durante {minutes} minutos, así que Isomux detuvo el turno.",
   "systemEntries.backendFailure.providerCapacity":
     "El proveedor del modelo está saturado. Es un problema del lado del proveedor, no de la suscripción ni de los límites de uso de esta cuenta. Reintenta en un minuto o elige otro modelo. La conversación está guardada y se puede retomar.",
   "systemEntries.providerCapacityRetry":
@@ -3823,6 +4634,8 @@ Cosas que puedes hacer por él:
     "La liberación terminó tu trabajo en segundo plano: {tasks}.",
   "systemEntries.wake.backgroundEndedToo":
     "Eso también terminó tu trabajo en segundo plano: {tasks}.",
+  "systemEntries.wake.backgroundEndedRestart":
+    "El reinicio del servidor terminó el trabajo en segundo plano del agente: {tasks}.",
   "systemEntries.wake.env":
     "Se retomó tu sesión con los secretos y las variables actuales.",
   "systemEntries.wake.afterRestart":
@@ -3880,6 +4693,10 @@ Cosas que puedes hacer por él:
     "Se inició una sesión nueva (la anterior terminó antes de guardarse). Isomux vuelve a enviar {count} mensajes.",
   "systemEntries.freshSessionBeforeFlush":
     "Se inició una sesión nueva antes de vaciar la cola de mensajes.",
+  "systemEntries.unsetModelFilled":
+    "No había ningún modelo. Este agente usa ahora {model}, el predeterminado de {engine}.",
+  "systemEntries.unsetModelNone":
+    "Este agente no tiene modelo, e Isomux no encontró ningún modelo de {engine} para él. Abre la configuración del agente para elegir uno.",
   "systemEntries.flushStartFailed":
     "No se pudo iniciar la sesión para vaciar la cola: {error}\nEscribe /clear para empezar de cero, o /resume para elegir otra sesión.",
   "systemEntries.restartingForSettings":
@@ -4009,13 +4826,13 @@ Cosas que puedes hacer por él:
   "systemEntries.claudeSession.missing":
     "No se puede reanudar la sesión de Claude {session}…: no se encontró su archivo. Rutas comprobadas: {paths}.",
   "systemEntries.loginInstructions.generic":
-    "Para autenticarte:\n1. Abre la terminal integrada\n2. Ejecuta `claude`\n3. Escribe `/login`\n4. Sigue el proceso de autenticación\n\nAl terminar, se aplica de inmediato a todos los agentes de Isomux.",
+    "Abre Integraciones → Proveedores de modelos para iniciar sesión y luego usa `/clear`.",
   "systemEntries.loginInstructions.claude":
-    "Para autenticar Claude Code:\n1. Abre la terminal integrada\n2. Ejecuta `{command}`\n3. Escribe `/login`\n4. Sigue el proceso de autenticación\n\nAl terminar, se aplica de inmediato a todos los agentes de Isomux.\n\nAlternativa: añade `ANTHROPIC_API_KEY` en la página Integraciones (pestaña Variables) y luego usa `/clear`.",
+    "Inicia sesión en Claude en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: añade `ANTHROPIC_API_KEY` en la página Integraciones (pestaña Variables) y luego usa `/clear`.",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code tiene la sesión iniciada. Escribe `/clear` para renovar la sesión de este agente y aplicar la nueva autenticación.",
   "systemEntries.loginInstructions.codex":
-    "Para iniciar sesión en Codex, haz clic en [Copiar en la terminal] en la tarjeta de abajo:\n\n- `{command} login --device-auth`\n\nPulsa Intro para ejecutarlo, sigue las indicaciones y luego usa `/clear` en esta conversación para aplicar la nueva autenticación. Los demás agentes de Codex la aplican en su próximo `/clear`.\n\nAlternativa: añade `OPENAI_API_KEY` en la página Integraciones (pestaña Variables) y luego usa `/clear`.",
+    "Inicia sesión en Codex en Integraciones → Proveedores de modelos y luego usa `/clear`.\n\nAlternativa: añade `OPENAI_API_KEY` en la página Integraciones (pestaña Variables) y luego usa `/clear`.",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex tiene la sesión iniciada. Escribe `/clear` para renovar la sesión de este agente y aplicar la nueva autenticación.",
   "systemEntries.loginInstructions.codexKeyRejected":
@@ -4038,6 +4855,12 @@ Cosas que puedes hacer por él:
     "El cwd no es válido: no es un directorio: {path}. Haz clic en el nombre del agente en la cabecera de la vista del registro para corregirlo.",
   "systemEntries.cwdInvalid.inaccessible":
     "El cwd no es válido: no se puede acceder a {path}: {message}. Haz clic en el nombre del agente en la cabecera de la vista del registro para corregirlo.",
+  "systemEntries.memberFolderUnreachable":
+    "Este agente se ejecuta como el usuario del sistema {user}, que no puede abrir su carpeta {path}. Para darle acceso de lectura, ejecuta estas órdenes como root o como propietario de las carpetas: {commands}. Estas órdenes también permiten a ese usuario abrir cualquier carpeta que todos los usuarios pueden abrir dentro de las carpetas superiores. Para evitarlo, usa una carpeta fuera de cualquier carpeta personal, o cierra esas carpetas con `chmod o-rwx`. O haz clic en el nombre del agente en la cabecera de la vista del registro para elegir otra carpeta.",
+  "systemEntries.memberFolderOfficeOnly":
+    "Este agente se ejecuta como el usuario del sistema {user}, que no puede abrir su carpeta {path}. Esta carpeta está dentro de la carpeta personal o de datos de la oficina, o contiene una de ellas: compartirla permitiría a {user} leer los archivos de la oficina. Haz clic en el nombre del agente en la cabecera de la vista del registro para elegir otra carpeta.",
+  "systemEntries.memberSkillUnreadable":
+    "No se pudo leer la habilidad de proyecto /{name} de la carpeta de este agente.",
   "systemEntries.folderNotAllowed":
     "Este agente no puede iniciarse en su carpeta. {reason}",
   "systemEntries.resumeFolderNotAllowed":
@@ -4063,6 +4886,8 @@ Cosas que puedes hacer por él:
   "systemEntries.scheduleRun.jobDeleted":
     "Ejecución detenida: se eliminó la programación.",
   "systemEntries.scheduleRun.sendFailed": "No se pudo enviar: {error}",
+  "systemEntries.scheduleRun.commandStartFailed":
+    "No se puede iniciar el comando: {error}",
   "systemEntries.scheduleRun.agentUnreachable":
     "El agente ya no existe, o el propietario de la programación no tiene acceso a su sala.",
   "systemEntries.scheduleRun.agentStopped":
@@ -4114,6 +4939,8 @@ Cosas que puedes hacer por él:
     "Ejecución detenida: duró más de {minutes} minutos.",
   "systemEntries.scheduleRun.skippedInFlight":
     "Omitida: la ejecución anterior de esta programación seguía en curso.",
+  "systemEntries.scheduleRun.startNotReady":
+    "No se puede iniciar: el usuario del sistema propio de {member} no está listo. Si vuelve a pasar, pregunta a un propietario de la oficina.",
   "systemEntries.scheduleRun.serverRestarted":
     "Ejecución detenida: el servidor de Isomux se reinició.",
   "systemEntries.scheduleRun.sessionFailed":
@@ -4157,6 +4984,8 @@ Cosas que puedes hacer por él:
     "Cerrar sesión no está disponible en los agentes de OpenCode.",
   "systemEntries.signOutNoScope":
     "Cerrar sesión no está disponible porque no se pudo resolver el ámbito de esta cuenta de {provider}.",
+  "systemEntries.officeSignInInIntegrations":
+    "Gestiona la sesión de {provider} de la oficina en Integraciones → Proveedores de modelos (De toda la oficina).",
   "systemEntries.runInTerminal":
     "Ejecuta `{command}` en el terminal integrado.",
   "updateNotice.pill.updateAvailable": "hay una actualización",
@@ -4229,6 +5058,17 @@ Cosas que puedes hacer por él:
   "common.titleFirstTimeSetup": "configuración inicial",
   "common.titleInvite": "invitación",
   "common.ogTitleFirstTimeSetup": "Isomux - configuración inicial",
+  "preAuth.login.emailLabel": "Correo electrónico",
+  "preAuth.login.emailButton": "Envíame un enlace para iniciar sesión",
+  "preAuth.emailLink.title": "revisa tu correo",
+  "preAuth.emailLink.heading": "Revisa tu correo",
+  "preAuth.emailLink.body":
+    "Si un miembro de {office} tiene este correo, le enviamos un enlace para iniciar sesión. Funciona durante 15 minutos.",
+  "preAuth.emailLink.back": "Volver a iniciar sesión",
+  "preAuth.inviteError.newEmailLink":
+    "Obtén un enlace nuevo en la página de inicio de sesión",
+  "preAuth.emailLinkError.expired": "Enlace de inicio de sesión caducado",
+  "preAuth.emailLinkError.consumed": "Enlace de inicio de sesión ya usado",
   "preAuth.login.title": "iniciar sesión",
   "preAuth.login.openInvite":
     "Abre un enlace de invitación para iniciar sesión en este dispositivo.",
@@ -4277,6 +5117,11 @@ Cosas que puedes hacer por él:
     "Abre este enlace para reclamar la propiedad de una oficina Isomux.",
   "preAuth.invite.ogDescriptionAccept":
     "Abre este enlace para iniciar sesión en una oficina Isomux en este dispositivo.",
+  "preAuth.inApp.title": "Este enlace se abrió dentro de otra app.",
+  "preAuth.inApp.once": "Iniciar sesión aquí solo funciona una vez.",
+  "preAuth.inApp.steps": "Copia el enlace y ábrelo en tu navegador habitual.",
+  "preAuth.inApp.copy": "Copiar enlace",
+  "preAuth.inApp.anyway": "Iniciar sesión aquí de todos modos",
   "preAuth.inviteError.heading": "Invitación no disponible",
   "preAuth.inviteError.consumed": "Esta invitación ya se ha usado.",
   "preAuth.inviteError.expired": "Esta invitación ha caducado.",
@@ -4289,6 +5134,28 @@ Cosas que puedes hacer por él:
   "preAuth.inviteError.seatRefused":
     "Esta oficina no puede añadir miembros ahora. Pregunta a un propietario de la oficina.",
   "preAuth.inviteError.generic": "Esta invitación ya no es válida.",
+  "preAuth.inviteError.askOwner":
+    "Pedir al propietario que la vuelva a activar",
+  "preAuth.confirmEmail.heading": "Confirma tu correo de inicio de sesión",
+  "preAuth.confirmEmail.body":
+    "Confirma {address} como correo de inicio de sesión de {member}.",
+  "preAuth.confirmEmail.button": "Confirmar",
+  "preAuth.confirmEmail.signInFirst":
+    "Primero inicia sesión como {member} en este navegador y luego vuelve a abrir este enlace.",
+  "preAuth.confirmEmail.doneHeading": "Correo confirmado",
+  "preAuth.confirmEmail.done":
+    "{address} ya es el correo de inicio de sesión de {member}.",
+  "preAuth.confirmEmail.title": "confirmar el correo",
+  "preAuth.confirmLinkError.expired": "Enlace de confirmación caducado",
+  "preAuth.confirmLinkError.consumed": "Enlace de confirmación ya usado",
+  "preAuth.confirmLinkError.notFound":
+    "El enlace de confirmación ya no es válido",
+  "preAuth.confirmEmail.conflictHeading": "Este enlace es para otro miembro",
+  "preAuth.confirmEmail.conflictBody":
+    "Has iniciado sesión como {current}. Abre este enlace en un navegador con la sesión de {invitee} iniciada.",
+  "preAuth.inviteRenewal.heading": "Solicitud enviada",
+  "preAuth.inviteRenewal.sent":
+    "El propietario ha recibido tu solicitud. Cuando vuelva a activar la invitación, abre el mismo enlace otra vez.",
   "preAuth.conflict.heading": "Esta invitación es para otro miembro",
   "preAuth.conflict.body":
     "Has iniciado sesión como {current}. Esta invitación es para {invitee}: ábrela en su dispositivo o en otro perfil del navegador.",
@@ -4352,7 +5219,9 @@ Cosas que puedes hacer por él:
   "sidebar.recent": "Recientes",
   "sidebar.pin": "Fijar en la barra lateral",
   "sidebar.unpin": "Quitar de la barra lateral",
+  "sidebar.showRoom": "Mostrar la sala",
   "sidebar.roomSettings": "Ajustes de la sala",
+  "sidebar.officeSettings": "Ajustes de la oficina",
   "sidebar.agentSettings": "Ajustes del agente",
   "sidebar.resize":
     "Arrastra para cambiar el ancho. Doble clic para restablecerlo.",
@@ -4368,6 +5237,7 @@ Cosas que puedes hacer por él:
   "apiCall.voice.transcribe": "Transcribir una grabación",
   "apiCall.voice.speak": "Leer un texto en voz alta",
   "apiCall.memberVoice.read": "Leer los ajustes de voz",
+  "apiCall.memberChat.save": "Guardar los ajustes del chat",
   "apiCall.memberVoice.save": "Guardar los ajustes de voz",
   "push.test": "Notificación de prueba de Isomux.",
   "push.turnEnd.title": "{agent} ha terminado",
@@ -4492,11 +5362,15 @@ Cosas que puedes hacer por él:
   "appWidget.unavailable": "El chat no está disponible.",
   "appWidget.install": "Instalar como app",
   "appWidget.installInBrowser":
-    "Para instalarla, abre esta página en un navegador donde tengas la sesión iniciada.",
+    "Para instalarla, abre esta página en tu navegador.",
   "appWidget.copyLink": "Copiar enlace",
-  "appWidget.openInSafari": "Abrir en Safari",
-  "appWidget.installSteps":
-    "Toca Compartir {share} en la barra de herramientas o en la barra de direcciones (en Safari, puede estar en {more}) y luego Añadir a pantalla de inicio {add}. Si no la ves, desplázate hacia abajo o toca Ver más.",
+  "appWidget.getSignInLink": "Obtener un enlace de inicio de sesión",
+  "appWidget.installSteps.safari":
+    "Toca Compartir {share} en la barra de herramientas o en la barra de direcciones (puede estar en {more}) y luego Añadir a pantalla de inicio {add}. Si no la ves, desplázate hacia abajo o toca Ver más.",
+  "appWidget.installSteps.chrome":
+    "Toca Compartir {share} a la derecha de la barra de direcciones y luego Añadir a pantalla de inicio {add}. Si no la ves, desplázate hacia abajo o toca Editar acciones.",
+  "appWidget.installSteps.menu":
+    "En el menú del navegador, toca Compartir {share} y luego Añadir a pantalla de inicio {add}. Si no la ves, desplázate hacia abajo o toca Editar acciones.",
   "appWidget.installConfirm": "Instalar {appName}",
   "officeInstall.notice": "Isomux funciona mejor como app.",
   "officeInstall.noticeSteps": "Isomux funciona mejor como app. {steps}",

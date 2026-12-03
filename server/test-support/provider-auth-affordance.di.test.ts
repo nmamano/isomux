@@ -3,6 +3,8 @@ import { getSessionClaudeConfigDir } from "../persistence.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createMember, deleteUserById } from "../users.ts";
+import { isolateMember } from "./member-host-fixture.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import type {
   AgentBackendType,
@@ -376,6 +378,82 @@ describe("provider auth affordances", () => {
     ).toBeNull();
   });
 
+  // Claude's own walkthrough names no terminal command (task f92efc92): the
+  // card still shows without one, and when the card cannot sign in, the
+  // walkthrough follows it with no command.
+  for (const canBrowserLogin of [true, false])
+    it(`gives a signed-out Claude the card and no terminal command when the card ${canBrowserLogin ? "can" : "cannot"} sign in`, async () => {
+      setTestManagedOfficeEnv({
+        CLAUDE_CONFIG_DIR: join(
+          STATE_ROOT,
+          `signed-out-claude-${crypto.randomUUID()}`,
+        ),
+        ANTHROPIC_API_KEY: "",
+      });
+      const fake = new FakeBackend({
+        isAuthError: (text) => claudeBackend.detectAuthError(text),
+        session: {
+          onSend: (_text, _attachments, session) => {
+            session.push({ kind: "auth_needed" });
+            session.push({
+              kind: "turn_completed",
+              status: "failed",
+              error: "401 Unauthorized",
+            });
+          },
+        },
+      });
+      // The real Claude answer for whatever the manager passes.
+      fake.getLoginInstructions = (opts) =>
+        claudeBackend.getLoginInstructions(opts);
+      let checksDone = 0;
+      // A personal account, so no office-owner gate stands in front of the
+      // walkthrough.
+      const { mgr, agentId } = await harness({
+        backendType: "claude",
+        fake,
+        accounts: async () => {
+          checksDone++;
+          return [claudeWire("personal", { canBrowserLogin })];
+        },
+        target: () => ({
+          provider: "claude",
+          scope: "personal",
+          dir: "/accounts/personal-claude",
+        }),
+      });
+      const env = mgr.buildEnvForUserId("user-a");
+      expect(isClaudeCodeAuthenticated(env)).toBe(false);
+      const walkthrough = await claudeBackend.getLoginInstructions({ env });
+      expect(walkthrough.kind).toBe("login");
+      const walkthroughText = renderLogText(english, walkthrough.text);
+      mgr.enqueueMessage(agentId, {
+        sender: { kind: "user", username: "tester" },
+        text: "hello",
+      });
+      const logs = () => mgr.getAgentLogs(agentId);
+      const cards = () =>
+        logs()
+          .filter((entry) => entry.metadata?.providerLogin === "claude")
+          .map((entry) => entry.content);
+      // Until the account check has answered and what follows its answer
+      // has run; bounded, and asserts nothing.
+      await settle(() => checksDone > 0 && cards().length > 0);
+      await Bun.sleep(0);
+      expect(checksDone).toBe(1);
+      expect(cards()).toEqual([
+        english.t("systemEntries.signInRequired", { provider: "Claude" }),
+      ]);
+      expect(
+        logs()
+          .filter((entry) => entry.kind === "terminal-command")
+          .map((entry) => entry.terminal?.command),
+      ).toEqual([]);
+      expect(
+        logs().filter((entry) => entry.content === walkthroughText),
+      ).toHaveLength(canBrowserLogin ? 0 : 1);
+    });
+
   it("keeps an auth-flavored topic when Claude is signed in", async () => {
     const claudeDir = join(STATE_ROOT, "signed-in-claude");
     mkdirSync(claudeDir, { recursive: true });
@@ -734,7 +812,7 @@ describe("provider auth affordances", () => {
         env: { CODEX_HOME: join(codexHome, "absent"), OPENAI_API_KEY: "" },
       });
       expect(signedOut.kind).toBe("login");
-      expect(signedOut.commands?.length).toBeGreaterThan(0);
+      expect(signedOut.cardEligible).toBe(true);
       // The walkthrough is a message; the log stores its English as content.
       const signedOutText = renderLogText(english, signedOut.text);
       const signedInText = english.t(
@@ -864,7 +942,8 @@ describe("provider auth affordances", () => {
     });
 
     // The card shows at once; when the check then finds that the card cannot
-    // sign in, the walkthrough follows it.
+    // sign in, the walkthrough follows it, with no terminal command (task
+    // 741023b9).
     const fallbackCases: [string, ManagerDeps["listProviderAccounts"]][] = [
       [
         "the account cannot sign in on the card",
@@ -895,7 +974,7 @@ describe("provider auth affordances", () => {
           english.t("systemEntries.signInRejected", { provider: "Codex" }),
         ]);
         expect(h.notices()).toEqual([h.signedOutText]);
-        expect(h.commands()).toEqual(h.signedOut.commands!);
+        expect(h.commands()).toEqual([]);
         const logs = h.mgr.getAgentLogs(h.agentId);
         expect(
           logs.findIndex((e) => e.metadata?.providerLogin === "codex"),
@@ -1182,6 +1261,8 @@ describe("provider auth affordances", () => {
       provider?: "claude" | "codex";
       scope?: "office" | "personal";
       canBrowserLogin?: boolean;
+      // The account folder the agent runs in.
+      dir?: string;
     }) {
       const provider = opts.provider ?? "claude";
       const scope = opts.scope ?? "office";
@@ -1225,7 +1306,7 @@ describe("provider auth affordances", () => {
         target: () => ({
           provider,
           scope,
-          dir: `/accounts/${scope} ${provider}`,
+          dir: opts.dir ?? `/accounts/${scope} ${provider}`,
         }),
       });
       const logs = () => h.mgr.getAgentLogs(h.agentId);
@@ -1286,6 +1367,62 @@ describe("provider auth affordances", () => {
       expect(h.card()).toBe(false);
       expect(h.asked()).toBe(false);
     });
+
+    // Task 56b68f0f: an agent of a member with their own OS user runs on
+    // the office sign-in in a folder of theirs that Isomux keeps signed in.
+    // No command there signs the office in or out: an owner gets a line
+    // that points at Integrations, and no command in the member's space.
+    for (const provider of ["claude", "codex"] as const)
+      for (const command of ["/login", "/logout"] as const)
+        it(`gives an owner who types ${command} on a ${provider} agent in a member office folder no command`, async () => {
+          const made = createMember(`Iso${crypto.randomUUID().slice(0, 8)}`, {
+            role: "member",
+          });
+          if (!made.ok) throw new Error(made.error);
+          const iso = await isolateMember(made.user.id);
+          try {
+            const dir =
+              provider === "claude"
+                ? join(iso.home, ".claude")
+                : join(iso.member.host.agentRoot(), "codex-home");
+            const h = await officeAgent({
+              typist: "owner",
+              manager: "member",
+              provider,
+              dir,
+            });
+            await h.mgr.sendMessage(h.agentId, command, "tester");
+            await h.settled();
+            await settle(() =>
+              h.mgr
+                .getAgentLogs(h.agentId)
+                .some((entry) =>
+                  (entry.message ?? []).some(
+                    (part) =>
+                      typeof part === "object" &&
+                      part.key === "systemEntries.officeSignInInIntegrations",
+                  ),
+                ),
+            );
+            const pointed = h.mgr
+              .getAgentLogs(h.agentId)
+              .some((entry) =>
+                (entry.message ?? []).some(
+                  (part) =>
+                    typeof part === "object" &&
+                    part.key === "systemEntries.officeSignInInIntegrations",
+                ),
+              );
+            expect({
+              commands: h.commands(),
+              pointed,
+              asked: h.asked(),
+            }).toEqual({ commands: [], pointed: true, asked: false });
+          } finally {
+            iso.dispose();
+            deleteUserById(made.user.id);
+          }
+        });
 
     for (const manager of ["member", "owner"] as const) {
       it(`keeps the card for a ${manager} manager who types /login`, async () => {
@@ -1589,7 +1726,14 @@ describe("Claude auth-error status checks", () => {
     });
   }
 
-  it("keeps the cwd-specific error and rolls back edits when a legacy transcript is missing", async () => {
+  // Task 3a2de351: the transcript is in neither folder and the office keeps
+  // no copy of it, so no resume can work. The edit applies the folder and
+  // the agent starts a new conversation there, with a line that says so;
+  // it no longer refuses.
+  // MUTANTS: the edit still throws "cwd change aborted" (the old refusal);
+  // the session id kept (the replace resumes a conversation that is gone);
+  // no chat line; the folder applied but the name rolled back.
+  it("applies the folder and starts a new conversation when a legacy transcript is missing at both ends", async () => {
     const fake = new FakeBackend({
       session: {
         onSend: (_text, _attachments, session) =>
@@ -1604,21 +1748,33 @@ describe("Claude auth-error status checks", () => {
       expect(
         getSessionClaudeConfigDir(agentId, fake.sessions[0].sessionId),
       ).toBeUndefined();
-      const before = mgr.getAgent(agentId)!;
-      const oldName = before.name;
-      const oldCwd = before.cwd;
       const newCwd = join(STATE_ROOT, `missing-transcript-${agentId}`);
       mkdirSync(newCwd, { recursive: true });
-      const failure = await mgr
-        .editAgent(agentId, { cwd: newCwd, name: "Should roll back" })
-        .then(
-          () => null,
-          (error: unknown) => error,
-        );
-      expect(failure).toBeInstanceOf(Error);
-      expect((failure as Error).message).toContain("cwd change aborted");
-      expect(mgr.getAgent(agentId)?.cwd).toBe(oldCwd);
-      expect(mgr.getAgent(agentId)?.name).toBe(oldName);
+      await mgr.editAgent(agentId, { cwd: newCwd, name: "Moved on" });
+      expect(mgr.getAgent(agentId)?.cwd).toBe(newCwd);
+      expect(mgr.getAgent(agentId)?.name).toBe("Moved on");
+      // The old conversation is dropped: the live session was replaced by a
+      // new one in the new folder (a real Claude reports its id only at its
+      // first turn; this fake reports it at once).
+      const oldSession = fake.sessions[0];
+      expect(mgr.getCurrentSessionId(agentId)).not.toBe(oldSession.sessionId);
+      const replaced = fake.sessions.at(-1)!;
+      expect([replaced.isResume, replaced.opts.cwd]).toEqual([false, newCwd]);
+      expect(
+        mgr
+          .getAgentLogs(agentId)
+          .filter((entry) =>
+            (entry.message ?? []).some(
+              (part) =>
+                typeof part !== "string" &&
+                part.key.startsWith("systemEntries.sessionNotResumable"),
+            ),
+          ),
+      ).toHaveLength(1);
+      // The next message starts a new conversation in the new folder.
+      await mgr.sendMessage(agentId, "second", "tester");
+      const next = fake.sessions.at(-1)!;
+      expect([next.isResume, next.opts.cwd]).toEqual([false, newCwd]);
     } finally {
       await mgr.kill(agentId);
     }
@@ -1712,6 +1868,13 @@ describe("Claude auth-error status checks", () => {
       expect(oldSession.opts.env?.CLAUDE_CONFIG_DIR).toBe(
         join(STATE_ROOT, "old-office-claude"),
       );
+      // The office moves its sign-in folder: the pin now names a folder that
+      // is neither the office's nor hers, so the conversation stays there.
+      // A conversation in the office's folder moves to hers at the next turn
+      // instead (provider-fallback.test.ts, task e4de1be4).
+      setTestManagedOfficeEnv({
+        CLAUDE_CONFIG_DIR: join(STATE_ROOT, "new-office-claude"),
+      });
       activatePersonalProvider(userId, "claude");
       // A real sign-in leaves credentials in the personal home.
       mkdirSync(personalDir, { recursive: true });

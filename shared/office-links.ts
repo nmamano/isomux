@@ -30,6 +30,7 @@ export const INTEGRATIONS_TABS = [
   "variables",
   "voice",
   "browser",
+  "computer",
   // Owners only: a room's GitHub issue link (task 7ac5ba2e).
   "github",
   // The viewer's own: where their pages go, and their personal API tokens.

@@ -382,6 +382,7 @@ describe("the avatar renderer's UI imports", () => {
     const allowedUi = new Set([
       "ui/office/Character.tsx",
       "ui/office/Costume.tsx",
+      "ui/office/AnimalHead.tsx",
       "ui/components/BackgroundMark.tsx",
     ]);
     const seen = new Set<string>();

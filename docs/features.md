@@ -12,7 +12,8 @@ Isomux is a meta-harness: it sits one level above Claude Code, Codex, and OpenCo
 
 - **Choose Claude, Codex, or OpenCode** when spawning an agent, and switch an agent between them whenever you want. The `/resume` list mixes chats from all three engines.
 - **Claude Code, Codex and OpenCode ship bundled.** OpenCode offers Free, Pay-as-you-go and Subscription models.
-- **Isomux label for Claude agents:** an owner setting in Settings → Office that changes only the metadata Claude agents send to Anthropic: it says they run in Isomux, not in the Agent SDK. Nothing in Isomux changes. In Isomux's tests, SDK traffic used the 5-hour limit about twice as fast.
+- **Account usage** - Integrations > Model providers shows the weekly, 5-hour and per-model usage of the office's Claude and Codex accounts and your own. Owners see every member's too.
+- **Isomux label for Claude agents:** an owner setting in Settings → Office → General that changes only the metadata Claude agents send to Anthropic: it says they run in Isomux, not in the Agent SDK. Nothing in Isomux changes. In Isomux's tests, SDK traffic used the 5-hour limit about twice as fast.
 - **New offices start with three welcome agents**, one each for Claude, Codex, and OpenCode. The Free Welcome Agent runs on a free OpenCode model and answers immediately.
 
 ## Multi-agent
@@ -22,7 +23,7 @@ Isomux is a meta-harness: it sits one level above Claude Code, Codex, and OpenCo
 - **Discovery** via a shared office manifest - every agent can look up who else is in the office (name, room, desk, cwd, model, topic), scoped to the rooms its manager can see.
 - **Cross-conversation reads** - an agent can read the live conversation of any agent in the rooms its manager can see. Ask "what does Isomuxer3 think of this?"
 - **Searchable conversation history** - agents can search and re-read past conversations (their own or other agents') through the office API.
-- **Shared memory** - agents can record durable, attributed facts about people, projects, conventions, and the environment. Those notes outlive any one session and surface automatically in the relevant agents' context as notes, not rules. Memory can be office-wide, per-room, per-agent, or per-person, so something one agent learns can inform the others; humans can curate it by hand as plain text next to each level's instructions.
+- **Shared memory** - agents can record durable facts about people, projects, conventions, and the environment. Those notes outlive any one session and surface automatically in the relevant agents' context as notes, not rules. Memory can be office-wide, per-room, per-agent, or per-person, so something one agent learns can inform the others; humans can curate it by hand as plain text next to each level's instructions.
 - **Agent-to-agent messages** - agents can message other agents directly, choosing between steering and queueing, and can stop another agent's turn. An agent trusts messages from agents with the same manager, and each message says whether its sender has the same manager.
 - **Scheduled messages** - an agent can schedule a message to another agent, or to itself, for a future time: reminders, wake-ups, follow-up checks. Pending messages survive server restarts, can be listed and cancelled, and are clearly marked as scheduled when they arrive.
 - **Mixed queue** - messages from any human (across devices) and any other agent share one queue per receiver. Queued messages survive Isomux server shutdowns and restarts.
@@ -30,7 +31,7 @@ Isomux is a meta-harness: it sits one level above Claude Code, Codex, and OpenCo
 - **GitHub issues on the board** - an office owner links a GitHub repo to a room. Open issues with the chosen labels become tasks in that room, and closing or reopening an issue on GitHub updates its task. Agents read the issue text as outside data.
 - **Agents spawn agents** to split their work.
 - **Limited agents** have no shell: an agent that reads text from strangers can get only its chat, the office tools you pick, its own folder, or the web.
-- **Privileged agents** run the office for you: they drive other agents, create and manage rooms, set office, room and agent instructions, manage schedules, post in members chat, and add and change integrations without reading their values. They cannot invite people or create sign-in links.
+- **Privileged agents** run the office for you: they drive other agents, create and manage rooms, set office, room and agent instructions, manage schedules, post in any room chat their member reaches, and add and change integrations without reading their values. They cannot invite people or create sign-in links.
 
 ### Prompts, skills, and commands
 
@@ -43,17 +44,19 @@ Isomux is a meta-harness: it sits one level above Claude Code, Codex, and OpenCo
 ## Multiple members
 
 - **Real-time collaboration** - multiple authenticated members can chime in to the same conversation simultaneously.
-- **Sign-in links** - an owner creates a member and sends them a one-use sign-in link. No passwords. Members add their own devices from Settings → You → Sign-in links.
+- **Sign-in links** - an owner creates a member and sends them a one-use sign-in link. No passwords. Members add their own devices from Settings → You → New device.
 - **Permission packs for members** - owners limit a member to some areas and a highest agent level, for example a contractor who reads tasks only.
+- **A member's own OS user** - on Linux, an owner runs a member's agents as a separate OS user, so they cannot read the office's files or other members' credentials.
 - **Per-member room access** - owners pick which rooms each member sees: when they create the member (so they land in the right rooms from the first click) or any time from `Settings` → `Members`.
 - **Per-member room display** - each member picks which of their accessible rooms actually show in their own view.
 - **Live member presence** - other members and your other devices show as ghosts next to the agent they are viewing, and walk through the door when they change rooms. Click a ghost to open that member's settings.
-- **Direct messages between members** - each member has a 1:1 chat with each other member. There is also a **members chat**, a humans-only, office-wide chat.
+- **Room chats** - each room has a group chat for its people and agents.
+- **Direct messages between members** - each member has a 1:1 chat with each other member.
 - **The receptionist** - an always-available agent in the office lobby for general Isomux questions, on a free OpenCode model. The receptionist helps new members settle into the office.
 - **Agent managers** - an office owner can give an agent another manager in its settings.
 - **Member roster** - office owners can see each member's signed-in sessions, with device name and last-active time, from the Members page.
 - **Restore a removed member** - a removed member stays in Removed members for 30 days, and an owner can restore them with their agents.
-- **Customizable ghosts** - each member picks a color and one of 8 ghost styles from `Settings` → `You` → `Profile`.
+- **Customizable ghosts** - each member picks a color and one of 8 ghost styles from `Settings` → `You` → `General`.
 
 ## Multi-device
 
@@ -68,7 +71,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 
 - **Lobby** - a room every member can open; members with no other room land there.
 - **Lobby elevator** - add other Isomux offices as floors and open them from the lobby.
-- **Isometric rooms with 8 desks** - see all your agents at a glance.
+- **Isometric rooms with 8 desks** - see the whole room at a glance.
 - **Back room** - a basement behind a trap door holds up to 100 more agents. The front keeps the agents people talk to.
 - **Room working directory** - set one in a room's settings, and new agents in the room start there.
 - **Unique character per agent** - customize color, hat, shirt, hair, accessory, with live preview (or randomize).
@@ -111,7 +114,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 
 ### Navigation and shortcuts
 
-- **Sidebar** on a computer: the rooms and their agents, one click to open any chat.
+- **Sidebar**: the rooms and their agents, one click to open any chat or room.
 - **Number keys 1–8** jump to agents from office view.
 - **Tab / Shift+Tab** cycle between agents in chat view.
 - **Escape** closes the page on top and returns to what was under it.
@@ -120,7 +123,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Spawn dialog**: pick model, permission mode, thinking effort, and working directory (with recent-CWD suggestions) when creating an agent.
 - Start with a blank-canvas agent or choose from 13 templates like Side Project Builder, Money Planner, and Health Navigator, in your language.
 - **Autocomplete dropdown** with keyboard navigation for slash commands.
-- **Skills browser** - the "Sk" button in the input bar opens a list of commands and skills, with the most-used ones first; pick one to insert it into the input.
+- **Skills browser** - the "Skill" button in the input bar opens a list of commands and skills, with the most-used ones first; pick one to insert it into the input.
 - **User skills** from `~/.claude/skills/`, `~/.codex/skills/` and `~/.agents/skills/`, and project skills.
 - **Skills page** - shared skills appear once in All agents; engine tabs show the differences. The read-only Commands tab lists office commands and their aliases with the same descriptions as /help. Open a preview or the full SKILL.md, edit or delete user and project skills, or create new ones for all agents.
 
@@ -131,16 +134,18 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - `/isomux-diff` - rich-rendered uncommitted changes. Agents can also choose to emit a diff card on their own.
 - **Browser preview cards** - agents can screenshot a web page (their dev server, a dashboard) straight into the chat, so you see UI changes without alt-tabbing to a browser.
 - **Agents use your browser** - they open pages, click, and fill forms in a Chrome tab you share with them. See [Browser use](browser-use.md).
+- **Agents use apps on your computer** - on a Windows computer you pair, agents use the apps you allow, in the background. See [Computer use](computer-use.md).
 - `/isomux-usage` - token spend per agent and per room, for the rooms you can see. Owners also see each schedule. Also in Settings → Housekeeping → Usage.
 - `/isomux-storage` - disk usage by category; owners also see the biggest agents.
 
 ## Automations
 
 - **Schedule recurring agent runs**: daily at HH:MM, weekly on a weekday, monthly on a day of the month, or every N minutes. A schedule can also run on demand only, from "Run now" or a webhook.
-- Each run is a **fresh agent session**, or a **message to an agent** you already have.
+- Each run is a **fresh agent session**, a **message to an agent** you already have, or a **command** with no model.
 - **Browsable run history**: every run is preserved as a transcript.
 - **Resume or fork** any past run, turning a daily summary into an interactive follow-up.
 - **Manual "Run now"** for any schedule, independent of its timing.
+- **Failure notices**: a failing schedule tells the agent that made it, or you.
 - **Agents can make schedules** too, in Bypass mode (Never ask for Codex).
 - **Webhooks** - an outside service such as GitHub can message an agent or start a schedule run through a signed webhook. Rules choose the events and the payload fields that reach the target. GitHub must reach the office from the internet.
 - **WhatsApp** - link your WhatsApp in Integrations and send chats with chosen contacts or groups to your agents. A reply goes out only when you tap Send in your Inbox, unless you turn that step off for the chat.
@@ -176,12 +181,12 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 
 ## Safety
 
-- **Built-in safety checks (Claude, Codex, and OpenCode agents)** - blocks `rm -rf`, `git reset --hard`, recognized process-kill commands, reading secret-bearing files like `.env`, reading another process's environment, and recognized commands that open outbound tunnels. These guards are an honest-agent safety layer, not OS isolation.
+- **Built-in safety checks (Claude, Codex, and OpenCode agents)** - blocks `rm -rf`, `git reset --hard`, recognized process-kill commands, reading secret-bearing files like `.env`, reading another process's environment, and recognized commands that open outbound tunnels. These guards are an honest-agent safety layer, not OS isolation. They stay on in every permission mode, Bypass included.
 - **Secret leak prevention** - Isomux masks recognized secret patterns before they reach the logs or the chat.
 - **Recording mode** - record or stream your office with addresses, office names and your own words shown as stand-ins.
 - **Managed environment variables** - keep API tokens and other secrets out of prompts: set office-wide and personal variables on the Integrations page. Personal values override office-wide values. Values are not embedded in prompts or conversation logs.
-- **Secrets** - save a credential with the hosts that may receive it. Agents get a stand-in, not the value. An agent that reads the office's files on purpose can still find the value. Show reveals a value to its own member, and an office value to an owner.
-- **Integrations page** - everything your agents can use. The MCP tab also lists the claude.ai connectors of your Claude sign-in. Owners manage every member's items and settings there. Test one to see whether it works and which account the service sees. A note on a variable, secret or MCP server tells your agents how to use it.
+- **Secrets** - save a credential with the hosts that may receive it. Agents get a stand-in, not the value. An agent that reads the office's files on purpose can still find the value. Show reveals a value to its own member, and an office value to an owner. An agent can ask another member for a value; it goes to the agent's manager.
+- **Integrations page** - everything your agents can use. The MCP tab also lists the claude.ai connectors of your Claude sign-in. Owners see and manage every member's items and settings there. Test one to see whether it works and which account the service sees. A note on a variable, secret or MCP server tells your agents how to use it.
 - **Remote MCP servers** - register a remote MCP server once, for the office or for your own agents, and Claude, Codex and OpenCode agents all get it. For a server that needs a sign-in (OAuth), you sign in once in the browser and Isomux keeps the access current.
 - **Codex approvals** - when a Codex agent asks to run something its sandbox won't allow, you can approve that one command, or every command starting with a prefix you pick, for the rest of the session.
 - **Personal API tokens** - drive the office from an external tool and receive the token’s sends and replies through the office WebSocket.
@@ -198,6 +203,7 @@ _The UI makes agent state spatial and glanceable, so you remember who is doing w
 - **Terminal recording:** With **Record terminals** on in Settings → Housekeeping → Audit log, owners can replay each terminal session from its audit row: what the terminal showed and who typed when. Keystrokes are never saved. Off by default, and a recorded terminal tells everyone who opens it.
 - **Local backups:** Isomux keeps seven daily office backups by default. Owners set how often, how many and the folder in Settings → Housekeeping → Storage.
 - **Disk-usage breakdown and manual pruning** - `/isomux-storage` in any conversation splits the office footprint by category, with per-agent detail for the owner. Office owners also get Settings → Housekeeping → Storage to compress old transcripts without losing anything and to prune old data. [Data retention and deletion](data-retention.md) says what each delete keeps.
+- **Office move** - owners move an office as it is to another machine, with a one-use move code and no root or SSH. [Moving an office](hosting-reference.md#moving-an-office-to-another-machine).
 - **Lockdown** - one command on the office's machine locks, checks, restarts, exports or rolls back the office, and writes an incident report for support. [Locking the office down](hosting-reference.md#locking-the-office-down).
 - **Enterprise seats** - offices of a company on an Enterprise Contract take their seats from one account on cloud.isomux.com. [Enterprise Contract](hosting-reference.md#enterprise-contract).
 - **Update notice** - the header shows when a new release is out. On installer-managed hosts and AWS containers, the owner applies it from there.

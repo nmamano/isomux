@@ -24,11 +24,19 @@ The link carries the setup key. The key is also in `~/.isomux/setup-key` on the 
 1. **Create the member.** In `Settings`, select `New member` at the end of the `Members` list. Fill in the name, access level, room access, special instructions and avatar, and click `Create member`. The list shows "never signed in" until they accept a link.
 2. **Send a sign-in link.** On the new member's page, click `Create sign-in link for <name>`. You can also open `Settings` → `Office` → `Invites`, select the member and click `Create sign-in link`. The URL shows once. Send it privately (Signal, text, email).
 
-A sign-in link works once and expires 3 days after you create it. A new link replaces the member's previous one. If a link expires, the member stays as they are: send a new one. The link still works after you rename the member; deleting the member revokes it.
+A sign-in link works once and expires 3 days after you create it. A new link replaces the member's previous sign-in link. To give a link 3 more days, before or after it expires, click `Extend` on its row in `Invites`. A member who opens an expired link can ask you to re-enable it. The link still works after you rename the member; deleting the member revokes it.
 
 The invitee opens the link and is signed in. No installs, no accounts, no passwords. On first sign-in, the page asks for their language. A browser that is already signed in as a different member cannot accept the link.
 
 `Outstanding invites`, in the same pane, lists every unused link with its token prefix. Revoke any of them there.
+
+## Sign in by email
+
+A member with a sign-in email types it on the sign-in page, and the office mails them a link. The link works once, for 15 minutes, and signs in the browser that opens it. An owner sets the email on the member's `Sign-in` page or in `New member`. A member who signed in before confirms the address first, from a link the office mails them.
+
+To turn it on, set up mail in `Settings` → `Office` → `Mail` (on Hosted, the `Isomux mail relay` needs only a key from your office's page), confirm your own sign-in email, and turn on `Email sign-in` in `Settings` → `Office` → `Access`. It needs external access with a Public URL.
+
+When someone types an email that no member has, each owner gets a card in their Inbox. Anyone can type any address, so the card proves nothing about who asked. `Create member` opens `New member` with that email, and Isomux mails the address a sign-in link that works for 3 days. To stop these cards, turn off `Tell owners about unknown emails` under `Email sign-in`.
 
 ## Limit a member
 
@@ -38,11 +46,11 @@ Saving a pack moves the member's agents down to its highest level, stops their a
 
 ## Add your own devices
 
-Open `Settings` → `You` → `Sign-in links` and click `Generate device link`. The URL shows once. Open it on the other device, and you are signed in there as yourself.
+Open `Settings` → `You` → `New device`. It makes a device link and shows it as a QR code and a URL, once. Scan the code with the other device, or open the URL on it, and you are signed in there as yourself.
 
-A device link works once and expires after 1 hour. You can have one at a time: a new link replaces the previous one. The pane also lists your unused device links and your active sessions.
+A device link works once and expires after 1 hour. You can have one at a time: a new link replaces the previous one. `Settings` → `You` → `Sign-in links` lists your unused links and your active sessions, with how each session signed in.
 
-If you are signed out of every device, you cannot make a device link. An owner sends you a sign-in link, the same as for a new member.
+If you are signed out of every device, you cannot make a device link. Sign in by email if the office has it on; otherwise an owner sends you a sign-in link, the same as for a new member.
 
 ## Sign out and revoke sessions
 
@@ -53,6 +61,18 @@ To end a session on another device, revoke it. Owners see every session in `Sett
 Isomux refuses to sign out or revoke the last owner session in the office. Sign in on a second device first. For the same reason, it refuses to demote or delete a signed-in owner when no other owner is signed in.
 
 A session ends after 30 days without use, and after 1 year in any case. Server restarts keep sessions.
+
+## Give a member their own OS user
+
+On Linux, an owner can run a member's agents, terminals, apps and scheduled runs as a separate OS user, so that they cannot read the office's files or the other members' credentials ([isolation model](isolation-model.md#hard-boundaries)). In `Settings` → `Members` → the member → `OS user`, pick the user, then copy the command and run it as root on the office's machine. Where the office's OS user may use sudo, Run beside the command runs it for you with that user's password; on most installs it may not, and only the command shows. It makes a new user, or takes an existing one, and moves the member's agent files and sign-ins to its home; their agents then run there. The page shows when it is on. The command to turn it off moves the files back.
+
+- Several members can run as one OS user, an owner too: pick a user that other members run as.
+- An existing user is a person's own account. Isomux adds only its own parts to it, and turning it off never deletes or locks it. If that account can become root (sudo), the page says that the member's agents can read the office's files. A member who runs as an existing user cannot come with an office move: turn it off first.
+- If the page says that it is not ready after a restart, run the turn-on command again. On a member whose own OS user works, it stops their agents for a moment and moves their apps again.
+- After an [office move](hosting-reference.md#moving-an-office-to-another-machine), run the turn-on command on the new machine: it puts their files in place.
+- They use the office's Claude and Codex sign-ins as any member does. Their agents can read the office's current access tokens.
+- It works on an office set up with the installer and in a Docker container, not on Kubernetes, Render, macOS or a checkout run as your own user ([hosting reference](hosting-reference.md#member-os-users)).
+- To remove the member, turn it off first.
 
 ## Delete a member
 
@@ -101,5 +121,13 @@ On Kubernetes, run it in the `recovery` container:
 ```
 kubectl -n isomux exec deployment/isomux -c recovery -- curl -s --unix-socket /run/isomux-admin/admin.sock -X POST http://localhost/admin/owner-login -H 'Content-Type: application/json' --data '{"name":"<your-display-name>"}'
 ```
+
+## Operator commands on the admin socket
+
+The same socket answers three more commands, for an operator with root on the box and no browser session. Each takes a JSON body, as above:
+
+- `POST /admin/sign-in-link {"name":"<name>"}`: a one-time sign-in link for any member or owner. An owner's link is valid for 15 minutes, a member's for 3 days. It replaces that person's earlier unused link.
+- `POST /admin/message {"agent":"<agent id or name>","text":"<text>"}`: sends a message to an agent as from its manager. It never answers a question that waits for the manager.
+- `POST /admin/revoke {"name":"<name>"}`: signs that person out on every device and removes their unused sign-in links. Their API tokens keep working: the answer counts them, and the person or an owner revokes them in Settings.
 
 How access works inside the server (cookies, state files, origin checks) is in the [security audit](security-audit.md#appendix-access-internals).

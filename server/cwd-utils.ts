@@ -1,63 +1,21 @@
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
-import { delimiter, dirname, resolve, join } from "path";
+import { hostForEnv, isMemberEnv, refuseMemberEnv } from "./member-hosts.ts";
+import { resolve, join } from "path";
 import { homedir } from "os";
-import { STATE_ROOT } from "./config.ts";
+import { AGENT_ROOT } from "./split/roots.ts";
 import {
   closeSync,
   existsSync,
-  mkdirSync,
   openSync,
   readdirSync,
   readSync,
-  renameSync,
   statSync,
 } from "fs";
 import { errMessage, errCode } from "../shared/errors.ts";
-import { getAgentHost } from "./agent-host.ts";
-
-// Path to the Claude CLI native binary that ships with the Agent SDK.
-// The SDK's auto-resolver tries the musl variant first on Linux, which fails
-// on glibc systems (ENOENT on /lib/ld-musl-*.so.1 when execve runs the binary).
-// We resolve explicitly and pass it as pathToClaudeCodeExecutable so every
-// libc gets the right binary.
-function resolveClaudeNativeBinary(): string {
-  const anthropicDir = join(
-    import.meta.dir,
-    "..",
-    "node_modules",
-    "@anthropic-ai",
-  );
-  const binName = process.platform === "win32" ? "claude.exe" : "claude";
-  if (process.platform === "linux") {
-    const muslArch = process.arch === "arm64" ? "aarch64" : "x86_64";
-    const isMusl = existsSync(`/lib/ld-musl-${muslArch}.so.1`);
-    const variants = isMusl
-      ? [`linux-${process.arch}-musl`, `linux-${process.arch}`]
-      : [`linux-${process.arch}`, `linux-${process.arch}-musl`];
-    for (const v of variants) {
-      const p = join(anthropicDir, `claude-agent-sdk-${v}`, binName);
-      if (existsSync(p)) return p;
-    }
-  }
-  return join(
-    anthropicDir,
-    `claude-agent-sdk-${process.platform}-${process.arch}`,
-    binName,
-  );
-}
-
-export const CLAUDE_NATIVE_BIN = resolveClaudeNativeBinary();
-
-// PATH with the bundled binary's directory appended, so `claude` in the
-// office's terminals and agent shells runs the agents' version. Last, so a
-// claude earlier on PATH wins.
-export function pathWithBundledClaude(path: string, bin: string): string {
-  const dir = dirname(bin);
-  if (path === "") return dir;
-  return path.split(delimiter).includes(dir)
-    ? path
-    : `${path}${delimiter}${dir}`;
-}
+import {
+  claudeProjectDirIn,
+  moveSessionFilesBetween,
+} from "./claude-session-files.ts";
 
 // Resolve ~ in paths
 export function resolveCwd(cwd: string): string {
@@ -91,8 +49,8 @@ export function claudeProjectDir(
   env?: { [key: string]: string | undefined },
 ): string {
   const configDir =
-    env?.CLAUDE_CONFIG_DIR || join(getAgentHost().home(), ".claude");
-  return join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9-]/g, "-"));
+    env?.CLAUDE_CONFIG_DIR || join(hostForEnv(env).home(), ".claude");
+  return claudeProjectDirIn(configDir, cwd);
 }
 
 export function claudeSessionFileExists(
@@ -100,7 +58,20 @@ export function claudeSessionFileExists(
   sessionId: string,
   env?: { [key: string]: string | undefined },
 ): boolean {
+  refuseMemberEnv(env, "claudeSessionFileExists");
   return existsSync(join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`));
+}
+
+// Either env: an isolated member's transcript is looked up by their host.
+export async function claudeSessionFileExistsOnHost(
+  cwd: string,
+  sessionId: string,
+  env?: { [key: string]: string | undefined },
+): Promise<boolean> {
+  if (!isMemberEnv(env)) return claudeSessionFileExists(cwd, sessionId, env);
+  return hostForEnv(env).fs.exists(
+    join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`),
+  );
 }
 
 // Bytes read from the END of a Claude session .jsonl. Entries are one JSON
@@ -181,6 +152,7 @@ export function claudeStoredSessionState(
   sessionId: string,
   env?: { [key: string]: string | undefined },
 ): "empty" | "durable" {
+  refuseMemberEnv(env, "claudeStoredSessionState");
   const path = join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`);
   let text: string;
   try {
@@ -239,7 +211,9 @@ export function claudeStoredSessionState(
 export function codexSessionsDir(env?: {
   [key: string]: string | undefined;
 }): string {
-  const codexHome = env?.CODEX_HOME || join(STATE_ROOT, "codex-home");
+  // The office Codex home is in agent space (ISOMUX_CODEX_HOME), which is not
+  // STATE_ROOT in split mode.
+  const codexHome = env?.CODEX_HOME || join(AGENT_ROOT, "codex-home");
   return join(codexHome, "sessions");
 }
 
@@ -271,6 +245,7 @@ export function codexRolloutFileExists(
   threadId: string,
   env?: { [key: string]: string | undefined },
 ): boolean {
+  refuseMemberEnv(env, "codexRolloutFileExists");
   return findCodexRolloutPath(threadId, env) !== null;
 }
 
@@ -291,6 +266,7 @@ export function inspectCodexStoredSession(
   threadId: string,
   env?: { [key: string]: string | undefined },
 ): "missing" | "empty" | "durable" {
+  refuseMemberEnv(env, "inspectCodexStoredSession");
   const path = findCodexRolloutPath(threadId, env);
   if (path === null) return "missing";
   if (path === "") return "durable";
@@ -304,6 +280,7 @@ export function findCodexRolloutPath(
   threadId: string,
   env?: { [key: string]: string | undefined },
 ): string | null {
+  refuseMemberEnv(env, "findCodexRolloutPath");
   if (!CODEX_THREAD_ID_PATTERN.test(threadId)) return null;
   const sessionsDir = codexSessionsDir(env);
   if (!existsSync(sessionsDir)) return null;
@@ -428,42 +405,46 @@ export function moveClaudeSessionFile(
   newCwd: string,
   env?: { [key: string]: string | undefined },
 ): { ok: boolean; moved: boolean; error?: string } {
-  const oldDir = claudeProjectDir(oldCwd, env);
-  const newDir = claudeProjectDir(newCwd, env);
-  if (oldDir === newDir || !existsSync(oldDir))
-    return { ok: true, moved: false };
-  const oldJsonl = join(oldDir, `${sessionId}.jsonl`);
-  const newJsonl = join(newDir, `${sessionId}.jsonl`);
-  // Claude CLI also writes a sibling <sessionId>/ dir (tool-results cache, etc.)
-  const oldSib = join(oldDir, sessionId);
-  const newSib = join(newDir, sessionId);
-  const moveJsonl = existsSync(oldJsonl) && !existsSync(newJsonl);
-  const moveSib = existsSync(oldSib) && !existsSync(newSib);
-  if (!moveJsonl && !moveSib) return { ok: true, moved: false };
-  mkdirSync(newDir, { recursive: true });
-  let moved = false;
-  if (moveJsonl) {
-    try {
-      renameSync(oldJsonl, newJsonl);
-      moved = true;
-    } catch (err) {
-      console.error(
-        `[cwd-change] Failed to move ${oldJsonl} -> ${newJsonl}:`,
-        err,
-      );
-      return { ok: false, moved, error: errMessage(err) };
-    }
+  // An isolated member's transcripts move through their runner
+  // (moveClaudeSessionFileOnHost).
+  refuseMemberEnv(env, "moveClaudeSessionFile");
+  return moveSessionFilesBetween(
+    sessionId,
+    claudeProjectDir(oldCwd, env),
+    claudeProjectDir(newCwd, env),
+  );
+}
+
+// Either user: an isolated member's session files move in their runner, as
+// the member (the claude-cwd-move entry).
+export async function moveClaudeSessionFileOnHost(
+  sessionId: string,
+  oldCwd: string,
+  newCwd: string,
+  env?: { [key: string]: string | undefined },
+): Promise<{ ok: boolean; moved: boolean; error?: string }> {
+  if (!isMemberEnv(env))
+    return moveClaudeSessionFile(sessionId, oldCwd, newCwd, env);
+  const configDir = resolve(
+    env?.CLAUDE_CONFIG_DIR || join(hostForEnv(env).home(), ".claude"),
+  );
+  try {
+    const result = (await hostForEnv(env).runEntry("claude-cwd-move", {
+      sessionId,
+      oldCwd,
+      newCwd,
+      configDir,
+    })) as { ok?: unknown; moved?: unknown; error?: unknown } | null;
+    if (typeof result?.ok !== "boolean" || typeof result.moved !== "boolean")
+      return { ok: false, moved: false, error: "the runner gave no answer" };
+    return {
+      ok: result.ok,
+      moved: result.moved,
+      ...(typeof result.error === "string" ? { error: result.error } : {}),
+    };
+  } catch (err) {
+    return { ok: false, moved: false, error: errMessage(err) };
   }
-  if (moveSib) {
-    try {
-      renameSync(oldSib, newSib);
-      moved = true;
-    } catch (err) {
-      console.error(`[cwd-change] Failed to move ${oldSib} -> ${newSib}:`, err);
-      return { ok: false, moved, error: errMessage(err) };
-    }
-  }
-  return { ok: true, moved };
 }
 
 // Why a cwd cannot be used, or null when it can: the resolved path, and for
@@ -515,9 +496,17 @@ export function diagnoseProcessExit(
   sessionId: string | null,
   env?: { [key: string]: string | undefined },
 ): LogMessage | null {
-  if (cwdProblem(cwd))
+  // An isolated member's folder is not statted here, as the office: their
+  // failed turn gets the folder check of member-folder-hint.ts
+  // (agent-manager checkMemberFolder).
+  if (!isMemberEnv(env) && cwdProblem(cwd))
     return msg("systemEntries.claudeExit.cwdMissing", { cwd });
-  if (sessionId && !claudeSessionFileExists(cwd, sessionId, env)) {
+  // An isolated member's transcript is not read here (a sync hint).
+  if (
+    sessionId &&
+    !isMemberEnv(env) &&
+    !claudeSessionFileExists(cwd, sessionId, env)
+  ) {
     return msg("systemEntries.claudeSession.missingAfterExit", {
       session: sessionId.slice(0, 8),
       paths: join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`),

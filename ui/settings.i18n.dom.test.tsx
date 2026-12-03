@@ -97,6 +97,8 @@ const STORAGE = translationsFor("settings.sidebar.storage");
 const STORAGE_TITLE = translationsFor("settings.storage.title");
 const CA = {
   office: translationsFor("settings.sidebar.office").ca,
+  // The Office group's first row (task f8c0bb03).
+  officeRow: translationsFor("settings.sidebar.general").ca,
   access: translationsFor("settings.sidebar.access").ca,
   invites: translationsFor("settings.sidebar.invites").ca,
   sessions: translationsFor("settings.sidebar.sessions").ca,
@@ -104,8 +106,8 @@ const CA = {
   updates: translationsFor("settings.sidebar.updates").ca,
   you: translationsFor("common.you").ca,
   self: translationsFor("settings.you").ca,
-  profile: translationsFor("settings.sidebar.profile").ca,
-  language: translationsFor("settings.sidebar.language").ca,
+  general: translationsFor("settings.part.general").ca,
+  language: translationsFor("settings.sidebar.languageAndChat").ca,
   housekeeping: translationsFor("settings.sidebar.housekeeping").ca,
   signInLinks: translationsFor("settings.sidebar.signInLinks").ca,
   device: translationsFor("common.device").ca,
@@ -114,7 +116,6 @@ const CA = {
   rooms: translationsFor("common.rooms").ca,
   members: translationsFor("settings.sidebar.members").ca,
   signOut: translationsFor("common.signOut").ca,
-  identity: translationsFor("settings.profile.identity").ca,
   discardPrompt: translationsFor("common.discardPrompt").ca,
   discard: translationsFor("common.discard").ca,
   officeTitle: translationsFor("settings.office.title").ca,
@@ -142,8 +143,26 @@ function row(view: View, label: string): HTMLElement {
   const button = view
     .getAllByText(label)
     .map((el) => el.closest("button"))
-    .find((el): el is HTMLButtonElement => el !== null);
+    // Not the header's Close, which names the office under the page.
+    .find(
+      (el): el is HTMLButtonElement =>
+        el !== null && !el.hasAttribute("data-page-close"),
+    );
   if (!button) throw new Error(`no sidebar row reads ${label}`);
+  return button;
+}
+
+/** The Office group's first row. It reads General like your own first row
+ *  in You, which is the one that carries a part marker. */
+function officeRow(view: View): HTMLElement {
+  const button = view
+    .getAllByText(CA.officeRow)
+    .map((el) => el.closest("button"))
+    .find(
+      (el): el is HTMLButtonElement =>
+        el !== null && !el.hasAttribute("data-settings-part"),
+    );
+  if (!button) throw new Error("no Office group row");
   return button;
 }
 
@@ -186,7 +205,7 @@ describe("the settings page", () => {
     const view = render(page("ca"));
 
     // The shell: header and every sidebar label of an owner.
-    expect(view.queryByText(SETTINGS.ca)).not.toBeNull();
+    expect(view.queryByRole("heading", { name: SETTINGS.ca })).not.toBeNull();
     for (const label of [
       CA.office,
       CA.access,
@@ -196,7 +215,7 @@ describe("the settings page", () => {
       STORAGE.ca,
       CA.updates,
       CA.you,
-      CA.profile,
+      CA.general,
       CA.language,
       CA.housekeeping,
       CA.signInLinks,
@@ -210,22 +229,30 @@ describe("the settings page", () => {
     expect(view.queryByText(CA.signOut)).not.toBeNull();
     expect(view.queryByText(STORAGE.en)).toBeNull();
 
-    // Desktop opens on the signed-in user's editor, on the Profile row; the
-    // Members group stays collapsed, so the editor heading alone names them.
-    expect(view.queryByText(CA.identity)).not.toBeNull();
-    expect(row(view, CA.profile).getAttribute("aria-current")).toBe("true");
-    expect(view.queryAllByText(CA.self).length).toBe(1);
+    // Desktop opens on the signed-in user's editor, on the General row, and
+    // its open part is titled General like a room's and an agent's. The
+    // Members group stays collapsed, so no "(you)" shows: the editor has no
+    // heading of its own since task 1f79f2e3.
+    expect(
+      view.container.querySelector('[data-settings-part-body="general"] h4')
+        ?.textContent,
+    ).toBe(CA.general);
+    expect(
+      view.container
+        .querySelector('button[data-settings-part="general"]')
+        ?.getAttribute("aria-current"),
+    ).toBe("true");
 
     // Its inline discard prompt, in Catalan, holds the navigation until
     // Discard is pressed.
     fireEvent.change(view.getByDisplayValue("Tester"), {
       target: { value: "Tester 2" },
     });
-    fireEvent.click(row(view, CA.office));
+    fireEvent.click(officeRow(view));
     expect(view.queryByText(CA.discardPrompt)).not.toBeNull();
-    expect(row(view, CA.office).getAttribute("aria-current")).toBeNull();
+    expect(officeRow(view).getAttribute("aria-current")).toBeNull();
     fireEvent.click(view.getByText(CA.discard));
-    expect(row(view, CA.office).getAttribute("aria-current")).toBe("true");
+    expect(officeRow(view).getAttribute("aria-current")).toBe("true");
     expect(heading(view, CA.officeTitle, "H3")).toBe(true);
 
     // The office pane's discard prompt, once its settings have hydrated and
@@ -269,27 +296,37 @@ describe("the settings page", () => {
     fireEvent.click(
       view.container.querySelector('[data-sidebar-group-toggle="rooms"]')!,
     );
-    open(view, ROOM.name);
+    // The room drills the list column into its parts (task 1f79f2e3).
+    fireEvent.click(row(view, ROOM.name));
+    expect(
+      view.container
+        .querySelector("[data-settings-item]")
+        ?.getAttribute("data-settings-item"),
+    ).toBe(`room:${ROOM.id}`);
     expect(view.queryByText(EN_ROOM_INTRO)).toBeNull();
     const caParagraphs = paragraphs(view);
 
     // Spanish: the shell and the open pane follow, and a fresh pane reads it.
     view.rerender(page("es"));
-    expect(view.queryByText(SETTINGS.es)).not.toBeNull();
-    expect(view.queryByText(SETTINGS.ca)).toBeNull();
+    expect(view.queryByRole("heading", { name: SETTINGS.es })).not.toBeNull();
+    expect(view.queryByRole("heading", { name: SETTINGS.ca })).toBeNull();
+    expect(view.queryByText(EN_ROOM_INTRO)).toBeNull();
+    expect(paragraphs(view)).not.toEqual(caParagraphs);
+    // Back to the Settings list, in Spanish, for the next pane.
+    fireEvent.click(
+      view.container.querySelector("button[data-settings-back]")!,
+    );
     expect(
       view.queryByText(translationsFor("settings.sidebar.usage").es),
     ).not.toBeNull();
-    expect(view.queryByText(EN_ROOM_INTRO)).toBeNull();
-    expect(paragraphs(view)).not.toEqual(caParagraphs);
     open(view, STORAGE.es);
     await settle();
     expect(heading(view, STORAGE_TITLE.es, "H3")).toBe(true);
 
     // English for one who never chose.
     view.rerender(page(null));
-    expect(view.queryByText(SETTINGS.en)).not.toBeNull();
-    expect(view.queryByText(SETTINGS.es)).toBeNull();
+    expect(view.queryByRole("heading", { name: SETTINGS.en })).not.toBeNull();
+    expect(view.queryByRole("heading", { name: SETTINGS.es })).toBeNull();
     expect(heading(view, STORAGE_TITLE.en, "H3")).toBe(true);
     await settle();
   });

@@ -1,4 +1,6 @@
 import { emitThemesCss } from "./themes.ts";
+import { disabledButtonCss } from "./components/dialog-styles.ts";
+import { PHONE_TOP } from "./safe-area.ts";
 
 export const CSS = `
   * { margin:0; padding:0; box-sizing:border-box; }
@@ -66,6 +68,8 @@ ${emitThemesCss()}
   /* Editable controls need one visible glyph per character. Disable calt too;
      select and button share this rule harmlessly so typography stays centralized. */
   input, select, textarea, button { font-family: inherit; font-variant-ligatures: none; }
+  /* Every disabled button looks disabled (dialog-styles.ts, OWN_DISABLED_LOOK_ATTR). */
+  ${disabledButtonCss()}
   select option, select optgroup { background: var(--bg-base); color: var(--text-primary); }
   /* The browser default is a fixed grey; the floor text colour holds 4.5:1 in every theme. */
   ::placeholder { color: var(--text-hint); opacity: 1; }
@@ -149,6 +153,9 @@ ${emitThemesCss()}
   .md-content li { margin: 2px 0; }
   .md-content a { color: var(--accent-text); text-decoration: none; }
   .md-content a:hover { text-decoration: underline; }
+  /* A click opens the image in the lightbox (linked-image.ts). */
+  .md-content img { cursor: zoom-in; }
+  .md-content a img { cursor: pointer; }
   /* An image from an outside site, shown as a link (html-sanitize.ts). */
   .md-content a.md-outside-image::before {
     content: ""; display: inline-block; width: 0.95em; height: 0.95em;
@@ -266,8 +273,9 @@ ${emitThemesCss()}
   .chat-sidebar-row:hover {
     background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   }
-  /* Tasks 5dac6b9b, c921308f. A row's actions (room header: sliders and
-     "+"; agent and member row: sliders and pin): over the row's right end on
+  /* Tasks 5dac6b9b, c921308f, 4bf1571c. A row's actions (room header:
+     sliders and "+"; agent and member row: sliders and pin; Office row: an
+     owner's sliders): over the row's right end on
      hover and on keyboard focus, so they take no room in the row and the
      folded summary keeps one right edge.
      Task 4eea73fc: with no hover (touch screens), the open room in view
@@ -282,21 +290,41 @@ ${emitThemesCss()}
     opacity: 0;
     pointer-events: none;
   }
-  .chat-sidebar-room-row:hover .chat-sidebar-row-actions,
-  .chat-sidebar-agent:hover .chat-sidebar-row-actions,
-  .chat-sidebar-member:hover .chat-sidebar-row-actions,
   .chat-sidebar-row-actions:has(:focus-visible) {
     opacity: 1;
     pointer-events: auto;
+  }
+  /* Task 814f0136: only where a pointer hovers. A touch screen that reveals
+     the actions on a tap (iOS) holds back that tap's click, so a row took
+     two taps to open. */
+  @media (hover: hover) {
+    .chat-sidebar-room-row:hover .chat-sidebar-row-actions,
+    .chat-sidebar-agent:hover .chat-sidebar-row-actions,
+    .chat-sidebar-member:hover .chat-sidebar-row-actions,
+    .chat-sidebar-office:hover .chat-sidebar-row-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
   @media (hover: none) {
     .chat-sidebar-row-actions[data-in-view] {
       opacity: 1;
       pointer-events: auto;
     }
+    /* Task 814f0136: the open agent or member row keeps its actions in
+       view, so its name, topic and badges end before them. */
+    .chat-sidebar-agent:has(> .chat-sidebar-row-actions[data-in-view]) > .chat-sidebar-row,
+    .chat-sidebar-member:has(> .chat-sidebar-row-actions[data-in-view]) > .chat-sidebar-row {
+      padding-right: calc(var(--row-action-size) + 10px) !important;
+    }
+    .chat-sidebar-agent:has(> .chat-sidebar-row-actions[data-in-view] > :nth-child(2)) > .chat-sidebar-row,
+    .chat-sidebar-member:has(> .chat-sidebar-row-actions[data-in-view] > :nth-child(2)) > .chat-sidebar-row {
+      padding-right: calc(2 * var(--row-action-size) + 12px) !important;
+    }
   }
   .chat-sidebar-agent,
   .chat-sidebar-member,
+  .chat-sidebar-office,
   .chat-sidebar-room-row,
   .chat-sidebar-drop-into { position: relative; border-radius: 7px; }
   /* A drag's drop place: a blue line above or below the row, or a ring on
@@ -316,6 +344,11 @@ ${emitThemesCss()}
   [data-drop="before"]::before { top: -1px; }
   [data-drop="after"]::after { bottom: -1px; }
   [data-drop="into"] { box-shadow: 0 0 0 2px var(--accent); }
+  /* --row-action-size: a row action's width and height (44 px in the
+     phone drawer). The one source of it, also for the room a row keeps for
+     its actions (task 814f0136). */
+  :root { --row-action-size: 26px; }
+  .phone-sidebar { --row-action-size: 44px; }
   /* --settings-knob: the sliders icon's knobs (NavIcons SettingsIcon) take
      the button's own background, so they hide the line behind them and show
      no disc. The solid surface keeps the button opaque: an unread badge
@@ -324,6 +357,9 @@ ${emitThemesCss()}
     --settings-knob: color-mix(in srgb, var(--text-primary) 7%, var(--bg-surface-solid));
     display: flex;
     align-items: center;
+    justify-content: center;
+    min-width: var(--row-action-size);
+    min-height: var(--row-action-size);
     padding: 5px;
     border: none;
     border-radius: 6px;
@@ -335,15 +371,17 @@ ${emitThemesCss()}
     --settings-knob: color-mix(in srgb, var(--text-primary) 14%, var(--bg-surface-solid));
     color: var(--text-primary);
   }
-  /* Task c1b3113e. A hovered agent or member row already has the 7%
+  /* Task c1b3113e. A hovered agent, member or Office row already has the 7%
      background, so its buttons take one more step of it to stand out, as
      the room header's do from the bare sidebar. */
   .chat-sidebar-agent .chat-sidebar-row-action,
-  .chat-sidebar-member .chat-sidebar-row-action {
+  .chat-sidebar-member .chat-sidebar-row-action,
+  .chat-sidebar-office .chat-sidebar-row-action {
     --settings-knob: color-mix(in srgb, var(--text-primary) 14%, var(--bg-surface-solid));
   }
   .chat-sidebar-agent .chat-sidebar-row-action:hover,
-  .chat-sidebar-member .chat-sidebar-row-action:hover {
+  .chat-sidebar-member .chat-sidebar-row-action:hover,
+  .chat-sidebar-office .chat-sidebar-row-action:hover {
     --settings-knob: color-mix(in srgb, var(--text-primary) 21%, var(--bg-surface-solid));
   }
   .chat-sidebar-pin[aria-pressed="true"] { color: var(--accent); }
@@ -378,6 +416,54 @@ ${emitThemesCss()}
     background: color-mix(in srgb, var(--accent) 16%, transparent);
   }
 
+  /* The phone's sidebar drawer (task 3cced5be; App.tsx): the sidebar slides
+     in from the left over a dimmed view, at most 85% of the width. Its rows
+     and the room actions are 44 px touch targets, the page rows at the top
+     32 px. */
+  .phone-sidebar { position: fixed; inset: 0; z-index: 800; }
+  .phone-sidebar-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+    animation: phoneSidebarFade 0.2s ease-out;
+  }
+  .phone-sidebar-panel {
+    --chat-sidebar-w: min(320px, 85vw);
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: var(--chat-sidebar-w);
+    box-sizing: border-box;
+    padding-top: ${PHONE_TOP};
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--bg-surface);
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.4);
+    animation: phoneSidebarIn 0.2s ease-out;
+  }
+  @keyframes phoneSidebarIn { from { transform: translateX(-100%); } to { transform: none; } }
+  @keyframes phoneSidebarFade { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    .phone-sidebar-backdrop,
+    .phone-sidebar-panel { animation: none; }
+  }
+  /* The OS user section's status dot (MemberOsUserSection.tsx) pulses while
+     a command runs, not with reduced motion. */
+  .os-user-status-dot[data-pulse] { animation: dotPulse 1.4s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    .os-user-status-dot[data-pulse] { animation: none; }
+  }
+  .phone-sidebar .chat-sidebar-row { min-height: 44px; }
+  /* Task 25c4f64b: the page rows above the room list and the Office row's
+     sliders are 32 px, so the rows take a third of a phone screen, not half. */
+  .phone-sidebar [data-sidebar-block="top"] { --row-action-size: 32px; }
+  .phone-sidebar [data-sidebar-block="top"] .chat-sidebar-row { min-height: 32px; }
+  .phone-sidebar [data-sidebar-collapse] {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
   /* Side panel resizer: invisible 6 px hit target with a 1 px visible line
      drawn via ::after so the line tints on hover/drag without layout reflow. */
   .panel-resizer { background: transparent; }
@@ -402,10 +488,9 @@ ${emitThemesCss()}
     .nav-action-label { display: none; }
   }
 
-  /* Spawn/edit agent forms share one responsive layout. */
-  .edit-agent-dialog-desktop,
+  /* The spawn dialog and the Agent settings page share one form. */
   .spawn-agent-dialog-desktop { width: min(640px, 94vw); }
-  .spawn-engine-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .engine-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .agent-dialog-grid { display: block; }
   .agent-settings-group { margin-bottom: 24px; min-width: 0; }
   .agent-settings-group-title {
@@ -461,14 +546,20 @@ ${emitThemesCss()}
     color: var(--text-secondary);
   }
   @media (min-width: 1000px) {
-    .edit-agent-dialog-desktop,
     .spawn-agent-dialog-desktop { width: min(1040px, 94vw); }
     .agent-settings-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  }
+  /* On the page the fields pair up by the section's own width, which the
+     sidebars beside it take from the window's. */
+  .agent-settings-page-body { container-type: inline-size; }
+  .agent-settings-page-body .agent-settings-fields { grid-template-columns: minmax(0, 1fr); }
+  @container (min-width: 640px) {
+    .agent-settings-page-body .agent-settings-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   }
 
   /* Copy buttons. A button that shows a copy outcome keeps its colors under
      the pointer, which is still on it right after the click. */
-  .copy-btn:not([data-copy-outcome]):hover { color: var(--text-secondary) !important; border-color: var(--border-light) !important; background: var(--bg-hover) !important; }
+  .copy-btn:not([data-copy-outcome]):not(:disabled):hover { color: var(--text-secondary) !important; border-color: var(--border-light) !important; background: var(--bg-hover) !important; }
   .code-copy-btn {
     position: absolute; top: 6px; right: 6px; z-index: 1;
     width: 24px; height: 24px;

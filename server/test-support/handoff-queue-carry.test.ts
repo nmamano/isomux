@@ -159,8 +159,7 @@ function visibleQueue(mgr: Manager, id: string): QueuedMessage[] {
 
 function persistedQueue(id: string): QueuedMessage[] {
   const rec = loadMessageQueuesRaw()[id] as
-    | { queue?: QueuedMessage[] }
-    | undefined;
+    { queue?: QueuedMessage[] } | undefined;
   return rec?.queue ?? [];
 }
 
@@ -496,9 +495,11 @@ describe("conversation changes carry the queue to the next session (df2c820b)", 
     expect(stateOf(mgr, info.id)).toBe("error");
   });
 
-  it("engine switch", async () => {
+  // An engine change in the settings hands off first; its queue goes to
+  // the handed-off conversation after the brief (setting-handoff.test.ts).
+  it("a new conversation on another engine", async () => {
     const { mgr, logs, info, fake, old } = await busyWithTwoQueued();
-    await mgr.editAgent(info.id, { agentType: "codex" });
+    await mgr.newConversation(info.id, "codex");
     const fresh = await freshSession(fake, info.id, old);
     expect(mgr.getAgent(info.id)?.agentType).toBe("codex");
     expectCarriedPrompt(fresh.sent[0].text);
@@ -512,12 +513,15 @@ describe("conversation changes carry the queue to the next session (df2c820b)", 
     await startTurn(mgr, fake, info.id);
     const from = logs.length;
     await mgr.newConversation(info.id);
+    // The conversation ended, and the reset wrote no line at all (task
+    // 1054a5a3: the empty chat offers to resume a past one).
+    expect(mgr.getCurrentSessionId(info.id)).toBeNull();
     expect(
       logs
         .slice(from)
         .filter((e) => e.kind === "system")
         .map((e) => e.content),
-    ).toEqual([en.t("systemEntries.newConversation")]);
+    ).toStrictEqual([]);
   });
 
   // A first conversation that ended, and a second one busy with two queued

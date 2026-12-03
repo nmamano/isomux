@@ -269,3 +269,177 @@ export function moveRoom(
 /** The pinned order after the member drops pin key `id` before (or after)
  *  pin key `targetId`; same rules as moveRoom. */
 export const movePinned = moveRoom;
+
+/**
+ * The shape of the sidebar's list as it was last drawn on this device (task
+ * 4dcad6bf): while the list loads, placeholders of this shape hold its place,
+ * so nothing moves when the real rows arrive. Each block keeps its height `H`
+ * and its rows' kinds and positions (px, `top` from the block's top).
+ */
+export type ChatSidebarShapeItem = {
+  kind: "nav" | "header" | "row" | "divider";
+  top: number;
+  h: number;
+};
+export type ChatSidebarShapeBlock = {
+  H: number;
+  items: ChatSidebarShapeItem[];
+};
+// The sidebar head's parts that wait for the office state (task 73b5c130),
+// as drawn widths in px: the office name (as cut), the working count and the
+// Inbox badge; 0 when not drawn. Widths only: no text.
+export type ChatSidebarShapeHead = {
+  name: number;
+  working: number;
+  inbox: number;
+};
+export type ChatSidebarShape = {
+  // Pinned, Recent, Members, the rooms, Lobby and Tucked rooms. The page
+  // rows above them draw at once (task f66e07e3).
+  lists: ChatSidebarShapeBlock;
+  head: ChatSidebarShapeHead;
+};
+
+/** The most items a stored block may hold: a corrupt cache draws no more. */
+export const CHAT_SIDEBAR_SHAPE_MAX_ITEMS = 500;
+/** The largest px value a stored shape may hold. */
+export const CHAT_SIDEBAR_SHAPE_MAX_PX = 20000;
+
+// Row heights close to the real rows', for a device with no stored shape.
+const SHAPE_PX: Record<ChatSidebarShapeItem["kind"], number> = {
+  nav: 28,
+  header: 26,
+  row: 38,
+  divider: 1,
+};
+
+function shapeBlock(
+  kinds: ChatSidebarShapeItem["kind"][],
+): ChatSidebarShapeBlock {
+  const items: ChatSidebarShapeItem[] = [];
+  let top = 0;
+  for (const kind of kinds) {
+    const h = SHAPE_PX[kind];
+    // The divider's margin: 8px above and below.
+    const margin = kind === "divider" ? 8 : 0;
+    items.push({ kind, top: top + margin, h });
+    top += h + 2 * margin + 1;
+  }
+  return { H: Math.max(0, top - 1), items };
+}
+
+// Pinned, Recent, Members (chat + one member), a room with two agents,
+// Lobby with its receptionist.
+const DEFAULT_KINDS: ChatSidebarShapeItem["kind"][] = [
+  "header",
+  "header",
+  "header",
+  "nav",
+  "row",
+  "header",
+  "row",
+  "row",
+  "header",
+  "row",
+];
+
+/** The shape drawn on a device with no stored one. */
+export const CHAT_SIDEBAR_SHAPE_DEFAULT: ChatSidebarShape = {
+  lists: shapeBlock(DEFAULT_KINDS),
+  head: { name: 90, working: 0, inbox: 0 },
+};
+
+/** How far the first visit's placeholder rows run, in px: past any screen. */
+const FIRST_VISIT_PX = 3000;
+
+/** The lists' placeholders on a first visit (task 73b5c130): the default
+ *  rows, then rooms of two agents until past any screen. The sidebar clips
+ *  them to the space it has. */
+export const CHAT_SIDEBAR_SHAPE_FIRST_VISIT: ChatSidebarShapeBlock = (() => {
+  const kinds = [...DEFAULT_KINDS];
+  let block = shapeBlock(kinds);
+  while (block.H < FIRST_VISIT_PX) {
+    kinds.push("header", "row", "row");
+    block = shapeBlock(kinds);
+  }
+  return block;
+})();
+
+/**
+ * A page row the member's permissions show or hide (task f66e07e3): until
+ * the member's own record arrives, the sidebar draws the ones this device
+ * last drew, so they do not move when it arrives.
+ */
+export type ChatSidebarPage = "apps" | "tasks" | "cronjobs" | "skills";
+
+/** The page rows the member's permissions decide, in sidebar order. */
+export const CHAT_SIDEBAR_PAGES: readonly ChatSidebarPage[] = [
+  "apps",
+  "tasks",
+  "cronjobs",
+  "skills",
+];
+
+/** The stored page rows, unknown ones dropped; null (all draw) when the
+ *  stored value is not an array. */
+export function parseChatSidebarPages(raw: unknown): ChatSidebarPage[] | null {
+  if (!Array.isArray(raw)) return null;
+  return CHAT_SIDEBAR_PAGES.filter((page) => raw.includes(page));
+}
+
+/** A stored shape, or null when it is not a valid, sane ChatSidebarShape.
+ *  A value stored before task f66e07e3 also has `top`, which is ignored;
+ *  one stored before task 73b5c130 has no `head` and takes the default. */
+export function parseChatSidebarShape(raw: unknown): ChatSidebarShape | null {
+  if (!isRecord(raw)) return null;
+  const lists = parseShapeBlock(raw.lists);
+  if (!lists) return null;
+  // A value stored before task 73b5c130 has no head: it takes the default.
+  if (raw.head === undefined)
+    return { lists, head: CHAT_SIDEBAR_SHAPE_DEFAULT.head };
+  const head = raw.head;
+  if (
+    !isRecord(head) ||
+    !isShapePx(head.name) ||
+    !isShapePx(head.working) ||
+    !isShapePx(head.inbox)
+  )
+    return null;
+  return {
+    lists,
+    head: { name: head.name, working: head.working, inbox: head.inbox },
+  };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const isShapePx = (v: unknown): v is number =>
+  typeof v === "number" &&
+  Number.isFinite(v) &&
+  v >= 0 &&
+  v <= CHAT_SIDEBAR_SHAPE_MAX_PX;
+
+const SHAPE_KINDS: ReadonlySet<unknown> = new Set(Object.keys(SHAPE_PX));
+
+function parseShapeBlock(raw: unknown): ChatSidebarShapeBlock | null {
+  if (!isRecord(raw) || !isShapePx(raw.H) || !Array.isArray(raw.items))
+    return null;
+  if (raw.items.length > CHAT_SIDEBAR_SHAPE_MAX_ITEMS) return null;
+  const items: ChatSidebarShapeItem[] = [];
+  for (const item of raw.items as unknown[]) {
+    if (
+      !isRecord(item) ||
+      !SHAPE_KINDS.has(item.kind) ||
+      !isShapePx(item.top) ||
+      !isShapePx(item.h)
+    )
+      return null;
+    items.push({
+      kind: item.kind as ChatSidebarShapeItem["kind"],
+      top: item.top,
+      h: item.h,
+    });
+  }
+  return { H: raw.H, items };
+}

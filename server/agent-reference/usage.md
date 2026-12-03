@@ -2,11 +2,11 @@
 
 `GET /api/agents/:id/context` returns `{available:true,model,totalTokens,maxTokens,percentage,sampledAtMs}` or `{available:false,reason}`. A reading can lag the active turn; describe it as roughly the last completed turn. `no_session` and `not_yet_measured` mean unknown, not empty. Check your own reading before a large task late in a long conversation; when nearly full, wrap up cleanly and tell the member a `/clear` is advisable.
 
-`GET /api/agents/:id/subscription` refreshes provider allowance when a live session exists. Available data includes provider windows, reset times, plan, sample and observation times, age, and fresh/cached state. Agents on one provider account share the latest reading. Cached data can survive a released session and starts empty after server restart. Unavailable reasons include `no_session`, `not_yet_measured`, and `provider_unavailable`; OpenCode reports provider unavailable.
+`GET /api/agents/:id/subscription` refreshes provider allowance when a live session exists. Available data includes provider windows, reset times, plan, sample and observation times, age, and fresh/cached state. Agents on one provider account share the latest reading. A window that limits one model has a `modelFamily`; `primaryIndex`, the headline window, is the most-used window that applies to the agent's own `modelFamily`. Cached data can survive a released session and starts empty after server restart. Unavailable reasons include `no_session`, `not_yet_measured`, and `provider_unavailable`; OpenCode reports provider unavailable.
 
-Every reply also carries `signIn`: `individual` when the agent runs on its member's own sign-in or key, `office` when it runs on the office's. With no live session, it is the sign-in the next turn starts on. When the fallback moves you to or from the office sign-in, your next turn tells you.
+Every reply also carries `signIn`: `individual` when the agent runs on its member's own sign-in or key, `office` when it runs on the office's. With no live session, it is the sign-in the next turn starts on. When your conversation moves to or from the office sign-in, your next turn tells you.
 
-When a usage limit stops your turn, Isomux sends you a message after the limit resets, unless `limitResume` is off in your settings.
+When a usage limit stops your turn, Isomux sends you a message after the limit resets, unless an owner turned off `limitResume` in the office settings.
 
 Room access controls which agent ids the caller may inspect.
 

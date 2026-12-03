@@ -41,12 +41,7 @@ import {
 } from "./ExpandableTextarea.tsx";
 
 type SortField =
-  | "status"
-  | "priority"
-  | "title"
-  | "assignee"
-  | "createdBy"
-  | "createdAt";
+  "status" | "priority" | "title" | "assignee" | "createdBy" | "createdAt";
 type SortDir = "asc" | "desc";
 
 // A deferred action to run once the currently-open panel finishes closing
@@ -69,6 +64,8 @@ import type { MessageKey, Translator } from "../../shared/i18n/translate.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import { useCan } from "../hooks/useCan.ts";
 import { groupAgentsByRoom } from "../agent-groups.ts";
+import { PHONE_TOP } from "../safe-area.ts";
+import { PageCloseButton } from "../page-close.tsx";
 
 const STATUS_ORDER: Record<TaskStatus, number> = {
   in_progress: 0,
@@ -450,7 +447,7 @@ function TaskDetailPanel({
           justifyContent: "space-between",
           alignItems: "center",
           padding: fullScreen
-            ? "max(14px, env(safe-area-inset-top, 0px)) 20px 12px"
+            ? `max(14px, ${PHONE_TOP}) 20px 12px`
             : "20px 24px 12px",
           borderBottom: "1px solid var(--border-subtle)",
           flexShrink: 0,
@@ -479,9 +476,10 @@ function TaskDetailPanel({
               display: "inline-flex",
               alignItems: "center",
               gap: 6,
-              background: "none",
+              background: secondaryFill,
               border: "none",
-              padding: 0,
+              borderRadius: 5,
+              padding: "2px 6px",
               cursor: "pointer",
               fontSize: 13,
               fontWeight: 600,
@@ -1372,9 +1370,7 @@ export function TaskView({
           alignItems: isMobile ? "stretch" : "center",
           justifyContent: "space-between",
           padding: isMobile ? "4px 12px 6px" : "0 20px",
-          paddingTop: isMobile
-            ? "max(4px, env(safe-area-inset-top, 0px))"
-            : undefined,
+          paddingTop: isMobile ? PHONE_TOP : undefined,
           gap: isMobile ? 6 : 0,
           minHeight: 44,
           background: "var(--bg-hud)",
@@ -1400,20 +1396,7 @@ export function TaskView({
               minWidth: 0,
             }}
           >
-            <button
-              onClick={onClose}
-              data-page-close=""
-              style={{
-                background: "none",
-                border: "none",
-                color: "var(--text-muted)",
-                fontSize: 18,
-                cursor: "pointer",
-                padding: "2px 8px",
-              }}
-            >
-              &larr;
-            </button>
+            <PageCloseButton onClick={onClose} data-page-close="" />
             <span
               style={{
                 fontSize: 15,
@@ -1998,8 +1981,8 @@ export function TaskView({
   );
 }
 
-// The mark of a task an agent below Standard filed (data-limited-task): its
-// text can come from strangers.
+// The mark of a task with text from a sender with limited access
+// (data-limited-task, writesAsData): agents read its text as data.
 export function LimitedTaskChip({ task }: { task: Pick<TaskItem, "limited"> }) {
   const { t } = useI18n();
   if (!task.limited) return null;

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadavg, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { getBackend } from "../index.ts";
 import type { CreateSessionOptions, NormalizedEvent } from "../types.ts";
 import {
@@ -29,7 +29,9 @@ import {
   type Frame,
 } from "./fake-opencode-v2.ts";
 import {
+  livePhase,
   openCodeLiveConfig,
+  OPENCODE_LIVE_MODELS_CATALOG,
   openCodeLiveLaunchEnv,
   openCodeMockProvider,
 } from "../../test-support/opencode-live-config.ts";
@@ -43,24 +45,6 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose();
 });
 
-async function livePhase<T>(
-  phase: string,
-  action: () => Promise<T>,
-): Promise<T> {
-  const started = performance.now();
-  try {
-    return await action();
-  } finally {
-    console.info(
-      "OpenCode live timing",
-      JSON.stringify({
-        phase,
-        ms: Math.round(performance.now() - started),
-        load: loadavg(),
-      }),
-    );
-  }
-}
 const liveCleanup: Array<() => Promise<void> | void> = [];
 const liveProviderTargets = new Map<string, string>();
 let liveServer: Promise<OpenCodeSupervisor> | undefined;
@@ -97,6 +81,7 @@ function liveSupervisor(): Promise<OpenCodeSupervisor> {
       serverCwd: root,
       idleShutdownMs: 100,
       launchEnv: openCodeLiveLaunchEnv(join(root, "profile")),
+      modelsCatalog: OPENCODE_LIVE_MODELS_CATALOG,
       config: openCodeLiveConfig("gate/gate-model", {
         gate: provider("reply"),
         tools: provider("tools"),
@@ -725,6 +710,34 @@ describe("OpenCode pinned transport", () => {
     expect(listed).toBe(refusal);
   });
 
+  // Task eecaaedc: a session with no model set gets its own refusal, not the
+  // one for a malformed model id: a path that starts a session without the
+  // office's default fill must tell the member to pick a model.
+  it("refuses a session with no model with its own error, not the malformed-model one", () => {
+    const backend = createOpenCodeBackend();
+    const thrown = (run: () => unknown): string => {
+      try {
+        run();
+      } catch (error) {
+        return (error as Error).message;
+      }
+      throw new Error("expected a throw");
+    };
+    const malformed = thrown(() =>
+      backend.createSession({ ...opts, modelFamily: "no-slash" }),
+    );
+    for (const start of [
+      () => backend.createSession({ ...opts, modelFamily: "" }),
+      () => backend.resumeSession("stored", { ...opts, modelFamily: "" }),
+    ]) {
+      const unset = thrown(start);
+      expect(unset).not.toBe(malformed);
+      expect(unset).not.toBe(
+        "OpenCode session environment identity is required.",
+      );
+    }
+  });
+
   // R7: the 2.1.4 prompt carries no agent, model or system prompt. Each
   // session runs its turn with its own model, instructions and the agent of
   // its current permission mode, also when it was created in another mode.
@@ -934,6 +947,9 @@ describe("OpenCode pinned transport", () => {
       // 2.1.4 model rows name the provider by its id.
       label: "gate - Gate model",
       isFree: true,
+      // Task ef863241: the gate provider is set up in OpenCode config, and
+      // the real server says so (GET /api/provider activation "enabled").
+      providerFromConfig: true,
     });
     expect(gateModel?.supportedEfforts).toContainEqual({ level: "low" });
     expect(gateModel?.supportedEfforts).toContainEqual({ level: "high" });
@@ -946,6 +962,12 @@ describe("OpenCode pinned transport", () => {
     expect(discovered.some((model) => model.id.startsWith("offline/"))).toBe(
       false,
     );
+    // Task 51aa8b13: the server read the supervisor's empty models catalog,
+    // so only the config's providers list models. With the models.dev
+    // catalog, its providers that need no key (OpenCode's own) list too.
+    expect(
+      [...new Set(discovered.map((model) => model.id.split("/")[0]))].sort(),
+    ).toStrictEqual(["gate", "tools"]);
     expect(JSON.stringify(discovered)).not.toContain("test-only");
     const skippedMarker = "SYNTHETIC_RETIRED_TOPIC_MARKER";
     const beforeSkipped = providerRequests.length;

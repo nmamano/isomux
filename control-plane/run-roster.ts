@@ -29,6 +29,7 @@ import type { CreateCoordinator } from "./create-coordinator.ts";
 import { rebootHandler } from "./reboot.ts";
 import {
   paymentNoticeHandler,
+  paymentReminderHandler,
   type PaymentNoticeDeps,
 } from "./payment-notice.ts";
 import { powerOnHandler } from "./resume.ts";
@@ -116,8 +117,8 @@ export function tickerHandlerRoster(args: {
   report: (line: string) => void;
   stripe?: { client: StripeClient; reader: StripeObjectReader } | null;
   /** The mail sender, only when the provisioner holds the Resend key. Without
-   * it a payment_notice surfaces through the no-handler path, and the payment
-   * deletion stays held. */
+   * it a payment_notice or payment_reminder surfaces through the no-handler
+   * path; the payment deletion stays held for the notice, not the reminder. */
   mail?: { send: PaymentNoticeDeps["send"] } | null;
 }): Handler[] {
   const { box, provider, report } = args;
@@ -155,7 +156,10 @@ export function tickerHandlerRoster(args: {
     removeDnsHandler({ report, officeDns: box.officeDns }),
     ...(args.stripe ? [checkoutExpiryHandler(args.stripe)] : []),
     ...(args.mail
-      ? [paymentNoticeHandler({ send: args.mail.send, report })]
+      ? [
+          paymentNoticeHandler({ send: args.mail.send, report }),
+          paymentReminderHandler({ send: args.mail.send, report }),
+        ]
       : []),
   ];
 }

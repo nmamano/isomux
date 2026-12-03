@@ -9,9 +9,9 @@
 // still reach the agent's room; anyone else gets the same 404 as an unknown
 // id. An office owner also reads and answers other members' open asks
 // (askShownToOwnerAsOther). A secret request is answered on its own routes
-// (secret-requests.ts), never with a reply, a dismiss or a filed task.
+// (secret-requests.ts), never with a reply, a dismiss or a postpone.
 //
-// A reply, a dismiss or a filed task is a member message to the agent through
+// A reply, a dismiss or a postpone is a member message to the agent through
 // the path a typed message takes, so it wakes or resumes the agent the same
 // way and is refused only where a typed message would be. The ask closes after
 // the message is accepted; a refused message leaves it open.
@@ -33,7 +33,10 @@ import {
   askRunReply,
   type AskRunResult,
 } from "../../ask-command-runner.ts";
-import { isRunnableCommand } from "../../../shared/runnable-command.ts";
+import {
+  isRunnableCommand,
+  runSucceeded,
+} from "../../../shared/runnable-command.ts";
 import {
   ASK_HISTORY_LIMIT_DEFAULT,
   ASK_HISTORY_LIMIT_MAX,
@@ -54,11 +57,13 @@ import { randomUUID } from "crypto";
 import { basename, extname } from "path";
 import { downloadHeader, mimeTypeForFilename } from "../../mime-types.ts";
 import { actsForAgent, type Identity } from "../../identity/index.ts";
-import { packSenderOf } from "../../identity/agent-fit.ts";
+import { RUN_NOT_YOURS } from "../../identity/member-reach.ts";
 import {
   ASK_DISMISSED_TEXT,
-  ASK_FILED_TEXT,
+  ASK_POSTPONED_TEXT,
   ASK_SIMPLIFY_TEXT,
+  ASK_TAGS,
+  automateOffered,
   ASK_SIMPLIFY_UNDO_TEXT,
   isValidPriority,
   type AskCloseInput,
@@ -68,7 +73,6 @@ import {
   type AskEvent,
   type AskReadFile,
   type AskStep,
-  type TaskItem,
   type TaskPriority,
 } from "../../../shared/types.ts";
 import {
@@ -91,7 +95,6 @@ import {
   askAgentWire,
   askAgentId,
   askMemberWire,
-  askTaskFields,
   askAudienceFor,
   askMemberIds,
   askRoomAudience,
@@ -103,6 +106,7 @@ import {
   ASK_AFFORDANCES_MAX,
   ASK_MAX_OPEN_PER_AGENT,
   ASK_PAGES_MAX_OPEN_PER_SOURCE,
+  ASK_PROMPT_MAX,
   type AskAffordanceEdit,
   type AskAffordances,
   checkOptions,
@@ -110,6 +114,7 @@ import {
   checkPromptField,
   type AskAudienceDeps,
   type AskStore,
+  ringsNobody,
 } from "../../asks.ts";
 import {
   AGENT_LINK_PREFIX,
@@ -125,6 +130,9 @@ export interface AsksDeps {
   // 43a28eed): from sudo's password check to the run's end. The agent's
   // withdraw of a sudo request waits for it.
   sudoRunInProgress?(agentId: string): boolean;
+  // The agent withdrew a secret request (task 65bfe3a8): its pass-on cards
+  // close with it.
+  onSecretWithdrawn?(entry: AskEntry): void;
   // An ask an agent opened to a member is the agent writing first: a member
   // with a permission pack may then reply to it (agentManager.recordMemberHeardFrom).
   recordMemberHeardFrom?(userId: string, agentId: string): void;
@@ -159,8 +167,9 @@ export interface AsksDeps {
   // Whether the caller can read the agent's logs (logSearchAccess): the reach
   // of asks.get, a read of any agent's ask by its id.
   canReadAgentLogs(identity: Identity, agentId: string): boolean;
-  // Step asks (task c71cb60f): the check of a create's `step`.
-  steps: Pick<StepAsks, "check">;
+  // Step asks (task c71cb60f): the check of a create's or an edit's `step`,
+  // and whether an open ask's step is done.
+  steps: Pick<StepAsks, "check" | "isStepDone">;
   // The action of a step the member runs from the card (task e3d1bc63): the
   // step's route now (or why it cannot run: its target is gone), null for a
   // step with a link, and its in-process run through the executor as the
@@ -186,12 +195,14 @@ export interface AsksDeps {
   commandRuns?: {
     // Why the caller may not run the agent's commands now, or null:
     // terminal_forbidden where the terminal panel would refuse the caller
-    // (a member pack, an agent the caller cannot see), agent_limited for an
+    // (a member pack, an agent the caller cannot see), member_reach for a
+    // member with their own OS user on an agent that is not theirs
+    // (server/identity/member-reach.ts), agent_limited for an
     // agent below Standard access.
     refusal(
       identity: Identity,
       agentId: string,
-    ): "terminal_forbidden" | "agent_limited" | null;
+    ): "terminal_forbidden" | "member_reach" | "agent_limited" | null;
     // Starts the command in the agent's terminal environment; rejects when
     // it cannot start.
     start(
@@ -211,13 +222,30 @@ export interface AsksDeps {
   // cwd, and the copy of a read file. Null when the agent is gone.
   affordances: {
     checkCommand(raw: string): CommandCheck;
-    probeEditFile(agentId: string, rawPath: string): EditFileCheck | null;
+    probeEditFile(
+      agentId: string,
+      rawPath: string,
+    ): Promise<EditFileCheck | null>;
     probeReadFile(
       agentId: string,
       rawPath: string,
       opts?: { capped?: boolean },
-    ): ReadFileCheck | null;
-    copyReadFile(agentId: string, absPath: string): AskReadFileCopy | null;
+    ): Promise<ReadFileCheck | null>;
+    copyReadFile(
+      agentId: string,
+      absPath: string,
+    ): Promise<AskReadFileCopy | null>;
+    // A file the ask references in place, served as the host of the
+    // agent's manager reads it: the office's file response for an office
+    // agent, the runner's stream for an isolated member's. Null when the
+    // agent is gone.
+    serveInPlace(
+      agentId: string,
+      path: string,
+      contentType: string,
+      headers: Record<string, string>,
+      req: Request,
+    ): Promise<HandlerResult | null>;
   };
   // A file in the agent's files dir (an ask's copy), or null when it is
   // gone. getFilePath owns path traversal.
@@ -225,9 +253,8 @@ export interface AsksDeps {
   // The served file's headers, as agents.getFile sends them.
   contentTypeFor(filename: string): string;
   untrustedFileHeaders(): Record<string, string>;
-  // Deliver the member's message to the agent, carrying the ask (and the
-  // task it was filed as). Resolves at the acceptance decision, as a typed
-  // member message does.
+  // Deliver the member's message to the agent, carrying the ask. Resolves
+  // at the acceptance decision, as a typed member message does.
   deliver(
     identity: Identity,
     entry: AskEntry,
@@ -238,34 +265,21 @@ export interface AsksDeps {
       simplify?: boolean;
       // The member withdrew a simplify request: the ask stays open.
       simplifyUndone?: boolean;
-      taskId?: string;
+      // The member put the ask off (task 1466ea8b): it closes.
+      postponed?: boolean;
       device: string | undefined;
+      // "... and automate" (task 33891b5b): the member's words for the rule.
+      automate?: string;
+      // The rule stage (task 1b4dfa91): a rewrite request for a change of
+      // this proposed line, or a dismiss that does not want the rule.
+      ruleChange?: string;
+      ruleDeclined?: boolean;
     },
   ): Promise<UserSendAcceptance>;
-  // The agent's display name, for the filed task's description.
-  agentName(agentId: string): string | null;
   // Messaging reply drafts (WhatsApp, task d03a61d8; Discord, task
   // 7fd44c30): only the route's member, signed in, answers one, and a Send
   // answer sends it before the agent is told. Absent in leaf tests.
   messaging?: Pick<MessagingAppReplies, "answer">;
-  // File a task on the board, and take it back when the agent refuses the
-  // message that names it.
-  createTask(input: {
-    title: string;
-    description: string;
-    createdBy: string;
-    username: string | undefined;
-    roomId: string;
-    priority?: TaskPriority;
-    // An answer from a sender with a pack: the task text is data.
-    limited?: true;
-  }): TaskItem;
-  deleteTask(id: string): boolean;
-  // Who the caller is on the board, as tasks.create records it.
-  attributionFor(identity: Identity): {
-    createdBy: string;
-    username: string | undefined;
-  };
 }
 
 type HandlerResult = Awaited<ReturnType<RouteHandler>>;
@@ -370,11 +384,31 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   const byName = (userId: string | undefined) =>
     userId === undefined ? null : deps.memberName(userId);
   const eventWire = (event: AskEvent): AskEventWire =>
-    event.kind === "simplify_requested" ||
-    event.kind === "simplify_withdrawn" ||
-    event.kind === "acked"
-      ? { kind: event.kind, at: event.at, by: byName(event.byUserId) }
-      : event;
+    event.kind === "answered"
+      ? {
+          kind: event.kind,
+          at: event.at,
+          by: byName(event.byUserId),
+          outcome: event.outcome,
+          ...(event.answer !== undefined ? { answer: event.answer } : {}),
+          automate: event.automate,
+        }
+      : event.kind === "simplify_requested" ||
+          event.kind === "simplify_withdrawn" ||
+          event.kind === "acked"
+        ? {
+            kind: event.kind,
+            at: event.at,
+            by: byName(event.byUserId),
+            ...(event.kind === "simplify_requested" && event.text !== undefined
+              ? { text: event.text }
+              : {}),
+            ...(event.kind === "simplify_requested" &&
+            event.automate !== undefined
+              ? { automate: event.automate }
+              : {}),
+          }
+        : event;
   // A closed ask: who answered is named as they are now, null when gone.
   const closedWire = ({
     entry,
@@ -401,6 +435,10 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     canSeeRoom: (userId, roomId) => deps.memberCanSeeRoom(userId, roomId),
     roomHidden: (userId, roomId) => deps.memberRoomHidden(userId, roomId),
     roomMemberIds: (roomId) => deps.roomMemberIds(roomId),
+    agentManagerId: (agentId) => {
+      const agent = deps.agent(agentId);
+      return agent ? agent.managerUserId : undefined;
+    },
   };
   const audienceFor = (identity: Identity) =>
     askAudienceFor(audience, identity);
@@ -441,24 +479,65 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   // A read file the ask references in place, probed again: it can be gone or
   // replaced since the ask was made. Served as agents.getFile serves a copy.
   // Null when the probe refuses it.
-  const serveReference = (
+  const serveReference = async (
     entry: AskEntry,
     ref: AskReadFile,
     query: URLSearchParams,
-  ): HandlerResult | null => {
+    req: Request,
+  ): Promise<HandlerResult | null> => {
     if (ref.path === undefined) return null;
-    const probe = deps.affordances.probeReadFile(entry.agentId, ref.path, {
-      capped: false,
-    });
+    const probe = await deps.affordances.probeReadFile(
+      entry.agentId,
+      ref.path,
+      { capped: false },
+    );
     if (!probe?.ok) return null;
-    return file(probe.path, deps.contentTypeFor(ref.filename), {
-      ...deps.untrustedFileHeaders(),
-      ...downloadHeader(query, ref.filename),
-    });
+    return deps.affordances.serveInPlace(
+      entry.agentId,
+      probe.path,
+      deps.contentTypeFor(ref.filename),
+      {
+        ...deps.untrustedFileHeaders(),
+        ...downloadHeader(query, ref.filename),
+      },
+      req,
+    );
+  };
+
+  // The member's automate words, for the message and the record, when sent.
+  const automateOf = (automate: string | undefined) =>
+    automate !== undefined ? { automate } : {};
+
+  // "... and automate" in the same ask (task 1b4dfa91). At the rule stage
+  // the member has answered and only the rule is open.
+  const atRuleStage = (entry: AskEntry) =>
+    entry.automateRequest?.answer !== undefined;
+  const answered = () =>
+    fail(409, "answered", "This ask is answered; only its rule is open.");
+  // The words an answer goes with: sent now, or kept from a "Rewrite and
+  // automate" that waited for this answer.
+  const automateFor = (entry: AskEntry, sent: string | undefined) =>
+    sent ?? entry.automateRequest?.words;
+  // After the agent has the answer: the ask stays open for its rule. A
+  // failed write is logged, as in close: a retry would send it twice.
+  const keepForRule = (
+    entry: AskEntry,
+    identity: Identity,
+    words: string,
+    answer?: { outcome: "replied" | "dismissed" | "postponed"; text?: string },
+  ) => {
+    try {
+      store.markAutomate(entry.id, identity.userId ?? undefined, words, answer);
+    } catch (err) {
+      console.error(
+        `[asks] ${entry.id} was answered but its rule could not be kept:`,
+        err,
+      );
+    }
   };
 
   // Who answered and their words, for the closed ask's record. A bare
-  // dismiss or filed task has no words.
+  // dismiss or postpone has no words.
   const answeredBy = (identity: Identity, text: string | undefined) => ({
     ...(identity.userId ? { byUserId: identity.userId } : {}),
     ...(text !== undefined ? { answer: text } : {}),
@@ -576,12 +655,13 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   // The chat's checks on every sent item, then the copies of the read
   // files and the references: a refusal before the copies leaves the files
   // dir as it was. A sent empty list becomes null (remove).
-  function resolveAffordances(
+  async function resolveAffordances(
     agentId: string,
     lists: { [K in keyof AskAffordances]?: string[] },
-  ):
+  ): Promise<
     | { ok: true; affordances: AskAffordanceEdit }
-    | { ok: false; result: HandlerResult } {
+    | { ok: false; result: HandlerResult }
+  > {
     const gone = {
       ok: false as const,
       result: fail(404, "not_found", "No such agent."),
@@ -599,7 +679,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     }
     const editFiles = [];
     for (const raw of lists.editFiles ?? []) {
-      const probe = deps.affordances.probeEditFile(agentId, raw);
+      const probe = await deps.affordances.probeEditFile(agentId, raw);
       if (!probe) return gone;
       if (!probe.ok)
         return { ok: false, result: pathRefused(probe, "invalid_edit_file") };
@@ -607,7 +687,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     }
     const readPaths: { path: string; size: number }[] = [];
     for (const raw of lists.readFiles ?? []) {
-      const probe = deps.affordances.probeReadFile(agentId, raw, {
+      const probe = await deps.affordances.probeReadFile(agentId, raw, {
         capped: false,
       });
       if (!probe) return gone;
@@ -637,7 +717,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         });
         continue;
       }
-      const copied = deps.affordances.copyReadFile(agentId, path);
+      const copied = await deps.affordances.copyReadFile(agentId, path);
       if (!copied) return gone;
       if (!copied.ok)
         return {
@@ -661,18 +741,111 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     return { ok: true, affordances: out };
   }
 
+  // The tag the agent recommends and its text (task 1466ea8b), as sent. On
+  // a create, absent is none; on an edit, absent keeps and "" removes (the
+  // tag's "" removes its text too). The text needs a tag; on an edit the
+  // caller checks the kept one.
+  const tagWithOption =
+    "recommendedTag and recommended are two picks; send one";
+  const textWithoutTag = "recommendedText goes with a recommendedTag";
+  const tagRefused = "this ask takes no recommendedTag";
+  const checkTagFields = (
+    body: Record<string, unknown>,
+    mode: "create" | "edit",
+  ):
+    | {
+        ok: true;
+        recommendedTag?: string | null;
+        recommendedText?: string | null;
+      }
+    | { ok: false; message: string } => {
+    const { recommendedTag: tag, recommendedText: text } = body;
+    let recommendedTag: string | null | undefined;
+    if (tag !== undefined) {
+      if (mode === "edit" && tag === "") recommendedTag = null;
+      else if (
+        typeof tag !== "string" ||
+        !(ASK_TAGS as readonly string[]).includes(tag)
+      )
+        return {
+          ok: false,
+          message: `recommendedTag must be one of: ${ASK_TAGS.join(", ")}`,
+        };
+      else recommendedTag = tag;
+    }
+    let recommendedText: string | null | undefined;
+    if (text !== undefined) {
+      if (typeof text !== "string")
+        return { ok: false, message: "recommendedText must be a string" };
+      if (text.length > ASK_PROMPT_MAX)
+        return {
+          ok: false,
+          message: `recommendedText must be at most ${ASK_PROMPT_MAX} characters`,
+        };
+      recommendedText = mode === "edit" && text === "" ? null : text;
+      if (mode === "create" && recommendedTag === undefined)
+        return { ok: false, message: textWithoutTag };
+    }
+    return { ok: true, recommendedTag, recommendedText };
+  };
+
+  // The automate rule's prefill (task 33891b5b), as sent: absent keeps (none
+  // on a create), "" removes on an edit. Only on an ask the agent could
+  // decide alone next time (automateOffered). Every refusal is 422
+  // invalid_automate, as the tag's are 422.
+  const invalidAutomate = (message: string) =>
+    fail(422, "invalid_automate", message);
+  const checkAutomateText = (
+    body: Record<string, unknown>,
+    mode: "create" | "edit",
+    offered: boolean,
+  ):
+    | { ok: true; automateText?: string | null }
+    | { ok: false; result: HandlerResult } => {
+    const text = body.automateText;
+    if (text === undefined) return { ok: true };
+    if (typeof text !== "string")
+      return {
+        ok: false,
+        result: invalidAutomate("automateText must be a string"),
+      };
+    if (text.length > ASK_PROMPT_MAX)
+      return {
+        ok: false,
+        result: invalidAutomate(
+          `automateText must be at most ${ASK_PROMPT_MAX} characters`,
+        ),
+      };
+    if (mode === "edit" && text === "") return { ok: true, automateText: null };
+    if (!offered)
+      return {
+        ok: false,
+        result: invalidAutomate(
+          "this ask takes no automateText: the agent cannot decide asks like it alone",
+        ),
+      };
+    return { ok: true, automateText: text === "" ? undefined : text };
+  };
+
   // The checks every answer shares: the body's device and text, the open
   // ask the caller may answer, not a secret request, not already being
-  // answered. A reply needs text; a dismiss or a filed task may carry the
-  // member's note, and a blank one counts as none; a simplify request takes
-  // none.
+  // answered. A reply needs text; a dismiss or a postpone may
+  // carry the member's note, and a blank one counts as none; a rewrite
+  // request may carry what to change, as a note but bounded; a bare simplify
+  // request takes none.
   const answerable = (
     ctx: Parameters<RouteHandler>[0],
-    textRule: "required" | "note" | "none",
+    textRule: "required" | "note" | "rewrite" | "none",
     // A dismiss: the one answer an ask with no agent takes.
     dismiss = false,
   ):
-    | { ok: true; entry: AskEntry; text?: string; device?: string }
+    | {
+        ok: true;
+        entry: AskEntry;
+        text?: string;
+        device?: string;
+        automate?: string;
+      }
     | { ok: false; result: HandlerResult } => {
     const refuse = (result: HandlerResult) => ({ ok: false as const, result });
     const body = (ctx.body ?? {}) as Record<string, unknown>;
@@ -697,10 +870,60 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     } else if (body.text !== undefined) {
       if (typeof body.text !== "string")
         return refuse(fail(400, "invalid_text", "text must be a string"));
+      if (textRule === "rewrite" && body.text.length > ASK_PROMPT_MAX)
+        return refuse(
+          fail(
+            400,
+            "invalid_text",
+            `text must be at most ${ASK_PROMPT_MAX} characters`,
+          ),
+        );
       if (body.text.trim().length > 0) text = body.text;
     }
+    // "... and automate" (task 33891b5b): the member's words for the rule,
+    // "" for the agent to propose it.
+    const automate = body.automate;
+    if (
+      automate !== undefined &&
+      (typeof automate !== "string" || automate.length > ASK_PROMPT_MAX)
+    )
+      return refuse(
+        fail(
+          400,
+          "invalid_automate",
+          `automate must be a string of at most ${ASK_PROMPT_MAX} characters`,
+        ),
+      );
+    // A bare simplify request and its withdrawal answer nothing to automate.
+    if (textRule === "none" && automate !== undefined)
+      return refuse(
+        fail(400, "invalid_automate", "simplify takes no automate"),
+      );
     const entry = readableBy(ctx.identity, ctx.params.askId);
     if (!entry) return refuse(closedOrNotFound(ctx.identity, ctx.params.askId));
+    // Before any other refusal of the ask, so every route answers it alike.
+    // A draft the caller may not answer stays a 404 below.
+    if (
+      automate !== undefined &&
+      !automateOffered(entry) &&
+      !(entry.messaging && !draftAnswerer(ctx.identity, entry))
+    )
+      return refuse(
+        fail(
+          409,
+          "automate_not_offered",
+          "The agent cannot decide asks like this one alone: answer without automate.",
+        ),
+      );
+    // The rule stage (task 1b4dfa91) asks for no second rule.
+    if (automate !== undefined && atRuleStage(entry))
+      return refuse(
+        fail(
+          409,
+          "automate_not_offered",
+          "This ask is answered; only its rule is open.",
+        ),
+      );
     // A secret request is answered with its masked form only: a reply would
     // carry what the member typed into the chat and to the agent.
     if (entry.secret)
@@ -716,14 +939,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     // A reply draft to a messaging contact (task d03a61d8): only the row's
     // member, from the office, answers it. No agent, owner, app, schedule or API token
     // can make the tap that sends a message from the member's phone.
-    if (
-      entry.messaging &&
-      !(
-        ctx.identity.scope === "user" &&
-        ctx.identity.userId !== null &&
-        ctx.identity.userId === entry.memberUserId
-      )
-    )
+    if (entry.messaging && !draftAnswerer(ctx.identity, entry))
       return refuse(notFound());
     // An ask with no agent (task 74e8fc07): nobody reads an answer.
     if (askAgentId(entry) === null && !dismiss)
@@ -738,8 +954,20 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       return refuse(
         fail(409, "ask_busy", "An answer to this ask is being sent."),
       );
-    return { ok: true, entry, text, device: body.device };
+    return {
+      ok: true,
+      entry,
+      text,
+      device: body.device,
+      ...(typeof automate === "string" ? { automate } : {}),
+    };
   };
+  // Whether the caller answers a messaging draft: the row's member, signed
+  // in.
+  const draftAnswerer = (identity: Identity, entry: AskEntry) =>
+    identity.scope === "user" &&
+    identity.userId !== null &&
+    identity.userId === entry.memberUserId;
 
   // Close an answered ask. The agent has the message; a retry would send it
   // twice, so a failed write is logged and the entry stays open until the
@@ -820,77 +1048,37 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         }
       }
       const text = checked.text ?? ASK_DISMISSED_TEXT;
+      // The rule stage (task 1b4dfa91): a dismiss does not want the rule and
+      // closes the ask; a reply is refused.
+      const ruleStage = atRuleStage(entry);
+      if (ruleStage && !dismissed) return answered();
+      const words = ruleStage
+        ? undefined
+        : automateFor(entry, checked.automate);
       delivering.add(entry.id);
       try {
         const result = await deps.deliver(ctx.identity, entry, text, {
           dismissed,
           device,
+          ...automateOf(words),
+          ...(ruleStage ? { ruleDeclined: true } : {}),
         });
         if (!result.ok) return fail(result.status, result.code, result.message);
-        close(entry, {
-          outcome: dismissed ? "dismissed" : "replied",
-          ...answeredBy(ctx.identity, checked.text),
-        });
+        if (words !== undefined)
+          keepForRule(entry, ctx.identity, words, {
+            outcome: dismissed ? "dismissed" : "replied",
+            ...(checked.text !== undefined ? { text: checked.text } : {}),
+          });
+        else
+          close(entry, {
+            outcome: dismissed ? "dismissed" : "replied",
+            ...answeredBy(ctx.identity, checked.text),
+          });
         return noContent();
       } finally {
         delivering.delete(entry.id);
       }
     };
-
-  // File the ask as a task in the agent's room, then tell the agent the task
-  // id in place of an answer. The task goes first so the message can name
-  // it; a refused or failed message takes it back and leaves the ask open,
-  // so a retry files one task, not two.
-  const fileTask: RouteHandler = async (ctx) => {
-    const checked = answerable(ctx, "note");
-    if (!checked.ok) return checked.result;
-    const { entry, text: note, device } = checked;
-    if (entry.messaging) return messagingDraft();
-    const agent = deps.agent(entry.agentId);
-    if (!agent) return notFound();
-    const { title, description } = askTaskFields(
-      entry,
-      deps.agentName(entry.agentId) ?? entry.agentId,
-      note,
-    );
-    const { createdBy, username } = deps.attributionFor(ctx.identity);
-    delivering.add(entry.id);
-    try {
-      const task = deps.createTask({
-        title,
-        description,
-        createdBy,
-        username,
-        roomId: agent.roomId,
-        ...(entry.priority ? { priority: entry.priority } : {}),
-        ...(packSenderOf(ctx.identity) ? { limited: true as const } : {}),
-      });
-      let result: UserSendAcceptance;
-      try {
-        result = await deps.deliver(
-          ctx.identity,
-          entry,
-          note ?? ASK_FILED_TEXT,
-          { dismissed: false, taskId: task.id, device },
-        );
-      } catch (err) {
-        deps.deleteTask(task.id);
-        throw err;
-      }
-      if (!result.ok) {
-        deps.deleteTask(task.id);
-        return fail(result.status, result.code, result.message);
-      }
-      close(entry, {
-        outcome: "filed",
-        taskId: task.id,
-        ...answeredBy(ctx.identity, note),
-      });
-      return created(task);
-    } finally {
-      delivering.delete(entry.id);
-    }
-  };
 
   // Ack a paged ask (task 74e8fc07): its alarm stops for every member it is
   // for, and it stays open. Whoever may answer it may ack it.
@@ -899,7 +1087,8 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const entry = readableBy(ctx.identity, ctx.params.askId);
     if (!entry || !userId)
       return closedOrNotFound(ctx.identity, ctx.params.askId);
-    if (!entry.page) return fail(409, "not_paged", "This ask is not paged.");
+    if (!entry.page || ringsNobody(entry))
+      return fail(409, "not_paged", "This ask is not paged.");
     const acked = store.ack(entry.id, userId);
     if (!acked) return closedOrNotFound(ctx.identity, ctx.params.askId);
     return ok(
@@ -911,15 +1100,29 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     );
   };
 
-  // Ask the agent to rewrite the ask in plain words; the ask stays open and
-  // is marked once the agent has the message, so the card shows the rewrite
-  // is coming. A refused message leaves it unmarked. One request at a time:
-  // the agent's edit of the prompt clears the mark.
-  const simplify: RouteHandler = async (ctx) => {
-    const checked = answerable(ctx, "none");
+  // Ask the agent to rewrite the ask: as the member's words say (rewrite,
+  // task 1466ea8b), or in plain words when there are none (simplify, and a
+  // blank rewrite). The ask stays open and is marked once the agent has the
+  // message, so the card shows the rewrite is coming. A refused message
+  // leaves it unmarked. One request at a time: the agent's next change of
+  // the ask clears the mark. Both carry the simplify ref, so a server that
+  // knows no rewrite frames a queued one as a rewrite request too.
+  const requestRewrite = async (
+    ctx: Parameters<RouteHandler>[0],
+    textRule: "rewrite" | "none",
+  ): Promise<HandlerResult> => {
+    const checked = answerable(ctx, textRule);
     if (!checked.ok) return checked.result;
-    const { entry, device } = checked;
+    const { entry, device, text: words } = checked;
     if (entry.messaging) return messagingDraft();
+    // The rule stage (task 1b4dfa91): a rewrite with words is a change of
+    // the proposed rule; with no words, or before the rule, it is refused.
+    const ruleChange =
+      atRuleStage(entry) && entry.step?.kind === "instructions-line"
+        ? entry.step.line
+        : undefined;
+    if (atRuleStage(entry) && (ruleChange === undefined || words === undefined))
+      return answered();
     if (entry.simplifyRequestedAt !== undefined)
       return fail(
         409,
@@ -931,20 +1134,76 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       const result = await deps.deliver(
         ctx.identity,
         entry,
-        ASK_SIMPLIFY_TEXT,
-        { dismissed: false, simplify: true, device },
+        words ?? ASK_SIMPLIFY_TEXT,
+        {
+          dismissed: false,
+          simplify: true,
+          device,
+          ...automateOf(checked.automate),
+          ...(ruleChange !== undefined ? { ruleChange } : {}),
+        },
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
       // The agent has the message; a retry would send it twice, so a failed
       // write is logged, as in close. An ask withdrawn meanwhile stays gone.
       try {
-        store.requestSimplify(entry.id, ctx.identity.userId ?? undefined);
+        store.requestSimplify(
+          entry.id,
+          ctx.identity.userId ?? undefined,
+          words,
+          checked.automate,
+        );
       } catch (err) {
         console.error(
           `[asks] ${entry.id} was sent for a rewrite but could not be marked:`,
           err,
         );
       }
+      // "Rewrite and automate": the words wait for the member's answer.
+      if (checked.automate !== undefined)
+        keepForRule(entry, ctx.identity, checked.automate);
+      return noContent();
+    } finally {
+      delivering.delete(entry.id);
+    }
+  };
+
+  const simplify: RouteHandler = (ctx) => requestRewrite(ctx, "none");
+  const rewrite: RouteHandler = (ctx) => requestRewrite(ctx, "rewrite");
+
+  // Put the ask off (task 1466ea8b): it closes as postponed, and the agent
+  // reads the member's note, for example when to ask again, or "Not now".
+  const postpone: RouteHandler = async (ctx) => {
+    const checked = answerable(ctx, "note");
+    if (!checked.ok) return checked.result;
+    const { entry, text: note, device } = checked;
+    if (entry.messaging) return messagingDraft();
+    if (atRuleStage(entry)) return answered();
+    const words = automateFor(entry, checked.automate);
+    delivering.add(entry.id);
+    try {
+      const result = await deps.deliver(
+        ctx.identity,
+        entry,
+        note ?? ASK_POSTPONED_TEXT,
+        {
+          dismissed: false,
+          postponed: true,
+          device,
+          ...automateOf(words),
+        },
+      );
+      if (!result.ok) return fail(result.status, result.code, result.message);
+      if (words !== undefined)
+        keepForRule(entry, ctx.identity, words, {
+          outcome: "postponed",
+          ...(note !== undefined ? { text: note } : {}),
+        });
+      else
+        close(entry, {
+          outcome: "postponed",
+          ...answeredBy(ctx.identity, note),
+        });
       return noContent();
     } finally {
       delivering.delete(entry.id);
@@ -1061,6 +1320,11 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       if (!checkedMark.ok) return invalidOptions(checkedMark.message);
       recommended = checkedMark.recommended;
     }
+    const tag = checkTagFields(body, "create");
+    if (!tag.ok) return invalidOptions(tag.message);
+    if (tag.recommendedTag !== undefined && recommended !== undefined)
+      return invalidOptions(tagWithOption);
+
     if (body.priority !== undefined && !isValidPriority(body.priority))
       return invalidPriority();
     // A paged ask (task 74e8fc07): it rings until a member acks or answers it.
@@ -1076,6 +1340,13 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const asker = resolve(body);
     if (!asker.ok) return asker.result;
     const { agentId, agent } = asker;
+    // An app's ask and a step ask are never automated (automateOffered).
+    const automateText = checkAutomateText(
+      body,
+      "create",
+      body.step === undefined && !asker.app,
+    );
+    if (!automateText.ok) return automateText.result;
     // Everyone it is for, the stored member first.
     let memberUserIds: string[];
     if (room) {
@@ -1148,8 +1419,11 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     }
     if (store.listForAgent(agentId).length >= ASK_MAX_OPEN_PER_AGENT)
       return tooManyAsks();
-    const resolved = resolveAffordances(agentId, lists.lists);
+    const resolved = await resolveAffordances(agentId, lists.lists);
     if (!resolved.ok) return resolved.result;
+    // Again after the reads: another ask may have come meanwhile.
+    if (store.listForAgent(agentId).length >= ASK_MAX_OPEN_PER_AGENT)
+      return tooManyAsks();
     const result = store.create({
       agentId,
       memberUserId,
@@ -1163,6 +1437,11 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       ...(step ? { step: step.step } : {}),
       ...(options ? { options } : {}),
       ...(recommended !== undefined ? { recommended } : {}),
+      ...(tag.recommendedTag ? { recommendedTag: tag.recommendedTag } : {}),
+      ...(tag.recommendedText ? { recommendedText: tag.recommendedText } : {}),
+      ...(automateText.automateText
+        ? { automateText: automateText.automateText }
+        : {}),
       ...(body.priority !== undefined
         ? { priority: body.priority }
         : page
@@ -1185,14 +1464,18 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     return created(wire(result.entry));
   };
 
+  // Action steps in flight, so a second Apply (or a second browser) cannot
+  // run the change twice, and an edit cannot replace the step under a run.
+  const running = new Set<string>();
+
   // An edit, from an agent or an app: find gives the caller's own entry.
-  const edit = (
+  const edit = async (
     body: Record<string, unknown>,
     askId: string,
     find: () => AskEntry | null,
     // The editing app, for the edit's event; absent when the agent edits.
     actor?: { app: string },
-  ): HandlerResult => {
+  ): Promise<HandlerResult> => {
     // An absent or empty prompt keeps it: an empty text/plain body is "".
     const sent = body.text !== undefined ? body.text : body.prompt;
     let prompt: string | undefined;
@@ -1248,9 +1531,78 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       return sudoRequest(
         "A sudo request cannot be edited. Delete it to withdraw it.",
       );
-    // A step and its link are fixed after create (task c71cb60f).
-    if (body.step !== undefined)
-      return fail(400, "invalid_request", "an ask's step cannot be edited");
+    // The rule stage (task 1b4dfa91): the prompt is what the member
+    // answered, so the edit takes the rule only.
+    if (
+      atRuleStage(prev) &&
+      Object.entries(body).some(
+        ([key, value]) =>
+          key !== "step" &&
+          value !== undefined &&
+          !((key === "text" || key === "prompt") && value === ""),
+      )
+    )
+      return fail(
+        409,
+        "answered",
+        "This ask is answered. Send only step: an instructions-line step with the rule.",
+      );
+    // The agent's edit replaces a step ask's step with one of the same kind
+    // (task 9e392b0a), checked as at create; the link goes with the kind, so
+    // it stays. A rule ask's line and scope are such an edit (task 33891b5b).
+    // The rule of "... and automate" goes into the answered ask itself (task
+    // 1b4dfa91), never before the answer: the one step an edit adds.
+    let step: AskStep | undefined;
+    if (body.step !== undefined) {
+      const sent = body.step;
+      const ruleStage = atRuleStage(prev) && prev.step === undefined;
+      if (prev.automateRequest !== undefined && !ruleStage && !prev.step)
+        return fail(
+          409,
+          "not_answered",
+          "Add the rule after the member answers the ask.",
+        );
+      if (!prev.step && !ruleStage)
+        return fail(
+          400,
+          "invalid_request",
+          "an ask with no step cannot get one. Delete it and open a step ask.",
+        );
+      const kind = prev.step?.kind ?? "instructions-line";
+      if (
+        typeof sent !== "object" ||
+        sent === null ||
+        !("kind" in sent) ||
+        sent.kind !== kind
+      )
+        return fail(
+          400,
+          "invalid_request",
+          ruleStage
+            ? "the rule takes only an instructions-line step"
+            : `the step's kind cannot change: send a ${kind} step, or delete the ask and open a new one`,
+        );
+      // A step the member did before this edit closes the ask as done:
+      // the new step's done check would count only what comes after.
+      if (
+        prev.step &&
+        (await deps.steps.isStepDone({ ...prev, step: prev.step }))
+      )
+        return fail(409, "step_done", "this step is done");
+      const agent = deps.agent(prev.agentId);
+      if (!agent || !prev.memberUserId) return notFound();
+      const checkedStep = await deps.steps.check({
+        step: body.step,
+        agentId: prev.agentId,
+        roomId: agent.roomId,
+        managerUserId: agent.managerUserId,
+        memberUserId: prev.memberUserId,
+        memberNamed: true,
+      });
+      if (!checkedStep.ok)
+        return fail(checkedStep.status, checkedStep.code, checkedStep.message);
+      step = checkedStep.step;
+    }
     if (prev.step && body.link !== undefined)
       return fail(400, "invalid_request", "a step ask's link cannot be edited");
     if (
@@ -1273,11 +1625,39 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       if (!checkedMark.ok) return invalidOptions(checkedMark.message);
       recommended = checkedMark.recommended;
     }
+    // A new pick replaces the old one (task 1466ea8b): an option mark
+    // removes the tag and its text, a tag removes the mark; both is refused.
+    const tag = checkTagFields(body, "edit");
+    if (!tag.ok) return invalidOptions(tag.message);
+    if (
+      typeof tag.recommendedTag === "string" &&
+      typeof recommended === "string"
+    )
+      return invalidOptions(tagWithOption);
+    if (
+      typeof tag.recommendedText === "string" &&
+      (tag.recommendedTag === null ||
+        (tag.recommendedTag === undefined && prev.recommendedTag === undefined))
+    )
+      return invalidOptions(textWithoutTag);
+    if (typeof recommended === "string") {
+      tag.recommendedTag = null;
+      tag.recommendedText = null;
+    } else if (typeof tag.recommendedTag === "string") recommended = null;
+    // An ask with no agent takes no answer but a dismiss.
+    if (typeof tag.recommendedTag === "string" && askAgentId(prev) === null)
+      return invalidOptions(tagRefused);
+    const automateText = checkAutomateText(body, "edit", automateOffered(prev));
+    if (!automateText.ok) return automateText.result;
     const lists = affordanceLists(body, prev);
     if (!lists.ok) return lists.result;
     // Paths resolve for the agent that holds the ask.
-    const resolved = resolveAffordances(prev.agentId, lists.lists);
+    const resolved = await resolveAffordances(prev.agentId, lists.lists);
     if (!resolved.ok) return resolved.result;
+    // After the last await: an Apply that started while the edit waited
+    // runs the step as it was.
+    if (step && running.has(askId))
+      return fail(409, "action_in_flight", "This action is running.");
     const entry = store.edit(
       askId,
       prompt ?? prev.prompt,
@@ -1287,6 +1667,12 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       recommended,
       priority,
       actor,
+      {
+        recommendedTag: tag.recommendedTag,
+        recommendedText: tag.recommendedText,
+        automateText: automateText.automateText,
+        ...(step ? { step } : {}),
+      },
     );
     return entry ? ok(wire(entry)) : notFound();
   };
@@ -1315,10 +1701,6 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const entry = store.get(id);
     return entry && openedBy(entry, app) ? entry : null;
   };
-
-  // Action steps in flight, so a second Apply (or a second browser) cannot
-  // run the change twice.
-  const running = new Set<string>();
 
   // The member the ask is for runs its action step (task e3d1bc63): the
   // step's own route, dispatched as the caller, answers. The run does not
@@ -1392,6 +1774,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         refusal,
         "You cannot use this agent's terminal, so you cannot run its commands.",
       );
+    if (refusal === "member_reach") return fail(403, refusal, RUN_NOT_YOURS);
     if (refusal === "agent_limited")
       return fail(403, refusal, "Run is off for agents below Standard access.");
     const command = (ctx.body as { command?: unknown } | null)?.command;
@@ -1490,9 +1873,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         : null;
     if (!written) return notice();
     const allSucceeded = (written.commands ?? []).every((command) =>
-      written.runs?.some(
-        (r) => r.command === command && r.state === "done" && r.exitCode === 0,
-      ),
+      written.runs?.some((r) => r.command === command && runSucceeded(r)),
     );
     if (!allSucceeded || delivering.has(askId) || !readableBy(identity, askId))
       return notice();
@@ -1549,7 +1930,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     // only a filename the ask lists. A copy is served from the agent's files
     // dir, a reference as asks.getFile serves it. The prune does not keep a
     // closed ask's copies, so they can be gone.
-    "agents.getAskFile": guarded((ctx) => {
+    "agents.getAskFile": guarded(async (ctx) => {
       const { id: agentId, askId, filename } = ctx.params;
       const entry =
         own(agentId, askId) ?? deps.history.get(agentId, askId)?.entry ?? null;
@@ -1557,7 +1938,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       const noFile = () => fail(404, "not_found", "No such file in this ask.");
       if (!entry || !ref) return noFile();
       if (ref.path !== undefined)
-        return serveReference(entry, ref, ctx.query) ?? noFile();
+        return (
+          (await serveReference(entry, ref, ctx.query, ctx.req)) ?? noFile()
+        );
       const path = deps.filePath(agentId, filename);
       if (!path) return noFile();
       return file(path, deps.contentTypeFor(filename), {
@@ -1603,9 +1986,10 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           "run_in_progress",
           "A sudo command of this agent is running. Try again when it ends.",
         );
-      return store.remove(ctx.params.askId, { outcome: "withdrawn" })
-        ? noContent()
-        : notFound();
+      if (!store.remove(ctx.params.askId, { outcome: "withdrawn" }))
+        return notFound();
+      if (entry.secret) deps.onSecretWithdrawn?.(entry);
+      return noContent();
     }),
 
     // The agent's closed asks, for any caller with the reach of its logs
@@ -1808,19 +2192,22 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
 
     "asks.reply": guarded(answer(false)),
     "asks.dismiss": guarded(answer(true)),
-    "asks.fileTask": guarded(fileTask),
     "asks.simplify": guarded(simplify),
+    "asks.rewrite": guarded(rewrite),
+    "asks.postpone": guarded(postpone),
     "asks.ack": guarded(ackPage),
     "asks.simplifyUndo": guarded(simplifyUndo),
     // A file the ask references where it is, for the ask's member. An office
     // owner gets the file of another member's ask too.
-    "asks.getFile": guarded((ctx) => {
+    "asks.getFile": guarded(async (ctx) => {
       const entry = readableBy(ctx.identity, ctx.params.askId);
       const ref = entry?.readFiles?.find(
         (f) => f.filename === ctx.params.filename && f.path !== undefined,
       );
       return (
-        (entry && ref && serveReference(entry, ref, ctx.query)) ??
+        (entry &&
+          ref &&
+          (await serveReference(entry, ref, ctx.query, ctx.req))) ??
         fail(404, "not_found", "No such file in an open ask.")
       );
     }),

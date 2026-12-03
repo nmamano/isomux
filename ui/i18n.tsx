@@ -18,7 +18,7 @@
 //
 // rich() is the rich-text helper of ruling 16: a sentence with an inline code
 // span, link or emphasis is ONE catalog entry, with the wrapped span written
-// as a named tag pair ("Keeping {retention} in <code>{destDir}</code>.") and
+// as a named tag pair ("Earlier backups stay in <code>{dir}</code>.") and
 // the values as the usual {placeholders}. Tags are one level deep and never
 // nested; catalog.test.ts holds every language to the English tag multiset.
 // The caller supplies a wrap function per tag and a node per placeholder, and
@@ -41,10 +41,14 @@ import {
 import {
   CATALOGS,
   lookupIn,
+  pluralFormKeyFor,
+  templateParts,
   translatorFor,
+  type TemplatePiece,
   type EnglishText,
   type MessageKey,
   type Placeholders,
+  type PluralKey,
   type Translator,
 } from "../shared/i18n/translate.ts";
 import { displayLanguage } from "./preference-form.ts";
@@ -73,29 +77,40 @@ export type RichPartsFor<K extends MessageKey> = [
         Record<Tags<EnglishText<K>>, Wrap>,
     ];
 
+/** Like RichPartsFor, for richN(): `{count}` is supplied by richN itself. */
+export type RichPluralPartsFor<K extends PluralKey> = [
+  Exclude<Placeholders<EnglishText<`${K}.other` & MessageKey>>, "count">,
+] extends [never]
+  ? []
+  : [
+      Record<
+        Exclude<Placeholders<EnglishText<`${K}.other` & MessageKey>>, "count">,
+        ReactNode
+      >,
+    ];
+
 export interface UiTranslator extends Translator {
   /** The message for `key` as React nodes, its tags wrapped and placeholders filled. */
   rich: <K extends MessageKey>(key: K, ...parts: RichPartsFor<K>) => ReactNode;
+  /** rich() for a plural pair: the form tn() picks for `count`, `{count}` filled. */
+  richN: <K extends PluralKey>(
+    key: K,
+    count: number,
+    ...parts: RichPluralPartsFor<K>
+  ) => ReactNode;
 }
 
 type RichParts = Record<string, ReactNode | Wrap>;
 
-// One tag pair (never nested: the body stops at the first matching close) or
-// one placeholder.
-const RICH_TOKEN = /<(\w+)>([\s\S]*?)<\/\1>|\{(\w+)\}/g;
-
-function fillPlaceholders(text: string, parts: RichParts): ReactNode[] {
-  const out: ReactNode[] = [];
-  let last = 0;
-  for (const m of text.matchAll(/\{(\w+)\}/g)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    const value = parts[m[1]];
+function fillPieces(pieces: TemplatePiece[], parts: RichParts): ReactNode[] {
+  return pieces.map((piece) => {
+    if (typeof piece === "string") return piece;
+    const value = parts[piece.name];
     // A placeholder with no value stays as written, like interpolate().
-    out.push(typeof value === "function" || value === undefined ? m[0] : value);
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
+    return typeof value === "function" || value === undefined
+      ? `{${piece.name}}`
+      : value;
+  });
 }
 
 function keyed(nodes: ReactNode[]): ReactNode {
@@ -114,19 +129,15 @@ function keyed(nodes: ReactNode[]): ReactNode {
  */
 export function renderRich(template: string, parts: RichParts): ReactNode {
   const out: ReactNode[] = [];
-  let last = 0;
-  for (const m of template.matchAll(RICH_TOKEN)) {
-    if (m.index > last) out.push(template.slice(last, m.index));
-    if (m[1] !== undefined) {
-      const wrap = parts[m[1]];
-      const inner = keyed(fillPlaceholders(m[2], parts));
-      out.push(typeof wrap === "function" ? wrap(inner) : inner);
+  for (const part of templateParts(template)) {
+    if (typeof part === "string" || "name" in part) {
+      out.push(...fillPieces([part], parts));
     } else {
-      out.push(...fillPlaceholders(m[0], parts));
+      const wrap = parts[part.tag];
+      const inner = keyed(fillPieces(part.inner, parts));
+      out.push(typeof wrap === "function" ? wrap(inner) : inner);
     }
-    last = m.index + m[0].length;
   }
-  if (last < template.length) out.push(template.slice(last));
   return keyed(out);
 }
 
@@ -146,6 +157,11 @@ export function uiTranslatorFor(language: SupportedLanguageCode): UiTranslator {
       renderRich(
         lookupIn(catalog, fallback, key),
         (rest as [RichParts?])[0] ?? {},
+      ),
+    richN: (key, count, ...rest) =>
+      renderRich(
+        lookupIn(catalog, fallback, pluralFormKeyFor(language, key, count)),
+        { ...(rest as [RichParts?])[0], count },
       ),
   };
   uiTranslators.set(language, translator);

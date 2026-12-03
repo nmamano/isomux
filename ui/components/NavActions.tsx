@@ -9,6 +9,7 @@ import {
 import { Portal } from "./Portal.tsx";
 import { MenuItem } from "./ContextMenu.tsx";
 import { useI18n } from "../i18n.tsx";
+import { ownDisabledLook } from "./dialog-styles.ts";
 
 // A row with `checked` set is a radio choice: it keeps the menu open and
 // shows whether it is the one picked (Copy: Markdown or Plain text).
@@ -140,12 +141,16 @@ function CountPill({ count }: { count: number }) {
 export function NavActions({
   actions,
   viewport,
+  dotHold = null,
 }: {
   actions: NavAction[];
   viewport: "mobile" | "desktop";
+  // The phone menu's dot while its badges load (task 73b5c130): whether it
+  // was last drawn, as a dim dot in its place; null once they are in.
+  dotHold?: boolean | null;
 }) {
   if (viewport === "desktop") return <DesktopActions actions={actions} />;
-  return <MobileActions actions={actions} />;
+  return <MobileActions actions={actions} dotHold={dotHold} />;
 }
 
 function DesktopActions({ actions }: { actions: NavAction[] }) {
@@ -193,7 +198,7 @@ function desktopButtonStyle(a: NavAction): CSSProperties {
         ? "var(--green-text)"
         : "var(--text-dim)",
     fontSize: 11,
-    cursor: a.disabled ? "not-allowed" : "pointer",
+    cursor: "pointer",
     // Opacity for a twin that fades with the sidebar (useTwinFade).
     transition:
       "color 0.15s, background 0.15s, border-color 0.15s, opacity 0.2s",
@@ -340,7 +345,23 @@ function DesktopMenuAction({
   );
 }
 
-function MobileActions({ actions }: { actions: NavAction[] }) {
+const dotStyle = (background: string): React.CSSProperties => ({
+  position: "absolute",
+  top: -3,
+  right: -3,
+  width: 8,
+  height: 8,
+  borderRadius: "50%",
+  background,
+});
+
+function MobileActions({
+  actions,
+  dotHold,
+}: {
+  actions: NavAction[];
+  dotHold: boolean | null;
+}) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   // The action whose choices show under its row. Collapsed on every open.
@@ -407,21 +428,22 @@ function MobileActions({ actions }: { actions: NavAction[] }) {
         }}
       >
         &#8943;
-        {badged && (
-          <span
-            className="nav-action-badge-dot"
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              top: -3,
-              right: -3,
-              width: 8,
-              height: 8,
-              borderRadius: "50%",
-              background: "var(--red)",
-            }}
-          />
-        )}
+        {dotHold === null
+          ? badged && (
+              <span
+                className="nav-action-badge-dot"
+                data-nav-dot=""
+                aria-hidden="true"
+                style={dotStyle("var(--red)")}
+              />
+            )
+          : dotHold && (
+              <span
+                data-nav-dot-skeleton=""
+                aria-hidden="true"
+                style={dotStyle("var(--bg-code)")}
+              />
+            )}
       </button>
       {open && pos && (
         <Portal>
@@ -448,6 +470,8 @@ function MobileActions({ actions }: { actions: NavAction[] }) {
                   <button
                     title={a.title ?? a.label}
                     disabled={a.disabled}
+                    // A disabled row dims its text; a box would not fit a menu.
+                    {...ownDisabledLook}
                     aria-expanded={menu ? isExpanded : undefined}
                     onClick={() => {
                       if (menu) {
@@ -514,6 +538,8 @@ function MobileActions({ actions }: { actions: NavAction[] }) {
                             aria-checked={item.checked}
                             data-nav-menu-item={item.id}
                             disabled={item.disabled}
+                            // A disabled row dims (opacity below).
+                            {...ownDisabledLook}
                             onClick={() => {
                               if (item.checked === undefined) setOpen(false);
                               item.onClick();

@@ -3,16 +3,22 @@
 // server/isomux-office.ts, which reads these bindings and calls createManagers.
 // An ES live binding can be assigned only by its own module, so the state and
 // its one writer live here together.
+import { reconcileUnknownEmailCards } from "./mail/unknown-email.ts";
+import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { join } from "path";
-import type {
-  AgentInfo,
-  AskEntry,
-  BackendModelWire,
-  ServerMessage,
-  UserRecord,
+import {
+  LOBBY_ROOM_ID,
+  runsInFolder,
+  type AgentInfo,
+  type AskEntry,
+  type Cronjob,
+  type BackendModelWire,
+  type ServerMessage,
+  type UserRecord,
 } from "../shared/types.ts";
 import { STATE_ROOT } from "./config.ts";
 import { stateFolderRefusal } from "./agent-folder-rules.ts";
+import { folderForRules } from "./agent-folder.ts";
 import { resolveCwd } from "./cwd-utils.ts";
 import {
   createProductionAgentManager,
@@ -25,6 +31,10 @@ import {
 } from "./cronjob-manager.ts";
 import type { CronjobManager } from "./cronjob-manager.ts";
 import {
+  failurePageKey,
+  routeFailureNotice,
+} from "./cronjob-failure-notice.ts";
+import {
   createScheduledMessageManager,
   type ScheduledMessageManager,
 } from "./scheduled-messages.ts";
@@ -36,6 +46,10 @@ import {
   type AskStore,
 } from "./asks.ts";
 import { createPageItemSource } from "./page-items.ts";
+import {
+  createOfficeLoginSync,
+  setOfficeLoginSync,
+} from "./office-login-sync.ts";
 import { officeAskHistory } from "./ask-history.ts";
 import {
   createPagerSettingsFilePersistence,
@@ -65,9 +79,23 @@ import { officeAuditStore } from "./audit-store.ts";
 import { trackUiBuild, type UiBuildTracker } from "./ui-build.ts";
 import { createTurnEndWatch } from "./turn-end-watch.ts";
 import { ProviderAccountManager } from "./provider-account-manager.ts";
-import type { AppSupervisor } from "./app-supervisor.ts";
 import { appHostingUnsupportedReason } from "./app-hosting.ts";
-import { defaultAppSupervisor } from "./app-supervisor-default.ts";
+import {
+  defaultAppSupervisor,
+  defaultOfficeAppUid,
+} from "./app-supervisor-default.ts";
+import {
+  createAppSupervisorRouter,
+  type AppSupervisorRouter,
+} from "./app-supervisor-router.ts";
+import { appRegistry, setMemberAppData } from "./app-registry.ts";
+import { hostFor, memberAppRunner } from "./member-hosts.ts";
+import { memberRuntimeBinDir } from "./member-runtime.ts";
+import {
+  anyMemberOsUser,
+  hasMemberOsUser,
+  memberOsUserState,
+} from "./member-os-users.ts";
 import { openCodeUnsupportedReason } from "./backends/opencode/runtime.ts";
 import { codexSandboxProbe } from "./backends/codex/sandbox-probe.ts";
 import { setProcessIsolationSwitch } from "./process-isolation-state.ts";
@@ -80,10 +108,13 @@ import {
   createMembersChatStore,
   type MembersChatStore,
 } from "./members-chat.ts";
+import { createRoomChats, type RoomChats } from "./room-chats.ts";
 import { createMemberDms, type MemberDmsStore } from "./member-dms.ts";
 import { createFloorsStore, type FloorsStore } from "./floors-store.ts";
 import { BrowserExtensionStore } from "./browser-extension-store";
 import { BrowserExtensionService } from "./browser-extension-service";
+import { ComputerStore } from "./computer-store";
+import { ComputerService } from "./computer-service";
 import { ExtensionBrowserSessions } from "./browser-extension-session";
 import { translatorForUserId } from "./i18n.ts";
 import { getUserById, listUsers } from "./users.ts";
@@ -92,6 +123,7 @@ import type { StorageRoots } from "./storage-usage.ts";
 import { productionStorageRoots } from "./storage-roots.ts";
 import {
   scheduleLimitBreach,
+  scheduleLimitBreachFor,
   scheduleRunRefusal,
 } from "./cron-agent-limits.ts";
 import type { SecretStore } from "./secret-store.ts";
@@ -112,6 +144,7 @@ import {
   type WhatsAppRoutes,
 } from "./whatsapp/routes.ts";
 import { createWhatsAppInbound } from "./whatsapp/inbound.ts";
+import { openChatLog } from "./whatsapp/chat-log.ts";
 import {
   createWhatsAppReplies,
   type WhatsAppReplies,
@@ -158,7 +191,7 @@ import { DISCORD_APP } from "../shared/discord.ts";
 import { createDiscordReplies } from "./discord/replies.ts";
 import {
   createMessagingReplies,
-  type MessagingAppReplies,
+  type MessagingRoutesApi,
 } from "./messaging/replies.ts";
 import type { EmitContext } from "./events/emit.ts";
 import type { EventId, EventPayloads } from "./events/registry.ts";
@@ -207,9 +240,20 @@ export let cronjobManager: CronjobManager;
 
 export let scheduledMessageManager: ScheduledMessageManager;
 export let askStore: AskStore | undefined;
-// Members chat: the humans-only stream. The store is
-// month-file JSONL under <STATE_ROOT>/members-chat (server/members-chat.ts).
+// The lobby's room chat, once the members chat: month-file JSONL under
+// <STATE_ROOT>/members-chat (server/members-chat.ts).
 export let membersChat: MembersChatStore;
+// One chat per room (server/room-chats.ts); the lobby's is membersChat.
+export let roomChats: RoomChats;
+
+// The lobby: its fixed id, or a room of type lobby. One predicate for room
+// access (canAccess), the room chat reach and the room chat store, so a room
+// of type lobby never gets a second chat.
+export function isLobbyRoomId(roomId: string): boolean {
+  return (
+    roomId === LOBBY_ROOM_ID || agentManager?.roomById(roomId)?.type === "lobby"
+  );
+}
 // 1:1 chats between two members: one members chat store per pair under
 // <STATE_ROOT>/member-dms (server/member-dms.ts).
 export let memberDms: MemberDmsStore;
@@ -229,10 +273,14 @@ export let whatsappReplies: WhatsAppReplies;
 // agent.
 export let discordSupervisor: DiscordSupervisor;
 // What the WhatsApp and Discord supervisors page their member with: a paged
-// ask from the office itself (task 74e8fc07).
+// ask from the office itself (task 74e8fc07). Also a failing schedule's
+// member (task 420faed7), with an ask that rings nobody (task 323bc273).
 export let officePagers: Record<
-  "whatsapp" | "discord",
-  { raise(userId: string, key: string, title: string, body: string): void }
+  "whatsapp" | "discord" | "schedules",
+  {
+    raise(userId: string, key: string, title: string, body: string): void;
+    close(userId: string, key: string): void;
+  }
 >;
 export let discordRoutes: DiscordRoutes;
 // One poll loop per member's Telegram bot (server/telegram/), the members'
@@ -241,7 +289,7 @@ export let telegramSupervisor: TelegramSupervisor;
 export let telegramRoutes: TelegramRoutes;
 export let telegramReplies: TelegramReplies;
 // An agent's reply on any messaging route, dispatched by app (slice 2).
-export let messagingReplies: MessagingAppReplies;
+export let messagingReplies: MessagingRoutesApi;
 // GitHub issues into the board (task 7fc83592), in office.sqlite.
 export let githubLinks: GithubLinkStore;
 export let githubSync: GithubSync;
@@ -258,15 +306,19 @@ export let providerAccountManager: ProviderAccountManager;
 // `bun test` boots the real server through the harness, and the harness passes
 // a fake here - that default is what makes "the test suite never touches
 // systemd" a property of the wiring rather than a promise.
-export let appSupervisor: AppSupervisor;
+export let appSupervisor: AppSupervisorRouter;
 export let discoverWelcomeOpenCodeModels:
-  | ((userId: string) => Promise<BackendModelWire[]>)
-  | undefined;
+  ((userId: string) => Promise<BackendModelWire[]>) | undefined;
 // How long a Codex spawn with no model waits for the login's model list
 // before it takes CODEX_MODELS[0].
 export const CODEX_MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
 
 export let listCodexModelsSeam: StartServerOpts["listCodexModels"];
+// How long the wake of an OpenCode agent with no model set waits for the
+// model list (task eecaaedc). Longer than Codex's: the list can need a cold
+// opencode server.
+export const OPENCODE_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
+export let listOpenCodeModelsSeam: StartServerOpts["listOpenCodeModels"];
 // The storage roots GET /api/storage/usage and /isomux-storage measure. One
 // function for both, resolved in createManagers.
 export let storageRoots: () => StorageRoots = () => productionStorageRoots();
@@ -286,15 +338,32 @@ export function appHostingUnsupported(): string | null {
 
 export let extensionService: BrowserExtensionService | undefined;
 export let extensionSessions: ExtensionBrowserSessions | undefined;
+export let computerService: ComputerService | undefined;
 
 // A page about one member's own feature opens a P1 paged ask for that member
 // alone, with no agent, or re-raises the open one with the same key. The
 // supervisors call it from timers and exit handlers: it never throws.
-function officePager(
+// ring: false opens a P2 ask that rings nobody (asks.ts ringsNobody): no
+// alarm, no Discord or web push, no Ack (task 323bc273). It keeps the paged
+// shape, which every release loads, for the key and the close.
+export function officePager(
   store: AskStore,
-  office: { feature: "whatsapp" | "discord"; name: string },
+  office: { feature: string; name: string },
+  { ring = true }: { ring?: boolean } = {},
 ) {
   return {
+    // Closes the open page of `userId` with this key, if any.
+    close(userId: string, key: string) {
+      try {
+        const open = store.openPaged(
+          { kind: "office", feature: office.feature, memberUserId: userId },
+          key,
+        );
+        if (open) store.remove(open.id, { outcome: "done" });
+      } catch {
+        console.error(`[asks] ${office.feature} page could not be closed`);
+      }
+    },
     raise(userId: string, key: string, title: string, body: string) {
       const prompt = body ? `${title}\n\n${body}` : title;
       try {
@@ -311,8 +380,8 @@ function officePager(
           memberUserId: userId,
           office,
           prompt,
-          priority: "P1",
-          page: { recipients: [userId], key },
+          priority: ring ? "P1" : "P2",
+          page: { recipients: ring ? [userId] : [], key },
         });
         if (!made.ok)
           console.error(
@@ -352,7 +421,51 @@ export function createManagers(
   // backend/env/user/persistence + clock/timers. Tests pass a pre-built manager
   // (or just a resolveBackend override) so a FakeBackend drives the same wiring.
   hostPlatform = startOpts.hostPlatform ?? process.platform;
-  appSupervisor = startOpts.appSupervisor ?? defaultAppSupervisor(hostPlatform);
+  // Each app goes to the supervisor of its owner's host
+  // (app-supervisor-router.ts): the office's, or an isolated member's.
+  appSupervisor = createAppSupervisorRouter({
+    office: startOpts.appSupervisor ?? defaultAppSupervisor(hostPlatform),
+    officeAppUid: startOpts.appSupervisor
+      ? () => process.getuid?.() ?? null
+      : defaultOfficeAppUid(hostPlatform),
+    owners: (names) => {
+      const wanted = new Set(names);
+      return new Map(
+        appRegistry
+          .list()
+          .filter((app) => wanted.has(app.name))
+          .map((app) => [app.name, app.userId]),
+      );
+    },
+    anyIsolated: anyMemberOsUser,
+    target: (userId) => {
+      if (memberOsUserState(userId).kind === "none") return { kind: "office" };
+      const runner = memberAppRunner(userId);
+      if (!runner) return { kind: "not_ready" };
+      return {
+        kind: "member",
+        key: runner.host,
+        uid: runner.osUser.uid,
+        socketPath: runner.socketPath,
+        home: runner.host.home(),
+        agentRoot: runner.host.agentRoot(),
+        runtimeBinDir: memberRuntimeBinDir(runner.osUser.name),
+      };
+    },
+    memberName: (userId) => getUserById(userId)?.name ?? userId,
+    memberSupervisor: startOpts.memberAppSupervisor,
+  });
+  // A member's app data is in their agent space, made and set aside as
+  // them (app-registry.ts).
+  setMemberAppData({
+    rootFor: (userId) =>
+      hasMemberOsUser(userId)
+        ? join(hostFor(userId).agentRoot(), "apps", "data")
+        : null,
+    make: (userId, path) => appSupervisor.makeDataDir(userId, path),
+    retire: (userId, root, name, at) =>
+      appSupervisor.retireDataDir(userId, root, name, at),
+  });
   // Containers only: learn at boot whether Codex's sandbox can run here.
   void codexSandboxProbe();
   // The owner's switch for one PID namespace per agent, read at each session
@@ -360,6 +473,7 @@ export function createManagers(
   setProcessIsolationSwitch(loadProcessIsolation);
   discoverWelcomeOpenCodeModels = startOpts.discoverWelcomeOpenCodeModels;
   listCodexModelsSeam = startOpts.listCodexModels;
+  listOpenCodeModelsSeam = startOpts.listOpenCodeModels;
   codexModelDiscoveryTimeoutMs =
     startOpts.codexModelDiscoveryTimeoutMs ?? CODEX_MODEL_DISCOVERY_TIMEOUT_MS;
   storageRoots =
@@ -379,8 +493,30 @@ export function createManagers(
   // agentManager is created just below.
   providerAccountManager.onAccountChanged = (provider, dir) =>
     agentManager?.providerAccountChanged(provider, dir);
+  // The office sign-in in isolated members' own space, for agents and
+  // schedule runs (server/office-login-sync.ts); startServer starts it.
+  setOfficeLoginSync(
+    createOfficeLoginSync({
+      liveClaudeMembers: () => [
+        ...(agentManager?.officeClaudeMembers() ?? []),
+        ...(cronjobManager?.officeClaudeMembers() ?? []),
+      ],
+    }),
+  );
   agentManager = createProductionAgentManager({
     runBrowserAction: (agent, body) => extensionSessions!.run(agent, body),
+    // The browser's rule (mayUseExtension): the manager still reaches the
+    // agent's room, and the agent fits the manager's permission pack.
+    runComputerAction: (member, agent, body) =>
+      mayUseExtension(member, agent.id)
+        ? computerService!.act(member, agent, body)
+        : Promise.resolve({
+            ok: false,
+            status: 403,
+            code: "computer_forbidden",
+            error:
+              "Your manager cannot reach your room, or you do not fit their permission pack, so you cannot use their computer.",
+          }),
     // An action ask closes when its agent reaches the grant (task e3d1bc63).
     // A throw here would end the access change halfway.
     onAccessChanged: () => {
@@ -436,12 +572,37 @@ export function createManagers(
       officeOrigins: () => [buildPublicOrigin().origin],
     },
   );
+  computerService = new ComputerService(
+    new ComputerStore(join(STATE_ROOT, "computers.json")),
+    {
+      memberExists: (member) => !!getUserById(member),
+      memberName: (member) => getUserById(member)?.name ?? "",
+    },
+  );
   extensionSessions = new ExtensionBrowserSessions(
     extensionService,
     (agent) => agentManager.getAgent(agent)?.userId ?? undefined,
     mayUseExtension,
     startOpts.browserExtensionActionDeadline,
   );
+  // The refusals of a run start before its maker agent's limits: the
+  // office state (`dir`: the job's folder for the rules) and the owner's
+  // permission pack.
+  const limitRefusalBeforeMaker = (job: Cronjob, dir: string) => {
+    // No schedule works inside the office state (agent-folder-rules.ts).
+    if (runsInFolder(job) && stateFolderRefusal(dir, STATE_ROOT) !== null)
+      return msg("systemEntries.scheduleRun.startCwd.insideState", {
+        path: job.cwd,
+      });
+    // A schedule that runs a session or a command runs at Standard, above
+    // every agent ceiling of a member permission pack (task 134b8f77).
+    const owner = job.userId ? getUserById(job.userId) : undefined;
+    if (runsInFolder(job) && owner?.role === "member" && owner.pack)
+      return msg("systemEntries.scheduleRun.aboveMemberCeiling", {
+        member: owner.name,
+      });
+    return null;
+  };
   cronjobManager = createProductionCronjobManager({
     resolveBackend: startOpts.resolveBackend,
     resolveOpenCodeSkillPaths: (userId) =>
@@ -454,28 +615,59 @@ export function createManagers(
         agentManager.openCodeEnvironmentRevisionForUserId(userId),
     }),
     limitRefusal: (job) => {
-      // No schedule works inside the office state (agent-folder-rules.ts).
-      if (
-        !job.target &&
-        stateFolderRefusal(resolveCwd(job.cwd), STATE_ROOT) !== null
-      )
-        return msg("systemEntries.scheduleRun.startCwd.insideState", {
-          path: job.cwd,
-        });
-      // A schedule with no target agent runs at Standard, above every agent
-      // ceiling of a member permission pack (task 134b8f77).
-      const owner = job.userId ? getUserById(job.userId) : undefined;
-      if (!job.target && owner?.role === "member" && owner.pack)
-        return msg("systemEntries.scheduleRun.aboveMemberCeiling", {
-          member: owner.name,
-        });
+      const before = limitRefusalBeforeMaker(job, resolveCwd(job.cwd));
+      if (before !== null) return before;
       const maker = job.createdByAgentId
         ? ordinaryScheduleMaker(job.createdByAgentId)
         : null;
       const breach = maker ? scheduleLimitBreach(job, maker) : null;
       return maker && breach ? scheduleRunRefusal(breach, maker, job) : null;
     },
+    // An isolated member's job: the same checks, with its folder and the
+    // maker's resolved through the member's runner.
+    memberLimitRefusal: async (job) => {
+      const before = limitRefusalBeforeMaker(
+        job,
+        await folderForRules(job.cwd, job.userId),
+      );
+      if (before !== null) return before;
+      const maker = job.createdByAgentId
+        ? ordinaryScheduleMaker(job.createdByAgentId)
+        : null;
+      const breach = maker
+        ? await scheduleLimitBreachFor(job, maker, job.userId, maker.userId)
+        : null;
+      return maker && breach ? scheduleRunRefusal(breach, maker, job) : null;
+    },
+    prepareSkillFolder: (agentType, userId) =>
+      agentManager.prepareRunSkillFolder(agentType, userId),
     deliverToAgent: deliverCronjobToAgent,
+    // A failing schedule tells the agent that made it, else its member with
+    // an ask (cronjob-failure-notice.ts).
+    reportFailure: (job, notice) => {
+      routeFailureNotice(job, notice, {
+        messageAgent: (agentId, current, text) =>
+          agentManager.getAgent(agentId) !== undefined &&
+          agentManager.enqueueMessage(agentId, {
+            sender: {
+              kind: "cronjob",
+              cronjobId: current.id,
+              cronjobName: current.name,
+            },
+            text,
+          }).ok,
+        pageMember: (userId, key, title, body) =>
+          officePagers.schedules.raise(userId, key, title, body),
+        undeliverable: (current) =>
+          console.error(
+            `[cron] schedule ${current.id} failed, and it has no member or agent to tell`,
+          ),
+      });
+    },
+    clearFailure: (job) => {
+      if (job.userId)
+        officePagers.schedules.close(job.userId, failurePageKey(job.id));
+    },
   });
   // Register the production instance for the module-read bridge that
   // command-handlers/usage-report use (they don't hold the instance).
@@ -517,13 +709,29 @@ export function createManagers(
   // is a credential and lives in its own file, never in the env injected
   // into agents), and delivery. The store and delivery call each other
   // through these closures.
-  membersChat = createMembersChatStore(join(STATE_ROOT, "members-chat"));
+  // A member's unread count in a room chat starts at their join time.
+  const joinedAt = (userId: string) => getUserById(userId)?.createdAt ?? null;
+  membersChat = createMembersChatStore(join(STATE_ROOT, "members-chat"), {
+    joinedAt,
+  });
+  roomChats = createRoomChats({
+    dir: join(STATE_ROOT, "room-chats"),
+    lobbyStore: membersChat,
+    isLobby: isLobbyRoomId,
+    joinedAt,
+  });
   memberDms = createMemberDms(join(STATE_ROOT, "member-dms"));
   floors = createFloorsStore();
   const askHistory = officeAskHistory();
   const asks = createAskStore({
     persistence: createAskFilePersistence(join(STATE_ROOT, "asks.json")),
-    onChange: (change) => pushAskChange(change),
+    onChange: (change) => {
+      pushAskChange(change);
+      // A closed unknown-email card may leave its side entry with no card
+      // (task 3be8a01f part 4).
+      if (change.kind === "removed" && unknownEmailCardKeyOf(change.entry))
+        reconcileUnknownEmailCards(askStore);
+    },
     history: askHistory,
     audienceIds: askAudienceIds,
     // A paged ask's create, ack and close go to both delivery channels, one
@@ -548,6 +756,11 @@ export function createManagers(
   officePagers = {
     whatsapp: officePager(asks, { feature: "whatsapp", name: "WhatsApp" }),
     discord: officePager(asks, { feature: "discord", name: "Discord" }),
+    schedules: officePager(
+      asks,
+      { feature: "schedules", name: "Schedules" },
+      { ring: false },
+    ),
   };
   // What both delivery channels send: the paged asks. A page is one; the
   // old pager store's pages become paged asks at boot (startServer).
@@ -637,7 +850,8 @@ export function createManagers(
         .map((d) => d.userId),
     onChange: (userId) => {
       whatsappSupervisor.setRoutes(userId);
-      // A row made or changed may do a whatsapp-route step.
+      // A row made or changed may do a whatsapp-route or messaging-route
+      // step.
       stepsChanged();
     },
   });
@@ -653,6 +867,7 @@ export function createManagers(
     linkedAt: (userId) => readLink(STATE_ROOT, userId)?.linkedAt ?? null,
     seen: (userId) => openIdRing(STATE_ROOT, userId, "seen"),
     sent: (userId) => openIdRing(STATE_ROOT, userId, "sent"),
+    chatLog: (userId, chat) => openChatLog(STATE_ROOT, userId, chat),
     check: (userId, route) => routes.check(userId, route),
     memberName: (userId) => getUserById(userId)?.name ?? "the member",
     deliver: (_userId, route, text) =>
@@ -705,6 +920,8 @@ export function createManagers(
     asks: askStore,
     supervisor: whatsappSupervisor,
     sent: (userId) => openIdRing(STATE_ROOT, userId, "sent"),
+    chatLog: (userId, chat) => openChatLog(STATE_ROOT, userId, chat),
+    memberName: (userId) => getUserById(userId)?.name ?? "the member",
     now: () => Date.now(),
   });
   const discordClock = {
@@ -737,7 +954,8 @@ export function createManagers(
       listDiscordMembers(STATE_ROOT).filter(
         (userId) => readBots(STATE_ROOT, userId).length > 0,
       ),
-    // A route made or changed may do a discord-route step.
+    // A route made or changed may do a discord-route or messaging-route
+    // step.
     onChange: () => stepsChanged(),
   });
   const discordInbound = createDiscordInbound({
@@ -863,6 +1081,8 @@ export function createManagers(
       reply: (agentId, routeId, body) =>
         whatsappReplies.reply(agentId, routeId, body.text),
       answer: (entry, input) => whatsappReplies.answer(entry, input),
+      read: (agentId, routeId, limit) =>
+        whatsappReplies.read(agentId, routeId, limit),
     },
     discord: discordReplies,
     telegram: {
@@ -877,6 +1097,11 @@ export function createManagers(
       if (whatsappRoutes.rowMember(agentId, routeId)) return "whatsapp";
       if (telegramRoutes.rowMember(agentId, routeId)) return "telegram";
       return null;
+    },
+    routesOf: {
+      whatsapp: (agentId) => whatsappRoutes.routesOf(agentId),
+      discord: (agentId) => discordRoutes.routesOf(agentId),
+      telegram: (agentId) => telegramRoutes.routesOf(agentId),
     },
   });
   turnEndWatch = createTurnEndWatch({

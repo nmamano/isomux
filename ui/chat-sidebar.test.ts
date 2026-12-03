@@ -6,6 +6,9 @@ import { describe, expect, it } from "bun:test";
 import {
   agentAttention,
   CHAT_SIDEBAR_MIN_OPEN_WIDTH,
+  CHAT_SIDEBAR_SHAPE_DEFAULT,
+  CHAT_SIDEBAR_SHAPE_MAX_ITEMS,
+  CHAT_SIDEBAR_SHAPE_MAX_PX,
   CHAT_SIDEBAR_SECTIONS_DEFAULT,
   CHAT_SIDEBAR_WIDTH_DEFAULT,
   CHAT_SIDEBAR_WIDTH_MAX,
@@ -13,6 +16,8 @@ import {
   clampSidebarWidth,
   moveRoom,
   newAgentSeat,
+  parseChatSidebarPages,
+  parseChatSidebarShape,
   pinnedRows,
   recentAgentsList,
   roomSummary,
@@ -21,6 +26,8 @@ import {
   sidebarSectionsForAnchor,
   sidebarStartsOpen,
   type ChatSidebarSections,
+  type ChatSidebarPage,
+  type ChatSidebarShape,
 } from "./chat-sidebar.ts";
 import { BACK_SEAT_BASE, DESK_COUNT } from "../shared/desks.ts";
 import {
@@ -373,5 +380,166 @@ describe("moveRoom", () => {
       moveRoom(order, "r2", "r9", true),
       moveRoom(order, "r2", "r2", false),
     ]).toEqual([order, order, order]);
+  });
+});
+
+// The stored shape of the sidebar's lists, for their placeholders while they
+// load (task 4dcad6bf; since task f66e07e3 the page rows draw at load and
+// only the lists have a shape), and of its head (task 73b5c130: the office
+// name, working count and Inbox badge widths). The DOM side is in
+// ui/App.chat-sidebar-skeleton.dom.test.tsx and
+// ui/App.chat-sidebar-head.dom.test.tsx.
+describe("parseChatSidebarShape", () => {
+  const head = { name: 117, working: 64, inbox: 22 };
+  const lists = {
+    H: 120,
+    items: [
+      { kind: "header" as const, top: 0, h: 26 },
+      { kind: "row" as const, top: 27, h: 38 },
+      { kind: "nav" as const, top: 66, h: 29 },
+    ],
+  };
+  const block = (n: number, px = 10) => ({
+    H: px,
+    items: Array.from({ length: n }, () => ({ kind: "row", top: px, h: px })),
+  });
+
+  it("keeps a sane shape as it is, up to the item and px caps", () => {
+    expect(
+      parseChatSidebarShape(JSON.parse(JSON.stringify({ lists, head }))),
+    ).toEqual({ lists, head });
+    // An empty block is a shape too: a list with nothing in it; a head with
+    // nothing drawn is too.
+    const empty = {
+      lists: { H: 0, items: [] },
+      head: { name: 0, working: 0, inbox: 0 },
+    };
+    expect(parseChatSidebarShape(empty)).toEqual(empty);
+    const atCaps = {
+      lists: block(CHAT_SIDEBAR_SHAPE_MAX_ITEMS, CHAT_SIDEBAR_SHAPE_MAX_PX),
+      head: {
+        name: CHAT_SIDEBAR_SHAPE_MAX_PX,
+        working: CHAT_SIDEBAR_SHAPE_MAX_PX,
+        inbox: CHAT_SIDEBAR_SHAPE_MAX_PX,
+      },
+    };
+    expect(parseChatSidebarShape(atCaps)).toEqual(atCaps as ChatSidebarShape);
+    // The default is a sane shape.
+    expect(parseChatSidebarShape(CHAT_SIDEBAR_SHAPE_DEFAULT)).toEqual(
+      CHAT_SIDEBAR_SHAPE_DEFAULT,
+    );
+  });
+
+  it("reads a value stored before task f66e07e3 for its lists, whatever its top block holds", () => {
+    const top = {
+      H: 75,
+      items: [
+        { kind: "nav", top: 0, h: 29 },
+        { kind: "divider", top: 67, h: 1 },
+      ],
+    };
+    const head = CHAT_SIDEBAR_SHAPE_DEFAULT.head;
+    expect(parseChatSidebarShape({ top, lists })).toEqual({ lists, head });
+    expect(
+      parseChatSidebarShape({ top: { H: -1, items: "x" }, lists }),
+    ).toEqual({ lists, head });
+  });
+
+  it("reads a value stored before task 73b5c130 (no head) with its lists and the default head", () => {
+    expect(parseChatSidebarShape({ lists })).toEqual({
+      lists,
+      head: CHAT_SIDEBAR_SHAPE_DEFAULT.head,
+    });
+    // The default head has no working count and no Inbox badge: a device
+    // with no stored head draws no placeholder for them.
+    expect(CHAT_SIDEBAR_SHAPE_DEFAULT.head.working).toBe(0);
+    expect(CHAT_SIDEBAR_SHAPE_DEFAULT.head.inbox).toBe(0);
+    expect(CHAT_SIDEBAR_SHAPE_DEFAULT.head.name).toBeGreaterThan(0);
+  });
+
+  it("reads anything else as none, without throwing", () => {
+    const item = lists.items[0];
+    const withLists = (l: unknown) => ({ lists: l });
+    const withItem = (over: Record<string, unknown>) =>
+      withLists({ ...lists, items: [{ ...item, ...over }] });
+    const withHead = (h: unknown) => ({ lists, head: h });
+    const withHeadPart = (over: Record<string, unknown>) =>
+      withHead({ ...head, ...over });
+    const bad: [string, unknown][] = [
+      ["null", null],
+      ["a string", "shape"],
+      ["an array", [lists]],
+      ["no lists", { top: lists }],
+      ["a block with no items", withLists({ H: 10 })],
+      ["items not a list", withLists({ H: 10, items: {} })],
+      ["a block with no H", withLists({ items: lists.items })],
+      ["H a string", withLists({ ...lists, H: "75" })],
+      ["H negative", withLists({ ...lists, H: -1 })],
+      [
+        "H over the cap",
+        withLists({ ...lists, H: CHAT_SIDEBAR_SHAPE_MAX_PX + 1 }),
+      ],
+      ["H infinite", withLists({ ...lists, H: Infinity })],
+      ["H NaN", withLists({ ...lists, H: NaN })],
+      ["an unknown kind", withItem({ kind: "room" })],
+      ["no kind", withItem({ kind: undefined })],
+      ["an item with no top", withItem({ top: undefined })],
+      ["top negative", withItem({ top: -5 })],
+      ["top over the cap", withItem({ top: CHAT_SIDEBAR_SHAPE_MAX_PX + 1 })],
+      ["h a string", withItem({ h: "29" })],
+      ["h infinite", withItem({ h: Infinity })],
+      ["an item that is null", withLists({ ...lists, items: [null] })],
+      ["one item too many", withLists(block(CHAT_SIDEBAR_SHAPE_MAX_ITEMS + 1))],
+      ["a head that is null", withHead(null)],
+      ["a head that is a string", withHead("head")],
+      ["a head that is a list", withHead([117, 64, 22])],
+      ["a head with no name", withHeadPart({ name: undefined })],
+      ["a head with no working", withHeadPart({ working: undefined })],
+      ["a head with no inbox", withHeadPart({ inbox: undefined })],
+      ["a head name as a string", withHeadPart({ name: "117" })],
+      ["a negative working", withHeadPart({ working: -1 })],
+      [
+        "an inbox over the cap",
+        withHeadPart({ inbox: CHAT_SIDEBAR_SHAPE_MAX_PX + 1 }),
+      ],
+      ["a NaN name", withHeadPart({ name: NaN })],
+      ["an infinite working", withHeadPart({ working: Infinity })],
+    ];
+    for (const [why, raw] of bad)
+      expect(parseChatSidebarShape(raw), why).toBeNull();
+  });
+});
+
+// The page rows a permission pack can hide, as this device last drew them
+// (task f66e07e3). The DOM side is in
+// ui/App.chat-sidebar-skeleton-pages.dom.test.tsx.
+describe("parseChatSidebarPages", () => {
+  it("keeps the known page rows, and an empty list as empty", () => {
+    const all: ChatSidebarPage[] = ["apps", "tasks", "cronjobs", "skills"];
+    expect([...parseChatSidebarPages(all)!].sort()).toEqual([...all].sort());
+    expect(parseChatSidebarPages(["tasks"])).toEqual(["tasks"]);
+    // A pack with none of the areas: no row, not "all".
+    expect(parseChatSidebarPages([])).toEqual([]);
+  });
+
+  it("leaves out what is not a page row a pack can hide", () => {
+    expect(
+      parseChatSidebarPages([
+        "tasks",
+        "asks",
+        "office",
+        "settings",
+        "integrations",
+        "Tasks",
+        7,
+        null,
+        { tasks: true },
+      ]),
+    ).toEqual(["tasks"]);
+  });
+
+  it("reads a value that is not a list as none (every row draws), without throwing", () => {
+    for (const raw of [null, undefined, "tasks", 3, { tasks: true }, true])
+      expect(parseChatSidebarPages(raw), String(raw)).toBeNull();
   });
 });

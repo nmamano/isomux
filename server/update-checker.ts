@@ -571,9 +571,7 @@ async function checkImage(apply: UpdateApply) {
 // commit mode, and a container image or a Homebrew keg uses release mode with
 // the image action. The platform only picks the guide link.
 export type CheckerMode =
-  | { kind: "commit" }
-  | { kind: "host" }
-  | { kind: "image"; apply: UpdateApply };
+  { kind: "commit" } | { kind: "host" } | { kind: "image"; apply: UpdateApply };
 
 export function pickCheckerMode(
   conf: UpdateConfRead,
@@ -707,6 +705,9 @@ export function auditFinishedUpdate(
       const next = i + 1 < phases.length ? phases[i + 1][1] : ended;
       return { phase, seconds: next === null ? null : next - at };
     }),
+    ...(rec.result === "failed" && rec.message !== undefined
+      ? { message: rec.message }
+      : {}),
   };
   store.append({
     actor: { kind: "updater", id: "updater", name: "" },

@@ -42,19 +42,23 @@ import {
 import {
   SCHEDULE_EXCEEDS_AGENT,
   SCHEDULE_ROOM_REFUSAL,
-  scheduleExceedsAgent,
+  scheduleExceedsAgentFor,
   type ScheduleLimitAgent,
   type ScheduleLimitJob,
 } from "../../cron-agent-limits.ts";
 import type { RunSendResult } from "../../internal-types.ts";
 import {
+  COMMAND_NEEDS_TARGET,
+  MESSAGE_NEEDS_PROMPT,
+  parseCronjobCommand,
   parseCronjobTarget,
+  runWithoutSession,
   TARGET_HAS_NO_SESSION,
-  TARGET_RUN_NOT_RESUMABLE,
 } from "../../cron-target.ts";
 import { USER_CLIENT_MESSAGE_ID_MAX } from "../../user-send-dedupe.ts";
 import {
   MIN_INTERVAL_MINUTES,
+  runsInFolder,
   type Cronjob,
   type CronjobListWire,
   type CronjobRun,
@@ -106,7 +110,7 @@ export interface CronDeps {
   // agent is gone or the caller acts for no agent.
   ownScheduleLimits(
     identity: Identity,
-  ): (ScheduleLimitAgent & { roomId: string }) | null;
+  ): (ScheduleLimitAgent & { roomId: string; userId: string | null }) | null;
   // The caller decides whether the maker's special instructions show.
   buildCronjobSystemPrompt(cronjob: Cronjob, caller: Identity): string;
   createCronjob(input: {
@@ -150,7 +154,7 @@ export interface CronDeps {
     text: string,
     username: string | undefined,
     device: string | undefined,
-    opts: { messageId?: string; clientMessageId?: string },
+    opts: { messageId?: string; clientMessageId?: string; asData?: boolean },
   ): Promise<RunSendResult>;
   editRunMessage(
     jobId: string,
@@ -159,13 +163,15 @@ export interface CronDeps {
     newText: string,
     username: string | undefined,
     device: string | undefined,
-    opts: { messageId?: string },
+    opts: { messageId?: string; asData?: boolean },
   ): void;
   emitCronjobRunReadFile(
     jobId: string,
     runId: string,
     path: string,
-  ): { ok: true } | { ok: false; status: number; code?: string; error: string };
+  ): Promise<
+    { ok: true } | { ok: false; status: number; code?: string; error: string }
+  >;
   emitCronjobRunDiff(
     jobId: string,
     runId: string,
@@ -176,10 +182,15 @@ export interface CronDeps {
     createdBy: string;
     username: string | undefined;
   };
-  validateCwd(cwd: string): string | null;
-  // The overlap of `cwd` with the folder of an agent at the folder or web
-  // stop (server/agent-folder-rules.ts), else null.
-  folderRefusal?(cwd: string): string | null;
+  // The problem of `cwd` for a job of `ownerUserId`, checked on their host,
+  // else null.
+  validateCwd(cwd: string, ownerUserId: string | null): Promise<string | null>;
+  // The overlap of `cwd` (of a job of `ownerUserId`) with the folder of an
+  // agent at the folder or web stop (server/agent-folder-rules.ts), else null.
+  folderRefusal?(
+    cwd: string,
+    ownerUserId: string | null,
+  ): Promise<string | null>;
   saveRecentCwd(cwd: string): void;
   modelFamilyError(
     agentType: Cronjob["agentType"],
@@ -254,18 +265,26 @@ function scheduleError(schedule: unknown): string | null {
 // refusal when the job, as it would be, reaches more than the agent's current
 // mode or folder, or when a request sets a room other than the agent's own.
 // Null for every other caller, and within the limits.
-function ownScheduleRefusal(
+// The folders resolve on the host of the agent's manager; `jobUserId` is the
+// job's owner.
+async function ownScheduleRefusal(
   identity: Identity,
   deps: CronDeps,
   job: ScheduleLimitJob,
+  jobUserId: string | null,
   roomId?: string,
-): ReturnType<typeof fail> | null {
+): Promise<ReturnType<typeof fail> | null> {
   if (!cronOwnOnly(identity)) return null;
   const limits = deps.ownScheduleLimits(identity);
   if (!limits) return fail(404, "not_found");
   if (roomId !== undefined && roomId !== "" && roomId !== limits.roomId)
     return fail(403, SCHEDULE_EXCEEDS_AGENT, SCHEDULE_ROOM_REFUSAL);
-  const reason = scheduleExceedsAgent(job, limits);
+  const reason = await scheduleExceedsAgentFor(
+    job,
+    limits,
+    jobUserId,
+    limits.userId,
+  );
   return reason === null ? null : fail(403, SCHEDULE_EXCEEDS_AGENT, reason);
 }
 
@@ -308,14 +327,24 @@ function jobById(deps: CronDeps, id: string | undefined): Cronjob | undefined {
   return deps.listCronjobs().find((cronjob) => cronjob.id === id);
 }
 
+// A run message from anyone but a member at the keyboard is data: its file
+// mentions are defused before the engine reads it. A full personal API token
+// is the member, as on the agent message route; a replies-only one is not.
+function runMessageIsData(identity: Identity): boolean {
+  if (identity.scope === "user") return false;
+  if (identity.scope === "api")
+    return identity.apiTokenLimits?.repliesOnly === true;
+  return true;
+}
+
 export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
   // A run started or steered by an ordinary agent: the job as it is must be
   // within the agent's current limits.
-  const runRefusal = (identity: Identity, jobId: string | undefined) => {
+  const runRefusal = async (identity: Identity, jobId: string | undefined) => {
     if (!cronOwnOnly(identity)) return null;
     const job = jobById(deps, jobId);
     return job
-      ? ownScheduleRefusal(identity, deps, job)
+      ? ownScheduleRefusal(identity, deps, job, job.userId)
       : fail(404, "not_found");
   };
   return {
@@ -353,9 +382,25 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         if (!parsed.ok) return fail(422, "invalid_request", parsed.error);
         target = parsed.target ?? undefined;
       }
-      // A job that messages an agent runs no session, so it may omit the
-      // session fields; any it sends are checked as for a session job.
-      if (!target && (typeof body.cwd !== "string" || body.cwd.length === 0)) {
+      let command: string | undefined;
+      if (hasKey(body, "command") && body.command !== undefined) {
+        const parsed = parseCronjobCommand(body.command);
+        if (!parsed.ok || parsed.command === null)
+          return fail(
+            422,
+            "invalid_request",
+            parsed.ok ? "command must be a non-empty string" : parsed.error,
+          );
+        if (!target) return fail(422, "invalid_request", COMMAND_NEEDS_TARGET);
+        command = parsed.command;
+      }
+      // A job that only messages an agent runs nothing, so it may omit the
+      // session fields; any it sends are checked as for a session job. A
+      // command job runs its command in cwd.
+      if (
+        (!target || command !== undefined) &&
+        (typeof body.cwd !== "string" || body.cwd.length === 0)
+      ) {
         return fail(400, "invalid_request", "cwd is required");
       }
       if (
@@ -387,9 +432,12 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         );
       }
       if (body.cwd !== undefined) {
-        const cwdErr = deps.validateCwd(body.cwd);
+        const cwdErr = await deps.validateCwd(body.cwd, ctx.identity.userId);
         if (cwdErr) return fail(400, "invalid_cwd", cwdErr);
-        const folderErr = deps.folderRefusal?.(body.cwd);
+        const folderErr = await deps.folderRefusal?.(
+          body.cwd,
+          ctx.identity.userId,
+        );
         if (folderErr) return fail(422, FOLDER_NOT_ALLOWED, folderErr);
       }
       if (body.modelFamily !== undefined) {
@@ -418,7 +466,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         return fail(404, "not_found");
       }
       const cwd = body.cwd ?? HOME_CWD;
-      const refusal = ownScheduleRefusal(
+      const refusal = await ownScheduleRefusal(
         ctx.identity,
         deps,
         {
@@ -426,11 +474,13 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
           codexSandbox: body.codexSandbox,
           cwd,
           target,
+          ...(command !== undefined ? { command } : {}),
         },
+        ctx.identity.userId,
         room.roomId,
       );
       if (refusal) return refusal;
-      if (!target) {
+      if (runsInFolder({ target, command })) {
         const ceiling = headlessCeilingRefusal(
           ctx.identity,
           ctx.identity.userId,
@@ -446,6 +496,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         prompt: body.prompt,
         cwd,
         ...(target ? { target } : {}),
+        ...(command !== undefined ? { command } : {}),
         agentType: body.agentType,
         modelFamily: body.modelFamily,
         effort: body.effort,
@@ -482,16 +533,40 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         if (!parsed.ok) return fail(422, "invalid_request", parsed.error);
         target = parsed.target;
       }
+      // undefined: the body does not set the command.
+      let command: string | null | undefined;
+      if (hasKey(body, "command")) {
+        const parsed = parseCronjobCommand(body.command);
+        if (!parsed.ok) return fail(422, "invalid_request", parsed.error);
+        command = parsed.command;
+      }
       const room = roomIdFromBody(body, ctx.identity, deps);
       if (!room.ok) return room.response;
       if (room.roomId === "" && tokenRooms(ctx.identity) !== null)
         return fail(422, "invalid_request", TOKEN_NEEDS_ROOM);
       const existing = jobById(deps, ctx.params.id);
-      if (target !== undefined && !existing) return fail(404, "not_found");
-      // The job as it will be has no target agent: it runs at Standard. A
-      // turn-off alone still passes.
+      if ((target !== undefined || command !== undefined) && !existing)
+        return fail(404, "not_found");
+      // The job as it will be, in the fields that decide what it runs.
+      const nextTarget =
+        target === undefined ? existing?.target : (target ?? undefined);
+      const nextCommand =
+        command === undefined ? existing?.command : (command ?? undefined);
+      if (existing && nextCommand !== undefined && !nextTarget)
+        return fail(422, "invalid_request", COMMAND_NEEDS_TARGET);
+      if (
+        existing &&
+        command === null &&
+        existing.command !== undefined &&
+        nextTarget &&
+        (body.prompt ?? existing.prompt).trim() === ""
+      )
+        return fail(422, "invalid_request", MESSAGE_NEEDS_PROMPT);
+      // The job as it will be runs a session or a command: it runs at
+      // Standard. A turn-off alone still passes.
       const headless =
-        target === null || (target === undefined && !existing?.target);
+        existing !== undefined &&
+        runsInFolder({ target: nextTarget, command: nextCommand });
       if (existing && headless && !onlyTurnsOff(body)) {
         const ceiling = headlessCeilingRefusal(
           ctx.identity,
@@ -511,15 +586,22 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       ) {
         return fail(404, "not_found");
       }
-      // Back to a session job: the job as it will be is checked as a session
-      // job, also in the fields this body does not send.
+      // Back to a session job, or a job that only messaged an agent taking a
+      // command: the job as it will be runs in its folder, so it is checked,
+      // also in the fields this body does not send.
       const sessionFrom = target === null && existing?.target ? existing : null;
       const toSession = sessionFrom !== null;
-      const cwdToCheck = sessionFrom ? (body.cwd ?? sessionFrom.cwd) : body.cwd;
+      const commandFrom =
+        existing && existing.command === undefined && nextCommand !== undefined
+          ? existing
+          : null;
+      const folderFrom = sessionFrom ?? commandFrom;
+      const cwdToCheck = folderFrom ? (body.cwd ?? folderFrom.cwd) : body.cwd;
       if (cwdToCheck !== undefined) {
-        const cwdErr = deps.validateCwd(cwdToCheck);
+        const owner = existing?.userId ?? null;
+        const cwdErr = await deps.validateCwd(cwdToCheck, owner);
         if (cwdErr) return fail(400, "invalid_cwd", cwdErr);
-        const folderErr = deps.folderRefusal?.(cwdToCheck);
+        const folderErr = await deps.folderRefusal?.(cwdToCheck, owner);
         if (folderErr) return fail(422, FOLDER_NOT_ALLOWED, folderErr);
       }
       if (
@@ -536,7 +618,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       }
       if (!onlyTurnsOff(body) && cronOwnOnly(ctx.identity)) {
         if (!existing) return fail(404, "not_found");
-        const refusal = ownScheduleRefusal(
+        const refusal = await ownScheduleRefusal(
           ctx.identity,
           deps,
           {
@@ -548,18 +630,25 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
               ? body.codexSandbox
               : existing.codexSandbox,
             cwd: body.cwd ?? existing.cwd,
-            target:
-              target === undefined ? existing.target : (target ?? undefined),
+            target: nextTarget,
+            ...(nextCommand !== undefined ? { command: nextCommand } : {}),
           },
+          existing.userId,
           room.roomId,
         );
         if (refusal) return refusal;
       }
       if (body.cwd !== undefined) deps.saveRecentCwd(body.cwd);
-      const { roomId: _roomId, target: _target, ...rest } = body;
+      const {
+        roomId: _roomId,
+        target: _target,
+        command: _command,
+        ...rest
+      } = body;
       const job = await deps.updateCronjob(ctx.params.id, {
         ...rest,
         ...(target !== undefined ? { target } : {}),
+        ...(command !== undefined ? { command } : {}),
         ...(room.roomId !== undefined ? { roomId: room.roomId } : {}),
       });
       const projected = job ? deps.projectCronjobFor(ctx.identity, job) : null;
@@ -569,8 +658,8 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
     "cron.delete": (ctx) =>
       deps.deleteCronjob(ctx.params.id) ? noContent() : fail(404, "not_found"),
 
-    "cron.runNow": (ctx) => {
-      const refusal = runRefusal(ctx.identity, ctx.params.id);
+    "cron.runNow": async (ctx) => {
+      const refusal = await runRefusal(ctx.identity, ctx.params.id);
       if (refusal) return refusal;
       const { username } = deps.attributionFor(ctx.identity);
       const run = deps.runNow(ctx.params.id, username ?? "unknown");
@@ -650,7 +739,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       }
       const { id: jobId, runId } = ctx.params;
       if (!deps.findRun(jobId, runId)) return fail(404, "not_found");
-      const refusal = runRefusal(ctx.identity, jobId);
+      const refusal = await runRefusal(ctx.identity, jobId);
       if (refusal) return refusal;
       const messageId = crypto.randomUUID();
       const { username } = deps.attributionFor(ctx.identity);
@@ -661,13 +750,17 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         body.text,
         username,
         device,
-        { messageId, clientMessageId: body.clientMessageId },
+        {
+          messageId,
+          clientMessageId: body.clientMessageId,
+          asData: runMessageIsData(ctx.identity),
+        },
       );
       if (!r.ok) return fail(r.status, r.code, r.message);
       return ok({ messageId: r.deduped ? "" : messageId });
     },
 
-    "cron.editRunMessage": (ctx) => {
+    "cron.editRunMessage": async (ctx) => {
       const body = (ctx.body ?? {}) as Partial<EditMessageReq>;
       if (typeof body.newText !== "string" || body.newText.length === 0) {
         return fail(400, "invalid_request", "newText is required");
@@ -675,10 +768,10 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       const { id: jobId, runId, logEntryId } = ctx.params;
       const run = deps.findRun(jobId, runId);
       if (!run) return fail(404, "not_found");
-      const refusal = runRefusal(ctx.identity, jobId);
+      const refusal = await runRefusal(ctx.identity, jobId);
       if (refusal) return refusal;
-      if (run.targetAgentSnapshot)
-        return fail(409, "run_not_resumable", TARGET_RUN_NOT_RESUMABLE);
+      const noSession = runWithoutSession(run);
+      if (noSession) return fail(409, "run_not_resumable", noSession);
       const messageId = crypto.randomUUID();
       const { username } = deps.attributionFor(ctx.identity);
       const device = typeof body.device === "string" ? body.device : undefined;
@@ -689,7 +782,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         body.newText,
         username,
         device,
-        { messageId },
+        { messageId, asData: runMessageIsData(ctx.identity) },
       );
       return ok({ messageId });
     },
@@ -697,12 +790,12 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
     // RUN-bearer affordances (self:affordance + runParamMustEqualTokenRun). The
     // manager op surfaces the file/diff card into the LIVE run transcript and
     // returns its own active-run 404 / bad-input 400; map it straight through.
-    "cron.runReadFile": (ctx) => {
+    "cron.runReadFile": async (ctx) => {
       const body = (ctx.body ?? {}) as Partial<AffordanceReadFileReq>;
       if (typeof body.path !== "string" || body.path.length === 0) {
         return fail(400, "invalid_request", "path is required");
       }
-      const r = deps.emitCronjobRunReadFile(
+      const r = await deps.emitCronjobRunReadFile(
         ctx.params.id,
         ctx.params.runId,
         body.path,

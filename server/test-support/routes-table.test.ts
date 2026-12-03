@@ -339,6 +339,9 @@ describe("route table: plain-text form", () => {
           "link",
           "options",
           "recommended",
+          "recommendedTag",
+          "recommendedText",
+          "automateText",
           "priority",
           "commands",
           "editFiles",
@@ -351,6 +354,9 @@ describe("route table: plain-text form", () => {
           "link",
           "options",
           "recommended",
+          "recommendedTag",
+          "recommendedText",
+          "automateText",
           "priority",
           "commands",
           "editFiles",
@@ -369,6 +375,9 @@ describe("route table: plain-text form", () => {
           "link",
           "options",
           "recommended",
+          "recommendedTag",
+          "recommendedText",
+          "automateText",
           "priority",
           "commands",
           "editFiles",
@@ -381,6 +390,9 @@ describe("route table: plain-text form", () => {
           "link",
           "options",
           "recommended",
+          "recommendedTag",
+          "recommendedText",
+          "automateText",
           "priority",
           "commands",
           "editFiles",
@@ -566,6 +578,7 @@ describe("route table: managed env values are self-only", () => {
       "pagerSettings.test",
       "memberVoice.get",
       "memberVoice.update",
+      "memberChat.update",
       "memberRecordingWords.get",
       "pushDevices.list",
       "pushDevices.add",
@@ -668,6 +681,8 @@ describe("route table: managed env values are self-only", () => {
     "memberVoice.get",
     "memberVoice.update",
     "memberRecordingWords.get",
+    // A member's chat choice (task e7579473), behind the same gate.
+    "memberChat.update",
   ];
   const SELF_ONLY = [
     "userEnv.get",
@@ -1154,12 +1169,26 @@ describe("route table: agent reference coverage", () => {
     for (const opId of [
       "agents.spawn",
       "agents.kill",
+      "backends.listModels",
       "agents.readInstructions",
       "users.readInstructions",
     ]) {
       expect(reached.has(opId), `${opId} not reached`).toBe(true);
     }
     expect(unreadable).toEqual([]);
+  });
+
+  // Task e340753f: an agent that spawns reads the models route on the page
+  // that teaches the spawn, so it gives modelFamily a listed value and never
+  // guesses from the models running agents use.
+  it("teaches the models route on the spawn's page to an ordinary agent", () => {
+    const topics = AGENT_ROUTE_REFERENCE_TOPICS as Record<string, string>;
+    expect("backends.listModels" in AGENT_ROUTE_REFERENCE_EXEMPTIONS).toBe(
+      false,
+    );
+    expect(topics["backends.listModels"]).toBe(topics["agents.spawn"]);
+    const page = agentReferenceContent(identities[0], topics["agents.spawn"]);
+    expect(page).toContain("`POST /api/backends/:agentType/models`");
   });
 
   it("pins each mapped route's exact method and path in its topic", () => {
@@ -1312,6 +1341,12 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["agent:converse", "self:affordance"],
     emits: ["clear_logs", "log_entry"],
   },
+  // runCommand: same conversationReset split (operator -> room access;
+  // ordinary agent -> self). Runs a skill or an engine command (log_entry).
+  "agents.runCommand": {
+    caps: ["agent:converse", "self:affordance"],
+    emits: ["log_entry"],
+  },
   "agents.resume": { caps: ["agent:converse"], emits: ["log_entry"] },
   "agents.listSessions": { caps: ["log:read"], emits: [] },
   "agents.terminal": { caps: ["log:read"], emits: [] },
@@ -1421,7 +1456,19 @@ const SPEC_ROUTE_CONTRACT: Record<
       "agent_updated",
     ],
   },
-  "asks.fileTask": {
+  // The ask stays open (task 1466ea8b).
+  "asks.rewrite": {
+    caps: ["agent:converse", "api:send-message"],
+    emits: [
+      "ask_upserted",
+      "others_ask_upserted",
+      "log_entry",
+      "interaction_added",
+      "agent_updated",
+    ],
+  },
+  // The ask closes (task 1466ea8b).
+  "asks.postpone": {
     caps: ["agent:converse", "api:send-message"],
     emits: [
       "ask_removed",
@@ -1429,7 +1476,6 @@ const SPEC_ROUTE_CONTRACT: Record<
       "log_entry",
       "interaction_added",
       "agent_updated",
-      "tasks",
     ],
   },
   // The member runs the step's own route from the card (task e3d1bc63); the
@@ -1445,6 +1491,12 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["terminal:use"],
     emits: ["ask_upserted", "others_ask_upserted"],
   },
+  // The member runs a refused command from its card (task 0faacc4e): the
+  // ask Run's gate. The run's end comes as a log entry after the 202.
+  "agents.runDeniedCommand": {
+    caps: ["terminal:use"],
+    emits: ["log_entry"],
+  },
   // Any agent's ask by its id (task 03f5c534): the reach of its logs,
   // checked in the handler against the ask's agent.
   "asks.get": { caps: ["log:read"], emits: [] },
@@ -1456,6 +1508,7 @@ const SPEC_ROUTE_CONTRACT: Record<
   },
   "agents.previewUrl": { caps: ["self:affordance"], emits: ["log_entry"] },
   "agents.browser": { caps: ["self:affordance"], emits: ["log_entry"] },
+  "agents.computer": { caps: ["self:affordance"], emits: ["log_entry"] },
   "agents.contextUsage": { caps: ["log:read"], emits: [] },
   "agents.subscriptionUsage": { caps: ["log:read"], emits: [] },
   // Conversation-log search + retrieval. Its OWN capability, deliberately NOT
@@ -1476,35 +1529,63 @@ const SPEC_ROUTE_CONTRACT: Record<
   "chatFiles.upload": { caps: [], emits: [] },
   "chatFiles.get": { caps: [], emits: [] },
   "chatFiles.getImage": { caps: [], emits: [] },
-  "membersChat.page": { caps: ["chat:members"], emits: [] },
+  "membersChat.page": { caps: ["chat:room"], emits: [] },
   "membersChat.post": {
-    caps: ["chat:members"],
-    emits: ["members_chat_message"],
+    caps: ["chat:room"],
+    emits: ["room_chat_message"],
   },
   "membersChat.pin": {
-    caps: ["chat:members"],
-    emits: ["members_chat_message"],
+    caps: ["chat:room"],
+    emits: ["room_chat_message"],
   },
   "membersChat.thumbsUp": {
-    caps: ["chat:members"],
-    emits: ["members_chat_message"],
+    caps: ["chat:room"],
+    emits: ["room_chat_message"],
   },
   "membersChat.edit": {
-    caps: ["chat:members"],
-    emits: ["members_chat_message"],
+    caps: ["chat:room"],
+    emits: ["room_chat_message"],
   },
   "membersChat.delete": {
-    caps: ["chat:members"],
-    emits: ["members_chat_deleted"],
+    caps: ["chat:room"],
+    emits: ["room_chat_deleted"],
   },
   "membersChat.markRead": {
-    caps: ["chat:members"],
-    emits: ["members_chat_read"],
+    caps: ["chat:room"],
+    emits: ["room_chat_read"],
   },
-  "membersChat.upload": { caps: ["chat:members"], emits: [] },
-  "membersChat.getFile": { caps: ["chat:members"], emits: [] },
-  // 1:1 chats between two members (task 019e4d7c): the same capability as
-  // members chat; the pair check is in the handler.
+  "membersChat.upload": { caps: ["chat:room"], emits: [] },
+  "membersChat.getFile": { caps: ["chat:room"], emits: [] },
+  "roomChat.page": { caps: ["chat:room"], emits: [] },
+  "roomChat.post": {
+    caps: ["chat:room"],
+    emits: ["room_chat_message"],
+  },
+  "roomChat.pin": {
+    caps: ["chat:room"],
+    emits: ["room_chat_message"],
+  },
+  "roomChat.thumbsUp": {
+    caps: ["chat:room"],
+    emits: ["room_chat_message"],
+  },
+  "roomChat.edit": {
+    caps: ["chat:room"],
+    emits: ["room_chat_message"],
+  },
+  "roomChat.delete": {
+    caps: ["chat:room"],
+    emits: ["room_chat_deleted"],
+  },
+  "roomChat.markRead": {
+    caps: ["chat:room"],
+    emits: ["room_chat_read"],
+  },
+  "roomChat.upload": { caps: ["chat:room"], emits: [] },
+  "roomChat.getFile": { caps: ["chat:room"], emits: [] },
+  // 1:1 chats between two members (task 019e4d7c): chat:members, which
+  // people, API tokens and privileged agents hold; the pair check is in the
+  // handler.
   "memberDms.list": { caps: ["chat:members"], emits: [] },
   "memberDms.page": { caps: ["chat:members"], emits: [] },
   "memberDms.post": { caps: ["chat:members"], emits: ["dm_message"] },
@@ -1564,6 +1645,12 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["view:manage"],
     emits: ["user_admin_updated", "user_self_updated"],
   },
+  // The Inbox seen marks (task 64d3950a): a record field, user:self as
+  // prefs.update.
+  "view.markInboxSeen": {
+    caps: ["user:self"],
+    emits: ["user_admin_updated", "user_self_updated"],
+  },
   "view.listRooms": { caps: ["view:manage"], emits: [] },
   // Personal preferences (task 49d4e2f6). user:self, NOT view:manage - these
   // are record fields, and user:self is the capability that already means
@@ -1574,6 +1661,12 @@ const SPEC_ROUTE_CONTRACT: Record<
   "browser.revoke": { caps: ["user:self"], emits: [] },
   "browser.revokeOne": { caps: ["user:self"], emits: [] },
   "browser.reload": { caps: ["user:self"], emits: [] },
+  // The member's own computers (computer use); the socket is public like
+  // browser.socket.
+  "computer.download": { caps: ["user:self"], emits: [] },
+  "computer.get": { caps: ["user:self"], emits: [] },
+  "computer.pair": { caps: ["user:self"], emits: [] },
+  "computer.revokeOne": { caps: ["user:self"], emits: [] },
   "prefs.update": {
     caps: ["user:self"],
     emits: ["user_admin_updated", "user_self_updated"],
@@ -1617,6 +1710,11 @@ const SPEC_ROUTE_CONTRACT: Record<
     caps: ["self:affordance"],
     emits: ["ask_upserted", "others_ask_upserted"],
   },
+  // The row's own agent reads its chat (task 682fd65a); the handler refuses
+  // every other agent with 404.
+  "messaging.read": { caps: ["self:affordance"], emits: [] },
+  // The agent's own routes (task 682fd65a).
+  "messaging.routes": { caps: ["self:affordance"], emits: [] },
   // Voice input spends the caller's user's OPENAI_API_KEY; it changes no state.
   "voice.status": { caps: ["voice:use"], emits: [] },
   "voice.transcribe": { caps: ["voice:use"], emits: [] },
@@ -1627,6 +1725,11 @@ const SPEC_ROUTE_CONTRACT: Record<
   // OCR check of a demo video (task 6e08239a).
   "memberRecordingWords.get": { caps: ["integration:manage"], emits: [] },
   "memberVoice.update": {
+    caps: ["integration:manage"],
+    emits: ["user_admin_updated", "user_self_updated"],
+  },
+  // A member's chat choice, set by the member or an owner (task e7579473).
+  "memberChat.update": {
     caps: ["integration:manage"],
     emits: ["user_admin_updated", "user_self_updated"],
   },
@@ -1688,6 +1791,34 @@ const SPEC_ROUTE_CONTRACT: Record<
   "openCode.status": { caps: ["user:self"], emits: [] },
   "connections.list": { caps: ["user:self"], emits: [] },
   "agentConnections.list": { caps: [], emits: [] },
+  "memberConnections.list": { caps: ["integration:manage"], emits: [] },
+  // A member's own sign-ins, for an owner (task f183fac3): the manager
+  // pushes to the member, as for the /api/me routes.
+  "memberProviderAccounts.list": { caps: ["integration:manage"], emits: [] },
+  // The account usage card (task 3e70b6d4), for every member's session: the
+  // office's accounts and their own (task faf036ad).
+  "accountUsage.list": { caps: ["user:self"], emits: [] },
+  "accountUsage.read": { caps: ["user:self"], emits: [] },
+  "memberProviderAccounts.refresh": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
+  "memberProviderAccounts.start": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
+  "memberProviderAccounts.callback": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
+  "memberProviderAccounts.cancel": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
+  "memberProviderAccounts.disconnect": {
+    caps: ["integration:manage"],
+    emits: ["provider_accounts_updated"],
+  },
   "providerAccounts.start": {
     caps: ["user:self"],
     emits: ["provider_accounts_updated"],
@@ -1719,11 +1850,27 @@ const SPEC_ROUTE_CONTRACT: Record<
     emits: ["users_list"],
   },
   // Authenticated: who reads is the room-overlap guard (memberSharesRoom).
+  // The profile has the instructions' reach (task b94dfd25 4b).
+  "users.read": { caps: [], emits: [] },
+  // A member's own OS user for the owner's page (task b94dfd25 4c-i): read
+  // only, an office owner's reach (memberOsUserOwner).
+  "users.osUser.get": { caps: ["office:read"], emits: [] },
+  // The owner's Run (4c-iii): the sudo password goes to root, so only
+  // a browser session with user:admin.
+  "users.osUser.run": { caps: ["user:admin"], emits: [] },
   "users.readInstructions": { caps: [], emits: [] },
   // Writes only the text, so no role change and no full_state.
   "users.setInstructions": {
     caps: ["user:self", "user:admin", "user:prompt"],
     emits: ["user_updated", "users_list"],
+  },
+  // Any member's sidebar Pinned list (task 35596be5): an owner's reach, whose
+  // guard (memberPinsOwner) refuses everyone else. The PUT sends the target's
+  // private record, as view.setPinned does.
+  "users.readPinned": { caps: ["user:pins"], emits: [] },
+  "users.setPinned": {
+    caps: ["user:pins"],
+    emits: ["user_admin_updated", "user_self_updated"],
   },
   // A privileged agent renames a member (user:rename, name only); no API
   // token edits a member record. Instructions are users.setInstructions.
@@ -1761,12 +1908,30 @@ const SPEC_ROUTE_CONTRACT: Record<
     emits: ["invites_list"],
   },
   "invites.list": { caps: ["invite:manage"], emits: [] },
+  // Member sign-in email and the office's mail account (task 3be8a01f):
+  // invite:manage, so no agent, app or API token reaches them.
+  "memberEmail.get": { caps: ["invite:manage"], emits: [] },
+  "memberEmail.set": { caps: ["invite:manage"], emits: ["invites_list"] },
+  "memberEmail.remove": { caps: ["invite:manage"], emits: ["invites_list"] },
+  "memberEmail.sendSignInLink": {
+    caps: ["invite:manage"],
+    emits: ["invites_list"],
+  },
+  "unknownEmailCards.get": { caps: ["invite:manage"], emits: [] },
+  "mailSettings.get": { caps: ["invite:manage"], emits: [] },
+  "mailSettings.set": { caps: ["invite:manage"], emits: [] },
+  "mailSettings.remove": { caps: ["invite:manage"], emits: [] },
+  "mailSettings.test": { caps: ["invite:manage"], emits: ["invites_list"] },
+  "emailSignIn.get": { caps: ["invite:manage"], emits: [] },
+  "emailSignIn.set": { caps: ["invite:manage"], emits: [] },
+  "invites.extend": { caps: ["invite:manage"], emits: ["invites_list"] },
   "invites.revoke": {
     caps: ["invite:manage"],
     emits: ["invite_revoked", "invites_list"],
   },
   "sessions.list": { caps: ["session:manage"], emits: [] },
   "sessions.listForMember": { caps: [], emits: [] },
+  "invites.listForMember": { caps: [], emits: [] },
   "sessions.revoke": {
     caps: ["session:manage"],
     emits: ["session_revoked", "sessions_active_list", "session_expired"],
@@ -1781,9 +1946,28 @@ const SPEC_ROUTE_CONTRACT: Record<
   // The rescue kit inside the office (task cdd7883d): owners and their agents
   // lock and start an export; only an owner's session downloads it.
   "office.lockdown": { caps: ["office:rescue"], emits: [] },
+  "office.restart": { caps: ["office:rescue"], emits: [] },
   "office.startExport": { caps: ["office:rescue"], emits: [] },
   "office.exportStatus": { caps: ["office:rescue"], emits: [] },
   "office.downloadExport": { caps: ["office:admin"], emits: [] },
+  // Moving the office (task 78733adf): only an owner's session mints the move
+  // code (it gives a full copy of the office); owners and their agents read
+  // and cancel the move before the lock.
+  "office.mintMoveCode": { caps: ["office:admin"], emits: [] },
+  "office.getMove": { caps: ["office:rescue"], emits: [] },
+  "office.cancelMove": { caps: ["office:rescue"], emits: [] },
+  // The new office's side of a move (slice 2b): only an owner's session
+  // starts it and sends the lock (both replace this office with another);
+  // owners and their agents read it, run the preflight or the pull again,
+  // and cancel it.
+  "office.startMoveIn": { caps: ["office:admin"], emits: [] },
+  "office.lockMoveIn": { caps: ["office:admin"], emits: [] },
+  "office.finishMoveIn": { caps: ["office:admin"], emits: [] },
+  "office.getMoveIn": { caps: ["office:rescue"], emits: [] },
+  "office.rerunMoveInPreflight": { caps: ["office:rescue"], emits: [] },
+  "office.copyMoveInLive": { caps: ["office:rescue"], emits: [] },
+  "office.retryMoveIn": { caps: ["office:rescue"], emits: [] },
+  "office.cancelMoveIn": { caps: ["office:rescue"], emits: [] },
   // Office settings, validation, backends
   "office.getSettings": { caps: ["office:settings"], emits: [] },
   "office.getMemberUsageStatus": { caps: ["office:settings"], emits: [] },
@@ -1802,7 +1986,9 @@ const SPEC_ROUTE_CONTRACT: Record<
   "office.enterprise.check": { caps: ["office:settings"], emits: [] },
   "validate.cwd": { caps: ["agent:manage"], emits: [] },
   "validate.env": { caps: ["office:read"], emits: [] },
-  "backends.listModels": { caps: ["agent:manage"], emits: [] },
+  // Any-of, like agents.spawn: an agent picks a model for the agents it
+  // spawns, inside its own folder (task e340753f).
+  "backends.listModels": { caps: ["agent:manage", "agent:spawn"], emits: [] },
   // Tasks
   "audit.list": { caps: ["audit:read"], emits: [] },
   "terminalRecordings.list": { caps: ["audit:read"], emits: [] },
@@ -1958,7 +2144,7 @@ const SPEC_ROUTE_CONTRACT: Record<
   "memory.read": { caps: ["memory:read"], emits: [] },
   "memory.append": { caps: ["memory:write"], emits: [] },
   "memory.replace": { caps: ["memory:write"], emits: [] },
-  // Skill usage (per-user Sk-menu sort counts; task f1769b1a). office:read
+  // Skill usage (per-user Skill-menu sort counts; task f1769b1a). office:read
   // keeps plain agent tokens out; counts are identity-keyed, so no resource
   // guard beyond authenticated.
   "skills.usageCounts": { caps: ["office:read"], emits: [] },
@@ -2010,13 +2196,16 @@ const SPEC_PRECONDITIONS: Record<string, RoutePrecondition[]> = {
   // agent turn. Webhooks, schedules firing and queued messages stay out.
   "agents.editMessage": ["officeNotEnterpriseLocked"],
   "agents.handoff": ["officeNotEnterpriseLocked"],
+  "agents.runCommand": ["officeNotEnterpriseLocked"],
   "apps.sendMessage": ["officeNotEnterpriseLocked"],
   "asks.reply": ["officeNotEnterpriseLocked"],
   "asks.dismiss": ["officeNotEnterpriseLocked"],
   "asks.simplify": ["officeNotEnterpriseLocked"],
+  "asks.rewrite": ["officeNotEnterpriseLocked"],
+  "asks.postpone": ["officeNotEnterpriseLocked"],
   "asks.simplifyUndo": ["officeNotEnterpriseLocked"],
-  "asks.fileTask": ["officeNotEnterpriseLocked"],
   "asks.runCommand": ["officeNotEnterpriseLocked"],
+  "agents.runDeniedCommand": ["officeNotEnterpriseLocked"],
   "cron.runNow": ["officeNotEnterpriseLocked"],
   "cron.runMessage": ["officeNotEnterpriseLocked"],
   "cron.editRunMessage": ["officeNotEnterpriseLocked"],
@@ -2234,7 +2423,9 @@ const APP_REFUSED_OPIDS = [
   "agents.deleteAsk",
   "agents.previewUrl",
   "agents.browser",
+  "agents.computer",
   "agents.handoff",
+  "agents.runCommand",
   "agents.listScheduledMessages",
   "agents.cancelScheduledMessage",
   "agentConnections.list",
@@ -2242,6 +2433,9 @@ const APP_REFUSED_OPIDS = [
   "pager.raise",
   // A WhatsApp reply speaks as the row's agent, to a contact (slice 2b).
   "messaging.reply",
+  // A chat's messages are the row's agent's to read (task 682fd65a).
+  "messaging.read",
+  "messaging.routes",
   // No app shape in the record: it would name the member.
   "agents.sendMessage",
   "agents.editMessage",
@@ -2256,6 +2450,15 @@ const APP_REFUSED_OPIDS = [
   "membersChat.markRead",
   "membersChat.upload",
   "membersChat.getFile",
+  "roomChat.page",
+  "roomChat.post",
+  "roomChat.pin",
+  "roomChat.thumbsUp",
+  "roomChat.edit",
+  "roomChat.delete",
+  "roomChat.markRead",
+  "roomChat.upload",
+  "roomChat.getFile",
   "memberDms.list",
   "memberDms.page",
   "memberDms.post",
@@ -2283,10 +2486,19 @@ const APP_REFUSED_OPIDS = [
   "chatFiles.get",
   "chatFiles.getImage",
   // App code serves strangers: it neither locks the office nor starts an
-  // export of it (task cdd7883d).
+  // export of it (task cdd7883d), nor restarts it (task d3d229a8).
   "office.lockdown",
+  "office.restart",
   "office.startExport",
   "office.exportStatus",
+  // Nor does it read or cancel a move of the office (task 78733adf).
+  "office.getMove",
+  "office.cancelMove",
+  "office.getMoveIn",
+  "office.rerunMoveInPreflight",
+  "office.copyMoveInLive",
+  "office.retryMoveIn",
+  "office.cancelMoveIn",
 ];
 
 // An ORDINARY agent may also clear its own conversation, and take back its own
@@ -2298,6 +2510,8 @@ const APP_REFUSED_SELF_ONLY_OPIDS = [
   "agents.newConversation",
   "agents.cancelQueued",
   "agents.spawn",
+  // Nor its model listing, which agent:spawn opens (task e340753f).
+  "backends.listModels",
 ];
 
 describe("route table: an APP has its live owner agent's reach", () => {
@@ -2518,6 +2732,7 @@ const API_REACHABLE_OPIDS = [
   "agents.sendNow",
   "agents.newConversation",
   "agents.handoff",
+  "agents.runCommand",
   "agents.resume",
   "agents.listSessions",
   "agents.terminal",
@@ -2531,10 +2746,11 @@ const API_REACHABLE_OPIDS = [
   "asks.reply",
   "asks.dismiss",
   "asks.simplify",
+  "asks.rewrite",
+  "asks.postpone",
   "asks.ack",
   "asks.simplifyUndo",
   "asks.getFile",
-  "asks.fileTask",
   "agents.contextUsage",
   "agents.subscriptionUsage",
   "agents.logs",
@@ -2552,6 +2768,15 @@ const API_REACHABLE_OPIDS = [
   "membersChat.markRead",
   "membersChat.upload",
   "membersChat.getFile",
+  "roomChat.page",
+  "roomChat.post",
+  "roomChat.pin",
+  "roomChat.thumbsUp",
+  "roomChat.edit",
+  "roomChat.delete",
+  "roomChat.markRead",
+  "roomChat.upload",
+  "roomChat.getFile",
   "memberDms.list",
   "memberDms.page",
   "memberDms.post",
@@ -2580,6 +2805,7 @@ const API_REACHABLE_OPIDS = [
   "memberVoice.get",
   "memberRecordingWords.get",
   "memberVoice.update",
+  "memberChat.update",
   "userEnv.get",
   "userEnv.replace",
   "userEnv.set",
@@ -2628,7 +2854,11 @@ const API_REACHABLE_OPIDS = [
   "integrationChanges.list",
   "apiTokenInbox.drain",
   "users.readInstructions",
+  "users.read",
+  "users.osUser.get",
   "users.setInstructions",
+  "users.readPinned",
+  "users.setPinned",
   "office.getSettings",
   "office.getMemberUsageStatus",
   "office.setSettings",
@@ -2869,6 +3099,7 @@ describe("member prompt route authority", () => {
       .map((r) => r.opId)
       .sort();
     expect(reachable).toEqual([
+      "users.read",
       "users.readInstructions",
       "users.setInstructions",
       "users.update",

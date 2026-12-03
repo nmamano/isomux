@@ -66,7 +66,9 @@ const page = (over: Over, store: StoreRooms = {}, initialUserId?: string) =>
     createElement(UserSettingsView, {
       onSwitchUser: () => {},
       onClose: () => {},
-      initialUserId,
+      // The Rooms table is on the member's Rooms part (task 1f79f2e3); the
+      // page is your own unless a member is named.
+      initialTarget: { kind: "user", id: initialUserId ?? "u1", part: "rooms" },
     }),
     {
       rooms,
@@ -196,12 +198,11 @@ describe("Your view column", () => {
       view.rerender(page({ tucked: ["r1"], notifRooms: [], pushRooms: [] }));
     });
     expect(levelOf(view, "r1")).toBe("tucked");
-    // The form stays clean: no edit to save.
-    expect(view.queryByRole("button", { name: en["common.save"] })).toBeNull();
-    const saved = view.getByRole("button", {
-      name: en["common.saved"],
+    // The form stays clean: no edit to save, so Save is off.
+    const save = view.getByRole("button", {
+      name: en["common.save"],
     }) as HTMLButtonElement;
-    expect(saved.disabled).toBe(true);
+    expect(save.disabled).toBe(true);
     view.unmount();
   });
 

@@ -14,6 +14,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -445,6 +446,73 @@ describe("app-supervisor: PATH", () => {
       "/bin",
       "/usr/local/sbin",
       "/usr/sbin",
+    ]);
+  });
+
+  // Task a77cc175: boot sync rewrites a unit written with another runtime
+  // folder (a member's unit that named the office user's bun).
+  it("says whether the installed unit PATH holds the runtime folder as one whole entry", () => {
+    const host = fakeHost();
+    const sup = supervisor(host);
+    expect(sup.unitPathHasRuntime("hello")).toBe(true); // no unit at all
+    sup.install(record());
+    expect(sup.unitPathHasRuntime("hello")).toBe(true);
+    const unitFile = "/units/isomux-app-hello.service";
+    const withPath = (line: string) =>
+      `[Service]\nEnvironment="PORT=21000"\n${line}\nExecStart=/bin/sh /launchers/hello.sh\n`;
+    for (const unit of [
+      withPath('Environment="PATH=/home/office/.bun/bin:/usr/bin:/bin"'),
+      // A folder that only starts with, or sits under, the runtime folder.
+      withPath('Environment="PATH=/rt/bin2:/usr/bin:/bin"'),
+      withPath('Environment="PATH=/rt/bin/x:/usr/bin:/bin"'),
+      withPath('Environment="PATH=/rt:/usr/bin:/bin"'),
+      // The folder in another variable, or in a comment.
+      withPath('Environment="OLDPATH=/rt/bin" "PATH=/usr/bin:/bin"'),
+      // (After the real line, so a parser that reads it as the last PATH
+      // line would say yes.)
+      withPath(
+        'Environment="PATH=/usr/bin:/bin"\n# Environment="PATH=/usr/bin:/rt/bin"',
+      ),
+      // No PATH line at all.
+      withPath(""),
+    ]) {
+      host.writeFile(unitFile, unit);
+      expect([unit, sup.unitPathHasRuntime("hello")]).toEqual([unit, false]);
+    }
+    for (const unit of [
+      withPath('Environment="PATH=/rt/bin:/usr/bin:/bin"'),
+      withPath(
+        'Environment="PATH=/srv/hello/node_modules/.bin:/rt/bin:/usr/bin"',
+      ),
+      withPath('Environment="PATH=/usr/bin:/rt/bin"'),
+      withPath('  Environment="PATH=/srv/node_modules/.bin:/rt/bin:/bin"  '),
+    ]) {
+      host.writeFile(unitFile, unit);
+      expect([unit, sup.unitPathHasRuntime("hello")]).toEqual([unit, true]);
+    }
+  });
+
+  // Task a77cc175: a member's app folder is private to them, so the office
+  // user cannot see its node_modules/.bin; the host answers as them.
+  it("puts the node_modules/.bin folders that the host sees in the unit PATH", () => {
+    const host: FakeHost = {
+      ...fakeHost(),
+      exists: (path) =>
+        path === "/srv/hello/node_modules/.bin" ||
+        path === "/srv/node_modules/.bin",
+    };
+    expect(existsSync("/srv/hello/node_modules/.bin")).toBe(false);
+    supervisor(host).install(record());
+    const unit = host.files.get("/units/isomux-app-hello.service") ?? "";
+    const line = directives(unit).find((l) =>
+      l.startsWith('Environment="PATH='),
+    );
+    expect(
+      line?.slice('Environment="PATH='.length, -1).split(":").slice(0, 3),
+    ).toEqual([
+      "/srv/hello/node_modules/.bin",
+      "/srv/node_modules/.bin",
+      "/rt/bin",
     ]);
   });
 });
@@ -1368,6 +1436,96 @@ describe("app-supervisor: reading state", () => {
 });
 
 // --- logs -------------------------------------------------------------------
+
+// The lock's unit control (task 367596bc): which app units a reboot would
+// start, and the enabled bit without a start or a stop.
+describe("app-supervisor: the enabled bit", () => {
+  it("reads every app in one is-enabled call, one line per unit as systemd 255 prints it (exit 0 when one is enabled, non-zero when none is); enable and disable run that verb on the unit and nothing else; a failed verb throws", () => {
+    let answer: Partial<RunResult> = {};
+    let refuse = false;
+    const host = fakeHost((argv) => {
+      if (isRun(argv, "systemctl", "--user", "is-enabled")) return answer;
+      if (
+        refuse &&
+        (isRun(argv, "systemctl", "--user", "enable") ||
+          isRun(argv, "systemctl", "--user", "disable"))
+      )
+        return { code: 1, stderr: "Access denied" };
+      return undefined;
+    });
+    const sup = createAppSupervisor({ host, unitPrefix: "isomux-app-" });
+
+    answer = {
+      code: 0,
+      stdout: "enabled\ndisabled\nnot-found\nstatic\nenabled\n",
+    };
+    const enabled = sup.enabledApps?.(["a", "b", "c", "d", "e"]);
+    answer = { code: 1, stdout: "disabled\ndisabled\n" };
+    const none = sup.enabledApps?.(["a", "b"]);
+    const queries = host.runs.filter((r) =>
+      isRun(r, "systemctl", "--user", "is-enabled"),
+    );
+    host.runs.length = 0;
+    sup.disable?.("a");
+    sup.enable?.("b");
+    expect({
+      enabled,
+      none,
+      queries,
+      verbs: host.runs,
+    }).toEqual({
+      enabled: ["a", "e"],
+      none: [],
+      queries: [
+        [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "isomux-app-a.service",
+          "isomux-app-b.service",
+          "isomux-app-c.service",
+          "isomux-app-d.service",
+          "isomux-app-e.service",
+        ],
+        [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "isomux-app-a.service",
+          "isomux-app-b.service",
+        ],
+      ],
+      verbs: [
+        ["systemctl", "--user", "disable", "isomux-app-a.service"],
+        ["systemctl", "--user", "enable", "isomux-app-b.service"],
+      ],
+    });
+
+    refuse = true;
+    expect(() => sup.disable?.("a")).toThrow();
+    expect(() => sup.enable?.("a")).toThrow();
+  });
+
+  it("an answer that does not hold one line per unit (no bus) throws, never reads as nothing enabled", () => {
+    const host = fakeHost((argv) =>
+      isRun(argv, "systemctl", "--user", "is-enabled")
+        ? {
+            code: 1,
+            stdout: "",
+            stderr: "Failed to connect to bus: No medium found",
+          }
+        : undefined,
+    );
+    const sup = createAppSupervisor({ host, unitPrefix: "isomux-app-" });
+    expect(() => sup.enabledApps?.(["a", "b"])).toThrow();
+    // No app, no call.
+    host.runs.length = 0;
+    expect({ none: sup.enabledApps?.([]), runs: host.runs.length }).toEqual({
+      none: [],
+      runs: 0,
+    });
+  });
+});
 
 describe("app-supervisor: logs", () => {
   it("asks journald for the app's unit and returns the lines", () => {

@@ -7,7 +7,7 @@ Board task b38ddd02. Status: decided, 2026-10-13; the spec for slice loop B ([se
 - **A secret is a credential that the office never gives to an agent.** A member gives a name, a value, the hosts that may receive it and the form it is sent in. In the agent environment the name holds a placeholder.
 - **The server makes the call.** A secret proxy runs as the server user. Agents send HTTPS through it. In a request to a listed host, the proxy replaces the placeholder with the value. `echo`, `printenv`, transcripts and the model context show only the placeholder.
 - **The promise (single-user offices).** Values stay out of agent environments, transcripts, the model context and every route, export, backup and log. An agent that reads the office's files on purpose can read the store, and the Secrets list says so in one sentence (section 4). The design does not depend on the OS-user split, which is on hold.
-- **Coverage.** HTTPS APIs (curl, SDKs), git over HTTPS, and CLIs that send a token from the environment (gh, stripe). A registered app can get a raw value in its environment (section 9). Not covered for agents: flyctl (appendix F), values that a tool uses locally (signing, database passwords, encryption keys), protocols other than HTTPS, and website logins.
+- **Coverage.** HTTPS APIs (curl, SDKs), git over HTTPS, CLIs that send a token from the environment (gh, stripe), and services that trade an app id and secret for a short-lived token (Feishu, OAuth client credentials): the proxy runs that token exchange itself (section 2.7). A registered app can get a raw value in its environment (section 9). Not covered for agents: flyctl (appendix F), values that a tool uses locally (signing, database passwords, encryption keys), protocols other than HTTPS, and website logins.
 - **Who may use a secret.** The two scopes of today's variables: the office (owner-only, as office variables) and a member (the agents that member spawned). No per-agent limits: those would need per-agent sandboxing. A placeholder is a bearer credential inside the office, and each use is logged.
 
 ## 1. What a member defines
@@ -21,7 +21,8 @@ Secrets have their own list next to the variables list, on the office and the pe
 | name | The environment name (`GH_TOKEN`), same rules as a variable. Unique in its scope. A secret with a host cannot use a model sign-in key name (`MODEL_KEY_SECRET_NAMES` in `shared/secret-hosts.ts`: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and the like): the engine would sign in with the placeholder, and the proxy never swaps it on a never-listed host (task f51e4ab9). The rule holds on create, on every edit and on a secret request (400 `invalid_secret`, field `name`, reason `model_key`); a secret stored before it keeps loading and shows a warning on its row. An app-only secret may use the name. |
 | value | Write-only. No route returns it. The list shows "set" and the date of the last value change. A new value has at least 8 characters, because the scrub and the log masking skip shorter values (Nil, 2026-10-13); a shorter value saved before that rule keeps working. |
 | hosts | 1-20 exact DNS host names that may receive it (`api.github.com`). No scheme, port, path, wildcard, IP literal or `localhost`. A host on the never-list (section 2.2) is refused. |
-| form | `authorization`: the `Authorization` header in any scheme (Bearer, `token`, the user or password of Basic after decoding). `header`: the whole value of one named header (`x-api-key`). |
+| form | `authorization`: the `Authorization` header in any scheme (Bearer, `token`, the user or password of Basic after decoding). `header`: the whole value of one named header (`x-api-key`). `query`: the whole value of one named parameter of the web address (`access_token`), only for a secret with a token exchange (section 2.7). |
+| exchange | Optional. How the proxy trades the value (the app or client secret) for a token (section 2.7). |
 | generation | Starts at 1. B2 derives the placeholder from it; reissue raises it. |
 | timestamps | `createdAt`, `valueSetAt`, `updatedAt` (ms). |
 
@@ -29,7 +30,7 @@ Secrets have their own list next to the variables list, on the office and the pe
 
 **Vouching (D5).** A secret may go to any host that is not on the never-list. Where hosts are entered, the list says that the member vouches the host does not send the credential back (section 2.5).
 
-**Storage.** `STATE_ROOT/secrets/office.json` and `STATE_ROOT/secrets/users/<userId>.json`, 0600 in 0700 directories, written atomically as the env files are (server/user-env.ts:106-130). Each file is `{"version":1,"secrets":[...]}`, sorted by name. No encryption at rest: a key next to the file adds nothing. An office without secrets has no `secrets/` directory. Backups exclude the directory, as they exclude the env files (server/backup.ts:196-202).
+**Storage.** `STATE_ROOT/secrets/office.json` and `STATE_ROOT/secrets/users/<userId>.json`, 0600 in 0700 directories, written atomically as the env files are (server/user-env.ts:106-130). Each file is `{"version":1,"secrets":[...]}`, sorted by name. No encryption at rest: a key next to the file adds nothing. An office without secrets has no `secrets/` directory. Backups exclude the directory, as they exclude the env files (`BACKUP_EXCLUSIONS`, server/backup-exclusions.ts).
 
 **A removed member.** Removal deletes `secrets/users/<userId>.json`, `user-env/<userId>.env` with its notes, and `mcp-servers/users/<userId>.json` (Nil, 2026-10-13). Since task 321e7b8e (Nil, 2026-11-02) it first keeps, for 30 days in `removed-members/<userId>/`, the variables whole, each secret without its value, and the MCP servers with each sign-in reset. A restore writes the secrets back with no value (`value: null`): such a secret is in no proxy snapshot, gets no placeholder, reaches no app or MCP header, and is not listed to agents, until Rotate or a secret request sets a value. The member's agents keep running; those that had a member secret restart after their turn, without it.
 
@@ -58,18 +59,20 @@ When a name is set more than once, the order is: personal secret, personal varia
 
 The secrets an OAuth MCP registration owns (its refresh token and client secret, integrations A2b) are the server's own credentials: no placeholder, not in the proxy snapshot, and the flow's rotation of one restarts no agent. The registration lists them (`ownedSecrets` in the MCP servers file); when that file cannot be read, every name of the flow's shape (`MCP_<NAME>_OAUTH`, `MCP_<NAME>_OAUTH_CLIENT`) counts as owned. See server/secret-proxy/runtime.ts, `ownedIn`.
 
+The registration's access token goes the other way (GitHub #77): it is in memory only, no secret of the store, but it counts as a secret of its scope. The proxy snapshot carries each cached token as an entry of its own - the registration's host, the authorization form, the current token as the value - with a fixed placeholder: a fixed generation, a fixed shape, and a NUL in the HMAC input's name that no member secret can carry, so it is stable across renewals and restarts and collides with nothing. The engine's MCP header holds that placeholder, and every token change pushes a fresh snapshot to the child, so a live session survives a renewal. The token starts the proxy and gives its scope's agents the proxy variables like a secret does, and it joins the scope's set: a sign-in or a drop marks the scope's agents, and a renewal, which keeps the placeholder, marks none. A token stays in the set past its expiry, until a change drops it. A token whose host the proxy does not end TLS for (an IP address, a never-listed host) stays out of the snapshot, and its header carries the token itself. See server/secret-proxy/runtime.ts, `oauthEntries`.
+
 ### 2.2 The secret proxy
 
 A server-user process that the server starts and supervises (`server/secret-proxy/`). It runs no code that an agent chose. The server sends it the values over a pipe, so the store has one reader.
 
-- It listens on loopback TCP. Agents with a secret in scope get `HTTPS_PROXY`, `https_proxy`, `NO_PROXY` for loopback, and the trust variables of section 2.3. Agents with none get nothing new, so offices without secrets do not change.
+- It listens on loopback TCP. Agents with a secret in scope (a cached OAuth MCP access token counts, section 2.1) get `HTTPS_PROXY`, `https_proxy`, `NO_PROXY` for loopback, and the trust variables of section 2.3. Agents with none get nothing new, so offices without secrets do not change.
 - Every OS user on the box can reach that port, so the proxy answers a `CONNECT` only when it carries the office's proxy password (Basic, in `Proxy-Authorization`), or comes from the office's own OS user. Agents get the password as the userinfo of `HTTPS_PROXY`. It is an HMAC of the placeholder key, so it stays the same across restarts. Without it (a wrong one counts as none), the proxy looks up the client's uid in `/proc/net/tcp` and `/proc/net/tcp6` by the connection's four address and port values, and serves the client when that uid is its own. Any other client, a failed lookup, and every client on a system that is not Linux get 407 and no tunnel, and the proxy never chains them to the company proxy with the office's login. The check runs before the request is read. This is for headless Chrome: it drops the userinfo of a proxy URL and cannot answer the 407 headless.
 - Without the password, a `CONNECT` to a host that a secret lists is a plain tunnel when it has exactly one `User-Agent` that starts with `Mozilla/`, and 407 otherwise. Browser engines ignore `SSL_CERT_FILE` and would refuse the office CA; such a request gets no swap and no audit entry. git sends the password only after the 407, so it still gets the swap, and an empty credential helper list for the proxy address keeps git from storing it.
 - The cost of the uid rule: a relay on the box that the office's user runs (an SSH or editor port forward, socat) makes the proxy, and its chain to the company proxy with the office's login, reachable without the password by whoever reaches the relay. Agents on a system that is not Linux keep the manual Chrome flags of the agent reference (connections page).
 - A `CONNECT` to a host that no secret lists becomes a plain tunnel. The proxy does not read it.
 - **The never-list.** A fixed list of hosts that never get a secret: the hosts that carry engine model traffic, the model provider APIs (including the Bedrock and Vertex endpoints) and the package registries. A domain that a model or registry vendor owns is listed with all its subdomains; on shared platforms only the model endpoints are listed. The proxy keeps these hosts as plain tunnels and never ends TLS for them, so the engines' own traffic never passes the office CA. The create and edit routes refuse them as secret hosts.
 - For a listed host, the proxy ends TLS with an office-CA certificate and reads each request. It looks for a placeholder only in the header that the secret's form names. If the secret lists this host, it puts the value in and forwards. If the placeholder belongs to a secret that does not list this host, it answers 403 with the secret name and host. A placeholder sent to a tunneled host passes as a useless string.
-- It never swaps in a body, a query string or another header, and never on `TRACE` or `OPTIONS` (TRACE reflects the request; Omnigent).
+- It never swaps in a body or another header, and never on `TRACE` or `OPTIONS` (TRACE reflects the request; Omnigent). It swaps in the query string only for a token exchange's query form (section 2.7). The exchange's own request to the token address carries the id and secret in its body, and it is the proxy's request, not the agent's.
 - It injects only when the `CONNECT` target, the TLS SNI and the `Host` header name the same listed host, and it never follows a redirect (appendix D).
 - It removes the exact value, and its Basic and URL encodings, from responses, as the OpenCode broker does with the office token (server/backends/opencode/authority-broker.ts:376,385-403). This is a backstop, not a proof (section 2.5).
 - It logs each use (name, scope, host, method, path, time) in the office audit store.
@@ -96,7 +99,7 @@ Costs:
 | Model API keys (an agent's app calling a model SDK) | The model APIs are on the never-list. | No |
 | The engines' sign-ins (Claude, Codex, OpenCode) | Each CLI reads and refreshes its own sign-in files. | No |
 
-Not covered: values that a tool uses locally (AWS SigV4 and other request signing, webhook signature checks, JWT keys, encryption keys); SSH keys; protocols other than HTTPS (database passwords, SMTP); values in bodies or query strings (OAuth client secrets, `?key=`). Covered values can still be used for anything the token allows on a listed host, including by a prompt-injected agent: narrow tokens and the use log are the mitigation.
+Not covered: values that a tool uses locally (AWS SigV4 and other request signing, webhook signature checks, JWT keys, encryption keys); SSH keys; protocols other than HTTPS (database passwords, SMTP); values in bodies (other than the proxy's own token exchange); a raw value in a query string (`?key=`). A token exchange's query form puts a token in the web address, so it lands in that service's request logs (Nil, 2026-11-14: accepted). Covered values can still be used for anything the token allows on a listed host, including by a prompt-injected agent: narrow tokens and the use log are the mitigation.
 
 ### 2.5 Trust in the listed hosts
 
@@ -108,17 +111,31 @@ A method or path filter does not prove an operation safe. So a secret may go to 
 
 | Change | Proxy | Running processes |
 |---|---|---|
-| Rotate a value | Uses the new value on the next request. | No change: the placeholder is the same. |
+| Rotate a value | Uses the new value on the next request. A token exchange drops its cached token and exchanges the new value. | No change: the placeholder is the same. |
 | Edit hosts or form | Uses them on the next request. | No change. |
 | Delete a secret | Stops at once: the placeholder is then useless. | Keep the dead placeholder until they restart. |
 | Add a secret, reissue a placeholder | Knows the new placeholder at once. | Get it, and the proxy and trust variables, only when they start again. |
 
 - **Moving a variable to a secret does not secure a value that agents already had.** Running processes, Codex shell snapshots, transcripts and any copy keep it. The list tells the member to rotate the value at the provider after the move.
+- **Downgrade.** A server from before the token exchange ignores `exchange`, so after an explicit downgrade it sends the app secret itself in the form's header to the listed hosts. A query-form secret fails its load check, so it reads that whole scope as unreadable until the next upgrade (the file is never rewritten). The file version stays 1, so the other scopes keep working (task 124eb47e).
 - A change of the set of secrets in a scope restarts that scope's agent processes and its OpenCode server on their next turn; a value rotation restarts nothing (appendix D). A change of a scope's variables releases its agents by the same rule.
+
+### 2.7 Token exchange
+
+Some services trade an app id and secret for a short-lived token: Feishu and Lark (`tenant_access_token`), and any OAuth 2.0 client credentials grant (task 124eb47e, Nil, 2026-11-14). A secret with `exchange` stores the app or client secret as its value, and the proxy does the trade:
+
+- `exchange` holds the token address (https on 443, no user info or fragment; its host must be one of the secret's hosts), the body (`oauth`: RFC 6749 4.4, form-encoded, the id and secret in Basic or in the body; `json`: the id and secret under two named fields), the id (not secret, listed in plain), up to 10 extra fields (scope, audience), and dotted paths to the token and its lifetime in seconds in the reply (default `access_token` and `expires_in`). Presets: OAuth client credentials, Feishu, Lark.
+- The proxy fetches a token only for a request that sends the placeholder in the form's place, to a host the secret lists, and not on `TRACE` or `OPTIONS`. It sends one HTTP/1.1 POST through the same path as other requests (company proxy, roots), with a 10 s timeout and a 64 KB reply cap, and never follows a redirect (a 307 would send the secret again). It keeps the token in memory until a tenth of its lifetime is left (at least 60 s, at most half), with a 24 h ceiling and 1 h when the reply gives none. One fetch runs at a time per secret; a failure is answered for 30 s with no fetch; an upstream 401 drops a token that is a minute old or more. A failure reaches the agent as a 502 that names the secret and a fixed reason, never the reply. Each exchange is a use row (POST to the token address's path).
+- The token goes as a whole `Authorization` token or a whole named header, never inside Basic, so git gets no credential helper for such a secret. With the query form, it goes as the value of one named parameter, percent-encoded. The swap compares raw bytes; a placeholder or parameter name that matches only after percent-decoding, or a second parameter of the same decoded name next to a swapped one, gets 400.
+- The scrub knows the live tokens as it knows values.
+- Only a member adds, changes or removes a saved secret's exchange, or moves its token to or from the web address (403 `secret_exchange_change_refused`): a query parameter can be one a service stores and shows. An agent may create a secret with an exchange and may propose one in a secret request. Nobody removes the token address's host while the exchange is set.
+- The connection test is the exchange alone, from the server. An MCP server cannot use such a secret (problem `secret_exchange`): its header would carry the app secret. An app that reads the secret gets the app secret.
 
 ## 3. Caller identity
 
 Agents share one OS user, so each can read the others' environments (`/proc/<pid>/environ`), office tokens and placeholders included. Tools reach `HTTPS_PROXY` over TCP, where the kernel gives no peer pid (only a uid, section 2.2). The proxy password and the uid check keep out other OS users, not other agents, so the proxy knows the scope only from the placeholder: bearer strength, the same as the office token today. Another member's agent can use a member's secret inside this office, but cannot read the value through the office, and each use is logged.
+
+A member whose agents run as their own OS user (internal-docs/member-os-user-design.md) is the exception: the proxy ties that uid to the member, and a connection from it swaps only office secrets and the member's own.
 
 No per-agent boundary exists under one OS user, and this design claims none: an agent can change code or configuration that another agent's processes run (the shared home, shared repositories), and can signal or attach to their processes.
 
@@ -142,7 +159,7 @@ One sentence in the Secrets list, from B4: values stay out of agent environments
 
 ## 7. Slices
 
-Each leaves offices without secrets unchanged.
+Each leaves offices without secrets unchanged. (Since GitHub #77, a cached OAuth MCP access token counts as a secret here.)
 
 - **B1. The store and the Secrets list.** Write-only store and routes, the preset and never-list table, the list in both halves of the connections settings, and a test per read path that a known value never appears (routes, backup, logs, audit, the agent reference, the demo server). Agents get nothing new.
 - **B2. The proxy.** Placeholders, the proxy process, the CA, header swap, response scrub, use log, the environment and restart rules of section 2.6, exact-value log masking. Bun 1.4.2 ends TLS with a certificate per host name (checked 2026-10-13: a `tls.TLSSocket` over the CONNECT socket with an SNI callback). It passes the boundary cases of appendix D with stub hosts. Known limits, appendix F.
@@ -215,7 +232,7 @@ Tool support: [curl](https://curl.se/docs/sslcerts.html) reads `CURL_CA_BUNDLE` 
 | Variable routes: owner-only office, self-only personal | server/routes/table.ts:1061-1102 |
 | The office token is in the agent environment | server/agent-manager.ts:5284 |
 | Broker scrub of the office token | server/backends/opencode/authority-broker.ts:376,385-403 |
-| Backups exclude the env files | server/backup.ts:196-202 |
+| Backups exclude the env files | server/backup-exclusions.ts |
 | Log redaction pattern and scope | server/log-redaction.ts:4-10; docs/security-audit.md:268 |
 
 ## Appendix D. Implementation contract (B2)
@@ -243,6 +260,7 @@ Measured or read in code, 2026-10-13.
 - **Company proxy.** The server's own `HTTPS_PROXY` is chained with CONNECT, for tunnels and listed hosts alike, and its `NO_PROXY` is honored without CIDR entries. An `https://` company proxy URL is dialled as plain TCP and fails closed (502). A member variable named `HTTPS_PROXY` is replaced, not chained.
 - **Restarts.** A conversation that cannot resume (a Codex thread that is not durable yet) keeps its process and its old environment until `/clear`. An open terminal keeps its environment until it is restarted, and the terminal panel says so.
 - **Protocols.** HTTP/1.1 only to listed hosts; upgrades (WebSocket) to a listed host get 501.
+- **Token exchange.** A token reflected in an encoding the scrub does not know reaches the agent, as a value does. The log masking does not know tokens. A token is cached per proxy process: a proxy restart fetches it again.
 
 Tools (B3, 2026-10-13, stub hosts; `server/secret-proxy/tools.test.ts`):
 

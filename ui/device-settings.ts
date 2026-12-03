@@ -7,13 +7,29 @@
 // the Settings page, so they follow a member across devices. What stays here is what
 // is genuinely about THIS browser.
 
-import type { NotifRoomsSetting } from "../shared/types.ts";
+import type {
+  NotifRoomsSetting,
+  ProviderAccountWire,
+} from "../shared/types.ts";
+import type {
+  EnterpriseViewRes,
+  SkillEngine,
+  SkillSource,
+} from "../shared/contract-shapes.ts";
+import type { AccountUsageRowShape } from "../shared/account-usage.ts";
 import type { ChatCopyFormat } from "./log-view/plain-copy.ts";
+import { isLoopbackUrl } from "./webhook-helpers.ts";
+import { isHostedOrigin } from "../shared/public-origin.ts";
 import {
   clampSidebarWidth,
+  parseChatSidebarPages,
+  parseChatSidebarShape,
   type ChatSidebarChoice,
+  type ChatSidebarPage,
   type ChatSidebarSections,
+  type ChatSidebarShape,
 } from "./chat-sidebar.ts";
+import { parseOfficeShape, type OfficeShape } from "./office-shape.ts";
 import {
   FILTER_PRIORITIES,
   type PriorityFilterValue,
@@ -97,6 +113,66 @@ export function getChatSidebarSections(): ChatSidebarSections | null {
 export function setChatSidebarSections(sections: ChatSidebarSections): void {
   try {
     localStorage.setItem(KEY_CHAT_SIDEBAR_SECTIONS, JSON.stringify(sections));
+  } catch {}
+}
+
+// The shape of the sidebar's list as last drawn on this device (task
+// 4dcad6bf), for its placeholders while it loads.
+const KEY_CHAT_SIDEBAR_SHAPE = "isomux-chat-sidebar-shape";
+
+// Null when nothing is stored or the stored value is not a sane shape.
+export function getChatSidebarShape(): ChatSidebarShape | null {
+  try {
+    return parseChatSidebarShape(
+      JSON.parse(localStorage.getItem(KEY_CHAT_SIDEBAR_SHAPE) ?? "null"),
+    );
+  } catch {}
+  return null;
+}
+
+export function setChatSidebarShape(shape: ChatSidebarShape): void {
+  try {
+    localStorage.setItem(KEY_CHAT_SIDEBAR_SHAPE, JSON.stringify(shape));
+  } catch {}
+}
+
+// The office's tab bar and room scene as last drawn on this device (task
+// ea29a8e2), for their placeholders while the office state loads.
+const KEY_OFFICE_SHAPE = "isomux-office-shape";
+
+// Null when nothing is stored or the stored value is not a sane shape.
+export function getOfficeShape(): OfficeShape | null {
+  try {
+    return parseOfficeShape(
+      JSON.parse(localStorage.getItem(KEY_OFFICE_SHAPE) ?? "null"),
+    );
+  } catch {}
+  return null;
+}
+
+export function setOfficeShape(shape: OfficeShape): void {
+  try {
+    localStorage.setItem(KEY_OFFICE_SHAPE, JSON.stringify(shape));
+  } catch {}
+}
+
+// The page rows the member's permissions showed at the last self record on
+// this device (task f66e07e3), drawn before the next one arrives.
+const KEY_CHAT_SIDEBAR_PAGES = "isomux-chat-sidebar-pages";
+
+// Null when nothing valid is stored: every page row draws.
+export function getChatSidebarPages(): ChatSidebarPage[] | null {
+  try {
+    return parseChatSidebarPages(
+      JSON.parse(localStorage.getItem(KEY_CHAT_SIDEBAR_PAGES) ?? "null"),
+    );
+  } catch {}
+  return null;
+}
+
+export function setChatSidebarPages(pages: ChatSidebarPage[]): void {
+  try {
+    localStorage.setItem(KEY_CHAT_SIDEBAR_PAGES, JSON.stringify(pages));
   } catch {}
 }
 
@@ -221,9 +297,7 @@ export function setAsksSortDir(dir: AsksSortDir): void {
 // Whose asks the Inbox Asks tab lists for an office owner, remembered on
 // this device: their own, every member's, or one other member's.
 export type AsksMember =
-  | { kind: "mine" }
-  | { kind: "all" }
-  | { kind: "member"; name: string };
+  { kind: "mine" } | { kind: "all" } | { kind: "member"; name: string };
 
 // Stored as "all" or "member:<name>", so a member named "all" or "mine"
 // stays a member; nothing is mine, and so is a value this build does not
@@ -310,77 +384,6 @@ export function setAsksFilter(filter: AsksFilterSetting): void {
     if (isAllAsksFilter(filter)) localStorage.removeItem(KEY_ASKS_FILTER);
     else localStorage.setItem(KEY_ASKS_FILTER, JSON.stringify(filter));
   } catch {}
-}
-
-// The ids of the open asks this device showed on the Asks tab. The Inbox
-// badge counts only the open asks not in it.
-const KEY_ASKS_SEEN = "isomux-asks-seen";
-const asksSeenListeners = new Set<() => void>();
-// The last value read, by its raw string, so a reader gets the same set until
-// the stored value changes (useSyncExternalStore compares by identity).
-let asksSeenCache: { raw: string | null; seen: ReadonlySet<string> } | null =
-  null;
-
-function readAsksSeenRaw(): string | null {
-  try {
-    return localStorage.getItem(KEY_ASKS_SEEN);
-  } catch {
-    return null;
-  }
-}
-
-export function getAsksSeen(): ReadonlySet<string> {
-  const raw = readAsksSeenRaw();
-  if (asksSeenCache?.raw === raw) return asksSeenCache.seen;
-  let seen = new Set<string>();
-  try {
-    const stored: unknown = JSON.parse(raw ?? "[]");
-    if (Array.isArray(stored)) {
-      seen = new Set(
-        stored.filter((id): id is string => typeof id === "string"),
-      );
-    }
-  } catch {}
-  asksSeenCache = { raw, seen };
-  return seen;
-}
-
-/**
- * Marks the asks the tab shows (`visibleIds`) seen, and keeps of the earlier
- * ones only those still in the asks slice (`sliceIds`), so the set stays as
- * small as the open asks. An empty slice (asks not loaded yet) writes nothing.
- */
-export function markAsksSeen(
-  visibleIds: readonly string[],
-  sliceIds: readonly string[],
-): void {
-  if (sliceIds.length === 0) return;
-  const before = getAsksSeen();
-  const open = new Set(sliceIds);
-  const next = new Set([...before].filter((id) => open.has(id)));
-  for (const id of visibleIds) next.add(id);
-  if (next.size === before.size && [...next].every((id) => before.has(id))) {
-    return;
-  }
-  try {
-    localStorage.setItem(KEY_ASKS_SEEN, JSON.stringify([...next]));
-  } catch {
-    return;
-  }
-  for (const listener of asksSeenListeners) listener();
-}
-
-// Fires on a mark here and on a change from another tab of this browser.
-export function subscribeAsksSeen(onChange: () => void): () => void {
-  asksSeenListeners.add(onChange);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === KEY_ASKS_SEEN || e.key === null) onChange();
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    asksSeenListeners.delete(onChange);
-    window.removeEventListener("storage", onStorage);
-  };
 }
 
 // Whether the member closed the office's "Install as app" notice
@@ -552,6 +555,14 @@ export function setSettingsGroupOpen(id: string, open: boolean): void {
   } catch {}
 }
 
+// Whether this page is on a Hosted office's address. False outside a browser
+// page (a render to a string), as on a self-hosted office.
+function onHostedOrigin(): boolean {
+  return (
+    typeof window !== "undefined" && isHostedOrigin(window.location.origin)
+  );
+}
+
 // What a pane showed when it last loaded on this device. While it loads
 // again, it holds that layout, so it keeps its height when the answer arrives
 // (task 0eab60fd). Before a pane's first load on a device it holds the layout
@@ -602,6 +613,43 @@ export function setMemberUsageLayout(layout: MemberUsageLayout): void {
   setHeldLayout(KEY_MEMBER_USAGE_LAYOUT, layout);
 }
 
+// Integrations → Model providers: the rows the account usage card drew last
+// (tasks 3e70b6d4, faf036ad). A first visit holds one office row. A layout
+// stored in an older shape is dropped.
+const KEY_ACCOUNT_USAGE_LAYOUT = "isomux-account-usage-layout";
+const ACCOUNT_USAGE_STATES: readonly unknown[] = [
+  "usage",
+  "no_limit",
+  "signed_out",
+  "failed",
+];
+
+function accountUsageShape(raw: unknown): AccountUsageRowShape | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { state, office, email } = raw as Record<string, unknown>;
+  return ACCOUNT_USAGE_STATES.includes(state) &&
+    typeof office === "boolean" &&
+    typeof email === "boolean"
+    ? { state: state as AccountUsageRowShape["state"], office, email }
+    : null;
+}
+
+export function getAccountUsageLayout(): AccountUsageRowShape[] {
+  return getHeldLayout<{ rows: AccountUsageRowShape[] }>(
+    KEY_ACCOUNT_USAGE_LAYOUT,
+    ({ rows }) => {
+      if (!Array.isArray(rows) || rows.length > 50) return null;
+      const shapes = rows.map(accountUsageShape);
+      return shapes.every((shape) => shape !== null) ? { rows: shapes } : null;
+    },
+    { rows: [{ state: "usage", office: true, email: true }] },
+  ).rows;
+}
+
+export function setAccountUsageLayout(rows: AccountUsageRowShape[]): void {
+  setHeldLayout(KEY_ACCOUNT_USAGE_LAYOUT, { rows });
+}
+
 // Settings → Access: a hosted office's card, or the switch and, when it is
 // on, the public URL field.
 const KEY_EXTERNAL_ACCESS_LAYOUT = "isomux-external-access-layout";
@@ -615,12 +663,388 @@ export function getExternalAccessLayout(): ExternalAccessLayout {
       typeof hosted === "boolean" && typeof enabled === "boolean"
         ? { hosted, enabled }
         : null,
-    { hosted: false, enabled: true },
+    // A first visit: a page on an isomux.app address is a Hosted office's,
+    // and a page served from outside this machine reached the office from
+    // outside, so its external access is on.
+    {
+      hosted: onHostedOrigin(),
+      enabled: !isLoopbackUrl(window.location.origin),
+    },
   );
 }
 
 export function setExternalAccessLayout(layout: ExternalAccessLayout): void {
   setHeldLayout(KEY_EXTERNAL_ACCESS_LAYOUT, layout);
+}
+
+// Settings → Office → Mail: whether the pane shows the relay choice (a Hosted
+// office), which form it showed (the relay key or the SMTP account), and
+// whether mail was set up (the test and turn-off buttons, your own email).
+const KEY_MAIL_LAYOUT = "isomux-mail-layout";
+
+export type MailLayout = {
+  relayAvailable: boolean;
+  mode: "smtp" | "relay";
+  configured: boolean;
+};
+
+export function getMailLayout(): MailLayout {
+  const hosted = onHostedOrigin();
+  return getHeldLayout(
+    KEY_MAIL_LAYOUT,
+    ({ relayAvailable, mode, configured }) =>
+      typeof relayAvailable === "boolean" &&
+      (mode === "smtp" || mode === "relay") &&
+      typeof configured === "boolean"
+        ? { relayAvailable, mode, configured }
+        : null,
+    // A first visit: a page on an isomux.app address is a Hosted office's,
+    // which is offered the relay first.
+    {
+      relayAvailable: hosted,
+      mode: hosted ? "relay" : "smtp",
+      configured: false,
+    },
+  );
+}
+
+export function setMailLayout(layout: MailLayout): void {
+  setHeldLayout(KEY_MAIL_LAYOUT, layout);
+}
+
+// Settings → Office → Enterprise: whether the office has the Enterprise box
+// (the sidebar row), and which parts of the pane it showed.
+export type EnterpriseLayout = {
+  available: boolean;
+  enabled: boolean;
+  connected: boolean;
+  locked: boolean;
+  problem: boolean;
+};
+
+const KEY_ENTERPRISE_LAYOUT = "isomux-enterprise-layout";
+
+// What this device keeps of an answer, so Settings draws the same row and
+// the same pane while the next read waits (task 3755fad4).
+export function enterpriseLayoutOf(view: EnterpriseViewRes): EnterpriseLayout {
+  return {
+    available: view.available,
+    enabled: view.enabled,
+    connected: view.connected !== null,
+    locked: view.locked,
+    problem: view.problem !== null,
+  };
+}
+
+export function getEnterpriseLayout(): EnterpriseLayout {
+  return getHeldLayout(
+    KEY_ENTERPRISE_LAYOUT,
+    ({ available, enabled, connected, locked, problem }) =>
+      typeof available === "boolean" &&
+      typeof enabled === "boolean" &&
+      typeof connected === "boolean" &&
+      typeof locked === "boolean" &&
+      typeof problem === "boolean"
+        ? { available, enabled, connected, locked, problem }
+        : null,
+    // A first visit: every office but a Hosted one has the box, and a page on
+    // an isomux.app address is a Hosted office's.
+    {
+      available: !onHostedOrigin(),
+      enabled: false,
+      connected: false,
+      locked: false,
+      problem: false,
+    },
+  );
+}
+
+export function setEnterpriseLayout(layout: EnterpriseLayout): void {
+  setHeldLayout(KEY_ENTERPRISE_LAYOUT, layout);
+}
+
+// Settings → Usage: how many rows each table had.
+export type UsageLayout = { agents: number; rooms: number; schedules: number };
+
+const KEY_USAGE_LAYOUT = "isomux-usage-layout";
+
+// A sanity bound only: the counts are exact, so a lower cap would bring the
+// growth back.
+const isRowCount = (n: unknown): n is number =>
+  typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 1000;
+
+// `fallback` is what the reader sees of the office, for a first visit.
+export function getUsageLayout(fallback: UsageLayout): UsageLayout {
+  return getHeldLayout(
+    KEY_USAGE_LAYOUT,
+    ({ agents, rooms, schedules }) =>
+      isRowCount(agents) && isRowCount(rooms) && isRowCount(schedules)
+        ? { agents, rooms, schedules }
+        : null,
+    fallback,
+  );
+}
+
+export function setUsageLayout(layout: UsageLayout): void {
+  setHeldLayout(KEY_USAGE_LAYOUT, layout);
+}
+
+// Settings → Move office: whether the move-in card showed the not-fresh
+// blocker, and how many reasons it listed. The held card order follows it.
+export type MoveInLayout = { blocked: boolean; reasons: number };
+
+const KEY_MOVE_IN_LAYOUT = "isomux-move-in-layout";
+
+// `fallback` is the caller's guess from the office state, for a first visit.
+export function getMoveInLayout(fallback: MoveInLayout): MoveInLayout {
+  return getHeldLayout(
+    KEY_MOVE_IN_LAYOUT,
+    ({ blocked, reasons }) =>
+      typeof blocked === "boolean" && isRowCount(reasons)
+        ? { blocked, reasons }
+        : null,
+    fallback,
+  );
+}
+
+export function setMoveInLayout(layout: MoveInLayout): void {
+  setHeldLayout(KEY_MOVE_IN_LAYOUT, layout);
+}
+
+// Settings → Storage: whether the automatic cleanup showed its last-run line.
+export type StorageLayout = { lastRun: boolean };
+
+const KEY_STORAGE_LAYOUT = "isomux-storage-layout";
+
+export function getStorageLayout(): StorageLayout {
+  return getHeldLayout(
+    KEY_STORAGE_LAYOUT,
+    ({ lastRun }) => (typeof lastRun === "boolean" ? { lastRun } : null),
+    // The cleanup runs on its own, so most offices have a last run.
+    { lastRun: true },
+  );
+}
+
+export function setStorageLayout(layout: StorageLayout): void {
+  setHeldLayout(KEY_STORAGE_LAYOUT, layout);
+}
+
+// Automations → Webhooks: how many rows the list showed, after the room
+// filter (at most WEBHOOKS_HELD_ROWS_MAX).
+const KEY_WEBHOOKS_LAYOUT = "isomux-webhooks-layout";
+export const WEBHOOKS_HELD_ROWS_MAX = 20;
+
+export type WebhooksLayout = { rows: number };
+
+export function getWebhooksLayout(): WebhooksLayout {
+  return getHeldLayout(
+    KEY_WEBHOOKS_LAYOUT,
+    ({ rows }) =>
+      typeof rows === "number" &&
+      Number.isInteger(rows) &&
+      rows >= 0 &&
+      rows <= WEBHOOKS_HELD_ROWS_MAX
+        ? { rows }
+        : null,
+    // The fuller layout: the table with one row, not the empty box.
+    { rows: 1 },
+  );
+}
+
+export function setWebhooksLayout(layout: WebhooksLayout): void {
+  setHeldLayout(KEY_WEBHOOKS_LAYOUT, {
+    rows: Math.min(layout.rows, WEBHOOKS_HELD_ROWS_MAX),
+  });
+}
+
+// The API token cards: how many a member's token list showed when it last
+// loaded on this device, per member name (at most API_TOKENS_HELD_MAX).
+// Unknown: 0, the one Loading line where "No API tokens" will be. By name, not
+// id: the demo makes new ids at each boot, so an id key never holds there. A
+// rename costs one jump on the next visit.
+export const API_TOKENS_HELD_MAX = 20;
+
+const KEY_API_TOKENS_LAYOUT = "isomux-api-tokens-layout";
+
+const isApiTokensCount = (n: unknown): n is number =>
+  typeof n === "number" &&
+  Number.isInteger(n) &&
+  n >= 0 &&
+  n <= API_TOKENS_HELD_MAX;
+
+function apiTokensCounts(): Record<string, number> {
+  return getHeldLayout(
+    KEY_API_TOKENS_LAYOUT,
+    (raw) =>
+      Object.fromEntries(
+        Object.entries(raw).filter(([, n]) => isApiTokensCount(n)),
+      ) as Record<string, number>,
+    {},
+  );
+}
+
+export function getApiTokensHeldCount(username: string): number {
+  const counts = apiTokensCounts();
+  return Object.hasOwn(counts, username) ? counts[username] : 0;
+}
+
+export function setApiTokensHeldCount(username: string, count: number): void {
+  setHeldLayout(KEY_API_TOKENS_LAYOUT, {
+    ...apiTokensCounts(),
+    [username]: Math.min(count, API_TOKENS_HELD_MAX),
+  });
+}
+
+// The Apps page: whether the filter bar showed, and how many rows each
+// section showed after the filters (at most APPS_HELD_ROWS_MAX each).
+export const APPS_HELD_ROWS_MAX = 20;
+
+export type AppsLayout = {
+  filters: boolean;
+  running: number;
+  stopped: number;
+  archived: number;
+};
+
+const KEY_APPS_LAYOUT = "isomux-apps-layout";
+
+const isAppsRowCount = (n: unknown): n is number =>
+  typeof n === "number" &&
+  Number.isInteger(n) &&
+  n >= 0 &&
+  n <= APPS_HELD_ROWS_MAX;
+
+export function getAppsLayout(): AppsLayout {
+  return getHeldLayout(
+    KEY_APPS_LAYOUT,
+    ({ filters, running, stopped, archived }) =>
+      typeof filters === "boolean" &&
+      isAppsRowCount(running) &&
+      isAppsRowCount(stopped) &&
+      isAppsRowCount(archived)
+        ? { filters, running, stopped, archived }
+        : null,
+    // The fuller layout: the filter bar and one running app.
+    { filters: true, running: 1, stopped: 0, archived: 0 },
+  );
+}
+
+export function setAppsLayout(layout: AppsLayout): void {
+  const cap = (n: number) => Math.min(n, APPS_HELD_ROWS_MAX);
+  setHeldLayout(KEY_APPS_LAYOUT, {
+    filters: layout.filters,
+    running: cap(layout.running),
+    stopped: cap(layout.stopped),
+    archived: cap(layout.archived),
+  });
+}
+
+// Skills: what the page showed when it last loaded on this device: each
+// engine tab's count, the groups of one tab with each row's height, and on
+// desktop the heights of the auto-opened skill's header and controls row.
+// The heights depend on the width (padding, line wraps): one device, the
+// last width wins.
+export const SKILLS_HELD_ROWS_MAX = 40;
+
+export type SkillsHeldTab = "all" | SkillEngine;
+
+export type SkillsLayout = {
+  counts: Record<SkillsHeldTab, number>;
+  tab: SkillsHeldTab;
+  groups: { source: SkillSource; rows: number[] }[];
+  detail: { head: number; controls: number } | null;
+};
+
+// A first visit: the built-in skills (more than nine, most with a two-line
+// description) shared by every engine, and nothing else yet.
+export const SKILLS_LAYOUT_FALLBACK: SkillsLayout = {
+  counts: { all: 10, claude: 0, codex: 0, opencode: 0 },
+  tab: "all",
+  groups: [{ source: "isomux", rows: Array.from({ length: 10 }, () => 72) }],
+  detail: { head: 90, controls: 32 },
+};
+
+const KEY_SKILLS_LAYOUT = "isomux-skills-layout";
+const SKILLS_HELD_TABS: readonly SkillsHeldTab[] = [
+  "all",
+  "claude",
+  "codex",
+  "opencode",
+];
+const SKILL_SOURCES: readonly SkillSource[] = [
+  "user",
+  "project",
+  "plugin",
+  "isomux",
+];
+
+const isInt = (v: unknown, min: number, max: number): v is number =>
+  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+const isHeight = (v: unknown): v is number => isInt(v, 1, 400);
+
+function readSkillsLayout(raw: Record<string, unknown>): SkillsLayout | null {
+  const { counts, tab, groups, detail } = raw;
+  if (!counts || typeof counts !== "object") return null;
+  const c = counts as Record<string, unknown>;
+  if (!SKILLS_HELD_TABS.every((k) => isInt(c[k], 0, 99999))) return null;
+  if (!SKILLS_HELD_TABS.includes(tab as SkillsHeldTab)) return null;
+  if (!Array.isArray(groups)) return null;
+  const seen = new Set<unknown>();
+  let rowCount = 0;
+  for (const g of groups as unknown[]) {
+    if (!g || typeof g !== "object") return null;
+    const { source, rows } = g as Record<string, unknown>;
+    if (!SKILL_SOURCES.includes(source as SkillSource) || seen.has(source))
+      return null;
+    seen.add(source);
+    if (!Array.isArray(rows) || rows.length === 0 || !rows.every(isHeight))
+      return null;
+    rowCount += rows.length;
+  }
+  if (rowCount > SKILLS_HELD_ROWS_MAX) return null;
+  let held: SkillsLayout["detail"] = null;
+  if (detail !== null) {
+    if (!detail || typeof detail !== "object") return null;
+    const { head, controls } = detail as Record<string, unknown>;
+    if (!isHeight(head) || !isHeight(controls)) return null;
+    held = { head, controls };
+  }
+  return {
+    counts: {
+      all: c.all as number,
+      claude: c.claude as number,
+      codex: c.codex as number,
+      opencode: c.opencode as number,
+    },
+    tab: tab as SkillsHeldTab,
+    groups: (groups as { source: SkillSource; rows: number[] }[]).map((g) => ({
+      source: g.source,
+      rows: [...g.rows],
+    })),
+    detail: held,
+  };
+}
+
+export function getSkillsLayout(): SkillsLayout {
+  return getHeldLayout(
+    KEY_SKILLS_LAYOUT,
+    readSkillsLayout,
+    SKILLS_LAYOUT_FALLBACK,
+  );
+}
+
+// Keeps the first SKILLS_HELD_ROWS_MAX rows: the rows past the cap are below
+// the fold.
+export function setSkillsLayout(layout: SkillsLayout): void {
+  let left = SKILLS_HELD_ROWS_MAX;
+  const groups: SkillsLayout["groups"] = [];
+  for (const g of layout.groups) {
+    if (left === 0) break;
+    const rows = g.rows.slice(0, left);
+    left -= rows.length;
+    if (rows.length > 0) groups.push({ source: g.source, rows });
+  }
+  setHeldLayout(KEY_SKILLS_LAYOUT, { ...layout, groups });
 }
 
 // Integrations → Pager: whether a webhook was saved (its row is taller than
@@ -698,6 +1122,60 @@ export function setDiscordLayout(layout: DiscordLayout): void {
     bots: Math.min(layout.bots, DISCORD_HELD_MAX),
     rows: Math.min(layout.rows, DISCORD_HELD_MAX),
   });
+}
+
+// Integrations → Model providers: the row each Codex and Claude sign-in
+// card drew under its status (a Sign out row, a Sign in row, or none), on
+// the office card and on the viewer's own.
+const KEY_PROVIDER_LAYOUT = "isomux-provider-layout";
+
+export type ProviderRow = "signOut" | "signIn" | "none";
+export type ProviderLayout = {
+  office: { codex: ProviderRow; claude: ProviderRow };
+  personal: { codex: ProviderRow; claude: ProviderRow };
+};
+
+const PROVIDER_ROWS: readonly unknown[] = ["signOut", "signIn", "none"];
+
+const providerRows = (
+  raw: unknown,
+): { codex: ProviderRow; claude: ProviderRow } | null => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { codex, claude } = raw as Record<string, unknown>;
+  return PROVIDER_ROWS.includes(codex) && PROVIDER_ROWS.includes(claude)
+    ? { codex: codex as ProviderRow, claude: claude as ProviderRow }
+    : null;
+};
+
+// The row a sign-in card draws under an account it knows: null while a
+// sign-in runs (its controls, not a row to hold). A viewer who may not change
+// the sign-in gets the same row, disabled.
+export function drawnProviderRow(
+  account: ProviderAccountWire,
+): ProviderRow | null {
+  if (account.login || account.loginQueue) return null;
+  if (account.accountStatus === "connected") return "signOut";
+  return account.canBrowserLogin ? "signIn" : "none";
+}
+
+// A first visit holds an office that is signed in and a viewer who is not.
+export function getProviderLayout(): ProviderLayout {
+  return getHeldLayout(
+    KEY_PROVIDER_LAYOUT,
+    ({ office, personal }) => {
+      const o = providerRows(office);
+      const p = providerRows(personal);
+      return o && p ? { office: o, personal: p } : null;
+    },
+    {
+      office: { codex: "signOut", claude: "signOut" },
+      personal: { codex: "signIn", claude: "signIn" },
+    },
+  );
+}
+
+export function setProviderLayout(layout: ProviderLayout): void {
+  setHeldLayout(KEY_PROVIDER_LAYOUT, layout);
 }
 
 // Integrations → GitHub issues: whether the room the card opens on was

@@ -11,7 +11,15 @@
 //     not an origin is dropped, a damaged copy reads as an empty panel.
 //   - commitPanel writes what its function returns, from the stored panel.
 //   - The name cache keeps only the origins still on the panel, and drops a
-//     damaged entry.
+//     damaged entry. It keeps a lock (task ad60eb81), and hideLocked drops
+//     the locked offices' buttons at any age, in order, so the numbers close
+//     up.
+//   - markUnanswered (tasks d2b62f44, ac0d71f6) keeps, after hideLocked,
+//     every button in panel order and marks waiting each one with no answer
+//     to show yet - no kept entry of any age and no lookup of this open that
+//     ended without one. This office never waits. The dialog draws a blank
+//     row in a waiting button's place, so the list keeps its size while the
+//     answers land.
 //   - The glue: holdArrivingPanel keeps the arriving panel until syncPanel
 //     (full_state, floors_updated) merges it once and writes this office's
 //     snapshot; rideFragment carries this office and its live floors even
@@ -25,7 +33,9 @@ const {
   PANEL_NAMES_STORAGE_KEY,
   PANEL_STORAGE_KEY,
   commitPanel,
+  hideLocked,
   holdArrivingPanel,
+  markUnanswered,
   readNames,
   readPanel,
   rememberName,
@@ -230,6 +240,158 @@ describe("the name cache", () => {
   });
 });
 
+describe("locked offices", () => {
+  it("keeps a lock with the entry until a later answer without one replaces it", () => {
+    rememberName(A, null, [A, B], NOW, true);
+    rememberName(B, "Bay", [A, B], NOW);
+    expect(readNames()[A]?.locked).toBe(true);
+    expect(readNames()[B]?.locked).toBeUndefined();
+    rememberName(A, "Atlas", [A, B], NOW + 1);
+    expect(readNames()[A]).toEqual({ name: "Atlas", at: NOW + 1 });
+    expect(readNames()[A]?.locked).toBeUndefined();
+  });
+
+  it("hides every button whose entry is locked, of any kind and any age, and keeps the rest in order", () => {
+    const D = "https://d.example.com";
+    const here = "https://here.example.com";
+    const floorA = { id: "fa", url: A, name: "Atlas", addedAt: 1 };
+    const floorB = { id: "fb", url: B, name: null, addedAt: 2 };
+    const buttons = panelButtons(
+      panel({
+        visited: [
+          { url: C, addedAt: 1 },
+          { url: here, addedAt: 2 },
+        ],
+        snapshots: [{ origin: C, rev: 1, floors: [D] }],
+      }),
+      here,
+      [floorA, floorB],
+    );
+    // The fixture holds one button of each kind, in address order.
+    expect(buttons.map((b) => [b.url, b.kind])).toEqual([
+      [A, "floor"],
+      [B, "floor"],
+      [C, "visited"],
+      [D, "snapshot"],
+      [here, "here"],
+    ]);
+    const names = {
+      // Locked a long time ago: still hidden until an answer replaces it.
+      [C]: { name: null, at: 0, locked: true as const },
+      [D]: { name: "Dock", at: NOW },
+      [A]: { name: null, at: NOW, locked: true as const },
+    };
+    expect(hideLocked(buttons, names).map((b) => b.url)).toEqual([B, D, here]);
+    expect(hideLocked(buttons, {}).map((b) => b.url)).toEqual(
+      buttons.map((b) => b.url),
+    );
+    // This office is never hidden: the member is in it.
+    expect(
+      hideLocked(buttons, {
+        [here]: { name: null, at: NOW, locked: true },
+      }).map((b) => b.url),
+    ).toEqual(buttons.map((b) => b.url));
+  });
+});
+
+describe("first answers", () => {
+  const D = "https://d.example.com";
+  const here = "https://here.example.com";
+  // One button of each kind, in address order: floors A and B, visited C
+  // with its floor D, and this office.
+  const buttons = () => {
+    const out = panelButtons(
+      panel({
+        visited: [
+          { url: C, addedAt: 1 },
+          { url: here, addedAt: 2 },
+        ],
+        snapshots: [{ origin: C, rev: 1, floors: [D] }],
+      }),
+      here,
+      [
+        { id: "fa", url: A, name: "Atlas", addedAt: 1 },
+        { id: "fb", url: B, name: null, addedAt: 2 },
+      ],
+    );
+    expect(out.map((b) => [b.url, b.kind])).toEqual([
+      [A, "floor"],
+      [B, "floor"],
+      [C, "visited"],
+      [D, "snapshot"],
+      [here, "here"],
+    ]);
+    return out;
+  };
+  // Each slot as [url, waiting], in the order markUnanswered gives them.
+  const marks = (slots: { button: { url: string }; waiting: boolean }[]) =>
+    slots.map((s) => [s.button.url, s.waiting]);
+
+  it("keeps every button in panel order before any answer, each other office waiting and this office not", () => {
+    expect(marks(markUnanswered(buttons(), {}, new Set()))).toEqual([
+      [A, true],
+      [B, true],
+      [C, true],
+      [D, true],
+      [here, false],
+    ]);
+  });
+
+  it("marks answered a button with a kept entry of any age or with no name, and one whose lookup ended without an answer, in place", () => {
+    const names = {
+      // An hour and more ago: shown while it is asked again.
+      [A]: { name: "Atlas", at: 0 },
+      // An office that did not answer is kept with no name.
+      [D]: { name: null, at: NOW },
+    };
+    expect(marks(markUnanswered(buttons(), names, new Set([C])))).toEqual([
+      [A, false],
+      [B, true],
+      [C, false],
+      [D, false],
+      [here, false],
+    ]);
+    // Every button answered: nothing waits.
+    expect(
+      markUnanswered(buttons(), names, new Set([B, C])).some((s) => s.waiting),
+    ).toBe(false);
+  });
+
+  it("gives the buttons through as they are and leaves its inputs unchanged", () => {
+    const input = buttons();
+    const before = structuredClone(input);
+    const names = { [A]: { name: "Atlas", at: 0 } };
+    const settled = new Set([C]);
+    const slots = markUnanswered(input, names, settled);
+    expect(slots.map((s) => s.button)).toEqual(before);
+    expect(input).toEqual(before);
+    expect(names).toEqual({ [A]: { name: "Atlas", at: 0 } });
+    expect([...settled]).toEqual([C]);
+  });
+
+  // Applied after hideLocked: a kept lock leaves no slot at all, waiting or
+  // not, also while its new lookup is pending.
+  it("after hideLocked, gives a locked button no slot, through a pending or an ended lookup", () => {
+    const names = {
+      [A]: { name: null, at: 0, locked: true as const },
+      [B]: { name: null, at: NOW },
+    };
+    const unlocked = hideLocked(buttons(), names);
+    expect(marks(markUnanswered(unlocked, names, new Set([A, C, D])))).toEqual([
+      [B, false],
+      [C, false],
+      [D, false],
+      [here, false],
+    ]);
+    expect(marks(markUnanswered(unlocked, names, new Set()))).toEqual([
+      [B, false],
+      [C, true],
+      [D, true],
+      [here, false],
+    ]);
+  });
+});
+
 describe("the glue", () => {
   const HERE = "http://here.example.org:4000";
   const floor = (url: string) => ({
@@ -272,9 +434,9 @@ describe("the glue", () => {
     const carried = sanitisePanel(read?.panel, NOW);
     expect(visited(carried)).toEqual([HERE]);
     expect(panelButtons(carried, B, []).map((b) => b.url)).toEqual([
-      HERE,
-      C,
       B,
+      C,
+      HERE,
     ]);
   });
 

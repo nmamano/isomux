@@ -25,6 +25,8 @@ import {
   waitForSshHandler,
   type HandlerDeps,
 } from "./handlers.ts";
+import { createHash } from "node:crypto";
+import { MAIL_RELAY_KEY_REMOTE_PATH } from "./driver.ts";
 import { Reporter, type Sink } from "./report.ts";
 import { saveRun, type RunRecord } from "./run-record.ts";
 import { Store } from "./store.ts";
@@ -1422,5 +1424,138 @@ describe("every ssh child is recorded", () => {
     }
     expect(thrown).toBeInstanceOf(ObserverWriteFailed);
     expect(recorded).toEqual(["started:script", "ambiguous:script"]);
+  });
+});
+
+// Task 3be8a01f part 6b: the provisioner gives a new box its mail relay key in
+// the installer's first phase, in the same transaction as the certificate
+// credential, staged root-only for install.sh's seed_mail_relay step.
+describe("run_installer: the new box's mail relay key", () => {
+  const sha = (k: string) => createHash("sha256").update(k).digest("hex");
+
+  function relayExec(fail = false) {
+    return new FakeExec((argv, stdin) => {
+      if (fail && argv.includes(MAIL_RELAY_KEY_REMOTE_PATH))
+        return { code: 9, stdout: `upload failed ${stdin ?? ""}`, stderr: "" };
+      return OK;
+    });
+  }
+
+  /** The key staged by one phase-"" run (the content of the 0600 upload). */
+  function staged(exec: FakeExec): string[] {
+    return exec.calls
+      .filter((c) => c.argv.includes(MAIL_RELAY_KEY_REMOTE_PATH))
+      .map((c) => {
+        const i = c.argv.indexOf(MAIL_RELAY_KEY_REMOTE_PATH);
+        expect(c.argv.slice(i - 7, i)).toEqual([
+          "-m",
+          "0600",
+          "-o",
+          "root",
+          "-g",
+          "root",
+          "/dev/stdin",
+        ]);
+        expect(c.stdin?.endsWith("\n")).toBe(true);
+        return (c.stdin ?? "").trimEnd();
+      });
+  }
+
+  const activeKeys = (b: Bed) =>
+    b.store.sqlAll<{ key_hash: string }>(
+      "select key_hash from mail_relay_keys where instance_id = 'inst-1' and status = 'active'",
+    );
+
+  test("phase '' stages one key, root 0600, whose hash is the office's one active key; it is audited as run-installer", async () => {
+    const exec = relayExec();
+    const b = await bed(exec);
+    const result = await runInstallerHandler(b.deps).run(await b.ctx({}));
+    expect(result.kind).toBe("progress");
+    const keys = staged(exec);
+    expect(keys.length).toBe(1);
+    expect(keys[0]).toMatch(/^imr_[A-Za-z0-9_-]{43}$/);
+    expect(await activeKeys(b)).toEqual([{ key_hash: sha(keys[0]) }]);
+    const made = (await b.store.auditEvents()).filter(
+      (row) => row.action === "mail_relay.key_made",
+    );
+    expect(made.map((row) => [row.actor, row.instance_id])).toEqual([
+      ["run-installer", "inst-1"],
+    ]);
+    // Never in evidence, an argv, the operator's lines or the audit.
+    const key = keys[0].slice(4);
+    expect(JSON.stringify(result)).not.toContain(key);
+    expect(JSON.stringify(exec.calls.map((c) => c.argv))).not.toContain(key);
+    expect(b.lines.join("\n")).not.toContain(key);
+    expect(b.audits.join("\n")).not.toContain(key);
+    expect(JSON.stringify(await b.store.auditEvents())).not.toContain(key);
+  });
+
+  test("a retry of phase '' stages a new key and leaves only it active", async () => {
+    const exec = relayExec();
+    const b = await bed(exec);
+    await runInstallerHandler(b.deps).run(await b.ctx({}));
+    await runInstallerHandler(b.deps).run(await b.ctx({}));
+    const keys = staged(exec);
+    expect(keys.length).toBe(2);
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(await activeKeys(b)).toEqual([{ key_hash: sha(keys[1]) }]);
+  });
+
+  test("a failed upload of the key keeps the key out of the recorded failure and the audit", async () => {
+    const exec = relayExec(true);
+    const b = await bed(exec);
+    const ctx = await b.ctx({});
+    const captured: unknown[] = [];
+    ctx.recordFailure = (v) => {
+      captured.push(v);
+    };
+    let failure: unknown;
+    try {
+      await runInstallerHandler(b.deps).run(ctx);
+    } catch (err) {
+      failure = err;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    const keys = staged(exec);
+    expect(keys.length).toBe(1);
+    const key = keys[0].slice(4);
+    expect(captured).toHaveLength(1);
+    expect(JSON.stringify(captured)).not.toContain(key);
+    expect(String((failure as Error).message)).not.toContain(key);
+    expect(b.audits.join("\n")).not.toContain(key);
+    expect(b.lines.join("\n")).not.toContain(key);
+  });
+
+  test("the certificate credential and the relay key are one transaction: a refused key insert keeps the box's credentials as they were", async () => {
+    const exec = relayExec();
+    const b = await bed(exec);
+    await runInstallerHandler(b.deps).run(await b.ctx({}));
+    const credentials = () =>
+      b.store.sqlAll<{ id: string; status: string }>(
+        "select id, status from certificate_credentials where instance_id = 'inst-1' order by id",
+      );
+    const before = await credentials();
+    // The enabling condition: the first run made an active credential.
+    expect(before.filter((r) => r.status === "active").length).toBe(1);
+    const keysBefore = await activeKeys(b);
+    const real = b.store.sqlRun.bind(b.store);
+    b.store.sqlRun = async (sql, args) => {
+      if (/insert into mail_relay_keys/i.test(sql))
+        throw new Error("refused by the test");
+      return real(sql, args);
+    };
+    let failure: unknown;
+    try {
+      await runInstallerHandler(b.deps).run(await b.ctx({}));
+    } catch (err) {
+      failure = err;
+    } finally {
+      b.store.sqlRun = real;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect(await credentials()).toEqual(before);
+    expect(await activeKeys(b)).toEqual(keysBefore);
+    // Nothing new reached the box.
+    expect(staged(exec).length).toBe(1);
   });
 });

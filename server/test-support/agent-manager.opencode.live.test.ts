@@ -6,7 +6,6 @@
 //   bun run test:opencode
 
 import { afterAll, afterEach, expect, it } from "bun:test";
-import { loadavg } from "node:os";
 import type { EventHandler } from "../internal-types.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import type { RoomWire } from "../../shared/types.ts";
@@ -19,7 +18,9 @@ import { STATE_ROOT } from "../config.ts";
 import { environmentSourceKeyForUserId } from "../env-loader.ts";
 
 import {
+  livePhase,
   openCodeLiveConfig,
+  OPENCODE_LIVE_MODELS_CATALOG,
   openCodeLiveLaunchEnv,
   openCodeMockProvider,
 } from "./opencode-live-config.ts";
@@ -69,20 +70,8 @@ function expectedLog(label: string, matches: (content: string) => boolean) {
   };
 }
 
-async function measure<T>(phase: string, action: () => Promise<T>): Promise<T> {
-  const started = performance.now();
-  try {
-    return await action();
-  } finally {
-    console.info(
-      "OpenCode manager live timing",
-      JSON.stringify({
-        phase,
-        ms: Math.round(performance.now() - started),
-        load: loadavg(),
-      }),
-    );
-  }
+function measure<T>(phase: string, action: () => Promise<T>): Promise<T> {
+  return livePhase(phase, action, "OpenCode manager live timing");
 }
 
 function rooms(...ids: string[]): RoomWire[] {
@@ -164,6 +153,7 @@ it.skipIf(!LIVE)(
       launchEnv: openCodeLiveLaunchEnv(
         `${STATE_ROOT}/opencode-success-profile`,
       ),
+      modelsCatalog: OPENCODE_LIVE_MODELS_CATALOG,
       idleShutdownMs: 100,
       config: openCodeLiveConfig("gate/gate-model", {
         gate: openCodeMockProvider(`http://127.0.0.1:${mock.port}/v1`),
@@ -171,7 +161,7 @@ it.skipIf(!LIVE)(
     });
     reaper.track(supervisor);
     const teardown = reaper.add(async () => {
-      await measure("first reply teardown", () => supervisor.shutdown());
+      await measure("first reply teardown", () => supervisor.close());
       await mock.stop(true);
     });
     try {
@@ -179,6 +169,9 @@ it.skipIf(!LIVE)(
       let reportStoredSessionAsDurable = false;
       const backendWithControlledStorage: Backend = {
         ...backend,
+        // The topic label without a second turn on the server, which the
+        // teardown would cut and which starts a server after it.
+        oneShotPrompt: async () => "Tracer",
         inspectStoredSession: (sessionId, opts) =>
           reportStoredSessionAsDurable
             ? "durable"
@@ -293,6 +286,7 @@ it.skipIf(!LIVE)(
       profileDir: `${STATE_ROOT}/opencode-error-profile`,
       serverCwd: STATE_ROOT,
       launchEnv: openCodeLiveLaunchEnv(`${STATE_ROOT}/opencode-error-profile`),
+      modelsCatalog: OPENCODE_LIVE_MODELS_CATALOG,
       idleShutdownMs: 100,
       config: openCodeLiveConfig("gate/gate-model", {
         gate: openCodeMockProvider(`http://127.0.0.1:${mock.port}/v1`, {
@@ -302,7 +296,7 @@ it.skipIf(!LIVE)(
     });
     reaper.track(supervisor);
     const teardown = reaper.add(async () => {
-      await measure("provider error teardown", () => supervisor.shutdown());
+      await measure("provider error teardown", () => supervisor.close());
       await mock.stop(true);
     });
     try {
@@ -522,6 +516,7 @@ function bootSteerOffice(room: string, profile: string, mockPort: number) {
     profileDir: `${STATE_ROOT}/${profile}`,
     serverCwd: STATE_ROOT,
     launchEnv: openCodeLiveLaunchEnv(`${STATE_ROOT}/${profile}`),
+    modelsCatalog: OPENCODE_LIVE_MODELS_CATALOG,
     // Long enough that the server stays warm between a test's turns.
     idleShutdownMs: 30_000,
     config: openCodeLiveConfig("gate/gate-model", {
@@ -530,6 +525,9 @@ function bootSteerOffice(room: string, profile: string, mockPort: number) {
   });
   reaper.track(supervisor);
   const backend = createOpenCodeBackend({ supervisor });
+  // The topic label without a second turn on the server, which the teardown
+  // would cut and which starts a server after it.
+  backend.oneShotPrompt = async () => "Steer";
   const sink: EventHandler = (event) => {
     events.push(event);
   };

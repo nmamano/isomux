@@ -2,17 +2,26 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { getAgentHost } from "../../agent-host.ts";
+import {
+  memberEnvOwner,
+  officeAgentHost,
+  tagMemberEnv,
+  type AgentHost,
+} from "../../agent-host.ts";
+import { hostFor, hostForEnv } from "../../member-hosts.ts";
 import { ADMIN_SOCKET_PATH, STATE_ROOT } from "../../config.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
 import { runAtServerStop } from "../../server-stop.ts";
-import { openCodeUnsupportedReason, resolveOpenCodeBinary } from "./runtime.ts";
+import { openCodeUnsupportedReason } from "./runtime.ts";
 import {
   openCodeConfigFilePath,
+  openCodeProfileOwner,
   openCodeProfilePaths,
 } from "./profile-paths.ts";
 import type { AgentMcpServer } from "../../mcp-servers.ts";
 import {
+  OPENCODE_PLACEHOLDER_CHECKED_KEYS,
+  OPENCODE_PLACEHOLDER_KEYS_ENV,
   openCodeToolEnvironment,
   openCodeUserConfigDir,
 } from "./config-layers.ts";
@@ -39,6 +48,10 @@ import {
 } from "./server-health.ts";
 
 export const OPENCODE_IDLE_SHUTDOWN_MS = 10 * 60 * 1000;
+
+// Thrown by a supervisor that close() stopped for good: it starts no server
+// and grants no lease or turn.
+export class OpenCodeSupervisorClosedError extends Error {}
 
 interface ServerRecord {
   pid: number;
@@ -84,11 +97,19 @@ const rule = (
 // OpenCode asks before shell and edit, so Isomux can apply the office policy
 // and the member's approval mode, and before a path outside the folder,
 // which 1.18.35 asked by default and a key-for-key rename loses (gate C1).
+// OpenCode's own schedules (an experimental flag) start turns on the OpenCode
+// server that Isomux does not show, so agents use Isomux schedules instead.
+// A deny takes the tool out of the catalog (Code Mode's
+// tools.opencode.schedule_create has the id opencode_schedule_create).
+// Resume would make a paused schedule fire again; list, pause and delete
+// stay, so an agent can stop a schedule made before this rule.
 const BASE_RULES: OpenCodeRule[] = [
   rule("shell", "ask"),
   rule("edit", "ask"),
   rule("question", "deny"),
   rule("external_directory", "ask"),
+  rule("opencode_schedule_create", "deny"),
+  rule("opencode_schedule_resume", "deny"),
 ];
 
 // The full rule list of an agent Isomux runs sessions with. The transport
@@ -209,6 +230,9 @@ export interface OpenCodeSupervisorOptions {
   serverCwd?: string;
   idleShutdownMs?: number;
   launchEnv?: Record<string, string | undefined>;
+  // A models.dev-shaped catalog file the server reads in place of models.dev,
+  // with no fetch: for tests and offline use. Production needs the real one.
+  modelsCatalog?: string;
   environmentRevision?: string;
   // The Isomux MCP servers the transport adds to each folder at run time.
   mcpServers?: AgentMcpServer[];
@@ -280,6 +304,8 @@ export class OpenCodeSupervisor {
   private serverLeaseCount: { key: string; count: number } | null = null;
   // A member's reload waits for the replacement, like a stale record.
   private reloadRequested = false;
+  // Set by close(); never reset.
+  private closed = false;
   readonly profileDir: string;
   readonly recordPath: string;
   private resolvedBinary: string | undefined;
@@ -289,7 +315,13 @@ export class OpenCodeSupervisor {
   private readonly serverCwd: string;
   private readonly idleShutdownMs: number;
   private launchEnv: Record<string, string | undefined>;
+  private readonly modelsCatalog: string | undefined;
   private environmentRevision: string;
+  // The host of this profile's member: an isolated member's launch env names
+  // them (launchEnvFor keeps the tag), and the profile is theirs alone.
+  private get host(): AgentHost {
+    return hostForEnv(this.launchEnv);
+  }
   // Callers of waitUntilCurrent, woken after each replacement try.
   private currentWaiters = new Set<() => void>();
   private currentMcpServers: AgentMcpServer[];
@@ -320,6 +352,7 @@ export class OpenCodeSupervisor {
     this.serverCwd = options.serverCwd ?? AGENT_ROOT;
     this.idleShutdownMs = options.idleShutdownMs ?? OPENCODE_IDLE_SHUTDOWN_MS;
     this.launchEnv = options.launchEnv ?? {};
+    this.modelsCatalog = options.modelsCatalog;
     this.environmentRevision = options.environmentRevision ?? "default";
     this.currentMcpServers = options.mcpServers ?? [];
     this.idleScheduler = options.idleScheduler ?? {
@@ -332,6 +365,7 @@ export class OpenCodeSupervisor {
   }
 
   async acquire(): Promise<OpenCodeLease> {
+    this.assertOpen();
     // Taken before the first wait, so no replacement can start between the
     // check below and the caller's work.
     let entry: (() => void) | null = this.hold();
@@ -349,6 +383,8 @@ export class OpenCodeSupervisor {
         !processIdentityMatches(record.pid, record.startTicks)
       )
         await this.ensureServer(replaceMarked);
+      // A close() during the waits: no lease on a stopping server.
+      this.assertOpen();
     } catch (error) {
       entry();
       throw error;
@@ -439,6 +475,8 @@ export class OpenCodeSupervisor {
             (await this.replaceServerIfRequested(1)) === "replaced"
           )
             await this.validateServerForTurn(this.use.turns > 0);
+          // A close() during the health check: the turn does not count.
+          this.assertOpen();
           turnActive = true;
           this.changeUse("turns", 1);
         } finally {
@@ -516,7 +554,7 @@ export class OpenCodeSupervisor {
     launchEnv: Record<string, string | undefined>,
   ): Record<string, string | undefined> {
     return {
-      ...getAgentHost().baseEnv(),
+      ...this.host.baseEnv(),
       ...launchEnv,
       ISOMUX_AGENT_TOKEN: undefined,
     };
@@ -598,6 +636,20 @@ export class OpenCodeSupervisor {
         });
     }
     return this.beginStop(false);
+  }
+
+  // A stop for good (the office stops, the member moves): no server, lease
+  // or turn starts after it.
+  close(): Promise<void> {
+    this.closed = true;
+    return this.shutdown();
+  }
+
+  private assertOpen(): void {
+    if (this.closed)
+      throw new OpenCodeSupervisorClosedError(
+        "OpenCode server closed: the office is stopping, or the member moved to their own OS user.",
+      );
   }
 
   // The server phase changes only through the methods below.
@@ -715,7 +767,7 @@ export class OpenCodeSupervisor {
           // A reload asked for during the stop is met too: the next server
           // starts after it.
           this.reloadRequested = false;
-          await getAgentHost().fs.rm(this.replaceMarkerPath);
+          await this.host.fs.rm(this.replaceMarkerPath);
         }
       } finally {
         this.setServer({ phase: "none" });
@@ -728,7 +780,7 @@ export class OpenCodeSupervisor {
     if (openCodeUnsupportedReason(this.platform)) return;
     // The profile, its record and the helper are agent space (design
     // section 3.2): the agent host does all of it as the agent user.
-    const host = getAgentHost();
+    const host = this.host;
     await host.fs.mkdir(this.profileDir, 0o777);
     await host.run(this.helperCommand(), {
       env: {
@@ -747,11 +799,7 @@ export class OpenCodeSupervisor {
   // flock(1) on Linux, and the helper's own flock(2) on macOS, which has no
   // flock CLI.
   private helperCommand(): string[] {
-    const helper = [
-      process.execPath,
-      "run",
-      join(import.meta.dir, "start-server.ts"),
-    ];
+    const helper = this.host.openCodeHelperArgv();
     return this.platform === "darwin"
       ? helper
       : ["flock", "--exclusive", this.recordPath, ...helper];
@@ -764,7 +812,7 @@ export class OpenCodeSupervisor {
   }
 
   private get binary(): string {
-    this.resolvedBinary ??= resolveOpenCodeBinary(this.platform);
+    this.resolvedBinary ??= this.host.openCodeBin(this.platform);
     return this.resolvedBinary;
   }
 
@@ -800,6 +848,7 @@ export class OpenCodeSupervisor {
         !(replaceMarked && record.pid === this.unresponsive?.pid)
       )
         return;
+      this.assertOpen();
       await this.beginStart(replaceMarked);
       // A stop asked during this start runs now: start again after it.
       if (this.server.phase === "running") return;
@@ -822,7 +871,7 @@ export class OpenCodeSupervisor {
   ): Promise<ServerRecord> {
     const binary = this.binary;
     const isolate = processIsolationNow().state === "on";
-    const host = getAgentHost();
+    const host = this.host;
     await host.fs.mkdir(this.profileDir, 0o777);
     const configPath = openCodeConfigFilePath(this.profileDir);
     await host.fs.writeText(configPath, `${JSON.stringify(this.config)}\n`, {
@@ -845,6 +894,12 @@ export class OpenCodeSupervisor {
         OPENCODE_SERVER_PASSWORD: password,
         OPENCODE_SERVER_CWD: this.serverCwd,
         OPENCODE_CONFIG: configPath,
+        // Set even when unset: a member's variable of this name never
+        // reaches the helper.
+        OPENCODE_MODELS_PATH: this.modelsCatalog,
+        // Set even when unset, as above. Facts only: the config layer
+        // decides what they hide (config-layers.ts).
+        [OPENCODE_PLACEHOLDER_KEYS_ENV]: placeholderKeysIn(launchEnv),
         // After the launch env, which holds the member's variables: the
         // safety plugin uses this process's roots, as Claude's hook does.
         OPENCODE_SAFETY_ROOTS: JSON.stringify({
@@ -949,7 +1004,7 @@ export class OpenCodeSupervisor {
       if (!this.replacing()) {
         if (
           !this.replacementRequested() &&
-          !(await getAgentHost().fs.exists(this.replaceMarkerPath))
+          !(await this.host.fs.exists(this.replaceMarkerPath))
         )
           return "none";
       }
@@ -1030,7 +1085,7 @@ export class OpenCodeSupervisor {
   private async readRecord(): Promise<ServerRecord | null> {
     try {
       return JSON.parse(
-        await getAgentHost().fs.readText(this.recordPath),
+        await this.host.fs.readText(this.recordPath),
       ) as ServerRecord;
     } catch {
       return null;
@@ -1038,14 +1093,41 @@ export class OpenCodeSupervisor {
   }
 }
 
+// Whether `value` is a secret's placeholder for `name` (the secrets runtime,
+// wired by the office). Returns the check it replaced, so a test can put it
+// back.
+let isSecretPlaceholder: (name: string, value: string) => boolean = () => false;
+
+export function setOpenCodePlaceholderCheck(
+  fn: typeof isSecretPlaceholder,
+): typeof isSecretPlaceholder {
+  const previous = isSecretPlaceholder;
+  isSecretPlaceholder = fn;
+  return previous;
+}
+
+// The checked key names whose value in `env` is a secret's placeholder, as
+// the helper variable's JSON list; undefined when none is.
+function placeholderKeysIn(
+  env: Record<string, string | undefined>,
+): string | undefined {
+  const names = OPENCODE_PLACEHOLDER_CHECKED_KEYS.filter((name) => {
+    const value = env[name];
+    return !!value && isSecretPlaceholder(name, value);
+  });
+  return names.length > 0 ? JSON.stringify(names) : undefined;
+}
+
 export const openCodeSupervisor = new OpenCodeSupervisor();
 
 const environmentSupervisors = new Map<string, OpenCodeSupervisor>();
 
+// An isolated member's tag (server/agent-host.ts) is kept: it picks the host.
 function launchEnvFor(
   env: Record<string, string | undefined> | undefined,
 ): Record<string, string> {
-  return Object.fromEntries(
+  const owner = memberEnvOwner(env);
+  const out: Record<string, string> = Object.fromEntries(
     Object.entries(env ?? {})
       // Agent tokens are per-agent capabilities. A shared OpenCode server must
       // never inherit one agent's token or use it as a profile discriminator.
@@ -1055,6 +1137,7 @@ function launchEnvFor(
       .filter((entry): entry is [string, string] => entry[1] !== undefined)
       .sort(([a], [b]) => a.localeCompare(b)),
   );
+  return owner === undefined ? out : tagMemberEnv(out, owner);
 }
 
 function supervisorKey(environmentKey: string): string {
@@ -1103,7 +1186,9 @@ export async function reloadOpenCodeServer(
   const supervisor = environmentSupervisors.get(supervisorKey(environmentKey));
   if (supervisor) return supervisor.requestReload();
   const { profileDir } = openCodeProfilePaths(environmentKey);
-  const host = getAgentHost();
+  // An isolated member's profile is in their agent space.
+  const owner = openCodeProfileOwner(environmentKey);
+  const host = owner === undefined ? officeAgentHost() : hostFor(owner);
   if (await host.fs.exists(profileDir))
     await host.fs.writeText(join(profileDir, "server.replace"), "", {
       mode: 0o600,
@@ -1146,12 +1231,31 @@ export function openCodeSupervisorForEnvironment(
   return supervisor;
 }
 
-// Reap the OpenCode servers before the office process exits.
+// The servers of these environment keys stop and their supervisors close and
+// go, so the next acquire starts one where the profile is now (a member's
+// move to their own OS user, server/member-move.ts). A caller that still
+// holds an old supervisor is refused.
+export async function stopOpenCodeServers(
+  environmentKeys: string[],
+): Promise<void> {
+  await Promise.all(
+    environmentKeys.map(async (environmentKey) => {
+      const key = supervisorKey(environmentKey);
+      const supervisor = environmentSupervisors.get(key);
+      if (!supervisor) return;
+      environmentSupervisors.delete(key);
+      await supervisor.close();
+    }),
+  );
+}
+
+// Reap the OpenCode servers before the office process exits. Closed, so a
+// turn or one-shot still in flight starts no server that outlives the office.
 runAtServerStop(() =>
   Promise.all([
-    openCodeSupervisor.shutdown(),
+    openCodeSupervisor.close(),
     ...[...environmentSupervisors.values()].map((supervisor) =>
-      supervisor.shutdown(),
+      supervisor.close(),
     ),
   ]),
 );

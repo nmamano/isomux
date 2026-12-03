@@ -5,7 +5,7 @@
 // agent's desk dot and the agent's ask stack above the chat.
 // Undo brings it back everywhere, and so does a send that fails, with the
 // error on the card. Through the real App and store; the Undo line itself and
-// its timer are in ui/components/AsksView.dom.test.tsx.
+// its timer are in ui/components/AsksView.held.dom.test.tsx.
 
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
@@ -97,7 +97,7 @@ it("leaves the tab count at once, comes back on Undo, and leaves the entry's cou
   // stays out of every count while the POST is in flight.
   await reply(view, "q1");
   await act(async () =>
-    fireEvent.click(view.getByRole("button", { name: "←" })),
+    fireEvent.click(view.container.querySelector("[data-page-close]")!),
   );
   expect(posts).toEqual(["/api/asks/q1/reply"]);
   expect(titleCount(view)).toBe(1);

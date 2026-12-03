@@ -74,6 +74,7 @@ describe("only one file reaches the store", () => {
     // into the control plane cannot appear as a side effect of writing a page.
     expect(exported).toEqual([
       "accountHasEnterprise",
+      "accountIsOperator",
       "accountSettings",
       "acknowledgeOpsInstance",
       "changeAccountEmailFor",
@@ -88,6 +89,7 @@ describe("only one file reaches the store", () => {
       "hostedPortalFor",
       "identityForSignIn",
       "incidentsForKey",
+      "makeMailRelayKeyFor",
       "officeRouteForAccount",
       "officesForAccount",
       "openIncidentFor",
@@ -99,6 +101,7 @@ describe("only one file reaches the store", () => {
       "progressForAccount",
       "recordSeatsFor",
       "reinstateOffice",
+      "relayMailFor",
       "remakeStatusLinkFor",
       "removeGoogleSignInFor",
       "removeOfficeFor",
@@ -111,6 +114,8 @@ describe("only one file reaches the store", () => {
       "revealInvite",
       "rotateIncidentKeyFor",
       "sessionEpochFor",
+      // The mail relay's Resend call, swapped only by web-mail-relay.test.ts.
+      "setMailRelaySenderForTest",
       "signAgreementFor",
       "signUpOffice",
       "signupPageState",
@@ -186,6 +191,10 @@ describe("only one file reaches the store", () => {
       // clear.
       "../../cancel",
       "../../ops",
+      // The operator flag's READER, for the top bar's link to /ops. It has no
+      // writer (operator-admin stays forbidden below), and ops already reaches
+      // it, so the graph gains nothing.
+      "../../operator",
       // The critical-issue status pages: the customer's link, the operator and
       // the write key are each checked inside the incidents service.
       "../../incidents",
@@ -196,6 +205,9 @@ describe("only one file reaches the store", () => {
       "../../enterprise",
       // Enterprise invoices: the portal session takes the signed-in account id.
       "../../enterprise-invoices",
+      // The mail relay: a key is checked inside the service, and making one
+      // takes the signed-in account id and checks it owns the office.
+      "../../mail-relay",
     ]);
     for (const specifier of specifiers) {
       expect([specifier, allowed.has(specifier)]).toEqual([specifier, true]);

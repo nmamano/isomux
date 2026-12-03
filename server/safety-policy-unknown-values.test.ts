@@ -1,0 +1,379 @@
+// A shell write target passes only when the hook knows every value bash can
+// give it (task 0b12c74c, merged with c816e271). A glob is known as a pattern:
+// it is denied when some path it can match would be denied as a literal.
+// A positional or special parameter, a name bash sets by itself, a name on a
+// line with a setter the hook does not follow, an operator the hook does not
+// compute, and command output are unknown: a write through one fails closed.
+
+import { describe, expect, it } from "bun:test";
+import { homedir } from "os";
+import { basename, dirname } from "path";
+import { STATE_ROOT } from "./config.ts";
+import { unitPrefixFor } from "./office-units.ts";
+import { evaluateProposedAction, type PolicyContext } from "./safety-policy.ts";
+import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "./split/roots.ts";
+
+// These commands are classified only; none of them execute.
+const home = homedir();
+
+function decide(command: string, context: PolicyContext = { cwd: home }) {
+  return evaluateProposedAction({ kind: "shell", command }, context);
+}
+
+// The reason paragraph of a denial, without the echoed command or target.
+function reason(command: string, context?: PolicyContext): string {
+  const result = decide(command, context);
+  if (result.decision !== "deny") throw new Error(`not denied: ${command}`);
+  return result.reason.split("\n\n")[1];
+}
+
+// Reference denials: a literal write to office state, and a write target
+// the hook cannot resolve.
+const stateRoot = reason("cp a ~/.isomux/x");
+const nonLiteral = reason('cat > "$X/.isomux/x"');
+
+describe("a glob in a write target", () => {
+  // Each glob row, with a literal path it can match. The literal is denied
+  // too, so the row tests the glob and not the path. bun's preload moves the
+  // state root to a temp dir; ~/.isomux and .isomux in the home folder still
+  // resolve to it, and an absolute path names it as it is.
+  const root = STATE_ROOT;
+  const name = basename(root);
+  it.each([
+    // The task's lines.
+    ["touch .isom*", "touch .isomux"],
+    ["touch .isomu?/x", "touch .isomux/x"],
+    ['D=".isom*"; touch $D', 'D=".isomux"; touch $D'],
+    ['D=".isomu?/x"; touch $D', 'D=".isomux/x"; touch $D'],
+    // Each glob form, and each place a write target sits.
+    ["touch .isomu[x]/y", "touch .isomux/y"],
+    ["touch .isomu[!a]/y", "touch .isomux/y"],
+    ["touch ~/.isom*/x", "touch ~/.isomux/x"],
+    [`touch ${root.slice(0, -1)}?/x`, `touch ${root}/x`],
+    ["echo hi > .isom*/x", "echo hi > .isomux/x"],
+    ["cp x .isom*", "cp x .isomux"],
+    ["cp -t .isom* x", "cp -t .isomux x"],
+    [
+      "for f in ~/.isom*; do touch $f/x; done",
+      "for f in ~/.isomux; do touch $f/x; done",
+    ],
+    // * may match a leading dot: dotglob can be on.
+    ["touch ~/*/x", "touch ~/.isomux/x"],
+    ["rm -r ~/.i*", "rm -r ~/.isomux"],
+    // globstar spans any number of segments.
+    ["touch ~/**/x", "touch ~/.isomux/x"],
+    [`touch ${dirname(dirname(root))}/**/${name}/x`, `touch ${root}/x`],
+    // extglob matches any name.
+    ["shopt -s extglob; touch .isomu@(x)/y", "touch .isomux/y"],
+    ["shopt -s extglob; touch ~/!(nil)/x", "touch ~/.isomux/x"],
+    // nocaseglob can be on.
+    ["touch ~/.ISOMU?/x", "touch ~/.isomux/x"],
+    // A quoted ) does not close an extglob group: the touch is a command.
+    ["echo @(a|')'); touch ~/.isomux/x", "touch ~/.isomux/x"],
+    ['echo @(a|")"); touch ~/.isomux/x', "touch ~/.isomux/x"],
+  ])("denies %p as it denies the path it can match", (glob, literal) => {
+    const expected = reason(literal);
+    expect(reason(glob)).toBe(expected);
+  });
+
+  it.each([
+    // bash expands braces first, then ~, then the glob.
+    "touch .isomu{x,y}/z",
+    "touch {~,/tmp}/.isomu?/x",
+    "touch {/tmp/a,~}/.isomux/x",
+  ])("expands braces before it matches: %p", (command) => {
+    expect(reason(command)).toBe(stateRoot);
+  });
+
+  it("resolves a .. from a brace before it matches", () => {
+    expect(reason("touch {..,a}/.isomu?/x", { cwd: `${home}/sub` })).toBe(
+      stateRoot,
+    );
+  });
+
+  it.each([
+    // .* can match .. (globskipdots off, or bash before 5.2), so the
+    // directory it names is unknown.
+    `shopt -u globskipdots; cd /tmp && touch .*${home}/.isomu?/x`,
+    "touch .?/x",
+    "cd /tmp && echo hi > .*/y",
+  ])("fails closed on a segment that can match . or ..: %p", (command) => {
+    expect(reason(command, { cwd: "/tmp" })).toBe(nonLiteral);
+  });
+
+  it.each([
+    ["rm -f /tmp/t-x/*.log", "/tmp"],
+    ["touch /tmp/t-x/*/y", "/tmp"],
+    ["cp a /tmp/t-x/**/y", "/tmp"],
+    ["D=/tmp/t-x; touch $D/*.log", "/tmp"],
+    ["for f in /tmp/t-x/*.log; do mv $f $f.bak; done", "/tmp"],
+    // * never matches . or .., even with dotglob.
+    ["touch *", "/tmp/t-x"],
+    // A segment that cannot be .isomux.
+    ["touch ~/nil/*.txt", home],
+    ["touch ~/a*/x", home],
+    ["touch ~/.isomux-*/x", home],
+    ["touch ~/.isomu?x/y", home],
+    // A literal path is case-sensitive.
+    ["touch ~/.ISOMUX/x", home],
+    // Reads of a glob stay allowed.
+    ["cat ~/.isom*/x", home],
+    ["cp ~/.isom*/x /tmp/t-x/", home],
+  ])("allows %p", (command, cwd) => {
+    expect(decide(command, { cwd }).decision).toBe("allow");
+  });
+});
+
+describe("a glob in a systemd unit path", () => {
+  const HOME = "/home/probe";
+  const OFFICE = "isomux-office-a.service";
+  const PREFIX = unitPrefixFor(AGENT_ROOT, AGENT_ROOT_IS_DEFAULT);
+  const context: PolicyContext = {
+    cwd: "/tmp/probe-project",
+    shellHome: HOME,
+    officeUnit: OFFICE,
+  };
+  const environment = reason("touch ~/.config/environment.d/x.conf", context);
+  const unit = reason(`touch ~/.config/systemd/user/${OFFICE}`, context);
+
+  it("denies a glob that can match the manager's environment", () => {
+    expect(reason("touch ~/.config/environment.?/x.conf", context)).toBe(
+      environment,
+    );
+    expect(reason("touch ~/.config/systemd/user.con?", context)).toBe(
+      environment,
+    );
+  });
+
+  it("denies a glob that can match a unit directory", () => {
+    expect(reason(`touch ~/.config/systemd/use?/${OFFICE}`, context)).toBe(
+      unit,
+    );
+    expect(reason(`touch ~/.config/*/user/${PREFIX}a.service`, context)).toBe(
+      unit,
+    );
+  });
+
+  it.each([
+    "touch ~/.config/systemd/user/isomux-*",
+    "touch ~/.config/systemd/user/*.service",
+  ])("fails closed on a glob unit entry: %p", (command) => {
+    expect([unit, nonLiteral]).toContain(reason(command, context));
+  });
+
+  it("allows a glob outside the unit directories", () => {
+    expect(decide("touch ~/.config/foo/*.conf", context).decision).toBe(
+      "allow",
+    );
+  });
+});
+
+describe("a positional or special parameter in a write target", () => {
+  it.each([
+    // The lines of c816e271.
+    'set -- -t ~/.isomux; cp "$@" x',
+    "bash -c 'touch $1' _ ~/.isomux/x",
+    "bash -c 'touch \"$0\"' ~/.isomux/x",
+    'f() { touch "$1"; }; f ~/.isomux/x',
+    // Each parameter that can hold a path.
+    "touch $1",
+    'touch "${1}/x"',
+    "touch ${10}",
+    'touch "$*"',
+    "touch ${@:2}",
+    "touch ${!#}",
+    'ls ~/.isomux/x; touch "$_"',
+    // A for loop with no list walks "$@".
+    'for f; do touch "$f/x"; done',
+    'for f in "$@"; do touch "$f"; done',
+    // The cost Nil chose: these fail closed too.
+    'find . -exec sh -c \'mv "$1" "${1%.a}.b"\' _ {} \\;',
+    // A positional parameter that makes another word the target.
+    "bash -c 'cp \"$1\" ~/.isomux x' _ -t",
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    "echo $$ > /tmp/t-x/pid",
+    "echo $? > /tmp/t-x/rc",
+    "touch /tmp/t-x/$#",
+    "touch /tmp/t-x/a$!",
+    "echo $- > /tmp/t-x/flags",
+    // A positional parameter that is not a write target.
+    "bash -c 'cat \"$1\" > /tmp/t-x/out' _ ~/.isomux/x",
+  ])("allows %p, which holds no path", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+});
+
+describe("a name bash sets by itself", () => {
+  it.each([
+    "_",
+    "OLDPWD",
+    "DIRSTACK",
+    "BASH_REMATCH",
+    "REPLY",
+    "OPTARG",
+    "MAPFILE",
+    "COPROC",
+    "BASH_ARGV",
+    "BASH_ARGV0",
+    "BASH_SOURCE",
+    "FUNCNAME",
+    "READLINE_LINE",
+  ])("denies a write through $%s", (name) => {
+    expect(reason(`touch "\${${name}}/x"`)).toBe(nonLiteral);
+    expect(reason(`cp a \${${name}[0]}/x`)).toBe(nonLiteral);
+  });
+
+  it.each([
+    "[[ ~/.isomux =~ .* ]]; touch ${BASH_REMATCH[0]}/x",
+    "getopts a: o -a ~/.isomux; touch $OPTARG/x",
+    "read <<< ~/.isomux; touch $REPLY/x",
+    // bash: ~/.isomux/x. The directory is /tmp, so the hook sees /tmp/x.
+    'cd ~/.isomux; cd /tmp && touch "$OLDPWD/x"',
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it("resolves $PWD to the directory when the line does not move", () => {
+    const parent = { cwd: dirname(STATE_ROOT) };
+    expect(reason(`touch ${STATE_ROOT}/x`, parent)).toBe(stateRoot);
+    expect(reason(`touch "$PWD/${basename(STATE_ROOT)}/x"`, parent)).toBe(
+      stateRoot,
+    );
+    expect(reason("touch $PWD/x", { cwd: STATE_ROOT })).toBe(stateRoot);
+    expect(decide('touch "$PWD/x"', { cwd: "/tmp" }).decision).toBe("allow");
+  });
+
+  it("fails closed on $PWD after a directory change", () => {
+    expect(reason('cd /tmp; touch "$PWD/x"')).toBe(nonLiteral);
+    expect(reason('pushd /tmp; touch "$PWD/x"')).toBe(nonLiteral);
+    expect([nonLiteral, stateRoot]).toContain(
+      reason('cd ~/.isomux && touch "$PWD/x"'),
+    );
+  });
+});
+
+describe("a line with a setter the hook does not follow", () => {
+  it.each([
+    // The setter names the name in the target.
+    "eval 'D=~/.isomux'; touch $D/x",
+    "source /tmp/t-x/env.sh; touch $D/x",
+    ". /tmp/t-x/env.sh; touch $D/x",
+    "read D <<< ~/.isomux; touch $D/x",
+    "read -a A <<< ~/.isomux; touch ${A[0]}/x",
+    'mapfile -t A < /tmp/t-x/l; touch "${A[0]}"',
+    'readarray A < /tmp/t-x/l; touch "${A[0]}"',
+    "getopts a: D -a ~/.isomux; touch $D/x",
+    "wait -p D; touch $D/x",
+    // Every untracked name is unknown, not only the one the setter names.
+    "read -d '' X <<< a; touch $D/x",
+    "printf -v X %s a; touch $D/x",
+    "coproc cat; touch $D/x",
+    // The mv source is written too.
+    'while read f; do mv "$f" /tmp/out/; done < /tmp/list',
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    // The target is literal, or the name is only read.
+    "read X; echo $X > /tmp/t-x/out",
+    "read D; cat $D",
+    'while read f; do cat "$f" >> /tmp/out/all; done < /tmp/list',
+    // No setter on the line: an untracked name holds what the office gave.
+    "touch $D/x",
+  ])("allows %p", (command) => {
+    expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
+  });
+});
+
+describe("an operator on a name the line never sets", () => {
+  it.each([
+    // bash: /home/<user>/.isomux/x.
+    'touch "${USER/*/$HOME\\/.isom}ux/x"',
+    "touch ${U%/*}/x",
+    "touch ${U:0:3}/x",
+    "touch ${U^^}/x",
+    "touch ${U@P}/x",
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each(["mkdir -p ${TMPDIR:-/tmp}/foo", "cp a ${U:-/tmp/b}"])(
+    "allows a default operator: %p",
+    (command) => {
+      expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
+    },
+  );
+});
+
+describe("command output in a write target", () => {
+  it.each([
+    'touch "$(echo ~/.isomu""x)/x"',
+    'touch "$(cat /tmp/p)"',
+    "touch `cat /tmp/p`",
+    "D=$(cat /tmp/p); touch $D/x",
+    "x=$(mktemp); echo hi > $x",
+    'echo hi > "$(git rev-parse --show-toplevel)/x"',
+    "touch /tmp/t-x/log-$(date +%s)",
+    // A command that writes, with an unknown word.
+    'cp "$(cat /tmp/p)" /tmp/t-x/out',
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+
+  it.each([
+    'echo "$(date)" > /tmp/t-x/log',
+    'cat "$(mktemp)"',
+    'cat "$(cat /tmp/p)" > /tmp/t-x/out',
+    "D=$(mktemp); cat $D",
+    // Arithmetic gives a number, not command output.
+    "touch /tmp/t-x/$((1 + 2))",
+  ])("allows %p", (command) => {
+    expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
+  });
+});
+
+describe("an unknown word in a command that may write", () => {
+  it.each([
+    // One quoted word, but bash gives the command its text: a flag, an
+    // operand or a script that names the write target.
+    // bash: cp -t ~/.isomux x.
+    'read T; cp "$T" ~/.isomux x',
+    // bash: dd of=~/.isomux/x.
+    'read X; dd if=/dev/zero "$X"',
+    // bash: sed 'w ~/.isomux/x' /tmp/a.
+    'read S; sed "$S" /tmp/a',
+    // f can be --target-directory=~/.isomux.
+    'while read f; do cp "$f" /tmp/out/; done < /tmp/list',
+    // The mv source is written too.
+    'while read f; do mv "$f" /tmp/out/; done < /tmp/list',
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(nonLiteral);
+  });
+});
+
+describe("a command named by an unknown value", () => {
+  it.each([
+    // Its words can be write targets: each one is checked as one.
+    "$(echo touch) ~/.isomux/x",
+    "C=$(echo touch); $C ~/.isomux/x",
+    'read C; "$C" ~/.isomux/x',
+    "bash -c '\"$0\" ~/.isomux/x' touch",
+    'read C; $C "$D"',
+  ])("denies %p", (command) => {
+    expect([stateRoot, nonLiteral]).toContain(reason(command));
+  });
+
+  it.each([
+    'eval "$CMD"',
+    'eval "$(fnm env)"',
+    '"$(git rev-parse --show-toplevel)/s.sh" --x',
+    "$(which python) /tmp/t-x/s.py",
+  ])("allows %p, whose words name nothing protected", (command) => {
+    expect(decide(command, { cwd: "/tmp" }).decision).toBe("allow");
+  });
+});

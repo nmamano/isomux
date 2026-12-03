@@ -311,6 +311,19 @@ export const WEB_GRANTS: readonly TableGrant[] = [
       "changes the seat count and makes a new secret",
   },
   {
+    table: "mail_relay_keys",
+    verbs: ["select", "insert", "update"],
+    because:
+      "the office page makes a Hosted office's mail relay key and revokes the one before it; " +
+      "the mail relay checks a key",
+  },
+  {
+    table: "mail_relay_days",
+    verbs: ["select", "insert", "update"],
+    because:
+      "the mail relay counts each office's mails per day against the office and relay-wide daily caps",
+  },
+  {
     table: "enterprise_offices",
     verbs: ["select", "insert", "update"],
     because:
@@ -400,6 +413,12 @@ export const PROVISIONER_GRANTS: readonly TableGrant[] = [
     verbs: ["select", "insert", "update"],
     because:
       "the renewal seam authenticates one-office credentials and revokes them at service end",
+  },
+  {
+    table: "mail_relay_keys",
+    verbs: ["select", "insert", "update"],
+    because:
+      "the installer issues a new office's mail relay key and revokes the one before it",
   },
   {
     table: "instances",
@@ -528,7 +547,7 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
   {
     table: "subscriptions",
     verb: "select",
-    via: "lifecycle-tick.ts cancelledSubscriptions and the transactional subscription re-read (FOR UPDATE in the payment arm); payment-notice.ts paymentNoticeHandler re-reads the subscription before it mails; certificate-credentials.ts liveWithSubscription, from the certificate-contact watch",
+    via: "lifecycle-tick.ts cancelledSubscriptions and the transactional subscription re-read (FOR UPDATE in the payment arm); payment-notice.ts paymentNoticeHandler re-reads the subscription before it mails, and paymentReminderHandler re-reads it through lifecycle-tick.ts loadPaymentLifecycleInputs (no lock); certificate-credentials.ts liveWithSubscription, from the certificate-contact watch",
   },
   {
     table: "subscriptions",
@@ -545,7 +564,7 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
   {
     table: "accounts",
     verb: "select",
-    via: "stripe/reconcile.ts ensureRow reads the account named by fetched Stripe metadata through getAccount, and stripe/billing-store.ts ensureAccount reads by email when that id does not exist; payment-notice.ts paymentNoticeHandler reads the address it mails",
+    via: "stripe/reconcile.ts ensureRow reads the account named by fetched Stripe metadata through getAccount, and stripe/billing-store.ts ensureAccount reads by email when that id does not exist; payment-notice.ts paymentNoticeHandler and paymentReminderHandler read the address they mail",
   },
   {
     table: "accounts",
@@ -596,6 +615,21 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
     table: "certificate_credentials",
     verb: "update",
     via: "authenticate/revoke certificate credential, from the renewal seam and lifecycle",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "select",
+    via: "mail-relay:replaceMailRelayKey: its revoke UPDATE filters on instance_id and status, which needs SELECT on them",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "insert",
+    via: "mail-relay:issueMailRelayKey -> replaceMailRelayKey, before the hosted installer runs",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "update",
+    via: "mail-relay:replaceMailRelayKey revokes the office's active key, from issueMailRelayKey",
   },
   {
     table: "instances",
@@ -701,8 +735,8 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
       "mint-seam.ts fetchInvite -> signup.ts instanceOwnedBy -> " +
       "signup.ts reservationForInstance; the same read the 2026-08-12 " +
       "probe (deploy/probe.ts main) was refused; payment-notice.ts " +
-      "paymentNoticeHandler -> signup.ts reservationForInstance (the office " +
-      "page the mail links)",
+      "paymentNoticeHandler and paymentReminderHandler -> signup.ts " +
+      "reservationForInstance (the office page the mail links)",
   },
   {
     table: "name_reservations",
@@ -822,7 +856,8 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "(accountByGoogleSubject, accountByAddress, and the removed Google mark " +
       "before it creates an account); continueSignup -> " +
       "stripe/billing-store:getAccount; ops:opsFloor, ops:opsInstance, " +
-      "ops:acknowledgeInstance -> operator.ts isOperator; accountSettings -> " +
+      "ops:acknowledgeInstance -> operator.ts isOperator; accountIsOperator -> " +
+      "operator:isOperator, a plain select outside a transaction; accountSettings -> " +
       "stripe/billing-store:getAccount; emailChangeRefusalFor, changeAccountEmailFor " +
       "-> signup:emailChangeRefusal, signup:changeAccountEmail (getAccount, " +
       "accountByAddress); stripeCustomersFor -> signup:stripeCustomersForAccount; " +
@@ -1030,6 +1065,38 @@ export const WEB_REACHABLE: readonly ReachableVerb[] = [
       "enterprise:removeOffice sets removed_at",
   },
   {
+    table: "mail_relay_keys",
+    verb: "select",
+    via:
+      "mail-relay:makeMailRelayKey reads the office's active key; " +
+      "mail-relay:relayMail looks up the bearer's key",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "insert",
+    via: "mail-relay:makeMailRelayKey stores the new key's hash",
+  },
+  {
+    table: "mail_relay_keys",
+    verb: "update",
+    via: "mail-relay:makeMailRelayKey revokes the key before it",
+  },
+  {
+    table: "mail_relay_days",
+    verb: "select",
+    via: "mail-relay:relayMail reads the day's total of all offices and the office's count (insert ... on conflict ... returning)",
+  },
+  {
+    table: "mail_relay_days",
+    verb: "insert",
+    via: "mail-relay:relayMail counts the day's first mail",
+  },
+  {
+    table: "mail_relay_days",
+    verb: "update",
+    via: "mail-relay:relayMail counts each next mail (on conflict do update)",
+  },
+  {
     table: "subscriptions",
     verb: "select",
     via:
@@ -1213,7 +1280,9 @@ export const AUDITED_WEB_SURFACES: Readonly<Record<string, readonly string[]>> =
       "quoteSeatChange",
       "renewalDate",
     ],
+    "mail-relay": ["makeMailRelayKey", "relayMail"],
     "mint-client": ["fetchInviteFromSeam", "seamConfigFrom"],
+    operator: ["isOperator"],
     ops: ["acknowledgeInstance", "opsFloor", "opsInstance"],
     plans: ["PLANS", "planById", "planByProviderProduct", "resolveStripePrice"],
     progress: ["projectionFor"],
@@ -1396,9 +1465,15 @@ export const AUDITED_STRIPE_HANDLER_KINDS = ["expire_checkout"] as const;
  * 2026-11-10 (task 6eb1e7d6): `payment_notice` reads instances, subscriptions
  * and accounts (the address) and writes its own operation row and audit rows,
  * a subset of what the matrix already grants for the welcome series and the
- * webhook path. Its mail is not a database verb.
+ * webhook path. Its mail is not a database verb. 2026-12-01 (task 5f4c2004):
+ * `payment_reminder` reads the same tables plus the operations and provider
+ * assets the lifecycle tick's payment arm reads (loadPaymentLifecycleInputs),
+ * and writes its own operation row and audit rows.
  */
-export const AUDITED_MAIL_HANDLER_KINDS = ["payment_notice"] as const;
+export const AUDITED_MAIL_HANDLER_KINDS = [
+  "payment_notice",
+  "payment_reminder",
+] as const;
 
 /**
  * EVERYTHING `cmdRun` CALLS that is not a handler, as the names in its body.

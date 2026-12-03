@@ -190,8 +190,21 @@ describe("translateSDKMessage - system", () => {
     expect(ev.message.length).toBeLessThanOrEqual(200);
   });
 
+  it("a compaction of either trigger emits one compacted event", () => {
+    for (const trigger of ["auto", "manual"])
+      expect(
+        translate({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger, pre_tokens: 137_500 },
+          uuid: "u-c",
+          session_id: "s-1",
+        }),
+      ).toEqual([{ kind: "compacted" }]);
+  });
+
   it("an unknown system subtype or message type is dropped", () => {
-    expect(translate({ type: "system", subtype: "compact_boundary" })).toEqual(
+    expect(translate({ type: "system", subtype: "no_such_subtype" })).toEqual(
       [],
     );
     expect(translate({ type: "tool_progress", whatever: 1 })).toEqual([]);
@@ -316,6 +329,55 @@ describe("translateSDKMessage - assistant", () => {
             provider: "anthropic",
           }),
         ).toEqual([{ kind: "system_text", text }]);
+    });
+  });
+
+  // Task 604d052b. The CLI's own sign-in failures tell the member to run a
+  // terminal command; Isomux shows the sign-in card instead, and the text
+  // never reaches the chat. Texts read from the bundled CLI binary
+  // (2026-11-23). The first is the one a resumed session showed.
+  describe("CLI sign-in failures", () => {
+    const TEXTS = [
+      "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs",
+      "Failed to authenticate: this login reached its time limit · Sign in again to continue",
+      "Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.",
+      "Failed to authenticate through the broker: connection reset",
+      "Your Claude session has expired. Sign in again to continue (claude auth login).",
+    ];
+
+    it("gives a synthetic notice's sign-in failure as auth_needed alone", () => {
+      for (const text of TEXTS)
+        for (const error of [undefined, "authentication_failed"])
+          expect({
+            text,
+            error,
+            events: translate(
+              {
+                type: "assistant",
+                ...(error ? { error } : {}),
+                message: {
+                  model: "<synthetic>",
+                  content: [{ type: "text", text }],
+                },
+              },
+              noopSink,
+              { provider: "anthropic" },
+            ),
+          }).toEqual({ text, error, events: [{ kind: "auth_needed" }] });
+    });
+
+    it("gives a failed turn's sign-in failure as auth_needed ahead of the turn end", () => {
+      for (const text of TEXTS) {
+        const events = translate({
+          type: "result",
+          subtype: "error_during_execution",
+          errors: [text],
+        });
+        expect({ text, kinds: events.map((ev) => ev.kind) }).toEqual({
+          text,
+          kinds: ["auth_needed", "turn_completed"],
+        });
+      }
     });
   });
 

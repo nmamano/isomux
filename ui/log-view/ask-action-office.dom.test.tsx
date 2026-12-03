@@ -3,10 +3,15 @@
 // compress. One rule picks the clicks for every kind: the card has no Undo,
 // so a destructive Apply asks again before it runs (a prune after its
 // preview); the others run on the first click. The other kinds'
-// cards are in ask-action.dom.test.tsx; this file keeps that one under the
-// DOM time cap.
+// cards are in the other ui/log-view/ask-action*.dom.test.tsx files; this
+// file keeps those under the DOM time cap.
 import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import {
+  asData,
+  dataChips,
+  sentenceValues,
+} from "../test-support/data-values.ts";
 
 setUpDomTestFile();
 
@@ -374,6 +379,45 @@ it("a restore or purge card names the removed member; one no longer in Removed m
   view.unmount();
 });
 
+// Task 7075171e: the names in a restore card's sentences are data, the
+// dates plain. Something passed to the heir, so each restore has its agents
+// line: moved back, or kept by the heir.
+it("a restore card shows who removed the member and the heir as data", async () => {
+  const [entry] = REMOVED.members;
+  read = (path) =>
+    path === "/api/removed-members"
+      ? {
+          members: [
+            {
+              ...entry,
+              heirId: "u2",
+              heirName: "Casey",
+              passed: { agents: 1, schedules: 0, webhooks: 0 },
+            },
+          ],
+        }
+      : undefined;
+  const { view, block } = await mount([
+    memberAsk("res00001", {
+      kind: "member-restore",
+      userId: "u4",
+      agents: true,
+    }),
+    memberAsk("res00002", {
+      kind: "member-restore",
+      userId: "u4",
+      agents: false,
+    }),
+  ]);
+  await waitFor(() =>
+    expect(block("res00002")!.textContent).toContain("Casey"),
+  );
+  expect(block("res00001")!.textContent).toContain("Casey");
+  for (const id of ["res00001", "res00002"])
+    expect(dataChips(block(id))).toEqual(["Morgan", "Casey"]);
+  view.unmount();
+});
+
 it("a storage-prune Apply previews first with the step's policy and no apply, then asks again, and only the second click posts the run", async () => {
   answer = async (path) =>
     path === "/api/storage/prune"
@@ -585,3 +629,50 @@ it.each([
     view.unmount();
   },
 );
+
+// As on the Removed members page: who removed them and the heir are values
+// in the card's lines, with or without the move back (AGENTS.md "UI rules").
+it("a restore card shows who removed the member and the heir as values", async () => {
+  read = (path) =>
+    path === "/api/removed-members"
+      ? {
+          members: [
+            {
+              ...REMOVED.members[0],
+              removedBy: "Avery Remover",
+              heirName: "Harper Heir",
+              passed: { agents: 1, schedules: 0, webhooks: 0 },
+            },
+          ],
+        }
+      : undefined;
+  const { view, block } = await mount([
+    memberAsk("val00001", {
+      kind: "member-restore",
+      userId: "u4",
+      agents: true,
+    }),
+    memberAsk("val00002", {
+      kind: "member-restore",
+      userId: "u4",
+      agents: false,
+    }),
+  ]);
+  await waitFor(() =>
+    expect(block("val00001")!.textContent).toContain("Harper Heir"),
+  );
+  await waitFor(() =>
+    expect(block("val00002")!.textContent).toContain("Harper Heir"),
+  );
+  for (const id of ["val00001", "val00002"]) {
+    expect([id, sentenceValues(block(id)!, ["Avery Remover"])]).toEqual([
+      id,
+      asData(["Avery Remover"]),
+    ]);
+    expect([id, sentenceValues(block(id)!, ["Harper Heir"])]).toEqual([
+      id,
+      asData(["Harper Heir"]),
+    ]);
+  }
+  view.unmount();
+});

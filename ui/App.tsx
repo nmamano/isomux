@@ -1,4 +1,5 @@
 import { ordinaryRooms } from "../shared/types.ts";
+import { LinkedImageLightbox } from "./log-view/attachment-download.tsx";
 import { LogPrefetcher } from "./log-prefetch.ts";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRecordingRules } from "./hooks/useRecordingRules.ts";
@@ -28,7 +29,10 @@ import {
 } from "./log-view/draft-attachments.ts";
 import { restoreOutbox } from "./log-view/outbox.ts";
 import { ContextMenu } from "./components/ContextMenu.tsx";
-import { EditAgentDialog } from "./components/EditAgentDialog.tsx";
+import {
+  EditAgentDialog,
+  type AgentSettingsSection,
+} from "./components/EditAgentDialog.tsx";
 import {
   UserSettingsView,
   type Selection as SettingsTarget,
@@ -45,15 +49,23 @@ import { AsksView } from "./components/AsksView.tsx";
 import { InboxView } from "./components/InboxView.tsx";
 import { AgentChatPanel } from "./components/AgentChatPanel.tsx";
 import { ChatSidebar, type SidebarPage } from "./components/ChatSidebar.tsx";
+import { PhoneSidebarDrawer } from "./components/PhoneSidebarDrawer.tsx";
 import { SidebarSlot } from "./components/SidebarSlot.tsx";
 import { useSidebarPins } from "./sidebar-pins.ts";
 import { newAgentSeat, sidebarStartsOpen } from "./chat-sidebar.ts";
 import { PageLeaveGuard, type LeaveGuard } from "./page-leave-guard.ts";
-import { askIdForPage } from "./inbox.ts";
+import {
+  askIdForPage,
+  documentTitle,
+  syncAppBadge,
+  useInboxCounts,
+} from "./inbox.ts";
 import { useAsksSync, useOthersAsksSync } from "./asks-sync.ts";
+import { useRouteAskPrefetch } from "./route-ask-data.ts";
 import { ConnectionBanner } from "./components/ConnectionBanner.tsx";
 import { UpdateOverlay } from "./components/UpdateOverlay.tsx";
 import { UiBuildNotice } from "./components/UiBuildNotice.tsx";
+import { PhoneTopBar } from "./components/PhoneTopBar.tsx";
 import { CSS, OFFICE_PAGE_CSS } from "./styles.ts";
 import {
   getUsername,
@@ -92,6 +104,7 @@ import {
   type PageStack,
   type PageStackAction,
 } from "./page-stack.ts";
+import { NewMemberOpener } from "./new-member-opener.ts";
 import { OfficeLinkOpener } from "./office-link.tsx";
 import { AskSignInResult, type AskSignIn } from "./log-view/ask-sign-in.ts";
 import { TaskOpener } from "./log-view/task-links.tsx";
@@ -102,10 +115,17 @@ import { useCan } from "./hooks/useCan.ts";
 import {
   humanChatForPath,
   humanChatId,
-  MEMBERS_CHAT,
+  roomChat,
   type HumanChatKey,
 } from "./human-chat.ts";
+import { useRoomChatRows } from "./members-chat/room-chat-rows.ts";
+import { useMemberChatRows } from "./members-chat/member-rows.ts";
 import { HumanChatView } from "./members-chat/HumanChatView.tsx";
+import {
+  PageCloseLabelContext,
+  pageCloseTarget,
+  usePageCloseLabelFor,
+} from "./page-close.tsx";
 
 /**
  * The page a history entry names, `null` for an entry that means the office,
@@ -164,6 +184,9 @@ export function App({ routing = true }: { routing?: boolean }) {
   const features = useFeatures();
   const rooms = useMemo(() => ordinaryRooms(allRooms), [allRooms]);
   const roomCount = rooms.length;
+  // The one room of a member who reaches exactly one: their first visit in a
+  // browser opens it, not the Lobby. Null for no room or several.
+  const soleRoom = rooms.length === 1 ? rooms[0] : null;
   const dispatch = useDispatch();
   // Clicking an empty slot opens the complete spawn form. Engine is one of its
   // fields, so the user can configure the agent in either order.
@@ -181,7 +204,6 @@ export function App({ routing = true }: { routing?: boolean }) {
     y: number;
     agent: AgentInfo;
   } | null>(null);
-  const [editAgent, setEditAgent] = useState<AgentInfo | null>(null);
   // The desktop chat sidebar (task c61316be): open or collapsed, as this
   // device last chose, else by the window's width.
   const [sidebarOpen, setSidebarOpenState] = useState(() =>
@@ -194,6 +216,10 @@ export function App({ routing = true }: { routing?: boolean }) {
     setSidebarOpenState(open);
     setChatSidebar(open ? "open" : "closed");
   }, []);
+  // The phone's sidebar drawer (task 3cced5be): the same sidebar, over the
+  // view. It always starts closed and never reads or writes the desktop
+  // choice above.
+  const [phoneDrawer, setPhoneDrawer] = useState(false);
   // The sidebar's New agent: the room and the seat it picked.
   // The page on top's leave guard (ui/page-leave-guard.ts).
   const leaveGuardRef = useRef<LeaveGuard | null>(null);
@@ -240,6 +266,9 @@ export function App({ routing = true }: { routing?: boolean }) {
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(
     null,
   );
+  // Bumped by every door into Settings and used as the page's key, so a door
+  // taken while Settings is open mounts a fresh page on its own target.
+  const [settingsDoor, setSettingsDoor] = useState(0);
   const [taskOpenRequest, setTaskOpenRequest] =
     useState<TaskOpenRequest | null>(null);
   // One-shot: what the Integrations page opens on, beyond its defaults: an
@@ -319,6 +348,7 @@ export function App({ routing = true }: { routing?: boolean }) {
     [changePages],
   );
   useAsksSync();
+  useRouteAskPrefetch();
   useOthersAsksSync();
 
   // Refresh persistence: reopen the same spot (room / agent chat / tasks /
@@ -327,9 +357,11 @@ export function App({ routing = true }: { routing?: boolean }) {
   // validated against what actually still exists - a killed agent, a closed
   // room, or lost access silently falls back to the normal default view (the
   // first visible room, which full_state already selected; the restore only
-  // overrides it when the saved room is still valid). Without a saved view,
-  // every member starts on the lobby, and an elevator ride always does;
-  // StoreProvider draws that view from the first frame. Gated off in the demo
+  // overrides it when the saved room is still valid). Without a saved view
+  // (the first visit in this browser), a member with one room starts in it
+  // and every other member on the lobby;
+  // an elevator ride always starts on the lobby. StoreProvider draws that
+  // view from the first frame. Gated off in the demo
   // (llmConnected=false),
   // where restoring a previous visitor's spot would break the scripted
   // landing-page experience. `restored` is state (not a ref) on purpose: the
@@ -379,7 +411,9 @@ export function App({ routing = true }: { routing?: boolean }) {
     restoreOutbox(persistUser, liveAgentIds);
     const saved = loadSavedView(persistUser);
     if (!saved) {
-      dispatch({ type: "set_lobby_open", open: true });
+      if (soleRoom && !rideArrival)
+        dispatch({ type: "set_current_room", roomId: soleRoom.id });
+      else dispatch({ type: "set_lobby_open", open: true });
       return;
     }
     // Room and agent restore independently on purpose: agents can be moved
@@ -416,6 +450,7 @@ export function App({ routing = true }: { routing?: boolean }) {
     persistUser,
     agents,
     rooms,
+    soleRoom,
     rideArrival,
     dispatch,
     changePages,
@@ -536,10 +571,17 @@ export function App({ routing = true }: { routing?: boolean }) {
       : lobbyOpen
         ? (office.name ?? null)
         : (currentRoomName ?? office.name ?? null);
+  // Messaging apps put the unread count in front of the title, and the
+  // installed app shows it on its icon: the bar's red badge, the Inbox items
+  // this browser has not shown yet (task 598298ba).
+  const unseenInboxCount = useInboxCounts().newAsks;
   useEffect(() => {
     if (!connected) return;
-    document.title = tabLabel ? `${tabLabel} | Isomux` : "Isomux";
-  }, [connected, tabLabel]);
+    document.title = documentTitle(tabLabel, unseenInboxCount);
+  }, [connected, tabLabel, unseenInboxCount]);
+  useEffect(() => {
+    if (connected) syncAppBadge(unseenInboxCount);
+  }, [connected, unseenInboxCount]);
 
   // Phone swipes walk the tab bar in order, the Lobby included (Nil): the
   // order lives in swipeTarget. Selecting a room closes the lobby; opening the
@@ -639,9 +681,27 @@ export function App({ routing = true }: { routing?: boolean }) {
   const openSettings = useCallback(
     (target: SettingsTarget | null) => {
       setSettingsTarget(target);
+      setSettingsDoor((n) => n + 1);
       changePages({ type: "open", page: "settings" });
     },
     [changePages],
+  );
+  // Create member on an unknown-email card (task 3be8a01f part 4).
+  const openNewMember = useCallback(
+    (email: string) => openSettings({ kind: "newMember", email }),
+    [openSettings],
+  );
+  // An agent's doors open Settings drilled into the agent (task 1f79f2e3),
+  // on the section a door names. The doors that can leave a page with
+  // unsaved edits go through leaveThen first.
+  const openAgentSettings = useCallback(
+    (agentId: string, section?: AgentSettingsSection) =>
+      openSettings({
+        kind: "agent",
+        agentId,
+        ...(section ? { part: section } : {}),
+      }),
+    [openSettings],
   );
 
   const openIntegrations = useCallback(
@@ -771,6 +831,19 @@ export function App({ routing = true }: { routing?: boolean }) {
       dispatch({ type: "set_lobby_open", open: true });
     else if (roomId !== null) dispatch({ type: "set_current_room", roomId });
   }, [focusedAgent, focusedInBack, applyPage, dispatch, leaveToOffice]);
+  // A room header's building in the sidebar (task 82997335): that room's
+  // office view, or the Lobby.
+  // Like the Office row from a front agent: whatever is open closes, then
+  // the named room shows (its front, even from a back agent's chat).
+  const showRoom = useCallback(
+    (roomId: string) => {
+      leaveToOffice();
+      if (roomId === LOBBY_ROOM_ID)
+        dispatch({ type: "set_lobby_open", open: true });
+      else dispatch({ type: "set_current_room", roomId });
+    },
+    [dispatch, leaveToOffice],
+  );
   // A human chat, full screen in the main pane (task 019e4d7c): every page
   // and the agent chat close, as for openAgentChat; the room in view stays,
   // so Back lands where the member was.
@@ -791,7 +864,21 @@ export function App({ routing = true }: { routing?: boolean }) {
     [openSettings],
   );
 
-  // /chats/members or /chats/<userId> (a web push link) opens that chat, as
+  // The phone's chat button: the chat of the room in view, or, without room
+  // chats (a permission pack), the first 1:1 chat.
+  const roomChatRowsNow = useRoomChatRows();
+  const memberChatRowsNow = useMemberChatRows();
+  const roomInViewId = lobbyOpen ? LOBBY_ROOM_ID : currentRoomId;
+  const phoneChat: HumanChatKey | null = roomChatRowsNow.some(
+    (row) => row.roomId === roomInViewId,
+  )
+    ? roomChat(roomInViewId!)
+    : memberChatRowsNow[0]
+      ? { kind: "dm", peerId: memberChatRowsNow[0].id }
+      : null;
+
+  // /chats/rooms/<roomId>, /chats/members (the lobby's) or /chats/<userId>
+  // (a web push link) opens that chat, as
   // an agent's address does: read once at mount, after the saved-spot restore.
   const [bootHumanChat, setBootHumanChat] = useState(() =>
     humanChatForPath(window.location.pathname),
@@ -862,10 +949,15 @@ export function App({ routing = true }: { routing?: boolean }) {
   // and d6c09d1c): the page under the top one when two are stacked, else the
   // chat. Gate on the resolved agent, not the id, so a chat whose agent
   // disappeared while a page was open closes to the office instead of a stale
-  // focus.
-  const somethingUnderPage =
-    page !== null &&
-    (pageBelow !== null || !!focusedAgent || openHumanChat !== null);
+  // focus. Close names this target (task 930a1385), so the label, Close and
+  // Back read one decision.
+  const agentName = focusedAgent?.name ?? null;
+  const closeTarget = useMemo(
+    () => pageCloseTarget({ pageBelow, humanChat: openHumanChat, agentName }),
+    [pageBelow, openHumanChat, agentName],
+  );
+  const closeLabel = usePageCloseLabelFor(closeTarget);
+  const somethingUnderPage = page !== null && closeTarget.kind !== "office";
 
   // Drop only the page on top; the state that belongs to it goes with it.
   // Focus and the history entry stay: we stay deep, so the sync effect
@@ -920,6 +1012,14 @@ export function App({ routing = true }: { routing?: boolean }) {
   );
 
   // Keyboard shortcuts: Escape → office, 1-8 → jump to agent at desk
+  // A menu or a dialog is open over the page: Escape and the view keys are
+  // theirs, not Settings'.
+  const settingsCovered =
+    page === "settings" &&
+    (ctxMenu !== null ||
+      sidebarSpawn !== null ||
+      spawnPickerDesk !== null ||
+      spawnBackOpen);
   useEffect(() => {
     function isInputTarget(target: EventTarget | null) {
       const tag = (target as HTMLElement)?.tagName;
@@ -964,12 +1064,17 @@ export function App({ routing = true }: { routing?: boolean }) {
       if (backRoomKey === "close") goHome();
     }
     function handleKey(e: KeyboardEvent) {
+      // A menu or a dialog over Settings holds the keys; Escape closes the
+      // menu (a dialog takes its own), never the page under it.
+      if (settingsCovered) {
+        if (e.key === "Escape") setCtxMenu(null);
+        return;
+      }
       const isInput = isInputTarget(e.target);
       if (e.key === "Escape") {
         closeLog();
         setSpawnPickerDesk(null);
         setCtxMenu(null);
-        setEditAgent(null);
       }
       const pageAction = pageShortcut(
         {
@@ -1120,15 +1225,22 @@ export function App({ routing = true }: { routing?: boolean }) {
     openSettings,
     lobbyOpen,
     backRoomOpen,
+    settingsCovered,
     page,
     loneShift,
   ]);
 
-  const isDeep =
+  // The view under the phone's drawer is deep.
+  const deepView =
     page !== null ||
     focusedAgentId !== null ||
     openHumanChat !== null ||
     backRoomOpen;
+  // The open drawer is one more layer: over the office it takes an entry of
+  // its own, so Back closes it. Over a deep view it shares that view's
+  // entry, and Back closes it in the popstate handler; under a cold link
+  // (ruling 8) it pushes nothing.
+  const isDeep = deepView || phoneDrawer;
   useEffect(() => {
     const write = (method: "pushState" | "replaceState") => {
       const entry = { isomux: true, page };
@@ -1149,7 +1261,7 @@ export function App({ routing = true }: { routing?: boolean }) {
       // Returned to office - entry was consumed by history.back()
       entryRef.current = "none";
     }
-  }, [isDeep, focusedAgentId, openHumanChat, page, routing]);
+  }, [isDeep, focusedAgentId, openHumanChat, page, phoneDrawer, routing]);
 
   // Any path that is not a route shows the office, and the office is "/" - so
   // normalise rather than leave it sitting at /garbage. The entry the load made
@@ -1168,6 +1280,14 @@ export function App({ routing = true }: { routing?: boolean }) {
         restored === undefined
           ? pageForPath(window.location.pathname)
           : restored;
+      if (phoneDrawer) {
+        // Back with the drawer open closes the drawer only. Over a chat the
+        // sync effect re-pushes the entry the Back took, as for a page over
+        // a chat; over the office the drawer's own entry is gone.
+        entryRef.current = "none";
+        setPhoneDrawer(false);
+        return;
+      }
       if (target !== null) {
         // The entry names a page: a Forward back into one, or a Back out of
         // something deeper. Open it and stay deep. Only a "none" ref is
@@ -1202,26 +1322,61 @@ export function App({ routing = true }: { routing?: boolean }) {
     }
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [applyPage, dispatch, somethingUnderPage, closeTopPage, logOverBackRoom]);
+  }, [
+    applyPage,
+    dispatch,
+    somethingUnderPage,
+    closeTopPage,
+    logOverBackRoom,
+    phoneDrawer,
+  ]);
+
+  // The drawer's backdrop and hide button. It goes at once; over the office
+  // its own entry goes too, as leaveToOffice does. A second tap before the
+  // popstate finds no drawer, so it cannot go back twice.
+  const closeDrawer = useCallback(() => {
+    setPhoneDrawer(false);
+    if (!deepView && entryRef.current === "pushed") window.history.back();
+  }, [deepView]);
 
   // The sidebar shows beside the office view, the chat and every page, on a
   // desktop; never on a phone or in the site's embed. The shell stays while
   // the sidebar collapses and while the view changes under it, so neither the
   // sidebar nor the chat mounts again.
   const sidebarView = !isMobile && !features.embed;
+  // On a phone (not in the embed), the sidebar is a drawer (task 3cced5be).
+  const phoneSidebar = isMobile && !features.embed;
+  // A window that stops being a phone (a phone turned to landscape) closes
+  // the drawer and takes its entry away.
+  useEffect(() => {
+    // The close must also take the drawer's history entry, which only an
+    // effect may do.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!phoneSidebar && phoneDrawer) closeDrawer();
+  }, [phoneSidebar, phoneDrawer, closeDrawer]);
+  const drawerShown = phoneSidebar && phoneDrawer;
+  // The button that shows the sidebar: the drawer on a phone, the collapsed
+  // sidebar on a desktop.
+  const showSidebar = phoneSidebar
+    ? () => setPhoneDrawer(true)
+    : sidebarView && !sidebarOpen
+      ? () => setSidebarOpen(true)
+      : undefined;
   const sidebarShown = sidebarView && sidebarOpen;
   // The member's Pinned and Recent agents: one pending list for the sidebar's
   // pin buttons and the desk menu, so a pin from either builds on the other.
   const pins = useSidebarPins();
 
   // The pages and the chat, as before the sidebar.
-  const content =
+  const view =
     page === "settings" ? (
       <UserSettingsView
+        key={settingsDoor}
         initialUserId={editingUserId}
         initialTarget={settingsTarget}
         onSwitchUser={(name) => setUsername(name)}
         onClose={closePage}
+        covered={settingsCovered}
       />
     ) : page === "tasks" ? (
       <TaskView
@@ -1270,9 +1425,7 @@ export function App({ routing = true }: { routing?: boolean }) {
         onSelectChat={openHumanChatView}
         onOpenMemberSettings={openMemberSettings}
         sidebarOpen={sidebarShown}
-        onShowSidebar={
-          sidebarView && !sidebarOpen ? () => setSidebarOpen(true) : undefined
-        }
+        onShowSidebar={showSidebar}
       />
     ) : focusedAgent ? (
       <LogView
@@ -1280,16 +1433,14 @@ export function App({ routing = true }: { routing?: boolean }) {
         agent={focusedAgent}
         logs={logs.get(focusedAgent.id) ?? []}
         onBack={closeLog}
-        onEditAgent={() => setEditAgent(focusedAgent)}
+        onEditAgent={(section) => openAgentSettings(focusedAgent.id, section)}
         onOpenTasks={openTasks}
         onOpenTask={openTask}
         onOpenInbox={openInbox}
         onSwipeLeft={swipeAgentNext}
         onSwipeRight={swipeAgentPrev}
         sidebarOpen={sidebarShown}
-        onShowSidebar={
-          sidebarView && !sidebarOpen ? () => setSidebarOpen(true) : undefined
-        }
+        onShowSidebar={showSidebar}
       />
     ) : (
       <OfficeView
@@ -1304,10 +1455,7 @@ export function App({ routing = true }: { routing?: boolean }) {
           if (canSpawn) setSpawnBackOpen(true);
         }}
         onOpenSettings={() => openSettings(null)}
-        onOpenUserSettingsForUser={(userId) => {
-          setEditingUserId(userId);
-          openSettings(null);
-        }}
+        onOpenUserSettingsForUser={openMemberSettings}
         onEditOfficePrompt={() =>
           openSettings({ kind: "section", section: "office" })
         }
@@ -1324,165 +1472,200 @@ export function App({ routing = true }: { routing?: boolean }) {
         onOpenUpdate={() =>
           openSettings({ kind: "section", section: "updates" })
         }
+        onOpenNewDevice={() =>
+          openSettings({
+            kind: "section",
+            section: "newDevice",
+            forBrowser: true,
+          })
+        }
         onSwipeLeft={swipeRoomNext}
         onSwipeRight={swipeRoomPrev}
         viewportControlsRef={viewportControlsRef}
         sidebarOpen={sidebarShown}
-        onShowSidebar={
-          sidebarView && !sidebarOpen ? () => setSidebarOpen(true) : undefined
-        }
-        onOpenMembersChat={() => openHumanChatView(MEMBERS_CHAT)}
+        onShowSidebar={showSidebar}
+        onOpenChat={phoneChat ? () => openHumanChatView(phoneChat) : undefined}
       />
     );
+  const content = (
+    <PageCloseLabelContext.Provider value={closeLabel}>
+      {view}
+    </PageCloseLabelContext.Provider>
+  );
 
   // A sidebar row that leaves the page on top asks the page first, so its
   // unsaved edits go through its own discard prompt.
-  const leaveThen = (go: () => void) => {
+  const leaveThen = useCallback((go: () => void) => {
     const guard = leaveGuardRef.current;
     if (guard) guard(go);
     else go();
+  }, []);
+  // A drawer row: the drawer closes first, so a page's discard prompt never
+  // shows under it.
+  const leaveFromDrawer = useCallback(
+    (go: () => void) => {
+      setPhoneDrawer(false);
+      leaveThen(go);
+    },
+    [leaveThen],
+  );
+  const openSidebarPage = (target: SidebarPage) => {
+    if (target === "tasks") openTasks();
+    else if (target === "integrations") openIntegrations();
+    else changePages({ type: "open", page: target });
   };
-  const openSidebarPage = (target: SidebarPage) =>
-    leaveThen(() => {
-      if (target === "tasks") openTasks();
-      else if (target === "integrations") openIntegrations();
-      else changePages({ type: "open", page: target });
-    });
   // A room header's "+": its first free front desk, else its back room.
   const spawnFromSidebar = (roomId: string) =>
     setSidebarSpawn({ roomId, desk: newAgentSeat(agents, roomId) });
+  // The sidebar, beside the view on a desktop or in the phone's drawer.
+  // `then` runs a row that leaves for another view. The pin, the
+  // context menu and the dialogs (agent settings, a room's "+") open over
+  // the drawer and keep it.
+  const chatSidebar = ({
+    closing,
+    onCollapse,
+    then,
+  }: {
+    closing: boolean;
+    onCollapse: () => void;
+    then: (go: () => void) => void;
+  }) => (
+    <ChatSidebar
+      closing={closing}
+      pins={pins}
+      onRoomSettings={(roomId) =>
+        then(() => openSettings({ kind: "room", roomId }))
+      }
+      onOfficeSettings={() =>
+        then(() => openSettings({ kind: "section", section: "office" }))
+      }
+      openAgentId={focusedAgent?.id ?? null}
+      page={page}
+      officeShown={page === null && !focusedAgent && openHumanChat === null}
+      backRoomOpen={backRoomOpen}
+      viewReady={restored || (!persistEnabled && hasReceivedInitialState)}
+      onCollapse={onCollapse}
+      onOffice={() => then(goOffice)}
+      onShowRoom={(roomId) => then(() => showRoom(roomId))}
+      onNewAgent={canSpawn ? spawnFromSidebar : null}
+      onOpenPage={(target) => then(() => openSidebarPage(target))}
+      onOpenAgent={(agentId) => then(() => openAgentChat(agentId))}
+      onAgentContextMenu={(x, y, agent) => setCtxMenu({ x, y, agent })}
+      onAgentSettings={(agent) => then(() => openAgentSettings(agent.id))}
+      onOpenHumanChat={(chat) => then(() => openHumanChatView(chat))}
+      onOpenMemberSettings={(userId) => then(() => openMemberSettings(userId))}
+      onOpenSettings={() => {
+        if (page !== "settings") then(() => openSettings(null));
+      }}
+    />
+  );
 
   return (
     <OfficeLinkOpener.Provider value={openOfficeLink}>
-      <AskSignInResult.Provider value={askSignInResult}>
-        <TaskOpener.Provider value={openTask}>
-          {/* Before AskRefsProvider, so its snapshot of the store is fresh
+      <NewMemberOpener.Provider value={openNewMember}>
+        <AskSignInResult.Provider value={askSignInResult}>
+          <TaskOpener.Provider value={openTask}>
+            {/* Before AskRefsProvider, so its snapshot of the store is fresh
               before the chips' layout effects of the same commit. */}
-          <TaskLookupBridge />
-          <LogPrefetcher backOpen={backRoomOpen} />
-          <AskRefsProvider open={openAsk}>
-            <style>{CSS + OFFICE_PAGE_CSS}</style>
-            <ConnectionBanner />
-            <UpdateOverlay />
-            <UiBuildNotice />
-            {sidebarView ? (
-              <div
-                data-chat-shell=""
-                style={{
-                  display: "flex",
-                  height: "calc(100vh - var(--banner-h, 0px))",
-                }}
-              >
-                <SidebarSlot open={sidebarOpen}>
-                  {(closing) => (
-                    <ChatSidebar
-                      closing={closing}
-                      pins={pins}
-                      onRoomSettings={(roomId) =>
-                        leaveThen(() => openSettings({ kind: "room", roomId }))
-                      }
-                      openAgentId={focusedAgent?.id ?? null}
-                      page={page}
-                      officeShown={
-                        page === null && !focusedAgent && openHumanChat === null
-                      }
-                      backRoomOpen={backRoomOpen}
-                      viewReady={
-                        restored || (!persistEnabled && hasReceivedInitialState)
-                      }
-                      onCollapse={() => setSidebarOpen(false)}
-                      onOffice={() => leaveThen(goOffice)}
-                      onNewAgent={canSpawn ? spawnFromSidebar : null}
-                      onOpenPage={openSidebarPage}
-                      onOpenAgent={(agentId) =>
-                        leaveThen(() => openAgentChat(agentId))
-                      }
-                      onAgentContextMenu={(x, y, agent) =>
-                        setCtxMenu({ x, y, agent })
-                      }
-                      onAgentSettings={setEditAgent}
-                      onOpenHumanChat={(chat) =>
-                        leaveThen(() => openHumanChatView(chat))
-                      }
-                      onOpenMemberSettings={(userId) =>
-                        leaveThen(() => openMemberSettings(userId))
-                      }
-                      onOpenSettings={() => {
-                        if (page !== "settings")
-                          leaveThen(() => openSettings(null));
-                      }}
-                    />
-                  )}
-                </SidebarSlot>
-                <div style={{ flex: 1, minWidth: 0, height: "100%" }}>
-                  <PageLeaveGuard.Provider value={leaveGuardRef}>
-                    {content}
-                  </PageLeaveGuard.Provider>
+            <TaskLookupBridge />
+            <LogPrefetcher backOpen={backRoomOpen} />
+            <AskRefsProvider open={openAsk}>
+              <style>{CSS + OFFICE_PAGE_CSS}</style>
+              <LinkedImageLightbox />
+              <ConnectionBanner />
+              <UpdateOverlay />
+              <UiBuildNotice />
+              <PhoneTopBar isMobile={isMobile} />
+              {sidebarView ? (
+                <div
+                  data-chat-shell=""
+                  style={{
+                    display: "flex",
+                    height: "calc(100vh - var(--banner-h, 0px))",
+                  }}
+                >
+                  <SidebarSlot open={sidebarOpen}>
+                    {(closing) =>
+                      chatSidebar({
+                        closing,
+                        onCollapse: () => setSidebarOpen(false),
+                        then: leaveThen,
+                      })
+                    }
+                  </SidebarSlot>
+                  <div style={{ flex: 1, minWidth: 0, height: "100%" }}>
+                    <PageLeaveGuard.Provider value={leaveGuardRef}>
+                      {content}
+                    </PageLeaveGuard.Provider>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              content
-            )}
-            {spawnBackOpen && currentRoomId && (
-              <EditAgentDialog
-                deskIndex={null}
-                defaultCwd={newAgentCwd}
-                spawnAgentType="claude"
-                roomId={currentRoomId}
-                onClose={() => setSpawnBackOpen(false)}
-              />
-            )}
-            {sidebarSpawn && (
-              <EditAgentDialog
-                deskIndex={sidebarSpawn.desk}
-                defaultCwd={
-                  rooms.find((r) => r.id === sidebarSpawn.roomId)?.cwd ?? "~"
-                }
-                spawnAgentType="claude"
-                roomId={sidebarSpawn.roomId}
-                onClose={() => setSidebarSpawn(null)}
-              />
-            )}
-            {spawnPickerDesk !== null && currentRoomId && (
-              <EditAgentDialog
-                deskIndex={spawnPickerDesk}
-                defaultCwd={newAgentCwd}
-                spawnAgentType="claude"
-                roomId={currentRoomId}
-                onClose={() => setSpawnPickerDesk(null)}
-              />
-            )}
-            {ctxMenu && (
-              <ContextMenu
-                x={ctxMenu.x}
-                y={ctxMenu.y}
-                agent={ctxMenu.agent}
-                onClose={() => setCtxMenu(null)}
-                onEdit={(agent) => {
-                  setEditAgent(agent);
-                  setCtxMenu(null);
-                }}
-                pin={
-                  sidebarView
-                    ? {
-                        pinned: pins.pinned.includes(ctxMenu.agent.id),
-                        onToggle: () => pins.togglePin(ctxMenu.agent.id),
-                      }
-                    : undefined
-                }
-              />
-            )}
-            {editAgent && (
-              <EditAgentDialog
-                // The live record, so a change the server sends while the dialog
-                // is open (limitedClaudeFamilies after a variables save) reaches it.
-                agent={agents.find((a) => a.id === editAgent.id) ?? editAgent}
-                onClose={() => setEditAgent(null)}
-              />
-            )}
-          </AskRefsProvider>
-        </TaskOpener.Provider>
-      </AskSignInResult.Provider>
+              ) : (
+                content
+              )}
+              {drawerShown && (
+                <PhoneSidebarDrawer onClose={closeDrawer}>
+                  {() =>
+                    chatSidebar({
+                      closing: false,
+                      onCollapse: closeDrawer,
+                      then: leaveFromDrawer,
+                    })
+                  }
+                </PhoneSidebarDrawer>
+              )}
+              {spawnBackOpen && currentRoomId && (
+                <EditAgentDialog
+                  deskIndex={null}
+                  defaultCwd={newAgentCwd}
+                  spawnAgentType="claude"
+                  roomId={currentRoomId}
+                  onClose={() => setSpawnBackOpen(false)}
+                />
+              )}
+              {sidebarSpawn && (
+                <EditAgentDialog
+                  deskIndex={sidebarSpawn.desk}
+                  defaultCwd={
+                    rooms.find((r) => r.id === sidebarSpawn.roomId)?.cwd ?? "~"
+                  }
+                  spawnAgentType="claude"
+                  roomId={sidebarSpawn.roomId}
+                  onClose={() => setSidebarSpawn(null)}
+                />
+              )}
+              {spawnPickerDesk !== null && currentRoomId && (
+                <EditAgentDialog
+                  deskIndex={spawnPickerDesk}
+                  defaultCwd={newAgentCwd}
+                  spawnAgentType="claude"
+                  roomId={currentRoomId}
+                  onClose={() => setSpawnPickerDesk(null)}
+                />
+              )}
+              {ctxMenu && (
+                <ContextMenu
+                  x={ctxMenu.x}
+                  y={ctxMenu.y}
+                  agent={ctxMenu.agent}
+                  onClose={() => setCtxMenu(null)}
+                  onEdit={(agent) => {
+                    setCtxMenu(null);
+                    leaveThen(() => openAgentSettings(agent.id));
+                  }}
+                  pin={
+                    sidebarView || phoneSidebar
+                      ? {
+                          pinned: pins.pinned.includes(ctxMenu.agent.id),
+                          onToggle: () => pins.togglePin(ctxMenu.agent.id),
+                        }
+                      : undefined
+                  }
+                />
+              )}
+            </AskRefsProvider>
+          </TaskOpener.Provider>
+        </AskSignInResult.Provider>
+      </NewMemberOpener.Provider>
     </OfficeLinkOpener.Provider>
   );
 }

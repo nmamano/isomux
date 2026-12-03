@@ -1,4 +1,4 @@
-// Task b1d7ef93: an agent's own skill tool loads the skills its Sk menu
+// Task b1d7ef93: an agent's own skill tool loads the skills its Skill menu
 // lists, on Claude, Codex and OpenCode alike. A session start builds the
 // member's skill folder for the engine and the provider root the agent runs
 // on, and hands it to the engine: Claude as an additional directory, Codex as
@@ -29,7 +29,8 @@ import {
 import { removeManagedUserEnv, writeManagedUserEnv } from "../user-env.ts";
 import type { PersistedAgent } from "../persistence.ts";
 import { ISOMUX_CODEX_HOME } from "../backends/codex/native-bin.ts";
-import { getAgentHost, setAgentHost } from "../agent-host.ts";
+import { officeAgentHost, setOfficeAgentHost } from "../agent-host.ts";
+import { clearTestManagedOfficeEnv } from "./managed-office-env.ts";
 
 type Engine = "claude" | "codex" | "opencode";
 const BUNDLED = ["figure-it-out", "grill-me", "loose-ends", "wrap-session"];
@@ -184,7 +185,7 @@ function setup(
       ? readFileSync(command, "utf8")
       : readFileSync(join(path, ".claude", "skills", name, "SKILL.md"), "utf8");
   };
-  // The Sk menu once the session's init has been read.
+  // The Skill menu once the session's init has been read.
   const menu = async (agentId: string) => {
     const deadline = Date.now() + 2_000;
     const read = () => mgr.getAgentCommands(agentId).skills;
@@ -411,9 +412,9 @@ describe("member skill folder at a session start", () => {
 
   it("builds no folder in split mode", async () => {
     const h = setup("split");
-    const previous = getAgentHost();
-    setAgentHost({ ...previous, kind: "runner" });
-    restore.push(() => setAgentHost(previous));
+    const previous = officeAgentHost();
+    setOfficeAgentHost({ ...previous, kind: "runner" });
+    restore.push(() => setOfficeAgentHost(previous));
     for (const agentType of ["claude", "codex", "opencode"] as const) {
       const agent = await h.start(agentType, "0d1e0007");
       expect([
@@ -428,7 +429,7 @@ describe("member skill folder at a session start", () => {
   });
 });
 
-describe("Sk menu and /name per engine", () => {
+describe("Skill menu and /name per engine", () => {
   it("list each engine's own project folders, ~/.agents/skills on every engine and plugin and account-synced skills on Claude only, and /name runs only what the menu lists", async () => {
     const E = "0d1e0008";
     const h = setup("menu", [E]);
@@ -590,6 +591,9 @@ describe("Sk menu and /name per engine", () => {
 // ~/.codex. A skill, plugin and synced skill in the run's homes must appear.
 describe("provider homes of a test run", () => {
   it("reads skills, plugins and synced skills from the run's Claude and Codex homes, with and without a merged env, at spawn, refresh and restore", async () => {
+    // An office variable left by an earlier file of this run (a harness
+    // server does not clear its state at stop) would merge every member's env.
+    clearTestManagedOfficeEnv();
     const claudeHome = process.env.CLAUDE_CONFIG_DIR;
     const codexHome = process.env.CODEX_HOME;
     for (const [name, dir] of [

@@ -14,10 +14,17 @@ import type {
   UserRole,
   UserRecord,
   InviteWire,
+  InviteKind,
+  SessionSource,
   SessionWire,
   SessionContext,
 } from "../shared/types.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
+import {
+  addressHash,
+  confirmMemberEmail,
+  getMemberEmail,
+} from "./mail/member-emails.ts";
 import { isRemovedMemberName } from "./removed-members.ts";
 import { discardSetupKey } from "./setup-key.ts";
 import { officeIdFile, readOrCreateOfficeId } from "./office-id.ts";
@@ -56,6 +63,12 @@ const SESSIONS_FILE = join(ISOMUX_DIR, "sessions.json");
 interface StoredInvite {
   tokenHash: string; // sha256(rawToken) hex; the map key duplicates this for convenience
   tokenPrefix: string; // first 8 chars of the raw base64url token, kept clear for UI
+  // What the link is for; a mint replaces only the member's rows of its kind.
+  kind: InviteKind;
+  // confirm (and, later, email) rows: sha256 of the address the link was
+  // mailed to (server/mail/member-emails.ts addressHash). The link confirms
+  // only while the member still holds that exact address.
+  addressHash?: string;
   // The member a sign-in link signs in as. Rename-proof: accept resolves the
   // current name from this id. Absent only on legacy new-member and bootstrap
   // rows; loadInvitesFromDisk binds the other legacy rows at boot.
@@ -101,6 +114,8 @@ interface StoredSession {
   // one session is one device, so the label is expected to be stable.
   // Optional on disk (absent on legacy rows → null on the wire).
   device?: string | null;
+  // How the session was signed in; absent on rows older than the field.
+  source?: SessionSource;
 }
 
 // Module state is mutated only under `mutate()`.
@@ -129,6 +144,29 @@ function mutate<T>(fn: () => Promise<T> | T): Promise<T> {
   return run;
 }
 
+const INVITE_KINDS: ReadonlySet<unknown> = new Set<InviteKind>([
+  "owner",
+  "self",
+  "email",
+  "confirm",
+]);
+const SESSION_SOURCES: ReadonlySet<unknown> = new Set<SessionSource>([
+  "invite",
+  "device",
+  "email",
+  "admin",
+  "claim",
+]);
+
+// The kind of a row with no kind, or with a value this version does not know
+// (a hand edit, a file from a newer version): an unknown kind would escape
+// every same-kind compare and live on beside its replacement. Before kinds,
+// only the lifetime told a New device link from an owner's link; a wrong
+// guess only leaves one extra legacy link until it expires.
+function legacyInviteKind(v: StoredInvite): InviteKind {
+  return v.expiresAt - v.createdAt === SELF_INVITE_TTL_MS ? "self" : "owner";
+}
+
 // True once loadInvitesFromDisk has bound or dropped a legacy row;
 // ensureLoaded() persists the result once, like sessionsNeedsPersist below.
 let invitesNeedsPersist = false;
@@ -149,8 +187,14 @@ function loadInvitesFromDisk(): Map<string, StoredInvite> {
     const parsed = JSON.parse(raw) as Record<string, StoredInvite>;
     let bound = 0;
     let dropped = 0;
-    for (const [k, v] of Object.entries(parsed)) {
-      if (!v || typeof v.tokenHash !== "string") continue;
+    let kinded = 0;
+    for (const [k, raw] of Object.entries(parsed)) {
+      if (!raw || typeof raw.tokenHash !== "string") continue;
+      let v = raw;
+      if (!INVITE_KINDS.has(v.kind)) {
+        v = { ...v, kind: legacyInviteKind(v) };
+        kinded++;
+      }
       if (!v.userId && !v.newUser && !v.bootstrap) {
         const user = getUserByName(v.username);
         if (!user) {
@@ -166,6 +210,12 @@ function loadInvitesFromDisk(): Map<string, StoredInvite> {
     if (bound || dropped) {
       console.log(
         `[migration] invites: bound ${bound} legacy sign-in link(s) to userId, dropped ${dropped} with no matching member`,
+      );
+      invitesNeedsPersist = true;
+    }
+    if (kinded) {
+      console.log(
+        `[migration] invites: gave ${kinded} sign-in link(s) a kind by their lifetime`,
       );
       invitesNeedsPersist = true;
     }
@@ -201,7 +251,9 @@ function loadSessionsFromDisk(): Map<string, StoredSession> {
     for (const [k, v] of Object.entries(parsed)) {
       if (!v || typeof v.sessionIdHash !== "string") continue;
       if (typeof v.userId === "string" && v.userId) {
-        // Already in new shape. Strip any stale username field defensively.
+        // Already in new shape. Rebuilt field by field, so a stale username
+        // or any other junk is dropped; a source this version does not know
+        // is dropped too.
         map.set(k, {
           sessionIdHash: v.sessionIdHash,
           sessionPrefix: v.sessionPrefix ?? "",
@@ -211,6 +263,10 @@ function loadSessionsFromDisk(): Map<string, StoredSession> {
           expiresAt: v.expiresAt ?? 0,
           absoluteExpiresAt: v.absoluteExpiresAt ?? 0,
           userAgent: v.userAgent ?? null,
+          ...(typeof v.device === "string" && v.device
+            ? { device: v.device }
+            : {}),
+          ...(SESSION_SOURCES.has(v.source) ? { source: v.source } : {}),
         });
         continue;
       }
@@ -429,12 +485,20 @@ export const INVITE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 // bearer-URL exposure window by 72x compared to the standard TTL.
 export const SELF_INVITE_TTL_MS = 60 * 60 * 1000;
 
+// createdBy of the links the admin socket mints. A member name cannot hold
+// parentheses, so accept can tell these rows apart (session source "admin").
+export const ADMIN_CLI_CREATED_BY = "(admin-cli)";
+
 // A sign-in link always targets a member that already exists: accepting it
-// never creates a member (members are created by users.create). Every
-// caller replaces the member's prior outstanding link, so each member has
-// at most one live link at a time.
+// never creates a member (members are created by users.create). A mint
+// replaces the member's prior outstanding link OF THE SAME KIND, so each
+// member has at most one live link per kind (task 3be8a01f): a link asked
+// for on the sign-in wall cannot kill the member's New device or owner link.
 export interface MintOptions {
   userId: string;
+  // Required, so every caller states which of the member's links it replaces.
+  kind: InviteKind;
+  addressHash?: string;
   createdBy: string | null;
   // Acceptance window. Server-side only, never taken from a client wire:
   // INVITE_TTL_MS for owner-issued links, SELF_INVITE_TTL_MS for self-invites,
@@ -484,15 +548,19 @@ export async function mintInvite(
     if (!user)
       return { ok: false, error: "User not found.", code: "USER_NOT_FOUND" };
     const now = Date.now();
+    // Expired rows go too (task 1492af52): a replaced link left behind could
+    // be extended back to life once the newer one is revoked.
     const prior: string[] = [];
     for (const [k, v] of invites!) {
-      if (v.consumed || v.expiresAt < now) continue;
+      if (v.consumed || v.kind !== opts.kind) continue;
       if (inviteBelongsTo(v, user)) prior.push(k);
     }
     const { raw, hash, prefix } = randomToken();
     const invite: StoredInvite = {
       tokenHash: hash,
       tokenPrefix: prefix,
+      kind: opts.kind,
+      ...(opts.addressHash ? { addressHash: opts.addressHash } : {}),
       userId: user.id,
       username: user.name,
       role: user.role,
@@ -544,30 +612,50 @@ export interface InvitePeek {
   firstSignIn?: true;
   label?: string;
   needsName: boolean; // true for bootstrap or otherwise null-username invites
+  // A confirm row: the page confirms this address, signs no one in.
+  confirm?: { address: string };
   username: string | null;
   role: UserRole;
   bootstrap: boolean;
 }
-export function peekInvite(
-  rawToken: string,
-):
+export function peekInvite(rawToken: string):
   | InvitePeek
-  | { error: "not_found" | "consumed" | "expired" | "owner_exists" } {
+  | {
+      error: "not_found" | "consumed" | "expired" | "owner_exists";
+      // An expired or spent link from the wall's email field: its page points
+      // back to the wall. Only this flag, never the kind, so nothing else
+      // branches on a peek error by kind.
+      emailLink?: true;
+      // Any error of a confirm row: its page never says invite.
+      confirmLink?: true;
+    } {
   ensureLoaded();
   if (!rawToken) return { error: "not_found" };
   const hash = hashOf(rawToken);
   const invite = invites!.get(hash);
   if (!invite) return { error: "not_found" };
   if (!safeHashEq(invite.tokenHash, hash)) return { error: "not_found" };
-  if (invite.consumed) return { error: "consumed" };
-  if (invite.expiresAt < Date.now()) return { error: "expired" };
+  const emailFlag = invite.kind === "email" ? { emailLink: true as const } : {};
+  const confirmFlag =
+    invite.kind === "confirm" ? { confirmLink: true as const } : {};
+  if (invite.consumed)
+    return { error: "consumed", ...emailFlag, ...confirmFlag };
+  if (invite.expiresAt < Date.now())
+    return { error: "expired", ...emailFlag, ...confirmFlag };
   // Render the same stale-invite error the accept path would. peekInvite
   // doesn't take the mutex; acceptInvite is the authoritative gate. This
   // check is for UX, not safety.
   if (invite.bootstrap && hasOwner()) return { error: "owner_exists" };
   const target = inviteTarget(invite);
-  if (target === "gone") return { error: "not_found" };
+  if (target === "gone") return { error: "not_found", ...confirmFlag };
+  const confirm = invite.kind === "confirm" ? confirmAddressOf(invite) : null;
+  if (invite.kind === "confirm" && !confirm)
+    return { error: "not_found", ...confirmFlag };
+  if (!addressStillHeld(invite)) return { error: "not_found", ...confirmFlag };
+  if (invite.kind === "email" && !emailLinkUsable(invite, target))
+    return { error: "not_found" };
   return {
+    ...(confirm ? { confirm } : {}),
     ...(invite.language ? { language: invite.language } : {}),
     ...(invite.newUser ? { newUser: true as const } : {}),
     ...(target?.pendingSignIn ? { firstSignIn: true as const } : {}),
@@ -764,6 +852,21 @@ function commitBootstrapOwnerUser(chosenName: string): {
   };
 }
 
+// How a session from this row was signed in. A bootstrap row is the first
+// owner's setup claim, the same event as claimOwnership.
+function sessionSourceOf(invite: StoredInvite): SessionSource {
+  if (invite.bootstrap) return "claim";
+  switch (invite.kind) {
+    case "self":
+      return "device";
+    case "email":
+    case "confirm":
+      return "email";
+    case "owner":
+      return invite.createdBy === ADMIN_CLI_CREATED_BY ? "admin" : "invite";
+  }
+}
+
 // Accept an invite token. A sign-in link binds the new session to its member
 // (resolved by id, so a rename between mint and accept is harmless) and
 // never creates one. Legacy rows that create a member: a bootstrap invite
@@ -787,6 +890,8 @@ export async function acceptInvite(
       return { ok: false, error: "not_found" };
     if (invite.consumed) return { ok: false, error: "consumed" };
     if (invite.expiresAt < Date.now()) return { ok: false, error: "expired" };
+    // A confirm link signs no one in (confirmEmailInvite is its only use).
+    if (invite.kind === "confirm") return { ok: false, error: "not_found" };
 
     // Bootstrap invites are stale the moment an owner exists. Rechecked
     // under the mutex so concurrent acceptances serialize: if a sibling
@@ -800,6 +905,9 @@ export async function acceptInvite(
 
     const target = inviteTarget(invite);
     if (target === "gone") return { ok: false, error: "not_found" };
+    if (!addressStillHeld(invite)) return { ok: false, error: "not_found" };
+    if (invite.kind === "email" && !emailLinkUsable(invite, target))
+      return { ok: false, error: "not_found" };
     // The accept page asks for a language on a legacy new-member invite and
     // on an owner-created member's first sign-in.
     const asksLanguage = !!invite.newUser || !!target?.pendingSignIn;
@@ -844,9 +952,31 @@ export async function acceptInvite(
     let userRollback: (() => void) | null = null;
     if (target) {
       userRecord = target;
+      // A link bound to an address (a wall link, or an owner link mailed
+      // from Create member) confirms a never-signed-in member's address,
+      // before the first sign-in mark clears. If the confirm cannot be
+      // saved, the member still signs in (they opened the mail) and the mark
+      // stays, so the wall still matches the address and they can try again;
+      // the language they chose is stored either way.
+      let keepFirstSignIn = false;
+      if (invite.addressHash && target.pendingSignIn) {
+        try {
+          keepFirstSignIn = !confirmMemberEmail(
+            target.id,
+            invite.addressHash ?? "",
+          );
+        } catch {
+          keepFirstSignIn = true;
+        }
+        if (keepFirstSignIn)
+          console.error(
+            "[auth] a sign-in email link signed in, but its address was not confirmed",
+          );
+      }
       userRollback = completeFirstSignIn(
         target.id,
         ctx.language as SupportedLanguageCode | null | undefined,
+        keepFirstSignIn,
       );
     } else if (invite.bootstrap) {
       const committed = commitBootstrapOwnerUser(chosenName);
@@ -911,6 +1041,7 @@ export async function acceptInvite(
       expiresAt: now + rollingTtlMs,
       absoluteExpiresAt: now + absoluteTtlMs,
       userAgent: ctx.userAgent,
+      source: sessionSourceOf(invite),
     };
 
     // Fail-closed ordering: persist the invite-consumed flag BEFORE the
@@ -995,6 +1126,122 @@ export async function acceptInvite(
   });
 }
 
+// The address a confirm row confirms, while the member still holds the
+// address it was mailed to; null otherwise.
+// A wall link (kind email) still works only while the member holds the
+// address it was sent to, and that address is one the wall matches now:
+// confirmed, or the member never signed in.
+function emailLinkUsable(
+  invite: StoredInvite,
+  target: UserRecord | null | "gone",
+): boolean {
+  if (!target || target === "gone" || !confirmAddressOf(invite)) return false;
+  const current = getMemberEmail(target.id);
+  return !!current && (current.confirmedAt !== null || !!target.pendingSignIn);
+}
+
+// A row bound to an address (it carries an address hash) works only while
+// its member still holds that address. A row with no hash is bound to none.
+function addressStillHeld(invite: StoredInvite): boolean {
+  return !invite.addressHash || confirmAddressOf(invite) !== null;
+}
+
+function confirmAddressOf(invite: StoredInvite): { address: string } | null {
+  if (!invite.userId || !invite.addressHash) return null;
+  const current = getMemberEmail(invite.userId);
+  if (!current || addressHash(current.email) !== invite.addressHash)
+    return null;
+  return { address: current.email };
+}
+
+// Remove the member's unused rows that carry an address hash, of any kind
+// (confirm, email, and an owner link mailed from Create member): a change or
+// removal of the member's email kills them. Returns how many went.
+export async function revokeAddressBoundInvites(
+  userId: string,
+): Promise<number> {
+  return mutate(() => {
+    ensureLoaded();
+    const keys: string[] = [];
+    for (const [k, v] of invites!)
+      if (!v.consumed && v.userId === userId && v.addressHash) keys.push(k);
+    if (keys.length > 0) removeInvites(keys);
+    return keys.length;
+  });
+}
+
+// POST /auth/accept on a confirm row (task 3be8a01f): never makes a session.
+// Confirms the member's address when the browser is signed in as that member
+// (sessionUserId) and the member still holds the address the link went to.
+export type ConfirmEmailResult =
+  | { ok: true; userId: string }
+  | {
+      ok: false;
+      error:
+        | "not_found"
+        | "consumed"
+        | "expired"
+        | "not_signed_in"
+        | "wrong_member"
+        | "address_changed";
+    };
+export async function confirmEmailInvite(
+  rawToken: string,
+  sessionUserId: string | null,
+): Promise<ConfirmEmailResult> {
+  return mutate((): ConfirmEmailResult => {
+    ensureLoaded();
+    if (!rawToken) return { ok: false, error: "not_found" };
+    const hash = hashOf(rawToken);
+    const invite = invites!.get(hash);
+    if (
+      !invite ||
+      !safeHashEq(invite.tokenHash, hash) ||
+      invite.kind !== "confirm" ||
+      !invite.userId ||
+      !invite.addressHash
+    )
+      return { ok: false, error: "not_found" };
+    if (invite.consumed) return { ok: false, error: "consumed" };
+    if (invite.expiresAt < Date.now()) return { ok: false, error: "expired" };
+    if (!getUserById(invite.userId)) return { ok: false, error: "not_found" };
+    if (!sessionUserId) return { ok: false, error: "not_signed_in" };
+    if (sessionUserId !== invite.userId)
+      return { ok: false, error: "wrong_member" };
+    if (!confirmAddressOf(invite))
+      return { ok: false, error: "address_changed" };
+    // Spend the link first (fail closed), then confirm; a failed confirm
+    // gives the link back.
+    const now = Date.now();
+    invite.consumed = true;
+    invite.consumedAt = now;
+    try {
+      persistInvites();
+    } catch (err) {
+      invite.consumed = false;
+      invite.consumedAt = null;
+      throw err;
+    }
+    let confirmed = false;
+    try {
+      confirmed = confirmMemberEmail(invite.userId, invite.addressHash);
+    } finally {
+      if (!confirmed) {
+        invite.consumed = false;
+        invite.consumedAt = null;
+        persistInvites();
+      }
+    }
+    if (!confirmed) return { ok: false, error: "address_changed" };
+    try {
+      onInviteConsumedHook();
+    } catch (err) {
+      console.error("[auth] onInviteConsumedHook threw:", err);
+    }
+    return { ok: true, userId: invite.userId };
+  });
+}
+
 export interface ClaimOk {
   ok: true;
   rawSessionId: string;
@@ -1049,6 +1296,7 @@ export async function claimOwnership(
       expiresAt: now + rollingTtlMs,
       absoluteExpiresAt: now + absoluteTtlMs,
       userAgent: ctx.userAgent,
+      source: "claim",
     };
     sessions!.set(sessionHash, session);
     try {
@@ -1102,16 +1350,157 @@ export async function revokeInviteByPrefix(
     if (matches.length === 0) return "not_found";
     if (matches.length > 1) return "ambiguous";
     const k = matches[0];
-    const prev = invites!.get(k)!;
-    invites!.delete(k);
+    removeInvites([k, ...olderUnconsumedKeys(invites!.get(k)!)]);
+    return "ok";
+  });
+}
+
+// Why an owner cannot extend a link (task 1492af52), or null when they can.
+// "replaced": a newer link of the same member and kind exists, which only a
+// file written before mints dropped expired rows can hold. "not_extendable":
+// the row is not of kind owner (task 3be8a01f: only an owner's link is
+// renewable, so a new kind never becomes renewable by accident), is consumed,
+// a bootstrap or legacy new-member row, or its member is gone, or it was
+// issued for less than INVITE_TTL_MS. A short window is deliberate (the
+// admin socket's 15min owner login) and must not grow to 3 days; an extend
+// only lengthens the window, so an extended link stays extendable. Live or
+// expired does not matter.
+function extendRefusal(v: StoredInvite): "replaced" | "not_extendable" | null {
+  if (v.kind !== "owner") return "not_extendable";
+  if (v.consumed || v.bootstrap || v.newUser) return "not_extendable";
+  if (v.expiresAt - v.createdAt < INVITE_TTL_MS) return "not_extendable";
+  if (!getUserById(v.userId)) return "not_extendable";
+  // Extending would bring back a link that no longer works.
+  if (!addressStillHeld(v)) return "not_extendable";
+  for (const other of invites!.values())
+    if (
+      other !== v &&
+      other.userId === v.userId &&
+      other.kind === v.kind &&
+      other.createdAt > v.createdAt
+    )
+      return "replaced";
+  return null;
+}
+
+// Keys of the member's unconsumed rows of the same kind made before `row`.
+// Only a file written before task 1492af52 holds such rows; a revoke drops
+// them with the newer link, so the older one does not become the member's
+// newest link of that kind.
+function olderUnconsumedKeys(row: StoredInvite): string[] {
+  const keys: string[] = [];
+  for (const [k, v] of invites!)
+    if (
+      v !== row &&
+      !v.consumed &&
+      v.userId === row.userId &&
+      v.kind === row.kind &&
+      v.createdAt < row.createdAt
+    )
+      keys.push(k);
+  return keys;
+}
+
+// Remove `keys` in one mutation; a persist failure puts them back. Caller
+// holds the mutex.
+function removeInvites(keys: string[]): void {
+  const removed = keys.map((k) => [k, invites!.get(k)!] as const);
+  for (const k of keys) invites!.delete(k);
+  try {
+    persistInvites();
+  } catch (err) {
+    for (const [k, v] of removed) invites!.set(k, v);
+    throw err;
+  }
+}
+
+// The owner-list wire of a row: marked expired, and extendable when an owner
+// can give it another INVITE_TTL_MS.
+export function ownerInviteWire(v: StoredInvite, now = Date.now()): InviteWire {
+  return {
+    ...toInviteWire(v),
+    ...(v.expiresAt < now ? { expired: true as const } : {}),
+    ...(extendRefusal(v) === null ? { extendable: true as const } : {}),
+  };
+}
+
+// Result of extendInvite (task 1492af52).
+export type ExtendResult =
+  | { ok: true; invite: StoredInvite }
+  | {
+      ok: false;
+      error: "not_found" | "ambiguous" | "replaced" | "not_extendable";
+    };
+
+// Give an owner-made sign-in link another INVITE_TTL_MS from now, live or
+// expired. The token and its URL stay the same. A live link never gets
+// shorter.
+export async function extendInvite(prefix: string): Promise<ExtendResult> {
+  return mutate((): ExtendResult => {
+    ensureLoaded();
+    const matches: StoredInvite[] = [];
+    for (const v of invites!.values()) {
+      if (v.tokenPrefix === prefix) matches.push(v);
+      if (matches.length > 1) break;
+    }
+    if (matches.length === 0) return { ok: false, error: "not_found" };
+    if (matches.length > 1) return { ok: false, error: "ambiguous" };
+    const row = matches[0];
+    const refusal = extendRefusal(row);
+    if (refusal) return { ok: false, error: refusal };
+    const prev = row.expiresAt;
+    row.expiresAt = Math.max(prev, Date.now() + INVITE_TTL_MS);
     try {
       persistInvites();
     } catch (err) {
-      invites!.set(k, prev);
+      row.expiresAt = prev;
       throw err;
     }
-    return "ok";
+    return { ok: true, invite: { ...row } };
   });
+}
+
+// The expired link a guest holds, when an owner can still extend it: what
+// the expired-link page needs to offer the renewal request. null otherwise.
+export interface InviteRenewal {
+  tokenPrefix: string;
+  userId: string;
+  memberName: string;
+  // The display name that made the link (StoredInvite.createdBy).
+  createdBy: string | null;
+}
+export function expiredInviteRenewal(rawToken: string): InviteRenewal | null {
+  ensureLoaded();
+  if (!rawToken) return null;
+  const hash = hashOf(rawToken);
+  const row = invites!.get(hash);
+  if (!row || !safeHashEq(row.tokenHash, hash)) return null;
+  return renewalOf(row);
+}
+
+function renewalOf(row: StoredInvite): InviteRenewal | null {
+  if (row.expiresAt >= Date.now() || extendRefusal(row)) return null;
+  const member = getUserById(row.userId);
+  if (!member) return null;
+  return {
+    tokenPrefix: row.tokenPrefix,
+    userId: member.id,
+    memberName: member.name,
+    createdBy: row.createdBy,
+  };
+}
+
+// Whether the link with this display prefix is still an expired link an
+// owner can extend: an open renewal page for it stays open only then.
+export function inviteRenewableByPrefix(prefix: string): boolean {
+  ensureLoaded();
+  let found: StoredInvite | null = null;
+  for (const v of invites!.values()) {
+    if (v.tokenPrefix !== prefix) continue;
+    if (found) return false;
+    found = v;
+  }
+  return !!found && renewalOf(found) !== null;
 }
 
 // The lockout check runs inside mutate(), so two concurrent revokes cannot
@@ -1174,28 +1563,34 @@ export async function logoutBySessionHash(
 // Evict all active sessions belonging to a user. Called by delete_user so
 // the deleted user's open tabs land on the login wall instead of idling
 // with an orphaned session that the per-message recheck would only catch
-// on the next interaction. Each socket gets `session_expired` then close
-// via forceExpireSocketsForSession.
+// on the next interaction, and by the admin socket's revoke. Each socket
+// gets `session_expired` then close via forceExpireSocketsForSession.
 //
 // Persist-failure semantics differ from logoutBySessionHash/revokeSessionByPrefix
 // on purpose: those are user-requested mutations on otherwise-valid sessions,
 // so a disk write failure rolls them back and surfaces the error. Here the
-// user record is already gone - leaving the in-memory sessions in place
-// would preserve authority for a deleted user until next message-time
-// orphan eviction. Log loudly and continue; the next validateSession on
-// any reused cookie will re-evict the disk row.
-export async function evictSessionsForUserId(userId: string): Promise<number> {
+// caller ends authority (a deleted user, an operator's revoke), and a rollback
+// would keep it. Log loudly and continue; `saved: false` tells the caller
+// the sessions come back at a restart. For a deleted user the next
+// validateSession on any reused cookie re-evicts the disk row.
+export async function evictSessionsForUserId(
+  userId: string,
+): Promise<{ count: number; saved: boolean }> {
   return mutate(() => {
     ensureLoaded();
     const hashes: string[] = [];
     for (const [hash, s] of sessions!) {
       if (s.userId === userId) hashes.push(hash);
     }
-    if (hashes.length === 0) return 0;
+    if (hashes.length === 0) return { count: 0, saved: true };
     for (const hash of hashes) sessions!.delete(hash);
+    // Fail closed: memory and sockets end the sessions now even when the
+    // write fails; `saved: false` tells the caller they come back at a restart.
+    let saved = true;
     try {
       persistSessions();
     } catch (err) {
+      saved = false;
       console.error(
         `[auth] evictSessionsForUserId persist failed (userId=${userId}, count=${hashes.length}):`,
         err,
@@ -1205,7 +1600,7 @@ export async function evictSessionsForUserId(userId: string): Promise<number> {
     // Fire once per batch - the broadcast replaces the whole list, so
     // per-hash firing would just be redundant fanout.
     fireSessionsChangedHook();
-    return hashes.length;
+    return { count: hashes.length, saved };
   });
 }
 
@@ -1284,6 +1679,13 @@ function sessionLiveness(hash: string, now: number): SessionLiveness {
   return { live: true, session, user };
 }
 
+// Whether the office session with this hash is live, as a read only: unlike
+// revalidateByHash it does not roll the session, touch lastSeenAt or delete it.
+export function isSessionHashLive(sessionIdHash: string): boolean {
+  ensureLoaded();
+  return sessionLiveness(sessionIdHash, Date.now()).live;
+}
+
 function isLiveSession(rawSessionId: string): boolean {
   ensureLoaded();
   return sessionLiveness(hashOf(rawSessionId), Date.now()).live;
@@ -1343,6 +1745,7 @@ function validateByHash(hash: string): SessionLookup | null {
 export function toInviteWire(v: StoredInvite): InviteWire {
   return {
     tokenPrefix: v.tokenPrefix,
+    kind: v.kind,
     // Current name for id-bound rows, so a rename shows in the list at once.
     username: (v.userId && getUserById(v.userId)?.name) || v.username,
     ...(v.label ? { label: v.label } : {}),
@@ -1371,6 +1774,7 @@ function toSessionWire(v: StoredSession): SessionWire {
     absoluteExpiresAt: v.absoluteExpiresAt,
     userAgent: v.userAgent,
     device: v.device ?? null,
+    ...(v.source ? { source: v.source } : {}),
   };
 }
 
@@ -1397,17 +1801,34 @@ export function noteSessionDeviceByHash(
   return true;
 }
 
+// Whether an office owner sees the link: unused, and live or expired but
+// still extendable (task 1492af52). The one row set of the owners' list, an
+// agent's read of a member's links and the sign-in-link steps (task
+// 8852553c).
+function ownerSees(v: StoredInvite, now: number): boolean {
+  if (v.consumed) return false;
+  return v.expiresAt >= now || extendRefusal(v) === null;
+}
+
 export function listInvites(): InviteWire[] {
   ensureLoaded();
   const now = Date.now();
-  // Surface only outstanding (not consumed, not expired) invites; pruning
-  // consumed rows from disk happens elsewhere if it becomes worth it.
   const result: InviteWire[] = [];
-  for (const v of invites!.values()) {
-    if (v.consumed) continue;
-    if (v.expiresAt < now) continue;
-    result.push(toInviteWire(v));
-  }
+  for (const v of invites!.values())
+    if (ownerSees(v, now)) result.push(ownerInviteWire(v, now));
+  return result.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+// A member's links an office owner sees (task 8852553c): unused, and live
+// or expired but still extendable. The one row set of the agent read route,
+// the sign-in-link-extend step and the sign-in-links-revoke step.
+export function listOwnerInvitesForUserId(userId: string): InviteWire[] {
+  ensureLoaded();
+  const now = Date.now();
+  const result: InviteWire[] = [];
+  for (const v of invites!.values())
+    if (inviteBelongsTo(v, { id: userId }) && ownerSees(v, now))
+      result.push(ownerInviteWire(v, now));
   return result.sort((a, b) => b.createdAt - a.createdAt);
 }
 
@@ -1480,8 +1901,9 @@ export async function revokeOutstandingInviteByPrefixForUser(
     const matches: string[] = [];
     for (const [k, v] of invites!) {
       if (v.tokenPrefix !== prefix) continue;
-      if (v.consumed) continue;
-      if (v.expiresAt < now) continue;
+      // An expired link an owner can still extend is the member's to take
+      // back too (task 8852553c).
+      if (!ownerSees(v, now)) continue;
       matches.push(k);
       if (matches.length > 1) break;
     }
@@ -1490,13 +1912,7 @@ export async function revokeOutstandingInviteByPrefixForUser(
     const k = matches[0];
     const row = invites!.get(k)!;
     if (!inviteBelongsTo(row, user)) return "not_found";
-    invites!.delete(k);
-    try {
-      persistInvites();
-    } catch (err) {
-      invites!.set(k, row);
-      throw err;
-    }
+    removeInvites([k, ...olderUnconsumedKeys(row)]);
     return "ok";
   });
 }
@@ -2283,6 +2699,7 @@ export async function _testMintLegacyInvite(row: {
     const invite: StoredInvite = {
       tokenHash: hash,
       tokenPrefix: prefix,
+      kind: "owner",
       username: row.username,
       ...(row.bootstrap ? {} : { newUser: true as const }),
       ...(row.label ? { label: row.label } : {}),

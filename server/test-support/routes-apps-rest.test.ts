@@ -1951,7 +1951,7 @@ function throwingDeps(over: Partial<AppsDeps> = {}): AppsDeps {
       removeRegistration: () => {},
     },
     resolveAgentPath: () => null,
-    readThumbnailFile: () => ({ ok: false }),
+    readThumbnailFile: async () => ({ ok: false }),
     now: () => 1,
     announce: boom,
     announceRemoved: boom,
@@ -2640,7 +2640,6 @@ describe("routes/apps REST: a record with the retired inboxAccess key", () => {
       for (const [verb, answer] of [
         ["reply", { text: "Yes" }],
         ["dismiss", {}],
-        ["file-task", {}],
       ] as const) {
         const r = await api(srv, `/api/asks/${askId}/${verb}`, {
           method: "POST",

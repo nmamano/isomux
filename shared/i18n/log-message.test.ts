@@ -13,14 +13,18 @@
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import {
   hasLiveTimeParam,
+  logEntrySegments,
   logEntryText,
   localizeLogParts,
   msg,
   msgN,
   renderLogText,
+  logTextFields,
   type LogPart,
+  type LogSegment,
 } from "./log-message.ts";
-import { translatorFor } from "./translate.ts";
+import { CATALOGS, pluralFormKeyFor, translatorFor } from "./translate.ts";
+import type { SupportedLanguageCode } from "../languages.ts";
 import { formatBytes, formatDecimal, formatNumber } from "./number.ts";
 import { formatDateTime, timeSince, timeUntilFine } from "./time.ts";
 
@@ -659,5 +663,461 @@ describe("logEntryText: the line a reader sees", () => {
     expect(
       logEntryText(es, { content, message: [notFound(), { key: "nope" }] }),
     ).toBe(content);
+  });
+});
+
+// A system line keeps its values apart from its words (task aaf43a3f), so the
+// chat shows a name or a path unlike the sentence around it and never shows
+// raw backticks. Agents keep reading the stored content, backticks and all:
+// joining the segments with each code span back in backticks gives exactly
+// the text logEntryText gives.
+describe("logEntrySegments: the line a reader sees, values kept apart", () => {
+  const zh = translatorFor("zh");
+  // The agreed design's prose placeholders: a sentence or a product name,
+  // not a value.
+  const PROSE = new Set([
+    "error",
+    "message",
+    "reason",
+    "summary",
+    "provider",
+    "engine",
+  ]);
+
+  const rewrap = (segments: LogSegment[]) =>
+    segments
+      .map((s) => (s.kind === "code" ? "`" + s.text + "`" : s.text))
+      .join("");
+  // The non-text spans, for comparing what a reader sees as values.
+  const marked = (segments: LogSegment[]) =>
+    segments
+      .filter((s) => s.kind !== "text")
+      .map((s) => ({ kind: s.kind, text: s.text }));
+  const entryOf = (message: LogPart[]) => ({
+    ...logTextFields(message),
+    message: logTextFields(message).message,
+  });
+  // The quote pairs a box replaces (task 4e2aed38): the box already shows
+  // where a value ends. ' is not one: it is also an apostrophe.
+  const QUOTE_PAIRS = [
+    ['"', '"'],
+    ["\u201c", "\u201d"],
+    ["\u300c", "\u300d"],
+  ] as const;
+  // `line` with each quote pair around exactly one boxed span taken out.
+  const dropBoxQuotes = (line: string, segments: LogSegment[]) => {
+    let out = line;
+    for (const s of segments) {
+      if (s.kind === "text") continue;
+      const shown = s.kind === "code" ? "`" + s.text + "`" : s.text;
+      for (const [open, close] of QUOTE_PAIRS)
+        out = out.replaceAll(open + shown + close, shown);
+    }
+    return out;
+  };
+  const quoted = (line: string, inner: string) =>
+    QUOTE_PAIRS.some(([open, close]) => line.includes(open + inner + close));
+  const segmentsOf = (
+    tr: typeof en,
+    entry: { content: string; message?: unknown },
+  ) => {
+    const segments = logEntrySegments(tr, entry);
+    // Every reader gets the stored text, less the quotes around a lone box,
+    // and no raw backtick sits in a value or code span.
+    expect(rewrap(segments)).toBe(
+      dropBoxQuotes(logEntryText(tr, entry), segments),
+    );
+    for (const s of segments)
+      if (s.kind !== "text") expect(s.text).not.toContain("`");
+    return segments;
+  };
+
+  it("a backtick span in the catalog is one code segment, backticks dropped", () => {
+    const segments = segmentsOf(en, entryOf([notFound()]));
+    expect(marked(segments)).toEqual([{ kind: "code", text: PATH }]);
+    expect(segments.map((s) => s.text).join("")).not.toContain("`");
+  });
+
+  it("a name or a path outside backticks is a value segment", () => {
+    const ready = segmentsOf(
+      en,
+      entryOf([
+        msg("systemEntries.agentReady", {
+          name: "Ada",
+          cwd: "/home/ada/proj",
+          mode: "bypassPermissions",
+        }),
+      ]),
+    );
+    expect(marked(ready)).toEqual([
+      { kind: "value", text: "Ada" },
+      { kind: "value", text: "/home/ada/proj" },
+      { kind: "value", text: "bypassPermissions" },
+    ]);
+    const manager = segmentsOf(
+      en,
+      entryOf([
+        msg("systemEntries.managerChanged", { actor: "Nil", member: "Ada" }),
+      ]),
+    );
+    expect(marked(manager)).toEqual([
+      { kind: "value", text: "Nil" },
+      { kind: "value", text: "Ada" },
+    ]);
+  });
+
+  it("a prose placeholder stays text, but a backtick pair inside it is code", () => {
+    const plain = segmentsOf(
+      en,
+      entryOf([msg("systemEntries.streamError", { error: "socket hang up" })]),
+    );
+    expect(marked(plain)).toEqual([]);
+    const withCode = segmentsOf(
+      en,
+      entryOf([
+        msg("systemEntries.streamError", {
+          error: "run `git init` first",
+        }),
+      ]),
+    );
+    expect(marked(withCode)).toEqual([{ kind: "code", text: "git init" }]);
+  });
+
+  it("a value param that carries backtick pairs gives one code segment per pair", () => {
+    // memberFolderUnreachable's writer wraps each command in backticks
+    // (server/member-folder-hint.ts).
+    const segments = segmentsOf(
+      en,
+      entryOf([
+        msg("systemEntries.memberFolderUnreachable", {
+          user: "ada",
+          path: "/home/ada/proj",
+          commands:
+            "`chmod o+x /home/ada` `setfacl -m u:ada:rx /home/ada/proj`",
+        }),
+      ]),
+    );
+    // Only the segments from the params: the template may carry code of
+    // its own.
+    const fromParams = marked(segments).filter(
+      (s) => s.text === "ada" || s.text.includes("/home/ada"),
+    );
+    expect(fromParams).toEqual([
+      { kind: "value", text: "ada" },
+      { kind: "value", text: "/home/ada/proj" },
+      { kind: "code", text: "chmod o+x /home/ada" },
+      { kind: "code", text: "setfacl -m u:ada:rx /home/ada/proj" },
+    ]);
+  });
+
+  it("numbers, sizes and other worded kinds stay text", () => {
+    const exited = segmentsOf(
+      en,
+      entryOf([
+        msg("systemEntries.askRun.exited", { code: 2, command: "make" }),
+      ]),
+    );
+    expect(marked(exited)).toEqual([{ kind: "value", text: "make" }]);
+    const big = segmentsOf(
+      en,
+      entryOf([
+        msg("systemEntries.fileTooLargeToDisplay", {
+          path: PATH,
+          size: { bytes: 12_345_678 },
+          limit: { number: 5 },
+        }),
+      ]),
+    );
+    expect(marked(big)).toEqual([{ kind: "code", text: PATH }]);
+  });
+
+  it("a nested message keeps its own words as text and its values apart", () => {
+    const segments = segmentsOf(
+      en,
+      entryOf([
+        msg("systemEntries.settingsNotice.change", {
+          setting: msg("common.field.model"),
+          from: "opus",
+          to: "sonnet",
+        }),
+        "\n",
+        msg("systemEntries.alreadyUsing", {
+          label: msg("systemEntries.managerChanged", {
+            actor: "Nil",
+            member: "Ada",
+          }),
+        }),
+      ]),
+    );
+    expect(marked(segments)).toEqual([
+      { kind: "value", text: "opus" },
+      { kind: "value", text: "sonnet" },
+      { kind: "value", text: "Nil" },
+      { kind: "value", text: "Ada" },
+    ]);
+    // The field label is words, not a value.
+    expect(
+      segments.some(
+        (s) => s.kind === "text" && s.text.includes(en.t("common.field.model")),
+      ),
+    ).toBe(true);
+  });
+
+  it("a part list keeps its strings as words, a backtick pair in them as code", () => {
+    const segments = segmentsOf(
+      en,
+      entryOf([
+        msg("systemEntries.alreadyUsing", {
+          label: {
+            parts: [
+              "plain words and `npm test`, then ",
+              msg("systemEntries.managerChanged", {
+                actor: "Nil",
+                member: "Ada",
+              }),
+            ],
+          },
+        }),
+      ]),
+    );
+    expect(marked(segments)).toEqual([
+      { kind: "code", text: "npm test" },
+      { kind: "value", text: "Nil" },
+      { kind: "value", text: "Ada" },
+    ]);
+  });
+
+  it("a translated catalog keeps the same values apart, in the reader's words", () => {
+    const ready = entryOf([
+      msg("systemEntries.agentReady", {
+        name: "Ada",
+        cwd: "/home/ada/proj",
+        mode: "plan",
+      }),
+    ]);
+    const english = segmentsOf(en, ready);
+    for (const tr of [es, zh]) {
+      const segments = segmentsOf(tr, ready);
+      differs(rewrap(segments), rewrap(english));
+      expect(
+        [...marked(segments)].sort((a, b) => a.text.localeCompare(b.text)),
+      ).toEqual(
+        [...marked(english)].sort((a, b) => a.text.localeCompare(b.text)),
+      );
+      expect(marked(segmentsOf(tr, entryOf([notFound()])))).toEqual([
+        { kind: "code", text: PATH },
+      ]);
+    }
+  });
+
+  it("with no message, backtick pairs on one line in the content are code", () => {
+    const pair = segmentsOf(en, { content: "Cannot open `a b` now." });
+    expect(marked(pair)).toEqual([{ kind: "code", text: "a b" }]);
+    const lone = segmentsOf(en, { content: "One ` alone, and `` empty." });
+    expect(marked(lone)).toEqual([]);
+    const across = segmentsOf(en, { content: "x `a\nb` y" });
+    expect(marked(across)).toEqual([]);
+    // A message no reader can word falls back to the content, split the same.
+    const broken = segmentsOf(en, {
+      content: "File `x.txt` gone",
+      message: [{ key: "systemEntries.noSuchKey" }],
+    });
+    expect(marked(broken)).toEqual([{ kind: "code", text: "x.txt" }]);
+    const badParam = segmentsOf(en, {
+      content: "Stored `y`",
+      message: [
+        {
+          key: "systemEntries.pathRefusal.notFound",
+          params: { path: PATH, extra: { nope: 1 } },
+        },
+      ],
+    });
+    expect(marked(badParam)).toEqual([{ kind: "code", text: "y" }]);
+  });
+
+  it("a lone boxed value or code span loses its quotes; the stored line keeps them", () => {
+    const ready = entryOf([
+      msg("systemEntries.agentReady", {
+        name: "Ada",
+        cwd: "/home/ada/proj",
+        mode: "plan",
+      }),
+    ]);
+    for (const tr of [en, es, translatorFor("ca"), zh]) {
+      // The catalog puts the name in a quote pair, and the stored line
+      // (what agents and search read) keeps it.
+      const stored = logEntryText(tr, ready);
+      expect(quoted(stored, "Ada")).toBe(true);
+      const segments = segmentsOf(tr, ready);
+      const at = segments.findIndex(
+        (s) => s.kind === "value" && s.text === "Ada",
+      );
+      expect(at).toBeGreaterThan(0);
+      const before = segments[at - 1].text;
+      const after = segments[at + 1].text;
+      for (const [open, close] of QUOTE_PAIRS)
+        expect(before.endsWith(open) && after.startsWith(close)).toBe(false);
+      expect(quoted(rewrap(segments), "Ada")).toBe(false);
+    }
+    // A code span alone in quotes, in the content and in a stored part; a
+    // text segment left empty is dropped.
+    for (const [open, close] of QUOTE_PAIRS) {
+      const line = `Run ${open}\`ls -la\`${close} now.`;
+      for (const entry of [
+        { content: line },
+        { content: "stored", message: [line] },
+      ]) {
+        const segments = segmentsOf(en, entry);
+        expect(marked(segments)).toEqual([{ kind: "code", text: "ls -la" }]);
+        expect(rewrap(segments)).toBe("Run `ls -la` now.");
+      }
+      const whole = segmentsOf(en, { content: `${open}\`ls\`${close}` });
+      expect(whole).toEqual([{ kind: "code", text: "ls" }]);
+    }
+  });
+
+  it("quotes stay around prose, around several spans, and when the marks do not match", () => {
+    const refusal = "Model overloaded";
+    for (const tr of [en, zh]) {
+      const entry = entryOf([
+        msg("systemEntries.providerRefused", {
+          provider: "openrouter",
+          message: refusal,
+        }),
+      ]);
+      const stored = logEntryText(tr, entry);
+      expect(quoted(stored, refusal)).toBe(true);
+      expect(rewrap(segmentsOf(tr, entry))).toBe(stored);
+    }
+    for (const content of [
+      'Run "`ls`\u300d now.',
+      'Run \u300c`ls`" now.',
+      "Run \u201d`ls`\u201c now.",
+      'Run "`a` `b`" now.',
+      'Run "`a` and" now.',
+    ]) {
+      const segments = segmentsOf(en, { content });
+      expect(segments.some((s) => s.kind === "code")).toBe(true);
+      expect(rewrap(segments)).toBe(content);
+    }
+  });
+
+  // Every system line in every language, with a string value per
+  // placeholder: the text is the plain template fill (independent of the
+  // walk under test), a value outside backticks is a value segment unless its
+  // name is prose, and a value inside backticks sits in a code segment.
+  it("every systemEntries line keeps its text and splits its values", () => {
+    const PAIR = /`[^`\n]+`/g;
+    const PH = /\{(\w+)\}/g;
+    const LONE = /(["\u201c\u300c])(\{(\w+)\}|`[^`\n]+`)(["\u201d\u300d])/g;
+    const dropped = new Set<string>();
+    const english = CATALOGS.en as Record<string, string>;
+    const value = (name: string) => `v-${name}`;
+    let checked = 0;
+    for (const language of Object.keys(CATALOGS) as SupportedLanguageCode[]) {
+      const tr = translatorFor(language);
+      const catalog = CATALOGS[language] as Record<string, string>;
+      const cases: {
+        message: Record<string, unknown>;
+        template: string;
+        count?: number;
+      }[] = [];
+      for (const key of Object.keys(english)) {
+        if (!key.startsWith("systemEntries.")) continue;
+        const pluralBase = key.endsWith(".one") ? key.slice(0, -4) : null;
+        if (pluralBase && Object.hasOwn(english, `${pluralBase}.other`)) {
+          for (const count of [1, 5]) {
+            const formKey = pluralFormKeyFor(language, pluralBase, count);
+            const template = catalog[formKey] ?? english[formKey];
+            const names = [
+              ...new Set(
+                [...english[`${pluralBase}.other`].matchAll(PH)].map(
+                  (m) => m[1],
+                ),
+              ),
+            ].filter((n) => n !== "count");
+            cases.push({
+              message: {
+                key: pluralBase,
+                count,
+                ...(names.length
+                  ? {
+                      params: Object.fromEntries(
+                        names.map((n) => [n, value(n)]),
+                      ),
+                    }
+                  : {}),
+              },
+              template: template.replaceAll("{count}", String(count)),
+              count,
+            });
+          }
+          continue;
+        }
+        if (
+          /\.(other|few|many|two|zero)$/.test(key) &&
+          Object.hasOwn(english, key.replace(/\.\w+$/, ".one"))
+        )
+          continue;
+        const template = catalog[key] ?? english[key];
+        const names = [
+          ...new Set([...english[key].matchAll(PH)].map((m) => m[1])),
+        ];
+        cases.push({
+          message: {
+            key,
+            ...(names.length
+              ? { params: Object.fromEntries(names.map((n) => [n, value(n)])) }
+              : {}),
+          },
+          template,
+        });
+      }
+      for (const { message, template } of cases) {
+        const filled = template.replace(PH, (whole, n: string) =>
+          n === "count" ? whole : value(n),
+        );
+        const entry = { content: "stored", message: [message] };
+        expect(localizeLogParts(tr, [message])).toBe(filled);
+        const segments = logEntrySegments(tr, entry);
+        // A box replaces the quote pair around a lone value or code span:
+        // the pair goes, a prose placeholder keeps it.
+        const boxed = template
+          .replace(LONE, (whole, open: string, inner: string, name, close) =>
+            QUOTE_PAIRS.some(([o, c]) => o === open && c === close) &&
+            (name === undefined || !PROSE.has(name))
+              ? inner
+              : whole,
+          )
+          .replace(PH, (whole, n: string) =>
+            n === "count" ? whole : value(n),
+          );
+        if (boxed !== filled) dropped.add(language);
+        expect(rewrap(segments)).toBe(boxed);
+        const codeText = segments
+          .filter((s) => s.kind === "code")
+          .map((s) => s.text)
+          .join("\u0000");
+        const values = segments
+          .filter((s) => s.kind === "value")
+          .map((s) => s.text);
+        const insidePairs = new Set(
+          [...template.matchAll(PAIR)].flatMap((m) =>
+            [...m[0].matchAll(PH)].map((p) => p[1]),
+          ),
+        );
+        const outside = [...template.replace(PAIR, "").matchAll(PH)]
+          .map((m) => m[1])
+          .filter((n) => n !== "count");
+        for (const n of insidePairs) expect(codeText).toContain(value(n));
+        const wantValues = outside.filter((n) => !PROSE.has(n)).map(value);
+        expect([...values].sort()).toEqual([...wantValues].sort());
+        checked++;
+      }
+    }
+    // Every language and the many system lines were walked.
+    expect(checked).toBeGreaterThan(4 * 250);
+    // Each language has a line whose box dropped its quotes.
+    expect([...dropped].sort()).toEqual(Object.keys(CATALOGS).sort());
   });
 });

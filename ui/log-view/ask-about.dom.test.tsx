@@ -1,7 +1,8 @@
-// "About your ask" on a card in the agent's chat (task 715ab3dd): the button
-// puts a prefix that quotes the start of the question in front of the chat
-// draft, focuses the composer with the caret after the prefix, and calls no
-// ask route; the message the member then sends leaves the ask open. The Inbox
+// "Discuss in chat" on a card in the agent's chat (tasks 715ab3dd, 149064de):
+// the button appends a text that quotes the start of the question to the end
+// of the chat draft, after a blank line as Cite does, focuses the composer
+// with the caret at the end, and calls no ask route; the message the member
+// then sends leaves the ask open. The Inbox
 // path, where the chat mounts after the click, is in
 // ui/App.inbox-ask-about.dom.test.tsx.
 import { afterAll, beforeEach, expect, it } from "bun:test";
@@ -181,22 +182,23 @@ function blurComposer(container: HTMLElement) {
   expect(document.activeElement === ta).toBe(false);
 }
 
-// The composer holds a prefix that quotes the excerpt, then `rest`; it has
-// focus, with the caret right after the prefix.
-function expectPrefixed(container: HTMLElement, ask: AskEntry, rest: string) {
+// The composer holds `before`, then (when `before` is not empty) a blank line,
+// then a text that quotes the excerpt; it has focus, with the caret at the end.
+function expectAppended(container: HTMLElement, ask: AskEntry, before: string) {
   const ta = composer(container);
   // A boolean, not toBe on two nodes: a red run would serialise both.
   expect(document.activeElement === ta).toBe(true);
   const value = ta.value;
-  expect(value.endsWith(rest)).toBe(true);
-  const prefix = value.slice(0, value.length - rest.length);
-  expect(prefix).toContain(`"${askExcerpt(ask.prompt)}"`);
-  expect(prefix.endsWith(" ")).toBe(true);
-  expect(ta.selectionStart).toBe(prefix.length);
-  expect(ta.selectionEnd).toBe(prefix.length);
+  const sep = before === "" ? "" : "\n\n";
+  expect(value.startsWith(before + sep)).toBe(true);
+  const added = value.slice(before.length + sep.length);
+  expect(added.startsWith("\n")).toBe(false);
+  expect(added).toContain(`"${askExcerpt(ask.prompt)}"`);
+  expect(ta.selectionStart).toBe(value.length);
+  expect(ta.selectionEnd).toBe(value.length);
 }
 
-it("puts the prefix in front of the typed draft, focuses after it, and calls no ask route", async () => {
+it("appends the text after the typed draft, focuses at the end, and calls no ask route", async () => {
   const { view, latest } = mount("and the tag?");
   // The member was in the reply field, not the composer.
   const reply = view.container.querySelector<HTMLTextAreaElement>(
@@ -206,7 +208,7 @@ it("puts the prefix in front of the typed draft, focuses after it, and calls no 
   expect(document.activeElement === reply).toBe(true);
 
   click(aboutButton(view.container, "ask00001"));
-  expectPrefixed(view.container, REPLY_ASK, "and the tag?");
+  expectAppended(view.container, REPLY_ASK, "and the tag?");
   // The quote is the excerpt, not the whole question.
   expect(composer(view.container).value).not.toContain(REPLY_ASK.prompt);
   // The store holds the same draft, and the focus request is spent.
@@ -219,12 +221,12 @@ it("puts the prefix in front of the typed draft, focuses after it, and calls no 
   view.unmount();
 });
 
-it("sends the prefixed message as a normal chat message, and the ask stays open", async () => {
+it("sends the message with the ask text as a normal chat message, and the ask stays open", async () => {
   const { view, latest } = mount("");
   // The composer does not hold focus before the click.
   blurComposer(view.container);
   click(aboutButton(view.container, "ask00001"));
-  expectPrefixed(view.container, REPLY_ASK, "");
+  expectAppended(view.container, REPLY_ASK, "");
   const ta = composer(view.container);
   const typed = ta.value + "why tonight?";
   fireEvent.change(ta, { target: { value: typed } });
@@ -248,15 +250,14 @@ it("has the button on a secret request too, quoting its own question", async () 
   // The composer does not hold focus before the click.
   blurComposer(view.container);
   click(aboutButton(view.container, "ask00002"));
-  expectPrefixed(view.container, SECRET_ASK, "");
+  expectAppended(view.container, SECRET_ASK, "");
   expect(askCalls()).toEqual([]);
   expect(view.container.querySelector('[data-ask="ask00002"]')).not.toBeNull();
   view.unmount();
 });
 
 // Task 9fca01c0: the button is a button in the card's bottom row, after the
-// prompt's images and commands, not a link under the prompt. Simplify (task
-// 30915188) follows it, last: both keep the ask open.
+// prompt's images and commands, not a link under the prompt.
 const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING;
 
 // happy-dom drops a border or background whose colour is color-mix(), which
@@ -298,51 +299,47 @@ function withRawStyles(run: () => void) {
   }
 }
 
-it("follows file-as-task in the reply row, after the ask's files, with Simplify last, styled like the buttons beside it", () => {
-  withRawStyles(styledLikeFileTask);
+// Since task 1466ea8b the row holds the send button and Discuss in chat
+// only: Dismiss, filing as a task and Simplify are tags above the field.
+// Task 33891b5b puts "<send> and automate" between them.
+it("follows the send button in the reply row, after the ask's files, last, a bordered button of the send button's size", () => {
+  withRawStyles(styledLikeSend);
 });
 
-function styledLikeFileTask() {
+function styledLikeSend() {
   const { view } = mount("");
   const card = view.container.querySelector('[data-ask="ask00003"]')!;
   const image = card.querySelector("img");
   const command = card.querySelector("[data-ask-command]");
-  const fileTask = card.querySelector<HTMLButtonElement>(
-    "button[data-ask-file-task]",
-  )!;
+  const send = card.querySelector<HTMLButtonElement>("button[data-ask-send]")!;
   // The ask shows its files and the row exists.
   expect(image).not.toBeNull();
   expect(command).not.toBeNull();
-  expect(fileTask).not.toBeNull();
+  expect(send).not.toBeNull();
   const about = aboutButton(view.container, "ask00003");
   // Booleans, not toBe on two nodes: a red run would serialise both.
-  expect(about.parentElement === fileTask.parentElement).toBe(true);
-  expect(fileTask.nextElementSibling === about).toBe(true);
-  const simplify = card.querySelector<HTMLButtonElement>(
-    "button[data-ask-simplify]",
+  expect(about.parentElement === send.parentElement).toBe(true);
+  // The row (task 33891b5b): send, "<send> and automate", Discuss in chat.
+  const row = [...send.parentElement!.children].map((el) =>
+    el === send
+      ? "send"
+      : el === about
+        ? "about"
+        : el.hasAttribute("data-ask-automate-open")
+          ? "automate"
+          : el.tagName,
   );
-  expect(simplify).not.toBeNull();
-  expect(about.nextElementSibling === simplify).toBe(true);
-  expect(simplify!.nextElementSibling).toBeNull();
+  expect(row).toEqual(["send", "automate", "about"]);
   expect(image!.compareDocumentPosition(about) & FOLLOWS).toBe(FOLLOWS);
   expect(command!.compareDocumentPosition(about) & FOLLOWS).toBe(FOLLOWS);
-  // Drawn as its neighbour is: a bordered button, not a bare link.
-  expect(fileTask.style.border).not.toBe("");
-  for (const key of [
-    "border",
-    "borderRadius",
-    "background",
-    "padding",
-    "fontSize",
-    "color",
-  ] as const) {
-    expect(`${key}: ${about.style[key]}`).toBe(
-      `${key}: ${fileTask.style[key]}`,
-    );
-    expect(`${key}: ${simplify!.style[key]}`).toBe(
-      `${key}: ${fileTask.style[key]}`,
-    );
-  }
+  // A bordered button, not a bare link, the size of the send button.
+  expect(about.style.border).not.toBe("");
+  expect(about.style.border).not.toBe("none");
+  // Every button has a background (AGENTS.md UI rules).
+  expect(about.style.background).not.toBe("");
+  expect(about.style.background).not.toBe("none");
+  for (const key of ["borderRadius", "padding", "fontSize"] as const)
+    expect(`${key}: ${about.style[key]}`).toBe(`${key}: ${send.style[key]}`);
   view.unmount();
 }
 

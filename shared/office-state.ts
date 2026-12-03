@@ -104,6 +104,9 @@ export class OfficeState {
   private _recentCwds: string[] = [];
   // Server persistence commits here before the live board or event stream changes.
   beforeTaskChange?: (change: TaskChange) => void;
+  // The server checks a change of an agent's manager here, before the
+  // change; it throws to refuse (server/member-os-users.ts).
+  beforeManagerChange?: (from: string | null, to: string | null) => void;
 
   private onChangeHandlers = new Set<(event: OfficeEvent) => void>();
 
@@ -378,7 +381,6 @@ export class OfficeState {
       codexSandbox?: AgentInfo["codexSandbox"];
       autoHandoff?: boolean;
       autoHandoffTokens?: number;
-      limitResume?: boolean;
       // With a modelFamily change: the office moved the agent to this free
       // model (AgentInfo.officeFreeModel).
       officeFreeModel?: string;
@@ -458,13 +460,6 @@ export class OfficeState {
       else agent.autoHandoffTokens = changes.autoHandoffTokens;
       updated.autoHandoffTokens = changes.autoHandoffTokens;
     }
-    if (
-      typeof changes.limitResume === "boolean" &&
-      changes.limitResume !== (agent.limitResume ?? true)
-    ) {
-      agent.limitResume = changes.limitResume;
-      updated.limitResume = changes.limitResume;
-    }
 
     if (updated.modelFamily) {
       Object.assign(updated, clearGoneModel(agent));
@@ -481,6 +476,12 @@ export class OfficeState {
   updateAgent(agentId: string, changes: Partial<AgentInfo>): OfficeEvent[] {
     const agent = this.agents.get(agentId);
     if (!agent) return [];
+    if (
+      changes.userId !== undefined &&
+      changes.userId !== agent.userId &&
+      this.beforeManagerChange
+    )
+      this.beforeManagerChange(agent.userId, changes.userId);
     const modelChanged =
       (changes.modelFamily !== undefined &&
         changes.modelFamily !== agent.modelFamily) ||
@@ -539,8 +540,14 @@ export class OfficeState {
   // `skin` absent (or null) creates the room in the office look, which is what
   // every room created before skins existed carries - the field stays off the
   // record rather than being written as "office".
-  createRoom(name?: string, skin?: RoomSkin | null): OfficeEvent[] {
-    const existingIds = this._rooms.map((r) => r.id);
+  // `reservedIds`: ids no new room may take, besides the live rooms' (the
+  // server passes the ids of closed rooms' chats).
+  createRoom(
+    name?: string,
+    skin?: RoomSkin | null,
+    reservedIds: readonly string[] = [],
+  ): OfficeEvent[] {
+    const existingIds = [...this._rooms.map((r) => r.id), ...reservedIds];
     const displayName = (name || `Room ${this.ordinaryRooms.length + 1}`)
       .trim()
       .slice(0, 40);

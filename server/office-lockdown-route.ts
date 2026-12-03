@@ -20,7 +20,11 @@ import type { AuditActor } from "../shared/audit.ts";
 import { writeStateMarker } from "./lockdown.ts";
 import { lockOfficeNow } from "./office-lock-gate.ts";
 import { endLeftovers, readProcesses } from "./office-leftovers.ts";
-import { getStopFinalStep, setStopFinalStep } from "./server-stop.ts";
+import {
+  getStopFinalStep,
+  restartOfficeProcess,
+  setStopFinalStep,
+} from "./server-stop.ts";
 
 /** The longest reason the route takes, after trimming. */
 export const LOCKDOWN_REASON_MAX = 500;
@@ -32,6 +36,9 @@ export interface OfficeLockdownDeps {
   stateRoot: string;
   /** Closes every open WebSocket of the office listener. */
   closeSockets(): void;
+  /** Slice 4 of the office move: stops a live pull in flight and deletes
+   *  the move scratch (a lock wins over a move). */
+  endMovePull?(): void;
   /** Writes the audit row. */
   audit(input: { actor: AuditActor; reason: string }): void;
   /** Stops the process after the response is sent. Production:
@@ -78,6 +85,11 @@ export function lockOfficeFromRoute(
     deps.closeSockets();
   } catch (err) {
     console.error("[lockdown] could not close every socket:", err);
+  }
+  try {
+    deps.endMovePull?.();
+  } catch (err) {
+    console.error("[lockdown] could not end the office move's pull:", err);
   }
   try {
     deps.audit({ actor: input.actor, reason });
@@ -130,19 +142,24 @@ export function requestStopForLock(applyEffects: () => void): void {
   setStopFinalStep(
     lockStopStep({
       previous: getStopFinalStep(),
-      endLeftovers: async () =>
-        (
-          await endLeftovers({
-            officePid: process.pid,
-            uids: [process.getuid?.() ?? -1],
-            selfPid: process.pid,
-            processes: readProcesses,
-            kill: (pid, signal) => process.kill(pid, signal),
-            sleep: (ms) => Bun.sleep(ms),
-          })
-        ).length,
+      endLeftovers: endOfficeLeftovers,
       applyLockEffects: applyEffects,
     }),
   );
-  process.kill(process.pid, "SIGTERM");
+  restartOfficeProcess();
+}
+
+/** Ends this office's leftover processes (server/office-leftovers.ts);
+ *  resolves to how many it ended. The lock's and the move's stop step. */
+export async function endOfficeLeftovers(): Promise<number> {
+  return (
+    await endLeftovers({
+      officePid: process.pid,
+      uids: [process.getuid?.() ?? -1],
+      selfPid: process.pid,
+      processes: readProcesses,
+      kill: (pid, signal) => process.kill(pid, signal),
+      sleep: (ms) => Bun.sleep(ms),
+    })
+  ).length;
 }

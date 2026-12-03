@@ -2,6 +2,7 @@
 // (restoreOrReviveAgent), the boot restore of every agent (restoreAgents) and
 // the OpenCode profile key moves that run before it. Moved out of
 // createAgentManager (server/agent-manager.ts), which wires it.
+import { memberFolderHost } from "./agent-folder.ts";
 import { newFlushState } from "./queue-flush.ts";
 import type { AgentAccess, AgentAccessGrant } from "../shared/agent-access.ts";
 import { versionOf } from "../shared/blob-version.ts";
@@ -14,17 +15,19 @@ import {
   type LogText,
 } from "../shared/i18n/log-message.ts";
 import type { OfficeState } from "../shared/office-state.ts";
-import type {
-  AgentBackendType,
-  AgentInfo,
-  Attachment,
-  LogEntry,
+import {
+  familyDisplayLabel,
+  type AgentBackendType,
+  type AgentInfo,
+  type Attachment,
+  type LogEntry,
 } from "../shared/types.ts";
+import { providerDisplayName } from "./agent-auth.ts";
 import type { CeilingAgent, CeilingClamp } from "./member-ceiling.ts";
 import { rmSync } from "fs";
 import { claudeConfigDirOf } from "./provider-skill-links.ts";
 import { join } from "path";
-import { getAgentHost } from "./agent-host.ts";
+import { officeAgentHost } from "./agent-host.ts";
 import { managerOf } from "./agent-system-prompt.ts";
 import type { ManagerDeps } from "./agent-manager.ts";
 import type { createAgentSkills } from "./agent-skills.ts";
@@ -34,7 +37,10 @@ import { openCodeProfilePaths } from "./backends/opencode/profile-paths.ts";
 import { moveOpenCodeSession } from "./backends/opencode/session-transfer.ts";
 import { openCodeSupervisorForEnvironment } from "./backends/opencode/supervisor.ts";
 import type { BackendSession, StoredSessionState } from "./backends/types.ts";
-import { resolveClaudeSessionRoot } from "./claude-session-root.ts";
+import {
+  claudeSessionRootIsPinnable,
+  resolveClaudeSessionRoot,
+} from "./claude-session-root.ts";
 import { autocompleteCommands } from "./commands.ts";
 import { STATE_ROOT } from "./config.ts";
 import {
@@ -65,6 +71,7 @@ import {
   ensureSessionClaudeConfigDir,
   getSessionClaudeConfigDir,
   loadLogWithAncestors,
+  loadPreSessionLog,
   prepareLogEntry,
   saveMessageQueues,
   type PersistedAgent,
@@ -80,7 +87,6 @@ import {
   deduplicateSkills,
   discoverBundledSkills,
   discoverPluginSkills,
-  discoverProjectSkills,
   discoverSyncedSkills,
   discoverUserSkills,
   type UserSkillRoot,
@@ -113,6 +119,9 @@ export interface AgentRestoreDeps {
   ) => BackendSession;
   sessionManagerDeps: SessionManagerDeps<ManagedAgent>;
   logCache: Map<string, LogEntry[]>;
+  // Writes a chat line to disk where addLogEntry would (the session's
+  // transcript, or the pre-session file with no session id), with no emit.
+  writeChatLine: (agentId: string, entry: LogEntry) => void;
   taskStore: ReturnType<typeof createTaskStore>;
   initialLoadedAgents: Room[];
   resolveAgentUserId: (p: PersistedAgent) => string | null;
@@ -145,6 +154,8 @@ export interface AgentRestoreDeps {
   buildOpenCodeLaunchEnvironmentForUserId: AgentSkills["buildOpenCodeLaunchEnvironmentForUserId"];
   openCodeEnvironmentRevisionForUserId: AgentSkills["openCodeEnvironmentRevisionForUserId"];
   openCodeSkillPathsForUserId: AgentSkills["openCodeSkillPathsForUserId"];
+  projectSkillsFor: AgentSkills["projectSkillsFor"];
+  refreshMemberSkills: AgentSkills["refreshMemberSkills"];
   accessFields: (src: { access?: AgentAccess }) => { access?: AgentAccess };
   accessGrantOf: (src: {
     access?: AgentAccess;
@@ -172,6 +183,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     createSession,
     sessionManagerDeps,
     logCache,
+    writeChatLine,
     taskStore,
     initialLoadedAgents,
     resolveAgentUserId,
@@ -293,9 +305,10 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
             getSessionClaudeConfigDir(p.id, p.lastSessionId),
             userId,
           );
-          ensureSessionClaudeConfigDir(p.id, p.lastSessionId, root);
+          if (claudeSessionRootIsPinnable(userId))
+            ensureSessionClaudeConfigDir(p.id, p.lastSessionId, root);
           restoreEnv = {
-            ...(restoreEnv ?? getAgentHost().baseEnv()),
+            ...(restoreEnv ?? officeAgentHost().baseEnv()),
             CLAUDE_CONFIG_DIR: root,
           };
         }
@@ -382,7 +395,6 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       ...spawnTreeFields(p),
       ...(p.autoHandoff === false ? { autoHandoff: false } : {}),
       ...persistedAutoHandoffTokens(p.autoHandoffTokens),
-      ...(p.limitResume === false ? { limitResume: false } : {}),
       queue: [],
       sessionSwapping: false,
       turnMemberIds: [],
@@ -420,23 +432,27 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       info,
       sessionManager,
       slashCommands: autocompleteCommands(info.agentType),
-      skills: deduplicateSkills([
-        ...discoverUserSkills(discoverySkillRoots),
-        ...discoverProjectSkills(p.cwd, info.agentType),
-        // Only Claude loads plugin skills.
-        ...(info.agentType === "claude"
-          ? discoverPluginSkills(claudeConfigDirOf(discoveryEnv), p.cwd)
-          : []),
-        ...discoverBundledSkills(),
-        // Account-synced skills are Claude's too.
-        ...(info.agentType === "claude"
-          ? discoverSyncedSkills(
-              claudeConfigDirOf(discoveryEnv),
-              null,
-              new Set(),
-            )
-          : []),
-      ]),
+      // An isolated member's agent: the bundled skills until their runner
+      // lists the rest (refreshMemberSkills below).
+      skills: memberFolderHost(info.userId)
+        ? discoverBundledSkills()
+        : deduplicateSkills([
+            ...discoverUserSkills(discoverySkillRoots),
+            ...deps.projectSkillsFor(info),
+            // Only Claude loads plugin skills.
+            ...(info.agentType === "claude"
+              ? discoverPluginSkills(claudeConfigDirOf(discoveryEnv), p.cwd)
+              : []),
+            ...discoverBundledSkills(),
+            // Account-synced skills are Claude's too.
+            ...(info.agentType === "claude"
+              ? discoverSyncedSkills(
+                  claudeConfigDirOf(discoveryEnv),
+                  null,
+                  new Set(),
+                )
+              : []),
+          ]),
       sdkReportedCommands: [],
       reportedPlugins: null,
       reportedSkills: null,
@@ -462,10 +478,13 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       stopNotice: null,
       settingsNotice: null,
       autoHandoffPhase: null,
-      autoHandoffSpent: false,
+      autoHandoffPaused: false,
+      autoHandoffFailures: 0,
+      autoHandoffWait: 0,
       autoHandoffCapture: null,
       autoHandoffOpened: false,
       autoHandoffNotice: null,
+      settingHandoffSource: null,
       turnFlags: freshTurnFlags(),
       limitResumeAt: null,
       ...(p.heardFrom?.length ? { heardFrom: new Set(p.heardFrom) } : {}),
@@ -490,6 +509,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       lastWrittenEntryId: null,
       messageQueue: [],
       autoResumeInProgress: false,
+      failedTurnRecoveryUsed: false,
       flush: newFlushState(),
       freeModelResend: null,
       freeModelRetryTurn: false,
@@ -518,6 +538,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
         managed.unsavedDelivery = { ...persisted.unsaved, session: null };
     }
     agents.set(p.id, managed);
+    deps.refreshMemberSkills(p.id);
     // Mint (or rotate, on revive) the agent's bearer token before any
     // createSession/resumeSession below reads it via buildSessionEnv. Boot
     // restore and revive both funnel here, so "rotated on revive" is automatic;
@@ -528,24 +549,44 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     // while the server was down.
     deps.refreshSignIn(managed);
 
-    if (resumeSessionId) {
-      const history = loadLogWithAncestors(p.id, resumeSessionId);
-      if (history.length > 0) {
-        logCache.set(p.id, [...history]);
-      }
-    }
+    // With no session to resume, the chat is the pre-session lines (written
+    // while the agent had no session id); its first session takes them.
+    const history = resumeSessionId
+      ? loadLogWithAncestors(p.id, resumeSessionId)
+      : loadPreSessionLog(p.id);
+    if (history.length > 0) logCache.set(p.id, [...history]);
 
     // Messages accepted by a process the restart ended, in a turn the
     // engine never saved, go back to the head of the queue: those of the
     // dropped session, and those of a process that never reported a session
     // id. The boot replay below delivers them. A dropped session's chat is
-    // not loaded, and a record with no id has no chat on disk, so their
-    // delivery writes the entries.
+    // not loaded, so their delivery writes the entries. A record with no id
+    // has its lines in the pre-session file, loaded above: those are not
+    // written again.
     const dropped = p.lastSessionId && droppedState ? p.lastSessionId : null;
-    const resent = requeueUnsavedDelivery(p.id, managed, dropped, false);
+    const resent = requeueUnsavedDelivery(
+      p.id,
+      managed,
+      dropped,
+      dropped === null && !resumeSessionId && history.length > 0,
+    );
     if (dropped && droppedState)
       noteUnresumableSession(p.id, agentType, dropped, droppedState, resent);
     else if (resent > 0) noteUnsavedResent(p.id, resent);
+
+    // A Claude or Codex agent stored with no model came back on its engine's
+    // default (resolveAgentEngineSettings): say so once, after the chat
+    // above. The stored record takes the model at the next save. An OpenCode
+    // agent fills its default at its first wake (fillUnsetModel).
+    if (!p.modelFamily && agentType !== "opencode")
+      addLogEntry(
+        p.id,
+        "system",
+        msg("systemEntries.unsetModelFilled", {
+          model: familyDisplayLabel(modelFamily, info.claudeFamilyModels),
+          engine: providerDisplayName(agentType),
+        }),
+      );
 
     // Lazy restore: stop here. The agent is on its desk (addExistingAgent above),
     // state="idle", dormant=true, sessionId set, transcript loaded into logCache,
@@ -649,6 +690,9 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       const cached = logCache.get(p.id) ?? [];
       cached.push(entry);
       logCache.set(p.id, cached);
+      // On disk too: a failed revive drops the chat, and the logs API then
+      // still says why.
+      writeChatLine(p.id, entry);
     }
 
     // Marker write: only after resume actually happened (fresh fallback

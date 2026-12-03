@@ -13,6 +13,12 @@ import { diffWordsWithSpace } from "diff";
 // (`![](a.png "t")`), any other text on the line, an empty name, or a line in
 // a ```diff block keeps the line as text. Consecutive reference lines make one
 // files segment; a blank line between them makes two.
+//
+// A quote is a draft to copy (task 9ed41b65): a run of lines that start with
+// ">" after at most 3 spaces. Each line loses the ">" and one blank after it,
+// and the blank lines at the run's edges go. A line with no mark ends the run,
+// a run with no text stays text, and a closed ``` fence keeps its quote lines
+// as text.
 
 export type DiffWord = { text: string; changed: boolean };
 
@@ -27,7 +33,9 @@ export type PromptSegment =
   | { kind: "text"; text: string }
   | { kind: "diff"; lines: DiffLine[] }
   // A run of reference lines: the file names, in order.
-  | { kind: "files"; names: string[] };
+  | { kind: "files"; names: string[] }
+  // A run of quote lines, without their ">" marks: a draft to copy.
+  | { kind: "quote"; text: string };
 
 // Above this many characters in a pair, the lines show without word marks:
 // the word diff is quadratic, and two different 500-character lines already
@@ -36,6 +44,8 @@ export const WORD_DIFF_MAX_CHARS = 1000;
 
 const OPEN = /^```diff[ \t]*$/;
 const CLOSE = /^```[ \t]*$/;
+const FENCE = /^```/;
+const QUOTE = /^ {0,3}>[ \t]?/;
 
 export function splitAskPrompt(prompt: string): PromptSegment[] {
   // Each line keeps its line break, so text outside a block is the source
@@ -50,6 +60,8 @@ export function splitAskPrompt(prompt: string): PromptSegment[] {
     if (t !== "") segments.push({ kind: "text", text: t });
     text = "";
   };
+  // The last line of the closed fence that holds line i, or -1.
+  let fenceEnd = -1;
   let i = 0;
   while (i < lines.length) {
     if (OPEN.test(bare(lines[i]))) {
@@ -65,6 +77,30 @@ export function splitAskPrompt(prompt: string): PromptSegment[] {
         i = close + 1;
         continue;
       }
+    }
+    if (i > fenceEnd && FENCE.test(bare(lines[i]))) {
+      let close = i + 1;
+      while (close < lines.length && !CLOSE.test(bare(lines[close]))) close++;
+      if (close < lines.length) fenceEnd = close;
+    }
+    if (i > fenceEnd && QUOTE.test(bare(lines[i]))) {
+      let end = i;
+      while (end < lines.length && QUOTE.test(bare(lines[end]))) end++;
+      const draft = lines
+        .slice(i, end)
+        .map((line) => bare(line).replace(QUOTE, ""));
+      while (draft.length > 0 && draft[0].trim() === "") draft.shift();
+      while (draft.length > 0 && draft[draft.length - 1].trim() === "")
+        draft.pop();
+      if (draft.length > 0) {
+        flushText();
+        segments.push({ kind: "quote", text: draft.join("\n") });
+        i = end;
+        continue;
+      }
+      // A run with no text stays text.
+      for (; i < end; i++) text += lines[i];
+      continue;
     }
     const names = referenceNames(bare(lines[i]));
     if (names) {

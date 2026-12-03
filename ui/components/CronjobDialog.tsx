@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { DialogSelect } from "./ChevronSelect.tsx";
 import { useAppState } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import type {
@@ -32,6 +33,7 @@ import {
 import { shortenCwd } from "../cwd-display.ts";
 import { noTranslate } from "../no-translate.ts";
 import { AgentOptions } from "./AgentOptions.tsx";
+import { EngineTiles } from "./EngineTiles.tsx";
 import {
   defaultBackendModel,
   fetchBackendModels,
@@ -49,6 +51,7 @@ import { useI18n } from "../i18n.tsx";
 import { effortLabel } from "../effort-label.ts";
 import type { MessageKey } from "../../shared/i18n/translate.ts";
 import { roomFilterOptions } from "../room-filter.ts";
+import { PHONE_TOP } from "../safe-area.ts";
 
 // The weekday select. The day is an id, its name is a catalog key: no hand-built
 // weekday table survives here (ruling 12 keeps date words out of the code, and
@@ -67,6 +70,7 @@ const WEEKDAYS: {
 ];
 
 type ScheduleType = Schedule["type"];
+type TargetKind = "session" | "agent" | "command";
 
 export interface CronjobFormSnapshot {
   name: string;
@@ -76,9 +80,12 @@ export interface CronjobFormSnapshot {
   weekday: number;
   dayStr: string;
   intervalStr: string;
-  // "session": each fire runs a fresh session; "agent": it messages agentId.
-  targetKind: "session" | "agent";
+  // "session": each fire runs a fresh session; "agent": it messages agentId;
+  // "command": it runs command and messages agentId when that is loud.
+  targetKind: TargetKind;
   targetAgentId: string;
+  // Absent: no command.
+  command?: string;
   prompt: string;
   cwd: string;
   agentType: AgentBackendType;
@@ -105,6 +112,7 @@ export function cronjobFormDirty(
     current.intervalStr !== baseline.intervalStr ||
     current.targetKind !== baseline.targetKind ||
     current.targetAgentId !== baseline.targetAgentId ||
+    (current.command ?? "").trim() !== (baseline.command ?? "").trim() ||
     current.prompt.trim() !== baseline.prompt.trim() ||
     current.cwd.trim() !== baseline.cwd.trim() ||
     current.agentType !== baseline.agentType ||
@@ -184,13 +192,20 @@ export function CronjobDialog({
 
   // Where each fire goes. Only a changed target is sent, so an edit of a job
   // whose agent is gone does not send it again.
-  const [targetKind, setTargetKind] = useState<"session" | "agent">(
-    cronjob?.target ? "agent" : "session",
+  const [targetKind, setTargetKind] = useState<TargetKind>(
+    cronjob?.target
+      ? cronjob.command !== undefined
+        ? "command"
+        : "agent"
+      : "session",
   );
   const [targetAgentId, setTargetAgentId] = useState(
     cronjob?.target?.agentId ?? "",
   );
-  const isAgentTarget = targetKind === "agent";
+  const [command, setCommand] = useState(cronjob?.command ?? "");
+  // A command job messages its agent too: both pick an agent.
+  const isAgentTarget = targetKind !== "session";
+  const isCommand = targetKind === "command";
   // A target the viewer cannot pick (gone, or out of reach) stays selected,
   // shown as unavailable, until the member picks another.
   const agentGone =
@@ -216,6 +231,7 @@ export function CronjobDialog({
   const engineUnavailable = unavailableEngines[agentType] !== undefined;
   const engineChoiceBlocked =
     engineUnavailable && agentType !== cronjob?.agentType;
+  const engineLabelId = useId();
 
   const [modelFamily, setModelFamily] = useState<string>(
     cronjob?.modelFamily ?? MODEL_FAMILIES[0].family,
@@ -246,6 +262,7 @@ export function CronjobDialog({
     intervalStr,
     targetKind,
     targetAgentId,
+    command,
     prompt,
     cwd,
     agentType,
@@ -317,7 +334,7 @@ export function CronjobDialog({
   }
 
   // Fetch the auth-appropriate Codex model list. Fires when the dialog opens
-  // on a Codex cronjob, or when the user flips the Engine select to Codex.
+  // on a Codex cronjob, or when the user picks the Codex engine tile.
   // POST backends.listModels: a DOMAIN failure (auth/transport in the executor's
   // model probe) comes back as a 200 carrying { models: [], authError, error },
   // NOT a thrown ApiError - so read r.error in .then(); only a real HTTP/network
@@ -478,7 +495,12 @@ export function CronjobDialog({
   }
 
   function handleSave() {
-    if (!prompt.trim()) {
+    if (isCommand && !command.trim()) {
+      setError(t("dialogs.schedule.commandEmpty"));
+      return;
+    }
+    // A command job's prompt is optional: it heads the message.
+    if (!isCommand && !prompt.trim()) {
       setError(t("dialogs.schedule.promptEmpty"));
       return;
     }
@@ -502,6 +524,8 @@ export function CronjobDialog({
       const targetChanged =
         (cronjob.target?.agentId ?? "") !==
         (isAgentTarget ? targetAgentId : "");
+      const commandChanged =
+        (cronjob.command ?? "") !== (isCommand ? command : "");
       const body: CronUpdateReq = {
         name: name.trim() || cronjob.name,
         schedule: buildSchedule(),
@@ -513,9 +537,10 @@ export function CronjobDialog({
                 : null,
             }
           : {}),
+        ...(commandChanged ? { command: isCommand ? command : null } : {}),
         // A job that messages an agent runs no session: its session fields
-        // are not shown, so they are not sent.
-        ...(isAgentTarget ? {} : sessionFields()),
+        // are not shown, so they are not sent. A command job sends its folder.
+        ...(isCommand ? { cwd } : isAgentTarget ? {} : sessionFields()),
         enabled,
         // Only a changed room is sent: moving the job is the maker's or an
         // office owner's explicit choice.
@@ -535,6 +560,7 @@ export function CronjobDialog({
         ...(isAgentTarget
           ? { target: { kind: "agent", agentId: targetAgentId } }
           : sessionFields()),
+        ...(isCommand ? { command, cwd } : {}),
         roomId,
       };
       req = apiFetch("POST", "/api/cronjobs", body);
@@ -605,7 +631,7 @@ export function CronjobDialog({
             overscrollBehavior: "contain",
             flex: 1,
             padding: isMobile
-              ? "max(24px, env(safe-area-inset-top)) 20px 0"
+              ? `max(24px, ${PHONE_TOP}) 20px 0`
               : "24px 28px 0",
           }}
         >
@@ -646,11 +672,11 @@ export function CronjobDialog({
           <label style={{ ...labelStyle, marginTop: 14 }}>
             {t("dialogs.schedule.room")}
           </label>
-          <select
+          <DialogSelect
             data-cronjob-room=""
             value={roomId}
             onChange={(e) => setRoomId(e.target.value)}
-            style={{ ...inputStyle, appearance: "none", cursor: "pointer" }}
+            style={{ ...inputStyle, cursor: "pointer" }}
           >
             <option value="">{t("roomFilter.none")}</option>
             {roomOptions.map((room) => (
@@ -658,7 +684,7 @@ export function CronjobDialog({
                 {room.name}
               </option>
             ))}
-          </select>
+          </DialogSelect>
           <p
             style={{
               fontSize: 10,
@@ -672,12 +698,11 @@ export function CronjobDialog({
           <label style={{ ...labelStyle, marginTop: 14 }}>
             {t("common.schedule")}
           </label>
-          <select
+          <DialogSelect
             value={scheduleType}
             onChange={(e) => setScheduleType(e.target.value as ScheduleType)}
             style={{
               ...inputStyle,
-              appearance: "none",
               cursor: "pointer",
               marginBottom: 6,
             }}
@@ -687,9 +712,9 @@ export function CronjobDialog({
             <option value="monthly">{t("dialogs.schedule.monthly")}</option>
             <option value="interval">{t("dialogs.schedule.interval")}</option>
             <option value="none">{t("dialogs.schedule.none")}</option>
-          </select>
+          </DialogSelect>
           {scheduleType === "weekly" && (
-            <select
+            <DialogSelect
               value={weekday}
               onChange={(e) =>
                 setWeekday(
@@ -698,7 +723,6 @@ export function CronjobDialog({
               }
               style={{
                 ...inputStyle,
-                appearance: "none",
                 cursor: "pointer",
                 marginBottom: 6,
               }}
@@ -708,7 +732,7 @@ export function CronjobDialog({
                   {t(d.key)}
                 </option>
               ))}
-            </select>
+            </DialogSelect>
           )}
           {scheduleType === "monthly" && (
             <div style={{ marginBottom: 6 }}>
@@ -837,7 +861,7 @@ export function CronjobDialog({
             {t("dialogs.schedule.target")}
           </label>
           <div style={{ display: "flex", gap: 14, marginBottom: 6 }}>
-            {(["session", "agent"] as const).map((kind) => (
+            {(["session", "agent", "command"] as const).map((kind) => (
               <label
                 key={kind}
                 style={{
@@ -856,16 +880,18 @@ export function CronjobDialog({
                 />
                 {kind === "agent"
                   ? t("dialogs.schedule.targetAgent")
-                  : t("dialogs.schedule.targetSession")}
+                  : kind === "command"
+                    ? t("dialogs.schedule.targetCommand")
+                    : t("dialogs.schedule.targetSession")}
               </label>
             ))}
           </div>
           {isAgentTarget && (
             <>
-              <select
+              <DialogSelect
                 value={targetAgentId}
                 onChange={(e) => setTargetAgentId(e.target.value)}
-                style={{ ...inputStyle, appearance: "none", cursor: "pointer" }}
+                style={{ ...inputStyle, cursor: "pointer" }}
                 data-field="agentId"
               >
                 <option value="">{t("webhooks.dialog.pickAgent")}</option>
@@ -875,12 +901,44 @@ export function CronjobDialog({
                   </option>
                 )}
                 <AgentOptions agents={agents} rooms={rooms} />
-              </select>
+              </DialogSelect>
+            </>
+          )}
+
+          {isCommand && (
+            <>
+              <label style={{ ...labelStyle, marginTop: 14 }}>
+                {t("dialogs.schedule.command")}
+              </label>
+              <textarea
+                {...noTranslate()}
+                value={command}
+                onChange={(e) => setCommand(e.target.value)}
+                rows={3}
+                spellCheck={false}
+                style={{
+                  ...inputStyle,
+                  resize: "vertical",
+                  fontFamily: "var(--font-mono)",
+                }}
+                data-field="command"
+              />
+              <p
+                style={{
+                  fontSize: 10,
+                  color: "var(--text-ghost)",
+                  margin: "6px 0 0",
+                }}
+              >
+                {t("dialogs.schedule.commandHint")}
+              </p>
             </>
           )}
 
           <label style={{ ...labelStyle, marginTop: 14 }}>
-            {t("dialogs.schedule.prompt")}
+            {isCommand
+              ? t("dialogs.schedule.commandPrompt")
+              : t("dialogs.schedule.prompt")}
           </label>
           <ExpandableTextarea
             value={prompt}
@@ -891,7 +949,7 @@ export function CronjobDialog({
             style={{ ...inputStyle, resize: "vertical" }}
           />
 
-          {!isAgentTarget && (
+          {(!isAgentTarget || isCommand) && (
             <>
               <label style={{ ...labelStyle, marginTop: 14 }}>
                 {t("common.field.workingDirectory")}
@@ -901,6 +959,7 @@ export function CronjobDialog({
                 value={cwd}
                 onChange={(e) => setCwd(e.target.value)}
                 style={inputStyle}
+                data-field="cwd"
               />
               {recentCwdsFiltered.length > 0 && (
                 <div
@@ -923,31 +982,29 @@ export function CronjobDialog({
                   ))}
                 </div>
               )}
+            </>
+          )}
 
-              <label style={{ ...labelStyle, marginTop: 14 }}>
+          {!isAgentTarget && (
+            <>
+              <label
+                id={engineLabelId}
+                style={{ ...labelStyle, marginTop: 14 }}
+              >
                 {t("common.field.engine")}
               </label>
-              <select
+              <EngineTiles
+                labelId={engineLabelId}
                 value={agentType}
-                onChange={(e) =>
-                  handleEngineChange(e.target.value as AgentBackendType)
+                onChange={handleEngineChange}
+                unavailable={(engine) =>
+                  unavailableEngines[engine] !== undefined
                 }
-                style={{ ...inputStyle, appearance: "none", cursor: "pointer" }}
-              >
-                <option value="claude">Claude</option>
-                <option value="codex">Codex</option>
-                <option
-                  value="opencode"
-                  disabled={
-                    unavailableEngines.opencode !== undefined &&
-                    cronjob?.agentType !== "opencode"
-                  }
-                >
-                  {unavailableEngines.opencode !== undefined
-                    ? `OpenCode (${t("dialogs.agent.engineNeedsLinux")})`
-                    : "OpenCode"}
-                </option>
-              </select>
+                isDisabled={(engine) =>
+                  unavailableEngines[engine] !== undefined &&
+                  engine !== cronjob?.agentType
+                }
+              />
 
               <label style={{ ...labelStyle, marginTop: 14 }}>
                 {t("common.field.model")}
@@ -977,7 +1034,7 @@ export function CronjobDialog({
                   !renderedModelIds.includes(modelFamily);
                 return (
                   <>
-                    <select
+                    <DialogSelect
                       {...noTranslate()}
                       value={modelFamily}
                       onChange={(e) => {
@@ -1021,7 +1078,6 @@ export function CronjobDialog({
                       }}
                       style={{
                         ...inputStyle,
-                        appearance: "none",
                         cursor: modelSelectCursor(
                           usesBackendModels,
                           modelsLoading,
@@ -1057,7 +1113,7 @@ export function CronjobDialog({
                           </option>
                         ))
                       )}
-                    </select>
+                    </DialogSelect>
                     {/* Only claim the login lacks the model once the check has
                     settled - while the list loads, the fallback list is wrong
                     for backend-model logins and the message flashes. */}
@@ -1142,12 +1198,11 @@ export function CronjobDialog({
                   <label style={{ ...labelStyle, marginTop: 14 }}>
                     {t("common.field.effort")}
                   </label>
-                  <select
+                  <DialogSelect
                     value={effort}
                     onChange={(e) => setEffort(e.target.value as EffortLevel)}
                     style={{
                       ...inputStyle,
-                      appearance: "none",
                       cursor: "pointer",
                     }}
                   >
@@ -1156,7 +1211,7 @@ export function CronjobDialog({
                         {effortLabel(i18n, opt.level)}
                       </option>
                     ))}
-                  </select>
+                  </DialogSelect>
                 </>
               )}
 
@@ -1165,12 +1220,12 @@ export function CronjobDialog({
                   ? t("common.field.approvalPolicy")
                   : t("common.field.permissionMode")}
               </label>
-              <select
+              <DialogSelect
                 value={permissionMode}
                 onChange={(e) =>
                   setPermissionMode(e.target.value as CronjobPermissionMode)
                 }
-                style={{ ...inputStyle, appearance: "none", cursor: "pointer" }}
+                style={{ ...inputStyle, cursor: "pointer" }}
               >
                 {isCodex ? (
                   <option value="never">
@@ -1185,7 +1240,7 @@ export function CronjobDialog({
                     {t("common.permission.claudeBypass")}
                   </option>
                 )}
-              </select>
+              </DialogSelect>
               <p
                 style={{
                   fontSize: 10,
@@ -1203,14 +1258,13 @@ export function CronjobDialog({
                   <label style={{ ...labelStyle, marginTop: 14 }}>
                     {t("common.field.sandbox")}
                   </label>
-                  <select
+                  <DialogSelect
                     value={codexSandbox}
                     onChange={(e) =>
                       setCodexSandbox(e.target.value as CodexSandboxMode)
                     }
                     style={{
                       ...inputStyle,
-                      appearance: "none",
                       cursor: "pointer",
                     }}
                   >
@@ -1223,7 +1277,7 @@ export function CronjobDialog({
                     <option value="danger-full-access">
                       {t("common.sandbox.dangerFullAccess")}
                     </option>
-                  </select>
+                  </DialogSelect>
                 </>
               )}
             </>

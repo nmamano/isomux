@@ -1,4 +1,25 @@
-import { readWidgetMetadata } from "./app-widget-metadata.ts";
+import {
+  createWidgetMetadataCache,
+  type WidgetMetadata,
+} from "./app-widget-metadata.ts";
+import { setMemberAppMoveDeps } from "./member-app-move.ts";
+import type { AppSupervisorRouterDeps } from "./app-supervisor-router.ts";
+import {
+  connectMemberHosts,
+  hostFor,
+  onMemberConnected,
+  memberHostConnected,
+  memberRunnerSocketPath,
+  memberShareOf,
+  setMemberSecretHooks,
+  writeMemberCaBundles,
+} from "./member-hosts.ts";
+import {
+  removeMemberShareFiles,
+  setAgentManagerResolver,
+  setAgentShareResolver,
+  setMemberShareLister,
+} from "./member-share-files.ts";
 import { appWidgetHandlers } from "./routes/handlers/app-widget.ts";
 import {
   appFilesRevision,
@@ -35,11 +56,20 @@ import { type GithubSync } from "./github-sync.ts";
 import { githubSyncHandlers } from "./routes/handlers/github-sync.ts";
 import { formatIssueData } from "../shared/github-issue.ts";
 import { officeAuditStore, recordAudit } from "./audit-store.ts";
-import { notePromptContent } from "./audit-context.ts";
-import { type ExtensionWsData } from "./browser-extension-service";
-import { browserExtensionHandlers } from "./routes/handlers/browser-extension";
-import { english } from "./i18n.ts";
+import { noteAuditTarget, notePromptContent } from "./audit-context.ts";
 import {
+  managerMoveNote,
+  moveAgentApps,
+  type AppOwnerMove,
+} from "./app-owner-move.ts";
+import { type ExtensionWsData } from "./browser-extension-service";
+import { type ComputerWsData } from "./computer-service";
+import { computerHandlers } from "./routes/handlers/computer";
+import { companionBuilder } from "./companion-build";
+import { browserExtensionHandlers } from "./routes/handlers/browser-extension";
+import { english, translatorForUserId } from "./i18n.ts";
+import {
+  joinLogText,
   msg,
   renderLogText,
   type LogMessage,
@@ -72,10 +102,14 @@ import type { EnqueueResult } from "./internal-types.ts";
 import { runPreUseridBackupIfNeeded } from "./migrations.ts";
 import { setProcessName } from "./process-name.ts";
 import { armStopReap } from "./stop-reap.ts";
-import { runAtServerStop } from "./server-stop.ts";
+import { restartOfficeProcess, runAtServerStop } from "./server-stop.ts";
 import { normalizeBunRunPath } from "./bun-run-path.ts";
 import { startAgentOomStamping } from "./oom-stamp.ts";
-import { prepareCodexSafetyHookArtifact } from "./backends/codex/safety-hook-install.ts";
+import {
+  codexHookArtifact,
+  prepareCodexSafetyHookArtifact,
+} from "./backends/codex/safety-hook-install.ts";
+import { setMemberRuntimeCodexHook } from "./member-runtime.ts";
 import { engineRunsAccessHere } from "./backends/access-here.ts";
 import { type AgentManager } from "./agent-manager.ts";
 import { getBackend } from "./backends/index.ts";
@@ -91,6 +125,8 @@ import {
   loadRecordTerminals,
   saveRecordTerminals,
   loadClaudeIsomuxLabel,
+  loadLimitResume,
+  saveLimitResume,
   saveClaudeIsomuxLabel,
   loadProcessIsolation,
   saveProcessIsolation,
@@ -110,7 +146,11 @@ import {
   saveLogRetentionSettings,
   writeLogRetentionState,
 } from "./storage-retention.ts";
-import type { LogRetentionWire } from "../shared/contract-shapes.ts";
+import {
+  INBOX_SEEN_MAX,
+  type LogRetentionWire,
+  type SkillCatalogEntry,
+} from "../shared/contract-shapes.ts";
 import {
   requestBackupTick,
   setBackupPreTick,
@@ -118,18 +158,21 @@ import {
   currentBackupDir,
   getBackupStatus,
   saveBackupSettings,
+  setBackupMemberSources,
   type BackupStatus,
 } from "./backup.ts";
-import { getVersionInfo } from "./version.ts";
+import { getVersionInfo, PROJECT_ROOT } from "./version.ts";
 import { setTrustedProxy } from "./proxy-trust.ts";
+import { resolveCwd } from "./cwd-utils.ts";
+import { CLAUDE_NATIVE_BIN, pathWithBundledClaude } from "./engine-binaries.ts";
 import {
-  CLAUDE_NATIVE_BIN,
-  pathWithBundledClaude,
-  resolveCwd,
-  validateCwd,
-} from "./cwd-utils.ts";
+  agentCwdProblem,
+  memberFolderHost,
+  folderForRules,
+  validateAgentCwd,
+} from "./agent-folder.ts";
 import { modelFamilyMismatchError } from "./agent-validators.ts";
-import type { Cronjob, CronjobTarget } from "../shared/types.ts";
+import type { AppRecord, Cronjob, CronjobTarget } from "../shared/types.ts";
 import { LOBBY_ROOM_ID, cronjobRunStreamId } from "../shared/types.ts";
 import { errMessage } from "../shared/errors.ts";
 import type { FreeModelProbeTiming } from "./welcome-opencode-model.ts";
@@ -138,8 +181,16 @@ import {
   buildProductionGuardDeps,
   type GuardDepsLiveReaders,
 } from "./identity/guard-deps.ts";
-import { identityFitsAgent } from "./identity/agent-fit.ts";
-import { withMemberPack } from "./identity/member-pack.ts";
+import { identityFitsAgent, writesAsData } from "./identity/agent-fit.ts";
+import {
+  agentReachRefusal,
+  promptAnswerRefused,
+} from "./identity/member-reach.ts";
+import {
+  memberPackLimits,
+  memberPackOf,
+  withMemberPack,
+} from "./identity/member-pack.ts";
 import {
   cronjobOwnerOrOfficeOwner,
   hasOfficeOwnerReach,
@@ -158,6 +209,7 @@ import {
   updateUserById,
   wouldDeleteLeaveNoOwner,
   setOnUserAccessChanged,
+  setOnMemberPromptChanged,
 } from "./users.ts";
 import { nextRecentAgents, pinnedAgentsToStore } from "./sidebar-agents.ts";
 import { homedir, hostname as osHostname, userInfo } from "os";
@@ -170,8 +222,13 @@ import {
   untrustedFileHeaders,
   setOnOwnerCreated,
   setInviteSeatGate,
+  setInviteRenewalRequest,
 } from "./auth-middleware.ts";
 import { activeSetupKey, setupKeyAtBoot, setupKeyFile } from "./setup-key.ts";
+import {
+  reconcileSignInLinkPages,
+  requestSignInLinkRenewal,
+} from "./sign-in-link-renewal.ts";
 import {
   buildPublicOrigin,
   freezeBootState,
@@ -184,6 +241,7 @@ import {
   listActiveSessionsForUserId,
   listInvites,
   listInvitesForUser,
+  listOwnerInvitesForUserId,
   mintInvite,
   noteSessionDeviceByHash,
   sessionContextFor,
@@ -203,10 +261,15 @@ import {
 import { lowercaseKey } from "../shared/identity.ts";
 import { BROWSER_SHARE_DEVICE } from "../shared/browser-share.ts";
 import { MAX_LOG_REQUEST_ID_LENGTH } from "../shared/log-stream.ts";
-import { startAdminSocket } from "./admin-socket.ts";
+import {
+  ADMIN_SOCKET_DEVICE,
+  startAdminSocket,
+  type AdminSocketDeps,
+} from "./admin-socket.ts";
 import { startSplitMode } from "./split/start.ts";
 import {
-  setAgentHost,
+  officeAgentHost,
+  setOfficeAgentHost,
   setIsolationSetupFailureListener,
 } from "./agent-host.ts";
 import {
@@ -217,10 +280,12 @@ import {
 import { type McpEndpointDeps } from "./mcp-endpoint.ts";
 import { type FolderMcpDeps } from "./folder-mcp-endpoint.ts";
 import { runFolderFiles } from "./folder-files-host.ts";
+import { hostFileResponse } from "./agent-file-read.ts";
 import { API_ROUTES, type RoutePrecondition } from "./routes/table.ts";
 import {
   authorizeRoute,
   fail,
+  file,
   type ExecutorDeps,
   type RouteHandler,
   type PreconditionFn,
@@ -235,8 +300,26 @@ import {
 } from "./pager-compat.ts";
 import { migratePagerAtBoot } from "./pager-migration.ts";
 import { askHandlers } from "./routes/handlers/asks.ts";
+import { deniedCommandRunHandlers } from "./routes/handlers/denied-command-runs.ts";
 import { officeAskHistory } from "./ask-history.ts";
 import { pagerSettingsHandlers } from "./routes/handlers/pager-settings.ts";
+import { memberEmailHandlers } from "./routes/handlers/member-email.ts";
+import { setOnMailFailureStreak } from "./mail/mail-send.ts";
+import {
+  openEmailCapPage,
+  setOnEmailLinkMinted,
+  setOnEmailSignInCap,
+} from "./mail/email-sign-in.ts";
+import { stopEmailSignInQueue } from "./mail/email-sign-in-queue.ts";
+import { openMailFailurePage } from "./mail/mail-failure-page.ts";
+import {
+  openUnknownEmailCards,
+  reconcileUnknownEmailCards,
+  setOnUnknownEmailCard,
+  sweepUnknownEmails,
+} from "./mail/unknown-email.ts";
+import { setOnMemberEmailsChanged } from "./mail/member-emails.ts";
+import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { integrationChangesHandlers } from "./routes/handlers/integration-changes.ts";
 import { voiceHandlers } from "./routes/handlers/voice.ts";
 import { whatsappHandlers } from "./routes/handlers/whatsapp.ts";
@@ -248,6 +331,7 @@ import { pushDevicesHandlers } from "./routes/handlers/push-devices.ts";
 import { agentReferenceHandlers } from "./routes/handlers/agent-reference.ts";
 import { appsHandlers } from "./routes/handlers/apps.ts";
 import { appRegistry, appRegistrationGeneration } from "./app-registry.ts";
+import { warmAppCertificate } from "./app-cert-warm.ts";
 import { appShortUrl } from "./app-short-url.ts";
 import { webhookRegistry } from "./webhooks/registry.ts";
 import {
@@ -299,10 +383,20 @@ import {
   saveSkillFile,
   deleteSkillFile,
 } from "./skill-catalog.ts";
+import {
+  createMemberSkill,
+  deleteMemberSkillFile,
+  fetchMemberSkillCatalog,
+  readMemberSkillFile,
+  saveMemberSkillFile,
+} from "./member-skill-catalog.ts";
+import { locateBundledSkills } from "./skills.ts";
+import { claudeConfigDirOf } from "./provider-skill-links.ts";
+import { openFile } from "./file-editor.ts";
 import { getSkillUseCounts } from "./skill-usage.ts";
 import { accessHandlers } from "./routes/handlers/access.ts";
 import {
-  membersChatHandlers,
+  roomChatHandlers,
   type MembersChatAuthor,
 } from "./routes/handlers/members-chat.ts";
 import { memberDmHandlers } from "./routes/handlers/member-dms.ts";
@@ -314,9 +408,17 @@ import { createOfficeNameCache } from "./office-name-cache.ts";
 import { userEnvHandlers } from "./routes/handlers/user-env.ts";
 import { secretsHandlers } from "./routes/handlers/secrets.ts";
 import { secretRequestHandlers } from "./routes/handlers/secret-requests.ts";
-import { createSecretRequests } from "./secret-requests.ts";
+import {
+  createSecretRequests,
+  type ManagerMoveRequests,
+  type SecretRequests,
+} from "./secret-requests.ts";
 import { sudoRequestHandlers } from "./routes/handlers/sudo-requests.ts";
-import { createSudoRequests, type SudoRequests } from "./sudo-requests.ts";
+import {
+  createSudoRequests,
+  sudoCwdState,
+  type SudoRequests,
+} from "./sudo-requests.ts";
 import { probeSudo, startSudo } from "./sudo-runner.ts";
 import { askRunLine, askRunLostNotice } from "./ask-command-runner.ts";
 import { createSudoRunStore } from "./sudo-run-store.ts";
@@ -325,12 +427,18 @@ import { createStepAsks, type StepAsks } from "./step-asks.ts";
 import { createInProcessDispatch, officeStepRuns } from "./office-step-runs.ts";
 import { mcpServersHandlers } from "./routes/handlers/mcp-servers.ts";
 import { createMcpOAuth, type McpOAuth } from "./mcp-oauth.ts";
+import {
+  listOAuthAccessTokens,
+  onOAuthTokensChanged,
+} from "./mcp-oauth-tokens.ts";
 import { createMcpServerStore } from "./mcp-server-store.ts";
 import {
   createMcpServerSources,
   mcpServerRows,
+  setMcpOAuthPlaceholderProvider,
   setMcpPlaceholderProvider,
 } from "./mcp-servers.ts";
+import { setOpenCodePlaceholderCheck } from "./backends/opencode/supervisor.ts";
 import {
   createSecretStore,
   SecretStoreUnreadableError,
@@ -346,6 +454,12 @@ import {
 import { OAUTH_SECRET_NAME } from "../shared/mcp-servers.ts";
 import { createSecretsRuntime } from "./secret-proxy/runtime.ts";
 import { setSecretValuesForRedaction } from "./log-redaction.ts";
+import {
+  officeAuthFor,
+  officeLoginSync,
+  removeLegacyMemberToken,
+} from "./office-login-sync.ts";
+import { memberOfficeFolder } from "./provider-folders.ts";
 import { SHARE_ROOT } from "./split/roots.ts";
 import {
   createConnectionTester,
@@ -353,6 +467,7 @@ import {
 } from "./connection-tests.ts";
 import { connectionTestsHandlers } from "./routes/handlers/connection-tests.ts";
 import {
+  buildEnvForUserId,
   claudeFamilyModelsForUserId,
   envSourceForUserId,
   limitedClaudeFamiliesForUserId,
@@ -374,6 +489,77 @@ import {
   enterpriseSeatsHandlers,
 } from "./enterprise-seats-routes.ts";
 import { rescueHandlers } from "./routes/handlers/rescue.ts";
+import { officeMoveHandlers } from "./routes/handlers/office-move.ts";
+import { RECEPTIONIST_NAME } from "./welcome-opencode-model.ts";
+import {
+  createMoveIn,
+  MOVE_IN_LIMITS,
+  MOVE_IN_STATE_FILE,
+  MOVE_IN_TIMING,
+  type MoveIn,
+  type MoveInDeps,
+  type MoveInLimits,
+  type MoveInTiming,
+} from "./office-move-in.ts";
+import {
+  createOfficeMoveFrontDoor,
+  MOVE_AUDIT_ACTOR,
+  requestStopForMove,
+  type OfficeMoveFrontDoor,
+} from "./office-move-routes.ts";
+import {
+  createMovePreflightJobs,
+  spawnPreflightExec,
+  type MovePreflightJobs,
+  type MovePreflightResult,
+  type PreflightExec,
+  type TurnInFlight,
+} from "./office-move-preflight.ts";
+import {
+  listAgentUnits,
+  officeRestartPolicy,
+  restoreUnitsAfterMove,
+  stopRecordedUnits,
+  type AgentUnit,
+  type UnitRunner,
+} from "./office-move-units.ts";
+import { officeRestartsAfterExit } from "./office-restart-route.ts";
+import {
+  clearMoveCancelled,
+  MOVE_SCRATCH_DIR,
+  MOVE_STATE_FILE,
+  moveBootMode,
+  readMoveCancelled,
+  readMoveState,
+  type MoveOfficeUnit,
+} from "./office-move.ts";
+import { startMoveLockedOffice } from "./move-locked-office.ts";
+import {
+  readMovedIn,
+  runMoveInSwapAtBoot,
+  writeMovedInReport,
+  type MoveInReport,
+} from "./office-move-swap.ts";
+import { startSwapFailedOffice } from "./move-swap-failed-office.ts";
+import { createMovePull, movePullForBoot } from "./move-pull-boot.ts";
+import {
+  MOVE_MEMBER_UNITS_FILE,
+  readMemberUnitsRecord,
+  restoreMemberUnits,
+  type MoveMember,
+  type MoveMembersCheck,
+} from "./office-move-members.ts";
+import {
+  memberUnitRunner,
+  moveMembersCheck,
+  passwdEntry,
+  productionMemberHomeSource,
+} from "./office-move-member-wiring.ts";
+import { createSystemdHost } from "./app-supervisor.ts";
+import { officeUnitFromCgroup, unitPrefixFor } from "./office-units.ts";
+import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "./split/roots.ts";
+import { allowMoveRedeemRequest } from "./ready-limiter.ts";
+import { lockOfficeNow, officeLockedNow } from "./office-lock-gate.ts";
 import {
   createOfficeExportJobs,
   spawnExportChildProcess,
@@ -383,8 +569,18 @@ import {
 import { requestStopForLock } from "./office-lockdown-route.ts";
 import { closeOfficeSockets, resetOfficeLockGate } from "./office-lock-gate.ts";
 import { backendsHandlers } from "./routes/handlers/backends.ts";
-import { providerAccountsHandlers } from "./routes/handlers/provider-accounts.ts";
+import {
+  memberProviderAccountsHandlers,
+  providerAccountsHandlers,
+  type ProviderAccountsDeps,
+} from "./routes/handlers/provider-accounts.ts";
 import { openCodeHandlers } from "./routes/handlers/opencode.ts";
+import { accountUsageHandlers } from "./routes/handlers/account-usage.ts";
+import {
+  collectAccountUsageSources,
+  createAccountUsageService,
+} from "./account-usage.ts";
+import { usageAccountKey, usageKeyDirectory } from "./usage-account.ts";
 import { buildConnectionsList } from "./connections-list.ts";
 import { buildAgentConnections } from "./agent-connections.ts";
 import { connectionsHandlers } from "./routes/handlers/connections.ts";
@@ -409,10 +605,27 @@ import {
   officeCodexSourceRoot,
 } from "./provider-skill-links.ts";
 import {
-  personalProviderHome,
+  isPersonalProviderActive,
+  officePersonalProviderHome,
   removePersonalProviderHomes,
   sweepPersonalProviderHomes,
 } from "./provider-homes.ts";
+import {
+  anyMemberOsUser,
+  hasMemberOsUser,
+  sameAgentHost,
+  memberOsUidTies,
+  sameMemberOsUser,
+  memberOsUserRecordsForMove,
+  memberOsUserIds,
+  memberOsUsersForMove,
+  memberOsUserState,
+} from "./member-os-users.ts";
+import {
+  keepStoppingMemberApps,
+  lockedAppSupervisor,
+} from "./locked-member-apps.ts";
+import { purgeMemberAgentSpace } from "./member-move-out.ts";
 import { BUNDLED_SKILLS_DIR } from "./skills.ts";
 import { ISOMUX_CODEX_HOME } from "./backends/codex/native-bin.ts";
 import {
@@ -435,9 +648,17 @@ import {
   legacyEnvFileExists,
   migrateManagedEnvAtBoot,
 } from "./managed-env-migration.ts";
-import { readEnvFile } from "./persistence.ts";
+import {
+  loadAgentHistory,
+  loadSessionsMap,
+  readEnvFile,
+} from "./persistence.ts";
+import { collectMoveOutsideFolders } from "./office-move-outside.ts";
+import type { MoveOutsideFolders } from "../shared/office-move.ts";
 import {
   memberUsageCap,
+  officeAccountUsageReader,
+  officeUsageTarget,
   resetMemberUsageCap,
   usageCapText,
 } from "./member-usage-cap.ts";
@@ -485,11 +706,13 @@ import { emit, type EmitContext, type EmitDeps } from "./events/emit.ts";
 import type { EventId, EventPayloads } from "./events/registry.ts";
 import { createFrontDoor, PORT, UI_DIST } from "./office-front-door.ts";
 import {
-  readLockState,
   restartAppsAfterLock,
+  stopAppsForLock,
   type LockdownApps,
 } from "./lockdown.ts";
+import { existsSync, readFileSync, rmSync, statfsSync } from "node:fs";
 import { applyLockEffects, startLockedOffice } from "./locked-office.ts";
+import { lockdownApps as lockdownAppsOver } from "./lockdown-apps.ts";
 import { defaultAppSupervisor } from "./app-supervisor-default.ts";
 import { createAccessPolicy } from "./office-access-policy.ts";
 import { createEventFanout } from "./office-event-fanout.ts";
@@ -501,6 +724,18 @@ import {
 import { createEditorRoutes } from "./office-editor-routes.ts";
 import { createAgentsRoutes } from "./office-agents-routes.ts";
 import { createUsersRoutes } from "./office-users-routes.ts";
+import { createMemberOsUserRun } from "./member-os-user-run.ts";
+import {
+  memberPlaceRunning,
+  memberUsersSupport,
+  setMemberUserVerbEnded,
+  takenOsUserNames,
+} from "./member-user-admin.ts";
+import {
+  memberOsUserView,
+  readMemberUserCandidateNames,
+} from "./member-os-user-view.ts";
+import { sweepMovedHomes } from "./office-move-members-in.ts";
 import {
   createInvitesRoutes,
   createSessionsRoutes,
@@ -510,7 +745,8 @@ import {
   cronjobManager,
   scheduledMessageManager,
   askStore,
-  membersChat,
+  roomChats,
+  isLobbyRoomId,
   memberDms,
   floors,
   pagerSettings,
@@ -531,11 +767,13 @@ import {
   appSupervisor,
   extensionService,
   extensionSessions,
+  computerService,
   appHostingUnsupported,
   createManagers,
 } from "./office-managers.ts";
 import {
   createOfficeOnboarding,
+  WELCOME_AGENT_NAMES,
   type WelcomeModelTiming,
 } from "./office-onboarding.ts";
 import { appDeltaFor, type AppChange } from "./events/app-delta.ts";
@@ -556,8 +794,24 @@ import {
   type Identity,
 } from "./identity/index.ts";
 import { hidesManagerData } from "./system-prompt.ts";
-import { scheduleExceedsAgent } from "./cron-agent-limits.ts";
+import {
+  folderInsideFor,
+  scheduleExceedsAgentFor,
+} from "./cron-agent-limits.ts";
 import { appVisibleTo } from "./app-visibility.ts";
+import {
+  agentHostMoving,
+  moveAgentHost,
+  setAgentHostMoveWiring,
+  type ManagerTransferResult,
+} from "./agent-host-move.ts";
+
+// A member runtime carries the Codex safety hook. Wired when this module
+// loads, not in startServer: runOfficeMain connects the member hosts (which
+// build the runtime) before it calls startServer. It only stores the
+// function, so importing this module still does no boot work.
+// member-runtime.ts needs no engine import.
+setMemberRuntimeCodexHook(codexHookArtifact);
 
 // Boot is extracted into startServer() at the end of this file. The CLI
 // fast-path (`bun run server/isomux-office.ts owner-login`) and the production
@@ -683,8 +937,35 @@ const secretsRuntime = createSecretsRuntime({
       return null;
     }
   },
+  // The cached access tokens of the OAuth registrations, so a live session's
+  // placeholder header survives their renewal (GitHub #77).
+  oauthAccess: () => listOAuthAccessTokens(),
+  memberUids: memberOsUidTies,
+  onBundle: () => void writeMemberCaBundles(),
+});
+setMemberSecretHooks({
+  tie: (uid) => secretsRuntime.tieMember(uid),
+  caBundle: () => secretsRuntime.caBundle(),
 });
 setSecretEnvironmentProvider((userId) => secretsRuntime.environmentFor(userId));
+// The share of a member's agent, for the copies of its uploads and
+// screenshots (member-share-files.ts).
+setAgentShareResolver((agentId) => {
+  const userId = agentManager?.getAgent(agentId)?.userId;
+  return userId ? memberShareOf(userId) : null;
+});
+setAgentManagerResolver(
+  (agentId) =>
+    agentManager?.getAgent(agentId)?.userId ??
+    agentManager?.killedAgentManagerUserId(agentId) ??
+    null,
+);
+// One entry per share: members on one OS user share it (task 12c796b2).
+setMemberShareLister(() => [
+  ...new Set(
+    memberOsUserIds().flatMap((userId) => memberShareOf(userId) ?? []),
+  ),
+]);
 // Vault secrets that apps read as raw values (task c7007f8b): the files in
 // STATE_ROOT/secrets/apps, synced after every secret change, app delete and
 // boot. The supervisor is read at call time: startServer assigns it.
@@ -693,6 +974,7 @@ const appSecrets = createAppSecrets({
   apps: () => appRegistry.list(),
   supervisor: {
     unitInjectsSecrets: (name) => appSupervisor.unitInjectsSecrets(name),
+    unitPathHasRuntime: (name) => appSupervisor.unitPathHasRuntime(name),
     regenerate: (record) => appSupervisor.regenerate(record),
     states: (names) => appSupervisor.states(names),
     restart: (name) => {
@@ -701,6 +983,8 @@ const appSecrets = createAppSecrets({
     },
   },
   dir: appSecretsDir(STATE_ROOT),
+  fileFor: (app) => appSupervisor.secretsFile(app),
+  skip: (app) => !appSupervisor.ownerReady(app.userId),
   proxySecret: productionAppProxySecret,
   oauthOwned: (scope) => {
     try {
@@ -735,8 +1019,22 @@ function vaultValues(): string[] {
 // A grant names a live app by name and creation time.
 const isLiveAppGrant = (grant: AppGrant): boolean =>
   appRegistry.get(grant.name)?.createdAt === grant.createdAt;
+setOpenCodePlaceholderCheck((name, value) =>
+  secretsRuntime.isPlaceholder(name, value),
+);
 setMcpPlaceholderProvider((scope, name) =>
   secretsRuntime.placeholderOf(scope, name),
+);
+setMcpOAuthPlaceholderProvider((scope, name, url) =>
+  secretsRuntime.oauthPlaceholderOf(scope, name, url),
+);
+// Each access-token change (a sign-in, a renewal, a drop) reaches the proxy,
+// so the placeholder a live session carries resolves to the current token.
+onOAuthTokensChanged(
+  () =>
+    void secretsRuntime
+      .oauthTokensChanged()
+      .catch(() => console.log("[secret-proxy] oauth_change_failed")),
 );
 // Step asks (task c71cb60f): made with the routes. Every hook that may have
 // done a step calls stepsChanged.
@@ -756,6 +1054,7 @@ function officeSettingsNow(): OfficeSettingsRes {
     processIsolation: loadProcessIsolation(),
     processIsolationStatus: processIsolationStatusLine(),
     claudeIsomuxLabel: loadClaudeIsomuxLabel(),
+    limitResume: loadLimitResume(),
   };
 }
 // Who sees and answers an ask (askVisibleTo), read live: GET /api/asks,
@@ -773,7 +1072,12 @@ const askAudience: AskAudienceDeps = {
     listUsers()
       .filter((user) => accessibleRoomIdsFor(user).has(roomId))
       .map((user) => user.id),
+  agentManagerId: (agentId) => {
+    const agent = agentManager.getAgent(agentId);
+    return agent ? (agent.userId ?? null) : undefined;
+  },
 };
+// Also the rule for computer use (office-managers.ts runComputerAction).
 export function mayUseExtension(member: string, agentId: string): boolean {
   return (
     agentManager.getAgent(agentId)?.userId === member &&
@@ -785,9 +1089,20 @@ export function mayUseExtension(member: string, agentId: string): boolean {
 // The terminal frames of a browser socket: the agent's room is visible to the
 // member, and the member has no permission pack, read live (a pack gives no
 // shell).
+// A member with their own OS user opens terminals only on their own agents
+// (server/identity/member-reach.ts WS_REACH): a terminal runs as the agent's
+// user.
 function terminalAllowed(session: SessionLookup, agentId: string): boolean {
-  if (getUserById(session.userId)?.pack) return false;
-  return agentVisibleForSession(session, agentId);
+  const user = getUserById(session.userId);
+  if (user?.pack) return false;
+  if (!agentVisibleForSession(session, agentId)) return false;
+  const identity: Identity = {
+    scope: "user",
+    userId: session.userId,
+    role: user?.role ?? "member",
+    capabilities: [],
+  };
+  return agentReachRefusal(identity, agentId, buildLiveGuardDeps()) === null;
 }
 
 export function mayReachExtension(member: string, agentId: string): boolean {
@@ -805,6 +1120,57 @@ export function mayReachExtension(member: string, agentId: string): boolean {
     deps.hasRoomAccess(identity, agent.roomId) &&
     identityFitsAgent(identity, agentId, deps)
   );
+}
+
+let adminSocket: { stop(): void } | null = null;
+
+// The admin socket's operator verbs (task 78733adf slice 5a).
+function adminSocketDeps(): AdminSocketDeps {
+  return {
+    sendMessage: async (agent, text) => {
+      const info =
+        agentManager.getAgent(agent) ??
+        agentManager.getAllAgents().find((a) => a.name === agent);
+      if (!info)
+        return {
+          ok: false,
+          status: 404,
+          code: "agent_not_found",
+          error: `No agent "${agent}" in this office.`,
+        };
+      const manager = info.userId ? getUserById(info.userId) : undefined;
+      if (!manager)
+        return {
+          ok: false,
+          status: 409,
+          code: "no_manager",
+          error: `The agent "${info.name}" has no manager to send as.`,
+        };
+      // The manager's own browser limits: root speaking as a pack member gets
+      // no area that member lacks.
+      const limits = memberPackLimits(
+        undefined,
+        memberPackOf(manager.id, getUserById)?.pack,
+      );
+      const sent = await sendMemberMessage(
+        info.id,
+        text,
+        manager.name,
+        ADMIN_SOCKET_DEVICE,
+        undefined,
+        { refusePromptAnswer: true, limits },
+      );
+      return sent.ok
+        ? { ok: true, agentId: info.id }
+        : {
+            ok: false,
+            status: sent.status,
+            code: sent.code,
+            error: sent.message,
+          };
+    },
+    invitesChanged: () => emitInvitesList(),
+  };
 }
 
 // A page the member shared from the browser extension (task 68da3968): the
@@ -826,11 +1192,11 @@ async function shareWithAgent(
 }
 
 let seedWelcomeAgentsForFirstOwner:
-  | ((username: string) => Promise<void>)
-  | null = null;
+  ((username: string) => Promise<void>) | null = null;
 
 const {
   resolveCodexDefaultModel,
+  listOpenCodeModelsForAgent,
   replaceRefusedFreeModel,
   stopFallbackRepick,
   backfillOfficeFreeModelMarks,
@@ -850,6 +1216,9 @@ const {
 // Body left at prior indentation; prettier normalizes post-review.
 function registerBootHooks(): void {
   agentManager.setRefusedFreeModelReplacer(replaceRefusedFreeModel);
+  // Before the boot replay (restoreAgents): a queued message of an OpenCode
+  // agent with no model set fills the default at that wake.
+  agentManager.setOpenCodeModelLister(listOpenCodeModelsForAgent);
   // Inject the room snapshot provider auth.ts uses when seeding a new
   // owner's allowedRooms at invite-acceptance time. The provider closes
   // over agentManager.getRooms() rather than auth.ts importing
@@ -899,6 +1268,8 @@ function registerBootHooks(): void {
   // of access change is the live room set itself, which owners reach by rule;
   // rooms.close re-projects that for everyone. A member's room access or
   // role may also be the change a step ask waits for.
+  // A member's instructions may hold the line a rule ask waits for.
+  setOnMemberPromptChanged(stepsChanged);
   setOnUserAccessChanged((userId, changed) => {
     try {
       onUserAccessChanged(userId, changed);
@@ -915,6 +1286,23 @@ function registerBootHooks(): void {
       : null;
   });
   setInviteSeatGate(() => enterpriseSeats);
+  setInviteRenewalRequest((rawToken) =>
+    requestSignInLinkRenewal(askStore, rawToken),
+  );
+  setOnMailFailureStreak((lastError) =>
+    openMailFailurePage(askStore, lastError),
+  );
+  setOnEmailSignInCap((cap) => openEmailCapPage(askStore, cap));
+  setOnEmailLinkMinted(() => emitInvitesList());
+  // Unknown-email cards (task 3be8a01f part 4): opened by the wall's job,
+  // closed by one reconcile on member-email changes, ask closes and boot.
+  setOnUnknownEmailCard((cardKey) => openUnknownEmailCards(askStore, cardKey));
+  setOnMemberEmailsChanged(() => {
+    reconcileUnknownEmailCards(askStore);
+    // A member-email step ask may be done now (task 3be8a01f part 5).
+    stepsChanged();
+  });
+  reconcileUnknownEmailCards(askStore);
   setOnOwnerCreated(async ({ username }) => {
     takeOwnerClaimedInThisProcess();
     await seedWelcomeAgentsForFirstOwner!(username);
@@ -955,10 +1343,10 @@ export type WsData =
   | OfficeWsData
   | ApiTokenWsData
   | AppRelayWsData
-  | ExtensionWsData;
+  | ExtensionWsData
+  | ComputerWsData;
 type EventSocket =
-  | ServerWebSocket<OfficeWsData>
-  | ServerWebSocket<ApiTokenWsData>;
+  ServerWebSocket<OfficeWsData> | ServerWebSocket<ApiTokenWsData>;
 const apiTokenSockets = new Set<ServerWebSocket<ApiTokenWsData>>();
 
 function liveTokenSocket(ws: ServerWebSocket<ApiTokenWsData>): boolean {
@@ -1070,7 +1458,6 @@ const {
   announceAppAudienceChanges,
   announceCronjobHookAudience,
   announceWebhookAudienceChanges,
-  appActorName,
   appViewerFacts,
   appVisibilityFacts,
   attributionFor,
@@ -1194,9 +1581,7 @@ function afterMemberPackSaved(userId: string): void {
 // Stops each app among `which` whose owner's pack has no apps write, or whose
 // folder is inside the office state. At boot for every app: an app unit is
 // enabled, so a reboot starts it again.
-function stopAppsThatMayNotRun(
-  which: (app: { userId?: string | null }) => boolean,
-): void {
+function stopAppsThatMayNotRun(which: (app: AppRecord) => boolean): void {
   let apps: ReturnType<typeof appRegistry.list>;
   try {
     apps = appRegistry.list();
@@ -1293,6 +1678,7 @@ const { wireEventSinks } = createEventFanout({
   liveLogAllowed,
   restartLogReplays,
   forgetAgentLogs,
+  instructionsChanged: () => stepsChanged(),
 });
 // The session context carries the Claude families limited in the member's own
 // env and the models they run, so it goes out again when office or personal
@@ -1319,6 +1705,439 @@ function resendSessionContexts(userId?: string): void {
       sendSessionContext(ws);
   }
 }
+// The move routes the new box calls (task 78733adf). Built at the first
+// /api/move/ request, over the seams buildExecutorDeps recorded.
+let officeMoveSeams: MoveSeams = {};
+let officeMoveFrontDoor: OfficeMoveFrontDoor | null = null;
+let officeMovePreflights: MovePreflightJobs | null = null;
+/** Slice 4: an ended pairing stops the live pass's streams and deletes the
+ *  move scratch, also when this process never served a move request. */
+function endOfficeMovePull(): void {
+  officeMoveFrontDoor?.endPull();
+  rmSync(join(STATE_ROOT, MOVE_SCRATCH_DIR), { recursive: true, force: true });
+}
+function currentOfficeMove(): OfficeMoveFrontDoor {
+  officeMoveFrontDoor ??= buildOfficeMoveFrontDoor(officeMoveSeams);
+  return officeMoveFrontDoor;
+}
+// The new office's side of a move (slice 2b), built at the first use.
+let officeMoveIn: MoveIn | null = null;
+function currentMoveIn(): MoveIn {
+  officeMoveIn ??= buildMoveIn(officeMoveSeams);
+  return officeMoveIn;
+}
+function buildMoveIn(seams: MoveSeams): MoveIn {
+  const version = getVersionInfo();
+  const home = seams.home ?? homedir();
+  return createMoveIn({
+    stateRoot: STATE_ROOT,
+    home,
+    fetch: seams.moveIn?.fetch ?? ((url, init) => fetch(url, init)),
+    ours: () => ({
+      release: version.release,
+      commit: version.commit,
+      homePath: home,
+      stateRoot: STATE_ROOT,
+    }),
+    freshness: () => {
+      // The seed's first front room (the welcome agents) and the lobby.
+      const firstRoom = agentManager
+        .getRooms()
+        .find((r) => r.id !== LOBBY_ROOM_ID)?.id;
+      const tasks = (
+        officeAuditStore()
+          .db.query("SELECT count(*) AS n FROM tasks")
+          .get() as { n: number }
+      ).n;
+      return {
+        users: [...listUsers(), ...listRemovedMembers().map((m) => m.user)].map(
+          (u) => ({ role: u.role }),
+        ),
+        agents: [
+          ...agentManager
+            .getAllAgents()
+            .map((a) => ({ name: a.name, roomId: a.roomId ?? null })),
+          ...agentManager
+            .getKilledAgentSummaries()
+            .map((k) => ({ name: k.name, roomId: k.lastRoomId })),
+        ],
+        seededAgents: [
+          ...(firstRoom
+            ? WELCOME_AGENT_NAMES.map((name) => ({ name, roomId: firstRoom }))
+            : []),
+          { name: RECEPTIONIST_NAME, roomId: LOBBY_ROOM_ID },
+        ],
+        apps: appRegistry.list().length,
+        tasks,
+      };
+    },
+    statfs: seams.moveIn?.statfs ?? ((path) => statfsSync(path)),
+    audit: (operation, actor) =>
+      recordAudit({
+        actor,
+        operation,
+        targets: ["office"],
+        fields: [],
+      }),
+    box: () => {
+      let backupDir: string | null = null;
+      try {
+        backupDir = currentBackupDir();
+      } catch {
+        // No backup folder: nothing of it to delete at the swap.
+      }
+      const pub = buildPublicOrigin();
+      const cfg = loadServerConfig();
+      const external = cfg.externalAccess ?? cfg.publicOrigin !== null;
+      return {
+        loopbackOnly: cfg.networkBind === "loopback" || !external,
+        codeDir: PROJECT_ROOT,
+        backupDir,
+        officeUnit: officeOwnUnit(seams),
+        restartPolicy:
+          officeRestartPolicy(moveCgroupText(seams), moveUnitRunner(seams))
+            ?.restart ?? null,
+        publicOrigin: pub.source === "config" ? pub.origin : null,
+      };
+    },
+    // After the 202 is out.
+    requestRestart:
+      seams.moveIn?.requestRestart ??
+      (() => void setTimeout(restartOfficeProcess, 200)),
+    now: () => new Date(),
+    timing: { ...MOVE_IN_TIMING, ...seams.moveIn?.timing },
+    limits: { ...MOVE_IN_LIMITS, ...seams.moveIn?.limits },
+  });
+}
+function moveUnitRunner(seams: MoveSeams): UnitRunner {
+  return seams.runUnits ?? ((argv) => createSystemdHost().run(argv));
+}
+
+function moveCgroupText(seams: MoveSeams): string {
+  if (seams.cgroupText !== undefined) return seams.cgroupText;
+  try {
+    return readFileSync("/proc/self/cgroup", "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/** This office's own user unit and its file (slice 2c-1): the new office's
+ *  swap keeps it, and sets the old office's aside. null for a system unit
+ *  or none. */
+function officeOwnUnit(seams: MoveSeams): MoveOfficeUnit | null {
+  const run = moveUnitRunner(seams);
+  const policy = officeRestartPolicy(moveCgroupText(seams), run);
+  if (!policy || policy.manager !== "user") return null;
+  const r = run([
+    "systemctl",
+    "--user",
+    "show",
+    "--property=FragmentPath",
+    "--value",
+    policy.unit,
+  ]);
+  const fragmentPath = r.code === 0 ? r.stdout.trim() : "";
+  return { name: policy.unit, fragmentPath: fragmentPath || null };
+}
+
+function buildOfficeMoveFrontDoor(seams: MoveSeams): OfficeMoveFrontDoor {
+  const runUnits: UnitRunner =
+    seams.runUnits ?? ((argv) => createSystemdHost().run(argv));
+  const cgroupText = (): string => {
+    if (seams.cgroupText !== undefined) return seams.cgroupText;
+    try {
+      return readFileSync("/proc/self/cgroup", "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const home = seams.home ?? homedir();
+  const listUnits = (): AgentUnit[] =>
+    listAgentUnits(runUnits, {
+      home,
+      appPrefix: unitPrefixFor(AGENT_ROOT, AGENT_ROOT_IS_DEFAULT),
+      officeUnit: officeUnitFromCgroup(cgroupText()),
+      uid: process.getuid?.() ?? -1,
+    });
+  const restartPolicy = () => officeRestartPolicy(cgroupText(), runUnits);
+  const turnsInFlight = (): TurnInFlight[] =>
+    agentManager
+      .getManifest()
+      .filter((a) => a.inFlightTurn)
+      .map((a) => ({
+        agentId: a.id,
+        name: a.name,
+        roomName: a.roomName ?? null,
+      }));
+  // The host names the old office answers on: its public origin and the
+  // origin the code carries. Loopback names would match every local URL.
+  const hosts = (): string[] => {
+    const names = new Set<string>();
+    const add = (origin: string | undefined) => {
+      try {
+        if (origin) names.add(new URL(origin).hostname);
+      } catch {
+        // Not an origin.
+      }
+    };
+    add(buildPublicOrigin().origin);
+    add(readMoveState(STATE_ROOT, new Date()).current?.origin);
+    return [...names].filter(
+      (h) => h !== "localhost" && !/^127\./.test(h) && h !== "[::1]",
+    );
+  };
+  let backupDir: string | null = null;
+  try {
+    backupDir = currentBackupDir();
+  } catch {
+    // No backup folder: nothing of it to leave out.
+  }
+  // Slice 5b: the folders outside the home that the office's records name.
+  const outsideFolders = (): MoveOutsideFolders => {
+    const paths: string[] = [];
+    const add = (p: string | null | undefined) => {
+      if (typeof p === "string" && p) paths.push(resolveCwd(p));
+    };
+    const agents = agentManager.getAllAgents();
+    const history = loadAgentHistory();
+    for (const a of agents) add(a.cwd);
+    for (const h of Object.values(history)) add(h.cwd);
+    for (const id of new Set([
+      ...agents.map((a) => a.id),
+      ...Object.keys(history),
+    ]))
+      for (const session of Object.values(loadSessionsMap(id)))
+        add(session?.cwd);
+    for (const room of agentManager.getRooms()) add(room.cwd);
+    for (const app of appRegistry.list()) {
+      add(app.cwd);
+      add(app.dataDir);
+    }
+    for (const job of cronjobManager.listCronjobs()) add(job.cwd);
+    return collectMoveOutsideFolders({
+      paths,
+      home,
+      stateRoot: STATE_ROOT,
+      codeDir: PROJECT_ROOT,
+      backupDir,
+      uid: process.getuid?.() ?? -1,
+    });
+  };
+  // Slice 5c-1: the members with their own OS user, checked through their
+  // runners. The live pass walks the ready ones of the last check (the
+  // preflight runs before it, and again after it).
+  let lastReadyMembers: MoveMember[] = [];
+  const moveMembers = async (): Promise<MoveMembersCheck> => {
+    const check = await moveMembersCheck({
+      stateRoot: STATE_ROOT,
+      officeHome: home,
+      appPrefix: unitPrefixFor(AGENT_ROOT, AGENT_ROOT_IS_DEFAULT),
+      nameOf: (id) => getUserById(id)?.name ?? null,
+    });
+    lastReadyMembers = "broken" in check ? [] : check.ready;
+    return check;
+  };
+  const preflight = createMovePreflightJobs({
+    home,
+    hosts,
+    apps: () =>
+      appRegistry.list().map((a) => ({ name: a.name, folder: a.cwd })),
+    turnsInFlight,
+    listUnits,
+    restartPolicy,
+    memberOsUsers: moveMemberOsUsers,
+    moveMembers,
+    outsideFolders,
+    exec: seams.exec ?? spawnPreflightExec,
+    osUser: userInfo().username,
+    aptHistoryPath: seams.aptHistoryPath ?? "/var/log/apt/history.log",
+    now: () => Date.now(),
+  });
+  officeMovePreflights = preflight;
+  const version = getVersionInfo();
+  return createOfficeMoveFrontDoor({
+    // Slice 4: the live pass, while paired.
+    pull: createMovePull({
+      stateRoot: STATE_ROOT,
+      home,
+      codeDir: PROJECT_ROOT,
+      backupDir,
+      outside: () => outsideFolders().move,
+      members: () => lastReadyMembers,
+      memberSource: productionMemberHomeSource,
+      now: () => new Date(),
+    }),
+    stateRoot: STATE_ROOT,
+    ours: () => ({
+      release: version.release,
+      commit: version.commit,
+      homePath: home,
+      stateRoot: STATE_ROOT,
+      officeUnit: officeOwnUnit(seams),
+    }),
+    preflight,
+    turnsInFlight,
+    restartPolicy: () => restartPolicy()?.restart ?? null,
+    memberOsUsers: moveMemberOsUsers,
+    moveMembers,
+    stopMemberUnits: (member, units) =>
+      stopRecordedUnits(memberUnitRunner(member), units),
+    outsideFolders,
+    listUnits,
+    lockProcess: () => {
+      lockOfficeNow();
+      closeOfficeSockets();
+    },
+    audit: ({ operation, actor }) =>
+      recordAudit({ actor, operation, targets: ["office"], fields: [] }),
+    requestStop:
+      seams.requestStop ??
+      ((units) =>
+        requestStopForMove({
+          stopApps: () =>
+            stopAppsForLock(STATE_ROOT, lockdownApps(appSupervisor)),
+          stopUnits: () => stopRecordedUnits(runUnits, units),
+        })),
+    allow: (source) => allowMoveRedeemRequest(source.client, Date.now()),
+    now: () => new Date(),
+  });
+}
+
+/** The members with their own OS user, for the move's preflight and lock
+ *  (slice 3), read from the disk now. */
+function moveMemberOsUsers(): MovePreflightResult["memberOsUsers"] {
+  return memberOsUsersForMove(
+    STATE_ROOT,
+    (id) => getUserById(id)?.name ?? null,
+  );
+}
+
+/** The first normal boot after a move ended without moving (task 78733adf):
+ *  a cancel by code, or a lockdown that won and was unlocked. Audits the
+ *  cancel and puts the agent-made units back. The apps come back through the
+ *  lock's apps record (restartAppsAfterLock). */
+function finishMoveAtBoot(seams: MoveSeams): void {
+  const cancelled = readMoveCancelled(STATE_ROOT);
+  if (cancelled) {
+    rmSync(join(STATE_ROOT, MOVE_STATE_FILE), { force: true });
+    recordAudit({
+      actor: { ...MOVE_AUDIT_ACTOR, name: "Move code" },
+      operation: "office.cancelMove",
+      targets: ["office"],
+      fields: [],
+    });
+    clearMoveCancelled(STATE_ROOT);
+  }
+  if (readMoveState(STATE_ROOT, new Date()).current?.state === "move") return;
+  sweepMovedHomesAtBoot();
+  const runUnits: UnitRunner =
+    seams.runUnits ?? ((argv) => createSystemdHost().run(argv));
+  // The first boot after a move-in (slice 2c-1): the unit files came with
+  // the old office's home, so systemd reads them before the restore.
+  const movedIn = readMovedIn(STATE_ROOT);
+  if (movedIn && movedIn.report.units === null) {
+    const r = runUnits(["systemctl", "--user", "daemon-reload"]);
+    if (r.code !== 0)
+      console.error(
+        `[move-in] systemctl daemon-reload failed: ${r.stderr.trim() || `exit ${r.code}`}`,
+      );
+  }
+  const { restored, failed } = restoreUnitsAfterMove(STATE_ROOT, runUnits);
+  if (movedIn) finishMoveInAtBoot(movedIn.report, { restored, failed });
+  if (restored.length > 0)
+    console.log(
+      `[move] put back the units the move stopped: ${restored.join(", ")}`,
+    );
+  for (const f of failed)
+    console.error(`[move] could not put back the unit ${f.name}: ${f.reason}`);
+}
+
+/** Slice 5c-2: the moved home of a member who is no longer movedIn goes (a
+ *  crash between her go-on's record write and the delete). Not while the
+ *  record cannot be read: then no one counts as movedIn. */
+function sweepMovedHomesAtBoot(): void {
+  try {
+    const read = memberOsUserRecordsForMove(STATE_ROOT, () => null);
+    if ("broken" in read) return;
+    const movedIn = new Set(
+      read.members.filter((m) => m.movedIn).map((m) => m.userId),
+    );
+    const removed = sweepMovedHomes(STATE_ROOT, (id) => movedIn.has(id));
+    if (removed.length > 0)
+      console.log(
+        `[move-in] removed the moved homes that were placed already: ${removed.join(", ")}`,
+      );
+  } catch (err) {
+    console.error("[move-in] could not check the moved homes:", err);
+  }
+}
+
+/** Slice 5c-1: a member's units that a move stopped come back at her
+ *  runner's first connect after a normal boot (a cancel, a lockdown that
+ *  won and was unlocked). Not for a member who came with a move: the
+ *  enable command's go-on places her home, then restores her units
+ *  (slice 5c-2). */
+function restoreMemberUnitsAtConnect(userId: string): void {
+  try {
+    if (!existsSync(join(STATE_ROOT, MOVE_MEMBER_UNITS_FILE))) return;
+    if (!readMemberUnitsRecord(STATE_ROOT).some((r) => r.userId === userId))
+      return;
+    if (officeLockedNow()) return;
+    if (readMoveState(STATE_ROOT, new Date()).current?.state === "move") return;
+    const state = memberOsUserState(userId);
+    if (state.kind !== "isolated" || state.movedIn) return;
+    const home = passwdEntry(state.osUser.name);
+    if (!home || home.uid !== state.osUser.uid) return;
+    const result = restoreMemberUnits(
+      STATE_ROOT,
+      userId,
+      memberUnitRunner({
+        osUser: state.osUser.name,
+        uid: state.osUser.uid,
+        home: home.home,
+      }),
+    );
+    if (!result) return;
+    if (result.restored.length > 0)
+      console.log(
+        `[move] put back the units of ${userId} the move stopped: ${result.restored.join(", ")}`,
+      );
+    for (const f of result.failed)
+      console.error(
+        `[move] could not put back the unit ${f.name} of ${userId}: ${f.reason}`,
+      );
+  } catch (err) {
+    console.error(`[move] could not put back the units of ${userId}:`, err);
+  }
+}
+
+/** The first normal boot after a move-in: the report gets the units the
+ *  boot put back, and the audit row is written once. */
+function finishMoveInAtBoot(
+  report: MoveInReport,
+  units: { restored: string[]; failed: { name: string; reason: string }[] },
+): void {
+  const next: MoveInReport = { ...report, units: report.units ?? units };
+  if (!next.audited) {
+    try {
+      recordAudit({
+        actor: report.by,
+        operation: "office.moveInSwapped",
+        targets: ["office"],
+        fields: [],
+      });
+      next.audited = true;
+    } catch (err) {
+      console.error("[move-in] could not write the audit row:", err);
+    }
+  }
+  if (next.units === report.units && next.audited === report.audited) return;
+  writeMovedInReport(STATE_ROOT, next);
+  // The move-in read the state at its build.
+  currentMoveIn().recoverAtBoot();
+}
+
 // The public webhook route's state (counters, limits, delivery logs). Built
 // per boot in startServer, before the listener.
 let webhookIngress: WebhookIngress | null = null;
@@ -1492,15 +2311,19 @@ const folderMcpDeps: FolderMcpDeps = {
           agentType: agent.agentType,
           access: agentAccessOf(agent),
           folder: agent.cwd,
+          userId: agent.userId,
         }
       : null;
   },
-  run: runFolderFiles,
+  run: (req, userId) => runFolderFiles(req, undefined, hostFor(userId)),
 };
 // The OAuth MCP flow of this boot (integrations A2b) and its refresh timer.
 let mcpOAuth: McpOAuth | null = null;
 let mcpOAuthTimer: ReturnType<typeof setInterval> | null = null;
 let sudoRequests: SudoRequests | null = null;
+// The secret requests of this boot: a manager change asks again (task
+// cf032293).
+let secretRequests: SecretRequests | null = null;
 // The Enterprise Contract seats of this boot (server/enterprise-seats.ts).
 let enterpriseSeats: EnterpriseSeats | null = null;
 const MCP_OAUTH_TICK_MS = 60_000;
@@ -1513,13 +2336,31 @@ const MCP_OAUTH_TICK_MS = 60_000;
 // Watchers close on closeFile (DELETE) or WS disconnect (swept by connectionId).
 const editorWatchers = new Map<string, Map<string, FileWatcher>>();
 
+// Each app's title and icons, for its short-link page and its manifest
+// (task ac70b38c): one cache, so both read the same entry.
+const widgetMetadataCache = createWidgetMetadataCache();
+function appWidgetMetadata(app: AppRecord): Promise<WidgetMetadata> {
+  return widgetMetadataCache.get(
+    {
+      app,
+      host: new URL(appPublicUrl(app.hostLabel, appHostDomain())!).host,
+      apps: appRegistry.list(),
+      supervisor: appSupervisor,
+      proxySecret: () => productionAppProxySecret(app),
+    },
+    appRegistrationGeneration(app),
+  );
+}
+
 // The HTTP and WebSocket front door (server/office-front-door.ts). Created
 // here, right after the last const it reads; startServer calls buildServer.
 const { buildServer } = createFrontDoor({
+  appWidgetMetadata,
   agentVisibleForSession,
   apiTokenSockets,
   browsers,
   canUserAccessApp,
+  currentOfficeMove,
   currentWebhookIngress,
   editorWatchers,
   executorDeps: () => executorDeps,
@@ -1584,6 +2425,9 @@ function emitInvitesList(): void {
   }
   // A link made or taken back may be the change a step ask waits for.
   stepsChanged();
+  // And may end a guest's request to re-enable an expired link (task
+  // 1492af52).
+  reconcileSignInLinkPages(askStore);
 }
 
 // The removed members, to every owner (task 321e7b8e).
@@ -1604,6 +2448,19 @@ function purgeRemovedMember(userId: string): void {
   sources.servers.removeMember(userId);
   removeManagedUserEnv(userId);
   removePersonalProviderHomes(userId);
+  // Their copy in their own OS user's agent space goes through their runner.
+  if (hasMemberOsUser(userId))
+    void purgeMemberAgentSpace(userId, hostFor(userId));
+  // Their agents' uploads and screenshots in their share.
+  const share = memberShareOf(userId);
+  if (share)
+    try {
+      removeMemberShareFiles(share);
+    } catch (error) {
+      console.error(
+        `[members] ${userId}: cannot remove the share files: ${(error as Error).message}`,
+      );
+    }
 }
 
 // Boot and the minute sweep: the members removed 30 days ago or more go.
@@ -1767,6 +2624,7 @@ async function applyAccessSettings(
     if (me) {
       const minted = await mintInvite({
         userId: me.id,
+        kind: "self",
         createdBy: me.name,
         ttlMs: SELF_INVITE_TTL_MS,
       });
@@ -1812,6 +2670,7 @@ function officeSettingsVersion(): string {
       providerFallback().isEnabled(),
       loadProcessIsolation(),
       loadClaudeIsomuxLabel(),
+      loadLimitResume(),
     ]),
   );
 }
@@ -1855,6 +2714,7 @@ function applyOfficeSettings(
     providerFallback?: boolean;
     processIsolation?: boolean;
     claudeIsomuxLabel?: boolean;
+    limitResume?: boolean;
     expectedVersion: string;
   },
   actor: AuditActor,
@@ -1923,6 +2783,14 @@ function applyOfficeSettings(
   // Claude sessions that start from here on follow it.
   if (input.claudeIsomuxLabel !== undefined)
     saveClaudeIsomuxLabel(input.claudeIsomuxLabel);
+  // Off drops every pending resume; on arms none until the next limit stop.
+  if (
+    input.limitResume !== undefined &&
+    input.limitResume !== loadLimitResume()
+  ) {
+    saveLimitResume(input.limitResume);
+    if (!input.limitResume) agentManager.dropAllLimitResumes();
+  }
   return { ok: true };
 }
 
@@ -2026,8 +2894,9 @@ async function listBackendModels(input: {
 > {
   try {
     const backend = getBackend(input.agentType as AgentBackendType);
-    // The spawn check: an existing directory. Throws before any backend starts.
-    const cwd = validateCwd(input.cwd);
+    // The spawn check: an existing directory, for the agents of `userId`
+    // (agent-folder.ts). Throws before any backend starts.
+    const cwd = await validateAgentCwd(input.cwd, input.userId);
     const env =
       input.agentType === "opencode"
         ? agentManager.buildOpenCodeLaunchEnvironmentForUserId(input.userId)
@@ -2035,6 +2904,13 @@ async function listBackendModels(input: {
     const models = await backend.listModels({
       cwd,
       env,
+      // Codex in a member office folder logs in with the office's token.
+      officeAuth: officeAuthFor(
+        officeLoginSync(),
+        input.userId,
+        input.agentType as AgentBackendType,
+        env,
+      ),
       environmentKey: agentManager.environmentSourceKeyForUserId(input.userId),
       environmentRevision:
         input.agentType === "opencode"
@@ -2056,6 +2932,7 @@ async function listBackendModels(input: {
       isDefault: m.isDefault,
       hidden: m.hidden,
       isFree: m.isFree,
+      providerFromConfig: m.providerFromConfig,
       supportedEfforts: m.supportedEfforts,
       defaultEffort: m.defaultEffort,
     }));
@@ -2181,9 +3058,7 @@ function pushPresenceListToEachWs() {
 // The receptionist's lobby. One test for room access (canAccess) and the
 // turn-end push, which skips the lobby.
 function isLobbyRoom(roomId: string): boolean {
-  return (
-    roomId === LOBBY_ROOM_ID || agentManager.roomById(roomId)?.type === "lobby"
-  );
+  return isLobbyRoomId(roomId);
 }
 
 // Rule-based room ACCESS. Owners have access to ALL rooms by
@@ -2262,7 +3137,7 @@ function settleMemberSkillFolders(): void {
       personalHomes: userIds.flatMap((id) =>
         (["claude", "codex"] as const).map((provider) => ({
           provider,
-          root: personalProviderHome(id, provider),
+          root: officePersonalProviderHome(id, provider),
         })),
       ),
       sourceRoots: {
@@ -2308,6 +3183,78 @@ function migrateOwnersToRuleBasedAccess(): void {
   }
 }
 
+// The apps of an isolated member whose runner is not connected wait: the
+// reconcile passes skip them, with one line per member, and run for them at
+// their runner's connect (reconcileMemberApps).
+function appOwnerReachable(app: AppRecord): boolean {
+  if (appSupervisor.ownerReady(app.userId)) return true;
+  if (app.userId && !appsWaitLogged.has(app.userId)) {
+    appsWaitLogged.add(app.userId);
+    console.log(
+      `[apps] the apps of ${getUserById(app.userId)?.name ?? app.userId} wait for their runner to connect`,
+    );
+  }
+  return false;
+}
+const appsWaitLogged = new Set<string>();
+let stopMemberAppReconcile: (() => void) | null = null;
+let stopMemberUnitsRestore: (() => void) | null = null;
+let stopMemberOsUserAsks: (() => void) | null = null;
+
+// A member's runner connected: their apps get the boot passes now. The
+// starts come last, after their tokens, URLs and secrets. Nothing while the
+// process is locked (the lockdown route's gap before the stop): no app
+// starts, and the unlock still finds the names it needs.
+function reconcileMemberApps(userId: string): void {
+  if (officeLockedNow()) return;
+  if (appHostingUnsupported() !== null) return;
+  appsWaitLogged.delete(userId);
+  appSupervisor.forget(userId);
+  const theirs = (app: AppRecord) => app.userId === userId;
+  if (!appRegistry.list().some(theirs)) return;
+  reconcileAppTokensAtBoot(theirs);
+  reconcileAppUrlsAtBoot(theirs);
+  appSecrets.syncNow({ boot: true });
+  stopAppsThatMayNotRun(theirs);
+  startAppsAfterLock((name) => appRegistry.get(name)?.userId === userId);
+}
+
+// Starts the apps a lock stopped (restartAppsAfterLock) whose owner is
+// `reachable`; the others wait for a later call.
+function startAppsAfterLock(reachable: (name: string) => boolean): void {
+  try {
+    const started = restartAppsAfterLock(
+      STATE_ROOT,
+      lockdownApps(appSupervisor),
+      (name) => {
+        const app = appRegistry.get(name);
+        return app ? appMayRun(app) : appsMayRunFor(undefined);
+      },
+      reachable,
+    );
+    if (started.length > 0)
+      console.log(
+        `[lockdown] started the apps the lock stopped: ${started.join(", ")}`,
+      );
+  } catch (err) {
+    console.error("[lockdown] could not start the apps the lock stopped:", err);
+  }
+}
+
+// Writes every app's launcher and unit again from its record.
+function regenerateAppsAfterMoveIn(): void {
+  for (const app of appRegistry.list().filter(appOwnerReachable)) {
+    try {
+      appSupervisor.regenerate(app);
+    } catch (err) {
+      console.error(
+        `[move-in] could not write the unit of the app ${app.name} again:`,
+        err,
+      );
+    }
+  }
+}
+
 // One-time-per-boot convergence of app tokens (server/app-token-reconcile.ts):
 // every registered app ends up with a token whose hash and environment file
 // agree, and hashes for apps that no longer exist are dropped. Nothing is
@@ -2317,10 +3264,15 @@ function migrateOwnersToRuleBasedAccess(): void {
 // ADVISORY: a failure here must never stop the office from booting, so the
 // whole pass is caught. It is also the reason an app registered before tokens
 // existed converges without anyone doing anything by hand.
-function reconcileAppTokensAtBoot(): void {
+// `only`: the apps to check (an isolated member's, at their runner's
+// connect); the others stay live.
+function reconcileAppTokensAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): void {
   try {
     const report = reconcileAppTokens({
       list: () => appRegistry.list(),
+      skip: (app) => !only(app),
       tokens: appTokens,
       readToken: (name) => appSupervisor.readToken(name),
       removeToken: (name) => appSupervisor.removeToken(name),
@@ -2351,10 +3303,12 @@ function reconcileAppTokensAtBoot(): void {
 //
 // ADVISORY, for the same reason as the token pass: a failure here must never
 // stop the office from booting.
-function reconcileAppUrlsAtBoot(): void {
+function reconcileAppUrlsAtBoot(
+  only: (app: AppRecord) => boolean = appOwnerReachable,
+): void {
   try {
     const report = reconcileAppUrls({
-      list: () => appRegistry.list(),
+      list: () => appRegistry.list().filter(only),
       expectedUrl: (app) => appPublicUrl(app.hostLabel, appHostDomain()),
       readUnitFile: (name) => appSupervisor.readUnitFile(name),
       restoreUnitFile: (name, contents) =>
@@ -2421,6 +3375,12 @@ function buildLiveGuardDeps(): GuardDeps {
         cronjobVisibleTo(cronjobFactsById(jobId), cronjobViewerFor(identity))
       );
     },
+    // Task 12c796b2: an owner with their own OS user has no reach limits:
+    // owners set office variables, which reach the office's agents anyway.
+    memberIsolated: (userId) =>
+      memberFolderHost(userId) !== null &&
+      getUserById(userId)?.role !== "owner",
+    sameMemberOsUser: (a, b) => sameMemberOsUser(a, b),
     getUserByName: (username) => getUserByName(username) ?? null,
     getUserById: (userId) => getUserById(userId) ?? null,
     // A grant can name a closed room, so only live ordinary rooms count.
@@ -2629,6 +3589,27 @@ function applyPinnedAgents(userId: string, pinned: string[]): boolean {
   return true;
 }
 
+// view.markInboxSeen (task 64d3950a): the keys not stored yet go last, in
+// request order; over INBOX_SEEN_MAX the oldest go. Private like tucked, and
+// sent only on a change.
+function markInboxSeen(userId: string, keys: string[]): boolean {
+  const user = getUserById(userId);
+  if (!user) return false;
+  const before = user.inboxSeen ?? [];
+  const stored = new Set(before);
+  if (keys.every((k) => stored.has(k))) return true;
+  // The Set also drops a key a hand-edited list repeats.
+  const r = updateUserById(userId, {
+    inboxSeen: [...new Set([...before, ...keys])].slice(-INBOX_SEEN_MAX),
+  });
+  if (!r.ok) {
+    console.error(`[view] markInboxSeen failed for ${userId}: ${r.error}`);
+    return false;
+  }
+  emitPrivateUserRecord(r.user);
+  return true;
+}
+
 // The member's own session sent a message to `agentId` (task 5dac6b9b): it
 // moves to the front of their Recent list. Nothing is written or sent when the
 // list stays as it was. A failed write never fails the send it follows.
@@ -2681,21 +3662,78 @@ function enqueueFailure(result: Extract<EnqueueResult, { ok: false }>): {
 // beyond the directory path, so every log read shares it.
 const officeLogSource = fileLogSource(join(STATE_ROOT, "logs"));
 
+// The token and its environment file, written together. A failure to write
+// the file takes the hash back, so an app either has a usable token or has
+// none - never a hash whose plaintext was lost, which is unrepairable (isomux
+// cannot reproduce a token it does not keep). Never throws.
+function provisionAppToken(record: AppRecord): boolean {
+  let minted: string;
+  try {
+    minted = appTokens.mint(record.name, record.userId);
+  } catch (err) {
+    console.error(`[apps] "${record.name}" got no token:`, err);
+    return false;
+  }
+  try {
+    appSupervisor.provisionToken(record.name, minted);
+    return true;
+  } catch (err) {
+    console.error(
+      `[apps] "${record.name}" token could not be delivered, revoking it:`,
+      err,
+    );
+    try {
+      appTokens.revoke(record.name);
+    } catch (revokeErr) {
+      console.error(
+        `[apps] "${record.name}" token could not be revoked either:`,
+        revokeErr,
+      );
+    }
+    return false;
+  }
+}
+
+// Before a start or restart: an app whose host holds no token that matches
+// its hash (a move whose install failed after the mint, a lost file) gets a
+// new one first, so the process starts with a token that verifies. A host
+// that cannot be read throws, as the start would.
+function ensureAppToken(name: string): void {
+  const record = appRegistry.get(name);
+  if (!record) return;
+  const current = appSupervisor.readToken(name);
+  if (current !== null && appTokens.matches(name, current)) return;
+  provisionAppToken(record);
+}
+
 // Give a live agent a new manager (task 6a9deaba): the agent manager's core
 // mutation, then the apps, schedules and webhooks the agent made that its old
 // manager still owns. The agents.setManager route and a member deletion
-// (to the oldest office owner) both come here.
+// (to the oldest office owner) both come here. A new manager whose agents
+// run as another OS user moves the agent and its files there
+// (agent-host-move.ts, member-os-user-design.md 2.4).
 async function transferAgentManager(
   agentId: string,
   toUserId: string,
   changedBy: string,
-): Promise<AgentInfo | null | "unknown_member" | "cannot_move_down"> {
+): Promise<ManagerTransferResult> {
   const to = getUserById(toUserId);
   if (!to) return "unknown_member";
   const before = agentManager.getAgent(agentId);
   if (!before) return null;
+  if (agentHostMoving(agentId))
+    return {
+      ok: false,
+      status: 409,
+      code: "move_in_progress",
+      reason: `${before.name} is moving to another OS user. Try again after that manager change.`,
+    };
   const from = before.userId;
   if (from === toUserId) return before;
+  if (!sameAgentHost(from, toUserId)) {
+    const moved = await moveAgentHost(agentId, toUserId, changedBy);
+    return moved.ok ? moved.agent : moved;
+  }
   // A member with a permission pack gets the agent at their agent ceiling: it
   // moves down first, so it never runs above it under them.
   const clamp = memberCeiling.clampFor(
@@ -2708,12 +3746,7 @@ async function transferAgentManager(
     if (moved === "engine_below_standard") return "cannot_move_down";
     if (!moved) return null;
   }
-  // What the agent made and its old manager still owns. A record the agent
-  // made that a third member owns now is that member's and stays.
-  const made = (record: { createdByAgentId?: string; userId: string | null }) =>
-    record.createdByAgentId === agentId && record.userId === from;
-  const appAudienceBefore = snapshotAppVisibility(made);
-  const webhookAudienceBefore = snapshotWebhookAudience(made);
+  const made = madeRecordsMove(agentId, from);
   const info = await agentManager.setManager(
     agentId,
     to.id,
@@ -2721,40 +3754,190 @@ async function transferAgentManager(
     changedBy,
   );
   if (!info) return null;
+  // The record changed between the check and the write.
+  if (info === "other_host")
+    return {
+      ok: false,
+      status: 409,
+      code: "member_os_user",
+      reason: `${before.name} runs as another OS user than this member's agents now; try again`,
+    };
+  made.transfer(to, new Set());
+  return agentManager.getAgent(agentId) ?? info;
+}
+
+// A manager change between hosts (agent-host-move.ts): the agent manager's
+// hold and write, and the office's clamp and records.
+function wireAgentHostMove(): void {
+  setAgentHostMoveWiring({
+    getAgent: (agentId) => agentManager.getAgent(agentId) ?? undefined,
+    clampFor: (agent, toUserId) => {
+      const to = getUserById(toUserId);
+      return memberCeiling.clampFor(
+        agent,
+        to?.role === "member" ? to.pack : undefined,
+      );
+    },
+    setAccess: async (agentId, grant) => {
+      const moved = await agentManager.setAccess(agentId, grant);
+      if (moved === "engine_below_standard" || !moved)
+        throw new Error(
+          "the agent cannot run at the highest agent level of the new manager's permission pack",
+        );
+      return moved;
+    },
+    holdAgent: (agentId) => agentManager.holdAgentForMove(agentId),
+    releaseAgent: (agentId) => agentManager.releaseAgentMove(agentId),
+    setManager: async (agentId, toUserId, manager, changedBy, hostChange) => {
+      const info = await agentManager.setManager(
+        agentId,
+        toUserId,
+        manager,
+        changedBy,
+        hostChange,
+      );
+      return info && info !== "other_host" ? info : null;
+    },
+    agentApps: (agentId, fromUserId) =>
+      appRegistry
+        .list()
+        .filter(
+          (app) =>
+            app.createdByAgentId === agentId && app.userId === fromUserId,
+        ),
+    transferMade: (agentId, fromUserId, toUserId, keepApps) => {
+      const to = getUserById(toUserId);
+      if (!to) return;
+      madeRecordsMove(agentId, fromUserId).transfer(to, keepApps);
+    },
+    systemLine: (agentId, reason) =>
+      agentManager.addSystemNote(
+        agentId,
+        msg("systemEntries.hostMove.failed", { reason }),
+      ),
+    // Both directions: the office's folder and menu, then a member's lists.
+    refreshSkills: (agentId) => agentManager.refreshSkillMenu(agentId),
+  });
+}
+
+// The apps, schedules and webhooks the agent made that its old manager
+// `from` still owns: a record the agent made that a third member owns now
+// is that member's and stays. Snapshot before the manager change, transfer
+// after it. Apps named in `keepApps` stay with `from` (a host move whose
+// new host must not run them).
+function madeRecordsMove(agentId: string, from: string | null) {
+  const made = (record: { createdByAgentId?: string; userId: string | null }) =>
+    record.createdByAgentId === agentId && record.userId === from;
+  const appAudienceBefore = snapshotAppVisibility(made);
+  const webhookAudienceBefore = snapshotWebhookAudience(made);
+  return {
+    transfer(
+      to: { id: string; name: string },
+      keepApps: ReadonlySet<string>,
+    ): void {
+      // Each moved app and each secret it lost is a target of the manager
+      // change's audit row.
+      let apps: AppOwnerMove = { moved: [], released: [] };
+      try {
+        apps = moveAgentApps(
+          {
+            listApps: () => appRegistry.list(),
+            updateOwner: (name, owner) => {
+              appRegistry.update(name, { owner });
+            },
+            releaseApp: (userId, grant) =>
+              secretStore.releaseApp(userId, grant),
+            noteTarget: noteAuditTarget,
+          },
+          { agentId, from, to, keepApps },
+        );
+      } catch (err) {
+        console.error(`[manager] the apps of ${agentId} did not move:`, err);
+      }
+      try {
+        for (const job of cronjobManager.listCronjobs())
+          if (job.userId === from && cronjobMadeBy(job, agentId))
+            cronjobManager.setCronjobOwner(job.id, to.id, to.name);
+      } catch (err) {
+        console.error(
+          `[manager] the schedules of ${agentId} did not move:`,
+          err,
+        );
+      }
+      // The old manager could read each hook's secret, so a hook moves with
+      // a new one (task 37b2876b). Rotate before setOwner, in the one try: a
+      // rotate that throws stops the loop before that hook moves, so the old
+      // manager keeps it with the secret they knew. The maker agent rotates
+      // again to get the new secret.
+      try {
+        for (const hook of webhookRegistry.list().filter(made)) {
+          webhookRegistry.rotateSecret(hook.id);
+          webhookRegistry.setOwner(hook.id, to.id, to.name);
+        }
+      } catch (err) {
+        console.error(
+          `[manager] the webhooks of ${agentId} did not move:`,
+          err,
+        );
+      }
+      announceAppAudienceChanges(appAudienceBefore);
+      announceWebhookAudienceChanges(webhookAudienceBefore);
+      // An app reads only its owner's member secrets: the old manager's
+      // leave it, and a running app whose file changed restarts.
+      appSecrets.syncNow();
+      askNewManager(agentId, from, to, apps);
+    },
+  };
+}
+
+// After a manager change (task cf032293): the agent's requests the old
+// manager owns, and the secrets its moved apps lost, are asked of the new
+// manager. One note in the agent's chat says what happened.
+function askNewManager(
+  agentId: string,
+  from: string | null,
+  to: { id: string; name: string },
+  apps: AppOwnerMove,
+): void {
+  if (from === null) return;
+  const previous = getUserById(from)?.name ?? from;
+  let requests: ManagerMoveRequests = {
+    reopened: [],
+    notReopened: [],
+    withdrawnBot: false,
+    passOn: [],
+  };
   try {
-    for (const app of appRegistry.list().filter(made))
-      appRegistry.update(app.name, {
-        owner: { userId: to.id, username: to.name },
+    // The new manager is the one who answers: their language. A pass-on
+    // card is the previous manager's (task 65bfe3a8): theirs.
+    const i18n = translatorForUserId(to.id);
+    const previousI18n = translatorForUserId(from);
+    if (secretRequests)
+      requests = secretRequests.moveToManager(agentId, from, {
+        moved: apps.moved.map((app) => ({
+          name: app.name,
+          createdAt: app.createdAt,
+        })),
+        released: apps.released,
+        reasonFor: (app, name) =>
+          i18n.t("systemEntries.managerMove.askReason", {
+            app,
+            name,
+            previous,
+          }),
+        passOnReasonFor: (app, name) =>
+          previousI18n.t("systemEntries.managerMove.passOnReason", {
+            app,
+            name,
+            member: to.name,
+          }),
       });
   } catch (err) {
-    console.error(`[manager] the apps of ${agentId} did not move:`, err);
+    console.error(`[manager] the requests of ${agentId} did not move:`, err);
   }
-  try {
-    for (const job of cronjobManager.listCronjobs())
-      if (job.userId === from && cronjobMadeBy(job, agentId))
-        cronjobManager.setCronjobOwner(job.id, to.id, to.name);
-  } catch (err) {
-    console.error(`[manager] the schedules of ${agentId} did not move:`, err);
-  }
-  // The old manager could read each hook's secret, so a hook moves with a new
-  // one (task 37b2876b). Rotate before setOwner, in the one try: a rotate
-  // that throws stops the loop before that hook moves, so the old manager
-  // keeps it with the secret they knew. The maker agent rotates again to get
-  // the new secret.
-  try {
-    for (const hook of webhookRegistry.list().filter(made)) {
-      webhookRegistry.rotateSecret(hook.id);
-      webhookRegistry.setOwner(hook.id, to.id, to.name);
-    }
-  } catch (err) {
-    console.error(`[manager] the webhooks of ${agentId} did not move:`, err);
-  }
-  announceAppAudienceChanges(appAudienceBefore);
-  announceWebhookAudienceChanges(webhookAudienceBefore);
-  // An app reads only its owner's member secrets: the old manager's leave
-  // it, and a running app whose file changed restarts.
-  appSecrets.syncNow();
-  return agentManager.getAgent(agentId) ?? info;
+  const note = managerMoveNote(to.name, previous, apps, requests);
+  if (note.length > 0)
+    agentManager.addSystemNote(agentId, joinLogText(note, " "));
 }
 
 // Whether `agentId` made the job. A job made before jobs recorded their agent
@@ -2791,6 +3974,7 @@ function backupStatusWire(s: BackupStatus): BackupStatusWire {
     intervalHours: s.intervalHours,
     destDir: s.backupDir,
     destDirFromEnv: s.backupDirFromEnv,
+    ...(s.membersSkipped ? { membersSkipped: s.membersSkipped } : {}),
   };
 }
 
@@ -2820,11 +4004,24 @@ function buildExecutorDeps(
   officeProbe: OfficeProbeOptions = {},
   sudoPath?: string,
   rescue: RescueSeams = {},
+  warmCertificate: (hostname: string) => Promise<boolean> = warmAppCertificate,
 ): ExecutorDeps {
   const handlers = new Map<string, RouteHandler>();
   // The storage planners and appliers, shared by the storage routes and the
   // action asks. An apply may be the change a step ask waits for.
   const storage = createStorageOps(stepsChanged);
+  // The owner's Run of a member's root command (server/member-os-user-run.ts),
+  // shared by the Members page and the member-os-user action step.
+  const memberOsUserRun = createMemberOsUserRun({
+    support: memberUsersSupport,
+    hosted: () => isHostedAccess(installKind, loadServerConfig().publicOrigin),
+    probe: () => probeSudo({ sudoPath }),
+    start: (opts) => startSudo({ ...opts, sudoPath }),
+    now: Date.now,
+    placeRunning: memberPlaceRunning,
+    // The end of a Run may be the change a member-os-user ask waits for.
+    ended: stepsChanged,
+  });
   // The daily automatic cleanup of logs/, run by the backup scheduler's tick
   // before each backup check (server/storage-retention.ts).
   const retention = createLogRetention({
@@ -2870,6 +4067,7 @@ function buildExecutorDeps(
       lockdown: {
         stateRoot: STATE_ROOT,
         closeSockets: closeOfficeSockets,
+        endMovePull: endOfficeMovePull,
         audit: ({ actor, reason }) =>
           recordAudit({
             actor,
@@ -2886,6 +4084,22 @@ function buildExecutorDeps(
             )),
         now: () => new Date(),
       },
+      restart: {
+        restartsAfterExit: () =>
+          officeRestartsAfterExit(
+            officeRestartPolicy(
+              moveCgroupText(rescue.move ?? {}),
+              moveUnitRunner(rescue.move ?? {}),
+            )?.restart ?? null,
+            readUpdateConf(),
+          ),
+        requestRestart:
+          rescue.requestRestart ??
+          (() =>
+            console.log(
+              "[restart] restart requested; no stop wired in this process (harness)",
+            )),
+      },
       exports: (officeExportJobs = createOfficeExportJobs({
         stateRoot: STATE_ROOT,
         baseDir: () => rescue.exportBaseDir ?? currentBackupDir(),
@@ -2895,6 +4109,30 @@ function buildExecutorDeps(
       byName: lockdownByName,
     }),
   );
+  register(
+    officeMoveHandlers({
+      stateRoot: STATE_ROOT,
+      origin: (req) => {
+        const pub = buildPublicOrigin();
+        return pub.source === "config" ? pub.origin : new URL(req.url).origin;
+      },
+      byName: lockdownByName,
+      clearPreflights: () => {
+        officeMovePreflights?.clear();
+        endOfficeMovePull();
+      },
+      moveIn: currentMoveIn,
+      now: () => new Date(),
+    }),
+  );
+  // Per boot: the harness boots several offices in one process.
+  officeMoveSeams = rescue.move ?? {};
+  officeMoveFrontDoor = null;
+  officeMovePreflights = null;
+  officeMoveIn = null;
+  // A move-in whose job this process lost (a restart): failed, to run again.
+  if (existsSync(join(STATE_ROOT, MOVE_IN_STATE_FILE)))
+    currentMoveIn().recoverAtBoot();
   register(
     agentDirectoryHandlers({
       originAllowed: checkOrigin,
@@ -3071,13 +4309,69 @@ function buildExecutorDeps(
       officeAccess: () => computeAccessSettings(installKind),
       tokenLimitableRoomIds,
       storage,
+      memberOsUser: (userId) => {
+        const user = getUserById(userId);
+        return user
+          ? memberOsUserView(user, { support: memberUsersSupport() })
+          : null;
+      },
+      osUserRunMode: () => memberOsUserRun.mode(),
+      osUserNames: async () => {
+        const [existing, taken] = await Promise.all([
+          readMemberUserCandidateNames(),
+          takenOsUserNames(),
+        ]);
+        return { existing, taken };
+      },
     }),
   });
+  // The terminal panel's gate (terminalAllowed), then the agent's access:
+  // an ask's Run and a refused command's Run (task 0faacc4e).
+  const commandRunRefusal = (
+    identity: Identity,
+    agentId: string,
+  ): "terminal_forbidden" | "member_reach" | "agent_limited" | null => {
+    const agent = agentManager.getAgent(agentId);
+    const user = identity.userId ? getUserById(identity.userId) : null;
+    if (
+      !agent ||
+      !user ||
+      user.pack ||
+      !buildLiveGuardDeps().hasRoomAccess(identity, agent.roomId)
+    )
+      return "terminal_forbidden";
+    // The command runs as the agent's user: a member with their own OS user
+    // runs commands only on their own agents.
+    if (agentReachRefusal(identity, agentId, buildLiveGuardDeps()))
+      return "member_reach";
+    return belowStandard(agentAccessOf(agent)) ? "agent_limited" : null;
+  };
+  register(
+    deniedCommandRunHandlers({
+      refusal: commandRunRefusal,
+      logEntries: (agentId) =>
+        agentManager.getAgent(agentId)
+          ? agentManager.getAgentLogs(agentId)
+          : null,
+      start: (agentId, command) => agentManager.runAskCommand(agentId, command),
+      report: (agentId, line, metadata, memberUserId, notice) =>
+        agentManager.emitAgentDeniedCommandRun(
+          agentId,
+          line,
+          metadata,
+          memberUserId,
+          notice,
+        ),
+      memberName: (userId) => getUserById(userId)?.name ?? null,
+      now: () => Date.now(),
+    }),
+  );
   register(
     askHandlers({
       store: askStore!,
       sudoRunInProgress: (agentId) =>
         sudoRequests?.runInProgress(agentId) ?? false,
+      onSecretWithdrawn: (entry) => secretRequests?.withdrawn(entry),
       history: officeAskHistory(),
       steps: stepAsks,
       stepRuns: {
@@ -3120,18 +4414,7 @@ function buildExecutorDeps(
       roomMemberIds: askAudience.roomMemberIds,
       // The terminal panel's gate (terminalAllowed), then the agent's access.
       commandRuns: {
-        refusal: (identity, agentId) => {
-          const agent = agentManager.getAgent(agentId);
-          const user = identity.userId ? getUserById(identity.userId) : null;
-          if (
-            !agent ||
-            !user ||
-            user.pack ||
-            !buildLiveGuardDeps().hasRoomAccess(identity, agent.roomId)
-          )
-            return "terminal_forbidden";
-          return belowStandard(agentAccessOf(agent)) ? "agent_limited" : null;
-        },
+        refusal: commandRunRefusal,
         start: (agentId, command) =>
           agentManager.runAskCommand(agentId, command),
         notify: (agentId, text, from) =>
@@ -3155,40 +4438,40 @@ function buildExecutorDeps(
         }).ok,
       affordances: {
         checkCommand: checkTerminalCommand,
-        probeEditFile: (agentId, rawPath) => {
+        // Paths are checked and read as the host of the agent's manager.
+        probeEditFile: async (agentId, rawPath) => {
           const agent = agentManager.getAgent(agentId);
-          return agent ? probeEditFile(rawPath, agent.cwd) : null;
+          return agent
+            ? probeEditFile(rawPath, agent.cwd, hostFor(agent.userId))
+            : null;
         },
-        probeReadFile: (agentId, rawPath, opts) => {
+        probeReadFile: async (agentId, rawPath, opts) => {
           const agent = agentManager.getAgent(agentId);
-          return agent ? probeReadFile(rawPath, agent.cwd, opts) : null;
+          return agent
+            ? probeReadFile(rawPath, agent.cwd, hostFor(agent.userId), opts)
+            : null;
         },
         copyReadFile: (agentId, absPath) =>
           agentManager.copyAskReadFile(agentId, absPath),
+        serveInPlace: async (agentId, path, contentType, headers, req) => {
+          const agent = agentManager.getAgent(agentId);
+          if (!agent) return null;
+          const host = hostFor(agent.userId);
+          if (host.kind === "local") return file(path, contentType, headers);
+          const response = await hostFileResponse(
+            host,
+            path,
+            contentType,
+            headers,
+            req.headers.get("range"),
+          );
+          return response ? { kind: "response", response } : null;
+        },
       },
       filePath: (agentId, filename) => getFilePath(agentId, filename),
       contentTypeFor: (filename) => httpContentTypeForFilename(filename),
       untrustedFileHeaders,
       deliver: deliverAskAnswer,
-      agentName: (agentId) => agentManager.getAgent(agentId)?.name ?? null,
-      createTask: ({
-        title,
-        description,
-        createdBy,
-        username,
-        roomId,
-        priority,
-        limited,
-      }) =>
-        agentManager.addTask(title, createdBy, {
-          description,
-          username,
-          roomId,
-          priority,
-          ...(limited ? { limited } : {}),
-        }),
-      deleteTask: (id) => agentManager.deleteTask(id),
-      attributionFor,
       messaging: messagingReplies,
     }),
   );
@@ -3224,6 +4507,22 @@ function buildExecutorDeps(
     integrationChangesHandlers({
       memberChanges: (query) => officeAuditStore().memberChanges(query),
       userName: (userId) => getUserById(userId)?.name ?? null,
+    }),
+  );
+
+  register(
+    memberEmailHandlers({
+      userIdForUsername: (username) =>
+        buildLiveGuardDeps().userIdForUsername(username),
+      officeName: () => agentManager.getOfficeSettings().name,
+      invitesChanged: () => emitInvitesList(),
+      unknownEmailCardKeyFor: (askId, userId) => {
+        const entry = askStore?.get(askId);
+        if (!entry || entry.memberUserId !== userId) return null;
+        return unknownEmailCardKeyOf(entry);
+      },
+      hosted: () =>
+        isHostedAccess(installKind, loadServerConfig().publicOrigin),
     }),
   );
 
@@ -3269,14 +4568,7 @@ function buildExecutorDeps(
           sessionId: agentManager.getCurrentSessionId(target.id),
         };
       },
-      metadata: (app) =>
-        readWidgetMetadata({
-          app,
-          host: new URL(appPublicUrl(app.hostLabel, appHostDomain())!).host,
-          apps: appRegistry.list(),
-          supervisor: appSupervisor,
-          proxySecret: () => productionAppProxySecret(app),
-        }),
+      metadata: appWidgetMetadata,
       revision: appFilesRevision,
       serving: (app) => {
         let running = false;
@@ -3291,6 +4583,7 @@ function buildExecutorDeps(
     }),
   );
 
+  const certDomain = appHostDomain();
   // Apps (agent-built web apps). Ownership + attribution come from the token:
   // the app belongs to the caller's USER so it outlives the agent that built
   // it. Registry errors (including a corrupt or unwritable registry) surface as
@@ -3302,9 +4595,25 @@ function buildExecutorDeps(
       list: () => appRegistry.list(),
       get: (name) => appRegistry.get(name),
       register: (input) => appRegistry.register(input),
-      folderRefusal: (cwd) =>
-        stateFolderRefusal(cwd, STATE_ROOT) ??
-        folderOverlapRefusal(cwd, null, folderRuleState()),
+      // Only where apps have their own hostnames. appHostDomain() is frozen at
+      // boot, before this runs.
+      warmCertificate: certDomain
+        ? async (record) => {
+            await warmCertificate(`${record.hostLabel}.${certDomain}`);
+          }
+        : undefined,
+      // An isolated member's app: its folder's links resolve as the member.
+      folderRefusal: async (cwd, ownerUserId) => {
+        const dir = memberFolderHost(ownerUserId)
+          ? await folderForRules(cwd, ownerUserId)
+          : cwd;
+        return (
+          stateFolderRefusal(dir, STATE_ROOT) ??
+          folderOverlapRefusal(dir, null, folderRuleState())
+        );
+      },
+      ownerAppsRefusal: (ownerUserId) =>
+        appSupervisor.ownerAppsRefusal(ownerUserId),
       remove: (name) => appRegistry.remove(name),
       update: (name, patch) => appRegistry.update(name, patch),
       resolveMessageTarget: (ownerUserId, agentId, identity) => {
@@ -3340,33 +4649,7 @@ function buildExecutorDeps(
       // write the file takes the hash back, so an app either has a usable
       // token or has none - never a hash whose plaintext was lost, which is
       // unrepairable (isomux cannot reproduce a token it does not keep).
-      provisionToken: (record) => {
-        let minted: string;
-        try {
-          minted = appTokens.mint(record.name, record.userId);
-        } catch (err) {
-          console.error(`[apps] "${record.name}" got no token:`, err);
-          return false;
-        }
-        try {
-          appSupervisor.provisionToken(record.name, minted);
-          return true;
-        } catch (err) {
-          console.error(
-            `[apps] "${record.name}" token could not be delivered, revoking it:`,
-            err,
-          );
-          try {
-            appTokens.revoke(record.name);
-          } catch (revokeErr) {
-            console.error(
-              `[apps] "${record.name}" token could not be revoked either:`,
-              revokeErr,
-            );
-          }
-          return false;
-        }
-      },
+      provisionToken: provisionAppToken,
       syncAppSecrets: () => appSecrets.syncNow(),
       revokeToken: (name) => appTokens.revoke(name),
       retireRegistration: (app) => retireAppRegistration(app),
@@ -3407,7 +4690,13 @@ function buildExecutorDeps(
       thumbnails: appThumbnailStore,
       resolveAgentPath: (agentId, rawPath) =>
         agentManager.resolveEditorPathForAgent(agentId, rawPath),
-      readThumbnailFile: readCappedFile,
+      readThumbnailFile: async ({ path, host }, max) =>
+        host.kind === "local"
+          ? readCappedFile(path, max)
+          : host.fs.readBytes(path, max).then(
+              (bytes) => ({ ok: true as const, bytes }),
+              () => ({ ok: false as const }),
+            ),
       now: () => Date.now(),
       install: (record) => appSupervisor.install(record),
       // Each verb that runs a new process moves the widget's revision, so an
@@ -3421,12 +4710,14 @@ function buildExecutorDeps(
       teardown: (name) => appSupervisor.teardown(name),
       start: (name) => {
         refuseAppThatMayNotRun(name);
+        ensureAppToken(name);
         appSupervisor.start(name);
         appProcessStarted(name);
       },
       stop: (name) => appSupervisor.stop(name),
       restart: (name) => {
         refuseAppThatMayNotRun(name);
+        ensureAppToken(name);
         appSupervisor.restart(name);
         appProcessStarted(name);
       },
@@ -3444,9 +4735,15 @@ function buildExecutorDeps(
         appSecrets.syncNow();
       },
       attributionFor,
-      validateCwd: (cwd) => {
+      // On the owner's host: an isolated member's folder as the member.
+      validateCwd: async (cwd, ownerUserId) => {
         try {
-          return { ok: true, resolved: agentManager.validateCwd(cwd) };
+          return {
+            ok: true,
+            resolved: memberFolderHost(ownerUserId)
+              ? await validateAgentCwd(cwd, ownerUserId)
+              : agentManager.validateCwd(cwd),
+          };
         } catch (err) {
           return { ok: false, error: errMessage(err, "Invalid directory") };
         }
@@ -3524,7 +4821,7 @@ function buildExecutorDeps(
         cronjobManager.listCronjobs().some((job) => job.id === cronjobId),
       // An ordinary agent's own job must also still be within its limits,
       // as for its Run now.
-      callerManagesCronjob: (identity, cronjobId) => {
+      callerManagesCronjob: async (identity, cronjobId) => {
         const manages = cronjobOwnerOrOfficeOwner("id")({
           identity,
           params: { id: cronjobId },
@@ -3535,17 +4832,25 @@ function buildExecutorDeps(
           .listCronjobs()
           .find((c) => c.id === cronjobId);
         const limits = ownScheduleLimitsFor(identity);
-        return !!job && !!limits && scheduleExceedsAgent(job, limits) === null;
+        return (
+          !!job &&
+          !!limits &&
+          (await scheduleExceedsAgentFor(
+            job,
+            limits,
+            job.userId,
+            limits.userId,
+          )) === null
+        );
       },
       userMayRunCronjob: (userId, cronjobId) =>
         webhookCronjobRunnable(userId, cronjobId) === "ok",
     }),
   );
 
-  // Memory (isomux-memory). Author + date are server-stamped from the token
-  // (authorFor); scopeId is a target selector, not authority. Access follows
-  // the rooms through the guard deps. A write whose caller record can't be
-  // resolved fails 404 rather than being stamped "unknown".
+  // Memory (isomux-memory). scopeId is a target selector, not authority.
+  // Access follows the rooms through the guard deps; the audit log records
+  // who wrote each line.
   // Agent memory writes follow agents.setInstructions (Nil, 2026-11-05).
   const setAgentInstructionsRoute = API_ROUTES.find(
     (r) => r.opId === "agents.setInstructions",
@@ -3574,19 +4879,6 @@ function buildExecutorDeps(
       replace: (input) => memoryStore.replace(input),
       findDuplicate: (scope, scopeId, text) =>
         memoryStore.findDuplicate(scope, scopeId, text),
-      authorFor: (identity) => {
-        if (identity.scope === "agent" && identity.agentId) {
-          const d = agentManager.getAgentDisplay(identity.agentId);
-          return d ? d.name : null;
-        }
-        if (identity.scope === "app")
-          return identity.appName ? appActorName(identity.appName) : null;
-        if (identity.userId) {
-          const u = getUserById(identity.userId);
-          return u ? u.name : null;
-        }
-        return null;
-      },
       isSafeScopeId,
       // Existence checks; room and member names are the ones the auto-load
       // labels use.
@@ -3730,17 +5022,22 @@ function buildExecutorDeps(
       emitCronjobRunDiff: (jobId, runId, dir, commit) =>
         cronjobManager.emitCronjobRunDiff(jobId, runId, dir, commit),
       attributionFor,
-      validateCwd: (cwd) => {
+      // On the job owner's host: an isolated member's folder as the member.
+      validateCwd: async (cwd, ownerUserId) => {
         try {
-          agentManager.validateCwd(cwd);
+          await validateAgentCwd(cwd, ownerUserId);
           return null;
         } catch (err) {
           return errMessage(err, "Invalid directory");
         }
       },
-      folderRefusal: (cwd) =>
-        stateFolderRefusal(resolveCwd(cwd), STATE_ROOT) ??
-        folderOverlapRefusal(resolveCwd(cwd), null, folderRuleState()),
+      folderRefusal: async (cwd, ownerUserId) => {
+        const dir = await folderForRules(cwd, ownerUserId);
+        return (
+          stateFolderRefusal(dir, STATE_ROOT) ??
+          folderOverlapRefusal(dir, null, folderRuleState())
+        );
+      },
       modelFamilyError: modelFamilyMismatchError,
       saveRecentCwd,
     }),
@@ -3773,6 +5070,8 @@ function buildExecutorDeps(
         ),
       runAgentBrowserAction: (agentId, body) =>
         agentManager.runAgentBrowserAction(agentId, body),
+      runAgentComputerAction: (agentId, body) =>
+        agentManager.runAgentComputerAction(agentId, body),
       getAgentContextUsage: (agentId) =>
         agentManager.getAgentContextUsage(agentId),
       getAgentSubscriptionUsage: (agentId) =>
@@ -3809,7 +5108,7 @@ function buildExecutorDeps(
     }),
   );
 
-  // The caller's own per-skill use counters drive the Sk-menu sort. Read-only;
+  // The caller's own per-skill use counters drive the Skill-menu sort. Read-only;
   // increments live at the slash-command dispatch site in command-handlers.ts.
   register(
     skillUsageHandlers({
@@ -3819,11 +5118,73 @@ function buildExecutorDeps(
 
   // The skills page: the caller's catalog (their user roots, project skills of
   // agents in rooms they can access) and the listed SKILL.md files.
+  // The agents of an isolated member are left out: their folders are read
+  // only through that member's runner, for that member's own page.
   const skillContextsFor = (identity: Identity) => {
     const rooms = accessibleRoomIdsForIdentity(identity);
-    return agentManager.skillEngineContexts(identity.userId ?? null, (info) =>
-      rooms.has(info.roomId),
+    return agentManager.skillEngineContexts(
+      identity.userId ?? null,
+      (info) => rooms.has(info.roomId) && !memberFolderHost(info.userId),
     );
+  };
+  // An isolated caller's own page (member-skill-catalog.ts), chosen by the
+  // caller, not by an agent: their roots, their own agents' folders, their
+  // files through their host.
+  const memberSkillsFor = (identity: Identity) => {
+    const userId = identity.userId;
+    const host = userId ? memberFolderHost(userId) : null;
+    if (!userId || !host) return null;
+    const catalog = () => {
+      const contexts = agentManager.skillEngineContexts(
+        userId,
+        (info) => info.userId === userId,
+      );
+      // Without the member's env the page would name the office's own
+      // folder for a new skill: the catalog fails instead.
+      let env: { [key: string]: string | undefined } | undefined;
+      try {
+        env = agentManager.buildEnvForUserId(userId);
+      } catch (err) {
+        return Promise.reject(
+          new Error(
+            `Your environment could not be loaded: ${errMessage(err)}`,
+            {
+              cause: err,
+            },
+          ),
+        );
+      }
+      if (!env)
+        return Promise.reject(
+          new Error("Your environment could not be loaded."),
+        );
+      let home: string;
+      try {
+        home = host.home();
+      } catch {
+        home = "";
+      }
+      return fetchMemberSkillCatalog(
+        host,
+        { engines: contexts },
+        { skills: locateBundledSkills(), dir: BUNDLED_SKILLS_DIR },
+        getSkillUseCounts(userId),
+        { newSkillDir: join(claudeConfigDirOf(env), "skills"), home },
+      );
+    };
+    return {
+      catalog,
+      readFile: (entry: SkillCatalogEntry) => readMemberSkillFile(host, entry),
+      readPath: (path: string) => openFile(path, host),
+      saveFile: (entry: SkillCatalogEntry, content: string, rev: number) =>
+        saveMemberSkillFile(host, entry, content, rev),
+      deleteFile: (entry: SkillCatalogEntry, rev: number) =>
+        deleteMemberSkillFile(host, entry, rev),
+      createSkill: (
+        dir: string,
+        input: { name: unknown; description: unknown; instructions?: unknown },
+      ) => createMemberSkill(host, dir, input),
+    };
   };
   const skillCatalogFor = (identity: Identity) => {
     const userId = identity.userId ?? null;
@@ -3843,6 +5204,7 @@ function buildExecutorDeps(
         deleteSkillFile(entry, rev, skillContextsFor(identity)),
       createSkill,
       refreshMenus: () => agentManager.refreshSkillMenus(),
+      member: memberSkillsFor,
     }),
   );
 
@@ -3859,59 +5221,70 @@ function buildExecutorDeps(
     }),
   );
 
-  // Members chat: the author snapshot is token-derived here, never from the
+  // Room chats and 1:1 chats: the author snapshot is token-derived here, never from the
   // body.
   const membersChatAuthorFor = (
     identity: Identity,
   ): MembersChatAuthor | null => {
-    if (!identity.userId) return null;
-    const user = getUserById(identity.userId);
-    if (!user) return null;
+    // An agent below Standard, or an identity whose pack the messaging rule
+    // bounds, writes text agents read as data, as on the board.
+    const limited = writesAsData(identity) ? { limited: true as const } : {};
     if (identity.scope === "agent" && identity.agentId) {
       const display = agentManager.getAgentDisplay(identity.agentId);
       if (!display) return null;
-      return { kind: "agent", userId: user.id, userName: display.name };
+      // An agent with no manager has no user: its posts carry an empty
+      // userId, which no person or token owns.
+      const user = identity.userId ? getUserById(identity.userId) : null;
+      if (identity.userId && !user) return null;
+      return {
+        kind: "agent",
+        userId: user?.id ?? "",
+        agentId: identity.agentId,
+        userName: display.name,
+        ...limited,
+      };
     }
+    if (!identity.userId) return null;
+    const user = getUserById(identity.userId);
+    if (!user) return null;
     if (identity.scope === "api") {
       return {
         kind: "api",
         userId: user.id,
         userName: user.name,
         ...(identity.apiTokenName ? { device: identity.apiTokenName } : {}),
+        ...limited,
       };
     }
-    return { kind: "user", userId: user.id, userName: user.name };
+    return { kind: "user", userId: user.id, userName: user.name, ...limited };
   };
   register(
-    membersChatHandlers({
-      setPinned: (id, active) => membersChat.setPinned(id, active),
-      page: (opts) => membersChat.page(opts),
-      post: (input) => membersChat.post(input),
-      edit: (id, content) => membersChat.edit(id, content),
-      setThumbsUp: (id, reactor, active) =>
-        membersChat.setThumbsUp(id, reactor, active),
-      delete: (id) => membersChat.delete(id),
-      get: (id) => membersChat.get(id),
-      getReadPointer: (userId) => membersChat.getReadPointer(userId),
-      setReadPointer: (userId, lastReadId) =>
-        membersChat.setReadPointer(userId, lastReadId),
-      unreadCount: (userId) => membersChat.unreadCount(userId),
-      saveAttachment: (data, mediaType, originalName) =>
-        membersChat.saveAttachment(data, mediaType, originalName),
-      attachmentPath: (filename) => membersChat.attachmentPath(filename),
+    roomChatHandlers({
+      roomOpen: (roomId) =>
+        isLobbyRoomId(roomId) ||
+        agentManager.getRooms().some((room) => room.id === roomId),
+      isLobby: isLobbyRoomId,
+      hasRoomAccess: (identity, roomId) =>
+        buildLiveGuardDeps().hasRoomAccess(identity, roomId),
+      agentRoomId: (agentId) =>
+        agentManager.getAllAgents().find((a) => a.id === agentId)?.roomId ??
+        null,
+      store: (roomId) => roomChats.forRoom(roomId),
       contentTypeFor: (filename) => httpContentTypeForFilename(filename),
       untrustedFileHeaders,
       authorFor: membersChatAuthorFor,
       isOwner: (identity) =>
         hasOfficeOwnerReach(identity, buildLiveGuardDeps()),
-      emitMessage: (message, updateOnly) =>
-        liveEmit("members_chat_message", {
+      emitMessage: (roomId, message, updateOnly) =>
+        liveEmit("room_chat_message", {
+          roomId,
           message,
           ...(updateOnly ? { updateOnly } : {}),
         }),
-      emitDeleted: (id) => liveEmit("members_chat_deleted", { id }),
-      emitRead: (userId, readPointer, unread) =>
-        liveEmit("members_chat_read", { readPointer, unread }, { userId }),
+      emitDeleted: (roomId, id) =>
+        liveEmit("room_chat_deleted", { roomId, id }),
+      emitRead: (roomId, userId, readPointer, unread) =>
+        liveEmit("room_chat_read", { roomId, readPointer, unread }, { userId }),
     }),
   );
 
@@ -3989,7 +5362,8 @@ function buildExecutorDeps(
       : undefined;
     if (!u) return fail(403, "forbidden");
     if (u.role === "owner") return null;
-    const owns = listInvitesForUser(u).some(
+    // Their expired links an owner could still extend too (task 8852553c).
+    const owns = listOwnerInvitesForUserId(u.id).some(
       (i) => i.tokenPrefix === ctx.params.tokenPrefix,
     );
     return owns ? null : fail(403, "forbidden");
@@ -4213,7 +5587,7 @@ function buildExecutorDeps(
   // masked form.
   register(
     secretRequestHandlers(
-      createSecretRequests({
+      (secretRequests = createSecretRequests({
         store: mcpSources.secrets,
         asks: askStore!,
         audience: askAudience,
@@ -4250,6 +5624,13 @@ function buildExecutorDeps(
               : readManagedUserEnv(scope.userId)) ?? {},
             name,
           ),
+        readVariable: (scope, name) => {
+          const values =
+            (scope.kind === "office"
+              ? readManagedOfficeEnv()
+              : readManagedUserEnv(scope.userId)) ?? {};
+          return Object.hasOwn(values, name) ? values[name] : null;
+        },
         mcpServerExists: (scope, name) =>
           mcpSources.servers.list(scope).some((server) => server.name === name),
         connectDiscordBot: (userId, token) =>
@@ -4262,7 +5643,7 @@ function buildExecutorDeps(
             line,
             answeredBy,
           ),
-      }),
+      })),
       (identity) => askAudienceFor(askAudience, identity),
     ),
   );
@@ -4277,6 +5658,17 @@ function buildExecutorDeps(
       return agent ? (agent.userId ?? null) : undefined;
     },
     agentCwd: (agentId) => agentManager.getAgent(agentId)?.cwd ?? null,
+    cwdState: async (agentId) => {
+      const agent = agentManager.getAgent(agentId);
+      if (!agent) return "missing";
+      return sudoCwdState(
+        (path) => hostFor(agent.userId).fs.stat(path),
+        agent.cwd,
+        hasMemberOsUser(agent.userId),
+      );
+    },
+    ownOsUser: (agentId) =>
+      hasMemberOsUser(agentManager.getAgent(agentId)?.userId),
     agentLimited: (agentId) => {
       const agent = agentManager.getAgent(agentId);
       return !agent || belowStandard(agentAccessOf(agent));
@@ -4291,7 +5683,9 @@ function buildExecutorDeps(
       isHostedAccess(installKind, loadServerConfig().publicOrigin)
         ? "unavailable"
         : probeSudo({ sudoPath }),
-    start: (opts) => startSudo({ ...opts, home: homedir(), sudoPath }),
+    // A member with their own OS user gets root's home, never the office's.
+    start: ({ ownOsUser, ...opts }) =>
+      startSudo({ ...opts, home: ownOsUser ? "/root" : homedir(), sudoPath }),
     runs: createSudoRunStore(join(STATE_ROOT, "sudo-runs.json")),
     report: (agentId, requestId, outcome, line, member, notice) =>
       agentManager.emitAgentSudoRequestReport(
@@ -4351,6 +5745,8 @@ function buildExecutorDeps(
   register(
     createUsersRoutes({
       accessibleRoomIdsFor,
+      applyPinnedAgents,
+      stepsChanged,
       enterpriseSeats: () => {
         if (!enterpriseSeats) throw new Error("enterprise seats not started");
         return enterpriseSeats;
@@ -4387,6 +5783,7 @@ function buildExecutorDeps(
       transferAgentManager,
       agentsThatCannotMoveDown: memberCeiling.agentsThatCannotMoveDown,
       afterMemberPackSaved,
+      memberOsUserRun,
     }),
   );
 
@@ -4569,6 +5966,32 @@ function buildExecutorDeps(
           return errMessage(err, "Invalid directory");
         }
       },
+      // One check per isolated manager of an agent in the room, all at once
+      // (a runner that hangs costs its timeout once, not per manager).
+      memberCwdProblem: async (roomId, cwd) => {
+        const byManager = new Map<string, string[]>();
+        for (const agent of agentManager.getAllAgents())
+          if (
+            agent.roomId === roomId &&
+            agent.userId &&
+            memberFolderHost(agent.userId)
+          )
+            byManager.set(agent.userId, [
+              ...(byManager.get(agent.userId) ?? []),
+              agent.name,
+            ]);
+        const blocked = await Promise.all(
+          [...byManager].map(async ([userId, names]) =>
+            (await agentCwdProblem(cwd, userId)) ? names : [],
+          ),
+        );
+        // Each agent that blocks the change, so the owner knows what to move.
+        const names = blocked.flat();
+        if (names.length === 0) return null;
+        return names.length === 1
+          ? `${names[0]} cannot use this folder: the OS user it runs as cannot open it.`
+          : `These agents cannot use this folder, because the OS users they run as cannot open it: ${names.join(", ")}.`;
+      },
       cwdChangeRefusal: roomCwdChangeRefusal,
       // The member's agents of the room at a folder stop that is no longer
       // the room's move to Office (member-ceiling.ts).
@@ -4700,12 +6123,16 @@ function buildExecutorDeps(
         sendNow,
         clientMessageId,
         limits,
+        refusePromptAnswer,
       ) =>
         sendMemberMessage(agentId, text, username, device, attachments, {
           sendNow,
           clientMessageId,
           limits,
+          refusePromptAnswer,
         }),
+      promptAnswerRefused: (identity, agentId) =>
+        promptAnswerRefused(identity, agentId, buildLiveGuardDeps()),
       identityFitsAgent: (identity, agentId) =>
         identityFitsAgent(identity, agentId, buildLiveGuardDeps()),
       noteRecentAgent,
@@ -4926,6 +6353,25 @@ function buildExecutorDeps(
         if (r.ok) return { ok: true };
         return enqueueFailure(r);
       },
+      runCommand: async (agentId, text, caller) => {
+        if (caller.kind === "user")
+          return agentManager.runCommand(agentId, text, caller);
+        // Server-derived name and room, as for an agent's message.
+        const senderInfo = agentManager.getAgentDisplay(caller.agentId);
+        if (!senderInfo)
+          return {
+            ok: false,
+            status: 404,
+            code: "unknown_sender",
+            message: "Sender is not a known agent.",
+          };
+        return agentManager.runCommand(agentId, text, {
+          kind: "agent",
+          agentId: caller.agentId,
+          agentName: senderInfo.name,
+          roomName: senderInfo.roomName,
+        });
+      },
       resume: (agentId, sessionId) => {
         void agentManager.resume(agentId, sessionId).catch(() => {});
       },
@@ -5013,6 +6459,7 @@ function buildExecutorDeps(
         return applied;
       },
       applyPinned: applyPinnedAgents,
+      markInboxSeen,
       // Accessible rooms (hidden included) in office order, id+name only -
       // the re-show read for the hide-rooms UI.
       listAccessibleRooms: (userId) => {
@@ -5027,6 +6474,12 @@ function buildExecutorDeps(
     }),
   );
   register(browserExtensionHandlers(extensionService!));
+  register(
+    computerHandlers(computerService!, {
+      origin: () => buildPublicOrigin().origin,
+      companionExe: companionBuilder(STATE_ROOT),
+    }),
+  );
   // Personal preferences. Self-only, same audience posture as view.*: the
   // handler is a pure REST mapper and this seam owns mutate -> emit.
   register(
@@ -5049,25 +6502,74 @@ function buildExecutorDeps(
       },
     }),
   );
+  const providerAccountsDeps: ProviderAccountsDeps = {
+    list: (userId) => providerAccountManager.list(userId),
+    refresh: async (userId) => {
+      const accounts = await providerAccountManager.list(userId, true);
+      liveEmit("provider_accounts_updated", { accounts }, { userId });
+      stepsChanged();
+      return accounts;
+    },
+    start: (userId, provider, scope, method) =>
+      providerAccountManager.startLogin(userId, provider, scope, method),
+    callback: (userId, provider, scope, code) =>
+      providerAccountManager.submitCode(userId, provider, scope, code),
+    cancel: (userId, provider, scope, allowForeign) =>
+      providerAccountManager.cancel(userId, provider, scope, allowForeign),
+    disconnect: (userId, provider, scope) =>
+      providerAccountManager.disconnect(userId, provider, scope),
+  };
+  register(providerAccountsHandlers(providerAccountsDeps));
   register(
-    providerAccountsHandlers({
-      list: (userId) => providerAccountManager.list(userId),
-      refresh: async (userId) => {
-        const accounts = await providerAccountManager.list(userId, true);
-        liveEmit("provider_accounts_updated", { accounts }, { userId });
-        stepsChanged();
-        return accounts;
-      },
-      start: (userId, provider, scope, method) =>
-        providerAccountManager.startLogin(userId, provider, scope, method),
-      callback: (userId, provider, scope, code) =>
-        providerAccountManager.submitCode(userId, provider, scope, code),
-      cancel: (userId, provider, scope, allowForeign) =>
-        providerAccountManager.cancel(userId, provider, scope, allowForeign),
-      disconnect: (userId, provider, scope) =>
-        providerAccountManager.disconnect(userId, provider, scope),
+    memberProviderAccountsHandlers({
+      ...providerAccountsDeps,
+      userIdForUsername: (username) => getUserByName(username)?.id ?? null,
     }),
   );
+  // The owners' account usage card (task 3e70b6d4): its accounts, read by
+  // the reader the member usage cap shares.
+  const accountUsageAgentEnv = (
+    userId: string | null,
+    provider: "claude" | "codex",
+    dir: string | null,
+  ): Record<string, string | undefined> => {
+    const env = buildEnvForUserId(userId) ?? officeAgentHost().baseEnv();
+    if (!dir) return env;
+    return provider === "claude"
+      ? { ...env, CLAUDE_CONFIG_DIR: dir }
+      : { ...env, CODEX_HOME: dir };
+  };
+  const accountUsage = createAccountUsageService({
+    reader: {
+      peek: (key) => officeAccountUsageReader().peek(key),
+      readAccount: (target, opts) =>
+        officeAccountUsageReader().readAccount(target, opts),
+      retain: (keys) => officeAccountUsageReader().retain(keys),
+    },
+    sources: () =>
+      collectAccountUsageSources({
+        officeEnv: (provider) => officeUsageTarget(provider).env,
+        memberIds: () => listUsers().map((user) => user.id),
+        personalEnv: (userId, provider) => {
+          if (!isPersonalProviderActive(userId, provider)) return null;
+          const dir = providerAccountManager.personalDirectory(
+            userId,
+            provider,
+          );
+          return dir ? accountUsageAgentEnv(userId, provider, dir) : null;
+        },
+        agentEnv: accountUsageAgentEnv,
+        liveAgents: () =>
+          agentManager.agentUsageAccounts().map((agent) => ({
+            ...agent,
+            dir: agent.key === null ? null : usageKeyDirectory(agent.key),
+          })),
+        keyOf: usageAccountKey,
+      }),
+    liveAgents: () => agentManager.agentUsageAccounts(),
+    username: (userId) => getUserById(userId)?.name ?? null,
+  });
+  register(accountUsageHandlers({ service: () => accountUsage }));
   register(
     openCodeHandlers({
       status: (userId) => ({
@@ -5104,7 +6606,10 @@ function buildExecutorDeps(
             return claudeEngineServersFor(
               agentManager.agentIdsOfUser(userId),
               (dir) =>
-                dir === officeDir
+                dir === officeDir ||
+                // The office sign-in in the member's own space
+                // (server/office-login-sync.ts).
+                dir === memberOfficeFolder(userId, "claude")
                   ? "office"
                   : dir === personalDir
                     ? "personal"
@@ -5137,6 +6642,7 @@ function buildExecutorDeps(
           },
           userId,
         ),
+      userIdForUsername: (username) => getUserByName(username)?.id ?? null,
     }),
   );
   register(
@@ -5177,9 +6683,9 @@ function buildExecutorDeps(
   );
   register(
     validateHandlers({
-      validateCwd: (cwd) => {
+      validateCwd: async (cwd, userId) => {
         try {
-          agentManager.validateCwd(cwd);
+          await validateAgentCwd(cwd, userId);
           return null;
         } catch (err) {
           return errMessage(err, "Invalid directory");
@@ -5192,6 +6698,8 @@ function buildExecutorDeps(
   register(
     backendsHandlers({
       listModels: (input) => listBackendModels(input),
+      getAgent: (agentId) => agentManager.getAgent(agentId) ?? undefined,
+      folderInsideFor,
     }),
   );
   // System backup status maps the internal BackupStatus to the normalized
@@ -5222,6 +6730,8 @@ function buildExecutorDeps(
       getRetention: retentionWire,
       setRetention: (input) => {
         const saved = saveLogRetentionSettings(input);
+        // A save may do a storage-retention step.
+        if (saved.ok) stepsChanged();
         return saved.ok ? { ok: true, res: retentionWire() } : saved;
       },
     }),
@@ -5696,24 +7206,19 @@ function runBackgroundBoot(
   agentManager.setSessionFolderRefusal(sessionFolderRefusal);
   agentManager.setPlacementFolderRefusal(cwdFolderRefusal);
   // The apps of a member whose pack has no apps write stay stopped across a
-  // reboot or a crash between a pack save and its stops.
-  stopAppsThatMayNotRun(() => true);
+  // reboot or a crash between a pack save and its stops. An isolated
+  // member's apps get both passes at their runner's connect
+  // (reconcileMemberApps).
+  stopAppsThatMayNotRun(appOwnerReachable);
   // The first boot after an unlock starts the apps the lock stopped.
+  startAppsAfterLock((name) => {
+    const app = appRegistry.get(name);
+    return !app || appOwnerReachable(app);
+  });
   try {
-    const started = restartAppsAfterLock(
-      STATE_ROOT,
-      lockdownApps(appSupervisor),
-      (name) => {
-        const app = appRegistry.get(name);
-        return app ? appMayRun(app) : appsMayRunFor(undefined);
-      },
-    );
-    if (started.length > 0)
-      console.log(
-        `[lockdown] started the apps the lock stopped: ${started.join(", ")}`,
-      );
+    finishMoveAtBoot(officeMoveSeams);
   } catch (err) {
-    console.error("[lockdown] could not start the apps the lock stopped:", err);
+    console.error("[move] could not finish the ended move:", err);
   }
 
   agentsRestored = false;
@@ -5809,6 +7314,17 @@ function runBackgroundBoot(
   }
 
   // Resume the repeat of open pages from their saved last attempt.
+  // A move code or a pairing that expires is dropped and audited within a
+  // minute, even when the new office never calls again.
+  if (!startOpts.skipSchedulers) {
+    setInterval(() => {
+      try {
+        currentOfficeMove().sweep();
+      } catch (err) {
+        console.error("[move] the expiry sweep failed:", err);
+      }
+    }, 60_000).unref();
+  }
   if (!startOpts.skipSchedulers) {
     pagerDelivery.start();
     webPushDelivery.start();
@@ -5828,7 +7344,25 @@ function runBackgroundBoot(
     mcpOAuthTimer = setInterval(refresh, MCP_OAUTH_TICK_MS);
   }
 
-  // Daily ~/.isomux/ backup tarball with N=7 retention. See server/backup.ts.
+  // The daily backup of the state root, as the backup settings say. See
+  // server/backup.ts. Each copy also holds each isolated member's agent
+  // space, through their runner (member-backup.ts).
+  setBackupMemberSources({
+    list: () =>
+      memberOsUserIds().flatMap((userId) => {
+        const state = memberOsUserState(userId);
+        if (state.kind !== "isolated") return [];
+        const connected = memberHostConnected(userId);
+        return [
+          {
+            userId,
+            osUser: state.osUser,
+            host: connected ? hostFor(userId) : null,
+          },
+        ];
+      }),
+    name: (userId) => getUserById(userId)?.name ?? userId,
+  });
   if (!startOpts.skipBackups) startBackupScheduler();
 
   if (!startOpts.quiet)
@@ -5838,7 +7372,11 @@ function runBackgroundBoot(
   // Starts after the HTTP listener so the printed URL is immediately
   // openable. Optional surface; a startup failure logs but doesn't block the
   // server.
-  if (!startOpts.skipAdminSocket) startAdminSocket();
+  if (startOpts.adminSocket || !startOpts.skipAdminSocket)
+    adminSocket = startAdminSocket({
+      ...startOpts.adminSocket,
+      deps: adminSocketDeps(),
+    });
 
   return restorePromise;
 } // end runBackgroundBoot
@@ -5857,9 +7395,36 @@ function runBackgroundBoot(
 
 export interface RescueSeams {
   requestStop?: () => void;
+  /** The restart route's stop. Production: restartOfficeProcess. */
+  requestRestart?: () => void;
+  /** The move seams (task 78733adf). Production: the systemd host's run,
+   *  async child processes, requestStopForMove, /proc/self/cgroup and the apt
+   *  history log. */
+  move?: MoveSeams;
   spawnExportChild?: OfficeExportJobsDeps["spawnChild"];
   /** The folder exports/ goes in. Default: the backup folder. */
   exportBaseDir?: string;
+}
+
+export interface MoveSeams {
+  /** The office user's home. Production: homedir(). A test office whose
+   *  state root is a temp folder passes the folder that holds it. */
+  home?: string;
+  runUnits?: UnitRunner;
+  exec?: PreflightExec;
+  requestStop?: (units: AgentUnit[]) => void;
+  cgroupText?: string;
+  aptHistoryPath?: string;
+  /** The new office's side (slice 2b): the requests to the old office, the
+   *  free-space read, shorter waits. */
+  moveIn?: {
+    fetch?: MoveInDeps["fetch"];
+    statfs?: MoveInDeps["statfs"];
+    timing?: Partial<MoveInTiming>;
+    limits?: Partial<MoveInLimits>;
+    /** Slice 2c-1: the restart after finish. */
+    requestRestart?: () => void;
+  };
 }
 
 export interface StartServerOpts {
@@ -5904,10 +7469,26 @@ export interface StartServerOpts {
   }) => Promise<BackendModelWire[]>;
   // Test seam for that discovery's timeout (production: 10 s).
   codexModelDiscoveryTimeoutMs?: number;
+  // Test seam for the OpenCode model discovery of an agent with no model set
+  // (task eecaaedc). Production uses the same backend model-list path as the
+  // picker.
+  listOpenCodeModels?: (input: {
+    userId: string | null;
+    cwd: string;
+    signal: AbortSignal;
+  }) => Promise<BackendModelWire[]>;
   // Inject the app supervisor. Tests MUST pass a fake: the production one
   // writes systemd unit files and runs systemctl against the real user manager,
   // which is shared with whatever office is running on the same box.
   appSupervisor?: AppSupervisor;
+  // The same for an isolated member's apps (app-supervisor-router.ts): the
+  // host and supervisor of a member whose runner is connected. Absent: their
+  // runner, through sync_call.py.
+  memberAppSupervisor?: AppSupervisorRouterDeps["memberSupervisor"];
+  // The certificate warm-up of a new app's hostname (server/app-cert-warm.ts).
+  // Production omits it and uses warmAppCertificate; the harness passes a
+  // stand-in, so no test opens a handshake to the box's real :443.
+  warmAppCertificate?: (hostname: string) => Promise<boolean>;
   // Inject the pager's HTTP send. Tests pass a stub: no test sends to Discord.
   pagerFetch?: (url: string, init: RequestInit) => Promise<Response>;
   // Inject the GitHub issue sync's HTTP calls (task 7fc83592). Tests pass a
@@ -5929,6 +7510,12 @@ export interface StartServerOpts {
   // can SIGTERM its own process. Tests pass a fake export child and folder.
   rescue?: RescueSeams;
   skipAdminSocket?: boolean;
+  // Starts the admin socket with the office's own deps at this path even
+  // with skipAdminSocket (tests of the operator verbs).
+  adminSocket?: {
+    socketPath: string;
+    readPeerUid?: (fd: number) => number | null;
+  };
   skipUpdateChecker?: boolean;
   // Internal backup status provider. The in-process harness supplies a fresh
   // value so a skipped backup scheduler cannot expose host backup state. The
@@ -5984,12 +7571,17 @@ function resetServerModuleState(): void {
 
 async function stopServer(server: Server<WsData>): Promise<void> {
   // First, before any await: this manager's sessions stay open (below), and a
-  // late event from one must not write this office over the next boot's files.
+  // late event from one must not write this office over the next boot's files
+  // (stop() ends persistAll, transcripts and held death lines).
   agentManager.stop();
+  // Before any await too: a pending email sign-in job must not mint or send
+  // against the next boot's state.
+  stopEmailSignInQueue();
   // Force-close active sockets and stop accepting, freeing the (ephemeral) port
   // before the next harness boot.
   extensionService?.stop();
   extensionSessions?.stop();
+  computerService?.stop();
   pagerDelivery?.stop();
   webPushDelivery?.stop();
   // Ends the bridges and keeps the links: the next start connects again.
@@ -5999,10 +7591,13 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   // Stops each Telegram long poll and waits for the open request to settle.
   await telegramSupervisor?.shutdown();
   githubSync?.stop();
+  adminSocket?.stop();
+  adminSocket = null;
   uiBuildTracker?.stop();
   officeExportJobs?.stop();
   if (mcpOAuthTimer) clearInterval(mcpOAuthTimer);
   mcpOAuthTimer = null;
+  officeLoginSync()?.close();
   await server.stop(true);
   // Editor file-watches are keyed by connectionId in editorWatchers; the WS
   // close handlers that server.stop(true) triggers unregister them. There is no
@@ -6012,7 +7607,7 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   //
   // Agent backend sessions are likewise not closed here: the next
   // createManagers() drops this manager instance, and agentManager.stop() above
-  // keeps their late events off the state files.
+  // keeps their late events off the agent files and transcripts.
   browsers.clear();
   apiTokenSockets.clear();
   _testClearPresence();
@@ -6023,8 +7618,15 @@ async function stopServer(server: Server<WsData>): Promise<void> {
   setOnInviteConsumed(() => {});
   setOnSessionsChanged(() => {});
   setOnUserAccessChanged(() => {});
+  setOnMemberPromptChanged(() => {});
   setOnOwnerCreated(async () => {});
   setInviteSeatGate(null);
+  setInviteRenewalRequest(null);
+  setOnMailFailureStreak(() => {});
+  setOnEmailSignInCap(() => {});
+  setOnEmailLinkMinted(() => {});
+  setOnUnknownEmailCard(() => {});
+  setOnMemberEmailsChanged(() => {});
   setAppOwnerAgentResolver(() => null);
   seedWelcomeAgentsForFirstOwner = null;
   stopFallbackRepick();
@@ -6144,6 +7746,10 @@ export async function startServer(
     UI_DIST,
   });
   bootPagedAsks();
+  // The office sign-in in the own space of members with their own OS user
+  // (server/office-login-sync.ts) replaces the members' Claude token.
+  removeLegacyMemberToken();
+  officeLoginSync()?.start();
   configureWelcomeModelTiming(opts);
   migrateManagedEnvAtBoot({
     office: {
@@ -6171,6 +7777,7 @@ export async function startServer(
   migrateOwnersToRuleBasedAccess();
   settleMemberSkillFolders();
   settleRemovedMembers();
+  wireAgentHostMove();
   // After the managers (the supervisor is assigned in createManagers) and
   // before the listener: an app's token should be settled before anything can
   // present one.
@@ -6178,13 +7785,37 @@ export async function startServer(
   if (appsOff !== null) {
     console.log(`[apps] app hosting is off: ${appsOff}`);
   } else {
+    // The first boot after a move-in (slice 2c-1): the app units came with
+    // the old office's home and name its machine (the app's address, PATH).
+    if (readMovedIn(STATE_ROOT)?.report.units === null)
+      regenerateAppsAfterMoveIn();
     reconcileAppTokensAtBoot();
     // Then their addresses, on the units the pass above may just have written.
     reconcileAppUrlsAtBoot();
     // Then their vault secrets: a lost file is written again, and a unit
     // written before app secrets existed gets its line.
     await appSecrets.sync({ boot: true });
+    // A member's apps move with their OS user (member-app-move.ts).
+    setMemberAppMoveDeps({
+      apps: () => appRegistry.list(),
+      supervisor: appSupervisor,
+      provisionToken: provisionAppToken,
+      revokeToken: (name) => appTokens.revoke(name),
+      syncSecrets: () => appSecrets.syncNow(),
+    });
+    // One listener per server, also when a test boots several.
+    stopMemberAppReconcile?.();
+    stopMemberAppReconcile = onMemberConnected(reconcileMemberApps);
   }
+  // Slice 5c-1: a member's units that a move stopped (one listener per
+  // server, also when a test boots several).
+  stopMemberUnitsRestore?.();
+  stopMemberUnitsRestore = onMemberConnected(restoreMemberUnitsAtConnect);
+  // Task 4088f164: a member's runner that connects, and the end of a verb of
+  // the root command, may be the change a member-os-user ask waits for.
+  stopMemberOsUserAsks?.();
+  stopMemberOsUserAsks = onMemberConnected(() => stepsChanged());
+  setMemberUserVerbEnded(stepsChanged);
   // A member renamed before renames reached the hooks (task 3278f29c): each
   // hook takes its owner's name now. No record keeps the name.
   webhookRegistry.syncOwnerNames((userId) => getUserById(userId)?.name);
@@ -6226,6 +7857,7 @@ export async function startServer(
     opts.officeProbe,
     opts.sudoPath,
     opts.rescue,
+    opts.warmAppCertificate,
   );
   // What a crash or an earlier run left in the exports folder: no owner
   // export outlives the office that made it.
@@ -6286,7 +7918,107 @@ async function startLockedOfficeFromBoot(): Promise<void> {
     exportBaseDir: lockExportBaseDir(),
     port: PORT,
     ...(loopback ? { hostname: "127.0.0.1" } : {}),
-    apps: lockdownApps(defaultAppSupervisor(process.platform)),
+    apps: lockedOfficeApps(),
+  });
+  keepStoppingLockedMemberApps();
+}
+
+// The swap-failed server binds as this office did when the owner finished
+// (swap.json), never by the state root: it may hold the old office's
+// settings by then.
+function startSwapFailedOfficeFromBoot(failure: {
+  step: string;
+  message: string;
+  loopbackOnly: boolean;
+}): void {
+  startSwapFailedOffice({
+    failure: { step: failure.step, message: failure.message },
+    port: PORT,
+    ...(failure.loopbackOnly ? { hostname: "127.0.0.1" } : {}),
+    // After the answer is out; the swap resumes at the next boot.
+    requestRestart: () => void setTimeout(restartOfficeProcess, 200),
+    now: () => new Date(),
+  });
+}
+
+// The MOVE-locked server binds where the locked office would.
+async function startMoveLockedOfficeFromBoot(): Promise<void> {
+  const cfg = loadServerConfig();
+  const external = cfg.externalAccess ?? cfg.publicOrigin !== null;
+  const loopback = cfg.networkBind === "loopback" || !external;
+  const now = () => new Date();
+  await startMoveLockedOffice({
+    stateRoot: STATE_ROOT,
+    ...movePullForBoot({
+      stateRoot: STATE_ROOT,
+      home: homedir(),
+      codeDir: PROJECT_ROOT,
+      backupDir: currentBackupDir(),
+      memberSource: productionMemberHomeSource,
+      now,
+    }),
+    port: PORT,
+    ...(loopback ? { hostname: "127.0.0.1" } : {}),
+    apps: lockedOfficeApps(),
+    runUnits: (argv) => createSystemdHost().run(argv),
+    // Restart=always starts the office again, now in a normal boot.
+    requestStop: restartOfficeProcess,
+    now,
+  });
+  keepStoppingLockedMemberApps();
+  stopMemberUnitsAgain(now());
+}
+
+/** Slice 5c-1: the MOVE-locked boot stops the members' recorded units again
+ *  through their runners (a safety net, as for the office's units). A
+ *  runner that does not answer is logged. */
+function stopMemberUnitsAgain(now: Date): void {
+  try {
+    const current = readMoveState(STATE_ROOT, now).current;
+    if (!current || (current.state !== "move" && current.state !== "moved"))
+      return;
+    const members = current.members ?? [];
+    for (const record of readMemberUnitsRecord(STATE_ROOT)) {
+      const member = members.find((m) => m.userId === record.userId);
+      if (member && record.units.length > 0)
+        stopRecordedUnits(memberUnitRunner(member), record.units);
+    }
+  } catch (err) {
+    console.error("[move] could not stop the members' units again:", err);
+  }
+}
+
+// The apps of a locked office: the office's own through its supervisor, an
+// isolated member's through their runner (locked-member-apps.ts).
+let lockedApps: LockdownApps | null = null;
+function lockedOfficeApps(): LockdownApps {
+  lockedApps ??= lockdownApps(
+    lockedAppSupervisor({
+      office: defaultAppSupervisor(process.platform),
+      owners: (names) => {
+        const wanted = new Set(names);
+        return new Map(
+          appRegistry
+            .list()
+            .filter((app) => wanted.has(app.name))
+            .map((app) => [app.name, app.userId]),
+        );
+      },
+      anyIsolated: anyMemberOsUser,
+      memberState: memberOsUserState,
+      socketPath: memberRunnerSocketPath,
+    }),
+  );
+  return lockedApps;
+}
+
+// A member's runner that did not answer at the locked boot is asked again
+// until their apps are stopped.
+function keepStoppingLockedMemberApps(): void {
+  if (!anyMemberOsUser()) return;
+  keepStoppingMemberApps({
+    apps: lockedOfficeApps(),
+    isMemberApp: (name) => hasMemberOsUser(appRegistry.get(name)?.userId),
   });
 }
 
@@ -6301,14 +8033,7 @@ function applyOfficeLockEffects(): void {
 }
 
 function lockdownApps(supervisor: AppSupervisor): LockdownApps {
-  return {
-    list: () => appRegistry.list().map((app) => app.name),
-    // Anything not known to be stopped is stopped (fail safe).
-    isActive: (name) =>
-      supervisor.states([name]).get(name)?.state !== "stopped",
-    stop: (name) => supervisor.stop(name),
-    start: (name) => supervisor.start(name),
-  };
+  return lockdownAppsOver(supervisor, appRegistry);
 }
 
 function lockExportBaseDir(): string | null {
@@ -6331,6 +8056,14 @@ export async function runOfficeMain(): Promise<void> {
     runAdminCli(process.argv.slice(2));
     process.exit(0);
   }
+  // `restore-member-spaces <copy folder>`: the isolated members' agent
+  // spaces of a backup copy, through their runners (member-restore.ts).
+  if (process.argv[2] === "restore-member-spaces") {
+    const { restoreMemberSpaces } = await import("./member-restore.ts");
+    process.exit(
+      await restoreMemberSpaces(process.argv[3], { stateRoot: STATE_ROOT }),
+    );
+  }
   // Name this process `isomux` rather than `bun`, so out-of-memory protection
   // can shield the office server without also shielding the agent builds that
   // share the name `bun` (see server/process-name.ts). Here rather than at
@@ -6346,8 +8079,29 @@ export async function runOfficeMain(): Promise<void> {
   // A locked office (task cdd7883d) starts nothing but the locked page: no
   // auth state, secrets proxy, agent, schedule or bridge. The root marker's
   // dir is the constant, never an override from the environment.
-  if (readLockState(STATE_ROOT).locked) {
+  // A move (task 78733adf) locked for its final copy boots the MOVE-locked
+  // server instead: the move page with its cancel form, nothing else. A lock
+  // marker wins over a move.
+  // A move into this office (task 78733adf, slice 2c-1): the swap of the old
+  // office's copy runs before anything reads the state root. A swap that
+  // fails serves the swap-failed page and nothing else: a normal boot would
+  // write over a state root that holds parts of two offices.
+  const swap = runMoveInSwapAtBoot({ home: homedir(), now: () => new Date() });
+  if (swap.kind === "failed") {
+    startSwapFailedOfficeFromBoot(swap);
+    return;
+  }
+  if (swap.kind === "swapped")
+    console.log(
+      `[move-in] the office from ${swap.report.oldOrigin} is in place; the fresh office is set aside`,
+    );
+  const bootMode = moveBootMode(STATE_ROOT);
+  if (bootMode === "lockdown") {
     await startLockedOfficeFromBoot();
+    return;
+  }
+  if (bootMode === "move") {
+    await startMoveLockedOfficeFromBoot();
     return;
   }
   // Before anything reads PATH: agents and terminals inherit it.
@@ -6371,10 +8125,14 @@ export async function runOfficeMain(): Promise<void> {
       console.error(`[split] refusing to start: ${reason}`);
     process.exit(1);
   }
-  if (split.mode === "split") setAgentHost(split.host);
+  if (split.mode === "split") setOfficeAgentHost(split.host);
   // Close the state root to other OS users (task fe7619bc). After the split
   // check, which must still see and refuse a root that is not private.
   secureStateRoot();
+  // Members with their own OS user (task b94dfd25): connect each runner
+  // before any agent restores. One that is not ready keeps its agents on a
+  // host that fails every operation, and a retry connects it later.
+  await connectMemberHosts();
   // Before any agent starts: an office with a secret gets its proxy and its
   // placeholders. An office without one changes nothing.
   try {
@@ -6397,7 +8155,10 @@ export async function runOfficeMain(): Promise<void> {
     console.error("[codex safety] artifact unavailable at boot:", err);
   });
   const handle = await startServer({
-    rescue: { requestStop: () => requestStopForLock(applyOfficeLockEffects) },
+    rescue: {
+      requestStop: () => requestStopForLock(applyOfficeLockEffects),
+      requestRestart: restartOfficeProcess,
+    },
   });
   // An owner export's child ends with the office.
   runAtServerStop(async () => officeExportJobs?.stop());
@@ -6418,6 +8179,9 @@ export async function runOfficeMain(): Promise<void> {
     } catch (err) {
       console.error("[users] the removed-member purge failed:", err);
     }
+    // Strangers' addresses and seen hashes go after 30 days, with no other
+    // trigger (task 3be8a01f part 4).
+    sweepUnknownEmails(askStore);
   }, 60_000);
   idleSweep.unref?.();
   // Queue delivery watchdog: self-heal sweep so a queued message can never sit

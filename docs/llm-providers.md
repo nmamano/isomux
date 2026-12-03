@@ -26,6 +26,8 @@ Codex agents use `OPENAI_API_KEY` only when the Codex sign-in they use, personal
 
 Isomux stores personal and office-wide variables in managed files under `~/.isomux/`. Personal variables override office-wide variables. Other per-user variables work the same way: for example, each member can set `GH_TOKEN` so their agents use their own GitHub credentials.
 
+Claude agents start without the claude.ai Artifact tool, which makes every request larger. Set `CLAUDE_CODE_ARTIFACT=1` on the `Variables` tab to turn it on.
+
 ## Claude on Amazon Bedrock
 
 On the `Integrations` page, `Variables` tab, add to the Office-wide card:
@@ -46,7 +48,7 @@ The `Model providers` tab shows Bedrock as connected when the variables are set;
 
 ## Connection variables and directories
 
-An office owner picks a member on the `Integrations` page and sees the names of that member's variables. The owner can replace or remove one; the values stay with the member.
+An office owner picks a member on the `Integrations` page and sees the names of that member's variables and the accounts of their Claude and Codex sign-ins. The owner can sign the member in or out with the member's own account, and replace or remove a variable; the values stay with the member.
 
 An explicit absolute provider directory in the managed variables still overrides the Isomux-managed personal directory. Isomux does not expand `~` or `$VAR` there.
 
@@ -57,6 +59,16 @@ OPENCODE_CONFIG_DIR=/home/<linux-user>/.isomux-users/<user>/opencode
 ```
 
 OpenCode agents load user-level plugins and config from `OPENCODE_CONFIG_DIR`, else from `~/.config/opencode` of the OS user that runs the agents. Isomux's own OpenCode settings take precedence. Changes load after you send `/reload-plugins` to an OpenCode agent, after Isomux restarts, or when your variables change on the Integrations page.
+
+## Google models in OpenCode
+
+OpenCode agents can use Google's Gemini models. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey) and add it on the `Integrations` page, `Variables` tab, Personal or Office-wide card:
+
+```text
+GEMINI_API_KEY=...
+```
+
+Gemini 4 Neon needs a paid key. A free key runs only the free-tier models, and Google can use your prompts to improve its products. Google does not let other apps sign in with a Google AI Pro or Ultra plan.
 
 ## OpenCode on your own model server
 

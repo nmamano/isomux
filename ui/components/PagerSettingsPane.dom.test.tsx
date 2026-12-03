@@ -1,6 +1,7 @@
 import { afterAll, test, expect } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom";
 import { expectMasked } from "../test-support/masked";
+import { asData, sentenceValues } from "../test-support/data-values";
 setUpDomTestFile();
 const { render, fireEvent, act } = await import("@testing-library/react");
 const { PagerSettingsPane } = await import("./PagerSettingsPane");
@@ -108,9 +109,25 @@ test("the pane saves only what changed, never shows the saved URL, and runs the 
   await act(async () => fireEvent.click(send));
   expect(view.getByTestId("pager-status").dataset.ok).toBe("false");
 
-  await act(async () =>
-    fireEvent.click(view.getByTestId("pager-webhook-remove")),
-  );
+  // Remove asks first: the server keeps only the mask, so a removed webhook
+  // must be copied from Discord again. The first click arms the button and
+  // writes nothing; Escape disarms it; only a second click removes.
+  const remove = () => view.getByTestId("pager-webhook-remove");
+  const label = remove().textContent;
+  const before = writes.length;
+  await act(async () => fireEvent.click(remove()));
+  expect(writes.length).toBe(before);
+  expect(remove().hasAttribute("data-confirm-armed")).toBe(true);
+  expect(remove().textContent).not.toBe(label);
+  await act(async () => fireEvent.keyDown(remove(), { key: "Escape" }));
+  expect(remove().hasAttribute("data-confirm-armed")).toBe(false);
+  expect(remove().textContent).toBe(label);
+  // A click after Escape arms again; it does not remove.
+  await act(async () => fireEvent.click(remove()));
+  expect(writes.length).toBe(before);
+  expect(remove().hasAttribute("data-confirm-armed")).toBe(true);
+  await act(async () => fireEvent.click(remove()));
+  expect(writes.length).toBe(before + 1);
   expect(writes.at(-1)).toEqual(["PATCH", PATH, { webhookUrl: null }]);
   expect(view.queryByTestId("pager-webhook-remove")).toBeNull();
   view.unmount();
@@ -166,5 +183,78 @@ test("while the settings load, the pane shows its form with nothing to act on, a
   await act(async () =>
     resolve({ webhookUrlMasked: null, discordUserId: null, repeatMinutes: 5 }),
   );
+  view.unmount();
+});
+
+// Task da868bd9: the held webhook row paints, dimmed, and says nothing the
+// answer has not said yet: bars stand in for whether a webhook is saved and
+// for its address. A control's caption is not an answer.
+test("the held webhook row paints with bars, not a webhook or its absence, either way it was last shown", async () => {
+  let resolve!: (value: unknown) => void;
+  setApiShim(async (method, path) => {
+    if (method === "GET" && path === "/api/users/morgan/push-devices")
+      return { publicKey: "", devices: [] };
+    if (method !== "GET" || path !== PATH)
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    return new Promise((done) => {
+      resolve = done;
+    });
+  });
+  const looks = (root: Element) =>
+    [...root.querySelectorAll<HTMLElement>("[data-reserved]")].map((node) => {
+      const copy = node.cloneNode(true) as Element;
+      for (const button of copy.querySelectorAll("button")) button.remove();
+      return {
+        painted: node.style.visibility !== "hidden",
+        bars: node.querySelectorAll("[data-placeholder]").length > 0,
+        text: (copy.textContent ?? "").trim(),
+      };
+    });
+  const bare = { painted: true, bars: true, text: "" };
+
+  // A first visit holds a saved webhook's row.
+  window.localStorage.clear();
+  let view = render(<PagerSettingsPane username="morgan" />);
+  await act(async () => {});
+  expect({ saved: looks(view.container) }).toEqual({ saved: [bare] });
+  await act(async () =>
+    resolve({ webhookUrlMasked: null, discordUserId: null, repeatMinutes: 5 }),
+  );
+  view.unmount();
+
+  // That load had none: the next holds the "none" line.
+  view = render(<PagerSettingsPane username="morgan" />);
+  await act(async () => {});
+  expect({ none: looks(view.container) }).toEqual({ none: [bare] });
+  await act(async () =>
+    resolve({ webhookUrlMasked: null, discordUserId: null, repeatMinutes: 5 }),
+  );
+  view.unmount();
+});
+
+// Another member's pager (an owner on their page): their name is a value in
+// the intro and in the user ID help, each time it shows (AGENTS.md "UI
+// rules").
+test("on another member's pager, their name shows as a value in the intro and the user ID help", async () => {
+  const MEMBER = "Robin Member";
+  setApiShim(async (method, path) => {
+    if (method === "GET" && path === PATH)
+      return { webhookUrlMasked: null, discordUserId: null, repeatMinutes: 5 };
+    if (method === "GET" && path === "/api/users/morgan/push-devices")
+      return { publicKey: "", devices: [] };
+    throw new Error(`no shim for ${method} ${path}`);
+  });
+  const view = render(<PagerSettingsPane username="morgan" member={MEMBER} />);
+  await act(async () => {});
+  const pane = view.getByTestId("pager-settings");
+  expect(sentenceValues(pane, [MEMBER])).toEqual(asData([MEMBER]));
+  const tip = view.container.querySelector<HTMLElement>(
+    'label[for="pager-user-id"] [data-help-tip]',
+  );
+  expect(tip).not.toBeNull();
+  await act(async () => fireEvent.click(tip!));
+  const note = view.container.querySelector('[role="note"]');
+  expect(note).not.toBeNull();
+  expect(sentenceValues(note!, [MEMBER])).toEqual(asData([MEMBER, MEMBER]));
   view.unmount();
 });

@@ -3,9 +3,10 @@
 // chat first, like a chat app (task b2889127; Nil, 2026-11-12: "Do members
 // reorder based on most recent chat, like a chat app? I think they should"),
 // then the members with no chat by name. A read or a sign-in never moves a
-// row. A row opens its chat full
-// screen in the main pane, in place of an agent chat; an owner's settings button opens
-// Settings on that member. The setup is in
+// row. An owner's settings button opens Settings on that member, and the
+// Members chat row opens that chat full screen from a page over a chat.
+// ui/App.human-chat-open.dom.test.tsx holds what a row opens: its chat full
+// screen in the main pane, in place of an agent chat. The setup is in
 // ui/test-support/chat-sidebar-fixture.tsx.
 
 import { expect, it } from "bun:test";
@@ -16,24 +17,17 @@ setUpDomTestFile();
 const { act } = await import("@testing-library/react");
 const { shimEmit } = await import("./ws.ts");
 const {
-  LOAD_ENTRY,
-  activeRoom,
-  agentRow,
   boot,
   chatOpen,
   click,
-  currentRows,
-  goBack,
   memberWire,
-  navRow,
   openFirstDesk,
   press,
-  requests,
-  roomHeader,
   setMemberDms,
   setMembers,
   setOnline,
   setRole,
+  setRoomChats,
   setUpChatSidebarTests,
 } = await import("./test-support/chat-sidebar-fixture.tsx");
 type View = import("./test-support/chat-sidebar-fixture.tsx").View;
@@ -82,37 +76,24 @@ const humanChat = (view: View) =>
   view.container
     .querySelector("[data-human-chat]")
     ?.getAttribute("data-human-chat") ?? null;
-const pageRequests = (peerId: string) =>
-  requests.filter(
-    (r) => r.method === "GET" && r.path.startsWith(`/api/users/${peerId}/chat`),
-  ).length;
 
-it("lists Members chat, then each other member: newest chat first (sent or received), then the name; unread and online never move a row", async () => {
+it("lists each other member under Members, and no room chat there: newest chat first (sent or received), then the name; unread and online never move a row", async () => {
   seedOffice();
   const view = await boot();
   const section = view.container.querySelector("[data-sidebar-members]");
   expect(section).not.toBeNull();
-  // Document order: the section header, Members chat, then the member rows.
+  // Document order: the section header, then the member rows. The room chats
+  // left Members for their rooms' sections (task 5b055cf3).
   const order = [
     ...view.container.querySelectorAll(
-      "[data-sidebar-members], [data-sidebar-nav='members-chat'], [data-sidebar-member]",
+      "[data-sidebar-members], [data-sidebar-member]",
     ),
-  ].map(
-    (el) =>
-      el.getAttribute("data-sidebar-member") ??
-      el.getAttribute("data-sidebar-nav") ??
-      "header",
-  );
-  expect(order).toEqual([
-    "header",
-    "members-chat",
-    "u5",
-    "u3",
-    "u4",
-    "u9",
-    "u2",
-    "u6",
-  ]);
+  ].map((el) => el.getAttribute("data-sidebar-member") ?? "header");
+  expect(
+    section?.parentElement?.querySelectorAll("[data-sidebar-nav='room-chat']")
+      .length,
+  ).toBe(0);
+  expect(order).toEqual(["header", "u5", "u3", "u4", "u9", "u2", "u6"]);
   expect(memberRow(view, "u4")?.textContent).toContain("Cid");
   expect(
     memberRow(view, "u4")?.querySelector("[data-sidebar-badge]")?.textContent,
@@ -190,6 +171,56 @@ it("lists Members chat, then each other member: newest chat first (sent or recei
   expect(memberRowIds(view)).toEqual(["u4", "u2", "u5", "u3", "u9", "u6"]);
 });
 
+// The office's online count moved from the room tab bar to the Members header
+// (task 5799ea81; Nil at sign-off of 76e081d5: "find a new home for it"). It
+// is the office aggregate, totalOnlineUsers (self included), the number the
+// members chat header shows; not the count of rows or of online rows.
+const onlineCount = (view: View) =>
+  view.container.querySelector(
+    "[data-sidebar-members] [data-sidebar-online-count]",
+  );
+const digits = (el: Element | null) => el?.textContent?.match(/\d+/g) ?? null;
+
+it("the Members header shows the office's online count, open or collapsed, and follows presence", async () => {
+  seedOffice();
+  setOnline(["u1", "u3", "u6"]);
+  const view = await boot();
+  // 6 member rows, 2 of them online, 3 members online in the office.
+  expect(memberRowIds(view).length).toBe(6);
+  expect(
+    memberRowIds(view).filter((id) =>
+      memberRow(view, id!)!.hasAttribute("data-online"),
+    ).length,
+  ).toBe(2);
+  expect(digits(onlineCount(view))).toEqual(["3"]);
+
+  // Collapsed: the rows go, the count stays.
+  await click(view.container.querySelector("[data-sidebar-members]"));
+  expect(memberRowIds(view).length).toBe(0);
+  expect(digits(onlineCount(view))).toEqual(["3"]);
+
+  // A new presence list sets the number; an empty office draws none.
+  await act(async () => {
+    shimEmit({
+      type: "presence_list",
+      entries: [],
+      totalOnlineUsers: 4,
+      onlineUserIds: ["u1", "u2", "u3", "u6"],
+    } as never);
+  });
+  expect(digits(onlineCount(view))).toEqual(["4"]);
+  await act(async () => {
+    shimEmit({
+      type: "presence_list",
+      entries: [],
+      totalOnlineUsers: 0,
+      onlineUserIds: [],
+    } as never);
+  });
+  expect(view.container.querySelector("[data-sidebar-members]")).not.toBeNull();
+  expect(onlineCount(view)).toBeNull();
+});
+
 it("an owner gets a settings button on each live member's row, which opens Settings on that member", async () => {
   seedOffice();
   setRole("owner");
@@ -215,87 +246,26 @@ it("an owner gets a settings button on each live member's row, which opens Setti
   expect(humanChat(view)).toBeNull();
 });
 
-it("a member row opens the 1:1 chat full screen, marks its row, fetches its page only then, and Back returns to the office", async () => {
-  seedOffice();
-  const view = await boot();
-  expect(pageRequests("u3")).toBe(0);
-  expect(humanChat(view)).toBeNull();
-  const lobby = () =>
-    view.container.querySelector("[data-lobby-tab]")?.outerHTML ?? null;
-  const before = { room: activeRoom(view), lobby: lobby() };
-
-  await click(memberRow(view, "u3"));
-  expect({
-    chat: humanChat(view),
-    agentChat: chatOpen(view),
-    current: memberRow(view, "u3")?.getAttribute("aria-current"),
-  }).toEqual({ chat: "u3", agentChat: false, current: "page" });
-  expect(pageRequests("u3")).toBe(1);
-  // A deep entry over the load entry, as an agent chat makes.
-  expect(window.history.state).toMatchObject({ isomux: true });
-  expect(
-    memberRowIds(view).filter(
-      (id) => memberRow(view, id!)!.getAttribute("aria-current") === "page",
-    ),
-  ).toEqual(["u3"]);
-
-  await goBack();
-  expect({
-    chat: humanChat(view),
-    room: activeRoom(view),
-    lobby: lobby(),
-    entry: window.history.state,
-  }).toEqual({ chat: null, ...before, entry: LOAD_ENTRY });
-});
-
-it("an agent chat and a human chat replace each other", async () => {
-  seedOffice();
-  const view = await boot();
-  await openFirstDesk(view);
-  await click(memberRow(view, "u5"));
-  expect({ chat: humanChat(view), agentChat: chatOpen(view) }).toEqual({
-    chat: "u5",
-    agentChat: false,
-  });
-
-  if (roomHeader(view, "r1")?.getAttribute("aria-expanded") !== "true")
-    await click(roomHeader(view, "r1"));
-  await click(agentRow(view, "a1"));
-  expect({
-    chat: humanChat(view),
-    agentChat: chatOpen(view),
-    agents: currentRows(view),
-    member: memberRow(view, "u5")?.getAttribute("aria-current") ?? null,
-  }).toEqual({ chat: null, agentChat: true, agents: ["a1"], member: null });
-});
-
-it("Members chat, from a page over a chat, opens Members chat full screen with no page or agent chat left", async () => {
+it("a room's chat row, from a page over a chat, opens that room's chat full screen with no page or agent chat left", async () => {
   const view = await boot();
   await openFirstDesk(view);
   await press("t");
-  await click(navRow(view, "members-chat"));
+  const row = () =>
+    view.container.querySelector<HTMLButtonElement>(
+      'nav[data-chat-sidebar] button[data-sidebar-nav="room-chat"][data-room-chat="r1"]',
+    );
+  await click(row());
   expect({
     chat: humanChat(view),
     agentChat: chatOpen(view),
     tasks: view.container.querySelector("[data-tasks-page]") !== null,
-    current: navRow(view, "members-chat")?.getAttribute("aria-current"),
+    current: row()?.getAttribute("aria-current"),
   }).toEqual({
-    chat: "members",
+    chat: "room:r1",
     agentChat: false,
     tasks: false,
     current: "page",
   });
-});
-
-it("a load at /chats/<id> or /chats/members opens that chat", async () => {
-  seedOffice();
-  const first = await boot(undefined, "/chats/u4");
-  expect(humanChat(first)).toBe("u4");
-  expect(memberRow(first, "u4")?.getAttribute("aria-current")).toBe("page");
-  first.unmount();
-
-  const second = await boot(undefined, "/chats/members");
-  expect(humanChat(second)).toBe("members");
 });
 
 it("the collapsed sidebar's open button shows a dot while a human chat has unread", async () => {
@@ -319,4 +289,48 @@ it("the collapsed sidebar's open button shows a dot while a human chat has unrea
     } as never);
   });
   expect(view.container.querySelector("[data-sidebar-unread-dot]")).toBeNull();
+});
+
+// Task 5b055cf3: each room the member sees has a room chat row first in its
+// section, with that chat's unread badge. A hidden room (r9: its summary
+// comes, it is not in the member's rooms) has no row and counts nowhere.
+it("puts a room chat row first in each open room section and in the Lobby section, with its badge; a hidden room has none", async () => {
+  setRoomChats({ lobby: 1, r1: 4, r2: 0, r9: 7 });
+  const view = await boot();
+  const rows = () =>
+    [
+      ...view.container.querySelectorAll<HTMLElement>(
+        'nav[data-chat-sidebar] [data-sidebar-nav="room-chat"]',
+      ),
+    ].map((row) => ({
+      room: row.getAttribute("data-room-chat"),
+      badge:
+        row.querySelector("[data-sidebar-badge]")?.textContent?.trim() ?? null,
+    }));
+  // The open sections: r1 (the room in view) and the Lobby.
+  expect(rows()).toEqual([
+    { room: "r1", badge: "4" },
+    { room: "lobby", badge: "1" },
+  ]);
+  // First in its section: the first row after the room's header (the
+  // header's own action buttons are not rows).
+  const header = view.container.querySelector(
+    'nav[data-chat-sidebar] button[data-sidebar-room="r1"]',
+  );
+  const rowButtons = [
+    ...view.container.querySelectorAll(
+      "nav[data-chat-sidebar] button.chat-sidebar-row",
+    ),
+  ];
+  const next = rowButtons[rowButtons.findIndex((b) => b === header) + 1];
+  expect(next?.getAttribute("data-room-chat")).toBe("r1");
+  // r2's section, opened, shows its row with no badge.
+  await click(
+    view.container.querySelector<HTMLButtonElement>(
+      'nav[data-chat-sidebar] button[data-sidebar-room="r2"]',
+    ),
+  );
+  expect(rows().map((r) => r.room)).toContain("r2");
+  expect(rows().find((r) => r.room === "r2")?.badge).toBeNull();
+  expect(rows().some((r) => r.room === "r9")).toBe(false);
 });

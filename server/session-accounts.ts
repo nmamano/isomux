@@ -2,6 +2,18 @@
 // sign-in (server/provider-fallback.ts): which account a session starts on,
 // and the account check that moves a conversation at a turn start. Moved out
 // of createAgentManager (server/agent-manager.ts), which wires it.
+import { hasMemberOsUser } from "./member-os-users.ts";
+import {
+  membersOnOfficeClaude,
+  officeAuthFor as officeAuthOf,
+  prepareOfficeLogin as prepareOfficeLoginIn,
+  type OfficeAuth,
+  type OfficeLoginSync,
+} from "./office-login-sync.ts";
+import {
+  memberOfficeFolder,
+  effectiveProviderDirectory,
+} from "./provider-folders.ts";
 import { resolve } from "path";
 import type {
   AgentBackendType,
@@ -15,11 +27,16 @@ import { errMessage } from "../shared/errors.ts";
 import { msg, type LogText } from "../shared/i18n/log-message.ts";
 import type { LimitResumeClock, ManagerDeps } from "./agent-manager.ts";
 import { providerDisplayName } from "./agent-auth.ts";
-import { getAgentHost } from "./agent-host.ts";
+import { officeAgentHost } from "./agent-host.ts";
 import { isClaudeCodeAuthenticated } from "./backends/claude-install-check.ts";
 import { isCodexAuthenticated } from "./backends/codex/native-bin.ts";
 import type { Backend, BackendSession } from "./backends/types.ts";
-import { resolveClaudeSessionRoot } from "./claude-session-root.ts";
+import {
+  isolatedMemberClaudeRoots,
+  claudeSessionRootIsPinnable,
+  resolveClaudeSessionRoot,
+  resolveClaudeSessionRootOnHost,
+} from "./claude-session-root.ts";
 import {
   buildEnvForUserId,
   claudeFamilyModelsForUserId,
@@ -42,7 +59,6 @@ import {
   getSessionClaudeConfigDir,
   setSessionClaudeConfigDir,
 } from "./persistence.ts";
-import { effectiveProviderDirectory } from "./provider-account-manager.ts";
 import {
   entryCovers,
   FALLBACK_CONTINUE_TEXT,
@@ -106,13 +122,21 @@ export interface SessionAccountsDeps {
     userId: string | null | undefined,
   ) => string;
   limitResumeClock: LimitResumeClock;
+  // The office switch for the resume after a usage limit.
+  limitResumeEnabled: () => boolean;
   providerFallback: ManagerDeps["providerFallback"];
   // Puts the sign-in on the agent's info (server/usage-readings.ts).
   refreshSignIn: (managed: ManagedAgent) => void;
+  // Points the agent's reading at its usage account
+  // (server/usage-readings.ts).
+  syncUsageKey: (managed: ManagedAgent) => void;
   fallbackOfficeAccount: ManagerDeps["fallbackOfficeAccount"];
   // After the switch installs the new process: what its close carried (an
   // environment change, ended background work) reaches the agent.
   noteSwitchRelease: (managed: ManagedAgent, reason: DormantReason) => void;
+  // The office sign-in in the own space of members with their own OS user
+  // (server/office-login-sync.ts). Null: no member has one to keep.
+  officeLoginSync: () => OfficeLoginSync | null;
 }
 
 export function createSessionAccounts(deps: SessionAccountsDeps) {
@@ -131,7 +155,63 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     buildOpenCodeLaunchEnvironmentForUserId,
     openCodeEnvironmentRevisionForUserId,
     limitResumeClock,
+    limitResumeEnabled,
   } = deps;
+
+  // A member with their own OS user (server/member-os-users.ts) never gets
+  // the office account folder: their office sign-in is a folder in their
+  // own space that Isomux keeps signed in (server/office-login-sync.ts).
+  // Their default folders are that folder, so a member with no sign-in of
+  // their own runs there, as any member runs in the office's.
+
+  // Before a launch or a turn in `dir` (server/office-login-sync.ts).
+  const prepareOfficeLogin = (
+    userId: string | null | undefined,
+    provider: AgentBackendType,
+    dir: string | null,
+  ): Promise<void> =>
+    prepareOfficeLoginIn(deps.officeLoginSync(), userId, provider, dir);
+
+  // The Codex office login of the agent's launch with `env`.
+  const officeAuthFor = (
+    managed: ManagedAgent,
+    env: { [key: string]: string | undefined } | undefined,
+  ): OfficeAuth | undefined =>
+    officeAuthOf(
+      deps.officeLoginSync(),
+      managed.info.userId,
+      managed.info.agentType,
+      env,
+    );
+
+  // Isolated members whose live Claude session runs in their member office
+  // folder: an office token change is written to them at once.
+  const officeClaudeMembers = (): string[] =>
+    membersOnOfficeClaude(
+      [...agents.values()]
+        .filter((managed) => managed.sessionManager.session)
+        .map((managed) => ({
+          userId: managed.info.userId,
+          dir: managed.launchedClaudeConfigDir,
+        })),
+    );
+
+  // The folder the agent's next turn runs in: the live session's, else the
+  // one its session launches with. Null when unknown.
+  function turnFolder(managed: ManagedAgent): string | null {
+    const live = liveAccount(managed);
+    if (live) return "dir" in live ? live.dir : null;
+    const provider = managed.info.agentType;
+    if (provider === "opencode") return null;
+    try {
+      return effectiveProviderDirectory(
+        provider,
+        buildSessionEnv(managed) ?? officeAgentHost().baseEnv(),
+      );
+    } catch {
+      return null;
+    }
+  }
 
   // Merge process.env with office variables and the agent owner's managed personal variables.
   // User overrides office; office overrides process.env. Spawn-time failure
@@ -148,32 +228,12 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     sessionId: string | null = managed.sessionManager.sessionId,
   ): { [key: string]: string | undefined } | undefined {
     const provider = managed.info.agentType;
-    let base =
-      provider === "opencode"
-        ? buildOpenCodeLaunchEnvironmentForUserId(managed.info.userId)
-        : buildEnvForUserId(managed.info.userId);
-    // On the office sign-in (alignAccount): new sessions start there. A
-    // Claude session's pin still wins below, and a Codex thread is looked up
-    // in both homes, so a conversation runs where its files are.
-    if (provider !== "opencode") {
-      const name = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
-      const office = managed.officeFallback ? officeAccountDir(provider) : null;
-      if (office)
-        base = { ...(base ?? getAgentHost().baseEnv()), [name]: office };
-      if (provider === "codex" && sessionId && fallbackInPlay(managed)) {
-        const chosen = effectiveProviderDirectory(
-          "codex",
-          base ?? getAgentHost().baseEnv(),
-        );
-        const home = codexHomeOfThread(
-          sessionId,
-          [chosen, ...fallbackHomes(managed)].filter(
-            (dir, i, all) => all.indexOf(dir) === i,
-          ),
-        );
-        if (home && home !== chosen)
-          base = { ...(base ?? getAgentHost().baseEnv()), CODEX_HOME: home };
-      }
+    let base = launchEnv(managed);
+    if (provider === "codex" && sessionId) {
+      const env = base ?? officeAgentHost().baseEnv();
+      const home = codexThreadHome(managed, sessionId, env);
+      if (home !== effectiveProviderDirectory("codex", env))
+        base = { ...env, CODEX_HOME: home };
     }
     if (provider === "claude" && sessionId) {
       const root = resolveClaudeSessionRoot(
@@ -183,8 +243,12 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
         getSessionClaudeConfigDir(managed.info.id, sessionId),
         managed.info.userId,
       );
-      ensureSessionClaudeConfigDir(managed.info.id, sessionId, root);
-      base = { ...(base ?? getAgentHost().baseEnv()), CLAUDE_CONFIG_DIR: root };
+      if (claudeSessionRootIsPinnable(managed.info.userId))
+        ensureSessionClaudeConfigDir(managed.info.id, sessionId, root);
+      base = {
+        ...(base ?? officeAgentHost().baseEnv()),
+        CLAUDE_CONFIG_DIR: root,
+      };
     }
     const token = getAgentTokenRaw(managed.info.id);
     if (!token) return base;
@@ -193,7 +257,50 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     // persisted/logged; spread process.env when there's no env-file base so the
     // subprocess keeps PATH/HOME/etc. Redaction tests assert it stays out of
     // prompts, logs, errors, diffs, and the WS.
-    return { ...(base ?? getAgentHost().baseEnv()), ISOMUX_AGENT_TOKEN: token };
+    return {
+      ...(base ?? officeAgentHost().baseEnv()),
+      ISOMUX_AGENT_TOKEN: token,
+    };
+  }
+
+  // The env a session of the agent launches with, before the session's own
+  // folder and the agent token. On the office sign-in (alignAccount): new
+  // sessions start there. A Claude session's pin still wins, and a Codex
+  // thread is looked up in both homes (codexThreadHome), so a conversation
+  // runs where its files are. Throws when an env file cannot load.
+  function launchEnv(
+    managed: ManagedAgent,
+  ): { [key: string]: string | undefined } | undefined {
+    const provider = managed.info.agentType;
+    if (provider === "opencode")
+      return buildOpenCodeLaunchEnvironmentForUserId(managed.info.userId);
+    const base = buildEnvForUserId(managed.info.userId);
+    const office = managed.officeFallback
+      ? officeAccountDir(provider, managed.info.userId)
+      : null;
+    if (!office) return base;
+    const name = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+    return { ...(base ?? officeAgentHost().baseEnv()), [name]: office };
+  }
+
+  // The Codex home thread `sessionId` resumes from with `env`: the one the
+  // env picks, or, while a fallback is in play, the home that holds the
+  // thread.
+  function codexThreadHome(
+    managed: ManagedAgent,
+    sessionId: string,
+    env: { [key: string]: string | undefined },
+  ): string {
+    const chosen = effectiveProviderDirectory("codex", env);
+    if (!fallbackInPlay(managed)) return chosen;
+    return (
+      codexHomeOfThread(
+        sessionId,
+        [chosen, ...fallbackHomes(managed)].filter(
+          (dir, i, all) => all.indexOf(dir) === i,
+        ),
+      ) ?? chosen
+    );
   }
 
   // The env of a Claude or Codex one-shot prompt (topic, conversation
@@ -211,11 +318,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     if (provider === "opencode") return base;
     const office =
       managed.officeFallback || officeWanted(userId, provider, modelFamily)
-        ? officeAccountDir(provider)
+        ? officeAccountDir(provider, userId)
         : null;
     if (!office) return base;
     const name = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
-    return { ...(base ?? getAgentHost().baseEnv()), [name]: office };
+    return { ...(base ?? officeAgentHost().baseEnv()), [name]: office };
   }
 
   // Fallback to the office sign-in (server/provider-fallback.ts). The state
@@ -226,7 +333,19 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
 
   // The office sign-in a member's agents fall back to, or null when the
   // office has none for the provider.
+  // A member with their own OS user: their member office folder, while the
+  // office's own sign-in is there to keep it signed in.
   function officeFallbackAccount(
+    provider: FallbackProvider,
+    userId?: string | null,
+  ): FallbackAccount | null {
+    const office = officeOwnFallbackAccount(provider);
+    if (provider === "opencode" || !office || !("dir" in office)) return office;
+    const folder = memberOfficeFolder(userId, provider);
+    return folder ? { dir: folder } : office;
+  }
+
+  function officeOwnFallbackAccount(
     provider: FallbackProvider,
   ): FallbackAccount | null {
     if (deps.fallbackOfficeAccount) return deps.fallbackOfficeAccount(provider);
@@ -252,7 +371,17 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
 
   // The office account folder, signed in or not: where an agent on the
   // office sign-in keeps its conversation.
-  function officeAccountDir(provider: "claude" | "codex"): string | null {
+  // A member with their own OS user: their member office folder.
+  function officeAccountDir(
+    provider: "claude" | "codex",
+    userId: string | null | undefined,
+  ): string | null {
+    return (
+      memberOfficeFolder(userId, provider) ?? officeOwnAccountDir(provider)
+    );
+  }
+
+  function officeOwnAccountDir(provider: "claude" | "codex"): string | null {
     if (deps.fallbackOfficeAccount) {
       const account = deps.fallbackOfficeAccount(provider);
       return account && "dir" in account ? account.dir : null;
@@ -290,7 +419,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     }
     const dir = effectiveProviderDirectory(
       provider,
-      env ?? getAgentHost().baseEnv(),
+      env ?? officeAgentHost().baseEnv(),
     );
     let own = false;
     try {
@@ -319,7 +448,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     if (!userId || !fallbackState().isEnabled()) return null;
     const own = ownAccount(userId, provider);
     if (!own?.own) return null;
-    const office = officeFallbackAccount(provider);
+    const office = officeFallbackAccount(provider, userId);
     if (!office || sameAccount(own.account, office)) return null;
     return { member: own.account, office };
   }
@@ -349,7 +478,7 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
   // env picks.
   function fallbackHomes(managed: ManagedAgent): string[] {
     const own = ownAccount(managed.info.userId, "codex");
-    const office = officeAccountDir("codex");
+    const office = officeAccountDir("codex", managed.info.userId);
     return [
       ...(own && "dir" in own.account ? [own.account.dir] : []),
       ...(office ? [office] : []),
@@ -363,10 +492,11 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       return managed.launchedOpenCodeKey
         ? { apiKey: managed.launchedOpenCodeKey }
         : null;
-    if (managed.info.agentType === "claude")
+    if (managed.info.agentType === "claude") {
       return managed.launchedClaudeConfigDir
         ? { dir: managed.launchedClaudeConfigDir }
         : null;
+    }
     return managed.billingAccount ? { dir: managed.billingAccount.dir } : null;
   }
 
@@ -414,6 +544,58 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     agentId: string,
     managed: ManagedAgent,
   ): Promise<"same" | "switched" | "failed"> | null {
+    const pin = pinIsolatedClaudeRoot(agentId, managed);
+    if (!pin && !inOwnSpace(managed))
+      return alignOfficeAccount(agentId, managed);
+    return (pin ?? Promise.resolve()).then(async () => {
+      const result = (await alignOfficeAccount(agentId, managed)) ?? "same";
+      await prepareOfficeLogin(
+        managed.info.userId,
+        managed.info.agentType,
+        turnFolder(managed),
+      );
+      return result;
+    });
+  }
+
+  // Whether the agent's member has their own OS user and the engine has an
+  // office sign-in there to keep ready (server/office-login-sync.ts).
+  const inOwnSpace = (managed: ManagedAgent) =>
+    !!deps.officeLoginSync() &&
+    managed.info.agentType !== "opencode" &&
+    hasMemberOsUser(managed.info.userId);
+
+  // An isolated member's Claude session: the root that holds its transcript,
+  // searched through their host before the turn and pinned, so that
+  // buildSessionEnv (sync) only reads the pin. Null when there is nothing to
+  // search: another engine or member, no session, or a pin that counts. A
+  // failed search pins nothing; buildSessionEnv then uses the current root.
+  function pinIsolatedClaudeRoot(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<void> | null {
+    const { agentType, userId, cwd } = managed.info;
+    const sessionId = managed.sessionManager.sessionId;
+    if (agentType !== "claude" || !sessionId || !hasMemberOsUser(userId))
+      return null;
+    let env: { [key: string]: string | undefined } | undefined;
+    try {
+      env = launchEnv(managed);
+    } catch {
+      return null;
+    }
+    const pinned = getSessionClaudeConfigDir(agentId, sessionId);
+    if (pinned && isolatedMemberClaudeRoots(env, userId).includes(pinned))
+      return null;
+    return resolveClaudeSessionRootOnHost(sessionId, cwd, env, pinned, userId)
+      .then((root) => setSessionClaudeConfigDir(agentId, sessionId, root))
+      .catch(() => {});
+  }
+
+  function alignOfficeAccount(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<"same" | "switched" | "failed"> | null {
     const running = accountChecks.get(agentId);
     if (running) return running;
     const wanted = officeWanted(
@@ -421,31 +603,180 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
       managed.info.agentType,
       managed.info.modelFamily,
     );
-    if (!wanted && !managed.officeFallback) return null;
-    const check = alignAccountNow(agentId, managed, wanted).finally(() =>
-      accountChecks.delete(agentId),
+    const stranded = !wanted && onOfficeFolder(managed);
+    if (!wanted && !managed.officeFallback && !stranded) return null;
+    const check = alignAccountNow(agentId, managed, wanted, stranded).finally(
+      () => accountChecks.delete(agentId),
     );
     accountChecks.set(agentId, check);
     return check;
+  }
+
+  // Conversations of this server whose move from the office folder failed
+  // (key: agentId and session id). They stay there until the server
+  // restarts: the failure is often lasting (a pin whose transcript is
+  // gone), and a retry would close the live session at every turn.
+  const failedOfficeMoves = new Set<string>();
+  const conversationKey = (agentId: string, sessionId: string) =>
+    `${agentId}\n${sessionId}`;
+
+  // Whether the agent's conversation sits in the office folder while no
+  // fallback holds it there, and its member now has their own sign-in. The
+  // callers check first that no fallback is wanted (officeWanted). It is a
+  // conversation started before that sign-in, whose session pin keeps it
+  // on the office account at every resume. The account check at the next
+  // turn start moves it to the member's own folder (alignAccount), and the
+  // sign-in names that folder before the turn (findNextAccount). A
+  // conversation in any other folder stays. Cheapest checks first: it runs
+  // at every turn start. An old unpinned Claude session that /resume picks
+  // is pinned at its launch, so it moves one turn later.
+  function onOfficeFolder(managed: ManagedAgent): boolean {
+    const { id: agentId, userId, agentType: provider } = managed.info;
+    if (provider !== "claude" && provider !== "codex") return false;
+    const sessionId = managed.sessionManager.sessionId;
+    if (!sessionId || !userId || managed.officeFallback) return false;
+    if (failedOfficeMoves.has(conversationKey(agentId, sessionId)))
+      return false;
+    let mine: string;
+    try {
+      mine = resolve(personalProviderHome(userId, provider));
+    } catch {
+      return false;
+    }
+    // The folder the conversation is in, when it is known without a walk.
+    let folder: string | null = null;
+    if (managed.sessionManager.session) {
+      const live = liveAccount(managed);
+      if (!live || !("dir" in live)) return false;
+      folder = resolve(live.dir);
+    } else if (provider === "claude") {
+      const pinned = getSessionClaudeConfigDir(agentId, sessionId);
+      if (!pinned) return false;
+      folder = resolve(pinned);
+    }
+    if (folder === mine) return false;
+    const office = officeAccountDir(provider, userId);
+    if (!office || resolve(office) === mine) return false;
+    if (folder !== null && folder !== resolve(office)) return false;
+    if (!ownAccount(userId, provider)?.own) return false;
+    // A Codex thread with no live session: look for it last.
+    return folder !== null || codexHomeOfThread(sessionId, [office]) !== null;
+  }
+
+  // The account the account check moves the agent to, or null when it has
+  // none: the office's while `wanted`, else the member's own.
+  function moveTarget(
+    managed: ManagedAgent,
+    wanted: { office: FallbackAccount } | null,
+  ): FallbackAccount | null {
+    return (
+      wanted?.office ??
+      ownAccount(managed.info.userId, managed.info.agentType)?.account ??
+      null
+    );
+  }
+
+  // The account the agent's next turn runs on when it has no live session:
+  // where the account check at its start moves it (alignAccount), else
+  // where its session launches (buildSessionEnv). Null when that is unknown:
+  // a Claude session with no recorded root, or an env that cannot load.
+  // The sign-in and the usage key both read it, so they name one account.
+  // Cached per session id and nextAccountStamp, because a Codex answer walks
+  // the thread folders; usage-readings.ts forgetIdleAccount clears it where
+  // the answer can change under the same stamp. No side effects but the
+  // cache.
+  function nextAccount(managed: ManagedAgent): FallbackAccount | null {
+    const sessionId = managed.sessionManager.sessionId ?? null;
+    const stamp = nextAccountStamp(managed);
+    const cached = managed.idleNextAccount;
+    if (cached?.sessionId === sessionId && cached.stamp === stamp)
+      return cached.account;
+    let account: FallbackAccount | null;
+    try {
+      account = findNextAccount(managed, sessionId);
+    } catch {
+      // Not cached: an env that cannot load now is retried at the next use.
+      return null;
+    }
+    managed.idleNextAccount = { sessionId, stamp, account };
+    return account;
+  }
+
+  function findNextAccount(
+    managed: ManagedAgent,
+    sessionId: string | null,
+  ): FallbackAccount | null {
+    const { userId, agentType: provider, modelFamily } = managed.info;
+    const wanted = officeWanted(userId, provider, modelFamily);
+    if (wanted || managed.officeFallback || onOfficeFolder(managed)) {
+      const target = moveTarget(managed, wanted);
+      if (target) return target;
+    }
+    if (provider === "opencode")
+      return ownAccount(userId, provider)?.account ?? null;
+    const env = launchEnv(managed) ?? officeAgentHost().baseEnv();
+    if (provider === "claude") {
+      if (!sessionId) return { dir: effectiveProviderDirectory("claude", env) };
+      const pinned = getSessionClaudeConfigDir(managed.info.id, sessionId);
+      return pinned ? { dir: pinned } : null;
+    }
+    return {
+      dir: sessionId
+        ? codexThreadHome(managed, sessionId, env)
+        : effectiveProviderDirectory("codex", env),
+    };
+  }
+
+  // The folder of nextAccount, for the usage account key of an agent with
+  // no session; null for an API key or an unknown account.
+  function nextAccountDir(managed: ManagedAgent): string | null {
+    const next = nextAccount(managed);
+    return next && "dir" in next ? next.dir : null;
+  }
+
+  // What nextAccount depends on besides the agent's session and env, read
+  // from memory only: a change here can move the next account with no
+  // event (an entry ends by time, or the member gets an OS user, which moves
+  // their office sign-in to their own space). The idle usage key is cached
+  // under it.
+  function nextAccountStamp(managed: ManagedAgent): string {
+    const { userId, agentType: provider, modelFamily } = managed.info;
+    const state = fallbackState();
+    const enabled = state.isEnabled();
+    const entry = userId && enabled ? state.entry(userId, provider) : null;
+    const sessionId = managed.sessionManager.sessionId;
+    return JSON.stringify([
+      managed.officeFallback,
+      enabled,
+      entry,
+      modelFamily ?? null,
+      hasMemberOsUser(userId),
+      !!sessionId &&
+        failedOfficeMoves.has(conversationKey(managed.info.id, sessionId)),
+    ]);
   }
 
   async function alignAccountNow(
     agentId: string,
     managed: ManagedAgent,
     wanted: { office: FallbackAccount; entry: FallbackEntry } | null,
+    // The conversation is in the office folder from before the member's
+    // own sign-in (onOfficeFolder): it moves to that sign-in.
+    stranded: boolean,
   ): Promise<"same" | "switched" | "failed"> {
     const provider = managed.info.agentType;
     const toOffice = wanted !== null;
-    const target =
-      wanted?.office ?? ownAccount(managed.info.userId, provider)?.account;
+    const target = moveTarget(managed, wanted);
     if (!target) return "same";
     const sm = managed.sessionManager;
     const live = liveAccount(managed);
     const liveMoves =
       sm.session !== null && !(live && sameAccount(live, target));
-    if (!liveMoves && managed.officeFallback === toOffice) return "same";
+    if (!stranded && !liveMoves && managed.officeFallback === toOffice)
+      return "same";
     if (accountSwitchBlocked(managed)) return "same";
     const sessionId = sm.sessionId;
+    let moved = liveMoves;
     if (liveMoves)
       await sm.closeAndDrainSession(managed, {
         reason: prepareRelease(managed, "idle"),
@@ -478,9 +809,12 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
             `[provider-fallback] ${agentId}: the conversation stays on its account; its move failed:`,
             errMessage(err),
           );
+          if (stranded)
+            failedOfficeMoves.add(conversationKey(agentId, sessionId));
           if (liveMoves) reinstallAfterAccountCheck(managed);
           return "failed";
         }
+        moved = true;
         await removeSessionSourceInAgentSpace(move).catch((err: unknown) =>
           console.error(
             `[provider-fallback] ${agentId}: the moved conversation's old files stay:`,
@@ -511,11 +845,27 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
               provider: providerName,
             }),
       );
+    } else if (stranded && moved) {
+      managed.signInNotice = "individual";
+      addLogEntry(
+        agentId,
+        "system",
+        msg("systemEntries.providerFallback.toOwn", {
+          provider: providerDisplayName(provider),
+        }),
+      );
     }
     // One OpenCode server serves all of the member's OpenCode work: no turn
     // starts until it runs with the key this agent now wants.
     if (provider === "opencode") await awaitOpenCodeServer(managed);
-    if (liveMoves) reinstallAfterAccountCheck(managed);
+    if (liveMoves) {
+      await prepareOfficeLogin(
+        managed.info.userId,
+        provider,
+        turnFolder(managed),
+      );
+      reinstallAfterAccountCheck(managed);
+    }
     return "switched";
   }
 
@@ -565,9 +915,9 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
   // office's ("office"). Read by GET /api/agents/:id/subscription. A key or
   // token in the env decides first: the CLI uses it over the account folder,
   // and whoever set it pays. Else the live session's account, and with no
-  // live account the one the next turn starts on (alignAccount).
+  // live account the one the next turn runs on (nextAccount).
   function signInOf(managed: ManagedAgent): SignIn {
-    const { userId, agentType: provider, modelFamily } = managed.info;
+    const { userId, agentType: provider } = managed.info;
     if (provider !== "opencode") {
       for (const name of CREDENTIAL_VARIABLES[provider]) {
         let source: ReturnType<typeof envSourceForUserId> = null;
@@ -586,9 +936,8 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     if (!own?.own) return "office";
     const live = liveAccount(managed);
     if (live) return sameAccount(live, own.account) ? "individual" : "office";
-    return officeWanted(userId, provider, modelFamily)
-      ? "office"
-      : "individual";
+    const next = nextAccount(managed);
+    return next && !sameAccount(next, own.account) ? "office" : "individual";
   }
 
   // A usage limit stopped the running turn. On the member's own sign-in,
@@ -616,10 +965,13 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
           : {}),
       });
       // Her agents on this engine with no live session start their next
-      // turn on the office sign-in from now on.
+      // turn on the office sign-in from now on: their reading and label
+      // move together.
       for (const other of agents.values())
-        if (other.info.userId === userId && other.info.agentType === provider)
+        if (other.info.userId === userId && other.info.agentType === provider) {
+          deps.syncUsageKey(other);
           deps.refreshSignIn(other);
+        }
       managed.turnFlags.limitStopFallback = true;
       return today;
     }
@@ -632,9 +984,9 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
   }
 
   // The turn the fallback continues on the office sign-in. With the
-  // agent's resume after a limit off, none: its next turn moves.
+  // office's resume after a limit off, none: its next turn moves.
   function queueFallbackContinue(agentId: string, managed: ManagedAgent): void {
-    if (managed.info.limitResume === false) return;
+    if (!limitResumeEnabled()) return;
     const self = getAgentDisplay(agentId);
     if (!self) return;
     const result = enqueueMessage(agentId, {
@@ -684,8 +1036,13 @@ export function createSessionAccounts(deps: SessionAccountsDeps) {
     officeWanted,
     alignAccount,
     signInOf,
+    nextAccountDir,
+    nextAccountStamp,
     fallbackStop,
     queueFallbackContinue,
     refreshLimitedClaudeFamilies,
+    prepareOfficeLogin,
+    officeAuthFor,
+    officeClaudeMembers,
   };
 }

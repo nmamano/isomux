@@ -1,6 +1,6 @@
 // The box that shows a freshly minted sign-in URL (access-shared's
 // MintedUrlBox) words itself for who opens the link. A link the member mints
-// for their own device (Sign-in links, and External access after a bind
+// for their own device (New device, and External access after a bind
 // change) is not an invite: it must not say "invite" or tell them to send it
 // to an invitee. A link an owner mints for another member (Invites) keeps the
 // invite wording.
@@ -11,16 +11,18 @@
 
 import { afterAll, describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
+import { asData, sentenceValues } from "./test-support/data-values.ts";
 import type { MessageKey, ParamsFor } from "../shared/i18n/translate.ts";
 
 setUpDomTestFile();
 
 const { act, fireEvent, render } = await import("@testing-library/react");
-const { MyDevicesPane } = await import("./components/MyDevicesPane.tsx");
+const { NewDevicePane } = await import("./components/MyDevicesPane.tsx");
 const { InvitesPane } = await import("./components/InvitesPane.tsx");
 const { ExternalAccessPane } =
   await import("./components/ExternalAccessPane.tsx");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
+const { MintedUrlBox } = await import("./components/access-shared.tsx");
 const { setApiShim } = await import("./api.ts");
 const { translatorFor } = await import("../shared/i18n/translate.ts");
 const { createElement } = await import("react");
@@ -100,10 +102,8 @@ function expectSelfWording(view: View, url: string): void {
 }
 
 describe("the minted sign-in URL box", () => {
-  it("on Sign-in links, reads as the member's own sign-in URL", async () => {
-    const view = mount(() => createElement(MyDevicesPane));
-    expect(count(view, URL_SELF), "no URL before Generate").toBe(0);
-    fireEvent.click(button(view, en("settings.devices.generate")));
+  it("on New device, reads as the member's own sign-in URL", async () => {
+    const view = mount(() => createElement(NewDevicePane));
     await settle();
     expectSelfWording(view, URL_SELF);
     view.unmount();
@@ -149,4 +149,20 @@ describe("the minted sign-in URL box", () => {
     expect(count(view, en("settings.access.openUrlSelf")), "self hint").toBe(0);
     view.unmount();
   });
+});
+
+// A link for an existing member (an ask's result, a member's page): the hint
+// names them, and the name is a value (AGENTS.md "UI rules").
+it("a link for a named member shows their name as a value in the hint", () => {
+  const view = render(
+    onLanguage(
+      "en",
+      createElement(MintedUrlBox, { url: URL_OTHER, sendTo: "Quinn Member" }),
+    ),
+  );
+  expect(count(view, URL_OTHER), "minted URL on screen").toBe(1);
+  expect(sentenceValues(view.container, ["Quinn Member"])).toEqual(
+    asData(["Quinn Member"]),
+  );
+  view.unmount();
 });

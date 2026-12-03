@@ -1,6 +1,6 @@
 # Schedule management
 
-A schedule runs a prompt in a fresh session, or sends it to an agent as a message, daily, weekly, monthly, at an interval, or only on demand (schedule `{type:"none"}`: Run now and webhooks start it). A schedule runs with nobody present, so only an agent that acts without approvals can make one: a Claude or OpenCode agent in `bypassPermissions`, or a Codex agent in `never`. Any other agent asks the member to create the schedule on the Schedules tab of the Automations page. A privileged agent can make one in any mode, and can change, delete or run its manager's schedules. An ordinary agent can see, change, delete or run only the schedules it made.
+A schedule runs a prompt in a fresh session, sends it to an agent as a message, or runs a command (below), daily, weekly, monthly, at an interval, or only on demand (schedule `{type:"none"}`: Run now and webhooks start it). A schedule runs with nobody present, so only an agent that acts without approvals can make one: a Claude or OpenCode agent in `bypassPermissions`, or a Codex agent in `never`. Any other agent asks the member to create the schedule on the Schedules tab of the Automations page. A privileged agent can make one in any mode, and can change, delete or run its manager's schedules. An ordinary agent can see, change, delete or run only the schedules it made.
 
 A schedule that an ordinary agent makes cannot have more access than the agent:
 
@@ -18,13 +18,11 @@ Create with `POST /api/cronjobs` and `{name,schedule,prompt,cwd,modelFamily,effo
 
 To message an agent instead of running a session, add `target:{kind:"agent",agentId}`. Each run sends the prompt to that agent, which gets it as a message from the schedule, with its own context and memory. Such a job needs no `cwd`, `modelFamily`, `effort` or `permissionMode`, and an ordinary agent's mode and folder do not limit it. The job's owner must reach the agent's room, and a token limited to rooms must reach it too; else the create or change returns 404. Isomux checks the owner again at each run, and a send that fails makes a failed run with the reason. Such a run has no transcript, so a message or edit into it returns 409. `PATCH {target:null}` turns the job back into a session job, checked as one. Its system prompt read returns 409 `agent_target`.
 
-A run's session ends with the run. When the run's system prompt says that it runs in its own process namespace, every process the run starts stops then, also one started with `setsid`, `nohup` or `systemd-run --scope`. Start work that must outlive the run as a transient service, where `systemctl --user` works:
+To run a command with no model, add `command` and `cwd` to a job with an agent target. Each run runs the command in `cwd` with the member's shell and variables, for at most 10 minutes. When it exits 0 and prints nothing, nobody is messaged. Otherwise the agent gets the prompt, how the command ended, the command and the end of its output; `prompt` may be `""`. A webhook's data goes into the message, never into the command. The command gets no bearer token. An ordinary agent's command job is limited like a Claude session job: full permissions and its folder. `PATCH {command:null}` makes it a job that only messages, which needs a prompt. Its runs have no transcript; a run read returns `commandResult`.
 
-```sh
-systemd-run --user --unit=<name> --same-dir --collect -E PATH <command>
-```
+When a scheduled or webhook run fails, Isomux messages the agent that made the job, at the first failure in a row and again after every 5 more. If that agent is gone, the job's member gets an ask. A run stopped by a usage limit moves the next scheduled run to after the reset (`limitWaitUntil`); a change of `schedule`, or turning the job on, ends the wait.
 
-The service does not get the run's folder, `PATH` or other variables: `--same-dir` keeps the folder, `-E PATH` copies `PATH`, and `-E <VAR>` copies each other variable the command needs. `--collect` frees the name after a failure, so the next run can use it again. Check the service with `systemctl --user is-active <name>`, not `pgrep -f`, which also finds its own shell. Read its output with `journalctl --user -u <name>`. A service that must run all the time is an app (page `apps`): it restarts when it exits.
+A run's session ends with the run. When the run's system prompt says that it runs in its own process namespace, every process the run starts stops then, also a detached one. The `apps` page says how to start work that must outlive the run.
 
 Safe example: `GET /api/cronjobs`.
 

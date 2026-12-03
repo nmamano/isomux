@@ -31,6 +31,8 @@ const DARK_VARS = {
   "--bg-code": "rgba(255,255,255,0.06)",
   "--bg-code-block": "rgba(0,0,0,0.3)",
   "--bg-hud": "rgba(10,14,22,0.7)",
+  // --bg-hud over --bg-base, opaque: the phone top bar (PhoneTopBar.tsx).
+  "--bg-hud-solid": "#0a0e16",
   "--bg-tag": "rgba(10,14,25,0.88)",
   "--bg-tooltip": "rgba(10,14,25,0.94)",
 
@@ -69,6 +71,16 @@ const DARK_VARS = {
   "--orange-text": "#f5a623",
   "--red-text": "#ea6980",
   "--purple-text": "#a47bff",
+  // The ask card's tags (Rewrite, Postpone, Dismiss): a hue each, which
+  // the suggestions and the chip of that tag take too. Never red (it reads
+  // as an error) and apart from --accent, which the agent's options take.
+  // Text strength as the status hues above.
+  "--ask-rewrite": "#3fbfad",
+  "--ask-rewrite-text": "#45c7b5",
+  "--ask-postpone": "#e0b03a",
+  "--ask-postpone-text": "#e8b84a",
+  "--ask-dismiss": "#9b6dff",
+  "--ask-dismiss-text": "#a47bff",
 
   "--user-msg-bg": "rgba(126,184,255,0.08)",
   "--tool-result-bg": "rgba(0,0,0,0.15)",
@@ -157,6 +169,7 @@ const LIGHT_VARS: ThemeVars = {
   "--bg-code": "rgba(0,0,0,0.05)",
   "--bg-code-block": "rgba(0,0,0,0.04)",
   "--bg-hud": "rgba(255,255,255,0.85)",
+  "--bg-hud-solid": "#fdfdfe",
   "--bg-tag": "rgba(255,255,255,0.92)",
   "--bg-tooltip": "rgba(255,255,255,0.96)",
 
@@ -192,6 +205,12 @@ const LIGHT_VARS: ThemeVars = {
   "--orange-text": "#985304",
   "--red-text": "#c42020",
   "--purple-text": "#7a36ed",
+  "--ask-rewrite": "#0d9488",
+  "--ask-rewrite-text": "#0b6e65",
+  "--ask-postpone": "#ca8a04",
+  "--ask-postpone-text": "#855700",
+  "--ask-dismiss": "#7c3aed",
+  "--ask-dismiss-text": "#6d28d9",
 
   "--user-msg-bg": "rgba(59,130,246,0.07)",
   "--tool-result-bg": "rgba(0,0,0,0.03)",
@@ -269,6 +288,7 @@ const NORD_VARS: ThemeVars = {
   "--bg-code": "rgba(255,255,255,0.06)",
   "--bg-code-block": "rgba(0,0,0,0.3)",
   "--bg-hud": "rgba(46,52,64,0.7)",
+  "--bg-hud-solid": "#2e3440",
   "--bg-tag": "rgba(46,52,64,0.88)",
   "--bg-tooltip": "rgba(46,52,64,0.94)",
 
@@ -304,6 +324,12 @@ const NORD_VARS: ThemeVars = {
   "--orange-text": "#e3b8aa",
   "--red-text": "#e2b7bb",
   "--purple-text": "#d2bbcd",
+  "--ask-rewrite": "#a3be8c",
+  "--ask-rewrite-text": "#bfd3ae",
+  "--ask-postpone": "#ebcb8b",
+  "--ask-postpone-text": "#ebcb8b",
+  "--ask-dismiss": "#9a8fcf",
+  "--ask-dismiss-text": "#c3bce6",
 
   "--user-msg-bg": "rgba(136,192,208,0.08)",
   "--tool-result-bg": "rgba(0,0,0,0.15)",
@@ -379,6 +405,7 @@ const DRACULA_VARS: ThemeVars = {
   "--bg-code": "rgba(255,255,255,0.06)",
   "--bg-code-block": "rgba(0,0,0,0.3)",
   "--bg-hud": "rgba(30,32,42,0.7)",
+  "--bg-hud-solid": "#21232e",
   "--bg-tag": "rgba(30,32,42,0.88)",
   "--bg-tooltip": "rgba(30,32,42,0.94)",
 
@@ -414,6 +441,12 @@ const DRACULA_VARS: ThemeVars = {
   "--orange-text": "#ffb86c",
   "--red-text": "#ff9696",
   "--purple-text": "#ff8ecf",
+  "--ask-rewrite": "#8be9fd",
+  "--ask-rewrite-text": "#8be9fd",
+  "--ask-postpone": "#f1fa8c",
+  "--ask-postpone-text": "#f1fa8c",
+  "--ask-dismiss": "#50fa7b",
+  "--ask-dismiss-text": "#50fa7b",
 
   "--user-msg-bg": "rgba(189,147,249,0.08)",
   "--tool-result-bg": "rgba(0,0,0,0.15)",
@@ -489,6 +522,7 @@ const SOLARIZED_DARK_VARS: ThemeVars = {
   "--bg-code": "rgba(255,255,255,0.06)",
   "--bg-code-block": "rgba(0,0,0,0.3)",
   "--bg-hud": "rgba(0,43,54,0.7)",
+  "--bg-hud-solid": "#002b36",
   "--bg-tag": "rgba(0,43,54,0.88)",
   "--bg-tooltip": "rgba(0,43,54,0.94)",
 
@@ -524,6 +558,12 @@ const SOLARIZED_DARK_VARS: ThemeVars = {
   "--orange-text": "#ef9068",
   "--red-text": "#ec8f8d",
   "--purple-text": "#a1a5d9",
+  "--ask-rewrite": "#2aa198",
+  "--ask-rewrite-text": "#3dbdb2",
+  "--ask-postpone": "#b58900",
+  "--ask-postpone-text": "#d4a520",
+  "--ask-dismiss": "#6c71c4",
+  "--ask-dismiss-text": "#a1a5d9",
 
   "--user-msg-bg": "rgba(38,139,210,0.08)",
   "--tool-result-bg": "rgba(0,0,0,0.15)",
@@ -598,6 +638,7 @@ const SOLARIZED_LIGHT_VARS: ThemeVars = {
   "--bg-code": "rgba(0,0,0,0.05)",
   "--bg-code-block": "rgba(0,0,0,0.04)",
   "--bg-hud": "rgba(253,246,227,0.85)",
+  "--bg-hud-solid": "#fdf6e3",
   "--bg-tag": "rgba(253,246,227,0.92)",
   "--bg-tooltip": "rgba(253,246,227,0.96)",
 
@@ -633,6 +674,12 @@ const SOLARIZED_LIGHT_VARS: ThemeVars = {
   "--orange-text": "#a53d12",
   "--red-text": "#b8221f",
   "--purple-text": "#4e54b8",
+  "--ask-rewrite": "#2aa198",
+  "--ask-rewrite-text": "#145e58",
+  "--ask-postpone": "#b58900",
+  "--ask-postpone-text": "#755800",
+  "--ask-dismiss": "#6c71c4",
+  "--ask-dismiss-text": "#454bab",
 
   "--user-msg-bg": "rgba(38,139,210,0.07)",
   "--tool-result-bg": "rgba(0,0,0,0.03)",

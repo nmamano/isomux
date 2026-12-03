@@ -4,17 +4,24 @@ import type { ProviderAccountProvider } from "../shared/types.ts";
 import type { UserSkillRoot } from "./skills.ts";
 import { personalProviderHome } from "./provider-homes.ts";
 import { buildOfficeEnv } from "./env-loader.ts";
-import { getAgentHost } from "./agent-host.ts";
+import { officeAgentHost } from "./agent-host.ts";
+import { hostForEnv, isMemberEnv } from "./member-hosts.ts";
 
 // The Claude and Codex homes of an engine started with `env`. With no env the
 // engine inherits the host's base env, so CLAUDE_CONFIG_DIR or CODEX_HOME
 // there wins over the box ~/.claude or ~/.codex.
+// An isolated member's engine runs in their home; the office's in this
+// box's.
+function engineHome(env: object | undefined): string {
+  return isMemberEnv(env) ? hostForEnv(env).home() : homedir();
+}
+
 export function claudeConfigDirOf(env?: {
   [key: string]: string | undefined;
 }): string {
   return (
-    (env ?? getAgentHost().baseEnv()).CLAUDE_CONFIG_DIR?.trim() ||
-    join(homedir(), ".claude")
+    (env ?? officeAgentHost().baseEnv()).CLAUDE_CONFIG_DIR?.trim() ||
+    join(engineHome(env), ".claude")
   );
 }
 
@@ -22,8 +29,8 @@ export function codexUserHomeOf(env?: {
   [key: string]: string | undefined;
 }): string {
   return (
-    (env ?? getAgentHost().baseEnv()).CODEX_HOME?.trim() ||
-    join(homedir(), ".codex")
+    (env ?? officeAgentHost().baseEnv()).CODEX_HOME?.trim() ||
+    join(engineHome(env), ".codex")
   );
 }
 
@@ -113,7 +120,7 @@ export function agentUserSkillRoots(
   );
   // The HOME the engine process gets: a member with no env file runs on the
   // host's base env (os.homedir() does not follow a HOME change).
-  const home = (env ?? getAgentHost().baseEnv()).HOME || homedir();
+  const home = (env ?? officeAgentHost().baseEnv()).HOME || homedir();
   const agentsRoot = { root: join(home, ".agents"), includeCommands: false };
   const roots =
     agentType === "codex"
@@ -128,4 +135,31 @@ export function agentUserSkillRoots(
     else existing.includeCommands ||= source.includeCommands;
   }
   return unique;
+}
+
+// An isolated member's user roots: their own homes only (part 2d-iii-a).
+// Their ~/.claude and ~/.codex stand in for the box roots, so no office
+// root joins; STATE_ROOT/skills is not a root (userSkillFolders adds it,
+// and no member path calls that). Strings only: the office never stats or
+// reads them; the member's runner does. Empty without a member env or while
+// their host has no home (not ready).
+export function memberUserSkillRoots(
+  agentType: "claude" | "codex" | "opencode",
+  userId: string,
+  env: { [key: string]: string | undefined } | undefined,
+): UserSkillRoot[] {
+  if (!env || !isMemberEnv(env)) return [];
+  let home: string;
+  try {
+    home = hostForEnv(env).home();
+  } catch {
+    return [];
+  }
+  return agentUserSkillRoots(
+    agentType,
+    userId,
+    env,
+    join(home, ".claude"),
+    join(home, ".codex"),
+  );
 }

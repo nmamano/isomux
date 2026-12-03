@@ -15,12 +15,34 @@ import type {
   RunResult,
   SpawnChildOptions,
 } from "../agent-host.ts";
-import { notifyIsolationSetupFailure } from "../agent-host.ts";
-import { CLAUDE_NATIVE_BIN, pathWithBundledClaude } from "../cwd-utils.ts";
+import {
+  checkedFileStat,
+  failedAgentChild,
+  fileTooBig,
+  MEMBER_AGENT_DIR,
+  memberEnvRefusal,
+  tagMemberEnv,
+  notifyIsolationSetupFailure,
+} from "../agent-host.ts";
+import {
+  officeEnginePaths,
+  CLAUDE_NATIVE_BIN,
+  pathWithBundledClaude,
+} from "../engine-binaries.ts";
+import {
+  memberRuntimePaths,
+  type MemberRuntimePaths,
+} from "../member-runtime.ts";
+import { RUNTIME_HASH_PATTERN } from "../member-share-check.ts";
+import { AGENT_ROOT } from "../split/roots.ts";
+import { join } from "path";
+import { readPeerCredentials } from "../unix-socket-server.ts";
 import type { IsomuxDiffRequest, IsomuxDiffRunResult } from "../isomux-diff.ts";
 import { ISOLATION_SETUP_FAILED } from "../process-isolation.ts";
 import {
   createFrameDecoder,
+  RUNNER_PATH_MAX,
+  RUNNER_READ_MAX,
   encodeData,
   encodeJson,
   FRAME_JSON,
@@ -35,6 +57,9 @@ import {
 } from "./frames.ts";
 
 const ENTRY_TIMEOUT_MS = 60_000;
+// The longest wait for one fs call. A 256 MiB readText over the local socket
+// takes seconds; a 20 MB readBytes well under one.
+export const FS_TIMEOUT_MS = 60_000;
 
 function exitStatus(code: number | null, signal: string | null): number {
   if (code !== null) return code;
@@ -42,6 +67,28 @@ function exitStatus(code: number | null, signal: string | null): number {
     ? (osConstants.signals as Record<string, number>)[signal]
     : undefined;
   return number ? 128 + number : 1;
+}
+
+// Where a runner listens. A member's runner (server/member-hosts.ts) also
+// names the uid that must listen there: each connection reads it from our
+// side of the socket (SO_PEERCRED) and sends nothing before it matches.
+export type RunnerTarget =
+  | string
+  | {
+      path: string;
+      peer: { uid: number; read: (fd: number) => number | null };
+    };
+
+export const RUNNER_PEER_REFUSED = "RUNNER_PEER_REFUSED";
+
+// The fd under a connected net.Socket. Bun keeps it on the handle (checked on
+// 1.4.4); null when that shape changes, and the caller refuses.
+function clientSocketFd(socket: Socket): number | null {
+  const fd: unknown = Reflect.get(
+    (Reflect.get(socket, "_handle") as object | undefined) ?? {},
+    "fd",
+  );
+  return typeof fd === "number" && Number.isInteger(fd) && fd >= 0 ? fd : null;
 }
 
 // One operation on its own connection. Callbacks get the runner's frames; the
@@ -55,9 +102,11 @@ class RunnerStream {
   private unackedStdin = 0;
   private outbox: { frame: Buffer; stdinBytes: number; sent?: () => void }[] =
     [];
+  // False until a member runner's peer uid matched: nothing is sent before.
+  private ready: boolean;
 
   constructor(
-    socketPath: string,
+    socketPath: RunnerTarget,
     request: RunnerRequest,
     handlers: {
       control(message: RunnerControl): void;
@@ -104,9 +153,31 @@ class RunnerStream {
       for (const item of this.outbox.splice(0)) item.sent?.();
       handlers.close();
     });
+    const path = typeof socketPath === "string" ? socketPath : socketPath.path;
+    const peer = typeof socketPath === "string" ? null : socketPath.peer;
+    this.ready = peer === null;
+    if (peer) {
+      this.outbox.push({ frame: encodeJson(request), stdinBytes: 0 });
+      this.socket.once("connect", () => {
+        const fd = clientSocketFd(this.socket);
+        const uid = fd === null ? null : peer.read(fd);
+        if (uid !== peer.uid) {
+          handlers.control({
+            type: "error",
+            code: RUNNER_PEER_REFUSED,
+            message: `the runner socket ${path} is not served by uid ${peer.uid}`,
+          });
+          this.outbox = [];
+          this.socket.destroy();
+          return;
+        }
+        this.ready = true;
+        this.pump();
+      });
+    }
     // Handlers first: Bun can report a failed connect inside connect().
-    this.socket.connect(socketPath);
-    this.socket.write(encodeJson(request));
+    this.socket.connect(path);
+    if (!peer) this.socket.write(encodeJson(request));
   }
 
   // Input held back by the window.
@@ -123,6 +194,7 @@ class RunnerStream {
   // Send what the window allows; net queues the bytes meanwhile, including
   // those written before the connection opens.
   private pump(): void {
+    if (!this.ready) return;
     while (
       this.outbox.length > 0 &&
       (this.outbox[0].stdinBytes === 0 ||
@@ -175,7 +247,7 @@ class RunnerStream {
   control(message: ClientControl): void {
     if (this.closed) return;
     // The end of input goes after the input; a signal goes at once.
-    if (message.type === "stdin-end") {
+    if (message.type === "stdin-end" || !this.ready) {
       this.outbox.push({ frame: encodeJson(message), stdinBytes: 0 });
       this.pump();
     } else this.socket.write(encodeJson(message));
@@ -195,7 +267,7 @@ export class RunnerProcess implements AgentProcess {
   readonly stdin: AgentProcess["stdin"];
   private readonly stream: RunnerStream;
 
-  constructor(socketPath: string, argv: string[]) {
+  constructor(socketPath: RunnerTarget, argv: string[]) {
     let output!: ReadableStreamDefaultController<Uint8Array>;
     let stream: RunnerStream | undefined;
     // Backpressure: the socket stops reading while the reader is behind.
@@ -289,7 +361,7 @@ export class RunnerChild extends EventEmitter implements AgentChild {
   private exited = false;
 
   constructor(
-    socketPath: string,
+    socketPath: RunnerTarget,
     argv: string[],
     env: Record<string, string | undefined>,
     options: SpawnChildOptions,
@@ -310,6 +382,7 @@ export class RunnerChild extends EventEmitter implements AgentChild {
         fullEnv: definedEnv(env),
         stderr: options.stderr ?? "pipe",
         ...(options.isolate ? { isolate: true } : {}),
+        ...(options.prepare ? { prepare: options.prepare } : {}),
       },
       {
         control: (message) => {
@@ -416,31 +489,61 @@ export class RunnerChild extends EventEmitter implements AgentChild {
   }
 }
 
-// One file operation. readText resolves with the file's bytes.
+// One file operation. readText and readBytes resolve with the file's bytes.
+// The bytes are counted here, not only in the runner: past `maxBytes` the
+// stream is closed and the call rejects with EFBIG (a runner reply is member
+// data, and the socket may be a member's own listener).
+// At `timeoutMs` the stream is closed and the call rejects with ETIMEDOUT:
+// a listener that never answers cannot hold a request of the office.
 export function runnerFs(
-  socketPath: string,
+  socketPath: RunnerTarget,
   request: FsRequest,
   input?: Buffer,
-): Promise<{ value?: boolean; data: Buffer }> {
+  maxBytes: number = 0,
+  timeoutMs: number = FS_TIMEOUT_MS,
+): Promise<{ value?: boolean; stat?: unknown; data: Buffer }> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    let answer: { value?: boolean } | null = null;
+    let total = 0;
+    let answer: { value?: boolean; stat?: unknown } | null = null;
     let error: NodeJS.ErrnoException | null = null;
-    const stream = new RunnerStream(
+    const timer = setTimeout(() => {
+      answer = null;
+      chunks.length = 0;
+      error = errnoError(
+        "ETIMEDOUT",
+        `the agent runner did not answer ${request.call} of ${request.path} in ${timeoutMs} ms`,
+      );
+      stream.close();
+    }, timeoutMs);
+    const stream: RunnerStream = new RunnerStream(
       socketPath,
       { op: "fs", ...request },
       {
         control: (message) => {
-          if (message.type === "fs") answer = { value: message.value };
+          if (error) return;
+          if (message.type === "fs")
+            answer = { value: message.value, stat: message.stat };
           else if (message.type === "error")
             error = errnoError(message.code, message.message);
         },
         stdout: (chunk) => {
+          if (error) return;
+          total += chunk.length;
+          if (total > maxBytes) {
+            answer = null;
+            chunks.length = 0;
+            error = fileTooBig(request.path, maxBytes);
+            stream.close();
+            return;
+          }
           chunks.push(chunk);
         },
         stderr: () => {},
         close: () => {
-          if (answer) resolve({ ...answer, data: Buffer.concat(chunks) });
+          clearTimeout(timer);
+          if (answer && !error)
+            resolve({ ...answer, data: Buffer.concat(chunks) });
           else
             reject(
               error ??
@@ -459,29 +562,125 @@ export function runnerFs(
   });
 }
 
-export function runnerAgentFs(socketPath: string): AgentFs {
+// `timeoutMs` bounds each call (runnerFs).
+export function runnerAgentFs(
+  socketPath: RunnerTarget,
+  timeoutMs: number = FS_TIMEOUT_MS,
+): AgentFs {
   return {
     readText: async (path) =>
-      (await runnerFs(socketPath, { call: "readText", path })).data.toString(
-        "utf8",
-      ),
-    writeText: async (path, text, { mode, exclusive }) => {
+      (
+        await runnerFs(
+          socketPath,
+          { call: "readText", path },
+          undefined,
+          RUNNER_READ_MAX,
+          timeoutMs,
+        )
+      ).data.toString("utf8"),
+    readBytes: async (path, max) =>
+      (
+        await runnerFs(
+          socketPath,
+          { call: "readBytes", path, max },
+          undefined,
+          max,
+          timeoutMs,
+        )
+      ).data,
+    stat: async (path) => {
+      const stat = checkedFileStat(
+        (
+          await runnerFs(
+            socketPath,
+            { call: "stat", path },
+            undefined,
+            0,
+            timeoutMs,
+          )
+        ).stat,
+      );
+      if (!stat)
+        throw errnoError(
+          "EPROTO",
+          `the agent runner sent a bad stat of ${path}`,
+        );
+      return stat;
+    },
+    writeText: async (path, text, { mode, exclusive, atomic }) => {
       await runnerFs(
         socketPath,
-        { call: "writeText", path, mode, exclusive },
+        { call: "writeText", path, mode, exclusive, atomic },
         Buffer.from(text),
+        0,
+        timeoutMs,
       );
     },
     mkdir: async (path, mode) => {
-      await runnerFs(socketPath, { call: "mkdir", path, mode });
+      await runnerFs(
+        socketPath,
+        { call: "mkdir", path, mode },
+        undefined,
+        0,
+        timeoutMs,
+      );
     },
-    rm: async (path) => {
-      await runnerFs(socketPath, { call: "rm", path });
+    rm: async (path, options) => {
+      await runnerFs(
+        socketPath,
+        options?.recursive
+          ? { call: "rm", path, recursive: true }
+          : { call: "rm", path },
+        undefined,
+        0,
+        timeoutMs,
+      );
     },
     exists: async (path) =>
-      (await runnerFs(socketPath, { call: "exists", path })).value === true,
+      (
+        await runnerFs(
+          socketPath,
+          { call: "exists", path },
+          undefined,
+          0,
+          timeoutMs,
+        )
+      ).value === true,
     chmod: async (path, mode) => {
-      await runnerFs(socketPath, { call: "chmod", path, mode });
+      await runnerFs(
+        socketPath,
+        { call: "chmod", path, mode },
+        undefined,
+        0,
+        timeoutMs,
+      );
+    },
+    enter: async (path) => {
+      await runnerFs(
+        socketPath,
+        { call: "enter", path },
+        undefined,
+        0,
+        timeoutMs,
+      );
+    },
+    realpath: async (path) => {
+      const real = (
+        await runnerFs(
+          socketPath,
+          { call: "realpath", path },
+          undefined,
+          RUNNER_PATH_MAX,
+          timeoutMs,
+        )
+      ).data.toString("utf8");
+      // A member's runner answers: only an absolute path counts.
+      if (!real.startsWith("/") || real.includes("\0"))
+        throw errnoError(
+          "EPROTO",
+          `the agent runner sent a bad realpath of ${path}`,
+        );
+      return real;
     },
   };
 }
@@ -492,49 +691,103 @@ export interface RunnerInfo {
   user: string;
   home: string;
   env: Record<string, string>;
+  // The runtime hash the runner says it runs (member data: a member can put
+  // its own listener on the socket); null from the code tree.
+  bundleHash: string | null;
 }
 
-export function readRunnerInfo(socketPath: string): Promise<RunnerInfo> {
+export function readRunnerInfo(
+  socketPath: RunnerTarget,
+  // An office move bounds the call (a member's listener may never answer).
+  timeoutMs?: number,
+): Promise<RunnerInfo> {
   return new Promise((resolve, reject) => {
     let info: RunnerInfo | null = null;
     let error: string | null = null;
-    new RunnerStream(
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stream = new RunnerStream(
       socketPath,
       { op: "info" },
       {
         control: (message) => {
           if (message.type === "info") {
             const { uid, gid, user, home, env } = message;
-            info = { uid, gid, user, home, env };
+            const hash = message.bundleHash;
+            info = {
+              uid,
+              gid,
+              user,
+              home,
+              env,
+              bundleHash:
+                typeof hash === "string" && RUNTIME_HASH_PATTERN.test(hash)
+                  ? hash
+                  : null,
+            };
           } else if (message.type === "error") error = message.message;
         },
         stdout: () => {},
         stderr: () => {},
-        close: () =>
-          info
-            ? resolve(info)
-            : reject(
-                new Error(error ?? "the agent runner closed the connection"),
-              ),
+        close: () => {
+          clearTimeout(timer);
+          if (info) resolve(info);
+          else
+            reject(
+              new Error(error ?? "the agent runner closed the connection"),
+            );
+        },
       },
     );
+    if (timeoutMs !== undefined)
+      timer = setTimeout(() => {
+        error = `the agent runner did not answer in ${timeoutMs / 1000} s`;
+        info = null;
+        stream.close();
+      }, timeoutMs);
+  });
+}
+
+// Ask the runner to exit (its unit starts the runtime that runtime/current
+// names). Resolves when the runner closes the connection; never rejects.
+export function exitRunner(socketPath: RunnerTarget): Promise<void> {
+  return new Promise((resolve) => {
+    const stream = new RunnerStream(
+      socketPath,
+      { op: "exit" },
+      {
+        control: () => {},
+        stdout: () => {},
+        stderr: () => {},
+        close: () => {
+          clearTimeout(timer);
+          resolve();
+        },
+      },
+    );
+    const timer = setTimeout(() => stream.close(), ENTRY_TIMEOUT_MS);
   });
 }
 
 // Run a fixed entry and parse its JSON output.
 export function runRunnerEntry(
-  socketPath: string,
+  socketPath: RunnerTarget,
   name: string,
   input: unknown,
   timeoutMs: number = ENTRY_TIMEOUT_MS,
+  // A body for an entry that takes one: its bytes follow the input on the
+  // entry's stdin.
+  body?: AsyncIterable<Uint8Array>,
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let status: number | null = null;
     let error: string | null = null;
+    let ended = false;
     const stream = new RunnerStream(
       socketPath,
-      { op: "entry", name, input },
+      body
+        ? { op: "entry", name, input, stream: true }
+        : { op: "entry", name, input },
       {
         control: (message) => {
           if (message.type === "exit")
@@ -546,6 +799,7 @@ export function runRunnerEntry(
         },
         stderr: (chunk) => process.stderr.write(chunk),
         close: () => {
+          ended = true;
           clearTimeout(timer);
           if (error === null && status === 0) {
             try {
@@ -567,7 +821,120 @@ export function runRunnerEntry(
       error = "timed out";
       stream.close();
     }, timeoutMs);
+    if (body)
+      void (async () => {
+        try {
+          for await (const chunk of body) {
+            if (ended) return;
+            const sent = stream.write(FRAME_STDIN, chunk);
+            if (sent) await sent;
+          }
+          stream.control({ type: "stdin-end" });
+        } catch (err) {
+          error = `the body failed: ${(err as Error).message}`;
+          stream.close();
+        }
+      })();
   });
+}
+
+// An entry whose stdout is a byte stream, not one JSON value (files-out):
+// its chunks in order. The socket stops reading while the consumer is
+// behind. Throws after the last chunk when the entry failed.
+export async function* runRunnerEntryOut(
+  socketPath: RunnerTarget,
+  name: string,
+  input: unknown,
+  timeoutMs: number,
+  // Ends the stream when no output comes for this long.
+  stallMs?: number,
+  // Ends the stream when it aborts.
+  signal?: AbortSignal,
+): AsyncGenerator<Uint8Array> {
+  const queue: Buffer[] = [];
+  let ended = false;
+  let paused = false;
+  let status: number | null = null;
+  let error: string | null = null;
+  let wake: (() => void) | null = null;
+  // eslint-disable-next-line prefer-const -- the handlers run after it is set
+  let stream: RunnerStream;
+  const timer = setTimeout(() => {
+    error = "timed out";
+    stream.close();
+  }, timeoutMs);
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  const armStall = () => {
+    if (stallMs === undefined) return;
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      error = `sent nothing for ${stallMs / 1000} s`;
+      stream.close();
+    }, stallMs);
+  };
+  armStall();
+  const onAbort = () => {
+    error = "stopped";
+    stream.close();
+  };
+  stream = new RunnerStream(
+    socketPath,
+    { op: "entry", name, input },
+    {
+      control: (message) => {
+        if (message.type === "exit")
+          status = exitStatus(message.code, message.signal);
+        else if (message.type === "error") error = message.message;
+      },
+      stdout: (chunk) => {
+        if (!paused) armStall();
+        queue.push(chunk);
+        if (queue.length > 64 && !paused) {
+          paused = true;
+          stream.pause();
+          // A pause is the office's wait, not the runner's.
+          if (stallTimer) clearTimeout(stallTimer);
+          stallTimer = null;
+        }
+        wake?.();
+      },
+      stderr: (chunk) => process.stderr.write(chunk),
+      close: () => {
+        ended = true;
+        clearTimeout(timer);
+        if (stallTimer) clearTimeout(stallTimer);
+        wake?.();
+      },
+    },
+  );
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    for (;;) {
+      const chunk = queue.shift();
+      if (chunk) {
+        if (paused && queue.length < 16) {
+          paused = false;
+          stream.resume();
+          armStall();
+        }
+        yield chunk;
+        continue;
+      }
+      if (ended) break;
+      await new Promise<void>((resolve) => (wake = resolve));
+      wake = null;
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    if (!ended) stream.close();
+    clearTimeout(timer);
+    if (stallTimer) clearTimeout(stallTimer);
+  }
+  if (error !== null || status !== 0)
+    throw new Error(
+      `agent runner entry ${name} failed: ${error ?? `exit ${status ?? "lost"}`}`,
+    );
 }
 
 const DIFF_KINDS = new Set([
@@ -583,15 +950,95 @@ export class RunnerAgentHost implements AgentHost {
   readonly kind = "runner" as const;
   readonly fs: AgentFs;
 
+  readonly claudeBin: AgentHost["claudeBin"];
+  readonly codexLauncher: AgentHost["codexLauncher"];
+  readonly openCodeBin: AgentHost["openCodeBin"];
+  readonly ptySidecarArgv: AgentHost["ptySidecarArgv"];
+  readonly openCodeHelperArgv: AgentHost["openCodeHelperArgv"];
+
   constructor(
-    private readonly socketPath: string,
+    private readonly socketPath: RunnerTarget,
     private readonly info: RunnerInfo,
     private readonly runtimePath: string,
+    // The member this host runs for (server/member-hosts.ts); undefined for
+    // the office runner of split mode.
+    readonly member?: string,
+    // A member's runtime (server/member-runtime.ts); the office runner runs
+    // the engines of the code tree.
+    runtime?: MemberRuntimePaths,
   ) {
     this.fs = runnerAgentFs(socketPath);
+    const engines = runtime
+      ? {
+          claudeBin: () => runtime.claudeBin,
+          codexLauncher: () => runtime.codexLauncher(),
+          openCodeBin: (platform?: NodeJS.Platform) =>
+            runtime.openCodeBin(platform),
+          ptySidecarArgv: () => [...runtime.ptySidecarArgv],
+          openCodeHelperArgv: () => [...runtime.openCodeHelperArgv],
+        }
+      : officeEnginePaths;
+    this.claudeBin = engines.claudeBin;
+    this.codexLauncher = engines.codexLauncher;
+    this.openCodeBin = engines.openCodeBin;
+    this.ptySidecarArgv = engines.ptySidecarArgv;
+    this.openCodeHelperArgv = engines.openCodeHelperArgv;
   }
 
-  static async connect(socketPath: string): Promise<RunnerAgentHost> {
+  // A member's runner. Every connection checks the listener's uid
+  // (SO_PEERCRED on our side) against `uid`; a reply field is never trusted
+  // for it. The host refuses an env that is not tagged with `userId`. Its
+  // engines are those of <share>/runtime/<the hash the runner reports>; the
+  // caller registers the host only when that hash is the installed one.
+  static async connectMember(
+    socketPath: string,
+    opts: {
+      userId: string;
+      uid: number;
+      share: string;
+      readPeerUid?: (fd: number) => number | null;
+    },
+  ): Promise<{
+    host: RunnerAgentHost;
+    runtimeHash: string | null;
+    exit(): Promise<void>;
+  }> {
+    const target: RunnerTarget = {
+      path: socketPath,
+      peer: {
+        uid: opts.uid,
+        read:
+          opts.readPeerUid ?? ((fd) => readPeerCredentials(fd)?.uid ?? null),
+      },
+    };
+    const info = await readRunnerInfo(target);
+    const runtime = memberRuntimePaths(
+      join(opts.share, "runtime", info.bundleHash ?? "none"),
+    );
+    const env: Record<string, string> = {
+      ...info.env,
+      // The runtime is the office's: an engine never updates its own copy.
+      DISABLE_AUTOUPDATER: "1",
+      OPENCODE_DISABLE_AUTOUPDATE: "1",
+    };
+    // `claude` in the member's terminals and shells is the runtime's.
+    env.PATH = pathWithBundledClaude(info.env.PATH ?? "", runtime.claudeBin);
+    // The uid is the one the peer check proved, never the runner's word.
+    const host = new RunnerAgentHost(
+      target,
+      { ...info, env, uid: opts.uid },
+      runtime.bun,
+      opts.userId,
+      runtime,
+    );
+    return {
+      host,
+      runtimeHash: info.bundleHash,
+      exit: () => exitRunner(target),
+    };
+  }
+
+  static async connect(socketPath: RunnerTarget): Promise<RunnerAgentHost> {
     const info = await readRunnerInfo(socketPath);
     // Terminals and agent shells take PATH from the runner's env, as the
     // server's own PATH does at boot.
@@ -610,12 +1057,24 @@ export class RunnerAgentHost implements AgentHost {
     return this.info.uid;
   }
 
+  // A member's base env carries the member's tag (server/agent-host.ts), so
+  // an env spread from it starts on this host.
   baseEnv(): Record<string, string | undefined> {
-    return this.info.env;
+    return this.member === undefined
+      ? this.info.env
+      : tagMemberEnv({ ...this.info.env }, this.member);
   }
 
   home(): string {
     return this.info.home;
+  }
+
+  // The office runner of split mode: AGENT_ROOT. A member's runner: its
+  // agent space in the member's home.
+  agentRoot(): string {
+    return this.member === undefined
+      ? AGENT_ROOT
+      : join(this.info.home, MEMBER_AGENT_DIR);
   }
 
   username(): string {
@@ -631,6 +1090,13 @@ export class RunnerAgentHost implements AgentHost {
   }
 
   spawnChild(argv: string[], options: SpawnChildOptions = {}): RunnerChild {
+    const refusal = memberEnvRefusal(this.member, options.env);
+    // Never started: the public shape of a RunnerChild with nothing queued.
+    if (refusal)
+      return Object.assign(failedAgentChild(refusal), {
+        queuedInputBytes: 0,
+        dispose: () => {},
+      }) as unknown as RunnerChild;
     return new RunnerChild(
       this.socketPath,
       argv,
@@ -685,5 +1151,23 @@ export class RunnerAgentHost implements AgentHost {
 
   runEntry(name: string, input: unknown, timeoutMs?: number): Promise<unknown> {
     return runRunnerEntry(this.socketPath, name, input, timeoutMs);
+  }
+
+  runEntryStream(
+    name: string,
+    input: unknown,
+    body: AsyncIterable<Uint8Array>,
+    timeoutMs: number,
+  ): Promise<unknown> {
+    return runRunnerEntry(this.socketPath, name, input, timeoutMs, body);
+  }
+
+  runEntryOut(
+    name: string,
+    input: unknown,
+    timeoutMs: number,
+    stallMs?: number,
+  ): AsyncIterable<Uint8Array> {
+    return runRunnerEntryOut(this.socketPath, name, input, timeoutMs, stallMs);
   }
 }

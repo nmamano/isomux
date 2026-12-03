@@ -48,9 +48,9 @@ import {
   input,
   mono,
   type Tone,
-  Data,
   useWhose,
 } from "./kit.tsx";
+import { Data } from "../components/Data.tsx";
 import {
   TestButton,
   TestResult,
@@ -73,7 +73,6 @@ import {
   type Role,
   type Target,
 } from "./target.ts";
-import type { Translator } from "../../shared/i18n/translate.ts";
 import { MaskedInput } from "../components/MaskedInput.tsx";
 
 // A row as the list shows it. A member reading the office's servers gets the
@@ -129,9 +128,9 @@ function problemOf(
   const secret = secrets.find((s) => s.name === server.secret);
   // A restored member's secret without a value is missing to the agents.
   if (!secret || secret.needsValue) return "secret_missing";
-  return secret.hosts.includes(mcpServerHost(server.url))
-    ? null
-    : "secret_host";
+  if (!secret.hosts.includes(mcpServerHost(server.url))) return "secret_host";
+  // Only the secret proxy runs a token exchange (task 124eb47e).
+  return secret.exchange ? "secret_exchange" : null;
 }
 
 function problemText(
@@ -146,6 +145,8 @@ function problemText(
       return rich("settings.connections.list.mcpSecretHost", {
         host: <Data>{host}</Data>,
       });
+    case "secret_exchange":
+      return t("settings.connections.list.mcpSecretExchange");
     case "sign_in":
       return t("settings.connections.list.mcpSignIn");
     default:
@@ -155,13 +156,15 @@ function problemText(
 
 // A sign-in failure: a fixed code from the server, never its own text.
 export function signInErrorText(
-  t: Translator["t"],
+  { t, rich }: Pick<UiTranslator, "t" | "rich">,
   reason: unknown,
   name: string | null,
-): string {
+): ReactNode {
   switch (reason) {
     case "client_needed":
       return t("settings.mcpServers.signInError.clientNeeded");
+    case "registration_refused":
+      return t("settings.mcpServers.signInError.registrationRefused");
     case "redirect_refused":
       return t("settings.mcpServers.signInError.redirectRefused");
     case "discovery_failed":
@@ -171,8 +174,8 @@ export function signInErrorText(
       return t("settings.mcpServers.signInError.metadata");
     case "secret_exists":
       return name
-        ? t("settings.mcpServers.signInError.secretExists", {
-            name: oauthSecretNames(name).refreshToken,
+        ? rich("settings.mcpServers.signInError.secretExists", {
+            name: <Data>{oauthSecretNames(name).refreshToken}</Data>,
           })
         : t("settings.secrets.error.exists");
     case "state_unknown":
@@ -201,7 +204,8 @@ export function SignInNotice({
   scroll?: boolean;
   style?: CSSProperties;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -246,7 +250,7 @@ export function SignInNotice({
         ? server
           ? t("integrations.mcp.signedIn")
           : t("settings.mcpServers.signInDone")
-        : signInErrorText(t, code, server)}
+        : signInErrorText(i18n, code, server)}
     </p>
   );
 }
@@ -261,9 +265,9 @@ function tokenSecretName(server: string): string {
 // An MCP server route's refusal, a fixed sentence per code. `host` is the
 // server's host, for the secret that does not list it.
 export function useMcpErrorText(host: string) {
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const secretError = useSecretErrorText();
-  return (caught: unknown): string => {
+  return (caught: unknown): ReactNode => {
     if (!(caught instanceof ApiError))
       return t("settings.mcpServers.saveFailed");
     const detail = caught.detail ?? {};
@@ -273,7 +277,9 @@ export function useMcpErrorText(host: string) {
       case "secret_not_found":
         return t("settings.mcpServers.error.secretNotFound");
       case "secret_host_mismatch":
-        return t("settings.mcpServers.error.secretHost", { host });
+        return rich("settings.mcpServers.error.secretHost", {
+          host: <Data>{host}</Data>,
+        });
       case "invalid_mcp_server":
         if (detail.field === "name") return t("settings.mcpServers.error.name");
         if (detail.field === "url") return t("settings.mcpServers.error.url");
@@ -312,7 +318,8 @@ export function McpSection({
   // A sign-in to one of this card's servers that came back.
   signIn?: { code: string; server: string } | null;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const alive = useAlive();
   const base = basePath(target);
   const path = `${base}/mcp-servers`;
@@ -327,7 +334,7 @@ export function McpSection({
   const [secrets, setSecrets] = useState<SecretWire[]>([]);
   const [loadError, setLoadError] = useState(false);
   const [mode, setMode] = useState<Mode>({ kind: "idle" });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ReactNode>(null);
   const [busy, setBusy] = useState(false);
 
   const load = () =>
@@ -388,7 +395,7 @@ export function McpSection({
       if (!alive.current) return;
       setError(
         caught instanceof ApiError
-          ? signInErrorText(t, caught.detail?.reason, name)
+          ? signInErrorText(i18n, caught.detail?.reason, name)
           : t("settings.mcpServers.signInFailed"),
       );
       setBusy(false);
@@ -404,9 +411,7 @@ export function McpSection({
       ) : rows === null ? (
         <ListLoading
           text={t("common.loading")}
-          addLabel={
-            editable && !summary ? t("settings.mcpServers.add") : undefined
-          }
+          addLabel={t("settings.mcpServers.add")}
         />
       ) : rows.length === 0 ? (
         <Empty>{t("integrations.mcp.empty")}</Empty>
@@ -457,11 +462,10 @@ export function McpSection({
             style={{ fontSize: 12, margin: "6px 0 10px" }}
           />
         )}
-      {editable &&
-        !summary &&
-        rows !== null &&
+      {/* A viewer who may not add one gets the row disabled, in its place. */}
+      {rows !== null &&
         !loadError &&
-        (mode.kind === "add" ? (
+        (editable && !summary && mode.kind === "add" ? (
           <McpEditor
             target={target}
             path={path}
@@ -477,6 +481,7 @@ export function McpSection({
           mode.kind === "idle" && (
             <AddRow
               label={t("settings.mcpServers.add")}
+              disabled={!editable || summary}
               onClick={() => {
                 setError(null);
                 setMode({ kind: "add" });
@@ -584,24 +589,32 @@ function McpItem({
         ) : undefined
       }
       status={status && <Pill tone={status.tone}>{t(status.key)}</Pill>}
+      // A viewer who may not change the server gets the actions disabled.
       actions={
-        editable && mode.kind === "idle" ? (
+        mode.kind === "idle" ? (
           <>
             {needsSignIn ? (
               <Btn
                 small
                 kind="primary"
-                disabled={busy}
+                disabled={!editable || busy}
                 onClick={onSignIn}
                 data-mcp-sign-in
               >
                 {t("settings.mcpServers.signIn")}
               </Btn>
             ) : (
-              !problem && <TestButton test={test} run={() => void run()} />
+              !problem && (
+                <TestButton
+                  test={test}
+                  run={() => void run()}
+                  disabled={!editable}
+                />
+              )
             )}
             <Btn
               small
+              disabled={!editable}
               onClick={() => setMode({ kind: "edit", name: row.name })}
               data-mcp-edit
             >
@@ -610,6 +623,7 @@ function McpItem({
             <Btn
               small
               kind="danger"
+              disabled={!editable}
               onClick={() => setMode({ kind: "remove", name: row.name })}
               data-mcp-remove
             >
@@ -706,7 +720,7 @@ function McpEditor({
   const [clientSecret, setClientSecret] = useState("");
   const [note, setNote] = useState(editing?.note ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ReactNode>(null);
 
   const host = mcpServerHost(url.trim());
   const secretName = tokenName ?? tokenSecretName(name.trim());

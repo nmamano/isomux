@@ -23,7 +23,7 @@ Everything below is one script, [`deploy/install.sh`](https://github.com/nmamano
 
 ## Agent process isolation
 
-On Linux, each agent session runs in its own process namespace, so an agent sees only its own processes and cannot read the environment of other agents. A member's OpenCode agents share one namespace. Inside it, sudo, setuid programs and nested sandboxes (such as Chrome's own sandbox or rootless podman) do not work. To turn it off, an office owner clears **Isolate agent processes** in Office Settings. It is off on macOS, and where the host does not let bubblewrap make a namespace, such as Docker's default security profile. On Ubuntu with bubblewrap's AppArmor profile, that profile would block network access for browsers such as Chrome. The installer adds AppArmor rules that keep those browsers out of it. On your own hardware, run `sudo bash deploy/bwrap-apparmor.sh` once from your checkout; until then, it is off. Every process that a session starts stops when the session ends, also a detached one. To keep work running after an agent's session or a schedule run, start it as a transient service with `systemd-run --user --unit=<name> --same-dir --collect -E PATH <command>`: it runs outside the namespace and sees every process of the OS user, as without isolation. This is not a security boundary: an agent can still act as another agent. See the [security audit](security-audit.md).
+On Linux, each agent session runs in its own process namespace, so an agent sees only its own processes and cannot read the environment of other agents. A member's OpenCode agents share one namespace. Inside it, sudo, setuid programs and nested sandboxes (such as Chrome's own sandbox or rootless podman) do not work. To turn it off, an office owner clears **Isolate agent processes** in Office Settings. It is off on macOS, and where the host does not let bubblewrap make a namespace, such as Docker's default security profile. On Ubuntu with bubblewrap's AppArmor profile, that profile would block network access for browsers such as Chrome. The installer adds AppArmor rules that keep those browsers out of it. On your own hardware, run `sudo bash deploy/bwrap-apparmor.sh` once from your checkout; until then, it is off. Every process that a session starts stops when the session ends, also a detached one. To keep work running after an agent's session or a schedule run, start it as a transient service with `systemd-run --user --unit=<name> --same-dir --collect -E PATH <command>`: it runs outside the namespace and sees every process of the OS user, as without isolation. This is not a security boundary: an agent can still act as another agent. See the [isolation model](isolation-model.md).
 
 ## Root access
 
@@ -64,7 +64,7 @@ Each app an agent registers can get its own address, like `hello.office.example.
 
 The Apps page shows a short link such as `office.example.com/hello`, which opens the app with a chat widget.
 
-Certificates are obtained per app the first time it is opened. Two things follow:
+Certificates are obtained per app when the app is registered. Two things follow:
 
 - The office answers 404 for every name under its domain that is not a live app, so a subdomain you pointed at this server for something else stops working after updating.
 - Deleting an app stops new certificates immediately, but TLS may keep terminating from Caddy's warm cache until its next cold load.
@@ -103,7 +103,7 @@ macOS and Windows get neither half - both mechanisms are Linux-specific.
 
 ## Locking the office down
 
-When the office is down or under attack, the rescue command on the office's machine checks it, locks it, rolls it back and writes a report for support. It needs no running office and no model. On an install made by the installer (a VPS or an AWS container), run it as root: `sudo isomux-rescue <command>`. Otherwise run it as the user that runs Isomux, in the checkout: `bun run rescue <command>`.
+When the office is down or under attack, the rescue command on the office's machine checks it, locks it, rolls it back and writes a report for support. It needs no running office, and only `agent` uses a model. On an install made by the installer (a VPS or an AWS container), run it as root: `sudo isomux-rescue <command>`. Otherwise run it as the user that runs Isomux, in the checkout: `bun run rescue <command>`.
 
 - `status` shows the service, the ready check, the lock, the version, free disk, the last backup and the last log lines. It exits 0 when the office serves, 1 when it is down and 2 when it is locked.
 - `lockdown --reason "<why>"` locks the office. It revokes every sign-in, API token, invite and browser extension pairing, ends every agent, and stops schedules, webhooks, apps and messaging bridges. The office then shows only a locked page; updates still install. Add `--stop` to keep the office stopped instead, also after a reboot.
@@ -112,14 +112,39 @@ When the office is down or under attack, the rescue command on the office's mach
 - `export [folder]` writes a readable copy of the office's content to a new folder: every conversation, task, ask, memory and file. It removes secret values and leaves out credentials. Without a folder, it picks one and prints it. The office can be up, down or locked. On a container install, the container must run: start a stopped one first (a locked office starts locked).
 - `rollback [release]` goes back to the release the last update replaced, or to the release you name, through the updater. It prints the command that goes forward again. A locked office stays locked: the updater refuses a release without locked mode, and does not start an office that `lockdown --stop` stopped. On a checkout, `bun run rescue rollback` prints the steps instead.
 - `report [file] [--note "<what you tried>"]` writes an incident report for Isomux support: the status, the last update, the lock history and the last log lines, with secret values removed. Read it before you send it.
+- `agent [--cli claude|codex] [folder]` writes an export and a report to a new folder and starts Claude Code or Codex there, to find out with you what is wrong. The agent gives you the commands to run; it sends what it reads to its model provider. As root, it runs as the user `isomux-rescue`, made on first use: install the CLI and sign in as that user (`sudo -iu isomux-rescue`). On a checkout, it runs with the rights of the office's user. Delete the folder when you are done.
 
 A lockdown keeps provider keys and connection tokens, but nothing uses them while locked. If they may have leaked, rotate them at the provider. A lock and an unlock each add a row to the audit log.
 
-From inside the office, an owner or an agent whose manager is an owner can lock the office and export its content with the `/isomux-rescue` skill. Only an owner signed in to the office in a browser can download the export, and the file is deleted an hour after it is ready. A lock signs everyone out at once, and the office stops. If its service manager starts it again, it starts locked. Code that runs as the office's user can remove a lock made from inside the office, on every install: for a lock it cannot remove, run `lockdown` on the machine.
+From inside the office, an owner or an agent whose manager is an owner can restart the office, lock it and export its content with the `/isomux-rescue` skill. The restart needs a service that starts the office again by itself, as the installer's does. Only an owner signed in to the office in a browser can download the export, and the file is deleted an hour after it is ready. A lock signs everyone out at once, and the office stops. If its service manager starts it again, it starts locked. Code that runs as the office's user can remove a lock made from inside the office, on every install: for a lock it cannot remove, run `lockdown` on the machine.
 
-Run the command from a login shell on the machine, not from an office terminal or agent shell: stopping the office would end it. The lock holds against members, tokens and agents. On an install that is not run as root, code that already runs as the office's user can remove the lock. Apps start again at boot before the office stops them, so a locked office's apps can run for a few seconds after a reboot.
+Run the command from a login shell on the machine, not from an office terminal or agent shell: stopping the office would end it. The lock holds against members, tokens and agents. On an install that is not run as root, code that already runs as the office's user can remove the lock. In a container, apps start again at boot before the office stops them, so a locked office's apps can run for a few seconds after a reboot.
 
 A backup taken before the lock still holds the revoked sign-ins: restoring it brings them back.
+
+## Member OS users
+
+A member with their own OS user ([access and invites](access-and-invites.md#give-a-member-their-own-os-user)) needs root on the office's machine to turn it on.
+
+- **Installer (VPS, Hosted Isomux).** The command is `/usr/local/sbin/isomux-member-user`, which the installer and each update install. On Hosted Isomux, run it over SSH as root.
+- **Docker.** The command runs in the container with `docker exec -u 0`. The container makes the member's user again at each start. Each member gets their own copy of the agent programs, about 1 GB, on the data volume. Their apps cannot run, because the container has no user service manager.
+- **Not supported:** Kubernetes (the pod never runs as root), Render, macOS, and an office that you run from a checkout as your own user.
+
+`lockdown` stops a member's apps too. `lockdown --stop` on an installer box also stops their user's services and keeps them stopped after a reboot, and `unlock` starts them again. In a container, `--stop` stops the container.
+
+## Moving an office to another machine
+
+An owner moves an office as it is, with its agents and their chats, apps, schedules, files, sign-ins and secrets, in Settings → Housekeeping → Move office. It needs no root or SSH, so it works on Hosted Isomux too.
+
+1. Install Isomux on the new machine, with the same home folder for the office user and the same or a newer release. Both offices must run as the installer's service, which restarts by itself.
+2. On the old office, get a move code. It works for one hour.
+3. On the new office, paste the code. The new office checks the old one and shows what runs there: agents that work, services agents made, packages installed with sudo, and app files that name the old address. Then it copies the old office while it still runs.
+4. Lock the old office. It stops and shows a moving page, and the new office copies what changed since its first copy. Lock after the first copy is done: the old office then stops for a shorter time.
+5. Finish. The new office restarts with the copy and shows a report. The old office then shows that it moved.
+
+What belongs to the old address or machine stays: members sign in again, and invites, the browser extension's pairing, notification devices and the SSH keys that log in to the old machine do not move. The report lists what to set up again. The files of members with their own OS user move too; their agents wait until root runs the command for each of them on the new machine, which the report shows. Before the lock, a cancel on either office ends the move. After it, the old office stays locked until someone enters the move code on its moving page.
+
+Folders outside the office user's home that agents, apps or schedules use move too, to the same path. On the new machine, each one must be missing or empty and belong to the office's user. The new office shows the root command that fixes one. To put such a folder on a new disk, mount the disk at the folder's parent, not at the folder: a disk's top folder holds lost+found. Temporary folders, links and folders of other users stay on the old machine.
 
 ## Enterprise Contract
 

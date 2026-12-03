@@ -51,6 +51,8 @@ export interface TelegramRoutes {
   rowMember(agentId: string, routeId: string): string | null;
   // The live route of one chat.
   forChat(userId: string, chat: string): TelegramRoute | null;
+  // The live routes that reach this agent, in every member with a bot.
+  routesOf(agentId: string): { id: string; name: string }[];
   // Why this agent cannot be a route's agent for this member now, or null.
   agentProblem(userId: string, agentId: string): string | null;
 }
@@ -169,6 +171,16 @@ export function createTelegramRoutes(
         if (row && row.agentId === agentId) return userId;
       }
       return null;
+    },
+
+    routesOf(agentId) {
+      const out: { id: string; name: string }[] = [];
+      for (const userId of deps.membersWithBots()) {
+        for (const row of rows(userId))
+          if (row.agentId === agentId && !row.dead)
+            out.push({ id: row.id, name: row.name });
+      }
+      return out;
     },
 
     forChat(userId, chat) {

@@ -71,7 +71,8 @@ type SubscriptionSelfCheck = {
 | `windows[].usedPercent` | Provider percentage | Finite, clamped to 0–100 at the adapter and wire boundary. This is usage, not remaining allowance or a token count. |
 | `windows[].resetsAtMs` | Provider reset time converted to epoch milliseconds | Null if absent or invalid. Do not infer a reset from the window duration or polling time. |
 | `windows[].observedAtMs` | Adapter field provenance | Oldest receipt time among that window's percentage, label metadata and non-null reset. Null if any contributing field lacks provenance. |
-| `primaryIndex` | Existing `pickPrimaryWindow` | Index of the most-used window, not a filter on returned windows; null without a sample. |
+| `windows[].modelFamily` | Claude per-model windows | The model family the window limits (`fable`, `opus`). Absent on a window that limits every model. |
+| `primaryIndex` | Existing `pickPrimaryWindow` | Index of the most-used window among those that apply to the agent's `modelFamily`, not a filter on returned windows; null without a sample. |
 
 Without a valid sample, `delivery` is `none`, all sample timestamps, age, plan
 and primary index are null, and windows is empty. Do not return prior-account
@@ -137,9 +138,12 @@ on a sign-in or sign-out in its directory. The key
 (`server/usage-account.ts`) is the provider, the resolved config directory
 and a hash of the variables that select an account without that directory
 (API keys, tokens, cloud switches, base URLs). A live session's key comes
-from its launch env; a session-less agent's from the root its stored
-session recorded (none for a legacy session without one) or the member's
-env. Every agent on one key shows the latest reading any of them took; an
+from its launch env; a session-less agent's from the account its next turn
+runs on (`session-accounts.ts` `nextAccount`, which `signInOf` also reads,
+so the reading and the sign-in name one account; task 98d8e31a): the
+office fallback's move target when a move is pending, else the root its
+stored session recorded (none for a legacy session without one) or the
+member's env. Every agent on one key shows the latest reading any of them took; an
 older observation never replaces a newer one, and an authoritative "no
 allowance" clears the whole key. `ProviderAccountManager.onAccountChanged`
 drops a directory's readings after a sign-in or sign-out there. An external

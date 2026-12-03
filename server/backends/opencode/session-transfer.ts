@@ -3,16 +3,26 @@
 import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getAgentHost } from "../../agent-host.ts";
+import { tagMemberEnv } from "../../agent-host.ts";
 import { errMessage } from "../../../shared/errors.ts";
 import {
   OPENCODE_V2_DATABASE,
   openCodeProfileHome,
   openCodeCliTmpDir,
 } from "./config-layers.ts";
-import { openCodeDatabasePath, openCodeProfilePaths } from "./profile-paths.ts";
-import { resolveOpenCodeBinary } from "./runtime.ts";
-import { absent, inspectOpenCodeProfileSession } from "./storage.ts";
+import {
+  openCodeDatabasePath,
+  openCodeProfileHost,
+  openCodeProfileOwner,
+  openCodeProfilePaths,
+} from "./profile-paths.ts";
+import { openCodeProfileKey } from "./access.ts";
+import { profileKeyForOwner } from "../../opencode-profile-keys.ts";
+import {
+  absent,
+  inspectOpenCodeDatabaseInAgentSpace,
+  inspectOpenCodeProfileSession,
+} from "./storage.ts";
 import type { OpenCodeSupervisor } from "./supervisor.ts";
 
 export interface OpenCodeSessionCli {
@@ -28,11 +38,13 @@ const STEP_LIMIT_MS = 120_000;
 // The CLI's environment on a profile: the profile's own folders and
 // database, as the server has them (config-layers.ts), and no member
 // variables: an export or an import calls no model.
+// On an isolated member's profile it runs as the member, with their tag.
 function profileCliEnvironment(
   profileDir: string,
 ): Record<string, string | undefined> {
-  return {
-    PATH: getAgentHost().baseEnv().PATH ?? "/usr/bin:/bin",
+  const host = openCodeProfileHost(profileDir);
+  const env = {
+    PATH: host.baseEnv().PATH ?? "/usr/bin:/bin",
     LANG: "C.UTF-8",
     HOME: openCodeProfileHome(profileDir),
     XDG_CONFIG_HOME: join(profileDir, "config"),
@@ -43,14 +55,14 @@ function profileCliEnvironment(
     OPENCODE_DB: OPENCODE_V2_DATABASE,
     OPENCODE_DISABLE_AUTOUPDATE: "1",
   };
+  return host.member === undefined ? env : tagMemberEnv(env, host.member);
 }
 
 // The directory the session ran in. The import files a session under the
 // directory it is given, else under its own working directory.
 function exportedDirectory(exported: string): string | null {
   const info = (JSON.parse(exported) as { info?: unknown }).info as
-    | { location?: { directory?: unknown } }
-    | undefined;
+    { location?: { directory?: unknown } } | undefined;
   const directory = info?.location?.directory;
   return typeof directory === "string" && directory ? directory : null;
 }
@@ -63,10 +75,10 @@ function leasePassword(authHeader: string): string {
 
 const openCodeCli: OpenCodeSessionCli = {
   async exportSession(profileDir, sessionId) {
-    const host = getAgentHost();
+    const host = openCodeProfileHost(profileDir);
     await host.fs.mkdir(openCodeCliTmpDir(profileDir), 0o700);
     const result = await host.run(
-      [resolveOpenCodeBinary(), "session", "export", sessionId, "--standalone"],
+      [host.openCodeBin(), "session", "export", sessionId, "--standalone"],
       { cwd: profileDir, env: profileCliEnvironment(profileDir) },
     );
     if (result.exitCode !== 0)
@@ -76,7 +88,7 @@ const openCodeCli: OpenCodeSessionCli = {
   },
   async importSession(target, exported) {
     const directory = exportedDirectory(exported);
-    const host = getAgentHost();
+    const host = openCodeProfileHost(target.profileDir);
     const lease = await target.acquire();
     try {
       const tmp = openCodeCliTmpDir(target.profileDir);
@@ -86,7 +98,7 @@ const openCodeCli: OpenCodeSessionCli = {
       try {
         const result = await host.run(
           [
-            resolveOpenCodeBinary(),
+            host.openCodeBin(),
             "session",
             "import",
             file,
@@ -273,8 +285,41 @@ export async function moveOpenCodeSessionAcross(input: {
   return "moved";
 }
 
+// Either owner: for an isolated member, the only other profile is their
+// own on the other side of the standard line, inspected through their host
+// (their runner reads the database). Others get findOpenCodeSessionProfile.
+export async function findOpenCodeSessionProfileOnHost(
+  sessionId: string,
+  exceptKey: string,
+): Promise<string | null> {
+  const owner = openCodeProfileOwner(exceptKey);
+  if (owner === undefined)
+    return findOpenCodeSessionProfile(sessionId, exceptKey);
+  const memberKey = profileKeyForOwner(owner);
+  const otherKey =
+    exceptKey === memberKey ? openCodeProfileKey(memberKey, "chat") : memberKey;
+  const { profileDir } = openCodeProfilePaths(otherKey);
+  const host = openCodeProfileHost(profileDir);
+  try {
+    const v2 = openCodeDatabasePath(profileDir, "v2");
+    const state = (await host.fs.exists(`${v2}.ready`))
+      ? await inspectOpenCodeDatabaseInAgentSpace(v2, sessionId, "v2", host)
+      : await inspectOpenCodeDatabaseInAgentSpace(
+          openCodeDatabasePath(profileDir, "v1"),
+          sessionId,
+          "v1",
+          host,
+        );
+    return state === "durable" ? profileDir : null;
+  } catch {
+    // An unreadable profile is no source.
+    return null;
+  }
+}
+
 // The other profile dir (not `exceptKey`'s) that stores the session durable,
-// or null.
+// or null. The office's profiles only: an isolated member's are not in
+// this folder (findOpenCodeSessionProfileOnHost).
 export function findOpenCodeSessionProfile(
   sessionId: string,
   exceptKey: string,

@@ -2,7 +2,7 @@
 
 Status: OC1 implementation in progress\
 Decision dates: 2026-08-27 to 2026-08-28\
-Runtime target: `@opencode/cli` 2.2.5 (since 2026-11-03; 2.1.4 from 2026-10-25, 1.18.35 before)
+Runtime target: `@opencode/cli` 2.2.7 (since 2026-11-25; 2.2.5 from 2026-11-03, 2.1.4 from 2026-10-25, 1.18.35 before)
 
 This is the master implementation document for OC1. Where it conflicts with
 `opencode-backend-scope.md`, this document controls. The feasibility report and
@@ -98,7 +98,7 @@ server emits `permission.asked` and accepts
 route. A small HTTP client with narrow runtime validators avoids a mixed
 contract. Validators accept unknown fields but never log them.
 
-Pin the CLI exactly (2.2.5; 2.1.4 before 2026-11-03). Any CLI version change requires the gate harness and
+Pin the CLI exactly (2.2.7; 2.2.5 before 2026-11-25, 2.1.4 before 2026-11-03). Any CLI version change requires the gate harness and
 event analysis to run again. Keep the historical 1.18.23 recordings as
 regression inputs; an upgrade does not require wholesale re-recording.
 
@@ -175,17 +175,23 @@ that loaded another build is not adopted. OpenCode loads plugins fail-open,
 and a project plugin with the same id displaces this one, so before every
 prompt the transport requires that `GET /api/plugin` for the folder lists this
 plugin active and alone with its id. A refusal writes its cause to the
-service log (`detail`). The plugin also removes the server
-password and Isomux's config variables from the environment of every shell it
-sees, and gives it the user's HOME and folders (the `create.before` shell
-hook). Plugins are code with the member's
+service log (`detail`). At setup the plugin deletes the server
+password and Isomux's config variables from the server's own environment
+(OpenCode reads them once, at start), so a process OpenCode starts later
+does not get them: a schedule's shell check, which runs with no hook
+(task 25ac1be4), a terminal, a formatter. It also removes them from every
+shell it sees, and gives it the user's HOME and folders (the `create.before`
+shell hook). Plugins are code with the member's
 trust, as Claude hooks are: a plugin that runs a command itself is outside any
 policy. Two consequences of that trust are not a boundary Isomux defends. A
 project or member plugin can rename a tool for the model (a session request
-hook), and `execute.before` then sees the model's name. Formatters, language
-servers and local MCP commands start from the server's environment, password
-included: they are commands from project or member config, not agent tool
-calls.
+hook), and `execute.before` then sees the model's name. A plugin that loads
+before this one, and a formatter, language server or local MCP command that
+starts before its setup, get the server's environment, password included:
+they are code from project or member config, not agent tool calls. When this
+plugin did not load, nothing deletes the variables: the transport then
+refuses prompts, but a stored schedule's check does not go through the
+transport, and it runs with them.
 
 A member's server restarts when Isomux stops normally (an unclean stop leaves
 it running, and the next boot adopts it), 10 minutes after its last session
@@ -259,6 +265,10 @@ The first S6-era acquire treats a pre-S6 record without that revision as stale
 and replaces the server.
 An operator can therefore see each still-running OpenCode server restart once
 after this upgrade. An unchanged config continues to adopt the same process.
+The record also keeps a hash of the top config layer
+(`OPENCODE_CONFIG_CONTENT`), which also depends on the helper's environment
+(the Google key order, and google disabled behind a `GOOGLE_API_KEY` secret):
+a server with another top layer, or a record without the hash, is not adopted.
 
 This grouping preserves Isomux's existing environment selection. It does not
 make agents or conversations private to the spawning user.
@@ -432,7 +442,9 @@ ran on 2.1.4 on 2026-10-25 and passed with conditions
 ([`opencode-gate/report-2.1.4.md`](opencode-gate/report-2.1.4.md)). The pin
 moved to 2.2.5 on 2026-11-03 after a re-run of the safety, permission,
 config and migration items
-([`opencode-gate/report-2.2.5.md`](opencode-gate/report-2.2.5.md)).
+([`opencode-gate/report-2.2.5.md`](opencode-gate/report-2.2.5.md)), and to
+2.2.7 on 2026-11-25 after a re-run of the same items
+([`opencode-gate/report-2.2.7.md`](opencode-gate/report-2.2.7.md)).
 
 The move is wider than the transport module. It also rewrites the safety plugin
 for the version 2 plugin API, the config layers and permission keys, the

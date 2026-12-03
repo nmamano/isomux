@@ -1,5 +1,11 @@
+import {
+  prepareResume,
+  type SessionFiles,
+  type SessionFilesPrepare,
+} from "../engine-session-store.ts";
 import { claudeSessionStore } from "./claude/session-store.ts";
 import { withAgentSpawn } from "./claude/agent-spawn.ts";
+import { hostForEnv, isMemberEnv } from "../member-hosts.ts";
 // `msg` names the SDK message throughout this file.
 import {
   msg as logMsg,
@@ -64,6 +70,9 @@ import {
 export interface SdkSessionOptions {
   // The CLI runs in its own PID namespace (withAgentSpawn).
   isolate?: boolean;
+  // A resume through a runner host: the step the runner runs before it
+  // starts the CLI (withAgentSpawn, server/engine-session-store.ts).
+  prepare?: SessionFilesPrepare;
   model: string;
   pathToClaudeCodeExecutable: string;
   systemPrompt?: Options["systemPrompt"];
@@ -94,35 +103,37 @@ import type { ContentBlockParam } from "@anthropic-ai/sdk/resources/messages/mes
 
 import type { Attachment, ReportedBackgroundTask } from "../../shared/types.ts";
 import { errMessage } from "../../shared/errors.ts";
-import { permissionInputSummary } from "../permission-audit.ts";
+import {
+  permissionAuditText,
+  permissionInputSummary,
+} from "../permission-audit.ts";
 import {
   FAMILY_TO_MODEL,
   MODEL_FAMILIES,
   effortLevelsFor,
 } from "../../shared/types.ts";
 import type { ModelFamily } from "../../shared/types.ts";
-import { getAgentHost } from "../agent-host.ts";
+import { officeAgentHost } from "../agent-host.ts";
 import { loadClaudeIsomuxLabel, saveFile } from "../persistence.ts";
 import {
-  resolveAttachmentNotices,
+  createSendOrder,
+  deliveredNotices,
+  folderDelivery,
   formatAttachmentLines,
-  copyAttachmentsInto,
   inlineImages,
+  prepareDelivery,
   type AttachmentDelivery,
 } from "../attachment-prompt.ts";
-import { createSafetyHooks } from "../safety-hooks.ts";
+import { createSafetyHooksForEnv, type SafetyDenial } from "../safety-hooks.ts";
+import { safetyDenialEvent } from "./safety-denial.ts";
 import type { FolderConfinement } from "../safety-policy.ts";
 import {
   belowStandard,
   claudeToolsForStop,
   stopHasFolder,
 } from "../../shared/agent-access.ts";
-import {
-  CLAUDE_NATIVE_BIN,
-  claudeProjectDir,
-  claudeSessionFileExists,
-  claudeStoredSessionState,
-} from "../cwd-utils.ts";
+import { claudeProjectDir, claudeStoredSessionState } from "../cwd-utils.ts";
+import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
 import {
   claudeProviderId,
   claudeSignInState,
@@ -170,21 +181,25 @@ import { sanitizeTaskLabel } from "./task-label.ts";
 import { OneShotUsageLimitError } from "./one-shot-errors.ts";
 import { isUsageLimitNotice } from "../stored-session-text.ts";
 
-// The terminal sign-in and sign-out run `claude` when the member has it on
-// PATH, and otherwise the binary bundled with the Agent SDK, so they never
-// need an install.
+// The terminal sign-out runs `claude` when the member has it on PATH, and
+// otherwise the binary bundled with the Agent SDK, so it never needs an
+// install.
+// An isolated member's env runs the CLI of the member's runtime.
 function loginCommand(env?: { [key: string]: string | undefined }): string {
-  if (isClaudeCodeInstalled(env)) return "claude";
-  return /^[\w@%+=:,./-]+$/.test(CLAUDE_NATIVE_BIN)
-    ? CLAUDE_NATIVE_BIN
-    : `'${CLAUDE_NATIVE_BIN.replaceAll("'", `'"'"'`)}'`;
+  if (!isMemberEnv(env) && isClaudeCodeInstalled(env)) return "claude";
+  const bin = hostForEnv(env).claudeBin();
+  return /^[\w@%+=:,./-]+$/.test(bin)
+    ? bin
+    : `'${bin.replaceAll("'", `'"'"'`)}'`;
 }
 
 // A 403 is the provider refusing the request, not a sign-in failure
 // (task 2bd836d5; translateSDKMessage quotes it). A 401 stands alone, not
-// inside a longer number such as a timestamp (task 81a336ae).
+// inside a longer number such as a timestamp (task 81a336ae). Any CLI text
+// that tells the member to run `claude auth login` is a sign-in failure: the
+// sign-in card is the fix, never the command (task 604d052b).
 const AUTH_ERROR_PATTERNS =
-  /unauthori[zs]ed|not authenticated|authentication|auth.*expired|invalid.*token|login.*required|not logged in|run \/login|\b401\b/i;
+  /unauthori[zs]ed|not authenticated|authentication|failed to authenticate(?!\. API Error: 403\b)|auth.*expired|login reached its time limit|claude auth login|invalid.*token|login.*required|not logged in|run \/login|\b401\b/i;
 
 // The one Claude sign-in predicate: the session's auth signals and the
 // backend's detectAuthError both use it.
@@ -345,7 +360,7 @@ export interface SdkClient {
 // `systemPrompt` into `extraArgs`: extraArgs is rendered onto the child's
 // argv.
 export function sessionOptsToV1(
-  { isolate: _isolate, ...opts }: SdkSessionOptions,
+  { isolate: _isolate, prepare: _prepare, ...opts }: SdkSessionOptions,
   resumeSessionId?: string,
 ): Options {
   return {
@@ -431,7 +446,9 @@ export interface V1QueryLike extends AsyncIterable<SDKMessage> {
   // isomux treats its very existence as a runtime question - if a future SDK
   // renames or drops it, the typeof check below turns the pill off instead of
   // failing the build or throwing at runtime.
-  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: () => Promise<unknown>;
+  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: (opts?: {
+    skipBehaviors?: boolean;
+  }) => Promise<unknown>;
   // Optional so test stubs need not carry it.
   mcpServerStatus?: () => Promise<unknown>;
   setPermissionMode?: (mode: PermissionMode) => Promise<unknown>;
@@ -459,16 +476,35 @@ const CLAUDE_RATE_LIMIT_WINDOWS: {
   key: string;
   label: string;
   short: string;
+  // The model family the window limits; absent for an account window.
+  family?: ModelFamily;
 }[] = [
   { key: "seven_day", label: "Weekly", short: WEEKLY_SHORT_LABEL },
   { key: "five_hour", label: "5-hour", short: "5h" },
-  { key: "seven_day_opus", label: "Weekly (Opus)", short: WEEKLY_SHORT_LABEL },
+  {
+    key: "seven_day_opus",
+    label: "Weekly (Opus)",
+    short: WEEKLY_SHORT_LABEL,
+    family: "opus",
+  },
   {
     key: "seven_day_sonnet",
     label: "Weekly (Sonnet)",
     short: WEEKLY_SHORT_LABEL,
+    family: "sonnet",
   },
 ];
+
+// The model family a per-model window limits, from the server's display name
+// ("Fable", "Claude Fable 5" -> "fable"). A name that names no family gives
+// the name lower-cased, which equals no agent's modelFamily.
+function claudeWindowFamily(displayName: string): string {
+  const words = displayName.toLowerCase().split(/[^a-z0-9]+/);
+  return (
+    MODEL_FAMILIES.find((m) => words.includes(m.family))?.family ??
+    displayName.toLowerCase()
+  );
+}
 
 // Minimum gap between actual /usage control RPCs per conversation. The
 // orchestrator refreshes on every cumulative-usage event (many per turn) so a
@@ -494,6 +530,7 @@ function claudeWindow(
   raw: unknown,
   label: string,
   shortLabel: string,
+  modelFamily?: string,
 ): SubscriptionUsageWindow | null {
   if (!raw || typeof raw !== "object") return null;
   const { utilization, resets_at } = raw as {
@@ -507,7 +544,18 @@ function claudeWindow(
     shortLabel,
     usedPercent: Math.max(0, Math.min(100, utilization)),
     resetsAtMs: parseResetsAt(resets_at),
+    ...(modelFamily === undefined ? {} : { modelFamily }),
   };
+}
+
+// The usage call without its scan of the account's local transcripts (the
+// answer's `behaviors`, which isomux never reads): on a sign-in shared by many
+// agents the scan took 15-24 s, where the plan limits alone take about 1 s.
+export const USAGE_LIMITS_ONLY = { skipBehaviors: true } as const;
+
+// The Claude plan slug ("max") as its name ("Max").
+function claudePlanName(slug: string): string {
+  return slug.charAt(0).toUpperCase() + slug.slice(1);
 }
 
 // Shape the experimental /usage response into isomux's backend-agnostic form.
@@ -535,20 +583,25 @@ export function normalizeClaudeSubscriptionUsage(
   if (!limits || typeof limits !== "object") return { kind: "unavailable" };
   const byKey = limits as Record<string, unknown>;
   const windows: SubscriptionUsageWindow[] = [];
-  for (const { key, label, short } of CLAUDE_RATE_LIMIT_WINDOWS) {
-    const win = claudeWindow(byKey[key], label, short);
+  for (const { key, label, short, family } of CLAUDE_RATE_LIMIT_WINDOWS) {
+    const win = claudeWindow(byKey[key], label, short, family);
     if (win) windows.push(win);
   }
   // Per-model weekly windows the server sends as a list. Additive and
-  // server-labelled ("Fable"), and they DO gate this session, so they belong
-  // on screen - the pill's number comes from whichever window is closest to
-  // its limit, and one of these can be it.
+  // server-labelled ("Fable"). Each limits only its own model, so it carries
+  // that model's family: the pill's number comes from the window closest to
+  // its limit among those that apply to the agent's model.
   const modelScopedNames = new Set<string>();
   if (Array.isArray(byKey.model_scoped)) {
     for (const entry of byKey.model_scoped) {
       const name = (entry as { display_name?: unknown } | null)?.display_name;
       if (typeof name !== "string" || name.length === 0) continue;
-      const win = claudeWindow(entry, `Weekly (${name})`, WEEKLY_SHORT_LABEL);
+      const win = claudeWindow(
+        entry,
+        `Weekly (${name})`,
+        WEEKLY_SHORT_LABEL,
+        claudeWindowFamily(name),
+      );
       if (!win) continue;
       windows.push(win);
       modelScopedNames.add(name);
@@ -584,6 +637,7 @@ export function normalizeClaudeSubscriptionUsage(
         { utilization: row.percent, resets_at: row.resets_at },
         `Weekly (${name})`,
         WEEKLY_SHORT_LABEL,
+        claudeWindowFamily(name),
       );
       if (!win) continue;
       windows.push(win);
@@ -598,7 +652,7 @@ export function normalizeClaudeSubscriptionUsage(
     usage: {
       plan:
         typeof resp.subscription_type === "string"
-          ? resp.subscription_type
+          ? claudePlanName(resp.subscription_type)
           : null,
       windows,
     },
@@ -865,7 +919,7 @@ export function wrapV1Query(
       const call: Promise<SubscriptionUsageResult> = (async () => {
         try {
           const normalized = normalizeClaudeSubscriptionUsage(
-            await usage.call(q),
+            await usage.call(q, USAGE_LIMITS_ONLY),
           );
           const result: SubscriptionUsageResult =
             normalized.kind === "usage"
@@ -940,6 +994,23 @@ export function oneShotResultText(result: SDKResultMessage | null): string {
   return result.result;
 }
 
+// The transcript, the two side files the CLI's sweep deletes with it, and
+// the session's own folder (subagents, tool results).
+function claudeSessionFiles(
+  sessionId: string,
+  opts: { cwd: string; env?: { [key: string]: string | undefined } },
+): SessionFiles {
+  return {
+    root: claudeProjectDir(opts.cwd, opts.env),
+    entries: [
+      `${sessionId}.jsonl`,
+      `${sessionId}.ccr-tip.json`,
+      `${sessionId}.precompact.json`,
+      `${sessionId}/`,
+    ],
+  };
+}
+
 export const realV1SdkClient: SdkClient = {
   createSession(opts, mcp) {
     const input = makePushableInput<SDKUserMessage>();
@@ -963,7 +1034,7 @@ export const realV1SdkClient: SdkClient = {
       prompt: input.iterable,
       options: withAgentSpawn(
         { ...sessionOptsToV1(opts, sessionId), abortController },
-        { isolate: opts.isolate },
+        { isolate: opts.isolate, prepare: opts.prepare },
       ),
     });
     return wrapV1Query(q, input, abortController, registerMcpServers(q, mcp));
@@ -1021,6 +1092,26 @@ export function sdkMcpRegistration(
   };
 }
 
+// The refusals of the safety hooks that wait for their tool result (task
+// 0faacc4e). The SDK reports a PreToolUse refusal only as the result's text,
+// so the hook reports it here, and the session shows it as a refused card
+// (permission_denied) before that result. An entry goes at its result, at
+// the SDK's own permission_denied for the call, and at close.
+class SafetyDenials {
+  private readonly byId = new Map<string, SafetyDenial>();
+  readonly record = (denial: SafetyDenial): void => {
+    this.byId.set(denial.toolUseId, denial);
+  };
+  take(toolUseId: string): SafetyDenial | undefined {
+    const denial = this.byId.get(toolUseId);
+    this.byId.delete(toolUseId);
+    return denial;
+  }
+  clear(): void {
+    this.byId.clear();
+  }
+}
+
 // Exported for test injection; non-test consumers should go through
 // `claudeBackend.createSession` / `claudeBackend.resumeSession`.
 export class ClaudeSession implements BackendSession {
@@ -1070,6 +1161,8 @@ export class ClaudeSession implements BackendSession {
     private readonly translateOptions: TranslateOptions = {},
     // Below standard: how attachments reach the agent (attachment-prompt.ts).
     private readonly attachmentDelivery?: AttachmentDelivery,
+    // Filled by the safety hooks of sdkOpts (buildSdkOpts).
+    private readonly denials: SafetyDenials = new SafetyDenials(),
   ) {
     this.bypassPermissions = sdkOpts.permissionMode === "bypassPermissions";
     this.baseMode = sdkOpts.permissionMode ?? "default";
@@ -1162,8 +1255,20 @@ export class ClaudeSession implements BackendSession {
           this.imageSink,
           this.translateOptions,
         )) {
-          if (limitSentence) this.heldLimitEvents.push(ev);
-          else this.enqueue(ev);
+          // The SDK's own card for the call wins; a hook refusal's card goes
+          // before the call's result.
+          const denial =
+            ev.kind === "permission_denied" || ev.kind === "tool_result"
+              ? this.denials.take(ev.toolUseId)
+              : undefined;
+          const out =
+            denial && ev.kind === "tool_result"
+              ? [safetyDenialEvent(denial), ev]
+              : [ev];
+          for (const one of out) {
+            if (limitSentence) this.heldLimitEvents.push(one);
+            else this.enqueue(one);
+          }
         }
         // Background-task lifecycle breadcrumbs ride after the message's
         // translated events (task_started for a tool arrives in a later SDK
@@ -1219,14 +1324,27 @@ export class ClaudeSession implements BackendSession {
     // the plan unseen.
     const memberApproval =
       toolName === EXIT_PLAN_MODE_TOOL && this.memberPlanMode;
-    if (this.bypassPermissions && !memberApproval) {
-      this.enqueue({
-        kind: "system_text",
-        text:
-          "Isomux allowed an unexpected SDK permission request because this " +
-          `agent uses bypassPermissions. Tool: ${toolName}. Input: ` +
-          `${JSON.stringify(permissionInputSummary(toolName, input))}.`,
-      });
+    // A permissions.ask rule in the member's or the project's settings is
+    // their own request for a prompt, so bypass does not answer it. The CLI
+    // marks a plain ask rule with decisionReasonType "rule", which SDK
+    // 0.3.322 passes at run time but leaves out of the CanUseTool type.
+    const askRule =
+      callOpts.matchedAskRule !== undefined ||
+      (callOpts as { decisionReasonType?: unknown }).decisionReasonType ===
+        "rule";
+    if (this.bypassPermissions && !memberApproval && !askRule) {
+      // The CLI still asks under bypassPermissions for checks it treats as
+      // bypass-immune, for example a Bash command its parser cannot read
+      // ("Dangerous rm operation not ruled out"). Isomux's own safety hooks
+      // already ran, so allow it and keep a record for maintainers only.
+      const reason = callOpts.decisionReason
+        ? ` (${JSON.stringify(permissionAuditText(callOpts.decisionReason))})`
+        : "";
+      console.warn(
+        `[permission] ${this.agentId}: allowed a ${toolName} request that ` +
+          `the Claude CLI asked about under bypassPermissions${reason}: ` +
+          JSON.stringify(permissionInputSummary(toolName, input)),
+      );
       return Promise.resolve({ behavior: "allow", updatedInput: input });
     }
     return new Promise<PermissionResult>((resolve) => {
@@ -1294,13 +1412,32 @@ export class ClaudeSession implements BackendSession {
   }
 
   async send(text: string, attachments?: AttachmentSpec[]): Promise<void> {
+    // A member's agent at folder and web: every send waits for the one
+    // before it, since a send with uploads first waits for their copies.
+    if (this.attachmentDelivery?.kind === "member-copy") {
+      const delivery = this.attachmentDelivery;
+      return this.sendOrder(
+        () => prepareDelivery(this.agentId, attachments ?? [], delivery),
+        (prepared) => this.sendNow(text, attachments, prepared),
+      );
+    }
+    return this.sendNow(text, attachments, this.attachmentDelivery);
+  }
+
+  private readonly sendOrder = createSendOrder();
+
+  private async sendNow(
+    text: string,
+    attachments: AttachmentSpec[] | undefined,
+    delivery: AttachmentDelivery | undefined,
+  ): Promise<void> {
     if (this.planModeReady) await this.planModeReady;
     if (attachments && attachments.length > 0) {
       const message = buildClaudeUserMessage(
         this.agentId,
         text,
         attachments,
-        this.attachmentDelivery,
+        delivery,
       );
       await this.conversation.send(message);
     } else {
@@ -1404,6 +1541,7 @@ export class ClaudeSession implements BackendSession {
       } catch {}
     }
     this.pendingApprovals.clear();
+    this.denials.clear();
     this.conversation.close();
   }
 }
@@ -1517,6 +1655,9 @@ export function* translateSDKMessage(
               }
             : {}),
         };
+      } else if (subtype === "compact_boundary") {
+        // The engine compacted the context, on its own or by /compact.
+        yield { kind: "compacted" };
       } else if (subtype === "local_command_output") {
         const { content } = msg;
         if (content)
@@ -1703,6 +1844,7 @@ export function* translateSDKMessage(
       } else {
         const { errors } = msg;
         const errorText = `Agent stopped: ${subtype}. ${errors?.join(", ") || ""}`;
+        const sessionNotFound = claudeSessionNotFound(errors);
         yield* claudeAuthSignal(
           {
             kind: "turn_completed",
@@ -1710,6 +1852,7 @@ export function* translateSDKMessage(
             usage,
             cost,
             error: errorText,
+            ...(sessionNotFound ? { sessionNotFound } : {}),
           },
           options.provider,
         );
@@ -1723,6 +1866,20 @@ export function* translateSDKMessage(
     default:
       break;
   }
+}
+
+// The CLI's error result for a --resume whose transcript is gone or holds no
+// conversation entry (CLI checked 2026-11-15): the id it names.
+const CLAUDE_SESSION_NOT_FOUND =
+  /^No conversation found with session ID: (\S+)$/;
+function claudeSessionNotFound(
+  errors: readonly string[] | undefined,
+): string | undefined {
+  for (const line of errors ?? []) {
+    const match = CLAUDE_SESSION_NOT_FOUND.exec(line.trim());
+    if (match) return match[1];
+  }
+  return undefined;
 }
 
 // The SDK emits system/task_started, task_updated, and task_notification for
@@ -2050,22 +2207,14 @@ function buildClaudeUserMessage(
         source: {
           type: "base64",
           media_type: image.mediaType as
-            | "image/png"
-            | "image/jpeg"
-            | "image/gif"
-            | "image/webp",
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp",
           data: image.data,
         },
       });
   }
-  const lines =
-    delivery?.kind === "inline-images"
-      ? []
-      : formatAttachmentLines(
-          delivery?.kind === "copy"
-            ? copyAttachmentsInto(agentId, attachments, delivery.folder)
-            : resolveAttachmentNotices(agentId, attachments),
-        );
+  const lines = formatAttachmentLines(
+    deliveredNotices(agentId, attachments, delivery),
+  );
   if (lines.length > 0) {
     content.push({ type: "text", text: lines.join("\n") });
   }
@@ -2088,7 +2237,7 @@ function buildClaudeUserMessage(
 
 function claudeModelForEnvironment(
   modelFamily: string,
-  env: Record<string, string | undefined> = getAgentHost().baseEnv(),
+  env: Record<string, string | undefined> = officeAgentHost().baseEnv(),
 ): string {
   // Passing an alias lets resolved cloud defaults and explicit family pins
   // apply to both turns and topic generation.
@@ -2136,41 +2285,46 @@ function toolBoundaryHooks(take: () => string | null): HookCallbackMatcher[] {
 // The session's refusal lines name the provider its env selects.
 function claudeTranslateOptions(opts: CreateSessionOptions): TranslateOptions {
   return {
-    provider: claudeProviderId(opts.env ?? getAgentHost().baseEnv()),
+    provider: claudeProviderId(opts.env ?? officeAgentHost().baseEnv()),
   };
 }
 
-// The owner's switch (office setting claudeIsomuxLabel) labels a launch as
-// Isomux traffic: CLAUDE_CODE_ENTRYPOINT=isomux where the env has no label.
-// Without one the SDK writes "sdk-ts", and with it Anthropic counted the same
-// work against the 5-hour limit about twice as fast (task 11b5ef0c). A label
-// already in the env (a member's or the office's variable, or the server's
-// own) wins, and then nothing is added. An empty value counts as none, as in
-// the SDK and the CLI.
+// The env every Claude launch hands the SDK: a copy of `env` (Options.env
+// replaces the child's environment, so an env-less caller gets the host's
+// whole one) with two additions. A value already in the env wins for each; an
+// empty value counts as none, as in the SDK and the CLI.
 //
-// Checked in the bundled CLI of agent SDK 0.3.293: the label also makes the
-// CLI treat the session as a non-SDK client.
-// 1. The claude.ai Artifact tool is off by default only for sdk-* entrypoints.
-//    CLAUDE_CODE_ARTIFACT=0 keeps it off, so the switch changes the label and
-//    nothing a member sees; a CLAUDE_CODE_ARTIFACT already in the env wins.
-// 2. The built-in claude-code-guide subagent joins the Agent tool's list.
-// 3. Feedback survey and prompt gates open; they need the interactive UI,
+// 1. CLAUDE_CODE_ARTIFACT=0, always: Isomux agents keep the claude.ai
+//    Artifact tool off. The CLI turns it on for any entrypoint label but
+//    sdk-*, so a label from a member's or the office's variable would turn it
+//    on (task a7b44e26).
+// 2. CLAUDE_CODE_ENTRYPOINT=isomux, while the owner's switch (office setting
+//    claudeIsomuxLabel) is on. Without a label the SDK writes "sdk-ts", and
+//    with it Anthropic counted the same work against the 5-hour limit about
+//    twice as fast (task 11b5ef0c).
+//
+// Checked in the bundled CLI of agent SDK 0.3.293: a label other than sdk-*
+// also makes the CLI treat the session as a non-SDK client.
+// 1. The built-in claude-code-guide subagent joins the Agent tool's list.
+// 2. Feedback survey and prompt gates open; they need the interactive UI,
 //    which a stream session does not have.
-// 4. EACCES/EPERM/EROFS on mkdir and open are no longer classed as expected
+// 3. EACCES/EPERM/EROFS on mkdir and open are no longer classed as expected
 //    in the CLI's own error reporting, which isomux turns off.
-// 5. The CLI stops sampling its child processes' memory.
-// 6. The session file no longer marks the session as an SDK one, so it can
+// 4. The CLI stops sampling its child processes' memory.
+// 5. The session file no longer marks the session as an SDK one, so it can
 //    show in an interactive `claude --resume` list over the same config
 //    folder. Isomux resumes by id.
-// 7. Telemetry reads the entrypoint as "other"; the user agent names isomux.
-// Recheck this list when the SDK is upgraded.
-function withIsomuxLabel(
+// 6. Telemetry reads the entrypoint as "other"; the user agent names isomux.
+// Recheck this list and the Artifact rule when the SDK is upgraded.
+function claudeLaunchEnv(
   env: Record<string, string | undefined>,
+  isomuxLabel: boolean,
 ): Record<string, string | undefined> {
-  if (env.CLAUDE_CODE_ENTRYPOINT) return env;
   return {
     ...env,
-    CLAUDE_CODE_ENTRYPOINT: "isomux",
+    ...(isomuxLabel && !env.CLAUDE_CODE_ENTRYPOINT
+      ? { CLAUDE_CODE_ENTRYPOINT: "isomux" }
+      : {}),
     CLAUDE_CODE_ARTIFACT: env.CLAUDE_CODE_ARTIFACT || "0",
   };
 }
@@ -2178,8 +2332,9 @@ function withIsomuxLabel(
 function buildSdkOpts(
   opts: CreateSessionOptions,
   isomuxLabel: boolean,
+  onDeny?: (denial: SafetyDenial) => void,
 ): SdkSessionOptions {
-  const env = withCloudModelDefaults(opts.env ?? getAgentHost().baseEnv());
+  const env = withCloudModelDefaults(opts.env ?? officeAgentHost().baseEnv());
   const model = claudeModelForEnvironment(opts.modelFamily, env);
   // A limited family (Sonnet 4.5 and Haiku 4.5 on Bedrock and Vertex) takes no
   // effort and no auto mode. Auto runs as default, the stricter mode, never as
@@ -2219,10 +2374,10 @@ function buildSdkOpts(
     cwd: opts.cwd,
     hooks: opts.takeToolBoundaryMessage
       ? {
-          ...createSafetyHooks(env.CODEX_HOME),
+          ...createSafetyHooksForEnv(env, undefined, onDeny),
           PostToolBatch: toolBoundaryHooks(opts.takeToolBoundaryMessage),
         }
-      : createSafetyHooks(env.CODEX_HOME),
+      : createSafetyHooksForEnv(env, undefined, onDeny),
     // AskUserQuestion has no usable UI in isomux: the canUseTool approval
     // shows only "Allow/Deny" without rendering the question text, and the
     // headless tool execution returns empty answers - which the agent then
@@ -2246,15 +2401,12 @@ function buildSdkOpts(
     sdkOpts.strictMcpConfig = true;
     sdkOpts.hooks = {
       ...sdkOpts.hooks,
-      ...createSafetyHooks(env.CODEX_HOME, confined.confine),
+      ...createSafetyHooksForEnv(env, confined.confine, onDeny),
     };
   } else if (opts.skillFolder) {
     sdkOpts.additionalDirectories = [opts.skillFolder];
   }
-  // Options.env replaces the child's environment, so a label for an env-less
-  // caller goes on a copy of the whole inherited one.
-  if (isomuxLabel) sdkOpts.env = withIsomuxLabel(env);
-  else if (opts.env || isClaudeCloudSelected(env)) sdkOpts.env = env;
+  sdkOpts.env = claudeLaunchEnv(env, isomuxLabel);
   return sdkOpts;
 }
 
@@ -2277,7 +2429,7 @@ function attachmentDeliveryFor(
   const access = opts.access;
   if (!access || !belowStandard(access)) return undefined;
   return stopHasFolder(access)
-    ? { kind: "copy", folder: opts.cwd }
+    ? folderDelivery(opts.cwd, () => hostForEnv(opts.env))
     : { kind: "inline-images" };
 }
 
@@ -2325,15 +2477,17 @@ export function createClaudeBackend(
     },
 
     createSession(opts: CreateSessionOptions): BackendSession {
+      const denials = new SafetyDenials();
       return new ClaudeSession(
         opts.agentId,
         sdkClient,
-        buildSdkOpts(opts, isomuxLabel()),
+        buildSdkOpts(opts, isomuxLabel(), denials.record),
         undefined,
         opts.mcpServers,
         opts.planMode,
         claudeTranslateOptions(opts),
         attachmentDeliveryFor(opts),
+        denials,
       );
     },
 
@@ -2341,15 +2495,28 @@ export function createClaudeBackend(
       sessionId: string,
       opts: CreateSessionOptions,
     ): BackendSession {
+      const denials = new SafetyDenials();
+      const sdkOpts = buildSdkOpts(opts, isomuxLabel(), denials.record);
+      // Claude Code's sweep, a few seconds after a process starts, takes
+      // any transcript past cleanupPeriodDays, the one it resumes too: the
+      // session's files go back from the store and are touched before the
+      // CLI starts. A runner host runs the step as its own user.
+      const prepare: SessionFilesPrepare = {
+        ...claudeSessionFiles(sessionId, opts),
+        store: opts.engineSessionStore ?? null,
+      };
+      if (hostForEnv(opts.env).kind === "runner") sdkOpts.prepare = prepare;
+      else prepareResume(prepare);
       return new ClaudeSession(
         opts.agentId,
         sdkClient,
-        buildSdkOpts(opts, isomuxLabel()),
+        sdkOpts,
         sessionId,
         opts.mcpServers,
         opts.planMode,
         claudeTranslateOptions(opts),
         attachmentDeliveryFor(opts),
+        denials,
       );
     },
 
@@ -2357,17 +2524,25 @@ export function createClaudeBackend(
     // first turn) is "empty"; anything else is trusted, and the SDK surfaces
     // any other resume error when it starts. Never "missing": see
     // claudeStoredSessionState.
+    // An isolated member's transcripts are read through their host, which
+    // these sync checks cannot wait for: trusted. The CLI's error at resume
+    // then drops the id (agent-manager recoverGoneSession), for a gone
+    // or an empty transcript, as for an office agent's gone transcript. Proved by the rig case in
+    // member-rig.integration.test.ts, "recovers a member's agent whose
+    // stored conversation is gone or empty, and treats a signed-out member
+    // Codex as an office one".
     inspectStoredSession(sessionId, opts): StoredSessionState {
+      if (isMemberEnv(opts.env)) return "durable";
       return claudeStoredSessionState(opts.cwd, sessionId, opts.env);
     },
 
-    checkSessionResumable(sessionId, opts): LogMessage | null {
-      if (!claudeSessionFileExists(opts.cwd, sessionId, opts.env)) {
-        return logMsg("systemEntries.claudeSession.missing", {
-          session: sessionId.slice(0, 8),
-          paths: `${claudeProjectDir(opts.cwd, opts.env)}/${sessionId}.jsonl`,
-        });
-      }
+    sessionFiles: claudeSessionFiles,
+
+    // A missing transcript is the engine's to answer: its "No conversation
+    // found" drops the id and starts a new conversation (agent-manager
+    // recoverGoneSession), after the resume step put back what the store
+    // had.
+    checkSessionResumable(): LogMessage | null {
       return null;
     },
 
@@ -2465,7 +2640,9 @@ export function createClaudeBackend(
       // roleplaying as an agent attempting the conversation's task. The
       // adapter sets tools:[] / thinking:disabled / settingSources:[] /
       // strictMcpConfig / cwd:"/tmp" to keep this a pure single-turn label task.
-      const env = withCloudModelDefaults(opts.env ?? getAgentHost().baseEnv());
+      const env = withCloudModelDefaults(
+        opts.env ?? officeAgentHost().baseEnv(),
+      );
       const model = claudeModelForEnvironment(opts.modelFamily, env);
       return sdkClient.oneShotPrompt({
         prompt,
@@ -2476,11 +2653,7 @@ export function createClaudeBackend(
         // built-in default (auto-memory ON), so the flag layer is needed
         // here too or the /tmp cwd gets its own memory folder.
         settings: CLAUDE_LAUNCH_SETTINGS,
-        env: isomuxLabel()
-          ? withIsomuxLabel(env)
-          : opts.env || isClaudeCloudSelected(env)
-            ? env
-            : undefined,
+        env: claudeLaunchEnv(env, isomuxLabel()),
         ...(opts.isolation === "session" ? { isolate: true } : {}),
       });
     },
@@ -2505,12 +2678,12 @@ export function createClaudeBackend(
           text: logMsg("systemEntries.loginInstructions.claudeSignedIn"),
         };
       }
-      const command = loginCommand(opts?.env);
+      // The walkthrough points to Integrations, never to a terminal sign-in
+      // (task f92efc92).
       return {
         kind: "login",
         cardEligible: true,
-        text: logMsg("systemEntries.loginInstructions.claude", { command }),
-        commands: [command],
+        text: logMsg("systemEntries.loginInstructions.claude"),
       };
     },
 

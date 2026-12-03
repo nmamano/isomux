@@ -8,6 +8,17 @@ import {
   releaseHold,
   type FlushRun,
 } from "./queue-flush.ts";
+import { hostFor, hostForEnv, onMemberConnected } from "./member-hosts.ts";
+import { agentStoreDir, sessionStoreDir } from "./engine-session-store.ts";
+import { keepOnHost, prepareOnHost } from "./engine-session-host.ts";
+import {
+  agentCwdProblem,
+  agentHome,
+  cwdProblemSentence,
+  memberFolderHost,
+  resolveAgentCwd,
+} from "./agent-folder.ts";
+import { memberFolderHint } from "./member-folder-hint.ts";
 import { usageLimitStoppedText } from "./limit-resume.ts";
 import type { AuditActor } from "../shared/audit.ts";
 import type { PagerEntry, PagerSource } from "../shared/types.ts";
@@ -33,6 +44,7 @@ import type {
   AgentOutfit,
   AgentState,
   Attachment,
+  BackendModelWire,
   BackgroundTask,
   EffortLevel,
   LogEntry,
@@ -60,6 +72,7 @@ import {
 import { askReplyNote } from "./asks.ts";
 import {
   formatPrefix,
+  defuseFileMentions,
   defuseSenderLabels,
   isRepliesOnlyDevice,
   formatApiTokenName,
@@ -80,8 +93,10 @@ import {
   BACK_ROOM_FULL_MESSAGE,
 } from "../shared/desks.ts";
 import {
-  appendLog,
-  appendLogOrThrow,
+  appendLog as appendLogToDisk,
+  appendLogOrThrow as appendLogToDiskOrThrow,
+  appendPreSessionLog,
+  writePreSessionLog,
   prepareLogEntry,
   loadLog,
   loadLogWithAncestors,
@@ -109,6 +124,7 @@ import {
   saveOfficeConfig,
   readEnvFile,
   loadAgentHistory,
+  loadLimitResume,
   saveAgentHistory,
   type PersistedAgent,
   type Room,
@@ -152,28 +168,31 @@ import {
 } from "./session-summary.ts";
 import { statSync } from "fs";
 import {
-  resolveCwd,
   validateCwd,
   cwdProblem,
   type CwdProblem,
-  claudeSessionFileExists,
+  claudeSessionFileExistsOnHost,
   claudeSessionInterruptedByShutdown,
-  moveClaudeSessionFile,
+  moveClaudeSessionFileOnHost,
   diagnoseProcessExit,
 } from "./cwd-utils.ts";
 import {
   backendFailureMeta,
+  deathCouldBeServerStop,
   humanizeBackendFailure,
   type BackendFailureText,
 } from "./backend-failure-text.ts";
+import { RESTART_WAKE_CLEAR_DELAY_MS } from "./restart-wake.ts";
+import { registerAgentManagerStop } from "./agent-manager-stops.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
 import { sessionIsolationForm } from "./process-isolation-state.ts";
 import { agentMakesSchedules } from "./cron-agent-limits.ts";
 import { memoryStore, type MemoryScopeRef } from "./memory-store.ts";
 import { randomOutfit } from "../shared/outfit-options.ts";
-import { getAgentHost } from "./agent-host.ts";
+import { officeAgentHost, type AgentHost } from "./agent-host.ts";
 import { usageAccountKey } from "./usage-account.ts";
 import type { BrowserResult } from "./browser-actions.ts";
+import type { ComputerActResult } from "./computer-service.ts";
 import {
   resolveEditorPath,
   openFile as openEditorFileImpl,
@@ -183,7 +202,6 @@ import {
 } from "./file-editor.ts";
 import {
   discoverUserSkills,
-  discoverProjectSkills,
   discoverPluginSkills,
   discoverSyncedSkills,
   discoverBundledSkills,
@@ -193,6 +211,7 @@ import {
 } from "./skills.ts";
 import {
   agentUserSkillRoots,
+  memberUserSkillRoots,
   claudeConfigDirOf,
   codexUserHomeOf,
   officeClaudeSourceRoot,
@@ -213,9 +232,14 @@ import {
   type TerminalDeps,
 } from "./terminal.ts";
 import { startAskRun, type AskRunResult } from "./ask-command-runner.ts";
-import { createCommandHandling } from "./command-handlers.ts";
+import {
+  createCommandHandling,
+  type CommandSender,
+  type RunCommandResult,
+} from "./command-handlers.ts";
 import { createUsageReadings } from "./usage-readings.ts";
-import { createAgentAuth } from "./agent-auth.ts";
+import { createAgentAuth, providerDisplayName } from "./agent-auth.ts";
+import { openCodeDefaultModel } from "../shared/opencode-model.ts";
 import { createSessionAccounts } from "./session-accounts.ts";
 import { createAgentSkills } from "./agent-skills.ts";
 import { measureStorageCached, type StorageRoots } from "./storage-usage.ts";
@@ -223,7 +247,8 @@ import { productionStorageRoots } from "./storage-roots.ts";
 import { pushStopArm, settleStopArm } from "./stop-notice-arms.ts";
 import {
   AUTO_HANDOFF_FRESH_NOTICE,
-  autoHandoffPossible,
+  settingHandoffFreshNotice,
+  autoHandoffCanArm,
   autoHandoffTokensOf,
   autoHandoffTrigger,
   persistedAutoHandoffTokens,
@@ -243,25 +268,33 @@ import {
   type ProviderFallback,
 } from "./provider-fallback.ts";
 import {
+  officeLoginSync as sharedOfficeLoginSync,
+  type OfficeLoginSync,
+} from "./office-login-sync.ts";
+import {
   createOpenCodeFreeLimit,
   type OpenCodeFreeLimit,
 } from "./opencode-free-limit.ts";
 import { OpenCodeFreeLimitError } from "./backends/opencode/errors.ts";
 import { OneShotUsageLimitError } from "./backends/one-shot-errors.ts";
-import { effectiveProviderDirectory } from "./provider-account-manager.ts";
+import { effectiveProviderDirectory } from "./provider-folders.ts";
 import {
   BackendNotConfiguredError,
+  StoredSessionNotFoundError,
   BackendSignedOutError,
   ProviderCapacityError,
+  ProviderNoAnswerError,
   AuthNeededError,
   SessionSwappedError,
   SwappedBeforeSendError,
   TurnSupersededError,
   freshTurnFlags,
+  awaitsMemberAnswer,
   inMultiStepFlow,
   pendingPromptOf,
   type ManagedAgent,
   type AutoHandoffPhase,
+  type SettingHandoffRequest,
   type AgentEvent,
   type EventHandler,
   type EnqueueResult,
@@ -304,7 +337,15 @@ import {
   legacyEnvironmentSourceKeyForUserId,
   setOfficeEnvFileProvider,
 } from "./env-loader.ts";
-import { migrateProfileKeysOnce } from "./opencode-profile-keys.ts";
+import {
+  migrateProfileKeysOnce,
+  profileKeyForOwner,
+} from "./opencode-profile-keys.ts";
+import { stopOpenCodeServers } from "./backends/opencode/supervisor.ts";
+import { openCodeProfileKey } from "./backends/opencode/access.ts";
+import { setMemberMoveWiring } from "./member-user-admin.ts";
+import type { AgentHostChange } from "./agent-host-move.ts";
+import type { MemberMoveAgent } from "./member-move.ts";
 import { openCodeProfilePaths } from "./backends/opencode/profile-paths.ts";
 import type { SecretSetChange } from "./secret-proxy/runtime.ts";
 
@@ -361,11 +402,17 @@ import { memberPackOf } from "./identity/member-pack.ts";
 import type { CeilingAgent, CeilingClamp } from "./member-ceiling.ts";
 import { agentStopRefusal, stopName } from "./identity/agent-fit.ts";
 import { managerRoomsOf } from "../shared/pack-fit.ts";
+import {
+  assertSameAgentHost,
+  hasMemberOsUser,
+  sameAgentHost,
+} from "./member-os-users.ts";
 import { serverStopping } from "./server-stop.ts";
 import {
   bindUnsavedSessionId,
   clearUnsavedDeliveryOnTurnEnd,
   recordUnsavedDelivery,
+  resendWaits,
 } from "./unsaved-delivery.ts";
 // AgentManager was a singleton function-module (module-level officeState /
 // eventHandler / agents map + exported functions). It is now an instantiable
@@ -373,6 +420,12 @@ import {
 // lives in createProductionAgentManager() at the bottom of this file. Tests
 // inject a FakeBackend resolver, a capturing event sink, and a fresh
 // OfficeState + persisted-agent snapshot for isolation.
+
+// The OpenCode models an agent's manager can use, in the agent's folder
+// (discovery). Rejects when discovery fails or times out.
+export type OpenCodeModelLister = (
+  agent: Readonly<AgentInfo>,
+) => Promise<BackendModelWire[]>;
 
 // A page raise, as the office attaches it (a paged ask, task 74e8fc07).
 export interface PageRaiser {
@@ -450,6 +503,13 @@ export interface ManagerDeps {
     body: unknown,
     memberId: string | null,
   ) => Promise<BrowserResult>;
+  // Computer use (server/computer-service.ts): an action on a computer the
+  // agent's manager paired.
+  runComputerAction?: (
+    member: string,
+    agent: { id: string; name: string },
+    body: unknown,
+  ) => Promise<ComputerActResult>;
   // Production supplies the box provider homes. Tests omit this field so
   // fixtures never read the real member home.
   providerSkillSourceRoots?: { claude: string; codex: string };
@@ -467,6 +527,9 @@ export interface ManagerDeps {
   // The clock and timers of the resume after a usage limit
   // (server/limit-resume.ts). Defaults to the real ones; tests move time.
   limitResumeClock?: LimitResumeClock;
+  // The office switch for the resume after a usage limit. Defaults to
+  // loadLimitResume (office-config.json); tests inject it.
+  limitResumeEnabled?: () => boolean;
   // OpenCode's free usage limit, office-wide (server/opencode-free-limit.ts).
   // Defaults to one on limitResumeClock.
   openCodeFreeLimit?: OpenCodeFreeLimit;
@@ -489,6 +552,9 @@ export interface ManagerDeps {
   fallbackOfficeAccount?: (
     provider: FallbackProvider,
   ) => FallbackAccount | null;
+  // The office sign-in in isolated members' own space
+  // (server/office-login-sync.ts). Defaults to the office's; tests inject it.
+  officeLoginSync?: OfficeLoginSync;
 }
 
 export interface LimitResumeClock {
@@ -644,6 +710,10 @@ export const AGENT_INTERRUPT_NOTE =
 // target's next turn carries this one instead (runAgentTurn's stop-notice).
 export const AGENT_STOP_NOTE =
   "[Isomux: another agent stopped your previous turn. Any rejection or interruption text at the end of that turn came from that stop, not from an office member. A tool call cut short may have done partial work: check its effects before you continue.]";
+// The backend stopped the turn itself (turn_completed.backendStopped): the
+// engine may tell the model the user interrupted it.
+export const BACKEND_STOP_NOTE =
+  "[Isomux: Isomux stopped your previous turn. Any rejection or interruption text at the end of that turn came from that stop, not from an office member. A tool call cut short may have done partial work: check its effects before you continue.]";
 export const MEMBER_INTERRUPT_NOTE =
   "[Isomux: a member interrupted your turn to deliver this. A tool call cut short may have done partial work: check its effects before you continue.]";
 // Messages a conversation change carried to the next session (QueuedMessage.
@@ -665,6 +735,19 @@ export function createAgentManager(deps: ManagerDeps) {
   const officeState = deps.officeState;
   const taskStore = createTaskStore();
   officeState.beforeTaskChange = taskStore.change;
+  // The one manager write of a host move (setManager with a hostChange)
+  // may cross hosts: set just around that synchronous write, for its from
+  // and to only.
+  let hostChangeAllowed: { from: string | null; to: string } | null = null;
+  officeState.beforeManagerChange = (from, to) => {
+    if (
+      hostChangeAllowed &&
+      hostChangeAllowed.from === from &&
+      hostChangeAllowed.to === to
+    )
+      return;
+    assertSameAgentHost(from, to);
+  };
   const initialLoadedAgents = deps.initialRooms;
   const runBrowserAction =
     deps.runBrowserAction ??
@@ -673,6 +756,14 @@ export function createAgentManager(deps: ManagerDeps) {
       status: 500,
       code: "browser_not_paired",
       error: "No Chrome browser is paired",
+    }));
+  const runComputerAction =
+    deps.runComputerAction ??
+    (async (): Promise<ComputerActResult> => ({
+      ok: false,
+      status: 409,
+      code: "no_computer",
+      error: "Computer use is not available in this office.",
     }));
   let lobbySeedPending = initialLoadedAgents.some(
     (room) => room.id === LOBBY_ROOM_ID && room.defaultAgentPending === true,
@@ -750,6 +841,10 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   const agents = new Map<string, ManagedAgent>();
+  // The keep in flight per agent (keepEngineSession), and the agents whose
+  // last keep failed (logged once).
+  const engineSessionKeeps = new Map<string, Promise<unknown>>();
+  const engineSessionKeepFailed = new Set<string>();
 
   // The pack rule's reply right (server/identity/agent-fit.ts): agent
   // `writerId`'s message reached agent `receiverId`.
@@ -787,6 +882,7 @@ export function createAgentManager(deps: ManagerDeps) {
   // before the factories below that take its functions.
   const {
     queuedItemText,
+    senderMeta,
     logDeliveredItems,
     drainQueueItems,
     liveClaimed,
@@ -840,11 +936,13 @@ export function createAgentManager(deps: ManagerDeps) {
     emitAgentSecretRequestSettled,
     emitAgentSudoRequestReport,
     emitAgentAskRunReport,
+    emitAgentDeniedCommandRun,
     emitAgentStepAskDone,
     copyAskReadFile,
     emitAgentReadFile,
     emitAgentPreviewUrl,
     runAgentBrowserAction,
+    runAgentComputerAction,
     emitAgentDiff,
   } = createAgentAffordances({
     agents,
@@ -852,6 +950,7 @@ export function createAgentManager(deps: ManagerDeps) {
     prepareEnqueue,
     enqueueMessage,
     runBrowserAction,
+    runComputerAction,
   });
   // Rooms and desks, the manifest, agents.json and agent-history.json, and the
   // killed-agent roster (server/office-persistence.ts). Built as early as its
@@ -904,12 +1003,15 @@ export function createAgentManager(deps: ManagerDeps) {
     maybeEmitUiContextNotice,
     refreshContextUsage,
     resetSubscriptionUsage,
+    repickSubscriptionWindow,
     syncUsageKey,
+    forgetIdleAccount,
     providerAccountChanged,
     refreshSubscriptionUsage,
     getAgentSubscriptionUsage,
     getAgentContextUsage,
     refreshSignIn,
+    agentUsageAccounts,
   } = createUsageReadings({
     agents,
     officeState,
@@ -917,6 +1019,8 @@ export function createAgentManager(deps: ManagerDeps) {
     armMemoryNotice,
     // Arrow: createSessionAccounts, built below, returns it.
     signInOf: (managed) => signInOf(managed),
+    nextAccountDir: (managed) => nextAccountDir(managed),
+    nextAccountStamp: (managed) => nextAccountStamp(managed),
     // Arrows, not shorthand: createHandoffAndWake, built below, returns
     // both, and a shorthand would read them before they exist.
     dropLimitResume: (agentId, managed) => dropLimitResume(agentId, managed),
@@ -956,6 +1060,7 @@ export function createAgentManager(deps: ManagerDeps) {
     clearTimeout: (handle) =>
       clearTimeout(handle as ReturnType<typeof setTimeout>),
   };
+  const limitResumeEnabled = deps.limitResumeEnabled ?? loadLimitResume;
   const openCodeFreeLimit =
     deps.openCodeFreeLimit ?? createOpenCodeFreeLimit(limitResumeClock);
   // A member's /handoff, the automatic handoff, limit resume and restart
@@ -963,11 +1068,13 @@ export function createAgentManager(deps: ManagerDeps) {
   const {
     requestHandoff,
     handoffWaiting,
+    cancelWaitingHandoff,
     handoffInProgress,
     evaluateAutoHandoff,
     armAutoHandoffFromEdit,
     armLimitResume,
     dropLimitResume,
+    dropAllLimitResumes,
     restoreLimitResume,
     recordTurnStart,
     scheduleTurnRecordClear,
@@ -978,6 +1085,7 @@ export function createAgentManager(deps: ManagerDeps) {
   } = createHandoffAndWake({
     agents,
     limitResumeClock,
+    limitResumeEnabled,
     maybeEmitUiContextNotice,
     emitEphemeralLog,
     addLogEntry,
@@ -1007,12 +1115,18 @@ export function createAgentManager(deps: ManagerDeps) {
     officeWanted,
     alignAccount,
     signInOf,
+    nextAccountDir,
+    nextAccountStamp,
     fallbackStop,
     queueFallbackContinue,
     refreshLimitedClaudeFamilies,
+    prepareOfficeLogin,
+    officeAuthFor,
+    officeClaudeMembers,
   } = createSessionAccounts({
     agents,
     refreshSignIn,
+    syncUsageKey,
     officeState,
     emit,
     addLogEntry,
@@ -1030,8 +1144,10 @@ export function createAgentManager(deps: ManagerDeps) {
     openCodeEnvironmentRevisionForUserId: (userId) =>
       openCodeEnvironmentRevisionForUserId(userId),
     limitResumeClock,
+    limitResumeEnabled,
     providerFallback: deps.providerFallback,
     fallbackOfficeAccount: deps.fallbackOfficeAccount,
+    officeLoginSync: () => deps.officeLoginSync ?? sharedOfficeLoginSync(),
     noteSwitchRelease: (managed, reason) => noteSwitchRelease(managed, reason),
   });
   // Skill menus, member skill folders and the OpenCode server environment
@@ -1040,9 +1156,15 @@ export function createAgentManager(deps: ManagerDeps) {
     memberSkillFolderFor,
     openCodeSkillPathsForUserId,
     skillFolderForUserId,
+    prepareRunSkillFolder,
     openCodeSkillInput,
     userSkillRootsFor,
     discoverSkillsFor,
+    projectSkillsFor,
+    refreshMemberSkills,
+    memberUserSkillInput,
+    memberConnected: memberSkillsConnected,
+    forgetMemberProjectSkills,
     listSessionCommands,
     refreshSkillMenu,
     refreshSkillMenus,
@@ -1089,19 +1211,16 @@ export function createAgentManager(deps: ManagerDeps) {
       sessionTokens.get(session) === getAgentTokenRaw(managed.info.id),
     processNormalizedEvent,
     addLogEntry,
-    reconcilePendingFixedCwdReset: (managed) => {
-      if (pendingFixedCwdReset.has(managed.info.id)) {
-        pendingFixedCwdReset.delete(managed.info.id);
-        clearStaleAutoResumeState(managed.info.id, managed);
-      }
-    },
+    writeUnlessServerStop,
     // diagnoseProcessExit is Claude-specific (reads CLAUDE_CONFIG_DIR/projects);
     // only call it for claude-typed agents. Best-effort env build - see the
     // envForHints note (server/agent-skills.ts).
-    diagnoseProcessExitHints: (managed, sessionId) =>
-      managed.info.agentType === "claude"
+    diagnoseProcessExitHints: (managed, sessionId) => {
+      checkMemberFolder(managed.info.id, managed);
+      return managed.info.agentType === "claude"
         ? diagnoseProcessExit(managed.info.cwd, sessionId, envForHints(managed))
-        : null,
+        : null;
+    },
     authNeededThisTurn: (managed) => managed.turnFlags.authNeeded,
     updateState,
     requestFlush,
@@ -1113,15 +1232,6 @@ export function createAgentManager(deps: ManagerDeps) {
     },
   };
   const logCache = new Map<string, LogEntry[]>(); // agentId → entries
-  // Agents mid-way through a live fixed-cwd-backend change. The old session is
-  // abandoned, but managed.sessionManager.sessionId stays until the fresh session's system_init
-  // lands, so the success clear-branch runs and a synchronous replace failure can
-  // roll back with the old id intact. Codex bootstraps asynchronously, so a fresh
-  // bootstrap failure emits system_init with an
-  // empty sessionId, which bypasses that clear-branch - leaving the abandoned old
-  // id + stale logCache bound to the already-committed new cwd. The system_init
-  // handler consumes this marker to clear that state on the empty-init path.
-  const pendingFixedCwdReset = new Set<string>(); // agentId
   // Event sink (instance-scoped). isomux-office.ts overrides this via onEvent() after
   // construction; deps.eventSink lets tests capture emitted events.
   let eventHandler: EventHandler = deps.eventSink ?? (() => {});
@@ -1169,6 +1279,7 @@ export function createAgentManager(deps: ManagerDeps) {
     createSession,
     sessionManagerDeps,
     logCache,
+    writeChatLine,
     taskStore,
     initialLoadedAgents,
     resolveAgentUserId,
@@ -1189,6 +1300,8 @@ export function createAgentManager(deps: ManagerDeps) {
     buildOpenCodeLaunchEnvironmentForUserId,
     openCodeEnvironmentRevisionForUserId,
     openCodeSkillPathsForUserId,
+    projectSkillsFor,
+    refreshMemberSkills,
     accessFields,
     accessGrantOf,
     needsInterruptionMarker,
@@ -1235,6 +1348,65 @@ export function createAgentManager(deps: ManagerDeps) {
   // the stop signal the saved copy stays: the stop's kill clears the live
   // list, and the record keeps what the restart ends.
   const isServerStopping = deps.serverStopping ?? serverStopping;
+  // The chat lines of a backend death a server stop could have caused (task
+  // 51c187f4). The stop and the deaths come in either order, so such a line
+  // waits RESTART_WAKE_CLEAR_DELAY_MS, as the turn record's clear does, and
+  // goes to the console instead when the stop shows by then: the member reads
+  // the restart wake's one line. Any other death writes its line at once.
+  const deathClock: LimitResumeClock = deps.restartWakeClock ?? {
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) =>
+      clearTimeout(handle as ReturnType<typeof setTimeout>),
+  };
+  // Set by stop(). See stop() for what a stopped manager no longer writes.
+  let managerStopped = false;
+  const heldDeathLines = new Map<
+    string,
+    { writes: (() => void)[]; timer: unknown }
+  >();
+  function writeUnlessServerStop(
+    agentId: string,
+    raw: string,
+    write: () => void,
+  ): void {
+    if (!deathCouldBeServerStop(raw)) {
+      write();
+      return;
+    }
+    // A stopped manager holds nothing: stop() cleared what it held.
+    if (managerStopped) return;
+    const dropped = () =>
+      console.log(
+        `Agent ${agentId}: the server stops, so the chat shows no line for: ${raw}`,
+      );
+    if (isServerStopping()) {
+      dropped();
+      return;
+    }
+    const held = heldDeathLines.get(agentId);
+    if (held) {
+      held.writes.push(write);
+      return;
+    }
+    const writes = [write];
+    const timer = deathClock.setTimeout(() => {
+      heldDeathLines.delete(agentId);
+      if (isServerStopping()) dropped();
+      else if (agents.has(agentId))
+        // A timer callback: a throw here would end the server.
+        for (const w of writes)
+          try {
+            w();
+          } catch (err) {
+            console.error(
+              `Agent ${agentId}: a held death line failed to write:`,
+              errMessage(err),
+            );
+          }
+    }, RESTART_WAKE_CLEAR_DELAY_MS);
+    heldDeathLines.set(agentId, { writes, timer });
+  }
   function backgroundSetChanged(
     agentId: string,
     changes: Partial<AgentInfo>,
@@ -1489,6 +1661,92 @@ export function createAgentManager(deps: ManagerDeps) {
   ): void {
     refusedFreeModelReplacer = replacer;
   }
+  // Lists the OpenCode models an agent can use, for an agent with no model
+  // set (fillUnsetModel). isomux-office registers it at boot; tests stub it.
+  let openCodeModelLister: OpenCodeModelLister | null = null;
+  function setOpenCodeModelLister(lister: OpenCodeModelLister | null): void {
+    openCodeModelLister = lister;
+  }
+
+  // An OpenCode agent with no model set gets the OpenCode default before a
+  // session starts (task eecaaedc), and one chat line says which. False when
+  // no model could be set: an error line is written and the agent is in
+  // "error", so the caller must not start a session. True otherwise. Wakes
+  // that run together share one discovery (unsetModelFills).
+  const unsetModelFills = new Map<string, Promise<boolean>>();
+  // Callers test this first and await the fill only when it holds, so a send
+  // to an agent with a model keeps its timing (no added await).
+  function modelUnset(managed: ManagedAgent): boolean {
+    return (
+      managed.info.agentType === "opencode" &&
+      !managed.info.modelFamily &&
+      getBackend("opencode").requiresModel === true
+    );
+  }
+  function fillUnsetModel(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<boolean> {
+    if (!modelUnset(managed)) return Promise.resolve(true);
+    const inFlight = unsetModelFills.get(agentId);
+    if (inFlight) return inFlight;
+    const fill = runUnsetModelFill(agentId, managed).finally(() => {
+      if (unsetModelFills.get(agentId) === fill)
+        unsetModelFills.delete(agentId);
+    });
+    unsetModelFills.set(agentId, fill);
+    return fill;
+  }
+
+  async function runUnsetModelFill(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<boolean> {
+    const lister = openCodeModelLister;
+    let pick: { model: BackendModelWire; officeFree: boolean } | undefined;
+    if (lister) {
+      try {
+        pick = openCodeDefaultModel(await lister({ ...managed.info }));
+      } catch (err) {
+        console.warn(
+          `[opencode] model discovery failed for ${managed.info.name}, which has no model set:`,
+          errMessage(err),
+        );
+      }
+    }
+    // A kill, an engine switch or a member's pick during discovery wins.
+    if (agents.get(agentId) !== managed) return false;
+    if (managed.info.agentType !== "opencode" || managed.info.modelFamily)
+      return true;
+    const engine = providerDisplayName("opencode");
+    if (pick) {
+      const id = pick.model.id;
+      // No session runs (the callers wake one after this), so the record
+      // changes alone; the wake reads the new model.
+      for (const event of officeState.updateAgent(agentId, {
+        modelFamily: id,
+        ...(pick.officeFree ? { officeFreeModel: id } : {}),
+      }))
+        emit(event);
+      addLogEntry(
+        agentId,
+        "system",
+        msg("systemEntries.unsetModelFilled", {
+          model: pick.model.label || id,
+          engine,
+        }),
+      );
+      return true;
+    }
+    addLogEntry(
+      agentId,
+      "error",
+      msg("systemEntries.unsetModelNone", { engine }),
+    );
+    updateState(agentId, "error");
+    return false;
+  }
+
   // One search per owner and refused model: the Receptionist and the Free
   // Welcome Agent of one owner share it.
   const freeModelSearches = new Map<string, Promise<string | null>>();
@@ -1655,7 +1913,7 @@ export function createAgentManager(deps: ManagerDeps) {
   // visible in the UI, burns no turn, never enters the SDK conversation).
   // Used by the scheduled-message scheduler for delivery-failure notices.
   // Returns false when the agent doesn't exist.
-  function addSystemNote(agentId: string, text: string): boolean {
+  function addSystemNote(agentId: string, text: LogText): boolean {
     if (!agents.has(agentId)) return false;
     addLogEntry(agentId, "system", text);
     return true;
@@ -1702,7 +1960,6 @@ export function createAgentManager(deps: ManagerDeps) {
       agentType?: AgentInfo["agentType"];
       autoHandoff?: boolean;
       autoHandoffTokens?: number;
-      limitResume?: boolean;
       // Internal callers only (the office's free-model switch and repick).
       // A modelFamily change without it deletes the agent's officeFreeModel.
       officeFreeModel?: string;
@@ -1747,7 +2004,8 @@ export function createAgentManager(deps: ManagerDeps) {
     ) {
       const meta: Parameters<typeof officeState.editAgent>[1] = {};
       if (changes.name) meta.name = changes.name;
-      if (changes.cwd) meta.cwd = resolveCwd(changes.cwd);
+      if (changes.cwd)
+        meta.cwd = resolveAgentCwd(changes.cwd, managed.info.userId);
       if (changes.outfit) meta.outfit = changes.outfit;
       if (changes.customInstructions !== undefined)
         meta.customInstructions = changes.customInstructions;
@@ -1755,8 +2013,6 @@ export function createAgentManager(deps: ManagerDeps) {
         meta.autoHandoff = changes.autoHandoff;
       if (typeof changes.autoHandoffTokens === "number")
         meta.autoHandoffTokens = changes.autoHandoffTokens;
-      if (typeof changes.limitResume === "boolean")
-        meta.limitResume = changes.limitResume;
       if (Object.keys(meta).length > 0) {
         for (const event of officeState.editAgent(agentId, meta)) emit(event);
       }
@@ -1764,12 +2020,25 @@ export function createAgentManager(deps: ManagerDeps) {
       // never rolls the name back, so the tasks follow it before the engine
       // switch, which can fail.
       for (const event of officeState.syncAssigneeName(agentId)) emit(event);
-      await newConversation(agentId, changes.agentType, {
-        modelFamily: changes.modelFamily,
-        effort: changes.effort,
-        permissionMode: changes.permissionMode,
-        codexSandbox: changes.codexSandbox,
-      });
+      // The new conversation hands off from the current one, on the new
+      // engine (auto-handoff-design.md section 8).
+      const from = managed.info.agentType;
+      await newConversation(
+        agentId,
+        changes.agentType,
+        {
+          modelFamily: changes.modelFamily,
+          effort: changes.effort,
+          permissionMode: changes.permissionMode,
+          codexSandbox: changes.codexSandbox,
+        },
+        {
+          setting: {
+            change: { kind: "engine", from, to: changes.agentType },
+            ...(changedBy ? { changedBy } : {}),
+          },
+        },
+      );
       return;
     }
 
@@ -1781,7 +2050,9 @@ export function createAgentManager(deps: ManagerDeps) {
     const validated: Parameters<typeof officeState.editAgent>[1] = {};
 
     if (changes.name) validated.name = changes.name;
-    if (changes.cwd) validated.cwd = resolveCwd(changes.cwd);
+    // The agent's manager's folder (agent-folder.ts), never the caller's.
+    if (changes.cwd)
+      validated.cwd = resolveAgentCwd(changes.cwd, managed.info.userId);
     if (changes.outfit) validated.outfit = changes.outfit;
     if (changes.customInstructions !== undefined)
       validated.customInstructions = changes.customInstructions;
@@ -1789,8 +2060,6 @@ export function createAgentManager(deps: ManagerDeps) {
       validated.autoHandoff = changes.autoHandoff;
     if (typeof changes.autoHandoffTokens === "number")
       validated.autoHandoffTokens = changes.autoHandoffTokens;
-    if (typeof changes.limitResume === "boolean")
-      validated.limitResume = changes.limitResume;
     if (changes.modelFamily) {
       validated.modelFamily = validateModelFamily(
         managed.info.agentType,
@@ -1880,7 +2149,6 @@ export function createAgentManager(deps: ManagerDeps) {
       codexSandbox: managed.info.codexSandbox,
       autoHandoff: managed.info.autoHandoff,
       autoHandoffTokens: managed.info.autoHandoffTokens,
-      limitResume: managed.info.limitResume,
       officeFreeModel: managed.info.officeFreeModel,
     };
 
@@ -1895,7 +2163,7 @@ export function createAgentManager(deps: ManagerDeps) {
     if (
       managed.info.autoHandoff === false &&
       managed.autoHandoffPhase &&
-      !managed.autoHandoffPhase.manual &&
+      managed.autoHandoffPhase.kind === "auto" &&
       !managed.autoHandoffPhase.briefStarted
     ) {
       managed.autoHandoffPhase = null;
@@ -1906,7 +2174,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const phase = managed.autoHandoffPhase;
     if (
       phase &&
-      !phase.manual &&
+      phase.kind === "auto" &&
       !phase.briefStarted &&
       events[0].type === "agent_updated" &&
       events[0].changes.autoHandoffTokens !== undefined
@@ -1921,9 +2189,6 @@ export function createAgentManager(deps: ManagerDeps) {
         requestFlush(agentId, "auto-handoff release");
       }
     }
-    // Switched off: a pending resume after a usage limit does not happen.
-    if (managed.info.limitResume === false) dropLimitResume(agentId, managed);
-
     // After editAgent, managed.info has the new values, so createSession reads
     // them correctly. On failure we revert via officeState.updateAgent - that
     // hits onChange (persists the rollback) but not eventHandler, so the wire
@@ -1942,36 +2207,31 @@ export function createAgentManager(deps: ManagerDeps) {
     // ran its tool in repo A. Both therefore start fresh after a cwd edit.
     const fixedCwdChange =
       cwdChanging && backendSessionHasFixedCwd(managed.info.agentType);
+    // Such a change with a conversation to carry starts a new conversation
+    // through newConversation, which hands off from the current one
+    // (auto-handoff-design.md section 8), at the end of this edit. The session
+    // is closed there, so no replace runs here: the next session reads the
+    // edited fields. With no conversation, the replace below starts a fresh
+    // session in the new folder.
+    const folderHandoff =
+      fixedCwdChange &&
+      (managed.sessionManager.sessionId !== null ||
+        managed.settingHandoffSource !== null);
     // A cwd change retargets the session. If a live backend process exists it
     // must be replaced (a process's cwd is fixed at spawn); if not, relocating the
     // on-disk session file + restamping its cwd is enough - the next message
     // resumes there (createSession always resumes at managed.info.cwd). Setting
     // changes (model/effort/permission/sandbox) replace regardless, as before.
     const needReplace =
-      settingTriggersReplace ||
-      (cwdChanging && managed.sessionManager.session !== null);
+      !folderHandoff &&
+      (settingTriggersReplace ||
+        (cwdChanging && managed.sessionManager.session !== null));
     // Claude relocates its active session's files on ANY cwd change that has a
     // session id - live or lazily-restored (session null, sessionId set) - so a
     // later resume finds the .jsonl under the new project dir. Matches the
     // pre-per-session-cwd behavior, which moved files gated only on sessionId.
     const needClaudeFileMove =
       cwdChanging && isClaude && managed.sessionManager.sessionId !== null;
-
-    // Fixed-cwd backends cannot carry cwd across a resume, so a cwd change
-    // abandons the session and the next message starts fresh in the new cwd.
-    // Split by whether a replace runs:
-    //   - NO replace (lazy process AND cwd-only change): there's no session-install
-    //     transaction to protect, so drop the id + clear logs NOW. The next message
-    //     spawns fresh in the new cwd.
-    //   - replace WILL run (live process, OR a setting change forces one): DEFER the
-    //     drop into the replace via pendingFixedCwdReset (set below). Dropping now
-    //     would lose the still-valid old id if that replace then fails and the edit
-    //     rolls back - the lazy-cwd+setting foot-gun. Leaving sessionId set also
-    //     lets the success-path system_init clear-branch (new id !== old id) wipe
-    //     the abandoned chat.
-    if (fixedCwdChange && managed.sessionManager.sessionId && !needReplace) {
-      clearStaleAutoResumeState(agentId, managed);
-    }
 
     // What the settings notice names: the applied delta, so a value a
     // validator changed (an effort the new model lacks) shows as applied.
@@ -2000,7 +2260,16 @@ export function createAgentManager(deps: ManagerDeps) {
       // mirror back, reverse any partial move) rather than stamp the session into
       // a cwd it can't be resumed from - keeps source-of-truth metadata honest.
       if (needClaudeFileMove && activeSessionId && targetCwd) {
-        const moved = moveClaudeSessionFile(
+        // The engine may have swept the files while the agent was idle: put
+        // back what the office's store has, in the folder they move from.
+        await restoreEngineSession(
+          agentId,
+          managed,
+          activeSessionId,
+          oldCwd,
+          cwdMoveEnv,
+        );
+        const moved = await moveClaudeSessionFileOnHost(
           activeSessionId,
           oldCwd,
           targetCwd,
@@ -2015,11 +2284,13 @@ export function createAgentManager(deps: ManagerDeps) {
           // longer matches oldCwd - surface that rather than mislead the user.
           let reversed = true;
           if (moved.moved) {
-            reversed = moveClaudeSessionFile(
-              activeSessionId,
-              targetCwd,
-              oldCwd,
-              cwdMoveEnv,
+            reversed = (
+              await moveClaudeSessionFileOnHost(
+                activeSessionId,
+                targetCwd,
+                oldCwd,
+                cwdMoveEnv,
+              )
             ).ok;
           }
           throw new Error(
@@ -2031,23 +2302,38 @@ export function createAgentManager(deps: ManagerDeps) {
                   `are restored.`),
           );
         }
-        // Lazy edits have no createSession preflight, so a session whose .jsonl is
-        // missing at BOTH ends would otherwise get stamped into a cwd it can't be
-        // resumed from. Proceed only if the file actually lives at the target now
-        // - either we just moved it, or it was already there. (Live edits are also
-        // covered: createSession's resume preflight would catch a missing file,
-        // but failing here is a cleaner error and skips a pointless session spawn.)
-        const fileAtTarget =
-          moved.moved ||
-          claudeSessionFileExists(targetCwd, activeSessionId, cwdMoveEnv);
+        // A session whose .jsonl is missing at BOTH ends would otherwise get
+        // stamped into a cwd it can't be resumed from. Keep it only if the file
+        // actually lives at the target now - either we just moved it, or it was
+        // already there. An isolated member's transcript is looked up through
+        // their host.
+        let fileAtTarget = moved.moved;
         if (!fileAtTarget) {
-          officeState.updateAgent(agentId, snapshot);
-          throw new Error(
-            `Session file for ${activeSessionId.slice(0, 8)}… was not found in ` +
-              `${oldCwd} or ${targetCwd}; cwd change aborted. Start a new ` +
-              `conversation to work in ${targetCwd}.`,
-          );
+          try {
+            fileAtTarget = await claudeSessionFileExistsOnHost(
+              targetCwd,
+              activeSessionId,
+              cwdMoveEnv,
+            );
+          } catch (err) {
+            // Nothing moved (moved.moved is false), so only the mirror rolls back.
+            officeState.updateAgent(agentId, snapshot);
+            throw new Error(
+              `Could not look for the session files in ${targetCwd}: ` +
+                `${errMessage(err)}. cwd change aborted; the session stays in ` +
+                `${oldCwd}.`,
+              { cause: err },
+            );
+          }
         }
+        // Gone at both ends, and the store had none: no resume can work.
+        // The folder applies, and the agent starts a new conversation there,
+        // with a line that says so. Known gap: with a live session, the drop
+        // (chat cleared, id dropped) is not rolled back when the replace
+        // below throws: the old process stays bound in the old folder, with
+        // the chat cleared and no id. Rare: a live process whose transcript
+        // is gone, and a failed replace.
+        if (!fileAtTarget) dropUnresumableSession(agentId, managed, "missing");
         claudeFileMoved = moved.moved;
       }
 
@@ -2055,19 +2341,8 @@ export function createAgentManager(deps: ManagerDeps) {
       // session; Claude passes its active session through and resumes it at the
       // new cwd. Skipped in the lazy case.
       if (needReplace) {
-        // A fixed-cwd change that reaches this replace abandons the old session.
-        // We intentionally do NOT drop managed.sessionManager.sessionId yet: leaving it set means
-        // (a) the success-path system_init clear-branch (new id !== old id) wipes
-        // the abandoned thread's chat without contaminating the fresh thread, and
-        // (b) a SYNCHRONOUS createSession/replaceSession throw rolls back with the
-        // old id intact (so a failed combined cwd+setting edit doesn't lose a
-        // still-valid session pointer). But Codex bootstraps async - a fresh-thread
-        // bootstrap failure lands later as system_init with an empty sessionId,
-        // bypassing that clear-branch. Mark the agent so the empty-init path (and
-        // the consumer's pre-init error path) knows to abandon the old id +
-        // logCache. Cleared in the catch below (replace never installed the fresh
-        // session, so the old one stands and there's nothing to abandon).
-        if (fixedCwdChange) pendingFixedCwdReset.add(agentId);
+        // A fixed-cwd change gets here only with no conversation
+        // (folderHandoff), so there is no session to resume.
         const sessionId = fixedCwdChange
           ? null
           : resumeIdOrDrop(agentId, managed);
@@ -2095,8 +2370,7 @@ export function createAgentManager(deps: ManagerDeps) {
           );
         } catch (err) {
           // replaceSession failed before installing the fresh session: the old
-          // session still stands, so there's no abandoned thread to reconcile.
-          pendingFixedCwdReset.delete(agentId);
+          // session still stands.
           managed.settingsNotice = priorNotice;
           officeState.updateAgent(agentId, snapshot);
           // Roll the Claude file move back so the on-disk session location stays
@@ -2104,7 +2378,7 @@ export function createAgentManager(deps: ManagerDeps) {
           // otherwise the user sees only the replace error while the file sits in
           // the target cwd.
           if (claudeFileMoved && activeSessionId && targetCwd) {
-            const rev = moveClaudeSessionFile(
+            const rev = await moveClaudeSessionFileOnHost(
               activeSessionId,
               targetCwd,
               oldCwd,
@@ -2127,6 +2401,12 @@ export function createAgentManager(deps: ManagerDeps) {
         // so stamp the resumed session now. Otherwise a resume before that
         // turn restores the old model from the stale stamp (task a987d05b).
         if (sessionId) stampCurrentEngine(agentId, managed, sessionId);
+        // A new session is a fresh start: an agent an error stopped (a
+        // session that could not start, task eecaaedc) runs its queue again.
+        if (managed.info.state === "error") {
+          updateState(agentId, "waiting_for_response");
+          requestFlush(agentId, "settings edit");
+        }
       }
 
       // Record the active session's new cwd as source of truth (after any replace
@@ -2152,7 +2432,11 @@ export function createAgentManager(deps: ManagerDeps) {
     // conversation. Effort/permission/sandbox changes preserve it - same
     // window, same transcript. Runs only after the replace above succeeded
     // (a throw rolled the edit back, so the old measurement still stands).
-    if (updated.modelFamily) invalidateContextMeasurement(managed);
+    if (updated.modelFamily) {
+      invalidateContextMeasurement(managed);
+      // The headline usage window depends on the model.
+      repickSubscriptionWindow(managed);
+    }
     // A new token value, or the switch going on, arms at once when the
     // latest sample is already at or above the trigger: the next message
     // starts the handoff. After the invalidation, so a model change in the
@@ -2164,6 +2448,13 @@ export function createAgentManager(deps: ManagerDeps) {
     // once the edit can no longer roll back, so a failed rename writes no task.
     events.push(...officeState.syncAssigneeName(agentId));
     for (const event of events) eventHandler(event);
+    if (folderHandoff && targetCwd)
+      await newConversation(agentId, undefined, undefined, {
+        setting: {
+          change: { kind: "folder", from: oldCwd, to: targetCwd },
+          ...(changedBy ? { changedBy } : {}),
+        },
+      });
   }
 
   function emit(event: AgentEvent) {
@@ -2630,6 +2921,11 @@ export function createAgentManager(deps: ManagerDeps) {
       managed.lastErrorText = null;
     }
     const prev = managed.info.state;
+    // A turn was live: busy, or parked on a prompt with its deferred open.
+    const turnWasLive =
+      prev === "thinking" ||
+      prev === "tool_executing" ||
+      managed.sessionManager.pendingTurn !== null;
     // The failure record (AgentInfo.failure): set on entering error, cleared
     // at a real turn start, else the same object and no write.
     const current = managed.info.failure ?? null;
@@ -2674,12 +2970,70 @@ export function createAgentManager(deps: ManagerDeps) {
     // edits.
     if (state !== prev && isQueueIdleState(state))
       requestFlush(agentId, "state-transition");
+
+    // A turn ended in error: what queued during it waits for no new message.
+    if (state === "error" && prev !== "error" && turnWasLive)
+      scheduleFailedTurnRecovery(agentId, managed);
+  }
+
+  // The recovery of a queue that a failed turn left (task 394d8430). It
+  // waits RESTART_WAKE_CLEAR_DELAY_MS, as a death line does, so a server
+  // stop that killed the engine shows first (the restart wake owns the queue
+  // then), and the turn owner's catch has settled. Then it starts what an
+  // incoming message starts: once per failure streak, since a send the
+  // engine never took, or a dropped session's requeue, leaves the queue as
+  // long as it was.
+  const failedTurnRecoveryTimers = new Map<string, unknown>();
+  function scheduleFailedTurnRecovery(
+    agentId: string,
+    managed: ManagedAgent,
+  ): void {
+    if (managerStopped || failedTurnRecoveryTimers.has(agentId)) return;
+    const timer = deathClock.setTimeout(() => {
+      failedTurnRecoveryTimers.delete(agentId);
+      // A timer callback: a throw here would end the server.
+      try {
+        recoverQueueAfterFailedTurn(agentId, managed);
+      } catch (err) {
+        console.error(
+          `Agent ${agentId}: the recovery after a failed turn failed:`,
+          errMessage(err),
+        );
+      }
+    }, RESTART_WAKE_CLEAR_DELAY_MS);
+    failedTurnRecoveryTimers.set(agentId, timer);
+  }
+
+  function recoverQueueAfterFailedTurn(
+    agentId: string,
+    managed: ManagedAgent,
+  ): void {
+    if (managerStopped || isServerStopping()) return;
+    if (agents.get(agentId) !== managed || managed.info.state !== "error")
+      return;
+    // An incoming message claimed it already; an abort or a swap owns it.
+    if (managed.autoResumeInProgress) return;
+    if (managed.sessionManager.aborting || managed.sessionManager.swapping)
+      return;
+    // A hold's release owns the delivery.
+    if (queueHeld(managed)) return;
+    // A usage limit stopped the turn: the limit resume, when on, delivers
+    // the queue at the reset, and a retry now only meets the same limit.
+    if (managed.turnFlags.limitStopped) return;
+    if (managed.failedTurnRecoveryUsed) return;
+    if (unclaimedQueue(managed).length === 0) return;
+    managed.failedTurnRecoveryUsed = true;
+    console.log(
+      `[resume] agent ${agentId}: a turn ended in error with ${managed.messageQueue.length} queued; recovering to deliver them`,
+    );
+    claimAutoResume(agentId, managed, resumeIdOrDrop(agentId, managed));
   }
 
   // A caller's turn failed after its backend sent auth_needed: the event
-  // handler already wrote the error line and the sign-in card. Consume the
-  // echo stamp that handler armed for this catch, so it cannot hide a later
-  // failure, and keep the desk waiting for the member.
+  // handler already wrote the sign-in card (and the error line, when Isomux
+  // wrote the error). Consume any echo stamp that handler armed for this
+  // catch, so it cannot hide a later failure, and keep the desk waiting for
+  // the member.
   function keepWaitingForSignIn(agentId: string, managed: ManagedAgent) {
     managed.sessionManager.lastBackendFailure = null;
     updateState(agentId, "waiting_for_response");
@@ -2699,10 +3053,25 @@ export function createAgentManager(deps: ManagerDeps) {
       username?: string;
       label: string;
       frame: (error: LogMessage | string) => LogText;
+      // The send the engine refused before taking it goes back to the queue
+      // here, when the caller does not keep it there.
+      requeue?: () => void;
     },
   ): void {
     if (err instanceof UsageCapError) {
       refuseForUsageCap(agentId, managed, err);
+      return;
+    }
+    checkMemberFolder(agentId, managed);
+    if (
+      err instanceof StoredSessionNotFoundError &&
+      sessionGoneAtResume(managed, err.sessionId)
+    ) {
+      console.log(
+        `[resume] agent ${agentId}: ${managed.info.agentType} has no stored session ${err.sessionId}: ${errMessage(err)}`,
+      );
+      recoverGoneSession(agentId, managed);
+      if (err.beforeSend) opts.requeue?.();
       return;
     }
     if (err instanceof BackendNotConfiguredError) {
@@ -2758,18 +3127,86 @@ export function createAgentManager(deps: ManagerDeps) {
     // Only a CLASSIFIED death is ever suppressed. Two unrelated consecutive
     // errors that happen to share wording both still surface.
     if (echoed && classified) return;
-    addLogEntry(
-      agentId,
-      "error",
-      text,
-      classified ? { backendFailureRaw: raw } : undefined,
+    writeUnlessServerStop(agentId, raw, () =>
+      addLogEntry(
+        agentId,
+        "error",
+        text,
+        classified ? { backendFailureRaw: raw } : undefined,
+      ),
     );
+  }
+
+  // Every transcript write of this manager goes through these two: a stopped
+  // manager writes none (stop()).
+  function appendLog(agentId: string, sessionId: string, entry: LogEntry) {
+    if (!managerStopped) appendLogToDisk(agentId, sessionId, entry);
+  }
+  function appendLogOrThrow(
+    agentId: string,
+    sessionId: string,
+    entry: LogEntry,
+  ) {
+    if (!managerStopped) appendLogToDiskOrThrow(agentId, sessionId, entry);
+  }
+
+  // The pre-session file (persistence appendPreSessionLog) holds the
+  // non-ephemeral chat lines of an agent with no session id, so the logs API
+  // and a restart see them; the agent's next session takes them (system_init
+  // backfill). A failed write is logged: the line stays in the chat.
+  function appendPreSession(agentId: string, entry: LogEntry) {
+    if (managerStopped) return;
+    try {
+      appendPreSessionLog(agentId, entry);
+    } catch (err) {
+      console.error("Failed to write log:", err);
+    }
+  }
+
+  // A chat line to disk where addLogEntry writes it, with no emit.
+  function writeChatLine(agentId: string, entry: LogEntry) {
+    const sessionId = agents.get(agentId)?.sessionManager.sessionId;
+    if (sessionId) appendLog(agentId, sessionId, entry);
+    else appendPreSession(agentId, entry);
+  }
+
+  // Makes the pre-session file match the chat: the chat's lines while the
+  // agent has no session id, no file once it has one.
+  function syncPreSessionLog(agentId: string) {
+    const managed = agents.get(agentId);
+    if (managerStopped || !managed) return;
+    const entries = managed.sessionManager.sessionId
+      ? []
+      : (logCache.get(agentId) ?? []);
+    try {
+      writePreSessionLog(agentId, entries);
+    } catch (err) {
+      console.error("Failed to write log:", err);
+    }
+  }
+
+  // Replaces the chat: the cache, the clients (clear_logs, then each entry)
+  // and the pre-session file. Every chat reset goes through here, after the
+  // session id is final, so the file follows the chat.
+  function resetChat(
+    agentId: string,
+    entries: LogEntry[],
+    opts?: { rollback?: boolean },
+  ) {
+    logCache.set(agentId, entries);
+    emit(
+      opts?.rollback
+        ? { type: "clear_logs", agentId, rollback: true }
+        : { type: "clear_logs", agentId },
+    );
+    for (const entry of entries) emit({ type: "log_entry", entry });
+    syncPreSessionLog(agentId);
   }
 
   // Returns false only for a `durable` entry whose transcript write failed;
   // such an entry is then neither cached nor emitted. A durable entry on an
-  // agent whose session has no id yet is cached and written by the
-  // system_init backfill, as every other entry is.
+  // agent whose session has no id yet goes to the pre-session file and is
+  // written by the system_init backfill, as every other entry is.
   function addLogEntry(
     agentId: string,
     kind: LogEntry["kind"],
@@ -2823,6 +3260,8 @@ export function createAgentManager(deps: ManagerDeps) {
       // Track the last entry actually written to this session's JSONL so that
       // /isomux-usage's per-turn snapshots have a stable anchor inside the log.
       managed.lastWrittenEntryId = entry.id;
+    } else if (managed) {
+      appendPreSession(agentId, entry);
     }
     return true;
   }
@@ -3098,7 +3537,7 @@ export function createAgentManager(deps: ManagerDeps) {
       env,
       account: effectiveProviderDirectory(
         provider,
-        env ?? getAgentHost().baseEnv(),
+        env ?? officeAgentHost().baseEnv(),
       ),
     };
   }
@@ -3110,13 +3549,16 @@ export function createAgentManager(deps: ManagerDeps) {
     return `${managed.info.agentType}:${oneShotModel(managed)}:${target?.account ?? ""}`;
   }
 
-  function runOneShot(
+  async function runOneShot(
     managed: ManagedAgent,
     prompt: string,
     systemPrompt: string,
     target: OneShotTarget,
   ): Promise<string> {
+    const { userId, agentType } = managed.info;
+    await prepareOfficeLogin(userId, agentType, target.account || null);
     return getBackend(managed.info.agentType).oneShotPrompt(prompt, {
+      officeAuth: officeAuthFor(managed, target.env),
       isolation: sessionIsolationForm({
         agentType: managed.info.agentType,
         codexSandbox: managed.info.codexSandbox,
@@ -3331,10 +3773,6 @@ export function createAgentManager(deps: ManagerDeps) {
         // see backends/codex/adapter.ts bootstrap catch. Slash_commands/skills
         // still land below in either case.
         if (managed && ev.sessionId) {
-          // A live fixed-cwd change is committing: the fresh session bootstrapped.
-          // The clear-branch below (new id !== old id) handles abandoning the old
-          // thread's chat, so just retire the pending-reset marker here.
-          pendingFixedCwdReset.delete(agentId);
           const sessionId = ev.sessionId;
           const hadPreviousSession = !!managed.sessionManager.sessionId;
           // Load prior log history if this session was seen before (walks fork ancestry)
@@ -3352,8 +3790,7 @@ export function createAgentManager(deps: ManagerDeps) {
             sessionId !== managed.sessionManager.sessionId
           ) {
             summarizeEndedSession(agentId, managed.sessionManager.sessionId);
-            logCache.set(agentId, []);
-            emit({ type: "clear_logs", agentId });
+            resetChat(agentId, []);
             // No "Conversation cleared." entry: an empty log shows the
             // start-or-resume sentence, which is the confirmation (Nil,
             // 2026-09-13).
@@ -3396,29 +3833,26 @@ export function createAgentManager(deps: ManagerDeps) {
           stampCurrentEngine(agentId, managed, sessionId);
           // Backfill: write any cached log entries that were created before sessionId was known.
           // Skip ephemeral entries - they're UI-only by design and must not reach disk.
+          // The pre-session file goes only when every line reached the
+          // session: a line in both is better than a line lost.
           if (!hadPreviousSession) {
             const cached = logCache.get(agentId) ?? [];
+            let backfilled = true;
             for (const entry of cached) {
               if (entry.ephemeral) continue;
-              appendLog(agentId, sessionId, entry);
+              try {
+                appendLogOrThrow(agentId, sessionId, entry);
+              } catch (err) {
+                console.error("Failed to write log:", err);
+                backfilled = false;
+              }
             }
+            if (backfilled) syncPreSessionLog(agentId);
             // Topic generation starts before a fresh backend reports its
             // session id. If it already finished, attach that topic to the
             // resolved session now so /resume uses the same label as the header.
             persistCurrentSessionTopic(agentId, managed);
           }
-          persistAll();
-        } else if (managed && pendingFixedCwdReset.has(agentId)) {
-          // Empty-sessionId system_init while a live fixed-cwd change was pending:
-          // the fresh thread failed to bootstrap (see backends/codex/adapter.ts).
-          // replaceSession already closed the old process and AgentInfo.cwd is
-          // committed to the new cwd, but managed.sessionManager.sessionId / logCache still point
-          // at the now-abandoned old thread. Drop them so the agent doesn't later
-          // associate the old thread with the new cwd - the next message starts a
-          // genuinely fresh conversation in the new dir. The old thread's
-          // transcript remains on disk under its own id (resumable via /resume).
-          pendingFixedCwdReset.delete(agentId);
-          clearStaleAutoResumeState(agentId, managed);
           persistAll();
         }
         if (managed) recordInitConnectors(managed, ev);
@@ -3437,6 +3871,8 @@ export function createAgentManager(deps: ManagerDeps) {
         // SDK-reported commands are NOT added to autocomplete (per design).
         // Skills are listed in priority order; deduplicate by name (highest priority wins).
         const uniqueSkills = managed ? discoverSkillsFor(managed) : [];
+        // An isolated member's skills come from their runner.
+        if (managed) refreshMemberSkills(agentId);
         const configCommands = managed
           ? autocompleteCommands(managed.info.agentType)
           : [];
@@ -3617,10 +4053,24 @@ export function createAgentManager(deps: ManagerDeps) {
         // error, so the continue's flush starts at the idle transition.
         const fallbackContinues =
           agents.get(agentId)?.turnFlags.limitStopFallback === true;
-        // The engine ended the turn, so it saved what it accepted.
+        {
+          // A completed turn ends a failure streak (recoverQueueAfterFailedTurn).
+          const m = agents.get(agentId);
+          if (m && ev.status === "completed") m.failedTurnRecoveryUsed = false;
+        }
+        // The engine ended the turn, so it saved what it accepted, unless
+        // it had no conversation to save it in: then the drop in the turn
+        // owner's catch sends it again (ownedTurnFailure).
+        const goneManaged = agents.get(agentId);
+        const sessionGone =
+          goneManaged !== undefined &&
+          ev.status === "failed" &&
+          sessionGoneAtResume(goneManaged, ev.sessionNotFound);
+        if (goneManaged && !sessionGone)
+          keepEngineSession(agentId, goneManaged);
         {
           const m = agents.get(agentId);
-          if (m && clearUnsavedDeliveryOnTurnEnd(m))
+          if (m && !sessionGone && clearUnsavedDeliveryOnTurnEnd(m))
             persistQueueState(agentId, m);
         }
         // Items delivered at this turn's tool boundaries leave the queue now,
@@ -3658,6 +4108,15 @@ export function createAgentManager(deps: ManagerDeps) {
             const resetsAtMs = m.turnFlags.limitStopResetsAtMs;
             m.turnFlags.limitStopResetsAtMs = null;
             armLimitResume(agentId, m, resetsAtMs);
+          }
+          // The backend stopped this turn in the engine itself, so the engine
+          // may tell the model the user did: the next turn says who did. Armed
+          // here, before the idle transition and the deferred below start the
+          // queue's flush. Not during a member's or agent's stop: that stop's
+          // own notice (or the engine's) is the true one.
+          if (ev.backendStopped && m && !m.sessionManager.aborting) {
+            const arm = pushStopArm(m, BACKEND_STOP_NOTE);
+            settleStopArm(m, arm, true);
           }
         }
         // Backends report token totals per turn. We accumulate cumulative
@@ -3703,6 +4162,10 @@ export function createAgentManager(deps: ManagerDeps) {
         if (ev.status === "completed")
           flushPendingFreshRecoveryNotice(agentId, managed);
         const isProviderCapacity = ev.causedByProviderCapacity === true;
+        // The provider never answered and the backend stopped the turn: as
+        // for capacity, the session stays usable and the queue goes next.
+        const isProviderNoAnswer =
+          ev.providerNoAnswer === true && ev.error !== undefined;
         if (ev.status !== "completed") {
           // Hot-abort path (Codex): the natural turn_completed with
           // status="interrupted" arrives after a member-initiated turn/interrupt.
@@ -3725,6 +4188,10 @@ export function createAgentManager(deps: ManagerDeps) {
               msg("systemEntries.backendFailure.providerCapacity"),
               { backendFailureRaw: raw },
             );
+            updateState(agentId, "waiting_for_response");
+          } else if (isProviderNoAnswer) {
+            flushPendingFreshRecoveryNotice(agentId, managed);
+            addLogEntry(agentId, "error", ev.error!);
             updateState(agentId, "waiting_for_response");
           } else if (!isHotAbortClean) {
             // status="failed" while aborting usually means the codex subprocess
@@ -3758,21 +4225,31 @@ export function createAgentManager(deps: ManagerDeps) {
                   ? humanizeBackendFailure(errorText)
                   : { text: errorText, id: "unclassified" };
             // The backend sent auth_needed earlier in this turn: the sign-in
-            // card is already in the chat. A turn it ended with no words of
-            // its own (Codex after its stderr 401) adds no error line.
+            // card is already in the chat and is the fix. The provider's own
+            // words (a plain string) add no error line: they can name a CLI
+            // sign-in command (task 604d052b). An error Isomux wrote stays.
             const isAuthError = managed?.turnFlags.authNeeded === true;
-            const silentAuthEnd = isAuthError && ev.error === undefined;
+            const silentAuthEnd =
+              isAuthError &&
+              (ev.error === undefined || typeof ev.error === "string");
             // A usage-limit stop's notice already says why the turn ended.
             const freeLimitNotice = managed?.turnFlags.freeLimitNotice === true;
             const silentEnd = silentAuthEnd || limitStopped || freeLimitNotice;
             const showFailure = () => {
+              if (managed && ev.status === "failed")
+                checkMemberFolder(agentId, managed);
               if (!silentEnd) {
                 const meta = backendFailureMeta(failure);
-                addLogEntry(
+                writeUnlessServerStop(
                   agentId,
-                  "error",
-                  failure.text,
-                  ev.pickModel ? { ...meta, pickModel: true } : meta,
+                  typeof errorText === "string" ? errorText : "",
+                  () =>
+                    addLogEntry(
+                      agentId,
+                      "error",
+                      failure.text,
+                      ev.pickModel ? { ...meta, pickModel: true } : meta,
+                    ),
                 );
               }
               if (ev.goneModel) setGoneModel(agentId, ev.goneModel);
@@ -3844,6 +4321,20 @@ export function createAgentManager(deps: ManagerDeps) {
                   : renderLogText(english, ev.error),
               ),
             );
+          else if (isProviderNoAnswer)
+            turn.reject(
+              new ProviderNoAnswerError(renderLogText(english, ev.error!)),
+            );
+          else if (sessionGone && ev.sessionNotFound)
+            turn.reject(
+              new StoredSessionNotFoundError(
+                typeof ev.error === "string"
+                  ? ev.error
+                  : renderLogText(english, ev.error ?? ""),
+                ev.sessionNotFound,
+                false,
+              ),
+            );
           else turn.resolve();
         }
         break;
@@ -3885,6 +4376,9 @@ export function createAgentManager(deps: ManagerDeps) {
         // Read at the turn's end (turn_completed above).
         const managed = agents.get(agentId);
         if (!managed) break;
+        // Any limit stop, with or without a reset time, on every engine: a
+        // failed turn's recovery would only meet the same limit.
+        managed.turnFlags.limitStopped = true;
         if (ev.freeLimit) {
           managed.openCodeFreeLimitAt = limitResumeClock.now();
           openCodeFreeLimit.record();
@@ -3962,27 +4456,46 @@ export function createAgentManager(deps: ManagerDeps) {
           typeof ev.message === "string"
             ? humanizeBackendFailure(ev.message)
             : { text: ev.message, id: "unclassified" };
-        addLogEntry(
-          agentId,
-          "error",
-          failure.text,
-          backendFailureMeta(failure),
-        );
-        if (managed) managed.sessionManager.lastBackendFailure = failure.id;
+        // After auth_needed the sign-in card is the fix: the provider's own
+        // words (a plain string) and the hints that annotate them stay out of
+        // the chat, since they can name a CLI sign-in command (task 604d052b).
+        // An error Isomux wrote is still shown.
+        const silentAuthError = isAuthError && typeof ev.message === "string";
+        if (managed && !silentAuthError)
+          managed.sessionManager.lastBackendFailure = failure.id;
+        if (managed) checkMemberFolder(agentId, managed);
         // diagnoseProcessExit gives Claude-specific hints (CLAUDE_CONFIG_DIR/
         // projects/ path, "session .jsonl missing" wording). Don't run it for
         // non-Claude agents - the message would be wrong and misleading.
-        if (managed && managed.info.agentType === "claude") {
-          // Best-effort env build: an environment load error must not mask the original
-          // backend error this hint is annotating. Resume preflights still
-          // throw on broken env (deliberate); the hint generator does not.
-          const hints = diagnoseProcessExit(
-            managed.info.cwd,
-            managed.sessionManager.sessionId,
-            envForHints(managed),
+        // Best-effort env build: an environment load error must not mask the
+        // original backend error this hint is annotating. Resume preflights
+        // still throw on broken env (deliberate); the hint generator does not.
+        const hints =
+          managed && managed.info.agentType === "claude" && !silentAuthError
+            ? diagnoseProcessExit(
+                managed.info.cwd,
+                managed.sessionManager.sessionId,
+                envForHints(managed),
+              )
+            : null;
+        const raw = typeof ev.message === "string" ? ev.message : "";
+        if (!silentAuthError)
+          writeUnlessServerStop(agentId, raw, () =>
+            addLogEntry(
+              agentId,
+              "error",
+              failure.text,
+              backendFailureMeta(failure),
+            ),
           );
-          if (hints) addLogEntry(agentId, "system", hints);
-        }
+        if (hints)
+          writeUnlessServerStop(agentId, raw, () =>
+            addLogEntry(agentId, "system", hints),
+          );
+        // A non-auth failure enters error while the turn's deferred is still
+        // open, so updateState sees a turn that was live even when it was
+        // parked on a prompt (waiting_for_response).
+        if (!isAuthError) updateState(agentId, "error");
         // Reject any in-flight turn so sendMessage / executeSkill don't hang.
         const turn = managed?.sessionManager.pendingTurn;
         if (managed) managed.sessionManager.clearLiveTurn(managed);
@@ -4005,8 +4518,8 @@ export function createAgentManager(deps: ManagerDeps) {
         // surfaceBackendNotConfigured already does (e.g. on the rare bundled-
         // codex-binary-doesn't-resolve case) and avoids the red-desk indicator
         // that would imply something crashed. Non-auth errors still flip to
-        // error so the desk surfaces the real failure.
-        updateState(agentId, isAuthError ? "waiting_for_response" : "error");
+        // error so the desk surfaces the real failure (above).
+        if (isAuthError) updateState(agentId, "waiting_for_response");
         break;
       }
       case "approval_request": {
@@ -4221,6 +4734,11 @@ export function createAgentManager(deps: ManagerDeps) {
   // route guard authorizes, and the office moves the agent's apps, schedules
   // and webhooks (transferAgentManager). `username` is the member's current
   // name. Returns the updated AgentInfo, or null for a killed/unknown agent.
+  // "other_host" when the new manager's agents run as another OS user
+  // (member-os-user-design.md 2.4) and no `hostChange` is given: nothing
+  // changes. A host move (agent-host-move.ts) passes one after the agent's
+  // files moved: its hooks write the pins around the fields, and the agent
+  // gets the folder it names.
   //
   // A transfer kills the running session (Nil, 2026-10-20): the conversation
   // resets like /clear and the next message starts a fresh one under the new
@@ -4235,21 +4753,46 @@ export function createAgentManager(deps: ManagerDeps) {
     userId: string,
     manager: string,
     changedBy: string,
-  ): Promise<AgentInfo | null> {
+    // A move between hosts (agent-host-move.ts), after its files moved.
+    hostChange?: AgentHostChange,
+  ): Promise<AgentInfo | null | "other_host"> {
     const managed = agents.get(agentId);
     if (!managed) return null;
     if (managed.info.userId === userId) return managed.info;
+    if (hostChange) {
+      if (
+        hostChange.from !== (managed.info.userId ?? null) ||
+        hostChange.to !== userId
+      )
+        throw new Error(
+          `the host change of ${agentId} names another manager change`,
+        );
+      // The pins of a move to the office; a throw changes nothing.
+      hostChange.beforeFields();
+    } else if (!sameAgentHost(managed.info.userId, userId)) return "other_host";
+    const previousManager = managed.info.manager ?? null;
     stampAgentSessions(
       agentId,
       managed.sessionManager.sessionId,
       managed.info.userId,
       managed.info.manager,
     );
-    for (const event of officeState.updateAgent(agentId, {
-      userId,
-      manager,
-    }))
-      emit(event);
+    hostChangeAllowed = hostChange
+      ? { from: hostChange.from, to: hostChange.to }
+      : null;
+    try {
+      for (const event of officeState.updateAgent(agentId, {
+        userId,
+        manager,
+        ...(hostChange?.cwd ? { cwd: hostChange.cwd.to } : {}),
+      }))
+        emit(event);
+    } finally {
+      hostChangeAllowed = null;
+    }
+    // The pins of a move to a member: a stop before them leaves pins that
+    // their host ignores.
+    hostChange?.afterFields();
     mintAgentToken(
       agentId,
       tokenUserIdFor(managed.info),
@@ -4263,13 +4806,43 @@ export function createAgentManager(deps: ManagerDeps) {
       managed.ptyEnvStale = true;
       terminalStatus(agentId);
     }
+    // The new conversation hands off from the current one, under the new
+    // manager (auto-handoff-design.md section 8).
     await newConversation(agentId, undefined, undefined, {
       notice: msg("systemEntries.managerChanged", {
         actor: changedBy,
         member: manager,
       }),
+      setting: {
+        change: { kind: "manager", from: previousManager, to: manager },
+        changedBy,
+      },
     });
+    // After the new conversation's notice: the change clears the chat.
+    for (const line of hostChangeNotes(hostChange))
+      addLogEntry(agentId, "system", line);
     return managed.info;
+  }
+
+  // What a host move changed besides the manager: the folder it left and
+  // the apps that stayed with the old manager.
+  function hostChangeNotes(hostChange: AgentHostChange | undefined) {
+    if (!hostChange) return [];
+    const notes = [];
+    if (hostChange.cwd)
+      notes.push(
+        msg("systemEntries.hostMove.folder", {
+          from: hostChange.cwd.from,
+          to: hostChange.cwd.to,
+        }),
+      );
+    if (hostChange.appsStayed.length > 0)
+      notes.push(
+        msg("systemEntries.hostMove.appsStayed", {
+          apps: hostChange.appsStayed.join(", "),
+        }),
+      );
+    return notes;
   }
 
   // Stamp every session of the agent that has no manager yet with the
@@ -4295,12 +4868,14 @@ export function createAgentManager(deps: ManagerDeps) {
   // stamps, so a revived agent warns on resume. Call it while the member's
   // record still exists, for the name in the stamps. Returns the ids it
   // changed. `only` limits it to those ids (a restore gives back what the
-  // heir got, task 321e7b8e).
+  // heir got, task 321e7b8e). An agent whose new manager's agents run as
+  // another OS user stays (member-os-user-design.md 2.4).
   function reassignKilledAgents(
     fromUserId: string,
     to: { userId: string; manager: string },
     only?: ReadonlySet<string>,
   ): string[] {
+    if (!sameAgentHost(fromUserId, to.userId)) return [];
     const history = loadAgentHistory();
     const changed: string[] = [];
     for (const [id, entry] of Object.entries(history)) {
@@ -4312,6 +4887,7 @@ export function createAgentManager(deps: ManagerDeps) {
         fromUserId,
         entry.manager ?? null,
       );
+      assertSameAgentHost(entry.userId, to.userId);
       history[id] = { ...entry, userId: to.userId, manager: to.manager };
       changed.push(id);
     }
@@ -4363,7 +4939,8 @@ export function createAgentManager(deps: ManagerDeps) {
     ended: BackgroundTask[],
     key:
       | "systemEntries.wake.backgroundEnded"
-      | "systemEntries.wake.backgroundEndedToo" = "systemEntries.wake.backgroundEnded",
+      | "systemEntries.wake.backgroundEndedToo"
+      | "systemEntries.wake.backgroundEndedRestart" = "systemEntries.wake.backgroundEnded",
   ): LogText {
     return msg(key, { tasks: ended.map((t) => t.label).join("; ") });
   }
@@ -4426,11 +5003,16 @@ export function createAgentManager(deps: ManagerDeps) {
   // The two surfaces are built from the same keys: the log line is a message
   // each member words in their language, the agent always gets English
   // (task c37a7365). Changing a key changes both.
+  //
+  // `restartLog` is the member's line when the restart wake's own line
+  // follows (task 51c187f4): that line already says the server restarted, and
+  // the in-flight warning is for the agent, so it keeps only the ended
+  // background work and the rejection sentence, or is null.
   function dormantWakeMessage(
     managed: ManagedAgent,
     reason: DormantReason,
     sessionId: string,
-  ): { log: LogText; note: string | null } {
+  ): { log: LogText; note: string | null; restartLog?: LogText | null } {
     const ended = takeEndedBackground(managed);
     // The agent hears of it too: its environment has the current secrets and
     // variables.
@@ -4466,7 +5048,18 @@ export function createAgentManager(deps: ManagerDeps) {
     parts.push(msg("systemEntries.wake.inFlightWarning"));
     if (clause) parts.push(msg("systemEntries.wake.shutdownRejection"));
     const log = joinLogText(parts, " ");
-    return { log, note: renderLogText(english, log) };
+    const restartParts: LogText[] = [];
+    if (ended)
+      restartParts.push(
+        backgroundEndedLine(ended, "systemEntries.wake.backgroundEndedRestart"),
+      );
+    if (clause) restartParts.push(msg("systemEntries.wake.shutdownRejection"));
+    return {
+      log,
+      note: renderLogText(english, log),
+      restartLog:
+        restartParts.length > 0 ? joinLogText(restartParts, " ") : null,
+    };
   }
 
   // A settings restart's notice, as message parts. The rejection sentence has
@@ -4653,7 +5246,7 @@ export function createAgentManager(deps: ManagerDeps) {
       if (!envChangeReaches(change, managed.info.userId)) continue;
       // The next session may run on another account; a live one moves at
       // its release.
-      managed.idleUsageKey = undefined;
+      forgetIdleAccount(managed);
       if (!managed.sessionManager.session) {
         syncUsageKey(managed);
         refreshSignIn(managed);
@@ -4667,6 +5260,104 @@ export function createAgentManager(deps: ManagerDeps) {
       // background work running: the next turn start (releaseForEnvNow).
       if (isQueueIdleState(managed.info.state)) releaseForEnv(agentId);
     }
+  }
+
+  // The move of a member's files to their own OS user
+  // (server/member-user-admin.ts, go-on). holdMember holds each agent's
+  // queue, cuts a running turn, ends each process (and its background work)
+  // and stops the member's OpenCode servers; it resolves once all have
+  // ended. New messages queue. releaseMember lets each queue flush, and the
+  // next turn resumes on the member's host.
+  const memberMoveHolds = new Map<string, Map<string, symbol>>();
+  async function holdMember(userId: string): Promise<void> {
+    const holds = memberMoveHolds.get(userId) ?? new Map<string, symbol>();
+    memberMoveHolds.set(userId, holds);
+    const ends: Promise<unknown>[] = [];
+    for (const [agentId, managed] of agents) {
+      if (managed.info.userId !== userId) continue;
+      if (!holds.has(agentId))
+        holds.set(agentId, holdQueue(managed, "member-move"));
+      ends.push(endAgentForMove(agentId, managed));
+    }
+    await Promise.all(ends);
+    const key = profileKeyForOwner(userId);
+    await stopOpenCodeServers([key, openCodeProfileKey(key, "chat")]);
+  }
+
+  async function endProcessForMove(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<void> {
+    if (
+      managed.sessionManager.pendingTurn ||
+      !isQueueIdleState(managed.info.state)
+    )
+      await abort(agentId);
+    if (!managed.sessionManager.session) return;
+    const reason = prepareRelease(managed, "env");
+    await managed.sessionManager.closeAndDrainSession(managed, { reason });
+  }
+
+  function releaseMember(userId: string): void {
+    const holds = memberMoveHolds.get(userId);
+    if (!holds) return;
+    memberMoveHolds.delete(userId);
+    for (const [agentId, hold] of holds) {
+      const managed = agents.get(agentId);
+      if (!managed) continue;
+      releaseHold(managed, hold);
+      requestFlush(agentId, "member move");
+    }
+  }
+
+  // The per-agent part of holdMember, for a host move of one agent
+  // (agent-host-move.ts): the queue held (its own map, by agent id), the
+  // turn cut, its processes, background work and terminal ended. New
+  // messages queue until releaseAgentMove.
+  const agentMoveHolds = new Map<string, symbol>();
+  async function holdAgentForMove(agentId: string): Promise<void> {
+    const managed = agents.get(agentId);
+    if (!managed) throw new Error(`no agent ${agentId}`);
+    if (!agentMoveHolds.has(agentId))
+      agentMoveHolds.set(agentId, holdQueue(managed, "member-move"));
+    await endAgentForMove(agentId, managed);
+  }
+
+  function releaseAgentMove(agentId: string): void {
+    const hold = agentMoveHolds.get(agentId);
+    if (!hold) return;
+    agentMoveHolds.delete(agentId);
+    const managed = agents.get(agentId);
+    if (!managed) return;
+    releaseHold(managed, hold);
+    requestFlush(agentId, "agent move");
+  }
+
+  // What a move ends of one agent: its turn, its processes and background
+  // work, and its terminal, a shell of the host it leaves (the panel would
+  // join it after the move).
+  async function endAgentForMove(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<void> {
+    const shell = managed.ptySidecar;
+    if (shell) {
+      closeTerminal(agentId);
+      try {
+        shell.kill();
+      } catch {}
+    }
+    await endProcessForMove(agentId, managed);
+  }
+
+  function memberAgents(userId: string): MemberMoveAgent[] {
+    return [...agents.values()]
+      .filter((managed) => managed.info.userId === userId)
+      .map((managed) => ({
+        id: managed.info.id,
+        agentType: managed.info.agentType,
+        cwd: managed.info.cwd,
+      }));
   }
 
   // Periodic sweep: demote every live agent idle past `idleMs`, or past
@@ -4954,6 +5645,8 @@ export function createAgentManager(deps: ManagerDeps) {
     info: Pick<AgentInfo, "agentType" | "userId">,
     env: { [key: string]: string | undefined } | undefined,
   ): UserSkillRoot[] {
+    if (info.userId && memberFolderHost(info.userId))
+      return memberUserSkillRoots(info.agentType, info.userId, env);
     const claudeRoot = claudeConfigDirOf(env);
     const codexRoot = codexUserHomeOf(env);
     return agentUserSkillRoots(
@@ -5023,8 +5716,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // boundary: the old transcript's fullness measurement doesn't describe
     // the blank conversation that follows.
     resetContextUsage(managed);
-    logCache.set(agentId, []);
-    emit({ type: "clear_logs", agentId });
+    resetChat(agentId, []);
     return true;
   }
 
@@ -5084,23 +5776,28 @@ export function createAgentManager(deps: ManagerDeps) {
   // clearStaleAutoResumeState for a session the auto-resume policy dropped,
   // with its log line and note. The note comes after the clear, which empties
   // the chat, and so do the messages the session had accepted.
+  // `known`: the engine itself reported the session's state, so it is not
+  // inspected again.
   function dropUnresumableSession(
     agentId: string,
     managed: ManagedAgent,
+    known?: StoredSessionState,
   ): boolean {
     const sessionId = managed.sessionManager.sessionId;
     if (!sessionId) return false;
-    let state: StoredSessionState | "unknown" = "unknown";
-    try {
-      state = getBackend(managed.info.agentType).inspectStoredSession(
-        sessionId,
-        {
-          cwd: managed.info.cwd,
-          env: buildSessionEnv(managed),
-          environmentKey: environmentSourceKeyForUserId(managed.info.userId),
-        },
-      );
-    } catch {}
+    let state: StoredSessionState | "unknown" = known ?? "unknown";
+    if (!known) {
+      try {
+        state = getBackend(managed.info.agentType).inspectStoredSession(
+          sessionId,
+          {
+            cwd: managed.info.cwd,
+            env: buildSessionEnv(managed),
+            environmentKey: environmentSourceKeyForUserId(managed.info.userId),
+          },
+        );
+      } catch {}
+    }
     const cleared = clearStaleAutoResumeState(agentId, managed);
     const resent = requeueUnsavedDelivery(agentId, managed, sessionId, false);
     noteUnresumableSession(
@@ -5111,6 +5808,101 @@ export function createAgentManager(deps: ManagerDeps) {
       resent,
     );
     return cleared;
+  }
+
+  // Put back the session's files that the office's store has and the
+  // engine lost, in the project folder of `cwd`, and touch them. A failure
+  // is logged: the caller's own check then finds the file missing.
+  async function restoreEngineSession(
+    agentId: string,
+    managed: ManagedAgent,
+    sessionId: string,
+    cwd: string,
+    env: { [key: string]: string | undefined } | undefined,
+  ): Promise<void> {
+    const backend = getBackend(managed.info.agentType);
+    const files = backend.sessionFiles?.(sessionId, { cwd, env });
+    if (!files) return;
+    const host = hostForEnv(env);
+    try {
+      await prepareOnHost(host, {
+        ...files,
+        store: sessionStoreDir(host.agentRoot(), agentId, sessionId),
+      });
+    } catch (err) {
+      console.error(
+        `[engine-sessions] agent ${agentId}: could not put back session ${sessionId}: ${errMessage(err)}`,
+      );
+    }
+  }
+
+  // The office's own link to the agent's current session
+  // (server/engine-session-store.ts), made again at each turn end, after the
+  // engine wrote the turn. Found through the env the session launched with:
+  // a sign-in switch since then does not move the session's files. One keep
+  // at a time per agent; a failure is logged once per agent, never in the
+  // chat.
+  function keepEngineSession(agentId: string, managed: ManagedAgent): void {
+    const sessionId = managed.sessionManager.sessionId;
+    const env = managed.launchedSkillEnv;
+    const backend = getBackend(managed.info.agentType);
+    if (!sessionId || !env || !backend.sessionFiles) return;
+    const files = backend.sessionFiles(sessionId, {
+      cwd: managed.info.cwd,
+      env,
+    });
+    if (!files) return;
+    const host = hostForEnv(env);
+    const input = {
+      ...files,
+      agentStore: agentStoreDir(host.agentRoot(), agentId),
+      sessionId,
+    };
+    const previous = engineSessionKeeps.get(agentId) ?? Promise.resolve();
+    const next = previous
+      .then(() => keepOnHost(host, input))
+      .then(
+        () => engineSessionKeepFailed.delete(agentId),
+        (err: unknown) => {
+          if (engineSessionKeepFailed.has(agentId)) return;
+          engineSessionKeepFailed.add(agentId);
+          console.error(
+            `[engine-sessions] agent ${agentId}: could not keep session ${sessionId}: ${errMessage(err)}`,
+          );
+        },
+      )
+      .finally(() => {
+        if (engineSessionKeeps.get(agentId) === next)
+          engineSessionKeeps.delete(agentId);
+      });
+    engineSessionKeeps.set(agentId, next);
+  }
+
+  // The engine reported at resume that it has no stored conversation for
+  // `reported`, the agent's current session: the step before the engine
+  // started already put back what the office's store had
+  // (server/engine-session-store.ts), so nothing can bring it back. The
+  // engine's verdict decides, for every agent: the sync checks trust a
+  // member's stored session without reading it, and a Claude transcript
+  // that is missing is left to the CLI.
+  function sessionGoneAtResume(
+    managed: ManagedAgent,
+    reported: string | undefined,
+  ): boolean {
+    return (
+      reported !== undefined && reported === managed.sessionManager.sessionId
+    );
+  }
+
+  // What the auto-resume policy does for a missing session, done after the
+  // engine's own error: drop the stored id (its accepted messages go back to
+  // the queue), then start a new conversation, which sends what waits. The
+  // new conversation resumes no id, so it cannot fail this way again: one
+  // retry, no loop. Proved by the member rig case "recovers a member's agent
+  // whose stored conversation is gone or empty".
+  function recoverGoneSession(agentId: string, managed: ManagedAgent): void {
+    dropUnresumableSession(agentId, managed, "missing");
+    claimAutoResume(agentId, managed, null);
   }
 
   // The auto-loaded memory scopes for one agent, in prompt order. Null when the
@@ -5172,6 +5964,21 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   // Why the agent's cwd cannot start a session.
+  // After a failed turn of an isolated member's agent: one check of its
+  // folder through the member's host (member-folder-hint.ts), whose line
+  // follows the engine's error. Once per turn, whichever failure path calls
+  // first. Nothing for any other agent: the office checks before it starts.
+  function checkMemberFolder(agentId: string, managed: ManagedAgent): void {
+    if (managed.turnFlags.folderChecked) return;
+    if (!memberFolderHost(managed.info.userId)) return;
+    managed.turnFlags.folderChecked = true;
+    const cwd = managed.info.cwd;
+    void memberFolderHint(cwd, managed.info.userId).then((line) => {
+      if (line && agents.get(agentId) === managed && managed.info.cwd === cwd)
+        addLogEntry(agentId, "system", line);
+    });
+  }
+
   function cwdInvalidText(problem: CwdProblem): LogMessage {
     const path = problem.path;
     switch (problem.kind) {
@@ -5225,7 +6032,12 @@ export function createAgentManager(deps: ManagerDeps) {
     );
     // Preflight checks so failures surface as readable errors instead of the
     // backend's opaque process-exit messages.
-    const cwdIssue = cwdProblem(managed.info.cwd);
+    // An isolated member's folder is not statted here, as the office: the
+    // engine starts there as the member, and a turn that fails gets the
+    // folder check of member-folder-hint.ts (checkMemberFolder).
+    const cwdIssue = memberFolderHost(managed.info.userId)
+      ? null
+      : cwdProblem(managed.info.cwd);
     if (cwdIssue) throw new LocalizedError(cwdInvalidText(cwdIssue));
     // Compute env once for both the backend-owned resume preflight and the
     // session options.
@@ -5284,6 +6096,7 @@ export function createAgentManager(deps: ManagerDeps) {
       manager.record?.language ?? null,
       agentMakesSchedules(managed.info),
       isolation,
+      hasMemberOsUser(managed.info.userId),
     );
     if (resumeSessionId) {
       // The SDK reports cost cumulative-per-process, so a resumed session's
@@ -5323,7 +6136,16 @@ export function createAgentManager(deps: ManagerDeps) {
       ...(skillFolder ? { skillFolder } : {}),
       ...(access !== "standard" ? { access } : {}),
     };
+    opts.officeAuth = officeAuthFor(managed, env);
     const backend = getBackend(managed.info.agentType);
+    // A resume: the backend puts back what the office's store has of the
+    // session before the engine starts (server/engine-session-store.ts).
+    if (resumeSessionId && backend.sessionFiles)
+      opts.engineSessionStore = sessionStoreDir(
+        hostForEnv(env).agentRoot(),
+        managed.info.id,
+        resumeSessionId,
+      );
     // Plan mode is session state the engine may not keep (a resumed Claude
     // session does not), so every new session is asked to start in it.
     if (backend.planMode) opts.planMode = managed.planMode;
@@ -5331,15 +6153,18 @@ export function createAgentManager(deps: ManagerDeps) {
       managed.info.agentType === "claude" ? claudeConfigRoot(env) : undefined;
     managed.launchedClaudeCloud =
       managed.info.agentType === "claude" &&
-      isClaudeCloudSelected(env ?? getAgentHost().baseEnv());
+      isClaudeCloudSelected(env ?? officeAgentHost().baseEnv());
     managed.claudeApiKeySource = undefined;
     managed.billingAccount = billingAccountFor(managed.info.agentType, env);
     managed.launchedOpenCodeKey =
       managed.info.agentType === "opencode" ? env?.OPENCODE_API_KEY : undefined;
     managed.launchedUsageKey = usageAccountKey(
       managed.info.agentType,
-      env ?? getAgentHost().baseEnv(),
+      env ?? officeAgentHost().baseEnv(),
     );
+    // The idle answers are derived again at release: a launch can record what
+    // they depend on (a Claude session's folder) with no change to their stamp.
+    forgetIdleAccount(managed);
     syncUsageKey(managed, managed.launchedUsageKey);
     refreshSignIn(managed);
     // The boundary callback is bound to the session it is created with, so a
@@ -5393,8 +6218,6 @@ export function createAgentManager(deps: ManagerDeps) {
     // surface analogously). Keeping the policies symmetric across backends means
     // a user can put an agent at a desk before configuring its backend, and the
     // welcome-agent seed gets one Claude and one Codex desk on every fresh install.
-    const resolvedCwd = resolveCwd(cwd);
-
     // Server-side validation. Anything outside the backend's allowlist falls
     // back to a safe default; the wire shapes are permissive (union types over
     // all backend modes), so a stale UI or hand-crafted client can't pin us to an
@@ -5407,6 +6230,14 @@ export function createAgentManager(deps: ManagerDeps) {
     // if the caller hasn't been migrated.
     const ownerId =
       userId ?? (username ? (getUserByName(username)?.id ?? null) : null);
+    // The new agent's manager's folder (agent-folder.ts): a member's `~` is
+    // their home. Throws for such a path of a member whose OS user is not
+    // ready. A member's folder is checked through their host here, before
+    // the checks and the join below, which have no await between them.
+    const resolvedCwd = resolveAgentCwd(cwd, ownerId);
+    const memberCwdProblem = memberFolderHost(ownerId)
+      ? await agentCwdProblem(resolvedCwd, ownerId)
+      : undefined;
     const limited = limitedClaudeFamiliesForUserId(ownerId);
     const {
       permissionMode: validatedPermissionMode,
@@ -5466,11 +6297,14 @@ export function createAgentManager(deps: ManagerDeps) {
     // The lazy spawn's cwd check (below): a good cwd starts the agent
     // released as a blank conversation.
     let cwdError: string | null = null;
-    try {
-      validateCwd(resolvedCwd);
-    } catch (err) {
-      cwdError = errMessage(err);
-    }
+    if (memberCwdProblem !== undefined)
+      cwdError = memberCwdProblem && cwdProblemSentence(memberCwdProblem);
+    else
+      try {
+        validateCwd(resolvedCwd);
+      } catch (err) {
+        cwdError = errMessage(err);
+      }
     const sessionManager = new SessionManager<ManagedAgent>(
       id,
       sessionManagerDeps,
@@ -5483,26 +6317,31 @@ export function createAgentManager(deps: ManagerDeps) {
       info,
       sessionManager,
       slashCommands: autocompleteCommands(info.agentType),
-      skills: deduplicateSkills([
-        ...discoverUserSkills(initialSkillRoots),
-        ...discoverProjectSkills(resolvedCwd, info.agentType),
-        // Only Claude loads plugin skills.
-        ...(info.agentType === "claude"
-          ? discoverPluginSkills(
-              claudeConfigDirOf(buildEnvForUserId(info.userId)),
-              resolvedCwd,
-            )
-          : []),
-        ...discoverBundledSkills(),
-        // Account-synced skills are Claude's too.
-        ...(info.agentType === "claude"
-          ? discoverSyncedSkills(
-              claudeConfigDirOf(buildEnvForUserId(info.userId)),
-              null,
-              new Set(),
-            )
-          : []),
-      ]),
+      // An isolated member's agent: the bundled skills until their runner
+      // lists the rest (refreshMemberSkills below); the office reads none of
+      // their files.
+      skills: memberFolderHost(info.userId)
+        ? discoverBundledSkills()
+        : deduplicateSkills([
+            ...discoverUserSkills(initialSkillRoots),
+            ...projectSkillsFor(info),
+            // Only Claude loads plugin skills.
+            ...(info.agentType === "claude"
+              ? discoverPluginSkills(
+                  claudeConfigDirOf(buildEnvForUserId(info.userId)),
+                  resolvedCwd,
+                )
+              : []),
+            ...discoverBundledSkills(),
+            // Account-synced skills are Claude's too.
+            ...(info.agentType === "claude"
+              ? discoverSyncedSkills(
+                  claudeConfigDirOf(buildEnvForUserId(info.userId)),
+                  null,
+                  new Set(),
+                )
+              : []),
+          ]),
       sdkReportedCommands: [],
       reportedPlugins: null,
       reportedSkills: null,
@@ -5528,10 +6367,13 @@ export function createAgentManager(deps: ManagerDeps) {
       stopNotice: null,
       settingsNotice: null,
       autoHandoffPhase: null,
-      autoHandoffSpent: false,
+      autoHandoffPaused: false,
+      autoHandoffFailures: 0,
+      autoHandoffWait: 0,
       autoHandoffCapture: null,
       autoHandoffOpened: false,
       autoHandoffNotice: null,
+      settingHandoffSource: null,
       turnFlags: freshTurnFlags(),
       limitResumeAt: null,
       officeFallback: false,
@@ -5552,6 +6394,7 @@ export function createAgentManager(deps: ManagerDeps) {
       lastWrittenEntryId: null,
       messageQueue: [],
       autoResumeInProgress: false,
+      failedTurnRecoveryUsed: false,
       flush: newFlushState(),
       freeModelResend: null,
       freeModelRetryTurn: false,
@@ -5563,6 +6406,7 @@ export function createAgentManager(deps: ManagerDeps) {
       savedBackgroundTasks: null,
     };
     agents.set(id, managed);
+    refreshMemberSkills(id);
     // Mint the agent's bearer token before the first createSession (deferred to
     // the first message now) reads it via buildSessionEnv. Revoked in kill()
     // when the agent leaves the map.
@@ -5628,92 +6472,102 @@ export function createAgentManager(deps: ManagerDeps) {
   // (emit, addLogEntry, replaceSession, …), so we instantiate via a deps object.
   // The factory call also runs a startup assertion that every supported command
   // in commands.ts has a matching handler.
-  const { handleSlashCommand } = createCommandHandling({
-    agents,
-    getRooms: () => officeState.rooms,
-    globalRoomIndexOf,
-    roomById,
-    canAccessRoom: deps.canAccess ?? (() => false),
-    isLobbyRoom: deps.isLobbyRoom ?? (() => false),
-    getOfficeConfig: () => officeState.office,
-    logCache,
-    emit,
-    addLogEntry,
-    emitEphemeralLog,
-    updateState,
-    updateAgent: (agentId, changes) =>
-      officeState.updateAgent(agentId, changes),
-    beginTurn,
-    openChoiceInteraction,
-    emitLoginInstructionsFor: (agentId, managed, username) => {
-      void agentLoginInstructions(managed).then((instructions) => {
-        if (managed && agents.get(agentId) !== managed) return;
-        if (instructions.kind === "already_authed") {
-          void emitAlreadySignedInAffordance(
+  const { handleSlashCommand, runCommand: runCommandOn } =
+    createCommandHandling({
+      agents,
+      getRooms: () => officeState.rooms,
+      globalRoomIndexOf,
+      roomById,
+      canAccessRoom: deps.canAccess ?? (() => false),
+      isLobbyRoom: deps.isLobbyRoom ?? (() => false),
+      getOfficeConfig: () => officeState.office,
+      logCache,
+      emit,
+      addLogEntry,
+      emitEphemeralLog,
+      updateState,
+      updateAgent: (agentId, changes) =>
+        officeState.updateAgent(agentId, changes),
+      beginTurn,
+      openChoiceInteraction,
+      emitLoginInstructionsFor: (agentId, managed, username) => {
+        void agentLoginInstructions(managed).then((instructions) => {
+          if (managed && agents.get(agentId) !== managed) return;
+          if (instructions.kind === "already_authed") {
+            void emitAlreadySignedInAffordance(
+              agentId,
+              managed,
+              instructions,
+              username,
+            );
+            return;
+          }
+          void emitLoginInstructions(
             agentId,
-            managed,
             instructions,
             username,
+            "login_command",
           );
-          return;
-        }
-        void emitLoginInstructions(
+        });
+      },
+      emitLogoutAffordanceFor: emitLogoutAffordance,
+      newConversation: (agentId) => newConversation(agentId),
+      requestHandoff,
+      persistAll,
+      requeueSwappedSend,
+      alignAccount,
+      modelUnset,
+      fillUnsetModel,
+      senderMeta,
+      commandItemText: (agentId, sender, rawText, sdkText) =>
+        queuedItemText(
+          { id: "", sender, text: rawText, sdkText, queuedAt: 0 },
           agentId,
-          instructions,
+        ),
+      wakeDormantSession: (agentId, managed, rawText, username, device, meta) =>
+        wakeSessionForSend(agentId, managed, {
+          ...(meta ? { meta } : {}),
+          // echoEarly:false - executeSkill echoes the user's command AFTER the
+          // wake, so the helper must not echo on success (it only re-adds in the
+          // rare clearedStale path, and echoes once on the error path before
+          // executeSkill bails).
+          echoEarly: false,
+          text: rawText,
           username,
-          "login_command",
-        );
-      });
-    },
-    emitLogoutAffordanceFor: emitLogoutAffordance,
-    newConversation: (agentId, opts) =>
-      newConversation(agentId, undefined, undefined, opts),
-    requestHandoff,
-    persistAll,
-    requeueSwappedSend,
-    alignAccount,
-    wakeDormantSession: (agentId, managed, rawText, username, device) =>
-      wakeSessionForSend(agentId, managed, {
-        // echoEarly:false - executeSkill echoes the user's command AFTER the
-        // wake, so the helper must not echo on success (it only re-adds in the
-        // rare clearedStale path, and echoes once on the error path before
-        // executeSkill bails).
-        echoEarly: false,
-        text: rawText,
-        username,
-        device,
-      }),
-    turnFailure: ownedTurnFailure,
-    enqueueMessage,
-    // Same measurement, same roots, same 30s memo as GET /api/storage/usage:
-    // isomux-office passes the route's storage roots here.
-    getStorageUsage: () =>
-      measureStorageCached(
-        deps.storageRoots?.() ?? {
-          stateRoot: STATE_ROOT,
-          backupDir: null,
-          snapshotDir: null,
-        },
-      ),
-    userSkillRootsFor,
-    claudeConfigDirFor,
-    limitedClaudeFamiliesFor: (managed) =>
-      limitedClaudeFamiliesForUserId(managed.info.userId),
-    planModeAvailable: (managed) =>
-      getBackend(managed.info.agentType).planMode === true,
-    setPlanMode,
-    setTopic,
-    regenerateTopic: resetTopic,
-    refreshSkillMenu,
-    reloadEnginePlugins: async (managed) => {
-      const backend = getBackend(managed.info.agentType);
-      if (!backend.reloadPlugins)
-        throw new Error("This engine has no plugin reload.");
-      return backend.reloadPlugins({
-        environmentKey: environmentSourceKeyForUserId(managed.info.userId),
-      });
-    },
-  });
+          device,
+        }),
+      turnFailure: ownedTurnFailure,
+      enqueueMessage,
+      // Same measurement, same roots, same 30s memo as GET /api/storage/usage:
+      // isomux-office passes the route's storage roots here.
+      getStorageUsage: () =>
+        measureStorageCached(
+          deps.storageRoots?.() ?? {
+            stateRoot: STATE_ROOT,
+            backupDir: null,
+            snapshotDir: null,
+          },
+        ),
+      userSkillRootsFor,
+      claudeConfigDirFor,
+      limitedClaudeFamiliesFor: (managed) =>
+        limitedClaudeFamiliesForUserId(managed.info.userId),
+      planModeAvailable: (managed) =>
+        getBackend(managed.info.agentType).planMode === true,
+      setPlanMode,
+      setTopic,
+      regenerateTopic: resetTopic,
+      refreshSkillMenu,
+      memberUserSkillInput,
+      reloadEnginePlugins: async (managed) => {
+        const backend = getBackend(managed.info.agentType);
+        if (!backend.reloadPlugins)
+          throw new Error("This engine has no plugin reload.");
+        return backend.reloadPlugins({
+          environmentKey: environmentSourceKeyForUserId(managed.info.userId),
+        });
+      },
+    });
 
   // === Message queue ===
   //
@@ -5792,11 +6646,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // should go to the fresh session does not go to the old one.
       {
         const inFlight = managed.contextSampleInFlight;
-        if (
-          inFlight &&
-          autoHandoffPossible(managed) &&
-          !managed.autoHandoffPhase
-        )
+        if (inFlight && autoHandoffCanArm(managed) && !managed.autoHandoffPhase)
           await Promise.race([
             inFlight,
             new Promise<void>((res) => setTimeout(res, sampleWaitMs)),
@@ -5820,6 +6670,11 @@ export function createAgentManager(deps: ManagerDeps) {
       // takes the session. A failed move keeps the conversation on the
       // member's own sign-in: the continue meant for the office sign-in is
       // dropped, and the agent waits for the member's reset instead.
+      // An OpenCode agent with no model gets the default before the wake.
+      if (!managed.sessionManager.session && modelUnset(managed)) {
+        if (!(await fillUnsetModel(agentId, managed))) return;
+        if (!flushStillWanted(agentId, managed)) return;
+      }
       const accountCheck = alignAccount(agentId, managed);
       if (accountCheck && (await accountCheck) === "failed") {
         const continues = new Set(
@@ -5860,10 +6715,18 @@ export function createAgentManager(deps: ManagerDeps) {
               ? createSession(managed, sessionId)
               : createSession(managed),
           );
+          // The restart wake's own line follows in this flush: the member
+          // reads that one line for the restart (task 51c187f4).
+          const restartWake =
+            wasDormant &&
+            dormantReason === "boot" &&
+            managed.messageQueue.some((m) => m.restartWake);
           // If the prior session died owing a response, mark the gap. Parity
           // with the SDK's lazy synthetic placeholder injected at this moment.
+          // Only a resumed session has a gap: with no session id the chat
+          // tail is a pre-session line, and its message is sent again.
           const tail = (logCache.get(agentId) ?? []).at(-1);
-          if (needsInterruptionMarker(tail)) {
+          if (sessionId && !restartWake && needsInterruptionMarker(tail)) {
             addLogEntry(
               agentId,
               "system",
@@ -5876,7 +6739,7 @@ export function createAgentManager(deps: ManagerDeps) {
           // logged nothing - so a "Started a fresh session…" note here would be
           // a NEW regression. Every other wake keeps its existing wording.
           if (sessionId) {
-            let wakeText: LogText = msg(
+            let wakeText: LogText | null = msg(
               "systemEntries.wake.resumedBeforeFlush",
             );
             if (wasDormant) {
@@ -5888,9 +6751,9 @@ export function createAgentManager(deps: ManagerDeps) {
                 sessionId,
               );
               managed.wakeNotice = wake.note;
-              wakeText = wake.log;
+              wakeText = restartWake ? (wake.restartLog ?? null) : wake.log;
             }
-            addLogEntry(agentId, "system", wakeText);
+            if (wakeText) addLogEntry(agentId, "system", wakeText);
           } else if (!(wasDormant && dormantReason === "fresh") && !dropped) {
             addLogEntry(
               agentId,
@@ -6246,6 +7109,10 @@ export function createAgentManager(deps: ManagerDeps) {
     // A conversation change holds the queue and ends the running turn itself;
     // its release delivers the queue to the next session.
     if (queueHeld(managed)) return { ok: true };
+    // A handoff's brief turn (or its reset) runs: the queue goes to the fresh
+    // session after the brief, and an abort would only cancel the handoff. No
+    // interrupt cause is stamped: nothing is interrupted.
+    if (managed.autoHandoffPhase?.briefStarted) return { ok: true };
     if (inMultiStepFlow(managed)) {
       return {
         ok: false,
@@ -6556,9 +7423,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // answer waits behind the prompt instead.
     if (
       (opts.refusePromptAnswer || (!ask && isRepliesOnlyDevice(device))) &&
-      (inMultiStepFlow(managed) ||
-        managed.pendingInteraction ||
-        managed.queuedPermissions.length > 0)
+      awaitsMemberAnswer(managed)
     ) {
       refuse({
         ok: false,
@@ -6615,10 +7480,13 @@ export function createAgentManager(deps: ManagerDeps) {
     // queue for the fresh session. So does a swap that switches the
     // conversation (a /resume pick, an edit): the message is delivered on the
     // conversation it installs, after its chat replay.
+    // So does a message to a process that died before its engine saved what
+    // it accepted: those messages go first (resendWaits).
     const busy =
       turnRunning ||
       managed.autoHandoffPhase !== null ||
-      managed.sessionManager.swapSwitches;
+      managed.sessionManager.swapSwitches ||
+      resendWaits(managed);
     // An ask reply also waits behind a pending prompt: the flush that
     // follows the prompt delivers it, so it is never read as the answer.
     const queueIt = ask
@@ -6653,8 +7521,9 @@ export function createAgentManager(deps: ManagerDeps) {
         // multi-step flow, not a slash command) apply for free - everywhere
         // else a sendNow message takes the plain path. Fire-and-forget like
         // the endpoint's own wiring (sendNow handles its own state).
-        // Not when only an armed handoff made the agent busy: the enqueue
-        // above may have started the brief turn, and this would abort it.
+        // Only when a turn was running before the enqueue. sendNow also waits
+        // while a handoff's brief turn runs, including one the enqueue above
+        // started.
         void sendNow(agentId, "member_send_now");
       }
       if (result.ok) accept();
@@ -6668,8 +7537,9 @@ export function createAgentManager(deps: ManagerDeps) {
 
     // If the prior session ended owing a response, write the gap breadcrumb
     // before any new entries land. Parity with the SDK's lazy synthetic
-    // placeholder injected into its own transcript at this moment.
-    if (!managed.sessionManager.session) {
+    // placeholder injected into its own transcript at this moment. With no
+    // session id there is no session to have a gap (the pre-session lines).
+    if (!managed.sessionManager.session && managed.sessionManager.sessionId) {
       const tail = (logCache.get(agentId) ?? []).at(-1);
       if (needsInterruptionMarker(tail)) {
         addLogEntry(
@@ -6749,6 +7619,21 @@ export function createAgentManager(deps: ManagerDeps) {
         "canceled",
         msg("systemEntries.permissionOutcome.priorSessionStopped"),
       );
+    }
+    // An OpenCode agent with no model gets the default before the wake
+    // below. With none, the message is kept in the chat beside the error line,
+    // as a failed wake keeps it.
+    if (
+      !managed.sessionManager.session &&
+      !claimedChoice &&
+      !isSlash &&
+      modelUnset(managed) &&
+      !(await fillUnsetModel(agentId, managed))
+    ) {
+      if (!echoEarly)
+        addLogEntry(agentId, "user_message", text, userMeta, attachments);
+      accept();
+      return;
     }
     // A swap that started after the busy check above holds the slot: wait
     // for it, so the check below sees what it installed. No await between
@@ -7017,14 +7902,7 @@ export function createAgentManager(deps: ManagerDeps) {
             setTopicState(agentId, null);
             // Clear and replay resumed session's logs (walks fork ancestry)
             const history = loadLogWithAncestors(agentId, picked.sessionId);
-            logCache.set(agentId, []);
-            emit({ type: "clear_logs", agentId });
-            if (history.length > 0) {
-              logCache.set(agentId, [...history]);
-              for (const entry of history) {
-                emit({ type: "log_entry", entry });
-              }
-            }
+            resetChat(agentId, [...history]);
             // Restore topic - officeState.updateAgent fires persistAll via onChange,
             // capturing the new sessionId set above.
             for (const event of officeState.updateAgent(agentId, {
@@ -7159,6 +8037,7 @@ export function createAgentManager(deps: ManagerDeps) {
           // invalidate the measurement (the conversation itself continues -
           // no gen bump). Repopulates at the end of the next completed turn.
           invalidateContextMeasurement(managed);
+          repickSubscriptionWindow(managed);
           addLogEntry(
             agentId,
             "system",
@@ -7347,6 +8226,18 @@ export function createAgentManager(deps: ManagerDeps) {
       const accountCheck = alignAccount(agentId, managed);
       if (accountCheck) await accountCheck;
     }
+    // As above: the model before the wake.
+    if (
+      !managed.sessionManager.session &&
+      managed.info.dormant &&
+      modelUnset(managed) &&
+      !(await fillUnsetModel(agentId, managed))
+    ) {
+      if (!echoEarly)
+        addLogEntry(agentId, "user_message", text, userMeta, attachments);
+      accept();
+      return;
+    }
     // As above: a swap holds the slot until its caller's steps are done.
     while (managed.sessionManager.swapping)
       await managed.sessionManager.swapSettled();
@@ -7400,7 +8291,8 @@ export function createAgentManager(deps: ManagerDeps) {
     const prefix = nativeCommand
       ? ""
       : `${formatPrefix({ username, device })}${ask ? askReplyNote(ask, managed.sessionManager.sessionId) : ""}`;
-    const body = asData ? defuseSenderLabels(text) : text;
+    // A replies-only token's text is data: no label lines, no file mentions.
+    const body = asData ? defuseFileMentions(defuseSenderLabels(text)) : text;
     const prefixedText = prefix ? `${prefix}${body}` : body;
     try {
       await runAgentTurn({
@@ -7444,8 +8336,43 @@ export function createAgentManager(deps: ManagerDeps) {
         username,
         label: "send",
         frame: (raw) => msg("systemEntries.genericError", { error: raw }),
+        // The drop cleared the chat, so the message is shown again.
+        requeue: () => {
+          const result = enqueueMessage(agentId, {
+            sender: { kind: "user", username, device },
+            text,
+            ...(nativeCommand ? { native: true } : {}),
+            ...(ask ? { ask } : {}),
+            attachments,
+            resend: { echoed: false },
+          });
+          if (!result.ok)
+            addLogEntry(
+              agentId,
+              "system",
+              msg("systemEntries.queueFailed", { error: result.error }),
+            );
+        },
       });
     }
+  }
+
+  // POST /api/agents/:id/command: run a skill or an engine command on the
+  // agent for `sender` (command-handlers runCommand).
+  async function runCommand(
+    agentId: string,
+    text: string,
+    sender: CommandSender,
+  ): Promise<RunCommandResult> {
+    const managed = agents.get(agentId);
+    if (!managed)
+      return {
+        ok: false,
+        status: 404,
+        code: "agent_not_found",
+        message: "No such agent.",
+      };
+    return runCommandOn(agentId, managed, text, sender);
   }
 
   function respondToChoiceInteraction(
@@ -7667,11 +8594,8 @@ export function createAgentManager(deps: ManagerDeps) {
       managed.sessionManager.turnCancelToken;
     // A member's /handoff that waits for this turn does not happen: the
     // member wants attention. Before any await, so the stopped turn's end
-    // does not start the brief.
-    if (handoffWaiting(managed)) {
-      managed.autoHandoffPhase = null;
-      addLogEntry(agentId, "system", msg("systemEntries.handoff.canceled"));
-    }
+    // does not start the brief. A setting handoff that waits fails instead.
+    cancelWaitingHandoff(agentId, managed);
     // If no turn is in flight, the SDK stream may have died (e.g. subprocess
     // exited) OR runAgentTurn may be assembling built-in notices. Either way reset
     // state so Stop is never a no-op.
@@ -8010,7 +8934,6 @@ export function createAgentManager(deps: ManagerDeps) {
           ...spawnTreeFields(managed.info),
           ...(managed.info.autoHandoff === false ? { autoHandoff: false } : {}),
           ...persistedAutoHandoffTokens(managed.info.autoHandoffTokens),
-          ...(managed.info.limitResume === false ? { limitResume: false } : {}),
         };
         saveAgentHistory(history);
       }
@@ -8031,6 +8954,7 @@ export function createAgentManager(deps: ManagerDeps) {
     const oldConsumer = managed.sessionManager.kill(managed);
     // Remove from the map so the consumer's outer `agents.has(agentId)` guard exits.
     agents.delete(agentId);
+    forgetMemberProjectSkills(agentId);
     forgetHeardFrom(agentId);
     dropLimitResume(agentId, managed);
     dropSettledChoiceInteractions(agentId);
@@ -8047,9 +8971,6 @@ export function createAgentManager(deps: ManagerDeps) {
     // revive.
     removeQueueRecord(agentId);
     forgetTurnRecord(agentId);
-    // Drop any pending live fixed-cwd-change marker so a kill during the
-    // sub-second replace window doesn't leave a dangling entry for a dead agent.
-    pendingFixedCwdReset.delete(agentId);
     if (oldConsumer) {
       // Bounded like closeAndDrainSession: a wedged stream must not park the
       // kill() caller forever (the same lost-wakeup hazard).
@@ -8191,15 +9112,33 @@ export function createAgentManager(deps: ManagerDeps) {
 
     // 6. Resolve cwd; fall back to home if the saved path is gone or
     // missing entirely (legacy entries).
-    let resolvedCwd: string = entry.cwd ?? homedir();
+    // The revived agent's manager's folder (agent-folder.ts): a member's
+    // home is theirs, and their folder is checked through their host. A
+    // member whose OS user is not ready has no home to fall back to.
+    let home: string;
     try {
-      validateCwd(resolvedCwd);
-    } catch {
-      console.warn(
-        `[revive] cwd "${resolvedCwd}" for ${entry.name} is invalid; falling back to ~`,
-      );
-      resolvedCwd = homedir();
+      home = agentHome(entry.userId);
+    } catch (err) {
+      return { ok: false, error: errMessage(err) };
     }
+    const isolated = memberFolderHost(entry.userId) !== null;
+    let resolvedCwd: string = entry.cwd ?? home;
+    if (isolated) {
+      if (await agentCwdProblem(resolvedCwd, entry.userId)) {
+        console.warn(
+          `[revive] cwd "${resolvedCwd}" for ${entry.name} is invalid; falling back to ~`,
+        );
+        resolvedCwd = home;
+      }
+    } else
+      try {
+        validateCwd(resolvedCwd);
+      } catch {
+        console.warn(
+          `[revive] cwd "${resolvedCwd}" for ${entry.name} is invalid; falling back to ~`,
+        );
+        resolvedCwd = homedir();
+      }
 
     // 7. Pick a resume session. Prefer the kill-time lastSessionId; for
     // legacy entries (no stamp), use the most recent .jsonl on disk so the
@@ -8219,11 +9158,15 @@ export function createAgentManager(deps: ManagerDeps) {
     if (resumeFromSession) {
       const sessionCwd = getSessionCwd(agentId, resumeFromSession);
       if (sessionCwd) {
-        try {
-          resolvedCwd = validateCwd(sessionCwd);
-        } catch {
-          // Stored session cwd unavailable - keep the step-6 fallback.
-        }
+        if (isolated) {
+          if (!(await agentCwdProblem(sessionCwd, entry.userId)))
+            resolvedCwd = resolveAgentCwd(sessionCwd, entry.userId);
+        } else
+          try {
+            resolvedCwd = validateCwd(sessionCwd);
+          } catch {
+            // Stored session cwd unavailable - keep the step-6 fallback.
+          }
       }
     }
 
@@ -8253,7 +9196,6 @@ export function createAgentManager(deps: ManagerDeps) {
       ...spawnTreeFields(entry),
       ...(entry.autoHandoff === false ? { autoHandoff: false } : {}),
       ...persistedAutoHandoffTokens(entry.autoHandoffTokens),
-      ...(entry.limitResume === false ? { limitResume: false } : {}),
     };
 
     // An agent its manager's agent ceiling would hold below what its engine
@@ -8305,6 +9247,7 @@ export function createAgentManager(deps: ManagerDeps) {
       // Manual rollback avoids re-stamping killedAt - the chip retains
       // its original kill-time order.
       agents.delete(agentId);
+      forgetMemberProjectSkills(agentId);
       dropSettledChoiceInteractions(agentId);
       // Revive failed and we're removing the just-installed agent; revoke the
       // token minted in restoreOrReviveAgent so a non-live agent has none.
@@ -8352,13 +9295,16 @@ export function createAgentManager(deps: ManagerDeps) {
     // reset the server's brief turn ran: an automatic one gives the fresh
     // conversation its notice, its member line and the loop guard; a member's
     // /handoff (`manual`) gets the handoff line only.
-    // `typed` marks the typed /clear: no "New conversation started." line.
-    // `notice` replaces that line (a manager transfer says who changed what).
+    // The fresh chat stays empty, as the empty-chat line with the resume
+    // link needs, unless a line carries information: a handoff's line, or
+    // `notice` (a manager transfer says who changed what).
+    // `setting` arms a setting handoff (auto-handoff-design.md section 8):
+    // the change's brief turn runs in the conversation this reset opens.
     opts?: {
       handoff?: boolean;
       autoHandoff?: AutoHandoffPhase;
-      typed?: boolean;
       notice?: LogText;
+      setting?: Omit<SettingHandoffRequest, "previousSessionId" | "cutTurn">;
     },
   ) {
     const managed = agents.get(agentId);
@@ -8371,7 +9317,24 @@ export function createAgentManager(deps: ManagerDeps) {
         await managed.sessionManager.swapSettled();
       if (agents.get(agentId) !== managed) return;
     }
+    // Whether the change cuts a running turn of the conversation it ends (a
+    // permission prompt waits inside one). A member's picker between turns
+    // is no turn. The busy test of requestHandoff.
+    const state = managed.info.state;
+    const turnCut =
+      state === "thinking" ||
+      state === "tool_executing" ||
+      managed.sessionManager.pendingTurn !== null;
     cancelChoiceInteraction(agentId);
+    // A permission prompt of the session this reset closes has nothing left
+    // to answer, and while it waits nothing flushes: the next conversation
+    // would wait for a member's message. The outcome goes in the old chat.
+    cancelPermissionRequests(
+      agentId,
+      managed,
+      "canceled",
+      msg("systemEntries.permissionOutcome.sessionChanged"),
+    );
     managed.pendingResumeSessions = [];
     // The queue goes to the fresh session (task df2c820b). It is held aside,
     // in memory only (disk keeps it), until the old session is closed below:
@@ -8383,6 +9346,18 @@ export function createAgentManager(deps: ManagerDeps) {
     // may start another brief turn in the old session.
     if (opts?.autoHandoff && managed.autoHandoffPhase === opts.autoHandoff)
       managed.autoHandoffPhase = null;
+    // The conversation a setting handoff reads: the one this reset ends, or,
+    // when that one was opened by a setting change and ran only its brief
+    // turn, the one that change read. Taken before the reset clears both.
+    const currentSessionId = managed.sessionManager.sessionId;
+    const settingSource: { sessionId: string; cutTurn: boolean } | null =
+      !opts?.setting
+        ? null
+        : (managed.settingHandoffSource ??
+          (currentSessionId
+            ? { sessionId: currentSessionId, cutTurn: turnCut }
+            : null));
+    let settingArmed = false;
     let drained: Promise<void>;
     try {
       persistCurrentSessionTopic(agentId, managed);
@@ -8463,29 +9438,30 @@ export function createAgentManager(deps: ManagerDeps) {
       resetContextUsage(managed);
       // Set after the reset, which clears them; before the drain, because the
       // held queue's flush may start during it.
-      if (opts?.autoHandoff && !opts.autoHandoff.manual) {
+      if (opts?.autoHandoff?.kind === "auto") {
         managed.autoHandoffOpened = true;
         managed.autoHandoffNotice = AUTO_HANDOFF_FRESH_NOTICE;
       }
+      if (opts?.autoHandoff?.kind === "setting")
+        managed.autoHandoffNotice = settingHandoffFreshNotice(
+          opts.autoHandoff.setting,
+        );
+
       // Match /clear's behavior: wipe the chat. Without this, the timeline
       // continues across session boundaries and editing an old entry hits the
       // cross-session dead-end.
-      logCache.set(agentId, []);
-      emit({ type: "clear_logs", agentId });
+      resetChat(agentId, []);
       // officeState.resetTopic clears topic and fires persistAll via
       // onChange (capturing the null sessionId set above).
       for (const event of officeState.resetTopic(agentId)) emit(event);
       updateState(agentId, "idle");
-      if (!opts?.typed)
-        addLogEntry(
-          agentId,
-          "system",
-          opts?.autoHandoff && !opts.autoHandoff.manual
-            ? autoHandoffLine(opts.autoHandoff, "done")
-            : opts?.handoff
-              ? msg("systemEntries.handedOff")
-              : (opts?.notice ?? msg("systemEntries.newConversation")),
-        );
+      const freshLine =
+        opts?.autoHandoff?.kind === "auto"
+          ? autoHandoffLine(opts.autoHandoff, "done")
+          : opts?.handoff
+            ? msg("systemEntries.handedOff")
+            : opts?.notice;
+      if (freshLine) addLogEntry(agentId, "system", freshLine);
       if (!opts?.handoff) addQueueCarriedLine(agentId, managed, carried);
       // The menu leaves the old process's plugin list now; the next process
       // reports its own at init.
@@ -8500,6 +9476,34 @@ export function createAgentManager(deps: ManagerDeps) {
         reason: "fresh",
         swapReason: "carry",
       });
+      // A setting change hands off (auto-handoff-design.md section 8): the
+      // brief turn runs in the conversation this reset opens, on the new
+      // settings. Armed after resetContextUsage, which clears the phase, and
+      // after the close started: armed before it, the idle transition above
+      // would start the brief turn in the session being closed. Armed before
+      // the drain, so the held queue's flush starts the brief turn instead of
+      // sending to the new conversation. An empty previous conversation has
+      // nothing to carry, and an engine switch that did not happen is no
+      // engine change.
+      if (
+        opts?.setting &&
+        settingSource &&
+        managed.info.capabilities.autoHandoff &&
+        (opts.setting.change.kind !== "engine" ||
+          managed.info.agentType === opts.setting.change.to)
+      ) {
+        managed.settingHandoffSource = settingSource;
+        managed.autoHandoffPhase = {
+          briefStarted: false,
+          kind: "setting",
+          setting: {
+            ...opts.setting,
+            previousSessionId: settingSource.sessionId,
+            cutTurn: settingSource.cutTurn,
+          },
+        };
+        settingArmed = true;
+      }
     } finally {
       // Back at the head even if the reset threw, so that no later persist
       // writes the queue without these items.
@@ -8510,6 +9514,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // boundary claim of the closed session is stale, so its items are sent
     // again (at-least-once).
     if (heldQueue.length > 0) requestFlush(agentId, "carried queue");
+    else if (settingArmed) requestFlush(agentId, "setting handoff");
     await drained;
   }
 
@@ -8595,12 +9600,18 @@ export function createAgentManager(deps: ManagerDeps) {
       username?: string;
       device?: string;
       ask?: AskRef;
+      // Who sent it, when not the member named above (an agent's command).
+      sender?: QueuedMessage["sender"];
     },
   ): boolean {
     if (!(err instanceof SwappedBeforeSendError)) return false;
     if (!agents.has(agentId)) return true;
     const result = enqueueMessage(agentId, {
-      sender: { kind: "user", username: send.username, device: send.device },
+      sender: send.sender ?? {
+        kind: "user",
+        username: send.username,
+        device: send.device,
+      },
       text: send.text,
       ...(send.sdkText ? { sdkText: send.sdkText } : {}),
       ...(send.native ? { native: true } : {}),
@@ -8734,7 +9745,12 @@ export function createAgentManager(deps: ManagerDeps) {
       return { prevCwd, switched: false, storedCwdInvalid: false };
     let resolvedStored: string;
     try {
-      resolvedStored = validateCwd(storedCwd);
+      // An isolated member's stored folder is absolute and is not statted
+      // here, as the office: a turn that fails there gets the folder check
+      // of member-folder-hint.ts (checkMemberFolder).
+      resolvedStored = memberFolderHost(managed.info.userId)
+        ? resolveAgentCwd(storedCwd, managed.info.userId)
+        : validateCwd(storedCwd);
     } catch (err) {
       // Stored cwd is gone/invalid - resume in the current mirror cwd instead of
       // failing, and tell the user. createSession's own preflight still validates
@@ -8854,6 +9870,9 @@ export function createAgentManager(deps: ManagerDeps) {
       capabilities: getBackend(stored.agentType).capabilities,
     }))
       emit(event);
+    // A same-engine resume can change the model, and the headline usage
+    // window with it.
+    repickSubscriptionWindow(managed);
     return { prevConfig, switched: true };
   }
 
@@ -8881,6 +9900,7 @@ export function createAgentManager(deps: ManagerDeps) {
       capabilities: getBackend(prevConfig.agentType).capabilities,
     }))
       emit(event);
+    if (managed) repickSubscriptionWindow(managed);
   }
 
   // An explicit resume of a session its backend no longer stores here: the
@@ -9030,14 +10050,7 @@ export function createAgentManager(deps: ManagerDeps) {
 
         // Clear and replay resumed session's logs (walks fork ancestry for branched sessions)
         const history = loadLogWithAncestors(agentId, sessionId);
-        logCache.set(agentId, []);
-        emit({ type: "clear_logs", agentId });
-        if (history.length > 0) {
-          logCache.set(agentId, [...history]);
-          for (const entry of history) {
-            emit({ type: "log_entry", entry });
-          }
-        }
+        resetChat(agentId, [...history]);
 
         // Restore the session's topic from sessions.json.
         const sessions = listAgentSessions(agentId);
@@ -9179,7 +10192,9 @@ export function createAgentManager(deps: ManagerDeps) {
     // SAME conversation - so an already-delivered notice must stay delivered.
     // Only the FLAG is stashed; resetContextUsage re-arms the slot from it.
     const oldMemoryNoticeFired = managed.memoryNoticeFired;
-    const oldAutoHandoffSpent = managed.autoHandoffSpent;
+    const oldAutoHandoffPaused = managed.autoHandoffPaused;
+    const oldAutoHandoffFailures = managed.autoHandoffFailures;
+    const oldAutoHandoffWait = managed.autoHandoffWait;
 
     // Find target up front so the ephemeral short-circuit and the not-found
     // error can return before the fork pipeline runs.
@@ -9221,12 +10236,7 @@ export function createAgentManager(deps: ManagerDeps) {
         failEdit(msg("systemEntries.editForbidden"));
         return;
       }
-      const trimmed = oldLogCache.slice(0, targetPos);
-      logCache.set(agentId, trimmed);
-      emit({ type: "clear_logs", agentId });
-      for (const entry of trimmed) {
-        emit({ type: "log_entry", entry });
-      }
+      resetChat(agentId, oldLogCache.slice(0, targetPos));
       await sendMessage(agentId, newText, username, device, undefined, {
         limits,
       });
@@ -9453,14 +10463,7 @@ export function createAgentManager(deps: ManagerDeps) {
 
         // 6. Clear UI and replay parent entries (not persisted - ancestors are loaded
         //    via loadLogWithAncestors on resume, avoiding log duplication on disk)
-        logCache.set(agentId, []);
-        emit({ type: "clear_logs", agentId });
-        if (parentEntries.length > 0) {
-          logCache.set(agentId, [...parentEntries]);
-          for (const entry of parentEntries) {
-            emit({ type: "log_entry", entry });
-          }
-        }
+        resetChat(agentId, [...parentEntries]);
 
         // 7. Add system log entry at branch point
         addLogEntry(
@@ -9578,11 +10581,7 @@ export function createAgentManager(deps: ManagerDeps) {
         // Restore the old log cache and UI. rollback: this clear restores the
         // PRIOR timeline (the fork failed), so it is not a conversation
         // boundary - clients must keep transient cues like the unread dot.
-        logCache.set(agentId, oldLogCache);
-        emit({ type: "clear_logs", agentId, rollback: true });
-        for (const entry of oldLogCache) {
-          emit({ type: "log_entry", entry });
-        }
+        resetChat(agentId, oldLogCache, { rollback: true });
 
         for (const event of officeState.updateAgent(agentId, {
           topic: oldTopic,
@@ -9603,7 +10602,9 @@ export function createAgentManager(deps: ManagerDeps) {
                 fired: oldFiredAgentThresholds,
                 firedUi: oldFiredUiThresholds,
                 memoryFired: oldMemoryNoticeFired,
-                autoHandoffSpent: oldAutoHandoffSpent,
+                autoHandoffPaused: oldAutoHandoffPaused,
+                autoHandoffFailures: oldAutoHandoffFailures,
+                autoHandoffWait: oldAutoHandoffWait,
               }
             : null,
         );
@@ -9668,10 +10669,10 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   const terminalDeps: TerminalDeps = {
-    // The terminal starts from the agent host's environment, so a split
-    // office never copies the server's own environment into the shell.
-    buildEnvForUserId: (userId) =>
-      buildEnvForUserId(userId, getAgentHost().baseEnv()),
+    // The terminal starts from the agent host's environment (the member's
+    // own host for an isolated member), so a split office never copies the
+    // server's own environment into the shell.
+    buildEnvForUserId: (userId) => buildEnvForUserId(userId),
     getAgent: (agentId) => agents.get(agentId),
     emit: (event) => emit(event),
     recordTerminals: () => loadRecordTerminals(),
@@ -9690,11 +10691,13 @@ export function createAgentManager(deps: ManagerDeps) {
     const managed = agents.get(agentId);
     if (!managed) throw new Error("no such agent");
     const { shell, env } = terminalEnv(managed, terminalDeps);
+    const host = hostFor(managed.info.userId);
     return startAskRun({
       command,
       cwd: managed.info.cwd,
       env: { ...env, TERM: "dumb" },
       shell,
+      spawn: (argv, options) => host.spawnChild(argv, options),
     });
   }
 
@@ -9837,51 +10840,92 @@ export function createAgentManager(deps: ManagerDeps) {
   // just resolve paths against the agent's cwd and run the disk ops. Watch
   // lifecycle lives in server/isomux-office.ts where the WS connection is in scope.
 
-  function openEditorFile(
+  // The editor reads and writes as the host of the agent's manager
+  // (internal-docs/member-os-user-design.md, section 1.4).
+  async function openEditorFile(
     agentId: string,
     rawPath: string,
-  ):
-    | { ok: true; result: OpenFileResult }
-    | { ok: false; error: "not_agent" | "bad_path" } {
+  ): Promise<
+    | { ok: true; result: OpenFileResult; host: AgentHost }
+    | { ok: false; error: "not_agent" | "bad_path" }
+  > {
     const managed = agents.get(agentId);
     if (!managed) return { ok: false, error: "not_agent" };
-    const resolved = resolveEditorPath(rawPath, managed.info.cwd);
+    const host = hostFor(managed.info.userId);
+    const resolved = resolveEditorPath(rawPath, managed.info.cwd, host.home());
     if (resolved.kind === "bad_path") return { ok: false, error: "bad_path" };
-    return { ok: true, result: openEditorFileImpl(resolved.path) };
+    return {
+      ok: true,
+      result: await openEditorFileImpl(resolved.path, host),
+      host,
+    };
   }
 
-  function saveEditorFile(
-    absPath: string,
+  async function saveEditorFile(
+    agentId: string,
+    rawPath: string,
     content: string,
     expectedMtime: number,
     expectedRev: number | undefined,
     force: boolean,
-  ): SaveFileResult {
+  ): Promise<SaveFileResult | null> {
+    const managed = agents.get(agentId);
+    if (!managed) return null;
+    const host = hostFor(managed.info.userId);
+    const resolved = resolveEditorPath(rawPath, managed.info.cwd, host.home());
+    if (resolved.kind === "bad_path") return null;
     return saveEditorFileImpl(
-      absPath,
+      resolved.path,
       content,
       expectedMtime,
       expectedRev,
       force,
+      host,
     );
+  }
+
+  // For a server stopped in a process that boots another (the test harness,
+  // the next test): this manager's late events must not write over the next
+  // office's state. It ends persistAll, every transcript write and the death
+  // lines it holds. It closes no session, and the session-map writers
+  // (topic, usage, cwd and the others) still write.
+  function stop(): void {
+    managerStopped = true;
+    stopPersisting();
+    for (const { timer } of heldDeathLines.values())
+      deathClock.clearTimeout(timer);
+    heldDeathLines.clear();
+    for (const timer of failedTurnRecoveryTimers.values())
+      deathClock.clearTimeout(timer);
+    failedTurnRecoveryTimers.clear();
   }
 
   function resolveEditorPathForAgent(
     agentId: string,
     rawPath: string,
-  ): string | null {
+  ): { path: string; host: AgentHost } | null {
     const managed = agents.get(agentId);
     if (!managed) return null;
-    const resolved = resolveEditorPath(rawPath, managed.info.cwd);
-    return resolved.kind === "ok" ? resolved.path : null;
+    const host = hostFor(managed.info.userId);
+    const resolved = resolveEditorPath(rawPath, managed.info.cwd, host.home());
+    return resolved.kind === "ok" ? { path: resolved.path, host } : null;
   }
+
+  registerAgentManagerStop(stop);
 
   // Explicitly assembled public surface (see AgentManager type above). Mirrors
   // exactly the symbols server/isomux-office.ts consumed off the old namespace import.
   return {
-    // Ends this manager's writes to the state files, for a server stopped in
-    // a process that boots another (the test harness). It closes no session.
-    stop: stopPersisting,
+    stop,
+    agentUsageAccounts,
+    officeClaudeMembers,
+    holdMember,
+    releaseMember,
+    memberAgents,
+    holdAgentForMove,
+    releaseAgentMove,
+    refreshSkillMenu,
+    memberSkillsConnected,
     configureAgentTurnDeps,
     setMemberCeilingClamp,
     setSessionFolderRefusal,
@@ -9891,6 +10935,8 @@ export function createAgentManager(deps: ManagerDeps) {
     roomById,
     liveAgentRoom,
     getOfficeSettings,
+    // The office switch for the resume after a usage limit went off.
+    dropAllLimitResumes,
     getTasks,
     addTask,
     updateTask,
@@ -9963,12 +11009,14 @@ export function createAgentManager(deps: ManagerDeps) {
     emitAgentSecretRequestSettled,
     emitAgentSudoRequestReport,
     emitAgentAskRunReport,
+    emitAgentDeniedCommandRun,
     emitAgentStepAskDone,
     emitAgentReadFile,
     copyAskReadFile,
     emitAgentDiff,
     emitAgentPreviewUrl,
     runAgentBrowserAction,
+    runAgentComputerAction,
     getAgentContextUsage,
     getAgentSubscriptionUsage,
     spawn,
@@ -9979,6 +11027,7 @@ export function createAgentManager(deps: ManagerDeps) {
     setGoneModel,
     setOfficeFreeModel,
     setRefusedFreeModelReplacer,
+    setOpenCodeModelLister,
     cancelFreeModelSearches,
     openCodeFreeLimit,
     oneShotForUser,
@@ -9988,6 +11037,7 @@ export function createAgentManager(deps: ManagerDeps) {
     readQueue,
     sendNow,
     sendMessage,
+    runCommand,
     respondToChoiceInteraction,
     abort,
     abortByAgent,
@@ -10032,6 +11082,7 @@ export function createAgentManager(deps: ManagerDeps) {
     openCodeEnvironmentRevisionForUserId,
     openCodeSkillPathsForUserId,
     skillFolderForUserId,
+    prepareRunSkillFolder,
     pushOpenCodeSettings,
     environmentSourceKeyForUserId,
     environmentSourceRevisionForUserId,
@@ -10045,6 +11096,7 @@ export function createAgentManager(deps: ManagerDeps) {
 // calls this at boot; tests construct createAgentManager(...) with fakes.
 export function createProductionAgentManager(overrides?: {
   runBrowserAction?: ManagerDeps["runBrowserAction"];
+  runComputerAction?: ManagerDeps["runComputerAction"];
   resolveBackend?: typeof defaultResolveBackend;
   listProviderAccounts?: (
     userId: string,
@@ -10084,6 +11136,7 @@ export function createProductionAgentManager(overrides?: {
   const manager = createAgentManager({
     resolveBackend: overrides?.resolveBackend ?? defaultResolveBackend,
     runBrowserAction: overrides?.runBrowserAction,
+    runComputerAction: overrides?.runComputerAction,
     officeState,
     initialRooms: initialLoadedAgents,
     listProviderAccounts: overrides?.listProviderAccounts,
@@ -10107,6 +11160,13 @@ export function createProductionAgentManager(overrides?: {
   // Production-only global registration (kept out of createAgentManager so DI
   // tests don't clobber this env-loader process-global).
   setOfficeEnvFileProvider(() => officeState.office.envFile);
+  setMemberMoveWiring({
+    holdMember: manager.holdMember,
+    releaseMember: manager.releaseMember,
+    memberAgents: manager.memberAgents,
+  });
+  // A member's runner connected: their agents' skill lists and folders.
+  onMemberConnected(manager.memberSkillsConnected);
   // After the office env provider (the legacy key reads it) and before the
   // cron scheduler or any session reads a key.
   migrateOpenCodeProfileKeys(initialLoadedAgents);

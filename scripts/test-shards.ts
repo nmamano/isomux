@@ -187,13 +187,90 @@ export function total(results: FileResult[]): Counts {
   return sum;
 }
 
+/**
+ * A time when the whole box stopped: the runner only waits on its children,
+ * so a timer tick that comes late means its event loop could not run.
+ * Monotonic times are performance.now() ms, wall times Date.now() ms.
+ */
+export type Stall = {
+  startMono: number;
+  endMono: number;
+  seconds: number;
+  wallStart: number;
+  wallSeconds: number;
+};
+
+export type StallClock = { mono(): number; wall(): number };
+
+/** Records a stall when the monotonic gap between two ticks passes the threshold. */
+export function watchStalls(
+  clock: StallClock,
+  thresholdMs = 2000,
+): { tick(): void; stalls: Stall[] } {
+  const stalls: Stall[] = [];
+  let lastMono = clock.mono();
+  let lastWall = clock.wall();
+  return {
+    stalls,
+    tick() {
+      const mono = clock.mono();
+      const wall = clock.wall();
+      // A VM pause can stop the guest's monotonic clock while the wall clock
+      // moves: only the monotonic gap counts, the wall gap is recorded beside.
+      if (mono - lastMono > thresholdMs)
+        stalls.push({
+          startMono: lastMono,
+          endMono: mono,
+          seconds: (mono - lastMono) / 1_000,
+          wallStart: lastWall,
+          wallSeconds: (wall - lastWall) / 1_000,
+        });
+      lastMono = mono;
+      lastWall = wall;
+    },
+  };
+}
+
+/** True when a process window and a stall overlap. */
+export function ranDuringStall(
+  window: { startMono: number; endMono: number },
+  stalls: Stall[],
+): boolean {
+  return stalls.some(
+    (stall) =>
+      window.startMono < stall.endMono && window.endMono > stall.startMono,
+  );
+}
+
+/** The mark on the ✗ line of a red process that ran during a stall. */
+export const STALL_MARK = "ran during a box stall";
+
+/** Matches the summary line of one stall. */
+export const STALL_LINE = /^box stall \d/;
+
+/** The summary line of one stall. */
+export function stallLine(stall: Stall): string {
+  const at = new Date(stall.wallStart).toISOString().replace(/\.\d+Z$/, "Z");
+  return `box stall ${stall.seconds.toFixed(1)} s at ${at}, during bun test; wall clock ${stall.wallSeconds.toFixed(1)} s`;
+}
+
+/** The stall lines in a runner output. */
+export function stallLines(output: string): string[] {
+  return output.split(/\r?\n/).filter((line) => STALL_LINE.test(line));
+}
+
 const label = (files: string[]) =>
   files.length === 1 ? files[0] : `${files[0]} and ${files.length - 1} more`;
 
 async function runFiles(
   files: string[],
   log: string,
-): Promise<FileResult & { output: string }> {
+): Promise<
+  FileResult & {
+    output: string;
+    window: { startMono: number; endMono: number };
+  }
+> {
   const started = performance.now();
   // One file for both streams keeps their order.
   const fd = openSync(log, "w");
@@ -213,6 +290,7 @@ async function runFiles(
     seconds: (performance.now() - started) / 1_000,
     counts: parseCounts(output),
     output,
+    window: { startMono: started, endMono: performance.now() },
   };
 }
 
@@ -233,12 +311,15 @@ async function main(): Promise<void> {
   );
 
   const results: FileResult[] = [];
+  const windows = new Map<FileResult, { startMono: number; endMono: number }>();
+  const watch = watchStalls({ mono: () => performance.now(), wall: Date.now });
+  const ticker = setInterval(watch.tick, 100).unref();
   let next = 0;
   try {
     await Promise.all(
       Array.from({ length: workers }, async (_, worker) => {
         while (next < queue.length) {
-          const { output, ...result } = await runFiles(
+          const { output, window, ...result } = await runFiles(
             queue[next++],
             join(logs, `${worker}.log`),
           );
@@ -248,10 +329,15 @@ async function main(): Promise<void> {
               (output.endsWith("\n") ? output : `${output}\n`),
           );
           results.push(result);
+          windows.set(result, window);
         }
       }),
     );
   } finally {
+    // A stall that ends after the last child exits may not get its overdue
+    // tick before the stop.
+    watch.tick();
+    clearInterval(ticker);
     rmSync(logs, { recursive: true, force: true });
   }
 
@@ -263,7 +349,7 @@ async function main(): Promise<void> {
   const red = results.filter(failed);
   for (const result of red)
     console.log(
-      `✗ ${label(result.files)} (exit ${result.exitCode}${result.counts ? "" : ", no summary"})`,
+      `✗ ${label(result.files)} (exit ${result.exitCode}${result.counts ? "" : ", no summary"}${ranDuringStall(windows.get(result)!, watch.stalls) ? `, ${STALL_MARK}` : ""})`,
     );
   const sum = total(results);
   console.log("");
@@ -272,6 +358,7 @@ async function main(): Promise<void> {
   console.log(
     `Ran ${sum.tests} tests across ${sum.files} files. [${seconds.toFixed(2)}s]`,
   );
+  for (const stall of watch.stalls) console.log(stallLine(stall));
   if (red.length > 0) process.exitCode = 1;
 }
 

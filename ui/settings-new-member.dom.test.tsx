@@ -14,6 +14,7 @@ const { onLanguage, selfUserRecord } =
   await import("./test-support/language-fixture.tsx");
 const { setApiShim, ApiError } = await import("./api.ts");
 const { en } = await import("../shared/i18n/en.ts");
+const { openPart } = await import("./test-support/settings-item.tsx");
 
 const calls: { method: string; path: string; body: unknown }[] = [];
 function reply(method: string, path: string): unknown {
@@ -31,13 +32,23 @@ beforeEach(() => {
 });
 afterAll(() => setApiShim(null));
 
-function settings(over = {}, initialUserId?: string) {
+// With a member's id: that member's Sign-in part, where the sign-in link is
+// (task 1f79f2e3).
+function settings(over = {}, memberId?: string) {
   return onLanguage(
     "en",
     createElement(UserSettingsView, {
       onSwitchUser: () => {},
       onClose: () => {},
-      initialUserId,
+      ...(memberId
+        ? {
+            initialTarget: {
+              kind: "user" as const,
+              id: memberId,
+              part: "signIn" as const,
+            },
+          }
+        : {}),
     }),
     over,
   );
@@ -91,8 +102,12 @@ it("creates a member from the editor with only record fields, then leaves create
   ).toBeNull();
   expect(calls.some((c) => c.path.startsWith("/api/memory"))).toBe(false);
 
+  // The name on Profile, the instructions on their part (task 1f79f2e3).
   const name = detail.querySelector("input")!;
   fireEvent.change(name, { target: { value: "  Pia " } });
+  await act(async () => {
+    await openPart(view.container, "instructions");
+  });
   fireEvent.change(detail.querySelector("textarea")!, {
     target: { value: "Explain each step." },
   });
@@ -133,12 +148,140 @@ it("creates a member from the editor with only record fields, then leaves create
       invitesLoaded: true,
     }),
   );
+  await act(async () => {
+    await openPart(view.container, "signIn");
+  });
   expect(signInLink(view)?.querySelector(CREATE) != null).toBe(true);
+});
+
+// Task 3be8a01f: the New member form's optional sign-in email. users.create
+// stays free of emails (agents reach it): the address goes in a second call,
+// after the create, and a bad address refuses before anything is created.
+async function createPiaWith(
+  email: string,
+  refuseEmail?: InstanceType<typeof ApiError>,
+) {
+  // users.create answers with the full record (UserAdminWire).
+  setApiShim(async (method, path, body) => {
+    calls.push({ method, path, body });
+    if (method === "POST" && path === "/api/users")
+      return { user: { id: "u9", name: "Pia" } };
+    if (path === "/api/users/Pia/email") {
+      if (method === "PUT" && refuseEmail) throw refuseEmail;
+      if (method === "GET") return { email: null, confirmed: false };
+    }
+    return reply(method, path);
+  });
+  const view = renderSettings();
+  await act(async () => {});
+  calls.length = 0;
+  await act(async () => {
+    fireEvent.click(
+      view.getByRole("button", { name: en["settings.members.newMember"] }),
+    );
+  });
+  const detail = view.getByTestId("settings-content");
+  fireEvent.change(detail.querySelector("input")!, {
+    target: { value: "Pia" },
+  });
+  const field = view.container.querySelector<HTMLInputElement>(
+    "input[data-new-member-email]",
+  );
+  expect(field).not.toBeNull();
+  fireEvent.change(field!, { target: { value: email } });
+  await act(async () => {
+    fireEvent.click(
+      within(detail).getByRole("button", {
+        name: en["settings.members.create"],
+      }),
+    );
+  });
+  return view;
+}
+
+it("creates the member, then saves the typed sign-in email by a second call", async () => {
+  await createPiaWith("  Pia@Example.COM ");
+  const writes = calls.filter((c) => c.method !== "GET");
+  expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual([
+    "POST /api/users",
+    "PUT /api/users/Pia/email",
+  ]);
+  expect(JSON.stringify(writes[0].body)).not.toContain("example.com");
+  expect(writes[1].body).toEqual({ email: "pia@example.com" });
+});
+
+it("shows the address as it will be saved before Create, and none for a bad one", async () => {
+  const view = renderSettings();
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.click(
+      view.getByRole("button", { name: en["settings.members.newMember"] }),
+    );
+  });
+  const field = view.container.querySelector<HTMLInputElement>(
+    "input[data-new-member-email]",
+  )!;
+  const shown = () =>
+    view.container.querySelector("[data-new-member-email-shown]")
+      ?.textContent ?? null;
+  expect(shown()?.trim()).toBe("");
+  fireEvent.change(field, { target: { value: "  Pia@Example.COM " } });
+  expect(shown()).toContain("pia@example.com");
+  expect(shown()).not.toContain("Example.COM");
+  fireEvent.change(field, {
+    target: { value: "pia@example.com, eve@evil.example" },
+  });
+  expect(shown()?.trim()).toBe("");
+  // Nothing was written while typing.
+  expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+});
+
+it("when the email is refused after the create, the new member's Sign-in part opens with the address unsaved and the reason", async () => {
+  const view = await createPiaWith(
+    " Pia@Example.com ",
+    new ApiError(409, "email_taken", "Server reason for the test."),
+  );
+  // The broadcast brings the new record; the panel follows the selection.
+  view.rerender(
+    settings({
+      users: new Map([
+        ["tester", selfUserRecord("en")],
+        ["pia", pia({ id: "u9" })],
+      ]),
+      invitesList: [],
+      invitesLoaded: true,
+    }),
+  );
+  await act(async () => {});
+  expect(
+    view.container.querySelector('[data-settings-part-body="signIn"]'),
+  ).not.toBeNull();
+  const box = view.container.querySelector<HTMLElement>("[data-member-email]");
+  expect(box).not.toBeNull();
+  expect(box!.querySelector<HTMLInputElement>("input")?.value).toBe(
+    "pia@example.com",
+  );
+  expect(box!.querySelector('[role="status"]')?.textContent).toContain(
+    "Server reason for the test.",
+  );
+  // Only the one refused write: the address waits for the form's Save.
+  expect(calls.filter((c) => c.method === "PUT").map((c) => c.path)).toEqual([
+    "/api/users/Pia/email",
+  ]);
+});
+
+it("refuses an address that is not one email before anything is created", async () => {
+  const view = await createPiaWith("pia@example.com, eve@evil.example");
+  expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  // The form stays open.
+  expect(
+    view.queryByRole("button", { name: en["settings.members.create"] }),
+  ).not.toBeNull();
 });
 
 // Task 4860c373: an owner on the page of a member who never signed in gets
 // the button that mints that member's sign-in link in place, unless an
-// unused link for them is already out (a new one would replace it).
+// unused owner link for them is already out (a new one would replace it).
 const CREATE = "button[data-member-sign-in-link-create]";
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -153,9 +296,14 @@ function pia(over = {}) {
   };
 }
 
-function invite(username: string, expiresAt: number): InviteWire {
+function invite(
+  username: string,
+  expiresAt: number,
+  kind: InviteWire["kind"] = "owner",
+): InviteWire {
   return {
     tokenPrefix: "abcd1234",
+    kind,
     username,
     role: "member",
     createdBy: "u1",
@@ -182,10 +330,14 @@ function signInLink(view: { container: HTMLElement }) {
   );
 }
 
-// Pia's page is mounted: the heading carries her name.
-function onPiaPage(view: { getByTestId: (id: string) => HTMLElement }) {
-  const heading = view.getByTestId("settings-content").querySelector("h4");
-  return heading?.textContent === "Pia";
+// Settings is drilled into Pia, on her Sign-in part.
+function onPiaPage(view: { container: HTMLElement }) {
+  return (
+    view.container
+      .querySelector("[data-settings-item]")
+      ?.getAttribute("data-settings-item") === "user:u2" &&
+    view.container.querySelector('[data-settings-part-body="signIn"]') !== null
+  );
 }
 
 // "enabled", "disabled" (the invites list is still loading: the page keeps
@@ -208,6 +360,16 @@ it.each([
     piaState({ invitesList: [invite("Pia", Date.now() + DAY)] }),
     null,
   ],
+  // Task 3be8a01f: links of other kinds are not replaced by the owner's mint
+  // (one live link per member per kind), so they do not hide the button.
+  ...(["self", "email", "confirm"] as const).map(
+    (kind) =>
+      [
+        `pending, only a live ${kind} link out`,
+        piaState({ invitesList: [invite("Pia", Date.now() + DAY, kind)] }),
+        "enabled",
+      ] as const,
+  ),
   [
     "pending, links not loaded yet",
     piaState({ invitesLoaded: false }),

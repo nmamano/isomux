@@ -1,7 +1,7 @@
 // OpenCode on the Model providers tab, laid out like the Claude and Codex
 // cards: rows that are always drawn (free models, paid models and the key,
-// your own model server), their content held while it loads. On another
-// member's card (an owner) it is one row beside Claude and Codex.
+// Google Gemini, your own model server), their content held while it loads.
+// On another member's card (an owner) it is one row beside Claude and Codex.
 //
 // `keySet`: whether the card's own OPENCODE_API_KEY variable is set, from the
 // variable names the page already reads; null while they are not read. The key
@@ -43,6 +43,7 @@ import {
   ItemRow,
   Panel,
   Pill,
+  Placeholder,
   errorText,
   input,
   mono,
@@ -61,13 +62,18 @@ import { canEdit, type Role, type Target } from "./target.ts";
 const KEY = "OPENCODE_API_KEY";
 const OWN_SERVER_DOCS =
   "https://isomux.com/docs/llm-providers#opencode-on-your-own-model-server";
+const GOOGLE_DOCS =
+  "https://isomux.com/docs/llm-providers#google-models-in-opencode";
 
 // OpenCode's house providers: "opencode" (Zen, pay as you go) and
 // "opencode-go" (the Go subscription). Their free models are the "opencode/"
 // ones: Go refuses its "-free" models without a subscription
-// (shared/opencode-model.ts). Every other provider is a server of your own.
+// (shared/opencode-model.ts). Google's models have a row of their own. A
+// server of your own is a provider set up in OpenCode's config; one OpenCode
+// found from an env key (OpenAI, Anthropic, ...) is in no row.
 const isHouse = (id: string) =>
   id.startsWith("opencode/") || id.startsWith("opencode-go/");
+const isGoogle = (id: string) => id.startsWith("google/");
 
 // Where the viewer's agents get the key, one sentence per source, so a new
 // source fails tsc.
@@ -197,8 +203,16 @@ function OpenCodeCard({
   const paidCount = models.filter(
     (model) => isHouse(model.id) && !model.isFree,
   ).length;
+  const googleLabels = models
+    .filter((model) => isGoogle(model.id))
+    .map((model) => model.label);
   const ownLabels = models
-    .filter((model) => !isHouse(model.id))
+    .filter(
+      (model) =>
+        model.providerFromConfig === true &&
+        !isHouse(model.id) &&
+        !isGoogle(model.id),
+    )
     .map((model) => model.label);
 
   const since = freeLimitAt === null ? null : timeSince(language, freeLimitAt);
@@ -259,18 +273,27 @@ function OpenCodeCard({
         {tn("integrations.providers.opencode.paidCount", paidCount)}
       </Pill>
     ) : undefined;
-  // Your own server's models, on the viewer's card: a line always drawn,
+  // The listed models of a row, on the viewer's card: a line always drawn,
   // held until the listing answers.
-  const ownLine = (
+  const listedLine = (labels: string[]) => (
     <OneLine
       text={
-        ownLabels.length > 0
-          ? t("integrations.providers.opencode.ownServer.listed", {
-              models: ownLabels.join(", "),
+        labels.length > 0
+          ? t("integrations.providers.opencode.listed", {
+              models: labels.join(", "),
             })
-          : t("integrations.providers.opencode.ownServer.none")
+          : t("integrations.providers.opencode.listedNone")
       }
     />
+  );
+
+  // A held line: a bar where the answer's line goes.
+  const heldLine = (
+    <Reserved dim>
+      <span style={{ display: "block" }}>
+        <Placeholder width="50%" />
+      </span>
+    </Reserved>
   );
 
   const headerPill =
@@ -301,6 +324,13 @@ function OpenCodeCard({
       >
         <ProviderMark provider="opencode" />
         OpenCode
+        {!statusIn && (
+          <Reserved dim>
+            <Pill tone="neutral">
+              <Placeholder width="7em" />
+            </Pill>
+          </Reserved>
+        )}
         {statusIn && (
           <span
             title={
@@ -321,7 +351,7 @@ function OpenCodeCard({
       <ItemRow
         data-opencode-row="free"
         title={t("integrations.providers.opencode.free.title")}
-        detail={freeIn ? freeContent : <Reserved>{freeContent}</Reserved>}
+        detail={freeIn ? freeContent : heldLine}
       />
       <KeyRow
         target={target}
@@ -339,9 +369,27 @@ function OpenCodeCard({
               : undefined,
         }}
         title={t("integrations.providers.opencode.paid.title")}
-        detail={paidIn ? paidContent : <Reserved>{paidContent}</Reserved>}
+        detail={paidIn ? paidContent : heldLine}
         status={paidCountPill}
         ready={paidIn}
+      />
+      <ItemRow
+        data-opencode-row="google"
+        title={t("integrations.providers.opencode.google.title")}
+        detail={
+          <>
+            <span>
+              {rich("integrations.providers.opencode.google.text", {
+                link: (chunk: ReactNode) => (
+                  <a href={GOOGLE_DOCS} target="_blank" rel="noreferrer">
+                    {chunk}
+                  </a>
+                ),
+              })}
+            </span>
+            {!office && (modelsIn ? listedLine(googleLabels) : heldLine)}
+          </>
+        }
       />
       <ItemRow
         data-opencode-row="own-server"
@@ -357,7 +405,7 @@ function OpenCodeCard({
                 ),
               })}
             </span>
-            {!office && (modelsIn ? ownLine : <Reserved>{ownLine}</Reserved>)}
+            {!office && (modelsIn ? listedLine(ownLabels) : heldLine)}
           </>
         }
       />
@@ -402,7 +450,15 @@ function MemberOpenCodeRow({
         <span
           data-opencode-key={set === null ? undefined : set ? "set" : "none"}
         >
-          {set === null ? <Reserved>{pill}</Reserved> : pill}
+          {set === null ? (
+            <Reserved dim>
+              <Pill tone="neutral">
+                <Placeholder width="5em" />
+              </Pill>
+            </Reserved>
+          ) : (
+            pill
+          )}
         </span>
       }
       ready={set !== null}
@@ -411,7 +467,8 @@ function MemberOpenCodeRow({
 }
 
 // A row with the card's own key controls: Add or Replace opens a credential
-// field, Remove a confirm. Shown to whoever may edit the card's variables.
+// field, Remove a confirm. Disabled for a viewer who may not edit the card's
+// variables.
 function KeyRow({
   target,
   role,
@@ -448,13 +505,14 @@ function KeyRow({
     notifyManagedEnvSaved();
   };
   // Drawn, disabled, while the row waits for its answer: the actions line
-  // is there before the answer (on a phone it is a line of its own).
+  // is there before the answer (on a phone it is a line of its own). A
+  // viewer who may not change the key gets them disabled in their place.
   const actions =
-    editable && mode === "idle" ? (
+    mode === "idle" ? (
       <>
         <Btn
           small
-          disabled={!ready}
+          disabled={!editable || !ready}
           onClick={() => setMode("edit")}
           data-opencode-key-edit
         >
@@ -468,6 +526,7 @@ function KeyRow({
           <Btn
             small
             kind="danger"
+            disabled={!editable}
             onClick={() => setMode("remove")}
             data-opencode-key-remove
           >

@@ -27,25 +27,30 @@
 // Task 386ec4d6: one place of the member's Discord bots routed to an agent
 // (discord-route), the same way: the member picks one of the channels,
 // categories and servers whose name matches.
+// Task 2ff2729f: some settings of one existing route of the member, in
+// either app (messaging-route), read from the same held route data; and the
+// ages of the daily automatic cleanup (storage-retention).
+// Task 8852553c: a member's sign-in link given another 3 days
+// (sign-in-link-extend) and a member's avatar (member-avatar).
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useAppState, useDispatch, type AskResult } from "../store.tsx";
 import { useI18n } from "../i18n.tsx";
+import { Data } from "../components/Data.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { agentAccessOf, belowStandard } from "../../shared/agent-access.ts";
 import {
-  chatNameMatches,
+  whatsappChatMatches,
+  whatsappPhoneChat,
   type WhatsAppChatSeen,
   type WhatsAppRoute,
 } from "../../shared/whatsapp.ts";
 import {
   discordPlacesMatching,
-  type DiscordBotListed,
-  type DiscordGuildSeen,
   type DiscordPlace,
   type DiscordReplyMode,
-  type DiscordRoute,
+  type DiscordRoute as DiscordRouteWire,
   type DiscordRouteTrigger,
 } from "../../shared/discord.ts";
 import type { ActionStepRequest } from "../../shared/types.ts";
@@ -59,19 +64,35 @@ import type {
   AccessibleRoomWire,
   ApiTokenListRes,
   BackupStatusWire,
+  LogRetentionWire,
   CompressResultWire,
+  MemberOsUserWire,
   PrunePlanWire,
   PruneResultWire,
   RemovedMemberListRes,
 } from "../../shared/contract-shapes.ts";
 import { categoryLabel, sizeText } from "../components/StoragePane.tsx";
 import { formatSince } from "../components/access-shared.tsx";
+import {
+  FailureRow,
+  OS_USER_POLL_CAP_MS,
+  OS_USER_POLL_MS,
+  runErrorLine,
+} from "../components/MemberOsUserSection.tsx";
+import { nameValues } from "../components/Data.tsx";
+import { MaskedInput } from "../components/MaskedInput.tsx";
+import { dialogInput } from "../components/dialog-styles.ts";
 import type { InviteWire, SessionWire } from "../../shared/types.ts";
 import { formatDateTime } from "../../shared/i18n/time.ts";
+import { GhostGraphic } from "../office/ghostVariants.tsx";
 import { formatNumber } from "../../shared/i18n/number.ts";
 import { accessSummary, roomsSummary } from "../components/ApiTokensPane.tsx";
 import { SUPPORTED_LANGUAGES } from "../../shared/languages.ts";
 import { DEFAULT_VOICE_NAME } from "../../shared/voice.ts";
+import {
+  useDiscordRouteData,
+  useWhatsAppRouteData,
+} from "../route-ask-data.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { AREA_LABEL as PACK_AREA_LABEL } from "../components/AreaLevelsGrid.tsx";
 import {
@@ -88,6 +109,77 @@ type Step<K extends ActionStepRequest["kind"]> = Extract<
   ActionStepRequest,
   { kind: K }
 >;
+
+// The button's label: the action the tap runs. A kind that sets values says
+// Apply; a kind that makes or ends something names it (task 29a3cb9c).
+export function actionButtonKey(step: ActionStepRequest): PlainMessageKey {
+  switch (step.kind) {
+    case "agent-access":
+    case "member-pack":
+    case "member-preferences":
+    case "member-view":
+    case "office-settings":
+    case "backup-settings":
+    case "office-access":
+    case "storage-retention":
+    case "messaging-route":
+    case "whatsapp-route":
+    case "discord-route":
+      return "asks.action.apply";
+    case "sign-in-link":
+      return "asks.action.button.signInLink";
+    case "api-token":
+      return "asks.action.button.apiToken";
+    case "member-sessions":
+      return "asks.action.button.memberSessions";
+    case "session-revoke":
+      return "asks.action.button.sessionRevoke";
+    case "sign-in-links-revoke":
+      return "asks.action.button.signInLinksRevoke";
+    case "api-token-revoke":
+      return "asks.action.button.apiTokenRevoke";
+    case "member-room":
+      return step.grant
+        ? "asks.action.button.roomGrant"
+        : "asks.action.button.roomRemove";
+    case "member-role":
+      return step.role === "owner"
+        ? "asks.action.button.makeOwner"
+        : "asks.action.button.makeMember";
+    case "member-remove":
+      return "asks.action.button.memberRemove";
+    case "member-restore":
+      return "asks.action.button.memberRestore";
+    case "member-purge":
+      return "asks.action.button.memberPurge";
+    case "instructions-line":
+      return "asks.action.button.instructionsLine";
+    // The settings pages' own labels for the same action.
+    case "office-update":
+      return "settings.update.updateNow";
+    case "storage-prune":
+      return "settings.storage.deletePermanently";
+    case "storage-compress":
+      return "settings.storage.compress";
+    case "member-os-user":
+      return step.on
+        ? "asks.action.button.osUserOn"
+        : "asks.action.button.osUserOff";
+    // The Invites page's own label.
+    case "sign-in-link-extend":
+      return "settings.invites.extend";
+    case "member-avatar":
+      return "asks.action.apply";
+    case "member-email":
+      return step.email === null
+        ? "asks.action.button.memberEmailRemove"
+        : "asks.action.button.memberEmail";
+    default: {
+      const unknown: never = step;
+      return unknown;
+    }
+  }
+}
 
 interface Value {
   value: string;
@@ -121,6 +213,9 @@ interface ActionView {
   lines: ReactNode[];
   marks: Record<string, string>;
   gone: string | null;
+  // The gone line says the asked end state already holds (the member is
+  // removed, the sessions ended): a note, not a blocker.
+  goneDone?: boolean;
   // No Apply: the viewer is not the member who can run it.
   noApply?: boolean;
   // Apply waits for a choice on the card.
@@ -128,43 +223,60 @@ interface ActionView {
 }
 
 // A chat a whatsapp-route step may route: its name as the bridge saw it (else
-// the row's), and its row when it has one.
+// the row's), and its row when it has one. `phone`: the chat is the step's
+// number, shown so the member sees what the agent named (absent when the
+// name is that number).
 interface WhatsAppCandidate {
   chat: string;
   name: string;
   group: boolean;
   row?: WhatsAppRoute;
+  phone?: string;
 }
 
-// The member's chats that match the step's name: those the bridge saw, and
-// those with a row, matched by the seen name or the row's name (the server's
-// rule, step-asks.ts).
+// The member's chats that match the step's name or number: those the bridge
+// saw, and those with a row, matched by the seen name, the row's name or the
+// chat's number (the server's rule, step-asks-messaging.ts). With a number
+// that no such chat has, the number's chat itself, under the step's name
+// (task a23a66d3).
 export function whatsappCandidates(
-  chatName: string,
+  step: { chatName: string; phone?: string },
   seen: readonly WhatsAppChatSeen[],
   rows: readonly WhatsAppRoute[],
 ): WhatsAppCandidate[] {
   const out = new Map<string, WhatsAppCandidate>();
   for (const c of seen)
-    if (chatNameMatches(c.name, chatName))
+    if (whatsappChatMatches(c, step))
       out.set(c.chat, { chat: c.chat, name: c.name, group: c.group });
   for (const row of rows) {
-    const seenName = seen.find((c) => c.chat === row.chat)?.name;
+    const seenChat = seen.find((c) => c.chat === row.chat);
     if (
-      chatNameMatches(row.name, chatName) ||
-      (seenName !== undefined && chatNameMatches(seenName, chatName))
+      whatsappChatMatches(row, step) ||
+      (seenChat !== undefined && whatsappChatMatches(seenChat, step))
     )
       out.set(row.chat, {
         chat: row.chat,
-        name: seenName ?? row.name,
+        name: seenChat?.name ?? row.name,
         group: row.group,
       });
   }
+  const phone = step.phone;
+  const phoneChat = phone === undefined ? null : whatsappPhoneChat(phone);
+  if (phoneChat !== null && !out.has(phoneChat))
+    out.set(phoneChat, { chat: phoneChat, name: step.chatName, group: false });
   return [...out.values()].map((c) => {
     const row = rows.find((r) => r.chat === c.chat);
-    return row ? { ...c, row } : c;
+    const shown =
+      phone !== undefined && c.chat === phoneChat && c.name !== phone
+        ? { phone }
+        : {};
+    return row ? { ...c, ...shown, row } : { ...c, ...shown };
   });
 }
+
+// A candidate's name, with the number when it has one to show.
+const candidateLabel = (c: WhatsAppCandidate): string =>
+  c.phone === undefined ? c.name : `${c.name} (+${c.phone})`;
 
 // A Discord place as one key: its bot, scope and target.
 const placeKey = (p: { botId: string; scope: string; targetId: string }) =>
@@ -180,6 +292,7 @@ const OFFICE_LABEL: Record<string, PlainMessageKey> = {
   providerFallback: "settings.office.providerFallback",
   processIsolation: "settings.office.processIsolation",
   claudeIsomuxLabel: "settings.office.claudeIsomuxLabel",
+  limitResume: "settings.office.limitResume",
 };
 const OFFICE_HINT: Record<string, PlainMessageKey> = {
   memberUsageCap: "settings.office.memberUsageCapHint",
@@ -187,12 +300,15 @@ const OFFICE_HINT: Record<string, PlainMessageKey> = {
   providerFallback: "settings.office.providerFallbackHint",
   processIsolation: "settings.office.processIsolationHint",
   claudeIsomuxLabel: "settings.office.claudeIsomuxLabelHint",
+  limitResume: "settings.office.limitResumeHint",
 };
 const PREFERENCE_LABEL: Record<string, PlainMessageKey> = {
   language: "settings.sidebar.language",
   voiceInput: "integrations.voice.mic",
   voiceOutput: "integrations.voice.readAloud",
   voiceName: "integrations.voice.voiceName",
+  showToolCalls: "preferences.showToolCalls",
+  showAgentMessages: "preferences.showAgentMessages",
 };
 const BACKUP_LABEL: Record<string, PlainMessageKey> = {
   intervalHours: "settings.storage.backupInterval",
@@ -230,6 +346,31 @@ function levelAfterView(
   }
 }
 
+// A Discord route's and a WhatsApp row's settings as a messaging-route step
+// compares them: a key the route does not store has its default (off, no
+// prefix, mention on a group).
+function routeNow(r: DiscordRouteWire): Record<string, unknown> {
+  return {
+    name: r.name,
+    agentId: r.agentId,
+    trigger: r.trigger,
+    replyMode: r.replyMode,
+    prefix: r.prefix ?? "",
+    includeBots: r.includeBots === true,
+    react: r.react === true,
+  };
+}
+function rowNow(r: WhatsAppRoute): Record<string, unknown> {
+  return {
+    name: r.name,
+    agentId: r.agentId,
+    ...(r.group ? { trigger: r.trigger ?? "mention" } : {}),
+    prefix: r.prefix ?? "",
+    sendDirect: r.sendDirect === true,
+    ownMessages: r.ownMessages === true,
+  };
+}
+
 export function AskActionBlock({
   askId,
   askingAgentId,
@@ -245,7 +386,7 @@ export function AskActionBlock({
   isMobile: boolean;
 }) {
   const i18n = useI18n();
-  const { t, tn, language } = i18n;
+  const { t, tn, rich, language } = i18n;
   const {
     agents,
     users,
@@ -288,37 +429,27 @@ export function AskActionBlock({
                 ? "/api/removed-members"
                 : step.kind === "office-update"
                   ? "/api/office/update"
-                  : null;
+                  : step.kind === "storage-retention"
+                    ? "/api/storage/retention"
+                    : null;
   const [fetched, setFetched] = useState<unknown>(undefined);
   // A whatsapp-route step reads the chats and rows of the viewer, so only the
   // member the ask is for reads them: another viewer (an owner) would see
-  // their own chats.
+  // their own chats. The data is shared and read at boot
+  // (ui/route-ask-data.ts), so the card draws its shape at once.
   const viewerId = sessionContext?.userId ?? null;
   const waMember =
-    step.kind === "whatsapp-route" &&
+    (step.kind === "whatsapp-route" ||
+      (step.kind === "messaging-route" && step.app === "whatsapp")) &&
     !!memberUserId &&
     viewerId === memberUserId;
-  const [waChats, setWaChats] = useState<WhatsAppChatSeen[] | null>(null);
-  const [waRows, setWaRows] = useState<WhatsAppRoute[] | null>(null);
+  const waData = useWhatsAppRouteData(waMember ? viewerId : null);
+  const waChats = waData?.chats ?? null;
+  const waRows = waData?.rows ?? null;
   const [waPick, setWaPick] = useState<string | null>(null);
-  useEffect(() => {
-    if (!waMember) return;
-    let live = true;
-    void Promise.allSettled([
-      apiFetch<WhatsAppChatSeen[]>("GET", "/api/whatsapp/chats"),
-      apiFetch<WhatsAppRoute[]>("GET", "/api/whatsapp/routes"),
-    ]).then(([chats, rows]) => {
-      if (!live) return;
-      setWaChats(chats.status === "fulfilled" ? chats.value : []);
-      setWaRows(rows.status === "fulfilled" ? rows.value : []);
-    });
-    return () => {
-      live = false;
-    };
-  }, [waMember]);
   const waCandidates =
     step.kind === "whatsapp-route" && waChats && waRows
-      ? whatsappCandidates(step.chatName, waChats, waRows)
+      ? whatsappCandidates(step, waChats, waRows)
       : [];
   // One match is picked for the member; several wait for their choice.
   const waChosen =
@@ -331,48 +462,14 @@ export function AskActionBlock({
   // and their routes, so only the member the ask is for reads them, as for
   // WhatsApp.
   const dcMember =
-    step.kind === "discord-route" &&
+    (step.kind === "discord-route" ||
+      (step.kind === "messaging-route" && step.app === "discord")) &&
     !!memberUserId &&
     viewerId === memberUserId;
-  const [dcBots, setDcBots] = useState<
-    { botId: string; name: string; guilds: DiscordGuildSeen[] }[] | null
-  >(null);
-  const [dcRoutes, setDcRoutes] = useState<DiscordRoute[]>([]);
+  const dcData = useDiscordRouteData(dcMember ? viewerId : null);
+  const dcBots = dcData?.bots ?? null;
+  const dcRoutes = dcData?.routes ?? [];
   const [dcPick, setDcPick] = useState<string | null>(null);
-  useEffect(() => {
-    if (!dcMember) return;
-    let live = true;
-    void Promise.allSettled([
-      apiFetch<DiscordBotListed[]>("GET", "/api/discord"),
-      apiFetch<DiscordRoute[]>("GET", "/api/discord/routes"),
-    ]).then(async ([listed, routes]) => {
-      const bots = listed.status === "fulfilled" ? listed.value : [];
-      // A bot that is not connected yet (404) sees no server.
-      const seen = await Promise.allSettled(
-        bots.map((b) =>
-          apiFetch<DiscordGuildSeen[]>(
-            "GET",
-            `/api/discord/bots/${encodeURIComponent(b.id)}/guilds`,
-          ),
-        ),
-      );
-      if (!live) return;
-      setDcRoutes(routes.status === "fulfilled" ? routes.value : []);
-      setDcBots(
-        bots.map((b, i) => {
-          const res = seen[i];
-          return {
-            botId: b.id,
-            name: b.name,
-            guilds: res.status === "fulfilled" ? res.value : [],
-          };
-        }),
-      );
-    });
-    return () => {
-      live = false;
-    };
-  }, [dcMember]);
   const dcPlaces =
     step.kind === "discord-route" && dcBots
       ? discordPlacesMatching(step.placeName, step.scope, dcBots)
@@ -398,7 +495,8 @@ export function AskActionBlock({
   const needs =
     step.kind === "member-sessions" || step.kind === "session-revoke"
       ? "sessions"
-      : step.kind === "sign-in-links-revoke"
+      : step.kind === "sign-in-links-revoke" ||
+          step.kind === "sign-in-link-extend"
         ? "invites"
         : null;
   useEffect(() => {
@@ -448,9 +546,81 @@ export function AskActionBlock({
     if (phase === "confirming")
       applyButton.current?.focus({ preventScroll: true });
   }, [phase]);
+
+  // A member-os-user step (task 4088f164) reads the member's OS user as the
+  // Members page does, and again every OS_USER_POLL_MS after its Apply and
+  // while a run or a move goes on, up to OS_USER_POLL_CAP_MS. The password
+  // stays in this card's state only, cleared at the start of a run.
+  const osUserPath =
+    step.kind === "member-os-user"
+      ? (() => {
+          const name = [...users.values()].find(
+            (u) => u.id === step.userId,
+          )?.name;
+          return name ? `/api/users/${encodeURIComponent(name)}/os-user` : null;
+        })()
+      : null;
+  // When the card first drew: whether a sign-in link's stored expiry has
+  // passed, while the live list loads.
+  const [drawnAt] = useState(() => Date.now());
+  const [osView, setOsView] = useState<MemberOsUserWire | null>(null);
+  const [osPassword, setOsPassword] = useState("");
+  // The attempt's stamp at Apply: a failure with another stamp is this run's.
+  const osAttemptAtApply = useRef<number | undefined>(undefined);
+  const readOsUser = (path: string, live: () => boolean = () => true) =>
+    apiFetch<MemberOsUserWire>("GET", path)
+      .then((next) => {
+        if (live()) setOsView(next);
+      })
+      .catch(() => {});
+  useEffect(() => {
+    if (!osUserPath) return;
+    let live = true;
+    void readOsUser(osUserPath, () => live);
+    return () => {
+      live = false;
+    };
+  }, [osUserPath]);
+  const osBusy =
+    osView?.attempt?.status === "running" || osView?.state === "moving";
+  const osPolling = !!osUserPath && (phase === "ran" || osBusy);
+  useEffect(() => {
+    if (!osPolling || !osUserPath) return;
+    let live = true;
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks++;
+      if (ticks * OS_USER_POLL_MS > OS_USER_POLL_CAP_MS) {
+        clearInterval(timer);
+        return;
+      }
+      void readOsUser(osUserPath, () => live);
+    }, OS_USER_POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [osPolling, osUserPath]);
+  // This card's run failed or stopped: the failure shows, and the password
+  // field and Apply come back.
+  const osAttempt = osView?.attempt;
+  useEffect(() => {
+    if (
+      phase === "ran" &&
+      step.kind === "member-os-user" &&
+      (osAttempt?.status === "failed" || osAttempt?.status === "stopped") &&
+      osAttempt.at !== osAttemptAtApply.current
+    ) {
+      running.current = false;
+      setPhase("idle");
+    }
+  }, [phase, step.kind, osAttempt?.status, osAttempt?.at]);
   const fontSize = isMobile ? 13 : 12;
   const small = isMobile ? 12 : 11;
   const muted = { color: "var(--text-muted)", fontSize: small };
+  // A line that says why Apply cannot run: in the error colour and set apart,
+  // so it does not read as a note under a warning (task a1971631).
+  const blocker = { color: "var(--red-text)", fontSize: small, marginTop: 4 };
 
   // The first click of a kind that asks again: a prune's preview (the page's
   // dry run, with the step's policy), else the confirm state.
@@ -496,31 +666,50 @@ export function AskActionBlock({
     running.current = true;
     setPhase("running");
     setError(null);
+    if (step.kind === "member-os-user")
+      osAttemptAtApply.current = osView?.attempt?.at;
     try {
       const body = await apiFetch<unknown>(
         "POST",
         `/api/asks/${askId}/action`,
-        step.kind === "whatsapp-route"
-          ? { chat: waChosen }
-          : step.kind === "discord-route" && dcChosen
-            ? {
-                botId: dcChosen.botId,
-                guildId: dcChosen.guildId,
-                scope: dcChosen.scope,
-                targetId: dcChosen.targetId,
-              }
-            : undefined,
+        step.kind === "member-os-user"
+          ? osView?.run === "password"
+            ? { password: osPassword }
+            : undefined
+          : step.kind === "whatsapp-route"
+            ? { chat: waChosen }
+            : step.kind === "instructions-line"
+              ? // The line as the card shows it: a changed rule is refused.
+                { scope: step.scope, line: step.line }
+              : step.kind === "discord-route" && dcChosen
+                ? {
+                    botId: dcChosen.botId,
+                    guildId: dcChosen.guildId,
+                    scope: dcChosen.scope,
+                    targetId: dcChosen.targetId,
+                  }
+                : undefined,
       );
       // Through the store, as this card may be gone: the ask closed as the
       // link or token was made.
       const result = resultOf(body);
       if (result) dispatch({ type: "ask_result_shown", askId, result });
+      if (step.kind === "member-os-user") {
+        setOsPassword("");
+        if (osUserPath) void readOsUser(osUserPath);
+      }
       setPhase("ran");
     } catch (err) {
       running.current = false;
       setPhase("idle");
       setPreview(null);
-      setError(err instanceof ApiError ? err.message : String(err));
+      setError(
+        step.kind === "member-os-user"
+          ? runErrorLine(err, t)
+          : err instanceof ApiError
+            ? err.message
+            : String(err),
+      );
     }
   }
 
@@ -792,6 +981,8 @@ export function AskActionBlock({
             ? "integrations.voice.openai"
             : "integrations.voice.browser",
         );
+      if (typeof value === "boolean")
+        return t(value ? "asks.action.on" : "asks.action.off");
       return String(value);
     };
     // The values as they apply: a record with no voice value has the
@@ -802,6 +993,8 @@ export function AskActionBlock({
           voiceInput: self.voiceInput ?? "browser",
           voiceOutput: self.voiceOutput ?? "browser",
           voiceName: self.voiceName ?? DEFAULT_VOICE_NAME,
+          showToolCalls: self.showToolCalls === true,
+          showAgentMessages: self.showAgentMessages === true,
         }
       : null;
     return {
@@ -993,6 +1186,54 @@ export function AskActionBlock({
     };
   }
 
+  // Part 5 of task 3be8a01f: a member's sign-in email set or removed. The
+  // address shows in full, as plain text in a Data span that wraps
+  // ([data-ask-action-member-email] holds it), with one line by the
+  // member's state ([data-ask-action-member-email-hint]): a member who never
+  // signed in is signed in by whoever reads that mail; one who signed in
+  // before gets a confirmation link. A remove shows neither.
+  function memberEmailView(s: Step<"member-email">): ActionView {
+    const member = memberById(s.userId);
+    const gone = member ? null : t("asks.action.memberGone");
+    if (s.email === null)
+      return {
+        name: member?.name ?? s.userId,
+        requested: { value: "none", label: t("asks.action.memberEmailNone") },
+        lines: [],
+        marks: {},
+        gone,
+      };
+    return {
+      name: member?.name ?? s.userId,
+      lines: [
+        <div
+          key="address"
+          data-ask-action-member-email=""
+          style={{ overflowWrap: "anywhere" }}
+        >
+          {rich("asks.action.memberEmailTo", { email: <Data>{s.email}</Data> })}
+        </div>,
+        ...(member
+          ? [
+              <div
+                key="hint"
+                style={muted}
+                data-ask-action-member-email-hint=""
+              >
+                {t(
+                  member.pendingSignIn
+                    ? "asks.action.memberEmailHintNew"
+                    : "asks.action.memberEmailHintConfirm",
+                )}
+              </div>,
+            ]
+          : []),
+      ],
+      marks: {},
+      gone,
+    };
+  }
+
   function memberSessionsView(s: Step<"member-sessions">): ActionView {
     const member = memberById(s.userId);
     const live = activeSessions.filter((v) => v.userId === s.userId).length;
@@ -1021,6 +1262,7 @@ export function AskActionBlock({
       ],
       marks: here ? { "data-ask-action-signs-you-out": "" } : {},
       gone: member ? null : t("asks.action.memberGone"),
+      goneDone: true,
     };
   }
 
@@ -1040,7 +1282,9 @@ export function AskActionBlock({
       lines: [
         s.userId !== memberUserId && member && (
           <div key="owner" style={{ fontSize: small }}>
-            {t("asks.action.sessionOwner", { member: member.name })}
+            {rich("asks.action.sessionOwner", {
+              member: <Data>{member.name}</Data>,
+            })}
           </div>
         ),
         name !== s.sessionPrefix && (
@@ -1068,9 +1312,13 @@ export function AskActionBlock({
       ],
       marks: here ? { "data-ask-action-signs-you-out": "" } : {},
       gone: member ? null : t("asks.action.memberGone"),
+      goneDone: true,
     };
   }
 
+  // A member's own list holds only their live links, so for a member who
+  // takes back their own, an expired link an owner could extend is not
+  // counted, though Apply removes it too.
   function linksRevokeView(s: Step<"sign-in-links-revoke">): ActionView {
     const member = memberById(s.userId);
     const pending = member
@@ -1089,6 +1337,100 @@ export function AskActionBlock({
       loading: !invitesLoaded,
       requested: { value: "0", label: t("asks.action.linksTakenBack") },
       lines: [],
+      marks: {},
+      gone: member ? null : t("asks.action.memberGone"),
+      goneDone: true,
+    };
+  }
+
+  // The link's expiry now, from the owners' live invite list (task
+  // 8852553c). A link used, replaced or taken back is gone: nothing to
+  // extend. While the list loads, the expiry the step stored at the create
+  // stands in (task 8e61bf71), so the card does not move when the list
+  // comes: an open ask's link still has it, since the ask closes when the
+  // link's expiry passes it.
+  function linkExtendView(s: Step<"sign-in-link-extend">): ActionView {
+    const member = memberById(s.userId);
+    const link = invitesList.find((i) => i.tokenPrefix === s.tokenPrefix);
+    const expiry = (expiresAt: number, expired: boolean): Value => {
+      const time = formatDateTime(language, expiresAt, "dateTime");
+      return {
+        value: String(expiresAt),
+        label: expired
+          ? t("asks.action.linkExpiredAt", { time })
+          : t("asks.action.linkExpiresAt", { time }),
+      };
+    };
+    const current = !invitesLoaded
+      ? expiry(s.expiresAt, s.expiresAt < drawnAt)
+      : link
+        ? expiry(link.expiresAt, !!link.expired)
+        : undefined;
+    return {
+      name: member?.name ?? s.userId,
+      ...(current ? { current } : {}),
+      requested: { value: "extended", label: t("asks.action.linkExtended") },
+      lines: [
+        <div key="hint" style={muted}>
+          {t("asks.action.linkExtendHint")}
+        </div>,
+      ],
+      marks: {},
+      gone: !member
+        ? t("asks.action.memberGone")
+        : invitesLoaded && !link
+          ? t("asks.action.linkGone")
+          : null,
+    };
+  }
+
+  // The fields the step names, as the member has them now and as asked: the
+  // colour and the ghost shape's name, as the avatar picker titles them.
+  function memberAvatarView(s: Step<"member-avatar">): ActionView {
+    const member = memberById(s.userId);
+    const asked = (color: string, variant: string): Value => {
+      const parts = [
+        ...(s.avatarColor !== undefined ? [color] : []),
+        ...(s.avatarVariant !== undefined ? [variant] : []),
+      ];
+      return { value: parts.join(" "), label: parts.join(" · ") };
+    };
+    const now = member
+      ? { color: member.avatarColor, variant: member.avatarVariant }
+      : null;
+    const want = now
+      ? {
+          color: s.avatarColor ?? now.color,
+          variant: s.avatarVariant ?? now.variant,
+        }
+      : null;
+    return {
+      name: member?.name ?? s.userId,
+      ...(now ? { current: asked(now.color, now.variant) } : {}),
+      requested: asked(s.avatarColor ?? "", s.avatarVariant ?? ""),
+      lines: [
+        now && want && (
+          <div
+            key="ghosts"
+            aria-hidden="true"
+            style={{ display: "flex", alignItems: "center", gap: 8 }}
+          >
+            <GhostGraphic
+              variant={now.variant}
+              color={now.color}
+              size={22}
+              animated={false}
+            />
+            <span>→</span>
+            <GhostGraphic
+              variant={want.variant}
+              color={want.color}
+              size={22}
+              animated={false}
+            />
+          </div>
+        ),
+      ],
       marks: {},
       gone: member ? null : t("asks.action.memberGone"),
     };
@@ -1135,7 +1477,9 @@ export function AskActionBlock({
       lines: [
         owner && (
           <div key="owner" style={{ fontSize: small }}>
-            {t("asks.action.tokenOwner", { member: owner.name })}
+            {rich("asks.action.tokenOwner", {
+              member: <Data>{owner.name}</Data>,
+            })}
           </div>
         ),
         token && (
@@ -1220,6 +1564,7 @@ export function AskActionBlock({
       ],
       marks: self ? { "data-ask-action-self": "" } : {},
       gone: member ? null : t("asks.action.memberGone"),
+      goneDone: true,
     };
   }
 
@@ -1243,9 +1588,9 @@ export function AskActionBlock({
       lines: [
         removed && (
           <div key="removed" style={muted}>
-            {t("settings.removedMembers.removedOn", {
+            {rich("settings.removedMembers.removedOn", {
               date: date(removed.removedAt),
-              name: removed.removedBy,
+              name: <Data>{removed.removedBy}</Data>,
               expires: date(removed.expiresAt),
             })}
           </div>
@@ -1255,14 +1600,14 @@ export function AskActionBlock({
           passedAny &&
           (s.agents ? (
             <div key="agents" style={{ fontSize: small }}>
-              {t("settings.removedMembers.moveBack", {
-                heir: removed.heirName,
+              {rich("settings.removedMembers.moveBack", {
+                heir: <Data>{removed.heirName}</Data>,
               })}
             </div>
           ) : (
             <div key="agents" style={{ fontSize: small }}>
-              {t("asks.action.restoreKeepsAgents", {
-                heir: removed.heirName,
+              {rich("asks.action.restoreKeepsAgents", {
+                heir: <Data>{removed.heirName}</Data>,
               })}
             </div>
           )),
@@ -1274,6 +1619,141 @@ export function AskActionBlock({
       ],
       marks: {},
       gone: list && !removed ? t("asks.action.notRemoved") : null,
+      // Restored or purged by someone else: a restore after a purge fails,
+      // but the card cannot tell the two apart.
+      goneDone: true,
+    };
+  }
+
+  // A member's own OS user on or off (task 4088f164): the user now and the
+  // one asked for, what the change does, the other members on that user,
+  // the last run's failure, and the box account's password where sudo asks
+  // for one. A run or a move that goes on, or a state the root command must
+  // refuse, is a blocker.
+  function memberOsUserView(s: Step<"member-os-user">): ActionView {
+    const member = memberById(s.userId);
+    const now = osView;
+    const name = member?.name ?? s.userId;
+    const off: Value = { value: "off", label: t("asks.action.off") };
+    const target = s.osUser ?? now?.newUserName;
+    const requested: Value = s.on
+      ? target
+        ? { value: target, label: target }
+        : { value: "on", label: t("asks.action.on") }
+      : off;
+    const current: Value | undefined = !now
+      ? undefined
+      : now.osUser
+        ? { value: now.osUser.name, label: now.osUser.name }
+        : now.state === "off"
+          ? off
+          : undefined;
+    const ownRun = phase === "ran";
+    const gone = !member
+      ? t("asks.action.memberGone")
+      : !now || ownRun
+        ? null
+        : !now.support.ok || now.run === null
+          ? t("asks.action.osUser.noRun")
+          : now.state === "moving"
+            ? t("settings.osUser.moving")
+            : now.attempt?.status === "running"
+              ? t("settings.osUser.runInProgress")
+              : s.osUser !== undefined && now.state !== "off"
+                ? t("asks.action.osUser.hasOne")
+                : !s.on && now.movedIn
+                  ? t("asks.action.osUser.movedIn")
+                  : null;
+    // The other members on the user: the existing user the step names, or
+    // the member's own user that an off leaves to them.
+    const sharedWith = s.on
+      ? s.existing
+        ? (now?.candidates?.find((c) => c.name === s.osUser)?.members ?? [])
+        : []
+      : (now?.sharedWith ?? []);
+    const sharedName = s.on ? s.osUser : now?.osUser?.name;
+    const failed =
+      now &&
+      !ownRun &&
+      (now.attempt?.status === "failed" || now.attempt?.status === "stopped")
+        ? now.attempt
+        : null;
+    // While the read is out, the field holds its place (most offices ask
+    // for a password), so the card does not jump when it comes.
+    const askPassword =
+      gone === null && !ownRun && (!now || now.run === "password");
+    return {
+      name,
+      loading: !now,
+      rows: [
+        {
+          key: "osUser",
+          label: t("settings.osUser.title"),
+          ...(current ? { current } : {}),
+          requested,
+        },
+      ],
+      lines: [
+        // An existing user may be one that can become root: the line that
+        // says their agents cannot read the office's files is for a new one.
+        !(s.on && s.existing) && (
+          <div key="hint" style={muted}>
+            {s.on ? t("settings.osUser.hint") : t("asks.action.osUser.offHint")}
+          </div>
+        ),
+        sharedWith.length > 0 && sharedName && (
+          <div key="shared" role="note" style={muted}>
+            {s.on
+              ? rich("settings.osUser.shared", {
+                  members: nameValues(
+                    sharedWith.map((m) => m.name),
+                    language,
+                  ),
+                  name: <Data>{sharedName}</Data>,
+                })
+              : rich("asks.action.osUser.offShared", {
+                  members: nameValues(
+                    sharedWith.map((m) => m.name),
+                    language,
+                  ),
+                  name: <Data>{sharedName}</Data>,
+                })}
+          </div>
+        ),
+        failed && <FailureRow key="failed" attempt={failed} />,
+        ownRun && (
+          <div key="running" role="status" style={{ fontSize: small }}>
+            {t(
+              s.on ? "settings.osUser.turningOn" : "settings.osUser.turningOff",
+            )}
+          </div>
+        ),
+        askPassword && (
+          <MaskedInput
+            key="password"
+            aria-label={t("cards.sudoRequest.password")}
+            placeholder={t("cards.sudoRequest.password")}
+            value={osPassword}
+            disabled={!now}
+            onChange={(e) => setOsPassword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && osPassword !== "") void apply();
+            }}
+            style={{
+              ...dialogInput,
+              display: "block",
+              marginTop: 6,
+              maxWidth: 280,
+              // A field the member cannot use yet looks disabled.
+              ...(now ? {} : { opacity: 0.6 }),
+            }}
+          />
+        ),
+      ],
+      marks: ownRun ? { "data-ask-action-started": "" } : {},
+      gone,
+      noApply: ownRun,
+      waiting: !now || (askPassword && osPassword === ""),
     };
   }
 
@@ -1365,6 +1845,51 @@ export function AskActionBlock({
       marks: preview
         ? { "data-ask-action-preview-count": String(preview.candidates.length) }
         : {},
+      gone: null,
+    };
+  }
+
+  // The rule ask of "... and automate" (task 33891b5b): whose instructions
+  // get the line, and the line as Apply writes it.
+  function instructionsLineView(s: Step<"instructions-line">): ActionView {
+    const name =
+      s.scope === "agent"
+        ? t("asks.action.instructionsAgent", {
+            agent: agents.find((a) => a.id === s.targetId)?.name ?? s.targetId,
+          })
+        : s.scope === "room"
+          ? t("asks.action.instructionsRoom", {
+              room:
+                (
+                  rooms.find((r) => r.id === s.targetId) ??
+                  allRooms.find((r) => r.id === s.targetId)
+                )?.name ?? s.targetId,
+            })
+          : t("asks.action.instructionsMember", {
+              member:
+                [...users.values()].find((u) => u.id === s.targetId)?.name ??
+                s.targetId,
+            });
+    return {
+      name,
+      lines: [
+        <div
+          key="line"
+          data-ask-action-line=""
+          {...noTranslate()}
+          style={{
+            paddingLeft: 8,
+            borderLeft: "2px solid var(--border-light)",
+            color: "var(--text-primary)",
+            fontSize: isMobile ? 13 : 12,
+            overflowWrap: "anywhere",
+            whiteSpace: "pre-wrap",
+          }}
+        >
+          {s.line}
+        </div>,
+      ],
+      marks: {},
       gone: null,
     };
   }
@@ -1473,10 +1998,15 @@ export function AskActionBlock({
     if (manager)
       lines.push(
         <div key="manager" data-ask-action-wa-manager="" style={muted}>
-          {t("asks.action.whatsappManager", { member: manager.name })}
+          {rich("asks.action.whatsappManager", {
+            member: <Data>{manager.name}</Data>,
+          })}
         </div>,
       );
-    if (target && !belowStandard(agentAccessOf(target)))
+    // No chat matches: Apply cannot run, so the blocker is the one coloured
+    // line.
+    const waNone = waMember && waChats !== null && waCandidates.length === 0;
+    if (target && !belowStandard(agentAccessOf(target)) && !waNone)
       lines.push(
         <div
           key="shell"
@@ -1489,15 +2019,22 @@ export function AskActionBlock({
     if (!waMember)
       lines.push(
         <div key="other" data-ask-action-wa-other="" style={muted}>
-          {t("asks.action.whatsappOtherMember", {
-            member: member?.name ?? "",
+          {rich("asks.action.whatsappOtherMember", {
+            member: member ? <Data>{member.name}</Data> : "",
           })}
         </div>,
       );
-    else if (waChats !== null && waCandidates.length === 0)
+    else if (waNone)
       lines.push(
-        <div key="none" data-ask-action-wa-none="" style={muted}>
-          {t("asks.action.whatsappNoMatch", { name: s.chatName })}
+        <div
+          key="none"
+          data-ask-action-wa-none=""
+          data-ask-action-blocker=""
+          style={blocker}
+        >
+          {rich("asks.action.whatsappNoMatch", {
+            name: <Data>{s.chatName}</Data>,
+          })}
         </div>,
       );
     else if (waCandidates.length > 1)
@@ -1523,7 +2060,7 @@ export function AskActionBlock({
                 checked={waChosen === c.chat}
                 onChange={() => setWaPick(c.chat)}
               />
-              <span {...noTranslate()}>{c.name}</span>
+              <span {...noTranslate()}>{candidateLabel(c)}</span>
               {c.group && (
                 <span style={muted}>
                   {t("integrations.whatsapp.rows.group")}
@@ -1536,11 +2073,13 @@ export function AskActionBlock({
     if (row && row.agentId !== s.agentId)
       lines.push(
         <div key="moves" data-ask-action-wa-moves="" style={muted}>
-          {t("asks.action.whatsappMoves", { agent: agentName(row.agentId) })}
+          {rich("asks.action.whatsappMoves", {
+            agent: <Data>{agentName(row.agentId)}</Data>,
+          })}
         </div>,
       );
     return {
-      name: `WhatsApp: ${picked?.name ?? s.chatName}`,
+      name: `WhatsApp: ${picked ? candidateLabel(picked) : s.chatName}`,
       loading: waMember && waChats === null,
       rows,
       lines,
@@ -1551,6 +2090,190 @@ export function AskActionBlock({
       gone: target ? null : t("asks.action.gone"),
       noApply: !waMember,
       waiting: waChosen === null,
+    };
+  }
+
+  // The route's name and app, and a row per key of `set`: the value now
+  // (the default when the route stores no key) and the one asked. Only the
+  // member reads their routes; a route their list no longer has is gone.
+  function messagingRouteView(s: Step<"messaging-route">): ActionView {
+    const isMember = s.app === "discord" ? dcMember : waMember;
+    const list: { id: string }[] | null =
+      s.app === "discord" ? (dcData?.routes ?? null) : waRows;
+    const found = list?.find((r) => r.id === s.routeId);
+    const now: Record<string, unknown> | null = !found
+      ? null
+      : s.app === "discord"
+        ? routeNow(found as DiscordRouteWire)
+        : rowNow(found as WhatsAppRoute);
+    const onOff = (v: unknown) => t(v ? "asks.action.on" : "asks.action.off");
+    const agentName = (id: unknown) =>
+      agents.find((a) => a.id === id)?.name ?? String(id);
+    const dc = s.app === "discord";
+    const label = (key: string): string => {
+      switch (key) {
+        case "name":
+          return t("integrations.whatsapp.rows.name");
+        case "agentId":
+          return t("integrations.whatsapp.rows.agent");
+        case "trigger":
+          return t(
+            dc
+              ? "integrations.discord.routes.trigger"
+              : "integrations.whatsapp.rows.trigger",
+          );
+        case "replyMode":
+          return t("integrations.discord.routes.replies");
+        case "prefix":
+          return t("integrations.whatsapp.rows.prefix");
+        case "includeBots":
+          return t("integrations.discord.routes.includeBots");
+        case "react":
+          return t("integrations.discord.routes.react");
+        // As the Integrations page and the whatsapp-route card name it.
+        case "sendDirect":
+          return t("integrations.whatsapp.rows.waitForSend");
+        case "ownMessages":
+          return t("integrations.whatsapp.rows.ownMessages");
+        default:
+          return key;
+      }
+    };
+    const valueOf = (key: string, v: unknown): Value => {
+      const value = String(v);
+      switch (key) {
+        case "agentId":
+          return { value, label: agentName(v) };
+        case "trigger":
+          return {
+            value,
+            label: t(
+              dc
+                ? v === "all"
+                  ? "integrations.discord.routes.trigger.all"
+                  : "integrations.discord.routes.trigger.mention"
+                : v === "all"
+                  ? "integrations.whatsapp.rows.trigger.all"
+                  : "integrations.whatsapp.rows.trigger.mention",
+            ),
+          };
+        case "replyMode":
+          return {
+            value,
+            label: t(
+              v === "bot"
+                ? "integrations.discord.routes.replies.bot"
+                : v === "read"
+                  ? "integrations.discord.routes.replies.read"
+                  : "integrations.discord.routes.replies.ask",
+            ),
+          };
+        case "prefix":
+          return { value, label: value || t("asks.action.off") };
+        case "sendDirect":
+          return { value, label: onOff(!v) };
+        case "includeBots":
+        case "react":
+        case "ownMessages":
+          return { value, label: onOff(v) };
+        default:
+          return { value, label: value };
+      }
+    };
+    const target =
+      typeof s.set.agentId === "string"
+        ? agents.find((a) => a.id === s.set.agentId)
+        : undefined;
+    const member = memberUserId ? memberById(memberUserId) : undefined;
+    const lines: ReactNode[] = [];
+    if (target && !belowStandard(agentAccessOf(target)))
+      lines.push(
+        <div
+          key="shell"
+          data-ask-action-route-shell=""
+          style={{ ...muted, color: "var(--orange-text)" }}
+        >
+          {t(
+            dc
+              ? "integrations.discord.routes.shellWarning"
+              : "integrations.whatsapp.rows.shellWarning",
+          )}
+        </div>,
+      );
+    if (!isMember)
+      lines.push(
+        <div key="other" data-ask-action-route-other="" style={muted}>
+          {rich("asks.action.routeOtherMember", {
+            member: member ? <Data>{member.name}</Data> : "",
+          })}
+        </div>,
+      );
+    const routeName = (found as { name?: string } | undefined)?.name;
+    return {
+      name: t("asks.action.routeName", {
+        app: dc ? "Discord" : "WhatsApp",
+        name: routeName ?? s.routeId,
+      }),
+      rows: Object.entries(s.set).map(([key, value]) => ({
+        key,
+        label: label(key),
+        ...(now ? { current: valueOf(key, now[key]) } : {}),
+        requested: valueOf(key, value),
+        ...(key === "sendDirect" && value === true
+          ? { hint: t("integrations.whatsapp.rows.directHint") }
+          : {}),
+      })),
+      loading: isMember && list === null,
+      lines,
+      marks: { "data-ask-action-route": s.routeId },
+      gone:
+        isMember && list !== null && !found ? t("asks.action.routeGone") : null,
+      noApply: !isMember,
+    };
+  }
+
+  // A row per key of `set`: the age now and the one asked (null: off), as
+  // the Storage page names them.
+  function storageRetentionView(s: Step<"storage-retention">): ActionView {
+    const now = (fetched ?? null) as LogRetentionWire | null;
+    const valueOf = (v: unknown): Value => ({
+      value: String(v),
+      label:
+        typeof v === "number"
+          ? tn("common.days", v)
+          : t("settings.storage.autoDeleteOff"),
+    });
+    return {
+      name: t("settings.storage.autoSection"),
+      rows: Object.entries(s.set).map(([key, value]) => ({
+        key,
+        label: t(
+          key === "deleteAfterDays"
+            ? "settings.storage.autoDeleteAfter"
+            : "settings.storage.autoCompressAfter",
+        ),
+        ...(now
+          ? {
+              current: valueOf(
+                key === "deleteAfterDays"
+                  ? now.deleteAfterDays
+                  : now.compressAfterDays,
+              ),
+            }
+          : {}),
+        requested: valueOf(value),
+        ...(key === "deleteAfterDays" && typeof value === "number" && now
+          ? {
+              hint: t("settings.storage.autoDeleteHint", {
+                count: String(now.keepPerAgent),
+              }),
+            }
+          : {}),
+      })),
+      loading: now === null,
+      lines: [],
+      marks: {},
+      gone: null,
     };
   }
 
@@ -1668,10 +2391,15 @@ export function AskActionBlock({
     if (manager)
       lines.push(
         <div key="manager" data-ask-action-dc-manager="" style={muted}>
-          {t("asks.action.discordManager", { member: manager.name })}
+          {rich("asks.action.discordManager", {
+            member: <Data>{manager.name}</Data>,
+          })}
         </div>,
       );
-    if (target && !belowStandard(agentAccessOf(target)))
+    // No place matches: Apply cannot run, so the blocker is the one coloured
+    // line.
+    const dcNone = dcMember && dcBots !== null && dcPlaces.length === 0;
+    if (target && !belowStandard(agentAccessOf(target)) && !dcNone)
       lines.push(
         <div
           key="shell"
@@ -1684,15 +2412,22 @@ export function AskActionBlock({
     if (!dcMember)
       lines.push(
         <div key="other" data-ask-action-dc-other="" style={muted}>
-          {t("asks.action.discordOtherMember", {
-            member: member?.name ?? "",
+          {rich("asks.action.discordOtherMember", {
+            member: member ? <Data>{member.name}</Data> : "",
           })}
         </div>,
       );
-    else if (dcBots !== null && dcPlaces.length === 0)
+    else if (dcNone)
       lines.push(
-        <div key="none" data-ask-action-dc-none="" style={muted}>
-          {t("asks.action.discordNoMatch", { name: s.placeName })}
+        <div
+          key="none"
+          data-ask-action-dc-none=""
+          data-ask-action-blocker=""
+          style={blocker}
+        >
+          {rich("asks.action.discordNoMatch", {
+            name: <Data>{s.placeName}</Data>,
+          })}
         </div>,
       );
     else if (dcPlaces.length > 1)
@@ -1730,7 +2465,9 @@ export function AskActionBlock({
     if (route && route.agentId !== s.agentId)
       lines.push(
         <div key="moves" data-ask-action-dc-moves="" style={muted}>
-          {t("asks.action.discordMoves", { agent: agentName(route.agentId) })}
+          {rich("asks.action.discordMoves", {
+            agent: <Data>{agentName(route.agentId)}</Data>,
+          })}
         </div>,
       );
     return {
@@ -1776,6 +2513,8 @@ export function AskActionBlock({
         return backupSettingsView(step);
       case "sign-in-link":
         return signInLinkView(step);
+      case "member-email":
+        return memberEmailView(step);
       case "member-sessions":
         return memberSessionsView(step);
       case "sign-in-links-revoke":
@@ -1803,18 +2542,33 @@ export function AskActionBlock({
         return whatsappRouteView(step);
       case "discord-route":
         return discordRouteView(step);
+      case "messaging-route":
+        return messagingRouteView(step);
+      case "storage-retention":
+        return storageRetentionView(step);
+      case "instructions-line":
+        return instructionsLineView(step);
+      case "member-os-user":
+        return memberOsUserView(step);
+      case "sign-in-link-extend":
+        return linkExtendView(step);
+      case "member-avatar":
+        return memberAvatarView(step);
     }
   })();
 
-  // The value now while it loads: a dimmed block where its label goes, so the
-  // row keeps its layout.
+  // A row whose value now is still read: one dimmed block where the value
+  // now, the arrow and the value asked go (task ee88b02c). They come at once
+  // when it is read, so nothing on the card moves; a block of today's least
+  // width wraps only where a short value would.
   const placeholder = (
     <span
       data-ask-action-loading=""
       aria-hidden="true"
       style={{
         display: "inline-block",
-        width: "4em",
+        flex: "1 0 4em",
+        maxWidth: "min(10em, 100%)",
         height: "0.9em",
         borderRadius: 4,
         background: "var(--bg-surface)",
@@ -1855,20 +2609,25 @@ export function AskActionBlock({
         <span {...noTranslate()} style={{ fontWeight: 600 }}>
           {view.name}
         </span>
-        {view.current ? (
-          <span data-ask-action-from="" style={{ color: "var(--text-muted)" }}>
-            {view.current.label}
-          </span>
+        {!view.current && view.requested && view.loading ? (
+          placeholder
         ) : (
-          view.requested && view.loading && placeholder
-        )}
-        {(view.current || (view.requested && view.loading)) && (
-          <span aria-hidden="true">→</span>
-        )}
-        {view.requested && (
-          <span data-ask-action-to="" style={{ fontWeight: 600 }}>
-            {view.requested.label}
-          </span>
+          <>
+            {view.current && (
+              <span
+                data-ask-action-from=""
+                style={{ color: "var(--text-muted)" }}
+              >
+                {view.current.label}
+              </span>
+            )}
+            {view.current && <span aria-hidden="true">→</span>}
+            {view.requested && (
+              <span data-ask-action-to="" style={{ fontWeight: 600 }}>
+                {view.requested.label}
+              </span>
+            )}
+          </>
         )}
       </div>
       {view.rows?.map((row) => (
@@ -1890,25 +2649,32 @@ export function AskActionBlock({
             }}
           >
             <span>{row.label}</span>
-            {row.current && !sameValue(row.current, row.requested) ? (
-              <span
-                {...noTranslate()}
-                style={{ color: "var(--text-muted)", overflowWrap: "anywhere" }}
-              >
-                {row.current.label}
-              </span>
+            {!row.current && view.loading ? (
+              placeholder
             ) : (
-              !row.current && view.loading && placeholder
+              <>
+                {row.current && !sameValue(row.current, row.requested) && (
+                  <>
+                    <span
+                      {...noTranslate()}
+                      style={{
+                        color: "var(--text-muted)",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {row.current.label}
+                    </span>
+                    <span aria-hidden="true">→</span>
+                  </>
+                )}
+                <span
+                  {...noTranslate()}
+                  style={{ fontWeight: 600, overflowWrap: "anywhere" }}
+                >
+                  {row.requested.label}
+                </span>
+              </>
             )}
-            {(row.current
-              ? !sameValue(row.current, row.requested)
-              : view.loading) && <span aria-hidden="true">→</span>}
-            <span
-              {...noTranslate()}
-              style={{ fontWeight: 600, overflowWrap: "anywhere" }}
-            >
-              {row.requested.label}
-            </span>
           </div>
           {row.hint && (
             <div data-ask-action-hint="" style={muted}>
@@ -1919,7 +2685,13 @@ export function AskActionBlock({
       ))}
       {view.lines}
       {view.gone !== null ? (
-        <div style={muted}>{view.gone}</div>
+        view.goneDone ? (
+          <div style={muted}>{view.gone}</div>
+        ) : (
+          <div data-ask-action-blocker="" style={blocker}>
+            {view.gone}
+          </div>
+        )
       ) : view.noApply ||
         (step.kind === "office-update" && phase === "ran") ? null : (
         <button
@@ -1965,7 +2737,7 @@ export function AskActionBlock({
           }}
         >
           {phase !== "confirming"
-            ? t("asks.action.apply")
+            ? t(actionButtonKey(step))
             : preview && step.kind === "storage-prune"
               ? t("settings.storage.deleteCount", {
                   count: formatNumber(language, preview.candidates.length),

@@ -23,6 +23,8 @@ emitRunErrorEntry covers errors without an active run. The disk writers
 appendLog and appendRunLog also call the wrapper, so direct callers are covered.
 appendLog uses the redacted content for the session's first-message preview.
 Pre-init entries reach the same writers on backfill or failed-run finalization.
+An agent's pre-init entries also go to its pre-session file
+(appendPreSessionLog and writePreSessionLog), which calls the wrapper too.
 
 The scanner copies string values in all entry kinds, including nested arrays,
 tool payloads and metadata. It preserves structural property names, undefined
@@ -74,7 +76,7 @@ Other surfaces checked:
   These are covered by the normal log path.
 - Attachments: persistence.ts:saveFile writes the original file bytes.
   The scanner checks attachment metadata on entries, not file contents.
-- Backups: server/backup.ts runs tar on existing state. It copies logs and
+- Backups: server/backup.ts copies existing state as it is. It copies logs and
   backend transcripts without transforming them; old secrets can remain.
 - UI-only entries: emitEphemeralLog bypasses addLogEntry. These entries reach
   the UI but never disk and remain outside this change.

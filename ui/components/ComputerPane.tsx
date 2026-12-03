@@ -1,0 +1,269 @@
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { apiFetch } from "../api";
+import { useI18n } from "../i18n";
+import { useCan } from "../hooks/useCan";
+import { useConfirmStep } from "../hooks/useConfirmStep";
+import type { MemberComputerStatus } from "../../shared/computer-protocol";
+import { sectionHeader, hint, cardStyle } from "./access-shared";
+import {
+  dialogInput,
+  dialogLabel,
+  dialogSaveBtn,
+  filledSecondaryBtn,
+  armedConfirmLook,
+} from "./dialog-styles";
+import { homeScreenDownload } from "../home-screen-download";
+
+// Computer use (internal-docs/computer-use.md): the companion download, a
+// pairing key, and the member's paired computers.
+const COMPANION_EXE = "/api/me/computer/companion.exe";
+const COMPANION_EXE_NAME = "isomux-companion.exe";
+
+function downloadCompanion(e: MouseEvent) {
+  homeScreenDownload(e, COMPANION_EXE, COMPANION_EXE_NAME);
+}
+
+const primaryLink = {
+  ...dialogSaveBtn,
+  display: "inline-block",
+  textDecoration: "none",
+};
+// A row of the computers list is as tall as its Unpair button, so the loading
+// row and the first answer take the same space (the loading rule).
+const ROW_MIN_HEIGHT = 32;
+const stepList = {
+  margin: 0,
+  paddingLeft: 22,
+  display: "grid",
+  gap: 8,
+} as const;
+
+export function ComputerPane() {
+  const { t } = useI18n();
+  const agentsWrite = useCan("agents", "write");
+  const [status, setStatus] = useState<MemberComputerStatus>();
+  const [pair, setPair] = useState<{ key: string; expiresAt: number }>();
+  const [now, setNow] = useState(() => Date.now());
+  const [error, setError] = useState(false),
+    [busy, setBusy] = useState(false),
+    [copied, setCopied] = useState(false),
+    [revealed, setRevealed] = useState(false);
+  const mounted = useRef(false),
+    serial = useRef(0);
+  const unpairStep = useConfirmStep();
+
+  async function refresh() {
+    const request = ++serial.current;
+    try {
+      const next = await apiFetch<MemberComputerStatus>(
+        "GET",
+        "/api/me/computer",
+      );
+      if (mounted.current && request === serial.current) {
+        setStatus(next);
+        setError(false);
+      }
+    } catch {
+      if (mounted.current && request === serial.current) {
+        setStatus(undefined);
+        setError(true);
+      }
+    }
+  }
+  useEffect(() => {
+    mounted.current = true;
+    void Promise.resolve().then(refresh);
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      void refresh();
+    }, 2000);
+    return () => {
+      mounted.current = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  async function change(method: "POST" | "DELETE", path: string) {
+    setBusy(true);
+    setError(false);
+    setCopied(false);
+    setRevealed(false);
+    try {
+      const result = await apiFetch<{ key: string; expiresAt: number }>(
+        method,
+        path,
+        method === "POST" ? {} : undefined,
+      );
+      if (!mounted.current) return;
+      if (method === "POST") setPair(result);
+      await refresh();
+    } catch {
+      if (mounted.current) setError(true);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  const expired = !!pair && now >= pair.expiresAt;
+  const row = {
+    display: "flex",
+    gap: 8,
+    alignItems: "center",
+    ...(agentsWrite ? { minHeight: ROW_MIN_HEIGHT } : {}),
+  } as const;
+  return (
+    // The Integrations Computer Use tab shows the title and intro above this.
+    <section
+      data-testid="computer-settings"
+      style={{ fontSize: 12, lineHeight: 1.6 }}
+    >
+      {error && <p role="alert">{t("computer.failed")}</p>}
+      {agentsWrite && (
+        <div style={{ ...cardStyle, marginTop: 16 }}>
+          <h4 style={{ ...sectionHeader, marginBottom: 8 }}>
+            {t("computer.setup")}
+          </h4>
+          <ol style={stepList}>
+            <li>
+              <a
+                style={primaryLink}
+                href={COMPANION_EXE}
+                download={COMPANION_EXE_NAME}
+                onClick={downloadCompanion}
+              >
+                {t("computer.download")}
+              </a>
+            </li>
+            <li>{t("computer.run")}</li>
+            <li>{t("computer.pairStep")}</li>
+          </ol>
+          <p style={{ ...hint, marginTop: 16, marginBottom: 0 }}>
+            {t("computer.autostart")} {t("computer.never")}
+          </p>
+        </div>
+      )}
+      <div style={{ ...cardStyle, marginTop: 16 }}>
+        <h4 style={sectionHeader}>{t("computer.connection")}</h4>
+        <ul
+          role="status"
+          data-testid="computer-state"
+          style={{
+            margin: "16px 0",
+            padding: 0,
+            listStyle: "none",
+            display: "grid",
+            gap: 8,
+            color: "var(--text-secondary)",
+          }}
+        >
+          {!status && <li style={row}>{t("common.loading")}</li>}
+          {status?.computers.length === 0 && (
+            <li style={row}>{t("computer.none")}</li>
+          )}
+          {status?.computers.map((c) => (
+            <li
+              key={c.id}
+              data-testid="computer-row"
+              data-online={c.online}
+              style={row}
+            >
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <strong style={{ color: "var(--text-primary)" }}>
+                  {c.name}
+                </strong>{" "}
+                · {t(c.online ? "browser.connected" : "browser.offline")} ·{" "}
+                {t("browser.pairedOn", {
+                  date: new Date(c.pairedAt).toLocaleDateString(),
+                })}
+              </span>
+              {agentsWrite && (
+                <button
+                  data-testid="computer-revoke"
+                  {...unpairStep.bind(c.id)}
+                  style={{
+                    ...filledSecondaryBtn,
+                    ...(unpairStep.armed === c.id ? armedConfirmLook : {}),
+                  }}
+                  disabled={busy}
+                  onClick={() =>
+                    unpairStep.confirm(
+                      c.id,
+                      () =>
+                        void change(
+                          "DELETE",
+                          `/api/me/computer/computers/${encodeURIComponent(c.id)}`,
+                        ),
+                    )
+                  }
+                >
+                  {t(
+                    unpairStep.armed === c.id
+                      ? "common.confirmQuestion"
+                      : "computer.unpair",
+                  )}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {agentsWrite && (
+          <>
+            <button
+              data-testid="computer-pair"
+              style={dialogSaveBtn}
+              disabled={busy || !status}
+              onClick={() => void change("POST", "/api/me/computer/pair")}
+            >
+              {t("computer.generate")}
+            </button>
+            {pair && (
+              <div style={{ marginTop: 16 }}>
+                <label style={dialogLabel} htmlFor="computer-key">
+                  {t("computer.key")}
+                </label>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    id="computer-key"
+                    data-testid="computer-key"
+                    style={{ ...dialogInput, minWidth: 0 }}
+                    type={revealed ? "text" : "password"}
+                    autoComplete="off"
+                    readOnly
+                    value={expired ? "" : pair.key}
+                  />
+                  <button
+                    style={{ ...filledSecondaryBtn, flexShrink: 0 }}
+                    disabled={expired}
+                    aria-pressed={revealed}
+                    onClick={() => setRevealed(!revealed)}
+                  >
+                    {t(revealed ? "browser.hide" : "browser.show")}
+                  </button>
+                  <button
+                    style={{ ...dialogSaveBtn, flexShrink: 0 }}
+                    disabled={expired}
+                    onClick={() => {
+                      void navigator.clipboard.writeText(pair.key).then(
+                        () => setCopied(true),
+                        () => setError(true),
+                      );
+                    }}
+                  >
+                    {t(copied ? "common.copied" : "common.copy")}
+                  </button>
+                </div>
+                <p style={hint}>
+                  {expired
+                    ? t("browser.expired")
+                    : t("browser.expires", {
+                        time: new Date(pair.expiresAt).toLocaleTimeString(),
+                      })}
+                </p>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}

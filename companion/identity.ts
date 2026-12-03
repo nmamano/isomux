@@ -1,0 +1,300 @@
+// window -> its process -> its app, resolved on this computer before every
+// action. Windows: GetWindowThreadProcessId on the HWND, the process image
+// path, and the AppUserModelID. A packaged process has one from its package
+// identity; a packaged app hosted by ApplicationFrameHost.exe carries it in
+// the host window's property store. Any other window's AUMID is what the
+// program set, so it is kept for the never list only (packaged: false).
+// Linux (tests): the driver's list_windows pid and /proc/<pid>/exe.
+import { readlinkSync } from "node:fs";
+import type { AppIdentity } from "./grants";
+
+export interface WindowResolver {
+  resolveWindow(
+    windowId: number,
+  ): Promise<{ pid: number; identity: AppIdentity } | null>;
+}
+
+type WindowRecord = { window_id: number; pid: number; app_name?: string };
+
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+export function createResolver(options: {
+  platform: NodeJS.Platform;
+  // Linux: the driver's list_windows. Windows: only for the app's display
+  // name (the driver's app_name); the pid and app come from Windows itself.
+  listWindows?: () => Promise<WindowRecord[]>;
+  // Windows: installed apps, for the name of a packaged app. The driver
+  // names its window after the host, ApplicationFrameHost.exe.
+  listApps?: () => Promise<AppIdentity[]>;
+}): WindowResolver {
+  if (options.platform === "win32")
+    return windowsResolver(options.listWindows, options.listApps);
+  return {
+    async resolveWindow(windowId) {
+      const records = (await options.listWindows?.()) ?? [];
+      const record = records.find((r) => r.window_id === windowId);
+      if (!record || !Number.isSafeInteger(record.pid) || record.pid <= 0)
+        return null;
+      let exePath: string;
+      try {
+        exePath = readlinkSync(`/proc/${record.pid}/exe`);
+      } catch {
+        return null;
+      }
+      const exeName = baseName(exePath).toLowerCase();
+      return {
+        pid: record.pid,
+        identity: { exePath, exeName, name: baseName(exePath) },
+      };
+    },
+  };
+}
+
+// How long one list_windows answers display-name lookups. `apps` resolves
+// every window, and each action resolves its window again.
+const NAME_LIST_MS = 1000;
+// Installed apps change rarely.
+const APP_LIST_MS = 60_000;
+
+// Windows through bun:ffi. Loaded only on Windows.
+function windowsResolver(
+  listWindows?: () => Promise<WindowRecord[]>,
+  listApps?: () => Promise<AppIdentity[]>,
+): WindowResolver {
+  const win = loadWin32();
+  let apps: { at: number; list: Promise<AppIdentity[]> } | null = null;
+  // A packaged app's name from the installed apps, else its package name
+  // ("Microsoft.WindowsCalculator"), never its host's.
+  const packagedName = async (aumid: string) => {
+    if (listApps && (!apps || Date.now() - apps.at > APP_LIST_MS))
+      apps = { at: Date.now(), list: listApps().catch(() => []) };
+    const lower = aumid.toLowerCase();
+    const found = (await (apps?.list ?? Promise.resolve([]))).find(
+      (app) => app.aumid?.toLowerCase() === lower,
+    );
+    return found?.name || aumid.split("_")[0];
+  };
+  let cached: { at: number; list: Promise<WindowRecord[]> } | null = null;
+  const list = (fresh: boolean) => {
+    if (!listWindows) return Promise.resolve([]);
+    if (fresh || !cached || Date.now() - cached.at > NAME_LIST_MS)
+      cached = { at: Date.now(), list: listWindows().catch(() => []) };
+    return cached.list;
+  };
+  // The driver's name for a window. A window newer than the cached list
+  // (one `open` just started) lists again once.
+  const nameOf = async (windowId: number) => {
+    const find = (records: WindowRecord[]) =>
+      records.find((r) => r.window_id === windowId)?.app_name;
+    const before = cached;
+    const records = list(false);
+    const name = find(await records);
+    const reused = before !== null && before.list === records;
+    return name === undefined && reused ? find(await list(true)) : name;
+  };
+  return {
+    async resolveWindow(windowId) {
+      const resolved = win.resolve(windowId);
+      if (!resolved) return null;
+      const name =
+        resolved.packaged && resolved.aumid
+          ? await packagedName(resolved.aumid)
+          : await nameOf(windowId);
+      const exeName = baseName(resolved.exePath).toLowerCase();
+      return {
+        pid: resolved.pid,
+        identity: {
+          ...(resolved.aumid ? { aumid: resolved.aumid } : {}),
+          packaged: resolved.packaged,
+          exePath: resolved.exePath,
+          exeName,
+          name:
+            (typeof name === "string" && name.trim().slice(0, 100)) ||
+            baseName(resolved.exePath).replace(/\.exe$/i, ""),
+        },
+      };
+    },
+  };
+}
+
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const VT_LPWSTR = 31;
+const S_OK = 0;
+
+// A GUID in its in-memory layout.
+function guid(text: string): Uint8Array {
+  const hex = text.replace(/[{}-]/g, "");
+  const b = new Uint8Array(16);
+  const view = new DataView(b.buffer);
+  view.setUint32(0, parseInt(hex.slice(0, 8), 16), true);
+  view.setUint16(4, parseInt(hex.slice(8, 12), 16), true);
+  view.setUint16(6, parseInt(hex.slice(12, 16), 16), true);
+  for (let i = 0; i < 8; i++)
+    b[8 + i] = parseInt(hex.slice(16 + i * 2, 18 + i * 2), 16);
+  return b;
+}
+
+export function loadWin32(): {
+  resolve(
+    windowId: number,
+  ): { pid: number; exePath: string; aumid?: string; packaged: boolean } | null;
+  // The Windows system folder, from Windows (not from the environment).
+  system32: string;
+} {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ffi = require("bun:ffi") as typeof import("bun:ffi");
+  const { dlopen, FFIType, CFunction, read, ptr } = ffi;
+  const user32 = dlopen("user32.dll", {
+    IsWindow: { args: [FFIType.u64], returns: FFIType.i32 },
+    GetWindowThreadProcessId: {
+      args: [FFIType.u64, FFIType.ptr],
+      returns: FFIType.u32,
+    },
+  }).symbols;
+  const kernel32 = dlopen("kernel32.dll", {
+    OpenProcess: {
+      args: [FFIType.u32, FFIType.i32, FFIType.u32],
+      returns: FFIType.ptr,
+    },
+    QueryFullProcessImageNameW: {
+      args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr],
+      returns: FFIType.i32,
+    },
+    GetApplicationUserModelId: {
+      args: [FFIType.ptr, FFIType.ptr, FFIType.ptr],
+      returns: FFIType.i32,
+    },
+    CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
+    GetSystemDirectoryW: {
+      args: [FFIType.ptr, FFIType.u32],
+      returns: FFIType.u32,
+    },
+  }).symbols;
+  const shell32 = dlopen("shell32.dll", {
+    SHGetPropertyStoreForWindow: {
+      args: [FFIType.u64, FFIType.ptr, FFIType.ptr],
+      returns: FFIType.i32,
+    },
+  }).symbols;
+  const ole32 = dlopen("ole32.dll", {
+    PropVariantClear: { args: [FFIType.ptr], returns: FFIType.i32 },
+    CoInitializeEx: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  }).symbols;
+  ole32.CoInitializeEx(null, 2);
+
+  const sysBuf = new Uint16Array(260);
+  const sysLen = kernel32.GetSystemDirectoryW(ptr(sysBuf), sysBuf.length);
+  if (sysLen === 0 || sysLen >= sysBuf.length)
+    throw new Error("Windows did not say where its system folder is.");
+  const system32 = String.fromCharCode(...sysBuf.subarray(0, sysLen));
+  // Hosts the windows of packaged (UWP) apps; it sets their AUMID itself.
+  const frameHost = (system32 + "\\ApplicationFrameHost.exe").toLowerCase();
+
+  const IID_IPropertyStore = guid("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}");
+  // PKEY_AppUserModel_ID: fmtid + pid 5.
+  const PKEY_AUMID = new Uint8Array(20);
+  PKEY_AUMID.set(guid("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"), 0);
+  new DataView(PKEY_AUMID.buffer).setUint32(16, 5, true);
+
+  const utf16 = (buf: Uint16Array, length: number) =>
+    String.fromCharCode(...buf.subarray(0, length));
+  const wide = (address: number): string => {
+    const chars: number[] = [];
+    for (let i = 0; i < 1024; i++) {
+      const c = read.u16(address, i * 2);
+      if (c === 0) break;
+      chars.push(c);
+    }
+    return String.fromCharCode(...chars);
+  };
+
+  // The AUMID a window carries in its property store, if any.
+  function windowAumid(hwnd: bigint): string | undefined {
+    const out = new BigUint64Array(1);
+    const hr = shell32.SHGetPropertyStoreForWindow(
+      hwnd,
+      ptr(IID_IPropertyStore),
+      ptr(out),
+    );
+    if (hr !== S_OK || out[0] === 0n) return undefined;
+    const store = Number(out[0]);
+    const vtbl = read.ptr(store, 0);
+    type Native<A extends unknown[]> = ((...args: A) => number) & {
+      close(): void;
+    };
+    const getValue = CFunction({
+      ptr: read.ptr(vtbl, 5 * 8) as never,
+      args: [FFIType.ptr, FFIType.ptr, FFIType.ptr],
+      returns: FFIType.i32,
+    }) as unknown as Native<[number, unknown, unknown]>;
+    const release = CFunction({
+      ptr: read.ptr(vtbl, 2 * 8) as never,
+      args: [FFIType.ptr],
+      returns: FFIType.u32,
+    }) as unknown as Native<[number]>;
+    const variant = new Uint8Array(24);
+    try {
+      if (getValue(store, ptr(PKEY_AUMID), ptr(variant)) !== S_OK)
+        return undefined;
+      const view = new DataView(variant.buffer);
+      if (view.getUint16(0, true) !== VT_LPWSTR) return undefined;
+      const text = Number(view.getBigUint64(8, true));
+      const value = text ? wide(text) : "";
+      return value || undefined;
+    } finally {
+      ole32.PropVariantClear(ptr(variant));
+      release(store);
+      getValue.close();
+      release.close();
+    }
+  }
+
+  return {
+    system32,
+    resolve(windowId) {
+      if (!Number.isSafeInteger(windowId) || windowId <= 0) return null;
+      const hwnd = BigInt(windowId);
+      if (!user32.IsWindow(hwnd)) return null;
+      const pidOut = new Uint32Array(1);
+      user32.GetWindowThreadProcessId(hwnd, ptr(pidOut));
+      const pid = pidOut[0];
+      if (!pid) return null;
+      const handle = kernel32.OpenProcess(
+        PROCESS_QUERY_LIMITED_INFORMATION,
+        0,
+        pid,
+      );
+      if (!handle) return null;
+      try {
+        const buf = new Uint16Array(32768);
+        const size = new Uint32Array([buf.length]);
+        if (
+          !kernel32.QueryFullProcessImageNameW(handle, 0, ptr(buf), ptr(size))
+        )
+          return null;
+        const exePath = utf16(buf, size[0]);
+        if (!exePath) return null;
+        // A packaged process: its package identity names the app, whatever
+        // its windows claim.
+        let aumid: string | undefined;
+        const len = new Uint32Array([1024]);
+        const id = new Uint16Array(1024);
+        if (kernel32.GetApplicationUserModelId(handle, ptr(len), ptr(id)) === 0)
+          aumid = utf16(id, Math.max(0, len[0] - 1)) || undefined;
+        let packaged = aumid !== undefined;
+        if (!aumid) {
+          aumid = windowAumid(hwnd);
+          packaged = aumid !== undefined && exePath.toLowerCase() === frameHost;
+        }
+        // The window must still be this process's: a handle reused in
+        // between is refused.
+        const again = new Uint32Array(1);
+        user32.GetWindowThreadProcessId(hwnd, ptr(again));
+        if (again[0] !== pid) return null;
+        return { pid, exePath, ...(aumid ? { aumid } : {}), packaged };
+      } finally {
+        kernel32.CloseHandle(handle);
+      }
+    },
+  };
+}

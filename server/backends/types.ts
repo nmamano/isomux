@@ -1,4 +1,6 @@
+import type { SessionFiles } from "../engine-session-store.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
+import type { OfficeAuth } from "../office-login-sync.ts";
 import type { LogMessage, LogText } from "../../shared/i18n/log-message.ts";
 import type { AgentMcpServer } from "../mcp-servers.ts";
 import type { IsolationForm } from "../process-isolation.ts";
@@ -63,6 +65,10 @@ export interface CreateSessionOptions {
   // "danger-full-access"). Claude backend ignores. Undefined falls back to
   // CODEX_DEFAULT_SANDBOX.
   sandbox?: string;
+  // Codex: the home is a member office folder (server/office-login-sync.ts):
+  // the app-server keeps its sign-in in memory and logs in with the office's
+  // access token, and asks this for a new one on a 401.
+  officeAuth?: OfficeAuth;
   env?: { [key: string]: string | undefined };
   // Stable identity of the configured environment sources. Backends that
   // share a process use this for grouping instead of restart-volatile
@@ -98,6 +104,11 @@ export interface CreateSessionOptions {
   // OpenCode below standard: the office MCP server's tool names for this
   // agent, which the session rules allow by exact name.
   officeTools?: string[];
+  // A resume: the store folder of the resumed session
+  // (server/engine-session-store.ts), which a backend with sessionFiles
+  // restores from before the engine starts. Absent: the session has no
+  // store, and only the touch runs.
+  engineSessionStore?: string;
 }
 
 export interface SessionEnvironmentOptions {
@@ -299,6 +310,14 @@ export type NormalizedEvent =
       // The backend stayed healthy, but the provider refused the turn after
       // bounded capacity retries. The orchestrator keeps the session usable.
       causedByProviderCapacity?: boolean;
+      // The provider sent nothing for the backend's no-answer window, so the
+      // backend stopped the turn. As for capacity, the session stays usable:
+      // `error` is the chat line and the queue is delivered next.
+      providerNoAnswer?: true;
+      // The backend itself interrupted the turn in the engine (a watchdog, a
+      // sign-in short-cut), so the engine may tell the model the user did:
+      // the orchestrator's next turn says who stopped it.
+      backendStopped?: true;
       // `error` is a provider refusal line (server/backends/provider-text.ts):
       // the orchestrator shows it as it is, without auth detection.
       providerRefusal?: boolean;
@@ -312,6 +331,9 @@ export type NormalizedEvent =
       // list, refused, or "Model is unavailable". Not set for a provider
       // that is not connected or a free usage limit.
       modelUnavailable?: true;
+      // A failed turn whose engine has no stored conversation for the id the
+      // session resumed: that id.
+      sessionNotFound?: string;
     }
   | {
       kind: "provider_capacity_retry";
@@ -325,7 +347,7 @@ export type NormalizedEvent =
   // reports cumulative totals (e.g. Codex `thread/tokenUsage/updated`) must
   // compute the delta against their last-known cumulative before emitting.
   | { kind: "usage_update"; tokenUsage: TokenUsage }
-  // Context compaction occurred mid-conversation (Codex-only at v1).
+  // The engine compacted the context mid-conversation.
   | { kind: "compacted"; summary?: string }
   // Backend-level error (stream / RPC failure, etc.).
   // Isomux's own words are a message; a backend's text stays a string.
@@ -374,13 +396,16 @@ export type NormalizedEvent =
   // background terminals. OpenCode sends none. Never a turn event: it moves
   // no state and stamps no activity.
   | { kind: "background_tasks"; tasks: ReportedBackgroundTask[] }
-  // A tool call was auto-denied without an interactive prompt (Claude-only at
-  // v1): newer SDKs emit system/permission_denied for the deny short-circuit
-  // in canUseTool - auto-mode classifier, deny rules, dontAsk mode. The
-  // denied tool_result still reaches the model either way; this event just
-  // makes the denial visible natively in the transcript. Older SDKs never
-  // emit the subtype, so absence is normal. `message` and `decisionReason`
-  // are pre-sanitized one-line text from the backend adapter.
+  // A tool call was auto-denied without an interactive prompt: newer Claude
+  // SDKs emit system/permission_denied for the deny short-circuit in
+  // canUseTool - auto-mode classifier, deny rules, dontAsk mode. A refusal
+  // of the Isomux safety hooks is one too, on every backend: Claude's hook
+  // callback, the Codex hook's report in hook/completed, the OpenCode
+  // plugin's denied RPC event (safety-denial.ts, task fcfffe51). The denied
+  // tool_result still reaches the model either way; this event just makes
+  // the denial visible natively in the transcript. Older SDKs never emit the
+  // subtype, so absence is normal. `message` and `decisionReason` are
+  // pre-sanitized one-line text from the backend adapter.
   | {
       kind: "permission_denied";
       toolUseId: string;
@@ -391,8 +416,9 @@ export type NormalizedEvent =
       decisionReason?: string;
       /**
        * Subagent id when the denied tool call originated inside a subagent
-       * (mirrors the SDK's agent_id). Preserved so stored transcripts keep
-       * the origin distinguishable; not displayed at v1.
+       * (mirrors the SDK's agent_id; a Codex child's
+       * SubagentOrigin.parentToolUseId). Preserved so stored transcripts
+       * keep the origin distinguishable; not displayed at v1.
        */
       agentId?: string;
     };
@@ -462,6 +488,9 @@ export interface SubscriptionUsageWindow {
   shortLabel: string | null;
   usedPercent: number;
   resetsAtMs: number | null;
+  // The model family the window limits, in the engine's modelFamily
+  // vocabulary ("fable", "opus"). Absent: the window limits every model.
+  modelFamily?: string;
 }
 
 export interface SubscriptionUsage {
@@ -608,6 +637,10 @@ export interface OneShotOptions {
   modelFamily: string;
   systemPrompt?: string;
   env?: { [key: string]: string | undefined };
+  // Codex: the home is a member office folder (server/office-login-sync.ts):
+  // the app-server keeps its sign-in in memory and logs in with the office's
+  // access token, and asks this for a new one on a 401.
+  officeAuth?: OfficeAuth;
   environmentKey?: string;
   environmentRevision?: string;
   // OpenCode: see SessionEnvironmentOptions.
@@ -620,6 +653,11 @@ export interface OneShotOptions {
 export interface ListModelsOptions {
   cwd: string;
   env?: { [key: string]: string | undefined };
+  // Codex: the home is a member office folder (server/office-login-sync.ts):
+  // the app-server keeps its sign-in in memory and logs in with the office's
+  // access token, and asks this for a new one on a 401.
+  officeAuth?: OfficeAuth;
+
   environmentKey?: string;
   environmentRevision?: string;
   // OpenCode: see SessionEnvironmentOptions.
@@ -666,6 +704,10 @@ export interface BackendModel {
   isDefault?: boolean;
   hidden?: boolean;
   isFree?: boolean;
+  // OpenCode only: the model's provider is set up in OpenCode's config
+  // (activation "enabled"), not found from an env key or a sign-in. Absent
+  // when OpenCode did not say.
+  providerFromConfig?: boolean;
   supportedEfforts: BackendEffortOption[];
   defaultEffort?: string;
 }
@@ -691,6 +733,10 @@ export interface Backend {
   // True when the engine has a native plan mode: sessions implement
   // setPlanMode and createSession/resumeSession honor `planMode`.
   readonly planMode?: boolean;
+  // True when a session cannot start with an empty modelFamily (OpenCode
+  // has no model of its own to fall back on). The agent manager then fills
+  // the engine's default before a wake (fillUnsetModel, task eecaaedc).
+  readonly requiresModel?: boolean;
 
   getModelOptions(): ModelOption[];
   getPermissionModes(): PermissionModeOption[];
@@ -741,6 +787,13 @@ export interface Backend {
       environmentKey?: string;
     },
   ): StoredSessionState;
+  // The files the engine resumes this session from, by id: never a listing
+  // beyond the session's own folder (server/engine-session-store.ts). No
+  // IO. Absent: the office keeps no link to this engine's sessions.
+  sessionFiles?(
+    sessionId: string,
+    opts: { cwd: string; env?: { [key: string]: string | undefined } },
+  ): SessionFiles | null;
   checkSessionResumable(
     sessionId: string,
     opts: {

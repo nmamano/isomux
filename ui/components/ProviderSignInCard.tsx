@@ -1,4 +1,10 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import type {
   EnvVariableSource,
@@ -10,19 +16,22 @@ import type {
   ProviderLoginStartRes,
 } from "../../shared/types.ts";
 import { cardStyle, hint, SettingsLink } from "./access-shared.tsx";
-import {
-  dialogSaveBtn,
-  disabledLook,
-  filledSecondaryBtn,
-} from "./dialog-styles.ts";
-import { useI18n } from "../i18n.tsx";
+import { dialogSaveBtn, filledSecondaryBtn } from "./dialog-styles.ts";
+import { useI18n, type UiTranslator } from "../i18n.tsx";
 import { useDispatch } from "../store.tsx";
 import { useCan } from "../hooks/useCan.ts";
 import type { Translator } from "../../shared/i18n/translate.ts";
 import { ProviderMark } from "./ProviderMark.tsx";
 import { Reserved } from "./Reserved.tsx";
 import { BuildingIcon, PersonIcon } from "./NavIcons.tsx";
-import { Data, HelpTip } from "../integrations/kit.tsx";
+import { HelpTip } from "../integrations/kit.tsx";
+import { Data } from "./Data.tsx";
+import {
+  drawnProviderRow,
+  getProviderLayout,
+  setProviderLayout,
+  type ProviderRow,
+} from "../device-settings.ts";
 
 // Not a component (it labels a button inside one), so it takes the translator
 // rather than reaching for the hook.
@@ -32,23 +41,35 @@ export function signOutButtonLabel(i18n: Translator, pending: boolean): string {
     : i18n.t("settings.signIn.confirmSignOut");
 }
 
+// The member who holds the queue shows as Data; the provider is a product name.
 function sharedLoginQueueMessage(
-  i18n: Translator,
+  i18n: UiTranslator,
   provider: string,
   queue: ProviderLoginQueueWire,
   now = Date.now(),
-): string {
+): ReactNode {
   const minutes = Math.floor(Math.max(0, now - queue.startedAt) / 60_000);
+  const name = <Data>{queue.holderName}</Data>;
   return minutes < 1
-    ? i18n.t("settings.signIn.queueHeldUnderMinute", {
-        name: queue.holderName,
-        provider,
-      })
-    : i18n.tn("settings.signIn.queueHeldMinutes", minutes, {
-        name: queue.holderName,
+    ? i18n.rich("settings.signIn.queueHeldUnderMinute", { name, provider })
+    : i18n.richN("settings.signIn.queueHeldMinutes", minutes, {
+        name,
         provider,
       });
 }
+
+// Another member's own sign-ins, on an owner's card (task f183fac3): the
+// card calls the member's routes, and since no push reaches the owner, it
+// hands each start's answer to `started` and reads the member's sign-ins
+// again after every other request. Nothing of the member's enters the
+// owner's own store.
+export type MemberSignIns = {
+  username: string;
+  // The member's provider-accounts route.
+  base: string;
+  started: (account: ProviderAccountWire) => void;
+  reread: () => Promise<void>;
+};
 
 // `scopes` picks which of the two sign-in scopes this card shows. The
 // Integrations page renders one scope per card (office sign-ins on the
@@ -69,6 +90,7 @@ export function ProviderSignInCard({
   pageLook = false,
   compact = false,
   footer,
+  member,
 }: {
   provider: ProviderAccountProvider;
   accounts: ProviderAccountWire[];
@@ -95,6 +117,8 @@ export function ProviderSignInCard({
   compact?: boolean;
   // At the card's end, after the API-key note.
   footer?: ReactNode;
+  // The member whose personal sign-ins an owner's card shows.
+  member?: MemberSignIns;
 }) {
   const { t } = useI18n();
   const title = provider === "codex" ? "Codex" : "Claude";
@@ -133,6 +157,7 @@ export function ProviderSignInCard({
           onGoToOtherHalf={onGoToOtherHalf}
           pageLook={pageLook}
           compact={compact}
+          member={member}
         />
       ))}
       {apiKeyNote && (
@@ -190,6 +215,7 @@ function ProviderScopeConnection({
   hideTopBorder = false,
   pageLook,
   compact,
+  member,
 }: {
   provider: ProviderAccountProvider;
   scope: ProviderAccountScope;
@@ -203,11 +229,12 @@ function ProviderScopeConnection({
   hideTopBorder?: boolean;
   pageLook: boolean;
   compact: boolean;
+  member?: MemberSignIns;
 }) {
   const i18n = useI18n();
   const { t, rich } = i18n;
-  // A pack that gives environment at read: the status only, with no line,
-  // since an owner cannot sign in for a member's own account.
+  // A pack that gives environment at read: the status only, with no sign-in
+  // or sign-out controls.
   const environmentWrite = useCan("environment", "write");
   const dispatch = useDispatch();
   // The request this card runs, and its reason once it failed. The sign-in
@@ -256,25 +283,35 @@ function ProviderScopeConnection({
   const scopeTitle = pageLook
     ? scope === "office"
       ? t("integrations.signIn.office")
-      : t("integrations.signIn.personal")
+      : member
+        ? rich("integrations.signIn.member", {
+            member: <Data>{member.username}</Data>,
+          })
+        : t("integrations.signIn.personal")
     : scope === "office"
       ? t("settings.signIn.scopeOffice")
       : t("settings.signIn.scopePersonal");
   // The office scope's sentence names the other section, so it carries the
   // cross-link rather than plain words - one key, the pointer inside it
   // (ruling 16).
-  const scopeHint =
-    scope === "office"
+  const scopeHint = member
+    ? rich("integrations.signIn.memberHint", {
+        member: <Data>{member.username}</Data>,
+      })
+    : scope === "office"
       ? rich("settings.signIn.officeHint", {
           link: (chunk) => (
             <SettingsLink label={chunk} onGo={onGoToOtherHalf} />
           ),
         })
       : t("settings.signIn.personalHint");
+  const routes = member?.base ?? "/api/me/provider-accounts";
+  // A member's card has no push: it reads the member's sign-ins again.
+  const reread = () => member?.reread() ?? Promise.resolve();
 
   // Ends this card's request, unless a newer one replaced it. Only the push
   // moves the accounts: an answer can be older than a push that overtook it.
-  function settle(action: SignInRequest["action"], failed?: string) {
+  function settle(action: SignInRequest["action"], failed?: ReactNode) {
     setRequest((current) =>
       current?.action === action && current.failed === undefined
         ? failed === undefined
@@ -294,11 +331,12 @@ function ProviderScopeConnection({
     try {
       const result = await apiFetch<ProviderAccountsWire>(
         "POST",
-        "/api/me/provider-accounts/refresh",
+        `${routes}/refresh`,
       );
       const tested = result.accounts?.find(
         (entry) => entry.provider === provider && entry.scope === scope,
       );
+      await reread();
       setTest(
         tested?.accountStatus === "connected"
           ? {
@@ -320,7 +358,7 @@ function ProviderScopeConnection({
     try {
       const result = await apiFetch<ProviderLoginStartRes>(
         "POST",
-        `/api/me/provider-accounts/${provider}/login`,
+        `${routes}/${provider}/login`,
         { method, scope },
       );
       if (result.authUrl) {
@@ -331,7 +369,9 @@ function ProviderScopeConnection({
       } else popup?.close();
       // The answer draws the sign-in at once; the next step needs the member
       // to act on its link or code, so no push can be newer.
-      dispatch({ type: "provider_login_started", account: result.account });
+      if (member) member.started(result.account);
+      else
+        dispatch({ type: "provider_login_started", account: result.account });
       settle("signIn");
     } catch (caught) {
       popup?.close();
@@ -355,11 +395,12 @@ function ProviderScopeConnection({
   async function submitClaudeCode() {
     setRequest({ action: "submit" });
     try {
-      await apiFetch("POST", "/api/me/provider-accounts/claude/callback", {
+      await apiFetch("POST", `${routes}/claude/callback`, {
         scope,
         code: claudeCode,
       });
       setClaudeCode("");
+      await reread();
       settle("submit");
     } catch (caught) {
       settle(
@@ -374,9 +415,8 @@ function ProviderScopeConnection({
   async function cancel() {
     setRequest({ action: "cancel" });
     try {
-      await apiFetch("POST", `/api/me/provider-accounts/${provider}/cancel`, {
-        scope,
-      });
+      await apiFetch("POST", `${routes}/${provider}/cancel`, { scope });
+      await reread();
       settle("cancel");
     } catch (caught) {
       settle(
@@ -391,11 +431,8 @@ function ProviderScopeConnection({
   async function disconnect() {
     setRequest({ action: "signOut" });
     try {
-      await apiFetch(
-        "POST",
-        `/api/me/provider-accounts/${provider}/disconnect`,
-        { scope },
-      );
+      await apiFetch("POST", `${routes}/${provider}/disconnect`, { scope });
+      await reread();
       setConfirmingSignOut(false);
       settle("signOut");
     } catch (caught) {
@@ -431,13 +468,9 @@ function ProviderScopeConnection({
         ? t("settings.signIn.waiting")
         : statusState === "connected"
           ? account?.accountLabel
-            ? pageLook
-              ? i18n.rich("settings.signIn.connectedAs", {
-                  account: <Data>{account.accountLabel}</Data>,
-                })
-              : t("settings.signIn.connectedAs", {
-                  account: account.accountLabel,
-                })
+            ? rich("settings.signIn.connectedAs", {
+                account: <Data>{account.accountLabel}</Data>,
+              })
             : t("settings.signIn.connected")
           : statusState === "unavailable"
             ? t("settings.signIn.unavailable")
@@ -451,7 +484,9 @@ function ProviderScopeConnection({
       : null;
 
   // `live` false: the held space of the row, with nothing to act on.
-  const signInRow = (live: boolean) => (
+  // `locked`: the viewer may not sign in here; the page draws the row
+  // disabled, so it keeps its place.
+  const signInRow = (live: boolean, locked = false) => (
     <div
       style={{
         margin: "12px 0",
@@ -462,14 +497,14 @@ function ProviderScopeConnection({
       }}
     >
       <button
-        data-start-provider-login={live ? "" : undefined}
+        data-start-provider-login={live && !locked ? "" : undefined}
         style={{ ...dialogSaveBtn, flexShrink: 0 }}
         onClick={
-          live
+          live && !locked
             ? () => void connect(provider === "codex" ? "device" : "browser")
             : undefined
         }
-        disabled={pending}
+        disabled={locked || pending}
       >
         {running === "signIn"
           ? t("settings.signIn.signingIn")
@@ -482,6 +517,104 @@ function ProviderScopeConnection({
           ? t("settings.signIn.codexHint")
           : t("settings.signIn.claudeHint")}
       </p>
+    </div>
+  );
+
+  // The row this card draws under its status once it knows the account,
+  // remembered on this device so the next load holds its space; null while
+  // a sign-in runs. A member's card, which their owner opens, holds the Sign
+  // in row and remembers nothing. The page draws the row whether or not the
+  // viewer may act (disabled when not), so the layout is the same for both.
+  const canAct = !readOnly && environmentWrite;
+  const drawnRow = account ? drawnProviderRow(account) : null;
+  const [heldRow] = useState<ProviderRow>(() =>
+    member ? "signIn" : getProviderLayout()[scope][provider],
+  );
+  useEffect(() => {
+    if (!pageLook || member || drawnRow === null) return;
+    const layout = getProviderLayout();
+    if (layout[scope][provider] === drawnRow) return;
+    setProviderLayout({
+      ...layout,
+      [scope]: { ...layout[scope], [provider]: drawnRow },
+    });
+  }, [pageLook, member, drawnRow, scope, provider]);
+
+  // The row under a signed-in status: Sign out and Test. A viewer who may
+  // not change the sign-in gets them disabled on the page, and no Sign out
+  // elsewhere. `live` false: its held space, with nothing to act on.
+  const connectedRow = (live: boolean) => (
+    <div style={connectedRowStyle}>
+      {!canAct && !pageLook ? null : !live || !canAct || !confirmingSignOut ? (
+        <button
+          data-provider-sign-out={live && canAct ? "" : undefined}
+          style={{
+            ...filledSecondaryBtn,
+            color: "var(--red-text)",
+            flexShrink: 0,
+          }}
+          onClick={
+            live && canAct ? () => setConfirmingSignOut(true) : undefined
+          }
+          disabled={!canAct || pending}
+        >
+          {t("common.signOut")}
+        </button>
+      ) : (
+        <div
+          role="dialog"
+          aria-label={t("settings.signIn.signOutDialog", {
+            provider: title,
+          })}
+          style={{ display: "flex", gap: 8, flexShrink: 0 }}
+        >
+          <button
+            autoFocus
+            style={{
+              ...filledSecondaryBtn,
+            }}
+            onClick={() => setConfirmingSignOut(false)}
+            disabled={pending}
+          >
+            {t("common.cancel")}
+          </button>
+          <button
+            style={{
+              ...filledSecondaryBtn,
+              color: "var(--red-text)",
+            }}
+            onClick={() => void disconnect()}
+            disabled={pending}
+          >
+            {signOutButtonLabel(i18n, pending)}
+          </button>
+        </div>
+      )}
+      {pageLook && (!live || !canAct || !confirmingSignOut) && (
+        <button
+          style={{ ...filledSecondaryBtn, flexShrink: 0 }}
+          disabled={!environmentWrite || (live && test.state === "running")}
+          onClick={live && environmentWrite ? () => void runTest() : undefined}
+          data-sign-in-test={live && environmentWrite ? "" : undefined}
+        >
+          {live && test.state === "running"
+            ? t("settings.connections.test.running")
+            : t("settings.connections.test.button")}
+        </button>
+      )}
+      {live && externalWarning && (
+        <p
+          style={{
+            ...hint,
+            color: "var(--red-text)",
+            margin: 0,
+            flex: 1,
+            minWidth: 180,
+          }}
+        >
+          {externalWarning}
+        </p>
+      )}
     </div>
   );
 
@@ -534,7 +667,9 @@ function ProviderScopeConnection({
       >
         <strong>{t("settings.signIn.status")}</strong> {status}
       </p>
-      {apiKeySource && API_KEY_SOURCE_LINE[apiKeySource] && (
+      {/* The source line speaks to the viewer ("your agents"); a member's
+          card says only that the key is used. */}
+      {!member && apiKeySource && API_KEY_SOURCE_LINE[apiKeySource] && (
         <p
           data-codex-api-key-source={apiKeySource}
           style={{ ...hint, margin: "8px 0 0" }}
@@ -569,7 +704,6 @@ function ProviderScopeConnection({
               data-cancel-shared-login
               style={{
                 ...filledSecondaryBtn,
-                ...(pending ? disabledLook : {}),
               }}
               onClick={() => void cancel()}
               disabled={pending}
@@ -580,17 +714,26 @@ function ProviderScopeConnection({
         </div>
       )}
 
-      {readOnly || !environmentWrite ? (
-        // The Integrations page already says only owners change it, and an
-        // owner's sign-in in progress shows its own status.
-        readOnly &&
-        !pageLook &&
-        !connected &&
-        !account?.loginQueue &&
-        account?.loginStatus !== "waiting_external" && (
-          <p data-ask-office-owner style={{ ...hint, margin: "12px 0 0" }}>
-            {t("settings.signIn.askOfficeOwner")}
-          </p>
+      {!canAct ? (
+        // The Integrations page already says only owners change it, and
+        // draws the Sign in row disabled in its place. An owner's sign-in in
+        // progress shows its own status.
+        pageLook ? (
+          !login &&
+          !account?.loginQueue &&
+          account?.loginStatus !== "waiting_external" &&
+          account?.canBrowserLogin &&
+          account.accountStatus !== "connected" &&
+          signInRow(true, true)
+        ) : (
+          readOnly &&
+          !connected &&
+          !account?.loginQueue &&
+          account?.loginStatus !== "waiting_external" && (
+            <p data-ask-office-owner style={{ ...hint, margin: "12px 0 0" }}>
+              {t("settings.signIn.askOfficeOwner")}
+            </p>
+          )
         )
       ) : login ? (
         <div data-own-login-controls style={{ margin: "12px 0" }}>
@@ -609,7 +752,6 @@ function ProviderScopeConnection({
               style={{
                 ...dialogSaveBtn,
                 marginRight: 8,
-                ...(pending || !claudeCode.trim() ? disabledLook : {}),
               }}
               onClick={() => void submitClaudeCode()}
               disabled={pending || !claudeCode.trim()}
@@ -618,7 +760,7 @@ function ProviderScopeConnection({
             </button>
           )}
           <button
-            style={{ ...filledSecondaryBtn, ...(pending ? disabledLook : {}) }}
+            style={filledSecondaryBtn}
             onClick={() => void cancel()}
             disabled={pending}
           >
@@ -682,94 +824,14 @@ function ProviderScopeConnection({
           </div>
         </div>
       )}
-      {/* While the status loads, the page holds the space of the usual
-          buttons: the office is mostly signed in, a member mostly not. */}
-      {pageLook && statusState === "checking" && (
-        <Reserved>
-          {scope === "office" ? (
-            <div style={connectedRowStyle}>
-              <button style={filledSecondaryBtn}>{t("common.signOut")}</button>
-            </div>
-          ) : (
-            signInRow(false)
-          )}
+      {/* While the status loads, the page holds the row this card drew last
+          on this device (a member's card: the Sign in row). */}
+      {pageLook && statusState === "checking" && heldRow !== "none" && (
+        <Reserved dim>
+          {heldRow === "signOut" ? connectedRow(false) : signInRow(false)}
         </Reserved>
       )}
-      {account?.accountStatus === "connected" && (
-        <div style={connectedRowStyle}>
-          {readOnly || !environmentWrite ? null : !confirmingSignOut ? (
-            <button
-              data-provider-sign-out
-              style={{
-                ...filledSecondaryBtn,
-                color: "var(--red-text)",
-                flexShrink: 0,
-                ...(pending ? disabledLook : {}),
-              }}
-              onClick={() => setConfirmingSignOut(true)}
-              disabled={pending}
-            >
-              {t("common.signOut")}
-            </button>
-          ) : (
-            <div
-              role="dialog"
-              aria-label={t("settings.signIn.signOutDialog", {
-                provider: title,
-              })}
-              style={{ display: "flex", gap: 8, flexShrink: 0 }}
-            >
-              <button
-                autoFocus
-                style={{
-                  ...filledSecondaryBtn,
-                  ...(pending ? disabledLook : {}),
-                }}
-                onClick={() => setConfirmingSignOut(false)}
-                disabled={pending}
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                style={{
-                  ...filledSecondaryBtn,
-                  color: "var(--red-text)",
-                  ...(pending ? disabledLook : {}),
-                }}
-                onClick={() => void disconnect()}
-                disabled={pending}
-              >
-                {signOutButtonLabel(i18n, pending)}
-              </button>
-            </div>
-          )}
-          {pageLook && !confirmingSignOut && environmentWrite && (
-            <button
-              style={{ ...filledSecondaryBtn, flexShrink: 0 }}
-              disabled={test.state === "running"}
-              onClick={() => void runTest()}
-              data-sign-in-test
-            >
-              {test.state === "running"
-                ? t("settings.connections.test.running")
-                : t("settings.connections.test.button")}
-            </button>
-          )}
-          {externalWarning && (
-            <p
-              style={{
-                ...hint,
-                color: "var(--red-text)",
-                margin: 0,
-                flex: 1,
-                minWidth: 180,
-              }}
-            >
-              {externalWarning}
-            </p>
-          )}
-        </div>
-      )}
+      {account?.accountStatus === "connected" && connectedRow(true)}
       {/* A "Works" from before a sign-out no longer holds. */}
       {pageLook && (connected || test.state !== "works") && (
         <SignInTestResult test={test} provider={provider} />
@@ -793,7 +855,7 @@ function ProviderScopeConnection({
 type SignInRequest = {
   action: "signIn" | "submit" | "cancel" | "signOut";
   // Its reason, once it failed.
-  failed?: string;
+  failed?: ReactNode;
 };
 
 type SignInTest =

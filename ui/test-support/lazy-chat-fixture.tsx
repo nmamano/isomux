@@ -104,7 +104,7 @@ export function setUpLazyChatTests() {
       }));
     if (path === "/api/asks/others") return [];
     if (path === "/api/apps") return [];
-    if (path.startsWith("/api/members-chat"))
+    if (/^\/api\/rooms\/[^/]+\/chat(\?|$)/.test(path))
       return { messages: [], hasMore: false, readPointer: null, unread: 0 };
     if (path.startsWith("/api/tasks")) return [];
     return {};
@@ -164,8 +164,11 @@ export async function hydrate(
   await deliver(socket, {
     type: "full_state",
     agents,
+    // Two rooms: a member with one room lands in it (App.tsx), and these
+    // tests start on the Lobby.
     rooms: [
       { id: "r1", name: "First room", prompt: null, canCloseWhenEmpty: true },
+      { id: "r2", name: "Second room", prompt: null, canCloseWhenEmpty: true },
     ],
     office: { name: "Test Office" },
     recentCwds: [],
@@ -242,7 +245,8 @@ export async function switchPanel(
 }
 
 // --- Recent then complete (task 9ebe887d slice 3) ---------------------------
-// Shared by ui/App.chat-recent.dom.test.tsx and
+// Shared by ui/App.chat-recent.dom.test.tsx,
+// ui/App.chat-recent-reload.dom.test.tsx and
 // ui/App.chat-recent-actions.dom.test.tsx. The row above a chat that is not
 // whole is [data-chat-rest], its value the level ("recent" with a button,
 // "loadingRest" without one); a whole chat has none.

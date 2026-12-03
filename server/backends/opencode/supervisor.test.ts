@@ -14,21 +14,24 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { Database } from "bun:sqlite";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { STATE_ROOT } from "../../config.ts";
-import { localAgentHost, setAgentHost } from "../../agent-host.ts";
+import { localAgentHost, setOfficeAgentHost } from "../../agent-host.ts";
 import {
   OPENCODE_INTERACTIVE_BYPASS_AGENT,
   OpenCodeSupervisor,
+  OpenCodeSupervisorClosedError,
   openCodeAgentRules,
   openCodeDefaultConfig,
   openCodeSupervisorForEnvironment,
   reloadOpenCodeServer,
+  setOpenCodePlaceholderCheck,
+  stopOpenCodeServers,
   updateOpenCodeSupervisorSettings,
 } from "./supervisor.ts";
 import {
@@ -797,6 +800,101 @@ describe("OpenCode shared server supervisor", () => {
     30_000,
   );
 
+  it.skipIf(!LIVE)(
+    "sends GEMINI_API_KEY to Google, not a GOOGLE_API_KEY beside it, with the member's google settings kept",
+    async () => {
+      // Task 82639464: 2.2.5 takes GOOGLE_API_KEY first. A Maps key or a
+      // secret placeholder there broke Gemini for a member who set
+      // GEMINI_API_KEY.
+      const gemini = "fake-gemini-key-82639464";
+      const maps = "fake-maps-key-82639464";
+      const seen: Array<{ path: string; key: string | null }> = [];
+      const google = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          const url = new URL(request.url);
+          seen.push({
+            path: url.pathname,
+            key:
+              request.headers.get("x-goog-api-key") ??
+              url.searchParams.get("key"),
+          });
+          // A fast failure: the turn need not stream.
+          return Response.json(
+            {
+              error: {
+                code: 400,
+                message: "probe",
+                status: "INVALID_ARGUMENT",
+              },
+            },
+            { status: 400 },
+          );
+        },
+      });
+      mocks.push(google);
+      const path = await root();
+      // The member's own layer points google at the fake: the case also
+      // proves the top layer merges into it instead of replacing it.
+      await mkdir(join(path, "member-opencode"));
+      await writeFile(
+        join(path, "member-opencode", "opencode.json"),
+        JSON.stringify({
+          providers: {
+            google: {
+              settings: { baseURL: `http://127.0.0.1:${google.port}/v1beta` },
+            },
+          },
+        }),
+      );
+      const supervisor = makeSupervisor(path, undefined, 1000, {
+        GEMINI_API_KEY: gemini,
+        GOOGLE_API_KEY: maps,
+      });
+      const lease = await supervisor.acquire();
+      const call = async (route: string, body: unknown) => {
+        const response = await fetch(`${lease.baseUrl}${route}`, {
+          method: "POST",
+          headers: {
+            authorization: lease.authHeader,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        });
+        expect(response.ok, `${route}: response ok`).toBe(true);
+        // The model route answers with no body.
+        const text = await response.text();
+        return (text ? JSON.parse(text) : {}) as { data?: { id?: string } };
+      };
+      const session = (
+        await call("/api/session", {
+          title: "google key order",
+          location: { directory: path },
+        })
+      ).data?.id;
+      expect(typeof session, "session id").toBe("string");
+      await call(`/api/session/${session}/model`, {
+        model: { providerID: "google", id: "gemini-4-neon" },
+      });
+      await call(`/api/session/${session}/prompt`, { text: "Say hi." });
+      const turnRequest = () =>
+        seen.some((request) => request.path.includes("gemini-4-neon"));
+      const deadline = Date.now() + 15_000;
+      while (!turnRequest() && Date.now() < deadline) await Bun.sleep(100);
+      // The enabling condition: the turn's own request reached the fake.
+      expect(turnRequest(), "the fake got the turn's request").toBe(true);
+      // Every request, the title one included. Booleans only: a failed
+      // matcher prints its values.
+      expect(
+        seen.every((request) => request.key === gemini),
+        `every request sent GEMINI_API_KEY (${seen.length} requests, ${seen.filter((request) => request.key === maps).length} with GOOGLE_API_KEY)`,
+      ).toBe(true);
+      lease.release();
+    },
+    40_000,
+  );
+
   it("starts concurrent real servers on distinct ports", async () => {
     const config = gateConfig(mockProvider());
     const first = makeSupervisor(await root(), config);
@@ -1114,6 +1212,9 @@ describe("OpenCode shared server supervisor", () => {
       {
         OPENCODE_API_KEY: apiKeyCanary,
         OPENCODE_UNRELATED: "must-not-reach-child",
+        // The models catalog is the supervisor's option, never a member's.
+        OPENCODE_MODELS_PATH: "hostile-member-catalog",
+        OPENCODE_DISABLE_MODELS_FETCH: "1",
         OPENCODE_CONFIG: "hostile-parent-config",
         OPENCODE_SERVER_PASSWORD: "hostile-parent-password",
         TMPDIR: debugRoot,
@@ -1131,6 +1232,8 @@ describe("OpenCode shared server supervisor", () => {
     await expectChildEnvironment(lease.pid, {
       OPENCODE_API_KEY: apiKeyCanary,
       OPENCODE_UNRELATED: undefined,
+      OPENCODE_MODELS_PATH: undefined,
+      OPENCODE_DISABLE_MODELS_FETCH: undefined,
       OPENCODE_CONFIG: join(supervisor.profileDir, "opencode.json"),
       OPENCODE_SERVER_PASSWORD: record.password,
     });
@@ -1154,6 +1257,33 @@ describe("OpenCode shared server supervisor", () => {
         apiKeyCanary,
       );
     }
+    lease.release();
+  }, 20_000);
+
+  // Task 51aa8b13: the live tier's servers read an empty catalog file in
+  // place of models.dev, which costs seconds per start on a loaded box.
+  it("gives the server the supervisor's models catalog with no models.dev fetch, over a member's variable", async () => {
+    const path = await root();
+    const { binary } = await makeHealthOnlyBinary(path);
+    const catalog = join(path, "models-catalog.json");
+    await writeFile(catalog, "{}\n");
+    const supervisor = new OpenCodeSupervisor({
+      profileDir: join(path, "profile"),
+      serverCwd: path,
+      idleShutdownMs: 1000,
+      launchEnv: {
+        OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
+        OPENCODE_MODELS_PATH: "hostile-member-catalog",
+      },
+      modelsCatalog: catalog,
+      binary,
+    });
+    supervisors.push(supervisor);
+    const lease = await supervisor.acquire();
+    await expectChildEnvironment(lease.pid, {
+      OPENCODE_MODELS_PATH: catalog,
+      OPENCODE_DISABLE_MODELS_FETCH: "1",
+    });
     lease.release();
   }, 20_000);
 
@@ -1828,7 +1958,7 @@ describe("OpenCode shared server supervisor", () => {
   function holdServerStarts() {
     const held: { run: () => void; done: Promise<void> }[] = [];
     let holding = true;
-    setAgentHost({
+    setOfficeAgentHost({
       ...localAgentHost,
       run: async (argv, options) => {
         if (!holding || options?.env?.OPENCODE_SERVER_ACTION === "stop")
@@ -1889,7 +2019,7 @@ describe("OpenCode shared server supervisor", () => {
     const finished: Record<Kind, number> = { start: 0, stop: 0 };
     let failStarts = false;
     let failStops = false;
-    setAgentHost({
+    setOfficeAgentHost({
       ...localAgentHost,
       run: async (argv, options) => {
         const kind: Kind =
@@ -1971,7 +2101,7 @@ describe("OpenCode shared server supervisor", () => {
       expect(alive(lease.pid)).toBe(true);
       lease.release();
     } finally {
-      setAgentHost(localAgentHost);
+      setOfficeAgentHost(localAgentHost);
     }
   }, 20_000);
 
@@ -2030,7 +2160,260 @@ describe("OpenCode shared server supervisor", () => {
       lease.endTurn();
       lease.release();
     } finally {
-      setAgentHost(localAgentHost);
+      setOfficeAgentHost(localAgentHost);
+    }
+  }, 20_000);
+
+  // Task 86cb07ee: a supervisor closed for good (office stop, member move)
+  // starts no server again. A plain shutdown(), as the idle stop runs, stays
+  // a stop the next acquire starts a server after.
+  async function settle<T>(work: Promise<T>): Promise<unknown> {
+    return work.then(
+      (value) => {
+        // A lease the refusal should not have given: let the teardown stop
+        // its server.
+        (value as { release?: () => void } | undefined)?.release?.();
+        return null;
+      },
+      (error: unknown) => error,
+    );
+  }
+
+  it("starts a server again after a shutdown, and never after a close", async () => {
+    const path = await root();
+    const { binary, launchMarker } = await makeHealthOnlyBinary(path);
+    const supervisor = makeSupervisor(
+      path,
+      { share: "disabled" },
+      1000,
+      {},
+      binary,
+    );
+    const first = await supervisor.acquire();
+    const firstPid = first.pid;
+    first.release();
+    await supervisor.shutdown();
+    expect(alive(firstPid)).toBe(false);
+    const second = await supervisor.acquire();
+    const secondPid = second.pid;
+    expect(
+      secondPid,
+      "the acquire after a shutdown got no new server",
+    ).not.toBe(firstPid);
+    expect(alive(secondPid)).toBe(true);
+    second.release();
+    await supervisor.close();
+    expect(alive(secondPid)).toBe(false);
+    const refused = await settle(supervisor.acquire());
+    expect(refused).toBeInstanceOf(OpenCodeSupervisorClosedError);
+    expect(await launchedPids(launchMarker)).toEqual([firstPid, secondPid]);
+  }, 20_000);
+
+  it("refuses an acquire whose start is in flight at the close, and leaves no server", async () => {
+    const path = await root();
+    const { binary, launchMarker } = await makeHealthOnlyBinary(path);
+    const supervisor = makeSupervisor(
+      path,
+      { share: "disabled" },
+      1000,
+      {},
+      binary,
+    );
+    const runs = gateServerRuns();
+    try {
+      runs.hold("start");
+      const acquiring = settle(supervisor.acquire());
+      await runs.waiting("start");
+      const closing = supervisor.close();
+      runs.open("start");
+      const [refused] = await Promise.all([acquiring, closing]);
+      expect(refused).toBeInstanceOf(OpenCodeSupervisorClosedError);
+      // The case's condition: the held start ran and gave a server.
+      const pids = await launchedPids(launchMarker);
+      expect(pids).toHaveLength(1);
+      expect(alive(pids[0]!), "the started server outlived the close").toBe(
+        false,
+      );
+      expect(runs.finished("start")).toBe(1);
+    } finally {
+      setOfficeAgentHost(localAgentHost);
+    }
+  }, 20_000);
+
+  it("refuses the next turn of a lease held across the close, and starts nothing", async () => {
+    const path = await root();
+    const { binary, launchMarker } = await makeHealthOnlyBinary(path);
+    const supervisor = makeSupervisor(
+      path,
+      { share: "disabled" },
+      1000,
+      {},
+      binary,
+    );
+    const lease = await supervisor.acquire();
+    const pid = lease.pid;
+    await supervisor.close();
+    expect(alive(pid)).toBe(false);
+    const refused = await settle(lease.beginTurn());
+    expect(refused).toBeInstanceOf(OpenCodeSupervisorClosedError);
+    expect(await launchedPids(launchMarker)).toEqual([pid]);
+    lease.endTurn();
+    lease.release();
+  }, 20_000);
+
+  it("refuses a turn whose health check is in flight at the close", async () => {
+    const path = await root();
+    const { binary, launchMarker } = await makeHealthOnlyBinary(path);
+    let gate: Promise<void> | null = null;
+    let openGate = () => {};
+    let gated = false;
+    const supervisor = new OpenCodeSupervisor({
+      profileDir: join(path, "profile"),
+      serverCwd: path,
+      config: { share: "disabled" },
+      idleShutdownMs: 1000,
+      launchEnv: { OPENCODE_CONFIG_DIR: join(path, "member-opencode") },
+      binary,
+      turnHealthCheck: async () => {
+        if (!gate) return "healthy";
+        gated = true;
+        await gate;
+        return "healthy";
+      },
+    });
+    supervisors.push(supervisor);
+    const lease = await supervisor.acquire();
+    const pid = lease.pid;
+    gate = new Promise<void>((resolve) => (openGate = resolve));
+    const entering = settle(lease.beginTurn());
+    while (!gated) await Bun.sleep(5);
+    const closing = supervisor.close();
+    openGate();
+    const [refused] = await Promise.all([entering, closing]);
+    // The case's condition: the check ran, and said healthy, during the close.
+    expect(gated as boolean).toBe(true);
+    expect(refused).toBeInstanceOf(OpenCodeSupervisorClosedError);
+    expect(alive(pid)).toBe(false);
+    expect(await launchedPids(launchMarker)).toEqual([pid]);
+    lease.endTurn();
+    lease.release();
+  }, 20_000);
+
+  it("refuses an acquire that a close overtakes while a replacement waits for a turn", async () => {
+    const path = await root();
+    let ensures = 0;
+    const { supervisor, long, priorPid } = await pendingReplacement(path, {
+      ensureServerSink: () => ensures++,
+    });
+    const ensuresBefore = ensures;
+    // In one tick: the close lands at the acquire's first wait.
+    const acquiring = settle(supervisor.acquire());
+    const closing = supervisor.close();
+    const [refused] = await Promise.all([acquiring, closing]);
+    // The case's condition: the pending replacement kept the acquire on the
+    // running server, so it asked for no start.
+    expect(ensures).toBe(ensuresBefore);
+    expect(refused).toBeInstanceOf(OpenCodeSupervisorClosedError);
+    expect(alive(priorPid)).toBe(false);
+    long.endTurn();
+    long.release();
+  }, 20_000);
+
+  it("closes the supervisor of a member move, and gives the next caller an open one", async () => {
+    const key = "source-move-close";
+    const old = openCodeSupervisorForEnvironment(key, {}, "rev");
+    let starts = 0;
+    setOfficeAgentHost({
+      ...localAgentHost,
+      openCodeBin: () => "/nonexistent/opencode",
+      run: async (argv, options) => {
+        if (options?.env?.OPENCODE_SERVER_ACTION === "stop")
+          return localAgentHost.run(argv, options);
+        // A start the test counts and fails: no server runs.
+        starts++;
+        return { exitCode: 1, stdout: "", stderr: "test start refused" };
+      },
+    });
+    try {
+      await stopOpenCodeServers([key]);
+      const refused = await settle(old.acquire());
+      expect(refused).toBeInstanceOf(OpenCodeSupervisorClosedError);
+      expect(starts).toBe(0);
+      const fresh = openCodeSupervisorForEnvironment(key, {}, "rev");
+      expect(fresh === old, "the next caller got the closed supervisor").toBe(
+        false,
+      );
+      const failed = await settle(fresh.acquire());
+      // The case's condition: the fresh supervisor reached a start.
+      expect(starts).toBe(1);
+      expect(failed).toBeInstanceOf(Error);
+      expect(failed).not.toBeInstanceOf(OpenCodeSupervisorClosedError);
+    } finally {
+      setOfficeAgentHost(localAgentHost);
+    }
+  });
+
+  it("closes every supervisor at the office stop", async () => {
+    const path = await root();
+    const marker = join(path, "acquires");
+    // A fresh office process with the supervisor module's stop hook. A hook
+    // registered after it acquires once the stop began; no start may run.
+    const code = `
+      const { writeFileSync } = await import("node:fs");
+      const { runAtServerStop } = await import(${JSON.stringify(join(import.meta.dir, "..", "..", "server-stop.ts"))});
+      const { localAgentHost, setOfficeAgentHost } = await import(${JSON.stringify(join(import.meta.dir, "..", "..", "agent-host.ts"))});
+      const supervisorModule = await import(${JSON.stringify(join(import.meta.dir, "supervisor.ts"))});
+      let starts = 0;
+      setOfficeAgentHost({
+        ...localAgentHost,
+        openCodeBin: () => "/nonexistent/opencode",
+        run: async (argv, options) => {
+          if (options?.env?.OPENCODE_SERVER_ACTION === "stop")
+            return { exitCode: 0, stdout: "", stderr: "" };
+          starts++;
+          return { exitCode: 1, stdout: "", stderr: "test start refused" };
+        },
+      });
+      const environment = supervisorModule.openCodeSupervisorForEnvironment("source-office-stop", {}, "rev");
+      runAtServerStop(async () => {
+        const results = await Promise.all(
+          [supervisorModule.openCodeSupervisor, environment].map((supervisor) =>
+            supervisor.acquire().then(
+              () => "lease",
+              (error) => error instanceof supervisorModule.OpenCodeSupervisorClosedError ? "closed" : "other",
+            ),
+          ),
+        );
+        writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ results, starts }));
+      });
+      process.stdout.write("ready\\n");
+      setInterval(() => {}, 1000);
+    `;
+    const office = spawn(process.execPath, ["-e", code], {
+      cwd: path,
+      env: { ...process.env, ISOMUX_HOME: join(path, "state") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    office.stderr!.on("data", (chunk: Buffer) => (stderr += String(chunk)));
+    const ready = new Promise<void>((resolve) =>
+      office.stdout!.on("data", (chunk: Buffer) => {
+        if (String(chunk).includes("ready")) resolve();
+      }),
+    );
+    const died = new Promise<string | null>((resolve) =>
+      office.once("exit", (_code, signalCode) => resolve(signalCode)),
+    );
+    try {
+      await ready;
+      office.kill("SIGTERM");
+      expect(await died, stderr).toBe("SIGTERM");
+      expect(JSON.parse(await readFile(marker, "utf8"))).toEqual({
+        results: ["closed", "closed"],
+        starts: 0,
+      });
+    } finally {
+      office.kill("SIGKILL");
     }
   }, 20_000);
 
@@ -2060,7 +2443,7 @@ describe("OpenCode shared server supervisor", () => {
       runs.failStarts();
       await expectRejection(supervisor.acquire(), /test start failure/);
     } finally {
-      setAgentHost(localAgentHost);
+      setOfficeAgentHost(localAgentHost);
     }
     expect(alive(pid)).toBe(true);
     expect(
@@ -2096,7 +2479,7 @@ describe("OpenCode shared server supervisor", () => {
       runs.failStops();
       await idle.fire().catch((error: unknown) => (fired = error));
     } finally {
-      setAgentHost(localAgentHost);
+      setOfficeAgentHost(localAgentHost);
     }
     expect(fired, "the idle stop rejected from its timer").toBeNull();
     expect(alive(pid)).toBe(true);
@@ -2562,7 +2945,7 @@ describe("OpenCode shared server supervisor", () => {
       next.endTurn();
       next.release();
     } finally {
-      setAgentHost(localAgentHost);
+      setOfficeAgentHost(localAgentHost);
       long.release();
     }
   }, 20_000);
@@ -2598,7 +2981,7 @@ describe("OpenCode shared server supervisor", () => {
       expect(long.replacementPending).toBe(false);
       long.endTurn();
     } finally {
-      setAgentHost(localAgentHost);
+      setOfficeAgentHost(localAgentHost);
       long.release();
     }
   }, 20_000);
@@ -2660,7 +3043,7 @@ describe("OpenCode shared server supervisor", () => {
       first.release();
       second.release();
     } finally {
-      setAgentHost(localAgentHost);
+      setOfficeAgentHost(localAgentHost);
     }
   }, 20_000);
 
@@ -2703,7 +3086,7 @@ describe("OpenCode shared server supervisor", () => {
       adopter.release();
       replacer.release();
     } finally {
-      setAgentHost(localAgentHost);
+      setOfficeAgentHost(localAgentHost);
       active.endTurn();
       active.release();
     }
@@ -3441,8 +3824,7 @@ interface ProviderToolCall {
 function heldProvider(
   toolCommand?: string,
   toolCall?:
-    | ProviderToolCall
-    | ((system: string) => ProviderToolCall | undefined),
+    ProviderToolCall | ((system: string) => ProviderToolCall | undefined),
 ) {
   const fixed =
     typeof toolCall === "function"
@@ -3700,29 +4082,175 @@ describe("OpenCode 2 migration and the server record", () => {
 
   // M3: 2.1.4 starts each shell tool as the leader of its own process group
   // (core/src/shell.ts:315). A server that does not exit on SIGTERM is
-  // killed with every process it started, wherever its group.
-  it("kills a server that ignores SIGTERM and its children in their own groups, then waits for it", async () => {
+  // killed with every process it started, wherever its group, and the stop
+  // returns only when they are all gone. A killed process with a large heap
+  // takes some ms to end after the small server: here dd, which holds its
+  // block while it waits on a pipe nobody reads. dd has one thread, so its
+  // pid is not a zombie before its memory is freed (task 4ee5ccba).
+  // Quarantined (task e5b5dd11): on GitHub runners dd reports 3 threads,
+  // not the 1 this case expects.
+  it.skip("kills a server that ignores SIGTERM and its children in their own groups, then waits for them", async () => {
     const path = await root();
     const children = join(path, "children");
-    const ignoreTerm = `process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);`;
+    const blockMb = 512;
     const { binary } = await makeHealthOnlyBinary(
       path,
       0,
       `process.on("SIGTERM", () => {});
 const { spawn } = await import("node:child_process");
-const tool = spawn(process.execPath, ["-e", ${JSON.stringify(ignoreTerm)}], { stdio: "ignore", detached: true });
+const tool = spawn("sh", ["-c", "dd if=/dev/zero bs=${blockMb}M count=2 status=none | sleep 30"], { stdio: "ignore", detached: true });
 appendFileSync(${JSON.stringify(children)}, tool.pid + "\\n");`,
     );
     const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
     const lease = await supervisor.acquire();
-    const [tool] = (await launches(children)).map(Number);
-    strays.push(tool);
-    expect(alive(tool)).toBe(true);
+    const [shell] = (await launches(children)).map(Number);
+    strays.push(shell);
+    const residentKb = (pid: number) =>
+      Number(
+        /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1],
+      );
+    const ddChild = () =>
+      readdirSync("/proc").find((name) => {
+        try {
+          const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+          return (
+            stat.includes(" (dd) ") &&
+            Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) ===
+              shell
+          );
+        } catch {
+          return false;
+        }
+      });
+    let toolPid = 0;
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      toolPid = Number(ddChild() ?? 0);
+      if (toolPid > 0 && residentKb(toolPid) > blockMb * 1024) break;
+      await Bun.sleep(25);
+    }
+    expect(toolPid, "the shell tool's dd").toBeGreaterThan(0);
+    strays.push(toolPid);
+    expect(residentKb(toolPid), "dd's block is resident").toBeGreaterThan(
+      blockMb * 1024,
+    );
+    expect(
+      readdirSync(`/proc/${toolPid}/task`),
+      "dd runs one thread",
+    ).toHaveLength(1);
     lease.release();
-    await supervisor.shutdown();
+    // The helper clears the record as soon as its stop returns; shutdown()
+    // resolves some 70 ms later, after the helper exits.
+    let toolAtClear = null as boolean | null;
+    const watch = setInterval(() => {
+      if (toolAtClear === null && statSync(supervisor.recordPath).size === 0)
+        toolAtClear = alive(toolPid);
+    }, 1);
+    try {
+      await supervisor.shutdown();
+    } finally {
+      clearInterval(watch);
+    }
     expect(alive(lease.pid), "the server, once stop returns").toBe(false);
-    expect(alive(tool), "the shell tool in its own group").toBe(false);
+    expect(toolAtClear, "the shell tool when the record is cleared").toBe(
+      false,
+    );
+    expect(alive(toolPid), "the shell tool in its own group").toBe(false);
   }, 20_000);
+
+  // Between the read of the server's processes and their kill, a live server
+  // or shell tool can start another process in its own group: no group kill
+  // reaches it, and it outlives the stop (task 4ee5ccba). Here one of them
+  // starts tools without pause from just before the kill, each with the
+  // marker in its arguments. A member's box runs hundreds of processes, so
+  // the read of the process table takes some ms; an agent in its own PID
+  // namespace sees a handful. Idle processes give the read its usual length.
+  it.each(["the server", "a shell tool"])(
+    "leaves no process that %s started while it was being killed",
+    async (starter) => {
+      const path = await root();
+      const started = join(path, "started");
+      const padded = join(path, "padded");
+      const padding = 200;
+      const marker = `0.000${process.pid}${Date.now() % 1_000_000}`;
+      // From 2 s on: about 1 s before the kill, which follows the SIGTERM
+      // by 3 s.
+      const churn = `setTimeout(() => {
+  const live = [];
+  (function next() {
+    const tool = spawn("sleep", ["30", ${JSON.stringify(marker)}], { stdio: "ignore", detached: true });
+    appendFileSync(${JSON.stringify(started)}, tool.pid + "\\n");
+    live.push(tool);
+    if (live.length > 3) live.shift().kill("SIGKILL");
+    setImmediate(next);
+  })();
+}, 2_000);`;
+      const tool = `const { spawn } = require("node:child_process");
+const { appendFileSync } = require("node:fs");
+process.on("SIGTERM", () => {});
+${churn}
+setInterval(() => {}, 1000);`;
+      const { binary } = await makeHealthOnlyBinary(
+        path,
+        0,
+        starter === "the server"
+          ? `const { spawn } = await import("node:child_process");
+process.on("SIGTERM", () => { ${churn} });`
+          : `const { spawn } = await import("node:child_process");
+process.on("SIGTERM", () => {});
+spawn(process.execPath, ["-e", ${JSON.stringify(tool)}], { stdio: "ignore", detached: true });`,
+      );
+      const marked = () =>
+        readdirSync("/proc").flatMap((name) => {
+          if (!/^\d+$/.test(name)) return [];
+          try {
+            const argv = readFileSync(`/proc/${name}/cmdline`, "utf8").split(
+              "\0",
+            );
+            return argv.includes(marker) && alive(Number(name))
+              ? [Number(name)]
+              : [];
+          } catch {
+            return [];
+          }
+        });
+      const pad = spawn(
+        "sh",
+        [
+          "-c",
+          `i=0; while [ $i -lt ${padding} ]; do sleep 60 & i=$((i+1)); done; echo > "$1"; wait`,
+          "sh",
+          padded,
+        ],
+        { stdio: "ignore", detached: true },
+      );
+      try {
+        const supervisor = makeSupervisor(path, undefined, 1000, {}, binary);
+        const lease = await supervisor.acquire();
+        const deadline = Date.now() + 5_000;
+        while (!existsSync(padded) && Date.now() < deadline)
+          await Bun.sleep(25);
+        expect(
+          readdirSync("/proc").filter((name) => /^\d+$/.test(name)).length,
+          "the process table holds the padding",
+        ).toBeGreaterThan(padding);
+        lease.release();
+        await supervisor.shutdown();
+        expect(alive(lease.pid), "the server, once stop returns").toBe(false);
+        expect(
+          (await launches(started)).length,
+          "tools started before the kill",
+        ).toBeGreaterThan(20);
+        expect(marked(), "processes alive after the stop").toEqual([]);
+      } finally {
+        strays.push(...marked());
+        try {
+          process.kill(-pad.pid!, "SIGKILL");
+        } catch {}
+      }
+    },
+    20_000,
+  );
 
   // 2.1.4 took up to 1.14 s to exit on SIGTERM with 16 turns (gate P7b), and
   // it stops its own shell tools on the way out.
@@ -4803,4 +5331,192 @@ describe("a listing that stops the server it started", () => {
     expect(await launched()).toEqual([pid]);
     member.release();
   }, 20_000);
+});
+
+// Task d0e4679b: a GOOGLE_API_KEY secret's placeholder never reaches Google's
+// model hosts (the proxy's never-list), so with no Gemini key OpenCode would
+// list google models that fail every turn.
+describe("google models behind a GOOGLE_API_KEY secret", () => {
+  const PLACEHOLDER = "fakePlaceholderGoogle0000000000000000000";
+  const MAPS = "fake-maps-value-d0e4679b";
+  let restoreCheck: Parameters<typeof setOpenCodePlaceholderCheck>[0] | null =
+    null;
+  afterEach(() => {
+    if (restoreCheck) setOpenCodePlaceholderCheck(restoreCheck);
+    restoreCheck = null;
+  });
+  // Booleans only: a failed matcher prints its values.
+  const checkPlaceholder = (fn: (name: string, value: string) => boolean) => {
+    const previous = setOpenCodePlaceholderCheck(fn);
+    restoreCheck ??= previous;
+  };
+
+  // One google model in models.dev's shape, read in place of models.dev.
+  async function googleCatalog(path: string): Promise<string> {
+    const catalog = join(path, "models-catalog.json");
+    await writeFile(
+      catalog,
+      JSON.stringify({
+        google: {
+          id: "google",
+          name: "Google",
+          npm: "@ai-sdk/google",
+          env: [
+            "GOOGLE_GENERATIVE_AI_API_KEY",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+          ],
+          models: {
+            "gemini-fake": {
+              id: "gemini-fake",
+              name: "Gemini Fake",
+              release_date: "2025-01-01",
+              attachment: false,
+              reasoning: false,
+              temperature: true,
+              tool_call: true,
+              cost: { input: 1, output: 1 },
+              limit: { context: 100000, output: 1000 },
+              options: {},
+            },
+          },
+        },
+      }),
+    );
+    return catalog;
+  }
+
+  // The runner's own environment is the base of the launch env, and an
+  // agent shell here can hold a Gemini name: blank, which the top layer
+  // reads as unset.
+  const NO_GEMINI = { GEMINI_API_KEY: "", GOOGLE_GENERATIVE_AI_API_KEY: "" };
+
+  // Whether the server lists the google model, beside the gate's mock
+  // model. The mock keeps the list non-empty with google hidden:
+  // discoverOpenCodeModels waits for a first model.
+  async function googleListed(
+    launchEnv: Record<string, string>,
+  ): Promise<{ gate: boolean; google: boolean }> {
+    const path = await root();
+    const supervisor = new OpenCodeSupervisor({
+      profileDir: join(path, "profile"),
+      serverCwd: path,
+      config: gateConfig(mockProvider()),
+      idleShutdownMs: 1000,
+      launchEnv: {
+        OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
+        ...NO_GEMINI,
+        ...launchEnv,
+      },
+      modelsCatalog: await googleCatalog(path),
+    });
+    supervisors.push(supervisor);
+    const models = await discoverOpenCodeModels(supervisor, path);
+    return {
+      gate: models.some((model) => model.id.startsWith("gate/")),
+      google: models.some((model) => model.id.startsWith("google/")),
+    };
+  }
+
+  it("lists no google model when GOOGLE_API_KEY is a secret's placeholder and no Gemini key is set", async () => {
+    checkPlaceholder(
+      (name, value) => name === "GOOGLE_API_KEY" && value === PLACEHOLDER,
+    );
+    const [plain, secret, withGemini, memberVariable] = await Promise.all([
+      // The enabling condition: the catalog's google model is listed for a
+      // GOOGLE_API_KEY that is not a placeholder.
+      googleListed({ GOOGLE_API_KEY: MAPS }),
+      googleListed({ GOOGLE_API_KEY: PLACEHOLDER }),
+      // A Gemini name with a value: OpenCode reads it first (82639464).
+      googleListed({
+        GOOGLE_API_KEY: PLACEHOLDER,
+        GEMINI_API_KEY: "fake-gemini-value-d0e4679b",
+      }),
+      // A member's variable of the helper's name does not reach the helper.
+      googleListed({
+        GOOGLE_API_KEY: MAPS,
+        OPENCODE_PLACEHOLDER_KEYS: JSON.stringify(["GOOGLE_API_KEY"]),
+      }),
+    ]);
+    // The enabling condition: every server listed its models.
+    for (const listed of [plain, secret, withGemini, memberVariable])
+      expect(listed.gate, "the gate's model is listed").toBe(true);
+    expect(plain.google, "listed for a plain GOOGLE_API_KEY").toBe(true);
+    expect(secret.google, "listed for a placeholder GOOGLE_API_KEY").toBe(
+      false,
+    );
+    expect(
+      withGemini.google,
+      "listed with GEMINI_API_KEY beside a placeholder",
+    ).toBe(true);
+    expect(
+      memberVariable.google,
+      "listed with a member's helper-named variable",
+    ).toBe(true);
+  }, 30_000);
+
+  // A server another Isomux process left running is adopted only when it
+  // started with the same top layer: the hide is in that layer, not in a
+  // revision, and a server from before this change has no hash at all.
+  it("does not adopt a server whose top config layer differs", async () => {
+    const path = await root();
+    const { binary } = await makeHealthOnlyBinary(path);
+    // One config for every owner: the config revision stays the same.
+    const config = gateConfig(mockProvider());
+    // Each owner releases its lease; the fixture holds every idle reaper, so
+    // only the helper's adoption check stops a server.
+    const owner = () => {
+      const supervisor = new OpenCodeSupervisor({
+        profileDir: join(path, "profile"),
+        serverCwd: path,
+        config,
+        launchEnv: {
+          OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
+          ...NO_GEMINI,
+          GOOGLE_API_KEY: PLACEHOLDER,
+        },
+        binary,
+        idleScheduler: manualIdleScheduler().scheduler,
+      });
+      supervisors.push(supervisor);
+      return supervisor;
+    };
+    const startedBy = async (supervisor: OpenCodeSupervisor) => {
+      const lease = await supervisor.acquire();
+      const pid = lease.pid;
+      lease.release();
+      return pid;
+    };
+    let placeholder = true;
+    checkPlaceholder(
+      (name, value) =>
+        placeholder && name === "GOOGLE_API_KEY" && value === PLACEHOLDER,
+    );
+    const first = owner();
+    const firstPid = await startedBy(first);
+    // The enabling condition: the same layer is adopted.
+    expect(await startedBy(owner()), "the same top layer is adopted").toBe(
+      firstPid,
+    );
+
+    placeholder = false;
+    const changedPid = await startedBy(owner());
+    expect(changedPid, "another top layer is not adopted").not.toBe(firstPid);
+    expect(alive(firstPid)).toBe(false);
+
+    // A record from before the hash: not adopted either.
+    const record = JSON.parse(
+      await readFile(first.recordPath, "utf8"),
+    ) as Record<string, unknown>;
+    expect(
+      typeof record.configOverride,
+      "the record keeps the layer's hash",
+    ).toBe("string");
+    delete record.configOverride;
+    await writeFile(first.recordPath, `${JSON.stringify(record)}\n`);
+    expect(
+      await startedBy(owner()),
+      "a record with no hash is not adopted",
+    ).not.toBe(changedPid);
+  }, 30_000);
 });

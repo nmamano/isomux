@@ -213,6 +213,14 @@ export interface SessionManagerDeps<H extends SessionHost> {
   // The per-event work: state derivation, log entries, usage refresh, and the
   // turn_completed / error-event settle of pendingTurn (through this object).
   processNormalizedEvent: (agentId: string, ev: NormalizedEvent) => void;
+  // Writes a backend death's chat lines, or holds them while a server stop
+  // may still show (agent-manager's writeUnlessServerStop). `raw` is the
+  // backend's own words. Absent: written at once.
+  writeUnlessServerStop?: (
+    agentId: string,
+    raw: string,
+    write: () => void,
+  ) => void;
   // The chat entries the consumer writes when a backend dies.
   addLogEntry: (
     agentId: string,
@@ -224,10 +232,8 @@ export interface SessionManagerDeps<H extends SessionHost> {
   // branch in this order: whether this turn already needed sign-in (the
   // backend's auth_needed; the stream failure text is never sniffed), asked
   // first because the answer picks the turn's rejection (AuthNeededError) and
-  // later the desk state; the pending fixed-cwd reset marker (has / delete /
-  // clear the stale auto-resume state); and the Claude-only process-exit
-  // hints (null for other engines).
-  reconcilePendingFixedCwdReset: (host: H) => void;
+  // later the desk state; and the Claude-only process-exit hints (null for
+  // other engines).
   diagnoseProcessExitHints: (
     host: H,
     sessionId: string | null,
@@ -447,6 +453,13 @@ export class SessionManager<H extends SessionHost = SessionHost> {
     const slot = this.current;
     if (slot.kind === "swapping") return slot.installed === null;
     return slot.kind === "released" && slot.reason !== null;
+  }
+
+  // A backend death's chat lines, through the manager's server-stop hold.
+  private deathLines(raw: string, write: () => void): void {
+    const hold = this.deps.writeUnlessServerStop;
+    if (hold) hold(this.agentId, raw, write);
+    else write();
   }
 
   private emitChanges(changes: Partial<AgentInfo>): void {
@@ -676,13 +689,15 @@ export class SessionManager<H extends SessionHost = SessionHost> {
           // exit code or subtype on this path (the stream simply ended), so it
           // gets the generic line. The rejection text classifies as the same
           // death, so the owning caller's catch adds no second line.
-          this.deps.addLogEntry(
-            this.agentId,
-            "error",
-            backendStoppedDuringTurn(),
-            {
-              backendFailureRaw: STREAM_ENDED_MID_TURN,
-            },
+          this.deathLines(STREAM_ENDED_MID_TURN, () =>
+            this.deps.addLogEntry(
+              this.agentId,
+              "error",
+              backendStoppedDuringTurn(),
+              {
+                backendFailureRaw: STREAM_ENDED_MID_TURN,
+              },
+            ),
           );
           this.lastBackendFailure = "stopped-during-turn";
         } else {
@@ -725,15 +740,6 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       if (turn)
         turn.reject(authNeeded ? new AuthNeededError(errMessage(err)) : err);
 
-      // A fresh fixed-cwd session can error before it ever
-      // emits system_init (an out-of-band stream failure; the adapter normally
-      // routes bootstrap failures through an empty-sessionId system_init, which the
-      // handler reconciles). In that case neither system_init reconciliation path
-      // runs, so honor the pending-reset marker here too: abandon the old thread's
-      // id + logCache so the committed new cwd isn't left paired with the dead old
-      // thread. No-op for the common error path (marker absent).
-      this.deps.reconcilePendingFixedCwdReset(host);
-
       this.deps.logger.error(
         `Agent ${this.agentId} stream error:`,
         errMessage(err),
@@ -754,20 +760,31 @@ export class SessionManager<H extends SessionHost = SessionHost> {
       // replaces the whole line.
       const failure = humanizeBackendFailure(errMessage(err));
       const classified = failure.raw !== undefined;
-      this.deps.addLogEntry(
-        this.agentId,
-        "error",
-        classified ? failure.text : errorLine,
-        classified
-          ? backendFailureMeta({ ...failure, raw: rawLine })
-          : undefined,
-      );
-      this.lastBackendFailure = failure.id;
-      // The SDK's "process exited with code 1" is opaque; diagnose common causes.
-      // The manager answers null for non-Claude agents (the diagnosis reads
-      // CLAUDE_CONFIG_DIR/projects).
-      const hints = this.deps.diagnoseProcessExitHints(host, this.sessionId);
-      if (hints) this.deps.addLogEntry(this.agentId, "system", hints);
+      // After auth_needed the sign-in card is the fix: the provider's words
+      // and the hints that annotate them stay out of the chat, since they can
+      // name a CLI sign-in command (task 604d052b). A thrown error has no
+      // Isomux-written form to keep.
+      if (!authNeeded) {
+        // The SDK's "process exited with code 1" is opaque; diagnose common
+        // causes. The manager answers null for non-Claude agents (the
+        // diagnosis reads CLAUDE_CONFIG_DIR/projects).
+        const hints = this.deps.diagnoseProcessExitHints(host, this.sessionId);
+        this.deathLines(errMessage(err), () =>
+          this.deps.addLogEntry(
+            this.agentId,
+            "error",
+            classified ? failure.text : errorLine,
+            classified
+              ? backendFailureMeta({ ...failure, raw: rawLine })
+              : undefined,
+          ),
+        );
+        if (hints)
+          this.deathLines(errMessage(err), () =>
+            this.deps.addLogEntry(this.agentId, "system", hints),
+          );
+        this.lastBackendFailure = failure.id;
+      }
       // Same rationale as the "error"-event path in processNormalizedEvent:
       // a turn that needed sign-in is not an agent failure, so the desk waits
       // for the member instead of showing red.

@@ -34,7 +34,11 @@ import {
   type OpenCodeAuthorityBinding,
   type OpenCodeAuthorityBroker,
 } from "./authority-broker.ts";
-import { OPENCODE_TURN_HANDLE_PLACEHOLDER } from "./office-proxy-shared.ts";
+import {
+  OPENCODE_TURN_HANDLE_PLACEHOLDER,
+  openCodeAuthoritySocketPath,
+} from "./office-proxy-shared.ts";
+
 import {
   openCodeConfigFilePath,
   openCodeLogPath,
@@ -42,7 +46,11 @@ import {
 } from "./profile-paths.ts";
 import { OpenCodeUnsupportedHostError } from "./runtime.ts";
 import { OPENCODE_ADOPTION_HEALTH_TIMEOUT_MS } from "./server-health.ts";
-import { OPENCODE_SAFETY_PLUGIN_ID } from "./safety-plugin-tool.ts";
+import {
+  OPENCODE_DENIAL_FRAME,
+  OPENCODE_SAFETY_PLUGIN_ID,
+} from "./safety-plugin-tool.ts";
+import { safetyDenialEvent } from "../safety-denial.ts";
 import { SAFETY_WARNING } from "../codex/safety-hook.ts";
 import {
   evaluateOpenCodePermission,
@@ -83,8 +91,8 @@ export {
 
 // The OpenCode 2 transport (task e47be82a): the /api routes and the
 // /api/event frames of @opencode/cli 2.1.4, as recorded on 2026-10-25 in
-// fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. The pinned
-// 2.2.5 passed the same live tests (report-2.2.5.md).
+// fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. 2.2.5 and the
+// pinned 2.2.7 passed the same live tests (report-2.2.5.md, report-2.2.7.md).
 
 export const OPENCODE_PERMISSION_ID_WARNING =
   "Isomux stopped this turn: OpenCode asked to use a tool but sent no id " +
@@ -174,10 +182,7 @@ class OpenCodeFolderSetupFailure extends OpenCodeTurnFailure {}
 class OpenCodeTurnStopped extends Error {}
 
 export type OpenCodeServerProbe =
-  | "healthy"
-  | "unhealthy"
-  | "refused"
-  | "silent";
+  "healthy" | "unhealthy" | "refused" | "silent";
 
 // providerExplains: the provider's own line follows, so this one does not
 // repeat that the provider refused.
@@ -292,6 +297,9 @@ export async function handleOpenCodePermission(
     reply: (reply: "once" | "reject", message?: string) => Promise<void>;
     sink: EventSink;
     evaluate?: typeof evaluateProposedAction;
+    // A refusal of a call the chat shows: its refused card replaces the
+    // system line (task fcfffe51).
+    onRefusal?: (reason: string) => void;
   },
 ): Promise<"answered" | "prompt"> {
   const result = evaluateOpenCodePermission(
@@ -314,6 +322,11 @@ export async function handleOpenCodePermission(
   if (result.decision.decision === "deny") {
     // With a message, 2.1.4 fails only this tool with the reason, and the
     // turn goes on (2026-10-25).
+    if (options.onRefusal) {
+      options.onRefusal(result.decision.reason);
+      await options.reply("reject", result.decision.reason);
+      return "answered";
+    }
     await options.reply("reject", result.decision.reason);
     options.sink({
       kind: "system_text",
@@ -401,6 +414,24 @@ interface TurnInput {
   rejecting: Array<Promise<void>>;
   // Wakes the loop when the id arrives, to decide the early frames.
   onId?: () => void;
+}
+
+// The office calls of a text with this binding: the turn handle in its
+// place, and a member's socket in place of the office's (system-prompt.ts
+// writes the office's), so a member's agent never names the office socket.
+// The office's text stays as it is, apart from the handle.
+function fillAuthority(
+  text: string,
+  binding: { handle: string; socketPath: string },
+): string {
+  const filled = text.replaceAll(
+    OPENCODE_TURN_HANDLE_PLACEHOLDER,
+    binding.handle,
+  );
+  const office = openCodeAuthoritySocketPath();
+  return binding.socketPath === office
+    ? filled
+    : filled.replaceAll(office, binding.socketPath);
 }
 
 export class OpenCodeTransport {
@@ -501,12 +532,11 @@ export class OpenCodeTransport {
         this.agentToken,
       );
     }
-    this.systemPrompt = this.authorityBinding
-      ? options.systemPrompt?.replaceAll(
-          OPENCODE_TURN_HANDLE_PLACEHOLDER,
-          this.authorityBinding.handle,
-        )
-      : options.systemPrompt;
+    const binding = this.authorityBinding;
+    this.systemPrompt =
+      binding && options.systemPrompt !== undefined
+        ? fillAuthority(options.systemPrompt, binding)
+        : options.systemPrompt;
     this.agent = options.agent;
     this.resumedSessionId = options.sessionId;
     this.toolEnvironment = options.toolEnvironment;
@@ -849,7 +879,13 @@ export class OpenCodeTransport {
       } catch {
         console.error("OpenCode error sink failed.");
       } finally {
-        emit({ kind: "turn_completed", status: "failed", error: failure });
+        const sessionNotFound = stringField(asRecord(error), "sessionNotFound");
+        emit({
+          kind: "turn_completed",
+          status: "failed",
+          error: failure,
+          ...(sessionNotFound ? { sessionNotFound } : {}),
+        });
       }
     };
     // The event stream reports its own failures, whatever step the turn is in.
@@ -889,10 +925,7 @@ export class OpenCodeTransport {
         );
         return;
       }
-      turnText = turnText.replaceAll(
-        OPENCODE_TURN_HANDLE_PLACEHOLDER,
-        this.authorityBinding.handle,
-      );
+      turnText = fillAuthority(turnText, this.authorityBinding);
     }
     this.folderSetupNoticeShown = false;
     let settleAcquire = () => {};
@@ -1496,6 +1529,9 @@ export class OpenCodeTransport {
       for (const part of parts.values()) showPart(part);
     };
     const tools = new Map<string, TrackedTool>();
+    // The safety plugin's refusals of this turn's calls (task fcfffe51):
+    // the reason, by the call's key in `tools`.
+    const refusals = new Map<string, string>();
     const seenPermissions = new Set<string>();
     const safetyWarningState = { shown: false };
     this.subagentSessions.clear();
@@ -2140,6 +2176,7 @@ export class OpenCodeTransport {
                   kind: "system_text",
                   text: OPENCODE_COMPACTION_FAILED_NOTICE,
                 });
+              else sink({ kind: "compacted" });
               continue;
             }
             if (type === "session.retry.scheduled") {
@@ -2207,6 +2244,19 @@ export class OpenCodeTransport {
                 reasoningStarted.set(`${message}:${ordinal}`, created);
               continue;
             }
+            // The safety plugin refused a call of this session: its refused
+            // card goes before the call's result. The frame only proves the
+            // refusal; the card's tool is the call's own.
+            if (type === OPENCODE_DENIAL_FRAME) {
+              const id = stringField(data, "id");
+              const denied = stringField(data, "messageID");
+              if (id && denied)
+                refusals.set(
+                  `${denied}:${id}`,
+                  stringField(data, "reason") ?? "",
+                );
+              continue;
+            }
             if (type.startsWith("session.tool.")) {
               const id = stringField(data, "id");
               if (!id) continue;
@@ -2266,6 +2316,16 @@ export class OpenCodeTransport {
                 sink(toolCall(tool));
               }
               const success = type === "session.tool.success";
+              const refusal = refusals.get(key);
+              refusals.delete(key);
+              if (!success && refusal !== undefined)
+                sink(
+                  safetyDenialEvent({
+                    toolUseId: tool.callId,
+                    toolName: tool.name,
+                    reason: refusal,
+                  }),
+                );
               // T3: a shell command that exits non-zero is a success frame
               // with its exit code.
               const exit = numberField(asRecord(data.metadata), "exit");
@@ -2327,6 +2387,16 @@ export class OpenCodeTransport {
                 refuseLate();
                 continue;
               }
+              // The call of an ask of this session's own tool: a policy
+              // refusal of it is its refused card, as the plugin's is. A
+              // subagent's calls have no cards, so its refusal stays a line.
+              const source = asRecord(data.source);
+              const sourceMessage = stringField(source, "messageID");
+              const sourceCall = stringField(source, "id");
+              const callKey =
+                own && source.type === "tool" && sourceMessage && sourceCall
+                  ? `${sourceMessage}:${sourceCall}`
+                  : null;
               const handled = await handleOpenCodePermission(envelope, {
                 cwd: this.cwd,
                 autoApprove: !!this.agent,
@@ -2334,6 +2404,12 @@ export class OpenCodeTransport {
                 reply: (reply, message) =>
                   this.replyPermission(frameSessionId, id, reply, message),
                 sink,
+                ...(callKey
+                  ? {
+                      onRefusal: (reason: string) =>
+                        refusals.set(callKey, reason),
+                    }
+                  : {}),
               });
               if (handled === "answered") continue;
               if (signal.aborted) {
@@ -2913,11 +2989,15 @@ export class OpenCodeTransport {
       },
     });
     if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
+      const sessionNotFound =
+        response.status === 404
+          ? await sessionNotFoundIn(response)
+          : (await response.body?.cancel().catch(() => undefined), undefined);
       throw Object.assign(
         new Error(`OpenCode HTTP ${response.status} at ${url.pathname}.`),
         {
           statusCode: response.status,
+          ...(sessionNotFound ? { sessionNotFound } : {}),
         },
       );
     }
@@ -2947,8 +3027,14 @@ export class OpenCodeTransport {
         if (providers.length > 0) {
           const provider = splitModel(this.model)[0];
           // A connected provider without the model: OpenCode no longer has it.
+          // 2.2.5 says "enabled" for a provider set up in config and "auto"
+          // for one found from an env key or a sign-in; a provider with no
+          // key has no row (probed 2026-11-24). "disabled" and unknown
+          // values stay not connected on purpose.
           return providers.some(
-            (row) => row.id === provider && row.activation === "enabled",
+            (row) =>
+              row.id === provider &&
+              CONNECTED_ACTIVATIONS.has(String(row.activation)),
           )
             ? "model_gone"
             : "provider_not_connected";
@@ -3007,6 +3093,9 @@ export class OpenCodeTransport {
     return models.find((model) => model.id === this.model)?.isFree !== true;
   }
 }
+
+// GET /api/provider activations of a connected provider.
+const CONNECTED_ACTIVATIONS = new Set(["enabled", "auto"]);
 
 const TERMINAL_FRAMES = new Set([
   "session.execution.succeeded",
@@ -3322,12 +3411,7 @@ export interface OpenCodeStreamFrame {
 // silence, and the turn settles from the replay. ended: the turn ended or
 // was stopped during the recovery. error: the recovery threw.
 export type OpenCodeSilenceOutcome =
-  | "recovered"
-  | "completed"
-  | "failed_alone"
-  | "marked"
-  | "ended"
-  | "error";
+  "recovered" | "completed" | "failed_alone" | "marked" | "ended" | "error";
 
 // A turn's event stream sent nothing until the deadline. Every field is
 // Isomux-authored or an OpenCode name in a fixed shape; no frame body.
@@ -3346,12 +3430,7 @@ export interface OpenCodeStreamSilence {
   // the member has not answered, a running tool, a provider retry, a model
   // step that has not ended, or none of these.
   waitingOn:
-    | "prompt_not_sent"
-    | "permission"
-    | "tool"
-    | "retry"
-    | "model"
-    | "none";
+    "prompt_not_sent" | "permission" | "tool" | "retry" | "model" | "none";
   tools?: string[];
   permissions?: string[];
   // The retry's number: 1 for the first retry.
@@ -3373,6 +3452,39 @@ export type OpenCodeSafeErrorSink = (
 
 // name: the 2.1.4 error type of an OpenCode failure ("provider.auth"), or a
 // reviewed class name of a local one.
+// OpenCode answers a route of a session it does not have with 404 and
+// {"_tag":"SessionNotFoundError","sessionID":...} (2.2.5, measured
+// 2026-11-15): that id. Reads at most 4 KiB of the body.
+const SESSION_NOT_FOUND_BODY_MAX = 4096;
+async function sessionNotFoundIn(
+  response: Response,
+): Promise<string | undefined> {
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size <= SESSION_NOT_FOUND_BODY_MAX) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } catch {
+    return undefined;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  if (size > SESSION_NOT_FOUND_BODY_MAX) return undefined;
+  try {
+    const body = asRecord(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    if (body._tag !== "SessionNotFoundError") return undefined;
+    return stringField(body, "sessionID") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface SafeOpenCodeError {
   name?: string;
   code?: string;

@@ -1,6 +1,6 @@
 // OpenCode on the Model providers tab (task a1e5ea01): a section on a par with
-// Claude and Codex. Three rows that are always drawn (free models, paid models
-// and the key, your own model server); the office's free limit; the key added,
+// Claude and Codex. Four rows that are always drawn (free models, paid models
+// and the key, Google Gemini, your own model server); the office's free limit; the key added,
 // replaced or removed in place as the OPENCODE_API_KEY variable; an owner on
 // another member's card does the same for that member.
 //
@@ -46,30 +46,40 @@ const section = (view: View, which: Which) =>
   card(view, which).querySelector<HTMLElement>(
     '[data-provider-block="opencode"]',
   )!;
-const row = (root: Element, name: "free" | "paid" | "own-server") =>
+type Row = "free" | "paid" | "google" | "own-server";
+const row = (root: Element, name: Row) =>
   root.querySelector<HTMLElement>(`[data-opencode-row="${name}"]`)!;
 const held = (root: Element) => root.querySelectorAll("[data-reserved]");
 const gets = () => fake.requests("GET", ME).length;
 const listings = () => fake.requests("POST", MODELS).length;
 
-const model = (id: string, label: string, isFree?: true) => ({
+const model = (
+  id: string,
+  label: string,
+  isFree?: true,
+  providerFromConfig?: boolean,
+) => ({
   id,
   label,
   supportedEfforts: [],
   ...(isFree ? { isFree } : {}),
+  ...(providerFromConfig !== undefined ? { providerFromConfig } : {}),
 });
 const MODELS_LISTED = [
   model("opencode/big-pickle", "Big Pickle", true),
   model("opencode/claude-sonnet", "Claude Sonnet"),
   model("opencode-go/kimi", "Kimi"),
   model("opencode/gpt-mini", "GPT Mini"),
-  // A model server of the member's own, with no cost block: not free, and
-  // not one of OpenCode's paid models either.
-  model("ollama/llama3", "ollama - Llama 3"),
+  // A model server of the member's own, set up in OpenCode config, with no
+  // cost block: not free, and not one of OpenCode's paid models either.
+  model("ollama/llama3", "ollama - Llama 3", undefined, true),
+  // Google's provider, from a Gemini key in the member's variables: its own
+  // row, not your own server (task d0e4679b).
+  model("google/gemini-fake", "Gemini Fake"),
 ];
 
 describe("the rows", () => {
-  it("draws the three rows while the reads are out, and fills them in place", async () => {
+  it("draws the four rows while the reads are out, and fills them in place", async () => {
     const releases = [
       fake.hold(ME),
       fake.hold(MODELS),
@@ -81,7 +91,7 @@ describe("the rows", () => {
     const view = await open();
     for (const which of ["office", "personal"] as const) {
       const root = section(view, which);
-      for (const name of ["free", "paid", "own-server"] as const)
+      for (const name of ["free", "paid", "google", "own-server"] as const)
         expect({ which, name, drawn: row(root, name) !== null }).toEqual({
           which,
           name,
@@ -100,11 +110,52 @@ describe("the rows", () => {
     });
     for (const which of ["office", "personal"] as const) {
       const root = section(view, which);
-      for (const name of ["free", "paid", "own-server"] as const)
+      for (const name of ["free", "paid", "google", "own-server"] as const)
         expect(row(root, name)).not.toBeNull();
       expect({ which, held: held(root).length }).toEqual({ which, held: 0 });
       expect(row(root, "paid").getAttribute("data-opencode-key")).toBe("set");
     }
+  });
+
+  // Task da868bd9: a held line paints, dimmed, and says nothing the answer
+  // has not said yet: a bar stands in for its text. The header holds a pill.
+  it("paints its held lines and header pill with bars, not text, while the reads are out", async () => {
+    const releases = [
+      fake.hold(ME),
+      fake.hold(MODELS),
+      fake.hold("/api/me/connections"),
+    ];
+    const view = await open();
+    // Per held block: painted, with a bar, and no text of its own.
+    const looks = (root: Element) =>
+      [...held(root)].map((node) => ({
+        painted: (node as HTMLElement).style.visibility !== "hidden",
+        bars: node.querySelectorAll("[data-placeholder]").length > 0,
+        text: (node.textContent ?? "").trim(),
+      }));
+    const bare = { painted: true, bars: true, text: "" };
+    for (const which of ["office", "personal"] as const) {
+      const root = section(view, which);
+      const rows = (["free", "paid", "google", "own-server"] as const).filter(
+        // The Google and own-server models show on the viewer's card only.
+        (name) =>
+          which === "personal" || (name !== "own-server" && name !== "google"),
+      );
+      for (const name of rows)
+        expect({ which, name, held: looks(row(root, name)) }).toEqual({
+          which,
+          name,
+          held: [bare],
+        });
+      // The header's pill is held too.
+      expect({ which, pill: looks(root.querySelector("h5")!) }).toEqual({
+        which,
+        pill: [bare],
+      });
+    }
+    await act(async () => {
+      for (const release of releases) release();
+    });
   });
 
   it("lists the viewer's free models, counts OpenCode's paid ones, and puts other providers under your own server", async () => {
@@ -132,6 +183,49 @@ describe("the rows", () => {
     // opencode/claude-sonnet, opencode-go/kimi, opencode/gpt-mini.
     expect(paid.getAttribute("data-opencode-paid-count")).toBe("3");
     expect(row(mine, "own-server").textContent).toContain("Llama 3");
+    // Task d0e4679b: google models on the Google row, not your own server.
+    expect(row(mine, "google").textContent).toContain("Gemini Fake");
+    expect(row(mine, "own-server").textContent!.includes("Gemini Fake")).toBe(
+      false,
+    );
+    expect(row(mine, "google").textContent!.includes("Llama 3")).toBe(false);
+    // The office card lists no models.
+    expect(
+      row(section(view, "office"), "google").textContent!.includes(
+        "Gemini Fake",
+      ),
+    ).toBe(false);
+  });
+
+  // Task ef863241: your own model server is a provider set up in OpenCode
+  // config. A provider OpenCode found from an env key (OPENAI_API_KEY) is a
+  // cloud provider, and a model whose origin the listing did not give is in
+  // no row: an empty row is better than a wrong one.
+  it("puts only providers set up in OpenCode config under your own server", async () => {
+    fake.openCode = { freeLimitAt: null, keySource: "member_variable" };
+    fake.openCodeModels = [
+      model("ollama/llama3", "ollama - Llama 3", undefined, true),
+      model("openai/gpt-five", "openai - GPT Five", undefined, false),
+      model("anthropic/opus", "anthropic - Opus", undefined, false),
+      model("lmstudio/qwen", "lmstudio - Qwen"),
+      // House and Google models keep their rows, whatever the origin says.
+      model("opencode/big-pickle", "Big Pickle", true, true),
+      model("google/gemini-fake", "Gemini Fake", undefined, true),
+    ];
+    const view = await open();
+    const own = row(section(view, "personal"), "own-server").textContent!;
+    expect(
+      ["Llama 3", "GPT Five", "Opus", "Qwen", "Big Pickle", "Gemini Fake"].map(
+        (label) => [label, own.includes(label)],
+      ),
+    ).toEqual([
+      ["Llama 3", true],
+      ["GPT Five", false],
+      ["Opus", false],
+      ["Qwen", false],
+      ["Big Pickle", false],
+      ["Gemini Fake", false],
+    ]);
   });
 
   it("gives no paid count without a key, even when the listing names paid models", async () => {
@@ -161,6 +255,17 @@ describe("the rows", () => {
     expect(fake.requests("POST", MODELS).length).toBeGreaterThan(0);
     expect(paid.hasAttribute("data-opencode-paid-count")).toBe(false);
     expect(held(section(view, "personal"))).toHaveLength(0);
+  });
+
+  it("links the Google row to its docs section on both cards", async () => {
+    const view = await open();
+    for (const which of ["office", "personal"] as const) {
+      const link = row(section(view, which), "google").querySelector("a");
+      expect({ which, href: link?.getAttribute("href") ?? null }).toEqual({
+        which,
+        href: "https://isomux.com/docs/llm-providers#google-models-in-opencode",
+      });
+    }
   });
 
   it("links your own model server to its docs section on both cards", async () => {
@@ -332,16 +437,19 @@ describe("the key, in place", () => {
     expect(gets()).toBeGreaterThan(before);
   });
 
-  it("gives a member no key control on the office card, and one on their own", async () => {
+  it("gives a member no usable key control on the office card, and one on their own", async () => {
     serve({ username: "Stephen", owner: false });
     officeKey();
     const view = await open(MEMBER);
     const office = section(view, "office");
     // The office card reached its key state.
     expect(row(office, "paid").getAttribute("data-opencode-key")).toBe("set");
-    expect(edit(office)).toBeNull();
-    expect(remove(office)).toBeNull();
-    expect(edit(section(view, "personal"))).not.toBeNull();
+    // They keep their place, disabled (task 3d517a07).
+    const disabled = (el: Element | null) =>
+      (el as HTMLButtonElement | null)?.disabled;
+    expect(disabled(edit(office))).toBe(true);
+    expect(disabled(remove(office))).toBe(true);
+    expect(disabled(edit(section(view, "personal")))).toBe(false);
   });
 });
 

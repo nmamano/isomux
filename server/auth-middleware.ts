@@ -9,10 +9,12 @@ import {
   browserSessionDiagnostic,
   buildPublicOrigin,
   claimOwnership,
+  confirmEmailInvite,
   clearCookieHeaders,
   emitBrowserSessionDiagnostic,
   logoutBySessionHash,
   peekInvite,
+  expiredInviteRenewal,
   inviteCreatesMember,
   readSessionCookie,
   readSessionCookies,
@@ -34,6 +36,14 @@ import {
 import { getUserById, getUserByName, hasOwner } from "./users.ts";
 import { translatorForLanguage, translatorForRequest } from "./i18n.ts";
 import type { Translator } from "../shared/i18n/translate.ts";
+import { normalizeEmail } from "../shared/member-email.ts";
+import {
+  admitEmailLinkRequest,
+  clientLimitApplies,
+} from "./mail/email-sign-in-limits.ts";
+import { emailSignInLive } from "./mail/email-sign-in-settings.ts";
+import { enqueueEmailSignIn } from "./mail/email-sign-in-queue.ts";
+import { runEmailSignInJob } from "./mail/email-sign-in.ts";
 import {
   MAX_PANEL_FRAGMENT_CHARS,
   PANEL_HASH_KEY,
@@ -55,6 +65,7 @@ import { API_CAPABILITIES } from "./identity/index.ts";
 import { withMemberPack } from "./identity/member-pack.ts";
 import { deriveAppHostDomain } from "./app-domain.ts";
 import { ownerLoginCommand } from "./admin-cli.ts";
+import { isInAppView } from "../shared/in-app-view.ts";
 import { ADMIN_SOCKET_PATH } from "./config.ts";
 import type { EnterpriseOutcome } from "./enterprise-seats.ts";
 
@@ -83,6 +94,17 @@ export interface InviteSeatGate {
 let inviteSeatGate: (() => InviteSeatGate | null) | null = null;
 export function setInviteSeatGate(gate: (() => InviteSeatGate | null) | null) {
   inviteSeatGate = gate;
+}
+
+// Opens the owner pages for a guest's renewal request (task 1492af52):
+// server/sign-in-link-renewal.ts with the office's ask store. False when the
+// token is no expired link an owner can extend. `null` resets for repeated
+// test boots.
+let inviteRenewalRequest: ((rawToken: string) => boolean) | null = null;
+export function setInviteRenewalRequest(
+  request: ((rawToken: string) => boolean) | null,
+) {
+  inviteRenewalRequest = request;
 }
 
 // Origin check. Reverse proxies are configured by the operator setting the
@@ -489,18 +511,57 @@ export function handleInvitePeek(
       const signedIn = redirectConsumedVisitorIfSignedIn(req);
       if (signedIn) return signedIn;
     }
-    return renderInviteError(i18n, peek.error, officeName);
+    return renderInviteError(i18n, peek.error, officeName, token, peek);
   }
+  if (peek.confirm)
+    return renderConfirmEmailPage(i18n, req, token, peek, officeName);
   const conflict = inviteIdentityConflict(req, peek, null, onBox);
   if (conflict) return renderInviteIdentityConflict(i18n, conflict, officeName);
   return new Response(
     renderAcceptPage(
       peek.language ? translatorForLanguage(peek.language) : i18n,
+      req.headers.get("user-agent"),
       token,
       peek.needsName,
       null,
       officeName,
       peek,
+    ),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        // Another app's browser gets the in-app form (isInAppView).
+        Vary: "User-Agent",
+        ...securityHeaders(),
+      },
+    },
+  );
+}
+
+// POST /auth/invite-renewal (task 1492af52) - the button on the expired-link
+// page. Asks the owner who made the link (else every owner) to re-enable it.
+// Origin-checked like /auth/accept; never signs anyone in.
+export async function handleInviteRenewal(
+  req: Request,
+  officeName: string | null,
+  onBox: boolean,
+): Promise<Response> {
+  if (!originValidForAuthPost(req)) {
+    return new Response("bad origin", { status: 403 });
+  }
+  const read = await readAuthForm(req);
+  if (!read.ok) return authFormRefusal(read.status);
+  const i18n = translatorForVisitor(req, onBox);
+  const token = read.form.get("token") ?? "";
+  if (!token || !inviteRenewalRequest?.(token))
+    return renderInviteError(i18n, "not_found", officeName);
+  const { t } = i18n;
+  return new Response(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("common.titleInvite")),
+      `<h1>${t("preAuth.inviteRenewal.heading")}</h1><p>${escapeHtml(t("preAuth.inviteRenewal.sent"))}</p>`,
     ),
     {
       status: 200,
@@ -539,6 +600,10 @@ export async function handleAccept(
       peek.language;
     if (selected) i18n = translatorForLanguage(selected);
   }
+  // A confirm link (task 3be8a01f) signs no one in: it confirms the address
+  // in a browser already signed in as its member.
+  if (!("error" in peek) && peek.confirm)
+    return handleConfirmEmailAccept(req, i18n, token, peek, officeName);
   // This is an allow-list: a live browser session may accept only for the
   // same stable user. A missing target record therefore refuses rather than
   // making two unresolved values look equal. Peek errors stay on the existing
@@ -581,6 +646,7 @@ export async function handleAccept(
       return new Response(
         renderAcceptPage(
           i18n,
+          req.headers.get("user-agent"),
           token,
           "error" in peek ? true : peek.needsName,
           i18n.t(
@@ -598,6 +664,7 @@ export async function handleAccept(
           status: 400,
           headers: {
             "Content-Type": "text/html; charset=utf-8",
+            Vary: "User-Agent",
             ...securityHeaders(),
           },
         },
@@ -607,7 +674,13 @@ export async function handleAccept(
       const signedIn = redirectConsumedVisitorIfSignedIn(req);
       if (signedIn) return signedIn;
     }
-    return renderInviteError(i18n, result.error, officeName);
+    return renderInviteError(
+      i18n,
+      result.error,
+      officeName,
+      token,
+      "error" in peek ? peek : undefined,
+    );
   }
   const acceptedUser = getUserByName(result.username);
   if (acceptedUser)
@@ -636,6 +709,171 @@ export async function handleAccept(
       ...securityHeaders(),
     },
   });
+}
+
+// The browser's live session user, or null when signed out.
+function sessionUserOf(
+  req: Request,
+): { userId: string; username: string } | null {
+  const session = validateSession(readSessionCookie(req));
+  return session
+    ? { userId: session.userId, username: session.username }
+    : null;
+}
+
+function htmlResponse(body: string, status = 200): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      ...securityHeaders(),
+    },
+  });
+}
+
+// GET /i/<token> on a confirm row: what it confirms, and a button only in a
+// browser signed in as the member. Nothing is spent here.
+function renderConfirmEmailPage(
+  i18n: Translator,
+  req: Request,
+  token: string,
+  peek: InvitePeek,
+  officeName: string | null,
+  error?: string,
+): Response {
+  const { t } = i18n;
+  const member = peek.username ?? "";
+  const address = peek.confirm?.address ?? "";
+  const viewer = sessionUserOf(req);
+  if (viewer && viewer.username !== member)
+    return renderConfirmLinkConflict(
+      i18n,
+      { current: viewer.username, invitee: member },
+      officeName,
+    );
+  const action = viewer
+    ? `<form method="POST" action="/auth/accept">
+        <input type="hidden" name="token" value="${escapeAttr(token)}" />
+        <button type="submit" autofocus>${escapeHtml(t("preAuth.confirmEmail.button"))}</button>
+      </form>`
+    : `<p>${escapeHtml(t("preAuth.confirmEmail.signInFirst", { member }))}</p>`;
+  return htmlResponse(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("preAuth.confirmEmail.title")),
+      `
+      <div class="login-bg" aria-hidden="true"></div>
+      <main class="card">
+        <h1>${escapeHtml(t("preAuth.confirmEmail.heading"))}</h1>
+        <p>${escapeHtml(t("preAuth.confirmEmail.body", { address, member }))}</p>
+        ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+        ${action}
+      </main>
+      `,
+      undefined,
+      PREAUTH_EXTRA_CSS,
+    ),
+    error ? 409 : 200,
+  );
+}
+
+// POST /auth/accept on a confirm row: confirms only for the member's own
+// browser; never sets a cookie.
+async function handleConfirmEmailAccept(
+  req: Request,
+  i18n: Translator,
+  token: string,
+  peek: InvitePeek,
+  officeName: string | null,
+): Promise<Response> {
+  const viewer = sessionUserOf(req);
+  const result = await confirmEmailInvite(token, viewer?.userId ?? null);
+  if (result.ok) {
+    recordAudit({
+      actor: { kind: "setup", id: result.userId, name: viewer!.username },
+      operation: "auth.confirmEmail",
+      targets: [result.userId],
+      fields: [],
+    });
+    const { t } = i18n;
+    return htmlResponse(
+      baseHtml(
+        i18n.language,
+        authPageTitle(officeName, t("preAuth.confirmEmail.title")),
+        `
+        <div class="login-bg" aria-hidden="true"></div>
+        <main class="card">
+          <h1>${escapeHtml(t("preAuth.confirmEmail.doneHeading"))}</h1>
+          <p>${escapeHtml(t("preAuth.confirmEmail.done", { address: peek.confirm?.address ?? "", member: peek.username ?? "" }))}</p>
+          <p><a href="/">${t("common.returnToOffice")}</a></p>
+        </main>
+        `,
+        undefined,
+        PREAUTH_EXTRA_CSS,
+      ),
+    );
+  }
+  if (result.error === "not_signed_in" || result.error === "wrong_member")
+    return renderConfirmEmailPage(i18n, req, token, peek, officeName);
+  return renderConfirmLinkError(
+    i18n,
+    result.error === "expired" || result.error === "consumed"
+      ? result.error
+      : "not_found",
+    officeName,
+  );
+}
+
+// A confirm link opened in a browser signed in as another member: the
+// sign-in page's look, never the invite's wording.
+function renderConfirmLinkConflict(
+  i18n: Translator,
+  conflict: { current: string; invitee: string },
+  officeName: string | null,
+): Response {
+  const { t } = i18n;
+  return htmlResponse(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("preAuth.confirmEmail.title")),
+      signInCardHtml(`<h1>${escapeHtml(t("preAuth.confirmEmail.conflictHeading"))}</h1>
+      <p>${t("preAuth.confirmEmail.conflictBody", {
+        current: escapeHtml(conflict.current),
+        invitee: escapeHtml(conflict.invitee),
+      })}</p>
+      <p><a href="/">${escapeHtml(t("common.returnToOffice"))}</a></p>`),
+      undefined,
+      PREAUTH_EXTRA_CSS,
+    ),
+    409,
+  );
+}
+
+// A confirm link that can no longer confirm: the sign-in page's look, the
+// reason, and the way back to the office. Never renewable.
+function renderConfirmLinkError(
+  i18n: Translator,
+  kind: "expired" | "consumed" | "not_found",
+  officeName: string | null,
+): Response {
+  const { t } = i18n;
+  const heading =
+    kind === "expired"
+      ? t("preAuth.confirmLinkError.expired")
+      : kind === "consumed"
+        ? t("preAuth.confirmLinkError.consumed")
+        : t("preAuth.confirmLinkError.notFound");
+  return htmlResponse(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("preAuth.confirmEmail.title")),
+      signInCardHtml(`<h1>${escapeHtml(heading)}</h1>
+      <p><a href="/">${escapeHtml(t("common.returnToOffice"))}</a></p>`),
+      undefined,
+      PREAUTH_EXTRA_CSS,
+    ),
+    410,
+  );
 }
 
 function inviteIdentityConflict(
@@ -798,6 +1036,77 @@ function originValidForAuthPost(req: Request): boolean {
   return checkOrigin(req);
 }
 
+// POST /auth/email-link (task 3be8a01f part 3): origin check, then for every
+// input the same 200 page (it never echoes the address); the rate-limit
+// bookkeeping runs before the answer, the lookup, mint and send after it.
+export async function handleEmailLinkRequest(
+  req: Request,
+  officeName: string | null,
+  where: { onBox: boolean; client: string },
+): Promise<Response> {
+  if (!originValidForAuthPost(req)) {
+    return new Response("bad origin", { status: 403 });
+  }
+  const read = await readAuthForm(req);
+  if (!read.ok) return authFormRefusal(read.status);
+  const raw = read.form.get("email");
+  const email = raw ? normalizeEmail(raw) : null;
+  const admitted = admitEmailLinkRequest({
+    client: where.client,
+    countClient: clientLimitApplies(where),
+    email,
+  });
+  if (admitted && email && emailSignInLive())
+    enqueueEmailSignIn((stillCurrent) =>
+      runEmailSignInJob(email, officeName, stillCurrent),
+    );
+  return renderEmailLinkSent(
+    // From the browser's languages only: the page must not depend on who is
+    // signed in.
+    translatorForRequest(null, req.headers.get("accept-language")),
+    officeName,
+  );
+}
+
+// The one answer of POST /auth/email-link. It never shows the address.
+function renderEmailLinkSent(
+  i18n: Translator,
+  officeName: string | null,
+): Response {
+  const { t } = i18n;
+  const office = escapeHtml(officeName || "Isomux");
+  return new Response(
+    baseHtml(
+      i18n.language,
+      authPageTitle(officeName, t("preAuth.emailLink.title")),
+      signInCardHtml(`<h1>${t("preAuth.emailLink.heading")}</h1>
+      <p>${t("preAuth.emailLink.body", { office })}</p>
+      <p><a href="/">${t("preAuth.emailLink.back")}</a></p>`),
+      undefined,
+      PREAUTH_EXTRA_CSS,
+    ),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...securityHeaders({ tokenInUrl: false }),
+      },
+    },
+  );
+}
+
+// The wall's email field, while email sign-in is live.
+function emailLinkFormHtml(t: Translator["t"]): string {
+  return `
+      <form method="POST" action="/auth/email-link" class="email-link">
+        <label>${t("preAuth.login.emailLabel")}
+          <input type="email" name="email" autocomplete="email" maxlength="254" required />
+        </label>
+        <button type="submit" class="primary">${t("preAuth.login.emailButton")}</button>
+      </form>`;
+}
+
 // Top-level router used by isomux-office.ts: returns null when the path isn't an
 // /auth/* path, so the caller falls through to its normal dispatch.
 export async function tryHandleAuthRoute(
@@ -840,6 +1149,15 @@ export async function tryHandleAuthRoute(
   // POST /auth/accept - actually consumes the invite. Origin-checked.
   if (url.pathname === "/auth/accept" && req.method === "POST") {
     return handleAccept(req, officeName, onBox);
+  }
+  // POST /auth/email-link - the wall's email field. Outside every session
+  // check: the same answer for every input and every caller.
+  if (url.pathname === "/auth/email-link" && req.method === "POST") {
+    return handleEmailLinkRequest(req, officeName, where);
+  }
+  // POST /auth/invite-renewal - ask the owner to re-enable an expired link.
+  if (url.pathname === "/auth/invite-renewal" && req.method === "POST") {
+    return handleInviteRenewal(req, officeName, onBox);
   }
   if (url.pathname === "/auth/logout" && req.method === "POST") {
     return handleLogout(req, officeName, onBox);
@@ -1082,7 +1400,7 @@ function renderLoginPage(
       <h1>${heading}</h1>
       ${
         hasOfficeOwner
-          ? `<p>${t("preAuth.login.openInvite")}</p>
+          ? `${emailSignInLive() ? emailLinkFormHtml(t) : ""}<p>${t("preAuth.login.openInvite")}</p>
       <p>${t("preAuth.login.alreadySignedIn")}</p>
       <p class="muted">${t("preAuth.login.askOwner")}</p>${
         onBox ? ownerCommandHtml(t) : ""
@@ -1192,6 +1510,16 @@ function renderClaimPage(
   );
 }
 
+// The sign-in page's frame: the backdrop and the card that holds `inner`.
+// Use with PREAUTH_EXTRA_CSS.
+function signInCardHtml(inner: string): string {
+  return `
+    <div class="login-bg" aria-hidden="true"></div>
+    <main class="card">
+      ${inner}
+    </main>`;
+}
+
 // Shared CSS for pre-auth pages (login + invite accept). Overrides the
 // base layout so the iso backdrop fills the viewport and the card floats
 // over it.
@@ -1261,6 +1589,13 @@ const PREAUTH_EXTRA_CSS = `
     margin: 0 0 12px;
     font-size: 1.75rem;
   }
+  /* Links in the card's text colour, not the browser's blue. */
+  .card a {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
   .muted {
     color: #6a5530;
     font-size: 0.9em;
@@ -1268,6 +1603,7 @@ const PREAUTH_EXTRA_CSS = `
   @media (prefers-color-scheme: dark) {
     .muted { color: #a88f60; }
   }
+  .email-link { margin: 0 0 20px; }
   .owner-help { margin: 0.5em 0; }
   .owner-help summary { cursor: pointer; }
   .owner-cmd {
@@ -1289,10 +1625,68 @@ const PREAUTH_EXTRA_CSS = `
     .owner-cmd code { background: rgba(220, 190, 130, 0.12); }
   }
   .owner-cmd button { padding: 4px 10px; font-size: 0.85em; }
+  /* The invite page in another app's browser (inAppNoticeHtml). */
+  .in-app {
+    margin: 12px 0 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(217, 164, 65, 0.18);
+    border: 1px solid rgba(217, 164, 65, 0.6);
+  }
+  .in-app p { margin: 0.25em 0; }
+  /* The filled button of the office's dialogs, in this page's colours. */
+  .primary, .in-app-copy {
+    border: none;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-weight: 600;
+    background: #2a2418;
+    color: #fbeed6;
+  }
+  @media (prefers-color-scheme: dark) {
+    .primary, .in-app-copy { background: #e7dcc4; color: #221e18; }
+  }
+  .in-app-copy { width: 100%; margin-top: 16px; }
+  .in-app-link { margin-top: 8px; width: 100%; box-sizing: border-box; }
+  .in-app-anyway {
+    align-self: center;
+    border: none;
+    border-radius: 6px;
+    padding: 4px 12px;
+    font-size: 0.9em;
+    background: rgba(110, 80, 36, 0.12);
+    color: inherit;
+  }
+  @media (prefers-color-scheme: dark) {
+    .in-app-anyway { background: rgba(220, 190, 130, 0.14); }
+  }
 `;
+
+// Copies the invite link for the button in the in-app notice. The link is
+// the page's own /i/ path from the server (a POST error re-render is served
+// from /auth/accept), with no app query. The labels come from the button's
+// attributes. When neither copy path works, the link shows selected in the
+// field for the visitor to copy by hand.
+const IN_APP_COPY_SCRIPT = `(function(){var b=document.querySelector(".in-app-copy"),f=document.querySelector(".in-app-link");if(!b||!f)return;var link=location.origin+b.getAttribute("data-link");f.value=link;var t;function done(){b.textContent=b.getAttribute("data-copied");clearTimeout(t);t=setTimeout(function(){b.textContent=b.getAttribute("data-copy")},1500)}function fallback(){f.hidden=false;f.focus();f.select();var ok=false;try{ok=document.execCommand("copy")}catch(e){}if(ok)done()}b.addEventListener("click",function(){if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(link).then(done,fallback);else fallback()})})()`;
+
+// The in-app notice: why to leave, how to leave, and Copy link. The form
+// that follows keeps "Sign in here anyway".
+function inAppNoticeHtml(t: Translator["t"], token: string): string {
+  const copy = t("preAuth.inApp.copy");
+  return `
+      <div class="in-app" data-in-app-notice="">
+        <p><strong>${t("preAuth.inApp.title")}</strong> ${t("preAuth.inApp.once")}</p>
+        <p>${t("preAuth.inApp.steps")}</p>
+      </div>
+      <button type="button" class="in-app-copy" data-link="/i/${escapeAttr(token)}" data-copy="${escapeAttr(copy)}" data-copied="${escapeAttr(t("common.copied"))}">${copy}</button>
+      <input class="in-app-link" type="text" readonly hidden aria-label="${escapeAttr(copy)}" />
+      <script>${IN_APP_COPY_SCRIPT}</script>`;
+}
 
 function renderAcceptPage(
   i18n: Translator,
+  // The visitor's user agent: another app's browser gets the in-app notice.
+  userAgent: string | null,
   token: string,
   needsName: boolean,
   errorMsg: string | null,
@@ -1304,6 +1698,14 @@ function renderAcceptPage(
   const bootstrap = invite?.bootstrap ?? needsName;
   const safeToken = escapeAttr(token);
   const err = errorMsg ? `<p class="err">${escapeHtml(errorMsg)}</p>` : "";
+  // Another app's browser: accepting there signs in only that app and uses
+  // up the link. The notice and Copy link come first; the form's submit
+  // becomes a small "Sign in here anyway" (Nil, 2026-11-23).
+  const inApp = isInAppView(userAgent);
+  const notice = inApp ? inAppNoticeHtml(t, token) : "";
+  // In-app, a focused field would open the keyboard over the notice.
+  const focus = inApp ? "" : " autofocus";
+  const anyway = `<button type="submit" class="in-app-anyway">${t("preAuth.inApp.anyway")}</button>`;
   // Open-graph metadata so chat-app link unfurlers show a readable preview
   // instead of just the opaque token URL. No image (intentional: any image
   // route would still be fetched by third-party preview services who see
@@ -1330,11 +1732,12 @@ function renderAcceptPage(
       <main class="card">
         <h1>${t("common.welcomeNewOffice")}</h1>
         <p>${t("preAuth.claim.intro")}</p>
+        ${notice}
         <form method="POST" action="/auth/accept">
           <input type="hidden" name="token" value="${safeToken}" />
-          <label>${t("common.displayName")} <input name="name" type="text" autofocus maxlength="64" required pattern="[\\p{L}\\p{N} ._'\\-]+" /></label>
+          <label>${t("common.displayName")} <input name="name" type="text"${focus} maxlength="64" required pattern="[\\p{L}\\p{N} ._'\\-]+" /></label>
           ${err}
-          <button type="submit">${t("common.continue")}</button>
+          ${inApp ? anyway : `<button type="submit">${t("common.continue")}</button>`}
         </form>
       </main>
       `,
@@ -1359,14 +1762,14 @@ function renderAcceptPage(
     <div class="login-bg" aria-hidden="true"></div>
     <main class="card">
       <h1>${heading}</h1>
-      <p>${t("preAuth.invite.clickHint")}</p>
+      ${inApp ? notice : `<p>${t("preAuth.invite.clickHint")}</p>`}
       <form method="POST" action="/auth/accept">
         <input type="hidden" name="token" value="${safeToken}" />
-        ${needsName ? `<label>${t("common.displayName")} <input name="name" type="text" autofocus maxlength="64" required value="${escapeAttr(chosenName ?? invite?.label ?? "")}" /></label>` : ""}
+        ${needsName ? `<label>${t("common.displayName")} <input name="name" type="text"${focus} maxlength="64" required value="${escapeAttr(chosenName ?? invite?.label ?? "")}" /></label>` : ""}
       ${asksLanguage ? `<label>${t("preferences.language")} <select name="language">${SUPPORTED_LANGUAGES.map((l) => `<option value="${l.code}"${l.code === i18n.language ? " selected" : ""}>${l.label}</option>`).join("")}</select></label>` : ""}
       ${asksLanguage ? `<p class="muted">${t("preAuth.invite.changeLater")}</p>` : ""}
       ${err}
-        <button type="submit"${needsName ? "" : " autofocus"}>${t("preAuth.invite.accept")}</button>
+        ${inApp ? anyway : `<button type="submit"${needsName ? "" : " autofocus"}>${t("preAuth.invite.accept")}</button>`}
       </form>
     </main>
     `,
@@ -1410,19 +1813,69 @@ const INVITE_ERROR_KEYS = {
   seat_refused: "preAuth.inviteError.seatRefused",
 } as const;
 
+// An expired or spent link from the wall's email field: the sign-in page's
+// look, the reason, and the way back to the wall. Never renewable.
+function renderEmailLinkError(
+  i18n: Translator,
+  kind: "expired" | "consumed",
+  officeName: string | null,
+): Response {
+  const { t } = i18n;
+  const body = baseHtml(
+    i18n.language,
+    authPageTitle(officeName, t("preAuth.login.title")),
+    signInCardHtml(`<h1>${escapeHtml(t(kind === "expired" ? "preAuth.emailLinkError.expired" : "preAuth.emailLinkError.consumed"))}</h1>
+      <p><a href="/">${escapeHtml(t("preAuth.inviteError.newEmailLink"))}</a></p>`),
+    undefined,
+    PREAUTH_EXTRA_CSS,
+  );
+  return new Response(body, {
+    status: 410,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      ...securityHeaders(),
+    },
+  });
+}
+
+// `token`: the link the visitor holds. An expired link an owner can still
+// extend gets the renewal button (task 1492af52), on every page that reports
+// it expired.
 function renderInviteError(
   i18n: Translator,
   kind: string,
   officeName: string | null,
+  token?: string,
+  // The peek's flags. A link from the wall's email field: its own page, in
+  // the sign-in page's look, that points back to the wall. A confirm link:
+  // its own page, never the invite's.
+  link?: { emailLink?: true; confirmLink?: true },
 ): Response {
+  if (link?.emailLink && (kind === "expired" || kind === "consumed"))
+    return renderEmailLinkError(i18n, kind, officeName);
+  if (link?.confirmLink)
+    return renderConfirmLinkError(
+      i18n,
+      kind === "expired" || kind === "consumed" ? kind : "not_found",
+      officeName,
+    );
   const { t } = i18n;
   const key = Object.prototype.hasOwnProperty.call(INVITE_ERROR_KEYS, kind)
     ? INVITE_ERROR_KEYS[kind as keyof typeof INVITE_ERROR_KEYS]
     : "preAuth.inviteError.generic";
+  const renewable =
+    kind === "expired" && !!token && expiredInviteRenewal(token) !== null;
+  const text = renewable
+    ? `<p>${escapeHtml(t("preAuth.inviteError.expired"))}</p>
+    <form method="POST" action="/auth/invite-renewal">
+      <input type="hidden" name="token" value="${escapeAttr(token)}" />
+      <button type="submit">${escapeHtml(t("preAuth.inviteError.askOwner"))}</button>
+    </form>`
+    : `<p>${escapeHtml(t(key))}</p>`;
   const body = baseHtml(
     i18n.language,
     authPageTitle(officeName, t("common.titleInvite")),
-    `<h1>${t("preAuth.inviteError.heading")}</h1><p>${escapeHtml(t(key))}</p>`,
+    `<h1>${t("preAuth.inviteError.heading")}</h1>${text}`,
   );
   return new Response(body, {
     status: 410, // Gone - invite was once valid (or never)
@@ -1487,7 +1940,7 @@ function baseHtml(
   p { margin: 0.5em 0; }
   form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
   label { display: flex; flex-direction: column; gap: 6px; }
-  input[type=text], input[type=password], select { padding: 8px; font-size: 1rem; border: 1px solid #888; border-radius: 4px; }
+  input[type=text], input[type=password], input[type=email], select { padding: 8px; font-size: 1rem; border: 1px solid #888; border-radius: 4px; }
   button { padding: 8px 16px; font-size: 1rem; border-radius: 4px; cursor: pointer; }
   .err { color: #c33; }
 ${extraCss}

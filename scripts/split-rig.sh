@@ -20,6 +20,20 @@
 # RUNNER is real (default) or stub, a runner that answers EACCES to every
 # diagnostic try.
 #
+# Member mode (internal-docs/member-os-user-design.md, slice 1b): the real
+# image with its real entrypoint and stub engines. The office runs as node;
+# a test claims it (POST /setup, key member-rig-setup-key-0123456789abcdef, origin
+# https://office.example.com), makes members with POST /api/users and gives
+# each its own OS user with docker exec -u 0 NAME isomux-member-user enable
+# <member>.
+#
+#   scripts/split-rig.sh build-member TAG [REVISION]
+#                                               build TAG (and TAG-base)
+#   scripts/split-rig.sh image-check IMAGE      the member files of IMAGE and
+#                                               each parent: root, no link, no
+#                                               group or other write
+#   scripts/split-rig.sh start-member NAME TAG  start one container of TAG
+#
 # Fence a build: systemd-run --user --scope -p MemoryMax=6G scripts/split-rig.sh build
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,9 +61,10 @@ build() {
 FROM isomux-split-rig-base:$commit
 RUN apt-get update && apt-get install -y --no-install-recommends acl && rm -rf /var/lib/apt/lists/*
 $(provider_layer)
-# bun install leaves dependency files at mode 0666; no user but root may
-# write the code tree (slice 6 moves this into the image itself).
-RUN chmod -R go-w /opt/isomux
+# The image already drops group and other write on the code tree; this
+# catches what the provider layer adds. Change only those files: a recursive
+# chmod copies every file into this layer.
+RUN find /opt/isomux ! -type l -perm /022 -exec chmod go-w {} +
 RUN groupadd -g $SERVER_ID isomux-server \
  && useradd -u $SERVER_ID -g $SERVER_ID -G node -d /var/data/server -M -s /usr/sbin/nologin isomux-server
 COPY rig-entrypoint.sh stub-runner.ts /opt/split-rig/
@@ -193,8 +208,7 @@ write_stubs() {
   cat > "$dir/install.ts" <<'EOF'
 // Copy each stub over the binary the office would start.
 import { chmodSync, copyFileSync } from "fs";
-import { CLAUDE_NATIVE_BIN } from "/opt/isomux/server/cwd-utils.ts";
-import { resolveCodexLauncherPath } from "/opt/isomux/server/backends/codex/native-bin.ts";
+import { CLAUDE_NATIVE_BIN, resolveCodexLauncherPath } from "/opt/isomux/server/engine-binaries.ts";
 import { resolveOpenCodeBinary } from "/opt/isomux/server/backends/opencode/runtime.ts";
 
 for (const [stub, target] of [
@@ -212,20 +226,41 @@ EOF
 // Rig stub for the Claude Code CLI (stream-json over stdio). It answers every
 // control request, reports who runs it on each user message, and keeps a
 // transcript where the real CLI would, so the session store can fork it.
-import { appendFileSync, mkdirSync } from "fs";
+import { appendFileSync, mkdirSync, readFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 
 const args = process.argv.slice(2);
 const flag = (name) => {
   const at = args.indexOf(name);
-  return at >= 0 ? args[at + 1] : undefined;
+  if (at >= 0) return args[at + 1];
+  // The SDK passes some flags as one argument, "--resume=<id>".
+  const joined = args.find((a) => a.startsWith(`${name}=`));
+  return joined === undefined ? undefined : joined.slice(name.length + 1);
 };
 const sessionId = flag("--resume") ?? flag("--session-id") ?? crypto.randomUUID();
 const cwd = process.cwd();
 const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 const projectDir = join(configDir, "projects", cwd.replace(/[^a-zA-Z0-9-]/g, "-"));
 const transcript = join(projectDir, `${sessionId}.jsonl`);
+// A resume of a transcript that is gone or has no conversation entry fails
+// as the CLI does (checked on CLI 2.x, 2026-11-15): a line on stderr, one
+// error result on stdout, and exit 1.
+const resumed = flag("--resume") ?? null;
+if (resumed) {
+  let lines = [];
+  try {
+    lines = readFileSync(transcript, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  } catch {}
+  if (!lines.some((l) => l.type === "user" || l.type === "assistant")) {
+    const error = `No conversation found with session ID: ${resumed}`;
+    process.stderr.write(`${error}\n`);
+    process.stdout.write(
+      `${JSON.stringify({ type: "result", subtype: "error_during_execution", duration_ms: 0, duration_api_ms: 0, is_error: true, num_turns: 0, stop_reason: null, session_id: resumed, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, permission_denials: [], uuid: crypto.randomUUID(), errors: [error] })}\n`,
+    );
+    process.exit(1);
+  }
+}
 const SERVER_ONLY = ["SPLIT_RIG_SERVER_SENTINEL", "ISOMUX_HOME", "ISOMUX_AGENT_RUNNER"];
 let parentUuid = null;
 let initSent = false;
@@ -242,14 +277,47 @@ const record = (entry) => {
   return uuid;
 };
 
-function report() {
+// A message with "RIG_CALL {method, path, body}" makes one office API call
+// with the agent's own token; its status and body go in the report.
+const textOf = (content) =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((b) => (typeof b?.text === "string" ? b.text : "")).join("\n")
+      : "";
+
+function rigCall(content) {
+  const text = textOf(content);
+  const at = text.indexOf("RIG_CALL ");
+  if (at < 0) return undefined;
+  const req = JSON.parse(text.slice(at + "RIG_CALL ".length).split("\n")[0]);
+  const r = Bun.spawnSync([
+    "curl", "-s", "-X", req.method, `http://127.0.0.1:10000${req.path}`,
+    "-H", "Host: office.example.com",
+    "-H", `Authorization: Bearer ${process.env.ISOMUX_AGENT_TOKEN ?? ""}`,
+    "-H", "Content-Type: application/json",
+    "--data-binary", JSON.stringify(req.body ?? {}),
+    "-w", "\n%{http_code}",
+  ]);
+  const out = r.stdout.toString();
+  const nl = out.lastIndexOf("\n");
+  return { status: Number(out.slice(nl + 1)), body: out.slice(0, nl) };
+}
+
+// `said`: the start of the user message, so a test sees what the office
+// sent (a skill's body).
+function report(call, said) {
   const uid = Bun.spawnSync(["id", "-u"]).stdout.toString().trim();
   return `RIG_REPORT ${JSON.stringify({
     backend: "claude",
     uid,
     home: process.env.HOME,
+    cwd,
+    said: said.slice(0, 4000),
     serverEnv: SERVER_ONLY.filter((name) => name in process.env),
     transcript,
+    resumed,
+    ...(call ? { call } : {}),
   })}`;
 }
 
@@ -279,7 +347,7 @@ function init() {
 function answer(content) {
   init();
   record({ type: "user", message: { role: "user", content } });
-  const text = report();
+  const text = report(rigCall(content), textOf(content));
   const message = {
     id: `msg_${crypto.randomUUID()}`,
     type: "message",
@@ -332,9 +400,9 @@ EOF
 // Rig stub for the Codex app-server (JSON-RPC lite over stdio), installed in
 // place of the @openai/codex launcher. On a turn it runs the PreToolUse hook
 // that hooks.json in CODEX_HOME names, and reports who ran what.
-import { readFileSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 
 const SERVER_ONLY = ["SPLIT_RIG_SERVER_SENTINEL", "ISOMUX_HOME", "ISOMUX_AGENT_RUNNER"];
 const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
@@ -370,6 +438,22 @@ function runHook(command) {
   };
 }
 
+// A thread's rollout, where Codex keeps it (one fixed date). thread/resume
+// needs it, as Codex does; with rig-signed-out in CODEX_HOME a turn fails
+// with the provider's 401.
+const rolloutOf = (threadId) =>
+  join(codexHome, "sessions", "2026", "11", "15", `rollout-2026-11-15T10-00-00-${threadId}.jsonl`);
+const hasRollout = (threadId) => {
+  try {
+    return readdirSync(join(codexHome, "sessions"), { recursive: true }).some((p) =>
+      String(p).endsWith(`-${threadId}.jsonl`),
+    );
+  } catch {
+    return false;
+  }
+};
+const signedOut = () => existsSync(join(codexHome, "rig-signed-out"));
+
 const MODEL = {
   id: "gpt-rig",
   model: "gpt-rig",
@@ -402,18 +486,29 @@ function handle(msg) {
       return { data: [MODEL], nextCursor: null };
     case "thread/start": {
       const thread = { id: crypto.randomUUID(), parentThreadId: null };
+      mkdirSync(dirname(rolloutOf(thread.id)), { recursive: true });
+      writeFileSync(rolloutOf(thread.id), `${JSON.stringify({ type: "session_meta", payload: { id: thread.id } })}\n`);
       setTimeout(() => notify("thread/started", { thread }), 0);
       return { thread };
     }
     case "thread/resume":
+      if (!hasRollout(params.threadId))
+        throw { rpc: { code: -32600, message: `no rollout found for thread id ${params.threadId}` } };
       return { thread: { id: params.threadId } };
     case "turn/start": {
       const turn = { id: crypto.randomUUID() };
       const threadId = params.threadId;
       setTimeout(() => {
         notify("turn/started", { threadId, turn });
+        if (signedOut()) {
+          const error = { message: "401 Unauthorized" };
+          notify("error", { error, willRetry: false, threadId, turnId: turn.id });
+          notify("turn/completed", { threadId, turn: { ...turn, status: "failed", error } });
+          return;
+        }
         const text = `RIG_REPORT ${JSON.stringify({
           backend: "codex",
+          threadId,
           uid: uid(),
           home: process.env.HOME,
           serverEnv: SERVER_ONLY.filter((name) => name in process.env),
@@ -444,7 +539,12 @@ for await (const chunk of Bun.stdin.stream()) {
     if (!line) continue;
     const msg = JSON.parse(line);
     if (msg.id === undefined || !msg.method) continue;
-    out({ id: msg.id, result: handle(msg) });
+    try {
+      out({ id: msg.id, result: handle(msg) });
+    } catch (error) {
+      if (!error?.rpc) throw error;
+      out({ id: msg.id, error: error.rpc });
+    }
   }
 }
 EOF
@@ -555,6 +655,64 @@ Bun.serve({
 EOF
 }
 
+# The files root runs for member users, and each of their parent folders up
+# to /, checked in the image as built: before any rig layer changes a mode.
+image_check() {
+  docker run --rm --entrypoint python3 "$1" -I -c '
+import os, stat, sys
+files = [
+    "/opt/isomux/deploy/container/member-users.py",
+    "/opt/isomux/deploy/container/member-runner-loop.sh",
+    "/usr/local/sbin/isomux-member-user",
+    "/etc/isomux/member-user-container.conf",
+    "/usr/bin/setpriv",
+]
+bad = []
+seen = set()
+for path in files:
+    while path not in seen:
+        seen.add(path)
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            bad.append(f"{path} uid={info.st_uid} mode={oct(info.st_mode)}")
+        if path == "/":
+            break
+        path = os.path.dirname(path)
+print("\n".join(bad) or "ok")
+sys.exit(1 if bad else 0)
+'
+}
+
+build_member() {
+  local tag=$1 revision commit context
+  revision=${2:-HEAD}
+  commit=$(git rev-parse --verify "$revision^{commit}")
+  bash deploy/container/build.sh "$commit" "$tag-base"
+  image_check "$tag-base"
+  context=$(mktemp -d)
+  trap 'rm -rf "$context"' RETURN
+  cat > "$context/Dockerfile" <<EOF
+FROM $tag-base
+RUN apt-get update && apt-get install -y --no-install-recommends acl && rm -rf /var/lib/apt/lists/*
+$(provider_layer)
+LABEL isomux.split-rig.commit=$commit
+EOF
+  mkdir "$context/stubs"
+  [[ -n "$REAL_PROVIDERS" ]] || write_stubs "$context/stubs"
+  docker build -t "$tag" "$context"
+}
+
+start_member() {
+  local name=$1 tag=$2
+  # The seccomp profile of compose.yaml: Chromium's namespace sandbox needs it.
+  docker run -d --name "$name" --label isomux.split-rig=1 \
+    --security-opt seccomp=deploy/container/seccomp/chromium.json \
+    -e ISOMUX_RIG_CANARY=member-rig-canary \
+    -e ISOMUX_PUBLIC_URL=https://office.example.com \
+    -e ISOMUX_SETUP_KEY=member-rig-setup-key-0123456789abcdef \
+    -v "$name-data:/var/data" "$tag" > /dev/null
+}
+
 start() {
   local name=$1 brk=${2:-} runner=${3:-real}
   docker run -d --name "$name" --label isomux.split-rig=1 \
@@ -571,5 +729,8 @@ case "${1:-}" in
   build) shift; build "$@" ;;
   start) shift; start "$@" ;;
   stop) shift; stop "$@" ;;
-  *) sed -n '2,20p' "$0" >&2; exit 2 ;;
+  build-member) shift; build_member "$@" ;;
+  image-check) shift; image_check "$@" ;;
+  start-member) shift; start_member "$@" ;;
+  *) sed -n '2,33p' "$0" >&2; exit 2 ;;
 esac

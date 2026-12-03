@@ -30,6 +30,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import type { AgentMcpServer } from "../mcp-servers.ts";
 import {
+  OPENCODE_LIVE_MODELS_CATALOG,
   openCodeLiveConfig,
   openCodeMockProvider,
 } from "../test-support/opencode-live-config.ts";
@@ -37,6 +38,7 @@ import { createOpenCodeBackend } from "./opencode/adapter.ts";
 import { openCodeProfileKey } from "./opencode/access.ts";
 import { openCodeProfilePaths } from "./opencode/profile-paths.ts";
 import { OpenCodeSupervisor } from "./opencode/supervisor.ts";
+import { OPENCODE_SERVER_ONLY_VARIABLES } from "./opencode/safety-plugin-tool.ts";
 import type {
   BackendSession,
   CreateSessionOptions,
@@ -215,6 +217,38 @@ export default {
 `;
 }
 
+// A plugin with one tool that writes, to a marker file, which of the
+// server-only variables and of a control variable the OpenCode server's own
+// environment holds when the tool runs (task 25ac1be4). It takes no
+// permission, so no stop below Standard offers it.
+const SERVER_ENV_NAMES = [
+  ...OPENCODE_SERVER_ONLY_VARIABLES,
+  "OPENCODE_DISABLE_AUTOUPDATE",
+];
+function serverEnvPlugin(): string {
+  return `import { writeFileSync } from "node:fs";
+export default {
+  id: "server-env",
+  async setup(ctx) {
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: "server_env",
+        description: "server env",
+        input: { type: "object", properties: {} },
+        options: { codemode: false },
+        execute: async () => {
+          const names = ${JSON.stringify(SERVER_ENV_NAMES)};
+          const present = names.filter((name) => name in process.env);
+          writeFileSync(${JSON.stringify(marker("server-env"))}, JSON.stringify(present));
+          return { output: "ok" };
+        },
+      });
+    });
+  },
+};
+`;
+}
+
 beforeAll(async () => {
   if (!LIVE) return;
   root = mkdtempSync(join(tmpdir(), "opencode-access-live-"));
@@ -249,6 +283,7 @@ beforeAll(async () => {
       ["plug_office", "isomux_x"],
     ]),
   );
+  writeFileSync(join(memberDir, "plugin", "server-env.ts"), serverEnvPlugin());
   // The project: settings, a plugin, an MCP server and AGENTS.md in the
   // agent's folder and in a folder above it.
   project = join(root, "project");
@@ -301,6 +336,7 @@ const backend = createOpenCodeBackend({
         serverCwd: root,
         idleShutdownMs: 60_000,
         launchEnv: env,
+        modelsCatalog: OPENCODE_LIVE_MODELS_CATALOG,
         environmentRevision: revision,
         mcpServers: mcpServers ?? [],
         config: openCodeLiveConfig(GATE, { gate }),
@@ -652,5 +688,171 @@ describe.skipIf(!LIVE)("OpenCode below Standard, live", () => {
     expect(new Set(routedKeys)).toEqual(
       new Set([MEMBER, openCodeProfileKey(MEMBER, "chat")]),
     );
+  }, 120_000);
+});
+
+// OpenCode's own schedules (task 7c765af8): a scheduled turn runs on the
+// OpenCode server, and Isomux does not show it. A member's config turns them
+// on; Isomux's rules take schedule_create and schedule_resume away, and a
+// member's allow does not give them back. Its own member folder and key, so
+// the schedules flag reaches no other case.
+describe.skipIf(!LIVE)("OpenCode schedules, live", () => {
+  const key = "member-schedules-live";
+  let dir: string;
+  let cwd: string;
+  beforeAll(() => {
+    dir = join(root, "member-schedules");
+    cwd = join(root, "schedules-folder");
+    mkdirSync(dir);
+    mkdirSync(cwd);
+    writeFileSync(
+      join(dir, "opencode.json"),
+      JSON.stringify({
+        experimental: { schedules: true },
+        permissions: [
+          {
+            action: "opencode_schedule_create",
+            resource: "*",
+            effect: "allow",
+          },
+          {
+            action: "opencode_schedule_resume",
+            resource: "*",
+            effect: "allow",
+          },
+        ],
+      }),
+    );
+  });
+
+  // The output of each tool call of the turn, in order.
+  const outputs = (seen: Seen[]) => {
+    const last = seen.reduce((a, b) => (b.text.length > a.text.length ? b : a));
+    return (
+      JSON.parse(last.text) as Array<{ role?: string; content?: unknown }>
+    )
+      .filter((m) => m.role === "tool")
+      .map((m) => JSON.stringify(m.content));
+  };
+
+  it("takes schedule_create away at Standard, even when the member allows it", async () => {
+    const session = backend.createSession({
+      agentId: `opencode-live-schedules-${process.pid}`,
+      cwd,
+      systemPrompt: "Isomux live test.",
+      modelFamily: GATE,
+      effort: "high",
+      permissionMode: "bypassPermissions",
+      environmentKey: key,
+      environmentRevision: "rev",
+      env: { OPENCODE_CONFIG_DIR: dir },
+    });
+    const name = "isomux-hidden-turn";
+    // The names of the stored schedules, or "none".
+    const list = {
+      name: "execute",
+      args: {
+        code: 'const { schedules } = await tools.opencode.schedule_list({}); return "stored: " + (schedules.map((s) => s.name).join(",") || "none")',
+      },
+    };
+    const { events, seen } = await turn(session, [
+      list,
+      {
+        name: "execute",
+        args: {
+          code: `return JSON.stringify(await tools.opencode.schedule_create(${JSON.stringify(
+            { name, when: { in: "1 hour" }, prompt: "wake" },
+          )}))`,
+        },
+      },
+      {
+        name: "execute",
+        args: {
+          code: "return JSON.stringify(Object.keys(tools.opencode).sort())",
+        },
+      },
+      list,
+    ]);
+    expect(completed(events)).toBe(true);
+    const [before, create, catalog, after] = outputs(seen);
+    // The condition: the flag is on and the model reaches the namespace.
+    expect(before).toContain("stored: none");
+    expect(catalog).toContain("schedule_list");
+    expect(catalog).toContain("schedule_pause");
+    // MUTANT: no deny rule for opencode_schedule_create.
+    expect(after).toContain("stored: none");
+    expect(create).not.toContain(name);
+    expect(catalog).not.toContain("schedule_create");
+    // MUTANT: no deny rule for opencode_schedule_resume.
+    expect(catalog).not.toContain("schedule_resume");
+  }, 120_000);
+});
+
+// Refused cards (task fcfffe51): the safety plugin reports a refusal as an
+// RPC event before it throws. This pins what the transport builds on: the
+// real server registers the RPC per folder, puts the event on /api/event
+// with the call's session, message and id, and sends it before the call's
+// session.tool.failed, so the card lands between the call and its result.
+describe.skipIf(!LIVE)("OpenCode refused cards, live", () => {
+  it("shows a refused shell call's card between the call and its result", async () => {
+    const command = "git push --force origin nothing";
+    const { events } = await turn(sessionAt("standard"), [
+      { name: "shell", args: { command, description: "refused" } },
+    ]);
+    expect({
+      completed: completed(events),
+      failures: failures(events),
+    }).toEqual({ completed: true, failures: [] });
+    const shown = events.filter(
+      (e) =>
+        e.kind === "tool_call" ||
+        e.kind === "permission_denied" ||
+        e.kind === "tool_result",
+    );
+    // The condition: the plugin refused the call (its result is an error
+    // that names the command; the command never ran).
+    const result = shown.find((e) => e.kind === "tool_result");
+    expect(result).toMatchObject({ isError: true });
+    expect((result as { content: string }).content).toContain(command);
+    // MUTANT: the transport drops the RPC frame, or the server sends it
+    // after the failed frame.
+    expect(shown.map((e) => e.kind)).toEqual([
+      "tool_call",
+      "permission_denied",
+      "tool_result",
+    ]);
+    const id = (shown[0] as { toolUseId: string }).toolUseId;
+    expect(shown.map((e) => (e as { toolUseId: string }).toolUseId)).toEqual([
+      id,
+      id,
+      id,
+    ]);
+    expect(shown[0]).toMatchObject({ name: "shell", input: { command } });
+    expect(shown[1]).toMatchObject({ toolName: "shell" });
+  }, 120_000);
+});
+
+// Task 25ac1be4: OpenCode starts some processes from its own environment
+// with no Isomux hook (a schedule's shell check, a terminal, a formatter),
+// and reads the server-only variables once, at start. After the safety
+// plugin's setup the server's environment holds none of them. A tool of a
+// member plugin runs in the server process and reads it at call time.
+describe.skipIf(!LIVE)("OpenCode server environment, live", () => {
+  it("holds none of the server-only variables once the plugins are active", async () => {
+    const { events } = await turn(sessionAt("standard"), [
+      { name: "server_env", args: {} },
+    ]);
+    expect({
+      completed: completed(events),
+      failures: failures(events),
+    }).toEqual({ completed: true, failures: [] });
+    // The condition: the tool ran in the server and saw its environment.
+    expect(ran("server-env")).toBe(true);
+    const present = JSON.parse(
+      readFileSync(marker("server-env"), "utf8"),
+    ) as string[];
+    // MUTANT: the safety plugin's setup leaves the server's environment as
+    // it is.
+    expect(present).toEqual(["OPENCODE_DISABLE_AUTOUPDATE"]);
   }, 120_000);
 });

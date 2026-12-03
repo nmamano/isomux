@@ -20,7 +20,7 @@ import { describe, it, expect, afterEach } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
-import { resolveCwd } from "../cwd-utils.ts";
+import { claudeProjectDir, resolveCwd } from "../cwd-utils.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 import type { StartServerOpts } from "../isomux-office.ts";
 import { FakeBackend } from "./fake-backend.ts";
@@ -94,6 +94,27 @@ async function spawnAt(
   );
   if (!a) throw new Error(`spawn failed: ${name}`);
   return a;
+}
+
+// A cwd edit of a Claude agent with a live session that fails after its
+// mirror changed: the transcript is in the old folder (so the move goes),
+// and the resume in the new folder is refused, so the edit rolls back.
+function failResumeAfterMove(
+  srv: TestServer,
+  agentId: string,
+  cwd: string,
+): void {
+  const sessionId = srv.agentManager.getCurrentSessionId(agentId)!;
+  const session = srv.fakeBackend.sessions.find(
+    (s) => s.sessionId === sessionId,
+  )!;
+  const project = claudeProjectDir(cwd, session.opts.env);
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, `${sessionId}.jsonl`), "{}\n");
+  srv.fakeBackend.setSessionResumableError(
+    sessionId,
+    "injected resume failure",
+  );
 }
 
 describe("agents.kill REST (Phase 3d slice 7a)", () => {
@@ -690,7 +711,10 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     expect(after?.autoHandoffTokens).toBe(300_000);
   });
 
-  it("PATCH sets the resume-after-usage-limit switch, on by default; off persists; a non-boolean is 422", async () => {
+  // Task 2b42971b: the resume after a usage limit is an office setting. A
+  // client from before it (an open tab) that still sends the agent's switch
+  // gets its other fields saved, and the agent stores no switch.
+  it("PATCH with the old per-agent limitResume field saves the rest and stores no switch", async () => {
     const srv = await startTestServer();
     server = srv;
     const owner = await srv.seedOwner("Morgan");
@@ -700,38 +724,18 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
       srv.agentManager.getRooms()[0].id,
       0,
     );
-    // No stored value reads as on.
-    expect(srv.agentManager.getAgent(x.id)?.limitResume ?? true).toBe(true);
     const persisted = () =>
       loadAgents()
         .flatMap((r) => r.agents)
         .find((a) => a.id === x.id);
+    const res = await req(srv, "PATCH", `/api/agents/${x.id}`, {
+      body: { name: "Renamed", limitResume: false },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(res.status).toBe(200);
+    expect(persisted()?.name).toBe("Renamed");
     expect(persisted()).not.toHaveProperty("limitResume");
-
-    const off = await req(srv, "PATCH", `/api/agents/${x.id}`, {
-      body: { limitResume: false },
-      rawSessionId: owner.rawSessionId,
-    });
-    expect(off.status).toBe(200);
-    expect(
-      (off.body as { agent: { limitResume?: boolean } }).agent.limitResume,
-    ).toBe(false);
-    expect(persisted()?.limitResume).toBe(false);
-
-    const bad = await req(srv, "PATCH", `/api/agents/${x.id}`, {
-      body: { limitResume: "no" },
-      rawSessionId: owner.rawSessionId,
-    });
-    expect(bad.status).toBe(422);
-    expect(srv.agentManager.getAgent(x.id)?.limitResume).toBe(false);
-
-    const on = await req(srv, "PATCH", `/api/agents/${x.id}`, {
-      body: { limitResume: true },
-      rawSessionId: owner.rawSessionId,
-    });
-    expect(on.status).toBe(200);
-    expect(srv.agentManager.getAgent(x.id)?.limitResume ?? true).toBe(true);
-    expect(persisted()).not.toHaveProperty("limitResume");
+    expect(srv.agentManager.getAgent(x.id)).not.toHaveProperty("limitResume");
   });
 
   it("PATCH carries costume through the existing outfit update", async () => {
@@ -996,10 +1000,11 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     const r1 = srv.agentManager.getRooms()[0].id;
     const x = await spawnAt(srv, "X", r1, 0);
     // Wake the agent so it holds a live session with a sessionId: a cwd change
-    // on a session-bearing Claude agent must relocate the session's .jsonl, and
-    // no such file exists anywhere for the fake session id - the move preflight
-    // fails and the whole edit rolls back (the path under test). All Claude-dir
-    // consults on this path are read-only, so no host state is touched.
+    // on a session-bearing Claude agent moves the session's .jsonl (put in
+    // the test's Claude home, a temp dir) and resumes the session in the new
+    // folder; the resume is refused, so the whole edit rolls back (the path
+    // under test). A transcript at neither end would not fail the edit: it
+    // starts a new conversation (task 3a2de351).
     const enq = srv.agentManager.enqueueMessage(x.id, {
       sender: { kind: "user", username: "tester" },
       text: "wake",
@@ -1012,6 +1017,7 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     }
     const oldCwd = srv.agentManager.getAgent(x.id)!.cwd;
     const v0 = srv.agentManager.getAgent(x.id)!.customInstructionsVersion;
+    failResumeAfterMove(srv, x.id, oldCwd);
 
     const res = await req(srv, "PATCH", `/api/agents/${x.id}`, {
       body: {
@@ -1276,6 +1282,88 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     const after = srv.agentManager.getAgent(x.id);
     expect(after?.agentType).toBe("codex");
     expect(after?.modelFamily).toBe("gpt-5.5");
+  });
+
+  // Task 45a9040b: an engine switch with no model is checked like a spawn.
+  // OpenCode has no default model, so the switch is refused instead of
+  // leaving an OpenCode agent with an empty model that fails at its first turn.
+  it("PATCH claude->opencode with no model -> 422 invalid_model_family, agent untouched", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const r1 = srv.agentManager.getRooms()[0].id;
+    const x = await spawnAt(srv, "X", r1, 0); // claude agent
+    const before = srv.agentManager.getAgent(x.id)?.modelFamily;
+    expect(srv.agentManager.getAgent(x.id)?.agentType).toBe("claude");
+    const res = await req(srv, "PATCH", `/api/agents/${x.id}`, {
+      body: { agentType: "opencode" },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(res.status).toBe(422);
+    expect(errCode(res.body)).toBe("invalid_model_family");
+    const after = srv.agentManager.getAgent(x.id);
+    expect(after?.agentType).toBe("claude");
+    expect(after?.modelFamily).toBe(before);
+  });
+
+  it("PATCH codex->claude with no model -> 200 on a Claude default family", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const r1 = srv.agentManager.getRooms()[0].id;
+    const x = await srv.agentManager.spawn(
+      "Codexy",
+      srv.workDir,
+      "on-request",
+      0,
+      undefined,
+      r1,
+      undefined,
+      "gpt-5.5",
+      undefined,
+      undefined,
+      "codex",
+    );
+    if (!x) throw new Error("codex spawn failed");
+    const res = await req(srv, "PATCH", `/api/agents/${x.id}`, {
+      body: { agentType: "claude" },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(res.status).toBe(200);
+    const after = srv.agentManager.getAgent(x.id);
+    expect(after?.agentType).toBe("claude");
+    expect(Object.keys(FAMILY_TO_MODEL)).toContain(after?.modelFamily ?? "");
+  });
+
+  // agentType equal to the current engine is no switch: an OpenCode agent's
+  // edit that repeats its engine and sends no model must still land.
+  it("PATCH an opencode agent with its own agentType and no model -> 200, model kept", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const roomId = srv.agentManager.getRooms()[0].id;
+    const spawned = await req(srv, "POST", "/api/agents", {
+      body: {
+        name: "Oc",
+        cwd: srv.workDir,
+        roomId,
+        desk: 0,
+        agentType: "opencode",
+        modelFamily: "provider/model",
+      },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(spawned.status).toBe(201);
+    const id = (spawned.body as { agent: { id: string } }).agent.id;
+    const res = await req(srv, "PATCH", `/api/agents/${id}`, {
+      body: { agentType: "opencode", name: "Renamed" },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(res.status).toBe(200);
+    const after = srv.agentManager.getAgent(id);
+    expect(after?.name).toBe("Renamed");
+    expect(after?.agentType).toBe("opencode");
+    expect(after?.modelFamily).toBe("provider/model");
   });
 });
 

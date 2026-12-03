@@ -168,6 +168,8 @@ export const es: Catalog = {
   "steps.labelRemoveDns": "Retirando la dirección de tu oficina",
   "steps.labelRepointDns": "Actualizando la dirección de tu oficina",
   "steps.labelPaymentNotice": "Enviándote por correo la fecha de eliminación",
+  "steps.labelPaymentReminder":
+    "Enviándote por correo un recordatorio de la fecha de eliminación",
 
   "stepState.waiting": "sin empezar",
   "stepState.active": "en curso",
@@ -291,6 +293,12 @@ export const es: Catalog = {
   "office.restart": "Reiniciar mi servidor",
   "office.restarting": "Reiniciando...",
   "office.action.restartServer": "reiniciar tu servidor",
+  "office.mailRelay.heading": "Clave del relé de correo",
+  "office.mailRelay.lead":
+    "Tu oficina puede enviar el correo de inicio de sesión a través de Hosted Isomux. Crea una clave y pégala en tu oficina, en Ajustes → Oficina → Correo. Una clave nueva detiene la anterior.",
+  "office.mailRelay.make": "Crear una clave",
+  "office.mailRelay.once": "Cópiala ahora: solo se muestra una vez.",
+  "office.mailRelay.failed": "No se pudo crear la clave. Inténtalo de nuevo.",
   "office.action.failed":
     "No hemos podido {action} ahora mismo. Vuelve a intentarlo en un momento.",
 

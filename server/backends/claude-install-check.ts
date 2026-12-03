@@ -1,10 +1,10 @@
 // Synchronous check for whether the standalone Claude Code CLI is on PATH.
 //
 // The Claude Agent SDK ships its own native binary (see CLAUDE_NATIVE_BIN in
-// server/cwd-utils.ts), so agent runtime does NOT require the user-facing
-// `claude` CLI to be installed. The terminal sign-in prefers that CLI when it
-// is on PATH and otherwise runs the bundled binary, so
-// `isClaudeCodeInstalled()` only picks which command the login card shows.
+// server/engine-binaries.ts), so agent runtime does NOT require the user-facing
+// `claude` CLI to be installed. The terminal sign-out prefers that CLI when
+// it is on PATH and otherwise runs the bundled binary, so
+// `isClaudeCodeInstalled()` only picks which command the logout card shows.
 //
 // Codex doesn't have an equivalent presence check: codex now ships bundled as
 // an isomux runtime dep (see server/backends/codex/native-bin.ts), so its
@@ -13,8 +13,9 @@
 import { accessSync, constants, existsSync } from "fs";
 import { homedir } from "os";
 import { delimiter, join } from "path";
-import { CLAUDE_NATIVE_BIN } from "../cwd-utils.ts";
-import { getAgentHost } from "../agent-host.ts";
+import { CLAUDE_NATIVE_BIN } from "../engine-binaries.ts";
+import { officeAgentHost } from "../agent-host.ts";
+import { hostForEnv, isMemberEnv, refuseMemberEnv } from "../member-hosts.ts";
 import {
   FAMILY_TO_MODEL,
   CLAUDE_CLOUD_MODEL_DEFAULTS,
@@ -26,7 +27,8 @@ import {
 export function isClaudeCodeInstalled(env?: {
   [key: string]: string | undefined;
 }): boolean {
-  const effective = env ?? getAgentHost().baseEnv();
+  refuseMemberEnv(env, "isClaudeCodeInstalled");
+  const effective = env ?? officeAgentHost().baseEnv();
   for (const dir of effective.PATH?.split(delimiter) ?? []) {
     if (!dir) continue;
     try {
@@ -64,19 +66,38 @@ export function isClaudeCodeInstalled(env?: {
 export function isClaudeCodeAuthenticated(env?: {
   [key: string]: string | undefined;
 }): boolean {
-  const effective = env ?? getAgentHost().baseEnv();
-  if (isClaudeCloudSelected(effective)) return true;
-  if (
-    effective.ANTHROPIC_API_KEY ||
-    effective.CLAUDE_CODE_OAUTH_TOKEN ||
-    effective.ANTHROPIC_AUTH_TOKEN
-  )
-    return true;
+  refuseMemberEnv(env, "isClaudeCodeAuthenticated");
+  const effective = env ?? officeAgentHost().baseEnv();
+  if (claudeEnvSignedIn(effective)) return true;
   const configured = effective.CLAUDE_CONFIG_DIR;
   const configDir = configured?.trim()
     ? configured
     : join(homedir(), ".claude");
   return existsSync(join(configDir, ".credentials.json"));
+}
+
+function claudeEnvSignedIn(env: { [key: string]: string | undefined }) {
+  return Boolean(
+    isClaudeCloudSelected(env) ||
+    env.ANTHROPIC_API_KEY ||
+    env.CLAUDE_CODE_OAUTH_TOKEN ||
+    env.ANTHROPIC_AUTH_TOKEN,
+  );
+}
+
+// Either env: an isolated member's sign-in is in their own home or config
+// folder, looked up by their host.
+export async function isClaudeCodeAuthenticatedOnHost(env?: {
+  [key: string]: string | undefined;
+}): Promise<boolean> {
+  if (!isMemberEnv(env)) return isClaudeCodeAuthenticated(env);
+  if (claudeEnvSignedIn(env!)) return true;
+  const host = hostForEnv(env);
+  const configured = env!.CLAUDE_CONFIG_DIR;
+  const configDir = configured?.trim()
+    ? configured
+    : join(host.home(), ".claude");
+  return host.fs.exists(join(configDir, ".credentials.json"));
 }
 
 // Claude Code 2.1.257 (bundled SDK 0.3.257), checked 2026-09-10:
@@ -95,7 +116,8 @@ export function isClaudeCloudProvider(id: string | undefined): boolean {
 
 type CloudEnv = { [key: string]: string | undefined };
 
-function cloudFlag(value: string | undefined): boolean {
+// Whether the CLI reads a cloud switch (CLAUDE_CODE_USE_*) as on.
+export function cloudFlag(value: string | undefined): boolean {
   return ["1", "true", "yes", "on"].includes(value?.trim().toLowerCase() ?? "");
 }
 
@@ -208,8 +230,9 @@ export interface ClaudeSignInDeps {
 // Claude Code 2.1.280 (bundled SDK 0.3.280), checked 2026-09-26: on macOS the
 // login lives in the Keychain, and .credentials.json is only its fallback. So
 // on macOS a missing file is settled by asking the bundled CLI (`claude auth
-// status`). It reads local state only, with no network call. Linux keeps the
-// file check alone.
+// status`). Linux keeps the file check alone. Claude Code 2.1.322, checked
+// 2026-11-23: the CLI sends one request to api.anthropic.com, but does not
+// wait for it, and it catches SIGTERM.
 const AUTH_STATUS_TIMEOUT_MS = 10_000;
 // Topic gating can ask on every message of a signed-out agent. One probe per
 // effective environment is in flight at a time, and its answer is reused for
@@ -234,8 +257,7 @@ function authStatusKey(env: Env): string {
 }
 
 // `claude auth status` exits 0 with loggedIn true, or 1 with loggedIn false.
-// Any other combination, and a process that was killed (the timeout included),
-// is "unknown".
+// Any other combination, and a process killed by a signal, is "unknown".
 function authStatusFromCli(
   exit: { exitCode: number | null; signalCode: string | null },
   stdout: string,
@@ -256,6 +278,9 @@ function authStatusFromCli(
   return "unknown";
 }
 
+// Settles by timeoutMs. At the deadline the CLI is killed with SIGKILL (it
+// catches SIGTERM), and the output is not waited for: a child of the CLI can
+// hold it open.
 export async function runClaudeAuthStatus(
   env: Env,
   executable = CLAUDE_NATIVE_BIN,
@@ -271,19 +296,41 @@ export async function runClaudeAuthStatus(
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
-    timeout: timeoutMs,
   });
-  const [stdout] = await Promise.all([
-    new Response(child.stdout).text(),
+  const reader = child.stdout.getReader();
+  const finished = Promise.all([
+    (async () => {
+      const decoder = new TextDecoder();
+      let text = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text + decoder.decode();
+        text += decoder.decode(value, { stream: true });
+      }
+    })(),
     child.exited,
   ]);
-  return authStatusFromCli(
-    {
-      exitCode: child.exitCode,
-      signalCode: child.signalCode === null ? null : String(child.signalCode),
-    },
-    stdout,
-  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs, null);
+  });
+  try {
+    const done = await Promise.race([finished, deadline]);
+    if (done === null) {
+      child.kill("SIGKILL");
+      reader.cancel().catch(() => {});
+      return "unknown";
+    }
+    return authStatusFromCli(
+      {
+        exitCode: child.exitCode,
+        signalCode: child.signalCode === null ? null : String(child.signalCode),
+      },
+      done[0],
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Never rejects: a probe that fails, times out or prints something unexpected
@@ -292,7 +339,12 @@ export function claudeSignInState(
   env?: Env,
   deps: ClaudeSignInDeps = {},
 ): Promise<ClaudeSignInState> {
-  const effective = env ?? getAgentHost().baseEnv();
+  if (isMemberEnv(env))
+    return isClaudeCodeAuthenticatedOnHost(env).then(
+      (signedIn) => (signedIn ? "signed_in" : "signed_out"),
+      () => "unknown" as const,
+    );
+  const effective = env ?? officeAgentHost().baseEnv();
   if (isClaudeCodeAuthenticated(effective)) return Promise.resolve("signed_in");
   if ((deps.platform ?? process.platform) !== "darwin")
     return Promise.resolve("signed_out");

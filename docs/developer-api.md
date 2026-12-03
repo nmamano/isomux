@@ -29,7 +29,7 @@ A member's permission pack caps every token of theirs to its areas, live. Their 
 
 The form marks the areas where write equals full access: with them a token can make an agent act with all of its member's reach, for example by changing its memory.
 
-**Rooms** limits a token to some of your rooms. It then reaches only those rooms, while you can access them too, and not the lobby. Office-wide data, such as the members chat and tasks without a room, stays reachable by area. A room-limited token has no office-owner powers, also when an owner creates it. An agent that such a token creates still reaches all of your rooms.
+**Rooms** limits a token to some of your rooms. It then reaches only those rooms, while you can access them too, and not the lobby. Office-wide data, such as tasks without a room, stays reachable by area, and the lobby's chat stays reachable. A room-limited token has no office-owner powers, also when an owner creates it. An agent that such a token creates still reaches all of your rooms.
 
 The server reads the issuing member and role again for each request, so deletion, demotion, room-access changes, expiry, and revocation take effect on the next request.
 
@@ -187,7 +187,7 @@ App hosting needs Linux with systemd. On any other host, such as a macOS local o
 
 ### Agents
 
-`POST /api/agents` and `PATCH /api/agents/:id` keep `modelFamily` and `model` consistent. With only `model`, Isomux derives `modelFamily`: Claude uses its exact family map, while Codex and OpenCode store the model ID as the family. With both fields, they must agree. Claude accepts its known families. Codex refuses Claude-shaped names but accepts other slugs because its model list depends on the connected account. OpenCode accepts a well-formed `provider/model` ID because its connected model list is available only at runtime.
+`POST /api/agents` and `PATCH /api/agents/:id` keep `modelFamily` and `model` consistent. With only `model`, Isomux derives `modelFamily`: Claude uses its exact family map, while Codex and OpenCode store the model ID as the family. With both fields, they must agree. Claude accepts its known families. Codex refuses Claude-shaped names but accepts other slugs because its model list depends on the connected account. OpenCode accepts a well-formed `provider/model` ID because its connected model list is available only at runtime. A Claude model sent to a Codex agent, or the reverse, returns 422 `invalid_model_family`; to switch the engine, send `agentType` with it. A switch keeps the agent's id. Without a model, Claude and Codex take their default; OpenCode needs one.
 
 `PUT /api/agents/:id/access` moves an agent on the access slider. The body is `{access}`, one of `chat`, `office`, `folder`, `web`, `standard` and `privileged`; a `pack` returns 422. Below `standard` the agent has no shell, and at `office`, `folder` and `web` its token writes agents and messages, tasks and asks, and reads no logs (`chat` opens no area). A Codex agent can be below `standard` only on `gpt-5.5`. Other cases return 422 `engine_below_standard`, also for a switch to another engine or model. A move rotates the agent's token and restarts its session; a move down stops its turn first. Only the agent's manager or an office owner can call it, signed in. Below `standard`, `PUT /api/agents/:id/privileged` returns 409 `below_standard`. `POST /api/agents` also takes `access`, so a new agent starts below `standard` with no step at `standard`. It accepts `chat`, `office`, `folder`, `web` and `standard`; `privileged` or a `pack` returns 400. A refusal (422 `folder_not_allowed` or `engine_below_standard`) creates no agent.
 
@@ -216,7 +216,7 @@ requires an existing `scopeId`. `office` rejects `scopeId`. For `member`, an omi
 name an existing user.
 
 `POST /api/memory` accepts `{ scope, scopeId?, text }` and appends one
-server-stamped trigger. The text must fit on one line of at most 400 characters.
+trigger as a `- {text}` line. The text must fit on one line of at most 400 characters.
 The response returns `{ item, version, size, cap }`, where `size` and `cap` show
 the scope's post-write cost. A duplicate returns 409. A line or scope-cap failure
 returns 422.
@@ -308,28 +308,30 @@ old folder, returns 422 `folder_not_allowed`.
 `GET /api/rooms/<roomId>/settings` returns the room's `skin`, `pet`, `decor`
 and `cwd`.
 
-### Members chat
+### Room chats
 
-Members, their API tokens and privileged agents can read and post to the office-wide members chat. Ordinary agents, scheduled runs and apps have no `chat:members` capability.
+Each room has a group chat; the lobby's was the members chat, and keeps its history. Members, their API tokens and agents read and post in it. A member reaches the lobby's chat and the chat of each room they can access. A room-limited token reaches its rooms' chats and the lobby's. An agent reaches only the chat of its current room, while its manager can access that room; a privileged agent reaches its manager's rooms and the lobby. Scheduled runs and apps have no room chat. A token needs the `membersChat` area. `:roomId` is `lobby` for the lobby.
 
-- `GET /api/members-chat?before=<message-id>&limit=100` returns `messages`, `hasMore`, `readPointer`, `unread` and `pinned`. Messages are in chronological order. `pinned` holds up to 21 live pinned messages from all history, newest `pinnedAt` first; the extra entry lets a client distinguish exactly 20 from more than 20.
-- `POST /api/members-chat` accepts `{"text":"..."}`, optional uploaded `attachments`, and optional `replyTo` (an existing message id). The server stores `replyTo: {id, userName, excerpt}` on the message. The excerpt holds the first 200 Unicode characters of the target text, or its attachment names when it has no text. Edits and deletion of the target leave this snapshot unchanged. An unknown or deleted target returns `404 reply_not_found`.
-- `PATCH /api/members-chat/:id` accepts `{"text":"..."}` and edits the caller's own post.
-- `PUT /api/members-chat/:id/thumbs-up` accepts `{"active":true}` to set the caller’s thumbs up, or `{"active":false}` to remove it. Repeating either request keeps that state.
-- `PUT /api/members-chat/:id/pin` accepts `{"active":true}` or `{"active":false}`. Anyone who can post can pin or unpin. Pinning sets `pinnedAt`; unpinning removes it. Repeating the current state preserves the timestamp. Deleting a message also removes its pin.
-- `DELETE /api/members-chat/:id` deletes the caller's own post, or any post when the caller acts for an office owner.
-- `POST /api/members-chat/read` accepts `{"lastReadId":"..."}` and updates that user's read pointer.
-- `POST /api/members-chat/uploads` accepts multipart files; `GET /api/members-chat/files/:filename` reads an uploaded file.
+- `GET /api/rooms/:roomId/chat?before=<message-id>&limit=100` returns `messages`, `hasMore`, `readPointer`, `unread` and `pinned`. Messages are in chronological order. `pinned` holds up to 21 live pinned messages from all history, newest `pinnedAt` first; the extra entry lets a client distinguish exactly 20 from more than 20. An agent that is not privileged gets `readPointer: null` and `unread: 0`.
+- `POST /api/rooms/:roomId/chat` accepts `{"text":"..."}`, optional uploaded `attachments`, and optional `replyTo` (an existing message id). The server stores `replyTo: {id, userName, excerpt}` on the message. The excerpt holds the first 200 Unicode characters of the target text, or its attachment names when it has no text. Edits and deletion of the target leave this snapshot unchanged. An unknown or deleted target returns `404 reply_not_found`.
+- `PATCH /api/rooms/:roomId/chat/:id` accepts `{"text":"..."}` and edits the caller's own post.
+- `PUT /api/rooms/:roomId/chat/:id/thumbs-up` accepts `{"active":true}` to set the caller's thumbs up, or `{"active":false}` to remove it. Repeating either request keeps that state.
+- `PUT /api/rooms/:roomId/chat/:id/pin` accepts `{"active":true}` or `{"active":false}`. Anyone who can post can pin or unpin. Pinning sets `pinnedAt`; unpinning removes it. Repeating the current state preserves the timestamp. Deleting a message also removes its pin.
+- `DELETE /api/rooms/:roomId/chat/:id` deletes the caller's own post, or any post when the caller acts for an office owner.
+- `POST /api/rooms/:roomId/chat/read` accepts `{"lastReadId":"..."}` and updates that user's read pointer.
+- `POST /api/rooms/:roomId/chat/uploads` accepts multipart files; `GET /api/rooms/:roomId/chat/files/:filename` reads an uploaded file.
 
-Messages carry an optional `thumbsUp` list with each reactor’s `userId`, `userName`, `kind` and optional `device`. Identity comes from the session; agent and API reactions retain their non-human attribution. Edits, reactions and pin changes use `members_chat_message` with `updateOnly: true`. Clients update the pinned strip even when the message is not in the loaded page, without appending it to the conversation or raising unread. Clients can refresh the page response to refill the capped pinned list after a change.
+A member, their tokens and their privileged agents share one identity: they edit those posts. Any other agent edits and deletes only its own posts, and has no office-owner reach. An agent post carries `agentId`. A post carries `limited: true`, so agents read it as data, when it comes from an agent below Standard, or from a member or API token whose permission pack or token limits bound what it may write to agents. An unknown or closed room returns 404, also for an owner. The `/api/members-chat` routes still work as aliases of the lobby's chat.
+
+Messages carry an optional `thumbsUp` list with each reactor's `userId`, `userName`, `kind`, and optional `agentId` and `device`. Identity comes from the session. Sockets that reach the room get `room_chat_message` and `room_chat_deleted` with `roomId`; edits, reactions and pin changes use `room_chat_message` with `updateOnly: true`. `room_chat_read` reaches only the reader. Clients update the pinned strip even when the message is not in the loaded page, without appending it to the conversation or raising unread.
 
 ### 1:1 chats
 
 A 1:1 chat is between two members. Only those two members, their API tokens and their privileged agents reach it; an office owner outside the pair does not. A token needs the `directMessages` area. `:username` is the other member's name or id. A removed member is addressed by id only.
 
 - `GET /api/member-chats` returns `chats:[{peerId,peerName,removed,readPointer,unread,lastAt}]`, the caller's chats, newest first. A chat exists once its first message or file was sent; reads never make one.
-- `GET /api/users/:username/chat?before=<message-id>&limit=100` returns `messages`, `hasMore`, `readPointer` and `unread`, as members chat does, without `pinned`.
-- `POST /api/users/:username/chat`, `PATCH /api/users/:username/chat/:id`, `PUT /api/users/:username/chat/:id/thumbs-up`, `DELETE /api/users/:username/chat/:id`, `POST /api/users/:username/chat/read`, `POST /api/users/:username/chat/uploads` and `GET /api/users/:username/chat/files/:filename` work as their members chat routes. There are no pins. Edit and delete reach only the caller's own messages, also for an office owner.
+- `GET /api/users/:username/chat?before=<message-id>&limit=100` returns `messages`, `hasMore`, `readPointer` and `unread`, as a room chat does, without `pinned`.
+- `POST /api/users/:username/chat`, `PATCH /api/users/:username/chat/:id`, `PUT /api/users/:username/chat/:id/thumbs-up`, `DELETE /api/users/:username/chat/:id`, `POST /api/users/:username/chat/read`, `POST /api/users/:username/chat/uploads` and `GET /api/users/:username/chat/files/:filename` work as their room chat routes. There are no pins. Edit and delete reach only the caller's own messages, also for an office owner.
 - While the other member is removed, posting, uploading and thumbs-up return `409 peer_removed`. A restore makes the chat writable again.
 
 Each member's sockets get `dm_message` and `dm_deleted` with `peerId`, the other member; `dm_read` reaches only the reader. A new message sends a web push to the recipient's devices.
@@ -349,6 +351,8 @@ Text and snapshot read the root document, then child frames in depth-first order
 `{"action":"check","selector":"#intent"}` (add `"checked":false` to uncheck) sets a checkbox, radio button or switch, also one under its own styled cover, and returns `checked`, the state read after the action. A control already in that state gets no input. Otherwise Playwright's `setChecked` clicks the control's centre, past the visibility and hit-target checks. The element there must belong to the control: the control, or an element inside it or inside a label or parent that wraps only this control. If the click does not change the state within 3 s, the result is `action_failed`. A disabled, hidden or missing control, an element that is not checkable, an uncheck of a radio button, another element at the centre, or a centre outside the viewport returns `action_failed`, and no input was sent. A snapshot marks a checked control `[checked]`.
 
 A `click` returns ok when Chrome dispatched it at the element's position after the element passed Playwright's actionability checks; this does not prove that the page applied it. A click whose element never becomes clickable (missing, hidden, disabled, covered or moving) returns `action_failed` with that reason, and no input was sent. A `click`, `select` or `check` waits for a navigation that it starts. If that page has not loaded by the action deadline, the result adds `loading: true`. During an action, JavaScript dialogs are dismissed and `beforeunload` is accepted; a result lists the dialogs its action opened as `dialogs: [{type, message, accepted}]` (a failure as `error.dialogs`), where `accepted` is true only when Chrome confirmed the accept. `"dialog": "accept"` on `click`, `press`, `select` or `check` accepts the first dialog that the action opens; later dialogs are dismissed. A dialog that opens while no action runs stays open for the member: until they answer it, each action returns `action_failed` and lists it in `error.dialogs`.
+
+A result adds `challenge: "cloudflare" | "hcaptcha" | "recaptcha"` when the page shows a visible check for humans of that provider that has no response. A Cloudflare check gets up to 4 s to pass on its own, once per check. Agents do not try to pass a check: the member passes it in the same tab.
 
 A read has one 20,000-character budget across the root, boundaries and children, at most 64 documents and eight child levels. Detached/unavailable children are marked without exposing exception text or discarding readable siblings. Truncated content or omitted frames are marked. A snapshot shows a password field's value as `[password masked]`. A snapshot section whose content the page hides with `aria-hidden` gives a note in its place. Frame actions use the same ownership, queue, timeout recovery and no-replay rules as root actions.
 
@@ -385,11 +389,15 @@ Each instruction layer has a read and a write route:
 
 Both return `{instructions,version}`. The PUT takes `{instructions,version}` with the version from the read; `instructions: null` clears them. A missing version returns 400 `invalid_version`; a stale version returns 409 `version_conflict` with the current `error.version`. `POST /api/agents`, `PATCH /api/agents/:id` (with `instructionsVersion`) and `POST /api/users` also take `instructions`.
 
-Anyone who shares a room with a member, other than the lobby, can read that member's instructions, and so can office owners and their agents. A privileged agent can write its manager's member instructions, or any member's when its manager is an office owner. A personal API token can do the same for its member, or for any member when its member is an office owner. The schedule instructions are for an office owner's own session.
+Anyone who shares a room with a member, other than the lobby, can read that member's instructions, and so can office owners and their agents. The same callers read the member's profile, `{user:{id,name,role,language}}`, with `GET /api/users/:username`. A privileged agent can write its manager's member instructions, or any member's when its manager is an office owner. A personal API token can do the same for its member, or for any member when its member is an office owner. The schedule instructions are for an office owner's own session.
+
+### Pinned agents
+
+`GET /api/users/:username/pinned` returns `{pinned}`, the agents and members in that member's sidebar Pinned list, in order. `PUT /api/users/:username/pinned` replaces the list with `{pinned}`: agent ids, and `member:<userId>` for a member. Ids of agents or members that do not exist are dropped, as is the member's own entry. Office owners, their API tokens and privileged agents whose manager is an owner can call both, also for a member who has not signed in yet.
 
 ### Office settings
 
-`GET /api/office/settings` returns `{name,version,memberUsageCap,memberUsageShare,recordTerminals,providerFallback,processIsolation,processIsolationStatus,claudeIsomuxLabel}`. `PUT /api/office/settings` takes the `version` from the read and only the fields to change; an omitted field keeps its value. `GET /api/office/member-usage-status` returns `{memberUsageStatus}`, the weekly usage of the office sign-ins against the member usage cap, for both providers or one with `?provider=claude` or `?provider=codex`. Owners, their API tokens and privileged agents whose manager is an owner can call all three.
+`GET /api/office/settings` returns `{name,version,memberUsageCap,memberUsageShare,recordTerminals,providerFallback,processIsolation,processIsolationStatus,claudeIsomuxLabel,limitResume}`. `PUT /api/office/settings` takes the `version` from the read and only the fields to change; an omitted field keeps its value. `GET /api/office/member-usage-status` returns `{memberUsageStatus}`, the weekly usage of the office sign-ins against the member usage cap, for both providers or one with `?provider=claude` or `?provider=codex`. Owners, their API tokens and privileged agents whose manager is an owner can call all three.
 
 ## App page readiness
 

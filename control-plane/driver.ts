@@ -18,6 +18,10 @@ import type { TimeoutSource } from "./ssh.ts";
 import { runtimeRepoFile, type RuntimeRepoFile } from "./runtime-files.ts";
 
 export const WRAPPER_REMOTE_PATH = "/usr/local/sbin/isomux-cp-run";
+/** Where the installer finds a new box's mail relay key (root, 0600). Its
+ * seed_mail_relay step moves it into the office's mail settings and deletes
+ * it. */
+export const MAIL_RELAY_KEY_REMOTE_PATH = "/etc/isomux/renewal/mail-relay.key";
 export const CLEANUP_REMOTE_PATH = "/usr/local/sbin/isomux-cp-cleanup";
 export const CLEANUP_UNIT_NAME = "isomux-cp-cleanup";
 

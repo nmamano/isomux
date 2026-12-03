@@ -18,6 +18,8 @@ const { onLanguage, selfUserRecord } =
   await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
+const { SHIPPED_LANGUAGE_CODES, translationsFor } =
+  await import("../test-support/i18n.ts");
 
 const { t } = translatorFor("en");
 
@@ -145,11 +147,25 @@ async function clickToggle(view: View, group: "rooms" | "members") {
   });
 }
 
+// A room, another member and New member drill the list column into their
+// parts (task 1f79f2e3); the back row returns to the list.
+const item = (view: View) =>
+  view.container
+    .querySelector("[data-settings-item]")
+    ?.getAttribute("data-settings-item") ?? null;
+async function back(view: View) {
+  const el = view.container.querySelector("button[data-settings-back]");
+  if (!el) throw new Error("no back row");
+  await act(async () => {
+    fireEvent.click(el);
+  });
+}
+
 const before = (a: Element, b: Element) =>
   (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 describe("the groups", () => {
-  it("puts Sessions, Audit log, Usage and Storage in Housekeeping after Members, and keeps Pager and API tokens out", async () => {
+  it("puts Sessions, Audit log, Usage, Storage and Move office in Housekeeping after Members, and keeps Pager and API tokens out", async () => {
     const view = await mount();
     const members = toggle(view, "members")!;
     expect(members).not.toBeNull();
@@ -160,6 +176,7 @@ describe("the groups", () => {
       "audit.title",
       "settings.sidebar.usage",
       "settings.sidebar.storage",
+      "settings.sidebar.move",
     ] as const) {
       const r = row(view, t(key));
       expect(r, key).not.toBeNull();
@@ -174,8 +191,8 @@ describe("the groups", () => {
       expect(r, key).not.toBeNull();
       expect(before(r!, members), key).toBe(true);
     }
-    // The Language row, and no Pager or API tokens row.
-    expect(row(view, t("settings.sidebar.language"))).not.toBeNull();
+    // The Language and chat row, and no Pager or API tokens row.
+    expect(row(view, t("settings.sidebar.languageAndChat"))).not.toBeNull();
     expect(row(view, t("settings.sidebar.pager"))).toBeNull();
     expect(row(view, t("settings.sidebar.apiTokens"))).toBeNull();
     // The You group still holds Sign-in links.
@@ -191,17 +208,49 @@ describe("the groups", () => {
       "settings.sidebar.sessions",
       "audit.title",
       "settings.sidebar.storage",
+      "settings.sidebar.move",
     ] as const)
       expect(row(view, t(key)), key).toBeNull();
+  });
+
+  // Task f8c0bb03: the Office group's first row is General, as the You
+  // group's is, not a second Office under the Office header.
+  it("starts the Office group with a General row that opens the office section, in every language", async () => {
+    const view = await mount({
+      initialTarget: { kind: "section", section: "office" },
+    });
+    const header = [...view.container.querySelectorAll("div")].find(
+      (el) => el.textContent?.trim() === t("settings.sidebar.office"),
+    );
+    expect(header).toBeDefined();
+    const first = header!.nextElementSibling;
+    expect({
+      tag: first?.tagName,
+      label: first?.textContent?.trim(),
+      current: first?.getAttribute("aria-current"),
+    }).toEqual({
+      tag: "BUTTON",
+      label: t("settings.sidebar.general"),
+      current: "true",
+    });
+    // No language repeats the group's name on the row.
+    const general = translationsFor("settings.sidebar.general");
+    const office = translationsFor("settings.sidebar.office");
+    for (const code of SHIPPED_LANGUAGE_CODES)
+      expect(general[code], code).not.toBe(office[code]);
+    view.unmount();
   });
 });
 
 describe("Rooms and Members", () => {
   it("start collapsed on a new device, even on your own profile", async () => {
     const view = await mount();
-    // Desktop opens on your own profile, which is the You > Profile row.
+    // Desktop opens on your own profile, which is the You > General row;
+    // the Office group's first row reads General too (task f8c0bb03).
     expect(
-      row(view, t("settings.sidebar.profile"))!.getAttribute("aria-current"),
+      view.container
+        .querySelector('button[data-settings-part="general"]')
+        ?.getAttribute("aria-current"),
     ).toBe("true");
     expect(expanded(view, "rooms")).toBe("false");
     expect(expanded(view, "members")).toBe("false");
@@ -238,8 +287,11 @@ describe("Rooms and Members", () => {
     const view = await mount({
       initialTarget: { kind: "room", roomId: ROOM.id },
     });
+    expect(item(view)).toBe(`room:${ROOM.id}`);
+    // Back on the list, the group that holds the room is open.
+    await back(view);
     expect(expanded(view, "rooms")).toBe("true");
-    expect(roomRow(view)!.getAttribute("aria-current")).toBe("true");
+    expect(roomRow(view)).not.toBeNull();
     expect(expanded(view, "members")).toBe("false");
     // Never a dead header: the click closes the group the selection opened.
     await clickToggle(view, "rooms");
@@ -258,8 +310,10 @@ describe("Rooms and Members", () => {
 
   it("open Members for another member's editor", async () => {
     const other = await mount({ initialUserId: MEMBER.id });
+    expect(item(other)).toBe(`user:${MEMBER.id}`);
+    await back(other);
     expect(expanded(other, "members")).toBe("true");
-    expect(memberRow(other)!.getAttribute("aria-current")).toBe("true");
+    expect(memberRow(other)).not.toBeNull();
     expect(expanded(other, "rooms")).toBe("false");
   });
 });
@@ -305,12 +359,14 @@ describe("New member", () => {
 
   it("keeps Members collapsed when selected", async () => {
     const view = await mount({ initialTarget: { kind: "newMember" } });
+    expect(item(view)).toBe("newMember");
+    await back(view);
     expect(expanded(view, "members")).toBe("false");
     expect(memberRow(view)).toBeNull();
-    expect(newMemberRow(view)!.getAttribute("aria-current")).toBe("true");
+    expect(newMemberRow(view)).not.toBeNull();
   });
 
-  it("stays in place on a click, and the member it creates opens Members", async () => {
+  it("a click drills into the new member, and the member it creates opens Members", async () => {
     const view = await mount();
     expect(expanded(view, "members")).toBe("false");
     expect(newMemberRow(view)).not.toBeNull();
@@ -318,9 +374,7 @@ describe("New member", () => {
     await act(async () => {
       fireEvent.click(newMemberRow(view)!);
     });
-    expect(newMemberRow(view)!.getAttribute("aria-current")).toBe("true");
-    expect(expanded(view, "members")).toBe("false");
-    expect(memberRow(view)).toBeNull();
+    expect(item(view)).toBe("newMember");
 
     const detail = view.getByTestId("settings-content");
     fireEvent.change(detail.querySelector("input")!, {
@@ -333,9 +387,11 @@ describe("New member", () => {
         }),
       );
     });
-    // The new member's row is selected and in view.
+    // The new member shows, and its row is in view on the list.
+    expect(item(view)).toBe(`user:${MEMBER.id}`);
+    await back(view);
     expect(expanded(view, "members")).toBe("true");
-    expect(memberRow(view)!.getAttribute("aria-current")).toBe("true");
+    expect(memberRow(view)).not.toBeNull();
   });
 });
 

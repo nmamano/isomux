@@ -3,6 +3,7 @@ import { readFileSync, renameSync } from "node:fs";
 import { atomicWriteFileSync } from "./persistence";
 import { browserCredentialHash } from "./browser-extension-bridge";
 import { browserDisplay } from "./browser-extension-display";
+import { PairingCodes, deviceSecret } from "./device-pairing";
 
 // One paired Chrome (a computer or a Chrome profile). `id` is a non-secret
 // handle for settings; the credential itself is never saved.
@@ -16,7 +17,7 @@ type PairedBrowser = {
 export const BROWSER_NAME_MAX = 40;
 export const extensionOrigin = (value: string): boolean =>
   /^chrome-extension:\/\/[a-p]{32}$/.test(value);
-const secret = () => randomBytes(32).toString("base64url");
+const secret = deviceSecret;
 const browserId = () => randomBytes(9).toString("base64url");
 const validHash = (hash: unknown): hash is string =>
   typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash);
@@ -31,15 +32,13 @@ export function browserName(name: string): string | undefined {
 // live in memory, so a restarted office cannot redeem an old code.
 export class BrowserExtensionStore {
   private records = Object.create(null) as Record<string, PairedBrowser[]>;
-  private codes = new Map<
-    string,
-    { member: string; expiresAt: number; name: string }
-  >();
+  private codes: PairingCodes<{ name: string }>;
   private preserveSource = false;
   constructor(
     private path: string,
     private now = Date.now,
   ) {
+    this.codes = new PairingCodes(() => this.now());
     try {
       const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
       if (!raw || typeof raw !== "object" || Array.isArray(raw))
@@ -173,18 +172,7 @@ export class BrowserExtensionStore {
   pair(member: string, name = ""): { code: string; expiresAt: number } {
     const clean = browserName(name);
     if (clean === undefined) throw new Error("browser_name_too_long");
-    for (const [hash, code] of this.codes) {
-      if (code.member === member || code.expiresAt <= this.now())
-        this.codes.delete(hash);
-    }
-    const code = secret();
-    const expiresAt = this.now() + 5 * 60_000;
-    this.codes.set(browserCredentialHash(code), {
-      member,
-      expiresAt,
-      name: clean,
-    });
-    return { code, expiresAt };
+    return this.codes.issue(member, { name: clean });
   }
   private defaultName(member: string): string {
     const taken = new Set(this.browsers(member).map((b) => b.name));
@@ -197,17 +185,10 @@ export class BrowserExtensionStore {
     origin: string,
     memberExists: (member: string) => boolean,
   ): { member: string; browser: string; credential: string } {
-    if (!extensionOrigin(origin) || !/^[A-Za-z0-9_-]{43}$/.test(code))
-      throw new Error("browser_pairing_refused");
-    const hash = browserCredentialHash(code);
-    const pending = this.codes.get(hash);
-    if (
-      !pending ||
-      pending.expiresAt <= this.now() ||
-      !memberExists(pending.member)
-    )
-      throw new Error("browser_pairing_refused");
-    this.codes.delete(hash);
+    if (!extensionOrigin(origin)) throw new Error("browser_pairing_refused");
+    const redeemed = this.codes.redeem(code, memberExists);
+    if (!redeemed) throw new Error("browser_pairing_refused");
+    const pending = { member: redeemed.member, name: redeemed.meta.name };
     const credential = secret();
     const browser: PairedBrowser = {
       id: browserId(),
@@ -248,7 +229,6 @@ export class BrowserExtensionStore {
   // Revokes every browser of this member and its pending code.
   revoke(member: string): void {
     this.write(member, []);
-    for (const [hash, code] of this.codes)
-      if (code.member === member) this.codes.delete(hash);
+    this.codes.revoke(member);
   }
 }

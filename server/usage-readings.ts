@@ -15,7 +15,6 @@ import type {
 } from "../shared/contract-shapes.ts";
 import type { OfficeState } from "../shared/office-state.ts";
 import { msg, type LogText } from "../shared/i18n/log-message.ts";
-import { getSessionClaudeConfigDir } from "./persistence.ts";
 import { autoHandoffPossible } from "./auto-handoff.ts";
 import {
   freshTurnFlags,
@@ -31,8 +30,46 @@ import type {
 } from "./backends/types.ts";
 import { buildEnvForUserId } from "./env-loader.ts";
 import { CONTEXT_NOTICE_BANDS } from "./agent-turn.ts";
-import { getAgentHost } from "./agent-host.ts";
+import { officeAgentHost } from "./agent-host.ts";
 import { usageAccountKey, usageKeyOnDirectory } from "./usage-account.ts";
+
+// Which window the pill's NUMBER comes from: the one closest to its limit,
+// among the windows that limit the agent's model (a window with no
+// modelFamily limits every model). The alternative (always the weekly window)
+// can read green while a 5-hour or per-model window sits at 95%, which is
+// precisely the situation the pill exists to surface; another model's window
+// says nothing about this agent. Ties go to the earlier window in the
+// backend's display order, so the choice is stable across samples. When no
+// window applies, the pick is over all of them, so the pill keeps a number.
+// The popover still lists every window, and the pill's accessible name says
+// which one it's showing.
+export function pickPrimaryWindow(
+  windows: SubscriptionWindowWire[],
+  modelFamily: string,
+): number {
+  const argmax = (applies: (w: SubscriptionWindowWire) => boolean): number => {
+    let best = -1;
+    windows.forEach((w, i) => {
+      if (!applies(w)) return;
+      if (best < 0 || w.usedPercent > windows[best].usedPercent) best = i;
+    });
+    return best;
+  };
+  const best = argmax(
+    (w) => w.modelFamily === undefined || w.modelFamily === modelFamily,
+  );
+  return best >= 0
+    ? best
+    : Math.max(
+        0,
+        argmax(() => true),
+      );
+}
+
+// An account's reading before it is shown on an agent: the headline window
+// (primaryIndex) depends on the agent's model, so only the agent's copy has
+// one.
+type AccountSubscriptionWire = Omit<SubscriptionUsageWire, "primaryIndex">;
 
 export interface UsageReadingsDeps {
   agents: Map<string, ManagedAgent>;
@@ -41,6 +78,11 @@ export interface UsageReadingsDeps {
   armMemoryNotice: (managed: ManagedAgent) => void;
   // The sign-in the agent runs on (server/session-accounts.ts signInOf).
   signInOf: (managed: ManagedAgent) => SignIn;
+  // The account folder the next turn of an agent with no session runs on,
+  // and what that depends on besides its session and env
+  // (server/session-accounts.ts nextAccountDir, nextAccountStamp).
+  nextAccountDir: (managed: ManagedAgent) => string | null;
+  nextAccountStamp: (managed: ManagedAgent) => string;
   dropLimitResume: (agentId: string, managed: ManagedAgent) => void;
   evaluateAutoHandoff: (
     managed: ManagedAgent,
@@ -85,7 +127,9 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
       fired: Set<number>;
       firedUi: Set<number>;
       memoryFired: boolean;
-      autoHandoffSpent: boolean;
+      autoHandoffPaused: boolean;
+      autoHandoffFailures: number;
+      autoHandoffWait: number;
     } | null = null,
   ): void {
     managed.contextGen++;
@@ -121,9 +165,12 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     // phase gone and leaves quietly. The rollback restores whether the
     // conversation spent its attempt, like the fired-notice sets.
     managed.autoHandoffPhase = null;
-    managed.autoHandoffSpent = restore ? restore.autoHandoffSpent : false;
+    managed.autoHandoffPaused = restore ? restore.autoHandoffPaused : false;
+    managed.autoHandoffFailures = restore ? restore.autoHandoffFailures : 0;
+    managed.autoHandoffWait = restore ? restore.autoHandoffWait : 0;
     managed.autoHandoffOpened = false;
     managed.autoHandoffNotice = null;
+    managed.settingHandoffSource = null;
     // A resume after a usage limit continues the old conversation, so it
     // goes with it, the edit-fork rollback included. So do the turn's flags.
     // This also runs mid-turn, at a system_init with a new session id, which
@@ -354,20 +401,6 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
   // each backend decides what that costs it: Codex reads rate limits its
   // app-server already pushed, Claude throttles its control RPC internally.
 
-  // Which window the pill's NUMBER comes from: the one closest to its limit.
-  // The alternative (always the weekly window) can read green while a 5-hour
-  // or per-model window sits at 95%, which is precisely the situation the pill
-  // exists to surface. Ties go to the earlier window in the backend's display
-  // order, so the choice is stable across samples. The popover still lists
-  // every window, and the pill's accessible name says which one it's showing.
-  function pickPrimaryWindow(windows: SubscriptionWindowWire[]): number {
-    let best = 0;
-    for (let i = 1; i < windows.length; i++) {
-      if (windows[i].usedPercent > windows[best].usedPercent) best = i;
-    }
-    return best;
-  }
-
   // Whether two readings differ in anything the pill or its popover DISPLAY
   // (plan, which window leads, labels and tags, rounded percentages, reset times). Used
   // to skip dead agent_updated events on the high-frequency usage_update path.
@@ -412,7 +445,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     managed.subscriptionGen++;
     // The engine's keys go with it; the next use derives the new engine's.
     managed.launchedUsageKey = undefined;
-    managed.idleUsageKey = undefined;
+    forgetIdleAccount(managed);
     clearSubscriptionUsage(managed);
   }
 
@@ -430,12 +463,21 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
   // observation time of a reading, the commit time of a clear.
   const accountUsage = new Map<
     string,
-    { wire: SubscriptionUsageWire | null; atMs: number }
+    { wire: AccountSubscriptionWire | null; atMs: number }
   >();
 
+  // Drop the cached next account and idle usage key: an env change, a
+  // sign-in, or a launch that records the session's folder can change them
+  // with no change to their stamp.
+  function forgetIdleAccount(managed: ManagedAgent): void {
+    managed.idleUsageKey = undefined;
+    managed.idleNextAccount = undefined;
+  }
+
   // The usage account of the agent: the installed session's launch key, else
-  // the account its next session would run under. No side effects and never
-  // throws - buildSessionEnv would probe and pin a session root.
+  // the account its next turn runs on (deps.nextAccountDir), the same one
+  // its sign-in names. No side effects and never throws - buildSessionEnv
+  // would probe and pin a session root.
   function usageKeyOf(managed: ManagedAgent): string | null {
     if (
       managed.sessionManager.session &&
@@ -443,20 +485,24 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     )
       return managed.launchedUsageKey;
     const sessionId = managed.sessionManager.sessionId ?? null;
-    if (managed.idleUsageKey?.sessionId === sessionId)
+    const stamp = deps.nextAccountStamp(managed);
+    if (
+      managed.idleUsageKey?.sessionId === sessionId &&
+      managed.idleUsageKey.stamp === stamp
+    )
       return managed.idleUsageKey.key;
     const agentType = managed.info.agentType;
     let key: string | null;
     try {
       const env =
-        buildEnvForUserId(managed.info.userId) ?? getAgentHost().baseEnv();
-      if (agentType === "claude" && sessionId) {
-        // A legacy session with no recorded root resumes on whichever root
-        // holds it: no guess.
-        const dir = getSessionClaudeConfigDir(managed.info.id, sessionId);
-        key = dir
-          ? usageAccountKey(agentType, { ...env, CLAUDE_CONFIG_DIR: dir })
-          : null;
+        buildEnvForUserId(managed.info.userId) ?? officeAgentHost().baseEnv();
+      if (agentType === "claude" || agentType === "codex") {
+        // A legacy Claude session with no recorded root resumes on whichever
+        // root holds it: no guess.
+        const dir = deps.nextAccountDir(managed);
+        const name =
+          agentType === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+        key = dir ? usageAccountKey(agentType, { ...env, [name]: dir }) : null;
       } else {
         key = usageAccountKey(agentType, env);
       }
@@ -464,13 +510,38 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
       // Not cached: an env that cannot load now is retried at the next use.
       return null;
     }
-    managed.idleUsageKey = { sessionId, key };
+    managed.idleUsageKey = { sessionId, stamp, key };
     return key;
+  }
+
+  // The usage account of every Claude and Codex agent, for the owners'
+  // account usage card (task 3e70b6d4).
+  function agentUsageAccounts(): Array<{
+    provider: "claude" | "codex";
+    userId: string | null;
+    key: string | null;
+  }> {
+    const out: Array<{
+      provider: "claude" | "codex";
+      userId: string | null;
+      key: string | null;
+    }> = [];
+    for (const managed of agents.values()) {
+      const provider = managed.info.agentType;
+      if (provider !== "claude" && provider !== "codex") continue;
+      out.push({
+        provider,
+        userId: managed.info.userId ?? null,
+        key: usageKeyOf(managed),
+      });
+    }
+    return out;
   }
 
   // Point the agent at its current usage account (`key`, default derived).
   // Another account than the one its reading belongs to orphans every read in
-  // flight and shows that account's reading, or none.
+  // flight and shows that account's reading, or none, and refreshes the
+  // sign-in, which names the same account.
   function syncUsageKey(
     managed: ManagedAgent,
     key: string | null = usageKeyOf(managed),
@@ -478,7 +549,10 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     if (managed.subscriptionKey === key) return key;
     const first = managed.subscriptionKey === undefined;
     managed.subscriptionKey = key;
-    if (!first) managed.subscriptionGen++;
+    if (!first) {
+      managed.subscriptionGen++;
+      refreshSignIn(managed);
+    }
     if (key === null) {
       // An engine without shared readings keeps its own.
       if (!first) clearSubscriptionUsage(managed);
@@ -490,23 +564,44 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     return key;
   }
 
-  // Show a committed reading, or clear it when `wire` is null. `always`
+  // Show a committed reading, or clear it when `reading` is null. `always`
   // broadcasts an unchanged reading too, so the popover's age stays true.
   function showSubscriptionReading(
     managed: ManagedAgent,
-    wire: SubscriptionUsageWire | null,
+    reading: AccountSubscriptionWire | null,
     always: boolean,
   ): void {
-    if (!wire) {
+    if (!reading) {
       // Skip the broadcast when nothing was shown.
       if (managed.subscriptionUsage !== null) clearSubscriptionUsage(managed);
       return;
     }
+    const wire: SubscriptionUsageWire = {
+      ...reading,
+      primaryIndex: pickPrimaryWindow(
+        reading.windows,
+        managed.info.modelFamily,
+      ),
+    };
     const shouldBroadcast =
       always ||
       displayedSubscriptionChanged(managed.info.subscriptionUsage, wire);
     managed.subscriptionUsage = wire;
     if (shouldBroadcast) broadcastSubscriptionUsage(managed);
+  }
+
+  // The agent's model changed (same engine, so the same account and reading):
+  // pick its headline window again. Broadcasts only when the pick moved.
+  function repickSubscriptionWindow(managed: ManagedAgent): void {
+    const current = managed.subscriptionUsage;
+    if (!current) return;
+    const primaryIndex = pickPrimaryWindow(
+      current.windows,
+      managed.info.modelFamily,
+    );
+    if (primaryIndex === current.primaryIndex) return;
+    managed.subscriptionUsage = { ...current, primaryIndex };
+    broadcastSubscriptionUsage(managed);
   }
 
   // A sign-in or sign-out at `dir` (ProviderAccountManager.onAccountChanged):
@@ -519,7 +614,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     for (const key of [...accountUsage.keys()])
       if (usageKeyOnDirectory(key, provider, dir)) accountUsage.delete(key);
     for (const managed of agents.values()) {
-      managed.idleUsageKey = undefined;
+      forgetIdleAccount(managed);
       const key = syncUsageKey(managed);
       refreshSignIn(managed);
       if (key === null || !usageKeyOnDirectory(key, provider, dir)) continue;
@@ -619,7 +714,7 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
   function subscriptionWire(
     usage: SubscriptionUsage,
     observedAtMs: number | undefined,
-  ): SubscriptionUsageWire {
+  ): AccountSubscriptionWire {
     const windows: SubscriptionWindowWire[] = usage.windows.map((w) => ({
       label: w.label,
       shortLabel: w.shortLabel,
@@ -627,12 +722,12 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
       // malformed reading must never paint a negative or overflowing gauge.
       usedPercent: Math.max(0, Math.min(100, w.usedPercent)),
       resetsAtMs: w.resetsAtMs,
+      ...(w.modelFamily === undefined ? {} : { modelFamily: w.modelFamily }),
     }));
     const committedAtMs = Date.now();
     return {
       plan: usage.plan,
       windows,
-      primaryIndex: pickPrimaryWindow(windows),
       sampledAtMs: committedAtMs,
       observedAtMs: observedAtMs ?? committedAtMs,
     };
@@ -779,7 +874,9 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
   // reads env files, and that runs for every agent on every sample.
   // Known drift: a fallback entry that ends by time, or the office fallback
   // switched off in settings, changes the answer with no call; the next
-  // launch, read or release corrects it.
+  // launch, read or release corrects it, or a reading's fan-out that moves
+  // the agent's usage key (syncUsageKey), so the label and the reading name
+  // one account.
   function refreshSignIn(managed: ManagedAgent): SignIn | null {
     let signIn: SignIn;
     try {
@@ -801,11 +898,14 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     maybeEmitUiContextNotice,
     refreshContextUsage,
     resetSubscriptionUsage,
+    repickSubscriptionWindow,
     syncUsageKey,
+    forgetIdleAccount,
     providerAccountChanged,
     refreshSubscriptionUsage,
     getAgentSubscriptionUsage,
     getAgentContextUsage,
     refreshSignIn,
+    agentUsageAccounts,
   };
 }

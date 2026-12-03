@@ -6,6 +6,7 @@ import { customerPriceLine } from "./plan-copy";
 import { PolicyNotice } from "./policy-notice";
 import type { SupportedLanguageCode } from "../lib/i18n/languages";
 import { webTranslatorFor, type WebTranslator } from "../lib/i18n/rich";
+import { MailRelayPanel } from "./mail-relay-panel";
 import { keyFrom, type PlainMessageKey } from "../lib/i18n/translate";
 import { en } from "../lib/i18n/en";
 import { SUPPORT_EMAIL } from "../lib/support-email";
@@ -1189,6 +1190,9 @@ export function OfficeView({
                   </p>
                 )}
               </section>
+              {view.ready && (
+                <MailRelayPanel i18n={i18n} instanceId={instanceId} />
+              )}
             </>
           )}
         </div>

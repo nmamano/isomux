@@ -6,7 +6,7 @@ import { useAppState } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import type { InviteWire, UserRecord } from "../../shared/types.ts";
 import { useI18n } from "../i18n.tsx";
-import { dialogInput, dialogSaveBtn, disabledLook } from "./dialog-styles.ts";
+import { dialogInput, dialogSaveBtn } from "./dialog-styles.ts";
 import {
   InvitesTable,
   MintedUrlBox,
@@ -35,7 +35,7 @@ export function InvitesPane() {
 
       <h5 style={subsectionHeader}>{t("settings.invites.outstanding")}</h5>
       {renderListSection(i18n, invitesList, invitesLoaded, (rows) => (
-        <InvitesTable invites={rows} />
+        <InvitesTable invites={rows} extend />
       ))}
     </div>
   );
@@ -126,7 +126,6 @@ function SignInLinkForm() {
           disabled={pending || !userId}
           style={{
             ...dialogSaveBtn,
-            ...(pending || !userId ? disabledLook : null),
           }}
         >
           {pending
@@ -141,8 +140,9 @@ function SignInLinkForm() {
 
 // On an owner's view of a member who has not signed in yet (right after the
 // create, too): the next step, their sign-in link, minted in place. Hidden
-// while an unused link for them is out, since a new one would replace the link
-// the owner already sent. Once minted, the URL stays until the page closes,
+// while an unused owner's link for them is out, since a new one would replace
+// the link the owner already sent (a link of another kind, such as one they
+// asked for by email, is not replaced). Once minted, the URL stays until the page closes,
 // though the invites_list broadcast now lists that link.
 export function PendingMemberSignInLink({ user }: { user: UserRecord }) {
   const { invitesList, invitesLoaded } = useAppState();
@@ -152,7 +152,7 @@ export function PendingMemberSignInLink({ user }: { user: UserRecord }) {
   // shows the button on the next visit.
   const [now] = useState(() => Date.now());
   const linkOut = invitesList.some(
-    (i) => i.username === user.name && i.expiresAt > now,
+    (i) => i.kind === "owner" && i.username === user.name && i.expiresAt > now,
   );
   if (!mintedUrl && (!user.pendingSignIn || linkOut)) return null;
   // Until the invites list loads, the button holds its place, disabled.
@@ -167,7 +167,7 @@ export function PendingMemberSignInLink({ user }: { user: UserRecord }) {
           data-member-sign-in-link-create=""
           onClick={() => mint(user.id)}
           disabled={disabled}
-          style={{ ...dialogSaveBtn, ...(disabled ? disabledLook : null) }}
+          style={dialogSaveBtn}
         >
           {pending
             ? t("settings.invites.creatingLink")

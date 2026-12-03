@@ -17,10 +17,12 @@
 //
 // LEAF: imports only shared types, the atomic writer and the history's type.
 
+import { defuseFileMentions } from "../shared/identity.ts";
 import { readFileSync, renameSync } from "fs";
 import { isAbsolute } from "path";
 import { atomicWriteFileSync } from "./persistence.ts";
-import { askSubject } from "../ui/members-chat/one-line-text.ts";
+import { renewalPrefixOf } from "./sign-in-link-key.ts";
+import { unknownEmailCardKeyOf } from "./unknown-email-key.ts";
 import { errMessage } from "../shared/errors.ts";
 import {
   tokenRooms,
@@ -33,6 +35,7 @@ import {
   generateAskId,
   generatePagerId,
   isValidPriority,
+  type AskAutomateAnswer,
   type AskCloseInput,
   type AskCommandRun,
   type AskEditableKey,
@@ -55,6 +58,8 @@ import type { AskAgentWire } from "../shared/contract-shapes.ts";
 
 // Sanity bounds only.
 export const ASK_PROMPT_MAX = 4000;
+// The longest line an instructions-line step adds (task 33891b5b).
+export const ASK_RULE_LINE_MAX = 500;
 export const ASK_MAX_OPEN_PER_AGENT = 500;
 // Open paged asks one source (an agent, or an app) may hold, apart from
 // ASK_MAX_OPEN_PER_AGENT (task 74e8fc07).
@@ -160,7 +165,7 @@ function isSecretAskRequest(v: unknown): v is SecretAskRequest {
     // checked on write only.
     (r.applicationId === undefined || typeof r.applicationId === "string") &&
     // The kind (task c71cb60f; discord-bot, task c92d60f4): absent for a
-    // secret. Only a secret names an app; only an MCP server request
+    // secret. Only a secret and a pass-on (task 65bfe3a8) name an app; only an MCP server request
     // proposes a URL and a sign-in. Any other
     // non-empty kind loads, as a link does: a kind from a later release
     // cannot fail the file after a rollback (the request cannot be saved
@@ -169,12 +174,22 @@ function isSecretAskRequest(v: unknown): v is SecretAskRequest {
       ? r.url === undefined && r.secret === undefined
       : r.kind === "variable" || r.kind === "discord-bot"
         ? r.app === undefined && r.url === undefined && r.secret === undefined
-        : r.kind === "mcp-server"
-          ? r.app === undefined &&
-            (r.url === undefined || typeof r.url === "string") &&
-            (r.secret === undefined || typeof r.secret === "string") &&
-            (r.oauth === undefined || r.oauth === true)
-          : typeof r.kind === "string" && r.kind !== "")
+        : r.kind === "pass-on"
+          ? // A previous manager's consent (task 65bfe3a8): for one app,
+            // paired with the new manager's request.
+            r.app !== undefined &&
+            typeof r.toUserId === "string" &&
+            r.toUserId !== "" &&
+            typeof r.pairRequestId === "string" &&
+            r.pairRequestId !== "" &&
+            r.url === undefined &&
+            r.secret === undefined
+          : r.kind === "mcp-server"
+            ? r.app === undefined &&
+              (r.url === undefined || typeof r.url === "string") &&
+              (r.secret === undefined || typeof r.secret === "string") &&
+              (r.oauth === undefined || r.oauth === true)
+            : typeof r.kind === "string" && r.kind !== "")
   );
 }
 
@@ -260,19 +275,40 @@ function isAskPage(v: unknown): boolean {
   );
 }
 
+// An automate request (task 1b4dfa91). A malformed one fails the file, as
+// any bad field does: it never loads as a plain ask the member could answer
+// a second time.
+function isAutomateRequest(v: unknown): boolean {
+  if (!isObject(v)) return false;
+  if (
+    typeof v.at !== "number" ||
+    typeof v.words !== "string" ||
+    (v.byUserId !== undefined && typeof v.byUserId !== "string")
+  )
+    return false;
+  if (v.answer === undefined) return true;
+  const a = v.answer;
+  return (
+    isObject(a) &&
+    (a.outcome === "replied" ||
+      a.outcome === "dismissed" ||
+      a.outcome === "postponed") &&
+    typeof a.at === "number" &&
+    (a.text === undefined || typeof a.text === "string")
+  );
+}
+
 function isAskEntry(v: unknown): v is AskEntry {
   if (typeof v !== "object" || v === null) return false;
   const r = v as Record<string, unknown>;
-  if (
-    !(
-      typeof r.id === "string" &&
-      r.id.length > 0 &&
-      typeof r.agentId === "string" &&
-      typeof r.prompt === "string" &&
-      typeof r.createdAt === "number" &&
-      typeof r.updatedAt === "number"
-    )
-  )
+  if (!(
+    typeof r.id === "string" &&
+    r.id.length > 0 &&
+    typeof r.agentId === "string" &&
+    typeof r.prompt === "string" &&
+    typeof r.createdAt === "number" &&
+    typeof r.updatedAt === "number"
+  ))
     return false;
   const hasMember =
     typeof r.memberUserId === "string" && r.memberUserId.length > 0;
@@ -352,6 +388,7 @@ function isAskEntry(v: unknown): v is AskEntry {
     !(isObject(r.step) && typeof r.step.kind === "string" && r.step.kind !== "")
   )
     return false;
+  if (r.stepAt !== undefined && typeof r.stepAt !== "number") return false;
   // The bounds are checked on write only, as for a link.
   if (
     r.options !== undefined &&
@@ -372,6 +409,16 @@ function isAskEntry(v: unknown): v is AskEntry {
     )
   )
     return false;
+  // A recommended tag (task 1466ea8b): any non-empty name, as for a link,
+  // so a tag a later release adds cannot fail the file.
+  if (
+    (r.recommendedTag !== undefined &&
+      !(typeof r.recommendedTag === "string" && r.recommendedTag !== "")) ||
+    (r.recommendedText !== undefined &&
+      typeof r.recommendedText !== "string") ||
+    (r.automateText !== undefined && typeof r.automateText !== "string")
+  )
+    return false;
   if (r.priority !== undefined && !isValidPriority(r.priority)) return false;
   // Chat affordances: the shape only, as for options.
   if (
@@ -382,6 +429,8 @@ function isAskEntry(v: unknown): v is AskEntry {
   )
     return false;
   if (r.runs !== undefined && !isListOf(r.runs, isAskCommandRun)) return false;
+  if (r.automateRequest !== undefined && !isAutomateRequest(r.automateRequest))
+    return false;
   if (
     (r.simplifyRequestedAt !== undefined &&
       typeof r.simplifyRequestedAt !== "number") ||
@@ -457,6 +506,10 @@ export interface AskAudienceDeps {
   roomHidden: (userId: string, roomId: string) => boolean;
   // Every member who reaches the room, hidden or not.
   roomMemberIds: (roomId: string) => string[];
+  // The agent's manager: a user id, null for an unowned agent, undefined
+  // when there is no such agent (task 8956535e). Absent: no member other
+  // than the owner answers a personal secret request (fail-closed).
+  agentManagerId?: (agentId: string) => string | null | undefined;
 }
 
 // The audience as one caller reaches it: a room-limited API token sees only
@@ -474,6 +527,7 @@ export function askAudienceFor(
     roomHidden: base.roomHidden,
     roomMemberIds: (roomId) =>
       withinTokenRooms(identity, roomId) ? base.roomMemberIds(roomId) : [],
+    ...(base.agentManagerId ? { agentManagerId: base.agentManagerId } : {}),
   };
 }
 
@@ -524,7 +578,8 @@ export function askVisibleTo(
   const roomId = deps.agentRoomId(entry.agentId);
   if (roomId === null || !deps.canSeeRoom(userId, roomId)) return false;
   // The answerer must still be allowed to write the secrets the value goes
-  // to (task 315a62c0): their own, or any as an office owner.
+  // to (task 315a62c0): their own, or any as an office owner, or the
+  // manager's as the member the request names (task 8956535e).
   if (entry.secret?.scope === "office")
     return (
       deps.isOfficeOwner(userId) &&
@@ -534,7 +589,18 @@ export function askVisibleTo(
   if (entry.room) return !deps.roomHidden(userId, roomId);
   if (!askMemberIds(entry, deps).includes(userId)) return false;
   const owner = entry.secret?.ownerUserId;
-  return owner === undefined || owner === userId || deps.isOfficeOwner(userId);
+  if (owner === undefined || owner === userId || deps.isOfficeOwner(userId))
+    return true;
+  // The member a secret or variable request names (task 8956535e), while
+  // the request's owner still manages the agent: the value goes to the
+  // manager. A kept app's request after a manager move fails here.
+  const kind = entry.secret?.kind;
+  return (
+    (kind === undefined || kind === "variable") &&
+    entry.memberUserId === userId &&
+    deps.agentManagerId !== undefined &&
+    deps.agentManagerId(entry.agentId) === owner
+  );
 }
 
 // Whether an office owner sees and may answer an ask as another member's: an
@@ -686,6 +752,9 @@ export interface AskStore {
     link?: string;
     options?: string[];
     recommended?: string;
+    recommendedTag?: string;
+    recommendedText?: string;
+    automateText?: string;
     priority?: TaskPriority;
     affordances?: AskAffordances;
     sessionId?: string;
@@ -725,10 +794,40 @@ export interface AskStore {
     priority?: TaskPriority | null,
     // Who edited, for the edit's event: an app by name; absent = the agent.
     actor?: { app: string },
+    // The recommended tag and its text (task 1466ea8b), as link: undefined
+    // keeps, null removes. Removing the tag removes its text. The caller
+    // keeps the tag and the option mark apart.
+    // The automate rule's prefill (task 33891b5b), as link; and a new step:
+    // one of the same kind on a step ask (task 9e392b0a), or a rule at the
+    // rule stage of "... and automate" (task 1b4dfa91). The caller checks it.
+    tag?: {
+      recommendedTag?: string | null;
+      recommendedText?: string | null;
+      automateText?: string | null;
+      step?: AskStep;
+    },
   ): AskEntry | null;
   // Marks the open entry as waiting for a simpler rewrite and records the
   // member who asked; null when the entry is gone.
-  requestSimplify(id: string, byUserId?: string): AskEntry | null;
+  // `text` is the rewrite the member asked for, absent on a bare request.
+  // `automate`: a "Rewrite and automate" (task 33891b5b), on the event.
+  requestSimplify(
+    id: string,
+    byUserId?: string,
+    text?: string,
+    automate?: string,
+  ): AskEntry | null;
+  // "... and automate" (task 1b4dfa91), after the agent has the message:
+  // the open entry keeps its automate request. With `answer`, the member's
+  // answer (the rule stage, with an "answered" event and a stop of a ringing
+  // page's alarm); without, a "Rewrite and automate". Null when the entry
+  // is gone.
+  markAutomate(
+    id: string,
+    byUserId: string | undefined,
+    words: string,
+    answer?: Omit<AskAutomateAnswer, "at">,
+  ): AskEntry | null;
   // Clears the simplify mark of the open entry and records the member who
   // withdrew it. Null, with nothing written, when the entry is gone or has no
   // mark (the agent's rewrite cleared it first).
@@ -769,8 +868,8 @@ export interface AskStore {
   // ask that has none. A row write failure is logged.
   backfillPages(): void;
   // Acks a ringing paged ask: its alarm stops, the ask stays open.
-  // "unchanged" when it was acked already; null when the entry is gone or not
-  // paged.
+  // "unchanged" when it was acked already; null when the entry is gone, not
+  // paged, or rings nobody.
   ack(
     id: string,
     byUserId: string,
@@ -787,6 +886,15 @@ export interface AskStore {
   // Every entry of a removed agent, each recorded as agent_removed, except
   // an app's paged ask: it stays open with no agent. Returns how many went.
   removeAgent(agentId: string): number;
+}
+
+// A paged ask with no recipients rings nobody (task 323bc273): it keeps the
+// page's dedupe key and close, so every release loads it, but no reader
+// treats it as a page (no wire page, no ack, no pager list or page id).
+export function ringsNobody(entry: Pick<AskEntry, "page">): boolean {
+  return (
+    entry.page !== undefined && Object.keys(entry.page.delivery).length === 0
+  );
 }
 
 // Who opened a paged ask, for its dedupe key and its cap: an agent on its
@@ -839,6 +947,28 @@ export function askAgentId(entry: Pick<AskEntry, "agentId">): string | null {
   return entry.agentId === "" ? null : entry.agentId;
 }
 
+// The closure of an entry (task 1b4dfa91): at the rule stage, whatever
+// closes it, the member's answer, with the saved line when its step is done.
+export function askClosureFor(
+  entry: AskEntry,
+  close: AskCloseInput,
+): AskCloseInput {
+  const request = entry.automateRequest;
+  const answer = request?.answer;
+  if (!request || !answer) return close;
+  const saved =
+    close.outcome === "done" && entry.step?.kind === "instructions-line"
+      ? { rule: entry.step.line }
+      : {};
+  return {
+    outcome: answer.outcome,
+    ...(request.byUserId !== undefined ? { byUserId: request.byUserId } : {}),
+    ...(answer.text !== undefined ? { answer: answer.text } : {}),
+    automate: request.words,
+    ...saved,
+  };
+}
+
 export function createAskStore(deps: AskStoreDeps): AskStore {
   const now = deps.now ?? Date.now;
   let entries: AskEntry[] = [];
@@ -869,10 +999,14 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
   // close whose answer the agent already has.
   function recordClosed(closed: AskEntry[], close: AskCloseInput): void {
     if (!deps.history) return;
-    const closure = { ...close, at: now() };
+    const at = now();
     for (const entry of closed) {
       try {
-        deps.history.record(entry, closure, deps.audienceIds?.(entry));
+        deps.history.record(
+          entry,
+          { ...askClosureFor(entry, close), at },
+          deps.audienceIds?.(entry),
+        );
       } catch (err) {
         console.error(
           `[asks] ${entry.id} closed but could not be recorded: ${errMessage(err)}`,
@@ -950,6 +1084,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     entry: AskEntry,
     event: "created" | "acked" | "closed",
   ): void {
+    if (ringsNobody(entry)) return;
     try {
       deps.onPage?.({ ...entry }, event);
     } catch (err) {
@@ -996,6 +1131,9 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       link,
       options,
       recommended,
+      recommendedTag,
+      recommendedText,
+      automateText,
       priority,
       affordances,
       sessionId,
@@ -1038,6 +1176,9 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         ...(link !== undefined ? { link } : {}),
         ...(options !== undefined ? { options } : {}),
         ...(recommended !== undefined ? { recommended } : {}),
+        ...(recommendedTag !== undefined ? { recommendedTag } : {}),
+        ...(recommendedText !== undefined ? { recommendedText } : {}),
+        ...(automateText !== undefined ? { automateText } : {}),
         ...(priority !== undefined ? { priority } : {}),
         ...affordances,
         ...(sessionId ? { sessionId } : {}),
@@ -1055,7 +1196,11 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
                       ackedAt: migrated.acked.at,
                     }
                   : { state: "ringing" as const }),
-                pageId: migrated?.pageId ?? freshPageId(),
+                // No page id for one that rings nobody: no pager route
+                // finds it.
+                ...(migrated || page.recipients.length > 0
+                  ? { pageId: migrated?.pageId ?? freshPageId() }
+                  : {}),
                 ...(page.key !== undefined ? { key: page.key } : {}),
                 ...(migrated
                   ? {
@@ -1100,23 +1245,31 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       recommended,
       priority,
       actor,
+      tag = {},
     ) {
       check();
       const prev = entries.find((e) => e.id === id);
       if (!prev) return null;
       const entry: AskEntry = { ...prev, prompt, updatedAt: now() };
-      // The rewrite a simplify request asked for: the card keeps the prompt
-      // as it was before the first one.
-      if (prev.simplifyRequestedAt !== undefined && prompt !== prev.prompt) {
-        delete entry.simplifyRequestedAt;
-        entry.originalPrompt ??= prev.prompt;
-      }
       if (link === null) delete entry.link;
       else if (link !== undefined) entry.link = link;
       if (options === null) delete entry.options;
       else if (options !== undefined) entry.options = options;
       if (recommended === null || options === null) delete entry.recommended;
       else if (recommended !== undefined) entry.recommended = recommended;
+      const { recommendedTag, recommendedText } = tag;
+      if (recommendedTag === null) {
+        delete entry.recommendedTag;
+        delete entry.recommendedText;
+      } else if (recommendedTag !== undefined)
+        entry.recommendedTag = recommendedTag;
+      if (recommendedText === null) delete entry.recommendedText;
+      else if (recommendedText !== undefined)
+        entry.recommendedText = recommendedText;
+      if (tag.automateText === null) delete entry.automateText;
+      else if (tag.automateText !== undefined)
+        entry.automateText = tag.automateText;
+      if (tag.step !== undefined) entry.step = tag.step;
       if (priority === null) delete entry.priority;
       else if (priority !== undefined) entry.priority = priority;
       const { commands, editFiles, readFiles } = affordances;
@@ -1134,16 +1287,33 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       else if (editFiles !== undefined) entry.editFiles = editFiles;
       if (readFiles === null) delete entry.readFiles;
       else if (readFiles !== undefined) entry.readFiles = readFiles;
-      if (!isAskEntry(entry)) throw new Error("not a valid ask");
-      commit(
-        entries.map((e) => (e.id === id ? entry : e)),
-        [{ kind: "upserted", entry }],
-      );
       // Each changed field as it was; an edit that changed none is no event.
       const before: Extract<AskEvent, { kind: "edited" }>["before"] = {};
       for (const key of ASK_EDITABLE_KEYS)
         if (JSON.stringify(prev[key]) !== JSON.stringify(entry[key]))
           Object.assign(before, { [key]: prev[key] ?? null });
+      // A step the edit adds (a rule, task 33891b5b) or replaces (task
+      // 9e392b0a). A new step counts its done check from now.
+      if (JSON.stringify(prev.step) !== JSON.stringify(entry.step)) {
+        before.step = prev.step ?? null;
+        entry.stepAt = entry.updatedAt;
+      }
+      // The rewrite a rewrite request asked for: any change answers it, as
+      // a request can be for new options or files, not new words (task
+      // 1466ea8b). The card keeps the prompt as it was before the first
+      // change of the prompt.
+      if (
+        prev.simplifyRequestedAt !== undefined &&
+        Object.keys(before).length > 0
+      ) {
+        delete entry.simplifyRequestedAt;
+        if (prompt !== prev.prompt) entry.originalPrompt ??= prev.prompt;
+      }
+      if (!isAskEntry(entry)) throw new Error("not a valid ask");
+      commit(
+        entries.map((e) => (e.id === id ? entry : e)),
+        [{ kind: "upserted", entry }],
+      );
       if (Object.keys(before).length > 0)
         recordEvent(entry, {
           kind: "edited",
@@ -1153,7 +1323,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         });
       return { ...entry };
     },
-    requestSimplify(id, byUserId) {
+    requestSimplify(id, byUserId, text, automate) {
       check();
       const prev = entries.find((e) => e.id === id);
       if (!prev) return null;
@@ -1171,7 +1341,60 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         kind: "simplify_requested",
         at,
         ...(byUserId !== undefined ? { byUserId } : {}),
+        ...(text !== undefined ? { text } : {}),
+        ...(automate !== undefined ? { automate } : {}),
       });
+      return { ...entry };
+    },
+    markAutomate(id, byUserId, words, answer) {
+      check();
+      const prev = entries.find((e) => e.id === id);
+      if (!prev) return null;
+      const at = now();
+      // The answer stops a ringing page's alarm, as an ack would.
+      const acks =
+        answer !== undefined &&
+        byUserId !== undefined &&
+        prev.page?.state === "ringing" &&
+        !ringsNobody(prev);
+      const entry: AskEntry = {
+        ...prev,
+        ...(acks && prev.page
+          ? {
+              page: {
+                ...prev.page,
+                state: "acked" as const,
+                ackedByUserId: byUserId,
+                ackedAt: at,
+              },
+            }
+          : {}),
+        automateRequest: {
+          at,
+          ...(byUserId !== undefined ? { byUserId } : {}),
+          words,
+          ...(answer ? { answer: { ...answer, at } } : {}),
+        },
+        updatedAt: at,
+      };
+      commit(
+        entries.map((e) => (e.id === id ? entry : e)),
+        [{ kind: "upserted", entry }],
+      );
+      if (answer) {
+        recordEvent(entry, {
+          kind: "answered",
+          at,
+          ...(byUserId !== undefined ? { byUserId } : {}),
+          outcome: answer.outcome,
+          ...(answer.text !== undefined ? { answer: answer.text } : {}),
+          automate: words,
+        });
+      }
+      if (acks && byUserId !== undefined) {
+        recordEvent(entry, { kind: "acked", at, byUserId });
+        tellPage(entry, "acked");
+      }
       return { ...entry };
     },
     cancelSimplify(id, byUserId) {
@@ -1181,6 +1404,10 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       const at = now();
       const entry: AskEntry = { ...prev, updatedAt: at };
       delete entry.simplifyRequestedAt;
+      // A "Rewrite and automate" withdrawn before the rewrite takes back
+      // its automate request too (task 1b4dfa91); an answered one stays.
+      if (entry.automateRequest && entry.automateRequest.answer === undefined)
+        delete entry.automateRequest;
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
         [{ kind: "upserted", entry }],
@@ -1280,10 +1507,13 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       check();
       // A paged ask from a build before page ids (slice 1 or 2) gets one;
       // each id drawn is held before the next is drawn.
-      if (entries.some((e) => e.page && e.page.pageId === undefined)) {
+      // One that rings nobody keeps none.
+      const needsId = (e: AskEntry) =>
+        e.page !== undefined && e.page.pageId === undefined && !ringsNobody(e);
+      if (entries.some(needsId)) {
         const next = [...entries];
         next.forEach((e, i) => {
-          if (e.page && e.page.pageId === undefined)
+          if (e.page && needsId(e))
             next[i] = { ...e, page: { ...e.page, pageId: freshPageId(next) } };
         });
         deps.persistence.save(next);
@@ -1340,7 +1570,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     ack(id, byUserId) {
       check();
       const prev = entries.find((e) => e.id === id);
-      if (!prev?.page) return null;
+      if (!prev?.page || ringsNobody(prev)) return null;
       if (prev.page.state === "acked")
         return { outcome: "unchanged", entry: { ...prev } };
       const at = now();
@@ -1421,12 +1651,21 @@ export function askMemberWire(
   memberName: (userId: string) => string | null,
   audience: AskAudienceDeps,
 ): AskMemberWire {
+  const renewal = renewalPrefixOf({ office: entry.office, page });
   return {
     ...entry,
     members: askMemberIds(entry, audience).map(
       (userId) => memberName(userId) ?? userId,
     ),
-    ...(page ? { page: askPageWire(page, memberName) } : {}),
+    ...(page && !ringsNobody({ page })
+      ? { page: askPageWire(page, memberName) }
+      : {}),
+    ...(renewal !== null
+      ? { signInLinkRenewal: { tokenPrefix: renewal } }
+      : {}),
+    ...(unknownEmailCardKeyOf({ office: entry.office, page }) !== null
+      ? { unknownEmailCard: true as const }
+      : {}),
   };
 }
 
@@ -1468,78 +1707,55 @@ export function askAgentWire(
   };
 }
 
-// The task a member files an ask as: the title is the ask's subject line in
-// plain text (askSubject), or the ask's id and source for a prompt with no
-// text, cut to ASK_TASK_TITLE_MAX code points; the description
-// holds the whole prompt, the options (the recommended one marked), the link,
-// the commands and files, the member's note when they typed one, and the
-// agent and ask it came from.
-export const ASK_TASK_TITLE_MAX = 120;
-export function askTaskFields(
-  entry: AskEntry,
-  agentName: string,
-  note?: string,
-): { title: string; description: string } {
-  const line = Array.from(
-    askSubject(entry.prompt) ||
-      (entry.app
-        ? `Ask ${entry.id} from app ${entry.app.name}`
-        : `Ask ${entry.id} from ${agentName}`),
-  );
-  const title =
-    line.length > ASK_TASK_TITLE_MAX
-      ? `${line.slice(0, ASK_TASK_TITLE_MAX - 1).join("")}…`
-      : line.join("");
-  const parts = [entry.prompt.trim()];
-  if (entry.options)
-    parts.push(
-      `Options:\n${entry.options
-        .map((o) => `- ${o}${o === entry.recommended ? " (recommended)" : ""}`)
-        .join("\n")}`,
-    );
-  if (entry.link) parts.push(`Link: ${entry.link}`);
-  if (entry.commands)
-    parts.push(`Commands:\n${entry.commands.map((c) => `- ${c}`).join("\n")}`);
-  const files = [
-    ...(entry.editFiles ?? []).map((f) => f.path),
-    // A reference by its path: the task outlives the ask, and the path is
-    // the way back to the file.
-    ...(entry.readFiles ?? []).map((f) => f.path ?? f.originalName),
-  ];
-  if (files.length > 0)
-    parts.push(`Files:\n${files.map((f) => `- ${f}`).join("\n")}`);
-  if (note !== undefined && note.trim() !== "")
-    parts.push(`Note: ${note.trim()}`);
-  parts.push(
-    entry.app
-      ? `From app ${entry.app.name}'s ask ${entry.id} to ${agentName}.`
-      : `From ${agentName}'s ask ${entry.id}.`,
-  );
-  return { title, description: parts.join("\n\n") };
-}
-
 // The bracket the agent reads before the member's words. The reply can reach a
 // later session (after a clear, a handoff or /wrap-session) that never saw the
 // question, so the note quotes the whole prompt and, when the session that
 // opened the ask is not the current one, names it for a log search. An ask an
-// app opened names the app, so the agent knows it did not ask it. A simplify
-// request keeps the ask open: the agent rewrites it in place.
+// app opened names the app, so the agent knows it did not ask it. A rewrite
+// request keeps the ask open: the agent rewrites it in place. The prompt
+// quoted here is not the member's typing, so its file mentions are defused.
 export function askReplyNote(
   ref: AskRef,
   currentSessionId: string | null = null,
 ): string {
+  return defuseFileMentions(askReplyNoteText(ref, currentSessionId));
+}
+
+function askReplyNoteText(
+  ref: AskRef,
+  currentSessionId: string | null,
+): string {
+  const note = answerNoteText(ref, currentSessionId);
+  // "... and automate" (task 33891b5b): a second note after the answer's,
+  // with the member's words for the rule, or none for the agent to propose.
+  if (ref.automate === undefined) return note;
+  // The rule goes into the same ask, after the answer (task 1b4dfa91).
+  const rule = ref.automate.trim();
+  const then = ref.simplify
+    ? "First rewrite the ask; add the rule to it after the member answers it"
+    : "First act on this answer, then edit this ask with only a step: kind instructions-line, scope agent, room or member, and line, the rule in one line";
+  return `${note}[Automate asks like this${rule === "" ? "; propose the rule" : `: ${JSON.stringify(rule)}`}. ${then}] `;
+}
+
+function answerNoteText(ref: AskRef, currentSessionId: string | null): string {
   const from =
     ref.sessionId && ref.sessionId !== currentSessionId
       ? ` (opened in session ${ref.sessionId})`
       : "";
   const quoted = JSON.stringify(ref.prompt.trim());
   const whose = ref.app ? `app ${ref.app.name}'s` : "your";
-  if (ref.taskId) {
-    const subject = ref.app ? `App ${ref.app.name}'s` : "Your";
-    return `[${subject} ask ${ref.id}${from} is now task ${ref.taskId}: ${quoted}] `;
-  }
+  // A rewrite request, bare or in the member's words (task 1466ea8b): the
+  // note asks for an edit, so typed words are not read as an answer.
+  // The rule stage (task 1b4dfa91): the member asks for a change of the
+  // rule, or does not want it. The question is answered already.
+  if (ref.simplify && ref.ruleChange !== undefined)
+    return `[Change the rule proposed on ${whose} ask ${ref.id}${from} in place: ${JSON.stringify(ref.ruleChange.trim())}] `;
+  if (ref.dismissed && ref.ruleDeclined)
+    return `[Rule not wanted for ${whose} ask ${ref.id}${from}, now closed: ${quoted}] `;
   if (ref.simplify)
-    return `[Simplify ${whose} ask ${ref.id}${from}: ${quoted}] `;
+    return `[Rewrite ${whose} ask ${ref.id}${from} in place, as asked here; do not answer in chat or open a new ask in its place: ${quoted}] `;
+  if (ref.postponed)
+    return `[Postponed ${whose} ask ${ref.id}${from}, now closed: ${quoted}] `;
   if (ref.simplifyUndone)
     return `[Simplify request withdrawn for ${whose} ask ${ref.id}${from}: ${quoted}] `;
   const verb = ref.dismissed ? "Dismissed" : "Reply to";

@@ -10,7 +10,9 @@
 //
 // The supervisor is the harness FAKE. Zero LLM.
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
+import { resetStateRoot } from "./temp-state.ts";
+import { STATE_ROOT } from "../config.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { createMember, getUserByName, updateUserById } from "../users.ts";
@@ -276,7 +278,9 @@ describe("app owner reach: writes name the app", () => {
     });
   });
 
-  it("records the app as the author of a memory line", async () => {
+  // The line carries no author (task faee4332); the audit row names the app,
+  // not the agent that owns it.
+  it("records the app as the author of a memory line in the audit log", async () => {
     const srv = await startTestServer();
     server = srv;
     await srv.seedOwner("Morgan");
@@ -289,10 +293,12 @@ describe("app owner reach: writes name the app", () => {
     expect(r.status).toBe(201);
     const read = await call(srv, "GET", "/api/memory?scope=office", appToken);
     expect(read.status).toBe(200);
-    const text = JSON.stringify(read.body);
-    expect(text).toContain("a line from the app");
-    expect(text).toContain("notes");
-    expect(text).not.toContain(owner.name);
+    expect((read.body as { text: string }).text).toBe(
+      "- a line from the app\n",
+    );
+    const row = latestAudit("memory.append");
+    expect(row?.targets).toEqual(["memory:office:office"]);
+    expect(row?.actor).toMatchObject({ kind: "app", name: "notes" });
   });
 });
 
@@ -465,3 +471,7 @@ describe("app owner reach: integrations as an agent, never as a human", () => {
     expect(await byMorgan.text()).toContain("APPSEKRIT");
   });
 });
+
+// Later files in the same bun process: none of this file's members or their
+// files on disk (task 3a93528c).
+afterAll(() => resetStateRoot(STATE_ROOT));

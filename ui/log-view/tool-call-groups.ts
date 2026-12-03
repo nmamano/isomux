@@ -2,12 +2,22 @@ import { createContext } from "react";
 import type { LogEntry, SubagentOrigin } from "../../shared/types.ts";
 import { parseIsomuxCurl, type IsomuxCurlRequest } from "./isomux-curl.ts";
 import { isomuxUiPorts } from "./IsomuxCurlSummary.tsx";
+import { isNoUpdateReply } from "../../shared/no-update.ts";
+
+// The shell tool of each engine: Claude and Codex "Bash", OpenCode "shell"
+// (and "bash" in its older builds). Each carries input.command.
+const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "Bash",
+  "bash",
+  "shell",
+]);
 
 export function isomuxRequestForToolCall(
   name: string,
   input: unknown,
 ): IsomuxCurlRequest | null {
-  if (name !== "Bash" || !input || typeof input !== "object") return null;
+  if (!SHELL_TOOL_NAMES.has(name) || !input || typeof input !== "object")
+    return null;
   const command = (input as { command?: unknown }).command;
   return typeof command === "string"
     ? parseIsomuxCurl(command, isomuxUiPorts)
@@ -181,6 +191,38 @@ export function findRawToolCallGroups(
 }
 
 /**
+ * The runs a member who does not show tool calls sees as one "N steps" line
+ * (task e7579473): every tool call, office calls included (task 17fb1a29),
+ * except one that sends a message to another agent, every tool_result
+ * without attachments, subagent steps, permission denials, background-task
+ * breadcrumbs and Codex stderr. Errors and subagent changes do not split a
+ * run; anything else does. A run may hold one entry. A result that folds
+ * into its call's card joins a run but never starts one, so a card that
+ * stays never gets an empty line under it.
+ */
+export function findHiddenToolRuns(entries: LogEntry[]): RawToolCallGroup[] {
+  return findHiddenRuns(entries, { tools: true, messages: false });
+}
+
+function isHiddenToolEntry(entry: LogEntry): boolean {
+  switch (entry.kind) {
+    case "tool_call":
+      // A message to another agent is the agent-message fold's.
+      return messageRecipient(entry) === null;
+    case "tool_result":
+      return (entry.attachments?.length ?? 0) === 0;
+    case "system":
+      return (
+        !!entry.metadata?.permissionDenied ||
+        !!entry.metadata?.taskEvent ||
+        entry.content.startsWith("[codex stderr]")
+      );
+    default:
+      return false;
+  }
+}
+
+/**
  * A subagent step that sits after a member message which came later than the
  * card that started its subagent, so by position it reads as a reply to that
  * message. `target` is the entry id a click on its pill jumps to: the
@@ -216,8 +258,7 @@ export function detachedSubagentSteps(
       if (parentAt !== undefined && parentAt < lastMemberAt) {
         const parent = entries[parentAt];
         const input = parent.metadata?.input as
-          | { run_in_background?: unknown }
-          | undefined;
+          { run_in_background?: unknown } | undefined;
         steps.set(entry.id, {
           target: groupOf.get(parent.id) ?? parent.id,
           background: input?.run_in_background === true,
@@ -230,23 +271,149 @@ export function detachedSubagentSteps(
   return steps;
 }
 
+/**
+ * Whether the chat folds tool calls (task e7579473): a tool result with
+ * images then shows the images alone. False outside ChatTranscript.
+ */
+export const HideToolCalls = createContext(false);
+
 /** The chat's detached subagent steps; empty outside ChatTranscript. */
 export const DetachedSubagentSteps = createContext<
   ReadonlyMap<string, DetachedSubagentStep>
 >(new Map());
 
-export function commandForPermissionDenial(
-  denial: { toolUseId?: string },
-  turnEntries: LogEntry[] | undefined,
-): string | null {
-  if (!denial.toolUseId || !turnEntries) return null;
-  const call = turnEntries.find(
-    (entry) =>
-      entry.kind === "tool_call" && entry.metadata?.toolId === denial.toolUseId,
+// The agent id a card sends a message to: POST /api/agents/:id/messages,
+// with or without a query (steer, deliverAt). Null for any other card.
+function messageRecipient(entry: LogEntry): string | null {
+  if (entry.kind !== "tool_call") return null;
+  const request = isomuxRequestForToolCall(
+    entry.content,
+    entry.metadata?.input,
   );
-  if (!call || call.content !== "Bash") return null;
-  const command = (call.metadata?.input as { command?: unknown } | undefined)
-    ?.command;
-  if (typeof command !== "string" || /[\r\n]/.test(command)) return null;
-  return command;
+  if (request?.method !== "POST") return null;
+  const match = /^\/api\/agents\/([^/?#]+)\/messages(?:[?#]|$)/.exec(
+    request.path,
+  );
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function isPeerMessage(entry: LogEntry): boolean {
+  return (
+    entry.kind === "user_message" &&
+    (typeof entry.metadata?.sender_agent_name === "string" ||
+      typeof entry.metadata?.sender_agent_id === "string")
+  );
+}
+
+/**
+ * A message between agents (task d5c0f33d): a user_message another agent (or
+ * the agent itself, scheduled) sent, or a tool call that sends one, schedules
+ * one or steers with one (POST /api/agents/:id/messages).
+ */
+export function isAgentMessageEntry(entry: LogEntry): boolean {
+  return isPeerMessage(entry) || messageRecipient(entry) !== null;
+}
+
+/**
+ * The runs a member sees as one folded line. `tools`: the tool-call fold
+ * (findHiddenToolRuns); `messages`: the agent-message fold. With tools false,
+ * a run holds only agent messages and the results that fold into them. A run
+ * may reach past the turn a message from another agent starts. A reply that
+ * is only the no-update keyword (task 51c187f4) folds with either fold or
+ * neither: it never shows as a card. A run is cut after its last such reply
+ * (task c9479484), so the line that says nothing is new never also holds the
+ * traffic that leads into the next reply; back-to-back quiet turns stay one.
+ */
+export function findHiddenRuns(
+  entries: LogEntry[],
+  fold: { tools: boolean; messages: boolean },
+): RawToolCallGroup[] {
+  const index = buildToolEntryIndex(entries);
+  const groups: RawToolCallGroup[] = [];
+  let run: LogEntry[] = [];
+  // Whether `run` holds a no-update reply, and the index of the first entry
+  // after its last one that is not a folded result: the run is cut there.
+  let quiet = false;
+  let cut = -1;
+  const push = (entry: LogEntry, folded: boolean) => {
+    if (isNoUpdateReply(entry)) {
+      quiet = true;
+      cut = -1;
+    } else if (!folded && quiet && cut < 0) cut = run.length;
+    run.push(entry);
+  };
+  const flush = () => {
+    const parts = cut > 0 ? [run.slice(0, cut), run.slice(cut)] : [run];
+    for (const part of parts)
+      if (part.length > 0) groups.push({ firstId: part[0].id, entries: part });
+    run = [];
+    quiet = false;
+    cut = -1;
+  };
+  for (const entry of entries) {
+    if (isFoldedToolResult(entry, entries, index)) {
+      if (run.length > 0) push(entry, true);
+    } else if (
+      isNoUpdateReply(entry) ||
+      (fold.messages && isAgentMessageEntry(entry)) ||
+      (fold.tools && isHiddenToolEntry(entry))
+    ) {
+      push(entry, false);
+    } else {
+      flush();
+    }
+  }
+  flush();
+  return groups;
+}
+
+/**
+ * What a folded line counts: agent messages (messages in, and top-level
+ * cards that send one) and top-level steps. A run with no message counts at
+ * least one step, unless it holds a no-update reply.
+ */
+export function hiddenRunCounts(run: LogEntry[]): {
+  messages: number;
+  steps: number;
+  // Present when the run holds a reply that is only the no-update keyword.
+  quiet?: true;
+} {
+  let messages = 0;
+  let calls = 0;
+  let quiet = false;
+  for (const entry of run) {
+    if (isNoUpdateReply(entry)) quiet = true;
+    else if (isPeerMessage(entry)) messages++;
+    else if (entry.kind === "tool_call" && !entry.metadata?.subagent) {
+      if (messageRecipient(entry) !== null) messages++;
+      else calls++;
+    }
+  }
+  if (quiet) return { messages, steps: calls, quiet: true };
+  return { messages, steps: messages > 0 ? calls : Math.max(1, calls) };
+}
+
+/**
+ * The agents a run's messages came from or went to, in order of first
+ * appearance, deduplicated, at most 3. The line draws their avatars.
+ */
+export function hiddenRunPeers(run: LogEntry[]): string[] {
+  const peers: string[] = [];
+  for (const entry of run) {
+    const sender = entry.metadata?.sender_agent_id;
+    const id =
+      entry.kind === "user_message"
+        ? typeof sender === "string" && isPeerMessage(entry)
+          ? sender
+          : null
+        : messageRecipient(entry);
+    if (id && !peers.includes(id)) peers.push(id);
+    if (peers.length === 3) break;
+  }
+  return peers;
 }

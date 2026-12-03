@@ -1,8 +1,7 @@
-// The asks.reply, asks.dismiss and asks.fileTask handlers against a delivery
-// the test holds open. The office's own delivery reaches its acceptance
-// decision without a step a test can hold, so the double-send guard and the
-// filed task's rollback are proven here, where the second request can land
-// while the first is still in flight.
+// The asks.reply and asks.dismiss handlers against a delivery the test holds
+// open. The office's own delivery reaches its acceptance decision without a
+// step a test can hold, so the double-send guard is proven here, where the
+// second request can land while the first is still in flight.
 
 import { describe, expect, it } from "bun:test";
 
@@ -23,7 +22,6 @@ import {
   ASK_SIMPLIFY_TEXT,
   ASK_SIMPLIFY_UNDO_TEXT,
   type AskEntry,
-  type TaskItem,
 } from "../../../shared/types.ts";
 
 const member: Identity = {
@@ -46,15 +44,10 @@ function rig(over: Partial<AsksDeps> = {}) {
     reject: (err: Error) => void;
   }> = [];
   const delivered: string[] = [];
-  // The task id each delivery named, and the board as the handler left it.
-  const deliveredTaskIds: Array<string | undefined> = [];
   // Each delivery's dismiss and simplify flags.
   const deliveredFlags: Array<{ dismissed: boolean; simplify: boolean }> = [];
   // Each delivery's simplify-withdrawn flag.
   const deliveredUndone: boolean[] = [];
-  const board = new Map<string, TaskItem>();
-  const filed: string[] = [];
-  const deleted: string[] = [];
   const deps: AsksDeps = {
     store,
     history: {
@@ -86,19 +79,22 @@ function rig(over: Partial<AsksDeps> = {}) {
       check: () => {
         throw new Error("unused");
       },
+      isStepDone: () => {
+        throw new Error("unused");
+      },
     },
     affordances: {
       checkCommand: () => ({ ok: true }) as never,
-      probeEditFile: () => null,
-      probeReadFile: () => null,
-      copyReadFile: () => null,
+      probeEditFile: async () => null,
+      probeReadFile: async () => null,
+      copyReadFile: async () => null,
+      serveInPlace: async () => null,
     },
     filePath: () => null,
     contentTypeFor: () => "application/octet-stream",
     untrustedFileHeaders: () => ({}),
     deliver: (_identity, _entry, text, opts) => {
       delivered.push(text);
-      deliveredTaskIds.push(opts.taskId);
       deliveredFlags.push({
         dismissed: opts.dismissed,
         simplify: opts.simplify === true,
@@ -106,28 +102,6 @@ function rig(over: Partial<AsksDeps> = {}) {
       deliveredUndone.push(opts.simplifyUndone === true);
       return new Promise((resolve, reject) => held.push({ resolve, reject }));
     },
-    agentName: () => "Asker",
-    createTask: (input) => {
-      const task: TaskItem = {
-        id: `task${filed.length + 1}`,
-        title: input.title,
-        description: input.description,
-        status: "open",
-        createdBy: input.createdBy,
-        username: input.username,
-        roomId: input.roomId,
-        createdAt: 1,
-        version: "v",
-      };
-      filed.push(task.id);
-      board.set(task.id, task);
-      return task;
-    },
-    deleteTask: (id) => {
-      deleted.push(id);
-      return board.delete(id);
-    },
-    attributionFor: () => ({ createdBy: "pat", username: "pat" }),
     ...over,
   };
   const handlers = askHandlers(deps);
@@ -158,12 +132,8 @@ function rig(over: Partial<AsksDeps> = {}) {
     ctx,
     held,
     delivered,
-    deliveredTaskIds,
     deliveredFlags,
     deliveredUndone,
-    board,
-    filed,
-    deleted,
     outcome,
   };
 }
@@ -178,11 +148,16 @@ describe("an answer in flight", () => {
     expect(store.get(entry.id)).not.toBeNull();
     const again = outcome(handlers["asks.reply"](ctx("Dwight")));
     const dismissed = outcome(handlers["asks.dismiss"](ctx()));
+    // Task 1466ea8b: a postpone and a rewrite share the guard.
+    const postponed = outcome(handlers["asks.postpone"](ctx()));
+    const rewritten = outcome(handlers["asks.rewrite"](ctx("More context")));
     // Checked before awaiting them: a second delivery would wait forever on
     // the held promise.
     expect(delivered).toHaveLength(1);
     expect(await again).toBe("409 ask_busy");
     expect(await dismissed).toBe("409 ask_busy");
+    expect(await postponed).toBe("409 ask_busy");
+    expect(await rewritten).toBe("409 ask_busy");
 
     held[0].resolve({ ok: true });
     expect(await first).toBe("noContent");
@@ -260,14 +235,12 @@ describe("a simplify request (task 30915188)", () => {
       outcome(handlers["asks.simplify"](ctx())),
       outcome(handlers["asks.reply"](ctx("Dwight"))),
       outcome(handlers["asks.dismiss"](ctx())),
-      outcome(handlers["asks.fileTask"](ctx())),
     ];
     await Promise.resolve();
     // Checked before awaiting them: a second delivery would wait forever on
     // the held promise.
     expect(delivered).toHaveLength(1);
     expect(await Promise.all(busy)).toEqual([
-      "409 ask_busy",
       "409 ask_busy",
       "409 ask_busy",
       "409 ask_busy",
@@ -488,117 +461,6 @@ describe("a simplify request withdrawn (task fc2021b7)", () => {
   });
 });
 
-describe("an ask filed as a task", () => {
-  it("files one task in the agent's room, names it to the agent, and closes the ask", async () => {
-    const { store, entry, handlers, ctx, held, deliveredTaskIds, board } =
-      rig();
-    const pending = handlers["asks.fileTask"](ctx());
-    await Promise.resolve();
-    // The task is on the board before the agent hears of it, and the
-    // delivery names that task.
-    expect([...board.keys()]).toEqual(["task1"]);
-    expect(deliveredTaskIds).toEqual(["task1"]);
-    expect(board.get("task1")).toMatchObject({
-      roomId: "r1",
-      createdBy: "pat",
-      username: "pat",
-    });
-    expect(board.get("task1")!.priority).toBeUndefined();
-    held[0].resolve({ ok: true });
-    const r = await pending;
-    expect(r.kind === "json" ? [r.status, (r.body as TaskItem).id] : r).toEqual(
-      [201, "task1"],
-    );
-    expect(store.get(entry.id)).toBeNull();
-    expect([...board.keys()]).toEqual(["task1"]);
-  });
-
-  it("takes the task back when the agent refuses the message, and the ask stays open for a retry", async () => {
-    const {
-      store,
-      entry,
-      handlers,
-      ctx,
-      held,
-      board,
-      filed,
-      deleted,
-      outcome,
-    } = rig();
-    const first = outcome(handlers["asks.fileTask"](ctx()));
-    await Promise.resolve();
-    held[0].resolve({
-      ok: false,
-      status: 429,
-      code: "usage_cap",
-      message: "capped",
-    });
-    expect(await first).toBe("429 usage_cap");
-    expect(deleted).toEqual(["task1"]);
-    expect(board.size).toBe(0);
-    expect(store.get(entry.id)).not.toBeNull();
-
-    // The retry files one task and keeps it.
-    const retry = outcome(handlers["asks.fileTask"](ctx()));
-    await Promise.resolve();
-    held[1].resolve({ ok: true });
-    expect(await retry).toBe("json 201");
-    expect(filed).toEqual(["task1", "task2"]);
-    expect([...board.keys()]).toEqual(["task2"]);
-    expect(store.get(entry.id)).toBeNull();
-  });
-
-  it("takes the task back when the delivery throws, and the ask stays open", async () => {
-    const { store, entry, handlers, ctx, held, board, deleted } = rig();
-    const pending = Promise.resolve(handlers["asks.fileTask"](ctx())).then(
-      () => "resolved",
-      (err: Error) => `rejected ${err.message}`,
-    );
-    await Promise.resolve();
-    expect(board.size).toBe(1);
-    held[0].reject(new Error("send blew up"));
-    expect(await pending).toBe("rejected send blew up");
-    expect(deleted).toEqual(["task1"]);
-    expect(board.size).toBe(0);
-    expect(store.get(entry.id)).not.toBeNull();
-  });
-
-  it("is refused while a reply is in flight, and refuses a reply or dismiss while it is, filing nothing twice", async () => {
-    const { handlers, ctx, held, delivered, filed, outcome } = rig();
-    // A reply in flight: filing it now would answer it twice.
-    const reply = outcome(handlers["asks.reply"](ctx("Dwight")));
-    await Promise.resolve();
-    expect(await outcome(handlers["asks.fileTask"](ctx()))).toBe(
-      "409 ask_busy",
-    );
-    expect(filed).toEqual([]);
-    held[0].resolve({ ok: false, status: 429, code: "usage_cap", message: "" });
-    expect(await reply).toBe("429 usage_cap");
-
-    // A file-task in flight: the other answers wait for it.
-    const file = outcome(handlers["asks.fileTask"](ctx()));
-    await Promise.resolve();
-    expect(filed).toEqual(["task1"]);
-    const again = [
-      outcome(handlers["asks.reply"](ctx("Jim"))),
-      outcome(handlers["asks.dismiss"](ctx())),
-      outcome(handlers["asks.fileTask"](ctx())),
-    ];
-    await Promise.resolve();
-    // Checked before awaiting them: a second delivery would wait forever on
-    // the held promise.
-    expect(delivered).toHaveLength(2);
-    expect(filed).toEqual(["task1"]);
-    expect(await Promise.all(again)).toEqual([
-      "409 ask_busy",
-      "409 ask_busy",
-      "409 ask_busy",
-    ]);
-    held[1].resolve({ ok: true });
-    expect(await file).toBe("json 201");
-  });
-});
-
 // Step asks (task c71cb60f): the create hands the step to the step check
 // and stores the step and the link it gives; the agent sends no link with
 // a step, and neither changes after the create. The check itself is
@@ -620,6 +482,7 @@ describe("a step ask", () => {
           inputs.push(input);
           return answer;
         },
+        isStepDone: async () => false,
       },
     });
     const create = (body: Record<string, unknown>) =>
@@ -998,17 +861,18 @@ describe("a WhatsApp reply draft", () => {
     expect(t.calls).toHaveLength(1);
   });
 
-  it("filing it as a task, a simplify request and its withdrawal are 409 messaging_draft: nothing filed, sent or told", async () => {
+  it("a simplify or rewrite request, its withdrawal and a postpone are 409 messaging_draft: nothing sent or told", async () => {
     const t = draftRig();
     for (const opId of [
-      "asks.fileTask",
       "asks.simplify",
+      "asks.rewrite",
+      "asks.postpone",
       "asks.simplifyUndo",
     ] as const)
       expect(
         `${opId} ${await quick(t.outcome(t.handlers[opId](as(member, t, t.draft.id))))}`,
       ).toBe(`${opId} 409 messaging_draft`);
-    expect([t.filed, t.delivered, t.calls]).toEqual([[], [], []]);
+    expect([t.delivered, t.calls]).toEqual([[], []]);
     expect(t.store.get(t.draft.id)).not.toBeNull();
   });
 
@@ -1085,7 +949,7 @@ describe("an action step run from the card", () => {
       rooms: ["r1"],
     },
   };
-  function runRig() {
+  function runRig(over: Partial<AsksDeps> = {}) {
     const dispatched: Array<{
       identity: Identity;
       route: unknown;
@@ -1106,6 +970,7 @@ describe("an action step run from the card", () => {
           );
         },
       },
+      ...over,
     });
     const open = (step?: AskEntry["step"], memberUserId = "u1") => {
       const made = t.store.create({
@@ -1195,6 +1060,79 @@ describe("an action step run from the card", () => {
     const plain = t.open();
     expect(await t.outcome(t.run(plain))).toBe("409 not_runnable");
     expect(t.dispatched).toEqual([]);
+  });
+
+  // Task 9e392b0a: the agent's edit of the step never lands under a run in
+  // flight, so a run never mixes the old step with the new one. The check
+  // sits after the edit's last await: a run that starts while the new step
+  // is being checked is caught too.
+  describe("the agent's edit of the step while a run is in flight", () => {
+    const agentIdentity: Identity = {
+      scope: "agent",
+      userId: "u1",
+      agentId: "a1",
+      role: "member",
+      capabilities: AGENT_CAPABILITIES,
+    };
+    const OFFICE = { ...ACTION, access: "office" as const };
+    function editRig(check: AsksDeps["steps"]["check"]) {
+      const t = runRig({ steps: { check, isStepDone: async () => false } });
+      const edit = (askId: string, step: unknown) =>
+        t.handlers["agents.editAsk"]({
+          identity: agentIdentity,
+          params: { id: "a1", askId },
+          body: { step },
+          rawBody: "",
+          query: new URLSearchParams(),
+          req: new Request("http://localhost/"),
+        });
+      return { ...t, edit };
+    }
+    const checked: AsksDeps["steps"]["check"] = async (input) => ({
+      ok: true,
+      step: input.step as NonNullable<AskEntry["step"]>,
+      link: undefined,
+    });
+
+    it("an edit sent while the run is in flight: 409 action_in_flight, the step kept; once the run settled the edit lands", async () => {
+      const t = editRig(checked);
+      const askId = t.open(ACTION);
+      const run = t.run(askId);
+      await Promise.resolve();
+      expect(t.dispatched).toHaveLength(1);
+      expect(await t.outcome(t.edit(askId, OFFICE))).toBe(
+        "409 action_in_flight",
+      );
+      expect(t.store.get(askId)?.step).toEqual(ACTION);
+      t.held[0].resolve({ status: 200, body: {} });
+      await run;
+      expect(await t.outcome(t.edit(askId, OFFICE))).toBe("json 200");
+      expect(t.store.get(askId)?.step).toEqual(OFFICE);
+    });
+
+    it("a run that starts while the new step is being checked: the edit answers 409 action_in_flight and the step is kept", async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let checks = 0;
+      const t = editRig(async (input) => {
+        checks += 1;
+        await gate;
+        return checked(input);
+      });
+      const askId = t.open(ACTION);
+      const edit = t.outcome(t.edit(askId, OFFICE));
+      // The edit is in its check before the run starts.
+      for (let i = 0; i < 20 && checks === 0; i++) await Promise.resolve();
+      expect(checks).toBe(1);
+      const run = t.run(askId);
+      await Promise.resolve();
+      expect(t.dispatched).toHaveLength(1);
+      release();
+      expect(await edit).toBe("409 action_in_flight");
+      expect(t.store.get(askId)?.step).toEqual(ACTION);
+      t.held[0].resolve({ status: 200, body: {} });
+      await run;
+    });
   });
 });
 
@@ -1492,5 +1430,157 @@ describe("a command run from the card (task c3b91695)", () => {
     expect(t.runOf(askId, "bun test")).toBeUndefined();
     expect(t.delivered).toEqual([]);
     expect(t.store.get(askId)).not.toBeNull();
+  });
+});
+
+// "... and automate" (task 33891b5b): only an ask the agent could decide
+// alone next time takes it. Everywhere else every answer route refuses
+// `automate` before anything happens: nothing sent to a contact or the
+// agent, the ask still open. Without `automate` the same
+// answers keep working as before (the dismiss of an ask with no agent).
+describe("an answer with automate on an ask that cannot be automated", () => {
+  const DRAFT = { app: "whatsapp", routeId: "r1", text: "see you at 5" };
+  const settle = () => new Promise((r) => setImmediate(r));
+  const quick = (p: Promise<string>) =>
+    Promise.race([p, settle().then(() => "still pending")]);
+  const ROUTES = [
+    ["asks.reply", { text: "Yes" }],
+    ["asks.dismiss", {}],
+    ["asks.postpone", {}],
+    ["asks.rewrite", {}],
+  ] as const;
+
+  function automateRig() {
+    const contactSends: string[] = [];
+    const t = rig({
+      messaging: {
+        answer: async (entry) => {
+          contactSends.push(entry.id);
+          return { kind: "deliver", text: "SENT", outcome: "replied" };
+        },
+      },
+    });
+    const make = (fields: Record<string, unknown>) => {
+      const made = t.store.create({
+        agentId: "a1",
+        memberUserId: "u1",
+        prompt: "Which one?",
+        ...fields,
+      } as Parameters<typeof t.store.create>[0]);
+      if (!made.ok) throw new Error(made.code);
+      return made.entry;
+    };
+    const asks = {
+      app: make({ app: { name: "one", createdAt: 1 } }),
+      draft: make({ options: ["Send", "Don't send"], messaging: DRAFT }),
+      step: make({ step: { kind: "browser-pairing" } }),
+      noAgent: make({
+        agentId: "",
+        office: { feature: "whatsapp", name: "WhatsApp" },
+        page: { recipients: ["u1"] },
+      }),
+    };
+    const send = (opId: string, askId: string, body: Record<string, unknown>) =>
+      quick(
+        t.outcome(
+          t.handlers[opId]({
+            ...t.ctx(),
+            params: { askId },
+            body,
+          }),
+        ),
+      );
+    return { ...t, asks, contactSends, send };
+  }
+
+  it("every answer route is 409 automate_not_offered on an app's ask, a messaging draft, a step ask and an ask with no agent, words or blank; nothing sent or closed", async () => {
+    const t = automateRig();
+    for (const [kind, entry] of Object.entries(t.asks))
+      for (const [opId, body] of ROUTES)
+        for (const automate of ["Always pick the same", ""])
+          expect(
+            `${kind} ${opId} ${await t.send(opId, entry.id, { ...body, automate })}`,
+          ).toBe(`${kind} ${opId} 409 automate_not_offered`);
+    expect([t.delivered, t.contactSends]).toEqual([[], []]);
+    for (const entry of Object.values(t.asks))
+      expect(t.store.get(entry.id)?.simplifyRequestedAt).toBeUndefined();
+    expect(
+      Object.values(t.asks).filter((e) => t.store.get(e.id) === null),
+    ).toHaveLength(0);
+  });
+
+  it("a draft the caller may not answer stays 404 with automate: no 409 tells an owner, a token or an agent that it exists", async () => {
+    const t = automateRig();
+    const others: Identity[] = [
+      { ...member, userId: "u-owner", role: "owner" },
+      {
+        scope: "api",
+        userId: "u1",
+        role: "member",
+        apiTokenId: "tok1",
+        apiTokenName: "laptop",
+        capabilities: API_CAPABILITIES,
+      },
+      {
+        scope: "agent",
+        userId: "u1",
+        agentId: "a1",
+        role: "member",
+        capabilities: AGENT_CAPABILITIES,
+      },
+    ];
+    for (const identity of others)
+      for (const [opId, body] of ROUTES) {
+        const r = await quick(
+          t.outcome(
+            t.handlers[opId]({
+              ...t.ctx(),
+              identity,
+              params: { askId: t.asks.draft.id },
+              body: { ...body, automate: "x" },
+            }),
+          ),
+        );
+        expect(`${identity.scope} ${opId} ${r}`).toBe(
+          `${identity.scope} ${opId} 404 not_found`,
+        );
+      }
+    expect([t.delivered, t.contactSends]).toEqual([[], []]);
+  });
+
+  it("without automate, the ask with no agent still closes on a dismiss (the refusal is automate's, not the ask's)", async () => {
+    const t = automateRig();
+    expect(await t.send("asks.dismiss", t.asks.noAgent.id, {})).toBe(
+      "noContent",
+    );
+    expect(t.store.get(t.asks.noAgent.id)).toBeNull();
+  });
+
+  it("automateOffered: an agent's plain ask only; not an app's ask, a draft, an ask with no agent, a step, a secret or a sudo request", async () => {
+    const { automateOffered } = await import("../../../shared/types.ts");
+    const plain = { agentId: "a1" };
+    expect(
+      [
+        plain,
+        { ...plain, app: { name: "one", createdAt: 1 } },
+        { ...plain, messaging: DRAFT },
+        { agentId: "" },
+        { ...plain, step: { kind: "browser-pairing" as const } },
+        {
+          ...plain,
+          secret: {
+            requestId: "r1",
+            name: "GH_TOKEN",
+            hosts: ["api.github.com"],
+            form: { kind: "authorization" as const },
+            reason: "PR",
+          },
+        },
+        {
+          ...plain,
+          sudo: { requestId: "r2", command: "apt update", cwd: "/w" },
+        },
+      ].map((e) => automateOffered(e as Parameters<typeof automateOffered>[0])),
+    ).toEqual([true, false, false, false, false, false, false]);
   });
 });

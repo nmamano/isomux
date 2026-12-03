@@ -168,8 +168,7 @@ function deploymentOrigin(): string | null {
  * builds its Location from configuration and not from the request URL, which
  * behind a proxy is the container's own origin. */
 export type OriginVerdict =
-  | { ok: true; origin: string }
-  | { ok: false; reason: string };
+  { ok: true; origin: string } | { ok: false; reason: string };
 
 /**
  * Refuse a POST that did not come from this deployment's own page.
@@ -226,9 +225,7 @@ export type SignupResult =
   | { ok: false; code?: string; reason: string };
 
 export type SignupPageState =
-  | { kind: "new" }
-  | { kind: "continue"; officeName: string }
-  | { kind: "paid" };
+  { kind: "new" } | { kind: "continue"; officeName: string } | { kind: "paid" };
 
 export async function signupPageState(
   accountId: string,
@@ -1062,8 +1059,7 @@ export async function requestRestart(
 // Stripe" until the projection catches up.
 
 export type CancelResult =
-  | { ok: true }
-  | { ok: false; code?: string; reason: string };
+  { ok: true } | { ok: false; code?: string; reason: string };
 
 async function billingVerb(
   language: SupportedLanguageCode,
@@ -1162,6 +1158,13 @@ export async function acknowledgeOpsInstance(
   return withStore((store) =>
     acknowledgeInstance(store, accountId, instanceId),
   );
+}
+
+/** Whether the account holds the operator flag. Only the top bar's link to
+ * /ops uses it; every ops verb checks the flag again on its own. */
+export async function accountIsOperator(accountId: string): Promise<boolean> {
+  const { isOperator } = await import("../../operator");
+  return withStore((store) => isOperator(store, accountId));
 }
 
 // ------------------------------------------------------ critical issues
@@ -1581,6 +1584,48 @@ export async function recordSeatsFor(
   const authSecret = enterpriseAuthSecret();
   const { recordSeats } = await import("../../enterprise");
   return withStore((store) => recordSeats(store, authSecret, secret, body));
+}
+
+// ------------------------------------------------------------ mail relay
+//
+// Hosted Isomux's mail relay (task 3be8a01f part 6). The sender is a Resend
+// call with its own key and From (MAIL_RELAY_RESEND_KEY, MAIL_RELAY_FROM), so
+// a relay sender that gets burned never touches cloud sign-in's domain.
+
+export type RelayMailOutcome =
+  | import("../../mail-relay").RelayResult
+  | { ok: false; reason: "not_configured" };
+
+let relaySenderForTest: import("../../mail-relay").RelaySender | null = null;
+
+/** Replace the Resend call in tests; null restores it. With a test sender
+ * the relay counts as configured. */
+export function setMailRelaySenderForTest(
+  sender: import("../../mail-relay").RelaySender | null,
+): void {
+  relaySenderForTest = sender;
+}
+
+/** One relay call with the bearer `key`. not_configured when this
+ * deployment has no relay Resend key or From (and no test sender). */
+export async function relayMailFor(
+  key: string,
+  body: unknown,
+): Promise<RelayMailOutcome> {
+  const { resendRelaySender } = await import("./relay-mail.server");
+  const send = relaySenderForTest ?? resendRelaySender();
+  if (!send) return { ok: false, reason: "not_configured" };
+  const { relayMail } = await import("../../mail-relay");
+  return withStore((store) => relayMail(store, key, body, send));
+}
+
+/** The office page's "Make a key". */
+export async function makeMailRelayKeyFor(
+  accountId: string,
+  instanceId: string,
+): Promise<import("../../mail-relay").MakeKeyResult> {
+  const { makeMailRelayKey } = await import("../../mail-relay");
+  return withStore((store) => makeMailRelayKey(store, accountId, instanceId));
 }
 
 export async function renameOfficeFor(

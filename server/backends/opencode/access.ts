@@ -4,7 +4,7 @@
 // own profile. It runs as one of four Isomux agents whose rules deny every
 // tool and allow the stop's tools by exact name; the session gets the same
 // list at create and at every agent switch. The safety plugin refuses any
-// tool call not in the session's exact list. Measured on OpenCode 2.2.5; a
+// tool call not in the session's exact list. Measured on OpenCode 2.2.7; a
 // new version runs these stops only after a new probe
 // (server/backends/opencode-access.live.test.ts).
 
@@ -13,7 +13,11 @@ import {
   belowStandard,
   type AgentAccess,
 } from "../../../shared/agent-access.ts";
-import { OPENCODE_EMPTY_CWD_ROOT } from "../empty-folder.ts";
+import {
+  OPENCODE_EMPTY_CWD_ROOT,
+  openCodeEmptyCwdRoot,
+} from "../empty-folder.ts";
+import { hostForEnv } from "../../member-hosts.ts";
 import { makeEmptyFolder } from "../empty-folder-host.ts";
 import { OPENCODE_CLI_VERSION } from "./runtime.ts";
 export {
@@ -28,7 +32,7 @@ export {
 import { OPENCODE_OFFICE_MCP_SERVER } from "./stop-rules.ts";
 
 // The OpenCode version the probe ran on. OPENCODE_CLI_VERSION must equal it.
-export const OPENCODE_BELOW_STANDARD_PROVEN_VERSION = "2.2.5";
+export const OPENCODE_BELOW_STANDARD_PROVEN_VERSION = "2.2.7";
 
 // The variables the limited server starts with on top of the member's
 // launch env. 2.1.4 reads them once, at boot: per server, never per folder.
@@ -94,8 +98,28 @@ export function openCodeLaunchEnvFor(
 // The empty folder of an agent at chat or office,
 // OPENCODE_EMPTY_CWD_ROOT/<agentId>, made by the server in agent space.
 // Throws when it holds anything.
-export function openCodeEmptyCwd(agentId: string): Promise<string> {
-  return makeEmptyFolder(join(OPENCODE_EMPTY_CWD_ROOT, agentId));
+// An isolated member's env: in their agent space, made by their runner.
+export function openCodeEmptyCwd(
+  agentId: string,
+  env?: object,
+): Promise<string> {
+  const host = hostForEnv(env);
+  return makeEmptyFolder(
+    join(openCodeEmptyCwdRoot(host.agentRoot()), agentId),
+    host,
+  );
+}
+
+// The one-shot folders of an agent space (OPENCODE_ONE_SHOT_DIR and
+// OPENCODE_LIMITED_ONE_SHOT_DIR in the office's).
+export function openCodeOneShotDirs(agentRoot: string): {
+  plain: string;
+  limited: string;
+} {
+  return {
+    plain: join(agentRoot, "opencode", "one-shot"),
+    limited: join(openCodeEmptyCwdRoot(agentRoot), "one-shot"),
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

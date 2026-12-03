@@ -15,6 +15,7 @@ import {
   readTranscriptHeadSync,
   readTranscriptSync,
   resolveTranscript,
+  preSessionLogPath,
   sessionIdOfTranscript,
   type TranscriptFile,
 } from "./transcript-files.ts";
@@ -27,6 +28,7 @@ import {
   existsSync,
   readdirSync,
   renameSync,
+  rmSync,
 } from "fs";
 import { createHash } from "crypto";
 import type {
@@ -188,6 +190,54 @@ export function appendLogOrThrow(
       console.error("Failed to write log:", err);
     }
   }
+}
+
+// The pre-session file (transcript-files.ts preSessionLogPath): the
+// non-ephemeral chat lines of an agent that has no session id yet.
+export function appendPreSessionLog(agentId: string, entry: LogEntry): void {
+  if (entry.ephemeral) return;
+  const agentDir = join(LOGS_DIR, agentId);
+  mkdirSync(agentDir, { recursive: true });
+  appendFileSync(
+    preSessionLogPath(agentDir),
+    JSON.stringify(prepareLogEntry(entry)) + "\n",
+  );
+}
+
+// Its entries, oldest first; [] when there is no file. A torn line is skipped.
+export function loadPreSessionLog(agentId: string): LogEntry[] {
+  let content: string;
+  try {
+    content = readFileSync(preSessionLogPath(join(LOGS_DIR, agentId)), "utf8");
+  } catch {
+    return [];
+  }
+  const out: LogEntry[] = [];
+  for (const line of content.split("\n")) {
+    if (!line) continue;
+    try {
+      const entry = JSON.parse(line) as LogEntry;
+      if (typeof entry?.id === "string") out.push(entry);
+    } catch {
+      // A torn line (a crash mid-append) costs only that line.
+    }
+  }
+  return out;
+}
+
+// Replaces the file with `entries` (ephemeral ones left out); an empty list
+// deletes it.
+export function writePreSessionLog(agentId: string, entries: LogEntry[]): void {
+  const path = preSessionLogPath(join(LOGS_DIR, agentId));
+  const kept = entries.filter((e) => !e.ephemeral);
+  if (kept.length === 0) {
+    rmSync(path, { force: true });
+    return;
+  }
+  atomicWriteFileSync(
+    path,
+    kept.map((e) => JSON.stringify(prepareLogEntry(e)) + "\n").join(""),
+  );
 }
 
 export function loadLog(agentId: string, sessionId: string): LogEntry[] {
@@ -548,17 +598,21 @@ export function ensureSessionClaudeConfigDir(
 }
 
 // A conversation moved to another account folder
-// (server/session-account-move.ts): its pin follows it.
+// (server/session-account-move.ts) or to a member's agent space
+// (server/member-move.ts): its pin follows it. Null removes the pin (the
+// undo of a move that found no pin).
 export function setSessionClaudeConfigDir(
   agentId: string,
   sessionId: string,
-  root: string,
+  root: string | null,
 ): void {
   const map = loadSessionsMap(agentId);
-  map[sessionId] = {
+  const entry = {
     ...(map[sessionId] ?? { topic: null, lastModified: Date.now() }),
-    claudeConfigDir: root,
   };
+  if (root === null) delete entry.claudeConfigDir;
+  else entry.claudeConfigDir = root;
+  map[sessionId] = entry;
   saveSessionsMap(agentId, map);
 }
 
@@ -932,9 +986,6 @@ export interface PersistedAgent {
   // Its token trigger. Written only off the default; absent reads as
   // AUTO_HANDOFF_DEFAULT_TOKENS.
   autoHandoffTokens?: number;
-  // Resume-after-usage-limit switch. Written only when off; absent reads as
-  // true.
-  limitResume?: boolean;
   // The pending resume after a usage limit, epoch ms (server/limit-resume.ts).
   // Absent when none is pending.
   limitResumeAt?: number;
@@ -1371,6 +1422,17 @@ export function saveClaudeIsomuxLabel(enabled: boolean): void {
   saveOfficeConfigField("claudeIsomuxLabel", enabled);
 }
 
+// The owner's switch for the resume after a usage limit
+// (server/limit-resume.ts), beside the settings in office-config.json. An
+// absent switch reads as on.
+export function loadLimitResume(): boolean {
+  return readOfficeConfigRaw().limitResume !== false;
+}
+
+export function saveLimitResume(enabled: boolean): void {
+  saveOfficeConfigField("limitResume", enabled);
+}
+
 // Set once the boot backfill of AgentInfo.officeFreeModel ran (task
 // c00b3973), so it never runs again.
 export function loadFreeModelMarkBackfillDone(): boolean {
@@ -1490,6 +1552,42 @@ export interface ServerConfig {
   // office (server/proxy-trust.ts).
   trustedProxy: TrustedProxy;
 }
+
+// The keys of office-config.json that belong to the machine, not to the
+// office: an office move (server/office-move-swap.ts) keeps the new
+// machine's value of each and takes every other key from the old office. A
+// new key goes in one of the two lists.
+export const OFFICE_CONFIG_BOX_KEYS: readonly string[] = [
+  "publicOrigin",
+  "externalAccess",
+  "networkBind",
+  "trustedProxy",
+  // A path on this machine.
+  "backupDir",
+  // A path on this machine (a boot-migration marker of old installs).
+  "envFile",
+  // Depends on what this machine's kernel allows.
+  "processIsolation",
+];
+
+/** The keys that move with the office. */
+export const OFFICE_CONFIG_OFFICE_KEYS: readonly string[] = [
+  "prompt",
+  "name",
+  "experimental",
+  "memberUsageCap",
+  "memberUsageShare",
+  "providerFallback",
+  "recordTerminals",
+  "claudeIsomuxLabel",
+  "limitResume",
+  "freeModelMarkBackfillDone",
+  "backupIntervalHours",
+  "backupRetention",
+  "logsCompressAfterDays",
+  "logsDeleteAfterDays",
+  "cronjobsPrompt",
+];
 
 // Re-read the raw JSON object so save paths can do a read-modify-write that
 // preserves unrelated sibling keys (e.g. `publicOrigin` when the UI saves
@@ -1812,8 +1910,7 @@ export function loadMessageQueuesRaw(): Record<string, unknown> {
 // unreadable or malformed one is `ok: false` and the caller has to decide -
 // the pruner treats it as fail-closed.
 export type MessageQueuesPeek =
-  | { ok: true; records: Record<string, unknown> }
-  | { ok: false };
+  { ok: true; records: Record<string, unknown> } | { ok: false };
 
 export function peekMessageQueuesRaw(): MessageQueuesPeek {
   if (!existsSync(MESSAGE_QUEUES_FILE)) return { ok: true, records: {} };

@@ -36,8 +36,7 @@ export type CeilingManager = Pick<
 // hidden resource and a missing one return the very same FORBIDDEN value, so the
 // guard cannot reveal which.
 export type AuthzOutcome =
-  | { ok: true }
-  | { ok: false; status: 401 | 403 | 404; code: string };
+  { ok: true } | { ok: false; status: 401 | 403 | 404; code: string };
 
 export const ALLOW: AuthzOutcome = Object.freeze({ ok: true });
 
@@ -145,6 +144,14 @@ export interface GuardDeps {
   // for any id that is not a run stream; a run whose job is gone is office
   // owners' only.
   cronRunVisibleTo(identity: Identity, streamId: string): boolean;
+  // Whether member `userId` has their own OS user (ready, moving or not
+  // ready) and is not an owner: the member reach rule
+  // (server/identity/member-reach.ts) applies. Absent (test fakes): no
+  // member has one.
+  memberIsolated?(userId: string): boolean;
+  // Whether `a` and `b` run as one OS user (task 12c796b2): an agent of
+  // either is the other's to use. Absent (test fakes): never.
+  sameMemberOsUser?(a: string, b: string): boolean;
 }
 
 // What a guard sees. `params`/`body` are extracted by the route layer; contract
@@ -523,6 +530,18 @@ export const integrationOfficeReader: Guard = ({ identity }) =>
 // the agent sets, only PRIVILEGED holds office:settings. Separate from
 // officeOwner, which stays USER-only for the other owner routes.
 export const officeSettingsOwner: Guard = ({ identity, deps }) =>
+  hasOfficeOwnerReach(identity, deps) ? ALLOW : FORBIDDEN;
+
+// Any member's sidebar Pinned list (users.readPinned, users.setPinned; task
+// 35596be5): an office owner's reach, so an owner, their privileged agent or
+// their API token. No target lookup: the handler answers an unknown member
+// with 404. A member edits their own list through view.setPinned.
+export const memberPinsOwner: Guard = ({ identity, deps }) =>
+  hasOfficeOwnerReach(identity, deps) ? ALLOW : FORBIDDEN;
+
+// A member's own OS user, as the owner's Members page reads it: an office
+// owner's reach (users.osUser.get).
+export const memberOsUserOwner: Guard = ({ identity, deps }) =>
   hasOfficeOwnerReach(identity, deps) ? ALLOW : FORBIDDEN;
 
 // USER edit/delete: self OR office owner. Both branches are USER-gated (each of

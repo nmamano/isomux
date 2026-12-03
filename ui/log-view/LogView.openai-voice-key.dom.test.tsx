@@ -5,6 +5,7 @@
 // LogView.openai-voice.dom.test.tsx to keep each file under the DOM time cap.
 import { expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { dataChips } from "../test-support/data-values.ts";
 
 setUpDomTestFile();
 
@@ -117,9 +118,17 @@ it("a key saved as a secret is reported at the press with its name", async () =>
     expect({
       keySource,
       named: alert.textContent.includes("OPENAI_API_KEY"),
+      // The name is Data (AGENTS.md "UI rules", task ea76bd44).
+      data: dataChips(alert),
       link: variablesLink(alert) !== null,
       recording: FakeRecorder.instances.some((r) => r.state === "recording"),
-    }).toEqual({ keySource, named: true, link: true, recording: false });
+    }).toEqual({
+      keySource,
+      named: true,
+      data: ["OPENAI_API_KEY"],
+      link: true,
+      recording: false,
+    });
     expect(keptClipActions(view.container)).toBe(0);
     view.unmount();
   }
@@ -309,6 +318,7 @@ it("the key line links to Variables with environment read, and names an owner wi
     const row = {
       environment: environment ?? "no pack",
       text: bare.textContent.trim(),
+      data: dataChips(alert),
       link: variablesLink(alert) !== null,
     };
     view.unmount();
@@ -320,6 +330,10 @@ it("the key line links to Variables with environment read, and names an owner wi
   const reader = await lineFor("read");
   const without = await lineFor("none");
   expect(full.link).toBe(true);
+  // The variable's name is Data in both lines (AGENTS.md "UI rules", task
+  // ea76bd44).
+  expect(full.data).toEqual(["OPENAI_VOICE_API_KEY"]);
+  expect(reader.data).toEqual(["OPENAI_VOICE_API_KEY"]);
   expect(writer).toEqual({ ...full, environment: "write" });
   expect(reader.link).toBe(true);
   expect(reader.text).not.toBe(full.text);

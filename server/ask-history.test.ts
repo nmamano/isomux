@@ -83,7 +83,7 @@ describe("a closed ask", () => {
     const { store, ask, at } = storeWith(history);
     const a = ask("a1", "u1", "Ship it?");
     const b = ask("a1", "u2", "Rename it?");
-    const c = ask("a1", "u1", "File it?");
+    const c = ask("a1", "u1", "Put it off?");
     const d = ask("a2", "u1", "Other agent's?");
 
     at(10);
@@ -92,9 +92,8 @@ describe("a closed ask", () => {
     store.remove(b.id, { outcome: "dismissed", byUserId: "u2" });
     at(30);
     store.remove(c.id, {
-      outcome: "filed",
+      outcome: "postponed",
       byUserId: "u1",
-      taskId: "t1",
       answer: "later",
     });
 
@@ -113,9 +112,8 @@ describe("a closed ask", () => {
       at: 20,
     });
     expect(history.get("a1", c.id)!.closure).toEqual({
-      outcome: "filed",
+      outcome: "postponed",
       byUserId: "u1",
-      taskId: "t1",
       answer: "later",
       at: 30,
     });
@@ -129,6 +127,34 @@ describe("a closed ask", () => {
     expect(page.items.map((r) => r.entry.id)).toEqual([c.id, b.id, a.id]);
     expect(page.nextBefore).toBeNull();
     expect(history.list("a2", { limit: 50 }).items).toEqual([]);
+  });
+
+  // Nothing files an ask as a task since task e7728a51; a record written
+  // before keeps its task id.
+  it("reads back an older filed record with its task id", () => {
+    const { history } = open();
+    const entry: AskEntry = {
+      id: "f1",
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "File it?",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    history.record(entry, {
+      outcome: "filed",
+      byUserId: "u1",
+      answer: "later",
+      taskId: "t1",
+      at: 30,
+    });
+    expect(history.get("a1", "f1")!.closure).toEqual({
+      outcome: "filed",
+      byUserId: "u1",
+      answer: "later",
+      taskId: "t1",
+      at: 30,
+    });
   });
 
   it("is recorded as agent_removed for each open ask of a removed agent", () => {
@@ -373,13 +399,14 @@ describe("a simplify request (task 30915188)", () => {
     expect(history.has("abcd9999")).toBe(false);
   });
 
-  it("keeps the request through an edit that keeps the prompt, and the rewrite clears it and keeps the first prompt across two rounds", () => {
+  it("an edit that keeps the prompt answers the request with no original (task 1466ea8b); the rewrite clears it and keeps the first prompt across two rounds", () => {
     const { history } = open();
     const { store, ask, at } = storeWith(history);
     const a = ask("a1", "u1", "Merge t-1 after the CI on f00d?");
     at(110);
     store.requestSimplify(a.id, "u1");
-    // Same prompt, new options: still waiting for the rewrite.
+    // Same prompt, new options: a request can be for new options, so the
+    // change answers it; with the prompt kept there is no original.
     at(120);
     store.edit(
       a.id,
@@ -389,9 +416,11 @@ describe("a simplify request (task 30915188)", () => {
       {},
       null,
     );
-    expect(store.get(a.id)?.simplifyRequestedAt).toBe(110);
+    expect(store.get(a.id)?.simplifyRequestedAt).toBeUndefined();
     expect(store.get(a.id)?.originalPrompt).toBeUndefined();
-    // The rewrite.
+    // Asked again, and the rewrite.
+    at(125);
+    store.requestSimplify(a.id, "u1");
     at(130);
     const first = store.edit(a.id, "Merge the fix now?");
     expect(first?.simplifyRequestedAt).toBeUndefined();
@@ -423,6 +452,7 @@ describe("a simplify request (task 30915188)", () => {
         at: 120,
         before: { options: ["Yes", "No"], recommended: "Yes" },
       },
+      { kind: "simplify_requested", at: 125, byUserId: "u1" },
       {
         kind: "edited",
         at: 130,

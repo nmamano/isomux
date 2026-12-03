@@ -8,11 +8,18 @@ import {
   type PlainTextParams,
 } from "../../shared/plain-text-form.ts";
 import type {
+  MintMoveCodeRes,
+  MoveInCancelRes,
+  MoveInStatus,
+  OfficeMoveRes,
+} from "../../shared/office-move.ts";
+import type {
   AppWidgetStatus,
   EnterpriseEnableReq,
   EnterpriseSecretReq,
   EnterpriseViewRes,
   MemberSessionWire,
+  MemberSignInLinkWire,
 } from "../../shared/contract-shapes.ts";
 import {
   resourceTargets,
@@ -59,6 +66,8 @@ import {
   officeOwner,
   officeOwnerOrOwnersAgent,
   officeSettingsOwner,
+  memberPinsOwner,
+  memberOsUserOwner,
   auditOwner,
   officeEnvOwner,
   integrationOfficeOwner,
@@ -118,6 +127,9 @@ import type {
   ProviderLoginStartRes,
   ProviderLoginCallbackReq,
   ProviderLoginCancelReq,
+  MemberProviderLoginStartReq,
+  MemberProviderLoginCallbackReq,
+  MemberProviderScopeReq,
   ProviderDisconnectReq,
   LogEntry,
   UpdateStatusWire,
@@ -126,6 +138,7 @@ import type {
   AskCommandRun,
   GithubLinkWire,
   WhatsAppRouteStepRun,
+  MemberOsUserStepRun,
 } from "../../shared/types.ts";
 import type { GithubLinkInput } from "../github-sync.ts";
 import type {
@@ -143,6 +156,8 @@ import type {
   ResumeReq,
   NewConversationReq,
   HandoffReq,
+  RunCommandReq,
+  RunCommandRes,
   TopicReq,
   AffordanceReadFileReq,
   AffordanceEditFileReq,
@@ -152,6 +167,8 @@ import type {
   AffordancePreviewUrlResp,
   AffordanceBrowserReq,
   AffordanceBrowserResp,
+  AffordanceComputerReq,
+  AffordanceComputerResp,
   AgentContextUsageResp,
   AgentSubscriptionUsageResp,
   LogsResp,
@@ -163,6 +180,8 @@ import type {
   ShownRoomsReq,
   TuckedRoomsReq,
   PinnedReq,
+  PinnedRes,
+  InboxSeenReq,
   PushRoomsReq,
   NotifRoomsReq,
   MeRoomsRes,
@@ -208,9 +227,11 @@ import type {
   AskEditReq,
   AskReplyReq,
   AskRunCommandReq,
+  DeniedCommandRunReq,
   AskDismissReq,
   AskSimplifyReq,
-  AskFileTaskReq,
+  AskRewriteReq,
+  AskPostponeReq,
   AskAgentWire,
   AskClosedWire,
   AskHistoryRes,
@@ -223,12 +244,23 @@ import type {
   SudoRequestRunReq,
   SudoRequestAnswerRes,
   PagerSettingsReq,
+  MemberChatReq,
   MemberVoiceReq,
   MemberVoiceRes,
   MemberRecordingWordsRes,
   IntegrationChangesRes,
   PagerSettingsRes,
   PagerTestRes,
+  MemberEmailRes,
+  MemberEmailReq,
+  MemberEmailSetRes,
+  MemberSignInLinkRes,
+  UnknownEmailCardRes,
+  MailSettingsWire,
+  MailSettingsReq,
+  MailTestRes,
+  EmailSignInReq,
+  EmailSignInWire,
   PushDevice,
   PushDeviceReq,
   PushDevicesRes,
@@ -239,6 +271,8 @@ import type {
   OfficeSettingsReq,
   OfficeSettingsRes,
   OfficeUsageStatusRes,
+  AccountUsageListRes,
+  AccountUsageRowWire,
   ValidateCwdReq,
   ValidateEnvReq,
   TaskCreateReq,
@@ -281,6 +315,10 @@ import type {
   InstructionsReq,
   InstructionsRes,
   UserSelfWire,
+  UserProfileWire,
+  MemberOsUserRunReq,
+  MemberOsUserRunRes,
+  MemberOsUserWire,
   UserAdminWire,
   RemovedMemberListRes,
   MemberRestoreReq,
@@ -330,7 +368,9 @@ import type {
 } from "../../shared/whatsapp.ts";
 import type {
   MessagingReplyAccepted,
+  MessagingReadResult,
   MessagingReplyReq,
+  MessagingRoutesResult,
 } from "../../shared/messaging.ts";
 import type {
   DiscordBot,
@@ -973,6 +1013,23 @@ export const API_ROUTES: readonly RouteDef[] = [
     emits: ["clear_logs", "log_entry"],
     preconditions: ["officeNotEnterpriseLocked"],
   }),
+  // Run a skill or an engine command on an agent ("/<name> args"), as if a
+  // member typed it. An Isomux command (one with its own route, or none) is
+  // refused. Same auth split as new-conversation (conversationReset): an
+  // operator runs one on any reachable agent, an ordinary agent only on itself.
+  defineRoute<RunCommandReq, RunCommandRes>({
+    opId: "agents.runCommand",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/agents/:id/command",
+    auth: cap(
+      ["agent:converse", "self:affordance"],
+      and(notApp, conversationReset),
+    ),
+    tokenArea: { area: "agents", level: "write" },
+    emits: ["log_entry"],
+    preconditions: ["officeNotEnterpriseLocked"],
+  }),
   defineRoute<ResumeReq, NoContent>({
     opId: "agents.resume",
     audit: { owner: "executor", targets: resourceTargets },
@@ -1269,6 +1326,42 @@ export const API_ROUTES: readonly RouteDef[] = [
     ],
     preconditions: ["officeNotEnterpriseLocked"],
   }),
+  // The member asks the agent to rewrite the ask as they say (task
+  // 1466ea8b); the ask stays open. /simplify is the same with no text.
+  defineRoute<AskRewriteReq, NoContent>({
+    opId: "asks.rewrite",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/asks/:askId/rewrite",
+    auth: cap(["agent:converse", "api:send-message"], memberScope),
+    tokenArea: { area: "asks", level: "write" },
+    emits: [
+      "ask_upserted",
+      "others_ask_upserted",
+      "log_entry",
+      "interaction_added",
+      "agent_updated",
+    ],
+    preconditions: ["officeNotEnterpriseLocked"],
+  }),
+  // The member puts the ask off (task 1466ea8b): it closes, and the agent
+  // asks again later.
+  defineRoute<AskPostponeReq, NoContent>({
+    opId: "asks.postpone",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/asks/:askId/postpone",
+    auth: cap(["agent:converse", "api:send-message"], memberScope),
+    tokenArea: { area: "asks", level: "write" },
+    emits: [
+      "ask_removed",
+      "others_ask_removed",
+      "log_entry",
+      "interaction_added",
+      "agent_updated",
+    ],
+    preconditions: ["officeNotEnterpriseLocked"],
+  }),
   // The member acks a paged ask (task 74e8fc07): its alarm stops, and it
   // stays open.
   defineRoute<void, AskMemberWire>({
@@ -1300,9 +1393,10 @@ export const API_ROUTES: readonly RouteDef[] = [
   }),
   // The member the ask is for runs its action step (task e3d1bc63) through
   // the step's own route, as the caller. The click is the authorization.
-  // A whatsapp-route step takes the picked chat as the body; the other
-  // kinds take none.
-  defineRoute<WhatsAppRouteStepRun | void, unknown>({
+  // A whatsapp-route step takes the picked chat as the body, a
+  // member-os-user step the box account's password; the other kinds take
+  // none.
+  defineRoute<WhatsAppRouteStepRun | MemberOsUserStepRun | void, unknown>({
     opId: "asks.runAction",
     audit: {
       owner: "none",
@@ -1329,6 +1423,21 @@ export const API_ROUTES: readonly RouteDef[] = [
     emits: ["ask_upserted", "others_ask_upserted"],
     preconditions: ["officeNotEnterpriseLocked"],
   }),
+  // The member runs a command the agent's tool call was refused (task
+  // 0faacc4e), from the refused card, in the agent's terminal environment.
+  // The same gate as asks.runCommand: a signed-in member only, who may use
+  // that agent's terminal panel. Answers 202 at the start; the run's end
+  // comes as a log_entry in the agent's chat.
+  defineRoute<DeniedCommandRunReq, AskCommandRun>({
+    opId: "agents.runDeniedCommand",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/agents/:id/denied-command-runs",
+    auth: cap("terminal:use", userScope),
+    tokenArea: { area: "asks", level: "write" },
+    emits: ["log_entry"],
+    preconditions: ["officeNotEnterpriseLocked"],
+  }),
   // A file an ask references in place (a video or audio file), for the
   // member the ask is for.
   defineRoute<void, unknown>({
@@ -1338,23 +1447,6 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: cap(["agent:converse", "api:send-message"], memberScope),
     tokenArea: { area: "asks", level: "read" },
     emits: [],
-  }),
-  defineRoute<AskFileTaskReq, TaskItem>({
-    opId: "asks.fileTask",
-    audit: { owner: "executor", targets: resourceTargets },
-    method: "POST",
-    path: "/api/asks/:askId/file-task",
-    auth: cap(["agent:converse", "api:send-message"], memberScope),
-    tokenArea: { area: "asks", level: "write" },
-    emits: [
-      "ask_removed",
-      "others_ask_removed",
-      "log_entry",
-      "interaction_added",
-      "agent_updated",
-      "tasks",
-    ],
-    preconditions: ["officeNotEnterpriseLocked"],
   }),
   defineRoute<AffordancePreviewUrlReq, AffordancePreviewUrlResp>({
     opId: "agents.previewUrl",
@@ -1374,6 +1466,18 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/agents/:id/browser",
+    auth: cap("self:affordance", agentParamMustEqualTokenAgent),
+    tokenArea: { area: "files", level: "write" },
+    emits: ["log_entry"],
+  }),
+  // Use an app on the manager's paired computer (internal-docs/
+  // computer-use.md). Same self:affordance gate as browser; it emits only for
+  // a screenshot, which puts a card in the chat.
+  defineRoute<AffordanceComputerReq, AffordanceComputerResp>({
+    opId: "agents.computer",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/agents/:id/computer",
     auth: cap("self:affordance", agentParamMustEqualTokenAgent),
     tokenArea: { area: "files", level: "write" },
     emits: ["log_entry"],
@@ -1502,18 +1606,20 @@ export const API_ROUTES: readonly RouteDef[] = [
     emits: [],
   }),
 
-  // Members chat: the humans-only stream. One capability,
-  // chat:members, is the whole gate - held by a cookie user, an API token and a
-  // privileged agent, never by an ordinary agent, a cron run or an app. Ownership
-  // (edit your own; delete your own, or any as an office owner) is a live check
-  // in the handler against the stored author. The two mutations fan out the
-  // all-audience members_chat_* events; markRead reaches only the caller's own
-  // sockets.
+  // Room chats (server/room-chats.ts): one group chat per room. The lobby's
+  // chat is the old members chat, and the nine /api/members-chat routes stay
+  // as aliases of it (same handlers, roomId = the lobby). chat:room is held by
+  // people, API tokens and every agent stop with office tools; the handler
+  // decides the reach (roomChatReach): people by room access, the lobby for
+  // everyone; a privileged agent as its manager; any other agent only in its
+  // live room. Ownership is a live check in the handler. The mutations emit
+  // room_chat_* events to the sockets that reach the room; markRead reaches
+  // only the caller's own sockets.
   defineRoute<void, MembersChatPageRes>({
     opId: "membersChat.page",
     method: "GET",
     path: "/api/members-chat",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "read" },
     emits: [],
   }),
@@ -1525,61 +1631,61 @@ export const API_ROUTES: readonly RouteDef[] = [
     },
     method: "POST",
     path: "/api/members-chat",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "write" },
-    emits: ["members_chat_message"],
+    emits: ["room_chat_message"],
   }),
   defineRoute<MembersChatPinReq, MembersChatMessage>({
     opId: "membersChat.pin",
     audit: { owner: "executor", targets: resourceTargets },
     method: "PUT",
     path: "/api/members-chat/:id/pin",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "write" },
-    emits: ["members_chat_message"],
+    emits: ["room_chat_message"],
   }),
   defineRoute<MembersChatThumbsUpReq, MembersChatMessage>({
     opId: "membersChat.thumbsUp",
     audit: { owner: "executor", targets: resourceTargets },
     method: "PUT",
     path: "/api/members-chat/:id/thumbs-up",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "write" },
-    emits: ["members_chat_message"],
+    emits: ["room_chat_message"],
   }),
   defineRoute<MembersChatEditReq, MembersChatMessage>({
     opId: "membersChat.edit",
     audit: { owner: "executor", targets: resourceTargets },
     method: "PATCH",
     path: "/api/members-chat/:id",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "write" },
-    emits: ["members_chat_message"],
+    emits: ["room_chat_message"],
   }),
   defineRoute<void, NoContent>({
     opId: "membersChat.delete",
     audit: { owner: "executor", targets: resourceTargets },
     method: "DELETE",
     path: "/api/members-chat/:id",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "write" },
-    emits: ["members_chat_deleted"],
+    emits: ["room_chat_deleted"],
   }),
   defineRoute<MembersChatReadReq, MembersChatReadRes>({
     opId: "membersChat.markRead",
     audit: { owner: "none", reason: "Read markers are internal bookkeeping." },
     method: "POST",
     path: "/api/members-chat/read",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "write" },
-    emits: ["members_chat_read"],
+    emits: ["room_chat_read"],
   }),
   defineRoute<unknown, { attachments: Attachment[] }>({
     opId: "membersChat.upload",
     audit: { owner: "store" },
     method: "POST",
     path: "/api/members-chat/uploads",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "write" },
     emits: [],
   }),
@@ -1587,7 +1693,90 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "membersChat.getFile",
     method: "GET",
     path: "/api/members-chat/files/:filename",
-    auth: cap("chat:members", operationalAuthenticated),
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "read" },
+    emits: [],
+  }),
+
+  defineRoute<void, MembersChatPageRes>({
+    opId: "roomChat.page",
+    method: "GET",
+    path: "/api/rooms/:roomId/chat",
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "read" },
+    emits: [],
+  }),
+  defineRoute<MembersChatPostReq, MembersChatMessage>({
+    opId: "roomChat.post",
+    audit: {
+      owner: "executor",
+      targets: selectedTargets({ result: ["messageId"] }),
+    },
+    method: "POST",
+    path: "/api/rooms/:roomId/chat",
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "write" },
+    emits: ["room_chat_message"],
+  }),
+  defineRoute<MembersChatPinReq, MembersChatMessage>({
+    opId: "roomChat.pin",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "PUT",
+    path: "/api/rooms/:roomId/chat/:id/pin",
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "write" },
+    emits: ["room_chat_message"],
+  }),
+  defineRoute<MembersChatThumbsUpReq, MembersChatMessage>({
+    opId: "roomChat.thumbsUp",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "PUT",
+    path: "/api/rooms/:roomId/chat/:id/thumbs-up",
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "write" },
+    emits: ["room_chat_message"],
+  }),
+  defineRoute<MembersChatEditReq, MembersChatMessage>({
+    opId: "roomChat.edit",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "PATCH",
+    path: "/api/rooms/:roomId/chat/:id",
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "write" },
+    emits: ["room_chat_message"],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "roomChat.delete",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "DELETE",
+    path: "/api/rooms/:roomId/chat/:id",
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "write" },
+    emits: ["room_chat_deleted"],
+  }),
+  defineRoute<MembersChatReadReq, MembersChatReadRes>({
+    opId: "roomChat.markRead",
+    audit: { owner: "none", reason: "Read markers are internal bookkeeping." },
+    method: "POST",
+    path: "/api/rooms/:roomId/chat/read",
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "write" },
+    emits: ["room_chat_read"],
+  }),
+  defineRoute<unknown, { attachments: Attachment[] }>({
+    opId: "roomChat.upload",
+    audit: { owner: "store" },
+    method: "POST",
+    path: "/api/rooms/:roomId/chat/uploads",
+    auth: cap("chat:room", operationalAuthenticated),
+    tokenArea: { area: "membersChat", level: "write" },
+    emits: [],
+  }),
+  defineRoute<void, unknown>({
+    opId: "roomChat.getFile",
+    method: "GET",
+    path: "/api/rooms/:roomId/chat/files/:filename",
+    auth: cap("chat:room", operationalAuthenticated),
     tokenArea: { area: "membersChat", level: "read" },
     emits: [],
   }),
@@ -1862,6 +2051,18 @@ export const API_ROUTES: readonly RouteDef[] = [
     // like tucked.
     emits: ["user_admin_updated", "user_self_updated"],
   }),
+  // The Inbox seen marks (task 64d3950a): a record field, so user:self, as
+  // on prefs.update.
+  defineRoute<InboxSeenReq, NoContent>({
+    opId: "view.markInboxSeen",
+    tokenArea: "always",
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/me/view/inbox-seen",
+    auth: cap("user:self", authenticated),
+    // A private record field, like tucked.
+    emits: ["user_admin_updated", "user_self_updated"],
+  }),
   defineRoute<PushRoomsReq, NoContent>({
     opId: "view.setPushRooms",
     tokenArea: "always",
@@ -1934,6 +2135,43 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/browser/browsers/:id/reload",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+
+  // Computer use (internal-docs/computer-use.md): the member's paired
+  // computers, a pairing key, unpair one, and the companion download.
+  defineRoute({
+    opId: "computer.download",
+    tokenArea: { area: "agents", level: "read" },
+    method: "GET",
+    path: "/api/me/computer/companion.exe",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+  defineRoute({
+    opId: "computer.get",
+    tokenArea: { area: "agents", level: "read" },
+    method: "GET",
+    path: "/api/me/computer",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+  defineRoute({
+    opId: "computer.pair",
+    tokenArea: { area: "agents", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "POST",
+    path: "/api/me/computer/pair",
+    auth: cap("user:self", authenticated),
+    emits: [],
+  }),
+  defineRoute({
+    opId: "computer.revokeOne",
+    tokenArea: { area: "agents", level: "write" },
+    audit: { owner: "executor", targets: selectedTargets({ self: true }) },
+    method: "DELETE",
+    path: "/api/me/computer/computers/:id",
     auth: cap("user:self", authenticated),
     emits: [],
   }),
@@ -2148,6 +2386,25 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "asks", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
   }),
+  // An agent lists its own live routes, in every messaging app.
+  defineRoute<void, MessagingRoutesResult>({
+    opId: "messaging.routes",
+    method: "GET",
+    path: "/api/messaging/routes",
+    auth: cap("self:affordance", agentTokenSender),
+    tokenArea: { area: "asks", level: "read" },
+    emits: [],
+  }),
+  // An agent reads the last messages of its route's chat (WhatsApp only).
+  // Only the route's agent: any other agent gets 404.
+  defineRoute<void, MessagingReadResult>({
+    opId: "messaging.read",
+    method: "GET",
+    path: "/api/messaging/routes/:routeId/messages",
+    auth: cap("self:affordance", agentTokenSender),
+    tokenArea: { area: "asks", level: "read" },
+    emits: [],
+  }),
   defineRoute<void, NoContent>({
     opId: "whatsappRoutes.delete",
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
@@ -2263,6 +2520,19 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "voice", level: "write" },
     // The same scoped pair as prefs.update: the subject's tabs get their
     // record, owners the admin copy.
+    emits: ["user_admin_updated", "user_self_updated"],
+  }),
+
+  // A member's chat choice (task e7579473): whether the chat shows every tool
+  // call. The voice gate, so the member or an office owner (their API token,
+  // their privileged agent) sets it.
+  defineRoute<MemberChatReq, NoContent>({
+    opId: "memberChat.update",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "PATCH",
+    path: "/api/users/:username/chat",
+    auth: cap("integration:manage", integrationSelfOrOwner),
+    tokenArea: { area: "office", level: "write" },
     emits: ["user_admin_updated", "user_self_updated"],
   }),
 
@@ -2689,6 +2959,109 @@ export const API_ROUTES: readonly RouteDef[] = [
     emits: [],
   }),
 
+  // A member's sign-in email (task 3be8a01f). invite:manage, as minting a
+  // sign-in link: browser sessions only, so no agent, app or API token can
+  // point a member's sign-in at an address it reads. The member reads their
+  // own; only an office owner sets or removes one.
+  defineRoute<void, MemberEmailRes>({
+    opId: "memberEmail.get",
+    method: "GET",
+    path: "/api/users/:username/email",
+    auth: cap("invite:manage", selfOrOwner),
+    // A member with a pack still reads their own address.
+    tokenArea: "always",
+    emits: [],
+  }),
+  defineRoute<MemberEmailReq, MemberEmailSetRes>({
+    opId: "memberEmail.set",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "PUT",
+    path: "/api/users/:username/email",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
+  }),
+  // Part 4: mail a member who never signed in a 3-day sign-in link, to their
+  // address (Create member from an unknown-email card). invite:manage, as
+  // minting a sign-in link.
+  defineRoute<void, MemberSignInLinkRes>({
+    opId: "memberEmail.sendSignInLink",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/email/sign-in-link",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
+  }),
+  // Part 4: the address of an unknown-email card, for an owner the card is
+  // for. invite:manage: no agent, app or API token reads it, and no ask wire
+  // carries it.
+  defineRoute<void, UnknownEmailCardRes>({
+    opId: "unknownEmailCards.get",
+    method: "GET",
+    path: "/api/unknown-email-cards/:askId",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "memberEmail.remove",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "DELETE",
+    path: "/api/users/:username/email",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
+  }),
+  // The office's mail account (task 3be8a01f). Human-only like the member
+  // email: an agent that could point the office's mail at a server it runs
+  // could read every sign-in link. Responses mask the password.
+  defineRoute<void, MailSettingsWire>({
+    opId: "mailSettings.get",
+    method: "GET",
+    path: "/api/mail-settings",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<MailSettingsReq, MailSettingsWire>({
+    opId: "mailSettings.set",
+    audit: { owner: "executor", targets: () => [] },
+    method: "PUT",
+    path: "/api/mail-settings",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<void, NoContent>({
+    opId: "mailSettings.remove",
+    audit: { owner: "executor", targets: () => [] },
+    method: "DELETE",
+    path: "/api/mail-settings",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<void, MailTestRes>({
+    opId: "mailSettings.test",
+    audit: { owner: "executor", targets: () => [] },
+    method: "POST",
+    path: "/api/mail-settings/test",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
+  }),
+  // The office switch for email sign-in on the wall (task 3be8a01f part 3).
+  // Human only, like the mail settings: an agent that could turn it on would
+  // open a sign-in path.
+  defineRoute<void, EmailSignInWire>({
+    opId: "emailSignIn.get",
+    method: "GET",
+    path: "/api/email-sign-in",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<EmailSignInReq, EmailSignInWire>({
+    opId: "emailSignIn.set",
+    audit: { owner: "executor", targets: () => [] },
+    method: "PUT",
+    path: "/api/email-sign-in",
+    auth: cap("invite:manage", officeOwner),
+    emits: [],
+  }),
+
   // The devices where the member turned on notifications for their pages
   // (Web Push). Same self-only gate as pagerSettings: an endpoint is where
   // the server sends, so no agent scope reaches these routes.
@@ -2781,6 +3154,18 @@ export const API_ROUTES: readonly RouteDef[] = [
     auth: cap("user:self", userScope),
     emits: [],
   }),
+  // A member's integrations list, for an office owner who helps them (task
+  // b85f4051): the same list the member reads, sign-in accounts included.
+  // Account emails reach browser sessions only, so unlike userEnv.names an
+  // owner's API token and agents are refused too.
+  defineRoute<void, ConnectionsListRes>({
+    opId: "memberConnections.list",
+    tokenArea: { area: "environment", level: "read" },
+    method: "GET",
+    path: "/api/users/:username/connections",
+    auth: cap("integration:manage", officeOwner),
+    emits: [],
+  }),
   // The connections the calling agent gets, with their usage notes
   // (integrations A4). Agent tokens only; the scope is the token's member.
   // Read by agents: no capability, as the agent holds none of user:env.
@@ -2835,6 +3220,86 @@ export const API_ROUTES: readonly RouteDef[] = [
     method: "POST",
     path: "/api/me/provider-accounts/:provider/disconnect",
     auth: cap("user:self", userScope),
+    emits: ["provider_accounts_updated"],
+  }),
+  // A member's own Claude and Codex sign-ins, for an office owner who sets
+  // them up (task f183fac3): the /api/me/provider-accounts routes above, on
+  // the member's personal sign-in. Like memberConnections.list, an owner's
+  // browser session only: account emails and sign-in links never reach an
+  // API token or an agent. The member gets the pushes.
+  // The account usage card (task 3e70b6d4): every provider account the
+  // office's agents can run on, read from the provider. Every member's
+  // browser session; the handler cuts a member's rows to the office's
+  // accounts and their own (task faf036ad). No agent or API token: rows
+  // carry emails. refresh=1 reads again (10 s floor per account).
+  defineRoute<void, AccountUsageListRes>({
+    opId: "accountUsage.list",
+    tokenArea: { area: "environment", level: "read" },
+    method: "GET",
+    path: "/api/office/account-usage",
+    auth: cap("user:self", userScope),
+    emits: [],
+  }),
+  // One row once its read ends (at most the 20 s probe bound).
+  defineRoute<void, AccountUsageRowWire>({
+    opId: "accountUsage.read",
+    tokenArea: { area: "environment", level: "read" },
+    method: "GET",
+    path: "/api/office/account-usage/:rowId",
+    auth: cap("user:self", userScope),
+    emits: [],
+  }),
+  defineRoute<void, ProviderAccountsWire>({
+    opId: "memberProviderAccounts.list",
+    tokenArea: { area: "environment", level: "read" },
+    method: "GET",
+    path: "/api/users/:username/provider-accounts",
+    auth: cap("integration:manage", officeOwner),
+    emits: [],
+  }),
+  defineRoute<void, ProviderAccountsWire>({
+    opId: "memberProviderAccounts.refresh",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/refresh",
+    auth: cap("integration:manage", officeOwner),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<MemberProviderLoginStartReq, ProviderLoginStartRes>({
+    opId: "memberProviderAccounts.start",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/:provider/login",
+    auth: cap("integration:manage", officeOwner),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<MemberProviderLoginCallbackReq, { submitted: true }>({
+    opId: "memberProviderAccounts.callback",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/:provider/callback",
+    auth: cap("integration:manage", officeOwner),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<MemberProviderScopeReq, { canceled: true }>({
+    opId: "memberProviderAccounts.cancel",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/:provider/cancel",
+    auth: cap("integration:manage", officeOwner),
+    emits: ["provider_accounts_updated"],
+  }),
+  defineRoute<MemberProviderScopeReq, ProviderAccountsWire>({
+    opId: "memberProviderAccounts.disconnect",
+    tokenArea: { area: "environment", level: "write" },
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/provider-accounts/:provider/disconnect",
+    auth: cap("integration:manage", officeOwner),
     emits: ["provider_accounts_updated"],
   }),
   defineRoute<ApiTokenCreateReq, ApiTokenCreateRes>({
@@ -2910,6 +3375,41 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "office", level: "read" },
     emits: [],
   }),
+  // A member's profile: what an agent needs to write to them. The same reach
+  // as their instructions, so an unknown member answers as one who shares no
+  // room (403).
+  defineRoute<void, { user: UserProfileWire }>({
+    opId: "users.read",
+    method: "GET",
+    path: "/api/users/:username",
+    auth: authn(memberSharesRoom("username")),
+    tokenArea: { area: "office", level: "read" },
+    emits: [],
+  }),
+  // A member's own OS user for the owner's Members page
+  // (server/member-os-user-view.ts): the state, the last run of the root
+  // command and the command to run. Read only.
+  defineRoute<void, MemberOsUserWire>({
+    opId: "users.osUser.get",
+    method: "GET",
+    path: "/api/users/:username/os-user",
+    auth: cap("office:read", memberOsUserOwner),
+    tokenArea: { area: "office", level: "read" },
+    emits: [],
+  }),
+  // The owner's Run of that command (server/member-os-user-run.ts): the
+  // server runs it as root with the box account's password. user:admin
+  // admits browser sessions only, as sudoRequests.run. Audit rows name the
+  // body's fields, never the password. The page reads the end through the GET.
+  defineRoute<MemberOsUserRunReq, MemberOsUserRunRes>({
+    opId: "users.osUser.run",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/users/:username/os-user/run",
+    auth: cap("user:admin", officeOwner),
+    tokenArea: { area: "office", level: "write" },
+    emits: [],
+  }),
   defineRoute<InstructionsReq, InstructionsRes>({
     opId: "users.setInstructions",
     audit: { owner: "executor", targets: resourceTargets },
@@ -2921,6 +3421,27 @@ export const API_ROUTES: readonly RouteDef[] = [
     ),
     tokenArea: { area: "office", level: "write" },
     emits: ["user_updated", "users_list"],
+  }),
+  // Any member's sidebar Pinned list (task 35596be5): an office owner's
+  // reach sets up a member's sidebar, also before they sign in. The PUT
+  // takes view.setPinned's body and store rules for the target member, and
+  // sends the private record events as that route does.
+  defineRoute<void, PinnedRes>({
+    opId: "users.readPinned",
+    method: "GET",
+    path: "/api/users/:username/pinned",
+    auth: cap("user:pins", memberPinsOwner),
+    tokenArea: { area: "office", level: "read" },
+    emits: [],
+  }),
+  defineRoute<PinnedReq, NoContent>({
+    opId: "users.setPinned",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "PUT",
+    path: "/api/users/:username/pinned",
+    auth: cap("user:pins", memberPinsOwner),
+    tokenArea: { area: "office", level: "write" },
+    emits: ["user_admin_updated", "user_self_updated"],
   }),
   // { user: UserSelfWire | UserAdminWire } (same UserRecord shape). A human
   // edits the record; a privileged agent sends only the name (the handler
@@ -3081,6 +3602,27 @@ export const API_ROUTES: readonly RouteDef[] = [
     emits: ["invite_revoked", "invites_list"],
     preconditions: ["inviteOwnerOrSelf"],
   }),
+  // Another 3 days for an owner-made sign-in link, live or expired (task
+  // 1492af52). The same link: its URL does not change.
+  defineRoute<void, { invite: InviteWire }>({
+    opId: "invites.extend",
+    audit: { owner: "executor", targets: resourceTargets },
+    method: "POST",
+    path: "/api/invites/:tokenPrefix/extend",
+    auth: cap("invite:manage", officeOwner),
+    emits: ["invites_list"],
+  }),
+  // An agent reads a member's sign-in links, to see a link's expiry and
+  // name it in a sign-in-link-extend ask (task 8852553c). The same reach as
+  // sessions.listForMember.
+  defineRoute<void, { links: MemberSignInLinkWire[] }>({
+    opId: "invites.listForMember",
+    method: "GET",
+    path: "/api/users/:username/sign-in-links",
+    auth: authn(memberSessionsReader("username")),
+    tokenArea: { area: "office", level: "read" },
+    emits: [],
+  }),
   defineRoute<void, { sessions: SessionWire[] }>({
     opId: "sessions.list",
     tokenArea: "always",
@@ -3187,6 +3729,17 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "office", level: "write" },
     emits: [],
   }),
+  // Task d3d229a8: the office stops itself and its service manager starts it
+  // again, so an agent restarts a system install without root.
+  defineRoute<void, { restarting: true }>({
+    opId: "office.restart",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/office/restart",
+    auth: cap("office:rescue", officeOwnerOrOwnersAgent),
+    tokenArea: { area: "office", level: "write" },
+    emits: [],
+  }),
   defineRoute<void, { id: string }>({
     opId: "office.startExport",
     audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
@@ -3211,6 +3764,112 @@ export const API_ROUTES: readonly RouteDef[] = [
     method: "GET",
     path: "/api/office/exports/:id/download",
     auth: cap("office:admin", officeOwner),
+    emits: [],
+  }),
+
+  // Moving the office to another machine (task 78733adf). The code gives a
+  // full copy of every member's data, so only an owner's browser session
+  // mints it, like office.downloadExport. Reading and cancelling the move
+  // before the lock are open to the owner's agents too.
+  defineRoute<void, MintMoveCodeRes>({
+    opId: "office.mintMoveCode",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/office/move/code",
+    auth: cap("office:admin", officeOwner),
+    emits: [],
+  }),
+  defineRoute<void, OfficeMoveRes>({
+    opId: "office.getMove",
+    method: "GET",
+    path: "/api/office/move",
+    auth: cap("office:rescue", officeOwnerOrOwnersAgent),
+    tokenArea: { area: "office", level: "read" },
+    emits: [],
+  }),
+  defineRoute<void, { cancelled: boolean }>({
+    opId: "office.cancelMove",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "DELETE",
+    path: "/api/office/move",
+    auth: cap("office:rescue", officeOwnerOrOwnersAgent),
+    tokenArea: { area: "office", level: "write" },
+    emits: [],
+  }),
+
+  // The new office's side of a move (task 78733adf, slice 2b). Starting and
+  // the lock replace this whole office with another, so only an owner's
+  // browser session does them; reading, the preflight again, the pull again
+  // and the cancel are open to the owner's agents too.
+  defineRoute<{ code: string }, MoveInStatus>({
+    opId: "office.startMoveIn",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/office/move-in",
+    auth: cap("office:admin", officeOwner),
+    emits: [],
+  }),
+  defineRoute<void, MoveInStatus>({
+    opId: "office.getMoveIn",
+    method: "GET",
+    path: "/api/office/move-in",
+    auth: cap("office:rescue", officeOwnerOrOwnersAgent),
+    tokenArea: { area: "office", level: "read" },
+    emits: [],
+  }),
+  defineRoute<void, MoveInStatus>({
+    opId: "office.rerunMoveInPreflight",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/office/move-in/preflight",
+    auth: cap("office:rescue", officeOwnerOrOwnersAgent),
+    tokenArea: { area: "office", level: "write" },
+    emits: [],
+  }),
+  defineRoute<{ preflightId: string }, MoveInStatus>({
+    opId: "office.lockMoveIn",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/office/move-in/lock",
+    auth: cap("office:admin", officeOwner),
+    emits: [],
+  }),
+  // Slice 2c-1: the old office goes MOVED and this office restarts into the
+  // swap, so only an owner's browser session finishes.
+  defineRoute<{ acceptMissing?: boolean }, MoveInStatus>({
+    opId: "office.finishMoveIn",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/office/move-in/finish",
+    auth: cap("office:admin", officeOwner),
+    emits: [],
+  }),
+  // Slice 4: the copy while the old office runs, again.
+  defineRoute<void, MoveInStatus>({
+    opId: "office.copyMoveInLive",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/office/move-in/live",
+    auth: cap("office:rescue", officeOwnerOrOwnersAgent),
+    tokenArea: { area: "office", level: "write" },
+    emits: [],
+  }),
+  defineRoute<void, MoveInStatus>({
+    opId: "office.retryMoveIn",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "POST",
+    path: "/api/office/move-in/pull",
+    auth: cap("office:rescue", officeOwnerOrOwnersAgent),
+    tokenArea: { area: "office", level: "write" },
+    emits: [],
+  }),
+  defineRoute<void, MoveInCancelRes>({
+    opId: "office.cancelMoveIn",
+    audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
+    method: "DELETE",
+    path: "/api/office/move-in",
+    auth: cap("office:rescue", officeOwnerOrOwnersAgent),
+    tokenArea: { area: "office", level: "write" },
     emits: [],
   }),
 
@@ -3351,7 +4010,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     },
     method: "POST",
     path: "/api/backends/:agentType/models",
-    auth: cap("agent:manage", operationalAuthenticated),
+    // Every agent spawns (agent:spawn), so it may read the models it can
+    // spawn with; the handler applies the spawn folder rule.
+    auth: cap(["agent:manage", "agent:spawn"], operationalAuthenticated),
     tokenArea: { area: "agentManagement", level: "read" },
     emits: [],
   }),
@@ -3830,7 +4491,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     emits: ["webhook_upserted"],
   }),
 
-  // Three verbs: READ (whole file + version), APPEND (one server-stamped line),
+  // Three verbs: READ (whole file + version), APPEND (one line),
   // REPLACE (whole-file overwrite, version-guarded). All scopes; access by scope
   // follows the rooms and is checked in the handler (handlers/memory.ts).
   defineRoute<void, MemoryReadRes>({
@@ -3863,7 +4524,7 @@ export const API_ROUTES: readonly RouteDef[] = [
   // The CALLER's own skill-use counters order the skill menu. They are keyed off
   // the token/cookie userId, never a param - one user cannot read another's
   // counts through this route.
-  // office:read keeps plain agent tokens out (they lack it); the Sk popover is
+  // office:read keeps plain agent tokens out (they lack it); the Skill popover is
   // the intended consumer.
   defineRoute<void, SkillUsageCountsRes>({
     opId: "skills.usageCounts",
@@ -4196,6 +4857,14 @@ export const PUBLIC_ROUTES: readonly RouteDef[] = [
     auth: pub,
     emits: [],
   }),
+  // Companion-only first-frame authentication; never passed to office auth.
+  defineRoute({
+    opId: "computer.socket",
+    method: "GET",
+    path: "/computer-companion/ws",
+    auth: pub,
+    emits: [],
+  }),
   defineRoute({
     opId: "auth.loginPage",
     method: "GET",
@@ -4228,6 +4897,19 @@ export const PUBLIC_ROUTES: readonly RouteDef[] = [
     opId: "auth.accept",
     method: "POST",
     path: "/auth/accept",
+    auth: pub,
+    emits: [],
+  }),
+  // The expired-link page's button: asks the owner to re-enable the link
+  // (task 1492af52). Never signs anyone in.
+  defineRoute({
+    opId: "auth.inviteRenewal",
+    audit: {
+      owner: "none",
+      reason: "Opens an owner ask; the owner's extend is the audited change.",
+    },
+    method: "POST",
+    path: "/auth/invite-renewal",
     auth: pub,
     emits: [],
   }),
@@ -4264,6 +4946,60 @@ export const PUBLIC_ROUTES: readonly RouteDef[] = [
     opId: "system.officeCard",
     method: "GET",
     path: "/.well-known/isomux-office",
+    auth: pub,
+    emits: [],
+  }),
+  // The move routes the new box calls (task 78733adf;
+  // server/office-move-routes.ts). The move session, or the code at the
+  // redeem, is the only gate; the front door answers them before the auth
+  // wall, rate-limited like /readyz.
+  defineRoute({
+    opId: "move.redeem",
+    audit: {
+      owner: "none",
+      reason:
+        "The move routes write their own rows (office.pairMove, office.lockForMove).",
+    },
+    method: "POST",
+    path: "/api/move/redeem",
+    auth: pub,
+    emits: [],
+  }),
+  defineRoute({
+    opId: "move.startPreflight",
+    audit: {
+      owner: "none",
+      reason:
+        "The move routes write their own rows (office.pairMove, office.lockForMove).",
+    },
+    method: "POST",
+    path: "/api/move/preflight",
+    auth: pub,
+    emits: [],
+  }),
+  defineRoute({
+    opId: "move.preflightStatus",
+    method: "GET",
+    path: "/api/move/preflight/:id",
+    auth: pub,
+    emits: [],
+  }),
+  defineRoute({
+    opId: "move.lock",
+    audit: {
+      owner: "none",
+      reason:
+        "The move routes write their own rows (office.pairMove, office.lockForMove).",
+    },
+    method: "POST",
+    path: "/api/move/lock",
+    auth: pub,
+    emits: [],
+  }),
+  defineRoute({
+    opId: "move.status",
+    method: "GET",
+    path: "/api/move/status",
     auth: pub,
     emits: [],
   }),

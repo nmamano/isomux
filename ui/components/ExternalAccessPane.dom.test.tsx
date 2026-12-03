@@ -1,5 +1,6 @@
 import { afterAll, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { blockShape } from "../test-support/held-shape.ts";
 
 setUpDomTestFile();
 
@@ -79,17 +80,28 @@ it("shows the form it last loaded on this device while the settings load, with n
   );
   const mount = () => render(onLanguage(null, <ExternalAccessPane />));
 
-  // A device that never loaded the pane holds the switched-on form.
+  // A device that never loaded the pane, on a public address, holds the
+  // switched-on form: the office answers there only with external access on.
   window.localStorage.clear();
-  let view = mount();
+  const setURL = (url: string) =>
+    (
+      window as unknown as { happyDOM: { setURL: (url: string) => void } }
+    ).happyDOM.setURL(url);
+  setURL("https://office.example/settings");
+  let view: ReturnType<typeof mount>;
+  try {
+    view = mount();
+  } finally {
+    setURL("http://localhost/");
+  }
   let box = view.getByRole("checkbox") as HTMLInputElement;
   expect(box.indeterminate).toBe(true);
   expect(box.disabled).toBe(true);
   expect((view.getByRole("textbox") as HTMLInputElement).disabled).toBe(true);
+  // Save shows in the footer, off, while the settings load.
   expect(
-    view.container.querySelector<HTMLButtonElement>(
-      '[aria-busy="true"] button',
-    )!.disabled,
+    view.container.querySelector<HTMLButtonElement>("[data-settings-save]")!
+      .disabled,
   ).toBe(true);
   await act(async () => resolve(answers));
   box = view.getByRole("checkbox") as HTMLInputElement;
@@ -127,8 +139,9 @@ for (const order of ["save first", "leave first"] as const) {
     const closeRef: {
       current: ((after?: () => void) => void) | null;
     } = { current: null };
+    // The footer's discard prompt (the one every Settings part uses).
     const prompt = (view: ReturnType<typeof render>) =>
-      view.queryByText(t("settings.externalAccess.discardPrompt")) !== null;
+      view.queryByRole("button", { name: t("common.discard") }) !== null;
 
     for (const outcome of ["saved", "failed"] as const) {
       const left: string[] = [];
@@ -178,3 +191,67 @@ for (const order of ["save first", "leave first"] as const) {
     }
   });
 }
+
+// Task 69c5f413: on a loopback address (the office binds 127.0.0.1 while
+// external access is off), a first visit holds the switched-off form, so the
+// URL field does not come and go when the settings arrive.
+it("on a loopback address, a device that never loaded the pane holds the form without the URL field", async () => {
+  let resolve!: (value: unknown) => void;
+  setApiShim(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  window.localStorage.clear();
+  expect(window.location.hostname).toBe("localhost");
+  const view = render(onLanguage(null, <ExternalAccessPane />));
+  const box = view.getByRole("checkbox") as HTMLInputElement;
+  expect(box.indeterminate).toBe(true);
+  expect(view.queryByRole("textbox")).toBeNull();
+  const held = blockShape(view.container);
+  await act(async () =>
+    resolve({
+      hosted: false,
+      externalAccess: false,
+      publicOrigin: null,
+      boundLoopback: true,
+    }),
+  );
+  expect((view.getByRole("checkbox") as HTMLInputElement).indeterminate).toBe(
+    false,
+  );
+  expect(blockShape(view.container)).toBe(held);
+  view.unmount();
+});
+
+// While the settings load, Save shows the label it has after the load, off,
+// so the footer does not change its words when they arrive. The rest of the
+// footer's cycle is in ui/settings-save-footer.office.dom.test.tsx.
+it("holds Save, off, with its loaded label while the settings load", async () => {
+  let resolve!: (value: unknown) => void;
+  setApiShim(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const view = render(onLanguage(null, <ExternalAccessPane />));
+  const save = () =>
+    view.container.querySelector<HTMLButtonElement>("[data-settings-save]")!;
+  const held = { label: save().textContent, disabled: save().disabled };
+  await act(async () =>
+    resolve({
+      hosted: false,
+      externalAccess: true,
+      publicOrigin: "https://office.example",
+      boundLoopback: false,
+    }),
+  );
+  expect(view.queryByRole("textbox")).not.toBeNull();
+  expect({ label: save().textContent, disabled: save().disabled }).toEqual(
+    held,
+  );
+  expect(held).toEqual({ label: t("common.save"), disabled: true });
+  view.unmount();
+});

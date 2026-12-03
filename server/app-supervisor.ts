@@ -172,6 +172,9 @@ export interface SupervisorHost {
   // teardown must be able to finish a delete that already half-happened.
   removeFile(path: string): void;
   run(argv: string[]): RunResult;
+  // Is `path` there, as the user the apps run as? For the app's PATH
+  // (computeAppPath). Absent: existsSync, as the office user.
+  exists?(path: string): boolean;
 }
 
 export function createSystemdHost(): SupervisorHost {
@@ -268,6 +271,24 @@ function unitQuoted(raw: string, what: string): string {
   return `"${escaped}"`;
 }
 
+// The PATH entries of a unit's last `Environment="PATH=..."` line (systemd
+// takes the last), in the quoted form renderUnit writes (unitQuoted, undone
+// in reverse), or [] when it has none.
+function unitPathEntries(unit: string): string[] {
+  const prefix = 'Environment="PATH=';
+  let entries: string[] = [];
+  for (const raw of unit.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith(prefix) || !line.endsWith('"')) continue;
+    const value = line
+      .slice(prefix.length, -1)
+      .replace(/\\(.)/g, "$1")
+      .replace(/%%/g, "%");
+    entries = value.split(":");
+  }
+  return entries;
+}
+
 // PATH for the app's unit. systemd hands a user unit a minimal environment, so
 // `bun run dev` - by far the likeliest command an agent registers - would not
 // even resolve `bun` without this.
@@ -275,10 +296,13 @@ function unitQuoted(raw: string, what: string): string {
 // Two sources, in the order a developer's shell would find them:
 //   - every node_modules/.bin from the app's own directory upward, nearest
 //     first, which is how `vite` or `next` resolve without a package-manager
-//     wrapper (the trick portless landed on for the same problem);
-//   - the directory of the Bun path isomux was started by (stableBunPath),
-//     which is where `bun` lives on a box that installed it the normal way
-//     (~/.bun/bin).
+//     wrapper (the trick portless landed on for the same problem); `exists`
+//     looks as the user the app runs as (a member's home is private);
+//   - the runtime's bin folder: for an office app, the directory of the Bun
+//     path isomux was started by (stableBunPath), which is where `bun` lives
+//     on a box that installed it the normal way (~/.bun/bin); for an isolated
+//     member's app, their share runtime (memberRuntimeBinDir), because their
+//     OS user cannot search the office user's home.
 //
 // Computed whenever the unit is written - at registration, and again on an
 // update that changes the command or the working directory - and baked into the
@@ -383,8 +407,7 @@ export const appHostEnvDirective = (host: string): string =>
 // safe direction here is to notice an assignment and rewrite the unit
 // canonically, never to miss one and leave a wrong value live.
 type InstalledAppEnvAssignment =
-  | { unit: false }
-  | { unit: true; assignment: string | null };
+  { unit: false } | { unit: true; assignment: string | null };
 
 function parseUnitEnvAssignment(
   contents: string | null,
@@ -630,6 +653,10 @@ export interface AppSupervisor {
   // Does the app's installed unit read its secrets file? Boot sync
   // regenerates a unit written before app secrets existed.
   unitInjectsSecrets(appName: string): boolean;
+  // Does the app's installed unit PATH hold the runtime's bin folder as one
+  // entry? True when there is no unit. Boot sync regenerates a unit written
+  // with another runtime folder.
+  unitPathHasRuntime(appName: string): boolean;
   // The app's INSTALLED unit file, verbatim, or null when there is none. Boot
   // URL reconciliation (server/app-url-reconcile.ts) is the only caller: it
   // reads the bytes to decide whether the unit still declares the right
@@ -662,6 +689,11 @@ export interface AppSupervisor {
   // app is still running afterwards, so a caller can safely treat a return as
   // "this app is gone".
   teardown(appName: string): void;
+  // Remove the app's generated files and nothing else: no systemctl call.
+  // Only for a host that provably has no user manager to ask (an isolated
+  // member's, app-supervisor-router.ts): the unit, its enable link, the
+  // launcher, the token and the secrets file it owns.
+  removeFiles?(appName: string): void;
   start(appName: string): void;
   stop(appName: string): void;
   restart(appName: string): void;
@@ -672,12 +704,25 @@ export interface AppSupervisor {
   // rather than throws: a query that fails is false, never a throw.
   provablyNotRunning(appName: string): boolean;
   logs(appName: string, lines: number): string[];
+  // The uid whose listening socket the relays accept for the app
+  // (app-port-owner.ts), or null to refuse. The office's router
+  // (app-supervisor-router.ts) has it; a supervisor without it is not
+  // checked (tests).
+  appUid?(appName: string): number | null;
+  // The lock's (task 367596bc, server/lockdown.ts disableAppsForLock): the
+  // named apps whose unit is "enabled", in one call; and the enabled bit of
+  // one unit, without a start or a stop. Only the systemd supervisor has
+  // them: a container's apps stop with the container.
+  enabledApps?(appNames: readonly string[]): string[];
+  enable?(appName: string): void;
+  disable?(appName: string): void;
 }
 
 interface AppSupervisorOptions {
   host?: SupervisorHost;
   unitPrefix?: string;
-  // Where the runtime running isomux lives, prepended to the app's PATH.
+  // The runtime's bin folder in the app's PATH. Default: the folder of the
+  // Bun running isomux; a member's supervisor passes their share runtime.
   runtimeBinDir?: string;
   now?: () => number;
   cacheMs?: number;
@@ -690,7 +735,28 @@ interface AppSupervisorOptions {
   appHostDomain?: () => string | null;
   // Where the app secrets files live. Default STATE_ROOT/secrets/apps.
   secretsDir?: string;
+  // An isolated member's host (member-app-host.ts): start, stop and restart
+  // only queue the job (--no-block), so no call waits for an app's stop
+  // timeout, and teardown waits at most TEARDOWN_STOP_WAIT_MS for the stop.
+  noBlock?: boolean;
+  // Teardown also removes the app's secrets file. The office's secrets
+  // folder is swept by app-secrets.ts; a member's is not.
+  ownsSecretsFile?: boolean;
+  // Tests: the wait between two reads of a stopping unit.
+  sleep?: (ms: number) => void;
 }
+
+// How long a no-block teardown waits for a stopping app before it refuses
+// (the caller tries again), and how often it asks systemd meanwhile.
+export const TEARDOWN_STOP_WAIT_MS = 2_000;
+// The refusal of a no-block teardown whose app is still stopping.
+export const APP_STILL_STOPPING =
+  "the app is still stopping; try again in a few seconds";
+const TEARDOWN_STOP_POLL_MS = 200;
+
+const sleepSync = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
 
 export function createAppSupervisor(
   options: AppSupervisorOptions = {},
@@ -776,6 +842,11 @@ export function createAppSupervisor(
   const tolerate = (argv: string[]): RunResult => host.run(argv);
 
   const systemctl = (...args: string[]) => ["systemctl", "--user", ...args];
+  // start, stop and restart: on a no-block host they only queue the job.
+  const noBlock = options.noBlock === true;
+  const job = (verb: "start" | "stop" | "restart", unit: string) =>
+    noBlock ? systemctl(verb, "--no-block", unit) : systemctl(verb, unit);
+  const sleep = options.sleep ?? sleepSync;
 
   // systemd's way of saying the unit is not there. Matched narrowly and only
   // where absence is genuinely fine (tearing down an install that never got as
@@ -860,6 +931,10 @@ export function createAppSupervisor(
   // Shared by install and reinstall so the two can never generate differently -
   // an app updated by PATCH gets byte-identical files to one registered with
   // the same values, including a PATH recomputed from its (possibly new) cwd.
+  // As the user the apps run as: a member's app folder is private to them.
+  const binExists = host.exists
+    ? (path: string) => host.exists!(path)
+    : existsSync;
   const writeGeneratedFiles = (app: AppRecord): void => {
     const unit = unitName(app.name);
     stage("the app's launcher script could not be written", () =>
@@ -874,7 +949,7 @@ export function createAppSupervisor(
         unitPath(app.name),
         renderUnit(app, {
           launcherPath: launcherPath(app.name),
-          path: computeAppPath(app.cwd, runtimeBinDir),
+          path: computeAppPath(app.cwd, runtimeBinDir, binExists),
           unitName: unit,
           tokenEnvPath: tokenEnvPath(app.name),
           secretsEnvPath: secretsEnvPath(app.name),
@@ -985,6 +1060,12 @@ export function createAppSupervisor(
       host.removeFile(tokenEnvPath(appName));
     },
 
+    unitPathHasRuntime(appName) {
+      const unit = host.readFile(unitPath(appName));
+      if (!unit) return true;
+      return unitPathEntries(unit).includes(runtimeBinDir);
+    },
+
     // The exact line, as unitInjectsToken checks its own.
     unitInjectsSecrets(appName) {
       const unit = host.readFile(unitPath(appName));
@@ -1057,7 +1138,7 @@ export function createAppSupervisor(
           systemctl("enable", unit),
           "systemd could not enable the app's unit",
         );
-        const started = host.run(systemctl("start", unit));
+        const started = host.run(job("start", unit));
         invalidate();
         if (started.code !== 0) {
           throw failed(
@@ -1127,7 +1208,7 @@ export function createAppSupervisor(
             );
             clearStartLimit(app.name);
             must(
-              systemctl("start", unit),
+              job("start", unit),
               "the app's updated unit could not be started",
             );
           } else if (
@@ -1138,7 +1219,7 @@ export function createAppSupervisor(
           ) {
             clearStartLimit(app.name);
             must(
-              systemctl("restart", unit),
+              job("restart", unit),
               "the app could not be restarted into its updated command",
             );
           } else if (
@@ -1180,13 +1261,28 @@ export function createAppSupervisor(
         // 1. Stop. A failure is survivable only if we can then PROVE the app
         //    is not running - after an install that never wrote a unit, stop
         //    legitimately fails and there is nothing to stop.
-        const stopped = host.run(systemctl("stop", unit));
+        const stopped = host.run(job("stop", unit));
         if (stopped.code !== 0) {
           assertNotRunning(
             appName,
             "the app could not be stopped",
             stopped.stderr || stopped.stdout,
           );
+        } else if (noBlock) {
+          // The stop is only queued: nothing below runs until systemd says
+          // the app is at rest. A slow stop is a refusal, and the caller
+          // tries again; no file is removed under a stopping app.
+          const end = now() + TEARDOWN_STOP_WAIT_MS;
+          for (;;) {
+            const { r, props } = showUnit(appName);
+            if (r.code === 0 && isProvablyNotRunning(props)) break;
+            if (now() >= end)
+              throw new AppSupervisorError(
+                "supervisor_failed",
+                APP_STILL_STOPPING,
+              );
+            sleep(TEARDOWN_STOP_POLL_MS);
+          }
         }
         // 2. Disable. Only the narrow "there is no such unit" case is
         //    tolerated. Any other failure leaves an enabled symlink behind, and
@@ -1208,6 +1304,7 @@ export function createAppSupervisor(
           // delete handler; removing the file here is what makes the pair
           // disappear together even if that revoke is retried.
           host.removeFile(tokenEnvPath(appName));
+          if (options.ownsSecretsFile) host.removeFile(secretsEnvPath(appName));
         });
         must(
           systemctl("daemon-reload"),
@@ -1239,14 +1336,28 @@ export function createAppSupervisor(
       }
     },
 
+    removeFiles(appName) {
+      try {
+        stage("the app's generated files could not be removed", () => {
+          host.removeFile(unitPath(appName));
+          host.removeFile(
+            join(host.unitDir, "default.target.wants", unitName(appName)),
+          );
+          host.removeFile(launcherPath(appName));
+          host.removeFile(tokenEnvPath(appName));
+          if (options.ownsSecretsFile) host.removeFile(secretsEnvPath(appName));
+        });
+        startErrors.delete(appName);
+      } finally {
+        invalidate();
+      }
+    },
+
     start(appName) {
       remember(appName, () => {
         try {
           clearStartLimit(appName);
-          must(
-            systemctl("start", unitName(appName)),
-            "the app could not be started",
-          );
+          must(job("start", unitName(appName)), "the app could not be started");
         } finally {
           // In a finally, not after the call: systemctl can change state and
           // still exit non-zero, so a cached read is stale on the failure path
@@ -1261,10 +1372,7 @@ export function createAppSupervisor(
     // then stopped on purpose should still be able to say why it failed.
     stop(appName) {
       try {
-        must(
-          systemctl("stop", unitName(appName)),
-          "the app could not be stopped",
-        );
+        must(job("stop", unitName(appName)), "the app could not be stopped");
       } finally {
         invalidate();
       }
@@ -1275,7 +1383,7 @@ export function createAppSupervisor(
         try {
           clearStartLimit(appName);
           must(
-            systemctl("restart", unitName(appName)),
+            job("restart", unitName(appName)),
             "the app could not be restarted",
           );
         } finally {
@@ -1322,6 +1430,38 @@ export function createAppSupervisor(
       const out = r.stdout.split("\n");
       while (out.length > 0 && out[out.length - 1] === "") out.pop();
       return out;
+    },
+
+    // is-enabled prints one line per unit and exits 0 when any is enabled,
+    // so the exit code says nothing per unit: read the lines. Only "enabled"
+    // starts at boot here ("static" and "indirect" have no install of ours).
+    // An answer without one line per unit (no bus) throws.
+    enabledApps(appNames) {
+      if (appNames.length === 0) return [];
+      const r = host.run(
+        systemctl("is-enabled", ...appNames.map((n) => unitName(n))),
+      );
+      const lines = r.stdout.split("\n").filter((l) => l.trim() !== "");
+      if (lines.length !== appNames.length)
+        throw failed(
+          "the apps' enabled state could not be read",
+          r.stderr || r.stdout,
+        );
+      return appNames.filter((_, i) => lines[i].trim() === "enabled");
+    },
+
+    enable(appName) {
+      must(
+        systemctl("enable", unitName(appName)),
+        "the app could not be enabled",
+      );
+    },
+
+    disable(appName) {
+      must(
+        systemctl("disable", unitName(appName)),
+        "the app could not be disabled",
+      );
     },
   };
 }

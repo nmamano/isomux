@@ -1,6 +1,6 @@
 // An engine the office host cannot run (full_state.unavailableEngines; OpenCode
-// off Linux) shows as unavailable in the agent dialog, and its model list is
-// never requested. The context menu and cronjob dialog are covered in
+// off Linux) shows as unavailable in the spawn dialog and on the Agent
+// settings page's Engine section, and its model list is never requested. The context menu and cronjob dialog are covered in
 // engine-availability.dom.test.tsx. Also what a new Codex or Claude agent, or
 // one switched to Codex or Claude, is saved with.
 import { describe, expect, it } from "bun:test";
@@ -9,8 +9,11 @@ import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { EditAgentDialog } = await import("./EditAgentDialog.tsx");
+const { settingsAt } = await import("../test-support/settings-item.tsx");
 const { onLanguage } = await import("../test-support/language-fixture.tsx");
 const { setApiShim } = await import("../api.ts");
+const { engineTile, enginesDisabled, pickEngine } =
+  await import("../test-support/engine-tiles.ts");
 const {
   CODEX_MODELS,
   DEFAULT_AGENT_CAPABILITIES,
@@ -103,27 +106,10 @@ function stateWith(
   };
 }
 
-function engineCard(container: HTMLElement, engine: string): HTMLButtonElement {
-  const card = [
-    ...container.querySelectorAll<HTMLButtonElement>(
-      ".spawn-engine-options button",
-    ),
-  ].find((button) => button.textContent?.startsWith(engine));
-  if (!card) throw new Error(`no ${engine} engine card`);
-  return card;
-}
-
+// The Agent settings page's Save, or the spawn dialog's last button (Spawn).
 const saveButton = (container: HTMLElement) =>
+  container.querySelector<HTMLButtonElement>("[data-settings-save]") ??
   [...container.querySelectorAll("button")].at(-1)!;
-
-function engineOption(
-  select: HTMLSelectElement,
-  engine: string,
-): HTMLOptionElement {
-  const option = [...select.options].find((o) => o.value === engine);
-  if (!option) throw new Error(`no ${engine} option`);
-  return option;
-}
 
 describe("spawn dialog", () => {
   it("the OpenCode card is disabled, with the reason in place of its blurb, only when OpenCode is unavailable", async () => {
@@ -145,8 +131,8 @@ describe("spawn dialog", () => {
       );
       try {
         await settle();
-        const openCode = engineCard(view.container, "OpenCode");
-        expect(engineCard(view.container, "Codex").disabled).toBe(false);
+        const openCode = engineTile(view.container, "opencode");
+        expect(engineTile(view.container, "codex").disabled).toBe(false);
         cards.push({
           disabled: openCode.disabled,
           text: openCode.textContent ?? "",
@@ -160,24 +146,27 @@ describe("spawn dialog", () => {
   });
 });
 
-describe("edit dialog", () => {
+describe("Agent settings page", () => {
   it("a Claude agent cannot switch to an unavailable OpenCode", async () => {
     shimRequests();
     const agent = agentOn("claude");
     const view = render(
       onLanguage(
         "en",
-        <EditAgentDialog onClose={() => {}} agent={agent} />,
+        settingsAt(
+          { kind: "agent", agentId: agent.id, part: "engine" },
+          () => {},
+        ),
         stateWith(NO_OPENCODE, [agent]),
       ),
     );
     try {
       await settle();
-      const select = view.container.querySelector(
-        ".agent-engine-control select",
-      ) as HTMLSelectElement;
-      expect(engineOption(select, "opencode").disabled).toBe(true);
-      expect(engineOption(select, "codex").disabled).toBe(false);
+      expect(enginesDisabled(view.container)).toEqual({
+        claude: false,
+        codex: false,
+        opencode: true,
+      });
     } finally {
       view.unmount();
     }
@@ -193,7 +182,10 @@ describe("edit dialog", () => {
       const view = render(
         onLanguage(
           "en",
-          <EditAgentDialog onClose={() => {}} agent={agent} />,
+          settingsAt(
+            { kind: "agent", agentId: agent.id, part: "engine" },
+            () => {},
+          ),
           stateWith(unavailable, [agent]),
         ),
       );
@@ -202,10 +194,12 @@ describe("edit dialog", () => {
         expect(
           requests.filter((r) => r.includes("/api/backends/opencode/models")),
         ).toHaveLength(unavailable === NO_OPENCODE ? 0 : 1);
-        const select = view.container.querySelector(
-          ".agent-engine-control select",
-        ) as HTMLSelectElement;
-        expect(engineOption(select, "opencode").disabled).toBe(false);
+        // Its own engine stays pickable, the others too.
+        expect(enginesDisabled(view.container)).toEqual({
+          claude: false,
+          codex: false,
+          opencode: false,
+        });
         // OpenCode's two modes, and no other engine's.
         const modes = [...view.container.querySelectorAll("select")].find(
           (candidate) =>
@@ -215,8 +209,16 @@ describe("edit dialog", () => {
           "default",
           "bypassPermissions",
         ]);
-        if (unavailable === NO_OPENCODE)
+        // An engine the office cannot run does not block saving an edit
+        // (Save is off until one, task f0d50877).
+        if (unavailable === NO_OPENCODE) {
+          expect(modes.value).toBe("bypassPermissions");
+          await act(async () => {
+            fireEvent.change(modes, { target: { value: "default" } });
+          });
+          expect(modes.value).toBe("default");
           expect(saveButton(view.container).disabled).toBe(false);
+        }
       } finally {
         view.unmount();
       }
@@ -264,19 +266,16 @@ describe("Codex defaults", () => {
     const view = render(
       onLanguage(
         "en",
-        <EditAgentDialog onClose={() => {}} agent={agent} />,
+        settingsAt(
+          { kind: "agent", agentId: agent.id, part: "engine" },
+          () => {},
+        ),
         stateWith({}, [agent]),
       ),
     );
     try {
       await settle();
-      const select = view.container.querySelector(
-        ".agent-engine-control select",
-      ) as HTMLSelectElement;
-      await act(async () => {
-        fireEvent.change(select, { target: { value: "codex" } });
-      });
-      await settle();
+      await pickEngine(view.container, "codex");
       await act(async () => {
         fireEvent.click(saveButton(view.container));
       });
@@ -363,19 +362,16 @@ describe("Claude defaults", () => {
       const view = render(
         onLanguage(
           "en",
-          <EditAgentDialog onClose={() => {}} agent={agent} />,
+          settingsAt(
+            { kind: "agent", agentId: agent.id, part: "engine" },
+            () => {},
+          ),
           stateWith({}, [agent]),
         ),
       );
       try {
         await settle();
-        const select = view.container.querySelector(
-          ".agent-engine-control select",
-        ) as HTMLSelectElement;
-        await act(async () => {
-          fireEvent.change(select, { target: { value: "claude" } });
-        });
-        await settle();
+        await pickEngine(view.container, "claude");
         expect(offersAuto(view.container)).toBe(limited.length === 0);
         await act(async () => {
           fireEvent.click(saveButton(view.container));

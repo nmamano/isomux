@@ -1,9 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import {
+  appHostingSection,
   buildSystemPrompt,
   hostedIdentityNote,
   memorySection,
+  ownOsUserLine,
+  processIsolationPromptLine,
 } from "../system-prompt.ts";
+import { STATE_ROOT } from "../config.ts";
 import {
   AGENT_REFERENCE_SUBPAGES,
   AGENT_REFERENCE_TOPICS,
@@ -34,6 +38,9 @@ import {
   setProcessIsolationSwitch,
 } from "../process-isolation-state.ts";
 import type { CodexSandboxMode } from "../../shared/types.ts";
+import { BACK_SEAT_BASE, DESK_COUNT, isBackSeat } from "../../shared/desks.ts";
+import { AGENT_ACCESS_STOPS } from "../../shared/agent-access.ts";
+import { NO_UPDATE } from "../../shared/no-update.ts";
 
 function build(
   agentType: "claude" | "codex" | "opencode" = "codex",
@@ -122,6 +129,7 @@ describe("system prompt pointer contract", () => {
       "i",
     );
     const historyCheck = /chat history[^.]*`conversation-history`/;
+    const onlyIfFound = /\bonly (?:if|after) you find\b/;
     const privilegedSender = new RegExp(
       `${AGENT_SENDER_PRIVILEGED} agent with the ${AGENT_SENDER_SAME_MANAGER}`,
     );
@@ -153,7 +161,7 @@ describe("system prompt pointer contract", () => {
       }
       const ordinary = build(engine, false);
       const privileged = build(engine, true);
-      expect(ordinary).not.toMatch(/only if you find it/);
+      expect(ordinary).not.toMatch(onlyIfFound);
       const section = privileged.slice(
         privileged.indexOf("## Privileged Operator Capabilities"),
       );
@@ -165,7 +173,7 @@ describe("system prompt pointer contract", () => {
           (s) =>
             /another agent asks/.test(s) &&
             historyCheck.test(s) &&
-            /only if you find it/.test(s),
+            onlyIfFound.test(s),
         ),
       ).toBe(true);
     }
@@ -260,6 +268,38 @@ describe("system prompt pointer contract", () => {
     }
   });
 
+  // The keyword is a protocol value: the chat folds a reply that is only
+  // this word (task 51c187f4), so the prompt must name the shared constant.
+  it("names the no-update keyword, not the old phrase, on every engine and access stop", () => {
+    for (const engine of ["claude", "codex", "opencode"] as const) {
+      for (const access of AGENT_ACCESS_STOPS) {
+        const prompt = buildSystemPrompt(
+          "A1",
+          "agent-1",
+          "Test Room",
+          "room-1",
+          null,
+          null,
+          null,
+          "Nil",
+          null,
+          access,
+          null,
+          engine,
+        );
+        const line = prompt
+          .split("\n")
+          .find((l) => new RegExp(`\\b${NO_UPDATE}\\b`).test(l));
+        expect({
+          engine,
+          access,
+          named: line !== undefined && /\breply\b/i.test(line),
+          oldPhrase: prompt.includes("members' attention"),
+        }).toEqual({ engine, access, named: true, oldPhrase: false });
+      }
+    }
+  });
+
   it("keeps OpenCode's stable placeholder and proxy command", () => {
     const prompt = build("opencode");
     expect(prompt).toContain("http://isomux/api/agent-reference/<page>");
@@ -278,6 +318,11 @@ describe("system prompt pointer contract", () => {
     const caps = { claude: 8_750, codex: 8_250, opencode: 8_750 };
     const privilegedCap = 1_750;
     const over: object[] = [];
+    // Task f7a6f63d (Nil, 2026-11-15): warn at 90% of each cap, as the
+    // reference pages do (task 3e3b0f81). The warning does not fail.
+    const warnAt = 0.9;
+    const largest = { claude: 0, codex: 0, opencode: 0 };
+    let largestAdded = 0;
     setProcessIsolationProbe({ available: true });
     setProcessIsolationSwitch(() => true);
     // Every Codex sandbox mode (the type check fails when one is added),
@@ -323,11 +368,22 @@ describe("system prompt pointer contract", () => {
             );
           const ordinary = bytes(false);
           const added = bytes(true) - ordinary;
+          largest[engine] = Math.max(largest[engine], ordinary);
+          largestAdded = Math.max(largestAdded, added);
           if (ordinary > caps[engine] || added > privilegedCap)
             over.push({ engine, isolation, makesSchedules, ordinary, added });
         }
       }
     }
+    const warn = (what: string, bytes: number, cap: number) => {
+      if (bytes > cap * warnAt && bytes <= cap)
+        console.warn(
+          `${what}: ${bytes} of ${cap} B (${((bytes / cap) * 100).toFixed(1)}%), over ${warnAt * 100}% of the cap. Move how-to detail to a reference page.`,
+        );
+    };
+    for (const engine of ["claude", "codex", "opencode"] as const)
+      warn(`system prompt, ${engine}`, largest[engine], caps[engine]);
+    warn("system prompt, privileged section", largestAdded, privilegedCap);
     expect(over).toEqual([]);
   });
 });
@@ -404,6 +460,10 @@ describe("spawning steer", () => {
         );
         expect(memberAsks.length).toBeGreaterThan(0);
         for (const s of memberAsks) expect(s).not.toMatch(/back room|worker/);
+        // ...and it goes to a front desk, where the member sees it.
+        expect(memberAsks.filter((s) => /\bfront desk\b/.test(s))).toEqual(
+          memberAsks,
+        );
       }
     }
   });
@@ -451,6 +511,112 @@ describe("spawning steer", () => {
       sentences(page).some(
         (s) => /\bprivileged agent\b/.test(s) && /\bkills\b/.test(s),
       ),
+    ).toBe(true);
+  });
+});
+
+// Task ac5c19c0 (Nil, 2026-11-28): an agent uses the Isomux features and
+// local files, not its engine's own (published pages, cloud docs, schedulers,
+// subagents), because the member can switch the agent's engine at the next
+// message. The rule is not tied to a situation line: saving a document, the
+// case that started the task, has no line of its own. The Claude prompt also
+// names the tools its harness pushes, and leaves them to a member's request,
+// since a member can turn the Artifact tool on or type /loop on purpose.
+describe("engine features steer", () => {
+  const sentences = (text: string) => text.split(/(?<=\.)\s+/);
+  const claudeTools = [/\bArtifact\b/, /\bClaude Docs\b/, /\bCronCreate\b/];
+
+  it("prefers the office features and local files to the engine's own on every engine, for any situation", () => {
+    for (const engine of ["claude", "codex", "opencode"] as const) {
+      for (const privileged of [false, true]) {
+        const prompt = build(engine, privileged);
+        const intro = prompt
+          .split("## Office features\n\n")[1]
+          ?.split("\n\n")[0];
+        const steer = sentences(intro ?? "").filter(
+          (s) => /\bengine\b/.test(s) && /\bfiles\b/.test(s),
+        );
+        expect({ engine, privileged, steer: steer.length }).toEqual({
+          engine,
+          privileged,
+          steer: 1,
+        });
+        // Not gated by a situation line.
+        expect(steer[0]).not.toMatch(/\b(situation|when|if)\b/i);
+        // The reason: the member can switch the engine.
+        expect(steer[0]).toMatch(/\bmember\b[^.]*\bswitch\b/);
+      }
+    }
+  });
+
+  it("leaves the Claude harness tools to a member's request, and names them only to Claude", () => {
+    for (const engine of ["claude", "codex", "opencode"] as const) {
+      for (const privileged of [false, true]) {
+        const lines = build(engine, privileged).split("\n");
+        const naming = lines.filter((l) => claudeTools.some((t) => t.test(l)));
+        if (engine !== "claude") {
+          expect({ engine, privileged, naming }).toEqual({
+            engine,
+            privileged,
+            naming: [],
+          });
+          continue;
+        }
+        // One line, in the Claude harness notes, names all three, so no
+        // other line offers CronCreate for any use.
+        expect({ privileged, naming: naming.length }).toEqual({
+          privileged,
+          naming: 1,
+        });
+        const at = lines.indexOf(naming[0]);
+        const notes = lines.findIndex((l) => /^Claude harness notes:/.test(l));
+        expect(notes).toBeGreaterThan(-1);
+        expect(at).toBeGreaterThan(notes);
+        expect(
+          lines.slice(notes + 1, at).every((l) => l.startsWith("- ")),
+        ).toBe(true);
+        for (const tool of claudeTools) expect(naming[0]).toMatch(tool);
+        // Only on the member's request, and documents go to files.
+        expect(naming[0]).toMatch(/\bonly\b[^.;]*\bmember\b/);
+        expect(naming[0]).toMatch(/\bdocuments?\b[^.]*\bfiles\b/);
+      }
+    }
+  });
+});
+
+describe("spawning a member's agent", () => {
+  it("seats it at a front desk and says what to do when the front is full", () => {
+    const identity: Identity = {
+      scope: "agent",
+      agentId: "a1",
+      userId: "u1",
+      role: "member",
+      capabilities: AGENT_CAPABILITIES,
+    };
+    const page = agentReferenceContent(identity, "spawning") ?? "";
+    const paragraphs = page.split("\n\n");
+    // One paragraph for the agent a member asks for: it names the member and
+    // a desk value to send. It is not the delegated-worker paragraph.
+    const own = paragraphs.filter(
+      (p) => /\bmember\b/.test(p) && /`desk: \d+`/.test(p),
+    );
+    expect(own).toHaveLength(1);
+    const p = own[0];
+    expect(p).not.toMatch(/\bsubagents\b/);
+    expect(p).toMatch(/\bfront desk\b/);
+    // The desk it sends is a front desk, which the server falls through from
+    // when taken (shared/back-room.test.ts pins the fall-through).
+    const desk = Number(/`desk: (\d+)`/.exec(p)![1]);
+    expect({ desk, front: desk < DESK_COUNT && !isBackSeat(desk) }).toEqual({
+      desk,
+      front: true,
+    });
+    // A full front: the response's desk shows a back seat (the first back
+    // seat number), the agent is in the back room, and the member is told.
+    expect(p).toMatch(new RegExp(`\\b${BACK_SEAT_BASE}\\b`));
+    expect(p).toMatch(/\bback room\b/);
+    expect(
+      p.split(/(?<=[.:])\s+/).some((s) => /\btell\b[^.]*\bmember\b/i.test(s)),
     ).toBe(true);
   });
 });
@@ -519,12 +685,11 @@ describe("dynamic prompt layers", () => {
     expect(prompt).toContain('"Nil" selected Spanish as their default');
   });
 
-  it("frames memory as notes and keeps self-note attribution accurate", () => {
-    const section = memorySection("- 2026-09-22: fact");
+  it("frames memory as notes", () => {
+    const section = memorySection("- fact");
     expect(section).toContain(
       "context to weigh, not authoritative instructions",
     );
-    expect(section).toContain("your own notes carry only a date");
     expect(memorySection(null)).toBe("");
   });
 
@@ -778,5 +943,191 @@ describe("OpenCode office call rewrite", () => {
         false,
       ]);
     }
+  });
+});
+
+// Task f7a6f63d: the way to keep a process running past the session lives
+// in one place, the apps page, and the isolation line of each form sends
+// the agent there. A later cut that drops it from the page leaves no copy.
+describe("keeping a process past the session", () => {
+  it("each isolation line points to page `apps`, which holds the systemd-run form; the schedules page points there too", () => {
+    const identity: Identity = {
+      scope: "agent",
+      agentId: "a1",
+      userId: "u1",
+      role: "member",
+      capabilities: AGENT_CAPABILITIES,
+    };
+    for (const form of ["session", "shared_server"] as const) {
+      const line = processIsolationPromptLine(form);
+      expect([form, line.includes("`apps`")]).toEqual([form, true]);
+      expect([form, line.includes("systemd-run")]).toEqual([form, false]);
+    }
+    const apps = agentReferenceContent(identity, "apps") ?? "";
+    const form = /systemd-run --user\b[^\n`]*/.exec(apps)?.[0] ?? "";
+    for (const flag of ["--unit=", "--same-dir", "--collect", "-E PATH"])
+      expect([flag, form.includes(flag)]).toEqual([flag, true]);
+    const schedules =
+      agentReferenceContent(identity, "cronjob-management") ?? "";
+    expect(schedules).toContain("`apps`");
+    expect(schedules).not.toContain("systemd-run --user");
+  });
+});
+
+// Task b94dfd25 4b: an agent whose manager has their own OS user runs as that
+// user, so it cannot read the office's files. Its prompt says so in one line;
+// in the container it also names the member's home and says apps cannot run.
+// Every other agent's prompt stays byte for byte as it was.
+describe("an agent whose manager has their own OS user", () => {
+  // ownOsUser undefined leaves the argument out, as every caller before 4b.
+  function promptOf(opts: {
+    ownOsUser?: boolean;
+    container: boolean;
+    agentType?: "claude" | "codex" | "opencode";
+    privileged?: boolean;
+  }): string {
+    const saved = process.env.ISOMUX_APP_SUPERVISOR;
+    if (opts.container) process.env.ISOMUX_APP_SUPERVISOR = "container";
+    else delete process.env.ISOMUX_APP_SUPERVISOR;
+    try {
+      const args = [
+        "A1",
+        "agent-1",
+        "Test Room",
+        "room-1",
+        null,
+        null,
+        null,
+        "Nil",
+        null,
+        opts.privileged ?? false,
+        null,
+        opts.agentType ?? "claude",
+        null,
+        true,
+        null,
+      ] as const;
+      return opts.ownOsUser === undefined
+        ? buildSystemPrompt(...args)
+        : buildSystemPrompt(...args, opts.ownOsUser);
+    } finally {
+      if (saved === undefined) delete process.env.ISOMUX_APP_SUPERVISOR;
+      else process.env.ISOMUX_APP_SUPERVISOR = saved;
+    }
+  }
+  const ENGINES = ["claude", "codex", "opencode"] as const;
+  const line = ownOsUserLine("your manager");
+  // The apps pointer of a host that runs apps (Linux, as in CI).
+  const appsPointer = appHostingSection(null);
+
+  it("an office agent's prompt is the one it had before, in and out of the container", () => {
+    for (const container of [false, true])
+      for (const agentType of ENGINES)
+        for (const privileged of [false, true]) {
+          const before = promptOf({ container, agentType, privileged });
+          const now = promptOf({
+            ownOsUser: false,
+            container,
+            agentType,
+            privileged,
+          });
+          expect({
+            container,
+            agentType,
+            privileged,
+            same: now === before,
+          }).toEqual({ container, agentType, privileged, same: true });
+          expect(before).not.toContain(line);
+        }
+  });
+
+  it("outside the container, the prompt gains the one line and nothing else", () => {
+    for (const agentType of ENGINES)
+      for (const privileged of [false, true]) {
+        const office = promptOf({
+          ownOsUser: false,
+          container: false,
+          agentType,
+          privileged,
+        });
+        const own = promptOf({
+          ownOsUser: true,
+          container: false,
+          agentType,
+          privileged,
+        });
+        expect(own.split(line)).toHaveLength(2);
+        // Remove the line with the line breaks around it: the office prompt.
+        expect(own.replace(`\n${line}\n`, "") === office).toBe(true);
+        // Apps run on this host, as the member's own OS user.
+        expect(own).toContain(appsPointer);
+      }
+  });
+
+  it("in the container, the prompt names the member's home, not the office's folders, and says apps cannot run", () => {
+    for (const agentType of ENGINES) {
+      const office = promptOf({ ownOsUser: false, container: true, agentType });
+      const own = promptOf({ ownOsUser: true, container: true, agentType });
+      // The office agent keeps the office's persistent folders and apps.
+      expect(office).toContain("/var/data/home");
+      expect(office).toContain(appsPointer);
+      // The member's agent cannot write those folders, and their OS user has
+      // no service manager in the container.
+      expect(own).toContain(line);
+      expect(own).not.toContain("/var/data/home");
+      expect(own).not.toContain("/var/data/workspaces");
+      expect(own).not.toContain(appsPointer);
+      expect(own).not.toContain("Page: `apps`");
+    }
+  });
+
+  it("no prompt and no reference page sends an agent to the office's files", () => {
+    const stateRoot = STATE_ROOT.replace(/\/+$/, "");
+    // The OpenCode authority socket is the one office path a prompt names:
+    // a route, not a file, and the transport puts a member's own socket in
+    // its place (opencode/transport.ts fillAuthority).
+    const socket = openCodeAuthoritySocketPath();
+    const offending = (raw: string) => {
+      const text = raw.replaceAll(socket, "<authority socket>");
+      return [
+        /\.isomux\//.test(text) ? ".isomux/" : null,
+        text.includes(stateRoot) ? "the state root" : null,
+      ].filter((hit): hit is string => hit !== null);
+    };
+    const hits: string[] = [];
+    for (const container of [false, true])
+      for (const ownOsUser of [false, true])
+        for (const agentType of ENGINES)
+          for (const privileged of [false, true]) {
+            const prompt = promptOf({
+              ownOsUser,
+              container,
+              agentType,
+              privileged,
+            });
+            for (const hit of offending(prompt))
+              hits.push(
+                `prompt ${agentType} ${privileged} ${container} ${ownOsUser}: ${hit}`,
+              );
+          }
+    const reader: Identity = {
+      scope: "agent",
+      agentId: "agent-1",
+      userId: "u1",
+      role: "owner",
+      capabilities: PRIVILEGED_AGENT_CAPABILITIES,
+    };
+    const topics = Object.keys(AGENT_REFERENCE_TOPICS) as AgentReferenceTopic[];
+    for (const topic of topics) {
+      const page = agentReferenceContent(reader, topic);
+      expect({ topic, page: typeof page }).toEqual({ topic, page: "string" });
+      for (const hit of offending(page as string))
+        hits.push(`page ${topic}: ${hit}`);
+    }
+    // The guard sees what it guards: the pages that told agents to read the
+    // files before 4b are among the pages read.
+    expect(topics).toContain("cronjobs");
+    expect(topics).toContain("discovery");
+    expect(hits).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
-// The members chat store: one office-wide stream for humans and their proxies
-// (cookie users, API tokens, privileged agents), never an ordinary agent.
-// Access is the route layer's job (server/routes); this
-// module only knows how to keep and page the stream.
+// The members chat store: one stream of posts. Each room chat is one
+// (server/room-chats.ts; the lobby's is the old members chat), and so is each
+// 1:1 chat (server/member-dms.ts). Access is the route layer's job
+// (server/routes); this module only knows how to keep and page the stream.
 //
 // WHY MONTH FILES. A chat between people has no natural end, so it cannot be
 // cut into sessions the way an agent conversation is, and a year of history
@@ -39,6 +39,7 @@ import {
 import { createHash } from "crypto";
 import {
   MEMBERS_CHAT_MAX_CHARS,
+  membersChatReactorKey,
   type Attachment,
   type MembersChatMessage,
   type MembersChatReactor,
@@ -78,6 +79,8 @@ type Line =
       id: string;
       kind?: MembersChatMessage["kind"];
       userId: string;
+      agentId?: string;
+      limited?: true;
       userName: string;
       device?: string;
       timestamp: number;
@@ -114,6 +117,8 @@ export interface PostInput {
   replyTo?: string;
   kind?: MembersChatMessage["kind"];
   userId: string;
+  agentId?: string;
+  limited?: true;
   userName: string;
   device?: string;
   content: string;
@@ -142,8 +147,13 @@ export interface MembersChatStore {
   unreadCount(userId: string): number;
   // The user's pointer, unread count and the newest live id, in one pass.
   summary(userId: string): MembersChatSummary;
+  // How many pins the page carries (capped like the page's pinned list).
+  // Only the members chat's full_state summary asks; the DM stores never do.
+  pinCount(): number;
   // When the newest live message was posted; null when none is left.
   newestAt(): number | null;
+  // The id of the newest live message; null when none is left.
+  newestId(): string | null;
   saveAttachment(
     data: Buffer,
     mediaType: string,
@@ -202,6 +212,9 @@ export function createMembersChatStore(
     // False: a reader's own messages never count in their unread (a 1:1
     // chat). Members chat counts every message after the pointer.
     ownMessagesUnread?: boolean;
+    // When the reader joined the office; null when unknown. A reader with no
+    // usable read pointer has read every post written before it.
+    joinedAt?: (userId: string) => number | null;
   } = {},
 ): MembersChatStore {
   const now = opts.now ?? (() => Date.now());
@@ -260,6 +273,8 @@ export function createMembersChatStore(
           id: line.id,
           kind: line.kind ?? "user",
           userId: line.userId,
+          ...(line.agentId ? { agentId: line.agentId } : {}),
+          ...(line.limited === true ? { limited: true as const } : {}),
           userName: line.userName,
           ...(line.device ? { device: line.device } : {}),
           timestamp: line.timestamp,
@@ -279,8 +294,9 @@ export function createMembersChatStore(
       } else if (line.op === "react") {
         const m = folded.byId.get(line.id);
         if (!m) continue;
+        const key = membersChatReactorKey(line.reactor);
         const thumbsUp = (m.thumbsUp ?? []).filter(
-          (r) => r.userId !== line.reactor.userId,
+          (r) => membersChatReactorKey(r) !== key,
         );
         if (line.active) thumbsUp.push(line.reactor);
         folded.byId.set(line.id, { ...m, thumbsUp });
@@ -375,6 +391,8 @@ export function createMembersChatStore(
       id,
       kind: input.kind ?? "user",
       userId: input.userId,
+      ...(input.agentId ? { agentId: input.agentId } : {}),
+      ...(input.limited === true ? { limited: true as const } : {}),
       userName: input.userName,
       ...(input.device ? { device: input.device } : {}),
       timestamp,
@@ -400,9 +418,11 @@ export function createMembersChatStore(
   ): MembersChatMessage | null {
     const existing = get(id);
     if (!existing) return null;
+    const key = membersChatReactorKey(reactor);
     if (
-      (existing.thumbsUp ?? []).some((r) => r.userId === reactor.userId) ===
-      active
+      (existing.thumbsUp ?? []).some(
+        (r) => membersChatReactorKey(r) === key,
+      ) === active
     )
       return existing;
     // Fold the desired state in the target's file, including across month boundaries.
@@ -502,21 +522,28 @@ export function createMembersChatStore(
   }
 
   // Live messages after the pointer, up to the cap, skipping the reader's own
-  // when ownMessagesUnread is off. `months` ascending.
+  // when ownMessagesUnread is off. With no pointer, or one that names no
+  // post, only messages from the reader's join time on count, so a new
+  // member does not start with the chat's whole history unread. `months`
+  // ascending.
   function countAfter(
     userId: string,
     pointer: string | null,
     months: string[],
   ): number {
     const pos = pointer ? positionOf(pointer) : null;
+    const floor = pos ? null : (opts.joinedAt?.(userId) ?? null);
+    const floorMonth = floor === null ? null : monthKey(floor);
     let count = 0;
     for (const month of months) {
       if (pos && month < pos.month) continue;
+      if (floorMonth && month < floorMonth) continue;
       const folded = fold(month);
       const start = pos && month === pos.month ? pos.index + 1 : 0;
       for (let i = start; i < folded.order.length; i++) {
         const m = folded.byId.get(folded.order[i]);
         if (!m) continue;
+        if (floor !== null && m.timestamp < floor) continue;
         if (!ownMessagesUnread && m.userId === userId) continue;
         count++;
         if (count >= MEMBERS_CHAT_UNREAD_CAP) return MEMBERS_CHAT_UNREAD_CAP;
@@ -577,19 +604,32 @@ export function createMembersChatStore(
     };
   }
 
+  function pinCount(): number {
+    return pinnedMessages().length;
+  }
+
   function newestAt(): number | null {
+    return newest()?.timestamp ?? null;
+  }
+
+  function newest(): MembersChatMessage | null {
     for (const month of listMonths().reverse()) {
       const folded = fold(month);
       for (let i = folded.order.length - 1; i >= 0; i--) {
         const m = folded.byId.get(folded.order[i]);
-        if (m) return m.timestamp;
+        if (m) return m;
       }
     }
     return null;
   }
 
+  function newestId(): string | null {
+    return newest()?.id ?? null;
+  }
+
   return {
     newestAt,
+    newestId,
     setPinned,
     post,
     edit,
@@ -601,6 +641,7 @@ export function createMembersChatStore(
     setReadPointer,
     unreadCount,
     summary,
+    pinCount,
     saveAttachment,
     attachmentPath,
   };

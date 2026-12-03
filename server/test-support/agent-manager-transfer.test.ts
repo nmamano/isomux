@@ -40,6 +40,8 @@ import {
   updateUserById,
 } from "../users.ts";
 import { officeAuditStore } from "../audit-store.ts";
+import { appSecretsDir, appSecretsPath } from "../app-secrets.ts";
+import { STATE_ROOT } from "../config.ts";
 import type {
   AgentInfo,
   AppListWire,
@@ -108,6 +110,37 @@ const completingBackend = () =>
       onSend: (_t, _a, session) => session.completeTurn({ text: "ok" }),
     },
   });
+
+// A manager change hands off (task 1fdda17f): the new conversation's first
+// turn is a brief turn, whose prompt names the agent's logs route with the
+// previous session. Found by that route, a protocol value.
+const isBriefPrompt = (text: string) => /\/logs\?\S*session=/.test(text);
+
+// Every turn completes, except a brief turn, which stays running: the chat
+// the transfer wrote stays on screen, and the test reads the brief turn's
+// session.
+const briefParkingBackend = () =>
+  new FakeBackend({
+    session: {
+      onSend: (text, _a, session) => {
+        if (!isBriefPrompt(text)) session.completeTurn({ text: "ok" });
+      },
+    },
+  });
+
+// The session of the brief turn a manager change started.
+async function briefSession(
+  srv: TestServer,
+  agentId: string,
+): Promise<FakeSession> {
+  const find = () =>
+    srv.fakeBackend.sessions.find(
+      (s) =>
+        s.opts.agentId === agentId && s.sent.some((m) => isBriefPrompt(m.text)),
+    );
+  await waitUntil(() => !!find(), "brief turn sent");
+  return find()!;
+}
 
 const idOf = (name: string): string => {
   const user = getUserByName(name);
@@ -240,18 +273,18 @@ async function office(backend = completingBackend()) {
   const morgan = await srv.seedOwner("Morgan");
   const roomId = srv.agentManager.getRooms()[0].id;
   const alice = await srv.seedMember("Alice");
-  await srv.seedMember("Bea");
+  const bea = await srv.seedMember("Bea");
   await srv.seedMember("Cleo");
   for (const name of ["Alice", "Bea", "Cleo"])
     expect(updateUserById(idOf(name), { allowedRooms: [roomId] }).ok).toBe(
       true,
     );
-  return { srv, morgan, alice };
+  return { srv, morgan, alice, bea };
 }
 
 describe("agents.setManager: the agent itself", () => {
   it("changes the manager fields and token, keeps privilege, and the next turn is a fresh session", async () => {
-    const { srv, morgan } = await office();
+    const { srv, morgan } = await office(briefParkingBackend());
     const agent = await spawn(srv, "Mover", "Alice");
     await srv.agentManager.setPrivileged(agent.id, true);
     const old = await runTurn(srv, agent.id);
@@ -297,16 +330,17 @@ describe("agents.setManager: the agent itself", () => {
     expect(identity.userId).toBe(idOf("Bea"));
     expect(identityHasCapability(identity, "agent:manage")).toBe(true);
 
-    // The running session is killed and the chat holds one line, which
-    // names the owner who made the change and the new manager.
+    // The running session is killed and one chat line names the owner who
+    // made the change and the new manager.
     expect(old.closed).toBe(true);
-    const lines = systemLines(srv, agent.id);
+    const next = await briefSession(srv, agent.id);
+    const lines = systemLines(srv, agent.id).filter(
+      (l) => l.includes("Morgan") && l.includes("Bea"),
+    );
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("Morgan");
-    expect(lines[0]).toContain("Bea");
 
-    // The next turn starts a new conversation, not a resume of the old one.
-    const next = await runTurn(srv, agent.id);
+    // The next turn (the handoff's brief turn) starts a new conversation,
+    // not a resume of the old one.
     expect(next).not.toBe(old);
     expect(next.isResume).toBe(false);
     expect(next.sessionId).not.toBe(old.sessionId);
@@ -315,12 +349,15 @@ describe("agents.setManager: the agent itself", () => {
 
   it("runs a message queued during the transfer under the new manager's token", async () => {
     // Each turn parks in "thinking": the first message holds the agent busy,
-    // so the second waits in the queue.
+    // so the second waits in the queue. The brief turn of the handoff
+    // completes, so the second goes to the handed-off conversation.
     const { srv, morgan } = await office(
       new FakeBackend({
         session: {
-          onSend: (_t, _a, s) =>
-            s.push({ kind: "assistant_text", text: "..." }),
+          onSend: (text, _a, s) => {
+            if (isBriefPrompt(text)) s.completeTurn({ text: "BRIEF" });
+            else s.push({ kind: "assistant_text", text: "..." });
+          },
         },
       }),
     );
@@ -431,7 +468,7 @@ describe("agents.setManager: the agent itself", () => {
 // the audit row name the agent, the audit row with its manager.
 describe("agents.setManager: an office owner's privileged agent", () => {
   it("moves an agent, and the chat line and audit row name the privileged agent", async () => {
-    const { srv } = await office();
+    const { srv } = await office(briefParkingBackend());
     const ops = await spawn(srv, "Ops", "Morgan");
     await srv.agentManager.setPrivileged(ops.id, true);
     const opsToken = getAgentTokenRaw(ops.id)!;
@@ -459,10 +496,11 @@ describe("agents.setManager: an office owner's privileged agent", () => {
     );
     expect(old.closed).toBe(true);
 
-    const lines = systemLines(srv, target.id);
+    await briefSession(srv, target.id);
+    const lines = systemLines(srv, target.id).filter(
+      (l) => l.includes("Ops") && l.includes("Bea"),
+    );
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("Ops");
-    expect(lines[0]).toContain("Bea");
 
     const rows = officeAuditStore().list({
       operation: "agents.setManager",
@@ -617,6 +655,338 @@ describe("agents.setManager: what the agent made moves with it", () => {
     expect(
       (await api(srv, "GET", "/api/cronjobs", { bearer: appToken })).status,
     ).toBe(200);
+  });
+
+  // An app reads only its owner's member secrets (task cf032293): a grant in
+  // the old manager's secrets leaves the moved app, so the new manager can
+  // give it a value of that name, and is asked to. A name the new manager
+  // already holds cannot be asked for: the agent's note names it.
+  it("releases the moved app's grants in the old manager's secrets, asks the new manager for each, and names what it could not ask for", async () => {
+    const { srv, morgan, alice, bea } = await office();
+    const agent = await spawn(srv, "Maker", "Alice");
+    const bearer = getAgentTokenRaw(agent.id)!;
+    const app = await api(
+      srv,
+      "POST",
+      "/api/apps",
+      { bearer },
+      { name: "maker-app", command: "bun run serve.ts", cwd: srv.workDir },
+    );
+    expect(app.status).toBe(201);
+    const OLD = "fake-old-manager-value-0001";
+    const NEW = "fake-new-manager-value-0001";
+    const secret = (
+      session: string,
+      username: string,
+      body: Record<string, unknown>,
+    ) =>
+      api(
+        srv,
+        "POST",
+        `/api/users/${username}/secrets`,
+        {
+          rawSessionId: session,
+        },
+        {
+          value: OLD,
+          hosts: [],
+          form: { kind: "authorization" },
+          ...body,
+        },
+      );
+    // Alice's secrets for the app; Bea holds one name already.
+    for (const body of [
+      { name: "FREE_KEY", apps: ["maker-app"] },
+      { name: "HELD_KEY", apps: ["maker-app"] },
+      { name: "HOSTED_KEY", hosts: ["api.example.com"], apps: ["maker-app"] },
+    ])
+      expect([
+        body.name,
+        (await secret(alice.rawSessionId, "Alice", body)).status,
+      ]).toEqual([body.name, 201]);
+    expect(
+      (
+        await secret(bea.rawSessionId, "Bea", {
+          name: "HELD_KEY",
+          hosts: ["api.example.com"],
+        })
+      ).status,
+    ).toBe(201);
+    const envFile = appSecretsPath(appSecretsDir(STATE_ROOT), "maker-app");
+    const env = () =>
+      existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
+    await waitUntil(() => env().includes(OLD), "the app reads Alice's values");
+    const secretsOf = async (username: string, session: string) =>
+      Object.fromEntries(
+        (
+          (
+            await api(srv, "GET", `/api/users/${username}/secrets`, {
+              rawSessionId: session,
+            })
+          ).body as {
+            secrets: { name: string; hosts: string[]; apps: string[] }[];
+          }
+        ).secrets.map((s) => [s.name, [s.hosts, s.apps]]),
+      );
+    const asksOf = async (session: string) =>
+      (
+        (await api(srv, "GET", "/api/asks", { rawSessionId: session }))
+          .body as {
+          agentId: string;
+          secret?: {
+            requestId: string;
+            name: string;
+            app?: { name: string };
+            ownerUserId?: string;
+          };
+        }[]
+      ).filter((e) => e.secret);
+    await sleep(2);
+    const since = Date.now();
+
+    const res = await setManager(
+      srv,
+      agent.id,
+      idOf("Bea"),
+      morgan.rawSessionId,
+    );
+    expect(res.status).toBe(200);
+
+    // The grants left Alice's secrets; each keeps its value's place and its
+    // hosts.
+    expect(await secretsOf("Alice", alice.rawSessionId)).toEqual({
+      FREE_KEY: [[], []],
+      HELD_KEY: [[], []],
+      HOSTED_KEY: [["api.example.com"], []],
+    });
+    await waitUntil(() => !env().includes(OLD), "the app lost Alice's values");
+    // Bea is asked for the two names she does not hold, for the app.
+    const asked = await asksOf(bea.rawSessionId);
+    expect(
+      asked
+        .map((e) => [
+          e.agentId,
+          e.secret!.name,
+          e.secret!.app?.name,
+          e.secret!.ownerUserId,
+        ])
+        .sort(),
+    ).toEqual([
+      [agent.id, "FREE_KEY", "maker-app", idOf("Bea")],
+      [agent.id, "HOSTED_KEY", "maker-app", idOf("Bea")],
+    ]);
+    // Alice is asked to pass on the names Bea was asked for (task
+    // 65bfe3a8); not the one Bea holds.
+    expect(
+      (await asksOf(alice.rawSessionId))
+        .map((e) => [e.agentId, e.secret!.name, e.secret!.ownerUserId])
+        .sort(),
+    ).toEqual([
+      [agent.id, "FREE_KEY", idOf("Alice")],
+      [agent.id, "HOSTED_KEY", idOf("Alice")],
+    ]);
+    // One note on the agent names the lost names, the held one included.
+    const notes = systemLines(srv, agent.id, since).filter(
+      (l) => l.includes("HELD_KEY") && l.includes("FREE_KEY"),
+    );
+    expect(notes).toHaveLength(1);
+    // The manager change's audit row names the app and what it lost.
+    const [row] = officeAuditStore().list({
+      operation: "agents.setManager",
+    }).items;
+    expect(row.targets).toEqual(
+      expect.arrayContaining([
+        "maker-app",
+        "FREE_KEY",
+        "HELD_KEY",
+        "HOSTED_KEY",
+      ]),
+    );
+
+    // Bea answers: the value goes to her secrets, with no clash, and the app
+    // reads it.
+    const free = asked.find((e) => e.secret!.name === "FREE_KEY")!;
+    const saved = await api(
+      srv,
+      "POST",
+      `/api/agents/${agent.id}/secret-requests/${free.secret!.requestId}/save`,
+      { rawSessionId: bea.rawSessionId },
+      { value: NEW },
+    );
+    expect(saved.status).toBe(200);
+    await waitUntil(() => env().includes(NEW), "the app reads Bea's value");
+    expect((await secretsOf("Bea", bea.rawSessionId)).FREE_KEY).toEqual([
+      [],
+      ["maker-app"],
+    ]);
+  });
+
+  // The previous manager is asked too (task 65bfe3a8): one pass-on card per
+  // secret the moved app lost, in their Inbox, paired with the new manager's
+  // request. Their Approve copies the value to the new manager with the
+  // app's grant, and the app reads it again; the agent's withdraw of a
+  // request closes its card.
+  it("asks the previous manager to pass each lost secret on; their Approve gives the app its value again", async () => {
+    const { srv, morgan, alice, bea } = await office();
+    const agent = await spawn(srv, "Maker", "Alice");
+    // Another agent of Alice's, privileged: it acts with her reach across
+    // the office, but is no person.
+    const helper = await spawn(srv, "Helper", "Alice");
+    await srv.agentManager.setPrivileged(helper.id, true);
+    const bearer = getAgentTokenRaw(agent.id)!;
+    const app = await api(
+      srv,
+      "POST",
+      "/api/apps",
+      { bearer },
+      { name: "maker-app", command: "bun run serve.ts", cwd: srv.workDir },
+    );
+    expect(app.status).toBe(201);
+    const OLD = "fake-old-manager-value-0002";
+    for (const name of ["FREE_KEY", "DROP_KEY"])
+      expect(
+        (
+          await api(
+            srv,
+            "POST",
+            "/api/users/Alice/secrets",
+            { rawSessionId: alice.rawSessionId },
+            {
+              name,
+              value: OLD,
+              hosts: [],
+              form: { kind: "authorization" },
+              apps: ["maker-app"],
+            },
+          )
+        ).status,
+      ).toBe(201);
+    const envFile = appSecretsPath(appSecretsDir(STATE_ROOT), "maker-app");
+    const env = () =>
+      existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
+    await waitUntil(() => env().includes(OLD), "the app reads Alice's values");
+    type Asked = {
+      id: string;
+      agentId: string;
+      secret?: {
+        requestId: string;
+        kind?: string;
+        name: string;
+        toUserId?: string;
+        pairRequestId?: string;
+      };
+    };
+    const asksOf = async (session: string) =>
+      (
+        (await api(srv, "GET", "/api/asks", { rawSessionId: session }))
+          .body as Asked[]
+      ).filter((e) => e.secret);
+    const byName = (list: Asked[], name: string) =>
+      list.find((e) => e.secret!.name === name)!;
+    await sleep(2);
+    const since = Date.now();
+
+    expect(
+      (await setManager(srv, agent.id, idOf("Bea"), morgan.rawSessionId))
+        .status,
+    ).toBe(200);
+    await waitUntil(() => !env().includes(OLD), "the app lost Alice's values");
+
+    const pairs = await asksOf(bea.rawSessionId);
+    const cards = await asksOf(alice.rawSessionId);
+    expect(
+      cards
+        .map((e) => [
+          e.agentId,
+          e.secret!.kind,
+          e.secret!.name,
+          e.secret!.toUserId,
+          e.secret!.pairRequestId,
+        ])
+        .sort(),
+    ).toEqual(
+      ["DROP_KEY", "FREE_KEY"].map((name) => [
+        agent.id,
+        "pass-on",
+        name,
+        idOf("Bea"),
+        byName(pairs, name).secret!.requestId,
+      ]),
+    );
+    // The agent's note says the previous manager was asked, for both names.
+    const passOnNotes = srv.agentManager
+      .getAgentLogs(agent.id)
+      .filter((e) => e.kind === "system" && e.timestamp >= since)
+      .flatMap((e) => e.message ?? [])
+      .filter(
+        (part) =>
+          typeof part === "object" &&
+          part !== null &&
+          "key" in part &&
+          part.key === "systemEntries.managerMove.passOn",
+      ) as { params?: Record<string, unknown> }[];
+    expect(passOnNotes).toHaveLength(1);
+    expect(String(passOnNotes[0].params?.names).split(", ").sort()).toEqual([
+      "DROP_KEY",
+      "FREE_KEY",
+    ]);
+
+    const free = byName(cards, "FREE_KEY").secret!.requestId;
+    const approve = (auth: { rawSessionId: string } | { bearer: string }) =>
+      api(
+        srv,
+        "POST",
+        `/api/agents/${agent.id}/secret-requests/${free}/save`,
+        auth,
+        {},
+      );
+    // An agent with Alice's access is not Alice.
+    expect(
+      (await approve({ bearer: getAgentTokenRaw(helper.id)! })).status,
+    ).toBe(403);
+    expect((await approve({ rawSessionId: bea.rawSessionId })).status).toBe(
+      403,
+    );
+    expect((await approve({ rawSessionId: alice.rawSessionId })).status).toBe(
+      200,
+    );
+    await waitUntil(() => env().includes(OLD), "the app reads the copy");
+    const secretsOf = async (username: string, session: string) =>
+      Object.fromEntries(
+        (
+          (
+            await api(srv, "GET", `/api/users/${username}/secrets`, {
+              rawSessionId: session,
+            })
+          ).body as {
+            secrets: { name: string; hosts: string[]; apps: string[] }[];
+          }
+        ).secrets.map((s) => [s.name, [s.hosts, s.apps]]),
+      );
+    expect((await secretsOf("Bea", bea.rawSessionId)).FREE_KEY).toEqual([
+      [],
+      ["maker-app"],
+    ]);
+    expect((await secretsOf("Alice", alice.rawSessionId)).FREE_KEY).toEqual([
+      [],
+      [],
+    ]);
+    // Bea's request for FREE_KEY closed with the Approve.
+    expect((await asksOf(bea.rawSessionId)).map((e) => e.secret!.name)).toEqual(
+      ["DROP_KEY"],
+    );
+
+    // The agent withdraws its request for DROP_KEY: its card closes.
+    const drop = byName(pairs, "DROP_KEY");
+    expect(
+      (
+        await api(srv, "DELETE", `/api/agents/${agent.id}/asks/${drop.id}`, {
+          // The manager change gave the agent a new token.
+          bearer: getAgentTokenRaw(agent.id)!,
+        })
+      ).status,
+    ).toBe(204);
+    expect(await asksOf(alice.rawSessionId)).toEqual([]);
   });
 
   // The old manager could read the secret of every hook they owned, so a hook

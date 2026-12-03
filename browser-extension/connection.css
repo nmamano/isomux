@@ -50,6 +50,12 @@ button {
   color: inherit;
   cursor: pointer;
 }
+/* An armed confirm step (Unpair): the second click runs it. */
+button[data-confirm-armed] {
+  border-color: #e06c6c;
+  background: #5a2a2e;
+  color: #ffb8b8;
+}
 button:disabled {
   opacity: 0.5;
   cursor: default;
@@ -275,4 +281,15 @@ input:disabled {
 }
 .code-entry button {
   margin: 0;
+}
+/* A value inside a sentence (a name, an office host): the office's Data look
+   (ui/components/Data.tsx). */
+.data {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.92em;
+  font-weight: 500;
+  background: #232a37;
+  padding: 1px 5px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
 }

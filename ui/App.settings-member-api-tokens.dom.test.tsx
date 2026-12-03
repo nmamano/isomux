@@ -16,6 +16,7 @@ const { App } = await import("./App.tsx");
 const { StateCtx, initialState } = await import("./store.tsx");
 const { setApiShim } = await import("./api.ts");
 const { createElement } = await import("react");
+const { openPart } = await import("./test-support/settings-item.tsx");
 
 function token(id: string, name: string) {
   return {
@@ -89,6 +90,9 @@ beforeEach(() => {
 
 type View = ReturnType<typeof render>;
 
+// Your own General row (task 03ffafc1), by its part marker: the Office
+// group's first row reads General too (task f8c0bb03).
+const OWN_GENERAL_ROW = 'button[data-settings-part="general"]';
 async function clickRow(view: View, name: string) {
   // Members starts collapsed (task db800fd8): its header opens it.
   const members = view.container.querySelector(
@@ -99,9 +103,13 @@ async function clickRow(view: View, name: string) {
       fireEvent.click(members);
     });
   // A roster row's text starts with the display name.
-  const row = view
-    .getAllByRole("button")
-    .find((el) => (el.textContent ?? "").startsWith(name));
+  const row =
+    name === OWN_GENERAL_ROW
+      ? (view.container.querySelector<HTMLElement>(OWN_GENERAL_ROW) ??
+        undefined)
+      : view
+          .getAllByRole("button")
+          .find((el) => (el.textContent ?? "").startsWith(name));
   expect(row).toBeDefined();
   await act(async () => {
     fireEvent.click(row!);
@@ -115,6 +123,12 @@ async function openProfile(state: typeof initialState, name: string) {
   await clickRow(view, name);
   return view;
 }
+/** Another member's tokens are on their Sign-in part (task 1f79f2e3). */
+async function openSignIn(view: View) {
+  await act(async () => {
+    await openPart(view.container, "signIn");
+  });
+}
 
 const cardIds = (view: View) =>
   [...view.container.querySelectorAll("[data-api-token]")].map((el) =>
@@ -126,6 +140,7 @@ const adminRequests = () =>
 describe("API tokens on a member's profile", () => {
   it("lets an owner revoke one of the member's tokens", async () => {
     const view = await openProfile(signedInAs("Ricky", "u1", "owner"), "Beth");
+    await openSignIn(view);
     expect(cardIds(view)).toEqual(["b1", "b2"]);
     expect(adminRequests()).toEqual(["GET /api/users/Beth/api-tokens"]);
 
@@ -145,10 +160,17 @@ describe("API tokens on a member's profile", () => {
 
   it("shows the next member's tokens after a switch, never the previous ones", async () => {
     const view = await openProfile(signedInAs("Ricky", "u1", "owner"), "Beth");
+    await openSignIn(view);
     expect(cardIds(view)).toEqual(["b1", "b2"]);
     let release!: () => void;
     carlGate = new Promise<void>((resolve) => (release = resolve));
+    await act(async () => {
+      fireEvent.click(
+        view.container.querySelector("button[data-settings-back]")!,
+      );
+    });
     await clickRow(view, "Carl");
+    await openSignIn(view);
     // Carl's answer is still out: Beth's tokens must already be gone.
     expect(cardIds(view)).toEqual([]);
     await act(async () => {
@@ -165,7 +187,7 @@ describe("API tokens on a member's profile", () => {
   it("asks for nothing on an owner's own profile or a member's own profile", async () => {
     const owner = await openProfile(
       signedInAs("Ricky", "u1", "owner"),
-      "Profile",
+      OWN_GENERAL_ROW,
     );
     expect(owner.container.querySelectorAll("h5").length).toBeGreaterThan(0);
     owner.unmount();

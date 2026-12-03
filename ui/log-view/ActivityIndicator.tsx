@@ -3,6 +3,7 @@ import type { AgentState } from "../../shared/types.ts";
 import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import { useI18n } from "../i18n.tsx";
 import { tintedFill } from "../components/dialog-styles.ts";
+import { noTranslate } from "../no-translate.ts";
 
 // Catalog keys, read at render: the header shows them in the reader's language
 // (internal-docs/i18n-loop.md, ruling 7).
@@ -10,6 +11,17 @@ export const STATE_LABEL_KEYS: Partial<Record<AgentState, PlainMessageKey>> = {
   thinking: "logView.state.thinking",
   tool_executing: "logView.state.toolExecuting",
 };
+
+// The label of a state; `working` (the member does not show tool calls, task
+// e7579473) says "Working" where it would name a tool run.
+export function stateLabelKey(
+  state: AgentState,
+  working: boolean,
+): PlainMessageKey | undefined {
+  return working && state === "tool_executing"
+    ? "logView.state.working"
+    : STATE_LABEL_KEYS[state];
+}
 
 const ESCALATION_AMBER_MS = 2 * 60 * 1000; // 2 minutes
 const ESCALATION_RED_MS = 5 * 60 * 1000; // 5 minutes
@@ -32,13 +44,16 @@ export function ActivityIndicator({
   state,
   stateChangedAt,
   onAbort,
+  working = false,
 }: {
+  // The member does not show tool calls: a tool run reads "Working".
+  working?: boolean;
   state: AgentState;
   stateChangedAt?: number;
   onAbort?: () => void;
 }) {
   const { t } = useI18n();
-  const labelKey = STATE_LABEL_KEYS[state];
+  const labelKey = stateLabelKey(state, working);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -103,7 +118,9 @@ export function ActivityIndicator({
         />
       </span>
       <span>{labelKey && t(labelKey)}...</span>
+      {/* A page translator reads "44s" as a decade ("anys") or spells it out. */}
       <span
+        {...noTranslate()}
         style={{
           fontFamily: "'JetBrains Mono',monospace",
           fontSize: 11,

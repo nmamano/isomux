@@ -683,6 +683,8 @@ async function openPopup(
   await popupScript.runInNewContext({
     document,
     window,
+    // A real popup global; host() reads an office origin with it.
+    URL,
     navigator: { language: "en" },
     Date,
     chrome: {
@@ -1141,6 +1143,48 @@ test("the popup offers Unmute tab only on a tab this extension muted; it unmutes
   }
 });
 
+// Task 419dcb70: a value inside a popup sentence (an agent's name, an
+// office's host) sits in a span.data of its own, as text, with words of the
+// sentence around it.
+function expectValues(line: HTMLElement, values: string[]) {
+  const spans = [...line.querySelectorAll<HTMLElement>("span.data")];
+  expect(spans.map((span) => span.textContent)).toEqual(values);
+  const words = line.cloneNode(true) as HTMLElement;
+  for (const span of words.querySelectorAll("span.data")) span.remove();
+  expect(words.textContent.trim().length).toBeGreaterThan(0);
+  for (const value of values) expect(words.textContent).not.toContain(value);
+}
+
+test("Use this tab names the agent a tab was opened for as a value, and a name with markup stays text", async () => {
+  const name = "<b>Helper</b>";
+  const p = await openPopup({
+    ...connected,
+    assignments: [
+      {
+        scope: { kind: "opened", agentId: "a", via: "all" },
+        id: "t1",
+        agent: { id: "a", name },
+        tabId: 7,
+        current: true,
+        phase: "on",
+        durationMinutes: 0,
+        expiresAt: null,
+      },
+    ],
+  });
+  try {
+    // Precondition: the line names the agent.
+    expect(p.tabState.textContent).toContain(name);
+    expectValues(p.tabState, [name]);
+    expect(p.tabState.querySelector("b")).toBeNull();
+    // A poll draws the line again: it replaces the sentence, never adds to it.
+    await p.poll();
+    expectValues(p.tabState, [name]);
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});
+
 // Share page with agent (task 68da3968): a picker of the agents the member
 // reaches, grouped by room, that keeps the last pick per office, and a Share
 // button that sends the popup's page.
@@ -1248,6 +1292,8 @@ test("Share sends the popup's page, its selected text and the pick, waits while 
       await settleDom();
       expect(ui.button.disabled).toBe(false);
       statuses.push(ui.status.textContent.trim());
+      // Sent and waits name the agent as a value (task 419dcb70).
+      expectValues(ui.status, result === "unanswered" ? [] : ["Ann"]);
     }
     expect(p.sent("share")).toHaveLength(3);
     // The selection is read from the popup's tab, main frame only.
@@ -1388,6 +1434,8 @@ test("on a tab another office holds, Use this tab is off and locked and names th
   try {
     expect([p.toggle.checked, p.toggle.disabled]).toEqual([false, true]);
     expect(p.tabState.textContent).toContain("two.example");
+    // The office is a value in the sentence (task 419dcb70).
+    expectValues(p.tabState, ["two.example"]);
     p.toggle.click();
     await settleDom();
     expect(p.sent("offer")).toEqual([]);
@@ -1482,6 +1530,152 @@ test("Share and Use this tab come before the member list, and the browser owner 
     expect(before("allow", "members-list")).toBe(true);
     expect(before("tab-control", "member")).toBe(true);
     expect(at("tab-control").contains(at("member"))).toBe(false);
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});
+
+// Task 160e223e: Unpair cannot be undone (pairing again needs a new code), so
+// it asks first, as useConfirmStep does in the web app: the first click arms
+// it, a second click sends it, and a blur, Escape, a hidden button or another
+// office ends it.
+const unpairButton = () =>
+  document.getElementById("unpair") as HTMLButtonElement;
+const armed = () => unpairButton().hasAttribute("data-confirm-armed");
+
+test("the first Unpair click only arms it, and keeps the focus through a poll; the second click sends unpair and disarms", async () => {
+  const p = await openPopup(connected);
+  try {
+    const button = unpairButton();
+    const label = button.textContent;
+    // The enabling condition: Unpair shows, labelled, and is not armed.
+    expect([shown(button), !!label, armed()]).toEqual([true, true, false]);
+    button.click();
+    await settleDom();
+    expect(p.sent("unpair")).toEqual([]);
+    expect(armed()).toBe(true);
+    expect(button.textContent).toBeTruthy();
+    expect(button.textContent).not.toBe(label);
+    expect(document.activeElement?.id).toBe("unpair");
+    // A poll that changes nothing keeps it armed.
+    await p.poll();
+    expect([armed(), button.textContent !== label]).toEqual([true, true]);
+    button.click();
+    await settleDom();
+    expect(p.sent("unpair")).toHaveLength(1);
+    expect(p.sent("unpair")[0]).toMatchObject({ office: ONE_OFFICE });
+    expect([armed(), button.textContent]).toEqual([false, label]);
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});
+
+test("a blur, Escape or a hidden Unpair disarms it, and the next click arms it again without sending", async () => {
+  const p = await openPopup(connected);
+  try {
+    const button = unpairButton();
+    const label = button.textContent;
+    const arm = async () => {
+      button.click();
+      await settleDom();
+      // The enabling condition of each disarm below.
+      expect(armed()).toBe(true);
+    };
+    const disarmed = () => {
+      expect([armed(), button.textContent]).toEqual([false, label]);
+    };
+
+    await arm();
+    expect(document.activeElement?.id).toBe("unpair");
+    button.blur();
+    disarmed();
+
+    await arm();
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    disarmed();
+
+    await arm();
+    p.set({ ...connected, state: "offline" });
+    await p.poll();
+    expect(shown(button)).toBe(false);
+    disarmed();
+    p.set(connected);
+    await p.poll();
+    expect(shown(button)).toBe(true);
+    disarmed();
+
+    // After every disarm, a click arms again and sends nothing.
+    await arm();
+    expect(p.sent("unpair")).toEqual([]);
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+});
+
+test("an Unpair armed for one office never unpairs another: a pick or an answer for another office disarms it", async () => {
+  const two = (): PopupState => ({
+    ...bothOffices("connected"),
+    office: TWO_OFFICE,
+    generation: "g2",
+  });
+  // The answer for the second office waits until the test lets it go.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const p = await openPopup(bothOffices("connected"), (message) =>
+    message.office === TWO_OFFICE && message.action === "state"
+      ? held.then(() => structuredClone(two()))
+      : undefined,
+  );
+  try {
+    const button = unpairButton();
+    const label = button.textContent;
+    button.click();
+    await settleDom();
+    expect(armed()).toBe(true);
+    // A pick of the second office, before its answer comes: Unpair still
+    // shows, and a click on it must not unpair either office.
+    await choose(officePicker()!, TWO_OFFICE);
+    expect(p.messages.at(-1)).toMatchObject({ office: TWO_OFFICE });
+    expect(shown(button)).toBe(true);
+    expect([armed(), button.textContent]).toEqual([false, label]);
+    button.click();
+    await settleDom();
+    expect(p.sent("unpair")).toEqual([]);
+    expect(armed()).toBe(true);
+    release();
+    await settleDom();
+    await settleDom();
+    expect(officePicker()!.value).toBe(TWO_OFFICE);
+    // A full confirm now unpairs the second office only.
+    button.blur();
+    button.click();
+    await settleDom();
+    button.click();
+    await settleDom();
+    expect(p.sent("unpair")).toHaveLength(1);
+    expect(p.sent("unpair")[0]).toMatchObject({ office: TWO_OFFICE });
+  } finally {
+    window.dispatchEvent(new Event("pagehide"));
+  }
+
+  // An answer that names another office (the shown one was unpaired
+  // elsewhere) disarms too.
+  const q = await openPopup(bothOffices("connected"));
+  try {
+    unpairButton().click();
+    await settleDom();
+    expect(armed()).toBe(true);
+    q.set(two());
+    await q.poll();
+    expect(shown(unpairButton())).toBe(true);
+    expect(armed()).toBe(false);
+    unpairButton().click();
+    await settleDom();
+    expect(q.sent("unpair")).toEqual([]);
   } finally {
     window.dispatchEvent(new Event("pagehide"));
   }

@@ -25,6 +25,9 @@ const STORE_DIRS = [
   "whatsapp",
   "discord",
   "telegram",
+  // The office's mail account (its password) and the members' sign-in
+  // emails (task 3be8a01f).
+  "mail",
 ] as const;
 
 // The app token files: the .env files directly in this directory. The

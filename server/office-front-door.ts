@@ -3,15 +3,29 @@
 // server/isomux-office.ts, which creates it once and calls buildServer from
 // startServer.
 import {
-  readWidgetMetadata,
   applyWidgetMetadata,
+  type WidgetMetadata,
 } from "./app-widget-metadata.ts";
+import {
+  APP_FRAME_BUFFER,
+  APP_FRAME_ID,
+  APP_FRAME_LOADED_ATTR,
+  APP_WIDGET_ALLOW,
+  APP_WIDGET_SANDBOX,
+  frameStart,
+  widgetAppPath,
+} from "../shared/app-widget-frame.ts";
 import { stopHasPack } from "../shared/agent-access.ts";
 import {
   EXTENSION_SOCKET_PATH,
   extensionUpgradeAllowed,
   type ExtensionWsData,
 } from "./browser-extension-service";
+import {
+  computerUpgradeAllowed,
+  type ComputerWsData,
+} from "./computer-service";
+import { COMPUTER_SOCKET_PATH } from "../shared/computer-protocol";
 import { translatorForRequest } from "./i18n.ts";
 import type { Server, ServerWebSocket } from "bun";
 import type { ClientCommand, AppRecord, UserRecord } from "../shared/types.ts";
@@ -82,11 +96,15 @@ import {
 } from "./webhooks/ingress.ts";
 import { handleAppHostRequest, normalizeRequestHost } from "./app-hosts.ts";
 import { appHostDomain, appPublicUrl } from "./app-domain.ts";
-import { APP_MINT_PATH } from "./app-auth.ts";
+import { APP_MINT_PATH, appSessionExpiresAt } from "./app-auth.ts";
 import { neutralNotFound } from "./app-host-responses.ts";
 import { TLS_ASK_PATH, handleTlsAsk } from "./tls-ask.ts";
 import { type AppRelayWsData } from "./app-ws-relay.ts";
 import { officeCardResponse } from "./office-card.ts";
+import {
+  MOVE_API_PREFIX,
+  type OfficeMoveFrontDoor,
+} from "./office-move-routes.ts";
 import { OFFICE_CARD_PATH } from "../shared/floors.ts";
 import {
   TASKS_SUMMARY_WS_PARAM,
@@ -103,6 +121,7 @@ import {
   providerAccountManager,
   appSupervisor,
   extensionService,
+  computerService,
 } from "./office-managers.ts";
 import type { UserPublicWire } from "../shared/contract-shapes.ts";
 import type { Identity } from "./identity/index.ts";
@@ -124,6 +143,25 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+// The same, for a double-quoted attribute value.
+function escapeAttribute(s: string): string {
+  return escapeHtml(s).replace(/"/g, "&quot;");
+}
+
+// The app frame the short-link shell starts (task ac70b38c), first in <body>
+// so the widget's overlays paint above it. Its script gives the src once,
+// with the page's hash, which the server never sees (#install is the
+// widget's own); holds the window's messages until the widget takes them;
+// and marks a load that comes before the widget listens. No "<" in the
+// script: it is written straight into the page.
+function appFrameMarkup(name: string, src: string): string {
+  const script = `(function(){var f=document.getElementById(${JSON.stringify(APP_FRAME_ID)});var held={messages:[],stop:function(){removeEventListener("message",hold)}};function hold(e){held.messages.push(e)}addEventListener("message",hold);window[${JSON.stringify(APP_FRAME_BUFFER)}]=held;f.addEventListener("load",function(){f.setAttribute(${JSON.stringify(APP_FRAME_LOADED_ATTR)},"")});var h=location.hash;f.src=f.getAttribute("data-src")+(h&&h!=="#install"?h:"")})();`;
+  return (
+    `<iframe id="${APP_FRAME_ID}" class="app-widget-frame" title="${escapeAttribute(name)}" data-src="${escapeAttribute(src)}" sandbox="${APP_WIDGET_SANDBOX}" allow="${APP_WIDGET_ALLOW}" style="position:fixed;inset:0;width:100%;height:100%;border:0;display:block"></iframe>` +
+    `<script>${script}</script>`
+  );
+}
+
 // Serve index.html with the office name substituted into the <title>. The UI
 // has `<title>__OFFICE_TITLE__</title>`; we replace that placeholder per-request
 // so the tab title is correct before the WS connects (and on the auth page).
@@ -133,9 +171,12 @@ async function serveIndexHtml(
   widget?: {
     name: string;
     registration: number;
-    metadata: Awaited<ReturnType<typeof readWidgetMetadata>>;
+    metadata: WidgetMetadata;
     // The app's own origin: the wrapper shows the app's icon from there.
     origin: string;
+    // Set when the member's browser holds a live session for the app: the
+    // shell starts the frame at src, and the widget learns appUrl at once.
+    frame?: { appUrl: string; src: string };
   },
 ): Promise<Response> {
   // A missing bundle (ui/dist not built yet) must be a clean 503, not an
@@ -155,19 +196,28 @@ async function serveIndexHtml(
   let html = raw.replace("__OFFICE_TITLE__", title);
   if (widget) {
     html = await applyWidgetMetadata(html, widget.metadata);
-    const boot = escapeHtml(
-      JSON.stringify({ name: widget.name, registration: widget.registration }),
-    ).replace(/"/g, "&quot;");
+    const boot = escapeAttribute(
+      JSON.stringify({
+        name: widget.name,
+        registration: widget.registration,
+        ...(widget.frame ? { appUrl: widget.frame.appUrl } : {}),
+      }),
+    );
     // The app's own manifest replaces the office's, which applyWidgetMetadata
     // removed. Chrome fetches a manifest without cookies unless the link asks
     // for them.
-    const manifest = escapeHtml(
+    const manifest = escapeAttribute(
       `/api/apps/${encodeURIComponent(widget.name)}/manifest`,
     );
     html = html.replace(
       "</head>",
       `<meta name="isomux-app-widget" content="${boot}"><link rel="manifest" href="${manifest}" crossorigin="use-credentials"></head>`,
     );
+    if (widget.frame)
+      html = html.replace(
+        /<body[^>]*>/,
+        (body) => body + appFrameMarkup(widget.name, widget.frame!.src),
+      );
   }
   const res = new Response(html, {
     headers: {
@@ -216,12 +266,15 @@ Policy: https://github.com/nmamano/isomux/security/policy
 export interface FrontDoorDeps {
   agentVisibleForSession: (session: SessionLookup, agentId: string) => boolean;
   apiTokenSockets: Set<ServerWebSocket<ApiTokenWsData>>;
+  // The app's title and icons from the office's cache (task ac70b38c).
+  appWidgetMetadata: (app: AppRecord) => Promise<WidgetMetadata>;
   browsers: Set<ServerWebSocket<OfficeWsData>>;
   canUserAccessApp: (
     app: AppRecord,
     userId: string,
     identity?: Identity,
   ) => boolean;
+  currentOfficeMove: () => OfficeMoveFrontDoor;
   currentWebhookIngress: () => WebhookIngress;
   editorWatchers: Map<string, Map<string, FileWatcher>>;
   executorDeps: () => ExecutorDeps;
@@ -260,8 +313,10 @@ export function createFrontDoor(deps: FrontDoorDeps) {
   const {
     agentVisibleForSession,
     apiTokenSockets,
+    appWidgetMetadata,
     browsers,
     canUserAccessApp,
+    currentOfficeMove,
     currentWebhookIngress,
     editorWatchers,
     executorDeps,
@@ -362,6 +417,15 @@ export function createFrontDoor(deps: FrontDoorDeps) {
           // security headers.
           const url = URL.parse(req.url);
           if (!url) return new Response("Bad request", { status: 400 });
+
+          if (url.pathname === COMPUTER_SOCKET_PATH) {
+            if (!computerUpgradeAllowed(req, buildPublicOrigin().origin))
+              return new Response("Computer connection refused", {
+                status: 403,
+              });
+            if (server.upgrade(req, { data: { kind: "computer" } })) return;
+            return new Response("WebSocket upgrade failed", { status: 400 });
+          }
 
           if (url.pathname === EXTENSION_SOCKET_PATH) {
             if (!extensionUpgradeAllowed(req, buildPublicOrigin().origin))
@@ -492,6 +556,14 @@ export function createFrontDoor(deps: FrontDoorDeps) {
               return new Response("rate limited\n", { status: 429 });
             }
             return officeCardResponse(agentManager.getOfficeSettings().name);
+          }
+
+          // /api/move/* - the routes the new box calls when this office moves
+          // (server/office-move-routes.ts; PUBLIC_ROUTES carries them). The
+          // move session or the code is the only gate.
+          if (url.pathname.startsWith(MOVE_API_PREFIX)) {
+            const moved = await currentOfficeMove().handle(req, url, source());
+            if (moved) return moved;
           }
 
           // POST /hooks/:id - the public webhook delivery route
@@ -800,17 +872,34 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                   },
                 });
               } else {
+                // The frame starts with the page only when the app will let
+                // the browser in; else the widget's sign-in round trip runs
+                // first, as the widget decides from its status read.
+                const expiresAt = appSessionExpiresAt(
+                  app,
+                  auth.session?.sessionIdHash ?? null,
+                );
                 return serveIndexHtml(req, auth.session, {
                   name: app.name,
                   registration: appRegistrationGeneration(app),
                   origin: new URL(publicUrl!).origin,
-                  metadata: await readWidgetMetadata({
-                    app,
-                    host: new URL(publicUrl!).host,
-                    apps: appRegistry.list(),
-                    supervisor: appSupervisor,
-                    proxySecret: () => productionAppProxySecret(app),
-                  }),
+                  metadata: await appWidgetMetadata(app),
+                  ...(expiresAt !== null && expiresAt > Date.now()
+                    ? {
+                        frame: {
+                          appUrl: publicUrl!,
+                          src: frameStart(
+                            publicUrl!,
+                            widgetAppPath(
+                              app.name,
+                              url.pathname,
+                              url.search,
+                              "",
+                            ),
+                          ),
+                        },
+                      }
+                    : {}),
                 });
               }
             }
@@ -931,6 +1020,10 @@ export function createFrontDoor(deps: FrontDoorDeps) {
             extensionService!.open(socket as ServerWebSocket<ExtensionWsData>);
             return;
           }
+          if (socket.data.kind === "computer") {
+            computerService!.open(socket as ServerWebSocket<ComputerWsData>);
+            return;
+          }
           if (socket.data.kind === "api") {
             const ws = socket as ServerWebSocket<ApiTokenWsData>;
             if (liveTokenSocket(ws)) apiTokenSockets.add(ws);
@@ -951,29 +1044,13 @@ export function createFrontDoor(deps: FrontDoorDeps) {
           // ghost in presence_list - same auth session can be running in
           // multiple tabs and each tab has a distinct connectionId.
           sendSessionContext(ws);
-          // Roster hydration: every socket gets the PUBLIC roster; owners
-          // additionally get the full admin roster; and the caller gets their OWN
-          // full record (user_self_updated) - the now-public users_list can no
-          // longer carry the caller's grants/notif/default/view, which the UI
-          // needs for the current user.
-          officeSend(
-            ws,
-            "users_list",
-            JSON.stringify({
-              type: "users_list",
-              users: listUsers().map(toPublicWire),
-            }),
-          );
-          if (ws.data.session.role === "owner") {
-            officeSend(
-              ws,
-              "users_admin_list",
-              JSON.stringify({
-                type: "users_admin_list",
-                users: listUsers(),
-              }),
-            );
-          }
+          // Roster hydration: the caller gets their OWN full record
+          // (user_self_updated) - the now-public users_list can no longer
+          // carry the caller's grants/notif/default/view, which the UI needs
+          // for the current user. It goes first, so the member's permission
+          // pack is known with the first data and the page rows draw right at
+          // once (tasks 3010302f, 09993863). Then every socket gets the
+          // PUBLIC roster, and owners the full admin roster.
           const selfUserForHydration = getUserById(ws.data.session.userId);
           if (selfUserForHydration) {
             officeSend(
@@ -1042,6 +1119,24 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                   );
               });
           }
+          officeSend(
+            ws,
+            "users_list",
+            JSON.stringify({
+              type: "users_list",
+              users: listUsers().map(toPublicWire),
+            }),
+          );
+          if (ws.data.session.role === "owner") {
+            officeSend(
+              ws,
+              "users_admin_list",
+              JSON.stringify({
+                type: "users_admin_list",
+                users: listUsers(),
+              }),
+            );
+          }
           // Send projected full_state (rooms + agents filtered to the
           // session's allowedRooms; sessions whose allowedRooms covers
           // every current room get the identity projection).
@@ -1103,6 +1198,13 @@ export function createFrontDoor(deps: FrontDoorDeps) {
         },
         message(socket, data) {
           if (officeLockedNow()) return;
+          if (socket.data.kind === "computer") {
+            computerService!.message(
+              socket as ServerWebSocket<ComputerWsData>,
+              data,
+            );
+            return;
+          }
           if (socket.data.kind === "extension") {
             extensionService!.message(
               socket as ServerWebSocket<ExtensionWsData>,
@@ -1147,6 +1249,10 @@ export function createFrontDoor(deps: FrontDoorDeps) {
         },
         close(socket, code, reason) {
           untrackOfficeSocket(socket);
+          if (socket.data.kind === "computer") {
+            computerService!.close(socket as ServerWebSocket<ComputerWsData>);
+            return;
+          }
           if (socket.data.kind === "extension") {
             extensionService!.close(
               socket as ServerWebSocket<ExtensionWsData>,

@@ -14,7 +14,7 @@
 //   button[data-sidebar-collapse]            its collapse button
 //   button[data-show-sidebar]                the chat header's Show sidebar
 //   button[data-log-back]                    the chat header's Back button
-//   button[data-sidebar-nav="<row>"]         office, new-agent, members-chat
+//   button[data-sidebar-nav="<row>"]         office, new-agent, room-chat
 //                                            and the pages (asks, tasks,
 //                                            cronjobs, apps, skills,
 //                                            integrations, settings)
@@ -69,6 +69,15 @@
 //   button[data-sidebar-member="<userId>"]   also in Pinned's
 //                                            [data-sidebar-section-agents],
 //                                            mixed with the agent rows
+// Added by task 3cced5be (the phone drawer, agreed with the worker,
+// 2026-11-13):
+//   [data-phone-sidebar]                     the drawer, present only while
+//                                            open; it holds the same
+//                                            nav[data-chat-sidebar]
+//   [data-phone-sidebar-backdrop]            its dimmed backdrop
+//   button[data-show-sidebar]                also the drawer's opener in the
+//                                            phone office bar and the phone
+//                                            chat headers
 // Added by task c921308f (agreed with the worker, 2026-11-12): a settings
 // button, the first button of its row's actions, before the plus or the pin:
 //   button[data-sidebar-room-settings="<roomId>"] a room header's
@@ -79,9 +88,10 @@ import { act, fireEvent, render } from "@testing-library/react";
 import { createElement } from "react";
 import { App } from "../App.tsx";
 import { SceneDecorationContext } from "../office/scene-decoration.tsx";
-import { FeaturesProvider, StoreProvider } from "../store.tsx";
+import { FeaturesProvider, StoreProvider, initialState } from "../store.tsx";
 import type { Features } from "../../shared/features.ts";
 import { setApiShim } from "../api.ts";
+import { resetInboxSeenForTests } from "../inbox-seen.ts";
 import { connect, setShim, shimEmit } from "../ws.ts";
 import { BACK_SEAT_BASE } from "../../shared/desks.ts";
 import { selfUserRecord } from "./language-fixture.tsx";
@@ -91,6 +101,7 @@ import {
   type AskEntry,
   type MemberDmSummary,
   type MembersChatMessage,
+  type MembersChatSummary,
   type UserPublicWire,
   type UserRecord,
 } from "../../shared/types.ts";
@@ -173,6 +184,27 @@ let asks: AskEntry[] = [];
 export function setAsks(next: AskEntry[]): void {
   asks = next;
 }
+// A gate on GET /api/asks (task 73b5c130): while one is held, the read waits
+// for release(), and with release(true) it fails. Reset before each test.
+let asksGate: { wait: Promise<void>; failed: boolean } | null = null;
+export function holdAsks(): { release: (fail?: boolean) => Promise<void> } {
+  let open!: () => void;
+  const gate = {
+    wait: new Promise<void>((resolve) => {
+      open = resolve;
+    }),
+    failed: false,
+  };
+  asksGate = gate;
+  return {
+    release: (fail = false) =>
+      act(async () => {
+        gate.failed = fail;
+        open();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }),
+  };
+}
 export const ask = (id: string, agentId: string): AskEntry => ({
   id,
   agentId,
@@ -181,7 +213,8 @@ export const ask = (id: string, agentId: string): AskEntry => ({
   createdAt: 1_000,
   updatedAt: 1_000,
 });
-// The self record user_self_updated carries after boot, or null for none.
+// The self record user_self_updated carries after boot, or null for the
+// default one (boot() always sends one, as the server does).
 let selfUser: UserRecord | null = null;
 export function setSelfPack(pack: MemberPack): void {
   selfUser = {
@@ -235,6 +268,27 @@ export function setOnline(next: string[]): void {
 let memberDms: MemberDmSummary[] | undefined;
 export function setMemberDms(next: MemberDmSummary[] | undefined): void {
   memberDms = next;
+}
+// full_state's room chat summaries (task 5b055cf3), by room id: by default
+// the lobby and every room in `rooms`, with nothing unread; null sends none
+// (a permission pack without the room chats area).
+let roomChatUnread: Record<string, number> | null | undefined;
+export function setRoomChats(next: Record<string, number> | null): void {
+  roomChatUnread = next;
+}
+function roomChatSummaries(): Record<string, MembersChatSummary> | undefined {
+  if (roomChatUnread === null) return undefined;
+  const unread =
+    roomChatUnread ??
+    Object.fromEntries(
+      [LOBBY_ROOM_ID, ...rooms.map((r) => r.id)].map((id) => [id, 0]),
+    );
+  return Object.fromEntries(
+    Object.entries(unread).map(([id, n]) => [
+      id,
+      { readPointer: null, unread: n },
+    ]),
+  );
 }
 // GET /api/users/<id>/chat answers, by peer id; an empty page otherwise.
 export const dmPages: Record<string, MembersChatMessage[]> = {};
@@ -294,9 +348,16 @@ export function setUpChatSidebarTests(): void {
       return {};
     }
     if (path === "/api/member-chats") return { chats: memberDms ?? [] };
-    if (path === "/api/asks") return asks;
+    if (path === "/api/asks") {
+      const gate = asksGate;
+      if (gate) {
+        await gate.wait;
+        if (gate.failed) throw new Error("offline");
+      }
+      return asks;
+    }
     if (path === "/api/asks/others") return [];
-    if (path.startsWith("/api/members-chat"))
+    if (/^\/api\/rooms\/[^/]+\/chat(\?|$)/.test(path))
       return { messages: [], hasMore: false, readPointer: null, unread: 0 };
     if (path === "/api/apps") return [];
     if (method === "POST" && path === "/api/agents") {
@@ -316,6 +377,8 @@ export function setUpChatSidebarTests(): void {
     if (method === "GET" && /^\/api\/rooms\/[^/]+\/settings$/.test(path))
       return { prompt: null, version: "1" };
     if (path === "/api/removed-members") return { members: [] };
+    // An owner's member editor reads the invites (a pending sign-in link).
+    if (path === "/api/invites") return { invites: [] };
     if (method === "GET" && path === "/api/office/instructions")
       return { instructions: null, version: "1" };
     if (method === "GET" && /^\/api\/rooms\/[^/]+\/instructions$/.test(path))
@@ -349,15 +412,18 @@ export function setUpChatSidebarTests(): void {
     rooms = ROOMS;
     role = "member";
     asks = [];
+    asksGate = null;
     selfUser = null;
     spawns.length = 0;
     members = [];
     onlineIds = [];
     memberDms = undefined;
+    roomChatUnread = undefined;
     for (const id of Object.keys(dmPages)) delete dmPages[id];
     dmFail = false;
     requests.length = 0;
     viewWrites.length = 0;
+    resetInboxSeenForTests();
     window.localStorage.clear();
     // A desktop window wide enough that the sidebar starts open.
     setWindowWidth(1440);
@@ -393,6 +459,7 @@ export async function boot(features?: Features, path = "/"): Promise<View> {
         killedAgents: [],
         interactions: [],
         ...(memberDms ? { memberDms } : {}),
+        ...(roomChatSummaries() ? { roomChats: roomChatSummaries() } : {}),
       } as never);
       if (members.length > 0)
         shimEmit({
@@ -406,8 +473,18 @@ export async function boot(features?: Features, path = "/"): Promise<View> {
           totalOnlineUsers: onlineIds.length,
           onlineUserIds: onlineIds,
         } as never);
-      if (selfUser)
-        shimEmit({ type: "user_self_updated", user: selfUser } as never);
+      // The server always sends the member's own full record; with no
+      // setSelfUser or setSelfPack, a plain one (no pack).
+      shimEmit({
+        type: "user_self_updated",
+        user: selfUser ?? {
+          ...selfUserRecord(null),
+          id: "u1",
+          name: "member",
+          role,
+          allowedRooms: ["r1", "r2", "r3"],
+        },
+      } as never);
       hydrated();
     },
   );
@@ -432,6 +509,33 @@ export async function boot(features?: Features, path = "/"): Promise<View> {
   await act(async () => {});
   await act(async () => {});
   return view;
+}
+
+/** Resize the window to `width` and let the store's 150 ms resize debounce
+ *  run, so isMobile follows (the store reads the width once at import). */
+export async function resizeWindow(width: number): Promise<void> {
+  setWindowWidth(width);
+  await act(async () => {
+    window.dispatchEvent(new Event("resize"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+}
+
+/** boot() as a load on a 390 px phone: the store starts as a phone, as it
+ *  does when it reads the width at a real load (its initialState, read once
+ *  at import, would otherwise say whatever width the first importer had). */
+export async function bootPhone(
+  features?: Features,
+  path = "/",
+): Promise<View> {
+  setWindowWidth(390);
+  const was = initialState.isMobile;
+  initialState.isMobile = true;
+  try {
+    return await boot(features, path);
+  } finally {
+    initialState.isMobile = was;
+  }
 }
 
 export async function press(key: string): Promise<void> {
@@ -512,4 +616,106 @@ export async function openBackAgent(
   await click(agentRow(view, agentId));
   expect(chatOpen(view)).toBe(true);
   expect(currentRows(view)).toEqual([agentId]);
+}
+
+// The walk of every sidebar button (task c61316be: no entry hides the
+// sidebar), in three files because the 5 s cap is per file (tasks ecc302ca,
+// 1c38eae6): ui/App.chat-sidebar-walk-nav.dom.test.tsx walks the page rows
+// (isNavRow), ui/App.chat-sidebar-walk-agents.dom.test.tsx the buttons inside
+// an agent row (inAgentRow), and ui/App.chat-sidebar-walk.dom.test.tsx every
+// other button. The three picks cover every button, so a button added later
+// is walked by one of them. A picked button that shows only after a click of another pick is
+// not walked; each file's expected list holds today's buttons.
+
+/** A third room the member tucked, with one agent at a desk and one in its
+ *  back room. */
+export const thirdDesk = agentAt("a7", "r3", 0);
+export const thirdBack = agentAt("a8", "r3", BACK_SEAT_BASE);
+/** One agent per place: a desk and a back room of two rooms and of a tucked
+ *  room, and the lobby. A second agent at the same place adds clicks, not
+ *  cases. */
+export const WALK_AGENTS = [
+  scout,
+  builder,
+  faraway,
+  backbencher,
+  receptionist,
+  thirdDesk,
+  thirdBack,
+];
+
+/** The walk's office, booted with the sidebar open. */
+export async function bootWalk(): Promise<View> {
+  setRooms(ALL_ROOMS);
+  setAgents(WALK_AGENTS);
+  setSelfUser({ tucked: ["r3"] });
+  const view = await boot();
+  expect(sidebar(view)).not.toBeNull();
+  return view;
+}
+
+/** A button's identity: its data-sidebar-* attributes. Every sidebar button
+ *  carries one, so the walk can tell entries apart. data-sidebar-muted is a
+ *  look, not an identity: a pinned agent's row in its room is muted, and it
+ *  opens the same chat as its Pinned row. */
+export function entryKey(button: Element): string {
+  return button
+    .getAttributeNames()
+    .filter(
+      (name) =>
+        name.startsWith("data-sidebar-") && name !== "data-sidebar-muted",
+    )
+    .sort()
+    .map((name) => `${name}=${button.getAttribute(name)}`)
+    .join(" ");
+}
+
+const COLLAPSE = "data-sidebar-collapse=";
+
+/** A button in an agent row: the row, its settings and its pin. */
+export const inAgentRow = (button: Element) =>
+  button.closest(".chat-sidebar-agent") !== null;
+
+/** A page row of the sidebar: Office, Members chat and the pages. */
+export const isNavRow = (button: Element) =>
+  button.hasAttribute("data-sidebar-nav");
+
+/** Click each sidebar button that `pick` accepts once, and assert after each
+ *  click that the sidebar is still open. Before that, open each closed section
+ *  that `pick` does not accept (and assert the same), so its buttons show.
+ *  Returns the keys of every button it clicked. */
+export async function walkSidebar(
+  view: View,
+  pick: (button: Element) => boolean,
+): Promise<Set<string>> {
+  const visited = new Set<string>();
+  for (let step = 0; step < 200; step++) {
+    const buttons = [
+      ...sidebar(view)!.querySelectorAll<HTMLButtonElement>("button"),
+    ];
+    // Every button names itself.
+    expect(buttons.filter((b) => entryKey(b) === "").length).toBe(0);
+    const fresh = buttons.filter(
+      (b) => !visited.has(entryKey(b)) && entryKey(b) !== COLLAPSE,
+    );
+    const picked = fresh.filter(pick);
+    // A closed section the walk does not pick first, then a closed section or
+    // a plain entry it picks; an open header it picks (whose click would close
+    // it and hide entries not walked yet) last.
+    const next =
+      fresh.find(
+        (b) => !pick(b) && b.getAttribute("aria-expanded") === "false",
+      ) ??
+      picked.find((b) => b.getAttribute("aria-expanded") !== "true") ??
+      picked[0];
+    if (next === undefined) return visited;
+    const key = entryKey(next);
+    visited.add(key);
+    await click(next);
+    expect({ key, sidebar: sidebar(view) !== null }).toEqual({
+      key,
+      sidebar: true,
+    });
+  }
+  throw new Error("the sidebar walk did not end in 200 clicks");
 }

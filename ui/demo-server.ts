@@ -1,4 +1,5 @@
 import type { AuditEntry } from "../shared/audit.ts";
+import { normalizeEmail } from "../shared/member-email.ts";
 import { skillFileProblem } from "../shared/skill-validation.ts";
 import { nextScheduledFire } from "../shared/schedule-next-fire.ts";
 import {
@@ -17,6 +18,7 @@ import { detectBrowserLanguage } from "../shared/languages.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
 import { displayLanguage } from "./preference-form.ts";
 import { demoAppFixtures } from "./demo-app.ts";
+import browserExtensionManifest from "../browser-extension/manifest.json";
 import type {
   AskAgentWire,
   CronCreateReq,
@@ -24,6 +26,7 @@ import type {
   InstructionsReq,
   BackupStatusWire,
   OfficeSettingsReq,
+  OfficeSettingsRes,
   TaskCreateReq,
   RoomCreateReq,
   RoomRenameReq,
@@ -37,9 +40,13 @@ import type {
   MemberVoiceReq,
   MemberVoiceRes,
   PagerSettingsReq,
+  MailSmtpReq,
+  MailSettingsWire,
+  EmailSignInWire,
   PagerSettingsRes,
   TuckedRoomsReq,
   PinnedReq,
+  InboxSeenReq,
   PushRoomsReq,
   StoragePruneReq,
   StorageCompressReq,
@@ -65,7 +72,17 @@ import type {
   WebhookCreateReq,
   WebhookDryRunReq,
   WebhookUpdateReq,
+  AccessSettings,
+  AccountUsageRowWire,
+  EnterpriseViewRes,
+  FloorNameRes,
+  MemberOsUserWire,
 } from "../shared/contract-shapes.ts";
+import type { Floor } from "../shared/floors.ts";
+import {
+  accountUsageOrder,
+  accountUsageRowShape,
+} from "../shared/account-usage.ts";
 import { DEFAULT_VOICE_NAME } from "../shared/voice.ts";
 import type {
   AgentBackendType,
@@ -88,7 +105,6 @@ import type {
   MembersChatMessage,
   MemberDmSummary,
   AskMemberWire,
-  TaskItem,
   WebhookDelivery,
   WebhookWire,
   ProviderAccountProvider,
@@ -98,7 +114,7 @@ import type {
 } from "../shared/types.ts";
 import {
   ASK_DISMISSED_TEXT,
-  ASK_FILED_TEXT,
+  ASK_POSTPONED_TEXT,
   ASK_SIMPLIFY_TEXT,
   ASK_SIMPLIFY_UNDO_TEXT,
   LOBBY_ROOM_ID,
@@ -126,6 +142,18 @@ import { demoSecretsRoute } from "./demo-secrets.ts";
 import { demoMcpServerRows, demoMcpServersRoute } from "./demo-mcp-servers.ts";
 import { nextVariableNotes } from "../shared/connection-notes.ts";
 import { ApiError, type ApiMethod } from "./api.ts";
+import {
+  drawnProviderRow,
+  enterpriseLayoutOf,
+  getProviderLayout,
+  setAccountUsageLayout,
+  setDiscordLayout,
+  setEnterpriseLayout,
+  setExternalAccessLayout,
+  setMemberUsageLayout,
+  setPagerLayout,
+  setProviderLayout,
+} from "./device-settings.ts";
 import type { WhatsAppChatSeen, WhatsAppRoute } from "../shared/whatsapp.ts";
 import {
   discordInviteUrl,
@@ -180,10 +208,51 @@ let demoLogRetention: LogRetentionWire = {
   compressAfterDays: 7,
   deleteAfterDays: null,
   keepPerAgent: 2,
-  lastRunAt: null,
-  lastRun: null,
+  // The cleanup runs once a day, so an office as old as the demo's has a
+  // last run (the Storage pane holds a line for it while it loads).
+  lastRunAt: Date.now() - 5 * 60 * 60 * 1000,
+  lastRun: {
+    compressed: 14,
+    compressBytesSaved: 21_400_000,
+    transcriptsDeleted: 0,
+    filesDeleted: 0,
+    bytesDeleted: 0,
+  },
   lastError: null,
   running: false,
+};
+// Why the demo office cannot take a move in, counted as the real server's
+// check counts them (server/office-move-in.ts checkMoveInFresh): the lobby
+// Receptionist is a seed, every other agent was made here.
+function demoNotFreshReasons(): { kind: string; count: number }[] {
+  const made = state
+    .getAllAgents()
+    .filter((a) => a.name !== "Receptionist").length;
+  return [
+    ...(users.size !== 1
+      ? [{ kind: "users", count: Math.max(1, users.size - 1) }]
+      : []),
+    ...(made > 0 ? [{ kind: "agents", count: made }] : []),
+    ...(demoApps.length > 0 ? [{ kind: "apps", count: demoApps.length }] : []),
+    ...(state.tasks.length > 0
+      ? [{ kind: "tasks", count: state.tasks.length }]
+      : []),
+  ];
+}
+// The owner's office switches (GET/PUT /api/office/settings), with the
+// values a real office starts with. The Office and Audit log panes draw a
+// switch only for a field the server sends.
+const demoOfficeSwitches: Required<
+  Omit<OfficeSettingsRes, "name" | "version">
+> = {
+  memberUsageCap: false,
+  memberUsageShare: 80,
+  recordTerminals: false,
+  providerFallback: false,
+  processIsolation: true,
+  processIsolationStatus: "on",
+  claudeIsomuxLabel: false,
+  limitResume: true,
 };
 const demoAudit: AuditEntry[] = [];
 let restoringDemoTask = false;
@@ -247,9 +316,8 @@ function defaultDemoMemory(scope: string): string {
   return "";
 }
 
-// Members chat: the humans-only stream. A canned page seeded
-// once per session; a post from the demo viewer lands as Ricky and fans out
-// through the same wire event the real server sends.
+// The lobby's room chat (once the members chat): a canned page seeded once
+// per session.
 let demoMembersChat: MembersChatMessage[] = [];
 let demoMembersChatSeq = 0;
 
@@ -548,6 +616,228 @@ export const DEMO_ROOM_SKINS: ReadonlyArray<RoomSkin | undefined> = [
   undefined,
   undefined,
 ];
+
+// The demo's member (demo-entry signs in as them), an owner.
+export const DEMO_USERNAME = "Ricky";
+
+// The demo binds loopback-only and has no external-access policy to read.
+const demoOfficeAccess: AccessSettings = {
+  externalAccess: false,
+  publicOrigin: null,
+  hosted: false,
+  boundLoopback: true,
+};
+
+// The demo office has no Enterprise Contract section (as on Hosted).
+const demoEnterpriseView: EnterpriseViewRes = {
+  available: false,
+  enabled: false,
+  locked: false,
+  connected: null,
+  problem: null,
+};
+
+// Writes, for each Integrations card and Settings view whose held layout the
+// demo's own data decides, the layout that data gives, so a demo visitor's
+// first visit holds the shape the answers bring. demo-entry calls it at each
+// boot.
+// A room's chat (the lobby's is the seeded one; other rooms start empty). A
+// post from the demo viewer lands as Ricky and fans out through the same wire
+// event the real server sends.
+const demoOtherRoomChats = new Map<string, MembersChatMessage[]>();
+function demoRoomChat(roomId: string): MembersChatMessage[] {
+  if (roomId === LOBBY_ROOM_ID) return demoMembersChat;
+  let chat = demoOtherRoomChats.get(roomId);
+  if (!chat) {
+    chat = [];
+    demoOtherRoomChats.set(roomId, chat);
+  }
+  return chat;
+}
+
+function demoRoomChatRoute(
+  method: string,
+  roomId: string,
+  rest: string,
+  body: unknown,
+): unknown {
+  const chat = demoRoomChat(roomId);
+  const ricky = users.get("ricky");
+  const pinMatch = /^\/([^/]+)\/pin$/.exec(rest);
+  if (method === "PUT" && pinMatch) {
+    const index = chat.findIndex((message) => message.id === pinMatch[1]);
+    if (index === -1) throw new ApiError(404, "not_found", "");
+    const active = (body as { active?: unknown } | undefined)?.active;
+    if (typeof active !== "boolean")
+      throw new ApiError(400, "invalid_request", "active must be a boolean");
+    const { pinnedAt: previous, ...others } = chat[index];
+    const message = active
+      ? { ...others, pinnedAt: previous ?? Date.now() }
+      : others;
+    chat[index] = message;
+    shimEmit({ type: "room_chat_message", roomId, message, updateOnly: true });
+    return message;
+  }
+  const thumbsUpMatch = /^\/([^/]+)\/thumbs-up$/.exec(rest);
+  if (method === "PUT" && thumbsUpMatch) {
+    const i = chat.findIndex((m) => m.id === thumbsUpMatch[1]);
+    if (i === -1 || !ricky)
+      throw new ApiError(404, "not_found", "No such message.");
+    const active = (body as { active?: unknown } | undefined)?.active;
+    if (typeof active !== "boolean")
+      throw new ApiError(400, "invalid_request", "active must be a boolean");
+    const thumbsUp = (chat[i].thumbsUp ?? []).filter(
+      (r) => r.userId !== ricky.id || r.agentId,
+    );
+    if (active)
+      thumbsUp.push({ kind: "user", userId: ricky.id, userName: ricky.name });
+    const message = { ...chat[i], thumbsUp };
+    chat[i] = message;
+    shimEmit({ type: "room_chat_message", roomId, message, updateOnly: true });
+    return message;
+  }
+  const idMatch = /^\/([^/]+)$/.exec(rest);
+  if (
+    idMatch &&
+    idMatch[1] !== "read" &&
+    (method === "PATCH" || method === "DELETE")
+  ) {
+    const id = idMatch[1];
+    const i = chat.findIndex((m) => m.id === id);
+    if (i === -1) throw new ApiError(404, "not_found", "No such message.");
+    if (method === "DELETE") {
+      chat.splice(i, 1);
+      shimEmit({ type: "room_chat_deleted", roomId, id });
+      return undefined;
+    }
+    const text = (body as { text?: unknown } | undefined)?.text;
+    if (typeof text !== "string" || !text.trim()) {
+      throw new ApiError(400, "empty", "a message needs text or a file");
+    }
+    const edited: MembersChatMessage = {
+      ...chat[i],
+      content: text,
+      editedAt: Date.now(),
+    };
+    chat[i] = edited;
+    shimEmit({
+      type: "room_chat_message",
+      roomId,
+      message: edited,
+      updateOnly: true,
+    });
+    return edited;
+  }
+  if (method === "GET" && rest === "")
+    return {
+      messages: [...chat],
+      pinned: recentMembersChatPins(chat),
+      hasMore: false,
+      readPointer: chat.at(-1)?.id ?? null,
+      unread: 0,
+    };
+  if (method === "POST" && rest === "") {
+    const b = (body ?? {}) as {
+      text?: unknown;
+      attachments?: unknown;
+      device?: unknown;
+      replyTo?: unknown;
+    };
+    if (!ricky || typeof b.text !== "string") {
+      throw new ApiError(400, "invalid_request", "text must be a string");
+    }
+    const attachments = Array.isArray(b.attachments)
+      ? (b.attachments as MembersChatMessage["attachments"])
+      : [];
+    if (!b.text.trim() && attachments.length === 0) {
+      throw new ApiError(400, "empty", "a message needs text or a file");
+    }
+    if (b.replyTo !== undefined && typeof b.replyTo !== "string")
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "replyTo must be a message id",
+      );
+    const target =
+      b.replyTo === undefined
+        ? undefined
+        : chat.find((m) => m.id === b.replyTo);
+    if (b.replyTo !== undefined && !target)
+      throw new ApiError(404, "reply_not_found", "");
+    const message: MembersChatMessage = {
+      id: membersChatId(),
+      ...(target
+        ? {
+            replyTo: {
+              id: target.id,
+              userName: target.userName,
+              excerpt: membersChatExcerpt(target.content, target.attachments),
+            },
+          }
+        : {}),
+      kind: "user",
+      userId: ricky.id,
+      userName: ricky.name,
+      ...(typeof b.device === "string" && b.device ? { device: b.device } : {}),
+      timestamp: Date.now(),
+      content: b.text,
+      attachments,
+    };
+    chat.push(message);
+    shimEmit({ type: "room_chat_message", roomId, message });
+    return message;
+  }
+  if (method === "POST" && rest === "/read") {
+    const lastReadId = (body as { lastReadId?: unknown } | undefined)
+      ?.lastReadId;
+    const known = chat.some((m) => m.id === lastReadId);
+    const readPointer = known
+      ? (lastReadId as string)
+      : (chat.at(-1)?.id ?? null);
+    shimEmit({ type: "room_chat_read", roomId, readPointer, unread: 0 });
+    return { readPointer, unread: 0 };
+  }
+  throw new ApiError(404, "not_found", "");
+}
+
+export function seedDemoHeldLayouts(): void {
+  setEnterpriseLayout(enterpriseLayoutOf(demoEnterpriseView));
+  setExternalAccessLayout({
+    hosted: demoOfficeAccess.hosted,
+    enabled: demoOfficeAccess.externalAccess,
+  });
+  setDiscordLayout({
+    bots: demoDiscordBots.length,
+    rows: demoDiscordBots.length ? demoDiscordRoutes.length : 0,
+  });
+  setPagerLayout({
+    webhook: !!demoPagerSettingsOf(DEMO_USERNAME).webhookUrlMasked,
+  });
+  // The demo answers no member usage status: with the cap on, every
+  // provider's read fails and draws no line.
+  setMemberUsageLayout({
+    share:
+      demoOfficeSwitches.memberUsageCap &&
+      demoOfficeSwitches.memberUsageShare !== undefined,
+    status: 0,
+  });
+  const accountRows = demoAccountUsageRows();
+  const now = Date.now();
+  setAccountUsageLayout(
+    accountUsageOrder([], accountRows, now).map((id) =>
+      accountUsageRowShape(
+        accountRows.find((row) => row.id === id)!,
+        now,
+      )!,
+    ),
+  );
+  const layout = getProviderLayout();
+  for (const account of demoProviderAccounts()) {
+    const row = drawnProviderRow(account);
+    if (row) layout[account.scope][account.provider] = row;
+  }
+  setProviderLayout(layout);
+}
 
 export function setEmbedMode() {
   embedMode = true;
@@ -963,6 +1253,7 @@ function seedOffice() {
 const STEPHEN_PHONE_CONNECTION_ID = "demo-stephen-phone";
 let cycleIndex = 0;
 let cycleTimer: ReturnType<typeof setInterval> | null = null;
+let demoStill = false;
 
 // Read live on each tick, so agents spawned or moved since are included.
 function stephenStops(): AgentInfo[] {
@@ -1004,12 +1295,46 @@ function startStephenGhostCycle() {
   // Initial emission so the ghost appears immediately at agent 0 rather
   // than 4 seconds later.
   emitStephenPresence();
+  if (demoStill) return;
   cycleTimer = setInterval(() => {
     const total = stephenStops().length;
     if (total === 0) return;
     cycleIndex = (cycleIndex + 1) % total;
     emitStephenPresence();
   }, 4000);
+}
+
+// The loading check (scripts/loading-check.mjs) gives the elevator floors:
+// with floors on, the demo has two floors with fixed ids, reset at each call.
+export function setDemoFloors(on: boolean): void {
+  const at = Date.now();
+  demoFloors = on
+    ? [
+        {
+          id: "demo-floor-design",
+          url: "https://design.example.com",
+          name: "Design studio",
+          addedAt: at,
+        },
+        {
+          id: "demo-floor-ops",
+          url: "https://ops.example.com",
+          name: "Ops",
+          addedAt: at,
+        },
+      ]
+    : null;
+}
+let demoFloors: Floor[] | null = null;
+
+// The loading check (scripts/loading-check.mjs) keeps the demo still: with
+// still set, Stephen's ghost stays at its stop and no timer moves it.
+export function setDemoStill(still: boolean): void {
+  demoStill = still;
+  if (still && cycleTimer) {
+    clearInterval(cycleTimer);
+    cycleTimer = null;
+  }
 }
 
 let seeded = false;
@@ -1478,11 +1803,48 @@ function demoDiscordRouteUpdated(
   return next;
 }
 
+// The rule the demo agent proposes in the same ask after an answer with
+// "... and automate" (task 1b4dfa91), a beat later, as an agent's PATCH
+// would: the member's words, or a stock line when they left it to the agent.
+function demoProposeRule(
+  other: AskAgentWire | null,
+  id: string,
+  words: string,
+): void {
+  setTimeout(() => {
+    const found = demoFindAsk(id);
+    if (!found?.entry.automateRequest?.answer) return;
+    const { simplifyRequestedAt: _, ...rest } = found.entry;
+    demoUpdateAsk(other, {
+      ...rest,
+      step: {
+        kind: "instructions-line",
+        scope: "agent",
+        line:
+          words.trim() !== ""
+            ? words.trim()
+            : "Asks like this one: go with your pick, and tell the member after.",
+        targetId: found.entry.agentId,
+      },
+      updatedAt: Date.now(),
+    });
+  }, 1200);
+}
+
+// "... and automate" (task 33891b5b): the member's words for the rule, as
+// the server puts them on the answer.
+function demoAutomate(body: unknown): { automate?: string } {
+  const automate = (body as { automate?: unknown } | undefined)?.automate;
+  return typeof automate === "string" ? { automate } : {};
+}
+
 // Asks to the viewer. Michael's are the ones his chat shows him
 // opening: short prompts and a long one, so the stack shows its clamp and,
 // on a desktop, its maximum height. Built on the first list so they can
 // name the viewer.
 let demoAsks: AskMemberWire[] | null = null;
+const DEMO_UNKNOWN_EMAIL_ASK = "dea0ac0c";
+const DEMO_UNKNOWN_EMAIL = "someone@example.com";
 
 function demoAskEntries(): AskMemberWire[] {
   if (demoAsks) return demoAsks;
@@ -1569,6 +1931,54 @@ function demoAskEntries(): AskMemberWire[] {
         kind: "discord-route",
         placeName: "#sales-leads",
         agentId: "demo-dwight",
+      },
+    },
+    // An action ask (task 4088f164): Stephen's own OS user turned on. The
+    // card reads it from GET /api/users/Stephen/os-user and asks for the
+    // box account's password.
+    {
+      id: "dea0ac0b",
+      agentId: "demo-michael",
+      memberUserId: member,
+      prompt:
+        "Can you give Stephen his own OS user? His agents then cannot read the office's files.",
+      createdAt: now - 30_000,
+      updatedAt: now - 30_000,
+      step: {
+        kind: "member-os-user",
+        userId: users.get("stephen")?.id ?? "demo-stephen",
+        on: true,
+      },
+    },
+    // An unknown-email card (task 3be8a01f part 4): an office ask with no
+    // agent that rings nobody. The card reads its address from GET
+    // /api/unknown-email-cards/:askId; no ask wire carries it.
+    {
+      id: DEMO_UNKNOWN_EMAIL_ASK,
+      agentId: "",
+      memberUserId: member,
+      prompt:
+        "Someone asked to sign in with an email no member has.\n\nAnyone can type any address on the sign-in page: Isomux did not check that this person owns it.",
+      createdAt: now - 20_000,
+      updatedAt: now - 20_000,
+      priority: "P2",
+      office: { feature: "unknown-email", name: "Email sign-in" },
+      unknownEmailCard: true,
+    },
+    // A member-email action ask (task 3be8a01f part 5): the card shows the
+    // address in full before Apply.
+    {
+      id: "dea0ac0d",
+      agentId: "demo-michael",
+      memberUserId: member,
+      prompt:
+        "Can you set Stephen's sign-in email? He wants to sign in from his laptop.",
+      createdAt: now - 25_000,
+      updatedAt: now - 25_000,
+      step: {
+        kind: "member-email",
+        userId: users.get("stephen")?.id ?? "demo-stephen",
+        email: "stephen.lee@example.com",
       },
     },
     // One from the back room, so its plate shows the count dot too.
@@ -2107,6 +2517,45 @@ const DEMO_USERS_SEED: { name: string; role: UserRole }[] = [
 const CURRENT_SESSION_PREFIX = "a1b2c3d4";
 let activeSessionsList: SessionWire[] = [];
 let invitesListSeed: InviteWire[] = [];
+// Task 3be8a01f: the demo's member emails (by lowercase name) and mail account.
+const demoMemberEmails = new Map<string, string>();
+// The demo's Mail pane is a Hosted office's (part 6), so the relay choice can
+// be seen: it starts on the relay with a key saved. The Access pane stays
+// self-hosted.
+const DEMO_MAIL_OFF: MailSettingsWire = {
+  configured: false,
+  mode: null,
+  relayAvailable: true,
+  keySet: false,
+  host: null,
+  port: null,
+  tls: null,
+  user: null,
+  from: null,
+  preset: null,
+  passwordSet: false,
+  lastError: null,
+};
+const DEMO_MAIL_RELAY: MailSettingsWire = {
+  ...DEMO_MAIL_OFF,
+  configured: true,
+  mode: "relay",
+  keySet: true,
+};
+let demoMailSettings: MailSettingsWire = { ...DEMO_MAIL_RELAY };
+let demoEmailSignIn = false;
+let demoNotifyUnknown = true;
+// The chat choices a body carries: true stores the field; false removes it,
+// as server/users.ts does. A key the body leaves out stays as it was.
+function setChatChoices(record: UserRecord, body: unknown): void {
+  const b = (body ?? {}) as Record<string, unknown>;
+  for (const key of ["showToolCalls", "showAgentMessages"] as const) {
+    if (typeof b[key] !== "boolean") continue;
+    if (b[key]) record[key] = true;
+    else delete record[key];
+  }
+}
+
 let sessionContext: SessionContext | null = null;
 
 function seedUsers() {
@@ -2209,6 +2658,8 @@ function seedUsers() {
     },
   ];
   invitesListSeed = [];
+  demoMemberEmails.clear();
+  demoMailSettings = { ...DEMO_MAIL_RELAY };
 }
 
 // Track pending reply timeouts per agent to avoid flickering on rapid sends
@@ -2815,6 +3266,106 @@ function demoSkillRead(path: string): SkillFileRes {
 // The demo's provider sign-ins in progress, by provider and scope. Like the
 // server, each one rides on its account's wire and goes out in a push.
 const demoProviderLogins = new Map<string, ProviderLoginWire>();
+// A member's own sign-ins, by "<user id>:<provider>", as an owner changed
+// them (task f183fac3): a sign-in in progress, or "signedOut".
+const demoMemberSignIns = new Map<string, ProviderLoginWire | "signedOut">();
+
+// The owners' account usage card (task 3e70b6d4): the office sign-ins and
+// Stephen's own Claude account, read a moment ago.
+function demoAccountUsageRows(): AccountUsageRowWire[] {
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const week = (used: number, resetIn: number) => ({
+    label: "Weekly",
+    shortLabel: "WK",
+    usedPercent: used,
+    resetsAtMs: now + resetIn,
+  });
+  const fiveHour = (used: number) => ({
+    label: "5-hour",
+    shortLabel: "5h",
+    usedPercent: used,
+    resetsAtMs: now + 2 * 60 * 60 * 1000,
+  });
+  const observedAtMs = now - 20_000;
+  return [
+    {
+      id: "demo-office-claude",
+      provider: "claude",
+      owners: [{ kind: "office" }],
+      accountLabel: "office@example.com",
+      identity: "demo-office-claude",
+      members: ["Ricky"],
+      state: "usage",
+      plan: "Max",
+      windows: [
+        week(41, 3 * day),
+        fiveHour(18),
+        {
+          label: "Weekly (Fable)",
+          shortLabel: "WK",
+          usedPercent: 63,
+          resetsAtMs: now + 3 * day,
+          modelFamily: "fable",
+        },
+      ],
+      weeklyIndex: 0,
+      observedAtMs,
+    },
+    {
+      id: "demo-stephen-claude",
+      provider: "claude",
+      owners: [{ kind: "member", username: "Stephen" }],
+      accountLabel: "stephen@example.com",
+      identity: "demo-stephen-claude",
+      members: ["Stephen"],
+      state: "usage",
+      plan: "Pro",
+      windows: [week(12, 5 * day), fiveHour(4)],
+      weeklyIndex: 0,
+      observedAtMs,
+    },
+    {
+      id: "demo-office-codex",
+      provider: "codex",
+      owners: [{ kind: "office" }],
+      accountLabel: "office@example.com",
+      identity: "demo-office-codex",
+      members: [],
+      state: "usage",
+      plan: "Plus",
+      windows: [week(70, 2 * day), fiveHour(35)],
+      weeklyIndex: 0,
+      observedAtMs,
+    },
+    {
+      id: "demo-michael-claude",
+      provider: "claude",
+      owners: [{ kind: "member", username: "Michael" }],
+      accountLabel: "michael@example.com",
+      identity: "demo-michael-claude",
+      members: ["Michael"],
+      state: "usage",
+      plan: "Max",
+      windows: [week(88, 2.5 * day), fiveHour(60)],
+      weeklyIndex: 0,
+      observedAtMs,
+    },
+    {
+      id: "demo-kevin-claude",
+      provider: "claude",
+      owners: [{ kind: "member", username: "Kevin" }],
+      accountLabel: null,
+      identity: null,
+      members: ["Kevin"],
+      state: "no_limit",
+      plan: null,
+      windows: [],
+      weeklyIndex: null,
+      observedAtMs: null,
+    },
+  ];
+}
 
 function demoProviderAccounts(): ProviderAccountWire[] {
   const pairs = [
@@ -2883,6 +3434,13 @@ export async function demoApi(
       items: items.slice(0, limit),
       nextBefore: items.length > limit ? items[limit - 1].sequence : null,
     };
+  }
+  const accountRow = pathname.match(/^\/api\/office\/account-usage\/([^/]+)$/);
+  if (method === "GET" && accountRow) {
+    const id = decodeURIComponent(accountRow[1]);
+    const row = demoAccountUsageRows().find((r) => r.id === id);
+    if (!row) throw new ApiError(404, "not_found", "");
+    return row;
   }
   const taskAuditMatch = pathname.match(
     /^\/api\/tasks\/([^/]+)\/(history|restore)$/,
@@ -3001,74 +3559,14 @@ export async function demoApi(
   }
   const dmRoute = demoDmRoute(method, pathname, body);
   if (dmRoute) return dmRoute.value;
-  const pinMatch = /^\/api\/members-chat\/([^/]+)\/pin$/.exec(pathname);
-  if (method === "PUT" && pinMatch) {
-    const index = demoMembersChat.findIndex(
-      (message) => message.id === pinMatch[1],
+  const roomChatMatch = /^\/api\/rooms\/([^/]+)\/chat(\/.*)?$/.exec(pathname);
+  if (roomChatMatch)
+    return demoRoomChatRoute(
+      method,
+      decodeURIComponent(roomChatMatch[1]),
+      roomChatMatch[2] ?? "",
+      body,
     );
-    if (index === -1) throw new ApiError(404, "not_found", "");
-    const active = (body as { active?: unknown } | undefined)?.active;
-    if (typeof active !== "boolean")
-      throw new ApiError(400, "invalid_request", "active must be a boolean");
-    const existing = demoMembersChat[index];
-    const { pinnedAt: previous, ...rest } = existing;
-    const message = active
-      ? { ...rest, pinnedAt: previous ?? Date.now() }
-      : rest;
-    demoMembersChat[index] = message;
-    shimEmit({ type: "members_chat_message", message, updateOnly: true });
-    return message;
-  }
-  const thumbsUpMatch = pathname.match(
-    /^\/api\/members-chat\/([^/]+)\/thumbs-up$/,
-  );
-  if (method === "PUT" && thumbsUpMatch) {
-    const i = demoMembersChat.findIndex((m) => m.id === thumbsUpMatch[1]);
-    if (i === -1) throw new ApiError(404, "not_found", "No such message.");
-    const active = (body as { active?: unknown } | undefined)?.active;
-    if (typeof active !== "boolean")
-      throw new ApiError(400, "invalid_request", "active must be a boolean");
-    const ricky = users.get("ricky")!;
-    const thumbsUp = (demoMembersChat[i].thumbsUp ?? []).filter(
-      (r) => r.userId !== ricky.id,
-    );
-    if (active)
-      thumbsUp.push({ kind: "user", userId: ricky.id, userName: ricky.name });
-    const message = { ...demoMembersChat[i], thumbsUp };
-    demoMembersChat[i] = message;
-    shimEmit({ type: "members_chat_message", message, updateOnly: true });
-    return message;
-  }
-  if (
-    pathname.startsWith("/api/members-chat/") &&
-    pathname !== "/api/members-chat/read" &&
-    (method === "PATCH" || method === "DELETE")
-  ) {
-    const id = pathname.slice("/api/members-chat/".length);
-    const i = demoMembersChat.findIndex((m) => m.id === id);
-    if (i === -1) throw new ApiError(404, "not_found", "No such message.");
-    if (method === "DELETE") {
-      demoMembersChat.splice(i, 1);
-      shimEmit({ type: "members_chat_deleted", id });
-      return undefined;
-    }
-    const text = (body as { text?: unknown } | undefined)?.text;
-    if (typeof text !== "string" || !text.trim()) {
-      throw new ApiError(400, "empty", "a message needs text or a file");
-    }
-    const edited: MembersChatMessage = {
-      ...demoMembersChat[i],
-      content: text,
-      editedAt: Date.now(),
-    };
-    demoMembersChat[i] = edited;
-    shimEmit({
-      type: "members_chat_message",
-      message: edited,
-      updateOnly: true,
-    });
-    return edited;
-  }
   if (method === "DELETE" && pathname.startsWith("/api/me/api-tokens/")) {
     const id = decodeURIComponent(pathname.slice("/api/me/api-tokens/".length));
     demoApiTokens = demoApiTokens.filter((token) => token.id !== id);
@@ -3078,85 +3576,26 @@ export async function demoApi(
     return demoWebhookRoute(method, pathname, path, body);
   }
   // The demo is one office with no server to reach another, so its elevator
-  // has no floors and every address answers as unreachable.
-  if (route === "GET /api/floors") return { floors: [] };
+  // has no floors and every address answers as unreachable. With the loading
+  // check's floors (setDemoFloors), those floors answer their names.
+  if (route === "GET /api/floors") return { floors: demoFloors ?? [] };
+  if (route === "GET /api/floors/name") {
+    const url = new URLSearchParams(path.split("?")[1] ?? "").get("url");
+    const floor = demoFloors?.find((f) => f.url === url);
+    if (floor) return { name: floor.name } satisfies FloorNameRes;
+  }
   if (route === "POST /api/floors" || route === "GET /api/floors/name")
     throw new ApiError(422, "office_unreachable", "office unreachable");
-  if (method === "DELETE" && pathname.startsWith("/api/floors/"))
-    throw new ApiError(404, "floor_not_found", "no such floor");
+  if (method === "DELETE" && pathname.startsWith("/api/floors/")) {
+    const id = decodeURIComponent(pathname.slice("/api/floors/".length));
+    const rest = demoFloors?.filter((f) => f.id !== id);
+    if (!demoFloors || !rest || rest.length === demoFloors.length)
+      throw new ApiError(404, "floor_not_found", "no such floor");
+    demoFloors = rest;
+    shimEmit({ type: "floors_updated", floors: rest });
+    return undefined;
+  }
   switch (route) {
-    case "GET /api/members-chat":
-      return {
-        messages: [...demoMembersChat],
-        pinned: recentMembersChatPins(demoMembersChat),
-        hasMore: false,
-        readPointer: demoMembersChat.at(-1)?.id ?? null,
-        unread: 0,
-      };
-    case "POST /api/members-chat": {
-      const ricky = users.get("ricky");
-      const b = (body ?? {}) as {
-        text?: unknown;
-        attachments?: unknown;
-        device?: unknown;
-        replyTo?: unknown;
-      };
-      if (!ricky || typeof b.text !== "string") {
-        throw new ApiError(400, "invalid_request", "text must be a string");
-      }
-      const attachments = Array.isArray(b.attachments)
-        ? (b.attachments as MembersChatMessage["attachments"])
-        : [];
-      if (!b.text.trim() && attachments.length === 0) {
-        throw new ApiError(400, "empty", "a message needs text or a file");
-      }
-      if (b.replyTo !== undefined && typeof b.replyTo !== "string")
-        throw new ApiError(
-          400,
-          "invalid_request",
-          "replyTo must be a message id",
-        );
-      const target =
-        b.replyTo === undefined
-          ? undefined
-          : demoMembersChat.find((m) => m.id === b.replyTo);
-      if (b.replyTo !== undefined && !target)
-        throw new ApiError(404, "reply_not_found", "");
-      const message: MembersChatMessage = {
-        id: membersChatId(),
-        ...(target
-          ? {
-              replyTo: {
-                id: target.id,
-                userName: target.userName,
-                excerpt: membersChatExcerpt(target.content, target.attachments),
-              },
-            }
-          : {}),
-        kind: "user",
-        userId: ricky.id,
-        userName: ricky.name,
-        ...(typeof b.device === "string" && b.device
-          ? { device: b.device }
-          : {}),
-        timestamp: Date.now(),
-        content: b.text,
-        attachments,
-      };
-      demoMembersChat.push(message);
-      shimEmit({ type: "members_chat_message", message });
-      return message;
-    }
-    case "POST /api/members-chat/read": {
-      const lastReadId = (body as { lastReadId?: unknown } | undefined)
-        ?.lastReadId;
-      const known = demoMembersChat.some((m) => m.id === lastReadId);
-      const readPointer = known
-        ? (lastReadId as string)
-        : (demoMembersChat.at(-1)?.id ?? null);
-      shimEmit({ type: "members_chat_read", readPointer, unread: 0 });
-      return { readPointer, unread: 0 };
-    }
     // validate.cwd / validate.env - the demo has no filesystem, so every probe
     // succeeds. REST drops the resolved env path + keyCount the WS arm echoed.
     case "POST /api/validate/cwd":
@@ -3174,6 +3613,20 @@ export async function demoApi(
     // The demo keeps no removed members.
     case "GET /api/removed-members":
       return { members: [] };
+    // Stephen's own OS user (task 4088f164), off: the member-os-user ask's
+    // card reads it. The demo's office could run the command with a password.
+    case "GET /api/users/Stephen/os-user":
+      return {
+        state: "off",
+        commands: {
+          enable: "sudo /usr/local/sbin/isomux-member-user enable 5e7e0a11",
+          disable: "sudo /usr/local/sbin/isomux-member-user disable 5e7e0a11",
+        },
+        run: "password",
+        support: { ok: true },
+        officeOsUser: "isomux",
+        newUserName: "stephen",
+      } satisfies MemberOsUserWire;
     case "POST /api/invites":
     case "POST /api/invites/self":
     case "POST /api/invites/recovery":
@@ -3194,13 +3647,7 @@ export async function demoApi(
       shimEmit({ type: "session_expired" });
       return undefined;
     case "GET /api/office/access":
-      // The demo binds loopback-only and has no external-access policy to read.
-      return {
-        externalAccess: false,
-        publicOrigin: null,
-        hosted: false,
-        boundLoopback: true,
-      };
+      return demoOfficeAccess;
     case "PUT /api/office/access":
       // No-op in the demo (no bind/origin policy to persist).
       return { signInUrl: null, restartRequired: false };
@@ -3234,6 +3681,7 @@ export async function demoApi(
         schedule: b.schedule,
         prompt: b.prompt,
         ...(b.target ? { target: b.target } : {}),
+        ...(b.command ? { command: b.command } : {}),
         // A job that messages an agent may omit the session fields, as on
         // the server.
         cwd: b.cwd ?? "~",
@@ -3282,21 +3730,36 @@ export async function demoApi(
     // version on open (production requires it back on the PUT). The demo is
     // single-writer so conflicts can't happen: serve a fixed token and let the
     // PUT below ignore it.
+    case "GET /api/office/account-usage":
+      return { rows: demoAccountUsageRows() };
     case "GET /api/office/settings":
       return {
         name: state.office.name,
         version: "demo-version",
+        ...demoOfficeSwitches,
       };
-    // office.enterprise.get - the demo office has no Enterprise Contract
-    // section (as on Hosted).
-    case "GET /api/office/enterprise":
+    // Settings > Move office (task 78733adf): the demo office has no move
+    // and is not new, so the pane shows its two cards with nothing to run.
+    case "GET /api/office/move":
+      return { state: "none" };
+    case "GET /api/office/move-in":
       return {
-        available: false,
-        enabled: false,
-        locked: false,
-        connected: null,
-        problem: null,
+        phase: "none",
+        blocker: {
+          code: "office_not_fresh",
+          message: "This office already has agents of its own.",
+          extra: { reasons: demoNotFreshReasons() },
+        },
       };
+    case "POST /api/office/move/code":
+      throw new ApiError(
+        403,
+        "demo",
+        "The demo office cannot move. Install Isomux to move an office.",
+      );
+    // office.enterprise.get
+    case "GET /api/office/enterprise":
+      return demoEnterpriseView;
     case "GET /api/office/env":
       return {
         mode: "managed",
@@ -3405,6 +3868,24 @@ export async function demoApi(
           name,
         ),
       );
+      // Omitted preserves, as on the real server.
+      for (const key of [
+        "memberUsageCap",
+        "memberUsageShare",
+        "recordTerminals",
+        "providerFallback",
+        "processIsolation",
+        "claudeIsomuxLabel",
+        "limitResume",
+      ] as const) {
+        if (b[key] !== undefined)
+          (demoOfficeSwitches as Record<typeof key, boolean | number>)[key] =
+            b[key];
+      }
+      if (b.processIsolation !== undefined)
+        demoOfficeSwitches.processIsolationStatus = b.processIsolation
+          ? "on"
+          : "turned_off";
       return undefined;
     }
     // tasks.create - push + broadcast the `tasks` event; return the created task
@@ -3479,6 +3960,23 @@ export async function demoApi(
       shimEmit({ type: "user_self_updated", user: updated });
       return undefined;
     }
+    // view.markInboxSeen round-trips too (task 64d3950a), so the Inbox badge
+    // clears once the visitor opens the Asks tab.
+    case "POST /api/me/view/inbox-seen": {
+      const b = (body ?? {}) as InboxSeenReq;
+      const selfId = sessionContext?.userId ?? null;
+      const existing = selfId
+        ? [...users.values()].find((u) => u.id === selfId)
+        : undefined;
+      if (!existing || !Array.isArray(b.keys)) return undefined;
+      const updated: UserRecord = {
+        ...existing,
+        inboxSeen: [...new Set([...(existing.inboxSeen ?? []), ...b.keys])],
+      };
+      users.set(updated.name.toLowerCase(), updated);
+      shimEmit({ type: "user_self_updated", user: updated });
+      return undefined;
+    }
     // view.setPushRooms round-trips too, so the Devices box keeps its tick.
     case "PUT /api/me/view/push-rooms": {
       const b = (body ?? {}) as PushRoomsReq;
@@ -3514,12 +4012,16 @@ export async function demoApi(
           ? { recordingWords: b.recordingWords }
           : {}),
       };
+      setChatChoices(updated, b);
       users.set(updated.name.toLowerCase(), updated);
       shimEmit({ type: "user_updated", user: updated });
       return undefined;
     }
     case "GET /api/me/api-tokens":
       return { apiTokens: [...demoApiTokens] };
+    // The Computer Use tab: the demo has no paired computer.
+    case "GET /api/me/computer":
+      return { computers: [] };
     // The Voice tab: the demo has no OpenAI key.
     case "GET /api/voice":
       return { keySource: null, keyName: null };
@@ -3612,6 +4114,15 @@ export async function demoApi(
               : null,
       };
     }
+    // The Browser Use tab: the demo has no paired browser.
+    case "GET /api/me/browser":
+      return {
+        paired: false,
+        online: false,
+        member: { id: sessionContext?.userId ?? "", name: DEMO_USERNAME },
+        version: browserExtensionManifest.version,
+        browsers: [],
+      };
     case "GET /api/me/provider-accounts":
       return { accounts: demoProviderAccounts() };
     case "POST /api/me/provider-accounts/codex/login":
@@ -3832,13 +4343,15 @@ export async function demoApi(
     const idx = cronjobs.findIndex((c) => c.id === id);
     if (method === "PATCH") {
       if (idx < 0) return undefined;
-      const { target, ...changes } = (body ?? {}) as CronUpdateReq;
+      const { target, command, ...changes } = (body ?? {}) as CronUpdateReq;
       const merged: Cronjob = { ...cronjobs[idx], ...changes };
-      // "" clears the room, and a null target goes back to a session, as on
-      // the server.
+      // "" clears the room, a null target goes back to a session, and a null
+      // command removes it, as on the server.
       if (changes.roomId === "") delete merged.roomId;
       if (target === null) delete merged.target;
       else if (target) merged.target = target;
+      if (command === null) delete merged.command;
+      else if (command) merged.command = command;
       if (changes.schedule) {
         const anchor = merged.lastFireAt ?? merged.createdAt;
         merged.nextFireAt = computeNextFireDemo(
@@ -3938,6 +4451,115 @@ export async function demoApi(
       }
     }
     return { ...demoPagerSettings };
+  }
+  // memberEmail.* and mailSettings.* (task 3be8a01f): round-trip in memory.
+  // The demo sends no mail: a save of a signed-in member's address reports
+  // a confirmation as sent and stays unconfirmed.
+  const memberEmailMatch = pathname.match(/^\/api\/users\/([^/]+)\/email$/);
+  if (memberEmailMatch) {
+    const key = decodeURIComponent(memberEmailMatch[1]).toLowerCase();
+    if (!users.has(key)) throw new ApiError(404, "not_found", "");
+    if (method === "PUT") {
+      const raw = (body as { email?: unknown } | undefined)?.email;
+      const email = normalizeEmail(typeof raw === "string" ? raw : "");
+      if (!email)
+        throw new ApiError(422, "invalid_email", "Enter one email address.");
+      demoMemberEmails.set(key, email);
+      // A member holds the card's address now: the card closes.
+      if (
+        email === DEMO_UNKNOWN_EMAIL &&
+        demoAskEntries().some((e) => e.id === DEMO_UNKNOWN_EMAIL_ASK)
+      )
+        demoRemoveAsk(DEMO_UNKNOWN_EMAIL_ASK, false);
+      return {
+        email,
+        confirmed: false,
+        mailed: users.get(key)?.pendingSignIn ? "none" : "confirm",
+      };
+    }
+    if (method === "DELETE") {
+      demoMemberEmails.delete(key);
+      return undefined;
+    }
+    return { email: demoMemberEmails.get(key) ?? null, confirmed: false };
+  }
+  // memberEmail.sendSignInLink (part 4): the demo sends no mail.
+  const signInLinkMatch = pathname.match(
+    /^\/api\/users\/([^/]+)\/email\/sign-in-link$/,
+  );
+  if (signInLinkMatch && method === "POST") {
+    const key = decodeURIComponent(signInLinkMatch[1]).toLowerCase();
+    const email = demoMemberEmails.get(key);
+    if (!email)
+      throw new ApiError(409, "no_email", "Set the member's email first.");
+    return { sentTo: email };
+  }
+  // unknownEmailCards.get (part 4): the open demo card's address.
+  const unknownCardMatch = pathname.match(
+    /^\/api\/unknown-email-cards\/([^/]+)$/,
+  );
+  if (unknownCardMatch) {
+    const id = decodeURIComponent(unknownCardMatch[1]);
+    if (
+      id !== DEMO_UNKNOWN_EMAIL_ASK ||
+      !demoAskEntries().some((e) => e.id === id)
+    )
+      throw new ApiError(404, "not_found", "Not found.");
+    return { address: DEMO_UNKNOWN_EMAIL };
+  }
+  if (pathname === "/api/mail-settings/test") {
+    const me = sessionContext?.username.toLowerCase() ?? "";
+    const email = demoMemberEmails.get(me);
+    if (!email)
+      throw new ApiError(409, "no_email", "Set your own email first.");
+    return { sentTo: email, confirm: true };
+  }
+  // emailSignIn.* (part 3): the demo has no mail sent, so the switch stays
+  // off with mail missing first; with mail set up it turns on.
+  if (pathname === "/api/email-sign-in") {
+    const blockers: EmailSignInWire["blockers"] = demoMailSettings.configured
+      ? []
+      : ["mail_not_set_up"];
+    if (method === "PUT") {
+      const enabled = (body as { enabled?: unknown } | undefined)?.enabled;
+      if (enabled === true && blockers.length)
+        throw new ApiError(409, blockers[0], "Set up mail first.");
+      if (typeof enabled === "boolean") demoEmailSignIn = enabled;
+      const notify = (body as { notifyUnknown?: unknown } | undefined)
+        ?.notifyUnknown;
+      if (typeof notify === "boolean") demoNotifyUnknown = notify;
+    }
+    return {
+      enabled: demoEmailSignIn,
+      live: demoEmailSignIn && demoMailSettings.configured,
+      blockers,
+      notifyUnknown: demoNotifyUnknown,
+    } satisfies EmailSignInWire;
+  }
+  if (pathname === "/api/mail-settings") {
+    if (method === "PUT" && (body as { mode?: unknown })?.mode === "relay") {
+      demoMailSettings = { ...DEMO_MAIL_RELAY };
+    } else if (method === "PUT") {
+      const b = (body ?? {}) as MailSmtpReq;
+      demoMailSettings = {
+        configured: true,
+        mode: "smtp",
+        relayAvailable: true,
+        keySet: false,
+        host: b.host,
+        port: b.port,
+        tls: b.tls,
+        user: b.user,
+        from: b.from,
+        preset: b.preset ?? null,
+        passwordSet: !!b.password || demoMailSettings.passwordSet,
+        lastError: null,
+      };
+    } else if (method === "DELETE") {
+      demoMailSettings = { ...DEMO_MAIL_OFF };
+      return undefined;
+    }
+    return { ...demoMailSettings };
   }
   // memberVoice.* - a member's voice choices, which an owner sets too (task
   // 7a3b4114). They round-trip on the user record, as prefs.update does.
@@ -4061,6 +4683,111 @@ export async function demoApi(
       ],
     };
   }
+  // memberConnections.list - an owner's read of a member's connections list,
+  // sign-in accounts included (task b85f4051). The demo member's Claude is
+  // signed in, as userEnv.names says, with a made-up account.
+  const memberConnectionsMatch = pathname.match(
+    /^\/api\/users\/([^/]+)\/connections$/,
+  );
+  if (memberConnectionsMatch && method === "GET") {
+    if (sessionContext?.role !== "owner")
+      throw new ApiError(403, "forbidden", "Forbidden");
+    const uname = decodeURIComponent(memberConnectionsMatch[1]);
+    const existing = users.get(uname.toLowerCase());
+    if (!existing)
+      throw new ApiError(404, "not_found", `User ${uname} not found`);
+    return {
+      variables: Object.keys(demoManagedEnv[existing.id] ?? {})
+        .sort((a, b) => a.localeCompare(b))
+        .map((name) => ({
+          scope: "personal",
+          name,
+          note: demoEnvNotes[existing.id]?.[name] ?? null,
+        })),
+      signIns: [
+        {
+          scope: "personal",
+          engine: "claude",
+          account: `${existing.name.toLowerCase()}@example.com`,
+        },
+      ],
+      claudeConnectors: [],
+      mcpServers: demoMcpServerRows(existing.id, false),
+      engineMcpServers: [],
+    };
+  }
+  // memberProviderAccounts.* - an owner signs a member in to or out of their
+  // own Claude and Codex (task f183fac3). The member's Claude starts signed
+  // in with the account memberConnections.list names; a sign-out or a
+  // sign-in here changes only the demo's memory.
+  const memberSignInMatch = pathname.match(
+    /^\/api\/users\/([^/]+)\/provider-accounts(?:\/refresh|\/(claude|codex)\/(login|callback|cancel|disconnect))?$/,
+  );
+  if (memberSignInMatch) {
+    if (sessionContext?.role !== "owner")
+      throw new ApiError(403, "forbidden", "Forbidden");
+    const uname = decodeURIComponent(memberSignInMatch[1]);
+    const existing = users.get(uname.toLowerCase());
+    if (!existing)
+      throw new ApiError(404, "not_found", `User ${uname} not found`);
+    const selected = memberSignInMatch[2] as "claude" | "codex" | undefined;
+    const action = memberSignInMatch[3];
+    const key = (provider: string) => `${existing.id}:${provider}`;
+    if (selected && action === "login") {
+      demoMemberSignIns.set(key(selected), {
+        phase: "waiting",
+        authUrl:
+          selected === "claude"
+            ? "https://claude.com/"
+            : "https://auth.openai.com/",
+        ...(selected === "codex" ? { userCode: "ABCD-EFGH" } : {}),
+      });
+    } else if (selected && action === "cancel")
+      demoMemberSignIns.delete(key(selected));
+    else if (selected && action === "disconnect")
+      demoMemberSignIns.set(key(selected), "signedOut");
+    // A code finishes the sign-in: the member's Claude reads as signed in.
+    else if (selected && action === "callback")
+      demoMemberSignIns.delete(key(selected));
+    const accounts: ProviderAccountWire[] = (["claude", "codex"] as const).map(
+      (provider) => {
+        const state = demoMemberSignIns.get(key(provider));
+        const base = {
+          provider,
+          scope: "personal" as const,
+          canBrowserLogin: true,
+        };
+        if (state && state !== "signedOut")
+          return {
+            ...base,
+            accountStatus: "not_connected",
+            loginStatus: "waiting_external",
+            login: state,
+          };
+        return provider === "claude" && state !== "signedOut"
+          ? {
+              ...base,
+              accountStatus: "connected",
+              loginStatus: "idle",
+              accountLabel: `${existing.name.toLowerCase()}@example.com`,
+            }
+          : { ...base, accountStatus: "not_connected", loginStatus: "idle" };
+      },
+    );
+    if (action === "login") {
+      const account = accounts.find((entry) => entry.provider === selected);
+      const login = account?.login;
+      return {
+        account,
+        ...(login?.phase === "waiting"
+          ? { authUrl: login.authUrl, userCode: login.userCode }
+          : {}),
+      };
+    }
+    if (action === "callback") return { submitted: true };
+    if (action === "cancel") return { canceled: true };
+    return { accounts };
+  }
   // apiTokens.adminList / adminRevoke - an owner's view of a member's tokens.
   const memberTokensMatch = pathname.match(
     /^\/api\/users\/([^/]+)\/api-tokens(\/[^/]+)?$/,
@@ -4110,6 +4837,38 @@ export async function demoApi(
     shimEmit({ type: "user_updated", user: updated });
     shimEmit({ type: "users_list", users: [...users.values()] });
     return { user: updated };
+  }
+  // users.setPinned (PUT /api/users/:username/pinned; task 35596be5): an
+  // owner sets another member's sidebar Pinned list. Stored as sent; the
+  // private record events, as on the server.
+  const memberPinsMatch = pathname.match(/^\/api\/users\/([^/]+)\/pinned$/);
+  if (memberPinsMatch && method === "PUT") {
+    const key = decodeURIComponent(memberPinsMatch[1]).toLowerCase();
+    const user = users.get(key);
+    if (!user) throw new ApiError(404, "user_not_found", "Member not found.");
+    const b = (body ?? {}) as PinnedReq;
+    if (!Array.isArray(b.pinned))
+      throw new ApiError(422, "invalid_pinned", "pinned must be a list.");
+    const updated: UserRecord = { ...user, pinnedAgents: [...b.pinned] };
+    users.set(key, updated);
+    shimEmit({ type: "user_admin_updated", user: updated });
+    if (updated.id === sessionContext?.userId)
+      shimEmit({ type: "user_self_updated", user: updated });
+    return undefined;
+  }
+  // memberChat.update (PATCH /api/users/:username/chat): the member's
+  // "Show tool calls" and "Show messages between agents", set by an owner on
+  // the member's page.
+  const memberChatMatch = pathname.match(/^\/api\/users\/([^/]+)\/chat$/);
+  if (memberChatMatch && method === "PATCH") {
+    const key = decodeURIComponent(memberChatMatch[1]).toLowerCase();
+    const user = users.get(key);
+    if (!user) throw new ApiError(404, "not_found", "Member not found.");
+    const updated: UserRecord = { ...user };
+    setChatChoices(updated, body);
+    users.set(key, updated);
+    shimEmit({ type: "user_updated", user: updated });
+    return undefined;
   }
   // users.{read,set}Instructions - the member profile's text.
   const memberInstructionsMatch = pathname.match(
@@ -4419,25 +5178,49 @@ export async function demoApi(
   if (method === "GET" && /^\/api\/agents\/[^/]+\/sessions$/.test(pathname)) {
     return { sessions: [], currentSessionId: null };
   }
-  // asks.simplify - mark the ask as waiting for its rewrite and send the
-  // fixed words to its agent, as the server does. The ask stays open.
-  const simplifyMatch = pathname.match(/^\/api\/asks\/([^/]+)\/simplify$/);
+  // asks.simplify / asks.rewrite - mark the ask as waiting for its rewrite
+  // and send the member's words, or the fixed ones, to its agent, as the
+  // server does. The ask stays open.
+  const simplifyMatch = pathname.match(
+    /^\/api\/asks\/([^/]+)\/(?:simplify|rewrite)$/,
+  );
   if (simplifyMatch && method === "POST") {
+    const asked = (body as { text?: unknown } | undefined)?.text;
+    const words =
+      typeof asked === "string" && asked.trim() !== ""
+        ? asked
+        : ASK_SIMPLIFY_TEXT;
     const found = demoFindAsk(decodeURIComponent(simplifyMatch[1]));
     if (!found) throw new ApiError(404, "not_found", "No such open ask.");
     const { entry } = found;
     const now = Date.now();
+    // At the rule stage (task 1b4dfa91) a rewrite is a change of the rule.
+    const ruleChange =
+      entry.automateRequest?.answer && entry.step?.kind === "instructions-line"
+        ? entry.step.line
+        : undefined;
+    const automate = demoAutomate(body);
     demoUpdateAsk(found.other, {
       ...entry,
+      ...(automate.automate !== undefined
+        ? { automateRequest: { at: now, words: automate.automate } }
+        : {}),
       simplifyRequestedAt: now,
       updatedAt: now,
     });
     shimEmit({
       type: "log_entry",
-      entry: makeLogEntry(entry.agentId, "user_message", ASK_SIMPLIFY_TEXT, {
-        ask: { id: entry.id, prompt: entry.prompt, simplify: true },
+      entry: makeLogEntry(entry.agentId, "user_message", words, {
+        ask: {
+          id: entry.id,
+          prompt: entry.prompt,
+          simplify: true,
+          ...automate,
+          ...(ruleChange !== undefined ? { ruleChange } : {}),
+        },
       }),
     });
+    if (ruleChange !== undefined) demoProposeRule(found.other, entry.id, words);
     demoChatReply(entry.agentId);
     return undefined;
   }
@@ -4480,6 +5263,30 @@ export async function demoApi(
     const found = demoFindAsk(decodeURIComponent(actionMatch[1]));
     if (!found) throw new ApiError(404, "not_found", "No such open ask.");
     const step = found.entry.step;
+    // The rule of "... and automate" (task 1b4dfa91): Apply saves it and
+    // the ask closes.
+    if (step?.kind === "instructions-line") {
+      demoRemoveAsk(found.entry.id, found.other !== null);
+      return undefined;
+    }
+    // A member-email step (task 3be8a01f part 5): the demo stores the
+    // address as the member page does, and the ask closes.
+    if (step?.kind === "member-email") {
+      const member = [...users.values()].find((u) => u.id === step.userId);
+      if (member) {
+        const key = member.name.toLowerCase();
+        if (step.email === null) demoMemberEmails.delete(key);
+        else demoMemberEmails.set(key, step.email);
+      }
+      demoRemoveAsk(found.entry.id, found.other !== null);
+      return undefined;
+    }
+    // A member-os-user step (task 4088f164): the demo has no root command;
+    // the run "ends" at once and the ask closes.
+    if (step?.kind === "member-os-user") {
+      demoRemoveAsk(found.entry.id, found.other !== null);
+      return { action: step.on ? "enable" : "disable" };
+    }
     if (step?.kind === "discord-route") {
       const pick = (body ?? {}) as Partial<DiscordRoute>;
       const route = demoDiscordRoutes.find(
@@ -4575,6 +5382,9 @@ export async function demoApi(
         "No rewrite of this ask is waiting.",
       );
     const { simplifyRequestedAt: _, ...rest } = entry;
+    // An unanswered automate request goes with it (task 1b4dfa91).
+    if (rest.automateRequest && !rest.automateRequest.answer)
+      delete rest.automateRequest;
     demoUpdateAsk(found.other, { ...rest, updatedAt: Date.now() });
     shimEmit({
       type: "log_entry",
@@ -4587,44 +5397,60 @@ export async function demoApi(
     });
     return undefined;
   }
-  // asks.reply / asks.dismiss / asks.fileTask - close the ask and send
-  // the answer to its agent as a member message, as the server does. A filed
-  // ask also goes on the board, in the agent's room, titled by its first line.
+  // asks.reply / asks.dismiss / asks.postpone - close the ask and send the
+  // answer to its agent as a member message, as the server does.
   const askMatch = pathname.match(
-    /^\/api\/asks\/([^/]+)\/(reply|dismiss|file-task)$/,
+    /^\/api\/asks\/([^/]+)\/(reply|dismiss|postpone)$/,
   );
   if (askMatch && method === "POST") {
     const found = demoFindAsk(decodeURIComponent(askMatch[1]));
     if (!found) throw new ApiError(404, "not_found", "No such open ask.");
     const { entry } = found;
     const dismissed = askMatch[2] === "dismiss";
-    const filing = askMatch[2] === "file-task";
+    const postponed = askMatch[2] === "postpone";
     const sent = (body as { text?: unknown } | undefined)?.text;
     const typed = typeof sent === "string" ? sent : "";
-    // A dismiss or a filed task carries the member's note when they typed one.
+    // The rule stage (task 1b4dfa91): a dismiss does not want the rule; an
+    // answer with automate, or after a "Rewrite and automate", keeps the ask
+    // open for its rule.
+    const ruleStage = entry.automateRequest?.answer !== undefined;
+    const automate = ruleStage
+      ? {}
+      : (() => {
+          const sentWords = demoAutomate(body).automate;
+          const words = sentWords ?? entry.automateRequest?.words;
+          return words !== undefined ? { automate: words } : {};
+        })();
+    // A dismiss or a postpone carries the member's note when they typed one.
     const text =
       typed.trim() !== ""
         ? typed
         : dismissed
           ? ASK_DISMISSED_TEXT
-          : filing
-            ? ASK_FILED_TEXT
+          : postponed
+            ? ASK_POSTPONED_TEXT
             : typed;
-    let task: TaskItem | undefined;
-    if (filing) {
-      const title =
-        entry.prompt.split("\n").find((l) => l.trim() !== "") ?? entry.prompt;
-      emitEvents(
-        state.addTask(title.trim(), "Ricky", {
-          description: entry.prompt,
-          username: "Ricky",
-          roomId: state.getState().agents.find((a) => a.id === entry.agentId)
-            ?.roomId,
-        }),
-      );
-      task = state.tasks.at(-1);
-    }
-    demoRemoveAsk(entry.id, found.other !== null);
+    if (automate.automate !== undefined) {
+      const now = Date.now();
+      demoUpdateAsk(found.other, {
+        ...entry,
+        automateRequest: {
+          at: now,
+          words: automate.automate,
+          answer: {
+            outcome: dismissed
+              ? "dismissed"
+              : postponed
+                ? "postponed"
+                : "replied",
+            ...(typed.trim() !== "" ? { text: typed } : {}),
+            at: now,
+          },
+        },
+        updatedAt: now,
+      });
+      demoProposeRule(found.other, entry.id, automate.automate);
+    } else demoRemoveAsk(entry.id, found.other !== null);
     shimEmit({
       type: "log_entry",
       entry: makeLogEntry(entry.agentId, "user_message", text, {
@@ -4632,12 +5458,14 @@ export async function demoApi(
           id: entry.id,
           prompt: entry.prompt,
           ...(dismissed ? { dismissed: true } : {}),
-          ...(task ? { taskId: task.id } : {}),
+          ...(postponed ? { postponed: true } : {}),
+          ...automate,
+          ...(ruleStage && dismissed ? { ruleDeclined: true } : {}),
         },
       }),
     });
     demoChatReply(entry.agentId);
-    return task;
+    return undefined;
   }
   // agents.sendMessage (POST .../messages) - log the user message, show
   // "thinking", then reply after a beat. username is server-derived in prod, so
@@ -4749,12 +5577,25 @@ export function sendInitialState() {
     // menu just stays empty.
     killedAgents: [],
     interactions: [],
-    // The demo viewer has read the whole seeded chat (GET /api/members-chat).
-    membersChat: {
-      readPointer: demoMembersChat.at(-1)?.id ?? null,
-      unread: 0,
-    },
+    // The demo viewer has read every chat (GET /api/rooms/:roomId/chat).
+    roomChats: Object.fromEntries(
+      [
+        LOBBY_ROOM_ID,
+        ...s.rooms.filter((room) => room.type !== "lobby").map((r) => r.id),
+      ].map((roomId) => {
+        const chat = demoRoomChat(roomId);
+        return [
+          roomId,
+          {
+            readPointer: chat.at(-1)?.id ?? null,
+            unread: 0,
+            pins: recentMembersChatPins(chat).length,
+          },
+        ];
+      }),
+    ),
     memberDms: demoDmSummaries(),
+    ...(demoFloors ? { floors: demoFloors } : {}),
   });
   shimEmit({ type: "tasks", tasks: s.tasks });
   shimEmit({

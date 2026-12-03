@@ -213,6 +213,10 @@ row is missing, or the row has no date), it is never retried:
 3. The mail names a deletion date at least 14 days after it goes out, and the
    deletion waits for that date. Both rows clear when the mail is sent.
 
+About 3 days before the date, a `payment_reminder` operation sends one
+reminder. The deletion does not wait for it, and a failed reminder is not
+sent again: fix its cause for the next office and resolve its row.
+
 ## Change a card
 
 The customer changes the card and pays an open invoice in Stripe's customer
@@ -248,6 +252,28 @@ change the customer's default payment method. Stripe offers it only for an
 the action is unavailable, stop and report that constraint. Do not collect
 card data or improvise an API write.
 
+
+## A sign-in link never came
+
+The storefront logs one line for each sign-in, email change or email changed
+notice mail that Resend accepts, with Resend's message id and only the
+recipient's domain. Read the storefront journal on the Hosted VPS (as root or a
+member of `systemd-journal`):
+
+```
+journalctl -t isomux-hosted-web --since '<date> <time>' --no-pager | grep 'sign-in mail:'
+```
+
+The host journal keeps about 7 days (control-plane README, retention), so an
+older request has no line. Find the time of the request and the user's domain:
+
+- `Resend accepted ... mail <id> to @<domain>`: Resend took the mail. Look up
+  the id in the Resend dashboard for its delivery status (the VPS keys can only
+  send).
+- `Resend answered <status>` or another error line: the send failed, and the
+  form showed the user an error.
+- No line at that time: the request did not reach the send. An origin refusal,
+  a rate limit and a bad address also show the user an error in the form.
 
 ## An office answers on the box but not on the internet
 

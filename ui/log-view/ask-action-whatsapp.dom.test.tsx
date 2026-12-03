@@ -7,6 +7,7 @@
 // agent before Apply moves it. Apply sends the picked chat id.
 import { afterAll, beforeEach, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
+import { dataChips } from "../test-support/data-values.ts";
 
 setUpDomTestFile();
 
@@ -16,6 +17,7 @@ const { StoreProvider, useDispatch } = await import("../store.tsx");
 const { setApiShim } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
+const { resetRouteAskData } = await import("../route-ask-data.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
 const NOW = Date.now();
@@ -31,6 +33,17 @@ const agent = (id: string, name: string, userId: string) =>
 const ASKER = agent("a1", "Asker", "u1");
 const PM = agent("a2", "Project Lead", "u2");
 const HELPER = agent("a3", "Inbox Helper", "u1");
+const MEMBERS = [
+  { id: "u1", name: "Morgan" },
+  { id: "u2", name: "Casey" },
+  { id: "u3", name: "Riley" },
+].map((m) => ({
+  ...m,
+  role: "member",
+  avatarColor: "#336699",
+  avatarVariant: "classic",
+  createdAt: NOW,
+})) as never[];
 
 setShim(() => {});
 afterAll(() => {
@@ -52,6 +65,8 @@ let postBodies: unknown[] = [];
 let chats: unknown[] = [];
 let routes: unknown[] = [];
 beforeEach(() => {
+  // The cards' lists are held per process (ui/route-ask-data.ts).
+  resetRouteAskData();
   posts = [];
   gets = [];
   postBodies = [];
@@ -91,6 +106,9 @@ function Seed({
     });
     for (const a of [ASKER, PM, HELPER])
       dispatch({ type: "agent_added", agent: a });
+    // Members by name: the card names the target agent's manager and the
+    // ask's member.
+    dispatch({ type: "users_list", users: MEMBERS });
     dispatch({ type: "asks_loaded", entries, revision: 0 });
   }, [dispatch, entries]);
   return <>{children}</>;
@@ -276,4 +294,104 @@ it("no matching chat: no choice and no Apply that runs", async () => {
     await new Promise((r) => setTimeout(r, 20));
   }
   expect(posts.length).toBe(0);
+});
+
+// Task 7075171e: the card's sentences show the names in them as data
+// (AGENTS.md "UI rules"), one chip per value, the words around it plain.
+it("the moves, manager, other-member and no-match lines show their names as data", async () => {
+  chats = [{ chat: GROUP, name: "Akido Legal Team", group: true }];
+  routes = [
+    {
+      id: "r1",
+      chat: GROUP,
+      group: true,
+      name: "Akido",
+      agentId: "a3",
+      trigger: "mention",
+      createdAt: 1,
+    },
+  ];
+  const line = (m: Awaited<ReturnType<typeof mount>>, kind: string) =>
+    m.block()?.querySelector(`[data-ask-action-wa-${kind}]`);
+  const moved = await mount(step());
+  await waitFor(() => expect(line(moved, "moves")).toBeTruthy());
+  // The target agent (Project Lead) is Casey's; the route's agent is Inbox
+  // Helper.
+  expect(dataChips(line(moved, "moves"))).toEqual(["Inbox Helper"]);
+  expect(dataChips(line(moved, "manager"))).toEqual(["Casey"]);
+  moved.view.unmount();
+
+  // Riley's ask, seen by Morgan.
+  const other = await mount(step(), "u3");
+  await waitFor(() => expect(line(other, "other")).toBeTruthy());
+  expect(dataChips(line(other, "other"))).toEqual(["Riley"]);
+  other.view.unmount();
+
+  routes = [];
+  const none = await mount(step({ chatName: "book club" }));
+  await waitFor(() => expect(line(none, "none")).toBeTruthy());
+  expect(dataChips(line(none, "none"))).toEqual(["book club"]);
+  none.view.unmount();
+});
+
+// Task a23a66d3: the agent can give the chat's number. A chat matches by its
+// name or by its number, and with no chat for the number, the number itself
+// is a choice. The member sees the number before Apply.
+const LAURA_PHONE = "447700900456";
+const LAURA = `${LAURA_PHONE}@s.whatsapp.net`;
+const lauraStep = () => step({ chatName: "Laura", phone: LAURA_PHONE });
+
+it("with a number and no chat for it, the number is the choice, shown, and Apply sends its chat id", async () => {
+  chats = [{ chat: BOOK, name: "Book club", group: true }];
+  const m = await mount(lauraStep());
+  await waitFor(() => expect(m.picked()).toBe(LAURA));
+  const text = m.block()!.textContent ?? "";
+  expect(text.includes(LAURA_PHONE)).toBe(true);
+  expect(text.includes("Book club")).toBe(false);
+  fireEvent.click(m.apply()!);
+  await waitFor(() => expect(posts.length).toBe(1));
+  expect([posts[0], postBodies[0]]).toEqual([
+    "/api/asks/wa000001/action",
+    { chat: LAURA },
+  ]);
+});
+
+it("a chat seen under another name matches by its number and shows it, with no second choice for the number; a name match is still a choice", async () => {
+  const OTHER_LAURA = "447700900789@s.whatsapp.net";
+  chats = [
+    { chat: LAURA, name: "Lolo", group: false },
+    { chat: OTHER_LAURA, name: "Laura Smith", group: false },
+    { chat: BOOK, name: "Book club", group: true },
+  ];
+  const m = await mount(lauraStep());
+  await waitFor(() => expect(m.radios().length).toBe(2));
+  expect(
+    m
+      .radios()
+      .map((r) => r.value)
+      .sort(),
+  ).toEqual([LAURA, OTHER_LAURA].sort());
+  const text = m.block()!.textContent ?? "";
+  expect(text.includes("Lolo")).toBe(true);
+  expect(text.includes(LAURA_PHONE)).toBe(true);
+  expect(posts.length).toBe(0);
+});
+
+it("a row on the number's chat under another name is the choice, and the card names the agent it moves from", async () => {
+  routes = [
+    {
+      id: "r1",
+      chat: LAURA,
+      group: false,
+      name: "Mum",
+      agentId: "a3",
+      createdAt: 1,
+    },
+  ];
+  const m = await mount(lauraStep());
+  await waitFor(() => expect(m.picked()).toBe(LAURA));
+  expect(m.radios().length).toBeLessThan(2);
+  expect(m.block()!.querySelectorAll("[data-ask-action-wa-moves]").length).toBe(
+    1,
+  );
 });

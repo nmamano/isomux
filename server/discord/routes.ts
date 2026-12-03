@@ -69,6 +69,9 @@ export interface DiscordRoutes {
   // its route through this, since the route's member need not manage the
   // agent (task 386ec4d6).
   rowMember(agentId: string, routeId: string): string | null;
+  // The live routes that reach agent `agentId`, of the members rowMember
+  // looks at: the ones a reply from the agent can use (task 682fd65a).
+  routesOf(agentId: string): { id: string; name: string }[];
   // The member's routes as stored, with no check of their agents: a read
   // that never writes, for the step-ask predicate.
   rows(userId: string): DiscordRoute[];
@@ -110,8 +113,9 @@ type SettingKey = "trigger" | "replyMode" | "prefix" | "includeBots" | "react";
 
 // The settings of a create or an update, checked: the keys to set and the
 // keys to delete (false and a blank prefix are the default, stored as no
-// key), or a refusal.
-function settingsOf(req: {
+// key), or a refusal. The messaging-route step checks its `set` with it
+// (server/step-asks-messaging.ts).
+export function discordRouteSettings(req: {
   trigger?: unknown;
   replyMode?: unknown;
   prefix?: unknown;
@@ -219,7 +223,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
         return refuse(400, "name must be 1 to 60 characters on one line");
       if (!isScope(req.scope))
         return refuse(400, "scope must be channel, category or server");
-      const settings = settingsOf(req);
+      const settings = discordRouteSettings(req);
       if (!settings.ok) return settings;
       const problem = agentProblem(userId, req.agentId);
       if (problem) return refuse(400, AGENT_ERRORS[problem]);
@@ -278,7 +282,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
           return refuse(400, "no such agent");
         next.agentId = req.agentId;
       }
-      const settings = settingsOf(req);
+      const settings = discordRouteSettings(req);
       if (!settings.ok) return settings;
       Object.assign(next, settings.set);
       for (const key of settings.clear) delete next[key];
@@ -301,6 +305,24 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
 
     get: (userId, routeId) =>
       read(userId).find((r) => r.id === routeId) ?? null,
+
+    routesOf(agentId) {
+      const manager = deps.agent(agentId)?.userId ?? null;
+      const owners = deps
+        .membersWithBots()
+        .filter((userId) => userId !== manager && deps.isOfficeOwner(userId));
+      // A read-only route takes no reply.
+      return (manager ? [manager, ...owners] : owners).flatMap((userId) =>
+        live(userId)
+          .filter(
+            (r) =>
+              r.agentId === agentId &&
+              r.replyMode !== "read" &&
+              routes.check(userId, r) === null,
+          )
+          .map((r) => ({ id: r.id, name: r.name })),
+      );
+    },
 
     rowMember(agentId, routeId) {
       const manager = deps.agent(agentId)?.userId ?? null;

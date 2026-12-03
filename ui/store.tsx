@@ -1,4 +1,3 @@
-import { recentMembersChatPins } from "../shared/members-chat.ts";
 import {
   initialUpdateWatch,
   watchOnClicked,
@@ -41,6 +40,12 @@ import {
 } from "../shared/turn-end.ts";
 import { humanChatId, type HumanChatKey } from "./human-chat.ts";
 import { dmsFromSummaries, reduceMemberDm } from "./member-dms-reducer.ts";
+import {
+  dropRoomChat,
+  roomChatRows,
+  reduceRoomChat,
+  roomChatsFromSummaries,
+} from "./room-chats-reducer.ts";
 import type {
   AgentInfo,
   AgentState,
@@ -75,6 +80,14 @@ import type {
   UnavailableFeatures,
 } from "../shared/types.ts";
 import { cronjobRunStreamId } from "../shared/types.ts";
+import type { AskAutomateAnswer, AskTag } from "../shared/types.ts";
+
+// The card's "... and automate" section (task 33891b5b). `text` absent: the
+// member has not typed, and the box shows the agent's automateText.
+export interface AskAutomateDraft {
+  open: boolean;
+  text?: string;
+}
 import {
   type UserView,
   upsertUserView,
@@ -88,16 +101,18 @@ import type {
   PruneTarget,
   RemovedMemberWire,
 } from "../shared/contract-shapes.ts";
-import { connect, socketGeneration } from "./ws.ts";
+import { connect, disconnect, socketGeneration } from "./ws.ts";
 import { acknowledgeAttempts, acknowledgedSendIds } from "./log-view/outbox.ts";
 import { apiFetch } from "./api.ts";
 import { type Features, PRODUCTION_FEATURES } from "../shared/features.ts";
 import { anyRoomSounds } from "../shared/notif-rooms.ts";
 import { isClosedTask } from "../shared/task-board.ts";
+import { runSucceeded } from "../shared/runnable-command.ts";
 import { createNotificationSound } from "./notification-sound.ts";
 import { syncPanel } from "./elevator-panel-store.ts";
 import { loadLastSavedView } from "./view-persistence.ts";
 import { AsksClosedHere } from "./ask-closed.ts";
+import { appendBlockToDraft } from "./log-view/draft-append.ts";
 import type {
   DraftAttachment,
   DraftAttachmentAction,
@@ -117,6 +132,9 @@ import {
 
 export interface MembersChatState {
   pinned?: MembersChatMessage[];
+  // full_state's pin count: the panel holds the pinned bar's place until the
+  // page (or a pin event) fills pinned.
+  pinCount?: number;
   pinsRevision?: number;
   pinsStale?: boolean;
   messages: MembersChatMessage[];
@@ -169,7 +187,7 @@ function commandRunResult(entry: AskMemberWire | undefined): AskResult | null {
   const runs = commands.map((command) =>
     entry.runs?.find((r) => r.command === command),
   );
-  return runs.every((r) => r?.state === "done" && r.exitCode === 0)
+  return runs.every(runSucceeded)
     ? {
         kind: "command-run",
         agentId: entry.agentId,
@@ -202,8 +220,7 @@ export interface AppState {
     agentId: string;
     entryId: string;
     target:
-      | { kind: "editor"; path: string }
-      | { kind: "terminal"; command: string };
+      { kind: "editor"; path: string } | { kind: "terminal"; command: string };
   } | null;
   focusedAgentId: string | null;
   connected: boolean;
@@ -229,6 +246,13 @@ export interface AppState {
   // askId → the member's reply draft. No entry: the field still shows the
   // untouched default. "" is a kept value (the member cleared the field).
   askDrafts: Map<string, string>;
+  // askId → the tag on the reply field (task 1466ea8b). No entry: the card
+  // shows the agent's recommended tag, if any; null: the member removed it.
+  askTags: Map<string, AskTag | null>;
+  // askId → the card's "... and automate" section (task 33891b5b): whether
+  // it is open, and the member's rule words. No text: the box still shows
+  // the agent's automateText.
+  askAutomate: Map<string, AskAutomateDraft>;
   // agentId → which side panel was open (terminal/editor) when the user last
   // viewed this agent. Persists across LogView remount on agent switch so
   // the panel reopens automatically when the member returns. `undefined` means
@@ -244,8 +268,9 @@ export interface AppState {
   // terminal panel types it without taking keyboard focus.
   quietTerminalCommands: Set<string>;
   // agentId → where the chat input's caret goes when LogView next focuses it.
-  // Set by an ask card's "about this ask" button (prefix_draft); LogView
-  // clears it once it has run (composer_focus_handled).
+  // Set by an ask card's "Discuss in chat" button (append_ask_to_draft) at
+  // the end of the draft; LogView clears it once it has run
+  // (composer_focus_handled).
   pendingComposerFocus: Map<string, number>;
   recentCwds: string[]; // persisted recent working directories
   slashCommands: Map<
@@ -260,13 +285,11 @@ export interface AppState {
   office: OfficeSettings;
   rooms: RoomWire[];
   tasks: TaskItem[];
-  // The members chat (humans-only stream). Hydrated by a REST
-  // page fetch while a chat panel is open, kept live by the members_chat_*
-  // wire events. `loaded` drops on every full_state so an open panel
-  // refetches; `unread` is the server's count after the caller's read pointer,
-  // from full_state or a page, bumped locally for a new message from someone
-  // else until the next markRead answer.
-  membersChat: MembersChatState;
+  // The room chats, by room id (ui/room-chats-reducer.ts): the lobby's and
+  // each room the member reaches. Hydrated by full_state's summaries and a
+  // REST page fetch while the chat is open, kept live by room_chat_* events.
+  // A hidden room's chat may be here; totals read state.rooms, not the keys.
+  roomChats: Record<string, MembersChatState>;
   // The 1:1 chats, by the peer's user id. Hydrated by full_state's summaries
   // and a REST page fetch while the chat is open, kept live by dm_* events.
   memberDms: Record<string, MemberDmState>;
@@ -331,11 +354,15 @@ export interface AppState {
   // ask_removed keep it live. App-level: the desk dots read it.
   asks: AskMemberWire[];
   // askId → where an answer the member gave on the Inbox stands: "undo" while
-  // its Undo line shows, "sending" once it is sent. Every count, dot and the
-  // chat's ask stack leave these asks out (openAsks); the Inbox keeps an
-  // "undo" one as its Undo line. Per tab: another device counts the ask until
-  // ask_removed.
-  answeredAsks: Map<string, "undo" | "sending">;
+  // its Undo line shows, "sending" once it is sent, "kept" for an answer with
+  // automate, held or sent, whose card stays in place (task 2b814eda). Every
+  // count, dot and the chat's ask stack leave these asks out (openAsks); the
+  // Inbox keeps an "undo" one as its Undo line and a "kept" one as its card.
+  // Per tab: another device counts the ask until ask_removed.
+  answeredAsks: Map<string, "undo" | "sending" | "kept">;
+  // askId → an answer with automate this tab sent or holds (task 2b814eda),
+  // until the pushed ask carries its own answer (automateRequest.answer).
+  askSentAnswers: Map<string, AskAutomateAnswer>;
   // The asks this tab is answering, from the first tap to the answer's end
   // (sent, failed or undone), so a close by another member can be told.
   answeringAsks: Set<string>;
@@ -354,6 +381,10 @@ export interface AppState {
   // The last GET /api/asks failed and no load has landed since: the Asks
   // tab shows a notice with Try again instead of "No open asks".
   asksLoadFailed: boolean;
+  // The first GET /api/asks has landed (asks_loaded or asks_load_failed);
+  // never false again, also on a reconnect. Until then the Inbox badge and
+  // the phone menu's dot hold placeholders (task 73b5c130).
+  asksLoaded: boolean;
   // Other members' open asks, for an office owner to read and answer on the
   // Asks tab. useOthersAsksSync reads GET /api/asks/others on every
   // hydrationEpoch; others_ask_upserted and others_ask_removed keep it live.
@@ -440,7 +471,7 @@ export interface AppState {
   // Distinct online userIds across the WHOLE office (server counts ALL
   // presence entries including off-scene sessions). Same value for
   // every recipient - answers "who is online anywhere", not "who is in
-  // a room I can see". Renders as the total chip in RoomTabBar.
+  // a room I can see". Renders as the count in the members chat header.
   totalOnlineUsers: number;
   // The id set behind totalOnlineUsers (same all-audience aggregate, same
   // broadcast cadence). Backs the per-user online dot on the Users page
@@ -489,7 +520,7 @@ export type Action =
       interactions?: AgentChoiceInteraction[];
       unavailableEngines?: UnavailableEngines;
       unavailableFeatures?: UnavailableFeatures;
-      membersChat?: MembersChatSummary;
+      roomChats?: Record<string, MembersChatSummary>;
       memberDms?: MemberDmSummary[];
       floors?: Floor[];
       uiBuild?: string;
@@ -546,10 +577,20 @@ export type Action =
       sessions: SessionInfo[];
       currentSessionId: string | null;
     }
-  | { type: "set_draft"; agentId: string; text: string }
+  // focusCaret also asks LogView to focus the composer there
+  // (pendingComposerFocus), as append_ask_to_draft does.
+  | { type: "set_draft"; agentId: string; text: string; focusCaret?: number }
   | DraftAttachmentAction
   // null deletes the draft.
   | { type: "set_ask_draft"; askId: string; text: string | null }
+  // undefined deletes the entry (the card is untouched again).
+  | { type: "set_ask_tag"; askId: string; tag: AskTag | null | undefined }
+  // undefined deletes the entry (closed, untouched).
+  | {
+      type: "set_ask_automate";
+      askId: string;
+      automate: AskAutomateDraft | undefined;
+    }
   | {
       type: "set_side_panel";
       agentId: string;
@@ -566,7 +607,7 @@ export type Action =
     }
   | { type: "editor_path_opened"; agentId: string }
   | { type: "terminal_command_handled"; agentId: string }
-  | { type: "prefix_draft"; agentId: string; prefix: string }
+  | { type: "append_ask_to_draft"; agentId: string; text: string }
   | { type: "composer_focus_handled"; agentId: string }
   | {
       type: "slash_commands";
@@ -592,12 +633,11 @@ export type Action =
       prompt: string | null;
       name: string | null;
     }
-  // CLIENT-LOCAL (not a ServerMessage): the members chat panel dispatches this
-  // after its REST page fetch. `prepend` is an older page landing above what the
-  // panel already holds; otherwise the page REPLACES the slice (initial load or
-  // a reconnect refetch), keeping any live message that arrived meanwhile.
+  // CLIENT-LOCAL (not a ServerMessage): a room chat panel dispatches this
+  // after its REST page fetch (ui/room-chats-reducer.ts).
   | ({
-      type: "members_chat_page";
+      type: "room_chat_page";
+      roomId: string;
       messages: MembersChatMessage[];
       hasMore: boolean;
       readPointer: string | null;
@@ -610,20 +650,27 @@ export type Action =
       | { pinned?: never; pinsRevisionAtRequest?: number }
     ))
   | {
-      type: "members_chat_pins";
+      type: "room_chat_pins";
+      roomId: string;
       pinned: MembersChatMessage[];
       pinsRevisionAtRequest: number;
     }
   | { type: "set_lobby_open"; open: boolean }
-  // Wire events for the same slice (server/events/registry.ts).
+  // Wire events for the same slices (server/events/registry.ts).
   | {
-      type: "members_chat_message";
+      type: "room_chat_message";
+      roomId: string;
       message: MembersChatMessage;
       updateOnly?: boolean;
     }
-  | { type: "members_chat_deleted"; id: string }
-  | { type: "members_chat_read"; readPointer: string | null; unread: number }
-  // CLIENT-LOCAL: a 1:1 chat's REST page, as members_chat_page without pins.
+  | { type: "room_chat_deleted"; roomId: string; id: string }
+  | {
+      type: "room_chat_read";
+      roomId: string;
+      readPointer: string | null;
+      unread: number;
+    }
+  // CLIENT-LOCAL: a 1:1 chat's REST page, as room_chat_page without pins.
   | {
       type: "dm_page";
       peerId: string;
@@ -690,7 +737,9 @@ export type Action =
   | { type: "ask_answer_started"; id: string }
   // An Inbox answer enters its Undo time or is sent. No-op for an ask not in
   // the slice.
-  | { type: "ask_answered"; id: string; phase: "undo" | "sending" }
+  | { type: "ask_answered"; id: string; phase: "undo" | "sending" | "kept" }
+  // An answer with automate is held or sent (answer), or undone (null).
+  | { type: "ask_sent_answer"; id: string; answer: AskAutomateAnswer | null }
   | { type: "ask_undone"; id: string }
   // An Apply made a sign-in link or a token; the member closed its card.
   | { type: "ask_result_shown"; askId: string; result: AskResult }
@@ -774,6 +823,15 @@ function without<V>(byAsk: Map<string, V>, askId: string): Map<string, V> {
   const next = new Map(byAsk);
   next.delete(askId);
   return next;
+}
+// A sent answer with automate goes once the pushed ask carries the server's.
+function withoutServerAnswer(
+  sent: Map<string, AskAutomateAnswer>,
+  entry: AskMemberWire,
+): Map<string, AskAutomateAnswer> {
+  return entry.automateRequest?.answer === undefined
+    ? sent
+    : without(sent, entry.id);
 }
 function withoutId(ids: Set<string>, askId: string): Set<string> {
   if (!ids.has(askId)) return ids;
@@ -979,6 +1037,21 @@ function afterTaskDelta(
 }
 
 export function reducer(state: AppState, action: Action): AppState {
+  return closeUnreachableRoomChat(reduceAction(state, action));
+}
+
+// The open room chat closes when its room leaves the member's reach (closed,
+// access lost, hidden), the way an agent chat closes when its agent goes. It
+// never stays open as an empty panel whose posts get a 403.
+function closeUnreachableRoomChat(state: AppState): AppState {
+  const open = state.openHumanChat;
+  if (open?.kind !== "room" || !state.hasReceivedInitialState) return state;
+  if (roomChatRows(state).some((row) => row.roomId === open.roomId))
+    return state;
+  return { ...state, openHumanChat: null };
+}
+
+function reduceAction(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "full_state": {
       // Keep whichever room the user was viewing if it still exists (e.g.
@@ -1058,16 +1131,9 @@ export function reducer(state: AppState, action: Action): AppState {
           : null,
         hydrationEpoch: state.hydrationEpoch + 1,
         // A reconnect may have missed posts: an open panel refetches when
-        // loaded drops. The summary sets the badge; an older server sends
-        // none, and the badge keeps the last known count.
-        membersChat: {
-          ...state.membersChat,
-          ...(action.membersChat && {
-            readPointer: action.membersChat.readPointer,
-            unread: action.membersChat.unread,
-          }),
-          loaded: false,
-        },
+        // loaded drops. The summaries set the badges and prune the rooms the
+        // member no longer reaches.
+        roomChats: roomChatsFromSummaries(state.roomChats, action.roomChats),
         memberDms: dmsFromSummaries(state.memberDms, action.memberDms),
         // An older server sends none: no floors, not the list from before.
         floors: action.floors ?? [],
@@ -1377,6 +1443,12 @@ export function reducer(state: AppState, action: Action): AppState {
     case "dm_deleted":
     case "dm_read":
       return reduceMemberDm(state, action);
+    case "room_chat_page":
+    case "room_chat_pins":
+    case "room_chat_message":
+    case "room_chat_deleted":
+    case "room_chat_read":
+      return reduceRoomChat(state, action);
     case "connected":
       return { ...state, connected: true };
     case "disconnected":
@@ -1398,7 +1470,10 @@ export function reducer(state: AppState, action: Action): AppState {
       } else {
         drafts.delete(action.agentId);
       }
-      return { ...state, drafts };
+      if (action.focusCaret === undefined) return { ...state, drafts };
+      const pendingComposerFocus = new Map(state.pendingComposerFocus);
+      pendingComposerFocus.set(action.agentId, action.focusCaret);
+      return { ...state, drafts, pendingComposerFocus };
     }
     case "add_draft_attachments":
     case "patch_draft_attachment":
@@ -1424,6 +1499,18 @@ export function reducer(state: AppState, action: Action): AppState {
       if (next.length > 0) draftAttachments.set(action.agentId, next);
       else draftAttachments.delete(action.agentId);
       return { ...state, draftAttachments };
+    }
+    case "set_ask_automate": {
+      const askAutomate = new Map(state.askAutomate);
+      if (action.automate === undefined) askAutomate.delete(action.askId);
+      else askAutomate.set(action.askId, action.automate);
+      return { ...state, askAutomate };
+    }
+    case "set_ask_tag": {
+      const askTags = new Map(state.askTags);
+      if (action.tag === undefined) askTags.delete(action.askId);
+      else askTags.set(action.askId, action.tag);
+      return { ...state, askTags };
     }
     case "set_ask_draft": {
       const askDrafts = new Map(state.askDrafts);
@@ -1480,14 +1567,17 @@ export function reducer(state: AppState, action: Action): AppState {
       quietTerminalCommands.delete(action.agentId);
       return { ...state, pendingTerminalCommands, quietTerminalCommands };
     }
-    // A second tap on the same ask keeps one prefix; focus is asked again.
-    case "prefix_draft": {
+    // The ask's text goes at the end of the draft, as a cite does. A second
+    // tap on the same ask keeps one copy; focus is asked again, at the end.
+    case "append_ask_to_draft": {
       const current = state.drafts.get(action.agentId) ?? "";
+      const next = current.includes(action.text)
+        ? current
+        : appendBlockToDraft(current, action.text);
       const drafts = new Map(state.drafts);
-      if (!current.startsWith(action.prefix))
-        drafts.set(action.agentId, action.prefix + current);
+      drafts.set(action.agentId, next);
       const pendingComposerFocus = new Map(state.pendingComposerFocus);
-      pendingComposerFocus.set(action.agentId, action.prefix.length);
+      pendingComposerFocus.set(action.agentId, next.length);
       return { ...state, drafts, pendingComposerFocus };
     }
     case "composer_focus_handled": {
@@ -1588,122 +1678,6 @@ export function reducer(state: AppState, action: Action): AppState {
         },
       };
     // Whole-board hydration (connect, or this user's room access changed).
-    case "members_chat_page": {
-      const incoming = action.messages;
-      const ids = new Set(incoming.map((m) => m.id));
-      const kept = state.membersChat.messages.filter((m) => !ids.has(m.id));
-      // Members-chat IDs carry a random suffix and do not sort. A fresh page
-      // replaces the request-time cache, retaining only arrivals during fetch.
-      const heldAtRequest = new Set(action.heldAtRequest ?? []);
-      const messages = action.prepend
-        ? [...incoming, ...kept]
-        : [...incoming, ...kept.filter((m) => !heldAtRequest.has(m.id))];
-      return {
-        ...state,
-        membersChat: {
-          ...state.membersChat,
-          ...(action.pinned &&
-          action.pinsRevisionAtRequest === (state.membersChat.pinsRevision ?? 0)
-            ? { pinned: action.pinned, pinsStale: false }
-            : {}),
-          messages,
-          hasMore: action.prepend
-            ? action.hasMore
-            : action.hasMore || state.membersChat.hasMore,
-          loaded: true,
-          readPointer: action.readPointer,
-          unread: action.unread,
-        },
-      };
-    }
-    case "members_chat_pins":
-      if (
-        action.pinsRevisionAtRequest !== (state.membersChat.pinsRevision ?? 0)
-      )
-        return state;
-      return {
-        ...state,
-        membersChat: {
-          ...state.membersChat,
-          pinned: action.pinned,
-          pinsStale: false,
-        },
-      };
-    // A post or an in-place update. A held message is replaced where it sits,
-    // a new message goes to the end. Someone else's new message bumps the
-    // local unread until the next markRead answer replaces it.
-    case "members_chat_message": {
-      const mc = state.membersChat;
-      const pinAffected =
-        (mc.pinned ?? []).some((message) => message.id === action.message.id) ||
-        action.message.pinnedAt !== undefined;
-      const pinState = pinAffected
-        ? {
-            pinned: recentMembersChatPins([
-              ...(mc.pinned ?? []).filter(
-                (message) => message.id !== action.message.id,
-              ),
-              action.message,
-            ]),
-            pinsRevision: (mc.pinsRevision ?? 0) + 1,
-            pinsStale: true,
-          }
-        : {};
-      const idx = mc.messages.findIndex((m) => m.id === action.message.id);
-      if (idx !== -1) {
-        const messages = mc.messages.slice();
-        messages[idx] = action.message;
-        return { ...state, membersChat: { ...mc, ...pinState, messages } };
-      }
-      // Edits and reactions to an unloaded message are not new arrivals.
-      if (action.updateOnly)
-        return pinAffected
-          ? { ...state, membersChat: { ...mc, ...pinState } }
-          : state;
-      const mine = action.message.userId === state.sessionContext?.userId;
-      return {
-        ...state,
-        membersChat: {
-          ...mc,
-          ...pinState,
-          messages: [...mc.messages, action.message],
-          unread: mine ? mc.unread : mc.unread + 1,
-        },
-      };
-    }
-    case "members_chat_deleted": {
-      const mc = state.membersChat;
-      const pinAffected = (mc.pinned ?? []).some(
-        (message) => message.id === action.id,
-      );
-      if (!mc.messages.some((m) => m.id === action.id) && !pinAffected)
-        return state;
-      return {
-        ...state,
-        membersChat: {
-          ...mc,
-          messages: mc.messages.filter((m) => m.id !== action.id),
-          ...(pinAffected
-            ? {
-                pinned: mc.pinned!.filter(
-                  (message) => message.id !== action.id,
-                ),
-                pinsRevision: (mc.pinsRevision ?? 0) + 1,
-                pinsStale: true,
-              }
-            : {}),
-        },
-      };
-    }
-    case "members_chat_read":
-      return {
-        ...state,
-        membersChat: {
-          ...state.membersChat,
-          readPointer: action.readPointer,
-          unread: action.unread,
-        },
-      };
     // A whole board (no summary: the demo shim, a fixture) is complete. A
     // summary frame (task 9ebe887d) holds the open and in-progress rows with
     // no description; a row the store holds in full at the same version keeps
@@ -1911,13 +1885,25 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         asks: action.entries,
         asksLoadFailed: false,
+        asksLoaded: true,
         askDrafts: keepOpenAsks(
           state.askDrafts,
           action.entries,
           state.othersAsks,
         ),
+        askTags: keepOpenAsks(state.askTags, action.entries, state.othersAsks),
+        askAutomate: keepOpenAsks(
+          state.askAutomate,
+          action.entries,
+          state.othersAsks,
+        ),
         answeredAsks: keepOpenAsks(
           state.answeredAsks,
+          action.entries,
+          state.othersAsks,
+        ),
+        askSentAnswers: keepOpenAsks(
+          state.askSentAnswers,
           action.entries,
           state.othersAsks,
         ),
@@ -1937,6 +1923,7 @@ export function reducer(state: AppState, action: Action): AppState {
             : state.asks.map((e) =>
                 e.id === action.entry.id ? action.entry : e,
               ),
+        askSentAnswers: withoutServerAnswer(state.askSentAnswers, action.entry),
         asksRevision: state.asksRevision + 1,
       };
     }
@@ -1963,7 +1950,10 @@ export function reducer(state: AppState, action: Action): AppState {
         answeringAsks: withoutId(state.answeringAsks, action.id),
         asks: state.asks.filter((e) => e.id !== action.id),
         askDrafts: without(state.askDrafts, action.id),
+        askTags: without(state.askTags, action.id),
+        askAutomate: without(state.askAutomate, action.id),
         answeredAsks: without(state.answeredAsks, action.id),
+        askSentAnswers: without(state.askSentAnswers, action.id),
         askErrors: without(state.askErrors, action.id),
         asksRevision: state.asksRevision + 1,
         ...(wasOthers
@@ -1977,7 +1967,9 @@ export function reducer(state: AppState, action: Action): AppState {
     // The flag stays set until a load lands, so a retry in flight does not
     // show "No open asks".
     case "asks_load_failed":
-      return state.asksLoadFailed ? state : { ...state, asksLoadFailed: true };
+      return state.asksLoadFailed && state.asksLoaded
+        ? state
+        : { ...state, asksLoadFailed: true, asksLoaded: true };
     case "others_asks_load_failed":
       return state.othersAsksLoadFailed
         ? state
@@ -2000,8 +1992,19 @@ export function reducer(state: AppState, action: Action): AppState {
         othersAsks: action.entries,
         othersAsksLoadFailed: false,
         askDrafts: keepOpenAsks(state.askDrafts, state.asks, action.entries),
+        askTags: keepOpenAsks(state.askTags, state.asks, action.entries),
+        askAutomate: keepOpenAsks(
+          state.askAutomate,
+          state.asks,
+          action.entries,
+        ),
         answeredAsks: keepOpenAsks(
           state.answeredAsks,
+          state.asks,
+          action.entries,
+        ),
+        askSentAnswers: keepOpenAsks(
+          state.askSentAnswers,
           state.asks,
           action.entries,
         ),
@@ -2017,6 +2020,7 @@ export function reducer(state: AppState, action: Action): AppState {
             : state.othersAsks.map((e) =>
                 e.id === action.entry.id ? action.entry : e,
               ),
+        askSentAnswers: withoutServerAnswer(state.askSentAnswers, action.entry),
         othersAsksRevision: state.othersAsksRevision + 1,
       };
     }
@@ -2025,7 +2029,10 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         othersAsks: state.othersAsks.filter((e) => e.id !== action.id),
         askDrafts: without(state.askDrafts, action.id),
+        askTags: without(state.askTags, action.id),
+        askAutomate: without(state.askAutomate, action.id),
         answeredAsks: without(state.answeredAsks, action.id),
+        askSentAnswers: without(state.askSentAnswers, action.id),
         askErrors: without(state.askErrors, action.id),
         othersAsksRevision: state.othersAsksRevision + 1,
       };
@@ -2045,6 +2052,14 @@ export function reducer(state: AppState, action: Action): AppState {
         askErrors: without(state.askErrors, action.id),
       };
     }
+    case "ask_sent_answer":
+      return {
+        ...state,
+        askSentAnswers:
+          action.answer === null
+            ? without(state.askSentAnswers, action.id)
+            : new Map(state.askSentAnswers).set(action.id, action.answer),
+      };
     case "ask_undone":
       return {
         ...state,
@@ -2065,6 +2080,7 @@ export function reducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         answeredAsks: without(state.answeredAsks, action.id),
+        askSentAnswers: without(state.askSentAnswers, action.id),
         answeringAsks: withoutId(state.answeringAsks, action.id),
         askErrors,
       };
@@ -2169,7 +2185,7 @@ export function reducer(state: AppState, action: Action): AppState {
       );
       if (!result) return state;
       return {
-        ...state,
+        ...dropRoomChat(state, action.roomId),
         rooms: result.rooms,
         currentRoomId: result.currentRoomId,
         lobbyOpen:
@@ -2417,6 +2433,8 @@ export const initialState: AppState = {
   drafts: new Map(),
   draftAttachments: new Map(),
   askDrafts: new Map(),
+  askTags: new Map(),
+  askAutomate: new Map(),
   sidePanels: new Map(),
   pendingEditorPaths: new Map(),
   pendingTerminalCommands: new Map(),
@@ -2445,13 +2463,7 @@ export const initialState: AppState = {
   closedTasksLoaded: true,
   taskDeltaSeq: 0,
   taskDeltaSeqById: new Map(),
-  membersChat: {
-    messages: [],
-    hasMore: false,
-    loaded: false,
-    readPointer: null,
-    unread: 0,
-  },
+  roomChats: {},
   memberDms: {},
   openHumanChat: null,
   humanChatDrafts: {},
@@ -2463,12 +2475,14 @@ export const initialState: AppState = {
   appsRevision: 0,
   asks: [],
   answeredAsks: new Map(),
+  askSentAnswers: new Map(),
   answeringAsks: new Set(),
   askErrors: new Map(),
   askResults: new Map(),
   asksRevision: 0,
   asksFetchSeq: 0,
   asksLoadFailed: false,
+  asksLoaded: false,
   othersAsks: [],
   othersAsksRevision: 0,
   othersAsksFetchSeq: 0,
@@ -2539,7 +2553,8 @@ export function StoreProvider({
   const [state, dispatch] = useReducer(reducer, initialState, (s) => {
     // The first frame draws the view the restore will open (App.tsx), so
     // nothing switches when the state arrives. The member is not known yet:
-    // the guess reads whoever saved last in this browser.
+    // the guess reads whoever saved last in this browser. On the first visit
+    // of a member with one room, it switches from the Lobby to their room.
     const last = llmConnected ? loadLastSavedView() : null;
     return {
       ...s,
@@ -2554,58 +2569,58 @@ export function StoreProvider({
 
   useEffect(() => {
     let legacyMigrated = false;
-    connect(
-      (msg: ServerMessage) => {
-        // Before the dispatch: a held answer flushed as its card unmounts
-        // must see that the ask closed.
-        if (msg.type === "ask_removed") closedAsks.add(msg.id);
-        // In the same task as the dispatch, so React renders both in one
-        // commit: the Sending row goes as the message shows.
-        acknowledgeAttempts(acknowledgedSendIds(msg));
-        // A full_state carries the socket it came on (W1, task 9ebe887d).
-        dispatch(
-          msg.type === "full_state"
-            ? { ...msg, socketGen: socketGeneration() }
-            : (msg as Action),
-        );
-        if (msg.type === "full_state") dispatch({ type: "connected" });
-        if (msg.type === "full_state" || msg.type === "floors_updated")
-          syncPanel(msg.floors ?? []);
-        // Once both session_context and users_list have arrived, mirror any
-        // legacy localStorage notifRooms pref into the user record - but only
-        // if the server hasn't recorded a value yet. The session cookie is
-        // authoritative for the username; we don't try to coerce the device's
-        // old localStorage name onto the session. (Legacy defaultRoom prefs are
-        // no longer migrated - the Default Room setting was removed.)
-        if (msg.type === "session_context" && !legacyMigrated) {
-          const legacy = readLegacyUserPrefs();
-          // One-shot localStorage->server migration of legacy view prefs (the
-          // former claim_user). A PRESENT value goes to its self-only view.*
-          // route; an absent/empty value is "nothing to migrate" (no request),
-          // never a clear-to-[], so a reload with no legacy keys can't wipe
-          // server-side prefs. Fire-and-forget; the server clamps to the
-          // caller's accessible rooms.
-          const hasLegacy = legacy.notifRooms.length > 0;
-          if (legacy.notifRooms.length > 0) {
-            apiFetch("PUT", "/api/me/view/notif-rooms", {
-              notifRooms: legacy.notifRooms,
-            }).catch(() => {});
-          }
-          if (hasLegacy) {
-            clearLegacyUserPrefs();
-          }
-          // Keep localStorage's name aligned to the session so other UI bits
-          // that still read getUsername() agree with the cookie identity.
-          try {
-            localStorage.setItem("isomux-username", msg.context.username);
-          } catch {}
-          legacyMigrated = true;
+    const onMessage = (msg: ServerMessage) => {
+      // Before the dispatch: a held answer flushed as its card unmounts
+      // must see that the ask closed.
+      if (msg.type === "ask_removed") closedAsks.add(msg.id);
+      // In the same task as the dispatch, so React renders both in one
+      // commit: the Sending row goes as the message shows.
+      acknowledgeAttempts(acknowledgedSendIds(msg));
+      // A full_state carries the socket it came on (W1, task 9ebe887d).
+      dispatch(
+        msg.type === "full_state"
+          ? { ...msg, socketGen: socketGeneration() }
+          : (msg as Action),
+      );
+      if (msg.type === "full_state") dispatch({ type: "connected" });
+      if (msg.type === "full_state" || msg.type === "floors_updated")
+        syncPanel(msg.floors ?? []);
+      // Once both session_context and users_list have arrived, mirror any
+      // legacy localStorage notifRooms pref into the user record - but only
+      // if the server hasn't recorded a value yet. The session cookie is
+      // authoritative for the username; we don't try to coerce the device's
+      // old localStorage name onto the session. (Legacy defaultRoom prefs are
+      // no longer migrated - the Default Room setting was removed.)
+      if (msg.type === "session_context" && !legacyMigrated) {
+        const legacy = readLegacyUserPrefs();
+        // One-shot localStorage->server migration of legacy view prefs (the
+        // former claim_user). A PRESENT value goes to its self-only view.*
+        // route; an absent/empty value is "nothing to migrate" (no request),
+        // never a clear-to-[], so a reload with no legacy keys can't wipe
+        // server-side prefs. Fire-and-forget; the server clamps to the
+        // caller's accessible rooms.
+        const hasLegacy = legacy.notifRooms.length > 0;
+        if (legacy.notifRooms.length > 0) {
+          apiFetch("PUT", "/api/me/view/notif-rooms", {
+            notifRooms: legacy.notifRooms,
+          }).catch(() => {});
         }
-      },
-      (isConnected: boolean) => {
-        if (!isConnected) dispatch({ type: "disconnected" });
-      },
-    );
+        if (hasLegacy) {
+          clearLegacyUserPrefs();
+        }
+        // Keep localStorage's name aligned to the session so other UI bits
+        // that still read getUsername() agree with the cookie identity.
+        try {
+          localStorage.setItem("isomux-username", msg.context.username);
+        } catch {}
+        legacyMigrated = true;
+      }
+    };
+    connect(onMessage, (isConnected: boolean) => {
+      if (!isConnected) dispatch({ type: "disconnected" });
+    });
+    // An unmounted tree takes no frame (a later test file can still emit).
+    return () => disconnect(onMessage);
   }, [closedAsks]);
 
   // Nothing normally closes a replay window here - the server's

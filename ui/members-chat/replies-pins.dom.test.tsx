@@ -1,4 +1,5 @@
 import { afterAll, expect, it } from "bun:test";
+import { lobbyChats } from "../test-support/room-chats.ts";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 setUpDomTestFile();
 const { render, fireEvent, act } = await import("@testing-library/react");
@@ -10,6 +11,15 @@ const { setApiShim, ApiError } = await import("../api.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
 const en = translatorFor("en");
 afterAll(() => setApiShim(null));
+
+// The Reply row of the nth message's actions menu.
+function replyRow(container: HTMLElement, n: number): HTMLElement {
+  const row = container.querySelectorAll<HTMLElement>(
+    '[data-members-chat-action="reply"]',
+  )[n];
+  if (!row) throw new Error(`no reply row ${n}`);
+  return row;
+}
 
 const original = {
   id: "202609-00000001",
@@ -29,20 +39,20 @@ const reply = {
 function replyPanel() {
   return onLanguage("en", createElement(MembersChatPanel), {
     isMobile: true,
-    membersChat: {
+    roomChats: lobbyChats({
       messages: [original, reply],
       loaded: true,
       hasMore: false,
       readPointer: reply.id,
       unread: 0,
-    },
+    }),
   });
 }
 
 it("quotes plain snapshot text, jumps to a loaded target, sends only its id and cancels a quote", async () => {
   const requests: unknown[] = [];
   setApiShim(async (_method, path, body) => {
-    if (path !== "/api/members-chat") throw new Error(path);
+    if (path !== "/api/rooms/lobby/chat") throw new Error(path);
     requests.push(body);
     return reply;
   });
@@ -65,13 +75,23 @@ it("quotes plain snapshot text, jumps to a loaded target, sends only its id and 
   expect(scrolled).toBe(true);
   expect(document.activeElement === anchor).toBe(true);
   fireEvent.click(view.getAllByLabelText(en.t("membersChat.actions"))[0]);
-  fireEvent.click(view.getAllByTitle(en.t("membersChat.reply"))[0]);
+  fireEvent.click(replyRow(view.container, 0));
   const composer = view.getByPlaceholderText(en.t("membersChat.placeholder"));
   expect(document.activeElement === composer).toBe(true);
   expect(
     view.container.querySelector("[data-members-chat-composer-quote]")
       ?.textContent,
   ).toContain("Testeroriginal");
+  // The composer's quote has nowhere to jump. It is not a disabled button,
+  // which every page greys out (task 5ea0e610): it shows the quote as is.
+  const composerQuote = view.container.querySelector(
+    "[data-members-chat-composer-quote] [data-members-chat-quote]",
+  )!;
+  expect(composerQuote.textContent).toBe("Testeroriginal");
+  expect({
+    tag: composerQuote.tagName,
+    disabled: composerQuote.hasAttribute("disabled"),
+  }).not.toEqual({ tag: "BUTTON", disabled: true });
   fireEvent.change(composer, { target: { value: "my draft" } });
   await act(async () =>
     fireEvent.click(view.getByRole("button", { name: en.t("common.send") })),
@@ -85,7 +105,7 @@ it("quotes plain snapshot text, jumps to a loaded target, sends only its id and 
   ).toBe(true);
   // Anchor first: a quote shows its Cancel reply control.
   fireEvent.click(view.getAllByLabelText(en.t("membersChat.actions"))[0]);
-  fireEvent.click(view.getAllByTitle(en.t("membersChat.reply"))[0]);
+  fireEvent.click(replyRow(view.container, 0));
   expect(view.queryByLabelText(en.t("membersChat.cancelReply")) !== null).toBe(
     true,
   );
@@ -103,7 +123,7 @@ it("retains a draft and its quote after a deleted target, with the reply-missing
   });
   const view = render(replyPanel());
   fireEvent.click(view.container.querySelector("summary")!);
-  fireEvent.click(view.getAllByTitle(en.t("membersChat.reply"))[0]);
+  fireEvent.click(replyRow(view.container, 0));
   const composer = view.getByRole("textbox");
   fireEvent.change(composer, { target: { value: "still here" } });
   await act(async () => fireEvent.keyDown(composer, { key: "Enter" }));
@@ -129,7 +149,7 @@ async function heldSend(
   const requests: unknown[] = [];
   let release!: () => void;
   setApiShim((_method, path, body) => {
-    if (path !== "/api/members-chat") throw new Error(path);
+    if (path !== "/api/rooms/lobby/chat") throw new Error(path);
     requests.push(body);
     return new Promise((resolve) => {
       release = () => resolve({ ...reply, id: "202609-00000003" });
@@ -155,7 +175,7 @@ async function heldSend(
   try {
     const view = render(replyPanel());
     fireEvent.click(view.getAllByLabelText(en.t("membersChat.actions"))[0]);
-    fireEvent.click(view.getAllByTitle(en.t("membersChat.reply"))[0]);
+    fireEvent.click(replyRow(view.container, 0));
     const composer = view.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(composer, { target: { value: before.text } });
     await attach(view, "sent.txt");
@@ -215,7 +235,7 @@ it("keeps text typed, files attached and a reply picked while a send runs", asyn
       fireEvent.change(composer, { target: { value: "hello\nagain" } });
       await attach(view, "later.txt");
       fireEvent.click(view.getAllByLabelText(en.t("membersChat.actions"))[1]);
-      fireEvent.click(view.getAllByTitle(en.t("membersChat.reply"))[1]);
+      fireEvent.click(replyRow(view.container, 1));
     },
     { text: "hello" },
   );
@@ -262,6 +282,7 @@ it("jumps to a loaded pin and expands an unloaded pin in place with its unpin ac
     message: pinned,
     count: 1,
     author: "Sam",
+    fileBase: "/api/rooms/lobby/chat/files",
     loaded: true,
     onJump: () => {
       jumps++;
@@ -310,6 +331,7 @@ it("shows exactly twenty and the twenty-first sentinel", () => {
     message: pinned,
     count: 20,
     author: "Sam",
+    fileBase: "/api/rooms/lobby/chat/files",
     loaded: true,
     onJump: () => {},
     onUnpin: () => {},

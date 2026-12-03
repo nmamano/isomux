@@ -1,11 +1,5 @@
-// Resolution for the bundled @openai/codex CLI launcher and Isomux's
-// isolated CODEX_HOME.
-//
-// The Codex CLI ships as @openai/codex (a JS launcher) plus per-platform
-// optional-dependency packages that contain the native binary and a bundled
-// ripgrep. We spawn the launcher with `process.execPath` (Bun) rather than
-// relying on `node` being on PATH; the launcher's PATH-munging keeps codex's
-// internal ripgrep call working without us having to replicate that here.
+// Isomux's isolated CODEX_HOME, the codex wrapper script and the sign-in
+// checks. The bundled launcher's path is in server/engine-binaries.ts.
 //
 // Isolation: codex subprocesses default to the isomux state root's codex-home
 // (`CODEX_HOME=~/.isomux/codex-home/` in production; follows ISOMUX_HOME when
@@ -19,6 +13,11 @@
 // isomux default. The default only kicks in when no env source has set it.
 
 import {
+  hostForEnv,
+  isMemberEnv,
+  refuseMemberEnv,
+} from "../../member-hosts.ts";
+import {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -28,11 +27,9 @@ import {
 import { join } from "path";
 import { AGENT_ROOT, AGENT_ROOT_IS_DEFAULT } from "../../split/roots.ts";
 
-import { errMessage } from "../../../shared/errors.ts";
-import { getAgentHost } from "../../agent-host.ts";
+import { officeAgentHost } from "../../agent-host.ts";
 import { stableBunPath } from "../../stable-bun-path.ts";
-
-const ISOMUX_ROOT = join(import.meta.dir, "..", "..", "..");
+import { resolveCodexLauncherPath } from "../../engine-binaries.ts";
 
 // Agent space: in split mode these stay at the old state root (design
 // section 3.1.2), so the paths the wrapper and sessions hold do not change.
@@ -40,8 +37,6 @@ export const ISOMUX_CODEX_HOME = join(AGENT_ROOT, "codex-home");
 const ISOMUX_BIN_DIR = join(AGENT_ROOT, "bin");
 const ISOMUX_CODEX_WRAPPER_PATH = join(ISOMUX_BIN_DIR, "codex");
 
-let cachedLauncherPath: string | null = null;
-let cachedPinnedVersion: string | null = null;
 let ensuredIsomuxCodexHome = false;
 let ensuredCodexWrapper = false;
 
@@ -59,64 +54,6 @@ function ensureIsomuxCodexHomeExists(): void {
   ensuredIsomuxCodexHome = true;
 }
 
-// Resolve the bundled @openai/codex launcher path. Lazy + cached: module-load
-// resolution would crash server boot on a corrupt install, which is the wrong
-// failure mode for an optional backend. On miss we throw a targeted error
-// the spawn / login-card paths can translate into a user-actionable hint.
-export function resolveCodexLauncherPath(): string {
-  if (cachedLauncherPath) return cachedLauncherPath;
-  let resolved: string;
-  try {
-    resolved = Bun.resolveSync("@openai/codex/bin/codex.js", ISOMUX_ROOT);
-  } catch (err) {
-    throw new Error(
-      `Bundled @openai/codex launcher could not be resolved (${errMessage(err)}). ` +
-        `Run \`bun install\` in the Isomux checkout.`,
-      { cause: err },
-    );
-  }
-  if (!existsSync(resolved)) {
-    throw new Error(
-      `Bundled @openai/codex launcher missing at ${resolved}. ` +
-        `Run \`bun install\` in the Isomux checkout.`,
-    );
-  }
-  cachedLauncherPath = resolved;
-  // Happy-path resolve is silent - users don't need a per-boot
-  // confirmation that the bundled launcher resolved. Set
-  // ISOMUX_CODEX_LAUNCHER_LOG=1 to emit the one-shot breadcrumb when
-  // debugging whether a stray global codex is shadowing the bundled one.
-  if (process.env.ISOMUX_CODEX_LAUNCHER_LOG === "1") {
-    try {
-      console.log(
-        `[codex] using bundled launcher: ${resolved} (pinned ${getCodexPinnedVersion()})`,
-      );
-    } catch {}
-  }
-  return resolved;
-}
-
-// Pinned codex CLI version, derived from package.json so version-bumps stay
-// single-edit (the failure mode this whole task is about eliminating). Cached
-// because the package.json doesn't change at runtime.
-export function getCodexPinnedVersion(): string {
-  if (cachedPinnedVersion) return cachedPinnedVersion;
-  const pkgPath = join(ISOMUX_ROOT, "package.json");
-  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-    dependencies?: Record<string, string>;
-  };
-  const spec = pkg.dependencies?.["@openai/codex"];
-  if (!spec) {
-    throw new Error(
-      "Could not find @openai/codex in package.json dependencies",
-    );
-  }
-  // Strip leading ^/~/= so callers get a bare semver. `bun add` writes
-  // an exact pin by default (no ^), but tolerate both forms.
-  cachedPinnedVersion = spec.replace(/^[\^~=]/, "");
-  return cachedPinnedVersion;
-}
-
 // Build the codex spawn env: caller-provided baseEnv overlaid with an
 // ISOMUX_CODEX_HOME default if and only if the merged env has no CODEX_HOME.
 // Managed personal variables or process env entries that set CODEX_HOME (e.g. for
@@ -125,7 +62,7 @@ export function getCodexPinnedVersion(): string {
 export function withIsomuxCodexHome(
   baseEnv: { [key: string]: string | undefined } | undefined,
 ): { [key: string]: string | undefined } {
-  const host = getAgentHost();
+  const host = hostForEnv(baseEnv);
   const merged = { ...(baseEnv ?? host.baseEnv()) };
   if (!merged.CODEX_HOME) {
     // The runner host creates it as the agent user (client.ts start()).
@@ -158,10 +95,21 @@ export function withIsomuxCodexHome(
 export function isCodexAuthenticated(env?: {
   [key: string]: string | undefined;
 }): boolean {
-  const effective = env ?? getAgentHost().baseEnv();
+  refuseMemberEnv(env, "isCodexAuthenticated");
+  const effective = env ?? officeAgentHost().baseEnv();
   if (effective.OPENAI_API_KEY) return true;
   const codexHome = effective.CODEX_HOME || ISOMUX_CODEX_HOME;
   return existsSync(join(codexHome, "auth.json"));
+}
+
+// Either env: an isolated member's auth.json is looked up by their host.
+export async function isCodexAuthenticatedOnHost(env?: {
+  [key: string]: string | undefined;
+}): Promise<boolean> {
+  if (!isMemberEnv(env)) return isCodexAuthenticated(env);
+  if (env!.OPENAI_API_KEY) return true;
+  const codexHome = env!.CODEX_HOME || ISOMUX_CODEX_HOME;
+  return hostForEnv(env).fs.exists(join(codexHome, "auth.json"));
 }
 
 // Whether a Codex app-server on `env` signs in with OPENAI_API_KEY: only
@@ -172,15 +120,15 @@ export function isCodexAuthenticated(env?: {
 export async function codexEnvApiKeyWins(env?: {
   [key: string]: string | undefined;
 }): Promise<boolean> {
-  const effective = env ?? getAgentHost().baseEnv();
+  const effective = env ?? officeAgentHost().baseEnv();
   if (!effective.OPENAI_API_KEY) return false;
   const codexHome = effective.CODEX_HOME || ISOMUX_CODEX_HOME;
-  return !(await getAgentHost().fs.exists(join(codexHome, "auth.json")));
+  return !(await hostForEnv(env).fs.exists(join(codexHome, "auth.json")));
 }
 
 // Idempotently materialize the `~/.isomux/bin/codex` wrapper script that
-// fronts the bundled launcher with a friendlier path for the [Copy to
-// terminal] card. Regenerates when content drifts (e.g. bun path or
+// fronts the bundled launcher with a short path for a terminal sign-in or
+// sign-out. Each Codex agent start calls it. Regenerates when content drifts (e.g. bun path or
 // node_modules layout changed across a reinstall) so a stale wrapper from
 // a previous install can't outlive the right paths. The flag skips the
 // work only while the file exists, so a deleted wrapper is written again.
@@ -224,10 +172,6 @@ exec ${shellSingleQuote(stableBunPath())} ${shellSingleQuote(launcher)} "$@"
 `;
 }
 
-// Shell-pasteable `codex login` one-liners targeting the isolated CODEX_HOME.
-// Routes through the `~/.isomux/bin/codex` wrapper so the cards stay short
-// and readable rather than a wall of absolute paths.
-//
 // Members with a custom CODEX_HOME (e.g.
 // `~/.isomux-users/marc/.codex`) need to prefix the wrapper call with their
 // own `CODEX_HOME=<path>`; the wrapper's default only kicks in when
@@ -241,12 +185,6 @@ export function codexWrapperCommandForShell(): string {
   return AGENT_ROOT_IS_DEFAULT
     ? "~/.isomux/bin/codex"
     : shellSingleQuote(ISOMUX_CODEX_WRAPPER_PATH);
-}
-
-export function getCodexLoginCommands(): string[] {
-  ensureCodexWrapperScript();
-  const cmd = codexWrapperCommandForShell();
-  return [`${cmd} login --device-auth`];
 }
 
 function shellSingleQuote(s: string): string {

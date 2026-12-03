@@ -41,6 +41,7 @@ const ACTOR_KIND_LABEL: Record<AuditActorKind, PlainMessageKey> = {
   auto_handoff: "audit.kind.autoHandoff",
   github_sync: "audit.kind.githubSync",
   updater: "audit.kind.updater",
+  office_move: "audit.kind.officeMove",
 };
 // Keyed by the scope in a memory:<scope>:<id> target. Rows written before
 // task f41c93e9 name the member scope "boss".
@@ -180,6 +181,11 @@ function AuditRows({
                       : phase,
                   )
                   .join(", ")}
+              </div>
+            )}
+            {typeof entry.update?.message === "string" && (
+              <div style={{ ...HINT, wordBreak: "break-word" }}>
+                {entry.update.message}
               </div>
             )}
             {/* Memory and instructions text: recording mode blurs it
@@ -326,6 +332,8 @@ export function AuditPane() {
   const [error, setError] = useState("");
   const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
   const loading = loadedQuery !== requestKey;
+  // An answer came once: the rows on screen stand in for the next one.
+  const answered = loadedQuery !== null;
   useEffect(() => {
     let live = true;
     apiFetch<AuditPage>("GET", `/api/audit-log?${query}`)
@@ -506,14 +514,27 @@ export function AuditPane() {
         )}
       </form>
       {error && <p role="alert">{error}</p>}
-      {loading ? (
-        <p>{t("common.loading")}</p>
-      ) : (
-        <AuditRows items={page.items} names={names} onError={setError} />
-      )}
+      {/* Before the first answer, one loading line; an empty answer puts
+          one line in its place. A later query keeps the rows it shows,
+          dimmed and inert, until its answer replaces them (task 69c5f413). */}
+      <div
+        aria-busy={loading || undefined}
+        inert={(loading && answered) || undefined}
+        style={loading && answered ? { opacity: 0.45 } : undefined}
+      >
+        {!answered ? (
+          <p>{t("common.loading")}</p>
+        ) : page.items.length === 0 ? (
+          // A failed read: the error line above takes its place.
+          !error && <p>{t("audit.empty")}</p>
+        ) : (
+          <AuditRows items={page.items} names={names} onError={setError} />
+        )}
+      </div>
       {page.nextBefore !== null && (
         <button
           style={dialogCancelBtn}
+          disabled={loading}
           onClick={() => {
             const params = new URLSearchParams(query);
             params.set("before", String(page.nextBefore));

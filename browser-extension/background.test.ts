@@ -225,6 +225,9 @@ async function harness(
   const tabUpdates: Array<{ tabId: number; options: Record<string, unknown> }> =
     [];
   const removedTabs: number[] = [];
+  // Tabs a site opened that chrome.tabs.get answers with their own id, by
+  // id; the lookup may run a step first (task 2d5e9bc6).
+  const siteTabs = new Map<number, () => void>();
   // Each tab's mutedInfo as Chrome reports it. A mute or unmute through
   // chrome.tabs.update names this extension; memberMute is the member's own
   // change in Chrome.
@@ -432,6 +435,12 @@ async function harness(
       query: async () => [{ ...selected, mutedInfo: mutedInfo(selected.id) }],
       get: (id: number) => {
         const made = madeTabs.get(id);
+        const site = siteTabs.get(id);
+        if (site && !removedTabs.includes(id))
+          return Promise.resolve().then(() => {
+            site();
+            return { id, windowId: 1, mutedInfo: mutedInfo(id) };
+          });
         return made
           ? // Without the tabs permission, Chrome gives no url for a tab
             // the extension made.
@@ -770,6 +779,32 @@ async function harness(
       [...timers.keys()].filter((id) => delays.get(id) === ms).length,
     dialog: (tabId: number, from: string) =>
       dialogs.set(tabId, { from, open: false, pending: [] }),
+    // A tab a site opened, which chrome.tabs.get finds.
+    siteTab: (tabId: number) => siteTabs.set(tabId, () => {}),
+    // Chrome detaches its debugger from the tab: the commands pending on it
+    // fail ("Detached while handling command.") and onDetach names the
+    // reason. A PDF that loads gives target_closed (task 2d5e9bc6). With
+    // detachFirst false the failures come first, and onDetach arrives while
+    // the extension's next lookup of the tab waits for its answer.
+    chromeDetach: (tabId: number, reason: string, detachFirst = true) => {
+      const fail = () => {
+        const dialog = dialogs.get(tabId);
+        dialogs.delete(tabId);
+        for (const command of dialog?.pending.splice(0) ?? [])
+          command.fail(new Error("Detached while handling command."));
+      };
+      if (detachFirst) {
+        debuggerDetached({ tabId }, reason);
+        fail();
+        return;
+      }
+      const site = siteTabs.get(tabId);
+      siteTabs.set(tabId, () => {
+        siteTabs.set(tabId, site ?? (() => {}));
+        debuggerDetached({ tabId }, reason);
+      });
+      fail();
+    },
     // Chrome answers the commands that waited when the member closes it.
     closeDialog: (tabId: number) => {
       for (const command of dialogs.get(tabId)?.pending ?? []) command.answer();
@@ -4969,3 +5004,59 @@ test("a popup command with no office answers for the office that holds the popup
   two.receive({ kind: "shareResult", generation: "two-1", id: frame!.id });
   expect((await reply).shareResult).toBe("sent");
 });
+
+// Task 2d5e9bc6: Chrome detaches its debugger when a tab loads a PDF (the
+// viewer swaps the renderer) and keeps the page target. A popup that opens
+// on a PDF is detached while the extension sets it up; the extension sets it
+// up again instead of dropping it.
+for (const detachFirst of [true, false]) {
+  test(`a popup that Chrome detaches for a PDF during its setup is set up again and published once (${detachFirst ? "detach event first" : "command failure first"})`, async () => {
+    const h = await harness();
+    await h.offer();
+    h.siteTab(8);
+    // The setup waits at Page.enable when the swap comes.
+    h.dialog(8, "Page.enable");
+    h.navigation(7, 8);
+    await settle();
+    expect(h.calls.filter((call) => call === "attach")).toHaveLength(2);
+    h.chromeDetach(8, "target_closed", detachFirst);
+    await settle();
+    expect(recoveryEvents(h)).toEqual(["popup"]);
+    const popup = h.socket.sent.find((m) => m.method === "popup")!;
+    expect(fields(fields(popup.params).targetInfo)).toMatchObject({
+      targetId: "target-8",
+      openerId: "owned",
+    });
+    // The second setup ran whole on the popup's tab.
+    expect(
+      h.commands
+        .filter((c) => c.tabId === 8)
+        .map((c) => c.method)
+        .filter((m) => m === "Target.getTargetInfo"),
+    ).toHaveLength(1);
+    expect(h.calls.filter((call) => call === "attach")).toHaveLength(3);
+    expect((await h.ui({ action: "state" })).assignments).toHaveLength(1);
+  });
+}
+
+for (const end of ["the member's Cancel", "a closed popup"] as const) {
+  test(`${end} during a popup's setup drops the popup, sets nothing up again and keeps the root grant`, async () => {
+    const h = await harness();
+    await h.offer();
+    h.siteTab(8);
+    h.dialog(8, "Page.enable");
+    h.navigation(7, 8);
+    await settle();
+    if (end === "a closed popup") h.removedTabs.push(8);
+    h.chromeDetach(
+      8,
+      end === "a closed popup" ? "target_closed" : "canceled_by_user",
+    );
+    await settle();
+    const events = recoveryEvents(h);
+    expect(events).not.toContain("popup");
+    expect(events).not.toContain("recovering");
+    expect(h.calls.filter((call) => call === "attach")).toHaveLength(2);
+    expect((await h.ui({ action: "state" })).assignments).toHaveLength(1);
+  });
+}

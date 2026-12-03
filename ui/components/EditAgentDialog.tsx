@@ -1,6 +1,13 @@
 import { RECEPTIONIST_PROFILE_KEY } from "../../shared/receptionist-profile.ts";
 import { useSelfUser } from "../hooks/useSelfUser.ts";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
 import {
   AUTO_HANDOFF_DEFAULT_TOKENS,
   AUTO_HANDOFF_TOKENS_MAX,
@@ -35,7 +42,7 @@ import {
 } from "../../shared/desks.ts";
 import { randomOutfit } from "../../shared/outfit-options.ts";
 import { OutfitPicker } from "./OutfitPicker.tsx";
-import { FilterChevron } from "./ChevronSelect.tsx";
+import { DialogSelect, FilterChevron } from "./ChevronSelect.tsx";
 import { Character } from "../office/Character.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { useMemoryEditor } from "../hooks/useMemoryEditor.ts";
@@ -66,6 +73,17 @@ import {
   secondaryFill,
 } from "./dialog-styles.ts";
 import { SystemPromptButton } from "./SystemPromptButton.tsx";
+import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
+import {
+  SettingsSaveFooter,
+  type SettingsItemView,
+} from "./SettingsItemPage.tsx";
+import {
+  AGENT_FIELD_PART,
+  dirtyParts,
+  resolvePart,
+  type AgentField,
+} from "../settings-parts.ts";
 import { AccessSlider } from "./AccessSlider.tsx";
 import {
   agentAccessOf,
@@ -78,6 +96,7 @@ import {
 } from "../../shared/agent-access.ts";
 import { shortenCwd } from "../cwd-display.ts";
 import { noTranslate } from "../no-translate.ts";
+import { groupKilledAgentsByRoom } from "../agent-groups.ts";
 import {
   AGENT_TEMPLATES,
   blankRestoreValues,
@@ -86,6 +105,17 @@ import {
   type AgentTemplate,
 } from "../agent-templates.ts";
 import { ENGINE_ACCENT, ENGINE_OPTIONS } from "../engine-options.ts";
+import { EngineTiles } from "./EngineTiles.tsx";
+import {
+  templateAvatarStyle,
+  templateCardDescriptionStyle,
+  templateCardStyle,
+  templateCardTextStyle,
+  templateCardTitleStyle,
+  templatePopoverStyle,
+  templateSheetBackdropStyle,
+  templateSheetStyle,
+} from "./agent-template-styles.ts";
 import {
   defaultBackendModel,
   fetchBackendModels,
@@ -98,6 +128,8 @@ import {
 } from "../backend-model-selection.ts";
 import { isFullUserView } from "../user-merge.ts";
 import type { UserRecord } from "../../shared/types.ts";
+import { PHONE_TOP } from "../safe-area.ts";
+import { Data } from "./Data.tsx";
 
 // Cap the recent-cwd suggestion chips so the row stays scannable even when the
 // server is tracking its full history of working directories.
@@ -219,7 +251,6 @@ export interface AgentFormSnapshot {
   autoHandoff: boolean;
   // The threshold field as typed, in thousands of tokens.
   autoHandoffTokens: string;
-  limitResume: boolean;
 }
 
 // Does the form hold edits that closing would throw away? Agent memory is
@@ -232,10 +263,22 @@ export function agentFormDirty(
   baseline: AgentFormSnapshot,
   memoryDirty: boolean,
 ): boolean {
-  if (memoryDirty) return true;
+  return agentDirtyFields(current, baseline, memoryDirty).length > 0;
+}
+
+// The fields whose edits closing would throw away, by the rules of
+// agentFormDirty: the parts' unsaved-edits dots read them through
+// AGENT_FIELD_PART (ui/settings-parts.ts).
+export function agentDirtyFields(
+  current: AgentFormSnapshot,
+  baseline: AgentFormSnapshot,
+  memoryDirty: boolean,
+): AgentField[] {
+  const fields: AgentField[] = [];
+  if (memoryDirty) fields.push("memory");
   const trimmed = ["name", "cwd", "customInstructions"] as const;
   for (const k of trimmed) {
-    if (current[k].trim() !== baseline[k].trim()) return true;
+    if (current[k].trim() !== baseline[k].trim()) fields.push(k);
   }
   const exact = [
     "outfit",
@@ -248,18 +291,17 @@ export function agentFormDirty(
     "access",
     "manager",
     "autoHandoff",
-    "limitResume",
   ] as const;
   for (const k of exact) {
-    if (current[k] !== baseline[k]) return true;
+    if (current[k] !== baseline[k]) fields.push(k);
   }
   // The threshold field shows only while the switch is on.
   if (
     current.autoHandoff &&
     current.autoHandoffTokens !== baseline.autoHandoffTokens
   )
-    return true;
-  return false;
+    fields.push("autoHandoffTokens");
+  return fields;
 }
 
 // The threshold field in thousands of tokens, as tokens: null unless it is a
@@ -274,11 +316,33 @@ function parseAutoHandoffThousands(text: string): number | null {
     : null;
 }
 
+// The sections of the Agent settings page (task 59538509), in sidebar order:
+// General, Access, Instructions and memory, then the agent's own part (Nil,
+// 2026-11-17).
+export const AGENT_SETTINGS_SECTIONS = [
+  "general",
+  "access",
+  "instructions",
+  "engine",
+] as const;
+export type AgentSettingsSection = (typeof AGENT_SETTINGS_SECTIONS)[number];
+
 type EditAgentDialogProps = {
   onClose: () => void;
 } & (
   | {
       agent: AgentInfo;
+      // The open section under Settings (task 1f79f2e3). Absent: Model and
+      // behavior on a desktop, the section list on a phone; null: the list.
+      part: AgentSettingsSection | null | undefined;
+      onPart: (part: AgentSettingsSection | null) => void;
+      // Settings routes every way out of the agent through this form's
+      // discard prompt.
+      closeRef: MutableRefObject<((after?: () => void) => void) | null>;
+      // Leaves Settings (Move to Room does, as the page did before).
+      onClosePage: () => void;
+      // Settings draws the item page around the form's parts.
+      children: (view: SettingsItemView<AgentSettingsSection>) => ReactNode;
       deskIndex?: undefined;
       roomId?: undefined;
       defaultCwd?: undefined;
@@ -286,6 +350,11 @@ type EditAgentDialogProps = {
     }
   | {
       agent?: undefined;
+      part?: undefined;
+      onPart?: undefined;
+      closeRef?: undefined;
+      onClosePage?: undefined;
+      children?: undefined;
       // A front desk, or null for a back room seat (the back screen's
       // "+ New agent").
       deskIndex: number | null;
@@ -295,10 +364,59 @@ type EditAgentDialogProps = {
     }
 );
 
+// The Agent settings page's state that outlives the form: the open section,
+// a revert, which mounts the form again from the saved agent, and whether a
+// save succeeded since the page opened (a revert keeps it).
+type PageState = {
+  section: AgentSettingsSection | null;
+  onSection: (section: AgentSettingsSection | null) => void;
+  onRevert: () => void;
+  saved: boolean;
+  onSaved: () => void;
+};
+
+// The section a page opens on when Settings names none (Nil, 2026-11-16).
+const DEFAULT_AGENT_SECTION: AgentSettingsSection = "engine";
+
+// An agent's settings open as a full page; a new agent's form is a dialog
+// (task 59538509).
 export function EditAgentDialog(props: EditAgentDialogProps) {
+  if (props.agent === undefined) return <AgentForm {...props} />;
+  return <AgentSettingsEditor {...props} agent={props.agent} />;
+}
+
+function AgentSettingsEditor(
+  props: EditAgentDialogProps & { agent: AgentInfo },
+) {
+  const { isMobile } = useAppState();
+  // A phone opens on the section list unless the door named a section.
+  const section = resolvePart(
+    props.part,
+    AGENT_SETTINGS_SECTIONS,
+    isMobile,
+    DEFAULT_AGENT_SECTION,
+  );
+  const [formKey, setFormKey] = useState(0);
+  const [saved, setSaved] = useState(false);
+  return (
+    <AgentForm
+      key={formKey}
+      {...props}
+      page={{
+        section,
+        onSection: props.onPart,
+        onRevert: () => setFormKey((key) => key + 1),
+        saved,
+        onSaved: () => setSaved(true),
+      }}
+    />
+  );
+}
+
+function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
   const i18n = useI18n();
   const { t } = i18n;
-  const { onClose } = props;
+  const { onClose, page } = props;
   const isSpawn = !props.agent;
   const spawnProps = props.agent === undefined ? props : null;
   const agent = props.agent;
@@ -334,6 +452,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
   // The office host cannot run this engine: no model discovery, and a new
   // agent or an engine switch cannot pick it.
   const engineUnavailable = unavailableEngines[targetEngine] !== undefined;
+  const engineLabelId = useId();
   const engineChoiceBlocked =
     engineUnavailable && (isSpawn || targetEngine !== agentType);
   // Privilege toggle visibility mirrors the (i-b) server gate (agents.setPrivileged):
@@ -350,12 +469,6 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
     isSpawn ||
     targetEngine !== agentType ||
     agent?.capabilities.autoHandoff === true;
-  // Claude and Codex report a usage limit stop and its reset time; OpenCode
-  // does not.
-  const showLimitResume =
-    isSpawn || targetEngine !== agentType
-      ? !isOpenCode
-      : agent?.capabilities.limitResume === true;
   const roomCount = rooms.length;
   // Room of the agent being edited, resolved by stable id. The index is used
   // only for ordinal fallbacks; name is "" when the room isn't visible.
@@ -506,8 +619,6 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
     String((agent?.autoHandoffTokens ?? AUTO_HANDOFF_DEFAULT_TOKENS) / 1000),
   );
   const [autoHandoffTokensError, setAutoHandoffTokensError] = useState(false);
-  // Absent reads as on.
-  const [limitResume, setLimitResume] = useState(agent?.limitResume ?? true);
   const [saving, setSaving] = useState(false);
   const [reviving, setReviving] = useState<string | null>(null);
   const [reviveError, setReviveError] = useState<string | null>(null);
@@ -605,7 +716,6 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
     manager: managerUserId,
     autoHandoff,
     autoHandoffTokens,
-    limitResume,
   };
   // Copied, not aliased: the effects below re-stamp individual baseline entries
   // in place, and sharing the object with this render's snapshot would make
@@ -732,7 +842,18 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
   function isDirty(): boolean {
     return agentFormDirty(formSnapshot, baselineRef.current!, mem.dirty);
   }
+  // The seeding effects re-stamp the baseline and set state with it, so this
+  // render-time read sees each change.
+  // eslint-disable-next-line react-hooks/refs
+  const dirty = isDirty();
 
+  // The page's discard prompt (the Settings panes' one). Every exit that goes
+  // through closes the page; a stashed action (Move to Room, a sidebar row)
+  // runs after it, also when a save makes the form clean first.
+  const leavePrompt = useUnsavedChangesPrompt(!isSpawn && dirty, {
+    onLeave: onClose,
+    ...(props.closeRef ? { closeRef: props.closeRef } : {}),
+  });
   // "Discard unsaved changes?" confirmation, same inline-strip convention as
   // the user settings page. `after` runs once the close is committed, so a
   // dismissal that also does something (Move to Room) can chain onto it.
@@ -743,7 +864,11 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
   // Every dismissal path routes through here: backdrop, Cancel, Escape,
   // Move to Room. Clean form closes immediately; dirty one asks first.
   function requestClose(after?: () => void) {
-    if (isDirty()) {
+    if (!isSpawn) {
+      leavePrompt.request(after);
+      return;
+    }
+    if (dirty) {
       pendingDiscardActionRef.current = after ?? null;
       setConfirmDiscard(true);
     } else {
@@ -816,6 +941,8 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
       // An expanded textarea overlay collapses on Escape instead of closing
       // this dialog; our capture listener runs first, so stand down for it.
       if (isExpandedEditorOpen()) return;
+      // Under Settings, Escape is the page's (UserSettingsView).
+      if (page) return;
       e.stopPropagation();
       if (templateListOpen) {
         closeTemplateList();
@@ -1069,11 +1196,11 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetEngine]);
 
-  // A save that went through closes the dialog. A prompt still open (the
+  // A spawn that went through closes the dialog. A prompt still open (the
   // member asked to leave while the save ran, or pressed Save on the prompt)
-  // has nothing left to discard, so its stashed action (Move to Room) runs
-  // now, in the order commitDiscard uses. A stashed revive is dropped: the
-  // member saved this form instead.
+  // has nothing left to discard, so its stashed action runs now, in the order
+  // commitDiscard uses. A stashed revive is dropped: the member saved this
+  // form instead. The page stays open after a save (leavePrompt).
   function closeAfterSave() {
     pendingReviveRef.current = null;
     const next = pendingDiscardActionRef.current;
@@ -1113,16 +1240,16 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
             ? e.message || t("common.saveFailed")
             : t("common.saveFailed");
       const code = e instanceof ApiError ? e.code : null;
-      setSaveError({
-        message: msg,
-        field:
-          code === "name_taken"
-            ? "name"
-            : !setsNoFolder &&
-                (code === "invalid_cwd" || code === FOLDER_NOT_ALLOWED)
-              ? "cwd"
-              : null,
-      });
+      const field =
+        code === "name_taken"
+          ? "name"
+          : !setsNoFolder &&
+              (code === "invalid_cwd" || code === FOLDER_NOT_ALLOWED)
+            ? "cwd"
+            : null;
+      setSaveError({ message: msg, field });
+      // On the page the field may be in another section: open it.
+      if (page && field !== null) page.onSection(AGENT_FIELD_PART[field]);
     };
 
     if (isSpawn) {
@@ -1150,15 +1277,14 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
         ...(belowStandard(access) ? { access } : {}),
       } satisfies SpawnReq)
         .then(async (res) => {
-          // Spawn takes neither switch: set what is off the default with an
-          // edit. Both switches are on by default.
+          // Spawn does not take the switch: set what is off the default with
+          // an edit. The switch is on by default.
           const spawnEdits: EditAgentReq = {
             ...(!autoHandoff ? { autoHandoff: false } : {}),
             ...(handoffTokens !== undefined &&
             handoffTokens !== AUTO_HANDOFF_DEFAULT_TOKENS
               ? { autoHandoffTokens: handoffTokens }
               : {}),
-            ...(!limitResume && !isOpenCode ? { limitResume: false } : {}),
           };
           if (Object.keys(spawnEdits).length > 0)
             await apiFetch("PATCH", `/api/agents/${res.agent.id}`, spawnEdits);
@@ -1232,8 +1358,6 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
           (agent!.autoHandoffTokens ?? AUTO_HANDOFF_DEFAULT_TOKENS)
       )
         changes.autoHandoffTokens = handoffTokens;
-      if (showLimitResume && limitResume !== (agent!.limitResume ?? true))
-        changes.limitResume = limitResume;
       const hasChanges = !!(
         changes.name ||
         changes.cwd ||
@@ -1245,16 +1369,18 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
         changes.codexSandbox ||
         changes.agentType ||
         changes.autoHandoff !== undefined ||
-        changes.autoHandoffTokens !== undefined ||
-        changes.limitResume !== undefined
+        changes.autoHandoffTokens !== undefined
       );
       // Access is its OWN user-gated route (PUT /access), never part of the
       // PATCH - it re-mints the token and restarts the session like a model
       // change.
-      if (!hasChanges && !managerChanged && !accessChanged && !mem.dirty) {
-        closeAfterSave();
+      // Nothing to write: the page stays as it is.
+      if (!hasChanges && !managerChanged && !accessChanged && !mem.dirty)
         return;
-      }
+      // What the form held when Save was pressed: once every write went
+      // through, the form is clean against it. An edit made while the save
+      // runs stays unsaved.
+      const savedSnapshot = { ...formSnapshot };
       setCwdError(null);
       setSaveError(null);
       // Thunks, run SEQUENTIALLY (not Promise.all): a cwd/engine PATCH and a
@@ -1283,39 +1409,22 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
         );
       const runSeq = () =>
         ops.reduce<Promise<unknown>>((p, op) => p.then(op), Promise.resolve());
-      // Block the dialog (await + surface errors) when something restarts the
-      // session - a cwd change (server cwd validation), an engine switch (fresh
-      // conversation), or a privilege toggle (token re-mint + session-swap) -
-      // or when the edit can meaningfully FAIL: a custom-instructions change is
-      // version-guarded (409 on a concurrent edit), so it must await and
-      // surface the conflict, never fire-and-forget past it. Other edits stay
-      // fire-and-forget with an optimistic close (prior behavior).
-      if (
-        changes.cwd ||
-        changes.agentType ||
-        changes.instructions !== undefined ||
-        managerChanged ||
-        accessChanged ||
-        mem.dirty
-      ) {
-        // A session-swap (cwd/engine/privilege) or a destructive memory REPLACE
-        // must await + surface its error before closing - never fire-and-forget.
-        setSaving(true);
-        runSeq()
-          .then(async () => {
-            const m = await mem.save();
-            if (!m.ok) {
-              setSaveError({ message: m.message, field: null });
-              return;
-            }
-            closeAfterSave();
-          })
-          .catch(showError)
-          .finally(() => setSaving(false));
-      } else {
-        runSeq().catch(() => {});
-        closeAfterSave();
-      }
+      // Every save awaits and shows its refusal: the page stays open, so a
+      // write that fails must not pass for saved. The writes run in order
+      // (above), then the memory's version-guarded REPLACE.
+      setSaving(true);
+      runSeq()
+        .then(async () => {
+          const m = await mem.save();
+          if (!m.ok) {
+            setSaveError({ message: m.message, field: null });
+            return;
+          }
+          baselineRef.current = savedSnapshot;
+          page?.onSaved();
+        })
+        .catch(showError)
+        .finally(() => setSaving(false));
     }
   }
 
@@ -1351,7 +1460,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
             !renderedModelIds.includes(modelFamily);
           return (
             <>
-              <select
+              <DialogSelect
                 {...noTranslate()}
                 value={modelFamily}
                 onChange={(e) => {
@@ -1396,7 +1505,6 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
                 }}
                 style={{
                   ...inputStyle,
-                  appearance: "none",
                   cursor: modelSelectCursor(usesBackendModels, modelsLoading),
                 }}
                 disabled={usesBackendModels && modelsLoading}
@@ -1477,7 +1585,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
                     </option>
                   ))
                 )}
-              </select>
+              </DialogSelect>
               {/* Only claim the login lacks the model once the check
                           has settled - while the list loads, the fallback
                           list is wrong for backend-model logins and the
@@ -1565,7 +1673,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
           </label>
           {/* The words come from the catalog (effortLabel), including for a
               level the table does not carry, which renders as its own id. */}
-          <select
+          <DialogSelect
             value={effort}
             onChange={(e) => {
               cancelPendingTemplateModelResolution();
@@ -1573,7 +1681,6 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
             }}
             style={{
               ...inputStyle,
-              appearance: "none",
               cursor: "pointer",
             }}
           >
@@ -1582,7 +1689,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
                 {effortLabel(i18n, opt.level)}
               </option>
             ))}
-          </select>
+          </DialogSelect>
         </div>
       )}
       <div>
@@ -1591,7 +1698,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
             ? t("common.field.approvalPolicy")
             : t("common.field.permissionMode")}
         </label>
-        <select
+        <DialogSelect
           value={permissionMode}
           onChange={(e) => {
             cancelPendingTemplateModelResolution();
@@ -1599,7 +1706,6 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
           }}
           style={{
             ...inputStyle,
-            appearance: "none",
             cursor: "pointer",
           }}
         >
@@ -1640,21 +1746,31 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
               </option>
             </>
           )}
-        </select>
+        </DialogSelect>
+        {!isCodex && permissionMode === "bypassPermissions" && (
+          <p
+            style={{
+              ...dialogHint,
+              color: "var(--text-ghost)",
+              margin: "3px 0 0",
+            }}
+          >
+            {t("dialogs.agent.permission.bypassHint")}
+          </p>
+        )}
       </div>
       {isCodex && (
         <div>
           <label style={{ ...labelStyle, marginTop: 12 }}>
             {t("common.field.sandbox")}
           </label>
-          <select
+          <DialogSelect
             value={codexSandbox}
             onChange={(e) =>
               setCodexSandbox(e.target.value as CodexSandboxMode)
             }
             style={{
               ...inputStyle,
-              appearance: "none",
               cursor: "pointer",
             }}
           >
@@ -1665,7 +1781,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
             <option value="danger-full-access">
               {t("common.sandbox.dangerFullAccess")}
             </option>
-          </select>
+          </DialogSelect>
         </div>
       )}
     </div>
@@ -1679,6 +1795,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
         targetRoomId,
         ...(desk !== undefined && { desk }),
       } satisfies MoveAgentReq).catch(() => {});
+      props.onClosePage?.();
     });
   const moveButtonStyle = (
     disabled: boolean,
@@ -1692,7 +1809,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
     background: disabled ? "var(--bg-input)" : "var(--btn-surface)",
     color: disabled ? "var(--text-hint)" : "var(--text-dim)",
     fontSize: 12,
-    cursor: disabled ? "not-allowed" : "pointer",
+    cursor: "pointer",
     fontFamily: "var(--font-ui)",
   });
   const moveToRoomBlock = !isSpawn &&
@@ -1792,6 +1909,542 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
     </div>
   );
 
+  // The form's sections, built once: the spawn dialog shows them all in one
+  // column, the Agent settings page one at a time (task 59538509).
+  const identitySection = (
+    <section className="agent-settings-group agent-identity-section">
+      <label style={labelStyle}>{t("common.name")}</label>
+      <input
+        {...noTranslate()}
+        ref={nameInputRef}
+        value={name}
+        onChange={(e) => {
+          setName(e.target.value);
+          if (saveError?.field === "name") setSaveError(null);
+        }}
+        placeholder={defaultSpawnName}
+        aria-invalid={saveError?.field === "name" || undefined}
+        style={
+          saveError?.field === "name"
+            ? { ...inputStyle, borderColor: "#ff6b6b" }
+            : inputStyle
+        }
+      />
+    </section>
+  );
+  const engineSection = (
+    <section className="agent-settings-group agent-engine-section">
+      <h4 className="agent-settings-group-title">
+        {t("dialogs.agent.group.engine")}
+      </h4>
+      {/* Editable in edit mode: switching starts a fresh conversation on the
+      new engine. The current conversation stays in resume history, and the
+      settings use the new engine's options. */}
+      <div className="agent-engine-control">
+        <label id={engineLabelId} style={labelStyle}>
+          {t("common.field.engine")}
+        </label>
+        <EngineTiles
+          labelId={engineLabelId}
+          value={targetEngine}
+          onChange={setTargetEngine}
+          unavailable={(engine) => unavailableEngines[engine] !== undefined}
+          isDisabled={(engine) =>
+            (unavailableEngines[engine] !== undefined &&
+              (isSpawn || engine !== agentType)) ||
+            !engineRunsAccessOnSomeModel(engine, access)
+          }
+        />
+        {!isSpawn && targetEngine !== agentType && (
+          <p
+            style={{
+              ...dialogHint,
+              margin: "6px 0 0",
+              lineHeight: 1.4,
+            }}
+          >
+            {t("dialogs.agent.engineSwitchHint", {
+              engine:
+                ENGINE_OPTIONS.find(
+                  (option) => option.agentType === targetEngine,
+                )?.label ?? targetEngine,
+            })}
+          </p>
+        )}
+      </div>
+      {engineSettingsBlock}
+      {showAutoHandoff && (
+        <div className="agent-auto-handoff-field">
+          <label
+            htmlFor="agent-auto-handoff"
+            style={{ ...labelStyle, marginTop: 14 }}
+          >
+            {t("dialogs.agent.autoHandoff")}
+          </label>
+          <label
+            className="agent-auto-handoff-control"
+            htmlFor="agent-auto-handoff"
+          >
+            <input
+              id="agent-auto-handoff"
+              type="checkbox"
+              checked={autoHandoff}
+              onChange={(e) => setAutoHandoff(e.target.checked)}
+              style={{ cursor: "pointer", margin: 0 }}
+            />
+            <span style={dialogHint}>{t("dialogs.agent.autoHandoffHint")}</span>
+          </label>
+          {autoHandoff && (
+            <label
+              className="agent-auto-handoff-tokens"
+              htmlFor="agent-auto-handoff-tokens"
+            >
+              {i18n.rich("dialogs.agent.autoHandoffTokens", {
+                input: (
+                  <input
+                    id="agent-auto-handoff-tokens"
+                    type="text"
+                    inputMode="decimal"
+                    value={autoHandoffTokens}
+                    onChange={(e) => {
+                      setAutoHandoffTokens(e.target.value);
+                      setAutoHandoffTokensError(false);
+                    }}
+                    aria-invalid={autoHandoffTokensError}
+                    style={{ ...inputStyle, width: 90 }}
+                  />
+                ),
+              })}
+            </label>
+          )}
+          {autoHandoff && autoHandoffTokensError && (
+            <p
+              style={{
+                fontSize: 12,
+                color: "var(--red-text)",
+                margin: "4px 0 0",
+              }}
+            >
+              {t("dialogs.agent.autoHandoffTokensError", {
+                min: AUTO_HANDOFF_TOKENS_MIN / 1000,
+                max: AUTO_HANDOFF_TOKENS_MAX / 1000,
+              })}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+  const instructionsSection = (
+    <section className="agent-settings-group agent-instructions-section">
+      <h4 className="agent-settings-group-title">
+        {t("common.instructionsAndMemory")}
+      </h4>
+      <div className="agent-settings-fields">
+        <div>
+          <label style={labelStyle}>
+            {t("dialogs.agent.customInstructions")}{" "}
+            <span style={{ fontWeight: 400, color: "var(--text-ghost)" }}>
+              {t("dialogs.agent.optional")}
+            </span>
+          </label>
+          <ExpandableTextarea
+            title={t("dialogs.agent.customInstructions")}
+            hint={t("dialogs.agent.customInstructionsHint")}
+            value={customInstructions}
+            onChange={setCustomInstructions}
+            placeholder={t("dialogs.agent.customInstructionsPlaceholder")}
+            rows={3}
+            style={{ ...inputStyle, resize: "vertical" }}
+            recordingPrivate={`agent:${agent?.id ?? "new"}:instructions`}
+          />
+          <p style={{ ...dialogHint, margin: "3px 0 10px" }}>
+            {t("dialogs.agent.customInstructionsHint")}
+            {!isSpawn && ` ${t("common.restartOrNewConversation")}`}
+          </p>
+        </div>
+        {memoryBlock}
+      </div>
+      <SystemPromptButton
+        preview={{
+          ...(isSpawn ? {} : { agentId: agent!.id }),
+          roomId: isSpawn ? props.roomId : agent!.roomId,
+          name: name.trim() || (isSpawn ? defaultSpawnName! : agent!.name),
+          agentType: targetEngine,
+          instructions: customInstructions,
+          privileged,
+          access,
+          ...(!isSpawn && mem.loaded ? { memory: mem.memory } : {}),
+          permissionMode,
+          ...(targetEngine === "codex" ? { codexSandbox } : {}),
+        }}
+      />
+    </section>
+  );
+  // Where the agent works: its folder and its room. The page shows them in
+  // General (room, then folder); the spawn dialog in Access and location.
+  const directoryField = (
+    <div className="agent-directory-field">
+      {" "}
+      <label style={labelStyle}>{t("common.field.workingDirectory")}</label>
+      <div style={{ display: "flex", gap: 6 }}>
+        <input
+          {...noTranslate()}
+          ref={cwdInputRef}
+          value={cwd}
+          readOnly={setsNoFolder}
+          onChange={(e) => {
+            setCwd(e.target.value);
+            clearCwdErrors();
+          }}
+          aria-invalid={cwdMarked || undefined}
+          style={
+            cwdMarked ? { ...inputStyle, borderColor: "#ff6b6b" } : inputStyle
+          }
+        />
+        {recentCwds.length > 0 && !setsNoFolder && (
+          <button
+            type="button"
+            aria-expanded={showRecentCwds}
+            aria-controls="recent-cwd-suggestions"
+            onClick={() => setShowRecentCwds((shown) => !shown)}
+            style={{ ...dialogCancelBtn, padding: "7px 10px" }}
+          >
+            {t("dialogs.agent.recent")}
+          </button>
+        )}
+      </div>
+      {setsNoFolder && (
+        <p style={{ ...dialogHint, margin: "4px 0 0" }}>
+          {t("dialogs.agent.roomFolderOnly")}
+        </p>
+      )}
+      {cwdError && (
+        <p
+          style={{
+            fontSize: 12,
+            color: "var(--red-text)",
+            margin: "4px 0 0",
+          }}
+        >
+          {cwdError}
+        </p>
+      )}
+      {showRecentCwds && recentCwds.length > 0 && (
+        <div
+          id="recent-cwd-suggestions"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 4,
+            marginTop: 6,
+          }}
+        >
+          {recentCwds.map((c) => (
+            <button
+              key={c}
+              {...noTranslate()}
+              onClick={() => {
+                setCwd(c);
+                setShowRecentCwds(false);
+                clearCwdErrors();
+              }}
+              style={chipStyle}
+            >
+              {shortenCwd(c)}
+            </button>
+          ))}
+        </div>
+      )}
+      {!setsNoFolder && (
+        <p style={{ ...dialogHint, margin: "5px 0 0" }}>
+          {t(
+            belowStandard(access)
+              ? "dialogs.agent.cwdHint"
+              : "dialogs.agent.cwdHintWithShell",
+          )}
+        </p>
+      )}
+      {!isSpawn && (
+        <p
+          style={{
+            ...dialogHint,
+            color: "var(--text-ghost)",
+            margin: "3px 0 0",
+          }}
+        >
+          {t("common.nextConversation")}
+        </p>
+      )}
+    </div>
+  );
+  const roomField = (
+    <div className="agent-room-field">
+      <label style={labelStyle}>{t("common.rooms")}</label>
+      <p style={dialogHint}>
+        {isSpawn
+          ? rooms.find((room) => room.id === props.roomId)?.name
+          : agentRoomName}
+      </p>
+      {moveToRoomBlock}
+    </div>
+  );
+  // Who controls the agent and what it may do.
+  const accessFields = (
+    <>
+      <div className="agent-manager-field">
+        <label style={{ ...labelStyle, marginTop: 12 }}>
+          {t("dialogs.agent.manager")}
+        </label>
+        {canChangeManager ? (
+          <DialogSelect
+            value={managerUserId}
+            onChange={(e) => setManagerUserId(e.target.value)}
+            style={{
+              ...inputStyle,
+              cursor: "pointer",
+            }}
+          >
+            {/* No manager, or one who is no longer a member: shown
+                  as chosen until the owner picks a member. */}
+            {!managerChoices.some((u) => u.id === agent!.userId) && (
+              <option value={agent!.userId ?? ""}>
+                {agent!.manager ?? t("dialogs.agent.managerUnowned")}
+              </option>
+            )}
+            {managerChoices.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name}
+              </option>
+            ))}
+          </DialogSelect>
+        ) : (
+          <div
+            title={isSpawn ? undefined : t("dialogs.agent.managerTitle")}
+            style={{
+              ...inputStyle,
+              display: "flex",
+              alignItems: "center",
+              color: "var(--text-muted)",
+              fontFamily: "var(--font-ui)",
+              textTransform: "uppercase",
+              letterSpacing: 0.5,
+              fontWeight: 600,
+              cursor: "not-allowed",
+              background: "var(--bg-elevated)",
+            }}
+          >
+            {isSpawn
+              ? (getUsername() ?? t("dialogs.agent.managerNoUser"))
+              : (agent!.manager ??
+                agent!.userId ??
+                t("dialogs.agent.managerUnowned"))}
+          </div>
+        )}
+        <p
+          style={{
+            ...dialogHint,
+            margin: "3px 0 0",
+          }}
+        >
+          {t("dialogs.agent.managerHint")}
+          {managerChanged && ` ${t("dialogs.agent.managerRestart")}`}
+          {managerLacksRoom && (
+            <>
+              {" "}
+              {i18n.rich("dialogs.agent.managerNoRoomAccess", {
+                name: <Data>{chosenManager.name}</Data>,
+              })}
+            </>
+          )}
+        </p>
+      </div>
+
+      {/* The access slider: Chat, Office, Folder, Web, Standard,
+      Privileged. Set through the dedicated user-gated route, so a
+      change on a running agent re-mints its token and restarts its
+      session, like a model change. Shown only to a user who may set
+      it (owner, or the agent's manager - see canTogglePrivilege). */}
+      {canTogglePrivilege && (
+        <AccessSlider
+          access={access}
+          onAccess={setAccess}
+          agentType={targetEngine}
+          model={modelFamily}
+          {...(ceiling ? { ceiling } : {})}
+          {...(roomHasNoFolder ? { noFolder: true } : {})}
+          note={
+            !isSpawn && accessChanged
+              ? t("dialogs.agent.privilegedRestart")
+              : undefined
+          }
+        />
+      )}
+    </>
+  );
+  const accessSection = (
+    <section className="agent-settings-group agent-access-section">
+      <h4 className="agent-settings-group-title">
+        {t("dialogs.agent.group.access")}
+      </h4>
+      <div className="agent-settings-fields">
+        {directoryField}
+        {roomField}
+        {accessFields}
+      </div>
+    </section>
+  );
+  // The look: a group with its own title in the spawn dialog, a field with
+  // a label in the page's General part.
+  const appearanceSection = (asField: boolean) => (
+    <section className="agent-settings-group agent-appearance-section">
+      {asField ? (
+        <label style={labelStyle}>{t("dialogs.agent.appearance")}</label>
+      ) : (
+        <h4 className="agent-settings-group-title">
+          {t("dialogs.agent.appearance")}
+        </h4>
+      )}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 16,
+          marginBottom: 10,
+        }}
+      >
+        <div
+          data-outfit-preview
+          style={{
+            width: 52,
+            height: 70,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Character state="idle" outfit={outfit} />
+        </div>
+        <button
+          onClick={() => setOutfit(randomOutfit())}
+          style={randomBtnStyle}
+        >
+          {t("dialogs.agent.randomize")}
+        </button>
+      </div>
+
+      <OutfitPicker outfit={outfit} onChange={setOutfit} />
+    </section>
+  );
+
+  if (page) {
+    // Where the agent sits, after its name in the page header.
+    const place =
+      agent!.roomId === "lobby"
+        ? t("common.lobby")
+        : `${roomCount > 1 && agentRoomName ? `${agentRoomName}, ` : ""}${
+            isBackSeat(agent!.desk)
+              ? t("dialogs.agent.backRoom")
+              : t("dialogs.agent.desk", { desk: agent!.desk + 1 })
+          }`;
+    // The parts with an unsaved edit, from the same field table a refused
+    // save opens its part by.
+    const dirtySections = dirtyParts(
+      AGENT_FIELD_PART,
+      // eslint-disable-next-line react-hooks/refs
+      agentDirtyFields(formSnapshot, baselineRef.current, mem.dirty),
+    );
+    const sections: {
+      id: AgentSettingsSection;
+      label: string;
+      body: ReactNode;
+    }[] = [
+      {
+        id: "general",
+        label: t("settings.part.general"),
+        body: (
+          <>
+            {/* The fields of General have no group title of their own:
+                one title over name, room, folder and look. The look goes
+                last (Nil, 2026-11-17), so the folder does not sit below
+                the long picker. */}
+            <h4 className="agent-settings-group-title">
+              {t("settings.part.general")}
+            </h4>
+            {identitySection}
+            <section className="agent-settings-group">
+              <div className="agent-settings-fields">
+                {roomField}
+                {directoryField}
+              </div>
+            </section>
+            {appearanceSection(true)}
+          </>
+        ),
+      },
+      {
+        id: "access",
+        label: t("settings.sidebar.access"),
+        body: (
+          <section className="agent-settings-group agent-access-section">
+            <h4 className="agent-settings-group-title">
+              {t("settings.sidebar.access")}
+            </h4>
+            <div className="agent-settings-fields">{accessFields}</div>
+          </section>
+        ),
+      },
+      {
+        id: "instructions",
+        label: t("common.instructionsAndMemory"),
+        body: instructionsSection,
+      },
+      {
+        id: "engine",
+        label: t("dialogs.agent.group.engine"),
+        body: engineSection,
+      },
+    ];
+    return props.children!({
+      parts: sections.map((s) => ({
+        id: s.id,
+        label: s.label,
+        dirty: dirtySections.has(s.id),
+      })),
+      part: page.section,
+      body: sections.find((s) => s.id === page.section)?.body ?? null,
+      subtitle: (
+        <>
+          <span {...noTranslate()}>{agent!.name}</span> &middot; {place}
+        </>
+      ),
+      footer: (
+        <SettingsSaveFooter
+          error={
+            saveError && (
+              <>
+                {saveError.message}
+                {saveError.field === "cwd" &&
+                  ` ${t("dialogs.agent.chooseAnotherFolder")}`}
+              </>
+            )
+          }
+          prompt={leavePrompt}
+          dirty={dirty}
+          saving={saving}
+          saved={page.saved}
+          canSave={openCodeModelReady && !engineChoiceBlocked}
+          // Cancel throws the edits away and stays, as on the room pane;
+          // the header's close leaves.
+          onCancel={page.onRevert}
+          onSave={handleSave}
+        />
+      ),
+      prompt: leavePrompt,
+      busy: saving,
+    });
+  }
+
   return (
     <div
       onMouseDown={(e) => {
@@ -1816,13 +2469,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
       }}
     >
       <div
-        className={
-          isMobile
-            ? undefined
-            : isSpawn
-              ? "spawn-agent-dialog-desktop"
-              : "edit-agent-dialog-desktop"
-        }
+        className={isMobile ? undefined : "spawn-agent-dialog-desktop"}
         style={{
           background: "var(--bg-overlay)",
           border: isMobile ? "none" : "1px solid var(--border-light)",
@@ -1845,7 +2492,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
             overscrollBehavior: "contain",
             flex: 1,
             padding: isMobile
-              ? "max(24px, env(safe-area-inset-top)) 20px 0"
+              ? `max(24px, ${PHONE_TOP}) 20px 0`
               : "24px 28px 0",
           }}
         >
@@ -1854,7 +2501,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
               display: "flex",
               alignItems: "baseline",
               gap: 8,
-              marginBottom: isSpawn ? 18 : 0,
+              marginBottom: 18,
             }}
           >
             <h3
@@ -1865,720 +2512,181 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
                 color: "var(--text-primary)",
               }}
             >
-              {isSpawn
-                ? t("dialogs.agent.titleSpawn")
-                : t("dialogs.agent.titleEdit")}
+              {t("dialogs.agent.titleSpawn")}
             </h3>
-            {isSpawn && (
-              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                {props.deskIndex === null
-                  ? t("dialogs.agent.backRoom")
-                  : t("dialogs.agent.desk", { desk: props.deskIndex + 1 })}
-              </span>
-            )}
+            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              {spawnProps!.deskIndex === null
+                ? t("dialogs.agent.backRoom")
+                : t("dialogs.agent.desk", { desk: spawnProps!.deskIndex + 1 })}
+            </span>
           </div>
-          {!isSpawn && (
-            <p
-              style={{
-                fontSize: 12,
-                color: "var(--text-muted)",
-                margin: "2px 0 18px",
-              }}
-            >
-              {agent!.roomId === "lobby"
-                ? t("common.lobby")
-                : `${roomCount > 1 && agentRoomName ? `${agentRoomName}, ` : ""}${
-                    isBackSeat(agent!.desk)
-                      ? t("dialogs.agent.backRoom")
-                      : t("dialogs.agent.desk", { desk: agent!.desk + 1 })
-                  }`}
-            </p>
-          )}
 
           <div className="agent-dialog-grid">
-            {isSpawn && (
-              <section className="agent-settings-group spawn-template-section">
-                <label id="spawn-template-label" style={labelStyle}>
-                  {t("dialogs.agent.group.template")}
-                </label>
-                <div ref={templatePickerRef} style={{ position: "relative" }}>
-                  <button
-                    ref={templateTriggerRef}
-                    type="button"
-                    data-profile-trigger
-                    aria-haspopup="listbox"
-                    aria-expanded={templateListOpen}
-                    aria-labelledby="spawn-template-label spawn-template-value"
-                    autoFocus={isSpawn}
-                    onClick={() => setTemplateListOpen((open) => !open)}
+            <section className="agent-settings-group spawn-template-section">
+              <label id="spawn-template-label" style={labelStyle}>
+                {t("dialogs.agent.group.template")}
+              </label>
+              <div ref={templatePickerRef} style={{ position: "relative" }}>
+                <button
+                  ref={templateTriggerRef}
+                  type="button"
+                  data-profile-trigger
+                  aria-haspopup="listbox"
+                  aria-expanded={templateListOpen}
+                  aria-labelledby="spawn-template-label spawn-template-value"
+                  autoFocus={isSpawn}
+                  onClick={() => setTemplateListOpen((open) => !open)}
+                  style={{
+                    ...templateCardStyle(false, chosenTemplate?.group),
+                    width: "100%",
+                    // One height with or without an avatar.
+                    minHeight: 46,
+                    padding: "6px 10px",
+                  }}
+                >
+                  {chosenTemplate && (
+                    <span
+                      style={{ ...templateAvatarStyle, height: 32 }}
+                      aria-hidden="true"
+                    >
+                      <Character
+                        state="idle"
+                        outfit={chosenTemplate.outfit}
+                        portrait
+                        height={30}
+                      />
+                    </span>
+                  )}
+                  <span
+                    id="spawn-template-value"
                     style={{
-                      ...templateCardStyle(false, false, chosenTemplate?.group),
-                      width: "100%",
-                      // One height with or without an avatar.
-                      minHeight: 46,
-                      padding: "6px 10px",
+                      ...templateCardTextStyle,
+                      flex: 1,
+                      flexDirection: "row",
+                      alignItems: "baseline",
+                      gap: 8,
+                      whiteSpace: "nowrap",
                     }}
                   >
-                    {chosenTemplate && (
-                      <span
-                        style={{ ...templateAvatarStyle, height: 32 }}
-                        aria-hidden="true"
-                      >
-                        <Character
-                          state="idle"
-                          outfit={chosenTemplate.outfit}
-                          portrait
-                          height={30}
-                        />
-                      </span>
-                    )}
+                    <span style={templateCardTitleStyle}>
+                      {chosenTemplate
+                        ? t(chosenTemplate.labelKey)
+                        : t("dialogs.agent.blank")}
+                    </span>
                     <span
-                      id="spawn-template-value"
                       style={{
-                        ...templateCardTextStyle,
-                        flex: 1,
-                        flexDirection: "row",
-                        alignItems: "baseline",
-                        gap: 8,
-                        whiteSpace: "nowrap",
+                        ...templateCardDescriptionStyle,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
                       }}
                     >
-                      <span style={templateCardTitleStyle}>
-                        {chosenTemplate
-                          ? t(chosenTemplate.labelKey)
-                          : t("dialogs.agent.blank")}
-                      </span>
-                      <span
+                      {chosenTemplate
+                        ? t(chosenTemplate.descriptionKey)
+                        : t("dialogs.agent.blankHint")}
+                    </span>
+                  </span>
+                  <FilterChevron />
+                </button>
+                {templateListOpen && (
+                  <>
+                    {isMobile && (
+                      <div
+                        aria-hidden="true"
+                        onClick={closeTemplateList}
+                        style={templateSheetBackdropStyle}
+                      />
+                    )}
+                    <div
+                      data-profile-list
+                      role="listbox"
+                      aria-labelledby="spawn-template-label"
+                      style={
+                        isMobile ? templateSheetStyle : templatePopoverStyle
+                      }
+                    >
+                      <p style={{ ...dialogHint, margin: "0 0 8px" }}>
+                        {t("dialogs.agent.templateHint")}
+                      </p>
+                      <div
                         style={{
-                          ...templateCardDescriptionStyle,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
+                          display: "grid",
+                          gridTemplateColumns: isMobile
+                            ? "minmax(0, 1fr)"
+                            : "repeat(auto-fill, minmax(260px, 1fr))",
+                          gap: 6,
                         }}
                       >
-                        {chosenTemplate
-                          ? t(chosenTemplate.descriptionKey)
-                          : t("dialogs.agent.blankHint")}
-                      </span>
-                    </span>
-                    <FilterChevron />
-                  </button>
-                  {templateListOpen && (
-                    <>
-                      {isMobile && (
-                        <div
-                          aria-hidden="true"
-                          onClick={closeTemplateList}
-                          style={templateSheetBackdropStyle}
-                        />
-                      )}
-                      <div
-                        data-profile-list
-                        role="listbox"
-                        aria-labelledby="spawn-template-label"
-                        style={
-                          isMobile ? templateSheetStyle : templatePopoverStyle
-                        }
-                      >
-                        <p style={{ ...dialogHint, margin: "0 0 8px" }}>
-                          {t("dialogs.agent.templateHint")}
-                        </p>
-                        <div
-                          style={{
-                            display: "grid",
-                            gridTemplateColumns: isMobile
-                              ? "minmax(0, 1fr)"
-                              : "repeat(auto-fill, minmax(260px, 1fr))",
-                            gap: 6,
-                          }}
-                        >
-                          <button
-                            type="button"
-                            data-profile-option
-                            role="option"
-                            aria-selected={selectedTemplateKey === null}
-                            onClick={() => pickTemplate(null)}
-                            style={{
-                              ...templateCardStyle(
-                                selectedTemplateKey === null,
-                                false,
-                              ),
-                              gridColumn: "1 / -1",
-                            }}
-                          >
-                            <span style={templateCardTextStyle}>
-                              <span style={templateCardTitleStyle}>
-                                {t("dialogs.agent.blank")}
-                              </span>
-                              <span style={templateCardDescriptionStyle}>
-                                {t("dialogs.agent.blankHint")}
-                              </span>
-                            </span>
-                          </button>
-                          {AGENT_TEMPLATES.map((template) => {
-                            const selected =
-                              selectedTemplateKey === template.key;
-                            return (
-                              <button
-                                key={template.key}
-                                type="button"
-                                data-profile-option
-                                role="option"
-                                aria-selected={selected}
-                                onClick={() => pickTemplate(template)}
-                                style={templateCardStyle(
-                                  selected,
-                                  false,
-                                  template.group,
-                                )}
-                              >
-                                <span
-                                  style={templateAvatarStyle}
-                                  aria-hidden="true"
-                                >
-                                  <Character
-                                    state="idle"
-                                    outfit={template.outfit}
-                                    portrait
-                                    height={44}
-                                  />
-                                </span>
-                                <span style={templateCardTextStyle}>
-                                  <span style={templateCardTitleStyle}>
-                                    {t(template.labelKey)}
-                                  </span>
-                                  <span style={templateCardDescriptionStyle}>
-                                    {t(template.descriptionKey)}
-                                  </span>
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              </section>
-            )}
-            <section className="agent-settings-group agent-identity-section">
-              <label style={labelStyle}>{t("common.name")}</label>
-              <input
-                {...noTranslate()}
-                ref={nameInputRef}
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (saveError?.field === "name") setSaveError(null);
-                }}
-                placeholder={defaultSpawnName}
-                aria-invalid={saveError?.field === "name" || undefined}
-                style={
-                  saveError?.field === "name"
-                    ? { ...inputStyle, borderColor: "#ff6b6b" }
-                    : inputStyle
-                }
-              />
-            </section>
-            <section className="agent-settings-group agent-engine-section">
-              <h4 className="agent-settings-group-title">
-                {t("dialogs.agent.group.engine")}
-              </h4>
-              {isSpawn ? (
-                <div className="agent-engine-control">
-                  <label style={labelStyle}>{t("common.field.engine")}</label>
-                  <div className="spawn-engine-options">
-                    {ENGINE_OPTIONS.map((option) => {
-                      const selected = targetEngine === option.agentType;
-                      const unavailable =
-                        unavailableEngines[option.agentType] !== undefined;
-                      const cannotRunStop = !engineRunsAccessOnSomeModel(
-                        option.agentType,
-                        access,
-                      );
-                      return (
                         <button
-                          key={option.agentType}
                           type="button"
-                          aria-pressed={selected}
-                          disabled={unavailable || cannotRunStop}
-                          onClick={() => setTargetEngine(option.agentType)}
+                          data-profile-option
+                          role="option"
+                          aria-selected={selectedTemplateKey === null}
+                          onClick={() => pickTemplate(null)}
                           style={{
-                            background: selected
-                              ? "var(--bg-hover)"
-                              : "var(--bg-surface)",
-                            border: `2px solid ${selected ? option.accent : "var(--border-medium)"}`,
-                            borderRadius: 8,
-                            padding: "12px 14px",
-                            textAlign: "left",
-                            cursor:
-                              unavailable || cannotRunStop
-                                ? "not-allowed"
-                                : "pointer",
-                            color:
-                              unavailable || cannotRunStop
-                                ? "var(--text-hint)"
-                                : "var(--text-primary)",
-                            boxShadow: selected
-                              ? `0 0 0 1px ${option.accent}`
-                              : "none",
+                            ...templateCardStyle(selectedTemplateKey === null),
+                            gridColumn: "1 / -1",
                           }}
                         >
-                          <span
-                            style={{
-                              display: "block",
-                              fontSize: 12,
-                              fontWeight: 700,
-                              marginBottom: 4,
-                            }}
-                          >
-                            {option.label}
-                          </span>
-                          <span
-                            style={{
-                              display: "block",
-                              fontSize: 12,
-                              color: "var(--text-dim)",
-                              lineHeight: 1.4,
-                            }}
-                          >
-                            {unavailable
-                              ? t("dialogs.agent.engineNeedsLinux")
-                              : t(option.blurbKey)}
+                          <span style={templateCardTextStyle}>
+                            <span style={templateCardTitleStyle}>
+                              {t("dialogs.agent.blank")}
+                            </span>
+                            <span style={templateCardDescriptionStyle}>
+                              {t("dialogs.agent.blankHint")}
+                            </span>
                           </span>
                         </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                /* Editable in edit mode: switching starts a fresh conversation
-                on the new engine. The current conversation stays in resume
-                history, and the settings use the new engine's options. */
-                <div className="agent-engine-control">
-                  <label style={labelStyle}>{t("common.field.engine")}</label>
-                  <select
-                    value={targetEngine}
-                    onChange={(e) =>
-                      setTargetEngine(e.target.value as AgentBackendType)
-                    }
-                    style={{
-                      ...inputStyle,
-                      appearance: "none",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {ENGINE_OPTIONS.map((option) => {
-                      const unavailable =
-                        unavailableEngines[option.agentType] !== undefined;
-                      return (
-                        <option
-                          key={option.agentType}
-                          value={option.agentType}
-                          disabled={
-                            (unavailable && option.agentType !== agentType) ||
-                            !engineRunsAccessOnSomeModel(
-                              option.agentType,
-                              access,
-                            )
-                          }
-                        >
-                          {unavailable
-                            ? `${option.label} (${t("dialogs.agent.engineNeedsLinux")})`
-                            : option.label}
-                        </option>
-                      );
-                    })}
-                  </select>
-                  {targetEngine !== agentType && (
-                    <p
-                      style={{
-                        ...dialogHint,
-                        margin: "6px 0 0",
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      {t("dialogs.agent.engineSwitchHint", {
-                        engine:
-                          ENGINE_OPTIONS.find(
-                            (option) => option.agentType === targetEngine,
-                          )?.label ?? targetEngine,
-                      })}
-                    </p>
-                  )}
-                </div>
-              )}
-              {engineSettingsBlock}
-              {showAutoHandoff && (
-                <div className="agent-auto-handoff-field">
-                  <label
-                    htmlFor="agent-auto-handoff"
-                    style={{ ...labelStyle, marginTop: 14 }}
-                  >
-                    {t("dialogs.agent.autoHandoff")}
-                  </label>
-                  <label
-                    className="agent-auto-handoff-control"
-                    htmlFor="agent-auto-handoff"
-                  >
-                    <input
-                      id="agent-auto-handoff"
-                      type="checkbox"
-                      checked={autoHandoff}
-                      onChange={(e) => setAutoHandoff(e.target.checked)}
-                      style={{ cursor: "pointer", margin: 0 }}
-                    />
-                    <span style={dialogHint}>
-                      {t("dialogs.agent.autoHandoffHint")}
-                    </span>
-                  </label>
-                  {autoHandoff && (
-                    <label
-                      className="agent-auto-handoff-tokens"
-                      htmlFor="agent-auto-handoff-tokens"
-                    >
-                      {i18n.rich("dialogs.agent.autoHandoffTokens", {
-                        input: (
-                          <input
-                            id="agent-auto-handoff-tokens"
-                            type="text"
-                            inputMode="decimal"
-                            value={autoHandoffTokens}
-                            onChange={(e) => {
-                              setAutoHandoffTokens(e.target.value);
-                              setAutoHandoffTokensError(false);
-                            }}
-                            aria-invalid={autoHandoffTokensError}
-                            style={{ ...inputStyle, width: 90 }}
-                          />
-                        ),
-                      })}
-                    </label>
-                  )}
-                  {autoHandoff && autoHandoffTokensError && (
-                    <p
-                      style={{
-                        fontSize: 12,
-                        color: "var(--red-text)",
-                        margin: "4px 0 0",
-                      }}
-                    >
-                      {t("dialogs.agent.autoHandoffTokensError", {
-                        min: AUTO_HANDOFF_TOKENS_MIN / 1000,
-                        max: AUTO_HANDOFF_TOKENS_MAX / 1000,
-                      })}
-                    </p>
-                  )}
-                </div>
-              )}
-              {showLimitResume && (
-                <div className="agent-limit-resume-field">
-                  <label
-                    htmlFor="agent-limit-resume"
-                    style={{ ...labelStyle, marginTop: 14 }}
-                  >
-                    {t("dialogs.agent.limitResume")}
-                  </label>
-                  <label
-                    className="agent-auto-handoff-control"
-                    htmlFor="agent-limit-resume"
-                  >
-                    <input
-                      id="agent-limit-resume"
-                      type="checkbox"
-                      checked={limitResume}
-                      onChange={(e) => setLimitResume(e.target.checked)}
-                      style={{ cursor: "pointer", margin: 0 }}
-                    />
-                    <span style={dialogHint}>
-                      {t("dialogs.agent.limitResumeHint")}
-                    </span>
-                  </label>
-                </div>
-              )}
-            </section>
-            <section className="agent-settings-group agent-instructions-section">
-              <h4 className="agent-settings-group-title">
-                {t("common.instructionsAndMemory")}
-              </h4>
-              <div className="agent-settings-fields">
-                <div>
-                  <label style={labelStyle}>
-                    {t("dialogs.agent.customInstructions")}{" "}
-                    <span
-                      style={{ fontWeight: 400, color: "var(--text-ghost)" }}
-                    >
-                      {t("dialogs.agent.optional")}
-                    </span>
-                  </label>
-                  <ExpandableTextarea
-                    title={t("dialogs.agent.customInstructions")}
-                    hint={t("dialogs.agent.customInstructionsHint")}
-                    value={customInstructions}
-                    onChange={setCustomInstructions}
-                    placeholder={t(
-                      "dialogs.agent.customInstructionsPlaceholder",
-                    )}
-                    rows={3}
-                    style={{ ...inputStyle, resize: "vertical" }}
-                    recordingPrivate={`agent:${agent?.id ?? "new"}:instructions`}
-                  />
-                  <p style={{ ...dialogHint, margin: "3px 0 10px" }}>
-                    {t("dialogs.agent.customInstructionsHint")}
-                    {!isSpawn && ` ${t("common.restartOrNewConversation")}`}
-                  </p>
-                </div>
-                {memoryBlock}
-              </div>
-              <SystemPromptButton
-                preview={{
-                  ...(isSpawn ? {} : { agentId: agent!.id }),
-                  roomId: isSpawn ? props.roomId : agent!.roomId,
-                  name:
-                    name.trim() || (isSpawn ? defaultSpawnName! : agent!.name),
-                  agentType: targetEngine,
-                  instructions: customInstructions,
-                  privileged,
-                  access,
-                  ...(!isSpawn && mem.loaded ? { memory: mem.memory } : {}),
-                  permissionMode,
-                  ...(targetEngine === "codex" ? { codexSandbox } : {}),
-                }}
-              />
-            </section>
-            <section className="agent-settings-group agent-access-section">
-              <h4 className="agent-settings-group-title">
-                {t("dialogs.agent.group.access")}
-              </h4>
-
-              <div className="agent-settings-fields">
-                <div className="agent-directory-field">
-                  {" "}
-                  <label style={labelStyle}>
-                    {t("common.field.workingDirectory")}
-                  </label>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <input
-                      {...noTranslate()}
-                      ref={cwdInputRef}
-                      value={cwd}
-                      readOnly={setsNoFolder}
-                      onChange={(e) => {
-                        setCwd(e.target.value);
-                        clearCwdErrors();
-                      }}
-                      aria-invalid={cwdMarked || undefined}
-                      style={
-                        cwdMarked
-                          ? { ...inputStyle, borderColor: "#ff6b6b" }
-                          : inputStyle
-                      }
-                    />
-                    {recentCwds.length > 0 && !setsNoFolder && (
-                      <button
-                        type="button"
-                        aria-expanded={showRecentCwds}
-                        aria-controls="recent-cwd-suggestions"
-                        onClick={() => setShowRecentCwds((shown) => !shown)}
-                        style={{ ...dialogCancelBtn, padding: "7px 10px" }}
-                      >
-                        {t("dialogs.agent.recent")}
-                      </button>
-                    )}
-                  </div>
-                  {setsNoFolder && (
-                    <p style={{ ...dialogHint, margin: "4px 0 0" }}>
-                      {t("dialogs.agent.roomFolderOnly")}
-                    </p>
-                  )}
-                  {cwdError && (
-                    <p
-                      style={{
-                        fontSize: 12,
-                        color: "var(--red-text)",
-                        margin: "4px 0 0",
-                      }}
-                    >
-                      {cwdError}
-                    </p>
-                  )}
-                  {showRecentCwds && recentCwds.length > 0 && (
-                    <div
-                      id="recent-cwd-suggestions"
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: 4,
-                        marginTop: 6,
-                      }}
-                    >
-                      {recentCwds.map((c) => (
-                        <button
-                          key={c}
-                          {...noTranslate()}
-                          onClick={() => {
-                            setCwd(c);
-                            setShowRecentCwds(false);
-                            clearCwdErrors();
-                          }}
-                          style={chipStyle}
-                        >
-                          {shortenCwd(c)}
-                        </button>
-                      ))}
+                        {AGENT_TEMPLATES.map((template) => {
+                          const selected = selectedTemplateKey === template.key;
+                          return (
+                            <button
+                              key={template.key}
+                              type="button"
+                              data-profile-option
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => pickTemplate(template)}
+                              style={templateCardStyle(
+                                selected,
+                                template.group,
+                              )}
+                            >
+                              <span
+                                style={templateAvatarStyle}
+                                aria-hidden="true"
+                              >
+                                <Character
+                                  state="idle"
+                                  outfit={template.outfit}
+                                  portrait
+                                  height={44}
+                                />
+                              </span>
+                              <span style={templateCardTextStyle}>
+                                <span style={templateCardTitleStyle}>
+                                  {t(template.labelKey)}
+                                </span>
+                                <span style={templateCardDescriptionStyle}>
+                                  {t(template.descriptionKey)}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  )}
-                  {!setsNoFolder && (
-                    <p style={{ ...dialogHint, margin: "5px 0 0" }}>
-                      {t("dialogs.agent.cwdHint")}
-                    </p>
-                  )}
-                  {!isSpawn && (
-                    <p
-                      style={{
-                        ...dialogHint,
-                        color: "var(--text-ghost)",
-                        margin: "3px 0 0",
-                      }}
-                    >
-                      {t("common.nextConversation")}
-                    </p>
-                  )}
-                </div>
-                <div className="agent-room-field">
-                  <label style={labelStyle}>{t("common.rooms")}</label>
-                  <p style={dialogHint}>
-                    {isSpawn
-                      ? rooms.find((room) => room.id === props.roomId)?.name
-                      : agentRoomName}
-                  </p>
-                  {moveToRoomBlock}
-                </div>
-                <div className="agent-manager-field">
-                  <label style={{ ...labelStyle, marginTop: 12 }}>
-                    {t("dialogs.agent.manager")}
-                  </label>
-                  {canChangeManager ? (
-                    <select
-                      value={managerUserId}
-                      onChange={(e) => setManagerUserId(e.target.value)}
-                      style={{
-                        ...inputStyle,
-                        appearance: "none",
-                        cursor: "pointer",
-                      }}
-                    >
-                      {/* No manager, or one who is no longer a member: shown
-                          as chosen until the owner picks a member. */}
-                      {!managerChoices.some((u) => u.id === agent!.userId) && (
-                        <option value={agent!.userId ?? ""}>
-                          {agent!.manager ?? t("dialogs.agent.managerUnowned")}
-                        </option>
-                      )}
-                      {managerChoices.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div
-                      title={
-                        isSpawn ? undefined : t("dialogs.agent.managerTitle")
-                      }
-                      style={{
-                        ...inputStyle,
-                        display: "flex",
-                        alignItems: "center",
-                        color: "var(--text-muted)",
-                        fontFamily: "var(--font-ui)",
-                        textTransform: "uppercase",
-                        letterSpacing: 0.5,
-                        fontWeight: 600,
-                        cursor: "not-allowed",
-                        background: "var(--bg-elevated)",
-                      }}
-                    >
-                      {isSpawn
-                        ? (getUsername() ?? t("dialogs.agent.managerNoUser"))
-                        : (agent!.manager ??
-                          agent!.userId ??
-                          t("dialogs.agent.managerUnowned"))}
-                    </div>
-                  )}
-                  <p
-                    style={{
-                      ...dialogHint,
-                      margin: "3px 0 0",
-                    }}
-                  >
-                    {t("dialogs.agent.managerHint")}
-                    {managerChanged && ` ${t("dialogs.agent.managerRestart")}`}
-                    {managerLacksRoom &&
-                      ` ${t("dialogs.agent.managerNoRoomAccess", {
-                        name: chosenManager.name,
-                      })}`}
-                  </p>
-                </div>
-
-                {/* The access slider: Chat, Office, Folder, Web, Standard,
-              Privileged. Set through the dedicated user-gated route, so a
-              change on a running agent re-mints its token and restarts its
-              session, like a model change. Shown only to a user who may set
-              it (owner, or the agent's manager - see canTogglePrivilege). */}
-                {canTogglePrivilege && (
-                  <AccessSlider
-                    access={access}
-                    onAccess={setAccess}
-                    agentType={targetEngine}
-                    model={modelFamily}
-                    {...(ceiling ? { ceiling } : {})}
-                    {...(roomHasNoFolder ? { noFolder: true } : {})}
-                    note={
-                      !isSpawn && accessChanged
-                        ? t("dialogs.agent.privilegedRestart")
-                        : undefined
-                    }
-                  />
+                  </>
                 )}
               </div>
             </section>
-            <section className="agent-settings-group agent-appearance-section">
-              <h4 className="agent-settings-group-title">
-                {t("dialogs.agent.appearance")}
-              </h4>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 16,
-                  marginBottom: 10,
-                }}
-              >
-                <div
-                  data-outfit-preview
-                  style={{
-                    width: 52,
-                    height: 70,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Character state="idle" outfit={outfit} />
-                </div>
-                <button
-                  onClick={() => setOutfit(randomOutfit())}
-                  style={randomBtnStyle}
-                >
-                  {t("dialogs.agent.randomize")}
-                </button>
-              </div>
-
-              <OutfitPicker outfit={outfit} onChange={setOutfit} />
-            </section>
+            {identitySection}
+            {engineSection}
+            {instructionsSection}
+            {accessSection}
+            {appearanceSection(false)}
           </div>
 
-          {isSpawn && killedAgents.length > 0 && (
+          {killedAgents.length > 0 && (
             <section
               className="agent-settings-group agent-restore-section"
               style={{
@@ -2591,40 +2699,61 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
                 {t("dialogs.agent.group.restore")}
               </h4>
               <label style={labelStyle}>{t("dialogs.agent.revive")}</label>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {killedAgents.map((killedAgent) => {
-                  const isThisReviving = reviving === killedAgent.id;
-                  const disabled = reviving !== null && !isThisReviving;
-                  return (
-                    <button
-                      key={killedAgent.id}
+              {/* Grouped by room (AGENTS.md "UI rules"): one row per room,
+                  its name first, as the task assignee chips do. */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {groupKilledAgentsByRoom(killedAgents, rooms).map((group) => (
+                  <div
+                    key={group.roomId}
+                    data-revive-group={group.roomId}
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    <span
                       {...noTranslate()}
-                      type="button"
-                      disabled={disabled}
-                      title={
-                        killedAgent.topic
-                          ? `${killedAgent.lastRoomName} - ${killedAgent.topic}`
-                          : killedAgent.lastRoomName
-                      }
-                      onClick={() => handleRevive(killedAgent)}
                       style={{
-                        background: "var(--bg-surface)",
-                        border: `1.5px solid ${ENGINE_ACCENT[killedAgent.agentType]}`,
-                        borderRadius: 999,
-                        padding: "5px 10px",
-                        fontSize: 12,
-                        color: disabled
-                          ? "var(--text-hint)"
-                          : "var(--text-primary)",
-                        cursor: disabled ? "not-allowed" : "pointer",
+                        fontSize: 11,
+                        color: "var(--text-hint)",
+                        fontFamily: "var(--font-ui)",
+                        marginRight: 2,
                       }}
                     >
-                      {isThisReviving
-                        ? t("dialogs.agent.reviving")
-                        : killedAgent.name}
-                    </button>
-                  );
-                })}
+                      {group.roomName}
+                    </span>
+                    {group.agents.map((killedAgent) => {
+                      const isThisReviving = reviving === killedAgent.id;
+                      return (
+                        <button
+                          key={killedAgent.id}
+                          {...noTranslate()}
+                          type="button"
+                          disabled={reviving !== null}
+                          title={killedAgent.topic ?? undefined}
+                          onClick={() => handleRevive(killedAgent)}
+                          style={{
+                            // A tint of the engine color, so the chip shows
+                            // against the dialog's own surface.
+                            background: `color-mix(in srgb, ${ENGINE_ACCENT[killedAgent.agentType]} 22%, transparent)`,
+                            border: `1.5px solid ${ENGINE_ACCENT[killedAgent.agentType]}`,
+                            borderRadius: 999,
+                            padding: "5px 10px",
+                            fontSize: 12,
+                            color: "var(--text-primary)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {isThisReviving
+                            ? t("dialogs.agent.reviving")
+                            : killedAgent.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
               {reviveError && (
                 <p
@@ -2730,11 +2859,7 @@ export function EditAgentDialog(props: EditAgentDialogProps) {
               style={saveBtnStyle}
               disabled={saving || !openCodeModelReady || engineChoiceBlocked}
             >
-              {saving
-                ? t("common.saving")
-                : isSpawn
-                  ? t("dialogs.agent.spawn")
-                  : t("common.save")}
+              {saving ? t("common.saving") : t("dialogs.agent.spawn")}
             </button>
           </div>
         </div>
@@ -2748,109 +2873,6 @@ const inputStyle: React.CSSProperties = dialogInput;
 const cancelBtnStyle: React.CSSProperties = dialogCancelBtn;
 const chipStyle: React.CSSProperties = dialogChip;
 const saveBtnStyle: React.CSSProperties = dialogSaveBtn;
-
-function templateCardStyle(
-  selected: boolean,
-  disabled: boolean,
-  group?: AgentTemplate["group"],
-): React.CSSProperties {
-  const groupColor = group ? TEMPLATE_GROUP_COLORS[group] : null;
-  return {
-    minHeight: group ? 78 : 46,
-    padding: "8px 9px",
-    borderRadius: 7,
-    border: `1px solid ${selected ? "var(--accent)" : "var(--border)"}`,
-    background: selected
-      ? "var(--accent-muted, rgba(88,166,255,0.15))"
-      : groupColor
-        ? `color-mix(in srgb, ${groupColor} 8%, var(--bg-input))`
-        : "var(--bg-input)",
-    color: disabled ? "var(--text-hint)" : "var(--text-primary)",
-    textAlign: "left",
-    cursor: disabled ? "not-allowed" : "pointer",
-    display: "flex",
-    alignItems: "center",
-    gap: 7,
-    boxShadow: groupColor ? `inset 3px 0 0 ${groupColor}` : undefined,
-  };
-}
-
-const TEMPLATE_GROUP_COLORS: Record<AgentTemplate["group"], string> = {
-  // Keep chip tints independent from theme variables and selection colors.
-  build: "#4A90D9",
-  work: "#50b86c",
-  life: "#e85d75",
-  places: "#d4a843",
-};
-
-// Desktop: the list drops under the row and scrolls on its own.
-const templatePopoverStyle: React.CSSProperties = {
-  position: "absolute",
-  top: "calc(100% + 4px)",
-  left: 0,
-  right: 0,
-  zIndex: 20,
-  maxHeight: "min(440px, 60vh)",
-  overflowY: "auto",
-  overscrollBehavior: "contain",
-  padding: 10,
-  borderRadius: 10,
-  border: "1px solid var(--border-light)",
-  background: "var(--bg-overlay-solid)",
-  boxShadow: "0 12px 32px var(--shadow-heavy)",
-};
-
-// Mobile: the list is a sheet from the bottom of the screen.
-const templateSheetBackdropStyle: React.CSSProperties = {
-  position: "fixed",
-  inset: 0,
-  zIndex: 20,
-  background: "rgba(0,0,0,0.45)",
-};
-
-const templateSheetStyle: React.CSSProperties = {
-  position: "fixed",
-  left: 0,
-  right: 0,
-  bottom: 0,
-  zIndex: 21,
-  maxHeight: "80dvh",
-  overflowY: "auto",
-  overscrollBehavior: "contain",
-  padding: "14px 14px max(14px, env(safe-area-inset-bottom))",
-  borderRadius: "14px 14px 0 0",
-  borderTop: "1px solid var(--border-light)",
-  background: "var(--bg-overlay-solid)",
-  boxShadow: "0 -12px 32px var(--shadow-heavy)",
-};
-
-const templateAvatarStyle: React.CSSProperties = {
-  width: 34,
-  height: 46,
-  flex: "0 0 34px",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-};
-
-const templateCardTextStyle: React.CSSProperties = {
-  minWidth: 0,
-  display: "flex",
-  flexDirection: "column",
-  gap: 3,
-};
-
-const templateCardTitleStyle: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 650,
-  lineHeight: 1.2,
-};
-
-const templateCardDescriptionStyle: React.CSSProperties = {
-  fontSize: 12,
-  color: "var(--text-dim)",
-  lineHeight: 1.3,
-};
 
 const randomBtnStyle: React.CSSProperties = {
   padding: "6px 14px",

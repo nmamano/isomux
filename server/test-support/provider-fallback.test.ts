@@ -9,7 +9,15 @@
 // rules are in server/provider-fallback.test.ts and the file move in
 // server/session-account-move.test.ts.
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  spyOn,
+} from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { STATE_ROOT } from "../config.ts";
@@ -22,6 +30,7 @@ import {
   getSessionClaudeConfigDir,
   loadAgents,
   loadMessageQueuesRaw,
+  saveLimitResume,
 } from "../persistence.ts";
 import { personalProviderHome } from "../provider-homes.ts";
 import { createMember, getUserByName } from "../users.ts";
@@ -35,6 +44,7 @@ import {
   createProviderFallback,
   FALLBACK_CONTINUE_TEXT,
   OPENCODE_FALLBACK_RETRY_MS,
+  SIGN_IN_NOTICE_TEXT,
   type FallbackAccount,
   type FallbackFamily,
   type FallbackProvider,
@@ -49,12 +59,16 @@ import {
   clearTestManagedOfficeEnv,
   setTestManagedOfficeEnv,
 } from "./managed-office-env.ts";
-import { removeStateDir } from "./temp-state.ts";
+import { resetStateRoot } from "./temp-state.ts";
+import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
+import { type OfficeAuth, type OfficeLoginSync } from "../office-login-sync.ts";
+import { effectiveProviderDirectory } from "../provider-folders.ts";
 import {
   FakeBackend,
   type FakeBackendConfig,
   type FakeSession,
 } from "./fake-backend.ts";
+import type { SubscriptionUsageResult } from "../backends/types.ts";
 import type { EventHandler } from "../internal-types.ts";
 import type { SignIn } from "../../shared/contract-shapes.ts";
 import {
@@ -78,8 +92,7 @@ const OTHER = {
   roomName: "room-a",
 };
 
-// The user store outlives the state dir reset in a multi-file run, so an
-// earlier file may have made Alice already.
+// A test reads Alice in beforeEach and again in afterEach.
 function aliceId(): string {
   const known = getUserByName("Alice");
   if (known) return known.id;
@@ -93,8 +106,7 @@ const personal = { claude: true, codex: true };
 let restorePersonal: ReturnType<typeof setPersonalProviderActiveProvider>;
 
 beforeEach(() => {
-  removeStateDir(STATE_ROOT);
-  mkdirSync(STATE_ROOT, { recursive: true });
+  resetStateRoot(STATE_ROOT);
   personal.claude = true;
   personal.codex = true;
   const alice = aliceId();
@@ -112,6 +124,10 @@ afterEach(() => {
   removeManagedUserEnv(aliceId());
   clearTestManagedOfficeEnv();
 });
+
+// Later files in the same bun process: no Alice of ours and none of her
+// files (a member with office files makes go-on plan a move).
+afterAll(() => resetStateRoot(STATE_ROOT));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function waitUntil(pred: () => boolean, label: string): Promise<void> {
@@ -214,12 +230,19 @@ function makeHarness(
     realOffice?: boolean;
     capabilities?: Partial<AgentCapabilities>;
     oneShot?: FakeBackendConfig["oneShot"];
+    // Every session's allowance reading, as the backend reports it.
+    subscriptionUsage?: () => Promise<SubscriptionUsageResult>;
+    // The office sign-in in isolated members' own space.
+    officeLoginSync?: OfficeLoginSync;
   } = {},
 ): Harness {
   const fake = new FakeBackend({
     newSessionId: () => crypto.randomUUID(),
     capabilities: { ...DEFAULT_AGENT_CAPABILITIES, ...opts.capabilities },
     ...(opts.oneShot !== undefined ? { oneShot: opts.oneShot } : {}),
+    ...(opts.subscriptionUsage
+      ? { session: { subscriptionUsage: opts.subscriptionUsage } }
+      : {}),
   });
   const logs: LogEntry[] = [];
   const signIns: Harness["signIns"] = [];
@@ -244,6 +267,7 @@ function makeHarness(
     // record (turns-in-flight.json).
     restartWakeClock: office.clock,
     providerFallback: office.store,
+    ...(opts.officeLoginSync ? { officeLoginSync: opts.officeLoginSync } : {}),
     ...(opts.realOffice
       ? {}
       : {
@@ -330,7 +354,12 @@ function lines(h: Harness, id: string, key: string): LogEntry[] {
 }
 const TO_OFFICE = "systemEntries.providerFallback.toOffice";
 const BACK = "systemEntries.providerFallback.backToOwn";
+const TO_OWN = "systemEntries.providerFallback.toOwn";
 const STOPPED = "systemEntries.usageLimit.stopped";
+// The bodies of the sign-in blocks in a sent text.
+const BLOCK =
+  /--- begin isomux: sign-in ---\n([\s\S]*?)\n--- end isomux: sign-in ---/g;
+const blocksIn = (t: string) => [...t.matchAll(BLOCK)].map((m) => m[1]);
 // The `at` of a toOffice line: the time the agent goes back.
 function atOf(entry: LogEntry): number | undefined {
   for (const part of entry.message ?? []) {
@@ -544,10 +573,10 @@ describe("a stop on the member's own sign-in, with the switch on", () => {
     ).toBe(officeDir("claude"));
   });
 
-  it("with the agent's resume after a limit off: no continue, and the next turn runs on the office sign-in", async () => {
+  it("with the office's resume after a limit off: no continue, and the next turn runs on the office sign-in", async () => {
     const h = makeHarness();
     const info = await spawn(h);
-    await h.mgr.editAgent(info.id, { limitResume: false });
+    saveLimitResume(false);
     const reset = h.office.clock.now() + HOUR;
     const s = await memberTurn(h, info.id, "work");
     stopTurn(s, "claude", { resetsAtMs: reset });
@@ -659,6 +688,329 @@ describe("a stop with no fallback", () => {
       expect(sessionsOf(h, info.id).map((x) => accountOf(x))).toEqual([
         account,
       ]);
+    });
+  }
+});
+
+// An isolated member (own OS user, internal-docs/member-os-user-design.md
+// 1.6, task 56b68f0f): the office sign-in reaches her as it reaches any
+// member, through her member office folder (server/office-login-sync.ts),
+// which Isomux keeps signed in with the office's current credential. The
+// office's own folder never reaches her agents' env. The properties:
+// - the fallback and the default (no sign-in of her own) run there, and her
+//   agent reads the office sign-in, as a member without her own OS user;
+// - each Claude launch there (session, one-shot) comes after a sync of her
+//   file; each Codex launch there carries the office login (officeAuth),
+//   after her own auth.json, if any, moved away; her own sign-in gets
+//   neither;
+// - the member usage cap counts a turn there as the office's;
+// - a Claude key the office set wins there as for anyone.
+describe("an isolated member: the office sign-in in her own space", () => {
+  const AUTH: OfficeAuth = {
+    tokens: async () => ({
+      accessToken: "office-codex-access",
+      chatgptAccountId: "acct-office",
+      chatgptPlanType: "plus",
+    }),
+    refresh: async () => {
+      throw new Error("not used");
+    },
+  };
+  // The sync, recording each call with the number of sessions made before
+  // it.
+  function recordingSync() {
+    const calls: { op: string; userId: string; sessions: number }[] = [];
+    let harness: Harness | undefined;
+    const sessions = () => harness?.fake.sessions.length ?? 0;
+    const sync: OfficeLoginSync = {
+      syncClaude: async (userId) => {
+        calls.push({ op: "claude", userId, sessions: sessions() });
+      },
+      prepareCodex: async (userId) => {
+        calls.push({ op: "codex", userId, sessions: sessions() });
+      },
+      codexOfficeAuth: () => AUTH,
+      start: () => {},
+      close: () => {},
+    };
+    return {
+      sync,
+      calls,
+      attach(h: Harness) {
+        harness = h;
+      },
+      // Whether `engine`'s sync for Alice ran before session `s` was made.
+      before(h: Harness, s: FakeSession, engine: Engine): boolean {
+        const index = h.fake.sessions.indexOf(s);
+        return calls.some(
+          (c) =>
+            c.op === engine && c.userId === aliceId() && c.sessions <= index,
+        );
+      },
+    };
+  }
+  function isolatedHarness(opts: Parameters<typeof makeHarness>[2] = {}): {
+    h: Harness;
+    rec: ReturnType<typeof recordingSync>;
+  } {
+    const rec = recordingSync();
+    const h = makeHarness(undefined, [], {
+      ...opts,
+      officeLoginSync: rec.sync,
+    });
+    rec.attach(h);
+    return { h, rec };
+  }
+  // Her default Claude root and Codex home (memberOfficeFolder, whose own
+  // test is in server/office-login-sync.test.ts).
+  const folder = (iso: IsolatedMember, engine: Engine) =>
+    engine === "claude"
+      ? join(iso.home, ".claude")
+      : join(iso.member.host.agentRoot(), "codex-home");
+  // The folder the engine reads in a session's env.
+  const effective = (
+    env: { [key: string]: string | undefined } | undefined,
+    engine: Engine,
+  ) => effectiveProviderDirectory(engine, env ?? {});
+  const everyEnv = (h: Harness) =>
+    h.fake.sessions.flatMap((x) => Object.values(x.opts.env ?? {}));
+
+  for (const engine of ["claude", "codex"] as const) {
+    it(`${engine}: a stop on her own sign-in continues on her member office folder, with the conversation moved there`, async () => {
+      const iso = await isolateMember(aliceId());
+      try {
+        const { h, rec } = isolatedHarness();
+        const info = await spawn(h, engine);
+        const reset = h.office.clock.now() + 5 * HOUR;
+        const { before, after } = await toOffice(h, info.id, engine, reset);
+        expect({
+          // The enabling condition: her turn ran on her own sign-in.
+          before: effective(before.opts.env, engine),
+          beforeLogin: before.opts.officeAuth,
+          after: effective(after.opts.env, engine),
+          afterLogin: after.opts.officeAuth === AUTH,
+          prepared: rec.before(h, after, engine),
+          sameConversation:
+            after.sessionId === before.sessionId && after.isResume,
+          conversation: conversationAt(
+            engine,
+            folder(iso, engine),
+            before.sessionId,
+          ),
+          officeFolder: everyEnv(h).includes(officeDir(engine)),
+        }).toEqual({
+          before: memberDir(engine),
+          beforeLogin: undefined,
+          after: folder(iso, engine),
+          // Claude reads its file; only Codex logs in.
+          afterLogin: engine === "codex",
+          prepared: true,
+          sameConversation: true,
+          conversation: `conversation ${before.sessionId}\n`,
+          officeFolder: false,
+        });
+        expect(lines(h, info.id, TO_OFFICE)).toHaveLength(1);
+        expect((await h.mgr.getAgentSubscriptionUsage(info.id)).signIn).toBe(
+          "office",
+        );
+      } finally {
+        iso.dispose();
+      }
+    });
+
+    it(`${engine}: with no sign-in of her own, her agents run on her member office folder and read the office sign-in, as a member without her own OS user`, async () => {
+      personal[engine] = false;
+      // The same member without her own OS user: the office sign-in.
+      const plain = makeHarness();
+      const p = await spawn(plain, engine, { name: "Plain" });
+      const plainSession = await memberTurn(
+        plain,
+        p.id,
+        "plain",
+        engine,
+        false,
+      );
+      const plainSignIn = (await plain.mgr.getAgentSubscriptionUsage(p.id))
+        .signIn;
+      expect(plainSession.opts.officeAuth).toBeUndefined();
+
+      const iso = await isolateMember(aliceId());
+      try {
+        const { h, rec } = isolatedHarness();
+        const info = await spawn(h, engine);
+        const s = await memberTurn(h, info.id, "work", engine, false);
+        expect({
+          plainSignIn,
+          dir: effective(s.opts.env, engine),
+          login: s.opts.officeAuth === AUTH,
+          prepared: rec.before(h, s, engine),
+          signIn: (await h.mgr.getAgentSubscriptionUsage(info.id)).signIn,
+          officeFolder: everyEnv(h).includes(officeDir(engine)),
+        }).toEqual({
+          plainSignIn: "office",
+          dir: folder(iso, engine),
+          login: engine === "codex",
+          prepared: true,
+          signIn: "office",
+          officeFolder: false,
+        });
+      } finally {
+        iso.dispose();
+      }
+    });
+
+    it(`${engine}: her topic runs on her member office folder while her agents do, and on her own sign-in otherwise`, async () => {
+      // A key the office set signs every topic in, so the topic's sign-in
+      // check passes on both folders; the folder and the login are the
+      // route's.
+      setTestManagedOfficeEnv({
+        ANTHROPIC_API_KEY: "sk-ant-office",
+        OPENAI_API_KEY: "sk-openai-office",
+      });
+      const iso = await isolateMember(aliceId());
+      try {
+        const topics: {
+          dir: string;
+          login: boolean;
+          synced: boolean;
+        }[] = [];
+        const ref: { rec?: ReturnType<typeof recordingSync> } = {};
+        const made = isolatedHarness({
+          oneShot: async (_prompt, opts) => {
+            topics.push({
+              dir: effective(opts.env, engine),
+              login: opts.officeAuth === AUTH,
+              synced: ref.rec!.calls.some(
+                (c) => c.op === engine && c.userId === aliceId(),
+              ),
+            });
+            return "A label";
+          },
+        });
+        ref.rec = made.rec;
+        const h = made.h;
+        // Her own sign-in first.
+        const info = await spawn(h, engine);
+        await memberTurn(h, info.id, "work", engine, false);
+        await waitUntil(() => topics.length === 1, "first topic");
+        // Then none of her own.
+        personal[engine] = false;
+        const other = await spawn(h, engine, { name: "Other agent" });
+        await memberTurn(h, other.id, "more", engine, false);
+        await waitUntil(() => topics.length === 2, "second topic");
+        expect(topics).toEqual([
+          { dir: memberDir(engine), login: false, synced: false },
+          { dir: folder(iso, engine), login: engine === "codex", synced: true },
+        ]);
+      } finally {
+        iso.dispose();
+      }
+    });
+  }
+
+  it("the member usage cap counts a continue on her member office folder as the office's", async () => {
+    const reads = { count: 0 };
+    setMemberUsageCapForTests(
+      createMemberUsageCap({
+        reader: {
+          async read() {
+            reads.count++;
+            return {
+              kind: "weekly",
+              usedPercent: 99,
+              resetsAtMs: Date.now() + WEEK_MS / 2,
+              observedAtMs: Date.now(),
+            };
+          },
+          invalidate() {},
+          close() {},
+        },
+        officeDir: (provider) => officeDir(provider),
+        load: () => true,
+        save: () => {},
+        loadShare: () => 80,
+        saveShare: () => {},
+      }),
+    );
+    const iso = await isolateMember(aliceId());
+    try {
+      const { h } = isolatedHarness();
+      const info = await spawn(h);
+      const s = await memberTurn(h, info.id, "work");
+      stopTurn(s, "claude", { resetsAtMs: h.office.clock.now() + HOUR });
+      await waitUntil(
+        () => lines(h, info.id, TO_OFFICE).length === 1,
+        "moved to the office",
+      );
+      await waitUntil(
+        () =>
+          h.logs.some(
+            (e) =>
+              e.kind === "error" &&
+              (e.message ?? []).some(
+                (p) =>
+                  typeof p === "object" &&
+                  p.key === "systemEntries.usageCap.pace",
+              ),
+          ),
+        "the cap refused the continue",
+      );
+      await settle();
+      expect([reads.count > 0, continuesTo(h, info.id)]).toEqual([true, 0]);
+    } finally {
+      iso.dispose();
+    }
+  });
+
+  it("a Claude key the office set reaches her member office folder session, as it reaches any member", async () => {
+    personal.claude = false;
+    setTestManagedOfficeEnv({ ANTHROPIC_API_KEY: "sk-ant-office" });
+    const iso = await isolateMember(aliceId());
+    try {
+      const { h } = isolatedHarness();
+      const info = await spawn(h);
+      const s = await memberTurn(h, info.id, "work", "claude", false);
+      expect([
+        effective(s.opts.env, "claude"),
+        s.opts.env?.ANTHROPIC_API_KEY,
+      ]).toEqual([folder(iso, "claude"), "sk-ant-office"]);
+    } finally {
+      iso.dispose();
+    }
+  });
+
+  // An agent that went to the office sign-in before its member was
+  // isolated keeps officeFallback = true (and, for Claude, a pin on the
+  // office folder) in its record. Neither may bring the office's own folder
+  // into her env.
+  for (const engine of ["claude", "codex"] as const) {
+    it(`${engine}: an agent left on the office's folder from before the isolation never runs there again`, async () => {
+      const h = makeHarness();
+      const info = await spawn(h, engine);
+      const reset = h.office.clock.now() + 5 * HOUR;
+      const { after } = await toOffice(h, info.id, engine, reset);
+      await endTurn(h, info.id, after);
+      expect(await h.mgr.demoteToLazy(info.id)).toBe(true);
+      // The enabling condition: the record says the office sign-in.
+      expect(persisted(info.id)?.officeFallback).toBe(true);
+      expect(accountOf(after, engine)).toBe(officeDir(engine));
+
+      const iso = await isolateMember(aliceId());
+      try {
+        const before = h.fake.sessions.length;
+        void h.mgr.sendMessage(info.id, "isolated", "Alice");
+        await waitUntil(
+          () => !!sessionWith(h, info.id, (t) => t.endsWith("isolated")),
+          "the turn after the isolation sent",
+        );
+        const next = sessionWith(h, info.id, (t) => t.endsWith("isolated"))!;
+        expect(h.fake.sessions.indexOf(next)).toBeGreaterThanOrEqual(before);
+        expect(Object.values(next.opts.env ?? {})).not.toContain(
+          officeDir(engine),
+        );
+      } finally {
+        iso.dispose();
+      }
     });
   }
 });
@@ -951,6 +1303,191 @@ describe("back to the member's own sign-in, from a released Codex agent", () => 
   });
 });
 
+// A conversation born in the office account folder before Alice had her own
+// sign-in (task e4de1be4). The office env points at the office folders, so a
+// turn of hers with no own sign-in runs there and its conversation stays
+// there. Once she signs in, its next turn moves it to her own sign-in, as the
+// fallback's way back does, with one line.
+describe("a conversation kept in the office folder from before her own sign-in", () => {
+  // Credentials in the run's env would decide the sign-in for every case.
+  const NO_CREDENTIAL = {
+    ANTHROPIC_API_KEY: "",
+    ANTHROPIC_AUTH_TOKEN: "",
+    CLAUDE_CODE_OAUTH_TOKEN: "",
+    CODEX_API_KEY: "",
+    OPENAI_API_KEY: "",
+  };
+  beforeEach(() =>
+    setTestManagedOfficeEnv({
+      ...NO_CREDENTIAL,
+      CLAUDE_CONFIG_DIR: officeDir("claude"),
+      CODEX_HOME: officeDir("codex"),
+    }),
+  );
+
+  // Her agent's first turn, on the office folder while she has no own
+  // sign-in; then she signs in. `live`: the agent keeps its idle session.
+  async function strandedOnOffice(
+    h: Harness,
+    engine: Engine,
+    live: boolean,
+  ): Promise<{ id: string; sid: string; first: FakeSession }> {
+    personal[engine] = false;
+    const info = await spawn(h, engine, { name: "Old" });
+    const first = await memberTurn(h, info.id, "before", engine);
+    expect(accountOf(first, engine)).toBe(officeDir(engine));
+    await endTurn(h, info.id, first);
+    if (!live) expect(await h.mgr.demoteToLazy(info.id)).toBe(true);
+    personal[engine] = true;
+    h.mgr.providerAccountChanged(engine, memberDir(engine));
+    const sid = first.sessionId;
+    expect(conversationAt(engine, officeDir(engine), sid)).not.toBeNull();
+    if (engine === "claude")
+      expect(getSessionClaudeConfigDir(info.id, sid)).toBe(officeDir("claude"));
+    return { id: info.id, sid, first };
+  }
+
+  // A member turn, sent; the session that got it.
+  async function turn(
+    h: Harness,
+    id: string,
+    text: string,
+  ): Promise<{ session: FakeSession; sent: string }> {
+    void h.mgr.sendMessage(id, text, "Alice");
+    await waitUntil(
+      () => !!sessionWith(h, id, (t) => t.endsWith(text)),
+      `"${text}" sent`,
+    );
+    const session = sessionWith(h, id, (t) => t.endsWith(text))!;
+    return { session, sent: texts(session).find((t) => t.endsWith(text))! };
+  }
+  const signIn = async (h: Harness, id: string) =>
+    (await h.mgr.getAgentSubscriptionUsage(id)).signIn;
+
+  const cases: { engine: Engine; live: boolean; switchOn: boolean }[] = [
+    { engine: "claude", live: false, switchOn: true },
+    { engine: "claude", live: false, switchOn: false },
+    { engine: "claude", live: true, switchOn: true },
+    { engine: "codex", live: false, switchOn: true },
+    { engine: "codex", live: false, switchOn: false },
+    { engine: "codex", live: true, switchOn: true },
+  ];
+  for (const { engine, live, switchOn } of cases) {
+    it(`${engine}, ${live ? "with its idle session" : "with no session"}, fallback switch ${switchOn ? "on" : "off"}: the next turn resumes it on her own sign-in, with one line and one notice`, async () => {
+      const h = makeHarness();
+      if (!switchOn) h.office.store.setEnabled(false);
+      const { id, sid, first } = await strandedOnOffice(h, engine, live);
+      // With no session, the sign-in names the account the next turn
+      // starts on.
+      if (!live) expect(await signIn(h, id)).toBe("individual");
+
+      const next = await turn(h, id, "after");
+      expect(first.closed).toBe(true);
+      expect(next.session.sessionId).toBe(sid);
+      expect(next.session.isResume).toBe(true);
+      expect(accountOf(next.session, engine)).toBe(memberDir(engine));
+      expect(conversationAt(engine, memberDir(engine), sid)).toBe(
+        `conversation ${sid}\n`,
+      );
+      expect(conversationAt(engine, officeDir(engine), sid)).toBeNull();
+      if (engine === "claude")
+        expect(getSessionClaudeConfigDir(id, sid)).toBe(memberDir("claude"));
+      expect(lines(h, id, TO_OWN).map((e) => e.kind)).toEqual(["system"]);
+      expect(lines(h, id, BACK)).toEqual([]);
+      expect(lines(h, id, TO_OFFICE)).toEqual([]);
+      expect(blocksIn(next.sent)).toEqual([SIGN_IN_NOTICE_TEXT.individual]);
+      expect(persisted(id)?.officeFallback).toBeFalsy();
+      await endTurn(h, id, next.session);
+
+      // Moved once: the turn after has no line and no notice.
+      const again = await turn(h, id, "again");
+      expect(accountOf(again.session, engine)).toBe(memberDir(engine));
+      expect(blocksIn(again.sent)).toEqual([]);
+      expect(lines(h, id, TO_OWN)).toHaveLength(1);
+    });
+  }
+
+  it("while her fallback lasts, the conversation stays on the office folder", async () => {
+    const h = makeHarness();
+    const { id, sid } = await strandedOnOffice(h, "claude", false);
+    h.office.store.start(aliceId(), "claude", {
+      until: h.office.clock.now() + HOUR,
+    });
+    expect(h.office.store.entry(aliceId(), "claude")).not.toBeNull();
+
+    const next = await turn(h, id, "after");
+    expect(accountOf(next.session)).toBe(officeDir("claude"));
+    expect(getSessionClaudeConfigDir(id, sid)).toBe(officeDir("claude"));
+    expect(conversationAt("claude", officeDir("claude"), sid)).not.toBeNull();
+    expect(lines(h, id, TO_OWN)).toEqual([]);
+  });
+
+  it("a conversation in a folder that is neither hers nor the office's stays there", async () => {
+    const third = join(STATE_ROOT, "third-claude");
+    setTestManagedOfficeEnv({ ...NO_CREDENTIAL, CLAUDE_CONFIG_DIR: third });
+    const h = makeHarness();
+    personal.claude = false;
+    const info = await spawn(h, "claude");
+    const first = await memberTurn(h, info.id, "before");
+    expect(accountOf(first)).toBe(third);
+    await endTurn(h, info.id, first);
+    expect(await h.mgr.demoteToLazy(info.id)).toBe(true);
+    personal.claude = true;
+    h.mgr.providerAccountChanged("claude", memberDir("claude"));
+
+    const next = await turn(h, info.id, "after");
+    expect(next.session.sessionId).toBe(first.sessionId);
+    expect(accountOf(next.session)).toBe(third);
+    expect(getSessionClaudeConfigDir(info.id, first.sessionId)).toBe(third);
+    expect(conversationAt("claude", third, first.sessionId)).not.toBeNull();
+    expect(lines(h, info.id, TO_OWN)).toEqual([]);
+  });
+
+  it("a move that fails leaves it on the office folder and is not tried again until the server restarts", async () => {
+    const h = makeHarness();
+    const { id, sid, first } = await strandedOnOffice(h, "claude", true);
+    // A file where her projects folder goes: the copy cannot write there.
+    const projects = dirname(
+      claudeProjectDir(STATE_ROOT, { CLAUDE_CONFIG_DIR: memberDir("claude") }),
+    );
+    mkdirSync(dirname(projects), { recursive: true });
+    writeFileSync(projects, "");
+
+    const next = await turn(h, id, "after");
+    // The check closed the idle session for the move.
+    expect(first.closed).toBe(true);
+    expect(next.session.sessionId).toBe(sid);
+    expect(accountOf(next.session)).toBe(officeDir("claude"));
+    expect(getSessionClaudeConfigDir(id, sid)).toBe(officeDir("claude"));
+    expect(conversationAt("claude", officeDir("claude"), sid)).not.toBeNull();
+    expect(lines(h, id, TO_OWN)).toEqual([]);
+    expect(blocksIn(next.sent)).toEqual([]);
+    await endTurn(h, id, next.session);
+
+    // Not tried again: the idle session is not closed for another try.
+    const sessions = sessionsOf(h, id).length;
+    const again = await turn(h, id, "again");
+    expect(sessionsOf(h, id).length).toBe(sessions);
+    expect(next.session.closed).toBe(false);
+    expect(accountOf(again.session)).toBe(officeDir("claude"));
+    await endTurn(h, id, again.session);
+    // With no session, the sign-in still names the office's.
+    expect(await h.mgr.demoteToLazy(id)).toBe(true);
+    expect(await signIn(h, id)).toBe("office");
+    expect(lines(h, id, TO_OWN)).toEqual([]);
+
+    // The next server tries again, and the move goes through.
+    rmSync(projects);
+    const h2 = makeHarness(h.office, loadAgents());
+    await h2.mgr.restoreAgents();
+    const later = await turn(h2, id, "later");
+    expect(later.session.sessionId).toBe(sid);
+    expect(accountOf(later.session)).toBe(memberDir("claude"));
+    expect(getSessionClaudeConfigDir(id, sid)).toBe(memberDir("claude"));
+    expect(lines(h2, id, TO_OWN)).toHaveLength(1);
+  });
+});
+
 // The office sign-in as the office has it: its variables name the folder,
 // and the folder holds the sign-in. An office variable sets the office key.
 describe("the office's own sign-in", () => {
@@ -1124,8 +1661,7 @@ describe("across a server restart", () => {
       "at rest",
     );
     const queued = loadMessageQueuesRaw()[info.id] as
-      | { queue: { text: string; fallbackContinue?: boolean }[] }
-      | undefined;
+      { queue: { text: string; fallbackContinue?: boolean }[] } | undefined;
     expect(
       (queued?.queue ?? []).map((m) => [m.text, m.fallbackContinue]),
     ).toEqual([[FALLBACK_CONTINUE_TEXT, true]]);
@@ -1519,10 +2055,6 @@ describe("the sign-in an agent runs on", () => {
   const signIn = async (h: Harness, id: string) =>
     (await h.mgr.getAgentSubscriptionUsage(id)).signIn;
 
-  // The bodies of the sign-in blocks in a sent text.
-  const BLOCK =
-    /--- begin isomux: sign-in ---\n([\s\S]*?)\n--- end isomux: sign-in ---/g;
-  const blocksIn = (t: string) => [...t.matchAll(BLOCK)].map((m) => m[1]);
   const blocksTo = (h: Harness, id: string) => sentTo(h, id).flatMap(blocksIn);
   const sentWith = (h: Harness, id: string, text: string) =>
     sentTo(h, id).find((t) => t.endsWith(text));
@@ -1712,6 +2244,273 @@ describe("the sign-in an agent runs on", () => {
       });
       const other = await spawn(h, "opencode", { name: "Other" });
       expect(await signIn(h, other.id)).toBe("office");
+    });
+  });
+
+  // An agent with no live session shows the reading of the account its next
+  // turn runs on, and names that sign-in (task 98d8e31a). Each account's
+  // reading is taken by an agent running there.
+  describe("the reading of an agent with no session", () => {
+    const OFFICE_PERCENT = 39;
+    const HER_PERCENT = 12;
+    // The office's own agents run in the office account folders.
+    beforeEach(() =>
+      setTestManagedOfficeEnv({
+        ...NO_CREDENTIAL,
+        CLAUDE_CONFIG_DIR: officeDir("claude"),
+        CODEX_HOME: officeDir("codex"),
+      }),
+    );
+
+    // Every session reads `percent` (null: nothing learned).
+    function readings() {
+      let percent: number | null = null;
+      const subscriptionUsage = async (): Promise<SubscriptionUsageResult> =>
+        percent === null
+          ? { kind: "unknown" }
+          : {
+              kind: "usage",
+              usage: {
+                plan: "max",
+                windows: [
+                  {
+                    label: "Weekly",
+                    shortLabel: "WK",
+                    usedPercent: percent,
+                    resetsAtMs: null,
+                  },
+                ],
+              },
+            };
+      return {
+        opts: { subscriptionUsage },
+        set: (next: number | null) => {
+          percent = next;
+        },
+      };
+    }
+    type Readings = ReturnType<typeof readings>;
+
+    // The reply, and the agent's info after it. `idle`: the reply was served
+    // with no live session.
+    async function view(h: Harness, id: string) {
+      const reply = await h.mgr.getAgentSubscriptionUsage(id);
+      const info = h.mgr.getAgent(id);
+      return {
+        signIn: reply.signIn,
+        percent: reply.available ? reply.windows[0]?.usedPercent : null,
+        notMeasured: !reply.available && reply.reason === "not_yet_measured",
+        idle:
+          reply.available &&
+          reply.freshness === "cached" &&
+          reply.staleReason === "no_session",
+        infoSignIn: info?.signIn,
+        infoPercent: info?.subscriptionUsage?.windows[0]?.usedPercent ?? null,
+      };
+    }
+    const office = {
+      signIn: "office",
+      percent: OFFICE_PERCENT,
+      notMeasured: false,
+      idle: true,
+      infoSignIn: "office",
+      infoPercent: OFFICE_PERCENT,
+    } as const;
+    const hers = {
+      signIn: "individual",
+      percent: HER_PERCENT,
+      notMeasured: false,
+      idle: true,
+      infoSignIn: "individual",
+      infoPercent: HER_PERCENT,
+    } as const;
+
+    // A turn on `owner`'s account that reads `percent`.
+    async function takeReading(
+      h: Harness,
+      r: Readings,
+      engine: Engine,
+      owner: "alice" | null,
+      name = owner ? "Her taker" : "Office taker",
+    ): Promise<void> {
+      const taker = await spawn(h, engine, { name, owner });
+      r.set(owner ? HER_PERCENT : OFFICE_PERCENT);
+      const s = await memberTurn(h, taker.id, `reading ${owner}`, engine);
+      expect(accountOf(s, engine)).toBe(
+        owner ? memberDir(engine) : officeDir(engine),
+      );
+      await endTurn(h, taker.id, s);
+      r.set(null);
+    }
+
+    // An agent of hers stops on her own sign-in, continues on the office's,
+    // and rests with no session.
+    async function restsOnOffice(
+      h: Harness,
+      engine: Engine,
+    ): Promise<{ id: string; sessionId: string; reset: number }> {
+      const info = await spawn(h, engine);
+      const reset = h.office.clock.now() + HOUR;
+      const { after } = await toOffice(h, info.id, engine, reset);
+      expect(accountOf(after, engine)).toBe(officeDir(engine));
+      await endTurn(h, info.id, after);
+      expect(await h.mgr.demoteToLazy(info.id)).toBe(true);
+      expect(persisted(info.id)?.officeFallback).toBe(true);
+      // Its conversation is in the office account folder.
+      if (engine === "claude")
+        expect(getSessionClaudeConfigDir(info.id, after.sessionId)).toBe(
+          officeDir("claude"),
+        );
+      expect(
+        conversationAt(engine, officeDir(engine), after.sessionId),
+      ).not.toBeNull();
+      return { id: info.id, sessionId: after.sessionId, reset };
+    }
+
+    for (const engine of ["claude", "codex"] as const) {
+      it(`${engine}: the office's reading while her fallback lasts, and hers when it ends with no event`, async () => {
+        const r = readings();
+        const h = makeHarness(makeOffice(), [], r.opts);
+        await takeReading(h, r, engine, "alice");
+        await takeReading(h, r, engine, null);
+        const { id, sessionId, reset } = await restsOnOffice(h, engine);
+        expect(await view(h, id)).toEqual(office);
+
+        // The entry ends by time alone. The conversation is still in the
+        // office folder; the next turn moves it home.
+        const sent = sentTo(h, id).length;
+        await h.office.clock.advance(reset - h.office.clock.now());
+        expect(h.office.store.entry(aliceId(), engine)).toBeNull();
+        expect(await view(h, id)).toEqual(hers);
+        expect(sentTo(h, id).length).toBe(sent);
+        expect(h.mgr.getCurrentSessionId(id)).toBe(sessionId);
+        expect(persisted(id)?.officeFallback).toBe(true);
+
+        // Her fallback starts and ends again by time. Nobody reads the
+        // agent: a new reading of her account reaches its info, and the
+        // sign-in moves with it.
+        const reset2 = h.office.clock.now() + HOUR;
+        h.office.store.start(aliceId(), engine, { until: reset2 });
+        expect(await view(h, id)).toEqual(office);
+        await h.office.clock.advance(reset2 - h.office.clock.now());
+        await takeReading(h, r, engine, "alice", "Her second taker");
+        expect({
+          signIn: h.mgr.getAgent(id)?.signIn,
+          percent:
+            h.mgr.getAgent(id)?.subscriptionUsage?.windows[0]?.usedPercent,
+        }).toEqual({ signIn: "individual", percent: HER_PERCENT });
+
+        // That next turn runs on her own sign-in.
+        await turn(h, id, "later");
+        expect(
+          accountOf(
+            sessionWith(h, id, (t) => t.endsWith("later")),
+            engine,
+          ),
+        ).toBe(memberDir(engine));
+      });
+
+      it(`${engine}: the office fallback switched off and on with no event moves the reading with it`, async () => {
+        const r = readings();
+        const h = makeHarness(makeOffice(), [], r.opts);
+        await takeReading(h, r, engine, "alice");
+        await takeReading(h, r, engine, null);
+        const { id, sessionId } = await restsOnOffice(h, engine);
+        expect(await view(h, id)).toEqual(office);
+        h.office.store.setEnabled(false);
+        expect(await view(h, id)).toEqual(hers);
+        h.office.store.setEnabled(true);
+        expect(await view(h, id)).toEqual(office);
+        expect(h.mgr.getCurrentSessionId(id)).toBe(sessionId);
+      });
+    }
+
+    it("claude: her own account has no reading yet: not measured, never the office's", async () => {
+      const r = readings();
+      const h = makeHarness(makeOffice(), [], r.opts);
+      await takeReading(h, r, "claude", null);
+      const { id, sessionId, reset } = await restsOnOffice(h, "claude");
+      expect(await view(h, id)).toEqual(office);
+      const sent = sentTo(h, id).length;
+      await h.office.clock.advance(reset - h.office.clock.now());
+      expect(await view(h, id)).toEqual({
+        signIn: "individual",
+        percent: null,
+        notMeasured: true,
+        idle: false,
+        infoSignIn: "individual",
+        infoPercent: null,
+      });
+      expect(sentTo(h, id).length).toBe(sent);
+      expect(h.mgr.getCurrentSessionId(id)).toBe(sessionId);
+    });
+
+    // A conversation born in the office folder before she had her own
+    // sign-in (task e4de1be4): once she signs in, its reading is hers, and
+    // its next turn moves it there.
+    for (const engine of ["claude", "codex"] as const) {
+      it(`${engine}: a conversation kept in the office folder from before her own sign-in reads hers, and its next turn moves there`, async () => {
+        const r = readings();
+        const h = makeHarness(makeOffice(), [], r.opts);
+        personal[engine] = false;
+        const info = await spawn(h, engine, { name: "Old" });
+        r.set(OFFICE_PERCENT);
+        const s = await memberTurn(h, info.id, "before", engine);
+        expect(accountOf(s, engine)).toBe(officeDir(engine));
+        await endTurn(h, info.id, s);
+        r.set(null);
+        expect(await h.mgr.demoteToLazy(info.id)).toBe(true);
+
+        personal[engine] = true;
+        h.mgr.providerAccountChanged(engine, memberDir(engine));
+        await takeReading(h, r, engine, "alice");
+        if (engine === "claude")
+          expect(getSessionClaudeConfigDir(info.id, s.sessionId)).toBe(
+            officeDir("claude"),
+          );
+        expect(
+          conversationAt(engine, officeDir(engine), s.sessionId),
+        ).not.toBeNull();
+        expect(persisted(info.id)?.officeFallback).toBeFalsy();
+        expect(h.office.store.entry(aliceId(), engine)).toBeNull();
+        expect(await view(h, info.id)).toEqual(hers);
+
+        await turn(h, info.id, "after");
+        expect(
+          accountOf(
+            sessionWith(h, info.id, (t) => t.endsWith("after")),
+            engine,
+          ),
+        ).toBe(memberDir(engine));
+      });
+    }
+
+    // Her fallback starts while this agent rests in her own folder: its
+    // next turn moves to the office's sign-in, and its pill shows that at
+    // once.
+    it("claude: an agent resting on her own sign-in shows the office's reading when her fallback starts", async () => {
+      const r = readings();
+      const h = makeHarness(makeOffice(), [], r.opts);
+      await takeReading(h, r, "claude", null);
+      const b = await spawn(h, "claude", { name: "B" });
+      r.set(HER_PERCENT);
+      const s = await memberTurn(h, b.id, "first");
+      await endTurn(h, b.id, s);
+      r.set(null);
+      expect(await h.mgr.demoteToLazy(b.id)).toBe(true);
+      expect(await view(h, b.id)).toEqual(hers);
+
+      const a = await spawn(h, "claude", { name: "A" });
+      await toOffice(h, a.id, "claude", h.office.clock.now() + HOUR);
+      expect(getSessionClaudeConfigDir(b.id, s.sessionId)).toBe(
+        memberDir("claude"),
+      );
+      // Before anyone reads B.
+      expect(h.mgr.getAgent(b.id)?.signIn).toBe("office");
+      expect(
+        h.mgr.getAgent(b.id)?.subscriptionUsage?.windows[0]?.usedPercent,
+      ).toBe(OFFICE_PERCENT);
+      expect(await view(h, b.id)).toEqual(office);
     });
   });
 

@@ -1,4 +1,5 @@
-import { useSelfUser } from "../hooks/useSelfUser.ts";
+import { useCreatesRooms } from "../hooks/useCan.ts";
+import { createRoom } from "./create-room.ts";
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useAppState, useDispatch, useRoomList } from "../store.tsx";
 import { apiFetch } from "../api.ts";
@@ -11,7 +12,8 @@ import {
   miniGhostClusterWidth,
   selectMiniGhosts,
 } from "./MiniGhostCluster.tsx";
-import type { PresenceInfo } from "../../shared/types.ts";
+import { LOBBY_ROOM_ID, type PresenceInfo } from "../../shared/types.ts";
+import { useRoomChatRows } from "../members-chat/room-chat-rows.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { roomActivityDotColor } from "./room-activity.ts";
@@ -31,6 +33,8 @@ import {
   secondaryFill,
 } from "../components/dialog-styles.ts";
 import { useConfirmStep } from "../hooks/useConfirmStep.ts";
+import { getOfficeShape } from "../device-settings.ts";
+import { OFFICE_SHAPE_DEFAULT } from "../office-shape.ts";
 
 // Per-tab mini ghosts sit on the tab like stickers (Nil, task 90f655b0):
 // centered on the pill's bottom edge, over the bottom of the room name and
@@ -131,44 +135,63 @@ function EdgeScrollHint({
   );
 }
 
-function TotalOnlineChip({ count }: { count: number }) {
-  const { tn } = useI18n();
-  if (count <= 0) return null;
-  // Text + green "online" dot - the conventional online-status visual
-  // language (Discord/Slack/Teams). The count is distinct users
-  // (server dedupes by userId), hence "users" - a ghost represents a
-  // device/connection, not a user. Italic and right-aligned via
-  // marginLeft:auto so the chip reads as ambient annotation, not a tab.
-  const label = tn("office.tabs.onlineUsers", count);
+// While the office state loads (task ea29a8e2), the bar draws the tabs and
+// the chips this device last drew, as dim bars of their widths: the "+"
+// sits where it will stay. Nothing in them to click.
+const placeholderBar = (width: string): React.CSSProperties => ({
+  width,
+  height: 8,
+  borderRadius: 4,
+  background: "var(--bg-code)",
+});
+
+function TabPlaceholder({ width }: { width: number }) {
   return (
-    <span
+    <div
+      data-room-tab-placeholder=""
+      aria-hidden="true"
       style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        marginLeft: "auto",
-        paddingLeft: 12,
-        color: "var(--text-dim)",
-        fontStyle: "italic",
-        fontSize: 11,
+        width: `${width}px`,
+        height: 24,
         flexShrink: 0,
-        lineHeight: 1,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "0 14px",
+        boxSizing: "border-box",
       }}
-      title={label}
+    >
+      <span style={placeholderBar("100%")} />
+    </div>
+  );
+}
+
+// TuckedRoomsChip's box.
+function TuckedChipPlaceholder({ width }: { width: number }) {
+  return (
+    <div
+      data-tucked-placeholder=""
+      aria-hidden="true"
+      style={{
+        width: `${width}px`,
+        flexShrink: 0,
+        display: "flex",
+        alignItems: "center",
+        padding: "0 8px 0 4px",
+        boxSizing: "border-box",
+      }}
     >
       <span
-        aria-hidden
         style={{
-          width: 7,
-          height: 7,
-          borderRadius: "50%",
-          background: "var(--green)",
-          boxShadow: "0 0 4px var(--green)",
-          flexShrink: 0,
+          ...placeholderBar("100%"),
+          height: 24,
+          borderRadius: 6,
+          border: "1px solid var(--border)",
+          background: "transparent",
+          boxSizing: "border-box",
         }}
       />
-      {label}
-    </span>
+    </div>
   );
 }
 
@@ -188,15 +211,27 @@ export function RoomTabBar({
     agents,
     currentRoomId,
     presences,
-    totalOnlineUsers,
     sessionContext,
     isMobile,
     lobbyOpen,
+    hasReceivedInitialState,
   } = useAppState();
   const { t } = useI18n();
-  // A member with a permission pack creates no room (task 329974fe).
-  const self = useSelfUser();
-  const createsRooms = !(self?.role === "member" && self.pack);
+  const createsRooms = useCreatesRooms();
+  // Unread per room chat, for the tab dots; a hidden room has no tab.
+  const roomChatRows = useRoomChatRows();
+  const chatUnreadOf = (roomId: string) =>
+    roomChatRows.find((row) => row.roomId === roomId)?.unread ?? 0;
+  const lobbyDotColor = roomActivityDotColor(
+    [],
+    lobbyOpen,
+    chatUnreadOf(LOBBY_ROOM_ID),
+  );
+  // The placeholders' shape, read once per load.
+  const [loadingShape] = useState(
+    () => getOfficeShape() ?? OFFICE_SHAPE_DEFAULT,
+  );
+  const loading = !hasReceivedInitialState;
   const mobileLobby = isMobile && lobbyOpen;
   const selfConnectionId = sessionContext?.connectionId ?? null;
   // The room list the doors and swipes read too. A drop or a tuck shows at
@@ -353,15 +388,7 @@ export function RoomTabBar({
   // counts shifting tab widths.
   useEffect(() => {
     updateOverflow();
-  }, [
-    barRooms,
-    activeTucked,
-    agents,
-    presences,
-    totalOnlineUsers,
-    mobileLobby,
-    updateOverflow,
-  ]);
+  }, [barRooms, activeTucked, agents, presences, mobileLobby, updateOverflow]);
 
   // Keep the active tab visible: on mount (deep room in a long list),
   // whenever the current room changes (e.g. selected via a partially
@@ -460,6 +487,7 @@ export function RoomTabBar({
     // The tucked-rooms chip sits after the scroll box, so it stays at the
     // right end and the edge hints never cover it.
     <div
+      data-room-tab-bar=""
       style={{
         position: "relative",
         display: "flex",
@@ -515,7 +543,7 @@ export function RoomTabBar({
             }}
           >
             {/* The Lobby tab: client state, not a room. First, never draggable,
-            never reordered. The dot carries members chat attention;
+            never reordered. The dot carries the lobby chat's unread posts;
             room tabs stand down while the lobby is open. */}
             <div
               data-lobby-tab
@@ -557,8 +585,27 @@ export function RoomTabBar({
                 }}
               >
                 {t("common.lobby")}
+                {lobbyDotColor && (
+                  <span
+                    data-lobby-tab-dot
+                    style={{
+                      position: "absolute",
+                      top: 2,
+                      right: 2,
+                      width: 5,
+                      height: 5,
+                      borderRadius: "50%",
+                      background: lobbyDotColor,
+                      boxShadow: `0 0 4px ${lobbyDotColor}`,
+                    }}
+                  />
+                )}
               </button>
             </div>
+            {loading &&
+              loadingShape.tabs.map((width, i) => (
+                <TabPlaceholder key={i} width={width} />
+              ))}
             {tabRooms.map((room, i) => {
               // The active tucked room's tab: shown while it is open, never
               // dragged (its place in the order is in the chip).
@@ -568,6 +615,7 @@ export function RoomTabBar({
               const activityDotColor = roomActivityDotColor(
                 roomAgents,
                 isActive,
+                chatUnreadOf(room.id),
               );
               const isEmpty = roomAgents.length === 0;
               const displayName = room.name;
@@ -701,6 +749,7 @@ export function RoomTabBar({
                     </span>
                     {activityDotColor && (
                       <span
+                        data-room-tab-dot={activityDotColor}
                         style={{
                           position: "absolute",
                           top: 2,
@@ -789,9 +838,9 @@ export function RoomTabBar({
             {createsRooms && (
               <button
                 onClick={() => {
-                  // Fire-and-forget; the room_created broadcast adds the tab (parity
-                  // with the old WS create_room, which carried no name and no ack).
-                  apiFetch<void>("POST", "/api/rooms", {}).catch(() => {});
+                  // Fire-and-forget: the answer adds the tab, and the tab bar
+                  // stays on the current room.
+                  createRoom(dispatch).catch(() => {});
                 }}
                 style={{
                   padding: "4px 8px",
@@ -812,12 +861,6 @@ export function RoomTabBar({
                 +
               </button>
             )}
-
-            {/* Total online users chip - answers "who is online anywhere"
-          (counts distinct userIds across the WHOLE office, including
-          off-scene sessions). Per-tab clusters above answer "who is
-          in this room". */}
-            <TotalOnlineChip count={totalOnlineUsers} />
           </div>
         </div>
 
@@ -834,6 +877,9 @@ export function RoomTabBar({
           />
         )}
       </div>
+      {loading && loadingShape.tucked > 0 && (
+        <TuckedChipPlaceholder width={loadingShape.tucked} />
+      )}
       <TuckedRoomsChip
         tuckedRooms={tuckedRooms}
         activeRoomId={activeTucked?.id ?? null}

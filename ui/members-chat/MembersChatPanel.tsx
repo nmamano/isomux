@@ -1,8 +1,9 @@
-// The members chat panel: the office-wide, humans-only stream.
+// The human chat panel: a room's chat (the lobby's was the members chat) or a
+// 1:1 chat.
 //
 // It is the agent chat's own message card (UserMessage / EditableUserMessage
 // from the log view) over a store slice that a REST page hydrates and the
-// members_chat_* wire events keep live, plus a composer with the agent chat's
+// room_chat_* (or dm_*) wire events keep live, plus a composer with the agent chat's
 // shape: paperclip, paste and drop uploads, staged chips, Enter to send.
 //
 // What differs from the agent chat, on purpose: an edit rewrites in place (no
@@ -12,7 +13,7 @@
 // their author line on every message. The list pages older messages at the
 // top instead of holding the whole history.
 
-import { MEMBERS_CHAT, humanChatId, type HumanChatKey } from "../human-chat.ts";
+import { LOBBY_CHAT, humanChatId, type HumanChatKey } from "../human-chat.ts";
 import { membersChatExcerpt } from "../../shared/members-chat.ts";
 import {
   useCallback,
@@ -33,12 +34,14 @@ import type {
 } from "../../shared/i18n/translate.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import { ApiError } from "../api.ts";
-import { MEMBERS_CHAT_MAX_CHARS } from "../../shared/types.ts";
+import { LOBBY_ROOM_ID, MEMBERS_CHAT_MAX_CHARS } from "../../shared/types.ts";
 import { formatIdentity } from "../../shared/identity.ts";
 import { defaultGhostColorForUserId } from "../../shared/avatar.ts";
 import { useAppState, useDispatch } from "../store.tsx";
 import { PinnedMessageStrip } from "./PinnedMessageStrip.tsx";
 import { MessageActions } from "./MessageActions.tsx";
+import { MenuItem } from "../components/ContextMenu.tsx";
+import { useConfirmStep } from "../hooks/useConfirmStep.ts";
 import { ReplyQuote } from "./ReplyQuote.tsx";
 import { InlineMarkdown } from "./InlineMarkdown.tsx";
 import { ThumbsUpReaction } from "./ThumbsUpReaction.tsx";
@@ -52,17 +55,20 @@ import {
 } from "../composer-height.ts";
 import { copySelectionAsPlainText } from "../log-view/plain-copy.ts";
 import { chatApiFor, MEMBERS_CHAT_PAGE_LIMIT as PAGE_LIMIT } from "./api.ts";
+import { useRoomChatTitle } from "./room-chat-rows.ts";
 import type { MembersChatState } from "../store.tsx";
 import type { MembersChatPageRes } from "../../shared/contract-shapes.ts";
 import { SidebarIcon } from "../components/NavIcons.tsx";
 import { SidebarUnreadDot } from "./SidebarUnreadDot.tsx";
 import { useDmPeer } from "./member-rows.ts";
 import {
+  composerToolBtn,
+  PAGE_NAV_HEIGHT,
   secondaryBorder,
   secondaryFill,
-  tintedFill,
 } from "../components/dialog-styles.ts";
 import { isTouchPrimary } from "../touch-primary.ts";
+import { PageNavButton } from "../components/PageNavButton.tsx";
 
 // The char counter appears once a draft is this close to the cap.
 const COUNTER_FROM = MEMBERS_CHAT_MAX_CHARS - 500;
@@ -138,71 +144,6 @@ interface Staged {
   error?: ChatError;
 }
 
-function TrashIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <polyline points="3 6 5 6 21 6" />
-      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-      <path d="M10 11v6M14 11v6" />
-      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-    </svg>
-  );
-}
-
-// Two clicks to delete: the first turns the icon into a "sure?" that expires
-// on its own, so a stray click never removes a line and no dialog interrupts.
-function DeleteControl({ onConfirm }: { onConfirm: () => void }) {
-  const { t } = useI18n();
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), 4000);
-    return () => clearTimeout(t);
-  }, [armed]);
-  return (
-    <button
-      onClick={() => {
-        if (armed) onConfirm();
-        else setArmed(true);
-      }}
-      title={armed ? t("membersChat.deleteAgain") : t("common.delete")}
-      style={{
-        background: armed ? tintedFill("var(--red)") : secondaryFill,
-        border: "none",
-        cursor: "pointer",
-        color: armed ? "var(--red-text)" : "var(--text-ghost)",
-        padding: "2px 6px",
-        borderRadius: 4,
-        display: "flex",
-        alignItems: "center",
-        gap: 4,
-        fontSize: 10,
-        fontFamily: "var(--font-ui)",
-        fontWeight: 600,
-        transition: "color 0.15s",
-      }}
-      onMouseEnter={(e) => {
-        if (!armed) e.currentTarget.style.color = "var(--accent-text)";
-      }}
-      onMouseLeave={(e) => {
-        if (!armed) e.currentTarget.style.color = "var(--text-ghost)";
-      }}
-    >
-      <TrashIcon />
-      <span>{armed ? t("membersChat.sure") : t("common.delete")}</span>
-    </button>
-  );
-}
-
 function continuesMembersChatAuthor(
   previous: MembersChatMessage | undefined,
   message: MembersChatMessage,
@@ -219,7 +160,7 @@ function continuesMembersChatAuthor(
 }
 
 export function MembersChatPanel({
-  chat = MEMBERS_CHAT,
+  chat = LOBBY_CHAT,
   style,
   onClose,
   onShowSidebar,
@@ -228,12 +169,14 @@ export function MembersChatPanel({
   onRetry,
   loadFailed = false,
 }: {
-  // Which chat: Members chat (the default) or a 1:1 chat.
+  // Which chat: a room chat (the lobby's by default) or a 1:1 chat.
   chat?: HumanChatKey;
   style?: React.CSSProperties;
-  // The header's Back.
+  // The header's Back. It returns to the office (App's goHome), and its
+  // label names the office, as page Close does over the office.
   onClose?: () => void;
-  // The collapsed desktop sidebar's open button.
+  // The collapsed desktop sidebar's open button, or the phone's drawer
+  // button.
   onShowSidebar?: () => void;
   // Replaces the title where no sidebar lists the chats (a phone).
   switcher?: ReactNode;
@@ -244,7 +187,7 @@ export function MembersChatPanel({
 }) {
   const { t, language } = useI18n();
   const {
-    membersChat: membersChatSlice,
+    roomChats,
     memberDms,
     humanChatDrafts,
     sessionContext,
@@ -254,53 +197,56 @@ export function MembersChatPanel({
     isMobile,
   } = useAppState();
   const dispatch = useDispatch();
-  // A 1:1 chat's peer, or null in Members chat.
+  // A 1:1 chat's peer, or null in a room chat.
   const peerId = chat.kind === "dm" ? chat.peerId : null;
+  const roomId = chat.kind === "room" ? chat.roomId : null;
   const chatKey = humanChatId(chat);
   const dm = peerId === null ? null : (memberDms[peerId] ?? null);
-  // The slice this chat renders. A 1:1 chat with no row yet is empty.
+  // The slice this chat renders. A chat with no entry yet is empty.
   const membersChat: MembersChatState =
-    peerId === null ? membersChatSlice : (dm ?? EMPTY_CHAT);
+    (roomId !== null ? roomChats[roomId] : dm) ?? EMPTY_CHAT;
   const peer = useDmPeer(peerId ?? "");
+  const roomTitle = useRoomChatTitle(roomId ?? "");
   const peerRemoved = peerId !== null && peer.removed;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the chat
   const chatApi = useMemo(() => chatApiFor(chat), [chatKey]);
-  // The chat's own actions: the members_chat_* ones, or dm_* with the peer.
+  // The chat's own actions: room_chat_* with the room, or dm_* with the peer.
   const onMessage = useCallback(
     (message: MembersChatMessage, updateOnly?: boolean) =>
       dispatch(
-        peerId === null
+        roomId !== null
           ? {
-              type: "members_chat_message",
+              type: "room_chat_message",
+              roomId,
               message,
               ...(updateOnly ? { updateOnly } : {}),
             }
           : {
               type: "dm_message",
-              peerId,
+              peerId: peerId!,
               message,
               ...(updateOnly ? { updateOnly } : {}),
             },
       ),
-    [dispatch, peerId],
+    [dispatch, peerId, roomId],
   );
   const onDeleted = useCallback(
     (id: string) =>
       dispatch(
-        peerId === null
-          ? { type: "members_chat_deleted", id }
-          : { type: "dm_deleted", peerId, id },
+        roomId !== null
+          ? { type: "room_chat_deleted", roomId, id }
+          : { type: "dm_deleted", peerId: peerId!, id },
       ),
-    [dispatch, peerId],
+    [dispatch, peerId, roomId],
   );
   const onRead = useCallback(
     (r: { readPointer: string | null; unread: number }) =>
       dispatch(
-        peerId === null
-          ? { type: "members_chat_read", ...r }
-          : { type: "dm_read", peerId, ...r },
+        roomId !== null
+          ? { type: "room_chat_read", roomId, ...r }
+          : { type: "dm_read", peerId: peerId!, ...r },
       ),
-    [dispatch, peerId],
+    [dispatch, peerId, roomId],
   );
   // The store keys users by lowercased NAME (ui/user-merge.ts); messages and
   // presence carry ids, so index once by id here.
@@ -336,6 +282,8 @@ export function MembersChatPanel({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
   const [sending, setSending] = useState(false);
+  // Delete has no Undo: the first click arms the row and keeps the menu open.
+  const deleteStep = useConfirmStep();
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -362,9 +310,10 @@ export function MembersChatPanel({
     chatApi
       .fetchPage({ before: messages[0].id, limit: PAGE_LIMIT })
       .then((page) => {
-        if (peerId === null)
+        if (roomId !== null)
           dispatch({
-            type: "members_chat_page",
+            type: "room_chat_page",
+            roomId,
             ...(page as MembersChatPageRes),
             prepend: true,
             pinsRevisionAtRequest,
@@ -372,7 +321,7 @@ export function MembersChatPanel({
         else
           dispatch({
             type: "dm_page",
-            peerId,
+            peerId: peerId!,
             messages: page.messages,
             hasMore: page.hasMore,
             readPointer: page.readPointer,
@@ -398,6 +347,7 @@ export function MembersChatPanel({
     dispatch,
     chatApi,
     peerId,
+    roomId,
   ]);
 
   function handleScroll() {
@@ -601,6 +551,38 @@ export function MembersChatPanel({
     .map((id) => usersById.get(id))
     .filter((u): u is NonNullable<typeof u> => !!u);
 
+  // Shows the sidebar: before Back on a desktop, after it on a phone, as in
+  // an agent's chat (task 3cced5be).
+  const showSidebarButton = onShowSidebar && (
+    <button
+      type="button"
+      data-show-sidebar=""
+      onClick={onShowSidebar}
+      title={t("sidebar.show")}
+      aria-label={t("sidebar.show")}
+      style={{
+        position: "relative",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        // A square as tall as Back beside it, so the header stays thin on a
+        // phone too.
+        width: PAGE_NAV_HEIGHT,
+        height: PAGE_NAV_HEIGHT,
+        padding: 0,
+        borderRadius: 6,
+        border: "1px solid var(--border-subtle)",
+        background: "var(--btn-surface)",
+        color: "var(--text-dim)",
+        cursor: "pointer",
+        flexShrink: 0,
+      }}
+    >
+      {SidebarIcon}
+      <SidebarUnreadDot />
+    </button>
+  );
+
   return (
     <div
       style={{
@@ -638,48 +620,15 @@ export function MembersChatPanel({
           flexShrink: 0,
         }}
       >
-        {onShowSidebar && (
-          <button
-            type="button"
-            data-show-sidebar=""
-            onClick={onShowSidebar}
-            title={t("sidebar.show")}
-            aria-label={t("sidebar.show")}
-            style={{
-              position: "relative",
-              display: "flex",
-              alignItems: "center",
-              padding: 5,
-              borderRadius: 6,
-              border: "1px solid var(--border-subtle)",
-              background: "var(--btn-surface)",
-              color: "var(--text-dim)",
-              cursor: "pointer",
-              flexShrink: 0,
-            }}
-          >
-            {SidebarIcon}
-            <SidebarUnreadDot />
-          </button>
-        )}
+        {!isMobile && showSidebarButton}
         {onClose && (
-          <button
-            type="button"
-            data-human-chat-back=""
+          <PageNavButton
+            label={t("sidebar.office")}
             onClick={onClose}
-            style={{
-              minHeight: isMobile ? 44 : 28,
-              padding: "0 12px",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              background: "var(--bg-code)",
-              color: "var(--text-primary)",
-              cursor: "pointer",
-            }}
-          >
-            {t("common.back")}
-          </button>
+            data-human-chat-back=""
+          />
         )}
+        {isMobile && showSidebarButton}
         {switcher ??
           (peerId !== null ? (
             <span
@@ -716,7 +665,12 @@ export function MembersChatPanel({
             </span>
           ) : (
             <span
+              {...(roomId !== LOBBY_ROOM_ID ? noTranslate() : {})}
               style={{
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
                 fontSize: 11,
                 fontWeight: 700,
                 letterSpacing: "0.05em",
@@ -725,7 +679,7 @@ export function MembersChatPanel({
                 fontFamily: "var(--font-ui)",
               }}
             >
-              {t("membersChat.title")}
+              {roomTitle}
             </span>
           ))}
         {peerId !== null ? (
@@ -761,6 +715,9 @@ export function MembersChatPanel({
             <span
               data-online-count
               style={{
+                // On one line with the title: the title ellipsizes first.
+                whiteSpace: "nowrap",
+                flexShrink: 0,
                 fontSize: 11,
                 color: "var(--text-ghost)",
                 marginLeft: "auto",
@@ -795,16 +752,26 @@ export function MembersChatPanel({
         )}
       </div>
 
-      {membersChat.pinned?.[0] && (
+      {membersChat.pinned?.[0] ? (
         <PinnedMessageStrip
           key={membersChat.pinned[0].id}
           message={membersChat.pinned[0]}
           count={membersChat.pinned.length}
           author={describeMembersChatAuthor(membersChat.pinned[0], t).label}
+          fileBase={chatApi.filesBase}
           loaded={loadedMessageIds.has(membersChat.pinned[0].id)}
           onJump={() => jumpTo(membersChat.pinned![0].id)}
           onUnpin={() => setPinned(membersChat.pinned![0].id, false)}
         />
+      ) : (
+        // full_state's count holds the bar's place until the page brings
+        // the pins (a 1:1 chat has none).
+        membersChat.pinned === undefined &&
+        !loadFailed &&
+        roomId !== null &&
+        (membersChat.pinCount ?? 0) > 0 && (
+          <PinnedMessageStrip count={membersChat.pinCount!} />
+        )
       )}
 
       <div
@@ -848,6 +815,7 @@ export function MembersChatPanel({
             )}
           </div>
         )}
+        {!loaded && !loadFailed && messages.length === 0 && <HeldMessages />}
         {loaded && messages.length === 0 && (
           <div
             style={{
@@ -868,7 +836,10 @@ export function MembersChatPanel({
           const author = describeMembersChatAuthor(m, t);
           const mine = me !== null && m.userId === me;
           const time = formatWhen(language, m.timestamp);
-          const label = `${author.label} · ${time}${m.editedAt ? t("membersChat.edited") : ""}`;
+          // A post from a sender with limited access is data for agents;
+          // people see why.
+          const limited = m.limited ? ` · ${t("membersChat.limited")}` : "";
+          const label = `${author.label}${limited} · ${time}${m.editedAt ? t("membersChat.edited") : ""}`;
           if (editingId === m.id) {
             return (
               <div key={m.id} id={`members-chat-${m.id}`} tabIndex={-1}>
@@ -908,7 +879,7 @@ export function MembersChatPanel({
               </span>
             ) : null;
           // In a 1:1 chat only your own: an owner has no reach there.
-          const canDelete = mine || (amOwner && peerId === null);
+          const canDelete = mine || (amOwner && roomId !== null);
           return (
             <div key={m.id} id={`members-chat-${m.id}`} tabIndex={-1}>
               <UserMessage
@@ -932,7 +903,10 @@ export function MembersChatPanel({
                 hideAuthor={continuation}
                 inlineAccessory={
                   <ThumbsUpReaction
-                    active={(m.thumbsUp ?? []).some((r) => r.userId === me)}
+                    active={(m.thumbsUp ?? []).some(
+                      // An agent's thumb is its own, not its manager's.
+                      (r) => r.userId === me && !r.agentId,
+                    )}
                     names={(m.thumbsUp ?? []).map(
                       (r) => describeMembersChatAuthor(r, t).label,
                     )}
@@ -950,80 +924,55 @@ export function MembersChatPanel({
                   <MessageActions>
                     {(close) => (
                       <>
-                        <button
-                          type="button"
-                          style={{
-                            border: "none",
-                            background: "transparent",
-                            color: "var(--text-primary)",
-                            textAlign: "left",
-                            font: "inherit",
-                            fontSize: 12,
-                            cursor: "pointer",
-                            padding: "4px 0",
-                          }}
-                          title={t("membersChat.reply")}
+                        <MenuItem
+                          label={t("membersChat.reply")}
+                          attrs={{ "data-members-chat-action": "reply" }}
                           onClick={() => {
                             close();
                             setReplyingTo(m);
                             textareaRef.current?.focus();
                           }}
-                        >
-                          {t("membersChat.reply")}
-                        </button>
+                        />
                         {chatApi.setPinned && (
-                          <button
-                            type="button"
-                            style={{
-                              border: "none",
-                              background: "transparent",
-                              color: "var(--text-primary)",
-                              textAlign: "left",
-                              font: "inherit",
-                              fontSize: 12,
-                              cursor: "pointer",
-                              padding: "4px 0",
-                            }}
-                            onClick={() => {
-                              close();
-                              setPinned(m.id, m.pinnedAt === undefined);
-                            }}
-                          >
-                            {t(
+                          <MenuItem
+                            label={t(
                               m.pinnedAt === undefined
                                 ? "membersChat.pin"
                                 : "membersChat.unpin",
                             )}
-                          </button>
+                            attrs={{ "data-members-chat-action": "pin" }}
+                            onClick={() => {
+                              close();
+                              setPinned(m.id, m.pinnedAt === undefined);
+                            }}
+                          />
                         )}
                         {mine && (
-                          <button
-                            type="button"
-                            style={{
-                              border: "none",
-                              background: "transparent",
-                              color: "var(--text-primary)",
-                              textAlign: "left",
-                              font: "inherit",
-                              fontSize: 12,
-                              cursor: "pointer",
-                              padding: "4px 0",
-                            }}
-                            title={t("common.edit")}
+                          <MenuItem
+                            label={t("common.edit")}
+                            attrs={{ "data-members-chat-action": "edit" }}
                             onClick={() => {
                               close();
                               setEditingId(m.id);
                             }}
-                          >
-                            {t("common.edit")}
-                          </button>
+                          />
                         )}
                         {canDelete && (
-                          <DeleteControl
-                            onConfirm={() => {
-                              close();
-                              remove(m.id);
-                            }}
+                          <MenuItem
+                            label={t(
+                              deleteStep.armed === m.id
+                                ? "common.confirmQuestion"
+                                : "common.delete",
+                            )}
+                            danger
+                            attrs={{ "data-members-chat-action": "delete" }}
+                            confirmProps={deleteStep.bind(m.id)}
+                            onClick={() =>
+                              deleteStep.confirm(m.id, () => {
+                                close();
+                                remove(m.id);
+                              })
+                            }
                           />
                         )}
                       </>
@@ -1221,17 +1170,7 @@ export function MembersChatPanel({
             <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
               <button
                 onClick={() => fileInputRef.current?.click()}
-                style={{
-                  background: "none",
-                  border: "none",
-                  padding: 0,
-                  color: "var(--text-muted)",
-                  cursor: "pointer",
-                  lineHeight: "20px",
-                  fontSize: 16,
-                  flexShrink: 0,
-                  opacity: 0.7,
-                }}
+                style={composerToolBtn}
                 title={t("logView.attachFiles")}
               >
                 <svg
@@ -1250,6 +1189,9 @@ export function MembersChatPanel({
               <div style={{ flex: 1, minWidth: 0, position: "relative" }}>
                 <textarea
                   ref={textareaRef}
+                  // As in an agent chat: opening a chat puts the caret in its
+                  // box, except where focus opens the on-screen keyboard.
+                  autoFocus={!touchPrimary}
                   value={input}
                   onChange={(e) => {
                     setInput(e.target.value);
@@ -1337,6 +1279,67 @@ export function MembersChatPanel({
     </div>
   );
 }
+
+// The list's place while the first page loads: message-shaped rows,
+// dimmed, filling the list (UI rule: a view keeps its layout while it loads).
+function HeldMessages() {
+  const bar = (width: string, height: number) => (
+    <div
+      style={{
+        width,
+        height,
+        borderRadius: 4,
+        background: "var(--border)",
+      }}
+    />
+  );
+  return (
+    <div
+      aria-busy="true"
+      style={{ height: "100%", overflow: "hidden", opacity: 0.6 }}
+    >
+      {HELD_ROW_WIDTHS.map((width, i) => (
+        <div
+          key={i}
+          style={{ display: "flex", gap: 8, padding: "8px 0", minHeight: 42 }}
+        >
+          <div
+            style={{
+              width: 20,
+              height: 20,
+              flexShrink: 0,
+              borderRadius: "50%",
+              background: "var(--border)",
+            }}
+          />
+          <div
+            style={{
+              flex: 1,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              paddingTop: 3,
+            }}
+          >
+            {bar("120px", 10)}
+            {bar(width, 12)}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const HELD_ROW_WIDTHS = [
+  "55%",
+  "70%",
+  "40%",
+  "65%",
+  "50%",
+  "75%",
+  "45%",
+  "60%",
+];
 
 const EMPTY_CHAT: MembersChatState = {
   messages: [],

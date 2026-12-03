@@ -14,6 +14,14 @@ On the short address, the office's Chat button and its other controls sit over t
 
 When a change to an app is ready for the member to see, call `POST /api/apps/:name/reload`: each open short-address page reloads the app once it serves, on the page the member is on. After a change to the server code, restart the app instead; a start or restart also reloads. Do not ask the member to reload. A tab that opened the direct `url` does not reload.
 
+When your system prompt says that you run in your own process namespace, every process you start stops with your session or schedule run, also one started with `setsid`, `nohup` or `systemd-run --scope`. Start work that must outlive it as a transient service, where `systemctl --user` works:
+
+```sh
+systemd-run --user --unit=<name> --same-dir --collect -E PATH <command>
+```
+
+The service does not get your folder, `PATH` or other variables: `--same-dir` keeps the folder, `-E PATH` copies `PATH`, and `-E <VAR>` copies each other variable the command needs. `--collect` frees the name after a failure, so the next run can use it again. Check it with `systemctl --user is-active <name>`, not `pgrep -f`, which also finds its own shell. Read its output with `journalctl --user -u <name>`. A service that must run all the time is an app: it restarts when it exits.
+
 Before you write app code that messages agents, pages, opens asks, or acts for the member behind a request, fetch the `apps-server` page.
 
 Safe example: `GET /api/apps`.
@@ -37,4 +45,4 @@ Safe example: `GET /api/apps`.
 | `PUT /api/apps/:name/thumbnail`  | Raw PNG, JPEG or WebP bytes, or JSON `{path}`; max 2 MB | `AppWire`                        |
 | `GET /api/apps/:name/thumbnail`  | None                                                    | Image bytes                      |
 
-An agent can create and manage apps for its manager; visibility also follows creator-room access. Invalid names, commands, cwd, targets, creators, or line counts return 400/422; invisible apps return 404; ownership failures return 403; lifecycle conflicts, including archive of an app that may be running, return 409; a thumbnail over 2 MB returns 413 (400 by path, as does a path to no readable file) and other bytes 415; supervisor failures return 500/502. A host that cannot run apps (no Linux systemd) answers every route that would change or run an app with 501 `apps_not_supported`; tell the member.
+An agent can create and manage apps for its manager; visibility also follows creator-room access. Invalid names, commands, cwd, targets, creators, or line counts return 400/422; invisible apps return 404; ownership failures return 403; lifecycle conflicts, including archive of an app that may be running, return 409; a thumbnail over 2 MB returns 413 (400 by path, as does a path to no readable file) and other bytes 415; supervisor failures return 500/502. A host that cannot run apps (no Linux systemd) answers every route that would change or run an app with 501 `apps_not_supported`; tell the member. The apps of a member with their own OS user run as that user: while it is not ready, their routes return 409 `member_os_user` (try again later), and where it has no service manager (in a container) 501 `apps_not_supported`. When an owner turns that OS user on or off, the member's apps move with it: an app that ran starts again, and a stopped one stays stopped.

@@ -2,30 +2,27 @@ import { describe, it, expect } from "bun:test";
 import { existsSync, readFileSync, rmSync, statSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../../config.ts";
-import { getAgentHost } from "../../agent-host.ts";
+import { officeAgentHost } from "../../agent-host.ts";
 import {
   ISOMUX_CODEX_HOME,
+  codexWrapperCommandForShell,
   ensureCodexWrapperScript,
-  getCodexLoginCommands,
   withIsomuxCodexHome,
 } from "./native-bin.ts";
 
 // Regression net for the config-root codex split: once the backend's default
 // CODEX_HOME moved to STATE_ROOT, the generated wrapper's command path and its
 // embedded CODEX_HOME default must follow the active root too, or login writes
-// auth to the wrong place / cards point at an absent wrapper. The test preload
+// auth to the wrong place / the sign-out card points at an absent wrapper. The test preload
 // makes STATE_ROOT an override root; the default root keeps the friendly
 // ~/.isomux/bin/codex command (server/split/roots.test.ts).
 describe("codex wrapper follows the active state root", () => {
-  it("targets the override root under ISOMUX_HOME (cards + wrapper CODEX_HOME)", () => {
-    const commands = getCodexLoginCommands();
+  it("targets the override root under ISOMUX_HOME (command + wrapper CODEX_HOME)", () => {
+    ensureCodexWrapperScript();
     const wantBin = join(STATE_ROOT, "bin", "codex");
-    // Login cards point at the wrapper actually written, under the override
-    // root - not a stale/absent ~/.isomux/bin/codex.
-    expect(commands).toHaveLength(1);
-    expect(commands[0]).toContain(wantBin);
-    expect(commands[0]).toContain("login");
-    expect(commands[0]).toContain("--device-auth");
+    // The shell command points at the wrapper actually written, under the
+    // override root - not a stale/absent ~/.isomux/bin/codex.
+    expect(codexWrapperCommandForShell().replaceAll("'", "")).toBe(wantBin);
 
     // The generated wrapper's CODEX_HOME default is the override codex-home,
     // not $HOME/.isomux/codex-home, and an explicit CODEX_HOME still wins.
@@ -58,7 +55,7 @@ describe("ensure helpers re-create what was deleted after the first ensure", () 
   it("creates the default CODEX_HOME again when the dir is gone", () => {
     // Only a local host creates the dir in process (client.ts start()
     // does it on the runner host).
-    expect(getAgentHost().kind).toBe("local");
+    expect(officeAgentHost().kind).toBe("local");
     // An explicit empty env, so a CODEX_HOME in the host env cannot skip
     // the default branch.
     expect(withIsomuxCodexHome({}).CODEX_HOME).toBe(ISOMUX_CODEX_HOME);

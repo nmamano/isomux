@@ -1,4 +1,4 @@
-import { afterAll, test, expect } from "bun:test";
+import { afterAll, afterEach, test, expect } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom";
 setUpDomTestFile();
 const { render, fireEvent, act } = await import("@testing-library/react");
@@ -6,6 +6,8 @@ const { BrowserPane } = await import("./BrowserPane");
 const { setApiShim } = await import("../api");
 const { onLanguage } = await import("../test-support/language-fixture");
 const { translatorFor } = await import("../../shared/i18n/translate");
+const { dataChips, expectValueAsData, textOutsideData } =
+  await import("../test-support/data-values.ts");
 afterAll(() => setApiShim(null));
 
 test("Chrome pairing adds named browsers; each one unpairs through its own self route", async () => {
@@ -175,12 +177,14 @@ test("the extensions step copies the Chrome address it names", async () => {
     await act(async () => {});
     const button = view.getByTestId("browser-extensions-copy");
     const step = button.closest("li")!;
-    const address = step.querySelector("code")!.textContent;
-    expect(address.startsWith("chrome://")).toBe(true);
     const before = button.textContent;
     await act(async () => fireEvent.click(button));
-    expect(copied).toEqual([address]);
+    expect(copied).toHaveLength(1);
+    const [address] = copied;
+    expect(address.startsWith("chrome://")).toBe(true);
     expect(button.textContent).not.toBe(before);
+    // The step names the address it copies, as a value (task 419dcb70).
+    expectValueAsData(step, address);
     view.unmount();
   } finally {
     if (original) Object.defineProperty(navigator, "clipboard", original);
@@ -251,6 +255,46 @@ test("an out-of-date browser gets an update notice with the download; up-to-date
   current.unmount();
 });
 
+// Task 419dcb70: each out-of-date browser's name is a value of its own in
+// the notice; the list between them stays words.
+test("the update notice shows each out-of-date browser's name as a value", async () => {
+  const browser = (id: string, name: string, store: boolean) => ({
+    id,
+    name,
+    pairedAt: 0,
+    online: true,
+    package: null,
+    outdated: true,
+    reloadable: false,
+    agentTabs: null,
+    store,
+  });
+  setApiShim(async () => ({
+    paired: true,
+    online: true,
+    member: { id: "self", name: "Fixture member" },
+    version: "0.4.5",
+    browsers: [
+      browser("desk", "Desk", false),
+      browser("home", "Home", true),
+      browser("lab", "Lab PC", false),
+      browser("kiosk", "Kiosk", true),
+    ],
+  }));
+  const view = render(<BrowserPane />);
+  await act(async () => {});
+  const notice = view.getByTestId("browser-update");
+  for (const names of [
+    ["Desk", "Lab PC"],
+    ["Home", "Kiosk"],
+  ]) {
+    const line = expectValueAsData(notice, names[0]);
+    expect(dataChips(line)).toEqual(names);
+    expect(textOutsideData(line)).toContain(",");
+  }
+  view.unmount();
+});
+
 // Task f8d05b49: on the iPhone Home Screen office a download link opened the
 // iOS file preview, which has no way back. Both extension downloads (the
 // update notice and the setup step) stay in the office there: they fetch the
@@ -299,8 +343,8 @@ test("on the iPhone Home Screen office, each extension download opens the share 
     // Precondition: the update notice and the setup step both rendered.
     expect(links).toHaveLength(2);
     expect(
-      links.map((l) => !!l.closest('[data-testid="browser-update"]')),
-    ).toEqual([true, false]);
+      links.filter((l) => l.closest('[data-testid="browser-update"]')).length,
+    ).toBe(1);
     for (const link of links) {
       fireEvent.click(link);
       await act(async () => {
@@ -524,4 +568,184 @@ test("with a store listing the setup links it before the ZIP download; without o
     }
     view.unmount();
   }
+});
+
+// The loading rule (AGENTS.md "UI rules", task 0198446d): the page keeps its
+// layout while GET /api/me/browser is pending. The hints, the setup card and
+// the connection card draw at once; the status list holds one row where the
+// answer goes, and Generate code is drawn but disabled until the status
+// arrives.
+type LoadStatus =
+  import("../../shared/browser-extension-protocol").MemberBrowserStatus;
+const noBrowsers: LoadStatus = {
+  paired: false,
+  online: false,
+  member: { id: "self", name: "Fixture member" },
+  version: "0.9.0",
+  browsers: [],
+};
+const oneBrowser: LoadStatus = {
+  ...noBrowsers,
+  paired: true,
+  online: true,
+  browsers: [
+    {
+      id: "desk",
+      name: "Desk",
+      pairedAt: 0,
+      online: true,
+      outdated: false,
+      reloadable: false,
+      agentTabs: null,
+    },
+  ],
+};
+let unmountLoad: (() => void) | undefined;
+afterEach(() => {
+  unmountLoad?.();
+  unmountLoad = undefined;
+});
+
+function loadShape(view: ReturnType<typeof render>) {
+  const list = view.queryByTestId("browser-state");
+  const pair = view.queryByTestId("browser-pair") as HTMLButtonElement | null;
+  return {
+    headings: view.container.querySelectorAll("h4").length,
+    paragraphs: view.container.querySelectorAll("p:not([role=alert])").length,
+    steps: view.container.querySelectorAll("ol > li").length,
+    download: view.container.querySelectorAll(
+      'a[href="/api/me/browser/extension.zip"]',
+    ).length,
+    office: view.queryAllByTestId("browser-office").length,
+    name: view.queryAllByTestId("browser-name").length,
+    rows: list ? list.children.length : -1,
+    pair: pair ? (pair.disabled ? "disabled" : "enabled") : "absent",
+  };
+}
+
+function pendingStatus() {
+  let release!: (status: LoadStatus) => void;
+  const pending = new Promise<LoadStatus>((resolve) => (release = resolve));
+  let gets = 0;
+  setApiShim(async (method) => {
+    if (method !== "GET") throw new Error(`unexpected ${method}`);
+    gets++;
+    return pending;
+  });
+  return { release: (s: LoadStatus) => release(s), gets: () => gets };
+}
+
+test("the page draws its cards while the status loads and keeps them when it arrives", async () => {
+  const status = pendingStatus();
+  const view = render(<BrowserPane />);
+  unmountLoad = view.unmount;
+  await act(async () => {});
+  // Enabling condition: the status request was sent and is still pending.
+  expect(status.gets()).toBe(1);
+  const loading = loadShape(view);
+  expect(loading).toEqual({
+    // The setup card and the connection card.
+    headings: 2,
+    paragraphs: loading.paragraphs,
+    steps: loading.steps,
+    download: 1,
+    office: 1,
+    name: 1,
+    rows: 1,
+    pair: "disabled",
+  });
+  expect(loading.steps).toBeGreaterThan(0);
+  expect(view.queryAllByTestId("browser-row")).toHaveLength(0);
+
+  await act(async () => status.release(noBrowsers));
+  // Enabling condition: the answer was drawn (Generate code turned on).
+  expect(loadShape(view)).toEqual({ ...loading, pair: "enabled" });
+});
+
+test("a failed status read keeps the cards, the one row and a disabled Generate code", async () => {
+  setApiShim(async () => {
+    throw new Error("fixture failure");
+  });
+  const view = render(<BrowserPane />);
+  unmountLoad = view.unmount;
+  await act(async () => {});
+  expect(view.queryAllByRole("alert")).toHaveLength(1);
+  const failed = loadShape(view);
+  expect(failed).toEqual({
+    headings: 2,
+    paragraphs: failed.paragraphs,
+    steps: failed.steps,
+    download: 1,
+    office: 1,
+    name: 1,
+    rows: 1,
+    pair: "disabled",
+  });
+  expect(failed.steps).toBeGreaterThan(0);
+});
+
+test("the loading row is as tall as the row that replaces it, with or without a browser", async () => {
+  for (const answer of [noBrowsers, oneBrowser]) {
+    const status = pendingStatus();
+    const view = render(<BrowserPane />);
+    await act(async () => {});
+    const list = view.getByTestId("browser-state");
+    expect(list.children).toHaveLength(1);
+    // happy-dom has no layout: compare the declared row height.
+    const loadingMin = (list.children[0] as HTMLElement).style.minHeight;
+    expect(loadingMin).not.toBe("");
+
+    await act(async () => status.release(answer));
+    expect(list.children).toHaveLength(1);
+    const row = list.children[0] as HTMLElement;
+    // Enabling condition: the row is the answer, not the loading row.
+    expect([
+      row.dataset.testid ?? "text",
+      row.querySelectorAll('[data-testid="browser-revoke"]').length,
+    ]).toEqual(answer.browsers.length ? ["browser-row", 1] : ["text", 0]);
+    expect(row.style.minHeight).toBe(loadingMin);
+    view.unmount();
+  }
+});
+
+// Task a17d674e (Nil at sign-off): the out-of-date notice sits in the
+// connection card, directly under the browser list, so nothing above it
+// moves when the status arrives.
+test("an out-of-date browser's notice draws under the browser list; nothing before the list changes", async () => {
+  const outdated: LoadStatus = {
+    ...oneBrowser,
+    browsers: [{ ...oneBrowser.browsers[0]!, outdated: true }],
+  };
+  const status = pendingStatus();
+  const view = render(<BrowserPane />);
+  unmountLoad = view.unmount;
+  await act(async () => {});
+  // Every element that ends before the browser list, as a layout key (the
+  // owner name may change from the signed-in member to the answer's).
+  const before = () => {
+    const list = view.getByTestId("browser-state");
+    return [...view.container.querySelectorAll("*")]
+      .filter(
+        (el) =>
+          !el.contains(list) &&
+          !!(
+            el.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING
+          ),
+      )
+      .map(
+        (el) =>
+          `${el.tagName}|${el.getAttribute("data-testid") ?? ""}|${el.children.length}`,
+      );
+  };
+  const loading = before();
+  // Enabling condition: the setup card is drawn above the list.
+  expect(loading.filter((k) => k.startsWith("OL|")).length).toBe(1);
+
+  await act(async () => status.release(outdated));
+  const notices = view.queryAllByTestId("browser-update");
+  expect(notices.length).toBe(1);
+  expect(before()).toEqual(loading);
+  expect(
+    notices[0]!.previousElementSibling?.getAttribute("data-testid") ?? "none",
+  ).toBe("browser-state");
 });

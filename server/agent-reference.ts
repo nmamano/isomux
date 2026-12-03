@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { compactReferenceTables } from "./agent-reference-size.ts";
 import type { Identity } from "./identity/index.ts";
 
 export const AGENT_REFERENCE_TOPICS = {
@@ -9,6 +10,7 @@ export const AGENT_REFERENCE_TOPICS = {
   audit: "Office audit log",
   "chat-affordances": "Files, diffs, editor, terminal, and page preview",
   browser: "Desktop browser control",
+  computer: "Apps on the member's own computer",
   apps: "Agent-built apps",
   webhooks: "Webhooks from outside services",
   usage: "Context and subscription readings",
@@ -23,7 +25,8 @@ export const AGENT_REFERENCE_TOPICS = {
   "agent-management": "Privileged agent setup and conversation driving",
   rooms: "Privileged room management",
   "cronjob-management": "Schedule management",
-  "members-chat": "Privileged members-chat use",
+  "room-chat": "Your room's group chat",
+  "member-chats": "Privileged 1:1 chats between members",
   members: "Member creation, names and special instructions",
   "office-settings": "Office prompt, name and member usage cap",
   pager: "Pages to your manager",
@@ -43,15 +46,28 @@ export const AGENT_REFERENCE_TOPICS = {
     "Only a member can make a change you need, such as an agent's access level",
   "ask-commands": "The member runs your ask's command from the card",
   "messaging-apps":
-    "Replies to the member's contacts in messaging apps, or you set up Discord for your manager",
+    "Replies to the member's contacts in messaging apps, or reading a WhatsApp chat routed to you",
   rescue:
     "The office may be under attack, or a member needs its content out: export or lock it",
   "browser-reads":
     "You read or act in a child frame, read one element of a long page, or a snapshot leaves out text you expect",
   "ask-replies":
-    "A member dismisses your ask, asks a question about it, or asks you to simplify it",
+    "A member dismisses or postpones your ask, asks a question about it, or asks you to rewrite it",
   "ask-steps":
     "A member must sign in to Claude, Codex or an MCP server, pair Chrome, or set the room's GitHub issue link",
+  "route-asks":
+    "Only a member can route one of their WhatsApp chats or Discord places to an agent",
+  "sign-in-asks":
+    "Only a member can make, extend or take back a member's sign-in link, or sign a member out",
+  "secret-exchange":
+    "You use or ask for a secret that the proxy trades for a token (`exchange`)",
+  "discord-setup":
+    "You set up a Discord bot for your manager, or route its places to agents",
+  "ask-links":
+    "Your ask's button opens an office page or a page outside the office",
+  "os-user-asks": "You need a member's own OS user turned on or off",
+  "browser-files":
+    "You upload a server file into a page, or save a file from a tab on the server",
 } as const;
 
 export type AgentReferenceTopic = keyof typeof AGENT_REFERENCE_TOPICS;
@@ -74,6 +90,13 @@ export const AGENT_REFERENCE_SUBPAGES: Readonly<
   "browser-reads": "browser",
   "ask-replies": "asks",
   "ask-steps": "asks",
+  "route-asks": "asks",
+  "sign-in-asks": "asks",
+  "secret-exchange": "connections",
+  "discord-setup": "messaging",
+  "ask-links": "asks",
+  "os-user-asks": "asks",
+  "browser-files": "browser",
 };
 
 // Pages only a privileged agent sees.
@@ -82,7 +105,7 @@ export const PRIVILEGED_REFERENCE_TOPICS: ReadonlySet<AgentReferenceTopic> =
     "audit",
     "agent-management",
     "rooms",
-    "members-chat",
+    "member-chats",
     "members",
     "office-settings",
   ]);
@@ -97,6 +120,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "agents.discovery": "discovery",
   "agents.avatar": "discovery",
   "agents.spawn": "spawning",
+  "backends.listModels": "spawning",
   "agents.kill": "spawning",
   "agents.revive": "agent-management",
   "agents.abort": "messaging",
@@ -117,6 +141,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "agents.sendNow": "agent-management",
   "agents.newConversation": "conversation-lifecycle",
   "agents.handoff": "conversation-lifecycle",
+  "agents.runCommand": "conversation-lifecycle",
   "agents.resume": "agent-management",
   "agents.listSessions": "conversation-history",
   "agents.terminal": "conversation-history",
@@ -126,27 +151,28 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "agents.terminalCommand": "chat-affordances",
   "agents.previewUrl": "chat-affordances",
   "agents.browser": "browser",
+  "agents.computer": "computer",
   "agents.contextUsage": "usage",
   "agents.subscriptionUsage": "usage",
   "agents.logs": "conversation-history",
-  "membersChat.page": "members-chat",
-  "membersChat.post": "members-chat",
-  "membersChat.pin": "members-chat",
-  "membersChat.thumbsUp": "members-chat",
-  "membersChat.edit": "members-chat",
-  "membersChat.delete": "members-chat",
-  "membersChat.markRead": "members-chat",
-  "membersChat.upload": "members-chat",
-  "membersChat.getFile": "members-chat",
-  "memberDms.list": "members-chat",
-  "memberDms.page": "members-chat",
-  "memberDms.post": "members-chat",
-  "memberDms.thumbsUp": "members-chat",
-  "memberDms.edit": "members-chat",
-  "memberDms.delete": "members-chat",
-  "memberDms.markRead": "members-chat",
-  "memberDms.upload": "members-chat",
-  "memberDms.getFile": "members-chat",
+  "roomChat.page": "room-chat",
+  "roomChat.post": "room-chat",
+  "roomChat.pin": "room-chat",
+  "roomChat.thumbsUp": "room-chat",
+  "roomChat.edit": "room-chat",
+  "roomChat.delete": "room-chat",
+  "roomChat.markRead": "room-chat",
+  "roomChat.upload": "room-chat",
+  "roomChat.getFile": "room-chat",
+  "memberDms.list": "member-chats",
+  "memberDms.page": "member-chats",
+  "memberDms.post": "member-chats",
+  "memberDms.thumbsUp": "member-chats",
+  "memberDms.edit": "member-chats",
+  "memberDms.delete": "member-chats",
+  "memberDms.markRead": "member-chats",
+  "memberDms.upload": "member-chats",
+  "memberDms.getFile": "member-chats",
   "rooms.create": "rooms",
   "floors.list": "rooms",
   "floors.add": "rooms",
@@ -157,10 +183,15 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "rooms.readInstructions": "rooms",
   "rooms.setInstructions": "rooms",
   "users.create": "members",
+  "users.read": "discovery",
+  "users.osUser.get": "members",
   "users.readInstructions": "discovery",
   "users.setInstructions": "members",
+  "users.readPinned": "members",
+  "users.setPinned": "members",
   "users.update": "members",
-  "sessions.listForMember": "action-asks",
+  "sessions.listForMember": "sign-in-asks",
+  "invites.listForMember": "sign-in-asks",
   "office.getSettings": "office-settings",
   "office.getMemberUsageStatus": "office-settings",
   "office.setSettings": "office-settings",
@@ -171,8 +202,16 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "office.enterprise.setSecret": "office-settings",
   "office.enterprise.check": "office-settings",
   "office.lockdown": "rescue",
+  "office.restart": "rescue",
   "office.startExport": "rescue",
   "office.exportStatus": "rescue",
+  "office.getMove": "rescue",
+  "office.cancelMove": "rescue",
+  "office.getMoveIn": "rescue",
+  "office.rerunMoveInPreflight": "rescue",
+  "office.copyMoveInLive": "rescue",
+  "office.retryMoveIn": "rescue",
+  "office.cancelMoveIn": "rescue",
   "apiTokenInbox.send": "messaging",
   "audit.list": "audit",
   "terminalRecordings.list": "audit",
@@ -200,13 +239,15 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "agents.sudoRequest": "sudo-requests",
   "asks.get": "asks-history",
   "messaging.reply": "messaging-apps",
-  "discord.list": "messaging-apps",
-  "discord.disconnect": "messaging-apps",
-  "discord.guilds": "messaging-apps",
-  "discordRoutes.list": "messaging-apps",
-  "discordRoutes.create": "messaging-apps",
-  "discordRoutes.update": "messaging-apps",
-  "discordRoutes.delete": "messaging-apps",
+  "messaging.read": "messaging-apps",
+  "messaging.routes": "messaging-apps",
+  "discord.list": "discord-setup",
+  "discord.disconnect": "discord-setup",
+  "discord.guilds": "discord-setup",
+  "discordRoutes.list": "discord-setup",
+  "discordRoutes.create": "discord-setup",
+  "discordRoutes.update": "discord-setup",
+  "discordRoutes.delete": "discord-setup",
   "pager.raise": "pager",
   "pager.list": "pager",
   "pager.get": "pager",
@@ -288,6 +329,7 @@ export const AGENT_ROUTE_REFERENCE_TOPICS: Readonly<
   "officeMcpServers.test": "connections-settings",
   "memberVoice.get": "connections-settings",
   "memberVoice.update": "connections-settings",
+  "memberChat.update": "connections-settings",
   "memberRecordingWords.get": "discovery",
   "pagerSettings.get": "connections-settings",
   "pagerSettings.update": "connections-settings",
@@ -298,6 +340,22 @@ export const AGENT_ROUTE_REFERENCE_EXEMPTIONS: Readonly<
   Record<string, string>
 > = {
   "agentReference.list": "Reference bootstrap route.",
+  ...Object.fromEntries(
+    [
+      "page",
+      "post",
+      "pin",
+      "thumbsUp",
+      "edit",
+      "delete",
+      "markRead",
+      "upload",
+      "getFile",
+    ].map((op) => [
+      `membersChat.${op}`,
+      "Old alias of the lobby's room chat; the room-chat page teaches the room routes.",
+    ]),
+  ),
   "agentReference.get": "Reference bootstrap route.",
   "agents.readSystemPrompt": "Human UI inspection route.",
   "agents.previewSystemPrompt": "Human UI preview route.",
@@ -315,7 +373,6 @@ export const AGENT_ROUTE_REFERENCE_EXEMPTIONS: Readonly<
   "sessions.logout": "Cookie-session route; agent authorization is not useful.",
   "validate.cwd": "Human form validation route.",
   "validate.env": "Human form validation route.",
-  "backends.listModels": "Human agent-settings route.",
   "skills.usageCounts": "Human skills-settings route.",
   "system.backupStatus": "Human settings status route.",
   "system.version": "Human UI bootstrap route.",
@@ -327,30 +384,6 @@ export const AGENT_ROUTE_REFERENCE_EXEMPTIONS: Readonly<
   "voice.transcribe": "Human composer mic transport route.",
   "voice.speak": "Human read-aloud transport route.",
 } as const;
-
-// Prettier pads route tables to align their columns; an agent pays for that
-// padding in tokens. The served form drops it and keeps every cell's text.
-// A cell ends at an unescaped "|"; a separator row holds only "|", "-", ":"
-// and spaces. Lines in a ``` fence stay as they are.
-export function compactReferenceTables(markdown: string): string {
-  let fenced = false;
-  return markdown
-    .split("\n")
-    .map((line) => {
-      if (line.startsWith("```")) fenced = !fenced;
-      if (fenced || !line.startsWith("|")) return line;
-      const separator = /^[|:\- ]*$/.test(line) && line.includes("-");
-      const cells = line.split(/(?<!\\)\|/);
-      return cells
-        .map((cell, i) => {
-          if (i === 0 || i === cells.length - 1) return cell;
-          const trimmed = cell.replace(/ {2,}$/, " ");
-          return separator ? trimmed.replace(/-+/g, "---") : trimmed;
-        })
-        .join("|");
-    })
-    .join("\n");
-}
 
 const topicNames = Object.keys(AGENT_REFERENCE_TOPICS) as AgentReferenceTopic[];
 // The pages live under server/ so every package that ships the server ships

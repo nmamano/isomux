@@ -50,6 +50,9 @@ export interface SessionRun {
   // reset time): the run ends failed with this line, whatever the turn
   // status says.
   usageLimitReason?: LogText;
+  // The reset time of that usage limit: the job's next scheduled fire waits
+  // for it.
+  usageLimitResetsAt?: number;
 }
 
 // A send to a job's agent target that holds its run while it is in flight.
@@ -59,7 +62,28 @@ export interface DeliveryRun {
   runId: string;
 }
 
-export type RunOwner = SessionRun | DeliveryRun;
+// A command job's run (cron-agent-fire.ts) from the start of its command to
+// the end of its send. Like a session turn, a scheduled one makes the job's
+// next slot a skip.
+export interface CommandRun {
+  kind: "command";
+  jobId: string;
+  runId: string;
+  trigger: CronjobRun["trigger"];
+}
+
+// A session job's run of an isolated member from its record to its session
+// start: the checks through the member's host run meanwhile
+// (cronjob-manager.ts, startMemberRun). Like a session turn, a scheduled one
+// makes the job's next slot a skip, and a send or an edit into it is busy.
+export interface PreparingRun {
+  kind: "preparing";
+  jobId: string;
+  runId: string;
+  trigger: CronjobRun["trigger"];
+}
+
+export type RunOwner = SessionRun | DeliveryRun | CommandRun | PreparingRun;
 
 type RunSlot = { kind: "starting" } | { kind: "running"; owner: RunOwner };
 
@@ -90,6 +114,25 @@ export function createRunSlots() {
       return [...slots.keys()]
         .map(sessionOwner)
         .filter((a): a is SessionRun => a !== null);
+    },
+    // The runs that wait for their session start (PreparingRun).
+    preparingOwners(): PreparingRun[] {
+      const found: PreparingRun[] = [];
+      for (const slot of slots.values())
+        if (slot.kind === "running" && slot.owner.kind === "preparing")
+          found.push(slot.owner);
+      return found;
+    },
+    // Whether a scheduled session turn or command of job `jobId` still runs,
+    // or a scheduled run of it prepares its start. A send to an agent never
+    // counts.
+    scheduledInFlight(jobId: string): boolean {
+      for (const slot of slots.values()) {
+        if (slot.kind !== "running" || slot.owner.kind === "delivery") continue;
+        if (slot.owner.jobId === jobId && slot.owner.trigger === "scheduled")
+          return true;
+      }
+      return false;
     },
     // A follow-up or an edit may start only on a run with no slot.
     busy: (runId: string): boolean => slots.has(runId),

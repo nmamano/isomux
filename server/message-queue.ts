@@ -14,6 +14,7 @@ import { fitsInside } from "../shared/pack-fit.ts";
 import { errMessage } from "../shared/errors.ts";
 import { msg, type LogText } from "../shared/i18n/log-message.ts";
 import {
+  defuseFileMentions,
   defuseSenderLabels,
   formatAgentSenderPrefix,
   formatAppSenderPrefix,
@@ -308,11 +309,22 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // authority, and keeps the bytes the immediate path sends; the receiver's
     // own handoff brief or scheduled note is its own text. A replies-only API
     // token does not have member authority.
+    //
+    // Only a body a member typed keeps its file mentions (defuseFileMentions);
+    // the prefix may quote names and ask text, which no member typed here.
     const body = m.sdkText ?? m.text;
+    const memberTyped =
+      m.sender.kind === "user" &&
+      !isRepliesOnlyDevice(m.sender.device) &&
+      !m.notice;
     const own =
       (m.sender.kind === "user" && !isRepliesOnlyDevice(m.sender.device)) ||
       (m.sender.kind === "agent" && m.sender.agentId === receiverAgentId);
-    return `${queuedItemPrefix(m, receiverAgentId)}${own ? body : defuseSenderLabels(body)}`;
+    const labelSafe = own ? body : defuseSenderLabels(body);
+    return (
+      defuseFileMentions(queuedItemPrefix(m, receiverAgentId)) +
+      (memberTyped ? labelSafe : defuseFileMentions(labelSafe))
+    );
   }
 
   // Delivered items become chat entries. Shared by the flush (after the backend
@@ -1003,8 +1015,11 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       console.log(
         `[resume] agent ${agentId}: its conversation is gone; the continue is not sent to a fresh session`,
       );
-      if (managed.messageQueue.length > 0)
+      if (managed.messageQueue.length > 0) {
+        // A new message starts a new failure streak.
+        managed.failedTurnRecoveryUsed = false;
         claimAutoResume(agentId, managed, null);
+      }
       return { ok: true, queued: false };
     }
 
@@ -1083,6 +1098,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // `error` until replaceSession completes, so a second send in the same
     // tick only joins the queue.
     if (state === "error") {
+      // A new message starts a new failure streak.
+      managed.failedTurnRecoveryUsed = false;
       claimAutoResume(agentId, managed, autoResumeSessionId);
       return {
         ok: true,
@@ -1133,9 +1150,10 @@ export function createMessageQueue(deps: MessageQueueDeps) {
           queued: true,
           messageId: id,
           steered: false,
-          steerDeclined: managed.autoHandoffPhase.manual
-            ? "handoff"
-            : "auto_handoff",
+          steerDeclined:
+            managed.autoHandoffPhase.kind === "manual"
+              ? "handoff"
+              : "auto_handoff",
         };
       }
       // Nothing is interrupted, so the rate limit (which protects the
@@ -1175,6 +1193,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
 
   return {
     queuedItemText,
+    senderMeta,
     logDeliveredItems,
     drainQueueItems,
     liveClaimed,

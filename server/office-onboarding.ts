@@ -42,8 +42,20 @@ import {
   codexModelDiscoveryTimeoutMs,
   discoverWelcomeOpenCodeModels,
   listCodexModelsSeam,
+  listOpenCodeModelsSeam,
+  OPENCODE_MODEL_DISCOVERY_TIMEOUT_MS,
   openCodeRunsOnHost,
 } from "./office-managers.ts";
+
+const CLAUDE_WELCOME_AGENT_NAME = "Claude Welcome Agent";
+const CODEX_WELCOME_AGENT_NAME = "Codex Welcome Agent";
+/** The welcome agents a fresh office seeds for its first owner, in their
+ *  first front room (the move-in's freshness check reads them). */
+export const WELCOME_AGENT_NAMES: readonly string[] = [
+  CLAUDE_WELCOME_AGENT_NAME,
+  CODEX_WELCOME_AGENT_NAME,
+  FREE_WELCOME_AGENT_NAME,
+];
 
 // The seed's discovery timeout, then the background retry after a seed used
 // the fallback (see repickFallbackSeeds).
@@ -129,6 +141,46 @@ export function createOfficeOnboarding(deps: OfficeOnboardingDeps) {
       clearTimeout(timer);
     }
     return CODEX_MODELS[0].value;
+  }
+
+  // The OpenCode models an agent with no model set can use, in its folder
+  // (agentManager.setOpenCodeModelLister, task eecaaedc). Rejects when
+  // discovery fails or times out; the timeout aborts it.
+  async function listOpenCodeModelsForAgent(
+    agent: Readonly<AgentInfo>,
+  ): Promise<BackendModelWire[]> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(
+          new Error(
+            `timed out after ${OPENCODE_MODEL_DISCOVERY_TIMEOUT_MS} ms`,
+          ),
+        );
+      }, OPENCODE_MODEL_DISCOVERY_TIMEOUT_MS);
+    });
+    const input = {
+      userId: agent.userId,
+      cwd: agent.cwd,
+      signal: controller.signal,
+    };
+    const discovery = listOpenCodeModelsSeam
+      ? listOpenCodeModelsSeam(input)
+      : listBackendModels({
+          ...input,
+          agentType: "opencode",
+          includeHidden: false,
+        }).then((r) => {
+          if (!r.ok) throw new Error(r.error);
+          return r.models;
+        });
+    try {
+      return await Promise.race([discovery, timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // Where the seed puts a welcome agent: the discovered model, or
@@ -496,8 +548,8 @@ export function createOfficeOnboarding(deps: OfficeOnboardingDeps) {
     name: string;
     family: string;
   }> = [
-    { agentType: "claude", name: "Claude Welcome Agent", family: "Claude" },
-    { agentType: "codex", name: "Codex Welcome Agent", family: "Codex" },
+    { agentType: "claude", name: CLAUDE_WELCOME_AGENT_NAME, family: "Claude" },
+    { agentType: "codex", name: CODEX_WELCOME_AGENT_NAME, family: "Codex" },
     {
       agentType: "opencode",
       name: FREE_WELCOME_AGENT_NAME,
@@ -672,6 +724,7 @@ export function createOfficeOnboarding(deps: OfficeOnboardingDeps) {
 
   return {
     resolveCodexDefaultModel,
+    listOpenCodeModelsForAgent,
     replaceRefusedFreeModel,
     stopFallbackRepick,
     backfillOfficeFreeModelMarks,

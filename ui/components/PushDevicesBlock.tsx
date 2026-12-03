@@ -22,7 +22,6 @@ import {
   armedConfirmLook,
   cardActionBtn,
   dialogHint,
-  disabledLook,
 } from "./dialog-styles.ts";
 import { cardStyle } from "./access-shared.tsx";
 import { getDevice } from "../device-settings.ts";
@@ -208,7 +207,7 @@ export function PushThisDevice({
           void turnOn();
         }}
         disabled={busy}
-        style={{ ...cardActionBtn, ...(busy ? disabledLook : null) }}
+        style={cardActionBtn}
       >
         {t("settings.room.pushTurnOn")}
       </button>
@@ -258,7 +257,7 @@ export function PushDevicesBlock({ username }: { username: string }) {
   return (
     <div style={cardStyle} data-testid="push-devices">
       {support === "ok" ? (
-        <div style={row}>
+        <div style={{ ...row, minHeight: FIRST_LINE_MIN_HEIGHT }}>
           {pagerWrite && (
             <>
               <button
@@ -271,7 +270,6 @@ export function PushDevicesBlock({ username }: { username: string }) {
                 disabled={busy || !data}
                 style={{
                   ...switchButton,
-                  ...(busy || !data ? disabledLook : null),
                 }}
               >
                 <span
@@ -290,7 +288,7 @@ export function PushDevicesBlock({ username }: { username: string }) {
                   data-testid="push-test"
                   onClick={() => void test()}
                   disabled={busy}
-                  style={{ ...cardActionBtn, ...(busy ? disabledLook : null) }}
+                  style={cardActionBtn}
                 >
                   {t("push.settings.test")}
                 </button>
@@ -303,7 +301,7 @@ export function PushDevicesBlock({ username }: { username: string }) {
         <p
           data-testid="push-unsupported"
           data-reason={support}
-          style={{ ...dialogHint, margin: 0 }}
+          style={{ ...dialogHint, margin: 0, minHeight: FIRST_LINE_MIN_HEIGHT }}
         >
           {support === "ios-install"
             ? t("push.settings.iosInstall")
@@ -378,7 +376,6 @@ export function PushDevicesBlock({ username }: { username: string }) {
                     style={{
                       ...cardActionBtn,
                       ...(removeStep.armed === d.id ? armedConfirmLook : null),
-                      ...(busy ? disabledLook : null),
                     }}
                   >
                     {t(
@@ -395,6 +392,12 @@ export function PushDevicesBlock({ username }: { username: string }) {
     </div>
   );
 }
+
+// The block's first line, the switch row or the line that says this browser
+// cannot take push, keeps one height: before the devices answer, the block
+// guesses from the browser, and the answer can say the office has no push key.
+// The switch track's height.
+const FIRST_LINE_MIN_HEIGHT = 18;
 
 const row: React.CSSProperties = {
   display: "flex",

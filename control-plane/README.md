@@ -82,6 +82,7 @@ bun control-plane/cli.ts run [--bind ADDR] [--deployment ID]  # the tick loop, a
 bun control-plane/cli.ts tick                    # one pass
 bun control-plane/cli.ts ops     [--run <runId>] # the operation rows
 bun control-plane/cli.ts attention [--ack <instanceId>] [--resolve <instanceId>] [--resend-payment-notice <instanceId>] [--by <name>]
+bun control-plane/cli.ts mail-relay-revoke --instance <instanceId> [--by <name>]  # stop an office's mail relay key
 bun control-plane/cli.ts status  --run <runId>
 bun control-plane/cli.ts expiry-test --run <runId> --variant boundary|powered-off [--seconds N]
 bun control-plane/cli.ts bootstrap                # an empty database -> schema-ready
@@ -212,9 +213,36 @@ Measured on a live reinstall (2026-08-09): requesting `root` is accepted, and
 root is then the sole account carrying the injected key, with no forced-command
 line and no other key present.
 
+### The run key travels in cloud-init user data
+
+Create and reinstall send no `sshKeys` and no `rootPassword`: both take ids
+from Contabo's secrets service, which returned 500 on create and delete from
+2026-11-14 while a paid order waited. The run's public key goes in
+`userData` instead, as a cloud-init `write_files` entry that appends a bare
+`<algorithm> <blob> isomux-cp` line to root's authorized_keys - the line the
+secrets path wrote - so first contact, the expiry rewrite and revocation are
+unchanged. Not `ssh_authorized_keys`: that module also puts the key on the
+image's default user, where revocation never looks.
+
+Measured on a live reinstall (2026-11-15): Contabo accepts a body with
+`userData` and neither secret field, merges our `write_files` entry into its own
+cloud-config, and the key lands in root's file only; the run key logs in, the
+expiry rewrite and revocation work, and the box keeps a root password that
+Contabo's own cloud-config sets.
+
+The same `write_files` list also writes the installer's SSH hardening file,
+`/etc/ssh/sshd_config.d/00-isomux-hardening.conf` (no password or
+keyboard-interactive logins, root by key only). Contabo's cloud-config turns
+password logins on through `50-cloud-init.conf`; sshd keeps the first value it
+reads, so our `00-` file wins, and SSH refuses that root password from the
+first boot instead of only after the install's harden step. Measured on the
+release test box, 2026-11-15, before the install: `sshd -T` shows root by key
+only and no password logins, and SSH refuses root's Contabo password, whose
+hash stays in `/etc/shadow`.
+
 ### Reinstall works on a cancel-scheduled instance, and preserves the term
 
-`PUT /v1/compute/instances/{id}` (imageId, sshKeys, defaultUser) rebuilds in
+`PUT /v1/compute/instances/{id}` (imageId, userData, defaultUser) rebuilds in
 place. Contabo's documentation says nothing about whether a cancelled instance
 can still be reinstalled; measured 2026-08-09, it can, and `cancelDate` survives
 the rebuild, so recycling inside an already-paid month costs nothing.
@@ -260,6 +288,12 @@ to reuse a generation directory is what stops two installers, not our bookkeepin
 A killed child throws `RemoteTimeoutError`, which is **ambiguous by default**
 rather than a clean failure: it proves nothing about whether the remote side
 acted. Only read-only probes opt down to a plain retry.
+
+Each retry writes one journal line (`<op id> retry <attempt>: <reason>`) and
+keeps the last reason in the operation evidence as `retry`. A handler's result
+reason is one redacted line: credential shapes, emails, the office name and the
+customer key are removed. A Contabo error reason keeps the provider's body,
+redacted and cut to 300 bytes.
 
 The instance row and its provider asset are created in ONE transaction: a death
 between them would leave an instance with no provider axis, and the restart would
@@ -1980,6 +2014,50 @@ inUse}` when the other offices' members plus `members` pass N; `add: false` (a
   existing storefront account. It is usable at once; IT never sees the set-up
   or the agreement page.
 
+## The mail relay
+
+A Hosted office with no mail account of its own sends its sign-in mail through
+the control plane (task 3be8a01f part 6; design in
+`internal-docs/member-email-sign-in-design.md`, "Hosted"). `mail-relay.ts` is
+its verb surface, `mail-relay-templates.ts` the relay's copy of the office's
+mail templates (drift-tested against `shared/i18n`), and the tables are in
+`mail-relay-ddl.ts` (owner migration `migrate-mail-relay`).
+
+- **The key.** `imr_` and 32 random bytes; only the sha256 is stored
+  (`mail_relay_keys`), at most one active key per office. The account owner
+  makes one on the office page (`POST /api/mail-relay-key`, audited
+  `mail_relay.key_made`), which revokes the one before. An operator revokes
+  with `bun control-plane/cli.ts mail-relay-revoke --instance <id> [--by <name>]`
+  (audited `mail_relay.key_revoked`).
+- **A new box.** `run_installer`'s first phase issues the key in the same
+  transaction as the box's certificate credential (`issueMailRelayKey`,
+  audited `mail_relay.key_made` by `run-installer`) and stages it root-only at
+  `/etc/isomux/renewal/mail-relay.key`. install.sh's `seed_mail_relay` step,
+  as the service user, writes it to `~/.isomux/mail/settings.json` unless the
+  office already has its own mail account there, and always deletes the staged
+  file. A retry issues a new key and revokes the one before.
+- **The route.** `POST /api/mail/v1/send`, server to server, Bearer key, no
+  session and no origin check. Order: `mailRelayIpLimiter` (120 / 10 min per
+  address), the Bearer, `mailRelayKeyLimiter` (60 / 10 min per key hash), the
+  key (active, office still served), the body, the daily cap, one send. The
+  body is `{to, kind, memberName, officeName, token?, language?}`, nothing
+  else. The link is built from the instance hostname (one label under
+  `isomux.app`), never from the request. Names keep only letters, marks,
+  digits, space and `- ' & _ , ( )`, so a name never becomes a link.
+- **The caps.** 20 mails per office per UTC day in `mail_relay_days`, one
+  upsert per mail, a failed send included, and 50 a day for all offices
+  together (the sum of the day's rows, read before the upsert, so calls in
+  flight together can pass it by a few). The relay shares the Resend free
+  plan's 100 mails a day with cloud sign-in and welcome mail, so at least half
+  stays for them. Both refuse with 429 `daily_cap`; a relay-wide refusal counts
+  nothing. The relay-wide refusal logs `[mail-relay] relay-wide daily cap
+reached` once per UTC day and process, for Lead SRE's check: keep that
+  prefix. Old day rows stay: nothing in this build deletes.
+- **The sender.** One Resend call with `MAIL_RELAY_RESEND_KEY` and
+  `MAIL_RELAY_FROM`, apart from cloud sign-in's key and domain. Without them
+  the route answers 503. The log names the instance, the kind, the recipient's
+  domain and the outcome: never the key, the token or the full address.
+
 ## Billing (Stripe test-mode account)
 
 Signup, the comped path, webhooks and the dunning ladder. Every module lives in
@@ -2381,8 +2459,10 @@ hand when they get in the way.
   enforces only the DNS-label syntax and the reserved-name refusal, which are
   pure Checkout-boundary rules; nothing in this section, and nothing in the
   metadata it writes, makes a name unique.
-- No resume from suspension. `power_on` stays declared-but-not-driven: ending a
-  suspension is a billing recovery transition nobody has ruled on.
+- No resume from suspension - it arrived later (see "Resume, and the box that
+  must never be resumed", below): when Stripe reports the subscription healthy
+  again, reconcile opens a `power_on` and the provisioner drives it. A paying
+  customer's box needs no manual `power_on`.
 - No cancellation or deprovisioning, which is slice 5. A `customer.subscription.
 deleted` event is cached and, if a dunning episode was open, escalated - and
   that is all.
@@ -2462,7 +2542,9 @@ webhook path out of the storefront's module graph.
   `AUTH_RESEND_KEY` is set (the sign-in page shows the form only when
   `/api/auth/providers` lists `email-link`). `POST /api/signin/email` mails a
   link through Resend (`lib/signin-mail.server.ts`) after an origin check, a
-  per-IP limit and a per-address limit. The link carries a signed token in its
+  per-IP limit and a per-address limit. Each send Resend accepts logs one line
+  with Resend's message id and the recipient's domain only (support runbook,
+  "A sign-in link never came"). The link carries a signed token in its
   FRAGMENT, valid 15 minutes and spent once; the used-token record lives in the
   process's memory, like the rate limits (`lib/signin-link.server.ts`). The link
   page signs in only on a click, because mail scanners open links first. The
@@ -3123,7 +3205,14 @@ stamped `reason: "payment"` and their ids derive from the episode
    never reopened on its own; `attention --resend-payment-notice` requeues it
    (support runbook, "A payment deletion is held"). A mail that goes out late
    names the next whole UTC day at least 14 days away, and records it.
-4. At the date it opens `cancel_asset` and `remove_dns`; provider truth then
+4. From 3 days before the date (`PAYMENT_REMINDER_LEAD_MS`), once the
+   mail went out, it opens `payment_reminder`: one reminder to the same
+   address, once per episode (a row in any status blocks a second). At send
+   time the handler re-reads the inputs (`loadPaymentLifecycleInputs`, no
+   lock) and re-runs `decidePaymentLifecycle` without its own row: it mails
+   only while that rule still opens this row, so a payment, a resume or a
+   passed date skips it. The deletion does not wait for it.
+5. At the date it opens `cancel_asset` and `remove_dns`; provider truth then
    records the data end, as for a cancellation.
 
 The arm re-reads the subscription `FOR UPDATE`, the row a payment webhook
@@ -3310,6 +3399,10 @@ The floor carries the operator-facing reason STRING, unlike the customer
 projection, which strips it to a class. That difference is the point: an
 operator is the audience the reason was written for, and a floor showing only "a
 step needs a person" would be a pager with the message removed.
+
+The storefront's top bar links a signed-in operator to `/ops`:
+`/api/session?account=1` reads the flag through `operator.ts`, the read-only
+half. The link is only a convenience; each verb checks the flag again.
 
 Authority is a column, granted only by the CLI:
 

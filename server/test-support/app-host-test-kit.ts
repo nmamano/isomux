@@ -14,10 +14,12 @@
 
 import { expect } from "bun:test";
 import { connect } from "net";
-import { readFileSync, writeFileSync } from "fs";
-import { join } from "path";
-import { startTestServer, type TestServer } from "./harness.ts";
-import { assertTestStatePath } from "./temp-state.ts";
+import { readFileSync } from "fs";
+import {
+  startTestServer,
+  type StartTestServerOpts,
+  type TestServer,
+} from "./harness.ts";
 import { STATE_ROOT } from "../config.ts";
 import { appRegistry } from "../app-registry.ts";
 import { appSecretsDir, appSecretsPath } from "../app-secrets.ts";
@@ -46,18 +48,6 @@ export const HTTPS_ORIGIN = `https://${OFFICE_HOST}`;
 // request, so no socket outlives its test.
 export const TEST_APP_RESPONSE_HEADERS = { Connection: "close" } as const;
 
-export function patchOfficeConfig(patch: Record<string, unknown>): void {
-  const file = join(STATE_ROOT, "office-config.json");
-  assertTestStatePath(file);
-  let current: Record<string, unknown> = {};
-  try {
-    current = JSON.parse(readFileSync(file, "utf-8"));
-  } catch {
-    current = {};
-  }
-  writeFileSync(file, JSON.stringify({ ...current, ...patch }, null, 2));
-}
-
 // An office reachable at https://office.example - which, under the flat shape,
 // is all it takes for its children to become app hostnames. The signal is
 // boot-frozen, so it goes to disk through the real Access route and a cold
@@ -66,11 +56,12 @@ export function patchOfficeConfig(patch: Record<string, unknown>): void {
 //
 // `track` is called with every server this creates, including the one that is
 // discarded by the restart, so a caller's afterEach can stop whichever is live
-// even if the restart throws.
+// even if the restart throws. `opts` reach both boots.
 export async function startFlatOffice(
   track: (srv: TestServer) => void,
+  opts: StartTestServerOpts = {},
 ): Promise<TestServer> {
-  const first = await startTestServer();
+  const first = await startTestServer(opts);
   track(first);
   const owner = await first.seedOwner("Morgan");
   const r = await first.http("/api/office/access", {

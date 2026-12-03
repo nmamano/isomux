@@ -3,19 +3,18 @@
 // request. See internal-docs/webhooks-design.md sections 2 to 4 and 8.
 
 import { useEffect, useRef, useState } from "react";
+import { DialogSelect } from "./ChevronSelect.tsx";
 import { useAppState } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { noTranslate } from "../no-translate.ts";
 import { AgentOptions } from "./AgentOptions.tsx";
+import { Chevron, Cross, iconBtn } from "./RowIcons.tsx";
 import {
   dialogCancelBtn,
   dialogInput,
   dialogLabel,
   dialogSaveBtn,
-  disabledLook,
-  secondaryBorder,
-  secondaryFill,
 } from "./dialog-styles.ts";
 import type {
   WebhookCreateReq,
@@ -27,6 +26,7 @@ import type {
   WebhookTarget,
   WebhookWire,
 } from "../../shared/types.ts";
+import { PHONE_TOP } from "../safe-area.ts";
 
 // The server's limits (server/webhooks/match.ts, design section 3); the form
 // stops offering rows past them.
@@ -319,7 +319,7 @@ export function WebhookDialog({
             overscrollBehavior: "contain",
             flex: 1,
             padding: isMobile
-              ? "max(24px, env(safe-area-inset-top)) 20px 0"
+              ? `max(24px, ${PHONE_TOP}) 20px 0`
               : "24px 28px 0",
           }}
         >
@@ -342,11 +342,11 @@ export function WebhookDialog({
           <label style={{ ...labelStyle, marginTop: 14 }}>
             {t("webhooks.dialog.scheme")}
           </label>
-          <select
+          <DialogSelect
             value={scheme}
             disabled={isEdit}
             onChange={(e) => setScheme(e.target.value as WebhookScheme)}
-            style={{ ...inputStyle, appearance: "none", cursor: "pointer" }}
+            style={{ ...inputStyle, cursor: "pointer" }}
             data-field="scheme"
           >
             <option value="github-hmac-sha256">
@@ -355,7 +355,7 @@ export function WebhookDialog({
             <option value="hmac-sha256">
               {t("webhooks.dialog.schemeGeneric")}
             </option>
-          </select>
+          </DialogSelect>
           {isEdit && (
             <p style={hintStyle}>{t("webhooks.dialog.schemeFixed")}</p>
           )}
@@ -421,10 +421,10 @@ export function WebhookDialog({
           </div>
           {targetKind === "agent" ? (
             <>
-              <select
+              <DialogSelect
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
-                style={{ ...inputStyle, appearance: "none", cursor: "pointer" }}
+                style={{ ...inputStyle, cursor: "pointer" }}
                 data-field="agentId"
               >
                 <option value="">{t("webhooks.dialog.pickAgent")}</option>
@@ -434,7 +434,7 @@ export function WebhookDialog({
                   </option>
                 )}
                 <AgentOptions agents={agents} rooms={rooms} />
-              </select>
+              </DialogSelect>
               <label style={{ ...labelStyle, marginTop: 10 }}>
                 {t("webhooks.dialog.note")}
               </label>
@@ -461,10 +461,10 @@ export function WebhookDialog({
             <p style={hintStyle}>{t("webhooks.dialog.noCronjobs")}</p>
           ) : (
             <>
-              <select
+              <DialogSelect
                 value={cronjobId}
                 onChange={(e) => setCronjobId(e.target.value)}
-                style={{ ...inputStyle, appearance: "none", cursor: "pointer" }}
+                style={{ ...inputStyle, cursor: "pointer" }}
                 data-field="cronjobId"
               >
                 <option value="">{t("webhooks.dialog.pickCronjob")}</option>
@@ -473,7 +473,7 @@ export function WebhookDialog({
                     {o.label}
                   </option>
                 ))}
-              </select>
+              </DialogSelect>
               <p style={hintStyle}>{t("webhooks.dialog.cronjobHint")}</p>
             </>
           )}
@@ -690,11 +690,7 @@ export function WebhookDialog({
               <button
                 onClick={handleSave}
                 disabled={!canSave}
-                style={
-                  canSave
-                    ? dialogSaveBtn
-                    : { ...dialogSaveBtn, ...disabledLook }
-                }
+                style={dialogSaveBtn}
                 data-webhook-save=""
               >
                 {saving
@@ -771,42 +767,6 @@ function PairRows({
   );
 }
 
-function Chevron({ up = false }: { up?: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width="10"
-      height="10"
-      viewBox="0 0 12 12"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      style={{ transform: up ? "rotate(180deg)" : undefined }}
-    >
-      <path d="M2.5 4.5 L6 8 L9.5 4.5" />
-    </svg>
-  );
-}
-
-function Cross() {
-  return (
-    <svg
-      aria-hidden="true"
-      width="10"
-      height="10"
-      viewBox="0 0 12 12"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-    >
-      <path d="M3 3 L9 9 M9 3 L3 9" />
-    </svg>
-  );
-}
-
 const labelStyle: React.CSSProperties = dialogLabel;
 const inputStyle: React.CSSProperties = dialogInput;
 const hintStyle: React.CSSProperties = {
@@ -837,19 +797,3 @@ const dangerBtn: React.CSSProperties = {
   fontWeight: 600,
   cursor: "pointer",
 };
-function iconBtn(disabled: boolean): React.CSSProperties {
-  return {
-    width: 24,
-    height: 24,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 6,
-    border: secondaryBorder,
-    background: secondaryFill,
-    color: disabled ? "var(--text-ghost)" : "var(--text-dim)",
-    cursor: disabled ? "default" : "pointer",
-    padding: 0,
-    flexShrink: 0,
-  };
-}

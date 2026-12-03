@@ -167,6 +167,8 @@ export const ca: Catalog = {
   "steps.labelRemoveDns": "Retirant l'adreça de la teva oficina",
   "steps.labelRepointDns": "Actualitzant l'adreça de la teva oficina",
   "steps.labelPaymentNotice": "Enviant-te per correu la data d'eliminació",
+  "steps.labelPaymentReminder":
+    "Enviant-te per correu un recordatori de la data d'eliminació",
 
   "stepState.waiting": "sense començar",
   "stepState.active": "en curs",
@@ -291,6 +293,12 @@ export const ca: Catalog = {
   "office.restart": "Reinicia el meu servidor",
   "office.restarting": "Reiniciant...",
   "office.action.restartServer": "reiniciar el teu servidor",
+  "office.mailRelay.heading": "Clau del relé de correu",
+  "office.mailRelay.lead":
+    "La teva oficina pot enviar el correu d'inici de sessió a través de Hosted Isomux. Crea una clau i enganxa-la a la teva oficina, a Configuració → Oficina → Correu. Una clau nova atura l'anterior.",
+  "office.mailRelay.make": "Crea una clau",
+  "office.mailRelay.once": "Copia-la ara: només es mostra una vegada.",
+  "office.mailRelay.failed": "No s'ha pogut crear la clau. Torna-ho a provar.",
   "office.action.failed":
     "No hem pogut {action} ara mateix. Torna-ho a provar d'aquí a un moment.",
 

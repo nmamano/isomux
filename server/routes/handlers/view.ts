@@ -1,6 +1,6 @@
 // View-preference resource handlers. The per-user visibility
 // surface (opIds view.{setOrder,setShown,setNotifRooms,setTucked,setPushRooms,
-// setPinned, listRooms}) on the
+// setPinned, markInboxSeen, listRooms}) on the
 // unified REST surface. SELF-scoped: the route table gates every op with
 // view:manage + authenticated, and each handler acts on the CALLER's own userId.
 //
@@ -31,8 +31,18 @@
 //
 // LEAF over the executor + the injected ViewDeps.
 
-import { ok, noContent, fail, type RouteHandler } from "../executor.ts";
-import type { AccessibleRoomWire } from "../../../shared/contract-shapes.ts";
+import {
+  ok,
+  noContent,
+  fail,
+  type HandlerResult,
+  type RouteHandler,
+} from "../executor.ts";
+import {
+  INBOX_DISMISSED_KEY_MAX,
+  INBOX_SEEN_MAX,
+  type AccessibleRoomWire,
+} from "../../../shared/contract-shapes.ts";
 import { PINNED_AGENTS_MAX } from "../../sidebar-agents.ts";
 
 export interface ViewChangeInput {
@@ -54,10 +64,44 @@ export interface ViewDeps {
   // member:<userId> keys (server/sidebar-agents.ts pinnedAgentsToStore) and
   // fans out the private record. false only if the user record vanished.
   applyPinned(userId: string, pinned: string[]): boolean;
+  // view.markInboxSeen (task 64d3950a): adds the keys to the member's Inbox
+  // seen marks and fans out the private record on a change. false only if
+  // the user record vanished.
+  markInboxSeen(userId: string, keys: string[]): boolean;
 }
 
 const isStringArray = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string");
+
+// A Pinned list body (PinnedReq), for view.setPinned and users.setPinned
+// (task 35596be5). Unknown entries drop silently in the store, as unknown
+// rooms do; only the shape and the bound are refused.
+export function parsePinnedBody(
+  body: unknown,
+): { ok: true; pinned: string[] } | { ok: false; result: HandlerResult } {
+  const pinned = ((body ?? {}) as Record<string, unknown>).pinned;
+  if (!isStringArray(pinned)) {
+    return {
+      ok: false,
+      result: fail(
+        422,
+        "invalid_pinned",
+        "pinned must be an array of agent ids and member:<userId> keys",
+      ),
+    };
+  }
+  if (pinned.length > PINNED_AGENTS_MAX) {
+    return {
+      ok: false,
+      result: fail(
+        422,
+        "too_many_pinned",
+        `pinned holds at most ${PINNED_AGENTS_MAX} entries`,
+      ),
+    };
+  }
+  return { ok: true, pinned };
+}
 
 export function viewHandlers(deps: ViewDeps): Record<string, RouteHandler> {
   // Set one view field from a string[] body field. Rejects only a malformed
@@ -89,27 +133,35 @@ export function viewHandlers(deps: ViewDeps): Record<string, RouteHandler> {
     "view.setPushRooms": setIdList("pushRooms", "invalid_push_rooms"),
 
     // The sidebar's pinned agents and members (tasks 5dac6b9b, b2889127).
-    // Unknown entries drop silently, as unknown rooms do above; only the
-    // shape and the bound are refused.
     "view.setPinned": (ctx) => {
       const userId = ctx.identity.userId;
       if (!userId) return fail(401, "not_a_user", "view is per-user");
-      const body = (ctx.body ?? {}) as Record<string, unknown>;
-      if (!isStringArray(body.pinned)) {
-        return fail(
-          422,
-          "invalid_pinned",
-          "pinned must be an array of agent ids and member:<userId> keys",
-        );
-      }
-      if (body.pinned.length > PINNED_AGENTS_MAX) {
-        return fail(
-          422,
-          "too_many_pinned",
-          `pinned holds at most ${PINNED_AGENTS_MAX} entries`,
-        );
-      }
+      const body = parsePinnedBody(ctx.body);
+      if (!body.ok) return body.result;
       if (!deps.applyPinned(userId, body.pinned)) {
+        return fail(404, "user_not_found");
+      }
+      return noContent();
+    },
+
+    // The Inbox seen marks (task 64d3950a): only the shape and the bounds
+    // are refused.
+    "view.markInboxSeen": (ctx) => {
+      const userId = ctx.identity.userId;
+      if (!userId) return fail(401, "not_a_user", "view is per-user");
+      const keys = ((ctx.body ?? {}) as Record<string, unknown>).keys;
+      if (
+        !isStringArray(keys) ||
+        keys.length > INBOX_SEEN_MAX ||
+        !keys.every((k) => k !== "" && k.length <= INBOX_DISMISSED_KEY_MAX)
+      ) {
+        return fail(
+          422,
+          "invalid_inbox_seen",
+          `keys must be a list of at most ${INBOX_SEEN_MAX} keys of 1 to ${INBOX_DISMISSED_KEY_MAX} characters`,
+        );
+      }
+      if (keys.length > 0 && !deps.markInboxSeen(userId, keys)) {
         return fail(404, "user_not_found");
       }
       return noContent();

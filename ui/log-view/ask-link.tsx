@@ -10,6 +10,8 @@ import { createContext, useContext, useLayoutEffect, useState } from "react";
 import {
   ASK_DISMISSED_TEXT,
   ASK_FILED_TEXT,
+  ASK_POSTPONED_TEXT,
+  ASK_SIMPLIFY_TEXT,
   type AskRef,
   type LogEntry,
 } from "../../shared/types.ts";
@@ -42,11 +44,15 @@ export function askRefOf(entry: LogEntry): AskRef | null {
     dismissed: r.dismissed === true,
     ...(r.simplify === true ? { simplify: true } : {}),
     ...(r.simplifyUndone === true ? { simplifyUndone: true } : {}),
+    ...(r.postponed === true ? { postponed: true } : {}),
     ...(typeof r.taskId === "string" ? { taskId: r.taskId } : {}),
     ...(options ? { options } : {}),
     ...(typeof r.recommended === "string"
       ? { recommended: r.recommended }
       : {}),
+    ...(typeof r.automate === "string" ? { automate: r.automate } : {}),
+    ...(typeof r.ruleChange === "string" ? { ruleChange: r.ruleChange } : {}),
+    ...(r.ruleDeclined === true ? { ruleDeclined: true } : {}),
   };
 }
 
@@ -54,11 +60,26 @@ export function askRefOf(entry: LogEntry): AskRef | null {
  * The text a member message answering an ask shows: the content of a reply,
  * the translated "Dismissed" of a bare dismiss, and "Dismissed: <reason>"
  * when the member typed a reason; for an ask filed as a task, "Filed as task
- * <id>", with the member's note when they typed one; for a simplify request
+ * <id>", with the member's note when they typed one; for a rewrite request
  * and its withdrawal, the translated label in place of the fixed words the
- * agent reads.
+ * agent reads, or "Asked to rewrite: <words>"; for a postpone, "Postponed",
+ * with the member's note when they typed one. An answer with "... and
+ * automate" (task 33891b5b) adds a line with the member's words for the rule;
+ * at the rule stage (task 1b4dfa91), a change of the rule and a rule not
+ * saved have their own labels.
  */
 export function askAnswerText(
+  t: Translator["t"],
+  ask: AskRef | null | undefined,
+  content: string,
+): string {
+  const text = answerText(t, ask, content);
+  if (ask?.automate === undefined) return text;
+  const rule = ask.automate.trim();
+  return `${text}\n\n${rule === "" ? t("asks.automateLineBare") : t("asks.automateLine", { rule })}`;
+}
+
+function answerText(
   t: Translator["t"],
   ask: AskRef | null | undefined,
   content: string,
@@ -67,7 +88,21 @@ export function askAnswerText(
     return content === ASK_FILED_TEXT
       ? t("asks.filedAsTask", { task: ask.taskId })
       : t("asks.filedAsTaskNote", { task: ask.taskId, note: content });
-  if (ask?.simplify) return t("asks.simplifyRequested");
+  // The rule stage (task 1b4dfa91): a change of the rule, or no rule.
+  if (ask?.simplify && ask.ruleChange !== undefined)
+    return t("asks.rule.changeAsked", { text: content });
+  if (ask?.dismissed && ask.ruleDeclined)
+    return content === ASK_DISMISSED_TEXT
+      ? t("asks.rule.declined")
+      : t("asks.rule.declinedReason", { reason: content });
+  if (ask?.simplify)
+    return content === ASK_SIMPLIFY_TEXT
+      ? t("asks.simplifyRequested")
+      : t("asks.rewriteRequested", { text: content });
+  if (ask?.postponed)
+    return content === ASK_POSTPONED_TEXT
+      ? t("asks.postponed")
+      : t("asks.postponedNote", { note: content });
   if (ask?.simplifyUndone) return t("asks.simplifyUndone");
   if (!ask?.dismissed) return content;
   return content === ASK_DISMISSED_TEXT

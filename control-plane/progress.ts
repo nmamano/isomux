@@ -247,6 +247,7 @@ const LABELS: Record<OperationKind, string> = {
   remove_dns: "Removing your office's address",
   repoint_dns: "Updating your office's address",
   payment_notice: "Emailing you the deletion date",
+  payment_reminder: "Emailing you a reminder of the deletion date",
 };
 
 /**

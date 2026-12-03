@@ -69,6 +69,9 @@ type OwnedTab = {
   resuming?: boolean;
   // An attach command got no answer within ATTACH_ANSWER_MS.
   unanswered?: boolean;
+  // A popup in its setup that Chrome detached with target_closed: it loaded
+  // a PDF, whose viewer swaps the renderer and keeps the page target.
+  swapped?: boolean;
   // A tab an agent opened, until the office answers the open.
   opening?: boolean;
   // A tab opened via All agents: the agent's manager.
@@ -1995,44 +1998,69 @@ function navigationTarget(
       )
         throw new Error("Control ended");
     };
+    const setUp = async () => {
+      await chrome.debugger.attach({ tabId: popup.tabId }, "1.3");
+      owned();
+      await answered({ tabId: popup.tabId }, "Page.enable");
+      owned();
+      await answered(
+        { tabId: popup.tabId },
+        "Page.setInterceptFileChooserDialog",
+        { enabled: true },
+      );
+      owned();
+      await answered(
+        { tabId: popup.tabId },
+        "Emulation.setFocusEmulationEnabled",
+        { enabled: true },
+      );
+      owned();
+      const result = fields(
+        await answered({ tabId: popup.tabId }, "Target.getTargetInfo"),
+      );
+      owned();
+      const info = fields(result.targetInfo);
+      if (info.type !== "page" || typeof info.targetId !== "string")
+        throw new Error("Invalid popup target");
+      popup.targetId = info.targetId;
+      main.leafTabId = popup.tabId;
+      refreshBadges();
+      send(c, {
+        kind: "event",
+        generation: c.generation,
+        assignment,
+        method: "popup",
+        params: {
+          sessionId,
+          targetInfo: { ...info, openerId: opener.targetId },
+        },
+      });
+    };
     popup.work = (async () => {
+      const started = Date.now();
       try {
-        await chrome.debugger.attach({ tabId: popup.tabId }, "1.3");
-        owned();
-        await answered({ tabId: popup.tabId }, "Page.enable");
-        owned();
-        await answered(
-          { tabId: popup.tabId },
-          "Page.setInterceptFileChooserDialog",
-          { enabled: true },
-        );
-        owned();
-        await answered(
-          { tabId: popup.tabId },
-          "Emulation.setFocusEmulationEnabled",
-          { enabled: true },
-        );
-        owned();
-        const result = fields(
-          await answered({ tabId: popup.tabId }, "Target.getTargetInfo"),
-        );
-        owned();
-        const info = fields(result.targetInfo);
-        if (info.type !== "page" || typeof info.targetId !== "string")
-          throw new Error("Invalid popup target");
-        popup.targetId = info.targetId;
-        main.leafTabId = popup.tabId;
-        refreshBadges();
-        send(c, {
-          kind: "event",
-          generation: c.generation,
-          assignment,
-          method: "popup",
-          params: {
-            sessionId,
-            targetInfo: { ...info, openerId: opener.targetId },
-          },
-        });
+        for (;;) {
+          popup.swapped = false;
+          try {
+            await setUp();
+            break;
+          } catch (error) {
+            // Chrome detached the popup because it loaded a PDF. The
+            // detach event can come after the failed command: decide after
+            // the tab lookup.
+            const alive = await chrome.tabs.get(popup.tabId).then(
+              (found) => found.id === popup.tabId,
+              () => false,
+            );
+            if (
+              !popup.swapped ||
+              !alive ||
+              Date.now() - started >= BROWSER_REATTACH_MS
+            )
+              throw error;
+            owned();
+          }
+        }
       } catch (error) {
         if (error instanceof TabUnansweredError) popup.unanswered = true;
         await detach(popup);
@@ -2215,6 +2243,13 @@ function debuggerDetached(
         : [...tab.popups.values()].find(
             (popup) => popup.tabId === source.tabId,
           );
+    // A popup in its setup: its own work sets it up again or drops it.
+    if (detached && detached !== tab && !detached.targetId) {
+      if (reason === "target_closed") {
+        detached.swapped = true;
+        continue;
+      }
+    }
     if (
       detached &&
       reason === "target_closed" &&

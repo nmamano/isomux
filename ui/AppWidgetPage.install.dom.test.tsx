@@ -34,6 +34,7 @@ const { asDevice, IPHONE_HOME_SCREEN } =
 const { en } = await import("../shared/i18n/en.ts");
 const { expectInlineInstallSteps } =
   await import("./test-support/install-steps.ts");
+const { IOS_UA, iphoneWith } = await import("./test-support/ios-browsers.ts");
 const { OFFICE_RETURN_KEY, OFFICE_WINDOW_KEY } =
   await import("./home-screen-office.ts");
 
@@ -73,6 +74,16 @@ const installHandler = Object.getOwnPropertyDescriptor(
   "onbeforeinstallprompt",
 )!;
 let view: ReturnType<typeof render> | undefined;
+// Every "<METHOD> <path>" the page sent since its mount.
+const apiCalls: string[] = [];
+const SESSION = {
+  userId: "u1",
+  username: "tester",
+  role: "member",
+  currentSessionPrefix: "abcd1234",
+} as unknown as import("../shared/types.ts").SessionContext;
+const mintCount = () =>
+  apiCalls.filter((c) => c === "POST /api/invites/self").length;
 beforeEach(() => {
   Reflect.deleteProperty(window, "onbeforeinstallprompt");
 });
@@ -111,6 +122,7 @@ async function mount({
   officeWindow = false,
   signedIn = true,
   keepStorage = false,
+  session = false,
 }: {
   chat?: boolean;
   isMobile?: boolean;
@@ -123,22 +135,37 @@ async function mount({
   signedIn?: boolean;
   // The page comes back in the same tab: its sessionStorage stays.
   keepStorage?: boolean;
+  // The office has sign-in on and the member is signed in (session_context
+  // came over the socket). Off: an office without sign-in.
+  session?: boolean;
 } = {}) {
   if (!keepStorage) sessionStorage.clear();
   localStorage.removeItem(OFFICE_WINDOW_KEY);
   if (officeWindow === "page")
     sessionStorage.setItem(OFFICE_RETURN_KEY, "/apps");
   if (officeWindow === "mark") localStorage.setItem(OFFICE_WINDOW_KEY, "1");
-  setApiShim(async () => ({
-    ...boot,
-    appUrl: "https://hello.office.example",
-    sessionExpiresAt: signedIn ? Date.now() + 1000000 : null,
-    chat: chat ? { agentId: agent.id, agentName: agent.name } : null,
-  }));
+  apiCalls.length = 0;
+  setApiShim(async (method, path) => {
+    apiCalls.push(`${method} ${path}`);
+    if (path === "/api/invites/self")
+      return { url: "https://office.example/i/one-time", invite: {} };
+    return {
+      ...boot,
+      appUrl: "https://hello.office.example",
+      sessionExpiresAt: signedIn ? Date.now() + 1000000 : null,
+      chat: chat ? { agentId: agent.id, agentName: agent.name } : null,
+    };
+  });
   await act(async () => {
     view = render(
       <StateCtx.Provider
-        value={{ ...initialState, agents: [agent], connected: true, isMobile }}
+        value={{
+          ...initialState,
+          agents: [agent],
+          connected: true,
+          isMobile,
+          sessionContext: session ? SESSION : null,
+        }}
       >
         <AppWidgetPage boot={boot} />
       </StateCtx.Provider>,
@@ -371,6 +398,116 @@ it("shows the Add to Home Screen steps from the dock, beside the direct link, wi
   expect(button!.getAttribute("aria-expanded")).toBe("false");
 });
 
+// Each iPhone browser gets its own steps (task 5765f58e).
+it("shows Chrome's Add to Home Screen steps in iPhone Chrome", async () => {
+  undoDevice = asDevice(iphoneWith(IOS_UA.chrome));
+  const page = await mount();
+  fireEvent.click(page.install()!);
+  const popover = page.popover();
+  expect(popover).not.toBeNull();
+  expectInlineInstallSteps(popover!, "chrome");
+});
+
+// A mail or social app's view has no Add to Home Screen: the entry sends the
+// member to their own browser with the page's link. In an office without
+// sign-in, that link opens there as is.
+it("sends the member to a browser with the page's link, in an iPhone in-app view of an office without sign-in", async () => {
+  undoDevice = asDevice(iphoneWith(IOS_UA.linkedin));
+  const written: string[] = [];
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => void written.push(text) },
+  });
+  try {
+    const page = await mount();
+    const button = page.install();
+    expect(button).not.toBeNull();
+    fireEvent.click(button!);
+    const popover = page.popover();
+    expect(popover).not.toBeNull();
+    expect(page.steps()).toHaveLength(0);
+    expect(popover!.querySelector("a")).toBeNull();
+    expect(
+      popover!.querySelector('[data-browser-install="sign-in"]'),
+    ).toBeNull();
+    await act(async () => {
+      fireEvent.click(
+        within(popover!).getByRole("button", {
+          name: en["appWidget.copyLink"],
+        }),
+      );
+    });
+    expect(written).toEqual([
+      `${window.location.origin}/${boot.name}${INSTALL_HASH}`,
+    ]);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+// Nil, 2026-11-23 (task 260686c9): the invite link that opened the in-app
+// view is used up, so the page's link lands on sign-in in the member's
+// browser. A signed-in member gets a one-time sign-in link for their browser
+// instead (Settings > New device, inline), made only when they ask for it.
+it("gives a signed-in member a sign-in link for their browser, in an iPhone in-app view", async () => {
+  undoDevice = asDevice(iphoneWith(IOS_UA.linkedin));
+  const written: string[] = [];
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => void written.push(text) },
+  });
+  try {
+    const page = await mount({ session: true });
+    const button = page.install();
+    expect(button).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(button!);
+    });
+    const popover = page.popover();
+    expect(popover).not.toBeNull();
+    expect(page.steps()).toHaveLength(0);
+    const signIn = popover!.querySelectorAll<HTMLButtonElement>(
+      "[data-browser-install]",
+    );
+    expect([...signIn].map((b) => b.dataset.browserInstall)).toEqual([
+      "sign-in",
+    ]);
+    // Opening the steps makes no link: a link replaces the member's last one.
+    expect(mintCount()).toBe(0);
+    expect(popover!.querySelector("[data-device-qr]")).toBeNull();
+    await act(async () => {
+      fireEvent.click(signIn[0]!);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mintCount()).toBe(1);
+    // The link shows in place to copy, with no QR code: the member opens it
+    // in their browser on this phone (Nil, 2026-11-23, task 149f9eac).
+    // Nothing went to the clipboard on its own.
+    expect(popover!.isConnected).toBe(true);
+    expect(popover!.querySelectorAll("[data-device-qr]").length).toBe(0);
+    expect(popover!.textContent).toContain(en["settings.devices.browserHint"]);
+    expect(popover!.textContent).not.toContain(
+      en["settings.devices.newDeviceHint"],
+    );
+    const shown = [
+      popover!.textContent ?? "",
+      ...[...popover!.querySelectorAll("input, textarea")].map(
+        (el) => (el as HTMLInputElement).value,
+      ),
+    ].join(" ");
+    expect(shown).toContain("https://office.example/i/one-time");
+    expect(written).toEqual([]);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
 for (const [label, chat] of [
   ["on a phone with a chat", true],
   // Without a chat the dock still shows, for the install entry.
@@ -392,7 +529,7 @@ for (const [label, chat] of [
     expect(window.location.hash).toBe("");
     expect(window.location.pathname).toBe("/hello/");
     expect(window.location.search).toBe("?view=details");
-    const frame = page.container.querySelector("iframe");
+    const frame = document.body.querySelector("iframe");
     expect(frame).not.toBeNull();
     expect(frame!.getAttribute("src")).not.toContain("install");
   });
@@ -437,8 +574,7 @@ it("does not open the Chrome offer when the event comes without the hash, and ke
 
 // Nil, 2026-10-30: in the iPhone Home Screen office he found no way to install
 // an app. No page installs from that window, so the entry sends the member to
-// a browser that holds a session: Safari through its link, or any other one
-// through the copied link. The app's own Home Screen app offers nothing.
+// a browser that holds a session, through the copied link. The app's own Home Screen app offers nothing.
 it("offers no install entry in the app's own Home Screen app", async () => {
   undoDevice = asDevice(IPHONE_HOME_SCREEN);
   const page = await mount({ chat: true, isMobile: true });
@@ -487,7 +623,14 @@ for (const [label, chat, officeWindow] of [
       },
     });
     try {
-      const page = await mount({ chat, isMobile: true, officeWindow });
+      // Signed in: the installed window's browser is signed in too, so the
+      // page's own link works there and no sign-in link is offered.
+      const page = await mount({
+        chat,
+        isMobile: true,
+        officeWindow,
+        session: true,
+      });
       if (chat) await page.toggleChat();
       const button = page.install();
       expect(button).not.toBeNull();
@@ -504,10 +647,10 @@ for (const [label, chat, officeWindow] of [
       // The Share steps belong to the browser, not to this window.
       expect(page.steps()).toHaveLength(0);
       const pageLink = `${window.location.origin}/${boot.name}${INSTALL_HASH}`;
-      const safari = within(steps).getByRole("link", {
-        name: en["appWidget.openInSafari"],
-      });
-      expect(safari.getAttribute("href")).toBe("x-safari-" + pageLink);
+      // Nil, 2026-11-23: never send the member to Safari (task 5765f58e). No
+      // page opens the default browser from this window, so the link is
+      // copied.
+      expect(steps.querySelector("a")).toBeNull();
       await act(async () => {
         fireEvent.click(
           within(steps).getByRole("button", { name: en["appWidget.copyLink"] }),
@@ -517,6 +660,10 @@ for (const [label, chat, officeWindow] of [
       expect(
         within(steps).queryByRole("button", { name: en["common.copied"] }),
       ).not.toBeNull();
+      expect(
+        steps.querySelector('[data-browser-install="sign-in"]'),
+      ).toBeNull();
+      expect(mintCount()).toBe(0);
     } finally {
       if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
       else Reflect.deleteProperty(navigator, "clipboard");

@@ -119,6 +119,33 @@ it("keeps a failed draft and retry id across remount, and separates a changed ta
   view.unmount();
 });
 
+// Task 419dcb70: a send the Enterprise Contract lock refuses names the help
+// email in the status line, as a value.
+it("shows the Enterprise Contract lock with the help email as a value", async () => {
+  sessionStorage.clear();
+  const { ApiError } = await import("./api.ts");
+  const { ENTERPRISE_HELP_EMAIL } = await import("./send-failure.ts");
+  const { expectValueAsData } = await import("./test-support/data-values.ts");
+  setApiShim(async () => {
+    throw new ApiError(409, "enterprise_secret_needed", "server text");
+  });
+  const view = render(<WidgetChat {...props} />);
+  await act(async () => {
+    fireEvent.change(view.getByRole("textbox"), {
+      target: { value: "hello" },
+    });
+  });
+  await act(async () => {
+    fireEvent.submit(view.container.querySelector("form")!);
+  });
+  expectValueAsData(
+    view.container.querySelector(".app-widget-status")!,
+    ENTERPRISE_HELP_EMAIL,
+  );
+  view.unmount();
+  sessionStorage.clear();
+});
+
 it("does not send while the reply connection is offline", async () => {
   sessionStorage.clear();
   let sends = 0;
@@ -162,7 +189,7 @@ for (const serverLive of [false, true]) {
         view = render(<AppWidgetPage boot={boot} />);
       });
       if (serverLive) {
-        const frame = view!.container.querySelector("iframe")!;
+        const frame = document.body.querySelector("iframe")!;
         expect(frame).not.toBeNull();
         // No remote iframe loads in the DOM test; supply its window identity.
         const frameWindow = {} as Window;
@@ -188,7 +215,7 @@ for (const serverLive of [false, true]) {
       expect(
         view!.container.querySelector(".app-widget-unavailable"),
       ).not.toBeNull();
-      expect(view!.container.querySelector("iframe")).toBeNull();
+      expect(document.body.querySelector("iframe")).toBeNull();
     } finally {
       view?.unmount();
       assign.mockRestore();
@@ -440,7 +467,10 @@ it("keeps oversize and failed images removable without sending them", async () =
   }
 });
 
-it("folds a settled tool group, expands results on demand, and updates the office avatar", () => {
+// The widget's viewer has no record that shows tool calls, so the chat folds
+// them (task e7579473): one steps line, opened on demand, and still one line
+// while the agent works.
+it("folds the tool calls into one steps line, opens it on demand, and updates the office avatar", () => {
   const entries: import("../shared/types.ts").LogEntry[] = [
     {
       id: "c1",
@@ -478,11 +508,11 @@ it("folds a settled tool group, expands results on demand, and updates the offic
   const view = render(<WidgetChat {...props} logs={entries} />);
   const log = view.container.querySelector('[role="log"]')!;
   expect(log.textContent?.includes("first result body")).toBe(false);
-  const group = log.querySelector("button")!;
-  expect(group).not.toBeNull();
-  fireEvent.click(group);
+  expect(log.textContent?.includes("pwd")).toBe(false);
+  expect(log.querySelectorAll("button[data-hidden-steps]").length).toBe(1);
+  fireEvent.click(log.querySelector("button[data-hidden-steps]")!);
   expect(log.textContent?.includes("pwd")).toBe(true);
-  fireEvent.click(log.querySelector("button")!);
+  fireEvent.click(log.querySelector("button[data-hidden-steps-open]")!);
   expect(log.textContent?.includes("pwd")).toBe(false);
   view.rerender(
     <WidgetChat
@@ -498,7 +528,9 @@ it("folds a settled tool group, expands results on demand, and updates the offic
       ?.getAttribute("data-agent-state"),
   ).toBe("thinking");
   expect(view.container.querySelector(".app-widget-avatar svg")).not.toBeNull();
-  expect(log.textContent?.includes("pwd")).toBe(true);
+  // Busy, the run stays one closed line: no live cards open.
+  expect(log.textContent?.includes("pwd")).toBe(false);
+  expect(log.querySelectorAll("button[data-hidden-steps]").length).toBe(1);
   // Only the tool disclosure/copy controls occur in the transcript; no abort.
   expect(
     log.querySelector('button[title="' + en["logView.abortTitle"] + '"]'),
@@ -566,7 +598,7 @@ for (const [device, phone, homeScreen, touch] of [
       };
       // Opening and closing the chat keeps the app's frame: same element, same
       // page, no reload.
-      const frame = () => view!.container.querySelector("iframe");
+      const frame = () => document.body.querySelector("iframe");
       const src = frame()!.getAttribute("src");
       expect(src).toBeTruthy();
       frame()!.setAttribute("data-test-first-frame", "");
@@ -812,7 +844,7 @@ for (const [variant, homeScreen] of [
       const links = view!.container.querySelectorAll<HTMLAnchorElement>("a");
       expect(view!.container.querySelector("#app-widget-chat")).toBeNull();
       expect(view!.container.querySelector(".app-widget-launcher")).toBeNull();
-      expect(view!.container.querySelector("iframe")).not.toBeNull();
+      expect(document.body.querySelector("iframe")).not.toBeNull();
       // With nothing stored, the Home Screen dock has nothing to hold.
       if (homeScreen) {
         expect(links).toHaveLength(0);
@@ -907,7 +939,7 @@ for (const [variant, device, stored, chat, back, mark = false] of [
       });
       const dock = view!.container.querySelector(".app-widget-dock")!;
       expect(dock).not.toBeNull();
-      expect(view!.container.querySelector("iframe")).not.toBeNull();
+      expect(document.body.querySelector("iframe")).not.toBeNull();
       // The launcher is there exactly when there is a chat.
       expect(dock.querySelector(".app-widget-launcher") !== null).toBe(chat);
       const backLinks = () =>
@@ -1453,7 +1485,7 @@ it("opens the frame at the page its address names, and keeps that page through s
       ["/hello/?x=1", appUrl + "/?x=1"],
     ]) {
       const view = await mount(address);
-      const frame = view.container.querySelector("iframe");
+      const frame = document.body.querySelector("iframe");
       const tokens = (frame?.getAttribute("sandbox") ?? "").split(/\s+/);
       expect({
         address,
@@ -1541,7 +1573,7 @@ for (const failure of ["offline", "503", "404"] as const) {
         );
       });
       const seen = () => {
-        const frame = view!.container.querySelector("iframe");
+        const frame = document.body.querySelector("iframe");
         return {
           // Set on the first frame below: a new frame has no marker.
           frame: frame?.dataset.testMark ?? (frame ? "new" : "none"),
@@ -1554,8 +1586,8 @@ for (const failure of ["offline", "503", "404"] as const) {
               ?.getAttribute("aria-expanded") ?? "none",
         };
       };
-      const src = view!.container.querySelector("iframe")!.getAttribute("src");
-      view!.container.querySelector("iframe")!.dataset.testMark = "first";
+      const src = document.body.querySelector("iframe")!.getAttribute("src");
+      document.body.querySelector("iframe")!.dataset.testMark = "first";
       await act(async () => {
         fireEvent.click(view!.container.querySelector(".app-widget-launcher")!);
       });
@@ -1601,10 +1633,55 @@ it("a first load that fails for a moment shows unavailable", async () => {
     expect({
       unavailable:
         view!.container.querySelector(".app-widget-unavailable") !== null,
-      frame: view!.container.querySelector("iframe") !== null,
+      frame: document.body.querySelector("iframe") !== null,
     }).toEqual({ unavailable: true, frame: false });
   } finally {
     view?.unmount();
     iframesOn();
+  }
+});
+
+// The widget reads the status again when the app session ends. An app session
+// can last longer than a browser timer can wait (2^31 - 1 ms, about 24.8 days):
+// a longer wait fires at once, so the widget must not read again at mount
+// (task d9e8c5e4). A session that ends soon is still read again at its end.
+it("waits for the end of a long app session, and reads the status again at the end of a short one", async () => {
+  sessionStorage.clear();
+  const iframesOn = iframesOff();
+  const day = 24 * 60 * 60 * 1000;
+  const wait = (ms: number) =>
+    act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const cases = [
+    [30 * day, 1],
+    [40, 2],
+  ] as const;
+  for (const [lasts, reads] of cases) {
+    let gets = 0;
+    // One app session from the first read: the office answers the same end
+    // on every read until it passes, then a new session's.
+    let sessionExpiresAt = 0;
+    setApiShim(async () => {
+      gets++;
+      if (gets === 1) sessionExpiresAt = Date.now() + lasts;
+      else if (sessionExpiresAt <= Date.now()) sessionExpiresAt += 30 * day;
+      return {
+        ...boot,
+        appUrl: "https://hello.office.example",
+        sessionExpiresAt,
+        chat: null,
+      };
+    });
+    let view: ReturnType<typeof render> | undefined;
+    try {
+      await act(async () => {
+        view = render(<AppWidgetPage boot={boot} />);
+      });
+      expect(document.body.querySelector("iframe")).not.toBeNull();
+      await wait(150);
+      expect({ lasts, gets }).toEqual({ lasts, gets: reads });
+    } finally {
+      view?.unmount();
+      if (lasts === cases.at(-1)![0]) iframesOn();
+    }
   }
 });

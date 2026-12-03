@@ -52,6 +52,10 @@ built-in terminal do not have root access. Sign in as root from your own device
 with `ssh -i <key file> root@<office address>`, where the office address is the
 host name without `https://`.
 
+## Sign-in mail
+
+A new office comes with the `Isomux mail relay` set up in `Settings` → `Office` → `Mail`: you need no mail account. For an office from before, or to replace the key, select **Make a key** on your office's page in the dashboard and paste the key there. A new key stops the one before. Your own mail account also works.
+
 ## Update the office
 
 When the office header reports a new release, the owner can open the Updates

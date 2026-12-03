@@ -46,6 +46,8 @@ export interface DiscoveredOpenCodeModel {
   inputLimit?: number;
   outputLimit?: number;
   isFree?: boolean;
+  // Only on a listing with the providerOrigin option (BackendModel).
+  providerFromConfig?: boolean;
   supportedEfforts: { level: EffortLevel }[];
 }
 
@@ -195,17 +197,82 @@ export function pauseFor(
 
 // stopIfStarted: a server this listing starts stops when it ends, instead of
 // after the idle wait (OpenCodeLease.releaseAndStopIfStarted).
+// providerOrigin: each model also says whether its provider is set up in
+// config (providerFromConfig), from one more read; without that answer the
+// models come back without the field.
 export async function discoverOpenCodeModels(
   supervisor: OpenCodeSupervisor,
   cwd: string,
-  options: { stopIfStarted?: boolean } = {},
+  options: {
+    stopIfStarted?: boolean;
+    providerOrigin?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<DiscoveredOpenCodeModel[]> {
   const lease = await supervisor.acquire();
   try {
-    return await keptCatalog(supervisor, lease, cwd);
+    const models = await keptCatalog(supervisor, lease, cwd);
+    if (!options.providerOrigin) return models;
+    const activations = await readProviderActivations(
+      lease,
+      cwd,
+      options.signal,
+    );
+    if (!activations) return models;
+    // Copies: the kept catalog serves turns, which do not read the field.
+    return models.map((model) => {
+      const activation = activations.get(model.id.split("/")[0]);
+      return activation === undefined
+        ? model
+        : { ...model, providerFromConfig: activation === "enabled" };
+    });
   } finally {
     if (options.stopIfStarted) lease.releaseAndStopIfStarted();
     else lease.release();
+  }
+}
+
+// GET /api/provider for one folder: provider id -> activation. 2.2.5 says
+// "enabled" for a provider set up in config, "auto" for one it found from an
+// env key or a sign-in (probed 2026-11-24). One request: the catalog read
+// for the folder already waited out the plugins. Any failure gives null, and
+// the error is dropped: a row carries its provider's settings, which can hold
+// an API key, so each row is reduced to its two scalars here.
+export async function readProviderActivations(
+  lease: OpenCodeLease,
+  cwd: string,
+  signal?: AbortSignal,
+  scheduler: OpenCodeDeadlineScheduler = realDeadlineScheduler,
+): Promise<Map<string, string> | null> {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  const timer = scheduler.setTimeout(stop, OPENCODE_EVENT_STREAM_DEADLINE_MS);
+  if (signal?.aborted) stop();
+  else signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const response = await fetch(
+      new URL(folderPath("/api/provider", cwd), lease.baseUrl),
+      {
+        headers: { authorization: lease.authHeader },
+        signal: controller.signal,
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const activations = new Map<string, string>();
+    for (const row of listData(await response.json()).map(asRecord)) {
+      const id = stringField(row, "id");
+      const activation = stringField(row, "activation");
+      if (id && activation) activations.set(id, activation);
+    }
+    return activations;
+  } catch {
+    return null;
+  } finally {
+    scheduler.clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
   }
 }
 
@@ -217,13 +284,10 @@ export function allowDiscoveredModels(raw: unknown): DiscoveredOpenCodeModel[] {
     if (model.enabled !== true || model.status !== "active") continue;
     const providerId = stringField(model, "providerID");
     if (!providerId || !safeCatalogId(providerId)) continue;
-    const rawModelId =
-      stringField(model, "modelID") ?? stringField(model, "id");
-    if (!rawModelId) continue;
-    const modelId = rawModelId.startsWith(`${providerId}/`)
-      ? rawModelId.slice(providerId.length + 1)
-      : rawModelId;
-    if (!modelId || !safeCatalogId(modelId)) continue;
+    // Verbatim: 2.2.5 never prefixes the provider, and a key may start with
+    // it on its own (OpenRouter's "openrouter/auto").
+    const modelId = stringField(model, "modelID") ?? stringField(model, "id");
+    if (!modelId || !safeCatalogModelId(modelId)) continue;
     const id = `${providerId}/${modelId}`;
     const modelLabel = safeCatalogLabel(model.name, modelId);
     const contextLimit = positiveNumber(asRecord(model.limit), "context");
@@ -269,6 +333,22 @@ export function allowDiscoveredModels(raw: unknown): DiscoveredOpenCodeModel[] {
 
 function safeCatalogId(value: string): boolean {
   return value.length <= 128 && /^[a-zA-Z0-9._:-]+$/.test(value);
+}
+
+// A model key may hold slashes ("meta-llama/llama-3.1-70b") and OpenRouter's
+// "~" aliases; no empty, "." or ".." segment.
+function safeCatalogModelId(value: string): boolean {
+  return (
+    value.length <= 128 &&
+    value
+      .split("/")
+      .every(
+        (segment) =>
+          /^[a-zA-Z0-9._:~-]+$/.test(segment) &&
+          segment !== "." &&
+          segment !== "..",
+      )
+  );
 }
 
 function safeCatalogLabel(value: unknown, fallback: string): string {

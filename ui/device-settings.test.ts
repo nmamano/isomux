@@ -34,8 +34,6 @@ const {
   setSettingsGroupOpen,
   getAsksFilter,
   setAsksFilter,
-  getAsksSeen,
-  markAsksSeen,
   getAsksSort,
   setAsksSort,
   getAsksSortDir,
@@ -44,9 +42,13 @@ const {
   setAsksMember,
   getChatCopyFormat,
   setChatCopyFormat,
+  getChatSidebarPages,
   getChatSidebarSections,
+  getChatSidebarShape,
   getChatSidebarWidth,
+  setChatSidebarPages,
   setChatSidebarSections,
+  setChatSidebarShape,
   setChatSidebarWidth,
   getWhatsAppLayout,
   setWhatsAppLayout,
@@ -56,6 +58,25 @@ const {
   getDiscordLayout,
   setDiscordLayout,
   DISCORD_HELD_MAX,
+  getWebhooksLayout,
+  setWebhooksLayout,
+  WEBHOOKS_HELD_ROWS_MAX,
+  getApiTokensHeldCount,
+  setApiTokensHeldCount,
+  API_TOKENS_HELD_MAX,
+  getAppsLayout,
+  setAppsLayout,
+  APPS_HELD_ROWS_MAX,
+  getSkillsLayout,
+  setSkillsLayout,
+  SKILLS_HELD_ROWS_MAX,
+  SKILLS_LAYOUT_FALLBACK,
+  getProviderLayout,
+  setProviderLayout,
+  getEnterpriseLayout,
+  setEnterpriseLayout,
+  getExternalAccessLayout,
+  setExternalAccessLayout,
 } = await import("./device-settings.ts");
 const { FILTER_PRIORITIES } = await import("./task-priority.ts");
 type PriorityFilterValue = import("./task-priority.ts").PriorityFilterValue;
@@ -196,6 +217,87 @@ describe("chat sidebar sections", () => {
   });
 });
 
+// The shape of the sidebar's lists as last drawn (task 4dcad6bf).
+describe("chat sidebar shape", () => {
+  beforeEach(() => store.clear());
+  const shape = {
+    lists: { H: 26, items: [{ kind: "header" as const, top: 0, h: 26 }] },
+    head: { name: 90, working: 40, inbox: 18 },
+  };
+
+  it("reads back what it saved, and none when nothing is saved", () => {
+    expect(getChatSidebarShape()).toBeNull();
+    setChatSidebarShape(shape);
+    expect(getChatSidebarShape()).toEqual(shape);
+  });
+
+  it("reads a broken or insane value as none", () => {
+    for (const raw of [
+      "{not json",
+      "null",
+      JSON.stringify({
+        ...shape,
+        lists: { H: 26, items: [{ kind: "x", top: 0, h: 1 }] },
+      }),
+    ]) {
+      store.set("isomux-chat-sidebar-shape", raw);
+      expect(getChatSidebarShape(), raw).toBeNull();
+    }
+  });
+
+  it("does not throw when the browser refuses storage", () => {
+    const get = spyOn(localStorage, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    const set = spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    try {
+      expect(getChatSidebarShape()).toBeNull();
+      setChatSidebarShape(shape);
+    } finally {
+      get.mockRestore();
+      set.mockRestore();
+    }
+  });
+});
+
+// The page rows a permission pack can hide, as last drawn (task f66e07e3).
+describe("chat sidebar pages", () => {
+  beforeEach(() => store.clear());
+
+  it("reads back what it saved, an empty list included, and none when nothing is saved", () => {
+    expect(getChatSidebarPages()).toBeNull();
+    setChatSidebarPages(["tasks", "skills"]);
+    expect([...getChatSidebarPages()!].sort()).toEqual(["skills", "tasks"]);
+    setChatSidebarPages([]);
+    expect(getChatSidebarPages()).toEqual([]);
+  });
+
+  it("reads a stored value through the parse, and broken JSON as none", () => {
+    store.set("isomux-chat-sidebar-pages", "{not json");
+    expect(getChatSidebarPages()).toBeNull();
+    store.set("isomux-chat-sidebar-pages", '["apps","office","x"]');
+    expect(getChatSidebarPages()).toEqual(["apps"]);
+  });
+
+  it("does not throw when the browser refuses storage", () => {
+    const get = spyOn(localStorage, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    const set = spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    try {
+      expect(getChatSidebarPages()).toBeNull();
+      setChatSidebarPages(["tasks"]);
+    } finally {
+      get.mockRestore();
+      set.mockRestore();
+    }
+  });
+});
+
 // The sidebar width on this device (task 5dac6b9b).
 describe("chat sidebar width", () => {
   beforeEach(() => store.clear());
@@ -299,65 +401,6 @@ describe("asks filter", () => {
         priorities: ["P1"],
       });
     }
-  });
-});
-
-// The open asks this browser showed on the Asks tab (task a930c9d6): the
-// Inbox badge counts the open asks not in it. A mark adds the asks shown and
-// keeps only the ids still in the asks slice, so the set stays as small as
-// the open asks.
-describe("asks seen", () => {
-  beforeEach(() => store.clear());
-  const seen = () => [...getAsksSeen()].sort();
-
-  it("adds the shown asks, keeps a seen ask while it is in the slice, and drops it when it leaves", () => {
-    expect(seen()).toEqual([]);
-    markAsksSeen(["a", "b"], ["a", "b", "c"]);
-    expect(seen()).toEqual(["a", "b"]);
-    // "b" is not shown now (its agent's room is hidden), but still open.
-    markAsksSeen(["c"], ["b", "c"]);
-    expect(seen()).toEqual(["b", "c"]);
-  });
-
-  it("writes nothing on an empty slice or when nothing changes", () => {
-    markAsksSeen(["a", "b"], ["a", "b"]);
-    const [key] = [...store.keys()];
-    const stored = store.get(key);
-    // Before GET /api/asks lands the slice is empty: no wipe.
-    markAsksSeen([], []);
-    expect(seen()).toEqual(["a", "b"]);
-    const writes = spyOn(localStorage, "setItem");
-    try {
-      markAsksSeen(["b", "a"], ["a", "b"]);
-      markAsksSeen(["a"], ["b", "a"]);
-      expect(writes).not.toHaveBeenCalled();
-    } finally {
-      writes.mockRestore();
-    }
-    expect(store.get(key)).toBe(stored);
-    // Anchor: a change still writes.
-    markAsksSeen(["c"], ["a", "c"]);
-    expect(seen()).toEqual(["a", "c"]);
-  });
-
-  it("returns the same set while the stored value is unchanged, a new one after a change", () => {
-    markAsksSeen(["a"], ["a"]);
-    const first = getAsksSeen();
-    expect(getAsksSeen()).toBe(first);
-    markAsksSeen(["b"], ["a", "b"]);
-    expect(getAsksSeen()).not.toBe(first);
-    expect(seen()).toEqual(["a", "b"]);
-  });
-
-  it("reads a broken value as nothing seen, and drops ids that are not strings", () => {
-    markAsksSeen(["a"], ["a"]);
-    const [key] = [...store.keys()];
-    for (const raw of ["{not json", '"a"', '{"a":true}', "null"]) {
-      store.set(key, raw);
-      expect(seen(), raw).toEqual([]);
-    }
-    store.set(key, JSON.stringify(["a", 3, null, "b"]));
-    expect(seen()).toEqual(["a", "b"]);
   });
 });
 
@@ -565,5 +608,359 @@ describe("integrations held layouts", () => {
   ])("reads the stored Discord value %s as no bot", (raw) => {
     store.set("isomux-discord-layout", raw);
     expect(getDiscordLayout()).toEqual({ bots: 0, rows: 0 });
+  });
+});
+
+// The row each Codex and Claude sign-in card drew under its status (task
+// da868bd9). A first visit holds an office that is signed in and a viewer who
+// is not.
+describe("provider held layout", () => {
+  const FIRST = {
+    office: { codex: "signOut", claude: "signOut" },
+    personal: { codex: "signIn", claude: "signIn" },
+  } as const;
+  beforeEach(() => store.delete("isomux-provider-layout"));
+
+  it("keeps each card's row, and holds the first-visit rows before a first save", () => {
+    expect(getProviderLayout()).toEqual(FIRST);
+    const saved = {
+      office: { codex: "none", claude: "signIn" },
+      personal: { codex: "signOut", claude: "none" },
+    } as const;
+    setProviderLayout(saved);
+    expect(getProviderLayout()).toEqual(saved);
+  });
+
+  it.each([
+    "junk",
+    "[]",
+    "null",
+    "{}",
+    '{"office":{"codex":"signIn","claude":"signIn"}}',
+    '{"office":{"codex":"signIn","claude":"signIn"},"personal":{"codex":"signIn"}}',
+    '{"office":{"codex":"maybe","claude":"signIn"},"personal":{"codex":"signIn","claude":"signIn"}}',
+    '{"office":{"codex":true,"claude":"signIn"},"personal":{"codex":"signIn","claude":"signIn"}}',
+    '{"office":[],"personal":{"codex":"signIn","claude":"signIn"}}',
+  ])("reads the stored value %s as the first-visit rows", (raw) => {
+    store.set("isomux-provider-layout", raw);
+    expect(getProviderLayout()).toEqual(FIRST);
+  });
+});
+
+// The row count the Webhooks list holds while it loads (task 8caa3022).
+describe("webhooks held layout", () => {
+  beforeEach(() => store.delete("isomux-webhooks-layout"));
+
+  it("keeps the count, at most the cap, and holds one row before a first save", () => {
+    expect(getWebhooksLayout()).toEqual({ rows: 1 });
+    setWebhooksLayout({ rows: 0 });
+    expect(getWebhooksLayout()).toEqual({ rows: 0 });
+    setWebhooksLayout({ rows: WEBHOOKS_HELD_ROWS_MAX + 5 });
+    expect(getWebhooksLayout()).toEqual({ rows: WEBHOOKS_HELD_ROWS_MAX });
+  });
+
+  it.each([
+    "junk",
+    "[]",
+    "{}",
+    '{"rows":-1}',
+    '{"rows":1.5}',
+    '{"rows":"2"}',
+    `{"rows":${WEBHOOKS_HELD_ROWS_MAX + 1}}`,
+  ])("reads the stored value %s as one row", (raw) => {
+    store.set("isomux-webhooks-layout", raw);
+    expect(getWebhooksLayout()).toEqual({ rows: 1 });
+  });
+});
+
+// How many token cards a member's API token list holds while it loads, per
+// member name (task 23f88919).
+describe("API tokens held count", () => {
+  beforeEach(() => store.delete("isomux-api-tokens-layout"));
+
+  it("keeps each member's count apart, at most the cap, and 0 before a first save", () => {
+    expect(getApiTokensHeldCount("Ann")).toBe(0);
+    setApiTokensHeldCount("Ann", 3);
+    setApiTokensHeldCount("Beth", API_TOKENS_HELD_MAX + 5);
+    expect(getApiTokensHeldCount("Ann")).toBe(3);
+    expect(getApiTokensHeldCount("Beth")).toBe(API_TOKENS_HELD_MAX);
+    expect(getApiTokensHeldCount("Carl")).toBe(0);
+    // A later save for one member keeps the others.
+    setApiTokensHeldCount("Ann", 0);
+    expect(getApiTokensHeldCount("Ann")).toBe(0);
+    expect(getApiTokensHeldCount("Beth")).toBe(API_TOKENS_HELD_MAX);
+  });
+
+  it.each([
+    "junk",
+    "[]",
+    "null",
+    '{"Ann":-1}',
+    '{"Ann":1.5}',
+    '{"Ann":"2"}',
+    '{"Ann":null}',
+    `{"Ann":${API_TOKENS_HELD_MAX + 1}}`,
+  ])("reads the stored value %s as 0 for that member", (raw) => {
+    store.set("isomux-api-tokens-layout", raw);
+    expect(getApiTokensHeldCount("Ann")).toBe(0);
+  });
+
+  it("a bad entry for one member leaves another member's count", () => {
+    store.set("isomux-api-tokens-layout", '{"Ann":"x","Beth":4}');
+    expect(getApiTokensHeldCount("Beth")).toBe(4);
+  });
+
+  it("a save over a junk value starts a fresh map", () => {
+    store.set("isomux-api-tokens-layout", "junk");
+    setApiTokensHeldCount("Ann", 2);
+    expect(getApiTokensHeldCount("Ann")).toBe(2);
+  });
+});
+
+// What the Apps page holds while its list loads (task 29594d38).
+describe("apps held layout", () => {
+  beforeEach(() => store.delete("isomux-apps-layout"));
+  const fallback = { filters: true, running: 1, stopped: 0, archived: 0 };
+
+  it("keeps each count, at most the cap, and holds the bar and one row before a first save", () => {
+    expect(getAppsLayout()).toEqual(fallback);
+    const none = { filters: false, running: 0, stopped: 0, archived: 0 };
+    setAppsLayout(none);
+    expect(getAppsLayout()).toEqual(none);
+    const some = { filters: true, running: 4, stopped: 2, archived: 7 };
+    setAppsLayout(some);
+    expect(getAppsLayout()).toEqual(some);
+    const over = APPS_HELD_ROWS_MAX + 5;
+    for (const section of ["running", "stopped", "archived"] as const) {
+      setAppsLayout({ ...none, filters: true, [section]: over });
+      expect(getAppsLayout()).toEqual({
+        ...none,
+        filters: true,
+        [section]: APPS_HELD_ROWS_MAX,
+      });
+    }
+  });
+
+  const ok = { filters: false, running: 2, stopped: 3, archived: 4 };
+  it.each([
+    "junk",
+    "[]",
+    "{}",
+    JSON.stringify({ ...ok, filters: "true" }),
+    JSON.stringify({ running: 2, stopped: 3, archived: 4 }),
+    ...(["running", "stopped", "archived"] as const).flatMap((k) => [
+      JSON.stringify({ ...ok, [k]: -1 }),
+      JSON.stringify({ ...ok, [k]: 1.5 }),
+      JSON.stringify({ ...ok, [k]: "2" }),
+      JSON.stringify({ ...ok, [k]: APPS_HELD_ROWS_MAX + 1 }),
+      JSON.stringify({
+        filters: false,
+        ...Object.fromEntries(
+          Object.entries(ok).filter(([key]) => key !== k && key !== "filters"),
+        ),
+      }),
+    ]),
+  ])("reads the stored value %s as the fallback", (raw) => {
+    store.set("isomux-apps-layout", raw);
+    expect(getAppsLayout()).toEqual(fallback);
+  });
+
+  it("reads a valid stored value as stored", () => {
+    store.set("isomux-apps-layout", JSON.stringify(ok));
+    expect(getAppsLayout()).toEqual(ok);
+  });
+});
+
+// What the Skills page holds while its catalog loads (task 299d7b03): the tab
+// counts, one tab's groups with each row's height, and the desktop detail's
+// header and controls heights.
+describe("skills held layout", () => {
+  const KEY = "isomux-skills-layout";
+  beforeEach(() => store.delete(KEY));
+  type SkillsLayout = import("./device-settings.ts").SkillsLayout;
+  const saved: SkillsLayout = {
+    counts: { all: 12, claude: 0, codex: 3, opencode: 99999 },
+    tab: "codex",
+    groups: [
+      { source: "user", rows: [61, 44] },
+      { source: "project", rows: [1] },
+      { source: "plugin", rows: [400] },
+      { source: "isomux", rows: [44, 44, 44] },
+    ],
+    detail: { head: 90, controls: 30 },
+  };
+
+  it("keeps what it stored, with or without a detail, and holds the fallback before a first save", () => {
+    expect(getSkillsLayout()).toEqual(SKILLS_LAYOUT_FALLBACK);
+    setSkillsLayout(saved);
+    expect(getSkillsLayout()).toEqual(saved);
+    setSkillsLayout({ ...saved, detail: null });
+    expect(getSkillsLayout()).toEqual({ ...saved, detail: null });
+  });
+
+  it("stores at most the cap of rows in all, dropping the rows after it", () => {
+    const over = SKILLS_HELD_ROWS_MAX - 3;
+    setSkillsLayout({
+      ...saved,
+      groups: [
+        { source: "user", rows: Array.from({ length: over }, () => 50) },
+        { source: "isomux", rows: [40, 41, 42, 43, 44, 45] },
+        { source: "plugin", rows: [60] },
+      ],
+    });
+    const back = getSkillsLayout();
+    expect(back.counts).toEqual(saved.counts);
+    expect(back.groups.flatMap((g) => g.rows)).toHaveLength(
+      SKILLS_HELD_ROWS_MAX,
+    );
+    expect(back.groups.map((g) => g.source)).toEqual(["user", "isomux"]);
+    expect(back.groups[1]!.rows).toEqual([40, 41, 42]);
+  });
+
+  // Each one breaks one field of a good value; the read falls back whole.
+  const good = JSON.stringify(saved);
+  const bad: [string, (l: Record<string, unknown>) => void][] = [
+    ["no counts", (l) => delete l.counts],
+    [
+      "a count missing",
+      (l) => delete (l.counts as Record<string, unknown>).opencode,
+    ],
+    [
+      "a negative count",
+      (l) => ((l.counts as Record<string, unknown>).all = -1),
+    ],
+    [
+      "a fractional count",
+      (l) => ((l.counts as Record<string, unknown>).all = 1.5),
+    ],
+    [
+      "a count as text",
+      (l) => ((l.counts as Record<string, unknown>).all = "4"),
+    ],
+    [
+      "a count past the cap",
+      (l) => ((l.counts as Record<string, unknown>).all = 100000),
+    ],
+    ["an unknown tab", (l) => (l.tab = "commands")],
+    ["groups not a list", (l) => (l.groups = {})],
+    [
+      "an unknown source",
+      (l) => ((l.groups as { source: string }[])[0]!.source = "shell"),
+    ],
+    [
+      "a source twice",
+      (l) => ((l.groups as { source: string }[])[1]!.source = "user"),
+    ],
+    [
+      "a group with no rows",
+      (l) => ((l.groups as { rows: unknown }[])[1]!.rows = []),
+    ],
+    [
+      "a zero height",
+      (l) => ((l.groups as { rows: unknown[] }[])[0]!.rows[0] = 0),
+    ],
+    [
+      "a height past 400",
+      (l) => ((l.groups as { rows: unknown[] }[])[0]!.rows[0] = 401),
+    ],
+    [
+      "a fractional height",
+      (l) => ((l.groups as { rows: unknown[] }[])[0]!.rows[0] = 44.5),
+    ],
+    [
+      "rows past the cap",
+      (l) =>
+        ((l.groups as { rows: unknown[] }[])[3]!.rows = Array.from(
+          { length: SKILLS_HELD_ROWS_MAX },
+          () => 44,
+        )),
+    ],
+    [
+      "a detail with no head",
+      (l) => delete (l.detail as Record<string, unknown>).head,
+    ],
+    [
+      "a zero detail height",
+      (l) => ((l.detail as Record<string, unknown>).controls = 0),
+    ],
+    [
+      "a detail height past 400",
+      (l) => ((l.detail as Record<string, unknown>).head = 401),
+    ],
+  ];
+  it.each(bad)(
+    "reads a stored value with %s as the fallback",
+    (_name, breakIt) => {
+      const l = JSON.parse(good) as Record<string, unknown>;
+      breakIt(l);
+      store.set(KEY, JSON.stringify(l));
+      expect(getSkillsLayout()).toEqual(SKILLS_LAYOUT_FALLBACK);
+    },
+  );
+
+  it.each(["junk", "[]", "null", "{}"])(
+    "reads the stored value %s as the fallback",
+    (raw) => {
+      store.set(KEY, raw);
+      expect(getSkillsLayout()).toEqual(SKILLS_LAYOUT_FALLBACK);
+    },
+  );
+});
+
+// Settings on a device's first visit (task a25b1c0a): the Enterprise row and
+// the Access card hold what the office will answer, read from the page
+// origin. A Hosted office (https on isomux.app) has no Enterprise box and a
+// managed Access card; any other office has the box and the switch.
+describe("settings held layouts on a first visit", () => {
+  const realWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const at = (origin: string) =>
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { location: { origin } },
+    });
+  beforeEach(() => {
+    store.delete("isomux-enterprise-layout");
+    store.delete("isomux-external-access-layout");
+  });
+  afterAll(() => {
+    if (realWindow) Object.defineProperty(globalThis, "window", realWindow);
+    // @ts-expect-error - removing the stub we installed
+    else delete globalThis.window;
+  });
+
+  it("holds no Enterprise row and the managed Access card on a Hosted office", () => {
+    at("https://acme.isomux.app");
+    expect(getEnterpriseLayout().available).toBe(false);
+    expect(getExternalAccessLayout()).toEqual({ hosted: true, enabled: true });
+  });
+
+  it("holds the Enterprise row and the switch on a self-hosted office", () => {
+    at("https://office.example");
+    expect(getEnterpriseLayout().available).toBe(true);
+    expect(getExternalAccessLayout()).toEqual({ hosted: false, enabled: true });
+    at("http://localhost:4000");
+    expect(getEnterpriseLayout().available).toBe(true);
+    expect(getExternalAccessLayout()).toEqual({
+      hosted: false,
+      enabled: false,
+    });
+  });
+
+  it("holds what this device stored over the origin's guess", () => {
+    at("https://acme.isomux.app");
+    const enterprise = {
+      available: true,
+      enabled: true,
+      connected: true,
+      locked: false,
+      problem: false,
+    };
+    setEnterpriseLayout(enterprise);
+    setExternalAccessLayout({ hosted: false, enabled: false });
+    expect(getEnterpriseLayout()).toEqual(enterprise);
+    expect(getExternalAccessLayout()).toEqual({
+      hosted: false,
+      enabled: false,
+    });
   });
 });

@@ -4,12 +4,26 @@
 // RunnerAgentHost (server/agent-runner/client.ts), which asks the agent runner
 // to do the same work as the agent user.
 
+import type { SessionFilesPrepare } from "./engine-session-store.ts";
 import { spawn } from "child_process";
-import type { EventEmitter } from "events";
-import { existsSync } from "fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { EventEmitter } from "events";
+import { constants, existsSync } from "fs";
+import {
+  access,
+  chmod,
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "fs/promises";
 import { homedir, userInfo } from "os";
-import type { Readable, Writable } from "stream";
+import { Readable, Writable } from "stream";
+import { officeEnginePaths } from "./engine-binaries.ts";
+import { writeFileAtomic } from "./agent-runner/atomic-write.ts";
+import { AGENT_ROOT } from "./split/roots.ts";
 import {
   isolatedArgv,
   ISOLATION_SETUP_FAILED,
@@ -21,6 +35,82 @@ import {
   type IsomuxDiffRequest,
   type IsomuxDiffRunResult,
 } from "./isomux-diff.ts";
+
+// The env tag (internal-docs/member-os-user-design.md, slice 1a). An env
+// built for an isolated member carries MEMBER_ENV = that member's user id, as
+// an enumerable symbol: a spread keeps it, a spawn and JSON drop it. A member
+// host refuses an env that is not tagged with its member, and an office host
+// refuses any tagged env, with an error whose code is MEMBER_ENV_REFUSED: a
+// spawnChild emits it as "error" (as a failed spawn), the rest reject. A net,
+// not the proof.
+export const MEMBER_ENV: unique symbol = Symbol("isomux.member-env");
+export const MEMBER_ENV_REFUSED = "MEMBER_ENV_REFUSED";
+
+export function tagMemberEnv<T extends object>(env: T, userId: string): T {
+  (env as Record<symbol, unknown>)[MEMBER_ENV] = userId;
+  return env;
+}
+
+// The member whose tag `env` carries, else undefined.
+export function memberEnvOwner(env: object | undefined): string | undefined {
+  const owner = env ? (env as Record<symbol, unknown>)[MEMBER_ENV] : undefined;
+  return typeof owner === "string" ? owner : undefined;
+}
+
+// Null when a host whose member is `member` (undefined: an office host) may
+// start a process with `env`; else the refusal. No env: the host's own base
+// env, always allowed.
+export function memberEnvRefusal(
+  member: string | undefined,
+  env: object | undefined,
+): NodeJS.ErrnoException | null {
+  if (env === undefined) return null;
+  const owner = memberEnvOwner(env);
+  if (owner === member) return null;
+  return Object.assign(
+    new Error(
+      member === undefined
+        ? "an isolated member's environment cannot start a process as the office user"
+        : "this environment was not built for the member whose OS user runs it",
+    ),
+    { code: MEMBER_ENV_REFUSED },
+  );
+}
+
+// A child that never started: "error" with `error`, on the next tick, as a
+// failed spawn reports it. No "exit" or "close" follows.
+export function failedAgentChild(error: Error): AgentChild {
+  const child = new EventEmitter() as EventEmitter & Record<string, unknown>;
+  const stdin = new Writable({
+    write: (_chunk, _encoding, done) => done(),
+  });
+  const stdout = new Readable({ read() {} });
+  stdout.push(null);
+  Object.assign(child, {
+    pid: undefined,
+    stdin,
+    stdout,
+    stderr: null,
+    killed: false,
+    exitCode: null,
+    signalCode: null,
+    kill: () => false,
+    signalGroup: () => {},
+  });
+  setTimeout(() => child.emit("error", error), 0);
+  return child as unknown as AgentChild;
+}
+
+// A process that never started: no output, exit status 127.
+export function failedAgentProcess(): AgentProcess {
+  return {
+    pid: undefined,
+    stdin: { write: () => 0, end: () => undefined },
+    stdout: new ReadableStream({ start: (c) => c.close() }),
+    exited: Promise.resolve(127),
+    kill: () => {},
+  };
+}
 
 // The part of a child process that callers use. A Bun Subprocess satisfies it.
 export interface AgentProcess {
@@ -60,6 +150,10 @@ export interface SpawnChildOptions {
   // Run argv in its own PID namespace (server/process-isolation.ts). The
   // caller decides; the host only applies it.
   isolate?: boolean;
+  // A runner host runs it (prepareResume, server/engine-session-store.ts)
+  // as its user before it spawns argv. The local host never gets one: its
+  // caller runs the step in process.
+  prepare?: SessionFilesPrepare;
 }
 
 export interface RunOptions {
@@ -77,26 +171,72 @@ export interface RunResult {
 
 // File operations in agent space. A failure rejects with an Error whose code
 // is the errno name (ENOENT, EACCES, ...).
+// A stat that follows links, as statSync does.
+export interface AgentFileStat {
+  type: "file" | "dir" | "other";
+  size: number;
+  mtimeMs: number;
+  ino: number;
+}
+
+// A runner's stat reply is member data: null unless every field is in range.
+export function checkedFileStat(value: unknown): AgentFileStat | null {
+  if (typeof value !== "object" || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const fine = (n: unknown): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n >= 0;
+  if (v.type !== "file" && v.type !== "dir" && v.type !== "other") return null;
+  if (!fine(v.size) || !fine(v.mtimeMs) || !fine(v.ino)) return null;
+  return { type: v.type, size: v.size, mtimeMs: v.mtimeMs, ino: v.ino };
+}
+
+export function fileTooBig(path: string, max: number): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${path} is larger than ${max} bytes`), {
+    code: "EFBIG",
+  });
+}
+
 export interface AgentFs {
   readText(path: string): Promise<string>;
+  stat(path: string): Promise<AgentFileStat>;
+  // A regular file of at most `max` bytes. The open does not block on a
+  // FIFO; a file that grows past `max` while it is read is refused (EFBIG).
+  readBytes(path: string, max: number): Promise<Buffer>;
+  // `atomic`: through a new file and a rename, so a reader sees the old
+  // file or the new one, never a part.
   writeText(
     path: string,
     text: string,
-    options: { mode: number; exclusive?: boolean },
+    options: { mode: number; exclusive?: boolean; atomic?: boolean },
   ): Promise<void>;
   // Recursive; mode applies to the directories it creates.
   mkdir(path: string, mode: number): Promise<void>;
-  // A missing path is not an error.
-  rm(path: string): Promise<void>;
+  // A missing path is not an error. With `recursive`, a folder goes with
+  // what is in it; a link is removed as a link, never followed.
+  rm(path: string, options?: { recursive?: boolean }): Promise<void>;
   exists(path: string): Promise<boolean>;
   chmod(path: string, mode: number): Promise<void>;
+  // Resolves when the agent user can enter the folder (access X_OK, which
+  // counts ACLs as chdir does); else rejects with the errno. A stat needs
+  // search access to the parent only, so it cannot tell.
+  enter(path: string): Promise<void>;
+  // The path with every link resolved, as the agent user resolves it.
+  realpath(path: string): Promise<string>;
 }
 
 export interface AgentHost {
   readonly kind: "local" | "runner";
+  // The isolated member whose OS user runs this host
+  // (server/member-hosts.ts); undefined for an office host.
+  readonly member?: string;
   // The environment that agent processes start from: the agent user's own.
   baseEnv(): Record<string, string | undefined>;
   home(): string;
+  // Agent space: provider homes, the Codex home, OpenCode profiles and the
+  // one-shot folders of this host's agents. AGENT_ROOT on an office host;
+  // <member home>/.isomux-agent on a member host, which its runner makes as
+  // the member (internal-docs/member-os-user-design.md, section 1.3).
+  agentRoot(): string;
   username(): string;
   // The Bun executable used by this host, accessible to the agent user.
   bunPath(): string;
@@ -111,12 +251,46 @@ export interface AgentHost {
   // is agent-space data. Only the runner host has entries. `timeoutMs`
   // replaces the default limit, after which the entry is killed.
   runEntry(name: string, input: unknown, timeoutMs?: number): Promise<unknown>;
+  // An entry that takes a body after its input (the member file move,
+  // server/member-move.ts). Only a runner host has it.
+  runEntryStream?(
+    name: string,
+    input: unknown,
+    body: AsyncIterable<Uint8Array>,
+    timeoutMs: number,
+  ): Promise<unknown>;
+  // An entry whose output is a byte stream (files-out, the move back on
+  // disable). Only a runner host has it; it throws after the last chunk
+  // when the entry failed.
+  runEntryOut?(
+    name: string,
+    input: unknown,
+    timeoutMs: number,
+    // Also ends it when no output comes for this long (a member's backup).
+    stallMs?: number,
+  ): AsyncIterable<Uint8Array>;
+  // The engine executables and helper scripts that this host's processes
+  // run: the office's on an office host, the member runtime's on a member
+  // host (internal-docs/member-os-user-design.md, section 1.1).
+  claudeBin(): string;
+  codexLauncher(): string;
+  // Throws where OpenCode has no binary (openCodeUnsupportedReason).
+  openCodeBin(platform?: NodeJS.Platform): string;
+  // The terminal sidecar (server/pty-sidecar.ts).
+  ptySidecarArgv(): string[];
+  // The OpenCode server helper (server/backends/opencode/start-server.ts).
+  openCodeHelperArgv(): string[];
 }
+
+// A member's agent space, in their home (AgentHost.agentRoot).
+export const MEMBER_AGENT_DIR = ".isomux-agent";
 
 function spawnLocalChild(
   argv: string[],
   options: SpawnChildOptions = {},
 ): AgentChild {
+  const refusal = memberEnvRefusal(undefined, options.env);
+  if (refusal) return failedAgentChild(refusal);
   if (options.isolate) return spawnIsolatedLocalChild(argv, options);
   // detached: the child leads its own process group, so signalGroup reaches
   // its descendants too.
@@ -220,6 +394,8 @@ async function runLocal(
   argv: string[],
   options: RunOptions = {},
 ): Promise<RunResult> {
+  const refusal = memberEnvRefusal(undefined, options.env);
+  if (refusal) throw refusal;
   const output = options.output ?? "pipe";
   const proc = Bun.spawn(argv, {
     cwd: options.cwd,
@@ -235,24 +411,74 @@ async function runLocal(
   return { exitCode, stdout, stderr };
 }
 
+// At most max bytes from a regular file: max + 1 are read, so a file that
+// grows after the fstat is refused.
+export async function readBoundedFile(
+  path: string,
+  max: number,
+): Promise<Buffer> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stats = await file.stat();
+    if (!stats.isFile())
+      throw Object.assign(new Error(`${path} is not a regular file`), {
+        code: "EINVAL",
+      });
+    if (stats.size > max) throw fileTooBig(path, max);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(1024 * 1024, max + 1 - total);
+      const buffer = Buffer.alloc(want);
+      const { bytesRead } = await file.read(buffer, 0, want, null);
+      if (bytesRead === 0) break;
+      chunks.push(buffer.subarray(0, bytesRead));
+      total += bytesRead;
+      if (total > max) throw fileTooBig(path, max);
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    await file.close();
+  }
+}
+
+export async function statForAgentFs(path: string): Promise<AgentFileStat> {
+  const stats = await stat(path);
+  return {
+    type: stats.isFile() ? "file" : stats.isDirectory() ? "dir" : "other",
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    ino: stats.ino,
+  };
+}
+
 export const localAgentFs: AgentFs = {
   readText: (path) => readFile(path, "utf8"),
-  writeText: (path, text, { mode, exclusive }) =>
-    writeFile(path, text, { mode, flag: exclusive ? "wx" : "w" }),
+  stat: statForAgentFs,
+  readBytes: readBoundedFile,
+  writeText: (path, text, { mode, exclusive, atomic }) =>
+    atomic && !exclusive
+      ? writeFileAtomic(path, text, mode)
+      : writeFile(path, text, { mode, flag: exclusive ? "wx" : "w" }),
   mkdir: async (path, mode) => {
     await mkdir(path, { recursive: true, mode });
   },
-  rm: (path) => rm(path, { force: true }),
+  rm: (path, options) =>
+    rm(path, { force: true, recursive: options?.recursive === true }),
   exists: async (path) => existsSync(path),
   chmod: (path, mode) => chmod(path, mode),
+  enter: (path) => access(path, constants.X_OK),
+  realpath: (path) => realpath(path),
 };
 
 export const localAgentHost: AgentHost = {
   kind: "local",
   baseEnv: () => process.env,
   home: () => homedir(),
+  agentRoot: () => AGENT_ROOT,
   username: () => userInfo().username,
   bunPath: () => process.execPath,
+  ...officeEnginePaths,
   spawnPipe: (argv) =>
     Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "inherit" }),
   spawnChild: spawnLocalChild,
@@ -282,19 +508,20 @@ export function inAgentSpace<T>(
   name: string,
   input: unknown,
   local: () => T | Promise<T>,
+  // An isolated member's host runs the entry in their runner.
+  host: AgentHost = current,
 ): Promise<unknown> {
-  const host = current;
   return host.kind === "runner"
     ? host.runEntry(name, input)
     : Promise.resolve().then(local);
 }
 
-export function getAgentHost(): AgentHost {
+export function officeAgentHost(): AgentHost {
   return current;
 }
 
 // Called once at boot by the split-mode start (server/split/start.ts), and by
 // tests that restore the default afterwards.
-export function setAgentHost(host: AgentHost): void {
+export function setOfficeAgentHost(host: AgentHost): void {
   current = host;
 }

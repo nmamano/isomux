@@ -315,6 +315,63 @@ describe("sync", () => {
     ).toEqual(["regenerate:old"]);
   });
 
+  // Task a77cc175: a member's unit written with the office user's bun folder
+  // in its PATH.
+  it("at boot only, regenerates once a unit whose PATH misses the runtime, and no current unit", async () => {
+    const t = setup();
+    t.install(app("stale", 1));
+    t.install(app("both", 2));
+    t.install(app("current", 3));
+    await t.appSecrets.sync({ boot: true });
+    t.supervisor.unitsMissingRuntimePath.add("stale");
+    t.supervisor.unitsMissingRuntimePath.add("both");
+    t.supervisor.unitsInjectingSecrets.delete("both");
+    t.supervisor.calls.length = 0;
+    await t.appSecrets.sync();
+    expect(
+      t.supervisor.calls.filter((c) => c.startsWith("regenerate:")),
+    ).toEqual([]);
+    await t.appSecrets.sync({ boot: true });
+    expect(
+      t.supervisor.calls.filter((c) => c.startsWith("regenerate:")).sort(),
+    ).toEqual(["regenerate:both", "regenerate:stale"]);
+  });
+
+  // Task a77cc175: the wrong PATH makes the app exit 127, so it is failed
+  // when the fix lands; nothing else would start it again.
+  it("restarts a failed app once after its PATH rewrite at boot, and no running, stopped or other failed app", async () => {
+    const t = setup();
+    for (const [i, name] of [
+      "failed",
+      "running",
+      "stopped",
+      "failedCurrent",
+      "failedSecrets",
+    ].entries())
+      t.install(app(name, i + 1));
+    for (const name of ["failed", "failedCurrent", "failedSecrets"])
+      t.supervisor.setRuntime(name, { state: "failed", restartCount: 0 });
+    t.supervisor.setRuntime("stopped", { state: "stopped", restartCount: 0 });
+    await t.appSecrets.sync({ boot: true });
+    for (const name of ["failed", "running", "stopped"])
+      t.supervisor.unitsMissingRuntimePath.add(name);
+    // Only the secrets line missing: its rule stays (no restart).
+    t.supervisor.unitsInjectingSecrets.delete("failedSecrets");
+    t.supervisor.calls.length = 0;
+    await t.appSecrets.sync();
+    expect(t.restarts()).toEqual([]);
+    await t.appSecrets.sync({ boot: true });
+    expect(
+      t.supervisor.calls.filter((c) => c.startsWith("regenerate:")).sort(),
+    ).toEqual([
+      "regenerate:failed",
+      "regenerate:failedSecrets",
+      "regenerate:running",
+      "regenerate:stopped",
+    ]);
+    expect(t.restarts()).toEqual(["restart:failed"]);
+  });
+
   it("prunes grants of apps that are gone", async () => {
     const t = setup();
     const bot = t.install(app("bot", 1));
@@ -328,6 +385,7 @@ describe("sync", () => {
     const t = setup({
       supervisor: {
         unitInjectsSecrets: (name) => fake.unitInjectsSecrets(name),
+        unitPathHasRuntime: (name) => fake.unitPathHasRuntime(name),
         regenerate: (a) => fake.regenerate(a),
         states: (names) => fake.states(names),
         restart: (name) => {
@@ -403,5 +461,73 @@ describe("the proxy secret", () => {
     expect(logged).toContain("broken");
     expect(logged).not.toContain("boom");
     expect(logged).not.toContain("fake-key-0001");
+  });
+});
+
+// Slice 3b of task b94dfd25: the file of an isolated member's app goes
+// through her host (fileFor); the store is the only source of its text.
+describe("the file of an app on a member's own host", () => {
+  function hostFile() {
+    const host = { text: null as string | null, writes: 0, reads: 0 };
+    return {
+      host,
+      file: {
+        read: () => {
+          host.reads++;
+          return host.text;
+        },
+        write: (text: string) => {
+          host.writes++;
+          host.text = text;
+        },
+      },
+    };
+  }
+
+  // MUTANT: the pass writes the office's folder for her app too (dies on
+  // the office file).
+  it("is written through her host and never in the office's folder", async () => {
+    const h = hostFile();
+    const t = setup({ fileFor: (a) => (a.name === "hers" ? h.file : null) });
+    const hers = t.install(app("hers", 1));
+    add(t.store, OFFICE, "OFFICE_KEY", "fake-office-0002", [hers]);
+    await t.appSecrets.sync();
+    expect([h.host.text, t.file("hers")]).toEqual([
+      fileOf(hers, { OFFICE_KEY: "fake-office-0002" }),
+      null,
+    ]);
+  });
+
+  // MUTANT: an unchanged compare that keeps the file's text (dies on the
+  // text).
+  it("gets the store's text again when its file was changed, and is left alone when it matches", async () => {
+    const h = hostFile();
+    const t = setup({ fileFor: () => h.file });
+    const hers = t.install(app("hers", 1));
+    add(t.store, OFFICE, "OFFICE_KEY", "fake-office-0003", [hers]);
+    await t.appSecrets.sync();
+    const want = fileOf(hers, { OFFICE_KEY: "fake-office-0003" });
+    h.host.text = 'OFFICE_KEY="planted"\n';
+    await t.appSecrets.sync();
+    const writes = h.host.writes;
+    await t.appSecrets.sync();
+    expect([h.host.text, h.host.writes - writes]).toEqual([want, 0]);
+  });
+
+  it("skips her app while her host is not ready, and writes the others", async () => {
+    const t = setup({
+      fileFor: (a) => {
+        if (a.name === "hers") throw new Error("not ready");
+        return null;
+      },
+    });
+    const hers = t.install(app("hers", 1));
+    const office = t.install(app("office", 2, null));
+    add(t.store, OFFICE, "OFFICE_KEY", "fake-office-0004", [hers, office]);
+    await t.appSecrets.sync();
+    expect([
+      t.file("office"),
+      t.logs.some((l) => l.includes('"hers"')),
+    ]).toEqual([fileOf(office, { OFFICE_KEY: "fake-office-0004" }), true]);
   });
 });

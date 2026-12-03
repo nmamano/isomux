@@ -8,6 +8,7 @@ import {
   type DiffLine,
 } from "./ask-prompt-diff.ts";
 import { FileViewCard } from "./FileViewCard.tsx";
+import { CopyButton } from "../components/CopyButton.tsx";
 import type { AskReadFile } from "../../shared/types.ts";
 
 // The chat diff card's colors (diff2html's variables, re-routed in dark mode
@@ -70,7 +71,7 @@ function DiffRow({ line }: { line: DiffLine }) {
 }
 
 // An ask prompt: inline markdown, with each ```diff block drawn as a red and
-// green diff, and each reference line as the read files it names, in the
+// green diff, each quote as a draft with a copy button, and each reference line as the read files it names, in the
 // chat's file card. A name with no file, and every name where the surface
 // passes no files, shows as the name. The ids of the tasks the member sees are
 // chips, as in the chat. `srcFor` is where a file is served from; files come
@@ -102,6 +103,8 @@ export function AskPrompt<T extends AskReadFile>({
         srcFor={srcFor ?? (() => "")}
         isMobile={isMobile}
       />
+    ) : segment.kind === "quote" ? (
+      <QuoteBlock key={i} text={segment.text} />
     ) : segment.kind === "text" ? (
       <InlineMarkdown
         key={i}
@@ -130,6 +133,33 @@ export function AskPrompt<T extends AskReadFile>({
         ))}
       </div>
     ),
+  );
+}
+
+// A quote is a draft: plain text, so what the member reads is what the button
+// copies.
+function QuoteBlock({ text }: { text: string }) {
+  return (
+    <div
+      data-ask-quote=""
+      style={{
+        position: "relative",
+        margin: "4px 0",
+        padding: "4px 34px 4px 10px",
+        minHeight: 24,
+        borderLeft: "3px solid var(--border-medium)",
+        background: "var(--bg-code)",
+        borderRadius: 4,
+        whiteSpace: "pre-wrap",
+        overflowWrap: "anywhere",
+        color: "var(--text-primary)",
+      }}
+    >
+      {text}
+      <div style={{ position: "absolute", top: 4, right: 4 }}>
+        <CopyButton getText={() => text} size={22} />
+      </div>
+    </div>
   );
 }
 

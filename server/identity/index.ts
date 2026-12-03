@@ -68,6 +68,12 @@ export type Capability =
   // set only (so also by an app with a live privileged owner agent). The
   // handler lets any caller that is not a human send only the name.
   | "user:rename"
+  // Read and replace any member's sidebar Pinned list (users.readPinned,
+  // users.setPinned; task 35596be5), so an owner can set up a member's
+  // sidebar before they sign in. Held by USER, API and the PRIVILEGED agent
+  // set; its guard admits only an office owner's reach. A member edits their
+  // own list through view.setPinned.
+  | "user:pins"
   | "office:admin"
   // Read and change the office prompt, the office name, the member usage cap
   // switch and the members' share of the weekly limit, and read the cap's
@@ -132,11 +138,17 @@ export type Capability =
   // it: a run has nobody to hand a hook URL to.
   | "webhook:read"
   | "webhook:write"
-  // The members chat: humans and their proxies only. Held by
+  // The 1:1 chats between members: humans and their proxies only. Held by
   // USER, API and the PRIVILEGED agent set; deliberately absent from the AGENT
   // baseline, RUN and APP sets, so an ordinary agent, a cron run or an app can
-  // neither read nor write it (Nil, 2026-09-05).
+  // neither read nor write them (Nil, 2026-09-05).
   | "chat:members"
+  // The room chats (task 5b055cf3): people and agents are native users. Held by
+  // USER, API and the AGENT baseline (so every agent stop); the room chat
+  // handlers narrow an agent that is not privileged to its live room. Absent
+  // from RUN and never inherited by an APP: neither has a room or an author
+  // shape.
+  | "chat:room"
   // Shared by USER and AGENT - reading conversation logs (history search and
   // session retrieval, GET /api/agents/:id/logs). DELIBERATELY NOT office:read:
   // an ordinary agent token does not carry office:read, and widening that
@@ -224,6 +236,7 @@ export const USER_CAPABILITIES: readonly Capability[] = [
   "audit:read",
   "office:read",
   "chat:members",
+  "chat:room",
   "agent:manage",
   "agent:converse",
   "agent:privilege",
@@ -233,6 +246,7 @@ export const USER_CAPABILITIES: readonly Capability[] = [
   "user:env",
   "integration:manage",
   "user:admin",
+  "user:pins",
   "office:admin",
   "office:settings",
   "office:rescue",
@@ -268,6 +282,7 @@ export const USER_CAPABILITIES: readonly Capability[] = [
 // mint invites - those capabilities are simply absent.
 export const AGENT_CAPABILITIES: readonly Capability[] = [
   "agent:spawn",
+  "chat:room",
   "agent:send-as-self",
   "agent:send-to-api-token",
   "task:read",
@@ -315,6 +330,8 @@ export const AGENT_CAPABILITIES: readonly Capability[] = [
 // user:prompt grants only member-instructions reads and writes through its
 // guards.
 // user:rename grants only a member's name, through users.update.
+// user:pins reaches any member's Pinned list (users.readPinned and
+// users.setPinned), and only while the manager is an office owner.
 // integration:manage changes its manager's variables, secrets and MCP servers
 // (and the office's and other members' while the manager is an owner), and its
 // manager's own Discord bots and routes (never by a raw token); user:env
@@ -341,6 +358,7 @@ export const PRIVILEGED_AGENT_CAPABILITIES: readonly Capability[] = [
   "user:create",
   "user:prompt",
   "user:rename",
+  "user:pins",
   "integration:manage",
   "office:settings",
 ];
@@ -405,6 +423,7 @@ export const APP_NEVER_INHERITED: readonly Capability[] = [
   "agent:send-as-self",
   "agent:send-to-api-token",
   "chat:members",
+  "chat:room",
   "secret:show",
   "office:rescue",
 ];
@@ -433,7 +452,8 @@ export function appCapabilities(
 // owner's token the office ones. office:settings gives an owner's token the
 // office prompt, name and member usage cap, as a privileged agent. user:prompt
 // gives a token its user's special instructions, and an owner's token every
-// member's, as a privileged agent. user:create
+// member's, as a privileged agent. user:pins gives an owner's token every
+// member's Pinned list, as a privileged agent. user:create
 // is the other exception, with the privileged agent's member-only limits. The
 // agent/cron/app sender and self-affordance capabilities are also absent: an API
 // token is its issuing user, not an office participant. Its `log:read` covers
@@ -446,12 +466,14 @@ export const API_CAPABILITIES: readonly Capability[] = [
   "integration:manage",
   "office:settings",
   "user:prompt",
+  "user:pins",
   "secret:show",
   "api:discover-agents",
   "api:send-message",
   "api:drain-inbox",
   "office:read",
   "chat:members",
+  "chat:room",
   "agent:manage",
   "agent:converse",
   "room:manage",

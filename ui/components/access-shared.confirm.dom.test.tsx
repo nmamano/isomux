@@ -23,6 +23,7 @@ afterAll(() => setApiShim(null));
 
 const invite = (tokenPrefix: string): InviteWire => ({
   tokenPrefix,
+  kind: "owner",
   username: null,
   label: tokenPrefix,
   role: "member",

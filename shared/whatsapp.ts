@@ -33,8 +33,7 @@ export type WhatsAppStatus =
   | { state: "dead"; reason: WhatsAppReason; phone?: string };
 
 export type WhatsAppLinkReq =
-  | { method: "qr" }
-  | { method: "code"; phone: string };
+  { method: "qr" } | { method: "code"; phone: string };
 
 // The phone number a pairing code is requested for: 8 to 15 digits after
 // removing spaces, dashes, dots, parentheses and one leading "+". Null when
@@ -56,9 +55,7 @@ export type WhatsAppRouteTrigger = "mention" | "all";
 //                      is not an office owner
 //   agent_chat_only  - the agent is at Chat stop, so it cannot reply
 export type WhatsAppRouteDead =
-  | "agent_gone"
-  | "agent_not_yours"
-  | "agent_chat_only";
+  "agent_gone" | "agent_not_yours" | "agent_chat_only";
 
 export interface WhatsAppRoute {
   id: string;
@@ -151,4 +148,22 @@ export function normaliseWhatsAppPrefix(raw: string): string | null {
 export function chatNameMatches(name: string, query: string): boolean {
   const q = query.trim().toLowerCase();
   return q.length > 0 && name.trim().toLowerCase().includes(q);
+}
+
+// The chat id of a contact's number (normaliseWhatsAppPhone digits).
+export function whatsappPhoneChat(phone: string): string {
+  return `${phone}@s.whatsapp.net`;
+}
+
+// Whether a chat matches a whatsapp-route step (task a23a66d3): its name
+// holds the step's chatName (chatNameMatches), or its id is the chat of the
+// step's phone. A group never matches by number.
+export function whatsappChatMatches(
+  chat: { chat: string; name: string },
+  step: { chatName: string; phone?: string },
+): boolean {
+  return (
+    chatNameMatches(chat.name, step.chatName) ||
+    (step.phone !== undefined && chat.chat === whatsappPhoneChat(step.phone))
+  );
 }

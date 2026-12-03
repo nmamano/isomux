@@ -3,17 +3,23 @@
 
 import type {
   BackupSettingsReq,
+  LogRetentionReq,
   OfficeSettingsReq,
   PreferencesReq,
   PruneTarget,
 } from "./contract-shapes.ts";
 import type { AgentAccess } from "./agent-access.ts";
+import type { GhostVariant } from "./avatar.ts";
 import type { ApiTokenLimits } from "./api-token-limits.ts";
 import type { MemberPack } from "./pack-fit.ts";
 import type { AskStep } from "./types.ts";
-import type { WhatsAppRouteTrigger } from "./whatsapp.ts";
+import type {
+  WhatsAppRouteTrigger,
+  WhatsAppRouteUpdateReq,
+} from "./whatsapp.ts";
 import type {
   DiscordReplyMode,
+  DiscordRouteUpdateReq,
   DiscordRouteScope,
   DiscordRouteTrigger,
 } from "./discord.ts";
@@ -50,6 +56,27 @@ export type ActionStepRequest =
   | { kind: "session-revoke"; userId: string; sessionPrefix: string }
   // Every pending sign-in link of a member taken back.
   | { kind: "sign-in-links-revoke"; userId: string }
+  // A member's sign-in link given another 3 days (task 8852553c), live or
+  // expired. The agent names the member; the server stores the link's
+  // prefix and its expiry at the create.
+  | {
+      kind: "sign-in-link-extend";
+      userId: string;
+      tokenPrefix: string;
+      expiresAt: number;
+    }
+  // A member's sign-in email set, or removed with null (task 3be8a01f part
+  // 5), as PUT or DELETE /api/users/:username/email does it. The address is
+  // normalized at the create. Only an office owner applies it.
+  | { kind: "member-email"; userId: string; email: string | null }
+  // A member's avatar: its colour ("#rrggbb"), its ghost shape, or both
+  // (task 8852553c).
+  | {
+      kind: "member-avatar";
+      userId: string;
+      avatarColor?: string;
+      avatarVariant?: GhostVariant;
+    }
   // A personal API token for the member the ask is for, as
   // POST /api/me/api-tokens takes it. The card shows the token.
   | {
@@ -89,6 +116,10 @@ export type ActionStepRequest =
   | {
       kind: "whatsapp-route";
       chatName: string;
+      // The contact's number (normaliseWhatsAppPhone digits), when the agent
+      // knows it: a chat matches by it too, and the card offers the number
+      // when no chat has it.
+      phone?: string;
       agentId: string;
       trigger?: WhatsAppRouteTrigger;
       sendDirect?: boolean;
@@ -111,7 +142,77 @@ export type ActionStepRequest =
       prefix?: string;
       includeBots?: boolean;
       react?: boolean;
+    }
+  // Some settings of one existing route of the member, in either messaging
+  // app (task 2ff2729f). The agent names the route by its id (the head line
+  // of each delivery gives it); the server finds its app at the create. Only
+  // the keys of `set` change: the rest of the route keeps its values.
+  | MessagingRouteStep
+  // The ages of the daily automatic log cleanup (task 2ff2729f), as
+  // PUT /api/storage/retention takes them: each key set to its value.
+  | { kind: "storage-retention"; set: StorageRetentionSet }
+  // One line added to an agent's, a room's or a member's instructions
+  // (task 33891b5b): the rule a member agreed after an "... and automate"
+  // answer. The agent sends scope and line; the server stores the target at
+  // create (the asking agent, its room or its manager), so the step does
+  // not move with the agent. The one step an agent's edit may replace.
+  | InstructionsLineStep
+  // A member's own OS user turned on or off (task 4088f164), as the Run on
+  // Settings › Members › OS user does it: the server runs the member's root
+  // command with the box account's password the owner types on the card.
+  // osUser names the user to make (or, with existing, an account to give
+  // them); without it the command makes its default user.
+  | MemberOsUserStep;
+
+// The member-os-user step (task 4088f164).
+export interface MemberOsUserStep {
+  kind: "member-os-user";
+  userId: string;
+  on: boolean;
+  osUser?: string;
+  existing?: boolean;
+}
+
+// The body of POST /api/asks/:askId/action for a member-os-user step: the
+// box account's password, where sudo asks for one. It goes only to the run
+// route; nothing keeps it.
+export interface MemberOsUserStepRun {
+  password?: string;
+}
+
+export type InstructionsScope = "agent" | "room" | "member";
+
+export interface InstructionsLineStep {
+  kind: "instructions-line";
+  scope: InstructionsScope;
+  line: string;
+  // The agent id, room id or member user id, by scope.
+  targetId: string;
+}
+
+// The body of POST /api/asks/:askId/action for an instructions-line step:
+// the scope and the line as the card shows them, so an agent's edit after
+// the card drew the step is refused (409 step_changed).
+export interface InstructionsLineStepRun {
+  scope: InstructionsScope;
+  line: string;
+}
+
+export type MessagingRouteStep =
+  | {
+      kind: "messaging-route";
+      app: "discord";
+      routeId: string;
+      set: DiscordRouteUpdateReq;
+    }
+  | {
+      kind: "messaging-route";
+      app: "whatsapp";
+      routeId: string;
+      set: WhatsAppRouteUpdateReq;
     };
+
+export type StorageRetentionSet = LogRetentionReq;
 
 // The body of POST /api/asks/:askId/action for a whatsapp-route step: the
 // chat the member picked. Other kinds take no body.
@@ -152,6 +253,9 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "member-sessions",
   "session-revoke",
   "sign-in-links-revoke",
+  "sign-in-link-extend",
+  "member-email",
+  "member-avatar",
   "api-token",
   "api-token-revoke",
   "office-access",
@@ -163,6 +267,10 @@ const ACTION_STEP_KINDS: ReadonlySet<string> = new Set<
   "storage-compress",
   "whatsapp-route",
   "discord-route",
+  "messaging-route",
+  "storage-retention",
+  "instructions-line",
+  "member-os-user",
 ]);
 
 // Whether a step is one the member runs from the card.

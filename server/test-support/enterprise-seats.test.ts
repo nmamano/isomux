@@ -4,7 +4,9 @@
 // releases a seat after a removal, and checks in. The service here is a real
 // HTTP server on a free port, so the office's real request path (headers,
 // redirects, timeout, body) is under test.
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
+import { resetStateRoot } from "./temp-state.ts";
+import { STATE_ROOT } from "../config.ts";
 import { readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -496,6 +498,13 @@ describe("while locked, nobody texts an agent", () => {
     srv.fakeBackend.sessions
       .filter((s) => s.opts.agentId === agentId)
       .flatMap((s) => s.sent.map((m) => m.text));
+  // The texts at an agent that hold one of the words as a whole word. A
+  // substring match also hits an agent id in a text: ids end in a random
+  // base36 suffix, which can hold "m3".
+  const withWord = (srv: TestServer, agentId: string, words: string[]) =>
+    sentTo(srv, agentId).filter((t) =>
+      new RegExp(`\\b(${words.join("|")})\\b`).test(t),
+    );
 
   // The refusal: 409, the locked code, and a message for the sender.
   const refused = (r: Res) => {
@@ -539,9 +548,7 @@ describe("while locked, nobody texts an agent", () => {
       post(srv, `/api/asks/${askId}/reply`, member, { json: { text } });
     expect(refused(await reply("r1"))).toEqual(LOCKED);
     await Bun.sleep(50);
-    expect(sentTo(srv, ada.id).filter((t) => /\b(m1|b1|r1)\b/.test(t))).toEqual(
-      [],
-    );
+    expect(withWord(srv, ada.id, ["m1", "b1", "r1"])).toEqual([]);
 
     // Box off: messages go through.
     expect(
@@ -550,7 +557,7 @@ describe("while locked, nobody texts an agent", () => {
     expect(
       (await post(srv, toAda, member, { json: { text: "m2" } })).status,
     ).toBe(200);
-    await until(() => sentTo(srv, ada.id).some((t) => t.includes("m2")), "m2");
+    await until(() => withWord(srv, ada.id, ["m2"]).length > 0, "m2");
 
     // On again: locked again until the secret is accepted.
     expect(viewOf(await setEnabled(srv, owner.rawSessionId, true)).locked).toBe(
@@ -571,12 +578,11 @@ describe("while locked, nobody texts an agent", () => {
     expect(replied.status).toBeLessThan(300);
     await until(
       () =>
-        ["m4", "b4", "r4"].every((w) =>
-          sentTo(srv, ada.id).some((t) => t.includes(w)),
-        ),
+        ["m4", "b4", "r4"].every((w) => withWord(srv, ada.id, [w]).length > 0),
       "m4, b4 and r4 at Ada",
     );
-    expect(sentTo(srv, ada.id).some((t) => t.includes("m3"))).toBe(false);
+    // No refused text arrives late, after the unlock.
+    expect(withWord(srv, ada.id, ["m1", "b1", "r1", "m3"])).toEqual([]);
   });
 
   it("takes the answer to a running turn's permission prompt", async () => {
@@ -1020,3 +1026,7 @@ describe("Hosted", () => {
     expect(svc.calls).toHaveLength(calls);
   });
 });
+
+// Later files in the same bun process: none of this file's members or their
+// files on disk (task 3a93528c).
+afterAll(() => resetStateRoot(STATE_ROOT));

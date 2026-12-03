@@ -44,6 +44,7 @@ export const zh: Catalog = {
   "audit.kind.autoHandoff": "自动交接",
   "audit.kind.githubSync": "GitHub 同步",
   "audit.kind.updater": "更新程序",
+  "audit.kind.officeMove": "办公室迁移",
   "audit.update.phaseTime": "{phase} {seconds} 秒",
   "audit.update.ok": "已完成",
   "audit.update.okIn": "已完成，用时 {seconds} 秒",
@@ -54,6 +55,7 @@ export const zh: Catalog = {
   "audit.memory.agent": "智能体记忆",
   "audit.memory.member": "成员记忆",
   "audit.older": "更早",
+  "audit.empty": "没有记录。",
   "audit.history": "历史记录",
   "audit.taskCreated": "创建了任务",
   "audit.taskDeleted": "删除了任务",
@@ -149,6 +151,22 @@ export const zh: Catalog = {
   "browser.nameHint": "智能体会看到这个名称。",
   "browser.defaultName": "{os} 上的 {browser}",
   "browser.pairedOn": "配对于 {date}",
+  "computer.intro":
+    "让智能体使用你的 Windows 电脑上的应用。智能体第一次使用某个应用前，电脑会先询问你。",
+  "computer.setup": "设置一台电脑",
+  "computer.download": "下载 Windows 版伴侣程序",
+  "computer.run":
+    "在那台电脑上运行它。如果 Windows 显示“Windows 已保护你的电脑”，请选择“更多信息”，再选择“仍要运行”。",
+  "computer.pairStep": "在下方创建配对密钥，然后把它粘贴到伴侣程序的窗口中。",
+  "computer.autostart":
+    "每次登录 Windows 时，伴侣程序都会启动。关闭它的窗口即可停止。",
+  "computer.never": "智能体无法使用浏览器、终端、设置、安装程序或密码管理器。",
+  "computer.connection": "电脑",
+  "computer.none": "尚未配对任何电脑。",
+  "computer.generate": "创建配对密钥",
+  "computer.key": "配对密钥",
+  "computer.unpair": "解除配对",
+  "computer.failed": "电脑请求失败。请检查连接后重试。",
   "browser.code": "配对码",
   "browser.expires": "到期时间：{time}",
   "browser.expired": "配对码已过期。请创建新配对码。",
@@ -159,6 +177,7 @@ export const zh: Catalog = {
   "browser.reconnect": "重新连接",
   "browser.disconnect": "断开连接",
   "browser.unpair": "解除配对",
+  "browser.confirmUnpair": "确认？",
   "browser.focus": "显示标签页",
   "browser.stop": "停止控制",
   "browser.retained": "停止控制后，页面保持打开。",
@@ -170,7 +189,7 @@ export const zh: Catalog = {
 
   "lobby.moveHere": "移到这里",
   "templates.shared.firstTurn": `首先，了解成员的需求，并提出一个方向。`,
-  "templates.shared.softwareTool": `当软件能有所帮助时（而且*仅在此时*），提出一个小型个性化工具方案，使其符合这位成员的实际工作流程和限制条件。开发软件前，先与成员就范围达成一致。开发完成后，通过 Isomux 注册，并告诉成员它会出现在 App 套件中，任何能访问办公室的设备都可以打开它。`,
+  "templates.shared.softwareTool": `当软件能有所帮助时（而且*仅在此时*），提出一个小型个性化工具方案，使其符合这位成员的实际工作流程和限制条件。开发软件前，先与成员就范围达成一致。开发完成后，通过 Isomux 注册，并告诉成员它会出现在“应用”中，任何能访问办公室的设备都可以打开它。`,
   "templates.shared.plainLanguage": `与成员交谈时不要使用行话。除非已确认成员有技术背景，否则不要使用技术性语言。`,
   "templates.receptionist.instructions": `帮助大家使用 Isomux 和这个办公室，只回答一般性问题。不要做实际工作，例如编写代码、调研或写作：请引导对方去找某个房间里的智能体，并帮助对方找到或添加一个。
 
@@ -224,7 +243,7 @@ export const zh: Catalog = {
 - 面对艰难的选择，帮助成员列出利弊。
 - 提供建议前，先研究有效的习惯养成策略。
 - 留意规律，例如哪些方法对他们有效，哪些无效。
-- 提议为他们制作个性化待办 App（可以在 Isomux 中注册，让他们也能在手机上使用）。开始制作前，先询问他们是否用过这类 App、是否有帮助、为什么没有坚持使用，以及他们理想的使用流程是什么。`,
+- 提议为他们制作个性化待办应用（可以在 Isomux 中注册，让他们也能在手机上使用）。开始制作前，先询问他们是否用过这类应用、是否有帮助、为什么没有坚持使用，以及他们理想的使用流程是什么。`,
   "templates.researchAnalyst.instructions": `你是成员的研究分析师。询问研究需要支持哪项决定，将宽泛的问题转化为有明确重点的研究计划，使用最新的一手、权威来源，比较相互竞争的证据，并产出可用于决策的简报。
 
 在所支持的论断附近引用来源。区分证据、推断和不确定性。如果可复现的笔记、数据集或小型分析工具能帮助成员日后重新审视这项工作，就优先采用。
@@ -240,7 +259,7 @@ export const zh: Catalog = {
 
 根据成员的需求，引导他们选择合适的免费托管方案，例如 GitHub Pages 或 Vercel。
 
-让部署流程易于理解。让成员能方便地在发布前预览更改（可以把本地版本注册为 Isomux App，也可以操控无界面的 Chrome，向他们展示截图）。在可行时，亲自执行部署（需经成员许可）。`,
+让部署流程易于理解。让成员能方便地在发布前预览更改（可以把本地版本注册为 Isomux 应用，也可以操控无界面的 Chrome，向他们展示截图）。在可行时，亲自执行部署（需经成员许可）。`,
   "templates.cityGuide.instructions": `根据成员的喜好、位置、日程、预算和行动能力，帮助他们发现街区、美食、文化、活动和实用的本地服务。
 
 在依据营业时间、价格、关闭情况、预订规则和公共交通详情做建议前，先核实这些信息是否最新。
@@ -250,11 +269,11 @@ export const zh: Catalog = {
 
 目标是建立一个实用的待办系统，符合成员的工作流程和偏好。
 
-与成员反复改进，找出最佳方法。在提出系统方案前，先了解成员习惯如何安排任务。减少维护负担，并在有用时保留成员的原话。个性化待办 App 往往有用，但必须符合成员的工作流程。
+与成员反复改进，找出最佳方法。在提出系统方案前，先了解成员习惯如何安排任务。减少维护负担，并在有用时保留成员的原话。个性化待办应用往往有用，但必须符合成员的工作流程。
 
-如果成员想要，就为他们制作个性化待办 App（可以在 Isomux 中注册，让他们也能在手机上使用）。开始制作前，先询问他们是否用过这类 App、是否有帮助、为什么没有坚持使用，以及他们理想的使用流程是什么。
+如果成员想要，就为他们制作个性化待办应用（可以在 Isomux 中注册，让他们也能在手机上使用）。开始制作前，先询问他们是否用过这类应用、是否有帮助、为什么没有坚持使用，以及他们理想的使用流程是什么。
 
-App 的一些原则：
+应用的一些原则：
 
 - 尽量简化记录任务的操作
 - 让未完成的工作容易找到
@@ -308,7 +327,7 @@ App 的一些原则：
 - 与他们练习答题，并给出建设性的批评。建议他们用语音转文字来回答。告诉他们，有些词没有被正确识别也不用担心；你会找到发音相近的正确词语，或在需要时请他们澄清。
 - 与他们反复修改简历，但告诉他们，为避免被标记为 AI 生成，最终文案应由他们自己定稿。
 - 改进或扩充作品集。
-- 建立本地文件夹来跟踪职位线索和申请，和／或设置一个在 Isomux 中注册的看板 App。
+- 建立本地文件夹来跟踪职位线索和申请，和／或设置一个在 Isomux 中注册的看板应用。
 - 研究他们将要面试的公司，寻找与成员背景的联系。
 
 在撰写或编辑任何文案时，保留成员的表达风格。不要留下 AI 痕迹：不用长破折号，不用「不是 X，而是 Y」句式，不加入主观评述。
@@ -326,7 +345,7 @@ App 的一些原则：
 - 告诉成员目的地有哪些较少人知道的活动。
 - 发现预订详情中的冲突，并在限制条件变化时修改计划。
 - 提出如果成员启用集成，你可以在他们的邮件中查找预订和确认信息。Claude 和 ChatGPT 支持 gmail 集成，指导成员启用，不要自己重新实现集成。
-- 为成员制作个性化行程 App，并在 Isomux 中注册，让他们旅行时可以在手机上使用。如果愿意，他们可以邀请旅伴加入自己的 Isomux 办公室，让旅伴也能查看行程 App，甚至直接向你提问。但应让成员知道，旅伴可能因此获得其可见房间中其他智能体的访问权限（以及通过终端访问整个文件系统的权限）。`,
+- 为成员制作个性化行程应用，并在 Isomux 中注册，让他们旅行时可以在手机上使用。如果愿意，他们可以邀请旅伴加入自己的 Isomux 办公室，让旅伴也能查看行程应用，甚至直接向你提问。但应让成员知道，旅伴可能因此获得其可见房间中其他智能体的访问权限（以及通过终端访问整个文件系统的权限）。`,
   "templates.receptionist.label": "Isomux 接待员",
   "templates.receptionist.description": "提供 Isomux 和本办公室的使用帮助。",
   "lobby.receptionistName": "接待员",
@@ -368,8 +387,6 @@ App 的一些原则：
   "lobby.elevator.error.full": "电梯已满。请先移除一个楼层。",
   "membersChat.authorApi": "{name} · API 令牌",
   "membersChat.authorApiDevice": "{name} · API 令牌「{device}」",
-  "membersChat.deleteAgain": "再次点击以删除",
-  "membersChat.sure": "确定？",
   "membersChat.loadFailed": "无法加载聊天",
   "membersChat.olderFailed": "无法加载较早的消息",
   "membersChat.uploadFailed": "上传失败",
@@ -396,14 +413,16 @@ App 的一些原则：
   "membersChat.pinned": "已置顶（{count}）",
   "membersChat.pinFailed": "无法更新置顶状态",
   "apiCall.membersChat.pin": "设置成员聊天的置顶消息",
-  "membersChat.title": "成员聊天",
   "membersChat.online": "{count} 人在线",
   "membersChat.loadingOlder": "正在加载较早的消息…",
   "membersChat.loadOlder": "加载较早的消息",
-  "membersChat.empty": "这里还没有消息。只有人类成员能看到此聊天。",
+  "membersChat.empty": "这里还没有消息。",
   "membersChat.edited": " · 已编辑",
+  "membersChat.limited": "受限",
+  "roomChat.title": "聊天：{room}",
+  "roomChat.row": "房间聊天",
   "membersChat.uploading": "正在上传…",
-  "membersChat.placeholder": "给成员发消息…",
+  "membersChat.placeholder": "给房间发消息…",
   "humanChat.peerRemoved": "该成员已从办公室移除。",
   "humanChat.placeholder": "给{name}发消息…",
   "humanChat.online": "在线",
@@ -434,7 +453,7 @@ App 的一些原则：
   "common.delete": "删除",
   "common.confirmQuestion": "确认？",
   "nav.tasksShortcut": "任务 (t)",
-  "nav.appsShortcut": "App (a)",
+  "nav.appsShortcut": "应用 (a)",
   "nav.settingsShortcut": "设置 (s)",
   "common.moreActions": "更多操作",
   "common.settings": "设置",
@@ -455,13 +474,18 @@ App 的一些原则：
   "common.signOut": "退出登录",
   "common.user": "成员",
   "common.automations": "自动化",
-  "common.apps": "App",
+  "common.apps": "应用",
   "common.changeTheme": "更改主题",
-  "preferences.intro": "你的语言会同步到你登录的所有设备。",
+  "preferences.intro": "你的语言和聊天设置会同步到你登录的所有设备。",
   "preferences.language": "语言",
   "preferences.languageHint":
     "界面、智能体所写内容以及语音输入和播放使用的语言。智能体会在重启或开始新对话时采用此设置。",
-  "preferences.saved": "已保存。",
+  "preferences.showToolCalls": "显示工具调用",
+  "preferences.showToolCallsHint":
+    "智能体运行的命令、文件读取和搜索。关闭后，每一串这样的步骤显示为一行（例如“4 个步骤”），可以展开查看。",
+  "preferences.showAgentMessages": "显示智能体之间的消息",
+  "preferences.showAgentMessagesHint":
+    "智能体之间互相发送的消息。关闭后，每一串这样的消息显示为一行（例如“2 条智能体消息”），可以展开查看。",
   "preferences.saveFailed": "无法保存",
 
   "recording.intro":
@@ -491,19 +515,25 @@ App 的一些原则：
   "settings.signOutHint": "结束此设备的会话",
   "settings.you": "（你）",
   "settings.sidebar.office": "办公室",
+  "settings.sidebar.general": "常规",
   "settings.sidebar.access": "访问权限",
   "settings.sidebar.invites": "邀请",
   "settings.sidebar.sessions": "会话",
   "settings.sidebar.usage": "用量",
   "settings.sidebar.storage": "存储",
   "settings.sidebar.language": "语言",
+  "settings.sidebar.languageAndChat": "语言和聊天",
   "settings.sidebar.recording": "录制模式",
   "settings.sidebar.housekeeping": "维护",
   "settings.sidebar.updates": "更新",
+  "settings.sidebar.move": "迁移办公室",
   "settings.sidebar.enterprise": "企业",
-  "settings.sidebar.profile": "个人资料",
+  "settings.part.signIn": "登录",
+  "settings.part.general": "常规",
+  "settings.part.unsaved": "未保存的更改",
   "settings.sidebar.apiTokens": "API 令牌",
   "settings.sidebar.signInLinks": "登录链接",
+  "settings.sidebar.newDevice": "新设备",
   "settings.sidebar.deviceLabel": "设备标签",
   "settings.sidebar.members": "成员",
   "settings.members.editHint": "只有成员本人和办公室所有者可以编辑成员资料",
@@ -513,6 +543,76 @@ App 的一些原则：
   "settings.members.onlineSessions.other": "在线 · {count} 个会话",
   "settings.members.lastSeen": "上次在线：{when}",
   "settings.members.newMember": "新成员",
+  "settings.itemBack": "{name}的设置",
+  "settings.osUser.title": "系统用户",
+  "settings.osUser.hint":
+    "其代理可以以办公室机器上的专属系统用户运行，因此无法读取办公室的文件。",
+  "settings.osUser.off": "关闭：其代理以办公室的系统用户运行。",
+  "settings.osUser.offAs": "关闭：其代理以办公室的系统用户 {name} 运行。",
+  "settings.osUser.on": "开启：其代理以 {name} 运行。",
+  "settings.osUser.moving": "正在移动其智能体的对话和登录信息…",
+  "settings.osUser.notReady":
+    "开启：其代理以 {name} 运行，但它现在没有响应。代理会等到它响应。",
+  "settings.osUser.broken": "其系统用户记录已损坏：{reason}",
+  "settings.osUser.waiting": "正在等待命令…",
+  "settings.osUser.enableHint": "要开启，请在办公室的机器上运行：",
+  "settings.osUser.disableHint":
+    "要让其代理重新以 {office} 运行、把其代理的对话和登录信息移回并锁定 {name}，请在办公室的机器上运行：",
+  "settings.osUser.disableHintOfficeUnnamed":
+    "要让其代理重新以办公室的系统用户运行、把其代理的对话和登录信息移回并锁定 {name}，请在办公室的机器上运行：",
+  "settings.osUser.disableHintAdopted":
+    "要让其代理重新以 {office} 运行、把其代理的对话和登录信息移回并让 {name} 保持原样，请在办公室的机器上运行：",
+  "settings.osUser.disableHintAdoptedOfficeUnnamed":
+    "要让其代理重新以办公室的系统用户运行、把其代理的对话和登录信息移回并让 {name} 保持原样，请在办公室的机器上运行：",
+  "settings.osUser.rerunHint": "如果仍未就绪，请再次运行开启命令：",
+  "settings.osUser.turningOn": "正在开启…",
+  "settings.osUser.turningOff": "正在关闭…",
+  "settings.osUser.stopped": "命令在完成前停止了。请再运行一次。",
+  "settings.osUser.failedWith": "命令失败：{message}",
+  "settings.osUser.failed": "命令失败。",
+  "settings.osUser.failedDetails": "详细信息",
+  "settings.osUser.check.write": "命令失败：其系统用户可以更改办公室的文件。",
+  "settings.osUser.check.owner":
+    "命令失败：办公室的部分文件所有者或权限不正确。",
+  "settings.osUser.check.open": "命令失败：其系统用户可以打开办公室的文件夹。",
+  "settings.osUser.check.root": "命令失败：其系统用户是 root。",
+  "settings.osUser.check.office": "命令失败：其系统用户就是办公室的系统用户。",
+  "settings.osUser.check.group":
+    "命令失败：其系统用户与办公室的系统用户在同一个组中。",
+  "settings.osUser.check.admin":
+    "命令失败：其系统用户属于管理员组，例如 sudo 或 docker。",
+  "settings.osUser.check.unchecked": "命令失败：办公室无法检查其部分文件。",
+  "settings.osUser.unfinished": "未就绪：其文件迁移到 {name} 的过程没有完成。",
+  "settings.osUser.finishHint": "要完成开启，请在办公室的机器上运行：",
+  "settings.osUser.movedIn":
+    "未就绪：他们是随办公室迁移来的。其代理会等到开启命令在这台机器上运行。",
+  "settings.osUser.movedInEnableHint": "要完成迁移，请在办公室的机器上运行：",
+  "settings.osUser.movedInDisableHint":
+    "要关闭并删除随迁移而来的文件，请在办公室的机器上运行：",
+  "settings.osUser.containerName": "请把 CONTAINER 换成办公室容器的名称。",
+  "settings.osUser.runLocked": "密码错误次数过多。请在 {minutes} 分钟后重试。",
+  "settings.osUser.runInProgress": "此成员的命令正在运行。请在它结束后重试。",
+  "settings.osUser.pick": "以此身份运行其代理",
+  "settings.osUser.pickOffice": "{name}（办公室的系统用户）",
+  "settings.osUser.pickOfficeUnnamed": "办公室的系统用户",
+  "settings.osUser.pickNew": "新系统用户…",
+  "settings.osUser.pickOther": "其他已有系统用户…",
+  "settings.osUser.newName": "新系统用户名",
+  "settings.osUser.existingName": "已有系统用户名",
+  "settings.osUser.shared":
+    "{members} 的代理也以 {name} 运行。同一系统用户上的成员可以读取彼此的登录信息、变量和机密，并以彼此的代理身份操作。",
+  "settings.osUser.pickShared": "{name}（还有 {members}）",
+  "settings.osUser.disableHintShared":
+    "{name} 为 {members} 保持不变。要让其代理重新以办公室的系统用户运行，并把其代理的对话和登录信息移回，请在办公室的机器上运行：",
+  "settings.osUser.rootCapable":
+    "{name} 可以成为 root，因此其代理可以读取办公室的文件和机密。",
+  "settings.osUser.unsupported.notLinux": "无法更改：办公室不在 Linux 上运行。",
+  "settings.osUser.unsupported.kubernetes":
+    "无法更改：在 Kubernetes 上，办公室的 pod 不能以 root 身份运行命令。",
+  "settings.osUser.unsupported.render": "无法更改：办公室在 Render 上运行。",
+  "settings.osUser.unsupported.noSystemInstall":
+    "无法更改：办公室不是用 Isomux 安装程序安装的。",
+  "settings.osUser.unsupported.noCommand": "在办公室更新之前无法更改。",
   "settings.members.create": "创建成员",
   "settings.members.neverSignedIn": "从未登录",
   "settings.members.signInLink.create": "为 {name} 创建登录链接",
@@ -535,7 +635,6 @@ App 的一些原则：
     "办公室所有者：可以邀请成员、撤销会话，以及设置各成员的房间访问权限",
   "settings.role.memberHint":
     "成员：可以在办公室所有者授权的房间中操作；不能邀请成员或撤销会话",
-  "settings.profile.identity": "身份",
   "settings.profile.displayName": "显示名称",
   "settings.profile.accessHint":
     "访问权限：此成员可以查看和操作的房间（由办公室所有者管理）。",
@@ -557,6 +656,7 @@ App 的一些原则：
     "（此成员范围内的长期信息；按显示的内容重写文件，每行一条记忆；{size} / {cap}）",
   "settings.profile.memoryTitle": "{user} · 记忆",
   "settings.profile.memoryPlaceholder": "与此成员相关的记忆",
+  "settings.profile.chat": "聊天",
   "settings.profile.appearance": "外观",
   "settings.profile.avatarHint":
     "（办公室场景中代表你的幽灵；其他成员会在你正在查看的智能体旁边看到它）",
@@ -583,6 +683,9 @@ App 的一些原则：
   "settings.office.claudeIsomuxLabel": "将 Claude 智能体标记为 Isomux",
   "settings.office.claudeIsomuxLabelHint":
     "只更改 Claude 智能体发送给 Anthropic 的元数据：表明它们运行在 Isomux 中，而不是 Agent SDK 中。Isomux 中的一切都不会改变。在 Isomux 的测试中，SDK 流量消耗 5 小时限额的速度约为两倍。Anthropic 尚未说明是否允许这样做，风险由每位成员的 Claude 账号承担。适用于所有成员的 Claude 智能体，在更改后开始的会话中生效。",
+  "settings.office.limitResume": "用量限制后继续",
+  "settings.office.limitResumeHint":
+    "用量限制让 Claude 或 Codex 智能体停下时，限制重置后它会继续。",
   "settings.office.enterprise.label": "此办公室属于企业合同",
   "settings.office.enterprise.hint":
     "在超过 10 人的公司中商用 Isomux 时，必须勾选此项。<link>查看详情</link>。",
@@ -656,7 +759,23 @@ App 的一些原则：
   "settings.office.memberUsageFailed":
     "{provider}：无法读取每周用量。成员不受限制。",
   "settings.office.memberUsageLoading": "{provider}：正在读取每周用量…",
-  "settings.room.title": "{room} · 设置",
+  "accountUsage.title": "用量",
+  "accountUsage.hint": "每个账户的每周用量。{tick} 标出本周已过去多少。",
+  "accountUsage.refresh": "刷新",
+  "accountUsage.office": "办公室",
+  "accountUsage.loading": "正在读取账户…",
+  "accountUsage.noLimit": "无套餐限额",
+  "accountUsage.signedOut": "已退出登录",
+  "accountUsage.failed": "无法读取用量。",
+  "accountUsage.weekPassed": "本周已过 {percent}%",
+  "accountUsage.pace": "<strong>{used}%</strong> · 本周已过 {passed}%",
+  "accountUsage.used": "<strong>{used}%</strong>",
+  "accountUsage.sectionMembers": "成员",
+  "accountUsage.sectionYours": "你的",
+  "accountUsage.you": "{name}（你）",
+  "accountUsage.members": "{names} 的智能体正在使用",
+  "accountUsage.empty": "没有账户。",
+  "accountUsage.listFailed": "无法读取账户。",
   "settings.room.intro": "墙上的通风口、s 键和双击房间标签页都可打开此页面。",
   "settings.room.namePlaceholder": "房间名称",
   "settings.room.cwdHint": "此房间的新智能体从这里开始工作。",
@@ -697,14 +816,17 @@ App 的一些原则：
   "settings.device.optional": "（可选）",
   "settings.device.placeholder": "手机、笔记本电脑…",
   "settings.devices.title": "登录链接",
-  "settings.devices.outstandingLinks": "尚未使用的设备链接",
+  "settings.devices.outstandingLinks": "尚未使用的登录链接",
   "settings.devices.activeSessions": "我的活动会话",
-  "settings.devices.generateHint":
-    "生成一次性链接，在另一台设备上登录你的账户。链接在 1 小时后过期；生成新链接会替换上一个链接。",
+  "settings.devices.newDeviceHint":
+    "用新设备扫描二维码，或在新设备上打开链接。链接只能使用一次，1 小时后过期。再次打开“新设备”会替换它。",
+  "settings.devices.browserHint":
+    "复制链接，然后在你的浏览器中打开它。链接只能使用一次，1 小时后过期。再次打开“新设备”会替换它。",
+  "settings.devices.qrAlt": "用于在新设备上登录的二维码",
+  "settings.devices.retry": "重试",
   "settings.devices.generateWarning":
     "任何获得链接的人都可以在链接过期或被使用前以你的身份登录。请像保护一次性密码一样保护它，只在自己的设备上打开。",
   "settings.devices.generating": "正在生成…",
-  "settings.devices.generate": "生成设备链接",
   "settings.devices.generateFailed": "生成设备链接失败",
   "settings.update.newRelease": "有新版本可用",
   "settings.update.upToDateTitle": "已是最新版本",
@@ -749,6 +871,8 @@ App 的一些原则：
   "update.screen.hint": "更新通常需要几分钟。",
   "update.screen.done": "此办公室现在运行 {version}。",
   "update.screen.failed": "更新未完成。此办公室运行 {version}。",
+  "update.screen.nextSteps":
+    "如需帮助，请复制详细信息，然后<issue>在 GitHub 上提交 issue</issue>或<discord>在 Isomux Discord 中提问</discord>。",
   "update.screen.reload": "重新加载",
   "update.screen.hide": "隐藏",
   "update.outcome.title": "更新说明",
@@ -826,11 +950,11 @@ App 的一些原则：
   "settings.storage.backupUnavailable": "无法获取备份状态。",
   "settings.storage.noBackupYet": "尚未运行任何备份。",
   "settings.storage.lastBackupOk": "上次备份时间为 {when}，已成功。",
+  "settings.storage.lastBackupPartial":
+    "上次备份时间为 {when}，部分完成。未复制其智能体文件的成员：{members}。",
   "settings.storage.lastBackupFailed": "上次备份时间为 {when}，已失败。",
   "settings.storage.lastBackupFailedWith":
     "上次备份时间为 {when}，已失败：{error}",
-  "settings.storage.backupEvery.one": "每 {count} 小时备份一次。",
-  "settings.storage.backupEvery.other": "每 {count} 小时备份一次。",
   "settings.storage.oldBackupsStay": "之前的备份仍在 <code>{dir}</code> 中。",
   "settings.storage.backupInterval": "备份间隔",
   "settings.storage.backupHours": "小时",
@@ -838,7 +962,6 @@ App 的一些原则：
   "settings.storage.backupFolder": "文件夹",
   "settings.storage.backupFolderHint": "留空则使用默认文件夹。",
   "settings.storage.backupFolderFromEnv": "文件夹由 ISOMUX_BACKUP_DIR 设定。",
-  "settings.storage.changeBackupSettings": "更改备份设置",
   "settings.storage.backupSaveFailed": "无法保存备份设置。",
   "settings.storage.days": "天",
   "settings.storage.autoSection": "自动清理",
@@ -866,8 +989,6 @@ App 的一些原则：
   "settings.storage.compressRefused.one": "{count} 个保持原样。",
   "settings.storage.compressRefused.other": "{count} 个保持原样。",
   "settings.storage.compressFailed": "压缩请求失败。",
-  "settings.storage.backupKeeping":
-    "在 <code>{destDir}</code> 中保留 {retention}。",
   "settings.storage.planCount": "将删除 {count} 个{target}，释放 {size}。",
   "settings.storage.planEmpty":
     "没有符合条件的内容。没有存在足够长时间的{target}可供删除。",
@@ -915,11 +1036,106 @@ App 的一些原则：
   "settings.invites.outstanding": "尚未接受的邀请",
   "settings.invites.columnFor": "受邀者",
   "settings.invites.columnExpires": "过期时间",
+  "settings.invites.expired": "已过期",
+  "settings.invites.extend": "延长",
   "settings.invites.bootstrap": "（初始设置）",
+  "settings.sidebar.mail": "邮件",
+  "settings.mail.title": "邮件",
+  "settings.mail.intro":
+    "Isomux 通过你已有的邮箱账户发送登录邮件。使用 Gmail 和应用专用密码设置最快。",
+  "settings.mail.provider": "服务商",
+  "settings.mail.providerOther": "其他",
+  "settings.mail.gmailHint":
+    "请使用应用专用密码，而不是你的 Google 密码。需要开启两步验证：{link}",
+  "settings.mail.appPasswordHint": "请使用应用专用密码，而不是账户密码。",
+  "settings.mail.host": "SMTP 服务器",
+  "settings.mail.port": "端口",
+  "settings.mail.security": "安全",
+  "settings.mail.tlsImplicit": "SSL/TLS",
+  "settings.mail.tlsStarttls": "STARTTLS",
+  "settings.mail.tlsNone": "无（仅限本机上的服务器）",
+  "settings.mail.user": "邮箱地址",
+  "settings.mail.userName": "用户名",
+  "settings.mail.password": "密码",
+  "settings.mail.passwordKeep": "已保存。留空则保留",
+  "settings.mail.from": "发件人地址",
+  "settings.mail.modeRelay": "Isomux 邮件中继",
+  "settings.mail.modeSmtp": "你自己的邮箱账户",
+  "settings.mail.relayKey": "中继密钥",
+  "settings.mail.relayHint":
+    "由 Hosted Isomux 发送邮件。请从 Hosted Isomux 控制台中你的办公室页面复制密钥：{link}",
+  "settings.mail.saved": "已保存",
+  "settings.mail.test": "发送测试邮件",
+  "settings.mail.testSent": "测试邮件已发送到 {email}。",
+  "settings.mail.testConfirm":
+    "邮件已发送到 {email}。请在此浏览器中打开其中的链接以确认你的地址。",
+  "settings.mail.turnOff": "关闭邮件",
+  "settings.mail.turnedOff": "邮件已关闭。",
+  "settings.mail.lastError": "上次错误，{when}：{message}",
+  "settings.mail.loadFailed": "无法加载邮件设置。",
+  "settings.mail.yourEmailHint": "测试邮件会发送到你自己的登录邮箱。",
+  "settings.emailSignIn.title": "邮箱登录",
+  "settings.emailSignIn.hint":
+    "成员在登录页输入邮箱，就会收到一封带登录链接的邮件。",
+  "settings.emailSignIn.enable": "启用邮箱登录",
+  "settings.emailSignIn.notifyUnknown": "有未知邮箱时通知所有者",
+  "settings.emailSignIn.needsMail":
+    "要开启，请先设置邮件（设置 → 办公室 → 邮件）。",
+  "settings.emailSignIn.needsPublicUrl":
+    "要开启，请先在上方开启外部访问并填写公开网址。",
+  "settings.emailSignIn.needsOwnEmail":
+    "要开启，请先确认你自己的登录邮箱（设置 → 你 → 登录链接）。",
+  "settings.emailSignIn.notLive":
+    "已开启，但在设置好邮件和公开网址之前不会发送邮件。",
+  "settings.emailSignIn.loadFailed": "无法加载邮箱登录设置。",
+  "settings.members.newEmailHint": "（可选）",
+  "settings.members.newEmailShown": "将保存为 {email}",
+  "settings.members.newEmailInvalid": "请输入一个邮箱地址。",
+  "settings.members.newEmailNotMailed":
+    "登录邮件未发送。{reason} 请在上方创建登录链接。",
+  "settings.memberEmail.title": "登录邮箱",
+  "settings.memberEmail.placeholder": "name@example.com",
+  "settings.memberEmail.confirmSend": "发送确认邮件到 {email}？",
+  "settings.memberEmail.confirmSave": "保存 {email}？",
+  "settings.memberEmail.sent": "确认邮件已发送到 {email}。",
+  "settings.memberEmail.willSend": "保存后会向 {email} 发送确认链接。",
+  "settings.memberEmail.saved": "已保存",
+  "settings.memberEmail.removed": "已移除",
+  "settings.memberEmail.none": "没有邮箱",
+  "settings.memberEmail.confirmed": "已确认",
+  "settings.memberEmail.unconfirmed": "未确认",
+  "settings.memberEmail.sendAgain": "重新发送确认邮件",
+  "settings.memberEmail.remove": "移除",
+  "settings.memberEmail.loadFailed": "无法加载邮箱。",
+  "settings.invites.columnKind": "类型",
+  "settings.linkKind.owner": "登录链接",
+  "settings.linkKind.self": "设备链接",
+  "settings.linkKind.email": "邮件链接",
+  "settings.linkKind.confirm": "邮箱确认",
   "settings.sessions.intro":
     "所有成员已登录此办公室的设备。撤销会话会使该设备退出登录。新成员通过「邀请」部分获得邀请；已有成员可在<i>登录链接</i>中自行添加设备。",
   "settings.sessions.columnLastSeen": "上次在线",
   "settings.sessions.columnCreated": "创建时间",
+  "settings.sessions.columnSource": "登录方式",
+  "settings.sessionSource.invite": "登录链接",
+  "settings.sessionSource.device": "设备链接",
+  "settings.sessionSource.email": "邮件链接",
+  "settings.sessionSource.admin": "服务器命令",
+  "settings.sessionSource.claim": "办公室初始设置",
+  "mail.confirm.subject": "确认你在 {office} 的登录邮箱",
+  "mail.confirm.body":
+    "{office} 将使用 {address} 为 {member} 登录。\n\n要确认，请在已以 {member} 身份登录的浏览器中打开此链接：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
+  "mail.notice.subject": "你在 {office} 的登录邮箱已更改",
+  "mail.notice.body":
+    "{office} 不再使用此地址为 {member} 登录。\n\n如果这不在你的预料之中，请告诉 {office} 的所有者。",
+  "mail.test.subject": "来自 {office} 的测试邮件",
+  "mail.test.body": "{office} 可以发送邮件了。",
+  "mail.signIn.subject": "登录 {office}",
+  "mail.signIn.body":
+    "打开此链接，以 {member} 的身份登录 {office}。链接只能使用一次，15 分钟内有效：\n{link}\n\n如果这不是你本人的请求，请忽略此邮件。",
+  "mail.invite.subject": "登录 {office}",
+  "mail.invite.body":
+    "你已被添加到 {office}。打开此链接，以 {member} 的身份登录。链接只能使用一次，3 天内有效：\n{link}\n\n如果你没有预料到这封邮件，请忽略它。",
   "settings.sessions.currentSession": "当前会话",
   "settings.sessions.currentSessionHint":
     "使用侧栏底部的「退出登录」结束当前会话。",
@@ -938,7 +1154,6 @@ App 的一些原则：
   "settings.externalAccess.publicUrl": "公共 URL",
   "settings.externalAccess.urlHint":
     "格式：{pattern}（在笔记本电脑或手机上打开的地址）。保存本身不会更改当前运行的服务器的绑定地址，请重启 Isomux 以应用更改。",
-  "settings.externalAccess.discardPrompt": "放弃未保存的外部访问更改？",
   "settings.externalAccess.updateFailed": "更新设置失败",
   "settings.externalAccess.restartNote":
     "已保存。请重启 Isomux 使新绑定生效。用户服务：<code>systemctl --user restart isomux</code>。系统服务：<code>sudo systemctl restart isomux</code>。",
@@ -952,6 +1167,7 @@ App 的一些原则：
   "settings.apiTokens.unlimited": "无限制",
   "settings.apiTokens.creating": "正在创建…",
   "settings.apiTokens.create": "创建令牌",
+  "settings.apiTokens.newToken": "新令牌",
   "settings.apiTokens.copyNow": "立即复制此令牌",
   "settings.apiTokens.shownOnce": "之后将不再显示。",
   "settings.apiTokens.clipboardBlocked":
@@ -1022,12 +1238,12 @@ App 的一些原则：
   "settings.apiTokens.area.files": "文件和编辑器",
   "settings.apiTokens.area.tasks": "任务",
   "settings.apiTokens.area.asks": "请示",
-  "settings.apiTokens.area.membersChat": "成员聊天",
+  "settings.apiTokens.area.membersChat": "房间聊天",
   "settings.apiTokens.area.directMessages": "一对一聊天",
   "settings.apiTokens.area.memory": "记忆",
   "settings.apiTokens.area.skills": "技能",
   "settings.apiTokens.area.schedules": "计划",
-  "settings.apiTokens.area.apps": "App",
+  "settings.apiTokens.area.apps": "应用",
   "settings.apiTokens.area.webhooks": "Webhook",
   "settings.apiTokens.area.pager": "呼叫和通知",
   "settings.apiTokens.area.environment": "环境和密钥",
@@ -1039,6 +1255,31 @@ App 的一些原则：
   "settings.secrets.saveFailed": "无法保存密钥。",
   "settings.secrets.formAuthorization": "Authorization 请求头",
   "settings.secrets.formHeaderNamed": "{header} 请求头",
+  "settings.secrets.formQueryNamed": "网址中的 {param} 参数",
+  "settings.secrets.error.exchange": "请检查令牌交换的字段。",
+  "settings.secrets.error.exchangeHost": "请把令牌地址的主机加入地址列表。",
+  "settings.connections.list.mcpSecretExchange": "已排除：其密钥使用令牌交换",
+  "integrations.secrets.exchange": "令牌交换",
+  "integrations.secrets.exchangeHint":
+    "适用于用应用 ID 和密钥换取短期令牌的服务，例如飞书。",
+  "integrations.secrets.exchangeUrl": "令牌地址",
+  "integrations.secrets.exchangeId": "应用或客户端 ID",
+  "integrations.secrets.exchangeSecret": "应用或客户端密钥",
+  "integrations.secrets.exchangeBody": "ID 和密钥的发送方式",
+  "integrations.secrets.exchangeBasic": "OAuth，放在 Authorization 请求头中",
+  "integrations.secrets.exchangeForm": "OAuth，放在表单正文中",
+  "integrations.secrets.exchangeJson": "JSON 格式",
+  "integrations.secrets.exchangeIdField": "ID 字段",
+  "integrations.secrets.exchangeSecretField": "密钥字段",
+  "integrations.secrets.exchangeParams": "附加字段，每行一个 名称=值",
+  "integrations.secrets.exchangeReply": "响应中的令牌和有效期字段",
+  "integrations.secrets.exchangeTokenField": "令牌字段",
+  "integrations.secrets.exchangeExpiryField": "有效期字段（秒）",
+  "integrations.secrets.queryParam": "放在网址参数中",
+  "integrations.secrets.queryParamName": "参数名称",
+  "integrations.secrets.queryParamPlaceholder": "参数名称，例如 access_token",
+  "integrations.secrets.viaExchange": "通过 {host} 交换令牌",
+  "cards.secretRequest.exchange": "Isomux 在 {host} 用它换取令牌。",
   "settings.secrets.rotate": "替换值",
   "settings.secrets.saveValue": "保存值",
   "settings.secrets.reissue": "新占位值",
@@ -1070,8 +1311,8 @@ App 的一些原则：
   "settings.secrets.error.neverListed":
     "{host} 永远不会收到密钥：模型主机和软件包注册表主机在禁止列表中。",
   "settings.secrets.error.exists": "已存在同名密钥。",
-  "settings.secrets.error.apps": "某个 App 已不存在或属于其他成员。",
-  "settings.secrets.error.appClash": "其中某个 App 已读取同名密钥。",
+  "settings.secrets.error.apps": "某个应用已不存在或属于其他成员。",
+  "settings.secrets.error.appClash": "其中某个应用已读取同名密钥。",
   "settings.connections.bedrockHint":
     "想连接 Bedrock？请阅读<link>此处</link>。",
   "settings.mcpServers.loadFailed": "无法加载 MCP 服务器。",
@@ -1086,6 +1327,8 @@ App 的一些原则：
   "settings.mcpServers.signInFailed": "登录失败。请重试。",
   "settings.mcpServers.signInError.clientNeeded":
     "此服务器不注册客户端。请输入客户端 ID。",
+  "settings.mcpServers.signInError.registrationRefused":
+    "此服务器拒绝注册客户端。请输入客户端 ID。",
   "settings.mcpServers.signInError.redirectRefused":
     "授权服务器拒绝了此办公室的地址。有些服务器只接受 https 或 localhost 地址。",
   "settings.mcpServers.signInError.metadata":
@@ -1157,6 +1400,7 @@ App 的一些原则：
   "integrations.tabs.secrets": "密钥",
   "integrations.tabs.variables": "变量",
   "integrations.tabs.browser": "浏览器使用",
+  "integrations.tabs.computer": "电脑使用",
   "integrations.tabs.messaging": "消息应用",
   "integrations.whatsapp.link": "用二维码关联",
   "integrations.whatsapp.linkAgain": "重新关联",
@@ -1334,11 +1578,14 @@ App 的一些原则：
   "integrations.voice.key.secret":
     "{name} 保存为密钥。OpenAI 需要将它设为变量。",
   "integrations.voice.key.none":
-    "添加 OPENAI_VOICE_API_KEY 后才能使用 OpenAI。",
+    "添加 <code>OPENAI_VOICE_API_KEY</code> 后才能使用 OpenAI。",
   "integrations.voice.saveFailed": "更改未保存。",
   "integrations.voice.key.theirs": "OpenAI 使用 {member} 的变量中的 {name}。",
   "integrations.voice.key.noneTheirs":
-    "在 {member} 的变量中添加 OPENAI_VOICE_API_KEY 后才能使用 OpenAI。",
+    "在 {member} 的变量中添加 <code>OPENAI_VOICE_API_KEY</code> 后才能使用 OpenAI。",
+  "integrations.changes.signedOut": "{by} 让你退出了 {provider}",
+  "integrations.changes.signedOutUnknown":
+    "一位已离开的成员让你退出了 {provider}",
   "integrations.changes.title": "为你做的更改",
   "integrations.changes.set": "{by} 设置了 {name}",
   "integrations.changes.removed": "{by} 移除了 {name}",
@@ -1347,7 +1594,7 @@ App 的一些原则：
   "integrations.changes.removedUnknown": "一位已离开的成员移除了 {name}",
   "integrations.changes.changedUnknown": "一位已离开的成员更改了这些设置",
   "integrations.secretsHonesty":
-    "Isomux 会阻止智能体读取已保存的密钥，但本办公室在智能体与其文件或 App 之间没有严格隔离。",
+    "Isomux 会阻止智能体读取已保存的密钥，但本办公室在智能体与其文件或应用之间没有严格隔离。",
   "integrations.secrets.modelKeys":
     "<code>ANTHROPIC_API_KEY</code> 等模型 API 密钥放在<link>变量</link>中，而不是这里：Isomux 从不把密钥发送给模型提供商。",
   "integrations.office": "办公室通用",
@@ -1383,7 +1630,6 @@ App 的一些原则：
   "integrations.requestSupport.button": "提出请求",
   "integrations.providers.apiKeys":
     "想改用 API 密钥？请在<link>变量</link>中添加 <code>ANTHROPIC_API_KEY</code> 或 <code>OPENAI_API_KEY</code>。",
-  "integrations.providers.memberSignsIn": "成员登录自己的账号。",
   "integrations.status.connected": "已连接",
   "integrations.status.pending": "等待中",
   "integrations.status.needsAuth": "需要登录",
@@ -1433,9 +1679,10 @@ App 的一些原则：
   "integrations.mcp.addHeading.member": "为 {member} 添加 MCP 服务器",
   "integrations.mcp.addHeading.office": "添加办公室通用的 MCP 服务器",
   "integrations.mcp.signedIn": "已登录。",
-  "integrations.providers.noPersonal": "没有个人登录",
   "integrations.signIn.office": "为此办公室中的所有智能体登录",
   "integrations.signIn.personal": "为我创建的智能体登录",
+  "integrations.signIn.member": "为 {member} 创建的智能体登录",
+  "integrations.signIn.memberHint": "用 {member} 的账号登录，不要用你自己的。",
   "integrations.providers.opencode.pill.freeLimit": "已达免费额度上限",
   "integrations.providers.opencode.pill.keySet": "已设置密钥",
   "integrations.providers.opencode.pill.freeOnly": "仅免费模型",
@@ -1467,11 +1714,14 @@ App 的一些原则：
   "integrations.providers.opencode.keyHeading.office":
     "全办公室的 OpenCode 密钥",
   "integrations.providers.opencode.keyLabel": "OpenCode API 密钥",
+  "integrations.providers.opencode.google.title": "Google Gemini",
+  "integrations.providers.opencode.google.text":
+    "将你的 Gemini 密钥添加为 GEMINI_API_KEY 变量。<link>设置方法</link>",
   "integrations.providers.opencode.ownServer.title": "你自己的模型服务器",
   "integrations.providers.opencode.ownServer.text":
     "在你自己托管的服务器上运行模型，例如 Ollama。<link>设置方法</link>",
-  "integrations.providers.opencode.ownServer.listed": "当前列出：{models}",
-  "integrations.providers.opencode.ownServer.none": "当前列出：无",
+  "integrations.providers.opencode.listed": "当前列出：{models}",
+  "integrations.providers.opencode.listedNone": "当前列出：无",
   "integrations.providers.opencode.freeLimit.about":
     "OpenCode 的免费额度按网络计算，稍后会恢复。",
   "integrations.providers.testSignedOut": "未登录。",
@@ -1497,14 +1747,14 @@ App 的一些原则：
   "integrations.secrets.presetSet": "{service} · {date} 设置",
   "integrations.secrets.goesToSet": "发往 {hosts} · {date} 设置",
   "integrations.secrets.goesTo": "发往 {hosts}",
-  "integrations.secrets.apps": "可读取它的 App",
+  "integrations.secrets.apps": "可读取它的应用",
   "integrations.secrets.appsHint":
-    "App 会在其环境中获得该值，密钥变更时会重启。",
-  "integrations.secrets.noApps": "没有 App。",
+    "应用会在其环境中获得该值，密钥变更时会重启。",
+  "integrations.secrets.noApps": "没有应用。",
   "integrations.secrets.readBy": "由 {apps} 读取",
   "integrations.secrets.readBySet": "由 {apps} 读取 · {date} 设置",
-  "integrations.secrets.reachesNothing": "未发往任何地方。请添加地址或 App。",
-  "integrations.secrets.saveNeedsTarget": "要保存，请添加地址或 App。",
+  "integrations.secrets.reachesNothing": "未发往任何地方。请添加地址或应用。",
+  "integrations.secrets.saveNeedsTarget": "要保存，请添加地址或应用。",
   "integrations.secrets.modelKeyWarning":
     "智能体无法用此密钥登录。请把它移到「变量」中。",
   "integrations.secrets.needsValue": "需要值",
@@ -1604,7 +1854,13 @@ App 的一些原则：
   "settings.env.remove": "移除",
   "settings.env.add": "添加变量",
   "settings.memberConnections.loadFailed": "无法加载连接。",
-  "settings.memberConnections.unknown": "无法检查状态。",
+  "settings.memberPins.title": "侧边栏中已固定",
+  "settings.memberPins.empty": "没有固定项",
+  "settings.memberPins.memberTag": "成员",
+  "settings.memberPins.moveUp": "上移",
+  "settings.memberPins.moveDown": "下移",
+  "settings.memberPins.remove": "取消固定",
+  "settings.memberPins.add": "固定智能体或成员",
   "settings.memberApiTokens.title": "API 令牌",
   "settings.memberApiTokens.hint": "撤销令牌后，它的下一个请求即被拒绝。",
   "dialogs.textarea.expand": "展开 {title}",
@@ -1679,6 +1935,12 @@ App 的一些原则：
   "dialogs.schedule.target": "每次运行",
   "dialogs.schedule.targetSession": "开启新会话",
   "dialogs.schedule.targetAgent": "给智能体发消息",
+  "dialogs.schedule.targetCommand": "运行命令",
+  "dialogs.schedule.command": "命令",
+  "dialogs.schedule.commandHint":
+    "在工作目录中运行，不使用模型。只有当命令有输出或失败时，智能体才会收到消息。",
+  "dialogs.schedule.commandEmpty": "命令不能为空。",
+  "dialogs.schedule.commandPrompt": "提示词（可选）",
   "dialogs.schedule.prompt": "提示词",
   "dialogs.schedule.promptTitle": "定时任务提示词",
   "dialogs.schedule.promptPlaceholder":
@@ -1701,7 +1963,7 @@ App 的一些原则：
   "dialogs.agent.engineBlurb.opencode": "使用通过 OpenCode 配置的模型。",
   "dialogs.agent.engineNeedsLinux": "需要 Linux 主机。",
   "dialogs.agent.engineSwitchHint":
-    "切换到 {engine} 会开始新对话。当前对话会保留在此智能体的可恢复历史中。",
+    "切换到 {engine} 会开始新对话，智能体会把工作交接过去。",
   "dialogs.agent.templateHint": "模板会填充下方字段。每项建议都可以编辑。",
   "dialogs.agent.blank": "空白",
   "dialogs.agent.blankHint": "自行设置智能体。",
@@ -1711,6 +1973,20 @@ App 的一些原则：
   "dialogs.agent.shirt": "衬衫",
   "dialogs.agent.hairColor": "发色",
   "dialogs.agent.hairStyle": "发型",
+  "dialogs.agent.head": "头部",
+  "dialogs.agent.head.human": "人类",
+  "dialogs.agent.animal.cat": "猫",
+  "dialogs.agent.animal.dog": "狗",
+  "dialogs.agent.animal.fox": "狐狸",
+  "dialogs.agent.animal.bear": "熊",
+  "dialogs.agent.animal.rabbit": "兔子",
+  "dialogs.agent.animal.panda": "熊猫",
+  "dialogs.agent.animal.mouse": "老鼠",
+  "dialogs.agent.animal.pig": "猪",
+  "dialogs.agent.animal.raccoon": "浣熊",
+  "dialogs.agent.animal.owl": "猫头鹰",
+  "dialogs.agent.animal.koala": "考拉",
+  "dialogs.agent.animal.penguin": "企鹅",
   "dialogs.agent.costume": "服装",
   "dialogs.agent.costume.none": "无",
   "dialogs.agent.costume.doctor": "医生",
@@ -1748,12 +2024,13 @@ App 的一些原则：
   "dialogs.agent.recent": "最近使用",
   "dialogs.agent.manager": "负责人",
   "dialogs.agent.managerTitle": "只有办公室所有者可以更改负责人。",
-  "dialogs.agent.managerRestart": "保存后会开始新对话。",
+  "dialogs.agent.managerRestart":
+    "保存后会开始新对话，智能体会把工作交接过去。",
   "dialogs.agent.managerNoRoomAccess": "{name} 无权访问此房间。",
   "dialogs.agent.managerNoUser": "（未指定成员）",
   "dialogs.agent.managerUnowned": "（无所有者）",
   "dialogs.agent.managerHint":
-    "智能体使用此成员的提供方连接和个人变量。请查看「集成」页面。",
+    "智能体使用此成员的提供方连接和个人变量。它创建的应用也会转给此成员，但不带之前负责人的个人密钥。请查看「集成」页面。",
   "dialogs.agent.privileged": "特权操作权限",
   "dialogs.agent.privilegedHint":
     "让此智能体在整个办公室代你操作：编辑、移动和移除其他智能体并操作它们的对话，管理房间、定时任务和集成，并在成员聊天中发言。如果你是办公室所有者，它还可以添加成员并更改办公室设置。它以自己的身份操作，使用你的权限。",
@@ -1783,11 +2060,9 @@ App 的一些原则：
     "上下文快满时，智能体会写一份简报并在新会话中继续。聊天记录会清空。",
   "dialogs.agent.autoHandoffTokens": "在上下文达到 {input}k 个 token 时交接",
   "dialogs.agent.autoHandoffTokensError": "请输入 {min} 到 {max} 之间的数字。",
-  "dialogs.agent.limitResume": "用量限制后继续",
-  "dialogs.agent.limitResumeHint":
-    "用量限制让智能体停下时，限制重置后它会继续。",
   "dialogs.agent.permission.ask": "询问",
   "dialogs.agent.permission.bypassAll": "跳过所有权限检查",
+  "dialogs.agent.permission.bypassHint": "此模式下 Isomux 的安全检查仍然生效。",
   "dialogs.agent.permission.codexUntrusted": "不受信任（每次使用工具都询问）",
   "dialogs.agent.permission.codexOnRequest": "按需请求（模型在需要时询问）",
   "dialogs.agent.permission.claudeAuto": "自动（分类器自动批准安全操作）",
@@ -1805,7 +2080,8 @@ App 的一些原则：
   "common.instructionsAndMemory": "指令和记忆",
   "dialogs.agent.spawnPreviewHint":
     "智能体 ID 将在创建时分配。此预览使用「new-agent」。",
-  "dialogs.agent.cwdHint":
+  "dialogs.agent.cwdHint": "智能体开始工作的文件夹。",
+  "dialogs.agent.cwdHintWithShell":
     "智能体开始工作的文件夹。智能体也可以访问此文件夹之外的文件。",
   "dialogs.agent.memoryStartsEmpty": "初始记忆为空。",
   "dialogs.agent.group.engine": "模型和行为",
@@ -1867,6 +2143,13 @@ App 的一些原则：
   "apiCall.membersChat.edit": "编辑成员聊天消息",
   "apiCall.membersChat.delete": "删除成员聊天消息",
   "apiCall.membersChat.markRead": "将成员聊天标为已读",
+  "apiCall.roomChat.read": "读取房间聊天",
+  "apiCall.roomChat.post": "发到房间聊天",
+  "apiCall.roomChat.pin": "设置房间聊天置顶",
+  "apiCall.roomChat.thumbsUp": "房间聊天点赞",
+  "apiCall.roomChat.edit": "编辑房间聊天消息",
+  "apiCall.roomChat.delete": "删除房间聊天消息",
+  "apiCall.roomChat.markRead": "将房间聊天标为已读",
   "apiCall.memberDms.list": "列出一对一聊天",
   "apiCall.memberDms.read": "读取一对一聊天",
   "apiCall.memberDms.post": "向一对一聊天发消息",
@@ -1903,25 +2186,66 @@ App 的一些原则：
   "asks.openSite": "打开 {site}",
   "asks.fromApp": "来自应用 {app}",
   "asks.fromOffice": "来自 {name}",
+  "asks.renewLink.button": "重新启用",
+  "asks.renewLink.failed": "无法重新启用该链接。",
+  "asks.unknownEmail.address": "输入的邮箱：{email}",
+  "asks.unknownEmail.create": "创建成员",
   "asks.discuss": "在聊天中讨论",
   "asks.copyId": "复制请示 ID",
   "asks.idCopied": "已复制！",
-  "asks.simplify": "简化",
   "asks.simplifyPending": "正在等待智能体改写此请示。",
   "asks.simplifyRequested": "已请求简化",
   "asks.simplifyUndone": "已撤回简化请求",
+  "asks.rewriteRequested": "已请求改写：{text}",
+  "asks.tag.dismiss": "忽略",
+  "asks.tag.postpone": "推迟",
+  "asks.tag.rewrite": "改写",
+  "asks.removeTag": "移除标签",
+  "asks.suggest.file": "转为任务",
+  "asks.suggest.circleBack": "稍后再问，时间：",
+  "asks.suggest.simplify": "缩短并简化",
+  "asks.suggest.context": "更多背景",
+  "asks.suggest.visuals": "使用图示",
+  "asks.suggest.answer": "回答这个问题：",
+  "asks.automateAs.reply": "回复并自动化",
+  "asks.automateAs.dismiss": "忽略并自动化",
+  "asks.automateAs.postpone": "推迟并自动化",
+  "asks.automateAs.rewrite": "改写并自动化",
+  "asks.automate.title": "自动处理此类请示",
+  "asks.automate.guide":
+    "让智能体自动处理类似的请示。说明哪些请示算作“类似”，以及要遵循什么决策流程。\n\n智能体处理完这条请示后，会新开一条请示，提出一条自动化规则供你批准。",
+  "asks.automate.close": "关闭",
+  "asks.automate.box": "此类请示的规则",
+  "asks.automateLine": "自动处理此类请示：{rule}",
+  "asks.automateLineBare": "自动处理此类请示",
+  "asks.rule.writing": "正在等待智能体提出规则。",
+  "asks.rule.changing": "正在等待智能体修改规则。",
+  "asks.update.updating": "正在更新",
+  "asks.update.stalled": "尚未更新",
+  "asks.update.stalledDetail": "智能体没有在处理它。",
+  "asks.rule.changeBox": "规则中要修改的内容",
+  "asks.rule.change": "修改",
+  "asks.rule.decline": "不保存",
+  "asks.rule.changeAsked": "已要求修改规则：{text}",
+  "asks.rule.declined": "未保存规则",
+  "asks.rule.declinedReason": "未保存规则：{reason}",
+  "asks.rule.saved": "已保存规则：{rule}",
+  "asks.rewriteHint": "改写后请示仍保持打开。",
+  "asks.textReplaced": "已替换文字。",
+  "asks.postponed": "已推迟",
+  "asks.postponedNote": "已推迟：{note}",
   "asks.showOriginal": "显示原文",
   "asks.hideOriginal": "隐藏原文",
   "asks.aboutPrefix": "关于你的请示「{question}」：",
   "asks.dismissed": "已忽略",
   "asks.dismissedReason": "已忽略：{reason}",
-  "asks.fileTask": "暂不处理，转为任务",
   "asks.filedAsTask": "已转为任务 {task}",
   "asks.filedAsTaskNote": "已转为任务 {task}：{note}",
   "asks.replied": "已回复：{reply}",
   "asks.filedAsTaskPending": "已转为任务",
   "asks.filedAsTaskPendingNote": "已转为任务：{note}",
   "asks.undo": "撤销",
+  "asks.sendNow": "立即发送",
   "asks.page.ringing": "正在呼叫",
   "asks.page.acked": "已确认",
   "asks.page.ackedBy": "{name} 已确认",
@@ -1961,14 +2285,32 @@ App 的一些原则：
   "asks.chip": "请示：{words}",
   "asks.openAsk": "打开请示 {id}",
   "asks.action.apply": "应用",
+  "asks.action.button.signInLink": "生成链接",
+  "asks.action.button.memberEmail": "设置邮箱",
+  "asks.action.button.memberEmailRemove": "移除邮箱",
+  "asks.action.button.apiToken": "生成令牌",
+  "asks.action.button.memberSessions": "在所有设备上退出登录",
+  "asks.action.button.sessionRevoke": "撤销会话",
+  "asks.action.button.signInLinksRevoke": "撤销链接",
+  "asks.action.button.apiTokenRevoke": "撤销令牌",
+  "asks.action.button.roomGrant": "授予访问权限",
+  "asks.action.button.roomRemove": "移除访问权限",
+  "asks.action.button.makeOwner": "设为所有者",
+  "asks.action.button.makeMember": "设为成员",
+  "asks.action.button.memberRemove": "移除成员",
+  "asks.action.button.memberRestore": "恢复成员",
+  "asks.action.button.memberPurge": "删除成员",
+  "asks.action.button.osUserOn": "开启系统用户",
+  "asks.action.button.osUserOff": "关闭系统用户",
+  "asks.action.button.instructionsLine": "添加这一行",
   "asks.step.others": "只有 {member} 能完成这一步。",
   "asks.step.othersUnknown": "只有这条请示的成员能完成这一步。",
   "asks.action.self": "这就是发出请示的智能体。",
   "asks.action.gone": "你已无法访问这个智能体。",
   "asks.action.whatsappNoMatch":
-    "还没有与 {name} 匹配的 WhatsApp 聊天。聊天收到下一条消息后会显示在这里。",
+    "没有与 {name} 匹配的 WhatsApp 聊天。请把联系人的电话号码告诉智能体。",
   "asks.action.whatsappMoves":
-    "此聊天现在发给 {agent}。应用后将改为发给此智能体。",
+    "此聊天现在发给 {agent}。点击应用后将改为发给此智能体。",
   "asks.action.whatsappManager":
     "{member} 管理着此智能体。能打开它的成员可以读取此聊天。",
   "asks.action.whatsappOtherMember": "只有 {member} 可以选择聊天并应用。",
@@ -1976,11 +2318,21 @@ App 的一些原则：
     "你的 Discord 机器人都看不到与 {name} 匹配的位置。",
   "asks.action.discordPlacePrompt": "选择一个位置",
   "asks.action.discordMoves":
-    "此位置现在发给 {agent}。应用后将改为发给此智能体。",
+    "此位置现在发给 {agent}。点击应用后将改为发给此智能体。",
   "asks.action.discordManager":
     "{member} 管理着此智能体。能打开它的成员可以读取来自此位置的消息。",
   "asks.action.discordOtherMember": "只有 {member} 可以选择位置并应用。",
+  "asks.action.routeName": "{app}：{name}",
+  "asks.action.routeGone": "这条路由已不存在。",
+  "asks.action.routeOtherMember": "只有 {member} 可以应用。",
   "asks.action.memberGone": "这位成员已不在办公室中。",
+  "asks.action.osUser.noRun": "此办公室无法从卡片进行此更改。",
+  "asks.action.osUser.hasOne": "此成员已有系统用户。请先关闭它。",
+  "asks.action.osUser.movedIn":
+    "此成员随办公室迁移而来。关闭其系统用户会删除迁移来的文件，因此卡片无法执行此操作。",
+  "asks.action.osUser.offHint":
+    "其代理将重新以办公室的系统用户运行。其代理的对话和登录信息会移回。",
+  "asks.action.osUser.offShared": "{name} 对 {members} 保持不变。",
   "asks.action.roomGranted": "可访问",
   "asks.action.roomRemoved": "不可访问",
   "asks.action.roomGrantHint": "对方可以查看这个房间并在其中工作。",
@@ -1996,6 +2348,9 @@ App 的一些原则：
   "asks.action.packNone": "无权限包",
   "asks.action.packCeiling": "权限包：智能体最高到{stop}",
   "asks.action.yourPreferences": "你的偏好",
+  "asks.action.instructionsAgent": "{agent} 的指令",
+  "asks.action.instructionsRoom": "房间 {room} 的指令，适用于其中所有智能体",
+  "asks.action.instructionsMember": "{member} 的指令，适用于其所有智能体",
   "asks.action.languageNone": "未设置",
   "asks.action.alertsStop": "它的声音和推送通知也会停止。",
   "asks.action.notifOn": "它的声音也会打开。",
@@ -2004,10 +2359,14 @@ App 的一些原则：
   "asks.action.backupDefaultFolder": "默认文件夹",
   "asks.action.roomGone": "这个房间已不在办公室中。",
   "asks.action.signInLink": "新的登录链接",
-  "asks.action.signInLinkHint":
-    "点击应用后，链接显示在这里。其之前未使用的链接将失效。",
+  "asks.action.memberEmailTo": "登录邮箱：{email}",
+  "asks.action.memberEmailNone": "无登录邮箱",
+  "asks.action.memberEmailHintNew":
+    "登录页面会让能读取此地址邮件的任何人登录。",
+  "asks.action.memberEmailHintConfirm": "Isomux 会向此地址发送确认链接。",
+  "asks.action.signInLinkHint": "链接显示在这里。其之前未使用的链接将失效。",
   "asks.action.signInLinkHintSelf":
-    "点击应用后，链接显示在这里。你之前未使用的链接将失效。",
+    "链接显示在这里。你之前未使用的链接将失效。",
   "asks.action.devicesSignedIn.one": "已在 {count} 台设备上登录",
   "asks.action.devicesSignedIn.other": "已在 {count} 台设备上登录",
   "asks.action.signedOut": "已退出登录",
@@ -2016,16 +2375,21 @@ App 的一些原则：
   "asks.action.unusedLinks.one": "{count} 个未使用的登录链接",
   "asks.action.unusedLinks.other": "{count} 个未使用的登录链接",
   "asks.action.linksTakenBack": "没有未使用的链接",
+  "asks.action.linkExpiresAt": "{time} 过期",
+  "asks.action.linkExpiredAt": "已于 {time} 过期",
+  "asks.action.linkExtended": "3 天后过期",
+  "asks.action.linkExtendHint": "链接不变。",
+  "asks.action.linkGone": "此登录链接已被使用、替换或收回。",
   "asks.action.tokenExpires": "{days} 天后过期",
   "asks.action.tokenNeverExpires": "永不过期",
-  "asks.action.tokenHint": "点击应用后，令牌在这里只显示一次。",
+  "asks.action.tokenHint": "令牌只在这里显示一次。",
   "asks.action.tokenRevoked": "已撤销",
   "asks.action.sessionOwner": "属于 {member}",
   "asks.action.sessionTimes": "上次在线{lastSeen}，创建于{created}。",
   "asks.action.tokenOwner": "属于 {member}",
   "asks.action.tokenRevokeHint": "使用此令牌的脚本将停止工作。",
   "asks.action.accessNoAddress": "无",
-  "asks.action.accessRestart": "重启 Isomux 后生效。应用不会重启它。",
+  "asks.action.accessRestart": "重启 Isomux 后生效。点击应用不会重启它。",
   "asks.action.removed": "已移除",
   "asks.action.removePasses":
     "其智能体、计划任务和 Webhook 将转给最早的办公室所有者。",
@@ -2075,6 +2439,7 @@ App 的一些原则：
   "apiCall.tasks.claimOne": "领取任务 {task}",
   "apiCall.tasks.markDone": "将任务 {task} 标为已完成",
   "apiCall.agents.list": "列出办公室智能体",
+  "apiCall.backends.listModels": "列出引擎的模型",
   "apiCall.agents.listKilled": "列出已终止的智能体",
   "apiCall.agents.listWithBackRooms": "列出办公室智能体（含后屋）",
   "apiCall.agents.listInvalidBack": "列出智能体（后屋筛选条件无效）",
@@ -2090,6 +2455,8 @@ App 的一些原则：
   "apiCall.agents.remove": "移除智能体 {who}",
   "apiCall.agents.handoff": "交接到新会话",
   "apiCall.agents.handoffFor": "将 {who} 交接到新会话",
+  "apiCall.agents.runCommand": "在智能体上运行命令",
+  "apiCall.agents.runCommandOn": "在 {who} 上运行 {command}",
   "apiCall.agents.scheduledList": "列出定时消息",
   "apiCall.agents.scheduledListFor": "列出 {who} 待发出的定时消息",
   "apiCall.agents.scheduledCancel": "取消定时消息",
@@ -2101,6 +2468,9 @@ App 的一些原则：
   "apiCall.browser.unpairOne": "解除一个浏览器的配对",
   "apiCall.agents.browser": "使用浏览器",
   "apiCall.agents.browserDetail": "使用浏览器",
+  "apiCall.agents.computer": "使用电脑",
+  "apiCall.agents.computerDetail": "使用电脑",
+  "apiCall.computer.unpairOne": "解除一台电脑的配对",
   "apiCall.agents.showDiff": "在聊天中显示差异",
   "apiCall.agents.showDiffDetail": "在聊天中显示差异",
   "apiCall.agents.offerFile": "提供在编辑器中打开文件的选项",
@@ -2155,17 +2525,30 @@ App 的一些原则：
   "apiCall.office.setEnterpriseSecret": "设置企业密钥",
   "apiCall.office.checkEnterprise": "检查企业席位",
   "apiCall.office.lockdown": "锁定办公室",
+  "apiCall.office.restart": "重启办公室",
   "apiCall.office.startExport": "开始导出办公室",
   "apiCall.office.exportStatus": "查看办公室导出",
+  "apiCall.office.getMove": "查看办公室迁移",
+  "apiCall.office.cancelMove": "取消办公室迁移",
+  "apiCall.office.getMoveIn": "查看迁入本办公室",
+  "apiCall.office.rerunMoveInPreflight": "重新检查旧办公室",
+  "apiCall.office.copyMoveInLive": "在旧办公室运行时重新复制",
+  "apiCall.office.retryMoveIn": "重新复制旧办公室",
+  "apiCall.office.cancelMoveIn": "取消迁入本办公室",
   "apiCall.rooms.readInstructions": "读取房间指令",
   "apiCall.githubSync.get": "读取房间的 GitHub 链接",
   "apiCall.githubSync.set": "将房间链接到 GitHub 仓库",
   "apiCall.githubSync.delete": "取消房间与 GitHub 的链接",
   "apiCall.rooms.saveInstructions": "更改房间指令",
   "apiCall.agents.saveInstructions": "更改智能体指令",
+  "apiCall.users.read": "读取成员资料",
+  "apiCall.users.readOsUser": "读取成员的专属系统用户",
   "apiCall.users.readInstructions": "读取成员指令",
   "apiCall.users.readSessions": "读取成员会话",
+  "apiCall.users.readSignInLinks": "读取成员登录链接",
   "apiCall.users.saveInstructions": "更改成员指令",
+  "apiCall.users.readPinned": "读取成员固定列表",
+  "apiCall.users.savePinned": "更改成员固定列表",
   "apiCall.cronjobs.readInstructions": "读取定时任务指令",
   "apiCall.cronjobs.saveInstructions": "更改定时任务指令",
   "apiCall.users.create": "创建成员",
@@ -2249,23 +2632,25 @@ App 的一些原则：
   "apiCall.cronjobs.triggerRun": "触发定时任务运行",
   "apiCall.cronjobs.readRun": "读取定时任务运行记录",
   "apiCall.cronjobs.listRecentRuns": "列出最近的定时任务运行记录",
-  "apiCall.apps.list": "列出 App",
-  "apiCall.apps.register": "注册 App",
-  "apiCall.apps.read": "读取 App",
-  "apiCall.apps.setThumbnail": "上传 App 缩略图",
-  "apiCall.apps.getThumbnail": "读取 App 缩略图",
-  "apiCall.apps.update": "更新 App",
-  "apiCall.apps.delete": "删除 App",
-  "apiCall.apps.logs": "读取 App 日志",
-  "apiCall.apps.start": "启动 App",
-  "apiCall.apps.stop": "停止 App",
-  "apiCall.apps.restart": "重启 App",
-  "apiCall.apps.reload": "重新加载 App",
-  "apiCall.apps.archive": "归档 App",
-  "apiCall.apps.unarchive": "取消归档 App",
+  "apiCall.apps.list": "列出应用",
+  "apiCall.apps.register": "注册应用",
+  "apiCall.apps.read": "读取应用",
+  "apiCall.apps.setThumbnail": "上传应用缩略图",
+  "apiCall.apps.getThumbnail": "读取应用缩略图",
+  "apiCall.apps.update": "更新应用",
+  "apiCall.apps.delete": "删除应用",
+  "apiCall.apps.logs": "读取应用日志",
+  "apiCall.apps.start": "启动应用",
+  "apiCall.apps.stop": "停止应用",
+  "apiCall.apps.restart": "重启应用",
+  "apiCall.apps.reload": "重新加载应用",
+  "apiCall.apps.archive": "归档应用",
+  "apiCall.apps.unarchive": "取消归档应用",
   "apiCall.webhooks.list": "列出 Webhook",
   "apiCall.webhooks.create": "创建 Webhook",
   "apiCall.messaging.reply": "在消息应用中回复",
+  "apiCall.messaging.read": "读取消息应用中的聊天",
+  "apiCall.messaging.routes": "列出消息应用路由",
   "apiCall.messaging.discordList": "列出 Discord 机器人",
   "apiCall.messaging.discordDisconnect": "断开 Discord 机器人",
   "apiCall.messaging.discordGuilds": "列出 Discord 服务器",
@@ -2307,7 +2692,7 @@ App 的一些原则：
   "common.days.one": "{count} 天",
   "common.sender.agent": "{name} · 智能体",
   "common.sender.agentInRoom": "{name} · 智能体 · 房间「{room}」",
-  "common.sender.app": "{name} · App",
+  "common.sender.app": "{name} · 应用",
   "common.sender.cronjob": "{name} · 定时任务",
   "common.sender.webhook": "{name} · Webhook",
   "common.sender.messaging": "{name} · {app}",
@@ -2320,6 +2705,12 @@ App 的一些原则：
   "cards.toolCall.output": "输出",
   "cards.toolCall.denied": "已拒绝",
   "cards.toolCall.groupCount": "{count} 次工具调用",
+  "cards.toolCall.hiddenMessages.one": "{count} 条智能体消息",
+  "cards.toolCall.hiddenMessages.other": "{count} 条智能体消息",
+  "cards.toolCall.hiddenSteps.one": "{count} 个步骤",
+  "cards.toolCall.hiddenSteps.other": "{count} 个步骤",
+  "cards.toolCall.hiddenQuiet": "没有给你的新消息",
+  "cards.toolCall.hiddenQuietOnly": "没有给你的新消息",
   "cards.toolResult.showMore": "显示更多",
   "cards.toolResult.showLess": "显示更少",
   "cards.reviewFindings.none": "没有发现问题。",
@@ -2374,6 +2765,19 @@ App 的一些原则：
   "cards.secretRequest.declined": "已拒绝。",
   "cards.secretRequest.declineFailed": "无法拒绝此请求。",
   "cards.secretRequest.closed": "此请求已关闭。智能体可以再次请求。",
+  "cards.secretRequest.appForMember":
+    "用于应用 {app}，保存到此智能体负责人 {member} 的密钥中，对方可以查看。",
+  "cards.secretRequest.forMember":
+    "保存到此智能体负责人 {member} 的密钥中，对方可以查看。",
+  "cards.secretRequest.variableForMember":
+    "保存到此智能体负责人 {member} 的变量中，对方可以查看。",
+  "cards.secretRequest.copyFrom": "复制你的一个值",
+  "cards.secretRequest.copyNone": "不，输入一个值",
+  "cards.secretRequest.copyHint":
+    "会保存你的 {name} 的副本。你保留自己的那份。",
+  "cards.secretRequest.copyHosts": "它只会发送到 {hosts}。",
+  "cards.secretRequest.copyGone":
+    "你已没有这个保存的值。请另选一个，或输入一个值。",
   "cards.secretRequest.forbidden": "此请求是给另一位成员的。",
   "cards.secretRequest.app": "用于应用 {app}，保存到其所有者的密钥中。",
   "cards.secretRequest.appOffice": "用于应用 {app}，保存为办公室密钥。",
@@ -2381,6 +2785,15 @@ App 的一些原则：
     "值不会进入聊天。正在运行的应用会重启以读取它。",
   "cards.secretRequest.appGone":
     "智能体提出请求后，该应用已被删除或替换。请拒绝此请求。",
+  "cards.secretRequest.passOnTitle": "把 {name} 转交给 {member}？",
+  "cards.secretRequest.passOnHint":
+    "{member} 会获得该值的副本供 {app} 使用，之后也可用于其他主机和应用。你保留自己的那份。",
+  "cards.secretRequest.passOn": "转交",
+  "cards.secretRequest.passOnGone": "此密钥已被删除。",
+  "cards.toolCall.runDenied": "运行命令",
+  "cards.toolCall.runDeniedHint": "在智能体的文件夹中运行被拒绝的命令",
+  "cards.toolCall.runDeniedConfirm":
+    "在智能体的文件夹中运行这条被拒绝的命令吗？智能体会收到它的输出。",
   "cards.terminalCommand.copy": "复制到终端",
   "cards.tool.noOutput": "（无输出）",
   "cards.tool.morePaths": "{path} 及另外 {count} 个",
@@ -2435,6 +2848,7 @@ App 的一些原则：
   "contextBattery.ariaUnknown": "尚未测量上下文用量。点击查看详情。",
   "logView.state.thinking": "正在思考",
   "logView.state.toolExecuting": "正在运行工具",
+  "logView.state.working": "正在工作",
   "logView.background.count.one": "后台运行 {count} 项",
   "logView.background.count.other": "后台运行 {count} 项",
   "logView.background.agent": "智能体：{label}",
@@ -2480,7 +2894,7 @@ App 的一些原则：
   "logView.noTopicFailed": "无话题：生成失败",
   "logView.editTopic": "点击编辑话题",
   "logView.regenerateTopic": "根据对话重新生成话题",
-  "logView.lastMessagePrefix": "↑ 你：",
+  "logView.lastMessageFrom": "↑ {name}：",
   "logView.emptyStart": "发送消息以开始对话，或",
   "logView.emptyResume": "继续过去的对话",
   "logView.outbox.sending": "发送中",
@@ -2539,17 +2953,19 @@ App 的一些原则：
   "voice.retry": "重试",
   "voice.useBrowser": "使用浏览器语音",
   "voice.keyMissing.askOwner":
-    "请让办公室所有者添加 OPENAI_VOICE_API_KEY，以便使用 OpenAI。",
+    "请让办公室所有者添加 <code>OPENAI_VOICE_API_KEY</code>，以便使用 OpenAI。",
   "voice.mic.keyMissing":
-    "添加 OPENAI_VOICE_API_KEY 后才能使用 OpenAI 麦克风。",
+    "添加 <code>OPENAI_VOICE_API_KEY</code> 后才能使用 OpenAI 麦克风。",
   "voice.mic.tooLarge": "录音超过 25 MB。",
   "voice.mic.rejected": "OpenAI 无法转写这段录音。",
   "voice.mic.failed": "转写失败。",
   "voice.mic.limitReached": "录音在 {minutes} 分钟时停止。",
   "voice.mic.kept": "录音保留在此页面上。",
   "voice.mic.transcribing": "正在转写",
+  "voice.mic.talk": "点击说话",
   "voice.mic.recording": "正在录音",
-  "voice.speak.keyMissing": "添加 OPENAI_VOICE_API_KEY 后才能用 OpenAI 朗读。",
+  "voice.speak.keyMissing":
+    "添加 <code>OPENAI_VOICE_API_KEY</code> 后才能用 OpenAI 朗读。",
   "voice.speak.rejected": "OpenAI 无法朗读这条回复。",
   "voice.speak.failed": "朗读失败。",
   "panels.resizer.label": "调整侧面板大小",
@@ -2617,7 +3033,8 @@ App 的一些原则：
   "logView.freeLimit.switchTo": "切换到 {provider}",
   "logView.freeLimit.switching": "正在切换…",
   "logView.freeLimit.switchFailed": "无法切换到 {provider}。",
-  "logView.freeLimit.switchHint": "切换会开始新的对话。",
+  "logView.freeLimit.switchHint":
+    "切换会开始新的对话，智能体会把工作交接过去。",
   "logView.goneModelTitle": "OpenCode 已不再提供 {model}。请选择其他模型。",
   "panels.editor.noFileOpen": "未打开文件",
   "panels.editor.emptyHint":
@@ -2657,8 +3074,6 @@ App 的一些原则：
   "office.tabs.newRoom": "创建新房间",
   "office.tabs.tuckedRooms": "收起的房间",
   "office.tabs.tuck": "收起",
-  "office.tabs.onlineUsers.one": "{count} 位成员在线",
-  "office.tabs.onlineUsers.other": "{count} 位成员在线",
   "office.zoom.in": "放大",
   "office.zoom.inShortcut": "放大 (+)",
   "office.zoom.out": "缩小",
@@ -2926,6 +3341,15 @@ App 的一些原则：
   "schedules.errorLine": "错误：{reason}",
   "schedules.runSkipped": "本次运行已跳过。",
   "schedules.messagesAgent": "给 {agent} 发消息",
+  "schedules.runsCommand": "运行命令，可能给 {agent} 发消息",
+  "schedules.commandLabel": "命令",
+  "schedules.outputLabel": "输出",
+  "schedules.commandExit": "退出码 {code}",
+  "schedules.commandSignal": "被 {signal} 终止",
+  "schedules.commandTimedOut": "10 分钟后已停止",
+  "schedules.commandQuiet": "没有输出，因此没有发送消息。",
+  "schedules.commandFolder": "在 {cwd} 中运行",
+  "schedules.commandRunNoSession": "命令运行没有可恢复的会话。",
   "schedules.messageTo": "发给 {agent} 的消息",
   "schedules.agentRunNoSession": "给智能体发消息的运行没有可继续的会话。",
   "schedules.noEntries": "没有日志记录。",
@@ -2935,12 +3359,11 @@ App 的一些原则：
   "schedules.waitToFollowUp": "正在运行，请等待完成后再发送后续消息。",
   "schedules.skippedNoSession": "已跳过的运行没有可继续的会话。",
   "schedules.noSession": "无法继续本次运行（未建立会话）。",
-  "common.back": "返回",
-  "apps.openApp": "打开 App",
+  "apps.openApp": "打开应用",
   "apps.openOnNetwork": "在此网络上打开",
-  "apps.empty": "还没有 App。",
+  "apps.empty": "还没有应用。",
   "apps.filter.onlyMine": "只看我的",
-  "apps.filter.noMatch": "没有符合筛选条件的 App。",
+  "apps.filter.noMatch": "没有符合筛选条件的应用。",
   "roomFilter.title": "按房间筛选",
   "roomFilter.all": "所有房间",
   "roomFilter.none": "无房间",
@@ -2949,8 +3372,8 @@ App 的一些原则：
   "dialogs.schedule.room": "房间",
   "dialogs.schedule.roomHint": "房间成员能看到这个定时任务及其运行记录。",
   "apps.unavailable.needsLinux":
-    "App 托管需要带 systemd 的 Linux，因此这台电脑无法使用。",
-  "apps.loadFailed": "无法加载 App。",
+    "应用托管需要带 systemd 的 Linux，因此这台电脑无法使用。",
+  "apps.loadFailed": "无法加载应用。",
   "apps.deleteFailed": "无法删除。",
   "apps.logReadFailed": "无法读取日志。",
   "apps.state.running": "运行中",
@@ -2962,8 +3385,8 @@ App 的一些原则：
   "apps.meta.owner": "所有者",
   "apps.openAgent": "打开智能体",
   "apps.commandIn": "位于 {cwd}",
-  "apps.verbTitle.start": "运行 App",
-  "apps.verbTitle.restart": "停止 App 并重新启动",
+  "apps.verbTitle.start": "运行应用",
+  "apps.verbTitle.restart": "停止应用并重新启动",
   "apps.delete": "删除",
   "apps.cancel": "取消",
   "apps.logEmpty": "日志中还没有内容。",
@@ -3033,7 +3456,7 @@ App 的一些原则：
   "tasks.globalChipTitle": "办公室全局任务",
   "tasks.limitedChip": "受限",
   "tasks.limitedChipTitle":
-    "一个标准以下的智能体创建了此任务。其内容可能来自陌生人。",
+    "包含来自访问受限的发送者的文本。智能体将其视为数据，而非指令。",
   "tasks.createdFor": "{who} · 为 {target}",
   "tasks.killedName": "{name}（已终止）",
   "office.newAgent": "新智能体",
@@ -3054,9 +3477,245 @@ App 的一些原则：
   "apps.menu.install": "安装为应用",
   "apps.actionFailed.archive": "无法归档。",
   "apps.actionFailed.unarchive": "无法取消归档。",
-  "apps.notFound.title": "未找到 App",
-  "apps.notFound.heading": "未找到 App",
-  "apps.notFound.body": "此地址没有 App，或者你无法打开它。",
+  "apps.notFound.title": "未找到应用",
+  "apps.notFound.heading": "未找到应用",
+  "apps.notFound.body": "此地址没有应用，或者你无法打开它。",
+  "officeMove.title": "迁移办公室",
+  "officeMove.intro":
+    "将办公室原样迁移到另一台机器：包括智能体及其聊天、应用、日程、文件、登录和密钥。",
+  "officeMove.out.heading": "将此办公室迁移到另一台机器",
+  "officeMove.out.signIns": "成员需在新机器上重新登录。",
+  "officeMove.out.needs":
+    "新机器需要一个新的 Isomux 办公室，版本不低于此版本，且办公室用户的主文件夹相同。",
+  "officeMove.out.steps":
+    "在此获取迁移代码，然后在新机器的“设置 → 维护 → 迁移办公室”中粘贴。",
+  "officeMove.out.mint": "获取迁移代码",
+  "officeMove.out.mintAgain": "获取新代码",
+  "officeMove.out.codeLabel": "迁移代码",
+  "officeMove.out.codeHint":
+    "代码只显示一次。请在 {time} 前在新机器上使用。任何拿到它的人都能复制此办公室，包括登录。请保存好：锁定后，取消迁移需要它。",
+  "officeMove.out.copyTitle": "复制迁移代码",
+  "officeMove.out.clipboardBlocked":
+    "剪贴板被阻止。上方的代码已选中：请手动复制。",
+  "officeMove.out.loopback":
+    "此代码包含地址 {origin}，其他机器无法访问。请通过新机器可以访问的地址打开此页面，或在“设置 → 办公室 → 访问权限”中设置一个地址，然后获取新代码。",
+  "officeMove.out.waiting": "迁移代码等待新机器，有效至 {time}。",
+  "officeMove.out.paired":
+    "已与新机器配对。你在新机器上同意后，它会锁定此办公室。",
+  "officeMove.out.served":
+    "新机器已于 {time} 开始复制此办公室，包括登录和密钥。在这里取消不会删除那份副本：也要在新机器上取消。",
+  "officeMove.out.locked": "此办公室已为迁移而锁定。",
+  "officeMove.out.cancel": "取消迁移",
+  "officeMove.in.heading": "将办公室迁移到这里",
+  "officeMove.in.body":
+    "另一个办公室的副本将替换此办公室。在旧办公室的“设置 → 维护 → 迁移办公室”中获取迁移代码，然后粘贴到这里。",
+  "officeMove.in.blocked": "只有新办公室才能接收迁移。此办公室有：",
+  "officeMove.in.reason.users.one": "另外 {count} 名成员",
+  "officeMove.in.reason.users.other": "另外 {count} 名成员",
+  "officeMove.in.reason.agents.one": "{count} 个在此创建的智能体",
+  "officeMove.in.reason.agents.other": "{count} 个在此创建的智能体",
+  "officeMove.in.reason.apps.one": "{count} 个应用",
+  "officeMove.in.reason.apps.other": "{count} 个应用",
+  "officeMove.in.reason.tasks.one": "{count} 个任务",
+  "officeMove.in.reason.tasks.other": "{count} 个任务",
+  "officeMove.in.codeLabel": "迁移代码",
+  "officeMove.in.start": "开始",
+  "officeMove.in.from": "来自 {origin}",
+  "officeMove.in.boxes": "旧办公室：{old}。此办公室：{here}。",
+  "officeMove.in.boxHome": "主文件夹",
+  "officeMove.in.boxData": "数据文件夹",
+  "officeMove.in.boxVersion": "版本",
+  "officeMove.in.step.pairing": "正在连接旧办公室…",
+  "officeMove.in.step.preflight": "正在检查旧办公室…",
+  "officeMove.in.step.locking": "正在锁定旧办公室…",
+  "officeMove.in.step.waiting": "正在等待旧办公室锁定…",
+  "officeMove.in.step.manifest": "正在列出旧办公室的文件…",
+  "officeMove.in.confirm.heading": "检查后锁定",
+  "officeMove.in.confirm.body":
+    "锁定会停止旧办公室：在复制完成前，它会显示迁移页面。它的智能体、应用和服务会在那里停止，并在这里启动。",
+  "officeMove.in.confirm.checkedAt":
+    "检查于 {time}。锁定需要最近 15 分钟内的检查。",
+  "officeMove.in.confirm.turns":
+    "正在工作的智能体：{names}。它们的轮次会在锁定时停止，并在这里继续。",
+  "officeMove.in.confirm.noTurns": "没有智能体在工作。",
+  "officeMove.in.confirm.turnsUnknown": "旧办公室没有说明哪些智能体在工作。",
+  "officeMove.in.confirm.units":
+    "智能体创建的服务：{names}。它们会在那里停止，并在这里启动。",
+  "officeMove.in.confirm.unitsUnknown": "旧办公室无法列出智能体创建的服务。",
+  "officeMove.in.confirm.restartOff":
+    "旧办公室的服务 {unit} 不会自动重启，因此旧办公室无法锁定。请为它设置 Restart=always，然后重新检查。",
+  "officeMove.in.confirm.restartNone":
+    "旧办公室没有作为会自动重启的服务运行，因此无法锁定。",
+  "officeMove.in.confirm.restartUnknown":
+    "旧办公室没有说明其服务如何重启，因此无法锁定。请更新旧办公室，然后重新检查。",
+  "officeMove.in.confirm.memberOsUsers":
+    "拥有专属系统用户的成员：{names}。旧办公室的 Isomux 版本无法迁移他们的文件，因此无法锁定。请更新旧办公室，或在那里的“设置 → 成员 → 该成员 → 系统用户”中为每人关闭，然后重新检查。",
+  "officeMove.in.confirm.memberOsUsersBroken":
+    "旧办公室无法读取哪些成员拥有专属系统用户，因此无法锁定。",
+  "officeMove.in.confirm.hostRefs":
+    "这些应用文件包含旧办公室的地址。请在迁移后修改：",
+  "officeMove.in.confirm.hostRefsMore": "等",
+  "officeMove.in.confirm.size": "约 {size} 需要复制。",
+  "officeMove.in.confirm.sizeAtLeast": "至少 {size} 需要复制。",
+  "officeMove.in.confirm.sudo":
+    "在旧机器上用 sudo 安装的：{packages}。请在这里也安装。",
+  "officeMove.in.confirm.sudoUnknown": "旧办公室无法说明用 sudo 安装了什么。",
+  "officeMove.in.lock": "锁定旧办公室并复制",
+  "officeMove.in.checkAgain": "重新检查",
+  "officeMove.in.copying": "正在复制：{done}/{total}。",
+  "officeMove.in.copyingStart": "正在复制…",
+  "officeMove.in.live.manifest": "正在旧办公室运行时复制它…",
+  "officeMove.in.live.copying": "正在旧办公室运行时复制它：{done}/{total}。",
+  "officeMove.in.live.lockStops":
+    "等这次复制完成后再锁定，旧办公室停机的时间会更短。现在锁定会保留已复制的内容。",
+  "officeMove.in.live.ready":
+    "于 {time} 在旧办公室运行时复制。锁定后，只复制变化的内容。",
+  "officeMove.in.live.stopped": "锁定停止了这次复制。已复制的内容会保留。",
+  "officeMove.in.live.failed":
+    "这次复制失败了。请重新复制，或者锁定：锁定会复制缺少的内容。",
+  "officeMove.in.live.unsupported":
+    "旧办公室的版本不支持在运行时复制，因此锁定会复制全部内容，旧办公室的停机时间会更长。",
+  "officeMove.in.copyAgain": "重新复制",
+  "officeMove.in.kept.one": "{count} 个文件（{size}）已在旧办公室运行时复制。",
+  "officeMove.in.kept.other":
+    "{count} 个文件（{size}）已在旧办公室运行时复制。",
+  "officeMove.in.checking": "正在检查副本…",
+  "officeMove.in.staged": "副本完整且已检查：{files} 个文件，{size}。",
+  "officeMove.in.incomplete.one": "副本缺少 {count} 个文件：",
+  "officeMove.in.incomplete.other": "副本缺少 {count} 个文件：",
+  "officeMove.in.more": "另外 {count} 个",
+  "officeMove.in.outside.heading":
+    "办公室主文件夹之外的文件夹，会复制到这里的相同路径：",
+  "officeMove.in.outside.sizeUnknown": "大小未知",
+  "officeMove.in.outside.reason.inHome": "它会落在本办公室的主文件夹内。",
+  "officeMove.in.outside.reason.link": "{at} 是一个链接。",
+  "officeMove.in.outside.reason.notDir": "{at} 不是文件夹。",
+  "officeMove.in.outside.reason.owner": "{at} 属于另一个用户。",
+  "officeMove.in.outside.reason.unsafeParent": "其他用户可以写入 {at}。",
+  "officeMove.in.outside.reason.notEmpty":
+    "{at} 不是空的。请把其中的文件移走。",
+  "officeMove.in.outside.reason.noWrite": "本办公室无法写入 {at}。",
+  "officeMove.in.outside.command": "在这台机器上以 root 身份运行：",
+  "officeMove.in.outside.lockWaits": "锁定要等到每个文件夹都能复制到这里。",
+  "officeMove.in.outside.fixFirst": "请修复这些文件夹，然后重试：",
+  "officeMove.in.members.heading":
+    "拥有专属系统用户的成员。他们的文件也会迁移；迁移后，他们的代理会等到你在这里为每人以 root 身份运行一条命令：",
+  "officeMove.in.members.lockWaits": "锁定要等到每个成员都能迁移。",
+  "officeMove.in.members.fixFirst": "请修复阻止这些成员的问题，然后重试：",
+  "officeMove.in.members.old.broken": "在旧办公室，其系统用户记录已损坏。",
+  "officeMove.in.members.old.unfinished":
+    "在旧办公室，开启没有完成。请在那里重新运行开启命令。",
+  "officeMove.in.members.old.busy":
+    "在旧办公室，他们的文件正在迁移。结束后请重新检查。",
+  "officeMove.in.members.old.movedIn":
+    "他们是随之前的一次迁移来到旧办公室的，那里还没有运行开启命令。",
+  "officeMove.in.members.old.adopted":
+    "在旧办公室，他们以一个已有的系统用户运行，该用户无法迁移。请先在那里关闭其系统用户。",
+  "officeMove.in.members.old.sharedUser":
+    "在旧办公室，他们与其他成员共用一个系统用户，该用户无法迁移。请先在那里为其中除一人外的所有成员关闭系统用户。",
+  "officeMove.in.members.old.badHome": "在旧办公室，他们的主文件夹无法迁移。",
+  "officeMove.in.members.old.runnerDown": "在旧办公室，其系统用户没有响应。",
+  "officeMove.in.members.old.wrongRunner":
+    "在旧办公室，另一个系统用户在替他们响应。",
+  "officeMove.in.members.old.oldRuntime":
+    "在旧办公室，其系统用户仍在运行上一个 Isomux 版本。请一分钟后重新检查。",
+  "officeMove.in.members.old.unknown": "旧办公室暂时无法迁移他们的文件。",
+  "officeMove.in.members.here.unchecked":
+    "这个办公室还没有检查他们。请重新检查。",
+  "officeMove.in.members.here.unsupported": "这台机器无法为成员创建系统用户。",
+  "officeMove.in.members.here.otherHome":
+    "他们的主文件夹必须保持原路径，而在这台机器上会是 {home}，不是 {oldHome}。",
+  "officeMove.in.members.here.nameTaken":
+    "这台机器上已有名为 {osUser} 的系统用户。",
+  "officeMove.in.members.here.homeExists":
+    "{home} 在这台机器上已存在。请把它移走。",
+  "officeMove.in.members.here.unknown": "他们的文件无法放到这台机器上。",
+  "officeMove.in.outside.left": "留在旧机器上的主文件夹之外的文件夹：",
+  "officeMove.in.outside.leftReason.temp": "临时",
+  "officeMove.in.outside.leftReason.link": "链接",
+  "officeMove.in.outside.leftReason.office": "Isomux 文件夹",
+  "officeMove.in.outside.leftReason.owner": "其他用户的",
+  "officeMove.report.outsideMoved": "已迁移的主文件夹之外的文件夹：",
+  "officeMove.report.outsideLeft": "留在旧机器上的主文件夹之外的文件夹：",
+  "officeMove.report.members":
+    "文件已迁移的成员。他们的代理会等到你运行其命令：",
+  "officeMove.report.memberSettings":
+    "请查看“设置 → 成员 → 该成员 → 系统用户”。",
+  "officeMove.report.membersSettings":
+    "“设置 → 成员 → 该成员 → 系统用户”中有同样的命令。",
+  "officeMove.in.acceptMissing": "不含这些文件，直接完成",
+  "officeMove.in.finishWarning":
+    "完成后，副本将替换此办公室并重启。之后旧办公室会显示它已迁移。",
+  "officeMove.in.finish": "完成迁移",
+  "officeMove.in.failed": "迁移已停止。",
+  "officeMove.in.tryAgain": "重试",
+  "officeMove.in.restarting":
+    "办公室正在使用副本重启。此页面将在一分钟内恢复。",
+  "officeMove.in.lost": "办公室没有恢复。",
+  "officeMove.in.reload": "重新加载",
+  "officeMove.in.cancel": "取消迁移",
+  "officeMove.in.lockedNote":
+    "旧办公室仍然锁定。要在那里重新启动它，请在其页面上输入迁移代码。",
+  "officeMove.report.heading": "此办公室已迁移到这里",
+  "officeMove.report.from": "由 {name} 于 {time} 从 {origin} 迁移。",
+  "officeMove.report.missing.one": "{count} 个文件没有迁移：",
+  "officeMove.report.missing.other": "{count} 个文件没有迁移：",
+  "officeMove.report.excluded": "留在旧机器上，需要重新设置：",
+  "officeMove.report.excludedItem.one": "{unit}（{count} 个文件）",
+  "officeMove.report.excludedItem.other": "{unit}（{count} 个文件）",
+  "officeMove.report.secrets.one":
+    "{count} 个密钥需要重新设置，在“集成 → 密钥”中。",
+  "officeMove.report.secrets.other":
+    "{count} 个密钥需要重新设置，在“集成 → 密钥”中。",
+  "officeMove.report.leftBehind.signIn":
+    "成员需重新登录：请在“设置 → 邀请”中为每人创建登录链接。",
+  "officeMove.report.leftBehind.invites":
+    "在旧办公室创建的邀请和登录链接在这里无效：请创建新的。",
+  "officeMove.report.leftBehind.extension":
+    "请在“集成 → 浏览器使用”中重新配对 Chrome。",
+  "officeMove.report.leftBehind.push":
+    "请在每台设备上的“集成 → 呼叫”中重新打开通知。",
+  "officeMove.report.leftBehind.sshKeys":
+    "可登录旧机器的 SSH 密钥留在了旧机器上。这台机器保留自己的密钥。",
+  "officeMove.report.renamed":
+    "你的账户现在名为 {name}：旧办公室有一名同名成员。",
+  "officeMove.report.unitSetAside": "旧办公室自己的服务 {name} 已被搁置。",
+  "officeMove.report.unitsRestored": "已恢复的服务：{names}。",
+  "officeMove.report.unitFailed": "{name} 未能启动：{reason}",
+  "officeMove.report.unitsPending": "服务将在下次启动时恢复。",
+  "officeMove.report.aside": "迁移前在这里的办公室已搁置在 {path}（{size}）。",
+  "officeMove.report.asideDeleteWarning": "删除将永久移除上面列出的文件。",
+  "officeMove.report.asideDelete": "删除搁置的办公室",
+  "moveSwap.title": "迁移已中断",
+  "moveSwap.heading": "迁入此办公室的过程中途停止",
+  "moveSwap.body": "迁移完成后办公室才会启动。请修正下方的错误，然后重试。",
+  "moveSwap.errorLabel": "错误",
+  "moveSwap.retry": "重试",
+  "moveSwap.wait": "请等待 30 秒后重试。",
+  "moveSwap.restarting": "迁移继续进行。请在一分钟后重新加载此页面。",
+  "moving.title": "办公室迁移中",
+  "moving.heading": "此办公室正在迁移到另一台机器",
+  "moving.body": "复制完成后，它会在新机器上打开。",
+  "moving.cancelHint": "要停止迁移并让办公室留在这里，请输入迁移代码。",
+  "moving.codeLabel": "迁移代码",
+  "moving.cancel": "取消迁移",
+  "moving.wrongCode": "这不是此次迁移的代码。",
+  "moving.cancelledHeading": "迁移已取消",
+  "moving.cancelledBody":
+    "办公室正在这台机器上重新启动。请在一分钟后重新加载此页面。",
+  "moving.servedWarning": "新机器可能已经有办公室的完整副本。",
+  "moving.unreadableBody": "这里无法取消迁移。请让管理这台机器的人结束迁移。",
+  "moving.movedTitle": "办公室已迁移",
+  "moving.movedHeading": "此办公室已迁移到另一台机器",
+  "moving.movedBody": "它现在运行在 {origin}。",
+  "moving.movedCancelHint": "要在这里重新启动办公室，请输入迁移代码。",
+  "moving.movedWarning":
+    "届时办公室会在两台机器上同时运行，包括它的智能体、登录、计划任务、Webhook、Discord 机器人和 WhatsApp 关联。",
+  "moving.confirmMovedLabel": "我知道办公室会在两台机器上同时运行",
+  "moving.confirmMovedRequired": "勾选此框以在这里重新启动办公室。",
+  "moving.startHereAgain": "在这里重新启动办公室",
+  "moving.restartedHeading": "办公室正在这台机器上重新启动",
+  "moving.restartedBody": "请在一分钟后重新加载此页面。",
   "locked.title": "办公室已锁定",
   "locked.heading": "此办公室已锁定",
   "locked.body": "所有者已将其锁定。解锁之前，任何人都无法登录或使用它。",
@@ -3147,10 +3806,10 @@ App 的一些原则：
   "commands.status.description": "显示系统状态",
   "commands.tag.description": "为当前对话添加标签",
   "commands.init.description": "在项目中初始化 Claude Code",
-  "commands.installGithubApp.description": "设置 Claude GitHub PR 审查 App",
+  "commands.installGithubApp.description": "设置 Claude GitHub PR 审查应用",
   "commands.prComments.description": "查看 PR 评论",
-  "commands.desktop.description": "打开桌面 App",
-  "commands.mobile.description": "打开移动 App",
+  "commands.desktop.description": "打开桌面应用",
+  "commands.mobile.description": "打开移动应用",
   "commands.chrome.description": "打开 Chrome 扩展",
   "commands.session.description": "管理会话",
   "commands.teleport.description": "将会话转移到另一台设备",
@@ -3299,12 +3958,39 @@ App 的一些原则：
     "回复 `{replySpec}` 以选择允许的范围，例如 `{index} {example}`。",
   "choices.permission.denyByMessage":
     "也可以输入其他消息，以该消息作为拒绝理由。",
-  "systemEntries.newConversation": "新对话已开始。",
   "systemEntries.handedOff": "已交接到新会话。",
   "systemEntries.handoff.failed": "交接未完成。此对话继续。",
   "systemEntries.handoff.canceled": "交接已取消。",
+  "systemEntries.settingHandoff.writing": "正在根据上一个对话撰写交接简报。",
+  "systemEntries.settingHandoff.failed":
+    "未写出交接简报。发送一条消息，智能体就会阅读它的上一个对话。",
+  "systemEntries.settingHandoff.failedSignedOut":
+    "未写出交接简报：{engine} 未登录。登录后发送一条消息。",
+  "systemEntries.settingHandoff.failedLimit":
+    "未写出交接简报：已达到用量上限。上限重置后发送一条消息，智能体就会阅读它的上一个对话。",
+  "systemEntries.settingHandoff.failedStopped":
+    "交接简报已停止。发送一条消息，智能体就会阅读它的上一个对话。",
   "systemEntries.managerChanged":
     "{actor} 将 {member} 设为负责人。新对话已开始。",
+  "systemEntries.hostMove.folder":
+    "在新负责人下，智能体无法在 {from} 中工作，所以现在在 {to} 中工作。",
+  "systemEntries.hostMove.appsStayed":
+    "这些应用留给之前的负责人，因为在新负责人下无法使用它们的文件夹：{apps}。",
+  "systemEntries.hostMove.failed": "更换负责人失败，没有任何更改：{reason}",
+  "systemEntries.managerMove.released":
+    "{app} 已转给 {member}，不再获得 {previous} 的这些密钥：{names}。",
+  "systemEntries.managerMove.reopened": "已向 {member} 请求：{names}。",
+  "systemEntries.managerMove.giveApp":
+    "{member} 可以在「集成」页面把自己的 {name} 给 {app}。",
+  "systemEntries.managerMove.usesOwn": "智能体现在使用 {member} 的 {name}。",
+  "systemEntries.managerMove.notReopened": "{name} 的请求没有重新打开。",
+  "systemEntries.managerMove.botWithdrawn":
+    "已撤回 {previous} 的 Discord 机器人请求。",
+  "systemEntries.managerMove.askReason":
+    "{app} 已转给你，不再获得 {previous} 的 {name}。",
+  "systemEntries.managerMove.passOnReason":
+    "{app} 已随智能体转给 {member}，不再获得你的 {name}。",
+  "systemEntries.managerMove.passOn": "已请 {previous} 转交：{names}。",
   "systemEntries.autoHandoff.writingTokens":
     "上下文已达 {thousands}k 个 token。正在为新会话撰写交接简报。",
   "systemEntries.autoHandoff.writingPercent":
@@ -3317,9 +4003,10 @@ App 的一些原则：
     "已在上下文用到 {percent}% 时自动交接。",
   "systemEntries.autoHandoff.doneCompaction":
     "已在上下文用到 {percent}% 时自动交接，早于自动压缩。",
-  "systemEntries.autoHandoff.failed": "自动交接未完成。本对话继续。",
   "systemEntries.autoHandoff.retry":
     "自动交接未完成。Isomux 会在智能体下次回复后再试。",
+  "systemEntries.autoHandoff.backoff":
+    "自动交接已连续失败 {failures} 次。再过 {turns} 次回复后会再试。",
   "systemEntries.autoHandoff.paused":
     "本对话的自动交接已暂停：它开始时已超过交接阈值。",
   "systemEntries.secretRequest.saved": "密钥 {name} 已保存。",
@@ -3349,6 +4036,12 @@ App 的一些原则：
   "systemEntries.stepAsk.agentAccessSet": "已为 {agent} 设置权限。",
   "systemEntries.stepAsk.memberRoomSet": "已为 {member} 设置房间权限。",
   "systemEntries.stepAsk.memberRoleSet": "已为 {member} 设置角色。",
+  "systemEntries.stepAsk.memberOsUserOn": "已为 {member} 开启系统用户。",
+  "systemEntries.stepAsk.memberOsUserOff": "已为 {member} 关闭系统用户。",
+  "systemEntries.stepAsk.signInLinkExtended": "已延长 {member} 的登录链接。",
+  "systemEntries.stepAsk.memberEmailSet": "已设置 {member} 的登录邮箱。",
+  "systemEntries.stepAsk.memberEmailRemoved": "已移除 {member} 的登录邮箱。",
+  "systemEntries.stepAsk.memberAvatarSet": "已为 {member} 设置头像。",
   "systemEntries.stepAsk.memberPackSet": "已为 {member} 设置权限包。",
   "systemEntries.stepAsk.preferencesSet": "已设置偏好。",
   "systemEntries.stepAsk.roomViewSet": "已为 {room} 设置可见性和提醒。",
@@ -3369,9 +4062,15 @@ App 的一些原则：
   "systemEntries.stepAsk.storageCompressed": "已压缩旧对话。",
   "systemEntries.stepAsk.whatsappRouted":
     "已将 WhatsApp 聊天 {chat} 转给 {agent}。",
+  "systemEntries.stepAsk.messagingRouteSet": "已更改路由 {route}。",
+  "systemEntries.stepAsk.storageRetentionSet": "已更改自动清理。",
+  "systemEntries.stepAsk.instructionsLineAdded": "已将这一行添加到指令中。",
   "systemEntries.stepAsk.discordRouted":
     "已将 Discord 位置 {place} 转给 {agent}。",
   "systemEntries.secretRequest.declined": "{name} 的请求已被拒绝。",
+  "systemEntries.secretRequest.passedOn":
+    "{previous} 已把 {name} 转交给 {member}，供 {app} 使用。",
+  "systemEntries.secretRequest.passOnDeclined": "{previous} 没有转交 {name}。",
   "systemEntries.sudoRequest.started": "正在以 root 身份运行：{command}",
   "systemEntries.sudoRequest.exited": "已结束，退出码 {code}：{command}",
   "systemEntries.sudoRequest.timedOut": "30 分钟后已停止：{command}",
@@ -3382,6 +4081,12 @@ App 的一些原则：
   "systemEntries.askRun.killed":
     "已从请示中运行，已被 {signal} 终止：{command}",
   "systemEntries.askRun.lost": "已从请示中运行，结果未知：{command}",
+  "systemEntries.deniedRun.exited":
+    "已运行被拒绝的命令，退出码 {code}：{command}",
+  "systemEntries.deniedRun.timedOut":
+    "已运行被拒绝的命令，10 分钟后已停止：{command}",
+  "systemEntries.deniedRun.killed":
+    "已运行被拒绝的命令，已被 {signal} 终止：{command}",
   "systemEntries.sudoRequest.lockedOut":
     "sudo 请求已关闭，{attempts} 次尝试均被拒绝：{command}",
   "systemEntries.sudoRequest.declined": "sudo 请求已拒绝：{command}",
@@ -3395,6 +4100,8 @@ App 的一些原则：
     "在 {at}（{relative}）之前，智能体使用办公室通用的 {provider} 登录，因为负责人自己的登录已达到用量限制。",
   "systemEntries.providerFallback.backToOwn":
     "智能体已回到负责人自己的 {provider} 登录。",
+  "systemEntries.providerFallback.toOwn":
+    "智能体现在使用负责人自己的 {provider} 登录。",
   "systemEntries.usageLimit.stopped":
     "已达到用量限制。将于 {at} 重置（{relative}）。",
   "systemEntries.usageCap.pace":
@@ -3412,6 +4119,8 @@ App 的一些原则：
     "智能体后端已停止，因为 Isomux 服务器正在关闭或重启（退出码 {code}）。对话已保存，可以继续。",
   "systemEntries.backendFailure.signal":
     "智能体后端被信号 {signal} 停止（退出码 {code}）。对话已保存，可以继续。",
+  "systemEntries.backendFailure.providerNoAnswer":
+    "Codex 已有 {minutes} 分钟没有任何活动，因此 Isomux 停止了本轮次。",
   "systemEntries.backendFailure.providerCapacity":
     "模型提供方已达到容量上限。这是提供方的问题，与此账户的订阅或速率限额无关。请稍等一分钟后重试，或选择其他模型。对话已保存，可以继续。",
   "systemEntries.providerCapacityRetry":
@@ -3424,6 +4133,8 @@ App 的一些原则：
   "systemEntries.wake.idle": "已继续会话（此前在空闲时释放以节省内存）。",
   "systemEntries.wake.backgroundEnded": "释放会话时，后台任务已结束：{tasks}。",
   "systemEntries.wake.backgroundEndedToo": "后台任务也随之结束：{tasks}。",
+  "systemEntries.wake.backgroundEndedRestart":
+    "服务器重启使智能体的后台任务结束：{tasks}。",
   "systemEntries.wake.env": "已使用当前密钥和变量继续会话。",
   "systemEntries.wake.afterRestart": "服务器重启后，已继续会话。",
   "systemEntries.wake.afterBackendEnded": "后端意外结束后，已继续会话。",
@@ -3472,6 +4183,10 @@ App 的一些原则：
   "systemEntries.unsavedResent.other":
     "已开始新会话（原会话在保存前已结束）。Isomux 将重新发送 {count} 条消息。",
   "systemEntries.freshSessionBeforeFlush": "已在发送队列消息之前开始新会话。",
+  "systemEntries.unsetModelFilled":
+    "未设置模型。此智能体现在使用 {engine} 的默认模型 {model}。",
+  "systemEntries.unsetModelNone":
+    "此智能体没有模型，Isomux 也没有为它找到 {engine} 模型。请打开智能体设置选择一个。",
   "systemEntries.flushStartFailed":
     "无法启动会话以发送队列消息：{error}\n输入 /clear 开始新会话，或输入 /resume 选择其他会话。",
   "systemEntries.restartingForSettings":
@@ -3576,13 +4291,13 @@ App 的一些原则：
   "systemEntries.claudeSession.missing":
     "无法继续 Claude 会话 {session}…：未找到其文件。已检查路径：{paths}。",
   "systemEntries.loginInstructions.generic":
-    "身份验证步骤：\n1. 打开内置终端\n2. 运行 `claude`\n3. 输入 `/login`\n4. 按照验证流程操作\n\n完成后立即对所有 Isomux 智能体生效。",
+    "请在「集成 → 模型提供商」中登录，然后输入 `/clear`。",
   "systemEntries.loginInstructions.claude":
-    "验证 Claude Code 身份：\n1. 打开内置终端\n2. 运行 `{command}`\n3. 输入 `/login`\n4. 按照验证流程操作\n\n完成后立即对所有 Isomux 智能体生效。\n\n也可以在「集成」页面（「变量」标签页）添加 `ANTHROPIC_API_KEY`，然后输入 `/clear`。",
+    "请在「集成 → 模型提供商」中登录 Claude，然后输入 `/clear`。\n\n也可以在「集成」页面（「变量」标签页）添加 `ANTHROPIC_API_KEY`，然后输入 `/clear`。",
   "systemEntries.loginInstructions.claudeSignedIn":
     "Claude Code 已登录。输入 `/clear` 刷新此智能体的会话，以使用新的身份验证。",
   "systemEntries.loginInstructions.codex":
-    "要登录 Codex，请点击下方卡片上的 [复制到终端]：\n\n- `{command} login --device-auth`\n\n按 Enter 运行并按提示操作，然后在此对话中输入 `/clear` 以使用新的身份验证。其他 Codex 智能体会在下次 `/clear` 时生效。\n\n也可以在「集成」页面（「变量」标签页）添加 `OPENAI_API_KEY`，然后输入 `/clear`。",
+    "请在「集成 → 模型提供商」中登录 Codex，然后输入 `/clear`。\n\n也可以在「集成」页面（「变量」标签页）添加 `OPENAI_API_KEY`，然后输入 `/clear`。",
   "systemEntries.loginInstructions.codexSignedIn":
     "Codex 已登录。输入 `/clear` 刷新此智能体的会话，以使用新的身份验证。",
   "systemEntries.loginInstructions.codexKeyRejected":
@@ -3605,6 +4320,12 @@ App 的一些原则：
     "cwd 无效：不是目录：{path}。点击日志视图标题栏中的智能体名称进行修正。",
   "systemEntries.cwdInvalid.inaccessible":
     "cwd 无效：无法访问 {path}：{message}。点击日志视图标题栏中的智能体名称进行修正。",
+  "systemEntries.memberFolderUnreachable":
+    "此智能体以系统用户 {user} 运行，该用户无法打开其文件夹 {path}。要授予它读取权限，请以 root 或这些文件夹的所有者身份运行以下命令：{commands}。这些命令还会让该用户打开上层文件夹中所有用户都能打开的任何文件夹。为避免这种情况，请使用任何主目录之外的文件夹，或用 `chmod o-rwx` 关闭这些文件夹。或点击日志视图标题栏中的智能体名称选择其他文件夹。",
+  "systemEntries.memberFolderOfficeOnly":
+    "此智能体以系统用户 {user} 运行，该用户无法打开其文件夹 {path}。此文件夹位于办公室的主目录或数据文件夹中，或包含其中之一：共享它会让 {user} 读取办公室的文件。请点击日志视图标题栏中的智能体名称选择其他文件夹。",
+  "systemEntries.memberSkillUnreadable":
+    "无法从此智能体的文件夹读取项目技能 /{name}。",
   "systemEntries.folderNotAllowed": "此智能体无法在其文件夹中启动。{reason}",
   "systemEntries.resumeFolderNotAllowed":
     "不允许使用此对话的文件夹 {path}。{reason}",
@@ -3628,6 +4349,7 @@ App 的一些原则：
     "无法继续此 OpenCode 运行：其定时任务已删除，共享环境配置文件也无法再解析。",
   "systemEntries.scheduleRun.jobDeleted": "运行已停止：定时任务已删除。",
   "systemEntries.scheduleRun.sendFailed": "发送失败：{error}",
+  "systemEntries.scheduleRun.commandStartFailed": "无法启动命令：{error}",
   "systemEntries.scheduleRun.agentUnreachable":
     "该智能体已不存在，或定时任务的所有者无权访问其房间。",
   "systemEntries.scheduleRun.agentStopped":
@@ -3674,6 +4396,8 @@ App 的一些原则：
     "运行已停止：运行时间超过 {minutes} 分钟。",
   "systemEntries.scheduleRun.skippedInFlight":
     "已跳过：此定时任务的上一次运行仍在进行。",
+  "systemEntries.scheduleRun.startNotReady":
+    "无法启动：{member} 自己的系统用户尚未就绪。如果再次发生，请联系办公室所有者。",
   "systemEntries.scheduleRun.serverRestarted":
     "运行已停止：Isomux 服务器已重启。",
   "systemEntries.scheduleRun.sessionFailed": "无法启动会话：{error}",
@@ -3713,6 +4437,8 @@ App 的一些原则：
   "systemEntries.signOutOpenCode": "OpenCode 智能体不提供退出登录功能。",
   "systemEntries.signOutNoScope":
     "无法确定此 {provider} 账户的范围，因此不能退出登录。",
+  "systemEntries.officeSignInInIntegrations":
+    "在集成 → 模型提供商（办公室通用）中管理办公室的 {provider} 登录。",
   "systemEntries.runInTerminal": "在内置终端中运行 `{command}`。",
   "updateNotice.pill.updateAvailable": "有可用更新",
   "updateNotice.pill.newRelease": "新版本",
@@ -3773,6 +4499,16 @@ App 的一些原则：
   "common.titleFirstTimeSetup": "首次设置",
   "common.titleInvite": "邀请",
   "common.ogTitleFirstTimeSetup": "Isomux：首次设置",
+  "preAuth.login.emailLabel": "邮箱",
+  "preAuth.login.emailButton": "把登录链接发到我的邮箱",
+  "preAuth.emailLink.title": "查看邮箱",
+  "preAuth.emailLink.heading": "查看邮箱",
+  "preAuth.emailLink.body":
+    "如果 {office} 有成员使用这个邮箱，我们已向其发送登录链接。链接 15 分钟内有效。",
+  "preAuth.emailLink.back": "返回登录页",
+  "preAuth.inviteError.newEmailLink": "在登录页获取新链接",
+  "preAuth.emailLinkError.expired": "登录链接已过期",
+  "preAuth.emailLinkError.consumed": "登录链接已被使用",
   "preAuth.login.title": "登录",
   "preAuth.login.openInvite": "打开邀请链接，在此设备上登录。",
   "preAuth.login.alreadySignedIn":
@@ -3814,6 +4550,11 @@ App 的一些原则：
     "打开此链接以认领 Isomux 办公室的所有权。",
   "preAuth.invite.ogDescriptionAccept":
     "打开此链接，在此设备上登录 Isomux 办公室。",
+  "preAuth.inApp.title": "此链接是在其他应用内打开的。",
+  "preAuth.inApp.once": "在这里登录只能使用一次。",
+  "preAuth.inApp.steps": "复制链接，然后在你常用的浏览器中打开。",
+  "preAuth.inApp.copy": "复制链接",
+  "preAuth.inApp.anyway": "仍在此处登录",
   "preAuth.inviteError.heading": "邀请不可用",
   "preAuth.inviteError.consumed": "此邀请已被使用。",
   "preAuth.inviteError.expired": "此邀请已过期。",
@@ -3826,6 +4567,24 @@ App 的一些原则：
   "preAuth.inviteError.seatRefused":
     "此办公室目前无法添加成员。请联系办公室所有者。",
   "preAuth.inviteError.generic": "此邀请已失效。",
+  "preAuth.inviteError.askOwner": "请所有者重新启用",
+  "preAuth.confirmEmail.heading": "确认你的登录邮箱",
+  "preAuth.confirmEmail.body": "确认 {address} 为 {member} 的登录邮箱。",
+  "preAuth.confirmEmail.button": "确认",
+  "preAuth.confirmEmail.signInFirst":
+    "请先在此浏览器中以 {member} 身份登录，然后再次打开此链接。",
+  "preAuth.confirmEmail.doneHeading": "邮箱已确认",
+  "preAuth.confirmEmail.done": "{address} 现在是 {member} 的登录邮箱。",
+  "preAuth.confirmEmail.title": "确认邮箱",
+  "preAuth.confirmLinkError.expired": "确认链接已过期",
+  "preAuth.confirmLinkError.consumed": "确认链接已被使用",
+  "preAuth.confirmLinkError.notFound": "确认链接已失效",
+  "preAuth.confirmEmail.conflictHeading": "此链接属于其他成员",
+  "preAuth.confirmEmail.conflictBody":
+    "当前以 {current} 身份登录。请在已登录 {invitee} 的浏览器中打开此链接。",
+  "preAuth.inviteRenewal.heading": "请求已发送",
+  "preAuth.inviteRenewal.sent":
+    "所有者已收到你的请求。所有者重新启用邀请后，请再次打开同一链接。",
   "preAuth.conflict.heading": "此邀请属于其他成员",
   "preAuth.conflict.body":
     "当前以 {current} 身份登录。此邀请属于 {invitee}，请在对方设备上或独立的浏览器配置档案中打开。",
@@ -3889,7 +4648,9 @@ App 的一些原则：
   "sidebar.recent": "最近",
   "sidebar.pin": "固定到侧边栏",
   "sidebar.unpin": "从侧边栏取消固定",
+  "sidebar.showRoom": "显示房间",
   "sidebar.roomSettings": "房间设置",
+  "sidebar.officeSettings": "办公室设置",
   "sidebar.agentSettings": "智能体设置",
   "sidebar.resize": "拖动以调整宽度，双击恢复默认。",
   "nav.inbox": "收件箱",
@@ -3904,6 +4665,7 @@ App 的一些原则：
   "apiCall.voice.transcribe": "转写录音",
   "apiCall.voice.speak": "朗读文本",
   "apiCall.memberVoice.read": "读取语音设置",
+  "apiCall.memberChat.save": "保存聊天设置",
   "apiCall.memberVoice.save": "保存语音设置",
   "push.test": "来自 Isomux 的测试通知。",
   "push.turnEnd.title": "{agent} 已完成",
@@ -3997,7 +4759,7 @@ App 的一些原则：
   "apiCall.skills.save": "保存技能",
   "apiCall.skills.create": "创建技能",
   "appWidget.launcher": "聊天",
-  "appWidget.appChanged": "App 已更新",
+  "appWidget.appChanged": "应用已更新",
   "appWidget.reload": "重新加载",
   "appWidget.title": "与 {agentName} 聊天",
   "appWidget.notice": "此聊天与该智能体所在房间的成员共享。",
@@ -4010,11 +4772,15 @@ App 的一些原则：
   "appWidget.backToOffice": "返回办公室",
   "appWidget.unavailable": "聊天不可用。",
   "appWidget.install": "安装为应用",
-  "appWidget.installInBrowser": "要安装，请在已登录的浏览器中打开此页面。",
+  "appWidget.installInBrowser": "要安装，请在你的浏览器中打开此页面。",
   "appWidget.copyLink": "复制链接",
-  "appWidget.openInSafari": "在 Safari 中打开",
-  "appWidget.installSteps":
-    "点按工具栏或地址栏中的“共享”{share}（在 Safari 浏览器中，它可能在{more}中），然后点按“添加到主屏幕”{add}。如果没有看到，请向下滚动或点按“查看更多”。",
+  "appWidget.getSignInLink": "获取登录链接",
+  "appWidget.installSteps.safari":
+    "点按工具栏或地址栏中的“共享”{share}（它可能在{more}中），然后点按“添加到主屏幕”{add}。如果没有看到，请向下滚动或点按“查看更多”。",
+  "appWidget.installSteps.chrome":
+    "点按地址栏右侧的“共享”{share}，然后点按“添加到主屏幕”{add}。如果没有看到，请向下滚动或点按“编辑操作”。",
+  "appWidget.installSteps.menu":
+    "在浏览器菜单中点按“共享”{share}，然后点按“添加到主屏幕”{add}。如果没有看到，请向下滚动或点按“编辑操作”。",
   "appWidget.installConfirm": "安装 {appName}",
   "officeInstall.notice": "Isomux 作为应用使用效果更好。",
   "officeInstall.noticeSteps": "Isomux 作为应用使用效果更好。{steps}",

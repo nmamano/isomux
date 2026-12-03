@@ -6,40 +6,18 @@ import { useAppState } from "../store.tsx";
 import type { ConfirmBindings } from "../hooks/useConfirmStep.ts";
 import { useI18n } from "../i18n.tsx";
 import {
-  disabledLook,
   filledDangerBtn,
+  ownDisabledLook,
   secondaryBorder,
   secondaryFill,
 } from "../components/dialog-styles.ts";
 import { whose, type Target, type WhoseKey } from "./target.ts";
 import { BrandMark, hasBrandMark } from "./brand-logos.tsx";
+import { Data } from "../components/Data.tsx";
 
 export const mono: CSSProperties = {
   fontFamily: "'JetBrains Mono',monospace",
 };
-
-// Data inside the page's prose (an email, a member's name, a path, a host,
-// a server or variable name) looks unlike the words around it (Nil,
-// 2026-10-13): one style for all of it, the Data component below.
-const dataStyle: CSSProperties = {
-  fontFamily: "'JetBrains Mono',monospace",
-  fontSize: "0.92em",
-  fontWeight: 500,
-  color: "var(--text-primary)",
-  background: "var(--bg-code)",
-  padding: "1px 5px",
-  borderRadius: 4,
-  overflowWrap: "anywhere",
-};
-
-// Service-authored and member-authored text: rendered as text only.
-export function Data({ children }: { children: ReactNode }) {
-  return (
-    <span data-integrations-data="" style={dataStyle}>
-      {children}
-    </span>
-  );
-}
 
 export const hintText: CSSProperties = {
   fontSize: 12,
@@ -150,8 +128,9 @@ export function Btn({
     ...btnBase,
     ...(small && kind !== "link" ? { padding: "3px 9px", fontSize: 11 } : {}),
     ...look,
-    ...(disabled && kind !== "link"
-      ? { ...disabledLook, cursor: "not-allowed" }
+    // A link has no box for the disabled rule to grey: its text dims.
+    ...(disabled && kind === "link"
+      ? { color: "var(--text-hint)", cursor: "not-allowed" }
       : {}),
     ...style,
   };
@@ -173,6 +152,7 @@ export function Btn({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      {...(kind === "link" ? ownDisabledLook : null)}
       {...data}
       {...confirmProps}
       style={full}
@@ -539,7 +519,7 @@ export function FormButtons({
 
 // A (?) that opens a short explanation in place. A title tooltip never shows
 // on a phone, so it is a button.
-export function HelpTip({ text }: { text: string }) {
+export function HelpTip({ text }: { text: ReactNode }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (

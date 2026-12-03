@@ -45,7 +45,10 @@ import { openCodeAgentRules } from "./supervisor.ts";
 import { openCodeMcpServerConfig } from "./config-layers.ts";
 import { OPENCODE_SAFETY_PLUGIN_ID } from "./safety-plugin-tool.ts";
 import type { OpenCodeAuthorityBroker } from "./authority-broker.ts";
-import { OPENCODE_TURN_HANDLE_PLACEHOLDER } from "./office-proxy-shared.ts";
+import {
+  OPENCODE_TURN_HANDLE_PLACEHOLDER,
+  openCodeAuthoritySocketPath,
+} from "./office-proxy-shared.ts";
 import { SAFETY_WARNING } from "../codex/safety-hook.ts";
 import type { NormalizedEvent } from "../types.ts";
 import { providerRefusal } from "../provider-text.ts";
@@ -364,6 +367,56 @@ describe("OpenCode 2 turn requests", () => {
     expect(h.fake.calls("POST", /\/prompt$/).map((r) => r.body)).toEqual([
       { text: `first ${handle}\n\nsecond ${handle}` },
     ]);
+  });
+
+  // Slice 2d-ii-b of task b94dfd25: system-prompt.ts writes the office's
+  // socket; a member's agent must name their own, in the instructions and in
+  // the turn text, and an office agent's text stays as written.
+  it("puts a member's socket in place of the office's in the instructions and the turn text, and leaves an office agent's as written", async () => {
+    const office = openCodeAuthoritySocketPath();
+    const member = "/srv/share/isomux-alice/authority/authority.sock";
+    for (const socketPath of [member, office]) {
+      const handle = "session-handle";
+      const authorityBroker = {
+        bind: () => ({
+          handle,
+          socketPath,
+          activate: () => "turn-handle",
+          deactivate: () => {},
+          unbind: () => {},
+        }),
+      } as unknown as OpenCodeAuthorityBroker;
+      const h = setup({
+        fake: { turns: [fixtureTurn("text-reasoning")] },
+        transport: {
+          systemPrompt: `curl --unix-socket ${office} -H "X-Isomux-Turn: ${OPENCODE_TURN_HANDLE_PLACEHOLDER}" http://isomux/a ; ${office}`,
+          agentId: "agent-1",
+          agentToken: "token-1",
+          authorityBroker,
+        },
+      });
+      const { end } = await h.turn([
+        {
+          type: "text",
+          text: `curl --unix-socket ${office} -H "X-Isomux-Turn: ${OPENCODE_TURN_HANDLE_PLACEHOLDER}" http://isomux/b`,
+        },
+      ]);
+      expect(end?.status).toBe("completed");
+      expect(h.fake.calls("POST", /\/prompt$/).map((r) => r.body)).toEqual([
+        {
+          text: `curl --unix-socket ${socketPath} -H "X-Isomux-Turn: ${handle}" http://isomux/b`,
+        },
+      ]);
+      const instructions = JSON.stringify(
+        h.fake.requests
+          .filter((r) => r.path.endsWith("/instructions/entries/isomux"))
+          .map((r) => r.body),
+      );
+      expect(instructions).toContain(
+        `curl --unix-socket ${socketPath} -H \\"X-Isomux-Turn: ${handle}\\" http://isomux/a ; ${socketPath}`,
+      );
+      if (socketPath !== office) expect(instructions).not.toContain(office);
+    }
   });
 
   it("refuses a turn whose text names the turn handle when it has no authority binding, before it sends a prompt", async () => {
@@ -1276,8 +1329,70 @@ describe("OpenCode 2 event translation", () => {
     // MUTANT: compaction.failed fails the turn, or is not shown.
     expect(end?.status).toBe("completed");
     expect(kinds(events, "system_text")).toHaveLength(1);
+    // MUTANT: a failed compaction also shows as a done one.
+    expect(kinds(events, "compacted")).toHaveLength(0);
     // The summary the compaction wrote is OpenCode's, not an answer.
     expect(textOf(events)).toBe("ANSWER:EV text streaming check");
+  });
+
+  it("shows a compaction of the agent's context once, and none of a subagent's", async () => {
+    const ended = loadFixture("compaction-ok").find(
+      (f) => f.type === "session.compaction.ended",
+    )!;
+    const own = setup({
+      fake: {
+        turns: [
+          editedTurn("text-reasoning", (frames) => {
+            const end = terminalIndex(frames);
+            return [
+              ...frames.slice(0, end),
+              {
+                ...ended,
+                data: { ...ended.data, sessionID: frames[end].data.sessionID },
+              },
+              frames[end],
+            ];
+          }),
+        ],
+      },
+    });
+    const first = await own.turn();
+    expect(first.end?.status).toBe("completed");
+    // MUTANT: session.compaction.ended emits nothing (today's code).
+    expect(kinds(first.events, "compacted")).toEqual([{ kind: "compacted" }]);
+    // The summary OpenCode wrote is not an answer, and no notice is shown.
+    expect(textOf(first.events)).toBe("ANSWER:EV text streaming check");
+    expect(kinds(first.events, "system_text")).toHaveLength(0);
+
+    const recorded = loadFixture("probe-subagent-permission");
+    const child = recorded.find(
+      (f) => f.type === "session.created" && f.data.parentID,
+    )!.data.sessionID as string;
+    const sub = setup({
+      fake: {
+        turns: [
+          editedTurn("probe-subagent-permission", (frames) => {
+            const at = frames.findIndex(
+              (f) => f.type === "session.created" && f.data.parentID,
+            );
+            return [
+              ...frames.slice(0, at + 1),
+              { ...ended, data: { ...ended.data, sessionID: child } },
+              ...frames.slice(at + 1),
+            ];
+          }),
+        ],
+      },
+    });
+    const second = await sub.turn([{ type: "text", text: "go" }], (event) => {
+      if (event.kind === "approval_request")
+        void sub.transport.approve(event.approvalId, { kind: "allow_once" });
+    });
+    // The subagent's session was adopted: its request reached the member.
+    expect(approvals(second.events)).toHaveLength(1);
+    expect(second.end?.status).toBe("completed");
+    // MUTANT: a subagent's compaction shows as the agent's.
+    expect(kinds(second.events, "compacted")).toHaveLength(0);
   });
 
   it("shows OpenCode's question as an input request and ends as stopped when the member stops it", async () => {
@@ -1475,7 +1590,25 @@ describe("OpenCode 2 permissions", () => {
       };
       expect(reply.decision).toBe("reject");
       expect(reply.message).toContain("git reset --hard");
-      expect(JSON.stringify(kinds(events, "system_text"))).toContain(
+      // Task fcfffe51: the refusal is the call's refused card, between the
+      // call and its result, with the reason sent; not a system line.
+      const shown = kinds(
+        events,
+        "tool_call",
+        "permission_denied",
+        "tool_result",
+      );
+      expect(shown.map((e) => e.kind)).toEqual([
+        "tool_call",
+        "permission_denied",
+        "tool_result",
+      ]);
+      expect(shown[1]).toMatchObject({
+        toolUseId: (shown[0] as { toolUseId: string }).toolUseId,
+        toolName: "shell",
+        message: reply.message!.replace(/\s+/g, " ").trim(),
+      });
+      expect(JSON.stringify(kinds(events, "system_text"))).not.toContain(
         "git reset --hard",
       );
       expect(end?.status).toBe("completed");
@@ -2241,47 +2374,61 @@ describe("OpenCode 2 failures (T10)", () => {
     });
   });
 
-  it("names a model OpenCode cannot route as gone when its provider is enabled", async () => {
-    const h = setup({
-      fake: {
-        turns: [
-          failingTurn({
-            type: "provider.no-route",
-            message: "Model unavailable: provider/model",
-          }),
-        ],
-      },
+  // @opencode/cli 2.2.5 lists a provider set up in config as "enabled" and
+  // one found from an env key or a sign-in as "auto" (probe 2026-11-24,
+  // task 8a55cf89). Both are connected: a model they lack is gone.
+  for (const activation of ["enabled", "auto"]) {
+    it(`names a model OpenCode cannot route as gone when its provider is ${activation}`, async () => {
+      const h = setup({
+        fake: {
+          providers: () => [{ id: "provider", activation }],
+          turns: [
+            failingTurn({
+              type: "provider.no-route",
+              message: "Model unavailable: provider/model",
+            }),
+          ],
+        },
+      });
+      const { end } = await h.turn();
+      expect(end).toMatchObject({
+        status: "failed",
+        pickModel: true,
+        goneModel: "provider/model",
+        modelUnavailable: true,
+      });
+      expect(english(end!.error!)).toContain(
+        english(openCodeModelGoneFailure("provider/model")),
+      );
     });
-    const { end } = await h.turn();
-    expect(end).toMatchObject({
-      status: "failed",
-      pickModel: true,
-      goneModel: "provider/model",
-      modelUnavailable: true,
-    });
-    expect(english(end!.error!)).toContain(
-      english(openCodeModelGoneFailure("provider/model")),
-    );
-  });
+  }
 
-  it("offers the picker, not a gone model, when the provider is not connected", async () => {
-    const h = setup({
-      fake: {
-        providers: () => [{ id: "other", activation: "enabled" }],
-        turns: [
-          failingTurn({
-            type: "provider.no-route",
-            message: "Model unavailable: provider/model",
-          }),
-        ],
-      },
+  // No row for the provider, or a row whose activation is not a connected
+  // one ("disabled" is in 2.2.5's schema; an unknown value may come later).
+  for (const [label, rows] of [
+    ["has no row", [{ id: "other", activation: "enabled" }]],
+    ["is disabled", [{ id: "provider", activation: "disabled" }]],
+    ["has an unknown activation", [{ id: "provider", activation: "pending" }]],
+  ] as const) {
+    it(`offers the picker, not a gone model, when the provider ${label}`, async () => {
+      const h = setup({
+        fake: {
+          providers: () => [...rows],
+          turns: [
+            failingTurn({
+              type: "provider.no-route",
+              message: "Model unavailable: provider/model",
+            }),
+          ],
+        },
+      });
+      const { end } = await h.turn();
+      expect(end).toMatchObject({ status: "failed", pickModel: true });
+      expect(end?.goneModel).toBeUndefined();
+      // Another model of a provider that is not connected fixes nothing.
+      expect(end?.modelUnavailable).toBeUndefined();
     });
-    const { end } = await h.turn();
-    expect(end).toMatchObject({ status: "failed", pickModel: true });
-    expect(end?.goneModel).toBeUndefined();
-    // Another model of a provider that is not connected fixes nothing.
-    expect(end?.modelUnavailable).toBeUndefined();
-  });
+  }
 
   // Task 0387b8de: the provider refuses one free model that its catalog
   // still lists. Another model of the same provider can serve the turn; a
@@ -2795,6 +2942,86 @@ describe("OpenCode 2 model catalog (E4a)", () => {
     expect(label("opencode/big-pickle")).toBe("Big Pickle");
     expect(label("gate/big-pickle")).toContain("Big Pickle");
     expect(label("gate/big-pickle")).not.toBe("Big Pickle");
+  });
+
+  // Task 8b6ffd30 (GitHub #80): OpenCode names a model by its provider's own
+  // key, verbatim, and OpenRouter's keys hold a slash ("meta-llama/...") or
+  // start with the provider's own name ("openrouter/auto", 2.2.5). The id
+  // is "<providerID>/<model key>"; only the model key may hold "/" and "~".
+  it("keeps a model key that holds a slash, verbatim, and drops path-like or malformed keys", async () => {
+    const longKey = (length: number) => `${"a".repeat(length - 2)}/b`;
+    const withoutModelId = (provider: string, key: string) => {
+      const row = modelRow(provider, key);
+      delete row.modelID;
+      return row;
+    };
+    const fake = fakeOpenCode({
+      models: () => [
+        modelRow("openrouter", "meta-llama/llama-3.1-70b", {
+          name: "Llama 3.1 70B",
+        }),
+        // A key that starts with its own provider id: no prefix strip.
+        modelRow("openrouter", "openrouter/auto"),
+        // The same through the id field, for a row without modelID.
+        withoutModelId("openrouter", "openrouter/free"),
+        // OpenRouter's alias keys.
+        modelRow("openrouter", "~openai/gpt-sol-latest"),
+        modelRow("gate", longKey(128)),
+        // Dropped: over 128, an empty or path-like segment, a character
+        // outside the set, and "/" or "~" in the provider id.
+        modelRow("gate", longKey(129)),
+        modelRow("gate", "/lead"),
+        modelRow("gate", "trail/"),
+        modelRow("gate", "double//slash"),
+        modelRow("gate", "dot/./segment"),
+        modelRow("gate", "dotdot/../segment"),
+        modelRow("gate", ".."),
+        modelRow("gate", "bad/sp ace"),
+        modelRow("open/router", "model"),
+        modelRow("~gate", "model"),
+      ],
+    });
+    cleanups.push(fake.restore);
+    const models = await discoverOpenCodeModels(
+      fakeSupervisor().supervisor,
+      FAKE_CWD,
+    );
+    expect(models.map((m) => m.id).sort()).toEqual(
+      [
+        "openrouter/meta-llama/llama-3.1-70b",
+        "openrouter/openrouter/auto",
+        "openrouter/openrouter/free",
+        "openrouter/~openai/gpt-sol-latest",
+        `gate/${longKey(128)}`,
+      ].sort(),
+    );
+    const llama = models.find(
+      (m) => m.id === "openrouter/meta-llama/llama-3.1-70b",
+    )!.label;
+    expect(llama).toContain("Llama 3.1 70B");
+    expect(llama).toContain("openrouter");
+  });
+
+  // The picked id reaches OpenCode split at the FIRST slash, and the turn
+  // finds the model's variants in the catalog under the same id.
+  it("sends a slashed model key whole as the model id, with its catalog variant", async () => {
+    const h = setup({
+      fake: {
+        models: () => [modelRow("openrouter", "openrouter/auto")],
+        turns: [fixtureTurn("text-reasoning")],
+      },
+      transport: { model: "openrouter/openrouter/auto", effort: "high" },
+    });
+    const turn = await h.turn();
+    expect(turn.end?.status).toBe("completed");
+    expect(h.fake.calls("POST", /\/model$/).at(-1)?.body).toEqual({
+      model: {
+        providerID: "openrouter",
+        id: "openrouter/auto",
+        variant: "high",
+      },
+    });
+    expect(kinds(turn.events, "system_text")).toEqual([]);
   });
 
   it("keeps no empty or failed load: the next caller loads again", async () => {

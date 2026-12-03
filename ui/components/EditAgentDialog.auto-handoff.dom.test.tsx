@@ -1,12 +1,12 @@
-// The usage switches in the agent edit dialog: automatic handoff and resume
-// after a usage limit. Each shows for an engine that reports what it needs,
-// and is sent on save.
+// The usage switches on the Agent settings page's Engine section: automatic
+// handoff and resume after a usage limit. Each shows for an engine that
+// reports what it needs, and is sent on save.
 import { describe, expect, it } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
 setUpDomTestFile();
-const { fireEvent } = await import("@testing-library/react");
-const { claudeAgent, renderEdit, settle, shimRequests } =
+const { act, fireEvent } = await import("@testing-library/react");
+const { claudeAgent, openSection, renderEdit, settle, shimRequests } =
   await import("../test-support/claude-limits-fixture.tsx");
 const { AUTO_HANDOFF_DEFAULT_TOKENS } =
   await import("../../shared/auto-handoff.ts");
@@ -18,17 +18,37 @@ const limitResumeToggle = (container: HTMLElement) =>
 const field = (container: HTMLElement) =>
   container.querySelector<HTMLInputElement>("#agent-auto-handoff-tokens");
 
+// The page's Save, or the spawn dialog's last button (Spawn).
 async function save(container: HTMLElement) {
-  fireEvent.click([...container.querySelectorAll("button")].at(-1)!);
+  fireEvent.click(
+    container.querySelector("[data-settings-save]") ??
+      [...container.querySelectorAll("button")].at(-1)!,
+  );
   await settle();
   await settle();
 }
 
+// An edit of another field: the name, on Profile. Back on Engine after.
+async function rename(container: HTMLElement) {
+  await openSection(container, "general");
+  const name = container.querySelector<HTMLInputElement>(
+    ".agent-identity-section input",
+  );
+  expect(name).not.toBeNull();
+  await act(async () => {
+    fireEvent.change(name!, { target: { value: "Renamed" } });
+  });
+  await openSection(container, "engine");
+}
+
 describe("edit dialog usage switches", () => {
-  it("each switch shows only when the agent's engine reports what it needs", async () => {
+  // Task 2b42971b: the resume after a usage limit is an office setting, so
+  // the dialog has no switch for it, whatever the engine reports.
+  it("the handoff switch shows only when the agent's engine reports what it needs; no resume switch", async () => {
     for (const [autoHandoff, limitResume] of [
       [false, true],
       [true, false],
+      [true, true],
     ]) {
       shimRequests();
       const base = claudeAgent("opus", "default", []);
@@ -42,7 +62,7 @@ describe("edit dialog usage switches", () => {
         expect({
           autoHandoff: toggle(view.container) !== null,
           limitResume: limitResumeToggle(view.container) !== null,
-        }).toEqual({ autoHandoff, limitResume });
+        }).toEqual({ autoHandoff, limitResume: false });
       } finally {
         view.unmount();
       }
@@ -87,39 +107,6 @@ describe("edit dialog automatic handoff switch", () => {
       );
       await save(view.container);
       expect(patches).toEqual([{ autoHandoff: true }]);
-    } finally {
-      view.unmount();
-    }
-  });
-});
-
-describe("edit dialog resume-after-usage-limit switch", () => {
-  it("is on for an agent with no stored value, and saving it off sends limitResume false", async () => {
-    const patches = shimRequests();
-    const { view } = renderEdit(claudeAgent("opus", "default", []), []);
-    try {
-      await settle();
-      const box = limitResumeToggle(view.container)!;
-      expect(box.checked).toBe(true);
-      fireEvent.click(box);
-      await save(view.container);
-      expect(patches).toEqual([{ limitResume: false }]);
-    } finally {
-      view.unmount();
-    }
-  });
-
-  it("shows an agent's switch off and sends it on", async () => {
-    const patches = shimRequests();
-    const agent = { ...claudeAgent("opus", "default", []), limitResume: false };
-    const { view } = renderEdit(agent, []);
-    try {
-      await settle();
-      const box = limitResumeToggle(view.container)!;
-      expect(box.checked).toBe(false);
-      fireEvent.click(box);
-      await save(view.container);
-      expect(patches).toEqual([{ limitResume: true }]);
     } finally {
       view.unmount();
     }
@@ -178,8 +165,7 @@ describe("edit dialog automatic handoff threshold", () => {
     const { view } = renderEdit(withSwitch(123_456), []);
     try {
       await settle();
-      const name = view.container.querySelector("input") as HTMLInputElement;
-      fireEvent.change(name, { target: { value: "Renamed" } });
+      await rename(view.container);
       await save(view.container);
       expect(patches).toHaveLength(1);
       expect(patches[0]).not.toHaveProperty("autoHandoffTokens");
@@ -196,8 +182,7 @@ describe("edit dialog automatic handoff threshold", () => {
     try {
       await settle();
       // A valid edit elsewhere, so a save would otherwise send something.
-      const name = view.container.querySelector("input") as HTMLInputElement;
-      fireEvent.change(name, { target: { value: "Renamed" } });
+      await rename(view.container);
       const invalid = () =>
         field(view.container)?.getAttribute("aria-invalid") ?? null;
       for (const bad of ["", "abc", "49", "10001", "123.4567"]) {

@@ -22,18 +22,27 @@ import { ordinaryRooms } from "../../shared/types.ts";
 // Non-owner viewers get only the dot and a bare "online".
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useAppState } from "../store.tsx";
+import { useAppState, useDispatch } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
+import { normalizeEmail } from "../../shared/member-email.ts";
+import { setMemberEmailNotice } from "../member-email-notice.ts";
+import { Data } from "./Data.tsx";
 import { useMemoryEditor } from "../hooks/useMemoryEditor.ts";
 import { RECORDING_PRIVATE_ATTR } from "../recording-mode.ts";
 import {
   setUsername as saveLocalUsername,
   getUsername,
 } from "../device-settings.ts";
-import type { NotifRoomsSetting, UserRecord } from "../../shared/types.ts";
+import {
+  LOBBY_ROOM_ID,
+  type NotifRoomsSetting,
+  type UserRecord,
+} from "../../shared/types.ts";
+import { memberPinKey } from "../../shared/sidebar-pins.ts";
 import type {
   InstructionsReq,
   InstructionsRes,
+  PinnedReq,
   ApiTokenListRes,
   ApiTokenWire,
 } from "../../shared/contract-shapes.ts";
@@ -58,36 +67,44 @@ import {
   type SidebarRow as SharedSidebarRow,
 } from "./SidebarGroups.tsx";
 import {
-  dialogCancelBtn,
   dialogHint,
   dialogInput,
   dialogLabel,
-  dialogSaveBtn,
-  disabledLook,
-  secondaryBorder,
-  secondaryFill,
   filledDangerBtn,
+  settingsSectionTitle,
 } from "./dialog-styles.ts";
 import { DevicePane } from "./DevicePane.tsx";
+import { SidebarPage } from "./SidebarPage.tsx";
 import { OfficePane } from "./OfficePane.tsx";
+import { OfficeMovePane } from "./OfficeMovePane.tsx";
 import { StoragePane } from "./StoragePane.tsx";
 import { UsagePane } from "./UsagePane.tsx";
 import { RoomPane } from "./RoomPane.tsx";
+import { createRoom } from "../office/create-room.ts";
+import { useCreatesRooms } from "../hooks/useCan.ts";
 import { ThemePane } from "./ThemePane.tsx";
 import { RecordingPane } from "./RecordingPane.tsx";
 import { UpdatePane } from "./UpdatePane.tsx";
 import { ExternalAccessPane } from "./ExternalAccessPane.tsx";
+import { EmailSignInCard } from "./EmailSignInCard.tsx";
 import { useUnsavedChangesPrompt } from "./UnsavedChangesPrompt.tsx";
 import { useLeaveGuard } from "../page-leave-guard.ts";
 import { InvitesPane, PendingMemberSignInLink } from "./InvitesPane.tsx";
+import { MailSettingsPane } from "./MailSettingsPane.tsx";
+import { MemberEmailField } from "./MemberEmailSection.tsx";
+import { useMemberEmail } from "../hooks/useMemberEmail.ts";
 import { SessionsPane } from "./SessionsPane.tsx";
-import { MyDevicesPane } from "./MyDevicesPane.tsx";
-import { PreferencesPane } from "./PreferencesPane.tsx";
+import { MyDevicesPane, NewDevicePane } from "./MyDevicesPane.tsx";
+import { ChatChoiceBox, PreferencesPane } from "./PreferencesPane.tsx";
 import {
   RemovedMembersPane,
   useRemovedMembersSeed,
 } from "./RemovedMembersPane.tsx";
-import { ApiTokenCards, useMemberRooms } from "./ApiTokensPane.tsx";
+import {
+  ApiTokenCards,
+  HeldApiTokenCards,
+  useMemberRooms,
+} from "./ApiTokensPane.tsx";
 import {
   ExpandableTextarea,
   isExpandedEditorOpen,
@@ -108,13 +125,39 @@ import {
 import { PushThisDevice } from "./PushDevicesBlock.tsx";
 import { forgetThisDevice } from "../push-subscription.ts";
 import {
+  getApiTokensHeldCount,
   getSettingsGroupsOpen,
+  setApiTokensHeldCount,
   setSettingsGroupOpen,
 } from "../device-settings.ts";
 import { MemberAccessControl } from "./MemberAccessControl.tsx";
+import { MemberOsUserSection } from "./MemberOsUserSection.tsx";
+import { MemberPinnedAgents } from "./MemberPinnedAgents.tsx";
 import type { MemberLevel } from "../member-access.ts";
 import { samePack } from "../../shared/pack-fit.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
+import { PHONE_TOP } from "../safe-area.ts";
+import {
+  MEMBER_FIELD_PART,
+  dirtyParts,
+  memberParts,
+  resolvePart,
+  type MemberField,
+  type MemberPart,
+  type RoomPart,
+} from "../settings-parts.ts";
+import {
+  EditAgentDialog,
+  type AgentSettingsSection,
+} from "./EditAgentDialog.tsx";
+import {
+  SettingsItemPage,
+  settingsSectionBox,
+  SettingsPartBody,
+  SettingsSaveFooter,
+  type SettingsItemEscape,
+  type SettingsItemView,
+} from "./SettingsItemPage.tsx";
 
 // Sections that render INSIDE this page. The sidebar also carries rows that
 // still open a dialog (office, room, device label, theme, updates); those are
@@ -134,16 +177,22 @@ export type SettingsSection =
   | "usage"
   | "access"
   | "invites"
+  | "mail"
   | "sessions"
   | "prefs"
   | "signInLinks"
+  | "newDevice"
   | "updates"
+  | "move"
   | "deviceLabel"
   | "theme"
   | "recording";
 
-type SidebarRow = SharedSidebarRow<Selection>;
-type SidebarGroup = SharedSidebarGroup<Selection>;
+// What a sidebar row does: open a selection, or create a room (the Rooms
+// group's New room row), which is an action and never a selection.
+type SidebarTarget = Selection | { kind: "newRoom" };
+type SidebarRow = SharedSidebarRow<SidebarTarget>;
+type SidebarGroup = SharedSidebarGroup<SidebarTarget>;
 
 // What the detail pane shows: a user's editor, or one settings section.
 // null = nothing selected - on mobile that means the list is showing; on
@@ -153,32 +202,90 @@ type SidebarGroup = SharedSidebarGroup<Selection>;
 // Structural equality over the three arms. Re-selecting the row you are
 // already on must be a no-op, or it would run the unsaved-changes prompt
 // against a pane you never left.
-function sameSelection(a: Selection, b: Selection): boolean {
+function sameItem(a: Selection, b: Selection): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "section" && b.kind === "section")
     return a.section === b.section;
   if (a.kind === "user" && b.kind === "user") return a.id === b.id;
   if (a.kind === "room" && b.kind === "room") return a.roomId === b.roomId;
+  if (a.kind === "agent" && b.kind === "agent") return a.agentId === b.agentId;
   return a.kind === "newMember" || a.kind === "removedMembers";
 }
 
+// A listed item: its selection names a part.
+function hasParts(selection: Selection): boolean {
+  return (
+    selection.kind === "user" ||
+    selection.kind === "room" ||
+    selection.kind === "agent" ||
+    selection.kind === "newMember"
+  );
+}
+
+// The open part of an item selection, if it names one.
+function partOf(selection: Selection): string | null | undefined {
+  return "part" in selection ? selection.part : undefined;
+}
+
+// A listed item (a member, a room, an agent) also names its open part
+// (ui/settings-parts.ts). Absent: the first part on a desktop, the item's
+// part list on a phone; null: the part list.
 export type Selection =
-  | { kind: "user"; id: string }
-  | { kind: "section"; section: SettingsSection }
+  | { kind: "user"; id: string; part?: MemberPart | null }
+  // forBrowser: New device opened from Install as app in another app's
+  // browser (NewDevicePane forBrowser).
+  | { kind: "section"; section: SettingsSection; forBrowser?: true }
   // Rooms are not a fixed set, so a room cannot be a section name. It carries
   // its id instead, which is also how the room-tab double-click points here.
-  | { kind: "room"; roomId: string }
+  | { kind: "room"; roomId: string; part?: RoomPart | null }
+  // An agent's settings (task 1f79f2e3): its doors open Settings on it.
+  | { kind: "agent"; agentId: string; part?: AgentSettingsSection | null }
   // An owner creating a member: the member editor with no record behind it.
-  | { kind: "newMember" }
+  // `email` (part 4): opened from an unknown-email card's Create member. The
+  // form starts with only this email filled in, and Create mails it a
+  // sign-in link.
+  | { kind: "newMember"; part?: MemberPart | null; email?: string }
   // The members removed in the last 30 days (task 321e7b8e), owners only.
   | { kind: "removedMembers" };
+
+// A member part's label, in the list column and on your own You rows.
+function memberPartLabel(t: UiTranslator["t"], part: MemberPart): string {
+  switch (part) {
+    case "general":
+      return t("settings.part.general");
+    case "access":
+      return t("settings.memberAccess.title");
+    case "osUser":
+      return t("settings.osUser.title");
+    case "signIn":
+      return t("settings.part.signIn");
+    case "rooms":
+      return t("common.rooms");
+    case "instructions":
+      return t("common.instructionsAndMemory");
+    case "chat":
+      return t("settings.profile.chat");
+  }
+}
+
+// The data attributes of your own part rows in the You group while one of
+// them is open: they are then the open item's part rows. The group's other
+// rows get none.
+function selfRowAttrs(row: SidebarRow): Record<string, string> {
+  const part = row.target.kind === "user" ? row.target.part : null;
+  if (!part || !row.partOfOpenItem) return {};
+  return {
+    "data-settings-part": part,
+    ...(row.dirty ? { "data-settings-part-dirty": "" } : {}),
+  };
+}
 
 // The groups whose header opens and closes them: the two whose rows come
 // from live data and can run long.
 const COLLAPSIBLE_GROUPS = new Set(["rooms", "members"]);
 
 // The collapsible group that holds a selection, if it is closed in `open`,
-// added to a copy of it. Your own profile is the You > Profile row, and the
+// added to a copy of it. Your own profile is the You > General row, and the
 // New member row shows in a closed Members group, so they open nothing.
 function withGroupOf(
   open: Set<string>,
@@ -199,12 +306,13 @@ export function UserSettingsView({
   onSwitchUser,
   onClose,
   initialTarget,
+  covered = false,
 }: {
   // Live-avatars: when set, the page opens with this user's editor selected
   // (used by ghost click → settings shortcut). Read once on mount; updates to
-  // this prop while the page is mounted do NOT re-sync the selection. The
-  // parent (App.tsx) clears the value on close, so each reopen with a
-  // different initialUserId mounts a fresh page and applies the new target.
+  // this prop while the page is mounted do NOT re-sync the selection. App.tsx
+  // keys the page on each door into Settings, so a door taken while the page
+  // is open mounts a fresh page that applies the new target.
   initialUserId?: string | null;
   // Which sidebar row to open on. Every door into this page carries its own
   // target - the update pill lands on Updates, the bar's Theme button on
@@ -213,10 +321,13 @@ export function UserSettingsView({
   initialTarget?: Selection | null;
   onSwitchUser: (name: string | null) => void;
   onClose: () => void;
+  // A menu or a dialog is open over the page: Escape is theirs.
+  covered?: boolean;
 }) {
   const {
     users,
     rooms,
+    agents,
     isMobile,
     sessionContext,
     onlineUserIds,
@@ -226,6 +337,8 @@ export function UserSettingsView({
   const i18n = useI18n();
   const { t } = i18n;
   const isOwner = sessionContext?.role === "owner";
+  const createsRooms = useCreatesRooms();
+  const dispatch = useDispatch();
   useRemovedMembersSeed(isOwner);
   const enterpriseAvailable = useEnterpriseAvailable(isOwner);
   const userList = useMemo(
@@ -347,6 +460,9 @@ export function UserSettingsView({
   // dirty-check, so we surface the "Discard unsaved changes?" prompt
   // instead of silently dropping in-progress edits.
   const detailCloseRef = useRef<((after?: () => void) => void) | null>(null);
+  // The drilled item's state that Escape needs, kept fresh by
+  // SettingsItemPage.
+  const itemEscapeRef = useRef<SettingsItemEscape | null>(null);
   function leaveEdit(after?: () => void) {
     if (selection !== null && detailCloseRef.current) {
       detailCloseRef.current(after);
@@ -362,9 +478,58 @@ export function UserSettingsView({
     // Any explicit choice consumes the pending hydration default (above) so
     // a late-arriving roster can't override it.
     defaultAppliedRef.current = true;
-    const same = selection !== null && sameSelection(selection, next);
-    if (same) return;
+    if (selection !== null && sameItem(selection, next)) {
+      // Another part of the open item: the form stays, nothing to leave.
+      if (partOf(next) !== partOf(selection)) show(next);
+      return;
+    }
     leaveEdit(() => show(next));
+  }
+  // A sidebar row: open its selection, or run New room.
+  function pick(target: SidebarTarget) {
+    if (target.kind === "newRoom") newRoom();
+    else select(target);
+  }
+  // Settings > Rooms > New room: one click, one room. It leaves the open
+  // editor through the unsaved-changes check, creates the room and opens its
+  // General part. The ref, not the disabled row, stops a second click in the
+  // same tick.
+  const creatingRoom = useRef(false);
+  const [newRoomState, setNewRoomState] = useState<
+    { kind: "idle" } | { kind: "pending" } | { kind: "failed"; message: string }
+  >({ kind: "idle" });
+  function newRoom() {
+    if (creatingRoom.current) return;
+    defaultAppliedRef.current = true;
+    leaveEdit(() => {
+      if (creatingRoom.current) return;
+      creatingRoom.current = true;
+      setNewRoomState({ kind: "pending" });
+      createRoom(dispatch)
+        .then((room) => {
+          setNewRoomState({ kind: "idle" });
+          show({ kind: "room", roomId: room.id, part: "general" });
+        })
+        .catch((err) =>
+          setNewRoomState({
+            kind: "failed",
+            message:
+              err instanceof ApiError
+                ? err.message
+                : t("office.newRoom.failed"),
+          }),
+        )
+        .finally(() => {
+          creatingRoom.current = false;
+        });
+    });
+  }
+  // A part row of the open item.
+  function selectPart(part: string | null) {
+    defaultAppliedRef.current = true;
+    setSelection((cur) =>
+      cur && hasParts(cur) ? ({ ...cur, part } as Selection) : cur,
+    );
   }
 
   // Mobile back-to-list. An explicit "show me the list" also consumes the
@@ -395,7 +560,21 @@ export function UserSettingsView({
       if (isExpandedEditorOpen()) return;
       // An armed confirm step takes Escape to end itself.
       if (isConfirmArmed()) return;
+      // A menu or a dialog over the page takes it.
+      if (covered) return;
       e.stopPropagation();
+      // A drilled item: its prompt first, then a phone's part goes back to
+      // the part list. No way out while it saves.
+      const item = itemEscapeRef.current;
+      if (item?.prompt.open) {
+        item.prompt.cancel();
+        return;
+      }
+      if (item?.busy) return;
+      if (isMobile && item && item.part !== null) {
+        item.onPart(null);
+        return;
+      }
       if (isMobile && selection) {
         backToList();
       } else {
@@ -406,6 +585,10 @@ export function UserSettingsView({
     return () => window.removeEventListener("keydown", handleKey, true);
   });
 
+  const selectedAgent =
+    selection?.kind === "agent"
+      ? (agents.find((a) => a.id === selection.agentId) ?? null)
+      : null;
   const selectedUser =
     selection?.kind === "user"
       ? ([...users.values()].find((u) => u.id === selection.id) ?? null)
@@ -437,113 +620,165 @@ export function UserSettingsView({
   });
 
   const selfUserId = sessionContext?.userId ?? null;
-  const sidebarGroups: SidebarGroup[] = accountAvailable
-    ? [
-        {
-          id: "office",
-          label: t("settings.sidebar.office"),
-          icon: BuildingIcon,
-          rows: [
-            sectionRow("office", t("settings.sidebar.office")),
-            ...(isOwner
-              ? [
-                  sectionRow("access", t("settings.sidebar.access")),
-                  sectionRow("invites", t("settings.sidebar.invites")),
-                ]
-              : []),
-            // The Enterprise Contract box, owners only and never on Hosted.
-            ...(isOwner && enterpriseAvailable
-              ? [sectionRow("enterprise", t("settings.sidebar.enterprise"))]
-              : []),
-            sectionRow("updates", t("settings.sidebar.updates")),
-          ],
-        },
-        {
-          id: "you",
-          label: t("common.you"),
-          icon: UserIcon,
-          rows: [
-            // Your own profile used to be reachable only by finding yourself
-            // in the roster. It is the same editor; this row just gives it the
-            // door it should always have had.
-            ...(selfUserId
-              ? [
-                  {
-                    key: "profile",
-                    label: t("settings.sidebar.profile"),
-                    selected:
-                      selection?.kind === "user" && selection.id === selfUserId,
-                    target: { kind: "user" as const, id: selfUserId },
-                  },
-                ]
-              : []),
-            sectionRow("prefs", t("settings.sidebar.language")),
-            sectionRow("signInLinks", t("settings.sidebar.signInLinks")),
-          ],
-        },
-        {
-          id: "device",
-          label: t("common.device"),
-          icon: DeviceIcon,
-          rows: [
-            sectionRow("deviceLabel", t("settings.sidebar.deviceLabel")),
-            sectionRow("theme", t("common.theme")),
-            sectionRow("recording", t("settings.sidebar.recording")),
-          ],
-        },
-        {
-          id: "rooms",
-          label: t("common.rooms"),
-          // Dynamic: one row per room the viewer can see, so the rows carry a
-          // glyph and read as a list of live things - like the roster below,
-          // and unlike the fixed rows above.
-          dynamic: true,
-          rows: rooms.map((room) => ({
-            key: `room:${room.id}`,
-            label: room.name,
-            selected:
-              selection?.kind === "room" && selection.roomId === room.id,
-            target: { kind: "room" as const, roomId: room.id },
-          })),
-        },
-        {
-          id: "members",
-          label: t("settings.sidebar.members"),
-          rows: [],
-          roster: true,
-        },
-        // Mostly read-only panes a member rarely needs, out of the way at
-        // the end (Nil, 2026-10-23).
-        {
-          id: "housekeeping",
-          label: t("settings.sidebar.housekeeping"),
-          rows: [
-            ...(isOwner
-              ? [
-                  sectionRow("sessions", t("settings.sidebar.sessions")),
-                  sectionRow("audit", t("audit.title")),
-                ]
-              : []),
-            sectionRow("usage", t("settings.sidebar.usage")),
-            // Storage is owner-only, matching the server: prune is gated on
-            // officeOwner and the usage read strips paths for anyone else.
-            ...(isOwner
-              ? [sectionRow("storage", t("settings.sidebar.storage"))]
-              : []),
-          ],
-        },
-      ]
-    : [];
-
-  // The roster splits the sidebar in two. Slicing on it keeps group ORDER in
-  // sidebarGroups alone, so adding or moving a group never means editing the
-  // JSX below.
-  const rosterIndex = sidebarGroups.findIndex((group) => group.roster);
-  const groupsBeforeRoster =
-    rosterIndex === -1 ? [] : sidebarGroups.slice(0, rosterIndex);
-  const groupsAfterRoster =
-    rosterIndex === -1 ? [] : sidebarGroups.slice(rosterIndex + 1);
-  const rosterGroup = rosterIndex === -1 ? null : sidebarGroups[rosterIndex];
+  const selfRecord =
+    [...users.values()].find((u) => u.id === selfUserId) ?? null;
+  // Your own record, when you may edit it (yourself, a full record).
+  const selfEditable =
+    selfRecord && isFullUserView(selfRecord) && canEdit(selfRecord)
+      ? selfRecord
+      : null;
+  const selfOpen =
+    selfEditable !== null &&
+    selection?.kind === "user" &&
+    selection.id === selfEditable.id;
+  // Your own form's parts with their dots, handed up by the form while one
+  // of your rows is open (SelfPartsReport).
+  const [selfReport, setSelfReport] = useState<SelfParts | null>(null);
+  // Your own member parts, as rows of the You group (task 1f79f2e3): from
+  // your open form (its dots), else from your saved record.
+  const selfRows = (): SidebarRow[] => {
+    if (!selfUserId) return [];
+    const reported = selfOpen ? selfReport : null;
+    const parts =
+      reported?.parts ??
+      (selfRecord && isFullUserView(selfRecord)
+        ? memberParts({
+            viewerIsOwner: isOwner,
+            isMe: true,
+            creating: false,
+            targetIsOwner: selfRecord.role === "owner",
+          })
+        : (["general"] as MemberPart[])
+      ).map((id) => ({ id, label: memberPartLabel(t, id), dirty: false }));
+    return parts.map((p) => ({
+      key: `self:${p.id}`,
+      label: p.label,
+      selected:
+        selfOpen &&
+        (reported?.part ??
+          ((selection?.kind === "user" && selection.part) || "general")) ===
+          p.id,
+      target: { kind: "user" as const, id: selfUserId, part: p.id },
+      dirty: p.dirty,
+      partOfOpenItem: selfOpen,
+    }));
+  };
+  const buildGroups = (): SidebarGroup[] =>
+    accountAvailable
+      ? [
+          {
+            id: "office",
+            label: t("settings.sidebar.office"),
+            icon: BuildingIcon,
+            rows: [
+              sectionRow("office", t("settings.sidebar.general")),
+              ...(isOwner
+                ? [
+                    sectionRow("access", t("settings.sidebar.access")),
+                    sectionRow("invites", t("settings.sidebar.invites")),
+                    sectionRow("mail", t("settings.sidebar.mail")),
+                  ]
+                : []),
+              // The Enterprise Contract box, owners only and never on Hosted.
+              ...(isOwner && enterpriseAvailable
+                ? [sectionRow("enterprise", t("settings.sidebar.enterprise"))]
+                : []),
+              sectionRow("updates", t("settings.sidebar.updates")),
+            ],
+          },
+          {
+            id: "you",
+            label: t("common.you"),
+            icon: UserIcon,
+            rows: [
+              // Your own member parts: the same editor as another member's,
+              // as flat rows here, so one path leads to your own settings.
+              ...selfRows(),
+              sectionRow("prefs", t("settings.sidebar.languageAndChat")),
+              sectionRow("signInLinks", t("settings.sidebar.signInLinks")),
+              {
+                ...sectionRow("newDevice", t("settings.sidebar.newDevice")),
+                add: true,
+              },
+            ],
+          },
+          {
+            id: "device",
+            label: t("common.device"),
+            icon: DeviceIcon,
+            rows: [
+              sectionRow("deviceLabel", t("settings.sidebar.deviceLabel")),
+              sectionRow("theme", t("common.theme")),
+              sectionRow("recording", t("settings.sidebar.recording")),
+            ],
+          },
+          {
+            id: "rooms",
+            label: t("common.rooms"),
+            // Dynamic: one row per room the viewer can see, so the rows carry a
+            // glyph and read as a list of live things - like the roster below,
+            // and unlike the fixed rows above.
+            dynamic: true,
+            rows: [
+              ...rooms.map((room) => ({
+                key: `room:${room.id}`,
+                label: room.name,
+                selected:
+                  selection?.kind === "room" && selection.roomId === room.id,
+                target: { kind: "room" as const, roomId: room.id },
+              })),
+              // Last, and shown while the group is closed, like New member.
+              ...(createsRooms
+                ? [
+                    {
+                      key: "newRoom",
+                      label: t("office.newRoom.door"),
+                      selected: false,
+                      target: { kind: "newRoom" as const },
+                      add: true as const,
+                      disabled: newRoomState.kind === "pending",
+                      error:
+                        newRoomState.kind === "failed"
+                          ? newRoomState.message
+                          : null,
+                    },
+                  ]
+                : []),
+            ],
+          },
+          {
+            id: "members",
+            label: t("settings.sidebar.members"),
+            rows: [],
+            roster: true,
+          },
+          // Mostly read-only panes a member rarely needs, out of the way at
+          // the end (Nil, 2026-10-23).
+          {
+            id: "housekeeping",
+            label: t("settings.sidebar.housekeeping"),
+            rows: [
+              ...(isOwner
+                ? [
+                    sectionRow("sessions", t("settings.sidebar.sessions")),
+                    sectionRow("audit", t("audit.title")),
+                  ]
+                : []),
+              sectionRow("usage", t("settings.sidebar.usage")),
+              // Storage is owner-only, matching the server: prune is gated on
+              // officeOwner and the usage read strips paths for anyone else.
+              // Moving the office (task 78733adf) is an owner action, on Hosted
+              // too.
+              ...(isOwner
+                ? [
+                    sectionRow("storage", t("settings.sidebar.storage")),
+                    sectionRow("move", t("settings.sidebar.move")),
+                  ]
+                : []),
+            ],
+          },
+        ]
+      : [];
 
   async function signOut() {
     setLogoutBlockedReason(null);
@@ -567,553 +802,655 @@ export function UserSettingsView({
       ? { collapsed: !openGroups.has(id), onToggle: () => toggleGroup(id) }
       : {};
 
-  const showSidebar = !isMobile || selection === null;
-  const showDetail = !isMobile || selection !== null;
+  // The Settings list column.
+  const renderList = () => {
+    // The roster splits the sidebar in two. Slicing on it keeps group ORDER
+    // in buildGroups alone, so adding or moving a group never means editing
+    // the JSX below.
+    const sidebarGroups = buildGroups();
+    const rosterIndex = sidebarGroups.findIndex((group) => group.roster);
+    const groupsBeforeRoster =
+      rosterIndex === -1 ? [] : sidebarGroups.slice(0, rosterIndex);
+    const groupsAfterRoster =
+      rosterIndex === -1 ? [] : sidebarGroups.slice(rosterIndex + 1);
+    const rosterGroup = rosterIndex === -1 ? null : sidebarGroups[rosterIndex];
+    return (
+      <>
+        {/* Groups render in the order of sidebarGroups. The roster group
+              is rendered in place rather than as rows, so the ordering
+              lives in that one array and not here. */}
+        {groupsBeforeRoster.map((group, i) => (
+          <SidebarGroupRows
+            key={group.id}
+            group={group}
+            first={i === 0}
+            onSelect={(target) => pick(target)}
+            rowAttrs={selfRowAttrs}
+            {...collapsible(group.id)}
+          />
+        ))}
 
-  return (
-    <div
-      style={{
-        height: isMobile
-          ? "calc(100dvh - var(--banner-h, 0px))"
-          : "calc(100vh - var(--banner-h, 0px))",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--bg-base)",
-        color: "var(--text-primary)",
-      }}
-    >
-      {/* Header - same bar as the Tasks/Cronjobs pages, apart from the
-          labelled back control on phones (see below). minHeight (not
-          height) so the safe-area-inset-top padding extends the bar below
-          the camera notch instead of being squashed into the 44px box. */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          padding: isMobile ? "0 12px" : "0 20px",
-          paddingTop: isMobile ? "env(safe-area-inset-top, 0px)" : undefined,
-          minHeight: 44,
-          background: "var(--bg-hud)",
-          backdropFilter: "blur(16px)",
-          borderBottom: "1px solid var(--border-subtle)",
-          flexShrink: 0,
-          zIndex: 500,
-        }}
-      >
-        {/* Closes the page, back to what it was opened over. On a phone the
-            detail pane adds its own back control below, which goes to the
-            sidebar list, so a bare arrow or "Back" here would read as one
-            more "back to Settings" - it says Close instead. Desktop shows no
-            second control and keeps the bare arrow the Tasks and Automations
-            pages use. */}
-        <button
-          onClick={() => leaveEdit(() => onClose())}
-          data-page-close=""
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            // A labelled control carries its own width; at the arrow's 18px
-            // the words would outweigh the page title beside them.
-            fontSize: isMobile ? 13 : 18,
-            cursor: "pointer",
-            padding: "2px 8px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {isMobile ? <>&larr; {t("common.close")}</> : <>&larr;</>}
-        </button>
-        <span
-          style={{ fontSize: 15, fontWeight: 700, letterSpacing: "-0.02em" }}
-        >
-          {t("common.settings")}
-        </span>
-      </div>
-
-      {/* Body: sidebar (master) + detail. On mobile exactly one shows. */}
-      <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
-        {showSidebar && (
-          <div
-            style={{
-              width: isMobile ? "100%" : 260,
-              flexShrink: 0,
-              borderRight: isMobile
-                ? undefined
-                : "1px solid var(--border-subtle)",
-              overflowY: "auto",
-              overscrollBehavior: "contain",
-              display: "flex",
-              flexDirection: "column",
-              padding: "12px 0",
-            }}
-          >
-            {/* Groups render in the order of sidebarGroups. The roster group
-                is rendered in place rather than as rows, so the ordering
-                lives in that one array and not here. */}
-            {groupsBeforeRoster.map((group, i) => (
-              <SidebarGroupRows
-                key={group.id}
-                group={group}
-                first={i === 0}
-                onSelect={(target) => select(target)}
-                {...collapsible(group.id)}
-              />
-            ))}
-
-            <SidebarGroupHeader
-              groupId="members"
-              label={rosterGroup?.label ?? t("settings.sidebar.members")}
-              first={groupsBeforeRoster.length === 0}
-              {...collapsible("members")}
-            />
-            {openGroups.has("members") && (
-              <>
-                {userList.map((u) => {
-                  const isMe = sessionContext?.userId === u.id;
-                  const selected =
-                    selection?.kind === "user" && selection.id === u.id;
-                  const editable = canEdit(u);
-                  const online = onlineSet.has(u.id);
-                  // Session count / last-seen are OWNER-only signals (task
-                  // 8e882cd4); non-owner viewers get just the online dot and a
-                  // bare "online". The server already scopes /api/sessions to the
-                  // caller, but the design keeps even a member's own session
-                  // stats off the roster for consistency.
-                  const summary = summarizeRoster(
-                    online,
-                    isOwner ? (sessionStats.get(u.id) ?? null) : null,
-                    isOwner && u.pendingSignIn === true,
-                    i18n,
-                  );
-                  // Editable rows are real <button>s (keyboard-focusable, with
-                  // aria-current marking the selection); rows the session can't
-                  // edit render as plain non-interactive divs.
-                  const Row = editable ? "button" : "div";
-                  return (
-                    <Row
-                      key={u.id}
-                      onClick={
-                        editable
-                          ? () => select({ kind: "user", id: u.id })
-                          : undefined
-                      }
-                      aria-current={selected ? "true" : undefined}
-                      title={
-                        editable ? undefined : t("settings.members.editHint")
-                      }
+        <SidebarGroupHeader
+          groupId="members"
+          label={rosterGroup?.label ?? t("settings.sidebar.members")}
+          first={groupsBeforeRoster.length === 0}
+          {...collapsible("members")}
+        />
+        {openGroups.has("members") && (
+          <>
+            {userList.map((u) => {
+              const isMe = sessionContext?.userId === u.id;
+              // Your own row lights You > General instead.
+              const selected =
+                !isMe && selection?.kind === "user" && selection.id === u.id;
+              const editable = canEdit(u);
+              const online = onlineSet.has(u.id);
+              // Session count / last-seen are OWNER-only signals (task
+              // 8e882cd4); non-owner viewers get just the online dot and a
+              // bare "online". The server already scopes /api/sessions to the
+              // caller, but the design keeps even a member's own session
+              // stats off the roster for consistency.
+              const summary = summarizeRoster(
+                online,
+                isOwner ? (sessionStats.get(u.id) ?? null) : null,
+                isOwner && u.pendingSignIn === true,
+                i18n,
+              );
+              // Editable rows are real <button>s (keyboard-focusable, with
+              // aria-current marking the selection); rows the session can't
+              // edit render as plain non-interactive divs.
+              const Row = editable ? "button" : "div";
+              return (
+                <Row
+                  key={u.id}
+                  onClick={
+                    editable
+                      ? () =>
+                          // Yourself: You > General, the one path to your
+                          // own settings. select runs on a click, never
+                          // during render.
+                          // eslint-disable-next-line react-hooks/refs
+                          select(
+                            isMe
+                              ? { kind: "user", id: u.id, part: "general" }
+                              : { kind: "user", id: u.id },
+                          )
+                      : undefined
+                  }
+                  aria-current={selected ? "true" : undefined}
+                  title={editable ? undefined : t("settings.members.editHint")}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    width: "100%",
+                    textAlign: "left",
+                    font: "inherit",
+                    padding: "8px 14px",
+                    border: "none",
+                    cursor: editable ? "pointer" : "default",
+                    background: selected ? "var(--bg-hover)" : "transparent",
+                    borderLeft: selected
+                      ? "2px solid var(--accent)"
+                      : "2px solid transparent",
+                    color: editable ? "inherit" : "var(--text-hint)",
+                  }}
+                >
+                  <span
+                    style={{
+                      position: "relative",
+                      display: "flex",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <GhostGraphic
+                      variant={u.avatarVariant}
+                      color={u.avatarColor}
+                      size={22}
+                    />
+                    {online && (
+                      <span
+                        style={onlineDotStyle}
+                        title={t("settings.members.onlineNow")}
+                      />
+                    )}
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
                       style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: editable
+                          ? "var(--text-primary)"
+                          : "var(--text-hint)",
                         display: "flex",
                         alignItems: "center",
-                        gap: 10,
-                        width: "100%",
-                        textAlign: "left",
-                        font: "inherit",
-                        padding: "8px 14px",
-                        border: "none",
-                        cursor: editable ? "pointer" : "default",
-                        background: selected
-                          ? "var(--bg-hover)"
-                          : "transparent",
-                        borderLeft: selected
-                          ? "2px solid var(--accent)"
-                          : "2px solid transparent",
-                        color: editable ? "inherit" : "var(--text-hint)",
+                        gap: 6,
+                        minWidth: 0,
                       }}
                     >
                       <span
+                        {...noTranslate()}
                         style={{
-                          position: "relative",
-                          display: "flex",
-                          flexShrink: 0,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        <GhostGraphic
-                          variant={u.avatarVariant}
-                          color={u.avatarColor}
-                          size={22}
-                        />
-                        {online && (
-                          <span
-                            style={onlineDotStyle}
-                            title={t("settings.members.onlineNow")}
-                          />
-                        )}
+                        {u.name}
                       </span>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div
+                      {isMe && (
+                        <span
                           style={{
-                            fontSize: 13,
-                            fontWeight: 600,
-                            color: editable
-                              ? "var(--text-primary)"
-                              : "var(--text-hint)",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                            minWidth: 0,
+                            fontSize: 11,
+                            fontWeight: 400,
+                            color: "var(--text-muted)",
+                            flexShrink: 0,
                           }}
                         >
-                          <span
-                            {...noTranslate()}
-                            style={{
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {u.name}
-                          </span>
-                          {isMe && (
-                            <span
-                              style={{
-                                fontSize: 11,
-                                fontWeight: 400,
-                                color: "var(--text-muted)",
-                                flexShrink: 0,
-                              }}
-                            >
-                              {t("settings.you")}
-                            </span>
-                          )}
-                          <RoleBadge role={u.role} />
-                        </div>
-                        {summary && (
-                          <div
-                            style={{
-                              fontSize: 10,
-                              color: "var(--text-muted)",
-                              fontFamily: "var(--font-ui)",
-                              marginTop: 2,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {summary}
-                          </div>
-                        )}
+                          {t("settings.you")}
+                        </span>
+                      )}
+                      <RoleBadge role={u.role} />
+                    </div>
+                    {summary && (
+                      <div
+                        style={{
+                          fontSize: 10,
+                          color: "var(--text-muted)",
+                          fontFamily: "var(--font-ui)",
+                          marginTop: 2,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {summary}
                       </div>
-                    </Row>
-                  );
-                })}
-              </>
-            )}
-            {/* Outside the open check: it stays under a collapsed list. */}
-            {isOwner && (
-              <button
-                onClick={() => select({ kind: "newMember" })}
-                aria-current={
-                  selection?.kind === "newMember" ? "true" : undefined
-                }
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  width: "100%",
-                  textAlign: "left",
-                  font: "inherit",
-                  fontSize: 13,
-                  color: "var(--text-muted)",
-                  padding: "8px 14px",
-                  border: "none",
-                  cursor: "pointer",
-                  background:
-                    selection?.kind === "newMember"
-                      ? "var(--bg-hover)"
-                      : "transparent",
-                  borderLeft:
-                    selection?.kind === "newMember"
-                      ? "2px solid var(--accent)"
-                      : "2px solid transparent",
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  style={{ width: 22, textAlign: "center", fontSize: 16 }}
-                >
-                  +
-                </span>
-                {t("settings.members.newMember")}
-              </button>
-            )}
-            {isOwner && removedMembers.length > 0 && (
-              <button
-                onClick={() => select({ kind: "removedMembers" })}
-                aria-current={
-                  selection?.kind === "removedMembers" ? "true" : undefined
-                }
-                data-removed-members-row=""
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  width: "100%",
-                  textAlign: "left",
-                  font: "inherit",
-                  fontSize: 13,
-                  color: "var(--text-muted)",
-                  padding: "8px 14px",
-                  border: "none",
-                  cursor: "pointer",
-                  background:
-                    selection?.kind === "removedMembers"
-                      ? "var(--bg-hover)"
-                      : "transparent",
-                  borderLeft:
-                    selection?.kind === "removedMembers"
-                      ? "2px solid var(--accent)"
-                      : "2px solid transparent",
-                }}
-              >
-                <span aria-hidden="true" style={{ width: 22 }} />
-                {t("settings.removedMembers.row", {
-                  count: removedMembers.length,
-                })}
-              </button>
-            )}
-
-            {groupsAfterRoster.map((group) => (
-              <SidebarGroupRows
-                key={group.id}
-                group={group}
-                first={false}
-                onSelect={(target) => select(target)}
-                {...collapsible(group.id)}
-              />
-            ))}
-
-            <div style={{ flex: 1 }} />
-
-            <p
-              style={{
-                fontSize: 10,
-                color: "var(--text-muted)",
-                margin: "16px 14px 10px",
-                lineHeight: 1.4,
-              }}
-            >
-              {t("settings.profilesNote")}
-            </p>
-
-            {sessionContext && (
-              <div style={{ padding: "0 14px" }}>
-                <button
-                  {...signOutStep.bind("signOut")}
-                  onClick={() =>
-                    signOutStep.confirm("signOut", () => void signOut())
-                  }
-                  style={{
-                    padding: "8px 14px",
-                    borderRadius: 6,
-                    border: filledDangerBtn.border,
-                    background: filledDangerBtn.background,
-                    color: filledDangerBtn.color,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                  title={t("settings.signOutHint")}
-                >
-                  {t(
-                    signOutStep.armed
-                      ? "common.confirmQuestion"
-                      : "common.signOut",
-                  )}
-                </button>
-                {logoutBlockedReason && (
-                  <p
-                    style={{
-                      margin: "8px 0 0",
-                      padding: "8px 12px",
-                      border: "1px solid #ff6b6b",
-                      borderRadius: 6,
-                      background: "rgba(255,107,107,0.08)",
-                      fontSize: 11,
-                      color: "var(--red-text)",
-                    }}
-                  >
-                    {logoutBlockedReason}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+                    )}
+                  </div>
+                </Row>
+              );
+            })}
+          </>
         )}
-
-        {showDetail && (
-          <div
-            data-testid="settings-content"
+        {/* Outside the open check: it stays under a collapsed list. */}
+        {isOwner && (
+          <button
+            onClick={() => select({ kind: "newMember" })}
+            aria-current={selection?.kind === "newMember" ? "true" : undefined}
             style={{
-              flex: 1,
-              minWidth: 0,
-              overflowY: "auto",
-              overscrollBehavior: "contain",
               display: "flex",
-              flexDirection: "column",
+              alignItems: "center",
+              gap: 10,
+              width: "100%",
+              textAlign: "left",
+              font: "inherit",
+              fontSize: 13,
+              color: "var(--text-muted)",
+              padding: "8px 14px",
+              border: "none",
+              cursor: "pointer",
+              background:
+                selection?.kind === "newMember"
+                  ? "var(--bg-hover)"
+                  : "transparent",
+              borderLeft:
+                selection?.kind === "newMember"
+                  ? "2px solid var(--accent)"
+                  : "2px solid transparent",
             }}
           >
-            {isMobile && selection && (
-              <button
-                onClick={backToList}
+            <span
+              aria-hidden="true"
+              style={{ width: 22, textAlign: "center", fontSize: 16 }}
+            >
+              +
+            </span>
+            {t("settings.members.newMember")}
+          </button>
+        )}
+        {isOwner && removedMembers.length > 0 && (
+          <button
+            onClick={() => select({ kind: "removedMembers" })}
+            aria-current={
+              selection?.kind === "removedMembers" ? "true" : undefined
+            }
+            data-removed-members-row=""
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              width: "100%",
+              textAlign: "left",
+              font: "inherit",
+              fontSize: 13,
+              color: "var(--text-muted)",
+              padding: "8px 14px",
+              border: "none",
+              cursor: "pointer",
+              background:
+                selection?.kind === "removedMembers"
+                  ? "var(--bg-hover)"
+                  : "transparent",
+              borderLeft:
+                selection?.kind === "removedMembers"
+                  ? "2px solid var(--accent)"
+                  : "2px solid transparent",
+            }}
+          >
+            <span aria-hidden="true" style={{ width: 22 }} />
+            {t("settings.removedMembers.row", {
+              count: removedMembers.length,
+            })}
+          </button>
+        )}
+
+        {groupsAfterRoster.map((group) => (
+          <SidebarGroupRows
+            key={group.id}
+            group={group}
+            first={false}
+            onSelect={(target) => pick(target)}
+            rowAttrs={selfRowAttrs}
+            {...collapsible(group.id)}
+          />
+        ))}
+
+        <div style={{ flex: 1 }} />
+
+        <p
+          style={{
+            fontSize: 10,
+            color: "var(--text-muted)",
+            margin: "16px 14px 10px",
+            lineHeight: 1.4,
+          }}
+        >
+          {t("settings.profilesNote")}
+        </p>
+
+        {sessionContext && (
+          <div style={{ padding: "0 14px" }}>
+            <button
+              {...signOutStep.bind("signOut")}
+              onClick={() =>
+                signOutStep.confirm("signOut", () => void signOut())
+              }
+              style={{
+                padding: "8px 14px",
+                borderRadius: 6,
+                border: filledDangerBtn.border,
+                background: filledDangerBtn.background,
+                color: filledDangerBtn.color,
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+              title={t("settings.signOutHint")}
+            >
+              {t(
+                signOutStep.armed ? "common.confirmQuestion" : "common.signOut",
+              )}
+            </button>
+            {logoutBlockedReason && (
+              <p
                 style={{
-                  alignSelf: "flex-start",
-                  background: "none",
-                  border: "none",
-                  color: "var(--text-muted)",
-                  fontSize: 13,
-                  cursor: "pointer",
-                  padding: "10px 16px 4px",
+                  margin: "8px 0 0",
+                  padding: "8px 12px",
+                  border: "1px solid #ff6b6b",
+                  borderRadius: 6,
+                  background: "rgba(255,107,107,0.08)",
+                  fontSize: 11,
+                  color: "var(--red-text)",
                 }}
               >
-                &larr; {t("common.settings")}
-              </button>
-            )}
-            {selection?.kind === "section" ? (
-              <div
-                style={{
-                  padding: isMobile ? "0 16px 24px" : "0 24px 24px",
-                  paddingTop:
-                    isMobile &&
-                    (selection.section === "storage" ||
-                      selection.section === "usage")
-                      ? "env(safe-area-inset-top, 16px)"
-                      : undefined,
-                  maxWidth: 720,
-                  width: "100%",
-                  boxSizing: "border-box",
-                }}
-              >
-                {/* Owner-only sections render null for members (unreachable
-                    via the sidebar, which only offers "devices" to them). The
-                    External access card holds unsaved form state; it registers
-                    into detailCloseRef so navigating away routes through its
-                    own discard prompt. */}
-                {selection.section === "access" && isOwner ? (
-                  <ExternalAccessPane closeRef={detailCloseRef} />
-                ) : selection.section === "invites" && isOwner ? (
-                  <InvitesPane />
-                ) : selection.section === "sessions" && isOwner ? (
-                  <SessionsPane />
-                ) : selection.section === "signInLinks" && sessionContext ? (
-                  <MyDevicesPane />
-                ) : selection.section === "prefs" && sessionContext ? (
-                  <PreferencesPane />
-                ) : selection.section === "office" ? (
-                  <OfficePane closeRef={detailCloseRef} />
-                ) : selection.section === "enterprise" && isOwner ? (
-                  <EnterprisePane />
-                ) : selection.section === "usage" ? (
-                  <UsagePane />
-                ) : selection.section === "audit" && isOwner ? (
-                  <AuditPane />
-                ) : selection.section === "storage" && isOwner ? (
-                  <StoragePane closeRef={detailCloseRef} />
-                ) : selection.section === "updates" ? (
-                  <UpdatePane onClose={() => leaveEdit(() => onClose())} />
-                ) : selection.section === "deviceLabel" ? (
-                  <DevicePane closeRef={detailCloseRef} />
-                ) : selection.section === "theme" ? (
-                  <ThemePane />
-                ) : selection.section === "recording" ? (
-                  <RecordingPane />
-                ) : null}
-              </div>
-            ) : selection?.kind === "room" ? (
-              <div
-                style={{
-                  padding: isMobile ? "0 16px 24px" : "0 24px 24px",
-                  maxWidth: 720,
-                  width: "100%",
-                  boxSizing: "border-box",
-                }}
-              >
-                <RoomPane
-                  key={selection.roomId}
-                  roomId={selection.roomId}
-                  closeRef={detailCloseRef}
-                  onDeleted={() => setSelection(null)}
-                />
-              </div>
-            ) : selection?.kind === "removedMembers" && isOwner ? (
-              <div
-                style={{
-                  padding: isMobile ? "0 16px 24px" : "0 24px 24px",
-                  maxWidth: 720,
-                  width: "100%",
-                  boxSizing: "border-box",
-                }}
-              >
-                <RemovedMembersPane
-                  onRestored={(id) => show({ kind: "user", id })}
-                />
-              </div>
-            ) : selection?.kind === "newMember" && isOwner ? (
-              <UserEditPanel
-                key="newMember"
-                user={newMemberDraft}
-                creating
-                isMobile={isMobile}
-                closeRef={detailCloseRef}
-                onClose={() => setSelection(null)}
-                onCreated={(id) => show({ kind: "user", id })}
-              />
-            ) : selectedUser && isFullUserView(selectedUser) ? (
-              <UserEditPanel
-                key={selectedUser.id}
-                user={selectedUser}
-                isMobile={isMobile}
-                closeRef={detailCloseRef}
-                onClose={() => setSelection(null)}
-                onRenamed={(newName) => {
-                  // Selection is id-keyed, so a rename never dangles it.
-                  // If the edited user is the current device's user and they
-                  // renamed (case-changing too), keep localStorage in sync so
-                  // the next claim_user doesn't fork a new empty record.
-                  const localKey = getUsername()?.toLowerCase();
-                  if (
-                    localKey &&
-                    localKey === selectedUser.name.toLowerCase()
-                  ) {
-                    saveLocalUsername(newName);
-                    onSwitchUser(newName);
-                  }
-                }}
-                onDeleted={() => {
-                  // If the deleted user is the current device's user, clear
-                  // localStorage so the picker auto-opens on the next render.
-                  const localKey = getUsername()?.toLowerCase();
-                  if (
-                    localKey &&
-                    localKey === selectedUser.name.toLowerCase()
-                  ) {
-                    saveLocalUsername("");
-                    if (typeof localStorage !== "undefined")
-                      localStorage.removeItem("isomux-username");
-                    onSwitchUser(null);
-                  }
-                  setSelection(null);
-                }}
-              />
-            ) : (
-              <div
-                style={{
-                  flex: 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "var(--text-ghost)",
-                  fontSize: 13,
-                }}
-              >
-                {t("settings.selectHint")}
-              </div>
+                {logoutBlockedReason}
+              </p>
             )}
           </div>
         )}
-      </div>
-    </div>
+      </>
+    );
+  };
+
+  // The page with the Settings list in its list column.
+  const listPage = (
+    list: React.ReactNode,
+    detail: React.ReactNode,
+  ): React.ReactElement => (
+    <SidebarPage
+      title={t("common.settings")}
+      onClose={() => leaveEdit(() => onClose())}
+      listShown={selection === null}
+      onBackToList={backToList}
+      backLabel={t("common.settings")}
+      listLabel={t("common.settings")}
+      detailAttrs={{ "data-testid": "settings-content" }}
+      list={list}
+    >
+      {detail}
+    </SidebarPage>
   );
+
+  // The phone back row of a named item: "<name> settings", not the bare
+  // name the header's Close can show (task 9ec5ce17). The name keeps its form
+  // under browser translation; the rest translates.
+  const itemBack = (name: string): React.ReactNode =>
+    i18n.rich("settings.itemBack", {
+      name: <span {...noTranslate()}>{name}</span>,
+    });
+
+  // A listed item drilled in (task 1f79f2e3): its parts replace the list
+  // column, under a back row to the Settings list.
+  const itemPage = <P extends string>(
+    item: string,
+    backLabel: React.ReactNode,
+    view: SettingsItemView<P>,
+  ) => (
+    <SettingsItemPage
+      item={item}
+      backLabel={backLabel}
+      view={view}
+      onPart={selectPart}
+      onBackToSettings={() => {
+        defaultAppliedRef.current = true;
+        leaveEdit(() => setSelection(null));
+      }}
+      onClose={() => leaveEdit(() => onClose())}
+      escapeRef={itemEscapeRef}
+    />
+  );
+
+  if (selection?.kind === "agent") {
+    // An agent that is gone leaves the Settings list.
+    if (!selectedAgent) {
+      setSelection(null);
+      return null;
+    }
+    return (
+      <EditAgentDialog
+        // One form per agent: another agent's page starts from its own.
+        key={selectedAgent.id}
+        // The live record, so a change the server sends while the page is
+        // open (limitedClaudeFamilies after a variables save) reaches it.
+        agent={selectedAgent}
+        part={selection.part}
+        onPart={selectPart}
+        closeRef={detailCloseRef}
+        onClose={() => setSelection(null)}
+        onClosePage={onClose}
+      >
+        {(view) =>
+          itemPage(
+            `agent:${selectedAgent.id}`,
+            itemBack(selectedAgent.name),
+            view,
+          )
+        }
+      </EditAgentDialog>
+    );
+  }
+
+  if (selection?.kind === "room") {
+    const room = rooms.find((r) => r.id === selection.roomId);
+    return (
+      <RoomPane
+        key={selection.roomId}
+        roomId={selection.roomId}
+        part={selection.part}
+        onPart={selectPart}
+        closeRef={detailCloseRef}
+        onDeleted={() => setSelection(null)}
+      >
+        {(view) =>
+          itemPage(`room:${selection.roomId}`, itemBack(room?.name ?? ""), view)
+        }
+      </RoomPane>
+    );
+  }
+
+  if (selection?.kind === "newMember" && isOwner) {
+    return (
+      <UserEditPanel
+        key="newMember"
+        user={newMemberDraft}
+        creating
+        cardEmail={selection.email}
+        isMobile={isMobile}
+        part={selection.part}
+        onPart={selectPart}
+        closeRef={detailCloseRef}
+        onClose={() => setSelection(null)}
+        // Create keeps the part it was pressed on.
+        onCreated={(id, part) =>
+          show({ kind: "user", id, part: part ?? selection.part })
+        }
+      >
+        {(view) => itemPage("newMember", t("settings.members.newMember"), view)}
+      </UserEditPanel>
+    );
+  }
+
+  // The record's way out of a rename or a delete of the member this device
+  // is signed in as.
+  const onRenamedFor = (edited: UserView) => (newName: string) => {
+    // Selection is id-keyed, so a rename never dangles it.
+    // If the edited user is the current device's user and they
+    // renamed (case-changing too), keep localStorage in sync so
+    // the next claim_user doesn't fork a new empty record.
+    const localKey = getUsername()?.toLowerCase();
+    if (localKey && localKey === edited.name.toLowerCase()) {
+      saveLocalUsername(newName);
+      onSwitchUser(newName);
+    }
+  };
+  const onDeletedFor = (edited: UserView) => () => {
+    // If the deleted user is the current device's user, clear
+    // localStorage so the picker auto-opens on the next render.
+    const localKey = getUsername()?.toLowerCase();
+    if (localKey && localKey === edited.name.toLowerCase()) {
+      saveLocalUsername("");
+      if (typeof localStorage !== "undefined")
+        localStorage.removeItem("isomux-username");
+      onSwitchUser(null);
+    }
+    setSelection(null);
+  };
+
+  if (
+    selectedUser &&
+    isFullUserView(selectedUser) &&
+    selectedUser.id !== selfUserId
+  ) {
+    return (
+      <UserEditPanel
+        key={selectedUser.id}
+        user={selectedUser}
+        isMobile={isMobile}
+        part={selection?.kind === "user" ? selection.part : undefined}
+        onPart={selectPart}
+        closeRef={detailCloseRef}
+        onClose={() => setSelection(null)}
+        onRenamed={onRenamedFor(selectedUser)}
+        onDeleted={onDeletedFor(selectedUser)}
+      >
+        {(view) =>
+          itemPage(`user:${selectedUser.id}`, itemBack(selectedUser.name), view)
+        }
+      </UserEditPanel>
+    );
+  }
+
+  // A section that saves lays itself out (SettingsFormLayout): its fields in
+  // the section's padded column and its footer across the pane. Owner-only
+  // sections render null for members (unreachable via the sidebar, which only
+  // offers "devices" to them). A pane that holds unsaved form state registers
+  // into detailCloseRef, so navigating away routes through its own discard
+  // prompt.
+  const formPane =
+    selection?.kind !== "section" ? null : selection.section === "access" &&
+      isOwner ? (
+      <ExternalAccessPane closeRef={detailCloseRef}>
+        <EmailSignInCard />
+      </ExternalAccessPane>
+    ) : selection.section === "prefs" && sessionContext ? (
+      <PreferencesPane closeRef={detailCloseRef} />
+    ) : selection.section === "office" ? (
+      <OfficePane closeRef={detailCloseRef} />
+    ) : selection.section === "deviceLabel" ? (
+      <DevicePane
+        closeRef={detailCloseRef}
+        onOpenNewDevice={() =>
+          select({ kind: "section", section: "newDevice", forBrowser: true })
+        }
+      />
+    ) : selection.section === "recording" ? (
+      <RecordingPane closeRef={detailCloseRef} />
+    ) : selection.section === "storage" && isOwner ? (
+      <StoragePane closeRef={detailCloseRef} />
+    ) : null;
+
+  const sectionDetail = (
+    <>
+      {formPane ? (
+        formPane
+      ) : selection?.kind === "section" ? (
+        <div
+          style={{
+            ...settingsSectionBox(isMobile),
+            paddingTop:
+              isMobile && selection.section === "usage"
+                ? `max(16px, ${PHONE_TOP})`
+                : undefined,
+          }}
+        >
+          {selection.section === "invites" && isOwner ? (
+            <InvitesPane />
+          ) : selection.section === "mail" && isOwner ? (
+            <MailSettingsPane />
+          ) : selection.section === "sessions" && isOwner ? (
+            <SessionsPane />
+          ) : selection.section === "signInLinks" && sessionContext ? (
+            <MyDevicesPane />
+          ) : selection.section === "newDevice" && sessionContext ? (
+            <NewDevicePane forBrowser={selection.forBrowser === true} />
+          ) : selection.section === "enterprise" && isOwner ? (
+            <EnterprisePane />
+          ) : selection.section === "usage" ? (
+            <UsagePane />
+          ) : selection.section === "audit" && isOwner ? (
+            <AuditPane />
+          ) : selection.section === "move" && isOwner ? (
+            <OfficeMovePane />
+          ) : selection.section === "updates" ? (
+            <UpdatePane onClose={() => leaveEdit(() => onClose())} />
+          ) : selection.section === "theme" ? (
+            <ThemePane />
+          ) : null}
+        </div>
+      ) : selection?.kind === "removedMembers" && isOwner ? (
+        <div
+          style={{
+            padding: isMobile ? "0 16px 24px" : "0 24px 24px",
+            maxWidth: 720,
+            width: "100%",
+            boxSizing: "border-box",
+          }}
+        >
+          <RemovedMembersPane onRestored={(id) => show({ kind: "user", id })} />
+        </div>
+      ) : (
+        <div
+          style={{
+            flex: 1,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "var(--text-ghost)",
+            fontSize: 13,
+          }}
+        >
+          {t("settings.selectHint")}
+        </div>
+      )}
+    </>
+  );
+
+  // The Settings list page is one element for every state that is not a
+  // drill-in, so the list column never mounts again under an open pane.
+  // Your own member form lives in the pane while one of your rows is open,
+  // and hands its parts and their dots up to the list (SelfPartsReport).
+  return listPage(
+    renderList(),
+    selfEditable && selfOpen ? (
+      <UserEditPanel
+        key={selfEditable.id}
+        user={selfEditable}
+        isMobile={isMobile}
+        // Your own rows always name a part: they are not a drill-in.
+        part={(selection?.kind === "user" && selection.part) || "general"}
+        onPart={selectPart}
+        closeRef={detailCloseRef}
+        onClose={() => setSelection(null)}
+        onRenamed={onRenamedFor(selfEditable)}
+        onDeleted={onDeletedFor(selfEditable)}
+      >
+        {(view) => (
+          <>
+            <SelfPartsReport
+              parts={view.parts}
+              part={view.part}
+              onReport={setSelfReport}
+            />
+            {view.part !== null && (
+              <>
+                <div
+                  style={{
+                    flex: 1,
+                    padding: isMobile ? "14px 16px 24px" : "20px 24px 24px",
+                    maxWidth: 720,
+                    width: "100%",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  <SettingsPartBody part={view.part}>
+                    {view.body}
+                  </SettingsPartBody>
+                </div>
+                {view.footer}
+              </>
+            )}
+          </>
+        )}
+      </UserEditPanel>
+    ) : (
+      sectionDetail
+    ),
+  );
+}
+
+// Your own form's part rows: the parts, their labels and dots, and the open
+// one.
+type SelfParts = {
+  parts: { id: MemberPart; label: string; dirty: boolean }[];
+  part: MemberPart | null;
+};
+
+// Hands your own form's part rows up to the Settings list, which draws them
+// as rows of the You group: the list is the form's parent's, not the
+// form's. Reports only a change, and nothing once the form is gone.
+function SelfPartsReport({
+  parts,
+  part,
+  onReport,
+}: SelfParts & { onReport: (report: SelfParts | null) => void }) {
+  const signature = JSON.stringify({ parts, part });
+  useEffect(() => {
+    onReport(JSON.parse(signature) as SelfParts);
+  }, [signature, onReport]);
+  useEffect(() => () => onReport(null), [onReport]);
+  return null;
 }
 
 function newMemberRecord(): UserRecord {
@@ -1140,6 +1477,7 @@ function newMemberRecord(): UserRecord {
 }
 
 const NO_ROOM_IDS: string[] = [];
+const NO_PINS: string[] = [];
 
 // Rooms table layout, one grid for the header and every room row: an edge
 // gutter, the room name, one track per checkbox column, an edge gutter. A
@@ -1160,6 +1498,11 @@ const roomColumnHeader: React.CSSProperties = {
   textAlign: "center",
   padding: "4px 2px 6px",
 };
+
+// The same ids in the same order.
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
 
 function sameRoomSet(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
@@ -1219,6 +1562,12 @@ function MemberApiTokens({ username }: { username: string }) {
   const [tokens, setTokens] = useState<ApiTokenWire[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const path = `/api/users/${encodeURIComponent(username)}/api-tokens`;
+  const [heldCount] = useState(() => getApiTokensHeldCount(username));
+
+  // The shape the next visit holds while the list loads.
+  useEffect(() => {
+    if (tokens) setApiTokensHeldCount(username, tokens.length);
+  }, [username, tokens]);
 
   useEffect(() => {
     let live = true;
@@ -1265,7 +1614,14 @@ function MemberApiTokens({ username }: { username: string }) {
         <p style={{ ...sectionHintStyle, color: "var(--red-text)" }}>{error}</p>
       )}
       {tokens === null ? (
-        !error && <p style={sectionHintStyle}>{t("common.loading")}</p>
+        !error &&
+        (heldCount === 0 ? (
+          <p style={sectionHintStyle}>{t("common.loading")}</p>
+        ) : (
+          <div style={{ marginTop: 10 }} aria-busy>
+            <HeldApiTokenCards count={heldCount} />
+          </div>
+        ))
       ) : tokens.length === 0 ? (
         <p style={sectionHintStyle}>{t("settings.apiTokens.empty")}</p>
       ) : (
@@ -1277,16 +1633,7 @@ function MemberApiTokens({ username }: { username: string }) {
   );
 }
 
-function UserEditPanel({
-  user,
-  creating = false,
-  isMobile,
-  onClose,
-  onRenamed,
-  onDeleted,
-  onCreated,
-  closeRef,
-}: {
+type UserEditPanelProps = {
   user: UserRecord;
   // Create mode: `user` is a blank draft, Save creates the member
   // (POST /api/users) and hands the new id to onCreated. Sections that need a
@@ -1296,7 +1643,11 @@ function UserEditPanel({
   onClose: () => void;
   onRenamed?: (newName: string) => void;
   onDeleted?: () => void;
-  onCreated?: (id: string) => void;
+  // `part`: open this part of the new member instead of the current one.
+  onCreated?: (id: string, part?: MemberPart) => void;
+  // Create mode from an unknown-email card (task 3be8a01f part 4): the email
+  // field starts with this address, and Create mails it a sign-in link.
+  cardEmail?: string;
   // Parent (UserSettingsView) calls `closeRef.current(after?)` when it wants
   // to navigate away from the currently-edited user (switch selection, close
   // the page, ESC, mobile back). The panel decides whether to gate on a
@@ -1304,9 +1655,35 @@ function UserEditPanel({
   // the close is committed - used by the parent to chain "discard then select
   // Y" / "discard then close the page". Same pattern as TaskView's closeRef.
   closeRef?: React.MutableRefObject<((after?: () => void) => void) | null>;
-}) {
-  const { rooms, allRooms, sessionContext } = useAppState();
-  const { t } = useI18n();
+  // The open part (task 1f79f2e3): absent, the first part on a desktop and
+  // the part list on a phone; null, the part list.
+  part: MemberPart | null | undefined;
+  onPart: (part: MemberPart | null) => void;
+  // Settings draws the member's parts: drilled in for another member, as
+  // You rows for yourself.
+  children: (view: SettingsItemView<MemberPart>) => React.ReactNode;
+};
+
+// A member's settings, as parts. One form across every part: moving between
+// them keeps it mounted, and the one Save writes every part. Cancel and
+// Discard set every field back to the saved record, in place, so the
+// Settings list it draws for yourself does not mount again.
+function UserEditPanel({
+  user,
+  creating = false,
+  isMobile,
+  onClose,
+  onRenamed,
+  onDeleted,
+  onCreated,
+  cardEmail,
+  closeRef,
+  part,
+  onPart,
+  children,
+}: UserEditPanelProps) {
+  const { rooms, allRooms, sessionContext, agents, users } = useAppState();
+  const { t, rich } = useI18n();
   // Owner-only fields: role and allowedRooms. The server rejects
   // changes to those fields from non-owner sessions even on self-edit,
   // but we also hide the editor here so members don't see disabled
@@ -1331,6 +1708,8 @@ function UserEditPanel({
   // projected `rooms` (which already match what they can see).
   const editorRooms = ordinaryRooms(allRooms.length > 0 ? allRooms : rooms);
   const [name, setName] = useState(user.name);
+  // New member form only: the sign-in email (task 3be8a01f).
+  const [newEmail, setNewEmail] = useState(cardEmail ?? "");
   const [notifSetting, setNotifSetting] = useState<NotifRoomsSetting>(
     user.notifRooms,
   );
@@ -1351,6 +1730,22 @@ function UserEditPanel({
   const [packSetting, setPackSetting] = useState<MemberPack | null>(
     user.pack ?? null,
   );
+  // "Show tool calls" (task e7579473) and "Show messages between agents"
+  // (task d5c0f33d): an owner sets them for another member and in the New
+  // member form; the member's own are in their Settings pane.
+  const editsShowToolCalls = isOwner && !isMe;
+  const [showToolCalls, setShowToolCalls] = useState(
+    user.showToolCalls === true,
+  );
+  const showToolCallsChanged =
+    editsShowToolCalls && showToolCalls !== (user.showToolCalls === true);
+  const [showAgentMessages, setShowAgentMessages] = useState(
+    user.showAgentMessages === true,
+  );
+  const showAgentMessagesChanged =
+    editsShowToolCalls &&
+    showAgentMessages !== (user.showAgentMessages === true);
+  const chatChanged = showToolCallsChanged || showAgentMessagesChanged;
   // The level the draft left when an edit made it Custom; feeds the legend.
   const [startedFrom, setStartedFrom] = useState<MemberLevel | null>(null);
   // Per-user DISPLAY preference: room ids the user has hidden
@@ -1399,6 +1794,33 @@ function UserEditPanel({
       .then((r) => setMeRooms(r.rooms))
       .catch(() => {});
   }, [isOwner, isMe, accessKey]);
+  // An owner sets up another member's sidebar Pinned list (task 35596be5).
+  // Like tucked: a pin the member makes meanwhile lands here when the owner
+  // has not edited the list; once they have, their draft wins at Save.
+  // The lists compare on the entries the owner can name: an owner sees every
+  // agent and member, so another entry is dead, and the server drops it at
+  // the next write. A saved list with a dead entry thus reads clean, and
+  // still adopts a pin the member makes after the save.
+  const editsPins = isOwner && !isMe && !creating;
+  const userPins = user.pinnedAgents ?? NO_PINS;
+  const nameablePins = new Set([
+    ...agents.map((a) => a.id),
+    ...[...users.values()]
+      .filter((u) => u.id !== user.id)
+      .map((u) => memberPinKey(u.id)),
+  ]);
+  const samePins = (a: readonly string[], b: readonly string[]) =>
+    sameList(
+      a.filter((key) => nameablePins.has(key)),
+      b.filter((key) => nameablePins.has(key)),
+    );
+  const [pinsSetting, setPinsSetting] = useState<string[]>(userPins);
+  const [pinsBase, setPinsBase] = useState<string[]>(userPins);
+  if (!sameList(pinsBase, userPins)) {
+    setPinsBase(userPins);
+    if (samePins(pinsSetting, pinsBase)) setPinsSetting(userPins);
+  }
+  const pinsChanged = editsPins && !samePins(pinsSetting, userPins);
   // Rooms whose turn ends push to the member's devices (the Push level).
   // Like tucked: the room settings pane writes the same field, so a change
   // saved there lands here when the member has not edited the column.
@@ -1449,6 +1871,9 @@ function UserEditPanel({
   // (load + version-guarded save), keyed by the stable userId so it survives a
   // rename. Saved separately from the user PATCH.
   const mem = useMemoryEditor("member", user.id, !creating);
+  // The member's sign-in email (an owner on another member), saved by the
+  // form's Save against the name before a rename.
+  const email = useMemberEmail(user.name, isOwner && !creating && !isMe);
   // Live-avatars: visual identity for the user's ghost in the office
   // scene. Color is stored as #rrggbb (normalized at save time);
   // variant is one of GHOST_VARIANTS. Both default to the user record's
@@ -1459,6 +1884,9 @@ function UserEditPanel({
     user.avatarVariant,
   );
   const [saving, setSaving] = useState(false);
+  // A save succeeded since the page opened: the footer reads Saved while the
+  // form equals what was saved.
+  const [savedHere, setSavedHere] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Holds the server's lockout-prevention reason if delete_user is refused.
@@ -1532,33 +1960,79 @@ function UserEditPanel({
     setNotifSetting(notifSetting.filter((id) => newAllowed.includes(id)));
   }
 
-  function isDirty(): boolean {
+  // The fields that hold an unsaved edit. The parts' dots read them through
+  // MEMBER_FIELD_PART (ui/settings-parts.ts).
+  function dirtyFields(): MemberField[] {
+    const fields: MemberField[] = [];
+    if (isOwner && officeOwner !== targetIsOwner) fields.push("role");
     // Name is trim-saved (see handleSave), so compare trimmed to avoid
     // false-positive dirtiness on trailing whitespace the user can't see.
-    if (isOwner && officeOwner !== targetIsOwner) return true;
-    if (name.trim() !== user.name) return true;
-    if ((memberPrompt.trim() || null) !== (promptBaseline || null)) return true;
-    if (mem.dirty) return true;
-    if (avatarColor !== user.avatarColor) return true;
-    if (avatarVariant !== user.avatarVariant) return true;
-    if (!sameRoomSet(notifSetting, user.notifRooms)) return true;
+    if (name.trim() !== user.name) fields.push("name");
+    if (creating && newEmail.trim()) fields.push("newEmail");
+    if ((memberPrompt.trim() || null) !== (promptBaseline || null))
+      fields.push("prompt");
+    if (mem.dirty) fields.push("memory");
+    if (
+      avatarColor !== user.avatarColor ||
+      avatarVariant !== user.avatarVariant
+    )
+      fields.push("avatar");
     // A drafted owner has no room grants and no pack.
     if (!officeOwner && !sameRoomSet(allowedSetting, user.allowedRooms))
-      return true;
+      fields.push("allowedRooms");
     if (isOwner && !officeOwner && !samePack(packSetting, user.pack))
-      return true;
-    if (isMe && !sameRoomSet(hiddenSetting, user.hidden)) return true;
-    if (isMe && !sameRoomSet(tuckedSetting, userTucked)) return true;
-    if (isMe && !sameRoomSet(pushSetting, userPush)) return true;
-    return false;
+      fields.push("pack");
+    if (
+      !sameRoomSet(notifSetting, user.notifRooms) ||
+      (isMe &&
+        (!sameRoomSet(hiddenSetting, user.hidden) ||
+          !sameRoomSet(tuckedSetting, userTucked) ||
+          !sameRoomSet(pushSetting, userPush)))
+    )
+      fields.push("roomView");
+    if (!creating && showToolCallsChanged) fields.push("showToolCalls");
+    if (!creating && showAgentMessagesChanged) fields.push("showAgentMessages");
+    if (pinsChanged) fields.push("pins");
+    if (email.dirty) fields.push("email");
+    return fields;
+  }
+  function isDirty(): boolean {
+    return dirtyFields().length > 0;
   }
 
   // Parent-driven close path (closeRef) and the panel's own Cancel. A clean
   // form runs onClose + after at once; a dirty one shows the "Discard unsaved
   // changes?" prompt and stashes `after` - e.g. "select user Y" or "close the
   // page" - for Discard, or for a save that finishes while the prompt is open.
+  // Every field back to the saved record.
+  function revert() {
+    setOfficeOwner(targetIsOwner);
+    setName(user.name);
+    setNewEmail("");
+    setNotifSetting(user.notifRooms);
+    setAllowedSetting(user.allowedRooms);
+    setPackSetting(user.pack ?? null);
+    setShowToolCalls(user.showToolCalls === true);
+    setShowAgentMessages(user.showAgentMessages === true);
+    setStartedFrom(null);
+    setHiddenSetting(user.hidden);
+    setTuckedSetting(userTucked);
+    setPinsSetting(userPins);
+    setPushSetting(userPush);
+    setMemberPrompt(promptBaseline);
+    setPromptConflict(null);
+    mem.reset();
+    email.reset();
+    setAvatarColor(user.avatarColor);
+    setAvatarVariant(user.avatarVariant);
+    setError(null);
+    setConfirmDelete(false);
+    setDeleteBlockedReason(null);
+  }
+
   const discardPrompt = useUnsavedChangesPrompt(isDirty(), {
     closeRef,
+    onDiscard: revert,
     onLeave: onClose,
   });
 
@@ -1597,6 +2071,12 @@ function UserEditPanel({
       renamed ||
       normalizedColor !== user.avatarColor ||
       avatarVariant !== user.avatarVariant;
+    // The field the write in flight carries: a refusal opens its part.
+    let writing: MemberField | null = null;
+    const refuse = (message: string, field: MemberField | null) => {
+      setError(message);
+      if (field !== null) onPart(MEMBER_FIELD_PART[field]);
+    };
     try {
       // The update_user split is sequenced to preserve the WS atomicity
       // guarantees and dodge the rename->404. (1) Owner access change FIRST,
@@ -1618,6 +2098,7 @@ function UserEditPanel({
       ) {
         // Owners are rule-based (no materialized grants), so an owner target
         // never writes allowedRooms - only a member's access is editable here.
+        writing = packChanged ? "pack" : "allowedRooms";
         await apiFetch(
           "PUT",
           `/api/users/${encodeURIComponent(origName)}/access`,
@@ -1630,6 +2111,7 @@ function UserEditPanel({
       // (1b) The instructions, against the original name, before a rename can
       // move the route. The answer carries the stored text and its version.
       if (promptChanged) {
+        writing = "prompt";
         const body: InstructionsReq = {
           instructions: memberPrompt.trim() || null,
           version: promptVersion,
@@ -1643,8 +2125,41 @@ function UserEditPanel({
         setPromptVersion(saved.version);
         setPromptConflict(null);
       }
+      // (1c) The member's chat choices that changed, against the original
+      // name.
+      if (chatChanged) {
+        writing = showToolCallsChanged ? "showToolCalls" : "showAgentMessages";
+        await apiFetch(
+          "PATCH",
+          `/api/users/${encodeURIComponent(origName)}/chat`,
+          {
+            ...(showToolCallsChanged ? { showToolCalls } : {}),
+            ...(showAgentMessagesChanged ? { showAgentMessages } : {}),
+          },
+        );
+      }
+      // (1d) The member's Pinned list, against the original name.
+      if (pinsChanged) {
+        writing = "pins";
+        const body: PinnedReq = { pinned: pinsSetting };
+        await apiFetch(
+          "PUT",
+          `/api/users/${encodeURIComponent(origName)}/pinned`,
+          body,
+        );
+      }
+      // (1e) The sign-in email, against the original name. A refusal stops
+      // the save; the hook read the stored state again.
+      if (email.dirty) {
+        const r = await email.save();
+        if (!r.ok) {
+          refuse(r.message, "email");
+          return;
+        }
+      }
       // (2) Record fields (name/avatar), against the original name.
       if (recordChanged) {
+        writing = renamed ? "name" : roleChanged ? "role" : "avatar";
         await apiFetch("PATCH", `/api/users/${encodeURIComponent(origName)}`, {
           role: roleChanged ? (officeOwner ? "owner" : "member") : undefined,
           name: renamed ? trimmed : undefined,
@@ -1664,10 +2179,11 @@ function UserEditPanel({
       if (memoryChanged) {
         const m = await mem.save();
         if (!m.ok) {
-          setError(m.message);
+          refuse(m.message, "memory");
           return;
         }
       }
+      writing = "roomView";
       // (3) View prefs are SELF-only: the fields render only for isMe. Shown
       // FIRST: the server clamps notifRooms to the effective
       // shown set on every shown write, so re-showing a room and enabling its
@@ -1689,7 +2205,7 @@ function UserEditPanel({
             )
           ).rooms;
         } catch {
-          setError(t("settings.profile.roomListFailed"));
+          refuse(t("settings.profile.roomListFailed"), "roomView");
           return;
         }
         await apiFetch("PUT", "/api/me/view/shown", {
@@ -1724,6 +2240,10 @@ function UserEditPanel({
       setName(trimmed);
       setMemberPrompt(memberPrompt.trim());
       setAvatarColor(normalizedColor);
+      // An address that differs only in case or spaces is no edit: show the
+      // saved form.
+      email.reset();
+      setSavedHere(true);
     } catch (err) {
       if (err instanceof ApiError && err.code === "version_conflict") {
         // Read the current text for comparison; keep the member's draft intact.
@@ -1735,13 +2255,14 @@ function UserEditPanel({
           setPromptBaseline(current.instructions ?? "");
           setPromptVersion(current.version);
           setPromptConflict(current);
-          setError(t("settings.profile.promptConflict"));
+          refuse(t("settings.profile.promptConflict"), "prompt");
         } catch {
-          setError(err.message);
+          refuse(err.message, "prompt");
         }
       } else {
-        setError(
+        refuse(
           err instanceof ApiError ? err.message : t("common.saveFailed"),
+          writing,
         );
       }
     } finally {
@@ -1750,6 +2271,13 @@ function UserEditPanel({
   }
 
   async function handleCreate(trimmed: string) {
+    // A typed email must be one address before anything is created.
+    const email = newEmail.trim() ? normalizeEmail(newEmail) : null;
+    if (newEmail.trim() && !email) {
+      setError(t("settings.members.newEmailInvalid"));
+      onPart(MEMBER_FIELD_PART.newEmail);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -1765,77 +2293,83 @@ function UserEditPanel({
           ? { allowedRooms: allowedSetting }
           : {}),
         ...(!officeOwner && packSetting ? { pack: packSetting } : {}),
+        // Unticked is the default, so the body leaves it out.
+        ...(showToolCalls ? { showToolCalls: true } : {}),
+        ...(showAgentMessages ? { showAgentMessages: true } : {}),
       });
+      // The email is a second call, owners only: users.create stays free of
+      // emails (agents reach it). The member never signed in, so no mail
+      // goes out. If it fails, the member exists: their email section opens
+      // with the address and the reason.
+      if (email) {
+        try {
+          await apiFetch(
+            "PUT",
+            `/api/users/${encodeURIComponent(r.user.name)}/email`,
+            { email },
+          );
+        } catch (err) {
+          setMemberEmailNotice(r.user.name, {
+            kind: "unsaved",
+            email,
+            error:
+              err instanceof ApiError ? err.message : t("common.saveFailed"),
+          });
+          onCreated?.(r.user.id, "signIn");
+          return;
+        }
+        // From an unknown-email card (part 4): mail the address a sign-in
+        // link. If that is refused, the member and the email stay: their
+        // Sign-in part opens with the reason, above the sign-in link button.
+        if (cardEmail) {
+          try {
+            await apiFetch(
+              "POST",
+              `/api/users/${encodeURIComponent(r.user.name)}/email/sign-in-link`,
+            );
+          } catch (err) {
+            setMemberEmailNotice(r.user.name, {
+              kind: "notMailed",
+              error: t("settings.members.newEmailNotMailed", {
+                reason:
+                  err instanceof ApiError
+                    ? err.message
+                    : t("common.saveFailed"),
+              }),
+            });
+            onCreated?.(r.user.id, "signIn");
+            return;
+          }
+        }
+      }
       onCreated?.(r.user.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("common.saveFailed"));
+      if (err instanceof ApiError && err.code === "name_taken")
+        onPart(MEMBER_FIELD_PART.name);
       setSaving(false);
     }
   }
 
-  const contentPad = isMobile ? "0 16px" : "0 24px";
-
-  // Drives the dirty-aware Save button (save-flow friction pass, task
-  // 4733fa30): disabled + "Saved" when the form matches the record, so "did
-  // I save?" is answerable at a glance - the convention the External access
-  // card already follows.
+  // Drives the footer's Cancel and Save (SettingsSaveFooter).
   const dirty = isDirty();
+  // The parts with an unsaved edit, from the same field table a refused
+  // save opens its part by (ui/settings-parts.ts).
+  const dirtySet = dirtyParts(MEMBER_FIELD_PART, dirtyFields());
+  const ids = memberParts({
+    viewerIsOwner: isOwner,
+    isMe,
+    creating,
+    targetIsOwner: officeOwner,
+  });
+  const open = resolvePart(part, ids, isMobile);
 
-  return (
-    <div
-      style={{
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        minHeight: 0,
-      }}
-    >
-      <div
-        style={{
-          padding: contentPad,
-          maxWidth: 720,
-          width: "100%",
-          boxSizing: "border-box",
-        }}
-      >
-        {/* Detail heading: who is being edited. */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            margin: "18px 0 2px",
-          }}
-        >
-          <GhostGraphic
-            variant={creating ? avatarVariant : user.avatarVariant}
-            color={creating ? avatarColor : user.avatarColor}
-            size={26}
-          />
-          <h4
-            {...(creating ? {} : noTranslate())}
-            style={{
-              fontSize: 15,
-              fontWeight: 700,
-              margin: 0,
-              color: "var(--text-primary)",
-            }}
-          >
-            {creating ? t("settings.members.newMember") : user.name}
-          </h4>
-          {!creating && <RoleBadge role={user.role} />}
-          {isMe && (
-            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              {t("settings.you")}
-            </span>
-          )}
-        </div>
-
-        {isOwner && !creating && !isMe && (
-          <PendingMemberSignInLink user={user} />
-        )}
-
-        <h5 style={sectionTitleStyle}>{t("settings.profile.identity")}</h5>
+  const bodies: Record<MemberPart, React.ReactNode> = {
+    general: (
+      <>
+        <h4 className="agent-settings-group-title">
+          {t("settings.part.general")}
+        </h4>
         <label style={subLabelStyle}>{t("settings.profile.displayName")}</label>
         <input
           value={name}
@@ -1843,7 +2377,111 @@ function UserEditPanel({
           maxLength={32}
           style={{ ...inputStyle, maxWidth: 340 }}
         />
+        {creating && (
+          <>
+            <label style={subLabelStyle}>
+              {t("settings.memberEmail.title")}{" "}
+              <span style={hintStyle}>
+                {t("settings.members.newEmailHint")}
+              </span>
+            </label>
+            <input
+              type="email"
+              data-new-member-email=""
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              maxLength={254}
+              placeholder={t("settings.memberEmail.placeholder")}
+              style={{ ...inputStyle, maxWidth: 340 }}
+            />
+            {/* The address as it will be saved, before the member exists,
+                so a typo shows. Always one line, so nothing moves. */}
+            <p
+              style={{ ...hintStyle, margin: "4px 0 0" }}
+              data-new-member-email-shown=""
+            >
+              {normalizeEmail(newEmail)
+                ? rich("settings.members.newEmailShown", {
+                    email: <Data>{normalizeEmail(newEmail)}</Data>,
+                  })
+                : "\u00a0"}
+            </p>
+          </>
+        )}
 
+        {/* Aesthetics last: looks are secondary to the
+            settings that change behavior. */}
+        <h5 style={sectionTitleStyle}>{t("settings.profile.appearance")}</h5>
+        <label style={subLabelStyle}>
+          {t("common.avatar")}{" "}
+          <span style={hintStyle}>{t("settings.profile.avatarHint")}</span>
+        </label>
+        <AvatarPicker
+          color={avatarColor}
+          variant={avatarVariant}
+          onColorChange={setAvatarColor}
+          onVariantChange={setAvatarVariant}
+        />
+
+        {/* The item's destructive action, at the end of its first part. */}
+        {!creating && (
+          <div style={{ marginTop: 24 }}>
+            {confirmDelete && (
+              <p
+                data-delete-member-note=""
+                style={{
+                  margin: "0 0 8px",
+                  fontSize: 11,
+                  color: "var(--text-muted)",
+                  lineHeight: 1.4,
+                }}
+              >
+                {t("settings.profile.deleteNote")}
+              </p>
+            )}
+            {deleteBlockedReason && (
+              <p
+                style={{
+                  margin: "0 0 8px",
+                  padding: "8px 12px",
+                  border: "1px solid #ff6b6b",
+                  borderRadius: 6,
+                  background: "rgba(255,107,107,0.08)",
+                  fontSize: 11,
+                  color: "var(--red-text)",
+                }}
+              >
+                {deleteBlockedReason}
+              </p>
+            )}
+            <button
+              onClick={handleDelete}
+              onBlur={() => setConfirmDelete(false)}
+              disabled={saving}
+              style={{
+                padding: "7px 14px",
+                borderRadius: 6,
+                border: confirmDelete
+                  ? "1px solid var(--red)"
+                  : filledDangerBtn.border,
+                background: confirmDelete
+                  ? "var(--red-text)"
+                  : filledDangerBtn.background,
+                color: confirmDelete ? "var(--bg-base)" : "var(--red-text)",
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+              title={t("settings.profile.deleteHint")}
+            >
+              {confirmDelete ? t("common.confirmQuestion") : t("common.delete")}
+            </button>
+          </div>
+        )}
+      </>
+    ),
+    access: (
+      <>
         {isOwner && (
           <MemberAccessControl
             owner={officeOwner}
@@ -1859,7 +2497,38 @@ function UserEditPanel({
             disabled={saving}
           />
         )}
-
+      </>
+    ),
+    osUser: (
+      <>
+        {isOwner && !creating && (
+          <MemberOsUserSection
+            username={user.name}
+            headingStyle={sectionTitleStyle}
+            hintStyle={sectionHintStyle}
+          />
+        )}
+      </>
+    ),
+    signIn: (
+      <>
+        {isOwner && !creating && !isMe && (
+          <PendingMemberSignInLink user={user} />
+        )}
+        {isOwner && !creating && !isMe && (
+          <MemberEmailField
+            editor={email}
+            pendingSignIn={!!user.pendingSignIn}
+            disabled={saving}
+          />
+        )}
+        {isOwner && !isMe && !creating && (
+          <MemberApiTokens key={`tokens:${user.name}`} username={user.name} />
+        )}
+      </>
+    ),
+    rooms: (
+      <>
         {/* Rooms: ONE table for the per-room settings - Access, and within
             it one view level per room (Hidden < Tucked < Shown <
             Sound < Push). Access is owner-managed on member targets; the
@@ -2021,6 +2690,22 @@ function UserEditPanel({
           </>
         ) : null}
 
+        {editsPins && (
+          <MemberPinnedAgents
+            pinned={pinsSetting}
+            targetUserId={user.id}
+            reachableRoomIds={
+              officeOwner ? null : new Set([LOBBY_ROOM_ID, ...allowedSetting])
+            }
+            onChange={setPinsSetting}
+            disabled={saving}
+            headingStyle={sectionTitleStyle}
+          />
+        )}
+      </>
+    ),
+    instructions: (
+      <>
         <h5 style={sectionTitleStyle}>{t("common.instructionsAndMemory")}</h5>
 
         <label style={subLabelStyle}>
@@ -2100,196 +2785,62 @@ function UserEditPanel({
             />
           </>
         )}
-
-        {isOwner && !isMe && !creating && (
-          <MemberApiTokens key={`tokens:${user.name}`} username={user.name} />
+      </>
+    ),
+    chat: (
+      <>
+        {editsShowToolCalls && (
+          <>
+            <h5 style={sectionTitleStyle}>{t("settings.profile.chat")}</h5>
+            <ChatChoiceBox
+              choice="showToolCalls"
+              checked={showToolCalls}
+              onChange={setShowToolCalls}
+            />
+            <div style={{ marginTop: 12 }}>
+              <ChatChoiceBox
+                choice="showAgentMessages"
+                checked={showAgentMessages}
+                onChange={setShowAgentMessages}
+              />
+            </div>
+          </>
         )}
+      </>
+    ),
+  };
 
-        {/* Aesthetics last: looks are secondary to the
-            settings that change behavior. */}
-        <h5 style={sectionTitleStyle}>{t("settings.profile.appearance")}</h5>
-        <label style={subLabelStyle}>
-          {t("common.avatar")}{" "}
-          <span style={hintStyle}>{t("settings.profile.avatarHint")}</span>
-        </label>
-        <AvatarPicker
-          color={avatarColor}
-          variant={avatarVariant}
-          onColorChange={setAvatarColor}
-          onVariantChange={setAvatarVariant}
-        />
-      </div>
-
-      {/* Sticky action footer: always visible however long the form is. The
-          inline error / blocked-reason / discard surfaces live here too, so
-          they can't appear off-screen when triggered from the footer. */}
-      <div
-        style={{
-          position: "sticky",
-          bottom: 0,
-          marginTop: "auto",
-          background: "var(--bg-base)",
-          borderTop: "1px solid var(--border-subtle)",
-          padding: isMobile
-            ? "10px 16px calc(10px + env(safe-area-inset-bottom, 0px))"
-            : "10px 24px",
-        }}
-      >
-        <div style={{ maxWidth: 720 - 48 }}>
-          {error && (
-            <p
-              style={{
-                fontSize: 10,
-                color: "var(--red-text)",
-                margin: "0 0 8px",
-              }}
-            >
-              {error}
-            </p>
-          )}
-
-          {confirmDelete && !creating && (
-            <p
-              data-delete-member-note=""
-              style={{
-                margin: "0 0 8px",
-                fontSize: 11,
-                color: "var(--text-muted)",
-                lineHeight: 1.4,
-              }}
-            >
-              {t("settings.profile.deleteNote")}
-            </p>
-          )}
-
-          {deleteBlockedReason && (
-            <p
-              style={{
-                margin: "0 0 8px",
-                padding: "8px 12px",
-                border: "1px solid #ff6b6b",
-                borderRadius: 6,
-                background: "rgba(255,107,107,0.08)",
-                fontSize: 11,
-                color: "var(--red-text)",
-              }}
-            >
-              {deleteBlockedReason}
-            </p>
-          )}
-
-          {discardPrompt.open && (
-            <div
-              style={{
-                display: "flex",
-                gap: 8,
-                alignItems: "center",
-                marginBottom: 8,
-                padding: "8px 10px",
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                background: "var(--bg-input)",
-              }}
-            >
-              <span
-                style={{ fontSize: 11, color: "var(--text-muted)", flex: 1 }}
-              >
-                {t("common.discardPrompt")}
-              </span>
-              <button
-                onClick={discardPrompt.discard}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: 6,
-                  border: "1px solid var(--red)",
-                  background: "var(--red-text)",
-                  color: "var(--bg-base)",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {t("common.discard")}
-              </button>
-              <button
-                onClick={discardPrompt.cancel}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: 6,
-                  border: secondaryBorder,
-                  background: secondaryFill,
-                  color: "var(--text-primary)",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                {t("common.cancel")}
-              </button>
-            </div>
-          )}
-
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            {creating ? (
-              <span />
-            ) : (
-              <button
-                onClick={handleDelete}
-                onBlur={() => setConfirmDelete(false)}
-                disabled={saving}
-                style={{
-                  padding: "7px 14px",
-                  borderRadius: 6,
-                  border: `1px solid ${confirmDelete ? "var(--red)" : "var(--border)"}`,
-                  background: confirmDelete ? "var(--red-text)" : "transparent",
-                  color: confirmDelete ? "var(--bg-base)" : "var(--red-text)",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-                title={t("settings.profile.deleteHint")}
-              >
-                {confirmDelete
-                  ? t("common.confirmQuestion")
-                  : t("common.delete")}
-              </button>
-            )}
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                onClick={() => discardPrompt.request()}
-                style={cancelBtnStyle}
-                disabled={saving}
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                onClick={() => void handleSave()}
-                disabled={saving || !dirty || !name.trim()}
-                style={{
-                  ...saveBtnStyle,
-                  ...(saving || !dirty || !name.trim() ? disabledLook : null),
-                }}
-              >
-                {saving
-                  ? t("common.saving")
-                  : creating
-                    ? t("settings.members.create")
-                    : dirty
-                      ? t("common.save")
-                      : t("common.saved")}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  return children({
+    parts: ids.map((id) => ({
+      id,
+      label: memberPartLabel(t, id),
+      dirty: dirtySet.has(id),
+    })),
+    part: open,
+    subtitle: creating ? (
+      t("settings.members.newMember")
+    ) : (
+      <span {...noTranslate()}>{user.name}</span>
+    ),
+    body: open === null ? null : bodies[open],
+    footer: (
+      <SettingsSaveFooter
+        error={error}
+        prompt={discardPrompt}
+        dirty={dirty}
+        saving={saving}
+        saved={savedHere}
+        canSave={!!name.trim()}
+        // Cancel throws the edits away and stays, as on the room and agent
+        // parts; the back row and the header's close leave.
+        onCancel={revert}
+        onSave={() => void handleSave()}
+        saveLabel={creating ? t("settings.members.create") : undefined}
+      />
+    ),
+    prompt: discardPrompt,
+    busy: saving,
+  });
 }
 
 // Live-avatars: picker for the user's ghost color + variant. 8 variant
@@ -2444,14 +2995,7 @@ const onlineDotStyle: React.CSSProperties = {
 
 // Section headers inside the user editor: a titled rule that groups the
 // fields the old modal ran together in one long column.
-const sectionTitleStyle: React.CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  color: "var(--text-primary)",
-  margin: "24px 0 0",
-  paddingBottom: 5,
-  borderBottom: "1px solid var(--border-subtle)",
-};
+const sectionTitleStyle: React.CSSProperties = settingsSectionTitle;
 const sectionHintStyle: React.CSSProperties = {
   fontSize: 12,
   color: "var(--text-muted)",
@@ -2461,5 +3005,3 @@ const sectionHintStyle: React.CSSProperties = {
 const subLabelStyle: React.CSSProperties = { ...dialogLabel, marginTop: 12 };
 const hintStyle: React.CSSProperties = dialogHint;
 const inputStyle: React.CSSProperties = dialogInput;
-const cancelBtnStyle: React.CSSProperties = dialogCancelBtn;
-const saveBtnStyle: React.CSSProperties = dialogSaveBtn;

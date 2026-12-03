@@ -3,6 +3,7 @@
 // write must fit, or why it is exempt.
 
 import {
+  belowStandard,
   parseAgentAccessGrant,
   stopIncludes,
   type AgentAccess,
@@ -65,6 +66,7 @@ export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
   "agents.sendNow": ID,
   "agents.newConversation": ID,
   "agents.handoff": ID,
+  "agents.runCommand": ID,
   "agents.resume": ID,
   "agents.upload": ID,
   "chatFiles.upload": ID,
@@ -88,6 +90,16 @@ export const AGENT_WRITE_FIT_TABLE: Readonly<Record<string, AgentWriteFit>> = {
       } as const,
     ]),
   ),
+  ...Object.fromEntries(
+    ["computer.pair", "computer.revokeOne"].map((opId) => [
+      opId,
+      {
+        kind: "exempt",
+        reason:
+          "pairs or unpairs the member's own computer; only agents the member manages reach it",
+      } as const,
+    ]),
+  ),
   "apiTokenInbox.send": {
     kind: "exempt",
     reason: "writes to an API token's inbox, not to an agent",
@@ -103,6 +115,19 @@ export const FILE_FIT: Readonly<
   "agents.saveFile": { kind: "param", name: "id" },
   "agents.closeFile": { kind: "param", name: "id" },
 };
+
+// Whether text this identity writes for agents to read (a task, a room chat
+// post) is marked limited, so agents read it as data: an agent below
+// Standard, or any identity whose pack the messaging rule bounds.
+export function writesAsData(identity: Identity): boolean {
+  if (
+    identity.scope === "agent" &&
+    identity.agentAccess !== undefined &&
+    belowStandard(identity.agentAccess)
+  )
+    return true;
+  return packSenderOf(identity) !== null;
+}
 
 // The rule's sender for an identity with a pack that counts, else null: an
 // agent below Standard, a token with limits, and every identity of a member

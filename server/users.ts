@@ -40,6 +40,7 @@ import {
   type MemberPack,
 } from "../shared/pack-fit.ts";
 import { isRemovedMemberName } from "./removed-members.ts";
+import { registerStateCacheReset } from "./state-cache-resets.ts";
 import { normalizeRoomViewLists } from "../shared/room-view-level.ts";
 import {
   defaultGhostColorForUserId,
@@ -58,12 +59,15 @@ let users: Record<string, UserRecord> = {};
 let loaded = false;
 
 // Test-only: drop the in-memory user cache so the next access reloads from the
-// (freshly wiped) STATE_ROOT. The in-process harness calls this between boots;
-// mirrors auth._testResetState. Not a production path.
+// (maybe wiped) STATE_ROOT. The test preload runs it before and after each test
+// (state-cache-resets.ts) and the in-process harness at each boot. Every change
+// is persisted, so between tests it drops only what disk no longer has. Not a
+// production path.
 export function _testResetUsers(): void {
   users = {};
   loaded = false;
 }
+registerStateCacheReset(_testResetUsers);
 
 function normalizeRole(value: unknown): UserRole {
   return value === "owner" ? "owner" : "member";
@@ -157,6 +161,12 @@ function inboxDismissedOf(value: unknown): Pick<UserRecord, "inboxDismissed"> {
     (k): k is string => typeof k === "string" && k !== "",
   );
   return keys.length > 0 ? { inboxDismissed: keys } : {};
+}
+
+// The Inbox seen marks (task 64d3950a), normalized as the dismiss list is.
+function inboxSeenOf(value: unknown): Pick<UserRecord, "inboxSeen"> {
+  const keys = inboxDismissedOf(value).inboxDismissed;
+  return keys ? { inboxSeen: keys } : {};
 }
 
 // The sidebar's pinned list (agent ids and member:<userId> keys) and recent
@@ -304,10 +314,17 @@ function load(): Record<string, UserRecord> {
         ...voicePreferences(value),
         ...recordingWordsOf(value.recordingWords),
         ...inboxDismissedOf(value.inboxDismissed),
+        ...inboxSeenOf(value.inboxSeen),
         ...agentIdListOf("pinnedAgents", value.pinnedAgents),
         ...agentIdListOf("recentAgents", value.recentAgents),
         ...(value.pendingSignIn === true
           ? { pendingSignIn: true as const }
+          : {}),
+        ...(value.showToolCalls === true
+          ? { showToolCalls: true as const }
+          : {}),
+        ...(value.showAgentMessages === true
+          ? { showAgentMessages: true as const }
           : {}),
         ...loadedPack(value, id),
       };
@@ -434,6 +451,8 @@ export function claimUser(
     pendingSignIn?: true;
     // A member's permission pack; dropped for an owner.
     pack?: MemberPack;
+    showToolCalls?: true;
+    showAgentMessages?: true;
   },
 ): UserRecord {
   load();
@@ -478,6 +497,8 @@ export function claimUser(
     language: normalizeLanguage(initial?.language),
     ...(initial?.pendingSignIn ? { pendingSignIn: true as const } : {}),
     ...(initial?.pack && role === "member" ? { pack: initial.pack } : {}),
+    ...(initial?.showToolCalls ? { showToolCalls: true as const } : {}),
+    ...(initial?.showAgentMessages ? { showAgentMessages: true as const } : {}),
   };
   users[id] = record;
   try {
@@ -528,6 +549,8 @@ export function createMember(
     avatarColor?: string;
     avatarVariant?: string;
     pack?: MemberPack;
+    showToolCalls?: true;
+    showAgentMessages?: true;
   },
 ):
   | { ok: true; user: UserRecord }
@@ -546,13 +569,17 @@ export function createMember(
 export function completeFirstSignIn(
   id: string,
   language: SupportedLanguageCode | null | undefined,
+  // Store the language but keep the first sign-in mark (a sign-in email
+  // link whose address could not be confirmed).
+  keepPending = false,
 ): (() => void) | null {
   load();
   const existing = users[id];
   if (!existing?.pendingSignIn) return null;
+  if (keepPending && language == null) return null;
   const { pendingSignIn: _, ...rest } = existing;
   users[id] = {
-    ...rest,
+    ...(keepPending ? existing : rest),
     ...(language != null ? { language } : {}),
   };
   try {
@@ -585,6 +612,8 @@ export type UserAccessChange = {
   previousAllowedRooms: readonly string[];
   // The permission pack changed by value (areas and ceiling).
   pack: boolean;
+  // The record before the change, for the room chats a member newly reaches.
+  previous: Pick<UserRecord, "role" | "allowedRooms" | "pack">;
 };
 let onUserAccessChangedHook: (
   userId: string,
@@ -595,6 +624,14 @@ export function setOnUserAccessChanged(
   cb: (userId: string, changed: UserAccessChange) => void,
 ): void {
   onUserAccessChangedHook = cb;
+}
+
+// A member's instructions changed (task 33891b5b): a rule ask may wait for
+// a line in them. Defaults to no-op, as the access hook.
+let onMemberPromptChangedHook: () => void = () => {};
+
+export function setOnMemberPromptChanged(cb: () => void): void {
+  onMemberPromptChangedHook = cb;
 }
 
 function sameRoomSet(a: readonly string[], b: readonly string[]): boolean {
@@ -614,6 +651,11 @@ function notifyAccessChange(
     allowedRooms: !sameRoomSet(before.allowedRooms, after.allowedRooms),
     previousAllowedRooms: before.allowedRooms,
     pack: !samePack(before.pack, after.pack),
+    previous: {
+      role: before.role,
+      allowedRooms: before.allowedRooms,
+      ...(before.pack ? { pack: before.pack } : {}),
+    },
   };
   if (!changed.role && !changed.allowedRooms && !changed.pack) return;
   try {
@@ -622,6 +664,13 @@ function notifyAccessChange(
     console.error("[users] onUserAccessChangedHook threw:", err);
   }
 }
+
+// An isolated member is not removed until removal moves their agents (task
+// b94dfd25, slice 3): a removal passes the agents to an heir that may run as
+// the office user. The removal route refuses; the record of their OS user
+// outlives the user record either way (server/member-os-users.ts).
+export const ISOLATED_REMOVAL_ERROR =
+  "A member with their own OS user cannot be removed yet. Turn off their OS user first.";
 
 // Promote/demote an existing user by id. No-op if the user doesn't exist
 // or already has the target role. No production caller today (bootstrap
@@ -662,11 +711,13 @@ function removedNameError(name: string): string {
 
 // Restore of a removed member (task 321e7b8e): the record comes back with its
 // id. Refused when the id is live or a live user has the name.
-export function restoreUserRecord(
-  record: UserRecord,
-):
+export function restoreUserRecord(record: UserRecord):
   | { ok: true; user: UserRecord }
-  | { ok: false; code: "exists" | "name_taken"; error: string } {
+  | {
+      ok: false;
+      code: "exists" | "name_taken" | "member_os_user";
+      error: string;
+    } {
   load();
   if (users[record.id])
     return { ok: false, code: "exists", error: "The member is live." };
@@ -738,10 +789,18 @@ export function updateUserById(
       | "voiceName"
       | "recordingWords"
       | "inboxDismissed"
+      | "inboxSeen"
       | "pinnedAgents"
       | "recentAgents"
     >
-  > & { allowedRooms?: string[]; pack?: MemberPack | null },
+  > & {
+    allowedRooms?: string[];
+    pack?: MemberPack | null;
+    // true shows every tool call; false removes the field (the default).
+    showToolCalls?: boolean;
+    // true shows every message between agents; false removes the field.
+    showAgentMessages?: boolean;
+  },
 ): { ok: true; user: UserRecord } | { ok: false; error: string } {
   load();
   const existing = users[id];
@@ -826,6 +885,7 @@ export function updateUserById(
     }),
     ...recordingWordsOf(changes.recordingWords ?? existing.recordingWords),
     ...inboxDismissedOf(changes.inboxDismissed ?? existing.inboxDismissed),
+    ...inboxSeenOf(changes.inboxSeen ?? existing.inboxSeen),
     ...agentIdListOf(
       "pinnedAgents",
       changes.pinnedAgents ?? existing.pinnedAgents,
@@ -835,6 +895,12 @@ export function updateUserById(
       changes.recentAgents ?? existing.recentAgents,
     ),
     ...(existing.pendingSignIn ? { pendingSignIn: true as const } : {}),
+    ...((changes.showToolCalls ?? existing.showToolCalls === true)
+      ? { showToolCalls: true as const }
+      : {}),
+    ...((changes.showAgentMessages ?? existing.showAgentMessages === true)
+      ? { showAgentMessages: true as const }
+      : {}),
   };
   // A pack is a member's only: a promotion to owner drops it. The caller
   // refuses a pack for an owner.
@@ -849,6 +915,12 @@ export function updateUserById(
     throw err;
   }
   notifyAccessChange(id, existing, next);
+  if (existing.memberPrompt !== next.memberPrompt)
+    try {
+      onMemberPromptChangedHook();
+    } catch (err) {
+      console.error("[users] onMemberPromptChangedHook threw:", err);
+    }
   return { ok: true, user: next };
 }
 

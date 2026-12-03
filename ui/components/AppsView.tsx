@@ -17,7 +17,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useAppState, useDispatch, useFeatures } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
-import { getAppFilter, setAppFilter } from "../device-settings.ts";
+import {
+  getAppFilter,
+  getAppsLayout,
+  setAppFilter,
+  setAppsLayout,
+} from "../device-settings.ts";
 import {
   appRoomId,
   effectiveRoomFilter,
@@ -40,14 +45,17 @@ import {
   canOfferInstall,
   readInstallEnv,
 } from "../app-install.ts";
-import { readSafariEnv } from "../safari-link.ts";
 import { BrowserInstall } from "./BrowserInstall.tsx";
+import { Data } from "./Data.tsx";
 import {
   filledSecondaryBtn,
   secondaryBorder,
   secondaryFill,
   filledDangerBtn,
+  ownDisabledLook,
 } from "./dialog-styles.ts";
+import { PHONE_TOP } from "../safe-area.ts";
+import { PageCloseButton } from "../page-close.tsx";
 
 // How often the open tab re-asks for the list. The server caches app state for
 // 1500ms behind the supervisor seam, so several open tabs cost at most one
@@ -352,6 +360,22 @@ function RestartIcon({ size }: { size: number }) {
 
 const THUMB_RADIUS = 8;
 
+// Keeps a held line at its height: an empty element collapses.
+const BLANK = "\u00a0";
+
+// The thumbnail's box. A held row draws it empty, so it keeps the row's
+// height while the list loads (task 29594d38).
+function thumbBox(isMobile: boolean): React.CSSProperties {
+  return {
+    flexShrink: 0,
+    width: isMobile ? 112 : 160,
+    aspectRatio: "16 / 10",
+    borderRadius: THUMB_RADIUS,
+    border: "1px solid var(--border-light)",
+    background: "var(--bg-code, var(--bg-base))",
+  };
+}
+
 /**
  * The app's picture, and the main way to act on the app: a running app's
  * thumbnail opens it, a stopped one's starts it. The corner badge says so on
@@ -380,20 +404,15 @@ function AppThumbnail({
   const version = app.thumbnailUpdatedAt;
   const src = version === failedVersion ? null : appThumbnailSrc(app);
   const running = appSection(app) === "running";
-  const width = isMobile ? 112 : 160;
   const frame: React.CSSProperties = {
+    ...thumbBox(isMobile),
     position: "relative",
     display: "block",
-    flexShrink: 0,
-    width,
-    aspectRatio: "16 / 10",
     padding: 0,
     // The thumbnail of a running app is a link; its letter fallback is not
     // link text.
     textDecoration: "none",
-    borderRadius: THUMB_RADIUS,
     border: `1px solid ${hover && !disabled ? "var(--accent)" : "var(--border-light)"}`,
-    background: "var(--bg-code, var(--bg-base))",
     overflow: "hidden",
     cursor: running || (verb && !disabled) ? "pointer" : "default",
     transition: "transform 0.12s, box-shadow 0.12s, border-color 0.12s",
@@ -513,6 +532,8 @@ function AppThumbnail({
         aria-label={`${t(MENU_LABELS[verb])}: ${app.name}`}
         data-app-thumbnail={verb}
         disabled={disabled}
+        // The thumbnail keeps its picture; its play button dims (below).
+        {...ownDisabledLook}
         onClick={onVerb}
         style={frame}
         {...hoverProps}
@@ -670,8 +691,11 @@ function AppActionsMenu({
           placeItems: "center",
           padding: 0,
           borderRadius: 6,
-          border: `1px solid ${at ? "var(--border-light)" : "transparent"}`,
-          background: at ? "var(--bg-hover)" : "transparent",
+          border: secondaryBorder,
+          // Open, one step stronger than the closed fill.
+          background: at
+            ? "color-mix(in srgb, var(--text-primary) 16%, transparent)"
+            : secondaryFill,
           color: "var(--text-muted)",
           cursor: "pointer",
         }}
@@ -728,8 +752,7 @@ function AppActionsMenu({
                     rel="noopener noreferrer"
                     onClick={() => setAt(null)}
                     onMouseEnter={(e) =>
-                      (e.currentTarget.style.background =
-                        "rgba(255,255,255,0.04)")
+                      (e.currentTarget.style.background = "var(--bg-hover)")
                     }
                     onMouseLeave={(e) =>
                       (e.currentTarget.style.background = "transparent")
@@ -834,8 +857,7 @@ const agentLinkStyle: React.CSSProperties = {
 type ErrorKey = Extract<MessageKey, `apps.${string}`> & PlainMessageKey;
 
 type PageError =
-  | { kind: "relayed"; message: string }
-  | { kind: "key"; key: ErrorKey };
+  { kind: "relayed"; message: string } | { kind: "key"; key: ErrorKey };
 
 function pageError(err: unknown, key: ErrorKey): PageError {
   return err instanceof ApiError
@@ -883,7 +905,7 @@ export function AppsView({
     currentRoomId,
     lobbyOpen,
   } = useAppState();
-  const { t } = useI18n();
+  const { t, rich } = useI18n();
   const dispatch = useDispatch();
   const features = useFeatures();
   const [error, setError] = useState<PageError | null>(null);
@@ -1074,6 +1096,31 @@ export function AppsView({
     archived: [],
   };
   for (const app of shown) bySection[appSection(app)].push(app);
+
+  // Until the list answers, the page holds the layout it showed when it last
+  // loaded on this device (task 29594d38). A failed first load keeps the
+  // held shape; the error line says why it stays blank.
+  const [held] = useState(getAppsLayout);
+  const holding = !appsLoaded;
+  const loadingText = error ? BLANK : t("common.loading");
+  const filtersShown = appsLoaded ? sorted.length > 0 : held.filters;
+  const counts = {
+    running: bySection.running.length,
+    stopped: bySection.stopped.length,
+    archived: bySection.archived.length,
+  };
+  useEffect(() => {
+    if (!appsLoaded) return;
+    setAppsLayout({ filters: filtersShown, ...counts });
+    // counts is rebuilt each render; its numbers are the dependencies.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    appsLoaded,
+    filtersShown,
+    counts.running,
+    counts.stopped,
+    counts.archived,
+  ]);
 
   function renderRow(app: AppListWire) {
     const isBusy = busy?.startsWith(`${app.name}:`) ?? false;
@@ -1284,16 +1331,64 @@ export function AppsView({
     );
   }
 
+  // A blank row with the lines every row has, so a held section is as tall as
+  // the loaded one. The first held row says the list loads.
+  const firstHeldSection: AppSection = held.running > 0 ? "running" : "stopped";
+  function renderHeldRow(first: boolean, key: string) {
+    const line = (fontSize: number, text: string = BLANK) => (
+      <div style={{ fontSize, color: "var(--text-muted)" }}>{text}</div>
+    );
+    return (
+      <div
+        key={key}
+        data-app-held-row=""
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: isMobile ? 12 : 14,
+          padding: "12px 0",
+          borderBottom: "1px solid var(--border-subtle)",
+          minWidth: 0,
+        }}
+      >
+        <div style={thumbBox(isMobile)} />
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+          }}
+        >
+          {line(14, first ? loadingText : BLANK)}
+          {line(12)}
+          {line(11)}
+        </div>
+      </div>
+    );
+  }
+
+  // A section with its rows; while the list loads, with `count` held rows.
   function renderSection(section: AppSection) {
     const list = bySection[section];
-    if (list.length === 0) return null;
+    const count = holding ? held[section] : list.length;
+    if (count === 0) return null;
     const collapsible = section === "archived";
-    const open = !collapsible || archivedOpen;
+    // Archived opens collapsed, so while held it is a closed header only.
+    const open = !collapsible || (archivedOpen && !holding);
     const label = (
       <>
         {t(SECTION_LABELS[section])}
-        <span style={{ fontWeight: 400, color: "var(--text-hint)" }}>
-          {list.length}
+        {/* One digit's room from the start, so a held count does not grow. */}
+        <span
+          style={{
+            fontWeight: 400,
+            color: "var(--text-hint)",
+            minWidth: "1ch",
+          }}
+        >
+          {holding ? BLANK : count}
         </span>
         {collapsible && <ChevronIcon open={open} />}
       </>
@@ -1305,8 +1400,12 @@ export function AppsView({
             <button
               type="button"
               aria-expanded={open}
+              disabled={holding}
               onClick={() => setArchivedOpen(!open)}
-              style={{ ...sectionLabelStyle, cursor: "pointer" }}
+              style={{
+                ...sectionLabelStyle,
+                cursor: holding ? "default" : "pointer",
+              }}
             >
               {label}
             </button>
@@ -1324,7 +1423,14 @@ export function AppsView({
               columnGap: 36,
             }}
           >
-            {list.map(renderRow)}
+            {holding
+              ? Array.from({ length: count }, (_, i) =>
+                  renderHeldRow(
+                    section === firstHeldSection && i === 0,
+                    `held${i}`,
+                  ),
+                )
+              : list.map(renderRow)}
           </div>
         )}
       </section>
@@ -1352,7 +1458,7 @@ export function AppsView({
           alignItems: "center",
           gap: 8,
           padding: isMobile ? "0 12px" : "0 20px",
-          paddingTop: isMobile ? "env(safe-area-inset-top, 0px)" : undefined,
+          paddingTop: isMobile ? PHONE_TOP : undefined,
           minHeight: 44,
           background: "var(--bg-hud)",
           backdropFilter: "blur(16px)",
@@ -1361,31 +1467,20 @@ export function AppsView({
           zIndex: 500,
         }}
       >
-        <button
-          onClick={onClose}
-          data-page-close=""
-          aria-label={t("common.back")}
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-muted)",
-            fontSize: 18,
-            cursor: "pointer",
-            padding: "2px 8px",
-          }}
-        >
-          ←
-        </button>
+        <PageCloseButton onClick={onClose} data-page-close="" />
         <div style={{ fontSize: 13, fontWeight: 600 }}>{t("common.apps")}</div>
+        {/* Room for the count from the start, so it does not grow in. */}
         <div
           style={{
             marginLeft: "auto",
+            minWidth: "7ch",
+            textAlign: "right",
             fontSize: 11,
             color: "var(--text-muted)",
           }}
         >
           {!appsLoaded
-            ? ""
+            ? BLANK
             : shown.length < sorted.length
               ? `${shown.length}/${sorted.length}`
               : `${sorted.length}`}
@@ -1422,7 +1517,8 @@ export function AppsView({
         </div>
       )}
 
-      {appsLoaded && sorted.length > 0 && (
+      {/* While the list loads, the controls show disabled and dimmed. */}
+      {filtersShown && (
         <div
           data-app-filters=""
           style={{
@@ -1442,12 +1538,14 @@ export function AppsView({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 6,
-                cursor: "pointer",
+                cursor: holding ? "default" : "pointer",
+                opacity: holding ? 0.5 : undefined,
               }}
             >
               <input
                 type="checkbox"
                 data-app-filter="onlyMine"
+                disabled={holding}
                 checked={onlyMine}
                 onChange={(e) => {
                   const on = e.currentTarget.checked;
@@ -1463,18 +1561,34 @@ export function AppsView({
             value={roomFilter}
             rooms={roomOptions}
             onChange={setChosenRoomFilter}
+            disabled={holding}
           />
         </div>
       )}
 
       <div
+        aria-busy={(holding && !error) || undefined}
         style={{
           flex: 1,
           overflowY: "auto",
           padding: isMobile ? "0 12px 12px" : "0 20px 20px",
         }}
       >
-        {!appsLoaded ? null : sorted.length === 0 ? (
+        {holding && held.running + held.stopped + held.archived === 0 ? (
+          <div
+            style={{
+              color: "var(--text-muted)",
+              fontSize: 13,
+              padding: "24px 4px",
+            }}
+          >
+            {loadingText}
+          </div>
+        ) : holding ? (
+          <div style={{ maxWidth: 1240 }}>
+            {(["running", "stopped", "archived"] as const).map(renderSection)}
+          </div>
+        ) : sorted.length === 0 ? (
           <div
             style={{
               color: "var(--text-muted)",
@@ -1604,9 +1718,9 @@ export function AppsView({
             }}
           >
             <div style={{ fontSize: 13, lineHeight: 1.5 }}>
-              {t("apps.confirmDelete", {
-                name: confirmDelete.name,
-                path: retiredDirOf(confirmDelete.dataDir),
+              {rich("apps.confirmDelete", {
+                name: <Data>{confirmDelete.name}</Data>,
+                path: <Data>{retiredDirOf(confirmDelete.dataDir)}</Data>,
               })}
             </div>
             <div
@@ -1666,9 +1780,10 @@ export function AppsView({
             }}
           >
             <BrowserInstall
-              text={t("apps.installInBrowser", { appName: installSheet.name })}
+              text={rich("apps.installInBrowser", {
+                appName: <Data>{installSheet.name}</Data>,
+              })}
               href={installSheet.href}
-              safari={readSafariEnv()}
             />
             <div
               style={{
@@ -1760,6 +1875,6 @@ function btnStyle(danger: boolean, disabled: boolean): React.CSSProperties {
         ? "var(--red-text)"
         : "var(--text-secondary)",
     fontSize: 11,
-    cursor: disabled ? "default" : "pointer",
+    cursor: "pointer",
   };
 }

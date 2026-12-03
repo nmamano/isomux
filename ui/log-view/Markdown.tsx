@@ -47,6 +47,7 @@ import {
 } from "./task-links.tsx";
 import { AskRefs, askChipSuffix, askChipTitle } from "./ask-refs.tsx";
 import { writeClipboardText } from "../components/CopyButton.tsx";
+import { resetBetweenTestFiles } from "../test-file-resets.ts";
 
 hljs.registerLanguage("javascript", javascript);
 hljs.registerLanguage("js", javascript);
@@ -423,6 +424,14 @@ function getMermaid() {
   }
   return mermaidPromise;
 }
+
+// A DOM test file gets a new window, while this module stays evaluated: a
+// load the last file started can reject after its window is gone (task
+// 8fdaf6ed), and the theme read at init belongs to the old window.
+resetBetweenTestFiles(() => {
+  mermaidPromise = null;
+  katexPromise = null;
+});
 
 function getKatex() {
   if (!katexPromise) katexPromise = import("katex").then((mod) => mod.default);

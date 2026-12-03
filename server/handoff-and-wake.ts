@@ -1,4 +1,5 @@
-// A member's /handoff, the automatic handoff, the resume after a usage limit
+// A member's /handoff, the automatic handoff, the handoff of a setting change
+// that starts a new conversation, the resume after a usage limit
 // (server/limit-resume.ts) and the wake after a server restart
 // (server/restart-wake.ts), with the turn record the wake reads. Moved out of
 // createAgentManager (server/agent-manager.ts), which wires it.
@@ -16,11 +17,16 @@ import {
   type LogText,
 } from "../shared/i18n/log-message.ts";
 import type { LimitResumeClock, ManagerDeps } from "./agent-manager.ts";
+import { providerDisplayName } from "./agent-auth.ts";
 import { runAgentTurn } from "./agent-turn.ts";
 import { recordAudit } from "./audit-store.ts";
 import {
+  AUTO_HANDOFF_BACKOFF_FAILURES,
+  AUTO_HANDOFF_BACKOFF_TURNS,
   autoHandoffBriefPrompt,
   handoffBriefPrompt,
+  settingHandoffBriefPrompt,
+  settingHandoffPointerNotice,
   autoHandoffMeasureParams,
   autoHandoffTokensOf,
   autoHandoffTrigger,
@@ -70,6 +76,8 @@ import { serverStopping } from "./server-stop.ts";
 export interface HandoffAndWakeDeps {
   agents: Map<string, ManagedAgent>;
   limitResumeClock: LimitResumeClock;
+  // The office switch for the resume after a usage limit.
+  limitResumeEnabled: () => boolean;
   maybeEmitUiContextNotice: (managed: ManagedAgent) => void;
   emitEphemeralLog: (
     agentId: string,
@@ -132,10 +140,14 @@ export interface HandoffAndWakeDeps {
   serverStopping: ManagerDeps["serverStopping"];
 }
 
+// Why a setting handoff wrote no brief: picks the member's line only.
+type BriefFailureCause = "signedOut" | "limit" | "stopped" | "failed";
+
 export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   const {
     agents,
     limitResumeClock,
+    limitResumeEnabled,
     maybeEmitUiContextNotice,
     emitEphemeralLog,
     addLogEntry,
@@ -188,12 +200,12 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       emitEphemeralLog(agentId, "system", line);
     };
     // One handoff at a time: a running brief turn, a reset, or a /handoff
-    // that waits for the current turn.
+    // or a setting handoff that waits to start.
     const current = managed.autoHandoffPhase;
     if (
       handoffInProgress.has(agentId) ||
       current?.briefStarted ||
-      current?.manual
+      (current && current.kind !== "auto")
     ) {
       refuse(msg("commands.handoff.underWay"));
       return;
@@ -225,7 +237,11 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       state === "thinking" ||
       state === "tool_executing" ||
       managed.sessionManager.pendingTurn !== null;
-    managed.autoHandoffPhase = { briefStarted: false, manual: request };
+    managed.autoHandoffPhase = {
+      briefStarted: false,
+      kind: "manual",
+      manual: request,
+    };
     if (busy) {
       addLogEntry(agentId, "system", msg("commands.handoff.waiting"));
       return;
@@ -247,11 +263,25 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     return `${formatPrefix({ username: request.username, device: request.device })}${handoffBriefPrompt(request.note)}`;
   }
 
-  // A member's /handoff waits for the current turn: the queue gate runs it
-  // even when no message waits.
+  // A member's /handoff waits for the current turn, and a setting handoff
+  // for its wake: the queue gate runs it even when no message waits.
   function handoffWaiting(managed: ManagedAgent): boolean {
     const phase = managed.autoHandoffPhase;
-    return !!phase?.manual && !phase.briefStarted;
+    return !!phase && phase.kind !== "auto" && !phase.briefStarted;
+  }
+
+  // Stop before a waiting handoff's brief turn started (abort). A /handoff
+  // is canceled; a setting handoff fails, so the agent still gets the pointer
+  // to its previous conversation.
+  function cancelWaitingHandoff(agentId: string, managed: ManagedAgent): void {
+    const phase = managed.autoHandoffPhase;
+    if (!phase || phase.kind === "auto" || phase.briefStarted) return;
+    if (phase.kind === "setting") {
+      failAutoHandoff(agentId, managed, phase, { cause: "stopped" });
+      return;
+    }
+    managed.autoHandoffPhase = null;
+    addLogEntry(agentId, "system", msg("systemEntries.handoff.canceled"));
   }
 
   // In-flight handoff guard. A SECOND concurrent handoff for the same agent
@@ -266,14 +296,17 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // Arms from a committed sample (evaluateAutoHandoff), or from a member's
   // /handoff (requestHandoff, with `manual`). The next message to arrive, or
   // for /handoff the end of the current turn, runs one brief turn in the old
-  // session (runAutoHandoff), then hands off through handoffBody. While the phase is set, every send path queues
-  // and flushQueue starts the brief turn instead of sending, so that message
-  // and the rest of the queue go to the fresh session. Every exit clears the
-  // phase and lets the queue flush.
+  // session (runAutoHandoff), then hands off through handoffBody. A setting
+  // change that starts a new conversation arms in newConversation (with
+  // `setting`, section 8), and its brief turn runs at once in the NEW
+  // conversation, which reads the previous one from the logs. While the phase
+  // is set, every send path queues and flushQueue starts the brief turn
+  // instead of sending, so that message and the rest of the queue go to the
+  // fresh session. Every exit clears the phase and lets the queue flush.
 
   // Called on every committed sample. Pauses a conversation an automatic
   // handoff opened above the trigger (the loop guard), and arms on a sample
-  // from the end of a completed turn.
+  // from the end of a completed turn, unless a back-off wait passes it.
   function evaluateAutoHandoff(
     managed: ManagedAgent,
     turnStatus: "completed" | "interrupted" | "failed" | undefined,
@@ -288,23 +321,36 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     )
       return;
     const trigger = autoHandoffTrigger(snap, autoHandoffTokensOf(managed.info));
-    const above = snap.totalTokens >= trigger.tokens;
-    if (!above || managed.autoHandoffSpent || managed.autoHandoffPhase) return;
+    if (snap.totalTokens < trigger.tokens) {
+      // Below the trigger (a compaction, a new token value): the failures
+      // before it are not in a row with a later crossing.
+      managed.autoHandoffFailures = 0;
+      managed.autoHandoffWait = 0;
+      return;
+    }
+    if (managed.autoHandoffPaused || managed.autoHandoffPhase) return;
     const agentId = managed.info.id;
     if (opened) {
-      managed.autoHandoffSpent = true;
+      managed.autoHandoffPaused = true;
       addLogEntry(agentId, "system", msg("systemEntries.autoHandoff.paused"));
       return;
     }
-    // A member who pressed Stop wants attention, not a reset.
+    // A member who pressed Stop wants attention, not a reset. A brief turn's
+    // own sample comes here without a status too, so it neither arms nor
+    // counts toward a wait.
     if (turnStatus !== "completed") return;
+    if (managed.autoHandoffWait > 0) {
+      managed.autoHandoffWait--;
+      return;
+    }
     armAutoHandoffPhase(managed, snap, trigger);
     // The reply that crossed the trigger stays on screen: the brief turn
     // starts when the next message arrives (flushQueue).
   }
 
   // A settings edit (editAgent) arms from the latest sample of any source:
-  // the member's edit is the intent, so a stopped turn's sample counts too.
+  // the member's edit is the intent, so a stopped turn's sample counts too,
+  // and it ends a back-off wait.
   function armAutoHandoffFromEdit(agentId: string, managed: ManagedAgent) {
     const snap = managed.contextUsage;
     if (
@@ -312,13 +358,15 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       managed.info.autoHandoff === false ||
       !managed.info.capabilities.autoHandoff ||
       managed.autoHandoffPhase ||
-      managed.autoHandoffSpent ||
+      managed.autoHandoffPaused ||
       handoffInProgress.has(agentId)
     )
       return;
     const trigger = autoHandoffTrigger(snap, autoHandoffTokensOf(managed.info));
-    if (snap.totalTokens >= trigger.tokens)
+    if (snap.totalTokens >= trigger.tokens) {
+      managed.autoHandoffWait = 0;
       armAutoHandoffPhase(managed, snap, trigger);
+    }
   }
 
   function armAutoHandoffPhase(
@@ -328,6 +376,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   ) {
     managed.autoHandoffPhase = {
       briefStarted: false,
+      kind: "auto",
       trigger,
       totalTokens: snap.totalTokens,
       percentage: snap.percentage,
@@ -365,12 +414,27 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     managed: ManagedAgent,
     resetsAtMs: number,
   ): void {
-    if (!limitResumeOn(managed.info)) return;
+    if (!limitResumeOn(managed.info, limitResumeEnabled())) return;
     const dueAt = limitResumeDueAt(resetsAtMs, limitResumeClock.now());
     if (dueAt === null) return;
     managed.limitResumeAt = dueAt;
     persistAll();
     scheduleLimitResume(agentId, managed);
+  }
+
+  // The office switch went off: every pending resume is dropped, with one
+  // persist.
+  function dropAllLimitResumes(): void {
+    let dropped = 0;
+    for (const [agentId, managed] of agents) {
+      const timer = limitResumeTimers.get(agentId);
+      if (timer !== undefined) limitResumeClock.clearTimeout(timer);
+      limitResumeTimers.delete(agentId);
+      if (managed.limitResumeAt === null) continue;
+      managed.limitResumeAt = null;
+      dropped++;
+    }
+    if (dropped > 0) persistAll();
   }
 
   function dropLimitResume(agentId: string, managed: ManagedAgent): void {
@@ -389,7 +453,10 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     const dueAt = p.limitResumeAt;
     if (!managed || typeof dueAt !== "number" || !Number.isFinite(dueAt))
       return;
-    if (!managed.sessionManager.sessionId || !limitResumeOn(managed.info))
+    if (
+      !managed.sessionManager.sessionId ||
+      !limitResumeOn(managed.info, limitResumeEnabled())
+    )
       return;
     managed.limitResumeAt = dueAt;
     scheduleLimitResume(p.id, managed, LIMIT_RESUME_BOOT_DELAY_MS);
@@ -398,7 +465,8 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // Why a due resume does not go out, or null when it does. A busy agent is
   // already working, so the resume would stack a second turn.
   function limitResumeSkipReason(managed: ManagedAgent): string | null {
-    if (!limitResumeOn(managed.info)) return "switched off";
+    if (!limitResumeOn(managed.info, limitResumeEnabled()))
+      return "switched off";
     if (!managed.sessionManager.sessionId) return "no conversation";
     const state = managed.info.state;
     if (state === "stopped") return "stopped";
@@ -651,8 +719,14 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     managed: ManagedAgent,
     phase: AutoHandoffPhase,
   ): Promise<void> {
-    if (!phase.manual)
+    if (phase.kind === "auto")
       addLogEntry(agentId, "system", autoHandoffLine(phase, "writing"));
+    else if (phase.kind === "setting")
+      addLogEntry(
+        agentId,
+        "system",
+        msg("systemEntries.settingHandoff.writing"),
+      );
     const capture: NonNullable<ManagedAgent["autoHandoffCapture"]> = {
       chunks: [],
       status: null,
@@ -661,11 +735,12 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     managed.autoHandoffCapture = capture;
     let threw = false;
     let temporary = false;
+    let failedErr: unknown = null;
     try {
       // runAgentTurn calls beginTurn before its first await, so the agent is
       // busy before this function yields.
       await runAgentTurn(
-        phase.manual
+        phase.kind === "manual"
           ? {
               managed,
               sdkText: manualBriefText(phase.manual),
@@ -675,7 +750,10 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
             }
           : {
               managed,
-              sdkText: autoHandoffBriefPrompt(phase),
+              sdkText:
+                phase.kind === "setting"
+                  ? settingHandoffBriefPrompt(phase.setting, agentId)
+                  : autoHandoffBriefPrompt(phase),
               memberIds: [],
               // No member sent it: capped as the agent's other input no
               // human sends, by its manager (usage-caps-design.md 3b).
@@ -684,6 +762,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       );
     } catch (err) {
       threw = true;
+      failedErr = err;
       temporary = temporaryBriefTurnError(err);
       if (agents.has(agentId)) briefTurnFailure(agentId, managed, err);
     } finally {
@@ -702,6 +781,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     ) {
       failAutoHandoff(agentId, managed, phase, {
         temporary: temporary || capture.limitStopped,
+        cause: briefFailureCause(managed, failedErr, capture),
       });
       return;
     }
@@ -711,11 +791,13 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       if (managed.autoHandoffPhase === phase)
         failAutoHandoff(agentId, managed, phase, {
           temporary: TEMPORARY_HANDOFF_ERRORS.has(result.error),
+          cause: result.error === "usage_cap" ? "limit" : "failed",
         });
       return;
     }
-    // A typed /handoff records nothing, as a typed /clear does.
-    if (phase.manual) return;
+    // A typed /handoff records nothing, as a typed /clear does. A setting
+    // handoff records nothing either: the settings change itself is audited.
+    if (phase.kind !== "auto") return;
     recordAudit({
       actor: {
         kind: "auto_handoff",
@@ -746,7 +828,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // The member's two lines, the old chat's ("writing") and the fresh chat's
   // first ("done"). Both name the limit that fired, so they give one reason.
   function autoHandoffLine(
-    phase: AutoHandoffPhase & { manual?: undefined },
+    phase: AutoHandoffPhase & { kind: "auto" },
     which: "writing" | "done",
   ): LogMessage {
     const params = autoHandoffMeasureParams(phase.trigger);
@@ -785,25 +867,87 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     );
   }
 
+  // Why a brief turn wrote no brief, for a setting handoff's line. The turn's
+  // flags are still the brief turn's: no other turn ran since.
+  function briefFailureCause(
+    managed: ManagedAgent,
+    err: unknown,
+    capture: NonNullable<ManagedAgent["autoHandoffCapture"]>,
+  ): BriefFailureCause {
+    // An AuthNeededError is thrown only when the flag is set.
+    if (
+      err instanceof BackendNotConfiguredError ||
+      managed.turnFlags.authNeeded
+    )
+      return "signedOut";
+    if (err instanceof UsageCapError || capture.limitStopped) return "limit";
+    // A swap that left the phase in place is the agent's stop (a settings
+    // change or a reset takes the phase).
+    if (err instanceof SessionSwappedError || capture.status === "interrupted")
+      return "stopped";
+    return "failed";
+  }
+
+  // The setting handoff's failure line, by cause. The engine is the one the
+  // brief turn ran on.
+  function settingFailedLine(
+    managed: ManagedAgent,
+    cause: BriefFailureCause,
+  ): LogMessage {
+    switch (cause) {
+      case "signedOut":
+        return msg("systemEntries.settingHandoff.failedSignedOut", {
+          engine: providerDisplayName(managed.info.agentType),
+        });
+      case "limit":
+        return msg("systemEntries.settingHandoff.failedLimit");
+      case "stopped":
+        return msg("systemEntries.settingHandoff.failedStopped");
+      case "failed":
+        return msg("systemEntries.settingHandoff.failed");
+    }
+  }
+
   // No handoff: the conversation continues and the queue flushes to the old
-  // session. A failed automatic attempt uses the conversation's attempt, so
-  // the fullness notices come back; a failed /handoff leaves it. A temporary
-  // failure leaves the automatic attempt open: the next completed turn above
-  // the trigger arms it again (evaluateAutoHandoff).
+  // session. A failed automatic attempt stays open: the next completed turn
+  // above the trigger arms it again (evaluateAutoHandoff). From
+  // AUTO_HANDOFF_BACKOFF_FAILURES failures in a row on, temporary ones not
+  // counted, each failure waits AUTO_HANDOFF_BACKOFF_TURNS completed turns
+  // first, and the fullness notices come back.
   function failAutoHandoff(
     agentId: string,
     managed: ManagedAgent,
     phase: AutoHandoffPhase,
-    opts: { temporary?: boolean } = {},
+    opts: { temporary?: boolean; cause?: BriefFailureCause } = {},
   ): void {
     managed.autoHandoffPhase = null;
-    if (phase.manual) {
+    if (phase.kind === "manual") {
       addLogEntry(agentId, "system", msg("systemEntries.handoff.failed"));
-    } else if (opts.temporary) {
+    } else if (phase.kind === "setting") {
+      // The conversation the change opened stays. Its next prompt names the
+      // previous conversation, and a second change still reads that one
+      // (settingHandoffSource stays until the pointer goes out).
+      addLogEntry(
+        agentId,
+        "system",
+        settingFailedLine(managed, opts.cause ?? "failed"),
+      );
+      managed.autoHandoffNotice = settingHandoffPointerNotice(phase.setting);
+    } else if (
+      opts.temporary ||
+      ++managed.autoHandoffFailures < AUTO_HANDOFF_BACKOFF_FAILURES
+    ) {
       addLogEntry(agentId, "system", msg("systemEntries.autoHandoff.retry"));
     } else {
-      managed.autoHandoffSpent = true;
-      addLogEntry(agentId, "system", msg("systemEntries.autoHandoff.failed"));
+      managed.autoHandoffWait = AUTO_HANDOFF_BACKOFF_TURNS;
+      addLogEntry(
+        agentId,
+        "system",
+        msg("systemEntries.autoHandoff.backoff", {
+          failures: managed.autoHandoffFailures,
+          turns: AUTO_HANDOFF_BACKOFF_TURNS,
+        }),
+      );
       maybeEmitUiContextNotice(managed);
     }
     // After the phase goes, nothing else may be waiting for it: flush what
@@ -814,11 +958,13 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   return {
     requestHandoff,
     handoffWaiting,
+    cancelWaitingHandoff,
     handoffInProgress,
     evaluateAutoHandoff,
     armAutoHandoffFromEdit,
     armLimitResume,
     dropLimitResume,
+    dropAllLimitResumes,
     restoreLimitResume,
     recordTurnStart,
     scheduleTurnRecordClear,

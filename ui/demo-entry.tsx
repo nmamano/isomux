@@ -1,3 +1,5 @@
+// First: its Escape listener must be added before any other (ui/escape-layer.ts).
+import "./escape-layer.ts";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { startRecordingMode } from "./recording-mode.ts";
@@ -8,11 +10,16 @@ import { App } from "./App.tsx";
 import { setShim } from "./ws.ts";
 import { setApiShim } from "./api.ts";
 import {
+  DEMO_USERNAME,
   demoApi,
   handleCommand,
+  seedDemoHeldLayouts,
   sendInitialState,
+  setDemoFloors,
+  setDemoStill,
   setEmbedMode,
 } from "./demo-server.ts";
+import { held, hold, release } from "./demo-hold.ts";
 
 const isEmbed = new URLSearchParams(window.location.search).has("embed");
 
@@ -21,12 +28,35 @@ if (isEmbed) setEmbedMode();
 
 // Wire the shims before anything connects: the WS shim handles commands still
 // on the bus; the API shim handles commands already migrated to apiFetch.
-setShim(handleCommand, sendInitialState);
-setApiShim(demoApi);
+// scripts/loading-check.sh holds the demo server to show a view while it
+// loads: from boot when it sets __isomuxDemoHoldAtBoot, and later through
+// window.__isomuxDemoHold. The shipped demo never holds. It also sets
+// __isomuxDemoStill, so no demo timer (Stephen's ghost) changes the view
+// between its snapshots, and __isomuxDemoFloors, so the elevator has floors
+// whose names load.
+const demoHold = { hold, release };
+Object.assign(window, { __isomuxDemoHold: demoHold });
+if ((window as { __isomuxDemoHoldAtBoot?: unknown }).__isomuxDemoHoldAtBoot)
+  hold();
+if ((window as { __isomuxDemoStill?: unknown }).__isomuxDemoStill)
+  setDemoStill(true);
+if ((window as { __isomuxDemoFloors?: unknown }).__isomuxDemoFloors)
+  setDemoFloors(true);
+
+const heldCommand = held(handleCommand);
+const heldInitialState = held(sendInitialState);
+setShim(
+  (cmd) => void heldCommand(cmd),
+  () => void heldInitialState(),
+);
+setApiShim(held(demoApi));
 
 // Hardcode username so the modal is skipped.
 // Safe: demo runs at isomux.com/demo, real app is self-hosted (different origin).
-localStorage.setItem("isomux-username", "Ricky");
+localStorage.setItem("isomux-username", DEMO_USERNAME);
+// The demo's data resets at each load, so it knows the layout each held card
+// will get: a first visit holds that, not a real office's first-visit guess.
+seedDemoHeldLayouts();
 
 const isMobile =
   /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||

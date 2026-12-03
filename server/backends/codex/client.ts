@@ -29,18 +29,20 @@
 // isolation, simpler auth/request-id scoping). The transport layer is
 // designed to support sharing later without breaking the contract.
 
+import type { OfficeAuth, OfficeCodexTokens } from "../../office-login-sync.ts";
 import { resolve } from "path";
 import { errMessage } from "../../../shared/errors.ts";
-import { getAgentHost, type AgentChild } from "../../agent-host.ts";
+import type { AgentChild } from "../../agent-host.ts";
+import { runAtServerStop, serverStopping } from "../../server-stop.ts";
+import { hostForEnv } from "../../member-hosts.ts";
 import {
   codexEnvApiKeyWins,
   ISOMUX_CODEX_HOME,
-  resolveCodexLauncherPath,
   withIsomuxCodexHome,
 } from "./native-bin.ts";
 import {
   ensureCodexSafetyHook,
-  type CodexSafetyPreflightResult,
+  type CodexSafetyHookIdentity,
 } from "./safety-hook-install.ts";
 
 // Surfaced verbatim into chat by sendMessage's BackendNotConfiguredError
@@ -54,6 +56,48 @@ const CODEX_LAUNCH_FAILED_MESSAGE = `Isomux's bundled Codex CLI failed to launch
 // enough that a hung (mid-turn) process is reclaimed promptly.
 export const CODEX_KILL_GRACE_MS = 2000;
 
+// How often the end of a group is checked during its grace.
+const GROUP_POLL_MS = 25;
+// After the SIGKILL, how long the end of a group is waited for at most.
+const AFTER_KILL_WAIT_MS = 500;
+
+// Every client whose App Server process group may still hold a live process:
+// in from its spawn, out once the group is empty or has had its SIGKILL. The
+// office's stop ends them all (task 36e2ae21): each group is its own (the
+// agent host starts it detached), so a stop that is not a systemd unit's
+// cgroup kill (Ctrl-C, another supervisor, a scratch office in an agent
+// shell) signals none of them, and a native codex outlives the office.
+const liveClients = new Set<JsonRpcLiteClient>();
+
+/**
+ * Ends every App Server process group this office started that can still
+ * hold a live process: the office's stop hook (task 36e2ae21). Resolves once
+ * each group is empty or has had its SIGKILL. Never throws.
+ */
+export async function stopAllCodexClients(): Promise<void> {
+  await Promise.all(
+    [...liveClients].map((client) => client.endGroup().catch(() => {})),
+  );
+}
+
+/** How many clients still have a process group that may hold a live process. */
+export function liveCodexClientCount(): number {
+  return liveClients.size;
+}
+
+runAtServerStop(stopAllCodexClients);
+
+// False only when the group is known to be empty. A runner's pid belongs to
+// another OS user (kill reports EPERM), so there it is never known.
+function localGroupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 // Two App Servers that start at the same time on a fresh CODEX_HOME race to
 // create its state database, and one exits 1 before it answers initialize
 // (Codex 0.164-0.167; task 6e4e2012). So one launch opens a cold home and the
@@ -64,8 +108,7 @@ export const CODEX_KILL_GRACE_MS = 2000;
 const DEFAULT_LAUNCH_GATE_WAIT_MS = 10_000;
 let launchGateWaitMs = DEFAULT_LAUNCH_GATE_WAIT_MS;
 type LaunchGate =
-  | { kind: "opening"; settled: Promise<void> }
-  | { kind: "ready" };
+  { kind: "opening"; settled: Promise<void> } | { kind: "ready" };
 const launchGates = new Map<string, LaunchGate>();
 
 // Tests shorten the wait; null restores the default.
@@ -128,7 +171,18 @@ export interface JsonRpcLiteClientOptions {
   // read or write the stored sign-in (the sign-in card, the office plan
   // probe) pass false.
   envApiKeyLogin?: boolean;
+  // The home is a member office folder (server/office-login-sync.ts): the
+  // app-server keeps its sign-in in memory, initialize() logs it in with
+  // the office's access token, and a 401's refresh request is answered from
+  // here. When the office has no ChatGPT sign-in, the env OPENAI_API_KEY
+  // logs in instead, if there is one; else Codex runs signed out.
+  officeAuth?: OfficeAuth;
 }
+
+// The code of OfficeAuth.refresh's refusal when the office signed in to
+// another ChatGPT account: the app-server that holds the old one ends, and
+// the next turn starts a new one on the new account.
+export const OFFICE_ACCOUNT_CHANGED = "office_account_changed";
 
 export type NotificationHandler = (notification: JsonRpcNotification) => void;
 
@@ -159,6 +213,10 @@ export class JsonRpcLiteClient {
   // Guards the OS-process kill in close(), tracked separately from `closed`
   // (which the error/exit handlers set while the process may still be alive).
   private killed = false;
+  // The end of this client's process group, once begun (endGroup).
+  private groupEnd: Promise<void> | null = null;
+  // Set by start(): the App Server runs under a runner, as another OS user.
+  private onRunner = false;
   private exitInfo: {
     code: number | null;
     signal: NodeJS.Signals | null;
@@ -173,6 +231,8 @@ export class JsonRpcLiteClient {
   private wakeLaunchWaiter: (() => void) | null = null;
   // The key initialize() signs in with; set by start().
   private envApiKey: string | null = null;
+  // The office access token this app-server holds (officeAuth).
+  private officeAccess: string | null = null;
 
   private notificationHandlers = new Set<NotificationHandler>();
   private serverRequestHandlers: ServerRequestHandler[] = [];
@@ -188,7 +248,7 @@ export class JsonRpcLiteClient {
   // sessions only; server/process-isolation.ts).
   async start(
     opts: { isolate?: boolean } = {},
-  ): Promise<CodexSafetyPreflightResult> {
+  ): Promise<CodexSafetyHookIdentity | null> {
     if (this.child || this.starting) {
       throw new Error("JsonRpcLiteClient.start() called twice");
     }
@@ -196,37 +256,49 @@ export class JsonRpcLiteClient {
       throw new Error("JsonRpcLiteClient is closed");
     }
     this.starting = true;
-    const host = getAgentHost();
+    // An isolated member's env names its member: the App Server starts on
+    // that member's host.
+    const host = hostForEnv(this.opts.env);
     const effectiveEnv = withIsomuxCodexHome(this.opts.env);
     // In split mode the office codex-home is in agent space; the agent user
     // creates it (withIsomuxCodexHome does it in process otherwise).
     if (host.kind === "runner" && effectiveEnv.CODEX_HOME === ISOMUX_CODEX_HOME)
       await host.fs.mkdir(ISOMUX_CODEX_HOME, 0o700).catch(() => {});
-    let safety: CodexSafetyPreflightResult = {
-      warning: null,
-      hookIdentity: null,
-    };
+    // An isolated member's Codex home (in their agent space): their runner
+    // makes it, as the member.
+    else if (host.member !== undefined && effectiveEnv.CODEX_HOME)
+      await host.fs.mkdir(effectiveEnv.CODEX_HOME, 0o700).catch(() => {});
+    // Null only for a test probe that skips the preflight.
+    let hookIdentity: CodexSafetyHookIdentity | null = null;
     if (!this.opts.skipSafetyPreflightForTestProbe) {
-      safety = await ensureCodexSafetyHook(effectiveEnv.CODEX_HOME!);
-    }
-    if (safety.refusal) {
-      this.starting = false;
-      throw new Error(safety.refusal);
+      const safety = await ensureCodexSafetyHook(
+        effectiveEnv.CODEX_HOME!,
+        host,
+      );
+      if (safety.refusal !== undefined) {
+        this.starting = false;
+        throw new Error(safety.refusal);
+      }
+      hookIdentity = safety.hookIdentity;
     }
     // Analytics starts with the App Server, before thread config overrides.
     // A launch override also covers per-user CODEX_HOME without file writes.
     const baseArgs = this.opts.args ?? ["app-server", "--listen", "stdio://"];
+    const officeAuth =
+      this.opts.officeAuth !== undefined && baseArgs[0] === "app-server";
     this.envApiKey =
       this.opts.envApiKeyLogin !== false &&
       baseArgs[0] === "app-server" &&
-      (await codexEnvApiKeyWins(effectiveEnv))
+      (officeAuth
+        ? !!effectiveEnv.OPENAI_API_KEY
+        : await codexEnvApiKeyWins(effectiveEnv))
         ? effectiveEnv.OPENAI_API_KEY!
         : null;
     const codexArgs = [
       ...baseArgs,
       "-c",
       "analytics.enabled=false",
-      ...(this.envApiKey
+      ...(this.envApiKey || officeAuth
         ? ["-c", 'cli_auth_credentials_store="ephemeral"']
         : []),
     ];
@@ -236,12 +308,12 @@ export class JsonRpcLiteClient {
       bin = this.opts.codexBin;
       spawnArgs = codexArgs;
     } else {
-      // Default: bundled launcher under process.execPath (Bun runs the JS
+      // Default: bundled launcher under the host's Bun (Bun runs the JS
       // launcher fine - we don't depend on `node` being on PATH). Resolution
       // throws here are translated to a chat-actionable hint via the catch
       // in CodexSession.bootstrap.
-      const launcher = resolveCodexLauncherPath();
-      bin = process.execPath;
+      const launcher = host.codexLauncher();
+      bin = host.bunPath();
       spawnArgs = [launcher, ...codexArgs];
     }
     // Apply the isomux CODEX_HOME default here (not at every adapter
@@ -255,9 +327,11 @@ export class JsonRpcLiteClient {
       this.launchHome = resolve(effectiveEnv.CODEX_HOME);
       await this.passLaunchGate(this.launchHome);
     }
-    // A close() during the awaits above found no child to kill: spawning
-    // now would leave an App Server that nothing stops.
-    if (this.killed) {
+    // A close() during the awaits above found no child to kill, and the
+    // office's stop hook (stopAllCodexClients) may have run already: spawning
+    // now would leave an App Server that nothing stops. Checked in the same
+    // tick as the spawn, so no stop can come between.
+    if (this.killed || serverStopping()) {
       this.starting = false;
       this.releaseLaunchGate?.();
       throw new Error("JsonRpcLiteClient is closed");
@@ -269,15 +343,17 @@ export class JsonRpcLiteClient {
       // grandchild too - the launcher does not forward signals, so without
       // this a SIGTERM/SIGKILL to the launcher alone leaks the native child.
       // The native does not setsid away, so it stays in this group. Safe
-      // because the group is the launcher's own, never isomux's. Note: the
-      // group is a POSIX process group, not a cgroup, so a systemd service
-      // restart still reaps the subtree via the cgroup.
+      // because the group is the launcher's own, never isomux's. Because the
+      // group is not the office's, nothing ends it when the office stops but
+      // the stop hook above (stopAllCodexClients).
       child = this.child = host.spawnChild([bin, ...spawnArgs], {
         cwd: this.opts.cwd,
         env: effectiveEnv,
         stderr: "pipe",
         ...(opts.isolate ? { isolate: true } : {}),
       });
+      this.onRunner = host.kind === "runner";
+      liveClients.add(this);
     } catch (err) {
       this.releaseLaunchGate?.();
       throw err;
@@ -320,6 +396,12 @@ export class JsonRpcLiteClient {
         `codex subprocess exited${code != null ? ` with code ${code}` : ""}${signal ? ` (signal ${signal})` : ""}`,
       );
       this.failAllPending(this.closedReason);
+      // A launcher that exits with no close() (a crash, out of memory) can
+      // leave its native codex running in the group: end the group now.
+      if (!this.killed) {
+        this.killed = true;
+        void this.endGroup();
+      }
       for (const h of this.exitHandlers) {
         try {
           h(code, signal);
@@ -338,7 +420,7 @@ export class JsonRpcLiteClient {
         child.once("spawn", resolve);
         child.once("error", () => resolve());
       });
-    return safety;
+    return hookIdentity;
   }
 
   // Send the JSON-RPC `initialize` handshake. Caller is responsible for
@@ -362,6 +444,7 @@ export class JsonRpcLiteClient {
     this.releaseLaunchGate?.();
     this.initialized = true;
     this.notify("initialized", {});
+    if (this.opts.officeAuth && (await this.officeLogin())) return response;
     const apiKey = this.envApiKey;
     if (apiKey) {
       // Codex refuses an API-key login only by its own config (a bad key
@@ -383,6 +466,39 @@ export class JsonRpcLiteClient {
     return response;
   }
 
+  // The office ChatGPT login (officeAuth). False when the office has no
+  // ChatGPT sign-in: an env key logs in instead, or, with none, the
+  // app-server starts signed out and Codex refuses the turn, which the
+  // sign-in path handles as for any member on the office sign-in.
+  private async officeLogin(): Promise<boolean> {
+    let tokens: OfficeCodexTokens;
+    try {
+      tokens = await this.opts.officeAuth!.tokens();
+    } catch {
+      return false;
+    }
+    await this.request("account/login/start", {
+      type: "chatgptAuthTokens",
+      ...tokens,
+    });
+    this.officeAccess = tokens.accessToken;
+    return true;
+  }
+
+  // Codex was refused the office token: the office's newer one.
+  private async officeRefresh(params: unknown): Promise<OfficeCodexTokens> {
+    const previous =
+      params && typeof params === "object"
+        ? (params as { previousAccountId?: unknown }).previousAccountId
+        : undefined;
+    const tokens = await this.opts.officeAuth!.refresh(
+      this.officeAccess ?? "",
+      typeof previous === "string" ? previous : null,
+    );
+    this.officeAccess = tokens.accessToken;
+    return tokens;
+  }
+
   async close(): Promise<void> {
     // Guard the kill on `killed`, NOT `closed`: the error/exit handlers set
     // `closed = true` while the OS process may still be alive (e.g. a spawn
@@ -392,39 +508,7 @@ export class JsonRpcLiteClient {
     // exactly once regardless of teardown races.
     if (!this.killed) {
       this.killed = true;
-      const child = this.child;
-      if (child && !child.killed) {
-        try {
-          child.stdin.end();
-        } catch {}
-        // The launcher leads its own process group, so signalGroup hits the
-        // whole group - launcher AND the native codex grandchild - without
-        // depending on the launcher forwarding signals. SIGTERM first, then
-        // escalate to SIGKILL if the group hasn't exited within the grace
-        // window (the fallback the old comment promised but never implemented).
-        child.signalGroup("SIGTERM");
-        const timer = setTimeout(
-          () => child.signalGroup("SIGKILL"),
-          CODEX_KILL_GRACE_MS,
-        );
-        // The SIGKILL goes out even when the launcher has exited by then: its
-        // exit says nothing about the native, which can still be in (or stuck
-        // in) its own SIGTERM shutdown. The group number stays in use while
-        // any member lives; once the group is empty, a new group taking the
-        // same number within the grace is the residual risk the agent runner
-        // accepts too (agent-runner/runner.ts stopGroup).
-        //
-        // Don't let the escalation timer keep the event loop alive on its own.
-        //
-        // Edge: because it's unref'd, a graceful IN-PROCESS server shutdown that
-        // exits within the grace window would skip the SIGKILL for a child that
-        // also ignores SIGTERM. That's covered in production by systemd's
-        // KillMode=control-group, which cgroup-kills the whole subtree on
-        // service stop/restart regardless of POSIX process group. The unref is
-        // the right tradeoff (don't pin the loop for 2s on every close); the
-        // cgroup is the backstop for the in-process-exit corner.
-        timer.unref?.();
-      }
+      void this.endGroup();
     }
     this.closed = true;
     this.wakeLaunchWaiter?.();
@@ -700,6 +784,25 @@ export class JsonRpcLiteClient {
   }
 
   private async handleServerRequest(request: JsonRpcRequest): Promise<void> {
+    if (
+      this.officeAccess !== null &&
+      request.method === "account/chatgptAuthTokens/refresh"
+    ) {
+      try {
+        this.respond(request.id, await this.officeRefresh(request.params));
+      } catch (err) {
+        this.respondWithError(
+          request.id,
+          JSONRPC_INTERNAL_ERROR,
+          errMessage(err, "the office Codex sign-in did not renew"),
+        );
+        // Never a thread on another account mid-turn: this app-server ends,
+        // and the next turn starts one that logs in to the new account.
+        if ((err as { code?: unknown }).code === OFFICE_ACCOUNT_CHANGED)
+          void this.close().catch(() => {});
+      }
+      return;
+    }
     for (const handler of [...this.serverRequestHandlers]) {
       try {
         const result = await handler(request);
@@ -740,6 +843,52 @@ export class JsonRpcLiteClient {
   }
   pid(): number | undefined {
     return this.child?.pid;
+  }
+
+  /**
+   * End this client's process group: SIGTERM, then SIGKILL when the group
+   * is not empty after CODEX_KILL_GRACE_MS. Runs once; a later call joins it.
+   * Resolves once the group is empty or has had its SIGKILL, and the client
+   * then leaves the registry (stopAllCodexClients). Never rejects.
+   */
+  endGroup(): Promise<void> {
+    this.groupEnd ??= this.runGroupEnd().finally(() =>
+      liveClients.delete(this),
+    );
+    return this.groupEnd;
+  }
+
+  private async runGroupEnd(): Promise<void> {
+    const child = this.child;
+    if (!child) return;
+    // The group is gone only when it is known to be empty: the launcher's
+    // exit says nothing about the native codex, which can still be in (or
+    // stuck in) its own SIGTERM shutdown, writing its state.
+    const groupGone = () =>
+      !this.onRunner &&
+      (child.pid === undefined || !localGroupAlive(child.pid));
+    if (groupGone()) return;
+    try {
+      child.stdin.end();
+    } catch {}
+    // The launcher leads its own process group, so signalGroup hits the
+    // whole group - launcher AND the native codex grandchild - without
+    // depending on the launcher forwarding signals.
+    child.signalGroup("SIGTERM");
+    const deadline = Date.now() + CODEX_KILL_GRACE_MS;
+    while (Date.now() < deadline) {
+      await Bun.sleep(Math.min(GROUP_POLL_MS, deadline - Date.now()));
+      if (groupGone()) return;
+    }
+    // Once the group is empty, a new group taking the same number within the
+    // grace is the residual risk the agent runner accepts too
+    // (agent-runner/runner.ts stopGroup); on a runner, it sends this SIGKILL.
+    child.signalGroup("SIGKILL");
+    // A killed group empties once its launcher is reaped: wait for that, so
+    // a caller that resolves after this finds the group gone.
+    const killDeadline = Date.now() + AFTER_KILL_WAIT_MS;
+    while (!this.onRunner && !groupGone() && Date.now() < killDeadline)
+      await Bun.sleep(GROUP_POLL_MS);
   }
   exitStatus(): { code: number | null; signal: NodeJS.Signals | null } | null {
     return this.exitInfo;

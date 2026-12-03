@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState, useDispatch } from "../store.tsx";
 import { apiFetch, ApiError } from "../api.ts";
 import { sendFailureText } from "../send-failure.ts";
+import { sendFailureNode } from "../send-failure-node.tsx";
+import { Data } from "./Data.tsx";
 import type { CronUpdateReq } from "../../shared/contract-shapes.ts";
 import { CronjobDialog } from "./CronjobDialog.tsx";
 import { CronjobsPromptDialog } from "./CronjobsPromptDialog.tsx";
@@ -38,6 +40,9 @@ import type { MessageKey, Translator } from "../../shared/i18n/translate.ts";
 import type { SupportedLanguageCode } from "../../shared/languages.ts";
 import { secondaryBorder, secondaryFill } from "./dialog-styles.ts";
 import { useCan } from "../hooks/useCan.ts";
+import { PHONE_TOP } from "../safe-area.ts";
+import { isConfirmArmed } from "../hooks/useConfirmStep.ts";
+import { PageCloseButton } from "../page-close.tsx";
 
 // The two ways to start work, then the history of both (Nil, 2026-10-06).
 type Tab = "cronjobs" | "webhooks" | "runs";
@@ -297,6 +302,8 @@ export function CronjobsView({
     function handleKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         if (openRun) {
+          // An armed confirm step in the run view ends on its own Escape.
+          if (isConfirmArmed()) return;
           e.stopPropagation();
           setOpenRun(null);
           return;
@@ -333,8 +340,8 @@ export function CronjobsView({
         color: "var(--text-primary)",
       }}
     >
-      {/* Header. Use minHeight (not height) so the safe-area-inset-top
-          padding extends the bar below the camera notch instead of being
+      {/* Header. Use minHeight (not height) so the phone top padding
+          (PHONE_TOP) extends the bar below the status bar instead of being
           squashed into the 44px box (box-sizing: border-box is global). */}
       <div
         data-automations-header=""
@@ -344,7 +351,7 @@ export function CronjobsView({
           justifyContent: "space-between",
           gap: 8,
           padding: isMobile ? "0 12px" : "0 20px",
-          paddingTop: isMobile ? "env(safe-area-inset-top, 0px)" : undefined,
+          paddingTop: isMobile ? PHONE_TOP : undefined,
           minHeight: 44,
           background: "var(--bg-hud)",
           backdropFilter: "blur(16px)",
@@ -353,20 +360,18 @@ export function CronjobsView({
           zIndex: 500,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <button
-            onClick={onClose}
-            style={{
-              background: "none",
-              border: "none",
-              color: "var(--text-muted)",
-              fontSize: 18,
-              cursor: "pointer",
-              padding: "2px 8px",
-            }}
-          >
-            ←
-          </button>
+        {/* On a phone the room filter wraps to a second line rather than
+            being cut. */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: isMobile ? "wrap" : undefined,
+            gap: 6,
+            paddingBlock: isMobile ? 6 : undefined,
+          }}
+        >
+          <PageCloseButton onClick={onClose} data-page-close="" />
           <div
             style={{
               display: "flex",
@@ -610,7 +615,7 @@ function CronjobsTable({
   // Rejects when the run did not start.
   onRunNow: (c: CronjobListWire) => Promise<void>;
 }) {
-  const { t, language } = useI18n();
+  const { t, rich, language } = useI18n();
   const { agents } = useAppState();
   // Brief visual ack after clicking Run. Cleared after 1.8s so subsequent
   // clicks always re-flash. The persistent in-flight badge (below) is the
@@ -674,7 +679,7 @@ function CronjobsTable({
             color: "var(--red-text)",
           }}
         >
-          {runError}
+          {sendFailureNode(runError)}
         </p>
       )}
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -788,11 +793,19 @@ function CronjobsTable({
                         style={{ fontSize: 10, color: "var(--text-muted)" }}
                         data-cronjob-target={c.target.agentId}
                       >
-                        {t("schedules.messagesAgent", {
-                          agent:
-                            agents.find((a) => a.id === c.target?.agentId)
-                              ?.name ?? c.target.agentId,
-                        })}
+                        {rich(
+                          c.command !== undefined
+                            ? "schedules.runsCommand"
+                            : "schedules.messagesAgent",
+                          {
+                            agent: (
+                              <Data>
+                                {agents.find((a) => a.id === c.target?.agentId)
+                                  ?.name ?? c.target.agentId}
+                              </Data>
+                            ),
+                          },
+                        )}
                       </div>
                     )}
                   </td>
@@ -1150,6 +1163,6 @@ function pagerBtn(disabled: boolean): React.CSSProperties {
     background: secondaryFill,
     color: disabled ? "var(--text-ghost)" : "var(--text-dim)",
     fontSize: 11,
-    cursor: disabled ? "default" : "pointer",
+    cursor: "pointer",
   };
 }

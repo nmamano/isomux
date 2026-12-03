@@ -130,6 +130,62 @@ describe("prefs.update - persistence", () => {
     expect(getUserByName("Morgan")!.inboxDismissed ?? []).toEqual([]);
   });
 
+  // Tool calls in the chat (task e7579473): absent = hidden, the default for
+  // every member, so false removes the field rather than storing false.
+  it("round-trips showToolCalls through a cold restart, and false removes it from the record", async () => {
+    server = await startTestServer();
+    const owner = await server.seedOwner("Morgan");
+    await putPrefs(server, owner.rawSessionId, { language: "es" });
+    expect("showToolCalls" in getUserByName("Morgan")!).toBe(false);
+    expect(
+      await putPrefs(server, owner.rawSessionId, { showToolCalls: true }),
+    ).toBe(204);
+    server = await server.restart();
+    expect(getUserByName("Morgan")!.showToolCalls).toBe(true);
+    expect(
+      await putPrefs(server, owner.rawSessionId, { showToolCalls: false }),
+    ).toBe(204);
+    server = await server.restart();
+    const rec = getUserByName("Morgan")!;
+    expect("showToolCalls" in rec).toBe(false);
+    expect(rec.language).toBe("es");
+  });
+
+  // Messages between agents in the chat (task d5c0f33d): the same shape as
+  // showToolCalls, and each key leaves the other alone.
+  it("round-trips showAgentMessages through a cold restart apart from showToolCalls, and false removes it", async () => {
+    server = await startTestServer();
+    const owner = await server.seedOwner("Morgan");
+    expect(
+      await putPrefs(server, owner.rawSessionId, { showToolCalls: true }),
+    ).toBe(204);
+    expect("showAgentMessages" in getUserByName("Morgan")!).toBe(false);
+    expect(
+      await putPrefs(server, owner.rawSessionId, { showAgentMessages: true }),
+    ).toBe(204);
+    server = await server.restart();
+    let rec = getUserByName("Morgan")!;
+    expect(rec.showAgentMessages).toBe(true);
+    expect(rec.showToolCalls).toBe(true);
+    expect(
+      await putPrefs(server, owner.rawSessionId, { showAgentMessages: false }),
+    ).toBe(204);
+    server = await server.restart();
+    rec = getUserByName("Morgan")!;
+    expect("showAgentMessages" in rec).toBe(false);
+    expect(rec.showToolCalls).toBe(true);
+    // Both in one body.
+    expect(
+      await putPrefs(server, owner.rawSessionId, {
+        showToolCalls: false,
+        showAgentMessages: true,
+      }),
+    ).toBe(204);
+    rec = getUserByName("Morgan")!;
+    expect("showToolCalls" in rec).toBe(false);
+    expect(rec.showAgentMessages).toBe(true);
+  });
+
   it("language: null clears an earlier pick", async () => {
     server = await startTestServer();
     const owner = await server.seedOwner("Morgan");
@@ -197,6 +253,8 @@ describe("prefs.update - value validation", () => {
       { langauge: "es" },
       { language: "es", nope: 1 },
       { turnEndPush: true },
+      // The Inbox seen marks only add, through view.markInboxSeen.
+      { inboxSeen: ["q1"] },
       {},
     ])
       expect({
@@ -236,6 +294,31 @@ describe("prefs.update - value validation", () => {
     expect(rec.voiceOutput ?? "browser").toBe("browser");
     expect(rec.voiceName).toBeUndefined();
   });
+});
+
+// A truthy string must not read as "show": the field is true or absent.
+it("rejects a showToolCalls or showAgentMessages that is not a boolean, and writes nothing", async () => {
+  server = await startTestServer();
+  const owner = await server.seedOwner("Morgan");
+  for (const body of [
+    { showToolCalls: "true" },
+    { showToolCalls: 1 },
+    { showToolCalls: null },
+    { showToolCalls: {} },
+    { language: "es", showToolCalls: "yes" },
+    { showAgentMessages: "true" },
+    { showAgentMessages: 1 },
+    { showAgentMessages: null },
+    { showToolCalls: true, showAgentMessages: "yes" },
+  ])
+    expect({
+      body,
+      status: await putPrefs(server, owner.rawSessionId, body),
+    }).toEqual({ body, status: 422 });
+  const rec = getUserByName("Morgan")!;
+  expect("showToolCalls" in rec).toBe(false);
+  expect("showAgentMessages" in rec).toBe(false);
+  expect(rec.language).toBe(null);
 });
 
 describe("prefs.update - recording mode words", () => {
@@ -372,6 +455,9 @@ describe("prefs.update - live event contract", () => {
       ["recordingWords", [{ word: "Zyxquorp", standIn: "Client" }]],
       // Every device of the member drops a dismissed Inbox item at once.
       ["inboxDismissed", ["agent-1:1700000000000"]],
+      // The member's other devices fold or show tool calls at once.
+      ["showToolCalls", true],
+      ["showAgentMessages", true],
     ] as const) {
       // Ignore earlier events; only events caused by this write count.
       const beforeSelf = bag(memberSock, "user_self_updated").length;

@@ -8,9 +8,11 @@ import { SECRET_PATTERN } from "../shared/secret-shapes.ts";
 // safe because agents never get a value; a value reaches a log only if a
 // host reflects it in a form the scrub misses.
 let exactPatterns: string[] = [];
+let secretValues: readonly string[] = [];
 
 export function setSecretValuesForRedaction(values: readonly string[]): void {
-  exactPatterns = scrubPatterns(values);
+  secretValues = values;
+  exactPatterns = scrubPatterns(secretValues);
 }
 
 /** Copy an entry without changing the producer's payload. Keys are structural;

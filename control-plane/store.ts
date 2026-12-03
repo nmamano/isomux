@@ -37,6 +37,7 @@ import pg from "pg";
 import type { Pool, PoolClient, PoolConfig, QueryResult } from "pg";
 import { INCIDENTS_DDL, INCIDENT_TABLES } from "./incidents-ddl.ts";
 import { ENTERPRISE_DDL, ENTERPRISE_TABLES } from "./enterprise-ddl.ts";
+import { MAIL_RELAY_DDL, MAIL_RELAY_TABLES } from "./mail-relay-ddl.ts";
 import {
   SUBSCRIPTION_PLAN_PRICE_DDL,
   SUBSCRIPTION_REQUIRED_COLUMNS,
@@ -50,6 +51,7 @@ import {
   PAYING_SQL,
   PAYMENT_DELETION_EFFECTIVE_AT,
   PAYMENT_DELETION_HELD,
+  PAYMENT_REMINDER_LEAD_MS,
   paymentScheduleSql,
   PROVIDER_CANCEL_REASON_PARTS,
 } from "./lifecycle.ts";
@@ -72,17 +74,10 @@ export interface Fence {
 }
 
 export type ServiceState =
-  | "provisioning"
-  | "live"
-  | "suspended"
-  | "deprovisioned";
+  "provisioning" | "live" | "suspended" | "deprovisioned";
 
 export type OperationStatus =
-  | "pending"
-  | "running"
-  | "succeeded"
-  | "failed"
-  | "ambiguous";
+  "pending" | "running" | "succeeded" | "failed" | "ambiguous";
 
 /** Statuses that hold the one-active slot for an (instance, kind) pair. */
 export const ACTIVE_STATUSES: OperationStatus[] = [
@@ -102,9 +97,7 @@ export type Severity = "info" | "warning" | "critical";
  * not happened.
  */
 export type ReasonClass =
-  | "inactivity_deadline"
-  | "absolute_deadline"
-  | "operation_condition";
+  "inactivity_deadline" | "absolute_deadline" | "operation_condition";
 
 const SEVERITY_RANK: Record<Severity, number> = {
   info: 1,
@@ -355,6 +348,7 @@ export const PRODUCT_TABLES = [
   "first_paid_checkouts",
   ...INCIDENT_TABLES,
   ...ENTERPRISE_TABLES,
+  ...MAIL_RELAY_TABLES,
 ] as const;
 
 /**
@@ -709,6 +703,7 @@ ${WELCOME_MAILS_DDL}
 ${FIRST_PAID_CHECKOUTS_DDL}
 ${INCIDENTS_DDL}
 ${ENTERPRISE_DDL}
+${MAIL_RELAY_DDL}
 ${SUBSCRIPTION_PLAN_PRICE_DDL}`;
 
 /**
@@ -2261,6 +2256,7 @@ export class Store {
       enabled: "$10",
       effective: "$20",
       heldKey: "$21",
+      reminderLead: "$22",
     });
     const row = await this.sqlGet<{
       tick_due: number;
@@ -2422,6 +2418,7 @@ export class Store {
         PROVIDER_CANCEL_REASON_PARTS.after,
         PAYMENT_DELETION_EFFECTIVE_AT,
         PAYMENT_DELETION_HELD,
+        PAYMENT_REMINDER_LEAD_MS,
       ],
     );
     if (!row) throw new Error("the work schedule query returned no row");

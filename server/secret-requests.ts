@@ -15,6 +15,15 @@
 // to: their own, or any as an office owner. The rule is checked when the
 // request opens and again, live, by askVisibleTo.
 //
+// One exception (task 8956535e): a secret or variable for the agent's
+// manager may name any member who reaches the room, the one who holds the
+// value, while that manager stays. They type it or copy one of their own
+// (copyFrom). This is deliberate for variables too, though a name such as
+// LD_PRELOAD, NODE_OPTIONS, BASH_ENV or PATH then gives that member code in
+// every agent of the manager, in rooms they cannot reach: the agent picks
+// the name, the card names the manager who gets the value, and the settled
+// line names the member who answered. No name is refused.
+//
 // No function here returns, logs or emits a value. The value goes from the
 // save body to the secret store and nowhere else; the ask holds the request
 // only.
@@ -22,6 +31,7 @@
 import {
   knownValueRequest,
   type AskEntry,
+  type PassOnValueRequest,
   type SecretAskRequest,
 } from "../shared/types.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
@@ -33,12 +43,14 @@ import {
 } from "./asks.ts";
 import {
   isAppReservedSecretName,
+  checkSecretExchange,
   checkSecretForm,
   checkSecretHosts,
   checkModelKeyHosts,
   checkSecretName,
   checkSecretValue,
   secretFieldErrorMessage,
+  type ExchangeSpec,
   type SecretFieldError,
 } from "../shared/secret-hosts.ts";
 import { hasCredentialShape } from "./log-redaction.ts";
@@ -93,6 +105,9 @@ export interface SecretRequestDeps {
   // Whether the scope has a variable, or an MCP server, with this name.
   variableExists: (scope: SecretScope, name: string) => boolean;
   mcpServerExists: (scope: SecretScope, name: string) => boolean;
+  // A variable's value in the scope, or null when it has none: the source
+  // of a copyFrom save (task 8956535e). Absent: no variable copy.
+  readVariable?: (scope: SecretScope, name: string) => string | null;
   // Connects a Discord bot for the member (supervisor.connect).
   connectDiscordBot: (
     userId: string,
@@ -120,6 +135,12 @@ export type SecretRequestFailure = {
 export type SecretRequestResult<T> = ({ ok: true } & T) | SecretRequestFailure;
 
 type SecretAsk = AskEntry & { secret: SecretAskRequest };
+// A saved secret with its value: the source of a copyFrom save.
+type SavedSecret = NonNullable<ReturnType<SecretStore["readSecretValues"]>>;
+type PassOnAsk = AskEntry & { secret: PassOnValueRequest };
+
+const isPassOn = (entry: SecretAsk): entry is PassOnAsk =>
+  entry.secret.kind === "pass-on";
 
 function fieldFailure(error: SecretFieldError): SecretRequestFailure {
   const message = secretFieldErrorMessage(error);
@@ -226,6 +247,7 @@ const OPEN_KEYS = {
     "name",
     "hosts",
     "form",
+    "exchange",
     "reason",
     "scope",
     "app",
@@ -249,6 +271,62 @@ const OPEN_KEYS = {
   // (task f242899f).
   "discord-bot": ["kind", "reason", "link", "applicationId"],
 } as const satisfies Record<string, readonly string[]>;
+
+// The open body that asks again for `request` (a manager change, task
+// cf032293): the fields the agent sent, by kind (OPEN_KEYS), without
+// `member` and `scope`, so the new manager answers a personal request.
+// Null for a Discord bot request (only withdrawn) and a kind this release
+// does not know.
+function openBodyOf(request: SecretAskRequest): Record<string, unknown> | null {
+  const common = {
+    name: request.name,
+    reason: request.reason,
+    ...(request.link !== undefined ? { link: request.link } : {}),
+  };
+  switch (request.kind) {
+    case undefined:
+      return {
+        ...common,
+        hosts: request.hosts,
+        form: request.form,
+        ...(request.exchange !== undefined
+          ? { exchange: request.exchange }
+          : {}),
+        ...(request.app ? { app: request.app.name } : {}),
+      };
+    case "variable":
+      return { kind: request.kind, ...common };
+    case "mcp-server":
+      return {
+        kind: request.kind,
+        ...common,
+        ...(request.url !== undefined ? { url: request.url } : {}),
+        ...(request.secret !== undefined ? { secret: request.secret } : {}),
+        ...(request.oauth ? { oauth: true } : {}),
+      };
+    default:
+      return null;
+  }
+}
+
+// What moveToManager did, for the agent's note.
+export interface ManagerMoveRequests {
+  reopened: { name: string; app?: string }[];
+  // Refused by open() (exists, clash, ...): with the refusal code.
+  notReopened: { name: string; app?: string; code: string }[];
+  // A Discord bot request of the old manager was withdrawn.
+  withdrawnBot: boolean;
+  // The secrets the previous manager was asked to pass on (task 65bfe3a8).
+  passOn: { name: string; app: string }[];
+}
+
+// The refusals of a named member, after which a reopened request goes to
+// the new manager instead.
+const MEMBER_CODES = new Set([
+  "unknown_member",
+  "member_no_access",
+  "member_not_allowed",
+]);
 
 // A Discord bot request's fixed name: one open request per member.
 const DISCORD_BOT_NAME = "Discord bot";
@@ -277,7 +355,9 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     if (valueError) return { ok: false, kind: "invalid", error: valueError };
     const updated = deps.store.update(scope, name, fields);
     if (!updated.ok)
-      return updated.kind === "host_added" || updated.kind === "app_added"
+      return updated.kind === "host_added" ||
+        updated.kind === "app_added" ||
+        updated.kind === "exchange_changed"
         ? {
             ok: false,
             kind: "invalid",
@@ -376,6 +456,179 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         `[secret-requests] ask ${entry.id} was saved but could not be closed`,
       );
     }
+    // A saved request needs no pass-on (task 65bfe3a8).
+    closePassOn([entry.secret.requestId]);
+  }
+
+  // The pass-on cards paired with these requests (task 65bfe3a8) close: a
+  // request that was saved or withdrawn. A decline of the request leaves
+  // its card, which is then the app's one way to get the value.
+  function closePassOn(pairRequestIds: readonly string[]): void {
+    if (pairRequestIds.length === 0) return;
+    try {
+      for (const entry of openRequests())
+        if (
+          isPassOn(entry) &&
+          pairRequestIds.includes(entry.secret.pairRequestId)
+        )
+          deps.asks.remove(entry.id, { outcome: "withdrawn" });
+    } catch {
+      console.error("[secret-requests] a pass-on card could not be closed");
+    }
+  }
+
+  // The card closes without a copy: what it would pass on cannot go now.
+  function closeCard(entry: PassOnAsk): void {
+    try {
+      deps.asks.remove(entry.id, { outcome: "withdrawn" });
+    } catch {
+      console.error(`[secret-requests] ask ${entry.id} could not be closed`);
+    }
+  }
+
+  // The previous manager's consent (task 65bfe3a8): one card per secret a
+  // moved app lost, paired with the new manager's request. Only when the
+  // previous manager is still a member and reaches the agent's room.
+  function openPassOn(
+    agentId: string,
+    fromUserId: string,
+    toUserId: string,
+    app: { name: string; createdAt: number },
+    name: string,
+    pairRequestId: string,
+    reason: string,
+  ): boolean {
+    if (deps.memberName(fromUserId) === null) return false;
+    const secret: PassOnValueRequest = {
+      requestId: crypto.randomUUID(),
+      scope: "personal",
+      kind: "pass-on",
+      name,
+      reason,
+      ownerUserId: fromUserId,
+      app: { name: app.name, createdAt: app.createdAt },
+      toUserId,
+      pairRequestId,
+      ...OLDER_LOADER_FIELDS,
+    };
+    const ask = {
+      id: "",
+      agentId,
+      memberUserId: fromUserId,
+      prompt: reason,
+      createdAt: 0,
+      updatedAt: 0,
+      secret,
+    };
+    if (!askVisibleTo(ask, fromUserId, deps.audience)) return false;
+    return deps.asks.create({
+      agentId,
+      memberUserId: fromUserId,
+      prompt: reason,
+      secret,
+    }).ok;
+  }
+
+  const forbidden: SecretRequestFailure = {
+    ok: false,
+    status: 403,
+    code: "forbidden",
+  };
+
+  // The previous manager's Approve of a pass-on card (task 65bfe3a8): a
+  // copy of their value goes into the new manager's secrets, with the app's
+  // grant, in one store write. Their own secret stays as it is. Only they
+  // answer, as a person: an office owner who made themselves the new
+  // manager could otherwise read a member's value. Nothing awaits before
+  // the closes, so the new manager's save cannot slip in between.
+  async function passOn(
+    entry: PassOnAsk,
+    userId: string | null,
+    human: boolean,
+    body: Record<string, unknown>,
+  ): Promise<SecretRequestResult<{ name: string }>> {
+    const request = entry.secret;
+    const fromUserId = request.ownerUserId;
+    if (!human || !userId || !fromUserId || userId !== fromUserId)
+      return forbidden;
+    if (Object.keys(body).length > 0)
+      return invalidRequest("the body takes no fields");
+    const { name, app, toUserId } = request;
+    const live = deps.appFor(app.name);
+    if (!live || live.createdAt !== app.createdAt || live.userId !== toUserId)
+      return {
+        ok: false,
+        status: 409,
+        code: "app_gone",
+        message:
+          "the app was removed, replaced or moved since the request; decline it",
+      };
+    if (deps.memberName(toUserId) === null)
+      return {
+        ok: false,
+        status: 409,
+        code: "member_removed",
+        message: "the new manager was removed",
+      };
+    const to: SecretScope = { kind: "user", userId: toUserId };
+    const source = deps.store
+      .readForProxy({ kind: "user", userId: fromUserId })
+      .find((secret) => secret.name === name);
+    if (!source) {
+      closeCard(entry);
+      return {
+        ok: false,
+        status: 409,
+        code: "secret_gone",
+        message: "the secret was removed since the request",
+      };
+    }
+    // The copy has no hosts, so it takes no token exchange (the store
+    // refuses one without hosts), and then no form that needs one: the
+    // app reads the value itself.
+    const change = deps.store.create(to, {
+      name,
+      value: source.value,
+      hosts: [],
+      form: source.exchange ? { kind: "authorization" } : source.form,
+      apps: [{ name: app.name, createdAt: app.createdAt }],
+    });
+    if (!change.ok) {
+      // Never over a value the new manager has: that one answers the app.
+      if (change.kind === "exists") closeCard(entry);
+      return changeFailure(change);
+    }
+    closeSaved(entry, userId);
+    // The pair, when the new manager has not declined it.
+    try {
+      const pair = openRequests().find(
+        (e) => e.secret.requestId === request.pairRequestId,
+      );
+      if (pair)
+        deps.asks.remove(pair.id, { outcome: "saved", byUserId: userId });
+    } catch {
+      console.error(
+        `[secret-requests] the request paired with ask ${entry.id} could not be closed`,
+      );
+    }
+    try {
+      await deps.onChanged?.();
+    } catch {
+      console.error("[secret-requests] the proxy did not take a change");
+    }
+    deps.settled(
+      entry.agentId,
+      request.requestId,
+      "saved",
+      msg("systemEntries.secretRequest.passedOn", {
+        previous: deps.memberName(fromUserId) ?? fromUserId,
+        name,
+        member: deps.memberName(toUserId) ?? toUserId,
+        app: app.name,
+      }),
+      userId,
+    );
+    return { ok: true, name };
   }
 
   // A Discord bot request's save: the token goes to the connect only. The
@@ -436,6 +689,61 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     code: "request_busy",
     message: "a save of this request is running; wait for its answer",
   };
+
+  // The source of a copyFrom save (task 8956535e): the caller's own saved
+  // secret or variable, for a request for the manager's. Only a person
+  // copies, never the owner (nothing to copy), and the body names the
+  // source alone: the copy keeps the source's hosts, form and exchange, so
+  // the agent's proposed hosts never get the member's value.
+  function copySource(
+    request: SecretAskRequest,
+    scope: SecretScope,
+    userId: string | null,
+    human: boolean,
+    body: Record<string, unknown>,
+  ): SecretRequestResult<{
+    value: string;
+    secret?: SavedSecret;
+  }> {
+    const name = body.copyFrom;
+    if (typeof name !== "string" || name === "")
+      return invalidRequest(
+        "copyFrom must be the name of one of your saved secrets or variables",
+      );
+    if (
+      (request.kind !== undefined && request.kind !== "variable") ||
+      scope.kind !== "user"
+    )
+      return invalidRequest(
+        "only a request for a member's secret or variable takes copyFrom",
+      );
+    if (!Object.keys(body).every((k) => k === "copyFrom"))
+      return invalidRequest(
+        "with copyFrom the body takes no other field: the copy keeps its own hosts, form and exchange",
+      );
+    if (!human || !userId || userId === scope.userId) return forbidden;
+    const own: SecretScope = { kind: "user", userId };
+    if (request.kind === "variable") {
+      const value = deps.readVariable?.(own, name) ?? null;
+      return value === null
+        ? {
+            ok: false,
+            status: 422,
+            code: "variable_not_found",
+            message: "you have no variable with this name",
+          }
+        : { ok: true, value };
+    }
+    const secret = deps.store.readSecretValues(own, name);
+    return secret
+      ? { ok: true, value: secret.value, secret }
+      : {
+          ok: false,
+          status: 422,
+          code: "secret_not_found",
+          message: "you have no saved secret with this name",
+        };
+  }
 
   // A variable request's save: the value alone, never over a variable set
   // since the open. No answer or log holds the value.
@@ -616,9 +924,17 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         };
       answerId = managerId;
     }
+    // Any member in the room answers a secret or a variable for the
+    // manager (task 8956535e): they hold the value, which goes to the
+    // manager's secrets or variables.
+    const forManager =
+      scopeName === "personal" &&
+      (kind === "secret" || kind === "variable") &&
+      ownerId === managerId;
     if (
       answerId !== undefined &&
       answerId !== ownerId &&
+      !forManager &&
       !deps.audience.isOfficeOwner(answerId)
     )
       return {
@@ -628,7 +944,7 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         message:
           scopeName === "office"
             ? `only an office owner can save an office ${KIND_NOUN[kind]}`
-            : `only the member whose ${KIND_NOUN[kind]}s get the value, or an office owner, can save it`,
+            : `only the member whose ${KIND_NOUN[kind]}s get the value, or an office owner, can save it; any member answers a secret or variable for this agent's manager`,
       };
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (!reason || reason.length > SECRET_REQUEST_REASON_MAX)
@@ -679,7 +995,16 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       if (!hosts.ok) return fieldFailure(hosts.error);
       const modelKey = checkModelKeyHosts(name, hosts.hosts);
       if (modelKey) return fieldFailure(modelKey);
-      const form = checkSecretForm(body.form ?? { kind: "authorization" });
+      // A proposed token exchange, checked as the store checks it.
+      let exchange: ExchangeSpec | undefined;
+      if (body.exchange !== undefined) {
+        const checked = checkSecretExchange(body.exchange, hosts.hosts);
+        if (!checked.ok) return fieldFailure(checked.error);
+        exchange = checked.exchange;
+      }
+      const form = checkSecretForm(body.form ?? { kind: "authorization" }, {
+        exchange: exchange !== undefined,
+      });
       if (!form.ok) return fieldFailure(form.error);
       // A restored member's secret without a value (task 321e7b8e) is the
       // one name a request may fill.
@@ -696,6 +1021,7 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         name,
         hosts: hosts.hosts,
         form: form.form,
+        ...(exchange ? { exchange } : {}),
         ...(app ? { app: { name: app.name, createdAt: app.createdAt } } : {}),
       };
     } else if (kind === "variable") {
@@ -811,6 +1137,153 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     open: (agentId: string, body: unknown) =>
       guarded(() => open(agentId, body)),
 
+    // The agent's manager changed from `fromUserId` (task cf032293): its
+    // open personal requests that the old manager owns are withdrawn and
+    // opened again for the new one, and each secret a moved app lost is
+    // asked for again. A Discord bot request is only withdrawn.
+    moveToManager(
+      agentId: string,
+      fromUserId: string,
+      input: {
+        moved: { name: string; createdAt: number }[];
+        released: { app: string; names: string[] }[];
+        reasonFor: (app: string, name: string) => string;
+        // The reason of a pass-on card (task 65bfe3a8), in the previous
+        // manager's language. Absent: no card.
+        passOnReasonFor?: (app: string, name: string) => string;
+      },
+    ): ManagerMoveRequests {
+      const result: ManagerMoveRequests = {
+        reopened: [],
+        notReopened: [],
+        withdrawnBot: false,
+        passOn: [],
+      };
+      const movedApp = (app: { name: string; createdAt: number }) =>
+        input.moved.some(
+          (m) => m.name === app.name && m.createdAt === app.createdAt,
+        );
+      // What to ask again: each withdrawn request, then each lost secret
+      // no withdrawn request names.
+      // `member`: the member the agent named, who holds the value (task
+      // 8956535e); the new manager answers when they can no longer.
+      const again: {
+        name: string;
+        app?: string;
+        body: Record<string, unknown>;
+        member?: string;
+      }[] = [];
+      // The requests this move withdrew: their pass-on cards close.
+      const withdrawn: string[] = [];
+      try {
+        for (const entry of openRequests()) {
+          const request = entry.secret;
+          if (
+            entry.agentId !== agentId ||
+            // A pass-on card is the previous manager's consent of an
+            // earlier move: it closes with its pair (task 65bfe3a8).
+            request.kind === "pass-on" ||
+            request.scope !== "personal" ||
+            (request.ownerUserId ?? entry.memberUserId) !== fromUserId ||
+            !knownValueRequest(request)
+          )
+            continue;
+          // An app request only for an app that moved: a kept app, or one a
+          // third member owns, still reads the old owner's secrets.
+          if (
+            request.kind === undefined &&
+            request.app &&
+            !movedApp(request.app)
+          )
+            continue;
+          // An open connect of a Discord bot runs for the old manager.
+          if (connecting.has(request.requestId)) continue;
+          deps.asks.remove(entry.id, { outcome: "withdrawn" });
+          withdrawn.push(request.requestId);
+          const body = openBodyOf(request);
+          if (body === null) {
+            result.withdrawnBot = true;
+            continue;
+          }
+          const named =
+            entry.memberUserId !== undefined &&
+            entry.memberUserId !== fromUserId
+              ? deps.memberName(entry.memberUserId)
+              : null;
+          again.push({
+            name: request.name,
+            ...(request.kind === undefined && request.app
+              ? { app: request.app.name }
+              : {}),
+            body,
+            ...(named !== null ? { member: named } : {}),
+          });
+        }
+      } catch (err) {
+        if (!(err instanceof AsksUnavailableError)) throw err;
+        console.error(
+          "[secret-requests] the requests of a manager change could not be read",
+        );
+      }
+      for (const { app, names } of input.released)
+        for (const name of names)
+          if (!again.some((a) => a.app === app && a.name === name))
+            again.push({
+              name,
+              app,
+              body: { name, app, reason: input.reasonFor(app, name) },
+            });
+      closePassOn(withdrawn);
+      // The new manager, set before this call.
+      const toUserId = deps.agentUserId(agentId);
+      for (const { body, member, ...item } of again) {
+        let outcome =
+          member === undefined
+            ? guarded(() => open(agentId, body))
+            : guarded(() => open(agentId, { ...body, member }));
+        if (
+          !outcome.ok &&
+          member !== undefined &&
+          MEMBER_CODES.has(outcome.code)
+        )
+          outcome = guarded(() => open(agentId, body));
+        if (!outcome.ok) {
+          result.notReopened.push({ ...item, code: outcome.code });
+          continue;
+        }
+        result.reopened.push(item);
+        // A secret a moved app lost: the previous manager may pass theirs
+        // on (task 65bfe3a8). Not when the new manager's request did not
+        // open (they hold the name, a clash, ...): the card pairs with it.
+        const app = input.moved.find((m) => m.name === item.app);
+        if (
+          !app ||
+          !toUserId ||
+          !input.passOnReasonFor ||
+          !input.released.some(
+            (r) => r.app === app.name && r.names.includes(item.name),
+          )
+        )
+          continue;
+        let opened = false;
+        try {
+          opened = openPassOn(
+            agentId,
+            fromUserId,
+            toUserId,
+            app,
+            item.name,
+            outcome.requestId,
+            input.passOnReasonFor(app.name, item.name),
+          );
+        } catch (err) {
+          if (!(err instanceof AsksUnavailableError)) throw err;
+        }
+        if (opened) result.passOn.push({ name: item.name, app: app.name });
+      }
+      return result;
+    },
+
     // The member's save: the value, and the hosts and form as the member
     // edited them.
     async save(
@@ -821,6 +1294,9 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       // The caller's audience (askAudienceFor), when it differs from the
       // member's.
       audience?: AskAudienceDeps,
+      // Whether a person calls (a browser session or their API token), not
+      // an agent: only a person passes a secret on (task 65bfe3a8).
+      human = false,
     ): Promise<SecretRequestResult<{ name: string }>> {
       // From the check to the ask's removal nothing awaits, so a decline,
       // a second save or the agent's withdraw cannot slip in between. The
@@ -851,6 +1327,18 @@ export function createSecretRequests(deps: SecretRequestDeps) {
           code: "request_unsupported",
           message: "this server cannot save this request; decline it",
         };
+      // A copy of the caller's own saved value (task 8956535e): saved as a
+      // typed value, with the source's hosts, form and exchange.
+      let answer = body;
+      let copied: SavedSecret | undefined;
+      if (body.copyFrom !== undefined) {
+        const source = copySource(request, scope, userId, human, body);
+        if (!source.ok) return source;
+        answer = { value: source.value };
+        copied = source.secret;
+      }
+      if (request.kind === "pass-on")
+        return passOn({ ...entry, secret: request }, userId, human, body);
       if (request.kind === "discord-bot")
         return scope.kind === "user"
           ? connectBot(entry, userId as string, scope.userId, body)
@@ -858,7 +1346,7 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       if (request.kind !== undefined) {
         const written =
           request.kind === "variable"
-            ? writeVariable(scope, request.name, body)
+            ? writeVariable(scope, request.name, answer)
             : writeMcpServer(scope, request.name, body);
         if (!written.ok) return written;
         closeSaved(entry, userId as string);
@@ -872,9 +1360,14 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         return { ok: true, name: request.name };
       }
       if (
-        !Object.keys(body).every((k) => ["value", "hosts", "form"].includes(k))
+        !copied &&
+        !Object.keys(body).every((k) =>
+          ["value", "hosts", "form", "exchange"].includes(k),
+        )
       )
-        return invalidRequest("the body takes only value, hosts, form");
+        return invalidRequest(
+          "the body takes only value, hosts, form, exchange",
+        );
       const { name, app } = request;
       if (
         app &&
@@ -900,9 +1393,28 @@ export function createSecretRequests(deps: SecretRequestDeps) {
               "the app was removed or replaced since the request; decline it",
           };
       }
+      // The exchange as the member left it in the form: null removes the
+      // proposed one. A copy takes the source's; an app's copy none, as a
+      // pass-on (the app reads the value itself).
+      const exchange = copied
+        ? app
+          ? undefined
+          : copied.exchange
+        : body.exchange === undefined
+          ? request.exchange
+          : body.exchange;
       const fields = {
-        hosts: app ? [] : (body.hosts ?? entry.secret.hosts),
-        form: body.form ?? entry.secret.form,
+        hosts: app
+          ? []
+          : copied
+            ? copied.hosts
+            : (body.hosts ?? entry.secret.hosts),
+        form: copied
+          ? app && copied.exchange
+            ? { kind: "authorization" }
+            : copied.form
+          : (body.form ?? entry.secret.form),
+        ...(exchange ? { exchange } : {}),
         ...(app
           ? { apps: [{ name: app.name, createdAt: app.createdAt }] }
           : {}),
@@ -911,8 +1423,11 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         .list(scope)
         .some((secret) => secret.name === name && secret.needsValue);
       const change = needsValue
-        ? fillValue(scope, name, body.value, fields)
-        : deps.store.create(scope, { name, value: body.value, ...fields });
+        ? fillValue(scope, name, answer.value, {
+            ...fields,
+            exchange: exchange ?? null,
+          })
+        : deps.store.create(scope, { name, value: answer.value, ...fields });
       if (!change.ok) return changeFailure(change);
       closeSaved(entry, userId as string);
       try {
@@ -935,6 +1450,12 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       return { ok: true, name };
     },
 
+    // The agent withdrew one of its asks (its DELETE): a secret request's
+    // pass-on cards close with it (task 65bfe3a8).
+    withdrawn(entry: AskEntry): void {
+      if (entry.secret) closePassOn([entry.secret.requestId]);
+    },
+
     decline(
       userId: string | null,
       agentId: string,
@@ -945,20 +1466,33 @@ export function createSecretRequests(deps: SecretRequestDeps) {
         const found = answerable(userId, agentId, requestId, audience);
         if (!found.ok) return found;
         if (connecting.has(requestId)) return busy;
-        const { name } = found.entry.secret;
+        const { entry } = found;
+        const { name } = entry.secret;
         try {
-          deps.asks.remove(found.entry.id, {
+          deps.asks.remove(entry.id, {
             outcome: "declined",
             byUserId: userId as string,
           });
         } catch {
           return requestFailed;
         }
+        // A pass-on card's decline leaves its pair open (task 65bfe3a8);
+        // the new manager's decline leaves the card.
         deps.settled(
           agentId,
           requestId,
           "declined",
-          msg("systemEntries.secretRequest.declined", { name }),
+          isPassOn(entry)
+            ? msg("systemEntries.secretRequest.passOnDeclined", {
+                previous:
+                  deps.memberName(
+                    entry.secret.ownerUserId ?? (userId as string),
+                  ) ??
+                  entry.secret.ownerUserId ??
+                  (userId as string),
+                name,
+              })
+            : msg("systemEntries.secretRequest.declined", { name }),
           userId as string,
         );
         return { ok: true, name };

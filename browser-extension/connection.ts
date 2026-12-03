@@ -1,4 +1,4 @@
-import { language, t } from "./i18n";
+import { language, setRich, t } from "./i18n";
 import type { ExtensionPlainKey } from "./i18n";
 import {
   fields,
@@ -108,6 +108,16 @@ let busy = false,
 // The office the popup shows (task 811ed3de). Unset until the first answer,
 // which names the office that holds this tab, else the last one picked.
 let picked: string | undefined;
+// Whether Unpair is armed, and for which office.
+const unpair = element("unpair") as HTMLButtonElement;
+let armed = false;
+let armedFor: string | undefined;
+function disarm() {
+  if (!armed) return;
+  armed = false;
+  delete unpair.dataset.confirmArmed;
+  unpair.textContent = t("browser.unpair");
+}
 // The picker's Add an office: the pair form shows, empty.
 let adding = false;
 const ADD_OFFICE = "add";
@@ -212,7 +222,9 @@ function render(next: typeof state) {
     "offline",
   ].includes(state.state);
   element("reconnect").hidden = !["disabled", "offline"].includes(state.state);
-  element("unpair").hidden = state.state !== "connected";
+  unpair.hidden = state.state !== "connected";
+  // An armed Unpair ends when it hides or the popup shows another office.
+  if (unpair.hidden || armedFor !== picked) disarm();
   element("offline-help").hidden =
     state.state === "connected" || state.state === "unpaired";
   // Chrome updates a store install by itself: no download and no Reload.
@@ -249,16 +261,23 @@ function render(next: typeof state) {
       !!holder ||
       state.state !== "connected" ||
       !state.currentTab?.eligible;
-  element("tab-state").textContent = holder
-    ? t("browser.otherOffice", { office: host(holder) })
-    : current
+  const tabState = element("tab-state");
+  if (holder)
+    setRich(tabState, "browser.otherOffice", { office: host(holder) });
+  else if (
+    current?.scope.kind === "opened" &&
+    current.agent &&
+    current.phase !== "offering" &&
+    current.phase !== "revoking"
+  )
+    setRich(tabState, "browser.assigned", { name: current.agent.name });
+  else
+    tabState.textContent = current
       ? current.phase === "offering"
         ? t("browser.offering")
         : current.phase === "revoking"
           ? t("browser.revoking")
-          : current.scope.kind === "opened" && current.agent
-            ? t("browser.assigned", { name: current.agent.name })
-            : t("browser.tabShared")
+          : t("browser.tabShared")
       : state.state === "connected" && !state.currentTab?.eligible
         ? t("browser.tabIneligible")
         : "";
@@ -305,6 +324,7 @@ function renderOffices() {
   officePicker.disabled = busy;
 }
 officePicker.addEventListener("change", () => {
+  disarm();
   if (officePicker.value === ADD_OFFICE) {
     adding = true;
     showPair = true;
@@ -439,7 +459,11 @@ let sharePick: { office: string; agentId: string } | undefined =
 let shareRows = "";
 let sharing = false;
 // The last share's ending, shown until the next share.
-let shareNote = "";
+type ShareNote =
+  | { key: "browser.shareSent" | "browser.shareWaits"; name: string }
+  | { key: "browser.shareUnanswered" | "browser.shareFailed" }
+  | null;
+let shareNote: ShareNote = null;
 // An http(s) page; the office checks the rest of the URL.
 const shareUrl = /^https?:\/\//i.test(invocationTab?.url ?? "")
   ? invocationTab?.url
@@ -477,14 +501,18 @@ function renderShare() {
       : "";
   sharePicker.value = picked;
   shareButton.disabled = !picked || sharing || !shareUrl;
-  shareStatus.textContent = shareUrl ? shareNote : t("browser.shareIneligible");
+  if (!shareUrl) shareStatus.textContent = t("browser.shareIneligible");
+  else if (!shareNote) shareStatus.textContent = "";
+  else if ("name" in shareNote)
+    setRich(shareStatus, shareNote.key, { name: shareNote.name });
+  else setRich(shareStatus, shareNote.key);
 }
 sharePicker.addEventListener("change", () => {
   sharePick = { office: state.office, agentId: sharePicker.value };
   void Promise.resolve()
     .then(() => chrome.storage.local.set({ shareAgent: sharePick }))
     .catch(() => {});
-  shareNote = "";
+  shareNote = null;
   render(state);
 });
 // The selected text of the popup's tab, main frame only; "" on a page that
@@ -505,7 +533,7 @@ shareButton.addEventListener("click", () => {
   const agent = state.shareAgents?.find((a) => a.id === sharePicker.value);
   if (sharing || !agent || !shareUrl) return;
   sharing = true;
-  shareNote = "";
+  shareNote = null;
   render(state);
   void (async () => {
     let result: string | undefined;
@@ -528,12 +556,12 @@ shareButton.addEventListener("click", () => {
     sharing = false;
     shareNote =
       result === "sent"
-        ? t("browser.shareSent", { name: agent.name })
+        ? { key: "browser.shareSent", name: agent.name }
         : result === "unanswered"
-          ? t("browser.shareUnanswered")
+          ? { key: "browser.shareUnanswered" }
           : result === "awaits_member_answer"
-            ? t("browser.shareWaits", { name: agent.name })
-            : t("browser.shareFailed");
+            ? { key: "browser.shareWaits", name: agent.name }
+            : { key: "browser.shareFailed" };
     render(state);
   })();
 });
@@ -547,8 +575,31 @@ element("pair-form").addEventListener("submit", (event) => {
   revealCode(false);
   void command("pair", { office: office.value, code: code.value });
 });
-for (const action of ["disconnect", "reconnect", "unpair"])
+for (const action of ["disconnect", "reconnect"])
   element(action).addEventListener("click", () => void command(action));
+// Pairing again needs a new code from the office, so Unpair asks first
+// (AGENTS.md "UI rules"), as useConfirmStep does in the web app: the first
+// click arms it for the office shown, the second sends it. A blur or Escape
+// ends it.
+unpair.addEventListener("click", () => {
+  if (!armed) {
+    armed = true;
+    armedFor = picked;
+    unpair.dataset.confirmArmed = "";
+    unpair.textContent = t("browser.confirmUnpair");
+    unpair.focus();
+    return;
+  }
+  const office = armedFor;
+  disarm();
+  if (office === picked) void command("unpair");
+});
+unpair.addEventListener("blur", disarm);
+unpair.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !armed) return;
+  event.stopPropagation();
+  disarm();
+});
 picker.addEventListener("change", () =>
   sendAccess({ agents: picker.value as BrowserAccess["agents"] }),
 );
