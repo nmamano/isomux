@@ -64,25 +64,22 @@ function node(): string {
   return path!;
 }
 
-// One Node run of `script` with the heap env; core dumps off, so an abort
-// leaves no core file behind.
+// One Node run of `script` with the heap env.
 async function runNode(
   script: string,
   env: Record<string, string>,
-): Promise<{ code: number; stdout: string }> {
-  const child = Bun.spawn(
-    ["bash", "-c", 'ulimit -c 0; exec "$0" -e "$1"', node(), script],
-    {
-      env: { ...process.env, ...env },
-      stdout: "pipe",
-      stderr: "ignore",
-    },
-  );
+): Promise<{ code: number; signal: string | null; stdout: string }> {
+  const child = Bun.spawn([node(), "-e", script], {
+    env: { ...process.env, ...env },
+    stdout: "pipe",
+    stderr: "ignore",
+  });
   const [stdout, code] = await Promise.all([
     new Response(child.stdout).text(),
     child.exited,
   ]);
-  return { code, stdout };
+  const signal = child.signalCode;
+  return { code, signal: signal === null ? null : String(signal), stdout };
 }
 
 describe("readHeapReport", () => {
@@ -386,11 +383,17 @@ describe("the preload in a real Node run", () => {
     expect(got.peakBytes).toBeGreaterThanOrEqual(1_000_000 * 8);
   });
 
-  it("a process that aborts leaves a start line with no end", async () => {
+  it("a process that dies leaves a start line with no end", async () => {
     const dir = scratch();
-    const file = join(dir, "abort.heap");
-    const run = await runNode("process.abort();", heapEnv(file));
-    expect(run.code).not.toBe(0);
+    const file = join(dir, "dies.heap");
+    // Node runs no exit handler on SIGKILL, as on a V8 heap-limit abort.
+    // Not process.abort(): a core_pattern that pipes to a crash helper
+    // (apport, systemd-coredump, WSL) ignores ulimit -c 0 and keeps a core.
+    const run = await runNode(
+      'process.kill(process.pid, "SIGKILL");',
+      heapEnv(file),
+    );
+    expect(run.signal).toBe("SIGKILL");
     expect(readHeapReport(readFileSync(file, "utf8"))).toMatchObject({
       heaps: 0,
       lost: 1,
