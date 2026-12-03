@@ -7,6 +7,7 @@
 export const MESSAGING_APP_NAMES: Readonly<Record<string, string>> = {
   whatsapp: "WhatsApp",
   discord: "Discord",
+  telegram: "Telegram",
 };
 
 export function messagingAppName(app: string): string | undefined {

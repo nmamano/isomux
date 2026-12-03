@@ -1,0 +1,182 @@
+// The poll loop's guarantees, on a fake clock: the offset moves only after a
+// delivery, a tap or a refusal is classified exactly once, and nothing the
+// loop does can lose an update.
+
+import { describe, expect, test } from "bun:test";
+import { TelegramApiError, type TelegramUpdate } from "./api.ts";
+import {
+  createTelegramPollLoop,
+  TELEGRAM_MAX_FAILURES,
+  type TelegramClock,
+} from "./transport.ts";
+
+interface FakeClock extends TelegramClock {
+  advance(ms: number): Promise<void>;
+  pendingTimers(): number;
+}
+
+function fakeClock(): FakeClock {
+  let now = 0;
+  let nextHandle = 1;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  return {
+    now: () => now,
+    setTimeout(run, ms) {
+      const handle = nextHandle++;
+      timers.set(handle, { at: now + ms, run });
+      return handle;
+    },
+    clearTimeout(handle) {
+      timers.delete(handle as number);
+    },
+    pendingTimers: () => timers.size,
+    async advance(ms) {
+      now += ms;
+      for (const [handle, timer] of [...timers]) {
+        if (timer.at <= now) {
+          timers.delete(handle);
+          timer.run();
+        }
+      }
+      // Let every promise the timer started settle.
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    },
+  };
+}
+
+const update = (id: number): TelegramUpdate => ({ update_id: id });
+
+function harness(
+  poll: () => Promise<TelegramUpdate[]>,
+  deliver: (updates: readonly TelegramUpdate[]) => void = () => {},
+) {
+  const clock = fakeClock();
+  const written: number[] = [];
+  const statuses: string[] = [];
+  let offset = 0;
+  const loop = createTelegramPollLoop({
+    clock,
+    poll,
+    deliver,
+    readOffset: () => offset,
+    writeOffset: (next) => {
+      offset = next;
+      written.push(next);
+    },
+    onStatus: (state, reason) => statuses.push(reason ? `${state}:${reason}` : state),
+    onError: () => {},
+  });
+  return { loop, clock, written, statuses };
+}
+
+describe("createTelegramPollLoop", () => {
+  test("writes the offset only after the batch was delivered", async () => {
+    const order: string[] = [];
+    let first = true;
+    const { loop, written, statuses } = (() => {
+      const h = harness(
+        async () => {
+          if (!first) return [];
+          first = false;
+          return [update(4), update(5)];
+        },
+        () => {
+          order.push("deliver");
+        },
+      );
+      return h;
+    })();
+    loop.start();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(order).toEqual(["deliver"]);
+    expect(written).toEqual([5]);
+    expect(statuses.at(-1)).toBe("connected");
+    loop.stop();
+  });
+
+  test("a refused delivery leaves the offset where it was", async () => {
+    const { loop, clock, written } = harness(
+      async () => [update(7)],
+      () => {
+        throw new Error("agent refused");
+      },
+    );
+    loop.start();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(written).toEqual([]);
+    expect(clock.pendingTimers()).toBe(1); // a retry waits
+    loop.stop();
+  });
+
+  test("another poller (409) stops the loop instead of stealing updates", async () => {
+    const { loop, clock, statuses } = harness(async () => {
+      throw new TelegramApiError("conflict", "Conflict");
+    });
+    loop.start();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(statuses).toContain("dead:conflict");
+    expect(clock.pendingTimers()).toBe(0);
+    loop.stop();
+  });
+
+  test("a refused token stops the loop at once", async () => {
+    const { loop, statuses } = harness(async () => {
+      throw new TelegramApiError("unauthorized", "Unauthorized");
+    });
+    loop.start();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(statuses).toContain("dead:token_refused");
+    loop.stop();
+  });
+
+  test("a rate limit waits exactly the retry_after Telegram sent", async () => {
+    let asked = 0;
+    const { loop, clock } = harness(async () => {
+      asked += 1;
+      if (asked === 1)
+        throw new TelegramApiError("rate_limited", "slow down", 7);
+      return [];
+    });
+    loop.start();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    await clock.advance(6_999);
+    expect(asked).toBe(1);
+    await clock.advance(1);
+    expect(asked).toBe(2);
+    loop.stop();
+  });
+
+  test("gives up after a run of failures instead of paging forever", async () => {
+    const { loop, clock, statuses } = harness(async () => {
+      throw new TelegramApiError("network", "socket");
+    });
+    loop.start();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    for (let i = 0; i < TELEGRAM_MAX_FAILURES + 2; i += 1) {
+      await clock.advance(120_000);
+    }
+    expect(statuses.at(-1)).toBe("dead:crash_loop");
+    loop.stop();
+  });
+
+  test("stop aborts the open long poll and schedules nothing", async () => {
+    let sawAbort = false;
+    const { loop, clock, statuses } = harness(
+      (_offset, _seconds, signal) =>
+        new Promise<TelegramUpdate[]>((resolve) => {
+          signal.addEventListener("abort", () => {
+            sawAbort = true;
+            resolve([]);
+          });
+        }),
+    );
+    loop.start();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    loop.stop();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    await loop.settled();
+    expect(sawAbort).toBe(true);
+    expect(clock.pendingTimers()).toBe(0);
+    expect(statuses).not.toContain("dead:crash_loop");
+  });
+});
