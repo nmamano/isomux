@@ -5,6 +5,8 @@ board note; written by Isomuxer6, reviewed by Reviewer6 (v1 review: request
 changes on 3 points; this is v2 with his findings folded in - deltas marked
 [v2]).
 
+The TLA+ model in `formal/turns/README.md` checks this machinery.
+
 ## Background: the delivery machinery today
 
 - `enqueueMessage` pushes onto in-memory `managed.messageQueue`; idle receiver →
