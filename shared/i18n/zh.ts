@@ -4188,6 +4188,8 @@ export const zh: Catalog = {
   "systemEntries.openCodeProviderRetry":
     "提供方 `{provider}` 报告：“{message}”；正在进行第 {attempt} 次重试，共 {maxAttempts} 次。",
   "systemEntries.openCodePreviousSettings": "本轮使用你之前的 API 密钥。",
+  "systemEntries.openCodeTurnRetried":
+    "OpenCode 服务器停止工作。Isomux 正在将消息重新发送到新的服务器。",
   "systemEntries.codexInterruptFallback":
     "Codex 未及时响应中断，改为使用新会话。",
   "systemEntries.deliveryStalled": "消息传送停滞，正在恢复。",

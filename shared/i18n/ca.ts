@@ -4701,6 +4701,8 @@ Coses que pots fer per ell:
     'El proveïdor `{provider}` ha informat: "{message}"; reintent {attempt} de {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":
     "Aquest torn fa servir les teves claus d'API anteriors.",
+  "systemEntries.openCodeTurnRetried":
+    "El servidor d'OpenCode ha deixat de funcionar. Isomux està tornant a enviar el missatge a un servidor nou.",
   "systemEntries.codexInterruptFallback":
     "Codex no va atendre la interrupció a temps; es passa a una sessió nova.",
   "systemEntries.deliveryStalled":

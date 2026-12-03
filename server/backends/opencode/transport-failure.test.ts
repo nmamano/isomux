@@ -1588,27 +1588,31 @@ it("recovers once before the prompt when the event stream headers miss the deadl
   expect(turn.completions).toMatchObject([{ status: "completed" }]);
 });
 
-it("fails in member words when the recovered subscription also misses the deadline", async () => {
+// Task 824be3df: the turn had no effect, so it goes once more to the
+// server, which this fake never replaces; the retry misses the same way.
+it("fails in member words when the recovered subscription also misses the deadline, after its one retry", async () => {
   const turn = driven({
     fake: { hold: { event: "always" }, health: "silent" },
   });
   void turn.send();
-  await settleUntil(() => turn.fake.count("event") === 1);
-  await missPreStreamDeadline(turn);
-  await settleUntil(() => turn.fake.count("event") === 2);
-  expect(turn.completions).toEqual([]);
-  await missPreStreamDeadline(turn);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await settleUntil(() => turn.fake.count("event") === 2 * attempt - 1);
+    await missPreStreamDeadline(turn);
+    await settleUntil(() => turn.fake.count("event") === 2 * attempt);
+    expect(turn.completions, `attempt ${attempt} recovers`).toEqual([]);
+    await missPreStreamDeadline(turn);
+  }
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions).toEqual([unresponsive]);
-  expect(turn.lease.recoveries()).toBe(1);
-  expect(turn.lease.marked).toEqual([
-    { pid: 4242, afterPrompt: false },
-    { pid: 4242, afterPrompt: false },
-  ]);
+  expect(turn.lease.recoveries()).toBe(2);
+  expect(turn.lease.marked).toHaveLength(4);
+  expect(turn.lease.marked).toContainEqual({ pid: 4242, afterPrompt: false });
   expect(turn.fake.prompts(), "no prompt").toBe(0);
 });
 
-it("fails in member words when the guard blocks recovery after a missed subscription deadline", async () => {
+// Task 824be3df: the failure goes to the journal in member words, and the
+// turn goes once more through a new turn entry instead of the recovery.
+it("journals the failure in member words when the guard blocks recovery after a missed subscription deadline, and retries the turn", async () => {
   const turn = driven({
     fake: { hold: { event: "first" }, health: "silent" },
     lease: { recoveryBlocked: true },
@@ -1616,12 +1620,19 @@ it("fails in member words when the guard blocks recovery after a missed subscrip
   void turn.send();
   await settleUntil(() => turn.fake.count("event") > 0);
   await missPreStreamDeadline(turn);
-  await settleUntil(() => turn.completions.length > 0);
+  await settleUntil(() => turn.fake.prompts() > 0);
   expect(turn.lease.recoveries(), "recovery was attempted").toBe(1);
-  expect(turn.completions).toEqual([unresponsive]);
+  expect(turn.contexts).toMatchObject([
+    { failure: OPENCODE_SERVER_UNRESPONSIVE_FAILURE, step: "recovery" },
+  ]);
   expect(turn.lease.marked).toEqual([{ pid: 4242, afterPrompt: false }]);
-  expect(turn.fake.count("event"), "no second subscription").toBe(1);
-  expect(turn.fake.prompts(), "no prompt").toBe(0);
+  expect(turn.lease.turnsBegun(), "the retry's turn entry").toBe(2);
+  expect(turn.fake.count("event"), "the retry's own subscription").toBe(2);
+  expect(turn.fake.prompts(), "the message goes out once").toBe(1);
+  turn.fake.emit(f.delivered(INPUT_1));
+  turn.complete();
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turn.completions).toMatchObject([{ status: "completed" }]);
 });
 
 it("fails a turn whose new session request never answers and marks its server", async () => {
@@ -1639,9 +1650,16 @@ it("fails a turn whose new session request never answers and marks its server", 
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions, "waits for the probe bound").toEqual([]);
   turn.clock.advance(1);
+  // Task 824be3df: the one retry's request never answers either.
+  await settleUntil(() => turn.fake.count("session.create") === 2);
+  expect(turn.completions, "the turn is retried").toEqual([]);
+  await missPreStreamDeadline(turn);
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions).toEqual([unresponsive]);
-  expect(turn.lease.marked).toEqual([{ pid: 4242, afterPrompt: false }]);
+  expect(turn.lease.marked).toEqual([
+    { pid: 4242, afterPrompt: false },
+    { pid: 4242, afterPrompt: false },
+  ]);
   expect(turn.notices, "no setup notice on a frozen server").toEqual([]);
   expect(turn.fake.count("event"), "no subscription").toBe(0);
 });
@@ -1657,11 +1675,18 @@ it("fails before the prompt when the MCP list never answers on a server that sto
   await settleUntil(() => turn.fake.count("mcp.list") > 0);
   expect(turn.completions).toEqual([]);
   // Heartbeats keep the stream alive: only the request's bound runs out.
+  // Task 824be3df: the one retry's request never answers either.
+  await turn.beat(DEADLINE_MS + PROBE_MS);
+  await settleUntil(() => turn.fake.count("mcp.list") === 2);
+  expect(turn.completions, "the turn is retried").toEqual([]);
   await turn.beat(DEADLINE_MS + PROBE_MS);
   await settleUntil(() => turn.completions.length > 0);
   // MUTANT: the read outside the bound, so the turn waits for ever.
   expect(turn.completions).toEqual([unresponsive]);
-  expect(turn.lease.marked).toEqual([{ pid: 4242, afterPrompt: false }]);
+  expect(turn.lease.marked).toEqual([
+    { pid: 4242, afterPrompt: false },
+    { pid: 4242, afterPrompt: false },
+  ]);
   expect(turn.fake.prompts()).toBe(0);
 });
 
@@ -1780,7 +1805,8 @@ for (const [dying, health, serverStopped] of [
       },
     ]);
     expect(turn.lease.marked).toEqual([]);
-    expect(turn.fake.prompts()).toBe(1);
+    // Task 824be3df: one retry, which this fake's server loses the same way.
+    expect(turn.fake.prompts()).toBe(2);
     await settleUntil(() => turn.fake.interrupts() > 0);
     expect(turn.fake.interrupts(), "no interrupt to a stopped server").toBe(0);
   });

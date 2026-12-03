@@ -4697,6 +4697,8 @@ Cosas que puedes hacer por él:
     'El proveedor `{provider}` informó: "{message}"; reintento {attempt} de {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":
     "Este turno usa tus claves de API anteriores.",
+  "systemEntries.openCodeTurnRetried":
+    "El servidor de OpenCode dejó de funcionar. Isomux está enviando el mensaje de nuevo a un servidor nuevo.",
   "systemEntries.codexInterruptFallback":
     "Codex no atendió la interrupción a tiempo; se pasa a una sesión nueva.",
   "systemEntries.deliveryStalled":

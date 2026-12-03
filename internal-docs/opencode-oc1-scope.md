@@ -936,7 +936,15 @@ session, the last frame and the turn's own last frame with their times, what
 the turn waited on (no prompt yet, a permission request, a running tool, a
 provider retry, a model request), the health probe, how the recovery ended,
 and OpenCode's log. It carries OpenCode type and tool names only, never a
-frame body. Every start and adoption also makes the profile
+frame body. A turn that fails because its server stopped answering or
+stopped, before the run sent any frame beyond its input's queueing and before
+any steer, goes once more to the replacement server (GitHub #87): first it
+cancels the lost input's pending inbox row, which a frozen 2.2.7 server keeps
+and its replacement would promote with the next prompt, and it does not
+retry an input the replacement's history already holds. The chat shows a
+notice and the journal a `turn_retried` line with the old server's pid. The
+next turn after any failed turn cancels that turn's pending input the same
+way. Every start and adoption also makes the profile
 folder 0700 and both databases (`opencode.db` and `opencode-v2.db`) with their
 `-wal` and `-shm` files 0600: they hold OpenCode's account and credential
 tables. A

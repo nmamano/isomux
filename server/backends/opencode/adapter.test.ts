@@ -309,15 +309,20 @@ describe("OpenCode pinned transport", () => {
       clear.mockRestore();
       logged.mockRestore();
     });
-    // The stream answers and then sends nothing. The health probe gets a
-    // 404, so the silence ends with the server marked.
-    const harness = oneShotHarness([], 100, { status: { info: 404 } });
+    // OpenCode takes the input and then sends nothing. The health probe
+    // gets a 404, so the silence ends with the server marked. The taken
+    // input keeps the turn from a retry (task 824be3df).
+    const harness = oneShotHarness([oneShotTurn([])], 100, {
+      status: { info: 404 },
+    });
     const session = harness.backend.createSession({
       ...opts,
       modelFamily: "gate/free",
     });
     cleanup.push(() => session.close());
     await session.send("wait");
+    // The delivery frame re-arms the deadline: fire the one armed after it.
+    await harness.fake.played();
     const until = Date.now() + 2_000;
     while (harness.fake.prompts() === 0 || deadlines.size !== 1) {
       if (Date.now() > until) break;

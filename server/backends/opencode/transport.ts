@@ -181,6 +181,27 @@ class OpenCodeFolderSetupFailure extends OpenCodeTurnFailure {}
 // The member stopped the turn before its prompt went out.
 class OpenCodeTurnStopped extends Error {}
 
+// A turn's first attempt, lost with its server, as its retry needs it.
+interface LostAttempt {
+  failure: string;
+  kind: OpenCodeTurnRetry["failure"];
+  at?: OpenCodeTurnStep;
+  serverPid: number;
+  promptOut: boolean;
+  input: string | null;
+}
+
+// The frames of a turn's session before its run does anything: the input is
+// queued, the run starts, and the session takes its instructions and model
+// (fixtures/v2). Any other frame of the turn, its input's delivery included,
+// is an effect, and the turn is not retried.
+const RUN_START_FRAMES = new Set([
+  "session.inbox.enqueued",
+  "session.execution.started",
+  "session.instructions.updated",
+  "session.model.selected",
+]);
+
 export type OpenCodeServerProbe =
   "healthy" | "unhealthy" | "refused" | "silent";
 
@@ -253,6 +274,7 @@ export interface OpenCodeTransportOptions {
   contractShapeSink?: (shape: string) => void;
   safeErrorSink?: OpenCodeSafeErrorSink;
   streamSilenceSink?: OpenCodeStreamSilenceSink;
+  turnRetrySink?: OpenCodeTurnRetrySink;
   completedStepSink?: (breakdown: OpenCodeContextBreakdown) => void;
   eventStreamDeadlineMs?: number;
   deadlineScheduler?: OpenCodeDeadlineScheduler;
@@ -449,6 +471,7 @@ export class OpenCodeTransport {
   private readonly contractShapeSink?: (shape: string) => void;
   private readonly safeErrorSink?: OpenCodeSafeErrorSink;
   private readonly streamSilenceSink?: OpenCodeStreamSilenceSink;
+  private readonly turnRetrySink?: OpenCodeTurnRetrySink;
   private readonly completedStepSink?: (
     breakdown: OpenCodeContextBreakdown,
   ) => void;
@@ -511,6 +534,16 @@ export class OpenCodeTransport {
   // The open turn's sink, so a request that OpenCode closes outside a member
   // answer can be withdrawn from the orchestrator.
   private turnSink: EventSink | null = null;
+  // The open turn did something a second prompt could repeat or contradict:
+  // a frame of its run beyond the input's queueing, or a steer (task
+  // 824be3df). Only a turn without one is retried.
+  private turnEffect = false;
+  // From a retry's start until its turn begins on the new server: a stop
+  // then only marks the turn, since no prompt is out to interrupt.
+  private retrying = false;
+  // A failed turn's input that may still be a pending inbox row. id null:
+  // its prompt got no answer.
+  private staleInput: { id: string | null } | null = null;
   // Restarts the open turn's progress check after a member answer.
   private resumeProgressCheck: (() => void) | null = null;
   private closed = false;
@@ -543,6 +576,7 @@ export class OpenCodeTransport {
     this.contractShapeSink = options.contractShapeSink;
     this.safeErrorSink = options.safeErrorSink;
     this.streamSilenceSink = options.streamSilenceSink;
+    this.turnRetrySink = options.turnRetrySink;
     this.completedStepSink = options.completedStepSink;
     this.eventStreamDeadlineMs =
       options.eventStreamDeadlineMs ?? OPENCODE_EVENT_STREAM_DEADLINE_MS;
@@ -767,6 +801,13 @@ export class OpenCodeTransport {
     let promptOut = false;
     // The step a failure happened in, for the journal.
     let step: OpenCodeTurnStep | undefined;
+    // 1 for the first attempt, 2 for its one retry on a new server (task
+    // 824be3df). A late failure or event of a previous attempt is dropped.
+    let attempt = 1;
+    // The pid of the server the current attempt's turn began on.
+    let attemptPid = 0;
+    let settingsNoticeShown = false;
+    this.turnEffect = false;
     const emit: EventSink = (event) => {
       if (event.kind === "turn_completed") {
         if (settled) return;
@@ -810,6 +851,11 @@ export class OpenCodeTransport {
             : {}),
         };
         this.activeTurn = false;
+        this.retrying = false;
+        // The input of a failed turn can still be a pending inbox row, which
+        // OpenCode promotes with the next prompt: the next turn cancels it.
+        if (event.status === "failed" && promptOut && !this.turnInput.armed)
+          this.staleInput = { id: this.turnInput.id };
         // A request still open when the turn ends can never be answered, so
         // OpenCode gets a reject and does not wait on it. A request that
         // arrives late is refused in the same way (consumeEvents).
@@ -857,9 +903,15 @@ export class OpenCodeTransport {
       sink(event);
     };
     this.turnSink = emit;
-    const fail = (error: unknown, context: string, at = step): void => {
-      // Late failures after settlement or intentional close are deliberately silent.
-      if (settled || this.closed) return;
+    const fail = (
+      error: unknown,
+      context: string,
+      at = step,
+      from = attempt,
+    ): void => {
+      // Late failures after settlement or intentional close are deliberately
+      // silent, and so are a previous attempt's.
+      if (settled || this.closed || from !== attempt) return;
       const safeError = allowTransportError(
         error instanceof OpenCodeTurnFailure ? error.cause : error,
       );
@@ -878,19 +930,56 @@ export class OpenCodeTransport {
         });
       } catch {
         console.error("OpenCode error sink failed.");
-      } finally {
-        const sessionNotFound = stringField(asRecord(error), "sessionNotFound");
-        emit({
-          kind: "turn_completed",
-          status: "failed",
-          error: failure,
-          ...(sessionNotFound ? { sessionNotFound } : {}),
-        });
       }
+      const lost = from === 1 ? this.serverLoss(error) : null;
+      if (lost) {
+        retry({ failure, kind: lost, at });
+        return;
+      }
+      const sessionNotFound = stringField(asRecord(error), "sessionNotFound");
+      emit({
+        kind: "turn_completed",
+        status: "failed",
+        error: failure,
+        ...(sessionNotFound ? { sessionNotFound } : {}),
+      });
     };
-    // The event stream reports its own failures, whatever step the turn is in.
-    const failInStream = (error: unknown, context: string): void =>
-      fail(error, context, "event_stream");
+    // GitHub #87: the shared server stopped answering or stopped, and the
+    // turn had no effect yet, so it goes once more to the server that
+    // replaces it. The turn stays open: activeTurn holds, so a stop works
+    // in place, and promptSent drops, so a steer is refused until the new
+    // prompt.
+    const retry = (from: {
+      failure: string;
+      kind: OpenCodeTurnRetry["failure"];
+      at?: OpenCodeTurnStep;
+    }): void => {
+      const lost: LostAttempt = {
+        ...from,
+        // A first attempt that failed before its turn began lost the
+        // server its lease had then.
+        serverPid: attemptPid || (this.lease?.pid ?? 0),
+        promptOut,
+        input: this.turnInput.id,
+      };
+      attempt = 2;
+      this.retrying = true;
+      this.promptSent = false;
+      promptOut = false;
+      // The input the next turn cancels if this retry never gets to it. A
+      // first attempt that failed before its prompt never reached the
+      // cancel of an earlier turn's input, so that one is kept.
+      if (lost.promptOut && !this.turnInput.armed)
+        this.staleInput = { id: lost.input };
+      this.resumeProgressCheck = null;
+      this.authorityBinding?.deactivate();
+      if (turnStarted) this.lease?.endTurn();
+      turnStarted = false;
+      controller?.abort();
+      runAttempt(2, lost).catch(() => {
+        console.error("OpenCode turn retry failed.");
+      });
+    };
     if (this.systemPrompt === undefined) {
       fail(
         new Error(),
@@ -928,209 +1017,380 @@ export class OpenCodeTransport {
       turnText = fillAuthority(turnText, this.authorityBinding);
     }
     this.folderSetupNoticeShown = false;
-    let settleAcquire = () => {};
-    try {
-      const { sessionId, settle } = await this.initialize(
-        emit,
-        true,
-        (next) => {
-          step = next;
-        },
-      );
-      settleAcquire = settle;
-      step = "begin_turn";
-      await this.lease!.beginTurn();
-      turnStarted = true;
-      // A saved setting's server replacement waits for this turn, so the
-      // turn runs on the previous settings (task d4a7031e).
-      if (this.lease!.replacementPending)
-        emit({
-          kind: "system_text",
-          text: msg("systemEntries.openCodePreviousSettings"),
-        });
-      this.authorityBinding?.activate(this.lease!.pid);
-      this.activeTurn = true;
-      this.abortRequested = false;
-      this.promptSent = false;
-      this.turnClosing = false;
-      this.turnInput = {
-        id: null,
-        armed: false,
-        early: [],
-        rejected: false,
-        rejecting: [],
+    // One attempt: from the session to the prompt's answer. lost: the first
+    // attempt, when this is its retry.
+    const runAttempt = async (
+      mine: number,
+      lost?: LostAttempt,
+    ): Promise<void> => {
+      const stale = () => settled || this.closed || attempt !== mine;
+      const emitHere: EventSink = (event) => {
+        if (attempt === mine) emit(event);
       };
-      controller = new AbortController();
-      this.abortController = controller;
-      step = "event_stream";
+      // The event stream reports its own failures, whatever step the turn
+      // is in.
+      const failInStream = (error: unknown, context: string): void =>
+        fail(error, context, "event_stream", mine);
+      // Set once the retry passed its checks and the member saw its notice.
+      let announced = false;
+      let settleAcquire = () => {};
       try {
-        await this.consumeEvents(
-          sessionId,
-          emit,
-          controller.signal,
-          failInStream,
-          billedSteps,
-        );
-      } catch (error) {
-        if (
-          controller.signal.aborted ||
-          error instanceof OpenCodeTurnStopped ||
-          error instanceof OpenCodeFolderSetupFailure
-        )
-          throw error;
-        // No prompt is out yet, so recovery replays nothing. When the guard
-        // keeps a live server another turn uses, a missed deadline fails the
-        // turn in member words.
-        step = "recovery";
-        try {
-          await this.lease!.recoverBeforePrompt();
-        } catch (recoveryError) {
-          throw error instanceof OpenCodeTurnFailure ? error : recoveryError;
-        }
-        this.authorityBinding?.activate(this.lease!.pid);
-        step = "event_stream";
-        await this.consumeEvents(
-          sessionId,
-          emit,
-          controller.signal,
-          failInStream,
-          billedSteps,
-        );
-      }
-      if (settled) return;
-      const session = encodeURIComponent(sessionId);
-      // 1010dd4b: the session's shell commands run with the environment of
-      // the agent's conversation, without the server's password. The store
-      // is in memory, so a replaced server needs it again: every turn.
-      if (this.toolEnvironment) {
-        step = "environment";
-        await this.request(`/api/session/${session}/environment`, {
-          method: "PUT",
-          signal: controller.signal,
-          body: JSON.stringify({ variables: this.toolEnvironment }),
-        });
-      }
-      if (settled) return;
-      step = "mcp";
-      await this.syncMcpServers(controller.signal, emit);
-      if (settled) return;
-      step = "config";
-      await this.requireIsomuxConfig(controller.signal, emit);
-      if (settled) return;
-      step = "safety_plugin";
-      await this.requireSafetyPlugin(controller.signal, emit);
-      if (settled) return;
-      if (this.limited) {
-        step = "access";
-        await this.requireLimitedFolder(controller.signal, emit);
-        if (settled) return;
-      }
-      // After beginTurn and recovery, which can each replace the server.
-      const { variant, notice } = await this.resolveEffort();
-      if (settled) return;
-      await this.previousSessionStop();
-      if (settled) return;
-      // A steer row a previous turn's cancel could not reach (its server was
-      // replaced mid-turn) must not ride into this run: OpenCode promotes
-      // pending steers before the input they were never claimed with.
-      await this.cancelPendingSteers();
-      if (settled) return;
-      // A stop during the waits above: no prompt is out, so none goes.
-      if (this.abortRequested) {
-        emit({ kind: "turn_completed", status: "interrupted" });
-        return;
-      }
-      if (notice) emit({ kind: "system_text", text: notice });
-      // R7: the session runs with this mode's agent and its rules. 2.1.4
-      // changes an agent only through this route; PATCH ignores the field
-      // (2026-10-25).
-      const agent = this.modeAgent();
-      if (this.sessionAgent !== agent) {
-        // Rules set on the session come after the agent's own, so the
-        // session takes the new agent's rules first (C1).
-        step = "permissions";
-        await this.request(`/api/session/${session}`, {
-          method: "PATCH",
-          signal: controller.signal,
-          body: JSON.stringify({ permissions: this.sessionRules(agent) }),
-        });
-        if (settled) return;
-        step = "agent";
-        await this.request(`/api/session/${session}/agent`, {
-          method: "POST",
-          signal: controller.signal,
-          body: JSON.stringify({ agent }),
-        });
-        this.sessionAgent = agent;
-      }
-      if (settled) return;
-      // A PUT of the same value changes nothing for the model.
-      step = "instructions";
-      try {
-        await this.request(
-          `/api/experimental/session/${session}/instructions/entries/${OPENCODE_INSTRUCTIONS_KEY}`,
-          {
-            method: "PUT",
-            signal: controller.signal,
-            body: JSON.stringify({ value: this.systemPrompt }),
+        const { sessionId, settle } = await this.initialize(
+          emitHere,
+          true,
+          (next) => {
+            step = next;
           },
         );
-      } catch (error) {
-        if (asRecord(error).statusCode === 413)
-          throw new OpenCodeTurnFailure(
-            OPENCODE_INSTRUCTIONS_TOO_LARGE_FAILURE,
-            { cause: error },
+        settleAcquire = settle;
+        if (stale()) return;
+        step = "begin_turn";
+        await this.lease!.beginTurn();
+        turnStarted = true;
+        if (stale()) return;
+        attemptPid = this.lease!.pid;
+        // A saved setting's server replacement waits for this turn, so the
+        // turn runs on the previous settings (task d4a7031e).
+        if (this.lease!.replacementPending && !settingsNoticeShown) {
+          settingsNoticeShown = true;
+          emitHere({
+            kind: "system_text",
+            text: msg("systemEntries.openCodePreviousSettings"),
+          });
+        }
+        this.authorityBinding?.activate(this.lease!.pid);
+        this.activeTurn = true;
+        // A stop while the retry waited for the new server stays.
+        if (!lost) this.abortRequested = false;
+        this.retrying = false;
+        if (this.abortRequested) {
+          emitHere({ kind: "turn_completed", status: "interrupted" });
+          return;
+        }
+        this.promptSent = false;
+        this.turnClosing = false;
+        this.turnInput = {
+          id: null,
+          armed: false,
+          early: [],
+          rejected: false,
+          rejecting: [],
+        };
+        controller = new AbortController();
+        this.abortController = controller;
+        if (lost) {
+          // The first attempt's input must not run with this prompt, and an
+          // input OpenCode already took must not go in twice.
+          if (lost.promptOut) {
+            let clear = false;
+            // Bounded as a request before the stream: a replacement that does
+            // not answer is marked, and a stop ends the wait.
+            try {
+              clear = await this.withinDeadline(
+                (signal) => this.clearLostInput(sessionId, lost.input, signal),
+                { signal: controller.signal, notice: emitHere },
+              );
+            } catch (error) {
+              if (error instanceof OpenCodeTurnStopped) throw error;
+              clear = false;
+            }
+            if (stale()) return;
+            if (!clear) {
+              emitHere({
+                kind: "turn_completed",
+                status: "failed",
+                error: lost.failure,
+              });
+              return;
+            }
+            this.staleInput = null;
+          }
+          announced = true;
+          emitHere({
+            kind: "system_text",
+            text: msg("systemEntries.openCodeTurnRetried"),
+          });
+          try {
+            this.turnRetrySink?.({
+              ...(this.agentId ? { agentId: this.agentId } : {}),
+              sessionId,
+              failure: lost.kind,
+              ...(lost.at ? { step: lost.at } : {}),
+              serverPid: lost.serverPid,
+            });
+          } catch {
+            console.error("OpenCode turn retry sink failed.");
+          }
+        }
+        step = "event_stream";
+        try {
+          await this.consumeEvents(
+            sessionId,
+            emitHere,
+            controller.signal,
+            failInStream,
+            billedSteps,
           );
-        throw error;
+        } catch (error) {
+          if (
+            controller.signal.aborted ||
+            error instanceof OpenCodeTurnStopped ||
+            error instanceof OpenCodeFolderSetupFailure
+          )
+            throw error;
+          // No prompt is out yet, so recovery replays nothing. When the guard
+          // keeps a live server another turn uses, a missed deadline fails the
+          // turn in member words.
+          step = "recovery";
+          try {
+            await this.lease!.recoverBeforePrompt();
+          } catch (recoveryError) {
+            throw error instanceof OpenCodeTurnFailure ? error : recoveryError;
+          }
+          this.authorityBinding?.activate(this.lease!.pid);
+          step = "event_stream";
+          await this.consumeEvents(
+            sessionId,
+            emitHere,
+            controller.signal,
+            failInStream,
+            billedSteps,
+          );
+        }
+        if (stale()) return;
+        const session = encodeURIComponent(sessionId);
+        // 1010dd4b: the session's shell commands run with the environment of
+        // the agent's conversation, without the server's password. The store
+        // is in memory, so a replaced server needs it again: every turn.
+        if (this.toolEnvironment) {
+          step = "environment";
+          await this.request(`/api/session/${session}/environment`, {
+            method: "PUT",
+            signal: controller.signal,
+            body: JSON.stringify({ variables: this.toolEnvironment }),
+          });
+        }
+        if (stale()) return;
+        step = "mcp";
+        await this.syncMcpServers(controller.signal, emitHere);
+        if (stale()) return;
+        step = "config";
+        await this.requireIsomuxConfig(controller.signal, emitHere);
+        if (stale()) return;
+        step = "safety_plugin";
+        await this.requireSafetyPlugin(controller.signal, emitHere);
+        if (stale()) return;
+        if (this.limited) {
+          step = "access";
+          await this.requireLimitedFolder(controller.signal, emitHere);
+          if (stale()) return;
+        }
+        // After beginTurn and recovery, which can each replace the server.
+        const { variant, notice } = await this.resolveEffort();
+        if (stale()) return;
+        await this.previousSessionStop();
+        if (stale()) return;
+        // A steer row a previous turn's cancel could not reach (its server was
+        // replaced mid-turn) must not ride into this run: OpenCode promotes
+        // pending steers before the input they were never claimed with.
+        await this.cancelPendingSteers();
+        if (stale()) return;
+        await this.cancelStaleInput(sessionId);
+        if (stale()) return;
+        // A stop during the waits above: no prompt is out, so none goes.
+        if (this.abortRequested) {
+          emitHere({ kind: "turn_completed", status: "interrupted" });
+          return;
+        }
+        if (notice) emitHere({ kind: "system_text", text: notice });
+        // R7: the session runs with this mode's agent and its rules. 2.1.4
+        // changes an agent only through this route; PATCH ignores the field
+        // (2026-10-25).
+        const agent = this.modeAgent();
+        if (this.sessionAgent !== agent) {
+          // Rules set on the session come after the agent's own, so the
+          // session takes the new agent's rules first (C1).
+          step = "permissions";
+          await this.request(`/api/session/${session}`, {
+            method: "PATCH",
+            signal: controller.signal,
+            body: JSON.stringify({ permissions: this.sessionRules(agent) }),
+          });
+          if (stale()) return;
+          step = "agent";
+          await this.request(`/api/session/${session}/agent`, {
+            method: "POST",
+            signal: controller.signal,
+            body: JSON.stringify({ agent }),
+          });
+          this.sessionAgent = agent;
+        }
+        if (stale()) return;
+        // A PUT of the same value changes nothing for the model.
+        step = "instructions";
+        try {
+          await this.request(
+            `/api/experimental/session/${session}/instructions/entries/${OPENCODE_INSTRUCTIONS_KEY}`,
+            {
+              method: "PUT",
+              signal: controller.signal,
+              body: JSON.stringify({ value: this.systemPrompt }),
+            },
+          );
+        } catch (error) {
+          if (asRecord(error).statusCode === 413)
+            throw new OpenCodeTurnFailure(
+              OPENCODE_INSTRUCTIONS_TOO_LARGE_FAILURE,
+              { cause: error },
+            );
+          throw error;
+        }
+        if (stale()) return;
+        // E4: an explicit model on every prompt. Without one, 2.1.4 runs the
+        // prompt on its default free cloud model.
+        step = "model";
+        const [providerID, modelID] = splitModel(this.model);
+        await this.request(`/api/session/${session}/model`, {
+          method: "POST",
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: { providerID, id: modelID, ...(variant ? { variant } : {}) },
+          }),
+        });
+        if (stale()) return;
+        if (this.abortRequested) {
+          emitHere({ kind: "turn_completed", status: "interrupted" });
+          return;
+        }
+        step = "prompt";
+        promptOut = true;
+        this.promptSent = true;
+        this.promptSentAt = Date.now();
+        const response = await this.request(`/api/session/${session}/prompt`, {
+          method: "POST",
+          signal: controller.signal,
+          body: JSON.stringify(
+            files.length > 0 ? { text: turnText, files } : { text: turnText },
+          ),
+        });
+        const input = stringField(
+          asRecord(asRecord(await response.json()).data),
+          "id",
+        );
+        // The first attempt's prompt answered late, after its retry began.
+        if (attempt !== mine) return;
+        this.contractShapeSink?.("http:prompt:{data:{id:string}}");
+        if (!input)
+          throw new Error("OpenCode returned an invalid prompt answer.");
+        this.turnInput.id = input;
+        this.turnInput.onId?.();
+      } catch (error) {
+        if (attempt !== mine) return;
+        if (error instanceof OpenCodeTurnStopped) {
+          emitHere({ kind: "turn_completed", status: "interrupted" });
+          return;
+        }
+        // A retry that failed before its checks passed ends as the first
+        // attempt did; the new error goes to the journal as its cause.
+        if (lost && !announced) {
+          fail(
+            new OpenCodeTurnFailure(lost.failure, { cause: error }),
+            "",
+            step,
+            mine,
+          );
+          return;
+        }
+        fail(error, "OpenCode turn failed", step, mine);
+      } finally {
+        // A turn that ended before beginTurn, even a silent one after close(),
+        // still holds its acquire; after beginTurn this is a no-op.
+        settleAcquire();
       }
-      if (settled) return;
-      // E4: an explicit model on every prompt. Without one, 2.1.4 runs the
-      // prompt on its default free cloud model.
-      step = "model";
-      const [providerID, modelID] = splitModel(this.model);
-      await this.request(`/api/session/${session}/model`, {
-        method: "POST",
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: { providerID, id: modelID, ...(variant ? { variant } : {}) },
-        }),
-      });
-      if (settled) return;
-      if (this.abortRequested) {
-        emit({ kind: "turn_completed", status: "interrupted" });
-        return;
-      }
-      step = "prompt";
-      promptOut = true;
-      this.promptSent = true;
-      this.promptSentAt = Date.now();
-      const response = await this.request(`/api/session/${session}/prompt`, {
-        method: "POST",
-        signal: controller.signal,
-        body: JSON.stringify(
-          files.length > 0 ? { text: turnText, files } : { text: turnText },
-        ),
-      });
-      const input = stringField(
-        asRecord(asRecord(await response.json()).data),
-        "id",
+    };
+    await runAttempt(1);
+  }
+
+  // The shared server was lost under the turn, and nothing the turn did
+  // could repeat: the one case a turn is retried (task 824be3df).
+  private serverLoss(error: unknown): OpenCodeTurnRetry["failure"] | null {
+    if (
+      this.turnEffect ||
+      this.abortRequested ||
+      this.closed ||
+      !(error instanceof OpenCodeTurnFailure)
+    )
+      return null;
+    if (error.message === OPENCODE_SERVER_UNRESPONSIVE_FAILURE)
+      return "unresponsive";
+    if (error.message === OPENCODE_SERVER_STOPPED_FAILURE) return "stopped";
+    return null;
+  }
+
+  // On the new server, before the retry's prompt. False when OpenCode
+  // already took the lost input into the conversation. With no id (the
+  // prompt got no answer), a user message as the last message counts as
+  // taken: strict, so a text never goes in twice.
+  private async clearLostInput(
+    sessionId: string,
+    input: string | null,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const messages = (await this.readMessages(sessionId, signal)).map(asRecord);
+    if (input !== null) {
+      if (
+        messages.some(
+          (message) =>
+            stringField(message, "id") === input && message.type === "user",
+        )
+      )
+        return false;
+    } else {
+      const last = messages.findLast(
+        (message) => message.type === "user" || message.type === "assistant",
       );
-      this.contractShapeSink?.("http:prompt:{data:{id:string}}");
-      if (!input)
-        throw new Error("OpenCode returned an invalid prompt answer.");
-      this.turnInput.id = input;
-      this.turnInput.onId?.();
-    } catch (error) {
-      if (error instanceof OpenCodeTurnStopped) {
-        emit({ kind: "turn_completed", status: "interrupted" });
-        return;
-      }
-      fail(error, "OpenCode turn failed");
-    } finally {
-      // A turn that ended before beginTurn, even a silent one after close(),
-      // still holds its acquire; after beginTurn this is a no-op.
-      settleAcquire();
+      if (last?.type === "user") return false;
     }
+    await this.cancelPendingInput(sessionId, input, signal);
+    return true;
+  }
+
+  // A frozen 2.2.7 server keeps an answered input as a pending inbox row,
+  // and its replacement promotes that row with the next prompt (probe,
+  // 2026-12-03). id null: every pending user row; no steer of the turn is
+  // pending then. A cancel of a row that is gone answers 204 or 404.
+  private async cancelPendingInput(
+    sessionId: string,
+    input: string | null,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const session = encodeURIComponent(sessionId);
+    const rows = listData(
+      await this.request(
+        `/api/session/${session}/inbox`,
+        signal ? { signal } : {},
+      ).then((r) => r.json()),
+    ).map(asRecord);
+    for (const row of rows) {
+      const id = stringField(row, "id");
+      if (!id || (input !== null ? id !== input : row.type !== "user"))
+        continue;
+      await this.request(
+        `/api/session/${session}/inbox/${encodeURIComponent(id)}`,
+        { method: "DELETE", ...(signal ? { signal } : {}) },
+      ).catch((error: unknown) => {
+        if (asRecord(error).statusCode !== 404) throw error;
+      });
+    }
+  }
+
+  // The previous turn failed with its input maybe still pending. Best
+  // effort, as the steer cancel: a row this misses runs with this prompt.
+  private async cancelStaleInput(sessionId: string): Promise<void> {
+    const stale = this.staleInput;
+    if (!stale) return;
+    this.staleInput = null;
+    await this.cancelPendingInput(sessionId, stale.id).catch(() => undefined);
   }
 
   // Waits up to the stream deadline for a failed turn's session stop. A
@@ -1171,6 +1431,7 @@ export class OpenCodeTransport {
     )
       return false;
     const inboxId = `msg_${steerId}`;
+    this.turnEffect = true;
     const admitted = this.admitSteer(inboxId, text);
     this.pendingSteers.set(inboxId, { steerId, admitted });
     if (await admitted) return true;
@@ -1271,6 +1532,11 @@ export class OpenCodeTransport {
     // interrupt, and a request to this folder would wait on its setup too.
     if (this.stopPreStreamWait) {
       this.stopPreStreamWait();
+      return;
+    }
+    // The retry's turn has not begun, and its server may not answer.
+    if (this.retrying) {
+      this.abortRequested = true;
       return;
     }
     if (!this.sessionId) return;
@@ -2084,8 +2350,10 @@ export class OpenCodeTransport {
             // child session.
             if (type === "session.created") {
               const parentId = stringField(data, "parentID");
-              if (parentId && this.ownsSession(parentId))
+              if (parentId && this.ownsSession(parentId)) {
+                this.turnEffect = true;
                 this.adoptSubagent(frameSessionId);
+              }
               continue;
             }
             const own = frameSessionId === sessionId;
@@ -2102,6 +2370,7 @@ export class OpenCodeTransport {
             // Isomux's own replay frames are no OpenCode shape.
             if (!OPEN_PART_REPLAY_FRAMES.has(type))
               this.contractShapeSink?.(`sse:${safeJournalName(type)}`);
+            if (!RUN_START_FRAMES.has(type)) this.turnEffect = true;
             armProgress();
             const created = numberField(frame, "created") ?? undefined;
             const message = stringField(data, "assistantMessageID") ?? "";
@@ -3440,6 +3709,24 @@ export interface OpenCodeStreamSilence {
   outcome: OpenCodeSilenceOutcome;
   openCodeLog?: string;
 }
+
+// A turn that failed only because the shared server stopped responding or
+// stopped, before it had any effect, and that the transport sent again once
+// (task 824be3df). Every field is Isomux-authored; no prompt text.
+export interface OpenCodeTurnRetry {
+  agentId?: string;
+  sessionId: string;
+  // unresponsive: the server was marked; stopped: its process was gone.
+  failure: "unresponsive" | "stopped";
+  // The step the first attempt failed in.
+  step?: OpenCodeTurnStep;
+  // The server the first attempt ran on, so a repeat on new servers shows.
+  serverPid: number;
+}
+
+export type OpenCodeTurnRetrySink = (
+  retry: Readonly<OpenCodeTurnRetry>,
+) => void;
 
 export type OpenCodeStreamSilenceSink = (
   silence: Readonly<OpenCodeStreamSilence>,

@@ -3,6 +3,7 @@ import { openCodeAuthorityBrokerForEnv } from "./authority-broker.ts";
 import {
   logOpenCodeError,
   logOpenCodeStreamSilence,
+  logOpenCodeTurnRetry,
   OpenCodeFreeLimitError,
 } from "./errors.ts";
 // OpenCode backend boundary. The production singleton uses the pinned OC1
@@ -260,6 +261,7 @@ class OpenCodeServerSession implements BackendSession {
       contractShapeSink,
       safeErrorSink,
       streamSilenceSink: logOpenCodeStreamSilence,
+      turnRetrySink: logOpenCodeTurnRetry,
       completedStepSink: (breakdown) => {
         this.latestContextBreakdown = breakdown;
       },

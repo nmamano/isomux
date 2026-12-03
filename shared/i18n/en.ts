@@ -4587,6 +4587,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     'The provider `{provider}` reported: "{message}"; retrying {attempt} of {maxAttempts}.',
   "systemEntries.openCodePreviousSettings":
     "This turn uses your previous API keys.",
+  "systemEntries.openCodeTurnRetried":
+    "The OpenCode server stopped working. Isomux is sending the message again to a new server.",
   "systemEntries.codexInterruptFallback":
     "Codex didn't honor the interrupt in time; falling back to a fresh session.",
   "systemEntries.deliveryStalled": "Message delivery stalled; recovering.",

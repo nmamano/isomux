@@ -229,6 +229,10 @@ export interface FakeOptions {
   health?: "healthy" | "silent" | "refused";
   // Turns played in order, one per prompt.
   turns?: FakeTurn[];
+  // Each prompt's input stays a pending inbox row after its answer, with its
+  // session.inbox.enqueued frame, as on a 2.2.7 server frozen right after
+  // the answer (task 824be3df, probe A). A DELETE cancels it.
+  pendingInputs?: boolean;
   // An answer of the test's own for a request, before the route's: return
   // undefined to let the route answer.
   override?: (
@@ -743,6 +747,22 @@ export function fakeOpenCode(options: FakeOptions = {}) {
           text: (bodyOf(init) as { text?: unknown } | undefined)?.text,
           agent: agents.get(id) ?? "build",
         });
+        if (options.pendingInputs) {
+          inboxRows.set(inboxId, {
+            id: inboxId,
+            sessionID: id,
+            text: (bodyOf(init) as { text?: unknown } | undefined)?.text,
+            state: "pending",
+          });
+          emit({
+            type: "session.inbox.enqueued",
+            data: {
+              sessionID: id,
+              inboxID: inboxId,
+              item: { type: "user", delivery: "steer" },
+            },
+          });
+        }
         const turn = turns.shift();
         const repliesBefore = replies.length;
         const emitFrom = preparePrompt(turn, id, inboxId);
@@ -920,6 +940,15 @@ export function fakeOpenCode(options: FakeOptions = {}) {
     steerLog,
     // The inbox row of a steer id: its admission state, or undefined.
     inboxRow: (inboxId: string) => inboxRows.get(inboxId),
+    // A pending user row the server wrote with no frame and no answer, as a
+    // server that froze while it took a prompt can leave one.
+    addInboxRow: (inboxId: string, session: string, text: string) =>
+      void inboxRows.set(inboxId, {
+        id: inboxId,
+        sessionID: session,
+        text,
+        state: "pending",
+      }),
     // The shells DELETE /api/shell/:id removed, in order.
     deletedShells: () => [...deletedShells],
     interrupts: () => interrupts,
@@ -981,6 +1010,10 @@ export interface FakeLeaseOptions {
   serverStopped?: () => boolean;
   recoveryBlocked?: boolean;
   onBeginTurn?: () => void;
+  // beginTurn waits for this, as a replacement that starts a new server does.
+  beginTurnGate?: () => Promise<void> | void;
+  // The lease's pid at each read, for a server the supervisor replaced.
+  currentPid?: () => number;
   onRecover?: () => void;
 }
 
@@ -1009,8 +1042,15 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
     toolEnvironment: fakeToolEnvironment,
     acquire: async () => {
       acquires++;
+      // A harness may assign a pid of its own over the getter.
+      let assignedPid: number | undefined;
       return {
-        pid: options.pid ?? 4242,
+        get pid() {
+          return assignedPid ?? options.currentPid?.() ?? options.pid ?? 4242;
+        },
+        set pid(pid: number) {
+          assignedPid = pid;
+        },
         baseUrl: FAKE_BASE_URL,
         authHeader: "Basic synthetic",
         profileDir: FAKE_PROFILE,
@@ -1028,6 +1068,7 @@ export function fakeSupervisor(options: FakeLeaseOptions = {}) {
         beginTurn: async () => {
           turnsBegun++;
           options.onBeginTurn?.();
+          await options.beginTurnGate?.();
         },
         recoverBeforePrompt: async () => {
           recoveries++;

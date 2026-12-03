@@ -10,6 +10,7 @@ import {
 import type {
   OpenCodeErrorContext,
   OpenCodeStreamSilence,
+  OpenCodeTurnRetry,
   SafeOpenCodeError,
 } from "./transport.ts";
 
@@ -183,5 +184,13 @@ export function logOpenCodeStreamSilence(
     JSON.stringify(
       redactLogEntry({ event: "event_stream_silent", ...silence }),
     ),
+  );
+}
+
+// One line per turn the transport sent again on a new server.
+export function logOpenCodeTurnRetry(retry: Readonly<OpenCodeTurnRetry>): void {
+  console.error(
+    "[opencode]",
+    JSON.stringify(redactLogEntry({ event: "turn_retried", ...retry })),
   );
 }
