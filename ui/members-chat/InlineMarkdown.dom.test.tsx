@@ -40,7 +40,7 @@ it("keeps unsupported syntax and hostile markup as text", () => {
 });
 
 const link = (href: string, text: string) =>
-  `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+  `<a href="${href}" data-chat-link="" target="_blank" rel="noopener noreferrer">${text}</a>`;
 // What the two tests above leave out: mail links, and newlines kept as text
 // (no <br> or <p>) with a link after one.
 for (const [content, html] of [

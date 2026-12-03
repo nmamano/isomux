@@ -7,6 +7,7 @@
 // in Chrome.
 
 import { isIos, readPushEnv } from "./push-subscription.ts";
+import type { ClickLike } from "./log-view/linked-image.ts";
 
 export interface SafariEnv {
   ios: boolean;
@@ -62,4 +63,50 @@ export function floorHref(
   if (url.startsWith("http://"))
     return "googlechrome://" + url.slice("http://".length);
   return url;
+}
+
+// The links a click may send to the member's browser: links in chat and
+// Markdown views (.md-content), the members chat (InlineMarkdown) and an
+// ask's site button. Not other links: a sign-in or checkout that returns to
+// the office must stay in the window, which holds the session.
+const CHAT_LINK =
+  ".md-content a[href], a[href][data-chat-link], a[href][data-ask-outside-link]";
+
+// From the iPhone Home Screen app, iOS opens an outside link in an in-app
+// view, not in the member's browser (task d4ccffb7). A plain click on an
+// outside chat link goes to the browser of the elevator's choice instead;
+// null leaves the click as it is. The office's own host and its app hosts
+// (children of it, server/app-hosts.ts) stay in the window, which holds the
+// sign-in. The port does not count: an app reached by its port on the
+// office's host stays too.
+export function browserHrefForClick(
+  e: ClickLike,
+  env: SafariEnv,
+  browser: FloorBrowser,
+  officeHost: string,
+): string | null {
+  if (!floorBrowserApplies(env)) return null;
+  if (
+    e.button !== 0 ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.shiftKey ||
+    e.altKey ||
+    e.defaultPrevented
+  )
+    return null;
+  if (!(e.target instanceof Element)) return null;
+  const link = e.target.closest<HTMLAnchorElement>(CHAT_LINK);
+  if (!link) return null;
+  let url: URL;
+  try {
+    url = new URL(link.href);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const host = url.hostname;
+  const office = officeHost.toLowerCase();
+  if (host === office || host.endsWith("." + office)) return null;
+  return floorHref(url.href, env, browser);
 }

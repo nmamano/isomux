@@ -91,6 +91,7 @@ function renderTokens(tokens: Token[], grammar: Grammar): ReactNode[] {
           <a
             key={index}
             href={token.href}
+            data-chat-link=""
             target="_blank"
             rel="noopener noreferrer"
           >

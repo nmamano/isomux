@@ -39,6 +39,7 @@ import {
 import { isSendNowKey, sendQueueNow } from "./log-view/send-now.ts";
 import { OpenIcon } from "./components/AppsView.tsx";
 import { LinkedImageLightbox } from "./log-view/attachment-download.tsx";
+import { ChatLinksToBrowser } from "./log-view/chat-link-browser.tsx";
 import { readSafariEnv } from "./safari-link.ts";
 import {
   BrowserInstall,
@@ -804,6 +805,7 @@ export function AppWidgetPage({ boot }: { boot: AppWidgetBoot }) {
     <main className="app-widget">
       <style>{CSS + CHAT_PANEL_CSS + WIDGET_CSS}</style>
       <LinkedImageLightbox />
+      <ChatLinksToBrowser />
       {unavailable && (
         <p role="status" className="app-widget-unavailable">
           {t("appWidget.unavailable")}

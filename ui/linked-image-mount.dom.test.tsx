@@ -2,8 +2,12 @@
 // page and an app's short-link page each mount one LinkedImageLightbox. The
 // behavior itself is in ui/log-view/linked-image.dom.test.tsx; this pins the
 // mounts. App and AppWidgetPage mount bare (ui/App.history.dom.test.tsx).
+//
+// Both pages also mount ChatLinksToBrowser (task d4ccffb7): in the iPhone
+// Home Screen app an outside chat link leaves for the member's browser. Its
+// behavior is in ui/log-view/chat-link-browser.dom.test.tsx.
 
-import { afterAll, afterEach, beforeEach, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { setUpDomTestFile } from "./test-support/dom.ts";
 
 setUpDomTestFile();
@@ -12,6 +16,8 @@ const { act, fireEvent, render } = await import("@testing-library/react");
 const { App } = await import("./App.tsx");
 const { AppWidgetPage } = await import("./AppWidgetPage.tsx");
 const { setApiShim } = await import("./api.ts");
+const { asDevice, IPHONE_HOME_SCREEN } =
+  await import("./test-support/ios-home-screen.ts");
 
 setApiShim(async () => ({}));
 afterAll(() => setApiShim(null));
@@ -68,5 +74,47 @@ it("an app's short-link page opens an image link in the lightbox", async () => {
   expect(shown()).toBe(0);
   fireEvent.click(link);
   expect(shown()).toBe(1);
+  view!.unmount();
+});
+
+// An agent's outside link, as chat text renders it, tapped in the iPhone Home
+// Screen app with Safari, the elevator's default.
+const OUT = "https://parking.example/book";
+function tapOutsideLink(): string[] {
+  const text = document.createElement("div");
+  text.className = "md-content";
+  const outside = document.createElement("a");
+  outside.href = OUT;
+  outside.target = "_blank";
+  outside.textContent = "book parking";
+  text.appendChild(outside);
+  document.body.appendChild(text);
+  const assigned: string[] = [];
+  const assign = spyOn(window.location, "assign").mockImplementation(
+    (url: string | URL) => void assigned.push(String(url)),
+  );
+  const undo = asDevice(IPHONE_HOME_SCREEN);
+  try {
+    fireEvent.click(outside);
+  } finally {
+    undo();
+    assign.mockRestore();
+    text.remove();
+  }
+  return assigned.filter((url) => url.includes("parking.example"));
+}
+
+it("the office page sends an outside chat link to the member's browser", () => {
+  const view = render(<App routing={false} />);
+  expect(tapOutsideLink()).toEqual(["x-safari-" + OUT]);
+  view.unmount();
+});
+
+it("an app's short-link page sends an outside chat link to the member's browser", async () => {
+  let view: ReturnType<typeof render> | undefined;
+  await act(async () => {
+    view = render(<AppWidgetPage boot={{ name: "hello", registration: 1 }} />);
+  });
+  expect(tapOutsideLink()).toEqual(["x-safari-" + OUT]);
   view!.unmount();
 });
