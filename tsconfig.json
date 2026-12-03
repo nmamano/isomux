@@ -28,6 +28,7 @@
     "api",
     "control-plane",
     "deploy",
+    "formal",
     "scripts",
     "site-host",
     "middleware.ts"

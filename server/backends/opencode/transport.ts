@@ -211,7 +211,7 @@ interface LostAttempt {
 // queued, the run starts, and the session takes its instructions and model
 // (fixtures/v2). Any other frame of the turn, its input's delivery included,
 // is an effect, and the turn is not retried.
-const RUN_START_FRAMES = new Set([
+export const RUN_START_FRAMES = new Set([
   "session.inbox.enqueued",
   "session.execution.started",
   "session.instructions.updated",
