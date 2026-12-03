@@ -5,7 +5,10 @@ connection and access to an AI provider. The office runs while its terminal is
 open and the computer is awake. On macOS, you can
 [install with Homebrew](#install-with-homebrew) instead, and the office runs
 in the background. Apps need Linux with systemd. On macOS the office runs
-without them.
+without them. On macOS, Go programs such as `gh` cannot use a secret, because
+Go does not trust the office's certificate there: agents use curl or git
+instead. To use gh, keep GitHub's hosts out of your secrets and sign in with
+`gh auth login`. Every agent can then read that token.
 
 <!-- include: install -->
 

@@ -93,7 +93,7 @@ Costs:
 | HTTPS API with curl | `curl -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/...` | Yes |
 | SDKs (Python, Node, Go, Bun) | They read `NAME` and honor the proxy and trust variables | Yes, where they honor them (appendix B) |
 | git over HTTPS | git honors `https_proxy` and `GIT_SSL_CAINFO`. An office credential helper (set through `GIT_CONFIG_*`) answers the placeholder, which is safe to print. It replaces the host's other helpers, so git never sends the member's own token there or changes their credential store. The proxy decodes Basic and swaps. | Yes (B3) |
-| CLIs with a token in the environment (gh, stripe) | Go programs honor `HTTPS_PROXY` and `SSL_CERT_FILE`. `gh auth token` prints the placeholder. | Yes (B3) |
+| CLIs with a token in the environment (gh, stripe) | Go programs honor `HTTPS_PROXY`, and `SSL_CERT_FILE` on Linux. On macOS Go ignores `SSL_CERT_FILE` and fails TLS to a listed host (GitHub #86). `gh auth token` prints the placeholder. | Yes on Linux (B3); no on macOS |
 | flyctl | It drops a token that is not a valid, unexpired macaroon before it sends anything (appendix F). curl and SDK calls to the Fly APIs work. | No |
 | CLIs with a token in a config file | Works if the file holds the placeholder. A CLI login that writes the real value defeats the design. | Partly |
 | Model API keys (an agent's app calling a model SDK) | The model APIs are on the never-list. | No |
@@ -221,7 +221,7 @@ Checked 2026-10-12 from official docs and source, and re-checked on 2026-10-13 i
 | Devin ([docs](https://docs.devin.ai/product-guides/secrets), [write-up](https://embracethered.com/blog/posts/2025/devin-can-leak-your-secrets/)) | Secrets go into the environment per command; a public write-up shows exfiltration. | Yes |
 | [GitHub Copilot coding agent](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/configure-secrets-and-variables) | Secrets are environment variables, masked in session logs only. | Yes |
 
-Tool support: [curl](https://curl.se/docs/sslcerts.html) reads `CURL_CA_BUNDLE` and `SSL_CERT_FILE`; [Node](https://nodejs.org/api/cli.html) reads `NODE_EXTRA_CA_CERTS` at start and the proxy variables only with `NODE_USE_ENV_PROXY=1`; [Python requests](https://requests.readthedocs.io/en/latest/user/advanced/) reads `REQUESTS_CA_BUNDLE`; Go reads `SSL_CERT_FILE` on Unix ([crypto/x509](https://pkg.go.dev/crypto/x509)) and never proxies `localhost` ([net/http](https://pkg.go.dev/net/http#ProxyFromEnvironment)); git reads `GIT_SSL_CAINFO`; [Bun](https://bun.com/docs/runtime/environment-variables) reads `SSL_CERT_FILE` (its `NODE_EXTRA_CA_CERTS` support is unchecked).
+Tool support: [curl](https://curl.se/docs/sslcerts.html) reads `CURL_CA_BUNDLE` and `SSL_CERT_FILE`; [Node](https://nodejs.org/api/cli.html) reads `NODE_EXTRA_CA_CERTS` at start and the proxy variables only with `NODE_USE_ENV_PROXY=1`; [Python requests](https://requests.readthedocs.io/en/latest/user/advanced/) reads `REQUESTS_CA_BUNDLE`; Go reads `SSL_CERT_FILE` on Unix other than macOS ([crypto/x509](https://pkg.go.dev/crypto/x509)) and never proxies `localhost` ([net/http](https://pkg.go.dev/net/http#ProxyFromEnvironment)); git reads `GIT_SSL_CAINFO`; [Bun](https://bun.com/docs/runtime/environment-variables) reads `SSL_CERT_FILE` (its `NODE_EXTRA_CA_CERTS` support is unchecked).
 
 ## Appendix C. Evidence index
 
@@ -256,7 +256,7 @@ The split is on hold, and nothing in this loop touches it. If it resumes, its de
 Measured or read in code, 2026-10-13.
 
 - **Scrub.** It knows the raw, URL-encoded and base64 forms of a value of 8 characters or more. A reflection in hex, base64url (JWT style), JSON-escaped (`\/`) or lower-case percent encoding reaches the client (section 2.5).
-- **Trust.** Tools that ignore `SSL_CERT_FILE` and its siblings, or that pin certificates, fail TLS to a host that a secret lists. On macOS the bundle takes the self-signed certificates of the System keychains and does not read trust settings, so a root that an administrator distrusted is still trusted.
+- **Trust.** Tools that ignore `SSL_CERT_FILE` and its siblings, or that pin certificates, fail TLS to a host that a secret lists. On macOS this includes every Go program (gh, stripe, flyctl): Go verifies through the keychain only. On macOS the bundle takes the self-signed certificates of the System keychains and does not read trust settings, so a root that an administrator distrusted is still trusted.
 - **Company proxy.** The server's own `HTTPS_PROXY` is chained with CONNECT, for tunnels and listed hosts alike, and its `NO_PROXY` is honored without CIDR entries. An `https://` company proxy URL is dialled as plain TCP and fails closed (502). A member variable named `HTTPS_PROXY` is replaced, not chained.
 - **Restarts.** A conversation that cannot resume (a Codex thread that is not durable yet) keeps its process and its old environment until `/clear`. An open terminal keeps its environment until it is restarted, and the terminal panel says so.
 - **Protocols.** HTTP/1.1 only to listed hosts; upgrades (WebSocket) to a listed host get 501.

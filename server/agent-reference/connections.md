@@ -16,6 +16,8 @@ The proxy trades a secret with `exchange` for a token: to use one, or to ask for
 
 While you have a secret, `HTTPS_PROXY` points at that proxy. If the office server does not run Linux, headless Chrome cannot use it: start Chrome with `--no-proxy-server`, or in Playwright set `proxy` from `HTTPS_PROXY` and put your secrets' `hosts` in `bypass`. Both work only when the office server has direct internet access.
 
+If the office server runs macOS, Go programs such as `gh`, `stripe` and `flyctl` do not trust the proxy on a secret's hosts: they fail with `certificate is not trusted`, and `gh auth status` reports an invalid token. Use curl or git for those hosts.
+
 ## Asking for a secret
 
 When you need a credential you do not have, ask for it as a secret. Never ask a member to paste a credential in the chat.
