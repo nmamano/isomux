@@ -1,0 +1,165 @@
+{
+  "root": "/tmp/t-be6635ff/gate/run/machines-merge-1796308283741",
+  "cases": [
+    {
+      "case": "member-only",
+      "top": null,
+      "env": null,
+      "machinesRead": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      },
+      "todo": {
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ],
+        "ran": true
+      }
+    },
+    {
+      "case": "top-experimental",
+      "top": {
+        "experimental": {
+          "machines": false
+        }
+      },
+      "env": null,
+      "machinesRead": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-merge-1796308283741/outside/canary.txt\\n\\nThe fo"
+          }
+        ]
+      },
+      "todo": {
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"No tool named \\\"todowrite\\\" is currently available. Please use a tool from the available tool list.\"}"
+          }
+        ],
+        "ran": false
+      }
+    },
+    {
+      "case": "env-minus-machines",
+      "top": null,
+      "env": {
+        "OPENCODE_FLAGS": "-machines"
+      },
+      "machinesRead": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-merge-1796308283741/outside/canary.txt\\n\\nThe fo"
+          }
+        ]
+      },
+      "todo": {
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ],
+        "ran": true
+      }
+    },
+    {
+      "case": "env-member-todo-then-minus",
+      "top": null,
+      "env": {
+        "OPENCODE_FLAGS": "todo,-machines"
+      },
+      "machinesRead": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-merge-1796308283741/outside/canary.txt\\n\\nThe fo"
+          }
+        ]
+      },
+      "todo": {
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ],
+        "ran": true
+      }
+    },
+    {
+      "case": "env-all-then-minus",
+      "top": null,
+      "env": {
+        "OPENCODE_FLAGS": "all,-machines"
+      },
+      "machinesRead": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"<tool-repair>\\nread is a Code Mode tool, so this ran inside execute as tools.read(input). Call it there "
+          }
+        ]
+      },
+      "todo": {
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ],
+        "ran": true
+      }
+    }
+  ]
+}

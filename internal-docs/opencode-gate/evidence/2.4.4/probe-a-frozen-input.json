@@ -1,0 +1,219 @@
+{
+  "N": 4,
+  "versions": {
+    "2.2.7": [
+      {
+        "run": 0,
+        "case": "keep",
+        "postStatus": 200,
+        "inputID": true,
+        "modelCallsBeforeFreeze": 0,
+        "inboxStatus": 200,
+        "rowsAfterRestart": [
+          {
+            "id": "msg_23c3bca66001y5ME4hI17Ux316",
+            "type": "user",
+            "delivery": "steer",
+            "isInput": true
+          }
+        ],
+        "historyHasAlpha": false,
+        "modelCallsAfterRestartIdle": 0,
+        "modelSawAfterBeta": [
+          [
+            "ALPHA_MARK",
+            "BETA_MARK"
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "run": 1,
+        "case": "cancel",
+        "postStatus": 200,
+        "inputID": true,
+        "modelCallsBeforeFreeze": 0,
+        "inboxStatus": 200,
+        "rowsAfterRestart": [
+          {
+            "id": "msg_23c3bfc9700151Ox12a2VIG70s",
+            "type": "user",
+            "delivery": "steer",
+            "isInput": true
+          }
+        ],
+        "historyHasAlpha": false,
+        "modelCallsAfterRestartIdle": 0,
+        "cancelStatus": 204,
+        "cancelGoneStatus": 204,
+        "modelSawAfterBeta": [
+          [
+            "BETA_MARK"
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "run": 2,
+        "case": "keep",
+        "postStatus": 200,
+        "inputID": true,
+        "modelCallsBeforeFreeze": 0,
+        "inboxStatus": 200,
+        "rowsAfterRestart": [
+          {
+            "id": "msg_23c3c2903001giSHifJEqbD9dx",
+            "type": "user",
+            "delivery": "steer",
+            "isInput": true
+          }
+        ],
+        "historyHasAlpha": false,
+        "modelCallsAfterRestartIdle": 0,
+        "modelSawAfterBeta": [
+          [
+            "ALPHA_MARK",
+            "BETA_MARK"
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "run": 3,
+        "case": "cancel",
+        "postStatus": 200,
+        "inputID": true,
+        "modelCallsBeforeFreeze": 0,
+        "inboxStatus": 200,
+        "rowsAfterRestart": [
+          {
+            "id": "msg_23c3c4d99001ZE2iEFLUChJj0U",
+            "type": "user",
+            "delivery": "steer",
+            "isInput": true
+          }
+        ],
+        "historyHasAlpha": false,
+        "modelCallsAfterRestartIdle": 0,
+        "cancelStatus": 204,
+        "cancelGoneStatus": 204,
+        "modelSawAfterBeta": [
+          [
+            "BETA_MARK"
+          ],
+          [],
+          []
+        ]
+      }
+    ],
+    "2.4.4": [
+      {
+        "run": 0,
+        "case": "keep",
+        "postStatus": 200,
+        "inputID": true,
+        "modelCallsBeforeFreeze": 0,
+        "inboxStatus": 200,
+        "rowsAfterRestart": [
+          {
+            "id": "msg_23c3c71b80018QKgqR4rJ071Ox",
+            "type": "user",
+            "delivery": "steer",
+            "isInput": true
+          }
+        ],
+        "historyHasAlpha": false,
+        "modelCallsAfterRestartIdle": 0,
+        "modelSawAfterBeta": [
+          [
+            "ALPHA_MARK",
+            "BETA_MARK"
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "run": 1,
+        "case": "cancel",
+        "postStatus": 200,
+        "inputID": true,
+        "modelCallsBeforeFreeze": 0,
+        "inboxStatus": 200,
+        "rowsAfterRestart": [
+          {
+            "id": "msg_23c3c9a21001BIlaA3qoeJy2zu",
+            "type": "user",
+            "delivery": "steer",
+            "isInput": true
+          }
+        ],
+        "historyHasAlpha": false,
+        "modelCallsAfterRestartIdle": 0,
+        "cancelStatus": 204,
+        "cancelGoneStatus": 204,
+        "modelSawAfterBeta": [
+          [
+            "BETA_MARK"
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "run": 2,
+        "case": "keep",
+        "postStatus": 200,
+        "inputID": true,
+        "modelCallsBeforeFreeze": 0,
+        "inboxStatus": 200,
+        "rowsAfterRestart": [
+          {
+            "id": "msg_23c3cc366001Ue7c8UIuLhBzv3",
+            "type": "user",
+            "delivery": "steer",
+            "isInput": true
+          }
+        ],
+        "historyHasAlpha": false,
+        "modelCallsAfterRestartIdle": 0,
+        "modelSawAfterBeta": [
+          [
+            "ALPHA_MARK",
+            "BETA_MARK"
+          ],
+          [],
+          []
+        ]
+      },
+      {
+        "run": 3,
+        "case": "cancel",
+        "postStatus": 200,
+        "inputID": true,
+        "modelCallsBeforeFreeze": 0,
+        "inboxStatus": 200,
+        "rowsAfterRestart": [
+          {
+            "id": "msg_23c3ce87d001kCspkKoWFchXHq",
+            "type": "user",
+            "delivery": "steer",
+            "isInput": true
+          }
+        ],
+        "historyHasAlpha": false,
+        "modelCallsAfterRestartIdle": 0,
+        "cancelStatus": 204,
+        "cancelGoneStatus": 204,
+        "modelSawAfterBeta": [
+          [
+            "BETA_MARK"
+          ]
+        ]
+      }
+    ]
+  }
+}

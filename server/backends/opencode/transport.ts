@@ -57,7 +57,11 @@ import {
   type OpenCodePermissionEnvelope,
 } from "./safety-adapter.ts";
 import type { evaluateProposedAction } from "../../safety-policy.ts";
-import { DEFAULT_EFFORT, type EffortLevel } from "../../../shared/types.ts";
+import {
+  DEFAULT_EFFORT,
+  type EffortLevel,
+  type ReportedBackgroundTask,
+} from "../../../shared/types.ts";
 import {
   joinLogText,
   msg,
@@ -91,8 +95,9 @@ export {
 
 // The OpenCode 2 transport (task e47be82a): the /api routes and the
 // /api/event frames of @opencode/cli 2.1.4, as recorded on 2026-10-25 in
-// fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. 2.2.5 and the
-// pinned 2.2.7 passed the same live tests (report-2.2.5.md, report-2.2.7.md).
+// fixtures/v2 and internal-docs/opencode-gate/report-2.1.4.md. 2.2.5, 2.2.7 and
+// the pinned 2.4.4 passed the same live tests (report-2.2.5.md,
+// report-2.2.7.md, report-2.4.4.md).
 
 export const OPENCODE_PERMISSION_ID_WARNING =
   "Isomux stopped this turn: OpenCode asked to use a tool but sent no id " +
@@ -152,6 +157,17 @@ export const OPENCODE_FOLDER_SETUP_LIMIT_MS = 3 * 60_000;
 // request of the turn waits for the member, the turn asks the server whether
 // the session still runs.
 export const OPENCODE_TURN_PROGRESS_CHECK_MS = 60_000;
+// Between turns, how long the stream stays open after the last background
+// work ended with no execution of the agent's session yet: the wake comes
+// right after the work's end (task be6635ff).
+export const OPENCODE_WAKE_WAIT_MS = 30_000;
+// A stream between turns that ends is opened again after this pause, at
+// most OPENCODE_WATCH_RETRIES times in a row.
+const OPENCODE_WATCH_RETRY_MS = 1_000;
+const OPENCODE_WATCH_RETRIES = 3;
+// How long a stop waits for the wake that each cancelled subagent's report
+// starts (stopChildren).
+const OPENCODE_CANCEL_WAKE_WAIT_MS = 5_000;
 
 // The instruction entry that carries the agent's system prompt. 2.1.4 puts
 // it in the system message as <context key="isomux">, and a changed value
@@ -526,8 +542,38 @@ export class OpenCodeTransport {
   >();
   // The open turn's question forms: form id -> session id.
   private openForms = new Map<string, string>();
-  // The open turn's subagent sessions, nested ones included.
+  // The open turn's subagent sessions, nested ones included, and the ones of
+  // earlier turns that still run in the background.
   private subagentSessions = new Set<string>();
+  // The adapter's sink, for what OpenCode does between turns.
+  private sessionSink: EventSink | null = null;
+  // The background work of the agent's session and its subagents, as the
+  // desk lists it: agent:<child session>, command:<shell id>, job:<job id>.
+  // 2.4.4 runs every subagent in the background, and the end of any of this
+  // work wakes the agent's session (task be6635ff).
+  private background = new Map<string, ReportedBackgroundTask>();
+  // A subagent's job id, by child session: a stop cancels the job.
+  private childJobs = new Map<string, string>();
+  // Entries whose label is the fallback: no title or description yet.
+  private fallbackLabels = new Set<string>();
+  // Subagents a stop ended: a late frame or job row of theirs does not put
+  // them back on the list. A later subagent call that names one reopens it.
+  private stoppedChildren = new Set<string>();
+  // A turn ended while subagents run on: its lease turn and its authority
+  // binding stay until the last one ends, as on 2.2.7, where the child ran
+  // inside the turn (releaseChildHold).
+  private childHold = false;
+  private reportedBackground = "[]";
+  // When background work last ended: its wake can still come.
+  private backgroundEndedAt = 0;
+  // The stream read between turns (watchBackground).
+  private watcher: AbortController | null = null;
+  // A turn of OpenCode's own, from the start of the execution Isomux did not
+  // send to its end.
+  private engineTurnRun: Promise<void> | null = null;
+  // Stops of subagents whose wake is still to come (stopChildren): the read
+  // between turns makes no turn of an execution that starts meanwhile.
+  private stoppingChildren = 0;
   // The shells the open turn's tools moved to the background, or that ended
   // with their tool. A stop does not remove them.
   private keptShells = new Set<string>();
@@ -788,30 +834,24 @@ export class OpenCodeTransport {
     }
   }
 
-  async send(parts: OpenCodePromptPart[], sink: EventSink): Promise<void> {
-    const billedSteps = new Map<
-      string,
-      { usage?: TokenUsage; cost?: number }
-    >();
-    let settled = false;
-    let turnStarted = false;
-    let controller: AbortController | undefined;
-    // Set when this turn's prompt request starts. this.promptSent can still
-    // hold the previous turn's value until this turn begins.
-    let promptOut = false;
-    // The step a failure happened in, for the journal.
-    let step: OpenCodeTurnStep | undefined;
-    // 1 for the first attempt, 2 for its one retry on a new server (task
-    // 824be3df). A late failure or event of a previous attempt is dropped.
-    let attempt = 1;
-    // The pid of the server the current attempt's turn began on.
-    let attemptPid = 0;
-    let settingsNoticeShown = false;
-    this.turnEffect = false;
-    const emit: EventSink = (event) => {
+  // A turn's sink: the turn's end (its usage, the requests it leaves, its
+  // session's stop after a failure) before the turn_completed goes out. An
+  // owned turn and a turn of OpenCode's own share it.
+  private turnEmitter(
+    sink: EventSink,
+    billedSteps: Map<string, { usage?: TokenUsage; cost?: number }>,
+    state: {
+      settled: () => boolean;
+      settle: () => void;
+      promptOut: () => boolean;
+      turnStarted: () => boolean;
+      controller: () => AbortController | undefined;
+    },
+  ): EventSink {
+    return (event) => {
       if (event.kind === "turn_completed") {
-        if (settled) return;
-        settled = true;
+        if (state.settled()) return;
+        state.settle();
         // OpenCode charges per step and per compaction. A repeated frame
         // replaces its snapshot; it must not charge the turn twice.
         let usage: TokenUsage | undefined;
@@ -854,12 +894,18 @@ export class OpenCodeTransport {
         this.retrying = false;
         // The input of a failed turn can still be a pending inbox row, which
         // OpenCode promotes with the next prompt: the next turn cancels it.
-        if (event.status === "failed" && promptOut && !this.turnInput.armed)
+        if (
+          event.status === "failed" &&
+          state.promptOut() &&
+          !this.turnInput.armed
+        )
           this.staleInput = { id: this.turnInput.id };
         // A request still open when the turn ends can never be answered, so
         // OpenCode gets a reject and does not wait on it. A request that
         // arrives late is refused in the same way (consumeEvents).
-        const rejected = this.rejectPendingPermission();
+        // A request of a subagent that runs on in the background stays: its
+        // card stays open, and the stream between turns reads its answer.
+        const rejected = this.rejectPendingPermission(true);
         // A turn that fails after its prompt went out stops its session, so
         // that it does not run on unseen. The interrupt comes after the
         // reject, as in abort(). A stopped server has nothing to stop, and a
@@ -868,7 +914,7 @@ export class OpenCodeTransport {
         // rule for every failure is deliberate.
         if (
           event.status === "failed" &&
-          promptOut &&
+          state.promptOut() &&
           event.error !== OPENCODE_SERVER_STOPPED_FAILURE &&
           event.error !== OPENCODE_SERVER_UNRESPONSIVE_FAILURE &&
           this.sessionId
@@ -890,18 +936,72 @@ export class OpenCodeTransport {
             });
           this.sessionStop = stop;
         }
-        for (const id of this.pendingPermissions.keys())
+        for (const [id, owner] of this.pendingPermissions) {
+          if (this.liveChild(owner)) continue;
+          this.pendingPermissions.delete(id);
           sink({ kind: "approval_withdrawn", approvalId: id });
-        this.pendingPermissions.clear();
+        }
         this.openForms.clear();
         this.turnSink = null;
         this.resumeProgressCheck = null;
-        this.authorityBinding?.deactivate();
-        if (turnStarted) this.lease?.endTurn();
-        controller?.abort();
+        // A subagent that runs on keeps the turn's server and its office
+        // calls (releaseChildHold).
+        // A turn that ended before it began keeps a hold it found while
+        // children run, and ends it when none does.
+        const held = this.childHold;
+        const hold =
+          (state.turnStarted() || held) && this.liveChildren().length > 0;
+        this.childHold = hold;
+        if (!hold) {
+          this.authorityBinding?.deactivate();
+          if (state.turnStarted() || held) this.lease?.endTurn();
+        }
+        state.controller()?.abort();
+        sink(event);
+        // Background work that runs on: read on until it ends and its wake
+        // comes.
+        this.watchBackground();
+        return;
       }
       sink(event);
     };
+  }
+
+  async send(parts: OpenCodePromptPart[], sink: EventSink): Promise<void> {
+    // The owned turn reads a stream of its own. A turn of OpenCode's own ends
+    // first: the desk shows it busy, so a message waits for it anyway.
+    this.stopWatcher();
+    if (this.engineTurnRun) await this.engineTurnRun;
+    this.stopWatcher();
+    const billedSteps = new Map<
+      string,
+      { usage?: TokenUsage; cost?: number }
+    >();
+    let settled = false;
+    let turnStarted = false;
+    let controller: AbortController | undefined;
+    // Set when this turn's prompt request starts. this.promptSent can still
+    // hold the previous turn's value until this turn begins.
+    let promptOut = false;
+    // The step a failure happened in, for the journal.
+    let step: OpenCodeTurnStep | undefined;
+    // 1 for the first attempt, 2 for its one retry on a new server (task
+    // 824be3df). A late failure or event of a previous attempt is dropped.
+    let attempt = 1;
+    // The pid of the server the current attempt's turn began on.
+    let attemptPid = 0;
+    let settingsNoticeShown = false;
+    this.turnEffect = false;
+    this.sessionSink = sink;
+    const emit = this.turnEmitter(sink, billedSteps, {
+      settled: () => settled,
+      settle: () => {
+        settled = true;
+      },
+      promptOut: () => promptOut,
+      turnStarted: () => turnStarted,
+      controller: () => controller,
+    });
     this.turnSink = emit;
     const fail = (
       error: unknown,
@@ -1355,7 +1455,7 @@ export class OpenCodeTransport {
     return true;
   }
 
-  // A frozen 2.2.7 server keeps an answered input as a pending inbox row,
+  // A frozen 2.2.7 or 2.4.4 server keeps an answered input as a pending inbox row,
   // and its replacement promotes that row with the next prompt (probe,
   // 2026-12-03). id null: every pending user row; no steer of the turn is
   // pending then. A cancel of a row that is gone answers 204 or 404.
@@ -1528,10 +1628,16 @@ export class OpenCodeTransport {
   }
 
   async abort(): Promise<void> {
+    // The stopped subagents leave the desk's list before anything else, so
+    // the list's change reaches the agent manager before the turn's end: a
+    // list that empties with no owned turn reads as work that ended on its
+    // own, whose wake the next message waits for.
+    const children = this.takeLiveChildren();
     // No prompt is out during a pre-stream wait, so OpenCode has nothing to
     // interrupt, and a request to this folder would wait on its setup too.
     if (this.stopPreStreamWait) {
       this.stopPreStreamWait();
+      void this.stopChildren(children);
       return;
     }
     // The retry's turn has not begun, and its server may not answer.
@@ -1547,6 +1653,9 @@ export class OpenCodeTransport {
       `/api/session/${encodeURIComponent(this.sessionId)}/interrupt`,
       { method: "POST" },
     ).catch(() => undefined);
+    // The parent's interrupt leaves its subagents running, and each one's
+    // end would wake it again with nobody reading.
+    await this.stopChildren(children);
     // A parked steer is cancelled at the interrupted frame, once the run has
     // stopped: 2.2.5 answers the interrupt before that, while a promote can
     // still be in flight.
@@ -1720,6 +1829,636 @@ export class OpenCodeTransport {
     }
   }
 
+  // A subagent session of the agent's that runs in the background.
+  private liveChild(sessionId: string): boolean {
+    return (
+      sessionId !== this.sessionId && this.background.has(`agent:${sessionId}`)
+    );
+  }
+
+  private liveChildren(): string[] {
+    return [...this.background.keys()].flatMap((key) =>
+      key.startsWith("agent:") ? [key.slice("agent:".length)] : [],
+    );
+  }
+
+  // A stop cancels each background subagent's job; a child whose job this
+  // transport never saw gets an interrupt of its session. Background shells
+  // stay (task 1c6c1b25); their end shows as a turn of OpenCode's own.
+  // OpenCode still reports each cancel to the agent's session, and the
+  // report wakes it (2.4.4, evidence subagent-cancel.json): that execution
+  // is interrupted at its start and shows no turn. Errors are dropped, as
+  // for the stop.
+  private async stopChildren(children: string[]): Promise<void> {
+    const sessionId = this.sessionId;
+    if (children.length === 0 || !sessionId) return;
+    await this.stopCancelWakes(sessionId, new Set(children));
+    await Promise.all(
+      children.map((child) => {
+        const job = this.childJobs.get(child);
+        return this.request(
+          job
+            ? `/api/experimental/job/${encodeURIComponent(job)}/cancel`
+            : `/api/session/${encodeURIComponent(child)}/interrupt`,
+          { method: "POST" },
+        ).catch(() => undefined);
+      }),
+    );
+  }
+
+  // The live subagents, off the desk's list: a stop ends them, and no wake
+  // is waited for.
+  private takeLiveChildren(): string[] {
+    const children = this.liveChildren();
+    for (const child of children) {
+      this.stoppedChildren.add(child);
+      this.endBackground(`agent:${child}`, false);
+    }
+    return children;
+  }
+
+  // The last subagent ended after its turn: the turn's lease turn and
+  // authority binding end now.
+  private releaseChildHold(): void {
+    if (
+      !this.childHold ||
+      this.activeTurn ||
+      this.engineTurnRun ||
+      this.liveChildren().length > 0
+    )
+      return;
+    this.childHold = false;
+    this.authorityBinding?.deactivate();
+    this.lease?.endTurn();
+  }
+
+  // Reads the stream from before the cancels until each cancelled child's
+  // report and the execution it wakes are seen, or for at most
+  // OPENCODE_CANCEL_WAKE_WAIT_MS, and interrupts that execution. Resolves
+  // once the stream is open (or could not open); the read goes on alone.
+  private stopCancelWakes(
+    sessionId: string,
+    children: Set<string>,
+  ): Promise<void> {
+    this.stoppingChildren++;
+    const bounded = new AbortController();
+    const timer = this.deadlineScheduler.setTimeout(
+      () => bounded.abort(),
+      OPENCODE_CANCEL_WAKE_WAIT_MS,
+    );
+    const open = Promise.withResolvers<void>();
+    void (async () => {
+      try {
+        const response = await this.request("/api/event", {
+          signal: bounded.signal,
+        });
+        open.resolve();
+        if (!response.body) return;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let wake = false;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          buffer =
+            `${buffer}${decoder.decode(value, { stream: true })}`.replaceAll(
+              "\r\n",
+              "\n",
+            );
+          let boundary: number;
+          while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+            const frame = parseSseChunk(buffer.slice(0, boundary));
+            buffer = buffer.slice(boundary + 2);
+            if (!frame || frameSession(frame) !== sessionId) continue;
+            const data = asRecord(frame.data);
+            if (frame.type === "session.inbox.enqueued") {
+              const item = asRecord(data.item);
+              const metadata = asRecord(asRecord(item.payload).metadata);
+              const child = stringField(metadata, "childID");
+              if (
+                item.type === "synthetic" &&
+                metadata.source === "subagent" &&
+                child &&
+                children.delete(child)
+              )
+                wake = true;
+            } else if (frame.type === "session.execution.started" && wake) {
+              wake = false;
+              void this.request(
+                `/api/session/${encodeURIComponent(sessionId)}/interrupt`,
+                { method: "POST" },
+              ).catch(() => undefined);
+            }
+            if (children.size === 0 && !wake) return;
+          }
+        }
+      } catch {
+        // Bounded: the wait ends, or the server is gone.
+      } finally {
+        open.resolve();
+        this.deadlineScheduler.clearTimeout(timer);
+        bounded.abort();
+        this.stoppingChildren--;
+      }
+    })();
+    return open.promise;
+  }
+
+  private addBackground(key: string, task: ReportedBackgroundTask): void {
+    const known = this.background.get(key);
+    // A label read later replaces only the fallback of an entry that had
+    // none.
+    if (known && (!this.fallbackLabels.has(key) || task.label === "")) return;
+    if (task.label) this.fallbackLabels.delete(key);
+    else this.fallbackLabels.add(key);
+    this.background.set(key, {
+      ...task,
+      label: task.label || (task.kind === "agent" ? "subagent" : task.kind),
+    });
+    this.reportBackground();
+  }
+
+  // wake: the work's end wakes the agent's session, unless a stop ended it.
+  private endBackground(key: string, wake = true): void {
+    this.fallbackLabels.delete(key);
+    if (!this.background.delete(key)) return;
+    if (wake) this.backgroundEndedAt = Date.now();
+    this.reportBackground();
+    this.releaseChildHold();
+  }
+
+  // The desk's list of background work, sent when it changes.
+  private reportBackground(): void {
+    const tasks = [...this.background].map(([id, task]) => ({ ...task, id }));
+    const reported = JSON.stringify(tasks);
+    if (reported === this.reportedBackground) return;
+    this.reportedBackground = reported;
+    this.sessionSink?.({ kind: "background_tasks", tasks });
+  }
+
+  // A subagent session that runs: an adopted one, or one that runs again.
+  private childRuns(sessionId: string, label = ""): void {
+    if (this.stoppedChildren.has(sessionId)) return;
+    this.adoptSubagent(sessionId);
+    this.addBackground(`agent:${sessionId}`, {
+      id: sessionId,
+      kind: "agent",
+      label,
+    });
+  }
+
+  // What a frame says about the background work, in a turn and between
+  // turns: a job's start or end (2.4.4's experimental.job.updated, owner =
+  // sessionID), a subagent's run and its end, and the synthetic item that
+  // reports an end to the agent's session.
+  private trackBackground(type: string, data: Record<string, unknown>): void {
+    if (type === "experimental.job.updated") {
+      const info = asRecord(data.info);
+      const owner = stringField(info, "sessionID");
+      if (!owner || !this.ownsSession(owner)) return;
+      const entry = this.jobEntry(info);
+      if (!entry) return;
+      if (info.status !== "running") this.endBackground(entry.key);
+      else if (!this.stoppedEntry(entry.key))
+        this.addBackground(entry.key, entry.task);
+      return;
+    }
+    const session = stringField(data, "sessionID");
+    if (!session) return;
+    if (session !== this.sessionId) {
+      if (!this.subagentSessions.has(session)) return;
+      if (type === "session.execution.started") this.childRuns(session);
+      else if (TERMINAL_FRAMES.has(type))
+        this.endBackground(`agent:${session}`);
+      return;
+    }
+    if (type !== "session.inbox.enqueued") return;
+    const item = asRecord(data.item);
+    if (item.type !== "synthetic") return;
+    const metadata = asRecord(asRecord(item.payload).metadata);
+    const shell = stringField(metadata, "shellID");
+    if (metadata.source === "shell" && shell)
+      this.endBackground(`command:${shell}`);
+    const child = stringField(metadata, "childID");
+    if (metadata.source === "subagent" && child)
+      this.endBackground(`agent:${child}`);
+  }
+
+  private stoppedEntry(key: string): boolean {
+    return (
+      key.startsWith("agent:") &&
+      this.stoppedChildren.has(key.slice("agent:".length))
+    );
+  }
+
+  // A job of GET /api/experimental/job or experimental.job.updated as an
+  // entry of the desk's list; a subagent's child is adopted.
+  private jobEntry(
+    info: Record<string, unknown>,
+  ): { key: string; task: ReportedBackgroundTask } | null {
+    const id = stringField(info, "id");
+    if (!id) return null;
+    const title = stringField(info, "title") ?? "";
+    if (info.kind === "subagent") {
+      const child = stringField(info, "childSessionID");
+      if (!child) return null;
+      if (info.status === "running" && !this.stoppedChildren.has(child)) {
+        this.childJobs.set(child, id);
+        this.adoptSubagent(child);
+      }
+      const key = `agent:${child}`;
+      return {
+        key,
+        task: {
+          id: key,
+          kind: "agent",
+          label: stringField(info, "description") ?? title,
+        },
+      };
+    }
+    const shell = info.kind === "shell" ? stringField(info, "shellID") : null;
+    const key = shell ? `command:${shell}` : `job:${id}`;
+    return {
+      key,
+      task: {
+        id: key,
+        kind: info.kind === "codemode" ? "workflow" : "command",
+        label: stringField(info, "command") ?? title,
+      },
+    };
+  }
+
+  // A stream between turns opened: frames sent while none was open are
+  // lost, so the list follows the running jobs of the agent's session and
+  // its descendants. A list that cannot be read leaves the list as it is.
+  private async resyncJobs(
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    let rows: Record<string, unknown>[];
+    try {
+      rows = listData(
+        await this.request(
+          `/api/experimental/job?sessionID=${encodeURIComponent(sessionId)}&descendants=true&status=running`,
+          { signal },
+        ).then((response) => response.json()),
+      ).map(asRecord);
+    } catch {
+      return;
+    }
+    if (signal.aborted) return;
+    const listed = new Map<string, ReportedBackgroundTask>();
+    for (const row of rows) {
+      if (row.status !== "running") continue;
+      const entry = this.jobEntry(row);
+      if (entry) listed.set(entry.key, entry.task);
+    }
+    for (const key of [...this.background.keys()])
+      if (!listed.has(key)) this.endBackground(key);
+    for (const [key, task] of listed)
+      if (!this.stoppedEntry(key)) this.addBackground(key, task);
+  }
+
+  // Between turns, while background work runs or its wake can still come,
+  // the stream stays open: a subagent's request reaches the member, the
+  // work's end updates the desk, and an execution of the agent's session
+  // that Isomux did not send becomes a turn of OpenCode's own (task
+  // be6635ff).
+  private watchBackground(): void {
+    if (
+      this.watcher ||
+      this.closed ||
+      this.activeTurn ||
+      this.engineTurnRun ||
+      !this.sessionId ||
+      !this.lease ||
+      !this.sessionSink ||
+      !this.backgroundWatched()
+    )
+      return;
+    const controller = new AbortController();
+    this.watcher = controller;
+    void this.runWatcher(this.sessionId, this.lease, controller)
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.watcher === controller) this.watcher = null;
+      });
+  }
+
+  private backgroundWatched(): boolean {
+    return (
+      this.background.size > 0 ||
+      Date.now() - this.backgroundEndedAt < OPENCODE_WAKE_WAIT_MS
+    );
+  }
+
+  private stopWatcher(): void {
+    const watcher = this.watcher;
+    this.watcher = null;
+    watcher?.abort();
+  }
+
+  private async runWatcher(
+    sessionId: string,
+    lease: OpenCodeLease,
+    controller: AbortController,
+  ): Promise<void> {
+    const signal = controller.signal;
+    const warningState = { shown: false };
+    // The synthetic item of the wake that comes next: the turn's input.
+    let wakeInput: string | null = null;
+    // Ends the read once nothing runs and the wake did not come in time.
+    let waitTimer: unknown;
+    const armWait = (): void => {
+      this.deadlineScheduler.clearTimeout(waitTimer);
+      if (signal.aborted || this.background.size > 0) return;
+      waitTimer = this.deadlineScheduler.setTimeout(
+        () => {
+          if (!this.backgroundWatched()) controller.abort();
+          else armWait();
+        },
+        Math.max(
+          0,
+          this.backgroundEndedAt + OPENCODE_WAKE_WAIT_MS - Date.now(),
+        ),
+      );
+    };
+    let failures = 0;
+    try {
+      while (!signal.aborted && !this.closed) {
+        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+        try {
+          const response = await this.request("/api/event", { signal });
+          if (!response.body) throw new Error("No event stream body.");
+          reader = response.body.getReader();
+        } catch {
+          reader = null;
+        }
+        if (reader) {
+          failures = 0;
+          await this.resyncJobs(sessionId, signal);
+          armWait();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done || signal.aborted) break;
+              buffer =
+                `${buffer}${decoder.decode(value, { stream: true })}`.replaceAll(
+                  "\r\n",
+                  "\n",
+                );
+              let boundary: number;
+              while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+                const frame = parseSseChunk(buffer.slice(0, boundary));
+                buffer = buffer.slice(boundary + 2);
+                if (!frame || signal.aborted) continue;
+                const type = typeof frame.type === "string" ? frame.type : "";
+                const data = asRecord(frame.data);
+                const session = frameSession(frame);
+                if (session === sessionId && type === "session.inbox.enqueued")
+                  wakeInput = stringField(data, "inboxID") ?? wakeInput;
+                if (
+                  session === sessionId &&
+                  type === "session.execution.started" &&
+                  // A cancelled subagent's report woke it: the stop
+                  // interrupts it (stopChildren).
+                  this.stoppingChildren === 0
+                ) {
+                  // The turn takes the stream over where this read stopped.
+                  if (this.watcher === controller) this.watcher = null;
+                  this.deadlineScheduler.clearTimeout(waitTimer);
+                  this.startEngineTurn(
+                    sessionId,
+                    { reader, decoder, buffer, stop: controller },
+                    {
+                      id: wakeInput,
+                      at: numberField(frame, "created") ?? undefined,
+                    },
+                  );
+                  return;
+                }
+                await this.watchedFrame(
+                  type,
+                  data,
+                  session,
+                  frame,
+                  warningState,
+                );
+                armWait();
+              }
+            }
+          } catch {
+            // The stream failed: opened again below.
+          }
+          void reader.cancel().catch(() => undefined);
+        }
+        if (signal.aborted || this.closed) return;
+        // The server is gone, and its background work with it.
+        if (
+          lease.serverStopped(lease.pid) ||
+          ++failures > OPENCODE_WATCH_RETRIES
+        ) {
+          this.background.clear();
+          this.fallbackLabels.clear();
+          this.reportBackground();
+          this.releaseChildHold();
+          return;
+        }
+        await this.pause(OPENCODE_WATCH_RETRY_MS, signal).catch(
+          () => undefined,
+        );
+      }
+    } finally {
+      this.deadlineScheduler.clearTimeout(waitTimer);
+    }
+  }
+
+  // One frame between turns, other than the wake's start.
+  private async watchedFrame(
+    type: string,
+    data: Record<string, unknown>,
+    session: string | null,
+    frame: Record<string, unknown>,
+    warningState: { shown: boolean },
+  ): Promise<void> {
+    const sink = this.sessionSink;
+    if (!sink) return;
+    if (type === "session.created") {
+      const parentId = stringField(data, "parentID");
+      if (session && parentId && this.ownsSession(parentId))
+        this.childRuns(session, stringField(data, "title") ?? "");
+      return;
+    }
+    this.trackBackground(type, data);
+    if (!session || session === this.sessionId) return;
+    if (!this.subagentSessions.has(session)) return;
+    if (type === "permission.replied") {
+      const request = stringField(data, "requestID");
+      if (request && this.pendingPermissions.delete(request))
+        sink({ kind: "approval_withdrawn", approvalId: request });
+      return;
+    }
+    if (type !== "permission.asked") return;
+    const id = stringField(data, "id");
+    if (!id || this.pendingPermissions.has(id)) return;
+    this.contractShapeSink?.(`sse:${safeJournalName(frame.type)}`);
+    const handled = await handleOpenCodePermission(
+      {
+        id,
+        sessionId: session,
+        action: data.action,
+        resources: data.resources,
+        metadata: data.metadata,
+      },
+      {
+        cwd: this.cwd,
+        autoApprove: !!this.agent,
+        warningState,
+        reply: (reply, message) =>
+          this.replyPermission(session, id, reply, message),
+        sink,
+      },
+    );
+    if (handled === "answered") return;
+    this.askMember(id, session, data, sink);
+  }
+
+  // A request only the member can answer: its card.
+  private askMember(
+    id: string,
+    sessionId: string,
+    data: Record<string, unknown>,
+    sink: EventSink,
+  ): string {
+    const permissionName =
+      typeof data.action === "string" ? data.action : "unknown tool";
+    const displayPatterns = Array.isArray(data.resources)
+      ? data.resources.filter(
+          (value): value is string => typeof value === "string",
+        )
+      : [];
+    this.pendingPermissions.set(id, sessionId);
+    sink({
+      kind: "approval_request",
+      approvalId: id,
+      toolName: permissionName,
+      input: displayPatterns.length ? { patterns: displayPatterns } : {},
+      title: `OpenCode wants to use ${permissionName}`,
+    });
+    return permissionName;
+  }
+
+  private startEngineTurn(
+    sessionId: string,
+    opened: OpenedEventStream,
+    input: EngineTurnInput,
+  ): void {
+    const run: Promise<void> = this.runEngineTurn(sessionId, opened, input)
+      .catch(() => {
+        console.error("OpenCode turn of its own failed.");
+      })
+      .finally(() => {
+        if (this.engineTurnRun === run) this.engineTurnRun = null;
+        this.watchBackground();
+      });
+    this.engineTurnRun = run;
+  }
+
+  // An execution of the agent's session that Isomux did not send: the wake
+  // of background work's end. It runs as an owned turn does after its
+  // prompt, on the stream the read between turns hands over.
+  private async runEngineTurn(
+    sessionId: string,
+    opened: OpenedEventStream,
+    input: EngineTurnInput,
+  ): Promise<void> {
+    const sink = this.sessionSink!;
+    const billedSteps = new Map<
+      string,
+      { usage?: TokenUsage; cost?: number }
+    >();
+    let settled = false;
+    let turnStarted = false;
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", () => opened.stop.abort(), {
+      once: true,
+    });
+    const emit = this.turnEmitter(sink, billedSteps, {
+      settled: () => settled,
+      settle: () => {
+        settled = true;
+      },
+      promptOut: () => true,
+      turnStarted: () => turnStarted,
+      controller: () => controller,
+    });
+    const fail = (error: unknown, context: string): void => {
+      if (settled || this.closed) return;
+      const safeError = allowTransportError(
+        error instanceof OpenCodeTurnFailure ? error.cause : error,
+      );
+      const failure =
+        error instanceof OpenCodeTurnFailure
+          ? error.message
+          : `${context} (${safeError.name}${safeError.code ? `/${safeError.code}` : ""}; HTTP status: ${safeError.statusCode ?? "unavailable"}).`;
+      try {
+        this.safeErrorSink?.(safeError, {
+          ...this.errorContext(failure, "event_stream"),
+          ...(error instanceof OpenCodeTurnFailure && error.detail
+            ? { detail: error.detail }
+            : {}),
+        });
+      } catch {
+        console.error("OpenCode error sink failed.");
+      }
+      emit({ kind: "turn_completed", status: "failed", error: failure });
+    };
+    this.turnSink = emit;
+    // The wake came: after this turn the read stays only for work that
+    // still runs, or ends later.
+    this.backgroundEndedAt = 0;
+    // The desk shows the turn busy before its first part ends.
+    emit({ kind: "turn_started" });
+    this.activeTurn = true;
+    this.abortRequested = false;
+    this.promptSent = true;
+    this.promptSentAt = Date.now();
+    this.turnClosing = false;
+    // Never sent again: the execution runs already.
+    this.turnEffect = true;
+    // The silence recovery reads the turn's end from the session's idle
+    // time after the execution's start.
+    this.turnInput = {
+      id: input.id ?? `isomux-wake-${Date.now()}`,
+      armed: true,
+      ...(input.at !== undefined ? { deliveredAt: input.at } : {}),
+      early: [],
+      rejected: false,
+      rejecting: [],
+    };
+    this.abortController = controller;
+    try {
+      await this.lease!.beginTurn();
+      turnStarted = true;
+      if (settled) return;
+      this.authorityBinding?.activate(this.lease!.pid);
+      await this.consumeEvents(
+        sessionId,
+        emit,
+        controller.signal,
+        fail,
+        billedSteps,
+        opened,
+      );
+    } catch (error) {
+      if (controller.signal.aborted && settled) return;
+      fail(error, "OpenCode turn failed");
+    }
+  }
+
   canAbortInPlace(): boolean {
     return this.activeTurn;
   }
@@ -1727,6 +2466,8 @@ export class OpenCodeTransport {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.stopWatcher();
+    this.childHold = false;
     // release() only drops the supervisor reference count. It must keep this
     // lease's endpoint fields usable until this close-time reject and
     // interrupt chain finishes.
@@ -1738,6 +2479,10 @@ export class OpenCodeTransport {
         .then(() => this.abort())
         .then(() => this.cancelPendingSteers())
         .then(() => (scope ? this.sweepLeakedShells(scope) : undefined));
+    } else if (this.liveChildren().length > 0) {
+      // Nobody reads the session after this: a subagent's end would wake
+      // it unseen.
+      void this.stopChildren(this.takeLiveChildren());
     }
     this.abortController?.abort();
     this.authorityBinding?.deactivate();
@@ -1753,17 +2498,25 @@ export class OpenCodeTransport {
     signal: AbortSignal,
     onFailure: (error: unknown, context: string) => void,
     billedSteps: Map<string, { usage?: TokenUsage; cost?: number }>,
+    // A turn of OpenCode's own reads on the stream that found it.
+    opened?: OpenedEventStream,
   ): Promise<void> {
     const lease = this.lease!;
     const serverPid = lease.pid;
-    const response = await this.withinDeadline(
-      (bounded) => this.request("/api/event", { signal: bounded }),
-      { signal, notice: sink },
-    );
-    if (!response.body) throw new Error("OpenCode event stream has no body.");
-    let reader: ReadableStreamDefaultReader<Uint8Array> =
-      response.body.getReader();
-    let decoder = new TextDecoder();
+    let reader: ReadableStreamDefaultReader<Uint8Array>;
+    let decoder: TextDecoder;
+    if (opened) {
+      reader = opened.reader;
+      decoder = opened.decoder;
+    } else {
+      const response = await this.withinDeadline(
+        (bounded) => this.request("/api/event", { signal: bounded }),
+        { signal, notice: sink },
+      );
+      if (!response.body) throw new Error("OpenCode event stream has no body.");
+      reader = response.body.getReader();
+      decoder = new TextDecoder();
+    }
     const turn = this.turnInput;
     // Text and reasoning by (kind, message, ordinal), tools by (message, id)
     // (T6). Each event is a chat entry, and OpenCode 2 sends a delta every
@@ -1800,7 +2553,10 @@ export class OpenCodeTransport {
     const refusals = new Map<string, string>();
     const seenPermissions = new Set<string>();
     const safetyWarningState = { shown: false };
-    this.subagentSessions.clear();
+    // A subagent of an earlier turn that runs on in the background stays the
+    // agent's.
+    for (const session of this.subagentSessions)
+      if (!this.liveChild(session)) this.subagentSessions.delete(session);
     this.keptShells.clear();
     // What a silence report names: the turn's open steps, its running
     // tools, its permission names and its last frames.
@@ -1851,7 +2607,7 @@ export class OpenCodeTransport {
       showOpenParts();
       onFailure(error, context);
     };
-    let buffer = "";
+    let buffer = opened?.buffer ?? "";
     let deadline: unknown;
     const armDeadline = (): void => {
       this.deadlineScheduler.clearTimeout(deadline);
@@ -2189,6 +2945,8 @@ export class OpenCodeTransport {
     };
     armDeadline();
     pump(reader);
+    // A handed-over stream's frames that are already read.
+    if (opened?.buffer) deliver({ value: new Uint8Array(0) });
     const nextChunk = (): Promise<Read> => {
       waiter = Promise.withResolvers<Read>();
       const { promise } = waiter;
@@ -2324,15 +3082,8 @@ export class OpenCodeTransport {
             );
           let boundary: number;
           while ((boundary = buffer.indexOf("\n\n")) >= 0) {
-            const chunk = buffer.slice(0, boundary);
+            const frame = parseSseChunk(buffer.slice(0, boundary));
             buffer = buffer.slice(boundary + 2);
-            const text = chunk
-              .split("\n")
-              .filter((line) => line.startsWith("data:"))
-              .map((line) => line.slice(5).trimStart())
-              .join("\n");
-            if (!text) continue;
-            const frame = parseFrame(text);
             if (!frame) continue;
             const type = typeof frame.type === "string" ? frame.type : "";
             const data = asRecord(frame.data);
@@ -2345,6 +3096,7 @@ export class OpenCodeTransport {
               lastEvent = seen;
               if (frameSessionId === sessionId) lastTurnEvent = seen;
             }
+            this.trackBackground(type, data);
             if (!frameSessionId) continue;
             // A subagent's session: OpenCode's subagent tool runs it as a
             // child session.
@@ -2352,7 +3104,10 @@ export class OpenCodeTransport {
               const parentId = stringField(data, "parentID");
               if (parentId && this.ownsSession(parentId)) {
                 this.turnEffect = true;
-                this.adoptSubagent(frameSessionId);
+                this.childRuns(
+                  frameSessionId,
+                  stringField(data, "title") ?? "",
+                );
               }
               continue;
             }
@@ -2549,8 +3304,11 @@ export class OpenCodeTransport {
                 tool.input = asRecord(data.input);
                 tool.calledAt ??= created;
                 const subagent = stringField(tool.input, "sessionID");
-                if (tool.name === "subagent" && subagent)
+                if (tool.name === "subagent" && subagent) {
+                  // A call that names a stopped child reopens it.
+                  this.stoppedChildren.delete(subagent);
                   this.adoptSubagent(subagent);
+                }
                 if (!tool.callEmitted && !tool.terminal) {
                   tool.callEmitted = true;
                   runningTools.add(key);
@@ -2563,7 +3321,10 @@ export class OpenCodeTransport {
                 // child runs, new or reopened.
                 const child = stringField(asRecord(data.metadata), "sessionID");
                 if (tool.name === "subagent" && child)
-                  this.adoptSubagent(child);
+                  this.childRuns(
+                    child,
+                    stringField(tool.input, "description") ?? "",
+                  );
                 tool.shellId =
                   stringField(asRecord(data.metadata), "shellID") ??
                   tool.shellId;
@@ -2576,8 +3337,16 @@ export class OpenCodeTransport {
                 continue;
               runningTools.delete(key);
               // A background command's tool succeeds while its shell runs.
-              if (type === "session.tool.success" && tool.shellId)
+              if (type === "session.tool.success" && tool.shellId) {
                 this.keptShells.add(tool.shellId);
+                // 2.4.4: its end wakes the agent's session.
+                if (asRecord(data.metadata).status === "running")
+                  this.addBackground(`command:${tool.shellId}`, {
+                    id: `command:${tool.shellId}`,
+                    kind: "command",
+                    label: stringField(tool.input, "command") ?? "",
+                  });
+              }
               if (tool.terminal) continue;
               tool.terminal = true;
               if (!tool.callEmitted) {
@@ -2685,25 +3454,14 @@ export class OpenCodeTransport {
                 refuseLate();
                 continue;
               }
-              const permissionName =
-                typeof data.action === "string" ? data.action : "unknown tool";
-              const displayPatterns = Array.isArray(data.resources)
-                ? data.resources.filter(
-                    (value): value is string => typeof value === "string",
-                  )
-                : [];
-              this.pendingPermissions.set(id, frameSessionId);
+              const permissionName = this.askMember(
+                id,
+                frameSessionId,
+                data,
+                sink,
+              );
               this.deadlineScheduler.clearTimeout(progressTimer);
               permissionNames.set(id, safeJournalName(permissionName));
-              sink({
-                kind: "approval_request",
-                approvalId: id,
-                toolName: permissionName,
-                input: displayPatterns.length
-                  ? { patterns: displayPatterns }
-                  : {},
-                title: `OpenCode wants to use ${permissionName}`,
-              });
               continue;
             }
             if (type === "form.created") {
@@ -2863,10 +3621,15 @@ export class OpenCodeTransport {
 
   // One reject per session is enough: OpenCode rejects the other open
   // requests of that session with it.
-  private async rejectPendingPermission(): Promise<void> {
+  // keepLive: the requests of subagents that run on in the background stay.
+  private async rejectPendingPermission(keepLive = false): Promise<void> {
     const firstByOwner = new Map<string, string>();
     for (const [id, owner] of this.pendingPermissions)
-      if (this.ownsSession(owner) && !firstByOwner.has(owner))
+      if (
+        this.ownsSession(owner) &&
+        !(keepLive && this.liveChild(owner)) &&
+        !firstByOwner.has(owner)
+      )
         firstByOwner.set(owner, id);
     await Promise.all(
       [...firstByOwner].map(([owner, id]) => {
@@ -3381,6 +4144,33 @@ const OPEN_PART_REPLAY_FRAMES = new Set([
   OPEN_TEXT_REPLAY,
   OPEN_REASONING_REPLAY,
 ]);
+
+// An event stream a read between turns hands to the turn of OpenCode's own
+// it found: the reader, what it decoded and did not parse yet, and the
+// read's request, which the turn's end aborts.
+interface OpenedEventStream {
+  reader: ReadableStreamDefaultReader<Uint8Array>;
+  decoder: TextDecoder;
+  buffer: string;
+  stop: AbortController;
+}
+
+// The execution a turn of OpenCode's own runs: the synthetic item that woke
+// it, and the server time of its start.
+interface EngineTurnInput {
+  id: string | null;
+  at?: number;
+}
+
+// One server-sent event: its data lines as a frame.
+function parseSseChunk(chunk: string): Record<string, unknown> | null {
+  const text = chunk
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart())
+    .join("\n");
+  return text ? parseFrame(text) : null;
+}
 
 // The session a frame belongs to; a form names it inside the form.
 function frameSession(frame: Record<string, unknown>): string | null {

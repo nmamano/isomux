@@ -9,6 +9,7 @@ import {
   createOpenCodeBackend,
   OPENCODE_ONE_SHOT_DIR,
 } from "./adapter.ts";
+import { folderPath } from "./catalog.ts";
 import { OpenCodeSupervisor } from "./supervisor.ts";
 import { OpenCodeFreeLimitError } from "./errors.ts";
 import {
@@ -1147,10 +1148,13 @@ describe("OpenCode pinned transport", () => {
     );
   }
 
-  // 2.2.5 answers /api/model with 503 until the folder's plugins finish
-  // setup, and waits at most 5 s for them per request (task 2f759503).
+  // 2.4.4 answers /api/model at once, with no model or a short list until
+  // the folder's plugins finish setup (upstream #63814), and /api/plugin
+  // lists no row until then (tasks 2f759503, be6635ff). With the empty live
+  // models catalog the short list is empty, so this case cannot tell a kept
+  // short list from a full one: catalog.test.ts does that over the fake.
   it.skipIf(!LIVE)(
-    "lists models in a folder whose plugin setup outlasts OpenCode's plugin wait",
+    "lists every model in a folder whose plugin setup is slow",
     async () => {
       const root = await mkdtemp(join(tmpdir(), "isomux-opencode-slow-"));
       liveCleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -1160,27 +1164,301 @@ describe("OpenCode pinned transport", () => {
         'export default { id: "isomux.test.slow", async setup() { await new Promise((r) => setTimeout(r, 6000)); } };\n',
       );
       const supervisor = await liveSupervisor();
-      const statuses: number[] = [];
+      // The folder's plugin row count when the listing sent its first
+      // request, read by the test itself just before that request.
+      let rowsAtStart: number | undefined;
       const realFetch = globalThis.fetch;
       const spy = spyOn(globalThis, "fetch").mockImplementation((async (
         input: Parameters<typeof fetch>[0],
         init?: Parameters<typeof fetch>[1],
       ) => {
-        const response = await realFetch(input, init);
-        const url = input instanceof Request ? input.url : String(input);
-        if (new URL(url).pathname === "/api/model")
-          statuses.push(response.status);
-        return response;
+        const url = new URL(
+          input instanceof Request ? input.url : String(input),
+        );
+        if (
+          rowsAtStart === undefined &&
+          url.searchParams.get("location[directory]") === root
+        ) {
+          const plugins = await realFetch(
+            new URL(folderPath("/api/plugin", root), url.origin),
+            { headers: init?.headers },
+          );
+          const body = (await plugins.json()) as { data?: unknown };
+          rowsAtStart = Array.isArray(body.data) ? body.data.length : -1;
+        }
+        return realFetch(input, init);
       }) as typeof fetch);
       cleanup.push(() => spy.mockRestore());
       const models = await livePhase("slow plugin folder listing", () =>
         createOpenCodeBackend({ supervisor }).listModels({ cwd: root }),
       );
+      // The condition: the listing began before the folder's plugins were
+      // active.
+      expect(rowsAtStart, "plugin rows when the listing began").toBe(0);
+      // MUTANT: no wait for the plugin rows.
       expect(models.map((model) => model.id)).toContain("gate/gate-model");
-      expect(statuses, "OpenCode made the listing wait").toContain(503);
-      expect(statuses.at(-1)).toBe(200);
     },
     40_000,
+  );
+
+  // 2.4.4 runs every subagent in the background (upstream #63382): the
+  // owned turn ends with the agent's "started" reply, and when the child goes
+  // idle OpenCode wakes the agent's session with the child's result and runs
+  // an execution Isomux did not send. It shows as a turn of its own
+  // (Backend.engineTurns, task be6635ff). Each case has its own server and
+  // model mock: the mock tells the agent's first request, the child's, the
+  // agent's request after the tool and the woken one apart, and records which
+  // of the child's and the woken requests were cut.
+  async function liveSubagentSession(
+    name: string,
+    delays: { child: number; afterTool: number; woken: number },
+  ) {
+    const root = await mkdtemp(join(tmpdir(), `isomux-opencode-${name}-`));
+    liveCleanup.push(() => rm(root, { recursive: true, force: true }));
+    const START = `START-HELPER-${name}`;
+    const CHILD_TASK = `CHILD-TASK-${name}`;
+    const seen = { child: 0, childCut: 0, woken: 0, wokenCut: 0 };
+    // Waits `ms`, and counts a request the server cut meanwhile.
+    const wait = async (request: Request, ms: number, cut: () => void) => {
+      await Promise.race([
+        Bun.sleep(ms),
+        new Promise<void>((resolve) =>
+          request.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          }),
+        ),
+      ]);
+      if (request.signal.aborted) cut();
+    };
+    const mock = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/v1/models")
+          return Response.json({
+            object: "list",
+            data: [{ id: "gate-model", object: "model" }],
+          });
+        if (url.pathname !== "/v1/chat/completions")
+          return new Response("not found", { status: 404 });
+        const body = (await request.json()) as {
+          messages?: Array<{ role?: string; content?: unknown }>;
+          tools?: Array<{ function?: { name?: string } }>;
+        };
+        const messages = body.messages ?? [];
+        const lastUser = messages.findLastIndex((m) => m.role === "user");
+        const userText = JSON.stringify(messages[lastUser]?.content ?? "");
+        const afterTool = messages
+          .slice(lastUser + 1)
+          .some((m) => m.role === "tool");
+        const offersSubagent = (body.tools ?? []).some(
+          (tool) => tool.function?.name === "subagent",
+        );
+        let delta: Record<string, unknown>;
+        let finish = "stop";
+        if (userText.includes("background-result")) {
+          seen.woken++;
+          await wait(request, delays.woken, () => seen.wokenCut++);
+          delta = { content: "PARENT-WOKE" };
+        } else if (userText.includes(CHILD_TASK)) {
+          seen.child++;
+          await wait(request, delays.child, () => seen.childCut++);
+          delta = { content: "CHILD-OWN-TEXT" };
+        } else if (offersSubagent && !afterTool && userText.includes(START)) {
+          finish = "tool_calls";
+          delta = {
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_subagent",
+                type: "function",
+                function: {
+                  name: "subagent",
+                  arguments: JSON.stringify({
+                    agent: "general",
+                    description: "live helper",
+                    prompt: CHILD_TASK,
+                  }),
+                },
+              },
+            ],
+          };
+        } else {
+          if (afterTool) await wait(request, delays.afterTool, () => {});
+          delta = { content: afterTool ? "STARTED-HELPER" : "Live title" };
+        }
+        const base = {
+          id: "gate",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gate-model",
+        };
+        const chunk = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
+        return new Response(
+          chunk({
+            ...base,
+            choices: [
+              { index: 0, delta: { role: "assistant" }, finish_reason: null },
+            ],
+          }) +
+            chunk({
+              ...base,
+              choices: [{ index: 0, delta, finish_reason: null }],
+            }) +
+            chunk({
+              ...base,
+              choices: [{ index: 0, delta: {}, finish_reason: finish }],
+              usage: {
+                prompt_tokens: 1,
+                completion_tokens: 1,
+                total_tokens: 2,
+              },
+            }) +
+            "data: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    });
+    liveCleanup.push(() => mock.stop(true));
+    const supervisor = new OpenCodeSupervisor({
+      profileDir: join(root, "profile"),
+      serverCwd: root,
+      idleShutdownMs: 100,
+      launchEnv: openCodeLiveLaunchEnv(join(root, "profile")),
+      modelsCatalog: OPENCODE_LIVE_MODELS_CATALOG,
+      config: openCodeLiveConfig("gate/gate-model", {
+        gate: openCodeMockProvider(`http://127.0.0.1:${mock.port}/v1`, {
+          modelConfig: { limit: { context: 100000, output: 10000 } },
+        }),
+      }),
+    });
+    liveCleanup.push(() =>
+      livePhase(`${name} server teardown`, () => supervisor.shutdown()),
+    );
+    const session = createOpenCodeBackend({ supervisor }).createSession({
+      agentId: `opencode-live-${name}-${process.pid}`,
+      cwd: root,
+      systemPrompt: "Isomux live test.",
+      modelFamily: "gate/gate-model",
+      effort: "high",
+      // The interactive bypass agent may start subagents; the cron one
+      // may not (supervisor.ts).
+      permissionMode: "bypassPermissions",
+      interactive: true,
+    });
+    cleanup.push(() => session.close());
+    const events: NormalizedEvent[] = [];
+    void (async () => {
+      for await (const event of session.stream()) events.push(event);
+    })();
+    // What the member sees, in order: the agent's text, each turn's start
+    // and end, and the background list (by label; "none" when it empties).
+    const shown = () =>
+      events.flatMap((event) =>
+        event.kind === "assistant_text"
+          ? [`text:${event.text}`]
+          : event.kind === "turn_started"
+            ? ["start"]
+            : event.kind === "turn_completed"
+              ? [`end:${event.status}`]
+              : event.kind === "background_tasks"
+                ? [
+                    `background:${event.tasks.map((task) => task.label).join(",") || "none"}`,
+                  ]
+                : [],
+      );
+    const ends = () =>
+      events.filter((event) => event.kind === "turn_completed").length;
+    return { session, seen, shown, ends, start: `${START} go` };
+  }
+
+  it.skipIf(!LIVE)(
+    "shows the agent's answer to a background subagent's result as a turn of its own",
+    async () => {
+      // The owned turn ends before the child does.
+      const h = await liveSubagentSession("subagent", {
+        child: 1_500,
+        afterTool: 0,
+        woken: 0,
+      });
+      await livePhase("background subagent turn", async () => {
+        await h.session.send(h.start);
+        const deadline = Date.now() + 30_000;
+        while (h.ends() < 2 && Date.now() < deadline) await Bun.sleep(100);
+      });
+      // The conditions: the real server ran the child, and woke the agent
+      // with its result.
+      expect(h.seen.child, "the child's model request").toBeGreaterThan(0);
+      expect(h.seen.woken, "the woken model request").toBeGreaterThan(0);
+      // MUTANT: the transport stops reading at the owned turn's end; no
+      // background list; no turn start before the woken turn's output.
+      expect(h.shown()).toEqual([
+        "background:live helper",
+        "text:STARTED-HELPER",
+        "end:completed",
+        "background:none",
+        "start",
+        "text:PARENT-WOKE",
+        "end:completed",
+      ]);
+    },
+    60_000,
+  );
+
+  // Interrupting the agent's session leaves its children running, and a
+  // child's end, cancelled or not, wakes the agent's session (2.4.4). A Stop
+  // ends the child, and the wake its cancel starts shows no turn.
+  it.skipIf(!LIVE)(
+    "a Stop during the owned turn ends its background subagent, and no turn follows",
+    async () => {
+      const h = await liveSubagentSession("subagent-stop", {
+        child: 20_000,
+        afterTool: 3_000,
+        woken: 3_000,
+      });
+      const shown = h.shown;
+      void h.session.send(h.start);
+      await livePhase("child starts", async () => {
+        const deadline = Date.now() + 20_000;
+        while (
+          !(h.seen.child > 0 && shown().includes("background:live helper")) &&
+          Date.now() < deadline
+        )
+          await Bun.sleep(50);
+      });
+      // The condition: the Stop comes while the owned turn and its child run.
+      expect(h.seen.child, "the child's model request").toBeGreaterThan(0);
+      expect(h.ends(), "the owned turn's end").toBe(0);
+      await h.session.abort();
+      await livePhase("after the stop", async () => {
+        let deadline = Date.now() + 10_000;
+        while (!(h.ends() > 0 && h.seen.childCut > 0) && Date.now() < deadline)
+          await Bun.sleep(50);
+        // The cancel's report wakes the agent's session: long enough for
+        // that wake to start and be cut.
+        deadline = Date.now() + 6_000;
+        while (
+          !(h.seen.woken > 0 && h.seen.wokenCut === h.seen.woken) &&
+          Date.now() < deadline
+        )
+          await Bun.sleep(50);
+        await Bun.sleep(1_000);
+      });
+      // MUTANT: the stop does not cancel the child.
+      expect(h.seen.childCut, "the child's request cut").toBe(h.seen.child);
+      // MUTANT: the cancel's wake is not interrupted.
+      expect(h.seen.wokenCut, "woken requests cut").toBe(h.seen.woken);
+      // MUTANT: the list empties after the turn's end, so the agent manager
+      // waits for a wake that the stop cut.
+      expect(shown()).toEqual([
+        "background:live helper",
+        "background:none",
+        "end:interrupted",
+      ]);
+    },
+    60_000,
   );
 
   // Real subprocess contract: run with bun run test:opencode.

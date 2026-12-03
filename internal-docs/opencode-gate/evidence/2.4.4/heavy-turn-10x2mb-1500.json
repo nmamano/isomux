@@ -1,0 +1,108 @@
+{
+  "STEPS": 10,
+  "DELTAS": 1500,
+  "FILE_MB": 2,
+  "TURNS": 3,
+  "versions": {
+    "2.2.7": {
+      "turns": [
+        {
+          "warmup": true,
+          "ms": 7689,
+          "end": "session.execution.succeeded"
+        },
+        {
+          "turn": 0,
+          "ms": 4852,
+          "ended": "session.execution.succeeded",
+          "events": 135,
+          "infoPolls": 38,
+          "infoSilent": 0,
+          "infoP50": 13,
+          "infoP99": 126,
+          "infoMax": 126,
+          "maxEventGapMs": 239
+        },
+        {
+          "turn": 1,
+          "ms": 5406,
+          "ended": "session.execution.succeeded",
+          "events": 138,
+          "infoPolls": 42,
+          "infoSilent": 0,
+          "infoP50": 8,
+          "infoP99": 221,
+          "infoMax": 221,
+          "maxEventGapMs": 214
+        },
+        {
+          "turn": 2,
+          "ms": 5366,
+          "ended": "session.execution.succeeded",
+          "events": 135,
+          "infoPolls": 38,
+          "infoSilent": 0,
+          "infoP50": 11,
+          "infoP99": 178,
+          "infoMax": 178,
+          "maxEventGapMs": 228
+        }
+      ],
+      "dbFiles": [
+        "26812416 Dec 3 15:26 opencode.db",
+        "32768 Dec 3 15:26 opencode.db-shm",
+        "13686672 Dec 3 15:26 opencode.db-wal"
+      ]
+    },
+    "2.4.4": {
+      "turns": [
+        {
+          "warmup": true,
+          "ms": 7137,
+          "end": "session.execution.succeeded"
+        },
+        {
+          "turn": 0,
+          "ms": 4404,
+          "ended": "session.execution.succeeded",
+          "events": 142,
+          "infoPolls": 32,
+          "infoSilent": 0,
+          "infoP50": 17,
+          "infoP99": 151,
+          "infoMax": 151,
+          "maxEventGapMs": 251
+        },
+        {
+          "turn": 1,
+          "ms": 5041,
+          "ended": "session.execution.succeeded",
+          "events": 143,
+          "infoPolls": 37,
+          "infoSilent": 0,
+          "infoP50": 12,
+          "infoP99": 152,
+          "infoMax": 152,
+          "maxEventGapMs": 245
+        },
+        {
+          "turn": 2,
+          "ms": 5529,
+          "ended": "session.execution.succeeded",
+          "events": 146,
+          "infoPolls": 41,
+          "infoSilent": 0,
+          "infoP50": 10,
+          "infoP99": 165,
+          "infoMax": 165,
+          "maxEventGapMs": 234
+        }
+      ],
+      "dbFiles": [
+        "25497600 Dec 3 15:27 opencode.db",
+        "32768 Dec 3 15:27 opencode.db-shm",
+        "14452992 Dec 3 15:27 opencode.db-wal"
+      ]
+    }
+  }
+}

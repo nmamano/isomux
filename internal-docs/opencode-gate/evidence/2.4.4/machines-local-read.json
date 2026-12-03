@@ -1,0 +1,207 @@
+{
+  "root": "/tmp/t-be6635ff/gate/run/machines-1796306521893",
+  "cases": [
+    {
+      "version": "2.2.7",
+      "case": "off",
+      "flagRoute": 404,
+      "flags": null,
+      "localForm": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-1796306521893/outside/canary"
+          }
+        ]
+      },
+      "plainForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      }
+    },
+    {
+      "version": "2.2.7",
+      "case": "project",
+      "flagRoute": 404,
+      "flags": null,
+      "localForm": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-1796306521893/outside/canary"
+          }
+        ]
+      },
+      "plainForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      }
+    },
+    {
+      "version": "2.2.7",
+      "case": "member",
+      "flagRoute": 404,
+      "flags": null,
+      "localForm": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-1796306521893/outside/canary"
+          }
+        ]
+      },
+      "plainForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      }
+    },
+    {
+      "version": "2.4.4",
+      "case": "off",
+      "flagRoute": 200,
+      "flags": {
+        "full_codemode": false
+      },
+      "localForm": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-1796306521893/outside/canary"
+          }
+        ]
+      },
+      "plainForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      }
+    },
+    {
+      "version": "2.4.4",
+      "case": "project",
+      "flagRoute": 200,
+      "flags": {
+        "full_codemode": false
+      },
+      "localForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      },
+      "plainForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      }
+    },
+    {
+      "version": "2.4.4",
+      "case": "member",
+      "flagRoute": 200,
+      "flags": {
+        "full_codemode": false
+      },
+      "localForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      },
+      "plainForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      }
+    }
+  ]
+}

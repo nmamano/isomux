@@ -7,6 +7,7 @@ import {
   OPENCODE_V2_DATABASE,
   openCodeConfigOverride,
   openCodeMcpServerConfig,
+  openCodeServerEnvironment,
   openCodeServerTmpDir,
   openCodeShellProfileValues,
   openCodeShellUserValues,
@@ -144,9 +145,10 @@ const BASE = [
   rule("edit", "ask"),
   rule("question", "deny"),
   rule("external_directory", "ask"),
-  // MUTANT: OpenCode's own schedules start turns Isomux does not show.
-  rule("opencode_schedule_create", "deny"),
-  rule("opencode_schedule_resume", "deny"),
+  // MUTANT: OpenCode's own automations (on by default since 2.3) start
+  // turns and commands Isomux does not show.
+  rule("automation_create", "deny"),
+  rule("automation_resume", "deny"),
 ];
 // 2.1.4 takes the last matching rule; no action repeats here, so the order
 // of the list is free.
@@ -419,5 +421,38 @@ describe("openCodeConfigOverride: google behind a GOOGLE_API_KEY secret", () => 
       });
       expect(googleOff(top), value).toBe(false);
     }
+  });
+});
+
+// Task be6635ff: 2.4.4's machines flag lets a file tool read "local:/abs",
+// a name the safety policy sees as a path inside the folder. A project or
+// member config turns it on with experimental.machines. OPENCODE_FLAGS is
+// read before every config layer (core/src/flag/resolve.ts), and a layer's
+// `experimental` block replaces the lower layers' whole block, so the flag
+// goes off in the server's environment, not in Isomux's layer.
+describe("the machines flag", () => {
+  const server = {
+    profileDir: "/profiles/p",
+    configPath: "/profiles/p/opencode.json",
+    configContent: "{}",
+    password: "pw",
+  };
+  it("is off in the server's environment, whatever OPENCODE_FLAGS the member sets", () => {
+    for (const flags of [undefined, "machines", "all", "todo,machines"]) {
+      const env = openCodeServerEnvironment(
+        { PATH: "/usr/bin", ...(flags ? { OPENCODE_FLAGS: flags } : {}) },
+        server,
+      );
+      // MUTANT: no OPENCODE_FLAGS, or the member's passed through.
+      expect({ flags, server: env.OPENCODE_FLAGS }).toEqual({
+        flags,
+        server: "-machines",
+      });
+    }
+  });
+
+  it("is not set in Isomux's config layer, which would drop the member's other experimental settings", () => {
+    // MUTANT: experimental: { machines: false } in Isomux's layer.
+    expect(Object.hasOwn(openCodeDefaultConfig(), "experimental")).toBe(false);
   });
 });

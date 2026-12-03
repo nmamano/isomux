@@ -1,0 +1,98 @@
+{
+  "STEPS": 12,
+  "DELTAS": 4000,
+  "FILE_MB": 2,
+  "TURNS": 3,
+  "versions": {
+    "2.2.7": {
+      "turns": [
+        {
+          "turn": 0,
+          "ms": 9137,
+          "ended": "session.execution.succeeded",
+          "events": 130,
+          "infoPolls": 46,
+          "infoSilent": 1,
+          "infoP50": 16,
+          "infoP99": 2008,
+          "infoMax": 2008,
+          "maxEventGapMs": 4077
+        },
+        {
+          "turn": 1,
+          "ms": 103,
+          "ended": "session.execution.succeeded",
+          "events": 3,
+          "infoPolls": 1,
+          "infoSilent": 0,
+          "infoP50": 3,
+          "infoP99": 3,
+          "infoMax": 3,
+          "maxEventGapMs": 69
+        },
+        {
+          "turn": 2,
+          "ms": 113,
+          "ended": "session.execution.succeeded",
+          "events": 1,
+          "infoPolls": 1,
+          "infoSilent": 0,
+          "infoP50": 10,
+          "infoP99": 10,
+          "infoMax": 10,
+          "maxEventGapMs": 21
+        }
+      ],
+      "dbFiles": [
+        "13520896 Dec 3 15:25 opencode.db",
+        "32768 Dec 3 15:25 opencode.db-shm",
+        "13686672 Dec 3 15:25 opencode.db-wal"
+      ]
+    },
+    "2.4.4": {
+      "turns": [
+        {
+          "turn": 0,
+          "ms": 6887,
+          "ended": "session.execution.succeeded",
+          "events": 141,
+          "infoPolls": 37,
+          "infoSilent": 1,
+          "infoP50": 16,
+          "infoP99": 2008,
+          "infoMax": 2008,
+          "maxEventGapMs": 2475
+        },
+        {
+          "turn": 1,
+          "ms": 102,
+          "ended": "session.execution.succeeded",
+          "events": 3,
+          "infoPolls": 1,
+          "infoSilent": 0,
+          "infoP50": 2,
+          "infoP99": 2,
+          "infoMax": 2,
+          "maxEventGapMs": 83
+        },
+        {
+          "turn": 2,
+          "ms": 118,
+          "ended": "session.execution.succeeded",
+          "events": 4,
+          "infoPolls": 1,
+          "infoSilent": 0,
+          "infoP50": 18,
+          "infoP99": 18,
+          "infoMax": 18,
+          "maxEventGapMs": 51
+        }
+      ],
+      "dbFiles": [
+        "14266368 Dec 3 15:25 opencode.db",
+        "32768 Dec 3 15:25 opencode.db-shm",
+        "14452992 Dec 3 15:25 opencode.db-wal"
+      ]
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "2.2.7": {
+    "parentEvents": [
+      {
+        "ms": 3988,
+        "type": "session.inbox.enqueued"
+      },
+      {
+        "ms": 3992,
+        "type": "session.execution.started"
+      },
+      {
+        "ms": 3992,
+        "type": "session.inbox.delivered"
+      },
+      {
+        "ms": 7498,
+        "type": "session.execution.succeeded"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 3968,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 3988,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 4279,
+        "kind": "child"
+      },
+      {
+        "ms": 7440,
+        "kind": "parent-after-tool"
+      }
+    ]
+  },
+  "2.4.4": {
+    "parentEvents": [
+      {
+        "ms": 3846,
+        "type": "session.inbox.enqueued"
+      },
+      {
+        "ms": 3898,
+        "type": "session.execution.started"
+      },
+      {
+        "ms": 3898,
+        "type": "session.inbox.delivered"
+      },
+      {
+        "ms": 4484,
+        "type": "session.execution.succeeded"
+      },
+      {
+        "ms": 7371,
+        "type": "session.inbox.enqueued"
+      },
+      {
+        "ms": 7460,
+        "type": "session.execution.started"
+      },
+      {
+        "ms": 7461,
+        "type": "session.inbox.delivered"
+      },
+      {
+        "ms": 7555,
+        "type": "session.execution.succeeded"
+      }
+    ],
+    "modelCalls": [
+      {
+        "ms": 3821,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 3844,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 4261,
+        "kind": "child"
+      },
+      {
+        "ms": 4350,
+        "kind": "parent-after-tool"
+      },
+      {
+        "ms": 7431,
+        "kind": "parent-first"
+      },
+      {
+        "ms": 7447,
+        "kind": "parent-woken"
+      }
+    ]
+  }
+}

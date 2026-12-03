@@ -295,6 +295,11 @@ export type NormalizedEvent =
       inputType: "question";
       requestId: string;
     }
+  // The start of a turn the engine runs on its own (Backend.engineTurns),
+  // sent before its first output: OpenCode shows a part only when it ends.
+  // It opens the engine turn on the desk; within an owned turn it does
+  // nothing. No log entry.
+  | { kind: "turn_started" }
   // Turn boundary. Cost is cumulative session/process USD by default.
   // costMode:"turn" reports this turn's cost instead; usageId identifies its
   // billed parts for persistent latest-turn deduplication of tokens and cost.
@@ -393,9 +398,10 @@ export type NormalizedEvent =
   // The full list of background work the session runs now (REPLACE
   // semantics), sent only when it changes: Claude from the SDK's
   // background_tasks_changed level, Codex from running child threads and
-  // background terminals. OpenCode sends none. Never a turn event: it moves
-  // no state and stamps no activity, except a task's end on Claude with no
-  // owned turn (a turn of the engine's own follows).
+  // background terminals, OpenCode from its background subagents, shells
+  // and jobs. Never a turn event: it moves no state and stamps no activity,
+  // except a task's end with no owned turn on an engine that declares
+  // engineTurns (a turn of the engine's own follows).
   | { kind: "background_tasks"; tasks: ReportedBackgroundTask[] }
   // A tool call was auto-denied without an interactive prompt: newer Claude
   // SDKs emit system/permission_denied for the deny short-circuit in
@@ -731,9 +737,9 @@ export interface Backend {
   // or createSession/resumeSession honor `takeToolBoundaryMessage` (pull,
   // Claude).
   readonly toolBoundaryDelivery?: boolean;
-  // True when the engine starts turns of its own (Claude, when background
-  // work ends) and ends each with a turn_completed. Such a turn shows busy
-  // on the desk, and messages wait for its end.
+  // True when the engine starts turns of its own (Claude and OpenCode, when
+  // background work ends) and ends each with a turn_completed. Such a turn
+  // shows busy on the desk, and messages wait for its end.
   readonly engineTurns?: boolean;
   // True when the engine has a native plan mode: sessions implement
   // setPlanMode and createSession/resumeSession honor `planMode`.

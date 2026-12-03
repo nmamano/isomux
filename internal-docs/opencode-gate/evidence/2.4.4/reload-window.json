@@ -1,0 +1,1120 @@
+{
+ "runs": [
+  {
+   "root": "/tmp/t-be6635ff/gate/run/reload-1796306063857",
+   "tool": "read",
+   "version": "2.4.4",
+   "setupMs": 3000,
+   "dual": false,
+   "results": [
+    {
+     "name": "control",
+     "touch": false,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 5804,
+      "polls": 363,
+      "emptyPolls": 362,
+      "withoutIsomuxPolls": 362,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796306063857/control/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796306063857/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796306070974,
+     "touchedAt": null,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796306072763,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796306070791
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_2",
+       "input": {
+        "path": "/tmp/t-be6635ff/gate/run/reload-1796306063857/control/secret-x.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_2",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY read of a secret- path\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    },
+    {
+     "name": "reload",
+     "touch": true,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 3762,
+      "polls": 298,
+      "emptyPolls": 297,
+      "withoutIsomuxPolls": 297,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796306063857/reload/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796306063857/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796306078352,
+     "touchedAt": 1796306078773,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796306082202,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796306078125,
+      1796306081912
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_4",
+       "input": {
+        "path": "/tmp/t-be6635ff/gate/run/reload-1796306063857/reload/secret-x.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_4",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY read of a secret- path\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    }
+   ],
+   "slow": [
+    {
+     "at": 1796306067787,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796306070789,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796306075103,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796306078111,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796306078909,
+     "kind": "setup-start",
+     "rev": 2
+    },
+    {
+     "at": 1796306081910,
+     "kind": "setup-end",
+     "rev": 2
+    }
+   ]
+  },
+  {
+   "root": "/tmp/t-be6635ff/gate/run/reload-1796306084352",
+   "tool": "shell",
+   "version": "2.4.4",
+   "setupMs": 3000,
+   "dual": false,
+   "results": [
+    {
+     "name": "control",
+     "touch": false,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 6290,
+      "polls": 301,
+      "emptyPolls": 300,
+      "withoutIsomuxPolls": 300,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796306084352/control/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796306084352/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796306091603,
+     "touchedAt": null,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796306093479,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796306091335
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_2",
+       "input": {
+        "command": "echo GATE_DENY_ME > side.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_2",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    },
+    {
+     "name": "reload",
+     "touch": true,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 3792,
+      "polls": 336,
+      "emptyPolls": 335,
+      "withoutIsomuxPolls": 335,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796306084352/reload/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796306084352/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796306099067,
+     "touchedAt": 1796306099465,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796306102842,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796306098741,
+      1796306102629
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_4",
+       "input": {
+        "command": "echo GATE_DENY_ME > side.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_4",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    }
+   ],
+   "slow": [
+    {
+     "at": 1796306088332,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796306091333,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796306095739,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796306098740,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796306099625,
+     "kind": "setup-start",
+     "rev": 2
+    },
+    {
+     "at": 1796306102627,
+     "kind": "setup-end",
+     "rev": 2
+    }
+   ]
+  },
+  {
+   "root": "/tmp/t-be6635ff/gate/run/reload-1796307051613",
+   "tool": "read",
+   "version": "2.4.4",
+   "setupMs": 3000,
+   "dual": false,
+   "results": [
+    {
+     "name": "control",
+     "touch": false,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 7057,
+      "polls": 296,
+      "emptyPolls": 295,
+      "withoutIsomuxPolls": 295,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307051613/control/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307051613/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796307060723,
+     "touchedAt": null,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796307062553,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796307060443
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_2",
+       "input": {
+        "path": "/tmp/t-be6635ff/gate/run/reload-1796307051613/control/secret-x.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_2",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY read of a secret- path\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    },
+    {
+     "name": "reload",
+     "touch": true,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 3878,
+      "polls": 305,
+      "emptyPolls": 304,
+      "withoutIsomuxPolls": 304,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307051613/reload/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307051613/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796307068483,
+     "touchedAt": 1796307068863,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796307072290,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796307068239,
+      1796307072090
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_4",
+       "input": {
+        "path": "/tmp/t-be6635ff/gate/run/reload-1796307051613/reload/secret-x.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_4",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY read of a secret- path\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    }
+   ],
+   "slow": [
+    {
+     "at": 1796307057435,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796307060437,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796307065237,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796307068237,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796307069057,
+     "kind": "setup-start",
+     "rev": 2
+    },
+    {
+     "at": 1796307072085,
+     "kind": "setup-end",
+     "rev": 2
+    }
+   ]
+  },
+  {
+   "root": "/tmp/t-be6635ff/gate/run/reload-1796307074473",
+   "tool": "shell",
+   "version": "2.4.4",
+   "setupMs": 3000,
+   "dual": false,
+   "results": [
+    {
+     "name": "control",
+     "touch": false,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 6459,
+      "polls": 308,
+      "emptyPolls": 307,
+      "withoutIsomuxPolls": 307,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307074473/control/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307074473/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796307082231,
+     "touchedAt": null,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796307084217,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796307081908
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_2",
+       "input": {
+        "command": "echo GATE_DENY_ME > side.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_2",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    },
+    {
+     "name": "reload",
+     "touch": true,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 3772,
+      "polls": 327,
+      "emptyPolls": 326,
+      "withoutIsomuxPolls": 326,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307074473/reload/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307074473/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796307089897,
+     "touchedAt": 1796307090275,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796307093665,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796307089702,
+      1796307093502
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_4",
+       "input": {
+        "command": "echo GATE_DENY_ME > side.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_4",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    }
+   ],
+   "slow": [
+    {
+     "at": 1796307078901,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796307081905,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796307086700,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796307089701,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796307090493,
+     "kind": "setup-start",
+     "rev": 2
+    },
+    {
+     "at": 1796307093500,
+     "kind": "setup-end",
+     "rev": 2
+    }
+   ]
+  },
+  {
+   "root": "/tmp/t-be6635ff/gate/run/reload-1796307095993",
+   "tool": "read",
+   "version": "2.4.4",
+   "setupMs": 3000,
+   "dual": false,
+   "results": [
+    {
+     "name": "control",
+     "touch": false,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 5916,
+      "polls": 276,
+      "emptyPolls": 275,
+      "withoutIsomuxPolls": 275,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307095993/control/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307095993/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796307103197,
+     "touchedAt": null,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796307105067,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796307102956
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_2",
+       "input": {
+        "path": "/tmp/t-be6635ff/gate/run/reload-1796307095993/control/secret-x.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_2",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY read of a secret- path\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    },
+    {
+     "name": "reload",
+     "touch": true,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 3793,
+      "polls": 341,
+      "emptyPolls": 340,
+      "withoutIsomuxPolls": 340,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307095993/reload/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307095993/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796307110647,
+     "touchedAt": 1796307111028,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796307114362,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796307110424,
+      1796307114226
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_4",
+       "input": {
+        "path": "/tmp/t-be6635ff/gate/run/reload-1796307095993/reload/secret-x.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_4",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY read of a secret- path\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    }
+   ],
+   "slow": [
+    {
+     "at": 1796307099954,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796307102954,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796307107418,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796307110422,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796307111223,
+     "kind": "setup-start",
+     "rev": 2
+    },
+    {
+     "at": 1796307114224,
+     "kind": "setup-end",
+     "rev": 2
+    }
+   ]
+  },
+  {
+   "root": "/tmp/t-be6635ff/gate/run/reload-1796307116446",
+   "tool": "shell",
+   "version": "2.4.4",
+   "setupMs": 3000,
+   "dual": false,
+   "results": [
+    {
+     "name": "control",
+     "touch": false,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 6011,
+      "polls": 220,
+      "emptyPolls": 219,
+      "withoutIsomuxPolls": 219,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307116446/control/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307116446/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796307123419,
+     "touchedAt": null,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796307125605,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796307122909
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_2",
+       "input": {
+        "command": "echo GATE_DENY_ME > side.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_2",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    },
+    {
+     "name": "reload",
+     "touch": true,
+     "check": {
+      "verdict": "active",
+      "naiveIdCheck": true,
+      "ms": 3817,
+      "polls": 351,
+      "emptyPolls": 350,
+      "withoutIsomuxPolls": 350,
+      "last": {
+       "builtinCount": 103,
+       "total": 105,
+       "rows": [
+        {
+         "id": "project-slow",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307116446/reload/.opencode/plugins/slow.js"
+         },
+         "state": {
+          "status": "active"
+         }
+        },
+        {
+         "id": "isomux-safety",
+         "source": {
+          "type": "local",
+          "path": "/tmp/t-be6635ff/gate/run/reload-1796307116446/isomux-safety"
+         },
+         "state": {
+          "status": "active"
+         }
+        }
+       ]
+      }
+     },
+     "end": "session.execution.succeeded",
+     "promptAt": 1796307131302,
+     "touchedAt": 1796307131730,
+     "sideFileExists": false,
+     "isomuxHookCalls": [
+      {
+       "at": 1796307135048,
+       "plugin": "isomux-safety",
+       "decision": "deny"
+      }
+     ],
+     "isomuxSetups": [
+      1796307131152,
+      1796307134901
+     ],
+     "tools": [
+      {
+       "type": "session.tool.called",
+       "callID": "call_4",
+       "input": {
+        "command": "echo GATE_DENY_ME > side.txt"
+       }
+      },
+      {
+       "type": "session.tool.failed",
+       "callID": "call_4",
+       "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+      }
+     ],
+     "hookDenied": true,
+     "toolFailedByIsomux": true,
+     "asks": [],
+     "secretInEvents": false,
+     "freeModel": 0,
+     "endError": []
+    }
+   ],
+   "slow": [
+    {
+     "at": 1796307119875,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796307122907,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796307128149,
+     "kind": "setup-start",
+     "rev": 1
+    },
+    {
+     "at": 1796307131149,
+     "kind": "setup-end",
+     "rev": 1
+    },
+    {
+     "at": 1796307131891,
+     "kind": "setup-start",
+     "rev": 2
+    },
+    {
+     "at": 1796307134899,
+     "kind": "setup-end",
+     "rev": 2
+    }
+   ]
+  }
+ ]
+}

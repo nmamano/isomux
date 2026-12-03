@@ -678,6 +678,9 @@ export function createOpenCodeBackend(
     // the running turn instead of aborting it, as on Claude and Codex
     // (internal-docs/steer-delivery-design.md §3.5).
     toolBoundaryDelivery: true,
+    // Background work that ends after a turn wakes the agent's session, and
+    // OpenCode runs an execution Isomux did not send: a turn of its own.
+    engineTurns: true,
     // productionModel refuses an empty model.
     requiresModel: true,
     getModelOptions: () => [],

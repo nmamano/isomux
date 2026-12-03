@@ -103,27 +103,43 @@ export function openCodeToolAction(
 
 type ToolCall = { action: ProposedAction; cwd: string };
 
-const IMAGE_TOOL = "experimental_image_generate";
+// The fields of a media tool that name files it reads, by tool. 2.4.4's
+// generate_image reads each of images (experimental_image_generate before
+// 2.3); generate_video reads start, end and each of references
+// (tool/plugin/image-generate.ts readImage, video-generate.ts readMedia).
+// Both read a value that is not an http(s) URL as a path, with no other
+// scheme, and write to path.
+const MEDIA_TOOL_SOURCES: Readonly<Record<string, readonly string[]>> = {
+  generate_image: ["images"],
+  generate_video: ["start", "end", "references"],
+};
 
 // Every policy action of one tool call, or null for a tool the policy has no
-// check for. 2.2.5's image tool reads each local image it is given (any
-// entry that is not an http(s) URL, tool/plugin/image-generate.ts) and
-// writes to path. It saves with the extension of the image's real format,
-// in the same folder: the check sees that folder, not the final file name.
+// check for. A media tool saves to path with the extension of the file's
+// real format, in the same folder: the check sees that folder, not the
+// final file name.
 export function openCodeToolActions(
   tool: string,
   args: unknown,
   directory: string,
 ): ToolCall[] | null {
-  if (tool !== IMAGE_TOOL) {
+  // Own keys only: a member plugin's tool may be named "constructor".
+  const sources = Object.hasOwn(MEDIA_TOOL_SOURCES, tool)
+    ? MEDIA_TOOL_SOURCES[tool]
+    : undefined;
+  if (!sources) {
     const call = openCodeToolAction(tool, args, directory);
     return call ? [call] : null;
   }
   const input = record(args);
-  const calls: ToolCall[] = (Array.isArray(input.images) ? input.images : [])
+  const calls: ToolCall[] = sources
+    .flatMap((field): unknown[] => {
+      const value: unknown = input[field];
+      return Array.isArray(value) ? (value as unknown[]) : [value];
+    })
     .filter(
-      (image): image is string =>
-        typeof image === "string" && !/^https?:\/\//i.test(image),
+      (source): source is string =>
+        typeof source === "string" && !/^https?:\/\//i.test(source),
     )
     .map((path) => ({
       action: { kind: "read-files", toolName: tool, input: { path } },

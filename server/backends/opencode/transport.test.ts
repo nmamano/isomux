@@ -243,6 +243,10 @@ describe("OpenCode 2 turn requests", () => {
         authorityBroker,
       },
     });
+    // The kept catalog loads first, so its own plugin read (catalog.ts) is
+    // not one of the turn's steps.
+    await discoverOpenCodeModels(h.lease.supervisor, FAKE_CWD);
+    const from = h.fake.requests.length;
     const first = await h.turn([
       { type: "text", text: "first part" },
       { type: "text", text: "second part" },
@@ -253,6 +257,7 @@ describe("OpenCode 2 turn requests", () => {
 
     const session = h.fake.sessionId;
     const turnRequests = h.fake.requests
+      .slice(from)
       .filter((request) =>
         [
           "/api/plugin",
@@ -488,6 +493,10 @@ describe("OpenCode 2 turn requests", () => {
       },
       transport: { sessionId: FAKE_SESSION, agent: "isomux-cron" },
     });
+    // The kept catalog loads first, so its own plugin read (catalog.ts) is
+    // not one of the turn's steps.
+    await discoverOpenCodeModels(h.lease.supervisor, FAKE_CWD);
+    const from = h.fake.requests.length;
     await h.turn();
     await h.turn();
     // MUTANT: no switch, so a cron run keeps the agent the session was
@@ -509,6 +518,7 @@ describe("OpenCode 2 turn requests", () => {
               : null;
     expect(
       h.fake.requests
+        .slice(from)
         .map(label)
         .filter((step) => step !== null)
         .slice(0, 5),
@@ -583,6 +593,10 @@ describe("OpenCode 2 session settings", () => {
         toolEnvironment: environment,
       },
     });
+    // The kept catalog loads first, so its own plugin read (catalog.ts) is
+    // not one of the turn's steps.
+    await discoverOpenCodeModels(h.lease.supervisor, FAKE_CWD);
+    const from = h.fake.requests.length;
     expect((await h.turn()).end?.status).toBe("completed");
     expect((await h.turn()).end?.status).toBe("completed");
     const session = `/api/session/${FAKE_SESSION}`;
@@ -608,7 +622,12 @@ describe("OpenCode 2 session settings", () => {
                       : null;
     // MUTANT: the environment sent once per transport, so a replaced server
     // runs the next turn's shell commands with its own environment.
-    expect(h.fake.requests.map(label).filter((step) => step !== null)).toEqual([
+    expect(
+      h.fake.requests
+        .slice(from)
+        .map(label)
+        .filter((step) => step !== null),
+    ).toEqual([
       "environment",
       "mcp",
       "config",

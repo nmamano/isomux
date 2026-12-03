@@ -186,6 +186,8 @@ type Route =
   | "session.environment"
   | "shell.list"
   | "shell.delete"
+  | "job.list"
+  | "job.cancel"
   | "event";
 
 export interface FakeOptions {
@@ -204,6 +206,9 @@ export interface FakeOptions {
   models?: () => unknown[];
   // Rows of GET /api/provider. Default: provider, enabled.
   providers?: () => unknown[];
+  // Rows of GET /api/experimental/job (2.4.4's background jobs, jobRow), as
+  // given: the fake applies no query filter. Default: none.
+  jobs?: () => unknown[];
   // GET /api/session/:id data.
   session?: () => Record<string, unknown>;
   // GET /api/session/active data.
@@ -230,7 +235,7 @@ export interface FakeOptions {
   // Turns played in order, one per prompt.
   turns?: FakeTurn[];
   // Each prompt's input stays a pending inbox row after its answer, with its
-  // session.inbox.enqueued frame, as on a 2.2.7 server frozen right after
+  // session.inbox.enqueued frame, as on a 2.2.7 or 2.4.4 server frozen right after
   // the answer (task 824be3df, probe A). A DELETE cancels it.
   pendingInputs?: boolean;
   // An answer of the test's own for a request, before the route's: return
@@ -564,6 +569,13 @@ export function fakeOpenCode(options: FakeOptions = {}) {
           ],
         }),
       );
+    if (method === "GET" && path === "/api/experimental/job")
+      return r("job.list", () => json({ data: options.jobs?.() ?? [] }));
+    if (
+      method === "POST" &&
+      /^\/api\/experimental\/job\/[^/]+\/cancel$/.test(path)
+    )
+      return r("job.cancel", () => new Response(null, { status: 204 }));
     if (method === "GET" && path === "/api/plugin")
       return r("plugin", () =>
         json({
@@ -1257,9 +1269,13 @@ export function framesOf(sessionID: string) {
       frame("session.execution.failed", { error }),
     interrupted: (reason: "user" | "shutdown") =>
       frame("session.execution.interrupted", { reason }),
-    created: (child: string) => ({
+    created: (child: string, title?: string) => ({
       ...frame("session.created", { parentID: sessionID }),
-      data: { sessionID: child, parentID: sessionID },
+      data: {
+        sessionID: child,
+        parentID: sessionID,
+        ...(title === undefined ? {} : { title }),
+      },
     }),
   };
 }
@@ -1280,6 +1296,37 @@ export function shellRow(
     pid: 4343,
     metadata: { sessionID },
     time: { started },
+  };
+}
+
+// A background job as 2.4.4 lists it and sends it in
+// experimental.job.updated (schema/src/job.ts): `sessionID` is the owner.
+export function jobRow(
+  id: string,
+  owner: string,
+  status: "running" | "completed" | "error" | "cancelled",
+  kind:
+    | { kind: "subagent"; childSessionID: string; description: string }
+    | { kind: "shell"; shellID: string; command: string },
+): Record<string, unknown> {
+  return {
+    id,
+    sessionID: owner,
+    status,
+    time: { started: 1, ...(status === "running" ? {} : { completed: 2 }) },
+    ...(kind.kind === "subagent" ? { agent: "general" } : {}),
+    ...kind,
+  };
+}
+
+let jobFrames = 0;
+// The ephemeral frame of a job's change (no session id at the top level).
+export function jobUpdated(info: Record<string, unknown>): Frame {
+  return {
+    id: `evt_job_${++jobFrames}`,
+    created: 60_000 + jobFrames,
+    type: "experimental.job.updated",
+    data: { info },
   };
 }
 

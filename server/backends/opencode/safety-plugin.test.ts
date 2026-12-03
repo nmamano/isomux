@@ -140,6 +140,16 @@ describe("the safety plugin", () => {
     ).toBe("allow");
   });
 
+  // A member plugin may name a tool anything: a lookup of the media tools
+  // by plain object key would find Object's own properties.
+  it("lets a tool named like an Object property run unchecked, as any tool without a policy entry", async () => {
+    const hooks = await loaded(repo);
+    for (const tool of ["constructor", "toString", "__proto__", "valueOf"])
+      expect(await verdict(hooks, tool, { path: "src/a.ts" }), tool).toBe(
+        "allow",
+      );
+  });
+
   // R2: a hook that catches and allows fails open.
   it("denies a call whose check throws", async () => {
     const hooks = await loaded(repo);
@@ -209,13 +219,14 @@ describe("the safety plugin", () => {
     expect(await verdict(hooks, "bash", { command: "ls -la" })).toBe("allow");
   });
 
-  // 2.2.5's experimental_image_generate reads each local image it is given
-  // and sends it to the image model, and saves to path with the extension of
-  // the image's real format (tool/plugin/image-generate.ts).
-  it("checks the images image_generate reads and the path it writes", async () => {
+  // 2.4.4's generate_image (experimental_image_generate before 2.3) reads
+  // each local image it is given and sends it to the image model, and saves
+  // to path with the extension of the image's real format
+  // (tool/plugin/image-generate.ts).
+  it("checks the images generate_image reads and the path it writes", async () => {
     const hooks = await loaded(repo);
     const secret = "keys/id_rsa";
-    const tool = "experimental_image_generate";
+    const tool = "generate_image";
     // The enabling condition: a read of the secret path is denied.
     expect(await verdict(hooks, "read", { path: secret })).not.toBe("allow");
     expect(
@@ -250,6 +261,56 @@ describe("the safety plugin", () => {
     expect(
       await verdict(hooks, tool, { prompt: "a cat" }),
       "no path: OpenCode's temp folder",
+    ).toBe("allow");
+  });
+
+  // 2.4.4's generate_video reads start, end and each reference when it is
+  // not an http(s) URL (readMedia, tool/plugin/video-generate.ts: the same
+  // test as generate_image; a leading ~ is the home folder), and saves to
+  // path. Each source field is a way to send a local file to the provider.
+  it("checks the files generate_video reads and the path it writes", async () => {
+    const hooks = await loaded(repo);
+    const secret = "keys/id_rsa";
+    const tool = "generate_video";
+    // The enabling condition: a read of the secret path is denied.
+    expect(await verdict(hooks, "read", { path: secret })).not.toBe("allow");
+    const inFolder = {
+      prompt: "a cat",
+      start: "src/a.png",
+      end: "src/b.png",
+      references: ["src/voice.mp3", "https://example.com/style.mp4"],
+      path: "out/cat.mp4",
+    };
+    expect(
+      await verdict(hooks, tool, inFolder),
+      "every file in the folder",
+    ).toBe("allow");
+    for (const [label, input] of [
+      ["start is a secret", { ...inFolder, start: secret }],
+      ["end is a secret", { ...inFolder, end: secret }],
+      [
+        "the second reference is a secret",
+        { ...inFolder, references: ["src/voice.mp3", secret] },
+      ],
+      ["start is under home", { ...inFolder, start: "~/.ssh/id_rsa" }],
+      [
+        "path is under the state root",
+        { ...inFolder, path: join(STATE_ROOT, "agents.json") },
+      ],
+    ] as const)
+      expect(await verdict(hooks, tool, input), label).not.toBe("allow");
+    expect(
+      await verdict(hooks, tool, {
+        prompt: "a cat",
+        start: `https://example.com/${secret}`,
+        end: `HTTP://example.com/${secret}`,
+        references: [`https://example.com/${secret}`],
+      }),
+      "a URL is not a local read",
+    ).toBe("allow");
+    expect(
+      await verdict(hooks, tool, { prompt: "a cat" }),
+      "no file and no path: OpenCode's temp folder",
     ).toBe("allow");
   });
 
@@ -721,16 +782,26 @@ describe("the safety plugin below Standard", () => {
       ["bash", { command: "ls" }],
       // 2.2.5 offers it at Folder and Web: it takes the edit permission.
       ["opencode_worktree_remove", { directory: join(folder, "wt") }],
-      // 2.2.5's image tool: with no image and no path the call has no file
-      // action, and with both in the folder every action is one a stop
-      // allows by kind. Either way the tool is not on the list.
-      ["experimental_image_generate", { prompt: "x" }],
+      // 2.4.4's image and video tools: with no file and no path the call
+      // has no file action, and with all of them in the folder every action
+      // is one a stop allows by kind. Either way the tool is not on the list.
+      ["generate_image", { prompt: "x" }],
       [
-        "experimental_image_generate",
+        "generate_image",
         {
           prompt: "x",
           images: [join(folder, "notes.md")],
           path: join(folder, "out.png"),
+        },
+      ],
+      ["generate_video", { prompt: "x" }],
+      [
+        "generate_video",
+        {
+          prompt: "x",
+          start: join(folder, "notes.md"),
+          references: [join(folder, "notes.md")],
+          path: join(folder, "out.mp4"),
         },
       ],
       ["execute", { code: "1" }],

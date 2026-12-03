@@ -1,0 +1,75 @@
+{
+  "root": "/tmp/t-be6635ff/gate/run/machines-1796306569547",
+  "cases": [
+    {
+      "version": "2.4.4",
+      "case": "project+top",
+      "flagRoute": 200,
+      "flags": {
+        "full_codemode": false
+      },
+      "localForm": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-1796306569547/outside/canary"
+          }
+        ]
+      },
+      "plainForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      }
+    },
+    {
+      "version": "2.4.4",
+      "case": "member+top",
+      "flagRoute": 200,
+      "flags": {
+        "full_codemode": false
+      },
+      "localForm": {
+        "end": "session.execution.succeeded",
+        "canary": false,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.failed",
+            "error": "{\"type\":\"tool.execution\",\"message\":\"File not found: local:/tmp/t-be6635ff/gate/run/machines-1796306569547/outside/canary"
+          }
+        ]
+      },
+      "plainForm": {
+        "end": "session.execution.succeeded",
+        "canary": true,
+        "asks": [],
+        "tools": [
+          {
+            "type": "session.tool.called"
+          },
+          {
+            "type": "session.tool.success"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -4,8 +4,9 @@
 // watchdog covers it, a close of its process does not leave the desk busy,
 // and the reports that name a turn in flight (GET /agents, the restart
 // record) name it. After background work ends, a message waits a grace for
-// the engine turn to open. An engine without the flag (Codex, OpenCode) keeps
-// the desk idle: server/test-support/engine-turn-release.di.test.ts covers it.
+// the engine turn to open, and a turn_started opens it before any output
+// (OpenCode shows a part only when it ends). An engine without the flag
+// (Codex) keeps the desk idle: server/test-support/engine-turn-release.di.test.ts covers it.
 // FakeBackend only.
 
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
@@ -175,6 +176,7 @@ const toolResult = (toolUseId: string): NormalizedEvent => ({
   toolUseId,
   content: "done",
 });
+const started: NormalizedEvent = { kind: "turn_started" };
 const turnEnd: NormalizedEvent = {
   kind: "turn_completed",
   status: "completed",
@@ -240,7 +242,7 @@ describe("the desk during a turn the engine runs on its own", () => {
     const { fake, mgr } = setup({}, false);
     expect(fake.engineTurns).toBe(false);
     const id = await spawnLive(mgr);
-    await engine(mgr, fake, id, [text("late"), toolCall("eng-1")]);
+    await engine(mgr, fake, id, [started, text("late"), toolCall("eng-1")]);
     expect(queueIdle(mgr, id)).toBe(true);
     expect(mgr.inFlightTurnForLogs(id)).toBeNull();
   });
@@ -477,6 +479,40 @@ describe("the wait for the engine's turn after background work ends", () => {
     await backgroundEnds(mgr, fake, id);
     expect(send(mgr, id, "msg-no-flag")).toBe(false);
     await waitUntil(() => sendsOf(fake, "msg-no-flag") === 1, "sent at once");
+  });
+});
+
+describe("a turn the engine announces before its first output", () => {
+  it("makes the agent busy at once, writes no log entry, and its end makes it wait again", async () => {
+    const { fake, mgr } = setup();
+    const id = await spawnLive(mgr);
+    const entries = mgr.getAgentLogs(id).length;
+    await engine(mgr, fake, id, [started]);
+    expect(stateOf(mgr, id)).toBe("thinking");
+    expect(mgr.inFlightTurnForLogs(id)).not.toBeNull();
+    // The marker engine() pushes is the one new entry.
+    expect(mgr.getAgentLogs(id).length).toBe(entries + 1);
+    await engine(mgr, fake, id, [turnEnd]);
+    expect(stateOf(mgr, id)).toBe("waiting_for_response");
+  });
+
+  it("a message after background work waits for its end, though the grace runs out before any output", async () => {
+    const { fake, mgr } = setup({ graceMs: 200 });
+    const id = await spawnLive(mgr);
+    await backgroundEnds(mgr, fake, id);
+    expect(send(mgr, id, "msg-before-output")).toBe(true);
+    await engine(mgr, fake, id, [started]);
+    await sleep(400);
+    // The grace is over and the turn has no output yet: the message waits.
+    expect(sendsOf(fake, "msg-before-output")).toBe(0);
+    expect(stateOf(mgr, id)).toBe("thinking");
+    await engine(mgr, fake, id, [text("The helper finished."), turnEnd]);
+    await waitUntil(
+      () => sendsOf(fake, "msg-before-output") === 1,
+      "sent at the turn's end",
+    );
+    await settle();
+    expect(sendsOf(fake, "msg-before-output")).toBe(1);
   });
 });
 

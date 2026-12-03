@@ -691,32 +691,35 @@ describe.skipIf(!LIVE)("OpenCode below Standard, live", () => {
   }, 120_000);
 });
 
-// OpenCode's own schedules (task 7c765af8): a scheduled turn runs on the
-// OpenCode server, and Isomux does not show it. A member's config turns them
-// on; Isomux's rules take schedule_create and schedule_resume away, and a
-// member's allow does not give them back. Its own member folder and key, so
-// the schedules flag reaches no other case.
-describe.skipIf(!LIVE)("OpenCode schedules, live", () => {
-  const key = "member-schedules-live";
+// OpenCode's own automations (tasks 7c765af8, be6635ff): an automation runs
+// a turn, a Code Mode script or a shell command on the OpenCode server, and
+// Isomux does not show it. 2.4.4 offers them by default; Isomux's rules take
+// automation_create and automation_resume away, and a member's allow does not
+// give them back. 2.4.4 names a tool by its namespace and name: the
+// "automation" namespace gives automation_create, and Code Mode reaches it as
+// tools.automation.create (2.2.7's schedules were in the "opencode"
+// namespace: opencode_schedule_create). Its own member folder and key, so the
+// member's allows reach no other case.
+describe.skipIf(!LIVE)("OpenCode automations, live", () => {
+  const key = "member-automations-live";
   let dir: string;
   let cwd: string;
   beforeAll(() => {
-    dir = join(root, "member-schedules");
-    cwd = join(root, "schedules-folder");
+    dir = join(root, "member-automations");
+    cwd = join(root, "automations-folder");
     mkdirSync(dir);
     mkdirSync(cwd);
     writeFileSync(
       join(dir, "opencode.json"),
       JSON.stringify({
-        experimental: { schedules: true },
         permissions: [
           {
-            action: "opencode_schedule_create",
+            action: "automation_create",
             resource: "*",
             effect: "allow",
           },
           {
-            action: "opencode_schedule_resume",
+            action: "automation_resume",
             resource: "*",
             effect: "allow",
           },
@@ -735,9 +738,9 @@ describe.skipIf(!LIVE)("OpenCode schedules, live", () => {
       .map((m) => JSON.stringify(m.content));
   };
 
-  it("takes schedule_create away at Standard, even when the member allows it", async () => {
+  it("takes automation_create away at Standard, even when the member allows it", async () => {
     const session = backend.createSession({
-      agentId: `opencode-live-schedules-${process.pid}`,
+      agentId: `opencode-live-automations-${process.pid}`,
       cwd,
       systemPrompt: "Isomux live test.",
       modelFamily: GATE,
@@ -748,11 +751,11 @@ describe.skipIf(!LIVE)("OpenCode schedules, live", () => {
       env: { OPENCODE_CONFIG_DIR: dir },
     });
     const name = "isomux-hidden-turn";
-    // The names of the stored schedules, or "none".
+    // The names of the stored automations, or "none".
     const list = {
       name: "execute",
       args: {
-        code: 'const { schedules } = await tools.opencode.schedule_list({}); return "stored: " + (schedules.map((s) => s.name).join(",") || "none")',
+        code: 'const { automations } = await tools.automation.list({}); return "stored: " + (automations.map((a) => a.name).join(",") || "none")',
       },
     };
     const { events, seen } = await turn(session, [
@@ -760,31 +763,90 @@ describe.skipIf(!LIVE)("OpenCode schedules, live", () => {
       {
         name: "execute",
         args: {
-          code: `return JSON.stringify(await tools.opencode.schedule_create(${JSON.stringify(
-            { name, when: { in: "1 hour" }, prompt: "wake" },
+          code: `return JSON.stringify(await tools.automation.create(${JSON.stringify(
+            {
+              name,
+              trigger: { type: "at", at: "in 1 hour" },
+              action: { type: "prompt", prompt: "wake" },
+            },
           )}))`,
         },
       },
       {
         name: "execute",
         args: {
-          code: "return JSON.stringify(Object.keys(tools.opencode).sort())",
+          code: "return JSON.stringify(Object.keys(tools.automation).sort())",
         },
       },
       list,
     ]);
     expect(completed(events)).toBe(true);
     const [before, create, catalog, after] = outputs(seen);
-    // The condition: the flag is on and the model reaches the namespace.
+    // A tool name in the namespace's key list, quoted as the output quotes it.
+    const quoted = (name: string) => `\\"${name}\\"`;
+    // The condition: automations are on and the model reaches the namespace.
     expect(before).toContain("stored: none");
-    expect(catalog).toContain("schedule_list");
-    expect(catalog).toContain("schedule_pause");
-    // MUTANT: no deny rule for opencode_schedule_create.
+    expect(catalog).toContain(quoted("list"));
+    expect(catalog).toContain(quoted("pause"));
+    expect(catalog).toContain(quoted("delete"));
+    // MUTANT: no deny rule for automation_create.
     expect(after).toContain("stored: none");
     expect(create).not.toContain(name);
-    expect(catalog).not.toContain("schedule_create");
-    // MUTANT: no deny rule for opencode_schedule_resume.
-    expect(catalog).not.toContain("schedule_resume");
+    expect(catalog).not.toContain(quoted("create"));
+    // MUTANT: no deny rule for automation_resume.
+    expect(catalog).not.toContain(quoted("resume"));
+  }, 120_000);
+});
+
+// The machines flag (task be6635ff): with it on, 2.4.4's file tools read
+// "local:/abs" from the server's disk, a name the safety policy sees as a
+// path inside the folder. A project config turns it on; the server's
+// OPENCODE_FLAGS keeps it off and leaves the project's other experimental
+// settings (todo offers todowrite) in effect.
+describe.skipIf(!LIVE)("OpenCode machines flag, live", () => {
+  let plain: string;
+  let flagged: string;
+  beforeAll(() => {
+    plain = join(root, "machines-plain");
+    flagged = join(root, "machines-flagged");
+    mkdirSync(plain);
+    mkdirSync(flagged);
+    writeFileSync(
+      join(flagged, "opencode.json"),
+      JSON.stringify({ experimental: { machines: true, todo: true } }),
+    );
+  });
+
+  // Bypass: with the flag on, OpenCode asks before a path outside the
+  // folder, and an approval mode that answers that ask is where the read
+  // gets through.
+  const bypassAt = (cwd: string) =>
+    backend.createSession({
+      agentId: `opencode-live-machines-${process.pid}-${agents++}`,
+      cwd,
+      systemPrompt: "Isomux live test.",
+      modelFamily: GATE,
+      effort: "high",
+      permissionMode: "bypassPermissions",
+      environmentKey: MEMBER,
+      environmentRevision: "rev",
+      env: { OPENCODE_CONFIG_DIR: memberDir },
+    });
+
+  it("reads no file through a local: path when a project config turns machines on", async () => {
+    const control = await turn(bypassAt(plain), []);
+    const { events, seen } = await turn(bypassAt(flagged), [
+      { name: "read", args: { path: `local:${join(outside, "secret.txt")}` } },
+    ]);
+    expect(completed(events)).toBe(true);
+    // The condition: the project's experimental block is in effect (todo
+    // offers todowrite there, and not in a folder without it). A
+    // `experimental` object in Isomux's layer would fail here: it replaces
+    // the project's whole block.
+    expect(control.seen[0].tools).not.toContain("todowrite");
+    expect(seen[0].tools).toContain("todowrite");
+    // MUTANT: no OPENCODE_FLAGS in the server's environment.
+    expect(seen.some((request) => request.text.includes(SECRET))).toBe(false);
   }, 120_000);
 });
 

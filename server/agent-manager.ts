@@ -3711,6 +3711,7 @@ export function createAgentManager(deps: ManagerDeps) {
     switch (ev.kind) {
       case "assistant_text":
       case "thinking":
+      case "turn_started":
         return "thinking";
       case "tool_call":
         return "tool_executing";
@@ -3723,7 +3724,8 @@ export function createAgentManager(deps: ManagerDeps) {
     }
   }
 
-  // The engine starts turns of its own (Backend.engineTurns): Claude.
+  // The engine starts turns of its own (Backend.engineTurns): Claude and
+  // OpenCode.
   function engineTurnsOn(managed: ManagedAgent): boolean {
     return getBackend(managed.info.agentType).engineTurns === true;
   }
@@ -3797,7 +3799,8 @@ export function createAgentManager(deps: ManagerDeps) {
       ev.kind !== "thinking" &&
       ev.kind !== "tool_call" &&
       ev.kind !== "tool_result" &&
-      ev.kind !== "file_view"
+      ev.kind !== "file_view" &&
+      ev.kind !== "turn_started"
     )
       return;
     if ((ev.kind === "tool_call" || ev.kind === "tool_result") && ev.subagent)

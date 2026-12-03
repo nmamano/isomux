@@ -286,6 +286,10 @@ Bun.serve({ hostname: "127.0.0.1", port, fetch(request) {
   // for a profile without OpenCode 1 sessions, unless a preamble says else.
   if (new URL(request.url).pathname === "/api/experimental/migration/v1")
     return Response.json((globalThis.migrationStatus ?? (() => ({ status: "completed" })))());
+  // 2.4.4 lists a folder's plugins once their activation ended; the model
+  // list waits for that (catalog.ts).
+  if (new URL(request.url).pathname === "/api/plugin")
+    return Response.json({ data: [{ id: "opencode.agent", source: { type: "builtin" }, state: { status: "active" } }] });
   if (new URL(request.url).pathname === "/api/model")
     return Bun.sleep(${providerDelayMs}).then(() => Response.json({ data: [{
       id: "m", modelID: "m", providerID: "fake", name: "M", status: "active",
@@ -824,14 +828,20 @@ describe("OpenCode shared server supervisor", () => {
       // GEMINI_API_KEY.
       const gemini = "fake-gemini-key-82639464";
       const maps = "fake-maps-key-82639464";
-      const seen: Array<{ path: string; key: string | null }> = [];
+      // turn: the request names the turn's model. 2.2.7 put it in the path
+      // (models/<id>:streamGenerateContent); 2.4.4 posts to /interactions
+      // with the model in the body (measured 2026-12-03, task be6635ff).
+      const seen: Array<{ turn: boolean; key: string | null }> = [];
       const google = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
-        fetch(request) {
+        async fetch(request) {
           const url = new URL(request.url);
+          const body = await request.text();
           seen.push({
-            path: url.pathname,
+            turn:
+              url.pathname.includes("gemini-4-neon") ||
+              body.includes("gemini-4-neon"),
             key:
               request.headers.get("x-goog-api-key") ??
               url.searchParams.get("key"),
@@ -894,8 +904,7 @@ describe("OpenCode shared server supervisor", () => {
         model: { providerID: "google", id: "gemini-4-neon" },
       });
       await call(`/api/session/${session}/prompt`, { text: "Say hi." });
-      const turnRequest = () =>
-        seen.some((request) => request.path.includes("gemini-4-neon"));
+      const turnRequest = () => seen.some((request) => request.turn);
       const deadline = Date.now() + 15_000;
       while (!turnRequest() && Date.now() < deadline) await Bun.sleep(100);
       // The enabling condition: the turn's own request reached the fake.

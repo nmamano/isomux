@@ -1,4 +1,5 @@
-// The OpenCode model list's provider origin (task ef863241).
+// The OpenCode model list's provider origin (task ef863241), and the wait
+// for a folder's plugins before the list is kept (task be6635ff).
 //
 // Seam: discoverOpenCodeModels and readProviderActivations over the fake
 // OpenCode 2 server (fake-opencode-v2.ts). The live tier checks the real
@@ -7,15 +8,19 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   discoverOpenCodeModels,
+  keptCatalog,
   OPENCODE_EVENT_STREAM_DEADLINE_MS,
+  OPENCODE_LIST_POLL_MS,
   readProviderActivations,
 } from "./catalog.ts";
 import {
+  builtinPluginRow,
   drivenClock,
   FAKE_CWD,
   fakeOpenCode,
   fakeSupervisor,
   modelRow,
+  ourPluginRow,
   settleUntil,
   type FakeOptions,
 } from "./fake-opencode-v2.ts";
@@ -194,5 +199,165 @@ describe("OpenCode 2 model list: provider origin", () => {
     controller.abort();
     await settleUntil(() => state.value !== "pending");
     expect(state.value).toBeNull();
+  });
+});
+
+// Task be6635ff: 2.4.4 no longer waits for a folder's plugins before it
+// answers GET /api/model (upstream #63814). Just after a start it lists no
+// model, then the models of the plugins that loaded first (the built-in
+// free ones), and the full list only once the folder's plugin activation
+// ends. GET /api/plugin lists no row until that moment (core/src/plugin.ts:
+// the inventory is set at the end of the activation). The catalog is kept
+// per server, so a list read before that moment would stay short.
+describe("OpenCode 2 model list: the folder's plugins", () => {
+  const FREE = () => [
+    modelRow("opencode", "free-a"),
+    modelRow("opencode", "free-b"),
+  ];
+  const FULL = () => [...FREE(), modelRow("own", "llama")];
+  const ids = (rows: { id: string }[]) => rows.map((row) => row.id).sort();
+  const FULL_IDS = ids(
+    FULL().map((row) => ({ id: `${row.providerID}/${row.modelID}` })),
+  );
+  // The rows of an activation that has ended: built-in plugins, ours, and
+  // a folder plugin whose setup threw (2.4.4 lists it "failed", and the
+  // activation still ends).
+  const PUBLISHED = () => [
+    builtinPluginRow("opencode.agent"),
+    ourPluginRow(),
+    {
+      id: "folder-broken",
+      source: {
+        type: "local",
+        path: `${FAKE_CWD}/.opencode/plugins/broken.js`,
+      },
+      features: { server: true },
+      state: { status: "failed", error: { message: "setup threw" } },
+    },
+  ];
+
+  type State = { value: { id: string }[] | "pending" | Error };
+  function watch(load: Promise<{ id: string }[]>): State {
+    const state: State = { value: "pending" };
+    load.then(
+      (value) => (state.value = value),
+      (error: unknown) =>
+        (state.value =
+          error instanceof Error ? error : new Error(String(error))),
+    );
+    return state;
+  }
+
+  // A server whose answers follow the driven time: no model in the first
+  // 300 ms, the free models before `activatedAt`, `models` after it, and
+  // no plugin row before it.
+  function server(activatedAt: number, models = FULL) {
+    let now = 0;
+    const fake = fakeOpenCode({
+      models: () =>
+        now < Math.min(300, activatedAt)
+          ? []
+          : now < activatedAt
+            ? FREE()
+            : models(),
+      plugins: () => (now < activatedAt ? [] : PUBLISHED()),
+    });
+    cleanups.push(fake.restore);
+    const clock = drivenClock();
+    const reads = () => fake.calls("GET", /^\/api\/(model|plugin)$/).length;
+    const modelReads = () => fake.calls("GET", /^\/api\/model$/).length;
+    // Steps the clock one poll at a time, and lets each step's request
+    // land, until the load settles or the time reaches `until`.
+    async function drive(state: State, until: number) {
+      await settleUntil(() => reads() > 0 || state.value !== "pending");
+      while (state.value === "pending" && now < until) {
+        const before = reads();
+        now += OPENCODE_LIST_POLL_MS;
+        clock.advance(OPENCODE_LIST_POLL_MS);
+        await settleUntil(() => reads() > before || state.value !== "pending");
+      }
+    }
+    return {
+      fake,
+      clock,
+      modelReads,
+      drive,
+      pluginReads: () => fake.calls("GET", /^\/api\/plugin$/).length,
+    };
+  }
+
+  it("keeps the full list, not the part OpenCode lists before the folder's plugins are active", async () => {
+    const at = server(1_000);
+    const { supervisor } = fakeSupervisor();
+    const lease = await supervisor.acquire();
+    const state = watch(
+      keptCatalog(supervisor, lease, FAKE_CWD, at.clock.scheduler),
+    );
+    await at.drive(state, 10_000);
+    expect(state.value).not.toBeInstanceOf(Error);
+    expect(state.value).not.toBe("pending");
+    // MUTANT: no wait for the plugin rows (the free models are kept).
+    expect(ids(state.value as { id: string }[])).toEqual(FULL_IDS);
+    // The condition: the load began before the activation ended (the first
+    // plugin read listed no row).
+    expect(at.pluginReads()).toBeGreaterThan(1);
+    // The kept catalog answers the next caller with no new read.
+    const reads = at.modelReads();
+    const again = await keptCatalog(supervisor, lease, FAKE_CWD);
+    expect(ids(again)).toEqual(FULL_IDS);
+    expect(at.modelReads()).toBe(reads);
+  });
+
+  // The cap is the wait a turn gives the catalog.
+  async function capped(activatedAt: number, models = FULL) {
+    const at = server(activatedAt, models);
+    const { supervisor } = fakeSupervisor();
+    const lease = await supervisor.acquire();
+    const state = watch(
+      keptCatalog(supervisor, lease, FAKE_CWD, at.clock.scheduler),
+    );
+    await at.drive(
+      state,
+      OPENCODE_EVENT_STREAM_DEADLINE_MS - OPENCODE_LIST_POLL_MS,
+    );
+    const beforeCap = state.value;
+    await at.drive(
+      state,
+      OPENCODE_EVENT_STREAM_DEADLINE_MS + OPENCODE_LIST_POLL_MS,
+    );
+    return { at, supervisor, lease, beforeCap, state };
+  }
+
+  it("fails at the cap when the folder's plugins never finish, and a later load tries again", async () => {
+    const { at, supervisor, lease, beforeCap, state } = await capped(
+      Number.POSITIVE_INFINITY,
+    );
+    expect(beforeCap).toBe("pending");
+    expect(state.value).toBeInstanceOf(Error);
+    // MUTANT: the short list is read and kept before the plugins finish.
+    expect(at.modelReads()).toBe(0);
+    // The failed load frees its slot: a load after the activation ends
+    // gets the full list.
+    const later = server(0);
+    const listed = await keptCatalog(supervisor, lease, FAKE_CWD);
+    expect(ids(listed)).toEqual(FULL_IDS);
+    expect(later.modelReads()).toBeGreaterThan(0);
+  });
+
+  // The log must tell a folder whose plugins never finish from a server
+  // that lists no model. Once the activation ended, 2.4.4's list is final
+  // (core/src/plugin.ts), so an empty one fails at once and is not kept
+  // (transport.test.ts: "keeps no empty or failed load"): a turn does not
+  // wait the whole cap for a list that will stay empty.
+  it("names the cause: plugins that never finish, or an empty list after they did", async () => {
+    const plugins = await capped(Number.POSITIVE_INFINITY);
+    const empty = await capped(0, () => []);
+    expect(plugins.state.value).toBeInstanceOf(Error);
+    // MUTANT: an empty list is asked again until the cap.
+    expect(empty.beforeCap).toBeInstanceOf(Error);
+    expect(empty.at.modelReads()).toBe(1);
+    expect((plugins.state.value as Error).message).not.toBe(
+      (empty.state.value as Error).message,
+    );
   });
 });

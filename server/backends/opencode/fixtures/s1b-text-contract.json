@@ -8,6 +8,7 @@
   "sse:session.instructions.updated",
   "sse:session.model.selected",
   "sse:session.step.ended",
+  "sse:session.step.first-token",
   "sse:session.step.started",
   "sse:session.step.streamed",
   "sse:session.text.delta",

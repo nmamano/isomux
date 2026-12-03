@@ -187,6 +187,14 @@ export function openCodeServerEnvironment(
           name !== "ISOMUX_OPENCODE_DEBUG",
       ),
     ),
+    // 2.4.4's machines flag lets a tool path name a machine ("local:/abs"),
+    // which reads outside the folder under a name the policy does not see
+    // as a path. The flag is read first from OPENCODE_FLAGS, then from the
+    // `experimental` block of the highest config layer that has one
+    // (core/src/flag/resolve.ts). An `experimental` object in Isomux's layer
+    // would replace the member's whole block, so the flag goes off here.
+    // The member's own OPENCODE_FLAGS is dropped above.
+    OPENCODE_FLAGS: "-machines",
     PATH: env.PATH ?? "/usr/bin:/bin",
     LANG: "C.UTF-8",
     // HOME, the XDG folders, TMPDIR and OPENCODE_DB. TMPDIR: E5, 2.1.4's

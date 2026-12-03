@@ -22,6 +22,18 @@ export const OPENCODE_CATALOG_LOAD_LIMIT_MS = 5 * 60_000;
 // The catalog load uses it too, after a 503.
 export const OPENCODE_LIST_POLL_MS = 250;
 
+// Whether a folder's plugin activation has ended, from its GET /api/plugin
+// rows: every row of the folder, not only ours. 2.4.4 lists no row until
+// the activation ends and then all of them, "active" or "failed"
+// (core/src/plugin.ts, the inventory is set at the end of the activation);
+// 2.2.x also listed "loading" rows. Our plugin is always one of the rows.
+export function openCodePluginsSettled(rows: unknown[]): boolean {
+  return (
+    rows.length > 0 &&
+    rows.every((row) => asRecord(asRecord(row).state).status !== "loading")
+  );
+}
+
 export interface OpenCodeDeadlineScheduler {
   setTimeout(callback: () => void, delayMs: number): unknown;
   clearTimeout(timer: unknown): void;
@@ -110,15 +122,17 @@ export function keptCatalog(
   return load;
 }
 
-// OpenCode 2.2.5 waits at most 5 s for the folder's plugins to activate
-// (the Isomux safety plugin, and the folder's .opencode/plugins) before it
-// lists the models, then answers 503 "Location plugins did not finish
-// activating". On a busy box that wait runs out, and a later request gets the
-// list. Measured 2026-11-11 with a folder plugin whose setup takes 8 s: 503,
-// 503, then 200. A setup that throws also settles, and the list answers. Just
-// after a start, a 503 "service_starting" comes back at once. So a 503 is
-// asked again, until the wait a turn gives the catalog; only a setup that
-// never ends runs into that cap.
+// OpenCode 2.4.4 answers GET /api/model before a folder's plugins are
+// active (upstream #63814): first no model, then the models of the plugins
+// that loaded first (the built-in free ones), and the full list only when
+// the folder's activation ends (measured 2026-12-03, task be6635ff). Every
+// provider and model comes from a plugin, so the load first waits until
+// GET /api/plugin lists the folder's rows, all settled, and then reads the
+// list. That list is final (core/src/plugin.ts publishes the inventory in
+// one batch), so an empty one fails at once: a turn with no provider signed
+// in does not wait. A 503 ("service_starting" just after a start) is asked
+// again. Both waits end at the wait a turn gives the catalog, each with its
+// own error.
 async function loadCatalog(
   lease: OpenCodeLease,
   cwd: string,
@@ -133,32 +147,56 @@ async function loadCatalog(
   const cap = scheduler.setTimeout(() => {
     capped = true;
   }, OPENCODE_EVENT_STREAM_DEADLINE_MS);
+  const get = async (path: string): Promise<Response> =>
+    await fetch(new URL(folderPath(path, cwd), lease.baseUrl), {
+      headers: { authorization: lease.authHeader },
+      signal: controller.signal,
+    });
+  // Asks again after a pause, or throws `error` at the cap.
+  const again = async (error: () => Error): Promise<void> => {
+    if (!capped)
+      await pauseFor(scheduler, OPENCODE_LIST_POLL_MS, controller.signal);
+    if (capped || controller.signal.aborted) throw error();
+  };
+  const pluginsPending = () =>
+    new Error("OpenCode plugins did not finish loading for this folder.");
   const unavailable = () => new Error("OpenCode HTTP 503 at /api/model.");
-  let lastUnavailable = false;
+  const noModel = () => new Error("OpenCode listed no model yet.");
+  // What the load waited on when the load limit aborts a request.
+  let last: (() => Error) | null = pluginsPending;
+  const request = async (path: string): Promise<Response> => {
+    try {
+      return await get(path);
+    } catch (error) {
+      if (last && controller.signal.aborted) throw last();
+      throw error;
+    }
+  };
   try {
+    for (;;) {
+      const response = await request("/api/plugin");
+      if (response.status === 503) {
+        await response.body?.cancel().catch(() => undefined);
+        await again(pluginsPending);
+        continue;
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`OpenCode HTTP ${response.status} at /api/plugin.`);
+      }
+      if (openCodePluginsSettled(listData(await response.json()))) break;
+      await again(pluginsPending);
+    }
+    last = null;
     for (;;) {
       // A row carries its provider's settings, which can hold an API key.
       // Reduce it to scalars right here and never log, store or forward the
       // raw body.
-      let response: Response;
-      try {
-        response = await fetch(
-          new URL(folderPath("/api/model", cwd), lease.baseUrl),
-          {
-            headers: { authorization: lease.authHeader },
-            signal: controller.signal,
-          },
-        );
-      } catch (error) {
-        if (lastUnavailable && controller.signal.aborted) throw unavailable();
-        throw error;
-      }
+      const response = await request("/api/model");
       if (response.status === 503) {
         await response.body?.cancel().catch(() => undefined);
-        lastUnavailable = true;
-        if (!capped)
-          await pauseFor(scheduler, OPENCODE_LIST_POLL_MS, controller.signal);
-        if (capped || controller.signal.aborted) throw unavailable();
+        last = unavailable;
+        await again(unavailable);
         continue;
       }
       if (!response.ok) {
@@ -166,10 +204,8 @@ async function loadCatalog(
         throw new Error(`OpenCode HTTP ${response.status} at /api/model.`);
       }
       const models = allowDiscoveredModels(await response.json());
-      // 2.1.4 lists no model for a moment after a start (gate E4a): an empty
-      // list is a catalog that has not loaded yet, not one to keep.
-      if (models.length === 0) throw new Error("OpenCode listed no model yet.");
-      return models;
+      if (models.length > 0) return models;
+      throw noModel();
     }
   } finally {
     scheduler.clearTimeout(timer);
@@ -234,8 +270,9 @@ export async function discoverOpenCodeModels(
 
 // GET /api/provider for one folder: provider id -> activation. 2.2.5 says
 // "enabled" for a provider set up in config, "auto" for one it found from an
-// env key or a sign-in (probed 2026-11-24). One request: the catalog read
-// for the folder already waited out the plugins. Any failure gives null, and
+// env key or a sign-in (probed 2026-11-24). One request: the catalog load
+// for the folder already waited until its plugins were active (2.4.4 does
+// not wait for them in this route). Any failure gives null, and
 // the error is dropped: a row carries its provider's settings, which can hold
 // an API key, so each row is reduced to its two scalars here.
 export async function readProviderActivations(

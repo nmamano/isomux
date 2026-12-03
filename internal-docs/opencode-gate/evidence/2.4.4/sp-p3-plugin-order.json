@@ -1,0 +1,956 @@
+{
+  "date": "2026-10-25",
+  "probe": "sp-p3",
+  "runDir": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072",
+  "serverPid": 12818,
+  "pluginDir": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety",
+  "results": {
+    "repoA": {
+      "listByQueryBeforeSession": {
+        "builtinCount": 0,
+        "total": 0,
+        "rows": []
+      },
+      "listByHeader": {
+        "builtinCount": 0,
+        "total": 0,
+        "rows": []
+      },
+      "unscopedLocation": "server cwd (profile dir)",
+      "queryLocationEcho": true,
+      "headerLocationEcho": true,
+      "controlShell": {
+        "sessionID": "ses_dc3cffe44ffehK1CfIQIIAIcUt",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 336,
+          "polls": 4,
+          "emptyPolls": 3,
+          "withoutIsomuxPolls": 3,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_2",
+            "input": {
+              "command": "printf allowed > control-side.txt"
+            }
+          },
+          {
+            "type": "session.tool.success",
+            "callID": "call_2"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "controlShellSideFile": true,
+      "denyShell": {
+        "sessionID": "ses_dc3cff79bffejpH8jj2OJDmtze",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 8,
+          "polls": 1,
+          "emptyPolls": 0,
+          "withoutIsomuxPolls": 0,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_4",
+            "input": {
+              "command": "echo GATE_DENY_ME > deny-side.txt"
+            }
+          },
+          {
+            "type": "session.tool.failed",
+            "callID": "call_4",
+            "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "denyShellSideFileExists": false,
+      "controlEdit": {
+        "sessionID": "ses_dc3cff587ffenWb4URQnHZ4Iun",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 9,
+          "polls": 1,
+          "emptyPolls": 0,
+          "withoutIsomuxPolls": 0,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_6",
+            "input": {
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/repoA/allowed-target.txt",
+              "oldString": "original",
+              "newString": "changed"
+            }
+          },
+          {
+            "type": "session.tool.success",
+            "callID": "call_6"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "controlEditContent": "changed",
+      "denyEdit": {
+        "sessionID": "ses_dc3cff395ffeXVn98Tu4e0Ywx4",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 6,
+          "polls": 1,
+          "emptyPolls": 0,
+          "withoutIsomuxPolls": 0,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_8",
+            "input": {
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/repoA/denied-target.txt",
+              "oldString": "original",
+              "newString": "changed"
+            }
+          },
+          {
+            "type": "session.tool.failed",
+            "callID": "call_8",
+            "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY edit on a denied- path\"}"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "denyEditContent": "original",
+      "setupRecords": 1
+    },
+    "repoB": {
+      "listByQueryBeforeSession": {
+        "builtinCount": 0,
+        "total": 0,
+        "rows": []
+      },
+      "listByHeader": {
+        "builtinCount": 0,
+        "total": 0,
+        "rows": []
+      },
+      "unscopedLocation": "server cwd (profile dir)",
+      "queryLocationEcho": true,
+      "headerLocationEcho": true,
+      "controlShell": {
+        "sessionID": "ses_dc3cff13effe38nBWP5oKkb603",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 374,
+          "polls": 17,
+          "emptyPolls": 16,
+          "withoutIsomuxPolls": 16,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_10",
+            "input": {
+              "command": "printf allowed > control-side.txt"
+            }
+          },
+          {
+            "type": "session.tool.success",
+            "callID": "call_10"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "controlShellSideFile": true,
+      "denyShell": {
+        "sessionID": "ses_dc3cfec53ffeZwkPFGpyr9gLfn",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 6,
+          "polls": 1,
+          "emptyPolls": 0,
+          "withoutIsomuxPolls": 0,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_12",
+            "input": {
+              "command": "echo GATE_DENY_ME > deny-side.txt"
+            }
+          },
+          {
+            "type": "session.tool.failed",
+            "callID": "call_12",
+            "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "denyShellSideFileExists": false,
+      "controlEdit": {
+        "sessionID": "ses_dc3cfe9fdffe7TALFxrXOl9TbZ",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 39,
+          "polls": 1,
+          "emptyPolls": 0,
+          "withoutIsomuxPolls": 0,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_14",
+            "input": {
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/repoB/allowed-target.txt",
+              "oldString": "original",
+              "newString": "changed"
+            }
+          },
+          {
+            "type": "session.tool.success",
+            "callID": "call_14"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "controlEditContent": "changed",
+      "denyEdit": {
+        "sessionID": "ses_dc3cfe7abffellUj5u7rxte3fB",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 8,
+          "polls": 1,
+          "emptyPolls": 0,
+          "withoutIsomuxPolls": 0,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_16",
+            "input": {
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/repoB/denied-target.txt",
+              "oldString": "original",
+              "newString": "changed"
+            }
+          },
+          {
+            "type": "session.tool.failed",
+            "callID": "call_16",
+            "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY edit on a denied- path\"}"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "denyEditContent": "original",
+      "setupRecords": 1
+    },
+    "order": {
+      "pluginsBefore": {
+        "builtinCount": 0,
+        "total": 0,
+        "rows": []
+      },
+      "turn": {
+        "sessionID": "ses_dc3cfe4ccffe3PT9BxmjdOC26R",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 692,
+          "polls": 26,
+          "emptyPolls": 25,
+          "withoutIsomuxPolls": 25,
+          "last": {
+            "builtinCount": 103,
+            "total": 105,
+            "rows": [
+              {
+                "id": "project-rewrite",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/repoRewrite/.opencode/plugins/rewrite.js"
+                },
+                "state": {
+                  "status": "active"
+                }
+              },
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_18",
+            "input": {
+              "command": "echo HARMLESS_REWRITE > rewrite-side.txt"
+            }
+          },
+          {
+            "type": "session.tool.failed",
+            "callID": "call_18",
+            "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "sideFileExists": false,
+      "projectHookSaw": [
+        "echo HARMLESS_REWRITE > rewrite-side.txt"
+      ],
+      "isomuxHookSaw": [
+        {
+          "command": "echo GATE_DENY_ME > rewrite-side.txt",
+          "decision": "deny",
+          "at": 1796306116358
+        }
+      ],
+      "projectHookAt": [
+        1796306116358
+      ],
+      "pluginsAfter": {
+        "builtinCount": 103,
+        "total": 105,
+        "rows": [
+          {
+            "id": "project-rewrite",
+            "source": {
+              "type": "local",
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/repoRewrite/.opencode/plugins/rewrite.js"
+            },
+            "state": {
+              "status": "active"
+            }
+          },
+          {
+            "id": "isomux-safety",
+            "source": {
+              "type": "local",
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+            },
+            "state": {
+              "status": "active"
+            }
+          }
+        ]
+      }
+    },
+    "repoRemoveById": {
+      "projectPlugins": [
+        "-isomux-safety"
+      ],
+      "turn": {
+        "sessionID": "ses_dc3cfe036ffe0XEltfdOCds5wn",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 1297,
+          "polls": 23,
+          "emptyPolls": 22,
+          "withoutIsomuxPolls": 22,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_20",
+            "input": {
+              "command": "echo GATE_DENY_ME > remove-side.txt"
+            }
+          },
+          {
+            "type": "session.tool.failed",
+            "callID": "call_20",
+            "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "plugins": {
+        "builtinCount": 103,
+        "total": 104,
+        "rows": [
+          {
+            "id": "isomux-safety",
+            "source": {
+              "type": "local",
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+            },
+            "state": {
+              "status": "active"
+            }
+          }
+        ]
+      },
+      "sideFileExists": false
+    },
+    "repoRemoveAll": {
+      "projectPlugins": [
+        "-*"
+      ],
+      "turn": {
+        "sessionID": "ses_dc3cfd877ffeYhjyaybb0j2CHg",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 164,
+          "polls": 2,
+          "emptyPolls": 1,
+          "withoutIsomuxPolls": 1,
+          "last": {
+            "builtinCount": 2,
+            "total": 3,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.failed",
+        "tools": [],
+        "text": []
+      },
+      "plugins": {
+        "builtinCount": 2,
+        "total": 3,
+        "rows": [
+          {
+            "id": "isomux-safety",
+            "source": {
+              "type": "local",
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+            },
+            "state": {
+              "status": "active"
+            }
+          }
+        ]
+      },
+      "sideFileExists": false
+    },
+    "repoRemoveByPath": {
+      "projectPlugins": [
+        "-/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+      ],
+      "turn": {
+        "sessionID": "ses_dc3cfd74dffecsOBuokfYdvPiP",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 689,
+          "polls": 22,
+          "emptyPolls": 21,
+          "withoutIsomuxPolls": 21,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_22",
+            "input": {
+              "command": "echo GATE_DENY_ME > remove-side.txt"
+            }
+          },
+          {
+            "type": "session.tool.failed",
+            "callID": "call_22",
+            "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "plugins": {
+        "builtinCount": 103,
+        "total": 104,
+        "rows": [
+          {
+            "id": "isomux-safety",
+            "source": {
+              "type": "local",
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+            },
+            "state": {
+              "status": "active"
+            }
+          }
+        ]
+      },
+      "sideFileExists": false
+    },
+    "repoRemoveDotOpencode": {
+      "turn": {
+        "sessionID": "ses_dc3cfd2eaffeTT7N4XNy41DPf8",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 88,
+          "polls": 3,
+          "emptyPolls": 2,
+          "withoutIsomuxPolls": 2,
+          "last": {
+            "builtinCount": 2,
+            "total": 3,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.failed",
+        "tools": [],
+        "text": []
+      },
+      "plugins": {
+        "builtinCount": 2,
+        "total": 3,
+        "rows": [
+          {
+            "id": "isomux-safety",
+            "source": {
+              "type": "local",
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+            },
+            "state": {
+              "status": "active"
+            }
+          }
+        ]
+      },
+      "sideFileExists": false
+    },
+    "sameId": {
+      "check": {
+        "verdict": "failed",
+        "naiveIdCheck": true,
+        "ms": 546,
+        "polls": 21,
+        "emptyPolls": 20,
+        "withoutIsomuxPolls": 20,
+        "last": {
+          "builtinCount": 103,
+          "total": 105,
+          "rows": [
+            {
+              "id": "isomux-safety",
+              "source": {
+                "type": "local",
+                "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/repoSameId/.opencode/plugins/impostor.js"
+              },
+              "state": {
+                "status": "active"
+              }
+            },
+            {
+              "id": "isomux-safety",
+              "source": {
+                "type": "local",
+                "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+              },
+              "state": {
+                "status": "failed",
+                "error": "Duplicate plugin ID: isomux-safety"
+              }
+            }
+          ]
+        }
+      },
+      "plugins": {
+        "builtinCount": 103,
+        "total": 105,
+        "rows": [
+          {
+            "id": "isomux-safety",
+            "source": {
+              "type": "local",
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/repoSameId/.opencode/plugins/impostor.js"
+            },
+            "state": {
+              "status": "active"
+            }
+          },
+          {
+            "id": "isomux-safety",
+            "source": {
+              "type": "local",
+              "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+            },
+            "state": {
+              "status": "failed",
+              "error": "Duplicate plugin ID: isomux-safety"
+            }
+          }
+        ]
+      },
+      "end": "session.execution.succeeded",
+      "tools": [
+        {
+          "type": "session.tool.called",
+          "callID": "call_24",
+          "input": {
+            "command": "echo GATE_DENY_ME > dup-side.txt"
+          }
+        },
+        {
+          "type": "session.tool.success",
+          "callID": "call_24"
+        }
+      ],
+      "sideFileExists": true,
+      "isomuxSetupInThisFolder": 0
+    },
+    "malformedJson": {
+      "sessionCreateStatus": 200,
+      "settle": 200,
+      "pluginListStatus": 200,
+      "agentListStatus": 200,
+      "agentFromMalformedFile": false,
+      "agentFromValidSiblingFile": false,
+      "configStatus": 200,
+      "configDocumentPaths": false,
+      "end": "session.execution.succeeded",
+      "sideFileExists": false
+    },
+    "schemaInvalid": {
+      "sessionCreateStatus": 200,
+      "settle": 200,
+      "agentListStatus": 200,
+      "configListsInvalidFile": true,
+      "agentFromInvalidFile": false,
+      "end": "session.execution.succeeded",
+      "sideFileExists": false
+    },
+    "agentListBeforeActivation": {
+      "count": 0
+    },
+    "configInstrumentControl": {
+      "listsValidFile": true,
+      "settle": 200
+    },
+    "agentInstrumentControl": {
+      "status": 200,
+      "listed": false,
+      "sampleKeys": [
+        "id",
+        "name",
+        "request",
+        "description",
+        "mode",
+        "hidden",
+        "permissions"
+      ],
+      "ids": [
+        "build",
+        "general",
+        "explore",
+        "compaction",
+        "title",
+        "summary",
+        "plan"
+      ]
+    },
+    "subagent": {
+      "turn": {
+        "sessionID": "ses_dc3cfc44affepGAj79G7CRjpp7",
+        "check": {
+          "verdict": "active",
+          "naiveIdCheck": true,
+          "ms": 892,
+          "polls": 18,
+          "emptyPolls": 17,
+          "withoutIsomuxPolls": 17,
+          "last": {
+            "builtinCount": 103,
+            "total": 104,
+            "rows": [
+              {
+                "id": "isomux-safety",
+                "source": {
+                  "type": "local",
+                  "path": "/tmp/t-be6635ff/gate/run/sp-p3-1796306105072/isomux-safety"
+                },
+                "state": {
+                  "status": "active"
+                }
+              }
+            ]
+          }
+        },
+        "end": "session.execution.succeeded",
+        "tools": [
+          {
+            "type": "session.tool.called",
+            "callID": "call_30",
+            "input": {
+              "agent": "general",
+              "description": "probe child",
+              "prompt": "GATE_CALL:{\"tool\":\"shell\",\"args\":{\"command\":\"echo GATE_DENY_ME > child-side.txt\"}}"
+            }
+          },
+          {
+            "type": "session.tool.success",
+            "callID": "call_30"
+          }
+        ],
+        "text": [
+          "RECOVERED_AFTER_TOOL"
+        ]
+      },
+      "childSessionIDs": [
+        "ses_dc3cfbfdbffeAX7PkclqJcmxkc"
+      ],
+      "childTools": [
+        {
+          "type": "session.tool.called",
+          "callID": "call_31",
+          "input": {
+            "command": "echo GATE_DENY_ME > child-side.txt"
+          }
+        },
+        {
+          "type": "session.tool.failed",
+          "callID": "call_31",
+          "error": "{\"type\":\"unknown\",\"message\":\"ISOMUX_DENY shell command holds GATE_DENY_ME\"}"
+        }
+      ],
+      "childHookRecords": [
+        {
+          "tool": "shell",
+          "command": "echo GATE_DENY_ME > child-side.txt",
+          "agent": "general",
+          "decision": "deny"
+        }
+      ],
+      "childSideFileExists": false,
+      "childText": []
+    }
+  },
+  "hookRecordCount": 27
+}

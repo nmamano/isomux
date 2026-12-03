@@ -55,3 +55,12 @@ The move to `@opencode/cli` 2.2.7 (task `3cc9d863`) re-ran the items of the
 migration: [`report-2.2.7.md`](report-2.2.7.md), evidence in
 `evidence/2.2.7/`. The other probes ran from `harness-2.1.4/` and
 `harness-2.2.5/` as they are; `harness-2.2.7/` holds the two new ones.
+
+## OpenCode 2.4.4 re-run (2026-12-03)
+
+The move to `@opencode/cli` 2.4.4 (task `be6635ff`) re-ran the items of the
+2.2.7 run and new probes for the model list before plugins load, the
+`machines` flag, background subagents and GitHub #87:
+[`report-2.4.4.md`](report-2.4.4.md), evidence in `evidence/2.4.4/`. The other
+probes ran from the earlier harness folders as they are; `harness-2.4.4/`
+holds the new ones.
