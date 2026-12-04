@@ -124,8 +124,8 @@ export interface WriterFacts {
   packCounts: boolean;
 }
 
-// route.guard and route.capability (row 2, server/policy/route-guard.ts):
-// the identity that calls a route. "" for an id it does not carry.
+// route.guard (row 2, server/policy/route-guard.ts): the identity that calls
+// a route. "" for an id it does not carry.
 export interface GuardCallerFacts {
   // Identity scope: "user", "api", "agent", "cron-run" or "app".
   scope: string;
@@ -144,6 +144,8 @@ export interface GuardCallerFacts {
   // index.ts tokenRooms is not null.
   roomLimited: boolean;
   caps: string[];
+  // index.ts reachAgentId: the agent, or an app's owner agent.
+  reachAgentId: string;
 }
 
 // The route: its guard id, its stage 1 and the capabilities stage 1 needs
@@ -154,7 +156,9 @@ export interface GuardRouteFacts {
   required: string[];
 }
 
-// Raw lookups and params, loaded for every request ("" when absent).
+// Raw lookups and params. The first four are loaded for every request; the
+// rest only for a guard whose row in route-guard.ts GUARD_FACTS names them,
+// and are "" or false otherwise. A lookup that answers null is "".
 export interface GuardContextFacts {
   // The caller's userId names a live office owner (isOfficeOwnerUserId).
   ownerUser: boolean;
@@ -162,6 +166,44 @@ export interface GuardContextFacts {
   paramUserId: string;
   paramId: string;
   paramRunId: string;
+  // Lookups on params.id (params.name for the app), and on the run's job.
+  agentManagerUserId: string;
+  agentSpawnerAgentId: string;
+  killedManagerUserId: string;
+  appOwnerUserId: string;
+  webhookOwnerUserId: string;
+  webhookMakerAgentId: string;
+  cronjobCreatorUserId: string;
+  cronjobMakerAgentId: string;
+  // cronjobCreatorUserId of the caller's own cronjobId (a cron run).
+  runJobCreatorUserId: string;
+  // roomIdForAgent(params.id) is not null.
+  agentLive: boolean;
+  // killedAgentLastRoomId(params.id) is not null, and that room exists.
+  killedRoomKnown: boolean;
+  killedRoomExists: boolean;
+  // body.senderAgentId is present; its value when a string, else "".
+  bodySenderSet: boolean;
+  bodySenderAgentId: string;
+  // body.role when a string, else "".
+  bodyRole: string;
+  // The room answers (rows 9 and 10, which move last): hasRoomAccess on the
+  // room the TS resolves (guards.ts resolveRoomId), false when none. The
+  // app, webhook and cronjob ones only for a room-limited identity, as the
+  // TS asks; false for any other.
+  agentRoomAccess: boolean;
+  paramRoomAccess: boolean;
+  bodyRoomAccess: boolean;
+  bodyTargetRoomAccess: boolean;
+  killedRoomAccess: boolean;
+  appRoomAccess: boolean;
+  webhookRoomAccess: boolean;
+  cronjobRoomAccess: boolean;
+  // A live ordinary room of the params.username member that the caller
+  // reaches (guards.ts sharesRoomWithMember, its room arm).
+  sharesMemberRoom: boolean;
+  // cronRunVisibleTo(caller, params.id).
+  cronRunVisible: boolean;
 }
 
 export const AGENT_LABEL_ACTIONS = [
@@ -203,7 +245,7 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
-      action: "route.guard" | "route.capability";
+      action: "route.guard";
       principal: GuardCallerFacts;
       resource: GuardRouteFacts;
       context: GuardContextFacts;
@@ -228,7 +270,6 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "label.shared.plain",
   "label.run.plain",
   "route.guard",
-  "route.capability",
 ];
 
 // The principal and resource entity types of each action in
@@ -251,7 +292,6 @@ export const ACTION_TYPES: Readonly<
   "label.shared.plain": { principal: "Writer", resource: "Surface" },
   "label.run.plain": { principal: "Writer", resource: "Surface" },
   "route.guard": { principal: "GuardCaller", resource: "GuardRoute" },
-  "route.capability": { principal: "GuardCaller", resource: "GuardRoute" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -286,7 +326,6 @@ export const POLICY_IDS = {
   runFullToken: "run-full-token",
   writerFactsInvalid: "writer-facts-invalid",
   guardStage1: "guard-stage-1",
-  capabilityAll: "capability-all",
   guardFactsInvalid: "guard-facts-invalid",
 } as const;
 
@@ -438,6 +477,21 @@ export function shadowMismatch(
   logOnce(
     `mismatch ${req.action} ${guard} ${tsAllow} ${answer}`,
     `[policy] shadow mismatch: TS ${tsAllow ? "allows" : "denies"}, ${detail}`,
+  );
+}
+
+// A family in shadow: the fact loader threw (a lookup failed) before Cedar
+// ran. Recorded each time, logged once per action and guard.
+export function shadowLoadError(
+  action: PolicyAction,
+  guard: string,
+  error: unknown,
+): void {
+  const detail = `${action}: the facts of guard ${guard} did not load: ${String(error)}`;
+  recordPolicyEvent({ kind: "engine-error", action, detail });
+  logOnce(
+    `load ${action} ${guard}`,
+    `[policy] ${POLICY_ENGINE_ERROR}: ${detail}`,
   );
 }
 

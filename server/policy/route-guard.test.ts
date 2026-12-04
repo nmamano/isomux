@@ -1,12 +1,14 @@
-// Row 2 of the policy core in shadow (task 00d83732, slice 4): the Cedar
-// rules for the route guards (rules/guard.cedar) beside the TS guards.
+// Row 2 of the policy core in shadow (task 00d83732, slices 4 and 5): the
+// Cedar rules for the route guards (rules/guard.cedar) beside the TS guards.
 //
-// The oracle is the TS path itself, live: runAuthorize (stage 1 plus the
-// route's resourceGuard) for route.guard, and passesRouteStageOne for
-// route.capability. Each grid runs every route of the table on a domain of
-// identities shaped as their mint sites make them (identityFromSession and
-// withMemberPack, resolveToken, the API-token middleware, appIdentityFromToken)
-// and on params that hit each guard's branches.
+// The oracle is the TS path itself: stage 1 (passesRouteStageOne) and the
+// route's resourceGuard, as runAuthorize runs them. The grid runs every route
+// of the table on a domain of identities shaped as their mint sites make them
+// (identityFromSession and withMemberPack, resolveToken, the API-token
+// middleware, appIdentityFromToken), and on an office (a fake GuardDeps) and
+// params and bodies that hit each guard's branches. The Cedar side goes
+// through guardRequest, so the loader and its GUARD_FACTS rows are under test
+// with the rules.
 
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
@@ -33,6 +35,7 @@ import {
   appCapabilities,
   identityFromSession,
   RUN_CAPABILITIES,
+  type Capability,
   type Identity,
 } from "../identity/index.ts";
 import { withMemberPack } from "../identity/member-pack.ts";
@@ -54,9 +57,8 @@ import {
 } from "./core.ts";
 import { takePolicyEvents } from "./policy-events.ts";
 import {
+  GUARD_FACTS,
   guardRequest,
-  KIND_A_GUARDS,
-  KIND_B_GUARDS,
   shadowRouteAuthorize,
 } from "./route-guard.ts";
 
@@ -73,7 +75,7 @@ afterEach(() => {
 type GuardedAuth = Exclude<RouteAuth, { kind: "public" }>;
 type Params = Readonly<Record<string, string | undefined>>;
 
-// ------------------------------------------------------------ the domain
+// ------------------------------------------------------------ the office
 
 const OWNER = "u-owner";
 const MEMBER = "u-member";
@@ -82,30 +84,141 @@ const USERNAMES: Readonly<Record<string, string>> = {
   member: MEMBER,
 };
 
-// Every lookup a guard may make. Kind A guards read only isOfficeOwnerUserId
-// and userIdForUsername; the rest answer "none" so a kind B guard (whose TS
-// answer the stage-1 grid does not compare) runs to its end.
-function depsWith(owners: ReadonlySet<string>): GuardDeps {
+// What a guard can look up, keyed by the id it asks about. A room is live
+// while it is in `rooms`; the caller reaches the rooms in `reach`. Room
+// access is a free input of the rules until row 9 moves, so it does not
+// depend on the caller here.
+interface World {
+  rooms: string[];
+  reach: string[];
+  agentRoom: Record<string, string>;
+  spawner: Record<string, string>;
+  manager: Record<string, string>;
+  killedManager: Record<string, string>;
+  killedRoom: Record<string, string>;
+  cronVisible: string[];
+  appOwner: Record<string, string>;
+  webhookOwner: Record<string, string>;
+  webhookMaker: Record<string, string>;
+  jobCreator: Record<string, string>;
+  jobMaker: Record<string, string>;
+  // "<kind>:<id>"
+  resourceRoom: Record<string, string>;
+  memberRooms: Record<string, string[]>;
+}
+
+const EMPTY: World = {
+  rooms: [],
+  reach: [],
+  agentRoom: {},
+  spawner: {},
+  manager: {},
+  killedManager: {},
+  killedRoom: {},
+  cronVisible: [],
+  appOwner: {},
+  webhookOwner: {},
+  webhookMaker: {},
+  jobCreator: {},
+  jobMaker: {},
+  resourceRoom: {},
+  memberRooms: {},
+};
+
+function at<T>(record: Record<string, T>, key: string): T | null {
+  return Object.hasOwn(record, key) ? record[key]! : null;
+}
+
+// The lookups each call makes, and how often, while a map is given.
+let recording: Map<string, number> | null = null;
+
+function depsOf(world: World, owners: ReadonlySet<string>): GuardDeps {
+  const seen = (name: string) =>
+    recording?.set(name, (recording.get(name) ?? 0) + 1);
   return {
-    hasRoomAccess: () => false,
-    apiTokenHeardFrom: () => false,
-    roomIdForAgent: () => null,
-    userIdForUsername: (username) => USERNAMES[username] ?? null,
-    cronjobCreatorUserId: () => null,
-    cronjobCreatorAgentId: () => null,
-    agentSpawnerAgentId: () => null,
-    appOwnerUserId: () => null,
-    webhookOwnerUserId: () => null,
-    webhookCreatorAgentId: () => null,
-    isOfficeOwnerUserId: (userId) => owners.has(userId),
-    agentManagerUserId: () => null,
-    killedAgentManagerUserId: () => null,
-    killedAgentLastRoomId: () => null,
-    roomExists: () => false,
-    cronRunVisibleTo: () => false,
+    hasRoomAccess: (_identity, roomId) => (
+      seen("hasRoomAccess"),
+      world.reach.includes(roomId)
+    ),
+    apiTokenHeardFrom: () => (seen("apiTokenHeardFrom"), false),
+    // As production: an agent whose room is closed has none.
+    roomIdForAgent: (id) => {
+      seen("roomIdForAgent");
+      const room = at(world.agentRoom, id);
+      return room !== null && world.rooms.includes(room) ? room : null;
+    },
+    userIdForUsername: (username) => (
+      seen("userIdForUsername"),
+      at(USERNAMES, username)
+    ),
+    memberRoomIds: (userId) => (
+      seen("memberRoomIds"),
+      at(world.memberRooms, userId) ?? []
+    ),
+    cronjobCreatorUserId: (id) => (
+      seen("cronjobCreatorUserId"),
+      at(world.jobCreator, id)
+    ),
+    cronjobCreatorAgentId: (id) => (
+      seen("cronjobCreatorAgentId"),
+      at(world.jobMaker, id)
+    ),
+    agentSpawnerAgentId: (id) => (
+      seen("agentSpawnerAgentId"),
+      at(world.spawner, id)
+    ),
+    appOwnerUserId: (name) => (
+      seen("appOwnerUserId"),
+      at(world.appOwner, name)
+    ),
+    webhookOwnerUserId: (id) => (
+      seen("webhookOwnerUserId"),
+      at(world.webhookOwner, id)
+    ),
+    webhookCreatorAgentId: (id) => (
+      seen("webhookCreatorAgentId"),
+      at(world.webhookMaker, id)
+    ),
+    isOfficeOwnerUserId: (userId) => (
+      seen("isOfficeOwnerUserId"),
+      owners.has(userId)
+    ),
+    agentManagerUserId: (id) => (
+      seen("agentManagerUserId"),
+      at(world.manager, id)
+    ),
+    killedAgentManagerUserId: (id) => (
+      seen("killedAgentManagerUserId"),
+      at(world.killedManager, id)
+    ),
+    killedAgentLastRoomId: (id) => (
+      seen("killedAgentLastRoomId"),
+      at(world.killedRoom, id)
+    ),
+    roomExists: (roomId) => (seen("roomExists"), world.rooms.includes(roomId)),
+    cronRunVisibleTo: (_identity, streamId) => (
+      seen("cronRunVisibleTo"),
+      world.cronVisible.includes(streamId)
+    ),
+    resourceRoomId: (kind, id) => (
+      seen("resourceRoomId"),
+      at(world.resourceRoom, `${kind}:${id}`)
+    ),
   };
 }
+function depsWith(owners: ReadonlySet<string>): GuardDeps {
+  return depsOf(EMPTY, owners);
+}
 const DEPS = depsWith(new Set([OWNER]));
+
+// The lookups every request makes (guardRequest's base facts).
+const BASE_LOOKUPS = ["isOfficeOwnerUserId", "userIdForUsername"];
+
+// The lookups that read and parse a file in production (agent-history.json,
+// office-persistence.ts): at most once each per request.
+const FILE_LOOKUPS = ["killedAgentManagerUserId", "killedAgentLastRoomId"];
+
+// ------------------------------------------------------------ identities
 
 function limits(value: unknown): ApiTokenLimits {
   const parsed = parseApiTokenLimits(value);
@@ -137,11 +250,13 @@ function packedMember(): Identity {
   );
 }
 
-// As resolveToken makes them.
+// As resolveToken makes them: an agent below Standard carries its pack as
+// token limits (tokens.ts agentTokenLimits), rooms included.
 function agent(
   userId: string | null,
   privileged: boolean,
   below: boolean,
+  packRooms?: string[],
 ): Identity {
   return {
     scope: "agent",
@@ -150,7 +265,14 @@ function agent(
     role: "member",
     capabilities: agentCapabilities(privileged),
     agentAccess: below ? BELOW : privileged ? "privileged" : "standard",
-    ...(below ? { apiTokenLimits: { areas: {} } } : {}),
+    ...(below
+      ? {
+          apiTokenLimits: {
+            areas: {},
+            ...(packRooms ? { rooms: packRooms } : {}),
+          },
+        }
+      : {}),
   } as Identity;
 }
 
@@ -178,8 +300,8 @@ function api(owner: boolean, tokenLimits?: ApiTokenLimits): Identity {
   };
 }
 
-// As appIdentityFromToken makes it: an owner agent only when the app has a
-// user (the agent's manager must be the app's user).
+// As appIdentityFromToken makes it: an owner agent (a9) only when the app has
+// a user (the agent's manager must be the app's user).
 function app(userId: string | null, ownerPrivileged?: boolean): Identity {
   const reach = userId !== null && ownerPrivileged !== undefined;
   return {
@@ -201,12 +323,17 @@ function identities(): [string, Identity][] {
     ["user member with a pack", packedMember()],
   ];
   for (const userId of USER_IDS) {
-    for (const privileged of [false, true])
+    for (const privileged of [false, true]) {
       for (const below of [false, true])
         out.push([
           `agent ${userId} privileged=${privileged} below=${below}`,
           agent(userId, privileged, below),
         ]);
+      out.push([
+        `agent ${userId} privileged=${privileged} below with a room-limited pack`,
+        agent(userId, privileged, true, ["room1"]),
+      ]);
+    }
     out.push([`cron-run ${userId}`, cronRun(userId)]);
     out.push([`app ${userId} no owner agent`, app(userId)]);
     if (userId !== null) {
@@ -230,7 +357,363 @@ function identities(): [string, Identity][] {
   return out;
 }
 
-// Each guard reads at most :username, :id and :runId.
+// The identity with the capabilities `auth` needs added, so the resource
+// guard alone answers.
+function withRouteCaps(identity: Identity, auth: GuardedAuth): Identity {
+  const required =
+    auth.kind === "capability" ? [auth.requiredCapability].flat() : [];
+  return {
+    ...identity,
+    capabilities: [
+      ...new Set<Capability>([...identity.capabilities, ...required]),
+    ],
+  };
+}
+
+// ------------------------------------------------------------ the cases
+
+interface Case {
+  label: string;
+  params: Record<string, string>;
+  body: unknown;
+  world: World;
+}
+// A step of a case: the case with one more choice, or null for a choice that
+// makes no sense with the earlier ones.
+type Step = (c: Case) => Case | null;
+type Group = readonly Step[];
+
+function put(
+  c: Case,
+  label: string,
+  add: {
+    params?: Record<string, string>;
+    body?: { value: unknown };
+    world?: Partial<World>;
+  } = {},
+): Case {
+  const world = { ...c.world } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(add.world ?? {})) {
+    const old = world[key];
+    world[key] = Array.isArray(value)
+      ? [...(old as unknown[]), ...value]
+      : { ...(old as object), ...value };
+  }
+  return {
+    label: `${c.label} ${label}`,
+    params: { ...c.params, ...add.params },
+    body: add.body ? add.body.value : c.body,
+    world: world as unknown as World,
+  };
+}
+
+// params.id, set by an earlier group.
+const idOf = (c: Case): string | null =>
+  Object.hasOwn(c.params, "id") && c.params.id !== "" ? c.params.id! : null;
+
+const ROOM_STATES: readonly [string, Partial<World>, string][] = [
+  ["in a reached room", { rooms: ["rA"], reach: ["rA"] }, "rA"],
+  ["in an unreached room", { rooms: ["rA"] }, "rA"],
+  ["in a closed room", { reach: ["rX"] }, "rX"],
+];
+
+// :id is an agent: absent, blank, the caller agent (a1) or another (a2),
+// unknown or live in a room of each state.
+const AGENT: Group = [
+  (c) => put(c, "no id"),
+  (c) => put(c, "blank id", { params: { id: "" } }),
+  ...["a1", "a2"].flatMap((id): Step[] => [
+    (c) => put(c, `${id} unknown`, { params: { id } }),
+    ...ROOM_STATES.map(
+      ([state, world, room]): Step =>
+        (c) =>
+          put(c, `${id} ${state}`, {
+            params: { id },
+            world: { ...world, agentRoom: { [id]: room } },
+          }),
+    ),
+  ]),
+];
+
+// :id without rooms.
+const ID: Group = [
+  (c) => put(c, "no id"),
+  (c) => put(c, "blank id", { params: { id: "" } }),
+  (c) => put(c, "a1", { params: { id: "a1" } }),
+  (c) => put(c, "a2", { params: { id: "a2" } }),
+];
+
+// A lookup on :id answering each of `values` (null: none).
+function onId(
+  name: string,
+  values: readonly (string | null)[],
+  key: keyof World,
+): Group {
+  return values.map((value): Step => (c) => {
+    if (value === null) return put(c, `no ${name}`);
+    const id = idOf(c);
+    return id === null
+      ? null
+      : put(c, `${name} ${value}`, { world: { [key]: { [id]: value } } });
+  });
+}
+
+const USERS: readonly (string | null)[] = [null, OWNER, MEMBER];
+
+// :id is a killed agent: its manager and last room. A live agent (any
+// agentRoom) has neither, as in production (office-persistence.ts).
+const KILLED: Group = [
+  (c) => put(c, "not killed"),
+  ...USERS.flatMap((manager) =>
+    [["no last room", {} as Partial<World>, null] as const, ...ROOM_STATES].map(
+      ([state, world, room]): Step =>
+        (c) => {
+          const id = idOf(c);
+          if (id === null || Object.hasOwn(c.world.agentRoom, id)) return null;
+          if (manager === null && room === null) return null;
+          return put(c, `killed, manager ${manager}, last room ${state}`, {
+            world: {
+              ...world,
+              ...(manager === null ? {} : { killedManager: { [id]: manager } }),
+              ...(room === null ? {} : { killedRoom: { [id]: room } }),
+            },
+          });
+        },
+    ),
+  ),
+];
+
+const CRON_VISIBLE: Group = [
+  (c) => put(c, "no run stream"),
+  (c) => {
+    const id = idOf(c);
+    return id === null
+      ? null
+      : put(c, "a visible run stream", { world: { cronVisible: [id] } });
+  },
+];
+
+// The caller run's own job (c1): its creator.
+const RUN_JOB: Group = USERS.map(
+  (creator): Step =>
+    (c) =>
+      creator === null
+        ? put(c, "no run job creator")
+        : put(c, `run job creator ${creator}`, {
+            world: { jobCreator: { c1: creator } },
+          }),
+);
+
+const RESOURCE_ROOMS: readonly [string, Partial<World> | null][] = [
+  ["no room", null],
+  ["a reached room", { reach: ["rR"] }],
+  ["an unreached room", {}],
+];
+
+// An app, webhook or cronjob named by `param`: absent, blank, or `id` with
+// each owner, maker and room.
+function resource(
+  kind: "app" | "webhook" | "cronjob",
+  param: string,
+  id: string,
+  owner: keyof World,
+  maker: { key: keyof World; values: readonly (string | null)[] } | null,
+): Group {
+  const steps: Step[] = [
+    (c) => put(c, `no ${param}`),
+    (c) => put(c, `blank ${param}`, { params: { [param]: "" } }),
+  ];
+  for (const ownerId of USERS)
+    for (const makerId of maker?.values ?? [null])
+      for (const [state, room] of RESOURCE_ROOMS)
+        steps.push((c) =>
+          put(c, `${kind} ${id} owner ${ownerId} maker ${makerId} ${state}`, {
+            params: { [param]: id },
+            world: {
+              ...(ownerId === null ? {} : { [owner]: { [id]: ownerId } }),
+              ...(maker && makerId !== null
+                ? { [maker.key]: { [id]: makerId } }
+                : {}),
+              ...(room === null
+                ? {}
+                : { ...room, resourceRoom: { [`${kind}:${id}`]: "rR" } }),
+            },
+          }),
+        );
+  return steps;
+}
+
+const APP = resource("app", "name", "app1", "appOwner", null);
+const WEBHOOK = resource("webhook", "id", "h1", "webhookOwner", {
+  key: "webhookMaker",
+  values: [null, "a1", "a3"],
+});
+// a9 is the apps' owner agent.
+const CRONJOB = resource("cronjob", "id", "c1", "jobCreator", {
+  key: "jobMaker",
+  values: [null, "a1", "a9", "a3"],
+});
+
+const USERNAME: Group = [
+  (c) => put(c, "no username"),
+  ...["", "owner", "member", "ghost"].map(
+    (username): Step =>
+      (c) =>
+        put(c, `username "${username}"`, { params: { username } }),
+  ),
+];
+
+// :username and the live rooms that member reaches.
+const MEMBER_ROOMS: Group = [
+  (c) => put(c, "no username"),
+  (c) => put(c, "username ghost", { params: { username: "ghost" } }),
+  ...["owner", "member"].flatMap((username) =>
+    (
+      [
+        ["no rooms", [], []],
+        ["a reached room", ["rM"], ["rM"]],
+        ["an unreached room", ["rM"], []],
+        ["an unreached and a reached room", ["rM", "rN"], ["rN"]],
+      ] as const
+    ).map(
+      ([state, rooms, reach]): Step =>
+        (c) =>
+          put(c, `username ${username} with ${state}`, {
+            params: { username },
+            world: {
+              reach: [...reach],
+              memberRooms: { [USERNAMES[username]!]: [...rooms] },
+            },
+          }),
+    ),
+  ),
+];
+
+const PARAM_ROOM: Group = [
+  (c) => put(c, "no roomId"),
+  (c) => put(c, "blank roomId", { params: { roomId: "" } }),
+  (c) =>
+    put(c, "a reached roomId", {
+      params: { roomId: "rP" },
+      world: { reach: ["rP"] },
+    }),
+  (c) => put(c, "an unreached roomId", { params: { roomId: "rP" } }),
+];
+
+// Bodies that are no object: each reads as no field.
+const NOT_OBJECTS: readonly [string, unknown][] = [
+  ["no body", undefined],
+  ["a null body", null],
+  ["an array body", []],
+  ["a string body", "x"],
+  ["an empty body", {}],
+];
+
+function bodyField(
+  field: string,
+  values: readonly [string, unknown, Partial<World>?][],
+): Group {
+  return [
+    ...NOT_OBJECTS.map(
+      ([label, value]): Step =>
+        (c) =>
+          put(c, label, { body: { value } }),
+    ),
+    ...values.map(
+      ([label, value, world]): Step =>
+        (c) =>
+          put(c, `body ${field} ${label}`, {
+            body: { value: { [field]: value } },
+            world: world ?? {},
+          }),
+    ),
+  ];
+}
+
+function bodyRoom(field: string): Group {
+  return bodyField(field, [
+    ['""', ""],
+    ["a number", 5],
+    ["a reached room", "rB", { reach: ["rB"] }],
+    ["an unreached room", "rB"],
+  ]);
+}
+
+const SENDER = bodyField("senderAgentId", [
+  ["a1", "a1"],
+  ["a2", "a2"],
+  ['""', ""],
+  ["a number", 5],
+  ["null", null],
+]);
+
+const ROLE: Group = [
+  ...bodyField("role", [
+    ["member", "member"],
+    ["owner", "owner"],
+    ['""', ""],
+    ["a number", 5],
+    ["a list", ["member"]],
+  ]),
+  (c) => put(c, 'the string body "member"', { body: { value: "member" } }),
+];
+
+// The lookups and body fields each guard that reads more than the caller, a
+// user lookup or a param depends on (guards.ts), as groups of choices; the
+// grid takes their product. Written from the TS guards, not from GUARD_FACTS.
+const DOMAINS: Readonly<Record<string, readonly Group[]>> = {
+  agentAbort: [AGENT],
+  "agentParam(id)": [AGENT],
+  "and(agentDirectoryReader,requiresRoomAccess(paramAgentId:id))": [AGENT],
+  "and(agentParam(id),agentKill)": [
+    AGENT,
+    onId("spawner", [null, "a1", "a3"], "spawner"),
+  ],
+  "and(agentParam(id),requiresRoomAccess(bodyRoomId:targetRoomId))": [
+    AGENT,
+    bodyRoom("targetRoomId"),
+  ],
+  "and(authenticated,agentFilesRead)": [AGENT, KILLED, CRON_VISIBLE],
+  "and(authenticated,agentFilesUpload)": [AGENT],
+  "and(notApp,agentParam(id))": [AGENT],
+  "and(notApp,conversationReset)": [AGENT],
+  "and(notApp,cronjobOwnerOrOfficeOwner(id))": [CRONJOB],
+  "and(or(userScope,webhookMakerAgent(id)),webhookOwnerOrOfficeOwner(id))": [
+    WEBHOOK,
+  ],
+  "and(userScope,or(officeOwner,agentManagerMatch(id)))": [
+    ID,
+    onId("manager", USERS, "manager"),
+  ],
+  "and(userScope,webhookOwnerOrOfficeOwner(id))": [WEBHOOK],
+  "appOwnerOrOfficeOwner(name)": [APP],
+  conversationReset: [AGENT],
+  "cronjobOwnerOrOfficeOwner(id)": [CRONJOB],
+  liveAgentReadAccess: [AGENT],
+  logSearchAccess: [AGENT, KILLED],
+  "memberSessionsReader(username)": [USERNAME],
+  "memberSharesRoom(username)": [MEMBER_ROOMS],
+  messageSend: [AGENT, RUN_JOB, SENDER],
+  "or(officeOwner,ownerProxyMemberCreate)": [ROLE],
+  queueCancelAccess: [AGENT],
+  "requiresRoomAccess(bodyRoomId:roomId)": [bodyRoom("roomId")],
+  "requiresRoomAccess(paramRoomId:roomId)": [PARAM_ROOM],
+  scheduledMessagesOwner: [AGENT],
+  "webhookOwnerOrOfficeOwner(id)": [WEBHOOK],
+};
+
+function product(groups: readonly Group[]): Case[] {
+  let cases: Case[] = [
+    { label: "", params: {}, body: undefined, world: EMPTY },
+  ];
+  for (const group of groups)
+    cases = cases.flatMap((c) =>
+      group.map((step) => step(c)).filter((n): n is Case => n !== null),
+    );
+  return cases;
+}
+
+// The other guards read at most :username, :id and :runId.
 const PARAMS: readonly Params[] = [
   {},
   { username: "owner" },
@@ -243,6 +726,19 @@ const PARAMS: readonly Params[] = [
   { id: "c2", runId: "r1" },
   { id: "", runId: "" },
 ];
+
+function casesOf(id: string): Case[] {
+  const groups = DOMAINS[id];
+  if (groups) return product(groups);
+  return PARAMS.map((p) => ({
+    label: JSON.stringify(p),
+    params: p as Record<string, string>,
+    body: undefined,
+    world: EMPTY,
+  }));
+}
+
+// ------------------------------------------------------------ the routes
 
 const GUARDED: { opId: string; auth: GuardedAuth; id: string }[] =
   ALL_ROUTES.flatMap((route) =>
@@ -293,153 +789,216 @@ class Diffs {
   }
 }
 
-// ------------------------------------------------------------ the lists
+// Runs fn, adds the lookups it made to `into`, and returns its answer and
+// how often it made each lookup.
+function recorded<T>(
+  into: Set<string>,
+  fn: () => T,
+): { value: T; counts: Map<string, number> } {
+  const counts = new Map<string, number>();
+  recording = counts;
+  try {
+    return { value: fn(), counts };
+  } finally {
+    recording = null;
+    for (const name of counts.keys()) into.add(name);
+  }
+}
+
+// ------------------------------------------------------------ the table
 
 describe("guard ids", () => {
-  test("every guarded route's guard has an id, in exactly one of KIND_A_GUARDS and KIND_B_GUARDS, and no entry is unused", () => {
+  test("every guarded route's guard has a GUARD_FACTS row, no row is unused, and every guard with a domain here is a route's", () => {
     const missing = GUARDED.filter((r) => r.id === "").map((r) => r.opId);
     expect(missing).toEqual([]);
-    const both = KIND_A_GUARDS.filter((id) => KIND_B_GUARDS.includes(id));
-    expect(both).toEqual([]);
-    const listed = new Set([...KIND_A_GUARDS, ...KIND_B_GUARDS]);
-    expect(listed.size).toBe(KIND_A_GUARDS.length + KIND_B_GUARDS.length);
-    const unlisted = GUARDED.filter((r) => !listed.has(r.id)).map(
-      (r) => `${r.opId} ${r.id}`,
-    );
+    const unlisted = GUARDED.filter(
+      (r) => !Object.hasOwn(GUARD_FACTS, r.id),
+    ).map((r) => `${r.opId} ${r.id}`);
     expect(unlisted).toEqual([]);
     const used = new Set(GUARDED.map((r) => r.id));
-    expect([...listed].filter((id) => !used.has(id))).toEqual([]);
+    expect(Object.keys(GUARD_FACTS).filter((id) => !used.has(id))).toEqual([]);
+    expect(Object.keys(DOMAINS).filter((id) => !used.has(id))).toEqual([]);
   });
 });
 
-// ------------------------------------------------------------ the grids
+// ------------------------------------------------------------ the grid
 
-describe("route.guard: Cedar gives the TS answer on every kind A route", () => {
+describe("route.guard: Cedar gives the TS answer on every route", () => {
   const ids = identities();
-  test.each(KIND_A_GUARDS.map((id) => [id]))("%s", (id) => {
-    const routes = routesOf(id);
-    expect(routes.length).toBeGreaterThan(0);
-    const diffs = new Diffs();
-    let allowed = 0;
-    let denied = 0;
-    routes.forEach((route, index) => {
-      // The params grid on the guard's first route; stage 1 reads no
-      // param, so the other routes of the guard take {} and the self
-      // params.
-      const params = index === 0 ? PARAMS : PARAMS.slice(0, 3);
-      for (const [who, identity] of ids)
-        for (const p of params) {
-          const ts = runAuthorize(
-            route.auth,
-            identity,
-            p as Record<string, string>,
-            undefined,
-            DEPS,
-          );
-          if (ts.ok) allowed += 1;
-          else denied += 1;
-          const got = decide(
-            guardRequest("route.guard", route.auth, identity, p, DEPS),
-          );
-          diffs.check(
-            `${route.opId} ${who} ${JSON.stringify(p)}`,
-            got,
-            ts.ok,
-            `guard:${id}`,
-          );
+  test.each(Object.keys(GUARD_FACTS).map((id) => [id]))(
+    "%s",
+    (id) => {
+      const routes = routesOf(id);
+      expect(routes.length).toBeGreaterThan(0);
+      const cases = casesOf(id);
+      const diffs = new Diffs();
+      const tsLookups = new Set<string>();
+      const loaderLookups = new Set<string>();
+      const repeated: string[] = [];
+      let allowed = 0;
+      let denied = 0;
+      routes.forEach((route, index) => {
+        // Every case on the guard's first route; stage 1 reads no fact, so
+        // the other routes of the guard take a seventh of them.
+        const some = index === 0 ? cases : cases.filter((_c, i) => i % 7 === 0);
+        for (const c of some) {
+          const deps = depsOf(c.world, new Set([OWNER]));
+          for (const [who, identity] of ids) {
+            const ts =
+              passesRouteStageOne(route.auth, identity) &&
+              recorded(tsLookups, () =>
+                route.auth.resourceGuard({
+                  identity,
+                  params: c.params,
+                  body: c.body,
+                  deps,
+                }),
+              ).value.ok;
+            if (ts) allowed += 1;
+            else denied += 1;
+            const { value: req, counts } = recorded(loaderLookups, () =>
+              guardRequest(route.auth, identity, c.params, c.body, deps),
+            );
+            for (const name of FILE_LOOKUPS)
+              if ((counts.get(name) ?? 0) > 1)
+                repeated.push(`${name} ${route.opId} ${who}${c.label}`);
+            diffs.check(
+              `${route.opId} ${who}${c.label}`,
+              decide(req),
+              ts,
+              `guard:${id}`,
+            );
+          }
         }
-    });
-    // Enabling condition: the grid reaches both answers of the guard.
-    expect(allowed).toBeGreaterThan(0);
-    expect(denied).toBeGreaterThan(0);
-    diffs.done(ids.length * PARAMS.length);
-  });
+      });
+      // Enabling condition: the grid reaches both answers of the guard.
+      expect(allowed).toBeGreaterThan(0);
+      expect(denied).toBeGreaterThan(0);
+      diffs.done(ids.length * cases.length);
+      // C1: the loader makes no lookup the TS guard never makes.
+      const extra = [...loaderLookups].filter(
+        (name) => !BASE_LOOKUPS.includes(name) && !tsLookups.has(name),
+      );
+      expect(extra).toEqual([]);
+      // C1: a lookup that reads a file is made at most once per request.
+      expect(repeated.slice(0, 5)).toEqual([]);
+    },
+    60_000,
+  );
 
   test("a guard that needs a user id never matches a caller with none through two empty ids", () => {
-    // Callers with no user id and an unknown or absent username: both ids
-    // are empty. The caller is given the route's capabilities, so the guard
-    // rule alone answers.
-    const callers = [agent(null, true, false), cronRun(null), app(null)];
+    // Callers with no user id, given the route's capabilities so the guard
+    // rule alone answers, in an office where every room is reached and
+    // every owner, maker and manager lookup finds nobody: both ids are
+    // empty.
+    const world: World = {
+      ...EMPTY,
+      rooms: ["rA"],
+      reach: ["rA"],
+      agentRoom: { a3: "rA" },
+      killedRoom: { a2: "rA" },
+      resourceRoom: {
+        "app:app1": "rA",
+        "webhook:h1": "rA",
+        "cronjob:c1": "rA",
+      },
+    };
+    const deps = depsOf(world, new Set([OWNER]));
+    const ghost = { username: "ghost" };
+    const cases: [string, Identity[], Record<string, string>[]][] = [
+      [
+        "integrationSelfOrOwner",
+        [agent(null, true, false), cronRun(null), app(null)],
+        [ghost, {}],
+      ],
+      [
+        "selfUserOrApi",
+        [agent(null, true, false), cronRun(null), app(null)],
+        [ghost, {}],
+      ],
+      [
+        "selfOrEnvOwner",
+        [agent(null, true, false), cronRun(null), app(null)],
+        [ghost, {}],
+      ],
+      [
+        "selfOrOwner",
+        [agent(null, true, false), cronRun(null), app(null)],
+        [ghost, {}],
+      ],
+      [
+        "or(selfOrOwner,proxyMemberPrompt)",
+        [agent(null, true, false), cronRun(null), app(null)],
+        [ghost, {}],
+      ],
+      [
+        "or(selfOrOwner,proxyMemberRename)",
+        [agent(null, true, false), cronRun(null), app(null)],
+        [ghost, {}],
+      ],
+      [
+        "memberSessionsReader(username)",
+        [agent(null, true, false)],
+        [ghost, {}],
+      ],
+      ["memberSharesRoom(username)", [agent(null, true, false)], [ghost, {}]],
+      [
+        "appOwnerOrOfficeOwner(name)",
+        [agent(null, true, false), agent(null, false, false)],
+        [{ name: "app1" }],
+      ],
+      [
+        "webhookOwnerOrOfficeOwner(id)",
+        [agent(null, true, false), agent(null, false, false)],
+        [{ id: "h1" }],
+      ],
+      [
+        "and(or(userScope,webhookMakerAgent(id)),webhookOwnerOrOfficeOwner(id))",
+        [agent(null, true, false)],
+        [{ id: "h1" }],
+      ],
+      [
+        "cronjobOwnerOrOfficeOwner(id)",
+        [agent(null, true, false), agent(null, false, false)],
+        [{ id: "c1" }],
+      ],
+      [
+        "and(notApp,cronjobOwnerOrOfficeOwner(id))",
+        [agent(null, true, false), agent(null, false, false)],
+        [{ id: "c1" }],
+      ],
+      [
+        "logSearchAccess",
+        [agent(null, true, false), agent(null, false, false)],
+        [{ id: "a2" }],
+      ],
+      ["messageSend", [cronRun(null)], [{ id: "a3" }]],
+    ];
     const diffs = new Diffs();
-    for (const id of [
-      "integrationSelfOrOwner",
-      "selfUserOrApi",
-      "selfOrEnvOwner",
-      "selfOrOwner",
-      "or(selfOrOwner,proxyMemberPrompt)",
-      "or(selfOrOwner,proxyMemberRename)",
-    ])
+    for (const [id, callers, paramsList] of cases)
       for (const route of routesOf(id))
         for (const caller of callers)
-          for (const p of [{ username: "ghost" }, {}] as Record<
-            string,
-            string
-          >[]) {
+          for (const p of paramsList) {
+            const boosted = withRouteCaps(caller, route.auth);
             // Enabling condition: the TS guard refuses this caller.
-            expect(
-              route.auth.resourceGuard({
-                identity: caller,
-                params: p,
-                deps: DEPS,
-              }),
-            ).toEqual(FORBIDDEN);
-            const req = guardRequest(
-              "route.guard",
-              route.auth,
-              caller,
-              p,
-              DEPS,
-            );
-            const facts = req.principal as { caps: string[]; userId: string };
-            expect(facts.userId).toBe("");
-            const required = (req.resource as { required: string[] }).required;
+            expect([
+              id,
+              route.auth.resourceGuard({ identity: boosted, params: p, deps }),
+            ]).toEqual([id, FORBIDDEN]);
+            const req = guardRequest(route.auth, boosted, p, undefined, deps);
+            expect((req.principal as { userId: string }).userId).toBe("");
             diffs.check(
-              `${route.opId} ${facts.userId} ${JSON.stringify(p)}`,
-              decide({
-                ...req,
-                principal: {
-                  ...req.principal,
-                  caps: [...facts.caps, ...required],
-                },
-              } as PolicyRequest),
+              `${route.opId} ${caller.scope} ${JSON.stringify(p)}`,
+              decide(req),
               false,
             );
           }
-    diffs.done(36);
-  });
-});
-
-describe("route.capability: Cedar gives stage 1 on every guarded route", () => {
-  test("every (stage 1, identity) of the table", () => {
-    const ids = identities();
-    const seen = new Set<string>();
-    const diffs = new Diffs();
-    let passed = 0;
-    let refused = 0;
-    for (const route of GUARDED) {
-      if (seen.has(stage1Key(route.auth))) continue;
-      seen.add(stage1Key(route.auth));
-      for (const [who, identity] of ids) {
-        const want = passesRouteStageOne(route.auth, identity);
-        if (want) passed += 1;
-        else refused += 1;
-        diffs.check(
-          `${route.opId} ${who}`,
-          decide(
-            guardRequest("route.capability", route.auth, identity, {}, DEPS),
-          ),
-          want,
-        );
-      }
-    }
-    expect(passed).toBeGreaterThan(0);
-    expect(refused).toBeGreaterThan(0);
-    diffs.done(ids.length * 2);
+    diffs.done(60);
   });
 
-  test("route.guard holds stage 1 too: the same request without the route's capability is refused", () => {
+  test("route.guard holds stage 1: the same request without the route's capability is refused", () => {
     const auth = routeWith("officeOwner", "capability");
-    const req = guardRequest("route.guard", auth, user("owner"), {}, DEPS);
+    const req = guardRequest(auth, user("owner"), {}, undefined, DEPS);
     // Enabling condition: the owner passes the whole route.
     expect(decide(req).allow).toBe(true);
     const caps = (req.principal as { caps: string[] }).caps;
@@ -458,13 +1017,17 @@ describe("route.capability: Cedar gives stage 1 on every guarded route", () => {
 
 // ------------------------------------------------------------ facts-invalid
 
-describe("facts-invalid: guard facts no identity has", () => {
+describe("facts-invalid: guard facts no identity or office has", () => {
   const route = routesOf("officeOwner")[0]!;
-  // A valid request the shipped rules allow, then one fact made wrong.
+  // A valid request, then one fact made wrong.
   const base = (identity: Identity): PolicyRequest =>
-    guardRequest("route.guard", route.auth, identity, {}, DEPS);
+    guardRequest(route.auth, identity, {}, undefined, DEPS);
   type Facts = Record<string, unknown>;
-  const cases: [string, () => Identity, (p: Facts, r: Facts) => void][] = [
+  const cases: [
+    string,
+    () => Identity,
+    (p: Facts, r: Facts, ctx: Facts) => void,
+  ][] = [
     [
       "a scope no identity has",
       () => user("owner"),
@@ -522,18 +1085,65 @@ describe("facts-invalid: guard facts no identity has", () => {
       () => user("owner"),
       (_p, r) => (r.stage1 = "public"),
     ],
+    [
+      "a reach agent for a caller that acts for none",
+      () => user("owner"),
+      (p) => (p.reachAgentId = "a1"),
+    ],
+    [
+      "an app acting for an agent with no reach agent",
+      () => app(MEMBER, false),
+      (p) => (p.reachAgentId = ""),
+    ],
+    [
+      "an agent whose reach agent is another agent",
+      () => agent(OWNER, false, false),
+      (p) => (p.reachAgentId = "a2"),
+    ],
+    [
+      "a live agent with a killed agent's last room",
+      () => user("owner"),
+      (_p, _r, ctx) => ((ctx.agentLive = true), (ctx.killedRoomKnown = true)),
+    ],
+    [
+      "a live agent with a killed agent's manager",
+      () => user("owner"),
+      (_p, _r, ctx) => (
+        (ctx.agentLive = true),
+        (ctx.killedManagerUserId = MEMBER)
+      ),
+    ],
+    [
+      "a killed agent's last room that exists but is not known",
+      () => user("owner"),
+      (_p, _r, ctx) => (ctx.killedRoomExists = true),
+    ],
+    [
+      "a body sender value with no body sender",
+      () => user("owner"),
+      (_p, _r, ctx) => (ctx.bodySenderAgentId = "a1"),
+    ],
   ];
   test.each(cases)(
     "%s: a deny with policy_facts_invalid, recorded as its own kind",
     (_name, make, spoil) => {
       const req = base(make());
+      // Enabling condition: the request before the spoil is valid.
+      const before = decide(req);
+      expect(before.allow || before.code !== POLICY_FACTS_INVALID).toBe(true);
       const principal = { ...(req.principal as unknown as Facts) };
       const resource = { ...(req.resource as unknown as Facts) };
-      spoil(principal, resource);
+      const context = { ...(req.context as unknown as Facts) };
+      spoil(principal, resource, context);
       const spy = spyOn(console, "error").mockImplementation(() => {});
       let d: Decision;
       try {
-        d = decide({ ...req, principal, resource } as unknown as PolicyRequest);
+        d = decide({
+          ...req,
+          principal,
+          resource,
+          context,
+        } as unknown as PolicyRequest);
       } finally {
         spy.mockRestore();
       }
@@ -550,11 +1160,14 @@ describe("facts-invalid: guard facts no identity has", () => {
 // A fresh user id per case, so no answer the shadow kept from another case
 // applies.
 let fresh = 0;
-function freshOwner(): { identity: Identity; deps: GuardDeps } {
+function freshOwner(world: World = EMPTY): {
+  identity: Identity;
+  deps: GuardDeps;
+} {
   const userId = `u-owner-${++fresh}-${Date.now()}`;
   return {
     identity: identityFromSession({ userId, role: "owner" }),
-    deps: depsWith(new Set([userId])),
+    deps: depsOf(world, new Set([userId])),
   };
 }
 function routeWith(id: string, kind?: "capability"): GuardedAuth {
@@ -586,24 +1199,35 @@ function errorCalls(fn: () => void): number {
   return calls;
 }
 
+// a2 lives in a room the caller reaches.
+const A2_REACHED: World = {
+  ...EMPTY,
+  rooms: ["rA"],
+  reach: ["rA"],
+  agentRoom: { a2: "rA" },
+};
+
 describe("the shadow in runAuthorize", () => {
-  test("a kind A route runs route.guard on its guard, a kind B route route.capability, a public route nothing", () => {
-    const { identity, deps } = freshOwner();
-    const kindA = decisions(() =>
+  test("every guarded route runs route.guard on its guard with the guard's facts loaded; a public route runs nothing", () => {
+    const { identity, deps } = freshOwner(A2_REACHED);
+    const officeOwner = decisions(() =>
       runAuthorize(routeWith("officeOwner"), identity, {}, undefined, deps),
     );
-    expect(kindA.map((r) => r.action)).toEqual(["route.guard"]);
-    expect((kindA[0]!.resource as { guard: string }).guard).toBe("officeOwner");
-    const kindB = decisions(() =>
-      runAuthorize(
-        routeWith("messageSend"),
-        identity,
-        { id: "a1" },
-        undefined,
-        deps,
-      ),
+    expect(officeOwner.map((r) => r.action)).toEqual(["route.guard"]);
+    expect((officeOwner[0]!.resource as { guard: string }).guard).toBe(
+      "officeOwner",
     );
-    expect(kindB.map((r) => r.action)).toEqual(["route.capability"]);
+    const auth = routeWith("messageSend");
+    // Enabling condition: TS allows the owner to message a2.
+    expect(runAuthorize(auth, identity, { id: "a2" }, undefined, deps)).toEqual(
+      ALLOW,
+    );
+    const send = decisions(() =>
+      runAuthorize(auth, identity, { id: "a2" }, undefined, deps),
+    );
+    expect(send.map((r) => r.action)).toEqual(["route.guard"]);
+    expect(send[0]!.resource).toMatchObject({ guard: "messageSend" });
+    expect(send[0]!.context).toMatchObject({ agentRoomAccess: true });
     const pub = ALL_ROUTES.find((r) => r.auth.kind === "public")!;
     expect(
       decisions(() => runAuthorize(pub.auth, identity, {}, undefined, deps)),
@@ -611,44 +1235,54 @@ describe("the shadow in runAuthorize", () => {
     expect(takePolicyEvents()).toEqual([]);
   });
 
-  test("a TS answer Cedar does not give is recorded as a mismatch naming the guard; the same answer records nothing", () => {
-    const { identity, deps } = freshOwner();
-    const auth = routeWith("officeOwner");
-    // Enabling condition: TS and Cedar allow this owner.
-    expect(runAuthorize(auth, identity, {}, undefined, deps)).toEqual(ALLOW);
-    expect(takePolicyEvents()).toEqual([]);
-    errorCalls(() => shadowRouteAuthorize(auth, identity, {}, deps, FORBIDDEN));
-    const events = takePolicyEvents();
-    expect(events.map((e) => [String(e.kind), e.action])).toEqual([
-      ["mismatch", "route.guard"],
-    ]);
-    expect(events[0]!.detail).toContain("officeOwner");
-  });
-
-  test("on a kind B route the shadow compares Cedar with TS stage 1: a guard deny after stage 1 is no mismatch, a Cedar stage 1 that differs is", () => {
-    const { identity, deps } = freshOwner();
+  test("the shadow reads the body: an agent's sender field reaches route.guard", () => {
+    const deps = depsOf(A2_REACHED, new Set([OWNER]));
     const auth = routeWith("messageSend");
-    // Enabling condition: the owner passes stage 1 and the guard refuses
-    // (no agent a1 in the fake office).
-    expect(passesRouteStageOne(auth, identity)).toBe(true);
-    expect(runAuthorize(auth, identity, { id: "a1" }, undefined, deps)).toEqual(
+    const caller = agent(MEMBER, false, false);
+    const body = { senderAgentId: "a2" };
+    // Enabling condition: TS refuses a sender field that is not the caller,
+    // after stage 1.
+    expect(passesRouteStageOne(auth, caller)).toBe(true);
+    expect(runAuthorize(auth, caller, { id: "a2" }, body, deps)).toEqual(
       FORBIDDEN,
     );
-    expect(takePolicyEvents()).toEqual([]);
-    // A rule set whose stage 1 refuses everyone: TS still refuses by its
-    // guard, and the shadow reports Cedar's stage 1.
-    planted = true;
-    setCedarPoliciesForTest(
-      `${shippedPolicyText()}\n@id("planted-no-stage-1")\nforbid (principal, action == Action::"route.capability", resource);\n`,
+    const seen = decisions(() =>
+      runAuthorize(auth, caller, { id: "a2" }, body, deps),
     );
-    let outcome: AuthzOutcome | undefined;
-    errorCalls(() => {
-      outcome = runAuthorize(auth, identity, { id: "a1" }, undefined, deps);
-    });
-    expect(outcome).toEqual(FORBIDDEN);
-    expect(takePolicyEvents().map((e) => [String(e.kind), e.action])).toEqual([
-      ["mismatch", "route.capability"],
+    expect(seen.map((r) => r.context)).toMatchObject([
+      { bodySenderSet: true, bodySenderAgentId: "a2" },
     ]);
+    expect(takePolicyEvents()).toEqual([]);
+  });
+
+  test("a TS answer Cedar does not give is recorded as a mismatch naming the guard; the same answer records nothing", () => {
+    const { identity, deps } = freshOwner(A2_REACHED);
+    for (const [id, params] of [
+      ["officeOwner", {}],
+      ["messageSend", { id: "a2" }],
+    ] as const) {
+      const auth = routeWith(id);
+      // Enabling condition: TS and Cedar allow this owner.
+      expect(runAuthorize(auth, identity, params, undefined, deps)).toEqual(
+        ALLOW,
+      );
+      expect(takePolicyEvents()).toEqual([]);
+      errorCalls(() =>
+        shadowRouteAuthorize(
+          auth,
+          identity,
+          params,
+          undefined,
+          deps,
+          FORBIDDEN,
+        ),
+      );
+      const events = takePolicyEvents();
+      expect(events.map((e) => [String(e.kind), e.action])).toEqual([
+        ["mismatch", "route.guard"],
+      ]);
+      expect(events[0]!.detail).toContain(id);
+    }
   });
 
   test("a mismatch is recorded each time and logged once", () => {
@@ -659,8 +1293,8 @@ describe("the shadow in runAuthorize", () => {
     expect(runAuthorize(auth, identity, {}, undefined, deps)).toEqual(ALLOW);
     expect(takePolicyEvents()).toEqual([]);
     const lines = errorCalls(() => {
-      shadowRouteAuthorize(auth, identity, {}, deps, FORBIDDEN);
-      shadowRouteAuthorize(auth, identity, {}, deps, FORBIDDEN);
+      shadowRouteAuthorize(auth, identity, {}, undefined, deps, FORBIDDEN);
+      shadowRouteAuthorize(auth, identity, {}, undefined, deps, FORBIDDEN);
     });
     expect(lines).toBe(1);
     expect(takePolicyEvents().map((e) => String(e.kind))).toEqual([
@@ -670,20 +1304,30 @@ describe("the shadow in runAuthorize", () => {
   });
 
   test("TS decides: a rule set that denies every route keeps the TS allow, and records the mismatch", () => {
-    const { identity, deps } = freshOwner();
-    const auth = routeWith("officeOwner");
+    const { identity, deps } = freshOwner(A2_REACHED);
     planted = true;
     setCedarPoliciesForTest(
       `${shippedPolicyText()}\n@id("planted-deny-all")\nforbid (principal, action, resource);\n`,
     );
-    let outcome: AuthzOutcome | undefined;
-    errorCalls(() => {
-      outcome = runAuthorize(auth, identity, {}, undefined, deps);
-    });
-    expect(outcome).toEqual(ALLOW);
-    expect(takePolicyEvents().map((e) => [String(e.kind), e.action])).toEqual([
-      ["mismatch", "route.guard"],
-    ]);
+    for (const [id, params] of [
+      ["officeOwner", {}],
+      ["messageSend", { id: "a2" }],
+    ] as const) {
+      let outcome: AuthzOutcome | undefined;
+      errorCalls(() => {
+        outcome = runAuthorize(
+          routeWith(id),
+          identity,
+          params,
+          undefined,
+          deps,
+        );
+      });
+      expect(outcome).toEqual(ALLOW);
+      expect(takePolicyEvents().map((e) => [String(e.kind), e.action])).toEqual(
+        [["mismatch", "route.guard"]],
+      );
+    }
   });
 
   test("TS decides: with no rule set loaded the request still gets the TS answer, and the engine error is recorded", () => {
@@ -698,5 +1342,36 @@ describe("the shadow in runAuthorize", () => {
     expect(outcome).toEqual(ALLOW);
     const kinds = takePolicyEvents().map((e) => String(e.kind));
     expect(kinds).toContain("engine-error");
+  });
+
+  test("TS decides: a lookup that throws in the loader keeps the TS answer, and is recorded as an engine error", () => {
+    const { identity, deps } = freshOwner();
+    const auth = routeWith("appOwnerOrOfficeOwner(name)");
+    const damaged: GuardDeps = {
+      ...deps,
+      appOwnerUserId: () => {
+        throw new Error("the app registry is damaged");
+      },
+    };
+    // Enabling condition: TS allows the owner by owner reach, before it
+    // looks up the app.
+    expect(passesRouteStageOne(auth, identity)).toBe(true);
+    expect(
+      auth.resourceGuard({ identity, params: { name: "app1" }, deps: damaged }),
+    ).toEqual(ALLOW);
+    let outcome: AuthzOutcome | undefined;
+    errorCalls(() => {
+      outcome = runAuthorize(
+        auth,
+        identity,
+        { name: "app1" },
+        undefined,
+        damaged,
+      );
+    });
+    expect(outcome).toEqual(ALLOW);
+    expect(takePolicyEvents().map((e) => [String(e.kind), e.action])).toEqual([
+      ["engine-error", "route.guard"],
+    ]);
   });
 });

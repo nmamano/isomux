@@ -208,7 +208,9 @@ export type RoomRef =
 // Resolve a RoomRef to a concrete roomId, or null when it cannot be resolved
 // (missing/blank param, wrong body shape, or an agentId with no live room).
 // EVERY null path is a non-leak deny at the call site - never a distinct error.
-function resolveRoomId(
+// The Cedar shadow's loader resolves its room answers with it too
+// (server/policy/route-guard.ts).
+export function resolveRoomId(
   ref: RoomRef,
   params: GuardContext["params"],
   body: unknown,

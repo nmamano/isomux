@@ -1,7 +1,7 @@
 // The route guards (row 2): server/identity/dispatch.ts stage 1 and the
 // resource guards of server/identity/guards.ts, by guard id. In shadow
 // (server/policy/route-guard.ts): the TS guards decide. One permit per guard
-// id in KIND_A_GUARDS; a composition is written out in its own permit.
+// id of GUARD_FACTS; a composition is written out in its own permit.
 // Shared clauses, as written in each permit:
 //   owner identity   scope "user" and role "owner" (isOfficeOwnerIdentity)
 //   owner reach      an owner identity, or no room limit and an agent, an app
@@ -11,27 +11,15 @@
 
 // Stage 1: a capability route needs one of its capabilities.
 @id("guard-stage-1")
-forbid (
-  principal,
-  action in [Action::"route.capability", Action::"route.guard"],
-  resource
-)
+forbid (principal, action == Action::"route.guard", resource)
 when {
   resource.stage1 == "capability" &&
   !principal.caps.containsAny(resource.required)
 };
 
-// route.capability is stage 1 alone.
-@id("capability-all")
-permit (principal, action == Action::"route.capability", resource);
-
 // Facts no identity can have (server/identity/index.ts and member-pack.ts).
 @id("guard-facts-invalid")
-forbid (
-  principal,
-  action in [Action::"route.capability", Action::"route.guard"],
-  resource
-)
+forbid (principal, action == Action::"route.guard", resource)
 when {
   !["user", "api", "agent", "cron-run", "app"].contains(principal.scope) ||
   !["owner", "member"].contains(principal.role) ||
@@ -45,7 +33,14 @@ when {
   (principal.runId != "" && principal.scope != "cron-run") ||
   (principal.apiTokenId != "" && principal.scope != "api") ||
   (principal.appName != "" && principal.scope != "app") ||
-  !["capability", "authenticated"].contains(resource.stage1)
+  !["capability", "authenticated"].contains(resource.stage1) ||
+  ((principal.reachAgentId != "") != principal.actsForAgent) ||
+  (principal.scope == "agent" && principal.reachAgentId != principal.agentId) ||
+  // A live agent has no killed record (office-persistence.ts).
+  (context.agentLive &&
+   (context.killedRoomKnown || context.killedManagerUserId != "")) ||
+  (context.killedRoomExists && !context.killedRoomKnown) ||
+  (context.bodySenderAgentId != "" && !context.bodySenderSet)
 };
 
 @id("guard:operationalAuthenticated")
@@ -335,4 +330,406 @@ when {
     context.paramUserId != "" &&
     (context.paramUserId == principal.userId ||
      (!principal.roomLimited && context.ownerUser))))
+};
+
+// The kind B guards (slice 5): they read a room answer, a resource's owner
+// or maker, a killed agent or the body (context facts, route-guard.ts
+// GUARD_FACTS). A room answer (context.*RoomAccess, sharesMemberRoom,
+// cronRunVisible) is hasRoomAccess or cronRunVisibleTo as the TS gives it:
+// rows 9 and 10, which move last. Every owner or maker equality also needs
+// the lookup non-empty, so two empty ids never match.
+//   room-limited own arm   !principal.roomLimited || the resource's room
+//                          answer (ownArmInTokenRooms)
+
+@id("guard:agentParam(id)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "agentParam(id)" &&
+  !(principal.scope == "app" && !principal.actsForAgent) &&
+  context.agentRoomAccess
+};
+
+@id("guard:and(notApp,agentParam(id))")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(notApp,agentParam(id))" &&
+  principal.scope != "app" &&
+  context.agentRoomAccess
+};
+
+@id("guard:and(agentDirectoryReader,requiresRoomAccess(paramAgentId:id))")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(agentDirectoryReader,requiresRoomAccess(paramAgentId:id))" &&
+  !(principal.scope == "app" && !principal.actsForAgent) &&
+  (principal.scope != "api" ||
+   principal.caps.contains("api:discover-agents")) &&
+  context.agentRoomAccess
+};
+
+@id("guard:and(agentParam(id),agentKill)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(agentParam(id),agentKill)" &&
+  !(principal.scope == "app" && !principal.actsForAgent) &&
+  context.agentRoomAccess &&
+  (principal.caps.contains("agent:manage") ||
+   (principal.scope == "agent" &&
+    principal.agentId != "" &&
+    context.agentSpawnerAgentId == principal.agentId))
+};
+
+@id("guard:and(agentParam(id),requiresRoomAccess(bodyRoomId:targetRoomId))")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(agentParam(id),requiresRoomAccess(bodyRoomId:targetRoomId))" &&
+  !(principal.scope == "app" && !principal.actsForAgent) &&
+  context.agentRoomAccess &&
+  context.bodyTargetRoomAccess
+};
+
+@id("guard:requiresRoomAccess(paramRoomId:roomId)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "requiresRoomAccess(paramRoomId:roomId)" &&
+  !(principal.scope == "app" && !principal.actsForAgent) &&
+  context.paramRoomAccess
+};
+
+@id("guard:requiresRoomAccess(bodyRoomId:roomId)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "requiresRoomAccess(bodyRoomId:roomId)" &&
+  !(principal.scope == "app" && !principal.actsForAgent) &&
+  context.bodyRoomAccess
+};
+
+@id("guard:and(authenticated,agentFilesUpload)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(authenticated,agentFilesUpload)" &&
+  principal.scope != "app" &&
+  principal.scope != "api" &&
+  context.agentRoomAccess
+};
+
+// A live agent's files follow its room; a killed agent's its last room, and
+// once that room is gone, an owner's reach; else a run stream's visibility.
+@id("guard:and(authenticated,agentFilesRead)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(authenticated,agentFilesRead)" &&
+  principal.scope != "app" &&
+  principal.scope != "api" &&
+  context.paramId != "" &&
+  ((context.agentLive && context.agentRoomAccess) ||
+   (!context.agentLive &&
+    context.killedRoomKnown &&
+    ((context.killedRoomExists && context.killedRoomAccess) ||
+     (!context.killedRoomExists &&
+      ((principal.scope == "user" && principal.role == "owner") ||
+       (!principal.roomLimited &&
+        (principal.actsForAgent || principal.scope == "api") &&
+        context.ownerUser))))) ||
+   (!context.agentLive &&
+    !context.killedRoomKnown &&
+    context.cronRunVisible))
+};
+
+@id("guard:messageSend")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "messageSend" &&
+  ((["user", "api"].contains(principal.scope) && context.agentRoomAccess) ||
+   (principal.scope == "agent" &&
+    principal.agentId != "" &&
+    (!context.bodySenderSet ||
+     context.bodySenderAgentId == principal.agentId)) ||
+   (principal.scope == "cron-run" &&
+    principal.cronjobId != "" &&
+    context.paramId != "" &&
+    context.runJobCreatorUserId != "" &&
+    context.runJobCreatorUserId == principal.userId &&
+    context.agentRoomAccess))
+};
+
+@id("guard:agentAbort")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "agentAbort" &&
+  ((["user", "api"].contains(principal.scope) && context.agentRoomAccess) ||
+   (principal.scope == "agent" && principal.agentId != ""))
+};
+
+@id("guard:scheduledMessagesOwner")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "scheduledMessagesOwner" &&
+  ((["user", "api"].contains(principal.scope) && context.agentRoomAccess) ||
+   (principal.scope == "agent" &&
+    principal.agentId != "" &&
+    principal.agentId == context.paramId))
+};
+
+@id("guard:conversationReset")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "conversationReset" &&
+  ((["user", "api"].contains(principal.scope) && context.agentRoomAccess) ||
+   (principal.scope == "agent" &&
+    ((principal.caps.contains("agent:converse") && context.agentRoomAccess) ||
+     (!principal.caps.contains("agent:converse") &&
+      principal.agentId != "" &&
+      principal.agentId == context.paramId))) ||
+   (principal.scope == "app" &&
+    principal.actsForAgent &&
+    principal.caps.contains("agent:converse") &&
+    context.agentRoomAccess))
+};
+
+@id("guard:and(notApp,conversationReset)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(notApp,conversationReset)" &&
+  principal.scope != "app" &&
+  ((["user", "api"].contains(principal.scope) && context.agentRoomAccess) ||
+   (principal.scope == "agent" &&
+    ((principal.caps.contains("agent:converse") && context.agentRoomAccess) ||
+     (!principal.caps.contains("agent:converse") &&
+      principal.agentId != "" &&
+      principal.agentId == context.paramId))) ||
+   (principal.scope == "app" &&
+    principal.actsForAgent &&
+    principal.caps.contains("agent:converse") &&
+    context.agentRoomAccess))
+};
+
+@id("guard:liveAgentReadAccess")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "liveAgentReadAccess" &&
+  ((["user", "api"].contains(principal.scope) && context.agentRoomAccess) ||
+   (principal.scope == "agent" &&
+    ((principal.agentId != "" && principal.agentId == context.paramId) ||
+     context.agentRoomAccess)) ||
+   (principal.scope == "app" &&
+    principal.actsForAgent &&
+    context.agentRoomAccess))
+};
+
+// The killed arm: an office owner, or the killed agent's own member (with its
+// last room, for a room-limited token).
+@id("guard:logSearchAccess")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "logSearchAccess" &&
+  ((["user", "api"].contains(principal.scope) &&
+    (context.agentRoomAccess || ((principal.scope == "user" && principal.role == "owner") ||
+     (context.paramId != "" &&
+      context.killedManagerUserId != "" &&
+      context.killedManagerUserId == principal.userId &&
+      (!principal.roomLimited || context.killedRoomAccess))))) ||
+   (principal.scope == "agent" &&
+    ((principal.agentId != "" && principal.agentId == context.paramId) ||
+     context.agentRoomAccess ||
+     ((principal.scope == "user" && principal.role == "owner") ||
+      (context.paramId != "" &&
+       context.killedManagerUserId != "" &&
+       context.killedManagerUserId == principal.userId &&
+       (!principal.roomLimited || context.killedRoomAccess))))) ||
+   (principal.scope == "app" &&
+    principal.actsForAgent &&
+    (context.agentRoomAccess || ((principal.scope == "user" && principal.role == "owner") ||
+     (context.paramId != "" &&
+      context.killedManagerUserId != "" &&
+      context.killedManagerUserId == principal.userId &&
+      (!principal.roomLimited || context.killedRoomAccess))))))
+};
+
+@id("guard:queueCancelAccess")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "queueCancelAccess" &&
+  (principal.scope == "agent" ||
+   (principal.scope != "cron-run" &&
+    principal.caps.contains("agent:converse") &&
+    !(principal.scope == "app" && !principal.actsForAgent) &&
+    context.agentRoomAccess))
+};
+
+@id("guard:and(userScope,or(officeOwner,agentManagerMatch(id)))")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(userScope,or(officeOwner,agentManagerMatch(id)))" &&
+  principal.scope == "user" &&
+  (principal.role == "owner" ||
+   (context.paramId != "" &&
+    context.agentManagerUserId != "" &&
+    context.agentManagerUserId == principal.userId))
+};
+
+// An ordinary agent (cron:own, no cron:manage) reaches only the jobs its
+// agent made while they are its manager's; a user or a privileged operator
+// reaches the jobs its user made, an owner's session every job.
+@id("guard:cronjobOwnerOrOfficeOwner(id)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "cronjobOwnerOrOfficeOwner(id)" &&
+  (((principal.actsForAgent &&
+     principal.caps.contains("cron:own") &&
+     !principal.caps.contains("cron:manage")) &&
+    context.paramId != "" &&
+    principal.reachAgentId != "" &&
+    context.cronjobMakerAgentId == principal.reachAgentId &&
+    context.cronjobCreatorUserId != "" &&
+    context.cronjobCreatorUserId == principal.userId) ||
+   (!(principal.actsForAgent &&
+      principal.caps.contains("cron:own") &&
+      !principal.caps.contains("cron:manage")) &&
+    (principal.scope == "user" ||
+     ((principal.actsForAgent || principal.scope == "api") &&
+      principal.caps.contains("cron:manage"))) &&
+    ((principal.scope == "user" && principal.role == "owner") ||
+     (context.paramId != "" &&
+      context.cronjobCreatorUserId != "" &&
+      context.cronjobCreatorUserId == principal.userId &&
+      (!principal.roomLimited || context.cronjobRoomAccess)))))
+};
+
+@id("guard:and(notApp,cronjobOwnerOrOfficeOwner(id))")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(notApp,cronjobOwnerOrOfficeOwner(id))" &&
+  principal.scope != "app" &&
+  (((principal.actsForAgent &&
+     principal.caps.contains("cron:own") &&
+     !principal.caps.contains("cron:manage")) &&
+    context.paramId != "" &&
+    principal.reachAgentId != "" &&
+    context.cronjobMakerAgentId == principal.reachAgentId &&
+    context.cronjobCreatorUserId != "" &&
+    context.cronjobCreatorUserId == principal.userId) ||
+   (!(principal.actsForAgent &&
+      principal.caps.contains("cron:own") &&
+      !principal.caps.contains("cron:manage")) &&
+    (principal.scope == "user" ||
+     ((principal.actsForAgent || principal.scope == "api") &&
+      principal.caps.contains("cron:manage"))) &&
+    ((principal.scope == "user" && principal.role == "owner") ||
+     (context.paramId != "" &&
+      context.cronjobCreatorUserId != "" &&
+      context.cronjobCreatorUserId == principal.userId &&
+      (!principal.roomLimited || context.cronjobRoomAccess)))))
+};
+
+@id("guard:webhookOwnerOrOfficeOwner(id)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "webhookOwnerOrOfficeOwner(id)" &&
+  (principal.scope == "user" ||
+   principal.scope == "api" ||
+   (principal.actsForAgent && principal.caps.contains("webhook:read"))) &&
+  context.paramId != "" &&
+  context.webhookOwnerUserId != "" &&
+  (((principal.scope == "user" && principal.role == "owner") ||
+    (!principal.roomLimited &&
+     (principal.actsForAgent || principal.scope == "api") &&
+     context.ownerUser)) ||
+   (context.webhookOwnerUserId == principal.userId &&
+    (!principal.roomLimited || context.webhookRoomAccess)))
+};
+
+// A user is never room-limited (guard-facts-invalid), so the own arm needs
+// no room answer.
+@id("guard:and(userScope,webhookOwnerOrOfficeOwner(id))")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(userScope,webhookOwnerOrOfficeOwner(id))" &&
+  principal.scope == "user" &&
+  context.paramId != "" &&
+  context.webhookOwnerUserId != "" &&
+  (principal.role == "owner" ||
+   context.webhookOwnerUserId == principal.userId)
+};
+
+@id("guard:and(or(userScope,webhookMakerAgent(id)),webhookOwnerOrOfficeOwner(id))")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "and(or(userScope,webhookMakerAgent(id)),webhookOwnerOrOfficeOwner(id))" &&
+  (principal.scope == "user" ||
+   (principal.scope == "agent" &&
+    principal.agentId != "" &&
+    context.paramId != "" &&
+    context.webhookMakerAgentId == principal.agentId &&
+    context.webhookOwnerUserId != "" &&
+    context.webhookOwnerUserId == principal.userId)) &&
+  (principal.scope == "user" ||
+   principal.scope == "api" ||
+   (principal.actsForAgent && principal.caps.contains("webhook:read"))) &&
+  context.paramId != "" &&
+  context.webhookOwnerUserId != "" &&
+  (((principal.scope == "user" && principal.role == "owner") ||
+    (!principal.roomLimited &&
+     (principal.actsForAgent || principal.scope == "api") &&
+     context.ownerUser)) ||
+   (context.webhookOwnerUserId == principal.userId &&
+    (!principal.roomLimited || context.webhookRoomAccess)))
+};
+
+@id("guard:appOwnerOrOfficeOwner(name)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "appOwnerOrOfficeOwner(name)" &&
+  (principal.scope == "user" ||
+   principal.scope == "api" ||
+   (principal.actsForAgent && principal.caps.contains("app:read"))) &&
+  (((principal.scope == "user" && principal.role == "owner") ||
+    (!principal.roomLimited &&
+     (principal.actsForAgent || principal.scope == "api") &&
+     context.ownerUser)) ||
+   (context.appOwnerUserId != "" &&
+    context.appOwnerUserId == principal.userId &&
+    (!principal.roomLimited || context.appRoomAccess)))
+};
+
+@id("guard:memberSessionsReader(username)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "memberSessionsReader(username)" &&
+  principal.actsForAgent &&
+  principal.userId != "" &&
+  context.paramUserId != "" &&
+  (context.paramUserId == principal.userId ||
+   ((principal.scope == "user" && principal.role == "owner") ||
+    (!principal.roomLimited &&
+     (principal.actsForAgent || principal.scope == "api") &&
+     context.ownerUser)))
+};
+
+@id("guard:memberSharesRoom(username)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "memberSharesRoom(username)" &&
+  !(principal.scope == "app" && !principal.actsForAgent) &&
+  context.paramUserId != "" &&
+  (context.paramUserId == principal.userId ||
+   ((principal.scope == "user" && principal.role == "owner") ||
+    (!principal.roomLimited &&
+     (principal.actsForAgent || principal.scope == "api") &&
+     context.ownerUser)) ||
+   context.sharesMemberRoom)
+};
+
+// An owner's proxy creates a member only: never an owner.
+@id("guard:or(officeOwner,ownerProxyMemberCreate)")
+permit (principal, action == Action::"route.guard", resource)
+when {
+  resource.guard == "or(officeOwner,ownerProxyMemberCreate)" &&
+  ((principal.scope == "user" && principal.role == "owner") ||
+   ((principal.actsForAgent || principal.scope == "api") &&
+    ((principal.scope == "user" && principal.role == "owner") ||
+     (!principal.roomLimited &&
+      (principal.actsForAgent || principal.scope == "api") &&
+      context.ownerUser)) &&
+    context.bodyRole == "member"))
 };

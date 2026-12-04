@@ -264,7 +264,7 @@ export function runAuthorize(
 ): AuthzOutcome {
   const outcome = tsAuthorize(auth, identity, params, body, guardDeps);
   // Row 2 in shadow (server/policy/route-guard.ts): TS decides.
-  shadowRouteAuthorize(auth, identity, params, guardDeps, outcome);
+  shadowRouteAuthorize(auth, identity, params, body, guardDeps, outcome);
   return outcome;
 }
 

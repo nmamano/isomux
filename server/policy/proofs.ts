@@ -109,14 +109,12 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     expect: "holds",
   },
   // Row 2, the route guards (rules/guard.cedar).
-  ...(["route.guard", "route.capability"] as const).map(
-    (action): PropertyCheck => ({
-      name: `${action}: no capability route without one of its capabilities`,
-      action,
-      property: "guard-stage-1.cedar",
-      expect: "holds",
-    }),
-  ),
+  {
+    name: "route.guard: no capability route without one of its capabilities",
+    action: "route.guard",
+    property: "guard-stage-1.cedar",
+    expect: "holds",
+  },
   {
     name: "route.guard: an app with no owner agent passes only appScope",
     action: "route.guard",
@@ -135,4 +133,35 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "guard-office-owner.cedar",
     expect: "holds",
   },
+  // The kind B guards (slice 5).
+  ...(
+    [
+      [
+        "guard-room.cedar",
+        "a member or a token passes a room-gated guard only with the room",
+      ],
+      [
+        "guard-agent-self.cedar",
+        "an ordinary agent resets only itself and kills only what it spawned",
+      ],
+      [
+        "guard-run.cedar",
+        "a cron run reaches no agent's controls and messages only for its job's creator",
+      ],
+      [
+        "guard-own-arm.cedar",
+        "a room-limited token or a cron run passes an owner guard only through its own arm",
+      ],
+      [
+        "guard-killed-log.cedar",
+        "a killed agent's conversation only for an owner or its own member",
+      ],
+      ["guard-proxy-member.cedar", "an owner's proxy creates only a member"],
+    ] as const
+  ).map(([property, what]): PropertyCheck => ({
+    name: `route.guard: ${what}`,
+    action: "route.guard",
+    property,
+    expect: "holds",
+  })),
 ];

@@ -85,7 +85,7 @@ action "label.shared.plain", "label.run.plain" appliesTo {
   context: {},
 };
 
-// route.guard and route.capability: the route guards (row 2). Scope: "user",
+// route.guard: the route guards (row 2). Scope: "user",
 // "api", "agent", "cron-run" or "app"; role "owner" or "member"; "" for an
 // id the identity does not carry. stage1: "capability" or "authenticated".
 // guard: the route's guard id (server/identity/guards.ts guardId).
@@ -102,10 +102,42 @@ entity GuardCaller = {
   hasTokenLimits: Bool,
   roomLimited: Bool,
   caps: Set<String>,
+  reachAgentId: String,
 };
 entity GuardRoute = { guard: String, stage1: String, required: Set<String> };
-action "route.guard", "route.capability" appliesTo {
+// context: server/policy/core.ts GuardContextFacts.
+action "route.guard" appliesTo {
   principal: GuardCaller,
   resource: GuardRoute,
-  context: { ownerUser: Bool, paramUserId: String, paramId: String, paramRunId: String },
+  context: {
+    ownerUser: Bool,
+    paramUserId: String,
+    paramId: String,
+    paramRunId: String,
+    agentManagerUserId: String,
+    agentSpawnerAgentId: String,
+    killedManagerUserId: String,
+    appOwnerUserId: String,
+    webhookOwnerUserId: String,
+    webhookMakerAgentId: String,
+    cronjobCreatorUserId: String,
+    cronjobMakerAgentId: String,
+    runJobCreatorUserId: String,
+    agentLive: Bool,
+    killedRoomKnown: Bool,
+    killedRoomExists: Bool,
+    bodySenderSet: Bool,
+    bodySenderAgentId: String,
+    bodyRole: String,
+    agentRoomAccess: Bool,
+    paramRoomAccess: Bool,
+    bodyRoomAccess: Bool,
+    bodyTargetRoomAccess: Bool,
+    killedRoomAccess: Bool,
+    appRoomAccess: Bool,
+    webhookRoomAccess: Bool,
+    cronjobRoomAccess: Bool,
+    sharesMemberRoom: Bool,
+    cronRunVisible: Bool,
+  },
 };

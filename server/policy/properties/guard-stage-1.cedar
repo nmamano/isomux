@@ -2,7 +2,7 @@
 // capabilities it needs.
 permit (
   principal is GuardCaller,
-  action in [Action::"route.guard", Action::"route.capability"],
+  action == Action::"route.guard",
   resource is GuardRoute
 )
 when {
