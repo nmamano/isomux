@@ -886,10 +886,9 @@ Dispatch(k, i, later) ==
                    nconn, connOf, ext, toSrv, resumable, cleanup, used>>
 
 \* copies: server/browser-extension-bridge.ts#command
-\* The rest of a dispatch after its first command answered: request() checks
-\* only check(a), so the grant must be live and authorized, not that the
-\* client is still the one that sent it. With the fix, the client and its
-\* actor are checked again (peer and accessible, as dispatch does).
+\* The rest of a dispatch after its first command answered: it sends only
+\* while the grant is live and authorized and the client that sent it is
+\* still attached and its actor admitted (clientLive).
 Continue(c) ==
     /\ UNCHANGED budget
     /\ c \in conts
@@ -900,14 +899,12 @@ Continue(c) ==
            live == srv[k].st = "active" /\ g.phase \in {"offered", "attached"}
                    /\ Authorized(k, g)
            client == g.phase = "attached" /\ g.ep = c.ep /\ Accessible(k, g, c.agent)
-           go == live /\ ("ContChecksClient" \in Fixes => client)
-       IN IF go
+       IN IF live /\ client
           THEN /\ SendChecks(k, c.id, c.agent)
                /\ srv' = [srv EXCEPT ![k].pend = @ \cup {[n |-> Fresh, id |-> c.id,
                              m |-> "cdp", agent |-> c.agent, ep |-> c.ep]}]
                /\ toExt' = Send(toExt, k, CdpCommand(k, c.id, c.agent, c.ep, c.on))
-               /\ SawAll({"continue"} \cup
-                    (IF client THEN {} ELSE {"continueAfterClient"}))
+               /\ Saw("continue")
           ELSE UNCHANGED <<srv, toExt, bad, seen>>
     /\ conts' = conts \ {c}
     /\ UNCHANGED <<detEv, wasOn, store, extCred, blocked, reach, alive, extAccess, open, dbg,

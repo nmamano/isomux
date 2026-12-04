@@ -1190,6 +1190,9 @@ test("All discovery and explicit targets preserve precedence, access and grant i
 test("All client epochs bind each command to its actor and ignore retired peer traffic", async () => {
   const allowed = new Set(["a", "b"]),
     checks: string[] = [];
+  // The actors the access checks asked about, not how often: the bridge may
+  // check a command's actor again before each send.
+  const actors = () => [...new Set(checks)];
   const wire = peer();
   const bridge = new BrowserExtensionBridge({
     memberForCredentialHash: () => "m",
@@ -1271,7 +1274,7 @@ test("All client epochs bind each command to its actor and ignore retired peer t
     });
     const command = wire.messages.at(-1)!;
     expect(command.method).toBe("cdp");
-    expect(checks).toEqual(["a"]);
+    expect(actors()).toEqual(["a"]);
     allowed.delete("a");
     c.receive({
       kind: "result",
@@ -1280,7 +1283,8 @@ test("All client epochs bind each command to its actor and ignore retired peer t
       result: {},
     });
     await pending;
-    expect(checks).toEqual(["a", "a"]);
+    expect(actors()).toEqual(["a"]);
+    // The answer checks a again: a lost its access, so it gets an error.
     expect(a.messages.at(-1)).toHaveProperty("error");
     expect(c.offered("b")).toBe(id);
     old.close();
@@ -1324,7 +1328,7 @@ test("All client epochs bind each command to its actor and ignore retired peer t
       sessionId,
       params: { expression: "1" },
     });
-    expect(checks).toEqual(["b"]);
+    expect(actors()).toEqual(["b"]);
     c.receive({
       kind: "result",
       generation: c.generation,
@@ -1332,7 +1336,7 @@ test("All client epochs bind each command to its actor and ignore retired peer t
       result: {},
     });
     await next;
-    expect(checks).toEqual(["b", "b"]);
+    expect(actors()).toEqual(["b"]);
     expect(b.messages.at(-1)).toMatchObject({ id: 5, result: {} });
     expect(actionCommands(wire.messages)).toHaveLength(2);
   } finally {
@@ -2951,6 +2955,50 @@ describe("office gate", () => {
       } finally {
         h.connection.close();
       }
+    }
+  });
+
+  // Task 753795a9. A client's first frame tree read is the gate's own sight of
+  // the page, so the gate closes on it even when the client left before the
+  // answer: the next client must not find the office page open.
+  test("a frame tree read that finds an office closes the gate after its client left", async () => {
+    const h = await gateHarness({ retainGrant: true });
+    try {
+      const before = h.extension.messages.length;
+      const work = h.agent.receive({
+        id: ++h.ids,
+        method: "Page.getFrameTree",
+        params: {},
+        sessionId: h.sessionId,
+      });
+      for (let i = 0; i < 50 && h.extension.messages.length === before; i++)
+        await Promise.resolve();
+      const read = h.extension.messages
+        .slice(before)
+        .find(
+          (m) =>
+            m.method === "cdp" &&
+            fields(m.params).method === "Page.getFrameTree",
+        );
+      expect(read).toBeDefined();
+      h.agent.close();
+      expect(h.connection.pendingCount(h.assignment)).toBe(1);
+      expect(stops(h)).toEqual([]);
+      h.connection.receive({
+        kind: "result",
+        generation: h.connection.generation,
+        id: read!.id,
+        result: {
+          frameTree: {
+            frame: { id: "owned", loaderId: "l", url: `${OFFICE}/` },
+          },
+        },
+      });
+      await work;
+      expect(h.connection.officeGated(h.assignment)).toBe(true);
+      expect(stops(h)).toEqual(["tab"]);
+    } finally {
+      h.connection.close();
     }
   });
 
@@ -6018,4 +6066,230 @@ describe("an answer the extension reports as too large, and why a grant ends", (
       [resumed]: resumedLines[0].controlSession,
     });
   });
+});
+
+// Task 753795a9 (TLA+ model formal/browser-grants, invariant DriveAuthorized).
+// A command that waits on one answer and then sends again sends its second
+// part only while the client that sent it is still the grant's live client
+// and the member still admits its agent. Otherwise the office would run a
+// command in the member's tab for an agent the member no longer admits.
+describe("a command's second part needs its client live", () => {
+  type Tab = Awaited<ReturnType<typeof sharedTab>>;
+  // A shared tab whose member admits the agents of member m2. far-agent, an
+  // agent of m2, uses it through the member's reach, and that reach can end
+  // with no message to the bridge (the member leaves the agent's room).
+  async function sharedTab(clock: ReturnType<typeof fakeTimeline>["clock"]) {
+    let reach = true;
+    const credential = "second-part-credential";
+    const extension = peer();
+    const bridge = new BrowserExtensionBridge(
+      {
+        memberForCredentialHash: (hash) =>
+          hash === browserCredentialHash(credential) ? "member" : undefined,
+        mayUse: (member, agent) => member === "member" && agent === "agent",
+        mayReach: (member, agent) =>
+          reach && member === "member" && agent === "far-agent",
+        managerOf: (agent) =>
+          agent === "far-agent"
+            ? "m2"
+            : agent === "agent"
+              ? "member"
+              : undefined,
+      },
+      clock,
+    );
+    const connection = bridge.connect(credential, extension);
+    connection.receive({
+      kind: "access",
+      generation: connection.generation,
+      access: { agents: "members", members: ["m2"], openTabs: false },
+    });
+    const assignment = crypto.randomUUID();
+    connection.receive({
+      kind: "offer",
+      durationMinutes: 0,
+      generation: connection.generation,
+      assignment,
+      scope: { kind: "shared" },
+    });
+    connection.receive({
+      kind: "result",
+      generation: connection.generation,
+      id: extension.messages.at(-1)!.id,
+      result: {
+        targetInfo: {
+          targetId: "owned",
+          type: "page",
+          url: "https://example.com/",
+        },
+      },
+    });
+    await Promise.resolve();
+    const client = peer();
+    const agent = connection.assign("far-agent", client, true);
+    await autoAttachBrowser(connection, extension.messages, agent, "owned");
+    const sessionId = fields(
+      client.messages.find((m) => m.method === "Target.attachedToTarget")!
+        .params,
+    ).sessionId as string;
+    return {
+      connection,
+      extension,
+      assignment,
+      client,
+      agent,
+      sessionId,
+      dropReach: () => {
+        reach = false;
+      },
+    };
+  }
+  const sent = (h: Tab, method: string) =>
+    h.extension.messages.filter(
+      (m) => m.method === "cdp" && fields(m.params).method === method,
+    );
+  const answer = (h: Tab, command: Fields, result: Fields = {}) =>
+    h.connection.receive({
+      kind: "result",
+      generation: h.connection.generation,
+      id: command.id,
+      result,
+    });
+  // The grant is still live and authorized: the member's own agent still
+  // sees it. Only the client check can then hold the second part back.
+  const grantLive = (h: Tab) =>
+    expect(h.connection.offered("agent")).toBe(h.assignment);
+
+  // Each case changes the client while the first part runs: before its
+  // answer, or in the same step as it (a new client can attach only once
+  // nothing is pending).
+  for (const change of [
+    { name: "stays live", sends: true },
+    {
+      name: "closes and the grant stays offered",
+      sends: false,
+      before: (h: Tab) => {
+        h.agent.close();
+        // The model's trace: the first part stays pending on the offered grant.
+        expect(h.connection.pendingCount(h.assignment)).toBe(1);
+      },
+    },
+    {
+      name: "is replaced by a new client of the same agent",
+      sends: false,
+      after: (h: Tab) => {
+        h.agent.close();
+        h.connection.assign("far-agent", peer(), true);
+      },
+    },
+    {
+      name: "loses the member's reach",
+      sends: false,
+      before: (h: Tab) => {
+        h.dropReach();
+        expect(h.connection.admits("far-agent")).toBe(false);
+      },
+    },
+  ])
+    test(`a clipped capture whose client ${change.name} while its layout metrics run ${change.sends ? "goes out with its kick" : "sends no capture and no kick"}`, async () => {
+      const time = fakeTimeline();
+      const h = await sharedTab(time.clock);
+      try {
+        const shot = h.agent.receive({
+          id: 8,
+          sessionId: h.sessionId,
+          method: "Page.captureScreenshot",
+          params: {
+            format: "png",
+            clip: { x: 0, y: 0, width: 100, height: 100, scale: 1 },
+          },
+        });
+        await time.flush();
+        const [metrics] = sent(h, "Page.getLayoutMetrics");
+        expect(metrics).toBeDefined();
+        change.before?.(h);
+        answer(h, metrics, {
+          cssVisualViewport: {
+            pageX: 0,
+            pageY: 0,
+            clientWidth: 800,
+            clientHeight: 600,
+            scale: 1,
+          },
+        });
+        change.after?.(h);
+        await time.flush();
+        await time.advanceTo(1_000);
+        grantLive(h);
+        expect({
+          captures: sent(h, "Page.captureScreenshot").length,
+          kicks: sent(h, "Page.startScreencast").length,
+        }).toEqual(
+          change.sends ? { captures: 1, kicks: 1 } : { captures: 0, kicks: 0 },
+        );
+        if (change.sends)
+          answer(h, sent(h, "Page.captureScreenshot")[0], { data: "x" });
+        await shot;
+        expect(h.connection.pendingCount(h.assignment)).toBe(0);
+      } finally {
+        time.restore();
+        h.connection.close();
+      }
+    });
+
+  // Chrome announces a frame session's existing child frames before its
+  // auto-attach result; the bridge passes them on with the result.
+  for (const reach of [true, false])
+    test(`a frame's auto-attach announces its child frames ${reach ? "to a client the member admits" : "to no client once the member stops admitting its agent"}`, async () => {
+      const time = fakeTimeline();
+      const h = await sharedTab(time.clock);
+      try {
+        const work = h.agent.receive({
+          id: 9,
+          sessionId: h.sessionId,
+          method: "Target.setAutoAttach",
+          params: {
+            autoAttach: true,
+            waitForDebuggerOnStart: true,
+            flatten: true,
+          },
+        });
+        await time.flush();
+        const [command] = sent(h, "Target.setAutoAttach");
+        expect(command).toBeDefined();
+        h.connection.receive({
+          kind: "event",
+          generation: h.connection.generation,
+          assignment: h.assignment,
+          method: "Target.attachedToTarget",
+          params: {
+            sessionId: "child",
+            targetInfo: {
+              targetId: "child-target",
+              type: "iframe",
+              parentFrameId: "owned",
+              parentId: "owned",
+              url: "",
+              title: "",
+              attached: true,
+            },
+            waitingForDebugger: true,
+          },
+        });
+        if (!reach) h.dropReach();
+        answer(h, command);
+        await work;
+        grantLive(h);
+        expect(
+          h.client.messages.some(
+            (m) =>
+              m.method === "Target.attachedToTarget" &&
+              fields(m.params).sessionId === "child",
+          ),
+        ).toBe(reach);
+      } finally {
+        time.restore();
+        h.connection.close();
+      }
+    });
 });

@@ -141,6 +141,8 @@ const grantClock: GrantClock = {
 // tab frozen or empty in the member's window (task f6dc01e6), so a kick is
 // never a capture. A capture still unanswered after CAPTURE_KICK_MS gets one.
 export const CAPTURE_KICK_MS = 300;
+// The client a dispatch came from: its work sends nothing once it left.
+type Client = { peer: BridgePeer; actor: string };
 type Assignment = {
   durationMinutes: BrowserGrantDuration;
   expiresAt: number | null;
@@ -153,8 +155,6 @@ type Assignment = {
   peer: BridgePeer;
   // The agent of the current client, from its assign.
   actor?: string;
-  // Clients retired so far; work of a retired client sends nothing new.
-  retirements: number;
   // Debugger reattaches so far (recovery). A reattach ends a capture kick's
   // screencast with the old debugger session.
   reattaches: number;
@@ -1260,7 +1260,6 @@ export class ExtensionConnection {
     // resumes them (as at a retained close).
     const peer = a.peer;
     this.enter(a, ["attached"], { kind: "offered" });
-    a.retirements++;
     for (const key of a.children.keys()) this.resumeChild(a, key);
     peer.close();
   }
@@ -1687,7 +1686,6 @@ export class ExtensionConnection {
       session: crypto.randomUUID(),
       browserSession: crypto.randomUUID(),
       peer: noPeer(),
-      retirements: 0,
       reattaches: 0,
       children: new Map(),
       popups: new Map(),
@@ -2634,7 +2632,7 @@ export class ExtensionConnection {
     }
     try {
       this.check(a);
-      if (a.peer !== peer || !this.accessible(a, actor))
+      if (!this.clientLive(a, { peer, actor }))
         throw new Error("Browser control ended");
       const enable =
         method === "Runtime.enable" && typeof sessionId === "string"
@@ -2645,6 +2643,7 @@ export class ExtensionConnection {
         method,
         fields(msg.params ?? {}),
         sessionId,
+        { peer, actor },
       );
       this.check(a);
       if (!this.accessible(a, actor)) throw new Error("Browser control ended");
@@ -2671,12 +2670,35 @@ export class ExtensionConnection {
     }
   }
 
+  // The client is still the grant's and its agent may still use the grant.
+  // The peer is enough for "attached": only assign() sets it, and enter()
+  // resets it when the grant leaves "attached".
+  private clientLive(a: Assignment, client: Client): boolean {
+    return a.peer === client.peer && this.accessible(a, client.actor);
+  }
+
   private async command(
     a: Assignment,
     method: string,
     params: Fields,
     sessionId: unknown,
+    client: Client,
   ): Promise<Fields> {
+    // Every send for the client, also one after an await, goes through here.
+    const cdp = (
+      method: string,
+      params: Fields,
+      target: string | undefined,
+      sent?: (id: number) => void,
+    ) => {
+      if (!this.clientLive(a, client)) throw new Error("Browser control ended");
+      return this.request(
+        a,
+        "cdp",
+        { method, params, sessionId: target },
+        sent,
+      );
+    };
     // A public newBrowserCDPSession remains a view of this assignment only.
     if (sessionId === a.browserSession) sessionId = undefined;
     if (sessionId === undefined) {
@@ -2748,11 +2770,7 @@ export class ExtensionConnection {
       const world = a.world;
       if (typeof params.worldName === "string") world.name = params.worldName;
       try {
-        const result = await this.request(a, "cdp", {
-          method,
-          params,
-          sessionId: target,
-        });
+        const result = await cdp(method, params, target);
         world.isolated = "ok";
         return result;
       } catch (error) {
@@ -2765,34 +2783,21 @@ export class ExtensionConnection {
     // The page's next dialog can open before the result, and stays listed.
     if (method === "Page.handleJavaScriptDialog") {
       const answered = a.dialogs.get(sessionId);
-      const result = await this.request(a, "cdp", {
-        method,
-        params,
-        sessionId: target,
-      });
+      const result = await cdp(method, params, target);
       if (a.dialogs.get(sessionId) === answered) a.dialogs.delete(sessionId);
       return result;
     }
     if (method === "Target.setAutoAttach") {
-      const peer = a.peer;
-      const result = await this.request(a, "cdp", {
-        method,
-        params,
-        sessionId: target,
-      });
+      const result = await cdp(method, params, target);
       // In the same step as the result, so no attach falls in between.
-      if (a.peer === peer && a.state.kind === "attached")
-        this.announceChildren(a, sessionId);
+      if (this.clientLive(a, client)) this.announceChildren(a, sessionId);
       return result;
     }
     if (method === "Page.getFrameTree" && !a.children.has(sessionId)) {
       // A new client's first look at a page that may have committed while no
-      // client watched.
-      const result = await this.request(a, "cdp", {
-        method,
-        params,
-        sessionId: target,
-      });
+      // client watched. The gate closes also when the client left: it is the
+      // office's own protection, and the next client must find it closed.
+      const result = await cdp(method, params, target);
       const tree = result.frameTree as Fields | undefined;
       const url = (tree?.frame as Fields | undefined)?.url;
       const page = a.pages.get(sessionId);
@@ -2802,25 +2807,15 @@ export class ExtensionConnection {
       }
       return result;
     }
-    if (method !== "Page.captureScreenshot")
-      return this.request(a, "cdp", { method, params, sessionId: target });
+    if (method !== "Page.captureScreenshot") return cdp(method, params, target);
     if (params.clip !== undefined) {
-      const metrics = await this.request(a, "cdp", {
-        method: "Page.getLayoutMetrics",
-        params: {},
-        sessionId: target,
-      });
+      const metrics = await cdp("Page.getLayoutMetrics", {}, target);
       params = clipInDips(params, metrics);
     }
     let capture: number | undefined;
-    const result = this.request(
-      a,
-      "cdp",
-      { method, params, sessionId: target },
-      (id) => {
-        capture = id;
-      },
-    );
+    const result = cdp(method, params, target, (id) => {
+      capture = id;
+    });
     // Playwright captures on the page's session; the extension refuses a
     // kick on a frame session.
     if (capture !== undefined && !a.children.has(sessionId))
@@ -2838,6 +2833,8 @@ export class ExtensionConnection {
   // client's timeout: Chrome still runs it), one stop. Both are outside
   // this.pending and the action fence, because a kick only makes Chrome draw
   // the tab, and a kick that gets no answer must not hold the next action.
+  // A kick can outlive its client: without it, a capture left in Chrome holds
+  // the grant from the next client until the ceiling.
   private kickCapture(
     a: Assignment,
     capture: number,
