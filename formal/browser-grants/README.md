@@ -76,9 +76,7 @@ The default run (every model, witness and finding) took 561 s on auntie-2 with `
 
 Each finding has a `MCFinding*.cfg` with its fix off; `check.sh` passes when TLC breaks exactly the invariant it names. A fix flag in `Fixes` models the proposed code fix; the task that fixes the code makes the fix unconditional and deletes the finding's .cfg.
 
-| Finding                                                                                                                                                                                                                          | Invariant             | Fix flag          | Task     |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------- | -------- |
-| Two offices in one Chrome profile: `close()` clears the tabs at once, so `holder()` frees a tab whose detach is still to run; another office attaches it, and the late detach by tab id ends that attachment with no `onDetach`. | `NoForeignAttachment` | `CleanupHoldsTab` | 8abe3d0d |
+No finding is open.
 
 ## Not in the model
 

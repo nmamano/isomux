@@ -4966,6 +4966,148 @@ test("debugger events and a detach of a tab reach only the office that holds it"
   expect(await listed(h)).toEqual([{ id: mine, phase: "on" }]);
 });
 
+// Task 8abe3d0d: a tab stays held while the release of a closed or revoking
+// grant still acts on it (a detach, endOpened, restoreSound), so another
+// office cannot take it in that window. Chrome fires no onDetach for an
+// extension's own detach: a late detach of the old grant would end the new
+// office's attachment with no signal.
+// The second office's offer of tabId: refused (no offer went out, the popup
+// got an error) or out. An offer that went out is completed to ON.
+async function tryOfferTwo(
+  h: Harness,
+  two: Harness["socket"],
+  tabId: number,
+): Promise<"refused" | "on"> {
+  const before = offers(two).length;
+  h.selected(tabId);
+  const reply = h.ui({
+    action: "offer",
+    office: TWO,
+    generation: "two-1",
+    tabId,
+  });
+  await settle();
+  const offer = offers(two).at(before);
+  if (!offer) {
+    expect((await reply).error).toBeDefined();
+    return "refused";
+  }
+  const assignment = String(offer.assignment);
+  two.receive({
+    kind: "command",
+    assignment,
+    id: 100 + before,
+    generation: "two-1",
+    method: "attach",
+    params: {},
+  });
+  for (let i = 0; i < 3; i++) await settle();
+  two.receive({
+    kind: "offered",
+    generation: "two-1",
+    assignment,
+    scope: offer.scope,
+    durationMinutes: 0,
+    expiresAt: null,
+    offerOrigin: ORIGIN,
+  });
+  await settle();
+  expect((await reply).error).toBeUndefined();
+  return "on";
+}
+for (const end of ["Disconnect", "a loss before the offer is on"] as const)
+  test(`after ${end}, the closed office's tab is held until its cleanup detached it; then another office takes it`, async () => {
+    const h = await harness(false, true, { local: bothPaired() });
+    const two = await readyTwo(h);
+    const cleanup = h.delayDetach(7);
+    if (end === "Disconnect") {
+      await onOffer(h);
+      await h.ui({ action: "disconnect", office: OFFICE });
+    } else {
+      // Attached, but the office has not answered the offer: not ON, so not
+      // kept to resume.
+      await h.startOffer();
+      h.command(1, "attach");
+      await settle();
+      h.socket.close();
+    }
+    for (let i = 0; i < 3; i++) await settle();
+    // The enabling state: the closed office's cleanup waits in its detach,
+    // and nothing keeps the tab to resume.
+    expect(cleanup.reached()).toBe(true);
+    expect(h.socket.readyState).toBe(3);
+    expect(await tryOfferTwo(h, two, 7)).toBe("refused");
+    cleanup.finish();
+    for (let i = 0; i < 5; i++) await settle();
+    expect(await tryOfferTwo(h, two, 7)).toBe("on");
+  });
+
+test("a closed office's late cleanup never resets focus on or detaches a tab another office attached", async () => {
+  const h = await harness(false, true, { local: bothPaired() });
+  const two = await readyTwo(h);
+  await onOffer(h);
+  // The cleanup's focus reset gets no answer yet: it waits before its
+  // debugger detach, as a slow tab or a debugger recovery would.
+  const answerFocus = h.delayPopup("focus");
+  await h.ui({ action: "disconnect", office: OFFICE });
+  for (let i = 0; i < 3; i++) await settle();
+  const off = (f: { tabId: number; params?: unknown }) =>
+    f.tabId === 7 && (f.params as Fields)?.enabled === false;
+  // The enabling state: the cleanup sent its reset and has not detached.
+  expect(h.focused.filter(off)).toHaveLength(1);
+  expect(h.calls.filter((c) => c === "detach")).toHaveLength(0);
+  // The member offers the tab to the other office during the cleanup, and
+  // again after it if that was refused.
+  const early = await tryOfferTwo(h, two, 7);
+  answerFocus();
+  for (let i = 0; i < 5; i++) await settle();
+  if (early === "refused") expect(await tryOfferTwo(h, two, 7)).toBe("on");
+  // The other office's attach is the last debugger change of the tab: no
+  // detach and no focus reset after it.
+  expect(h.calls.lastIndexOf("attach")).toBeGreaterThan(
+    h.calls.lastIndexOf("detach"),
+  );
+  const last = h.focused.filter((f) => f.tabId === 7).at(-1);
+  expect((last?.params as Fields)?.enabled).toBe(true);
+  expect(h.focused.filter(off)).toHaveLength(1);
+});
+
+// The pages a grant's site opened are released after their own detach, by
+// endOpened and restoreSound, which act on them by tab id. They stay held to
+// the end of the release, for a close and for an Off.
+for (const end of ["Disconnect", "Off"] as const)
+  for (const waiting of [12, 7])
+    test(`${end}: a page the tab opened stays held while the release waits in the detach of ${waiting === 12 ? "the page" : "the root"}, through the unmute`, async () => {
+      const h = await harness(false, true, { local: bothPaired() });
+      const two = await readyTwo(h);
+      const assignment = await onOffer(h);
+      h.navigation(7, 12);
+      for (let i = 0; i < 5; i++) await settle();
+      h.command(20, "mute", { muted: true });
+      for (let i = 0; i < 3; i++) await settle();
+      // The enabling state: the page is the grant's, and the agent muted
+      // both, so the release gives their sound back.
+      expect(h.calls.filter((c) => c === "attach")).toHaveLength(2);
+      expect([muted(h, 7), muted(h, 12)]).toEqual([true, true]);
+      const release = h.delayDetach(waiting);
+      const ended =
+        end === "Disconnect"
+          ? h.ui({ action: "disconnect", office: OFFICE })
+          : h.ui({ action: "stop", generation: "generation-1", assignment });
+      for (let i = 0; i < 3; i++) await settle();
+      expect(release.reached()).toBe(true);
+      // The release has not given the sound back yet.
+      expect(muted(h, 12)).toBe(true);
+      expect(await tryOfferTwo(h, two, 12)).toBe("refused");
+      expect(await tryOfferTwo(h, two, 7)).toBe("refused");
+      release.finish();
+      await ended;
+      for (let i = 0; i < 5; i++) await settle();
+      // The release ended: the sound is back, and the page is free.
+      expect([muted(h, 7), muted(h, 12)]).toEqual([false, false]);
+      expect(await tryOfferTwo(h, two, 12)).toBe("on");
+    });
+
 test("an office resumes only its own offers, and another office cannot end them by naming their id", async () => {
   const h = await harness(false, true, {
     offerResume: true,

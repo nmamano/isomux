@@ -232,9 +232,9 @@ async function storedOffices(): Promise<Map<string, Fields>> {
 }
 const badgeTabs = new Set<number>();
 let badgeWork = Promise.resolve();
-// The detaches of closed connections. Shared by every office: a member can
-// move a tab from one office to another (Off, then an offer), and the new
-// attach waits for the old detach, which ATTACH_ANSWER_MS bounds.
+// The detaches of closed connections, which ATTACH_ANSWER_MS bounds. Shared
+// by every office: a new connection waits for all of them. A tab stays held
+// until its whole release ends (reserved), so no office takes it before.
 let cleanup = Promise.resolve();
 // The offers to send again after a connection loss, such as an office restart,
 // by office and assignment id (resumeKey): an office picks the ids of its
@@ -629,18 +629,28 @@ function controlledTabs(): Set<number> {
   }
   return result;
 }
+// The tabs whose release (revoke, or a closed connection's cleanup) still
+// runs, with their office and the pages it will still close or unmute:
+// detach() forgets the pages before that. A detach or command by tab id acts
+// on whatever attachment the tab has now, so the tab and its pages stay held
+// until the release ends.
+const reserved = new Map<OwnedTab, { office: string; pages: number[] }>();
+function holds(tab: OwnedTab, tabId: unknown): boolean {
+  return (
+    tab.tabId === tabId ||
+    [...tab.popups.values()].some((popup) => popup.tabId === tabId)
+  );
+}
 // The office that holds a tab, in any phase, as its root or one of its
 // pages, or that waits to resume it. Chrome takes one debugger per tab, so a
 // tab belongs to at most one office.
 function holder(tabId: unknown): string | undefined {
   if (!Number.isSafeInteger(tabId) || (tabId as number) < 0) return undefined;
   for (const c of connections.values())
-    for (const tab of c.tabs.values())
-      if (
-        tab.tabId === tabId ||
-        [...tab.popups.values()].some((popup) => popup.tabId === tabId)
-      )
-        return c.office;
+    for (const tab of c.tabs.values()) if (holds(tab, tabId)) return c.office;
+  for (const [tab, release] of reserved)
+    if (holds(tab, tabId) || release.pages.includes(tabId as number))
+      return release.office;
   return [...resumable.values()].find((r) => r.tabId === tabId)?.office;
 }
 const anyOnline = () => [...connections.values()].some(online);
@@ -1148,12 +1158,19 @@ async function revoke(
     params: { cause },
   });
   refreshBadges();
+  const release = { office: c.office, pages: [] as number[] };
+  reserved.set(tab, release);
   tab.releasing = (async () => {
-    await tab.work?.catch(() => {});
-    const popups = [...tab.popups.values()].map((popup) => popup.tabId);
-    await detach(tab);
-    await endOpened(tab, popups);
-    await restoreSound(tab.tabId, tab.restoreSound, popups);
+    try {
+      await tab.work?.catch(() => {});
+      const popups = [...tab.popups.values()].map((popup) => popup.tabId);
+      release.pages = popups;
+      await detach(tab);
+      await endOpened(tab, popups);
+      await restoreSound(tab.tabId, tab.restoreSound, popups);
+    } finally {
+      reserved.delete(tab);
+    }
     if (c.tabs.get(id) === tab) c.tabs.delete(id);
     refreshBadges();
   })();
@@ -1303,18 +1320,28 @@ function close(c: Connection): void {
     }
   const retiring = [...c.tabs];
   for (const [, tab] of retiring) tab.phase = "revoking";
+  // The tabs leave c.tabs below: reserved holds them until their cleanup
+  // ends. A tab in a revoke keeps the revoke's reservation.
   cleanup = Promise.all([
     cleanup,
     ...retiring.map(async ([id, tab]) => {
-      if (tab.releasing) await tab.releasing;
-      else {
+      if (tab.releasing) {
+        await tab.releasing;
+        return;
+      }
+      const release = { office: c.office, pages: [] as number[] };
+      reserved.set(tab, release);
+      try {
         await tab.work?.catch(() => {});
         const popups = [...tab.popups.values()].map((popup) => popup.tabId);
+        release.pages = popups;
         await detach(tab);
         if (!resumable.has(resumeKey(c.office, id))) {
           await endOpened(tab, popups);
           await restoreSound(tab.tabId, tab.restoreSound, popups);
         }
+      } finally {
+        reserved.delete(tab);
       }
     }),
   ]).then(() => {});

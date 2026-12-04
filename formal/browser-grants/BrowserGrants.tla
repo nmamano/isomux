@@ -240,14 +240,13 @@ WorldAudience(k, id, ag) ==
                /\ srv[k].access.openTabs
                /\ AdmitsBy(m, srv[k].access, ag)
 
-\* The tabs some extension connection holds in any phase, or keeps to resume
-\* (holder in background.ts). A closed connection left connections, so its
-\* tabs no longer count, while their detach may still run (cleanup).
+\* The tabs some extension connection holds in any phase, keeps to resume, or
+\* still has to detach after its close (holder in background.ts: reserved).
 Held(t) ==
     \/ \E k \in 1..nconn : LiveExt(k) /\ \E i \in Ids :
           ext[k].tabs[i].tab = t \/ (t \in Pops /\ ext[k].tabs[i].pops[t] # "no")
     \/ \E r \in resumable : r.tab = t
-    \/ "CleanupHoldsTab" \in Fixes /\ \E e \in cleanup : e.tab = t
+    \/ \E e \in cleanup : e.tab = t
 
 \* A grant leaves its phase only along GRANT_TRANSITIONS.
 Enter(g, to) ==

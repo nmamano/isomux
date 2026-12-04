@@ -919,10 +919,12 @@ that names another office's id resumes, mutes or ends nothing of the other's.
 Chrome takes one debugger per tab, so a tab belongs to at most one office: an
 offer, or a page a held tab opens, is refused when any office holds the tab in
 any phase (offering, opening, on, revoking, as a popup) or waits to resume it.
-Debugger events, detaches and new pages reach only the office that holds the
-tab. The detach queue stays shared: a tab moved from one office to another
-(Off, then an offer) attaches only after the old detach, which
-`ATTACH_ANSWER_MS` bounds.
+A tab and its pages stay held until their release ends (the detach, the close
+of an opened tab, the unmute), also after their connection closed: a detach or
+command by tab id acts on whatever attachment the tab has then, and Chrome fires
+no `onDetach` for it (task 8abe3d0d). Debugger events, detaches and new pages
+reach only the office that holds the tab. The detach queue of closed
+connections stays shared: a new connection of any office waits for it.
 
 **Shared across offices.** The Agents window, the badge (green while any office
 is connected) and the extension files. An office's Reload restarts the

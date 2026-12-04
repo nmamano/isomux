@@ -88,7 +88,7 @@ declare -A witnesses=(
   [MCPopups3]="recDropped"
 )
 models=(MCAuth MCReach MCOpen MCGen MCRevoke MCPopups MCRecovery MCOffices)
-findings=(MCFindingCleanup)
+findings=()
 # Too large for the default run: name them to run them (on the desktop).
 desktop=(MCPopups3 MCFull)
 
