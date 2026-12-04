@@ -73,3 +73,14 @@ action "label.agent.sameManagerPrivileged", "label.agent.sameManager", "label.ag
   resource: Receiver,
   context: {},
 };
+
+// label.shared.plain, label.run.plain. Scope: "user", "api", "agent",
+// "cron-run" or "app". The action names the surface, so Surface has no
+// attributes.
+entity Writer = { scope: String, repliesOnly: Bool, stopRank: Long, packCounts: Bool };
+entity Surface = {};
+action "label.shared.plain", "label.run.plain" appliesTo {
+  principal: Writer,
+  resource: Surface,
+  context: {},
+};

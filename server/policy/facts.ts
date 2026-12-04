@@ -35,6 +35,7 @@ import type {
   RouteFacts,
   SenderFacts,
   TargetFacts,
+  WriterFacts,
 } from "./core.ts";
 
 // The index of `stop` in AGENT_ACCESS_STOPS.
@@ -188,4 +189,26 @@ export function agentLabelRequest(
   receiver: ReceiverFacts,
 ): PolicyRequest {
   return { action, principal: sender, resource: receiver, context: {} };
+}
+
+// `sender`: packSenderOf(identity), null for no pack that counts.
+export function writerFacts(writer: {
+  scope: string;
+  repliesOnly: boolean;
+  agentAccess: AgentAccess | undefined;
+  sender: PackSender | null;
+}): WriterFacts {
+  return {
+    scope: writer.scope,
+    repliesOnly: writer.repliesOnly,
+    stopRank: stopRank(writer.agentAccess ?? "standard"),
+    packCounts: writer.sender !== null,
+  };
+}
+
+export function writerRequest(
+  action: "label.shared.plain" | "label.run.plain",
+  writer: WriterFacts,
+): PolicyRequest {
+  return { action, principal: writer, resource: {}, context: {} };
 }

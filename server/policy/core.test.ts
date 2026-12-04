@@ -5,7 +5,8 @@
 // today's rule, frozen below as the oracle: routeAllowedByLimits (the token
 // area rule of shared/api-token-limits.ts) plus the replies-only block of
 // authorizeRoute, fitsInside (shared/pack-fit.ts), agentStopRefusal before the
-// policy core, and agentSenderTrust of message-queue.ts. Copies as of main
+// policy core, agentSenderTrust of message-queue.ts, and (slice 3)
+// writesAsData and runMessageIsData. Copies as of main
 // bc745fda0: a change to a rule changes its copy here in the same commit, so
 // a review sees each request it opens or closes.
 //
@@ -45,8 +46,13 @@ import {
   type MemberPack,
   type PackSender,
 } from "../../shared/pack-fit.ts";
-import { agentStopRefusal } from "../identity/agent-fit.ts";
-import { API_CAPABILITIES } from "../identity/index.ts";
+import {
+  agentStopRefusal,
+  packSenderOf,
+  runMessageIsData,
+  writesAsData,
+} from "../identity/agent-fit.ts";
+import { API_CAPABILITIES, type Identity } from "../identity/index.ts";
 import { withMemberPack } from "../identity/member-pack.ts";
 import type { UserRecord } from "../../shared/types.ts";
 import {
@@ -69,6 +75,7 @@ import {
   POLICY_IDS,
   type Decision,
   type PolicyRequest,
+  type WriterFacts,
 } from "./core.ts";
 import {
   agentSenderFacts,
@@ -80,6 +87,8 @@ import {
   routeRequest,
   senderFacts,
   targetFacts,
+  writerFacts,
+  writerRequest,
 } from "./facts.ts";
 import { takePolicyEvents, type PolicyEvent } from "./policy-events.ts";
 
@@ -797,6 +806,222 @@ describe("agent sender labels", () => {
   });
 });
 
+// ------------------------------------------------------------ text marks
+
+// Today's data marks on text an identity writes for agents to read, as of
+// main 1ec1b037b: writesAsData of server/identity/agent-fit.ts (a board task,
+// a room chat or 1:1 chat post) and runMessageIsData of
+// server/routes/handlers/cron.ts (a schedule run message). true = the text is
+// data. packSenderOf is the live one: it is the loader's input, not the rule.
+function todayWritesAsData(identity: Identity): boolean {
+  if (identity.apiTokenLimits?.repliesOnly === true) return true;
+  if (
+    identity.scope === "agent" &&
+    identity.agentAccess !== undefined &&
+    belowStandard(identity.agentAccess)
+  )
+    return true;
+  return packSenderOf(identity) !== null;
+}
+function todayRunMessageIsData(identity: Identity): boolean {
+  if (identity.scope === "user") return false;
+  if (identity.scope === "api")
+    return identity.apiTokenLimits?.repliesOnly === true;
+  return true;
+}
+
+const WRITER_SCOPES = ["user", "api", "agent", "cron-run", "app"] as const;
+
+// The loader's input for `identity`, as writesAsData and runMessageIsData
+// pass it (facts.ts writerFacts).
+function writerOf(identity: Identity): WriterFacts {
+  return writerFacts({
+    scope: identity.scope,
+    repliesOnly: identity.apiTokenLimits?.repliesOnly === true,
+    agentAccess: identity.agentAccess,
+    sender: packSenderOf(identity),
+  });
+}
+
+// Every identity shape the two marks can see: each scope, with no limits,
+// replies-only limits, areas that count for the pack rule (tasks write, and
+// no area at all as an agent at chat has), areas that do not (files write),
+// for an agent each stop or none (only an agent token carries a stop; the
+// Writer fact grid below covers a stop on any scope), and a member with no pack or a pack at each
+// member ceiling (or one that does not count), cut as the auth middleware
+// cuts it (withMemberPack).
+function writerIdentities(): Identity[] {
+  const limitsShapes: (ApiTokenLimits | undefined)[] = [
+    undefined,
+    parseApiTokenLimits({ repliesOnly: true })!,
+    parseApiTokenLimits({ areas: { tasks: "write" } })!,
+    parseApiTokenLimits({ areas: { tasks: "write" }, repliesOnly: true })!,
+    parseApiTokenLimits({ areas: { files: "write" } })!,
+    { areas: {} },
+  ];
+  const packs: (MemberPack | undefined)[] = [
+    undefined,
+    ...MEMBER_CEILING_STOPS.map((agentCeiling): MemberPack => ({
+      areas: { tasks: "write" },
+      agentCeiling,
+    })),
+    { areas: { files: "write" }, agentCeiling: "office" },
+  ];
+  const out: Identity[] = [];
+  for (const scope of WRITER_SCOPES)
+    for (const limits of limitsShapes)
+      for (const access of scope === "agent"
+        ? [undefined, ...AGENT_ACCESS_STOPS]
+        : [undefined])
+        for (const pack of packs) {
+          const user = {
+            id: "u1",
+            role: "member",
+            allowedRooms: [],
+            ...(pack ? { pack } : {}),
+          } as unknown as UserRecord;
+          out.push(
+            withMemberPack(
+              {
+                scope,
+                userId: "u1",
+                role: "member",
+                capabilities: [],
+                ...(limits ? { apiTokenLimits: limits } : {}),
+                ...(access ? { agentAccess: access } : {}),
+              },
+              (id) => (id === "u1" ? user : undefined),
+            ),
+          );
+        }
+  return out;
+}
+
+describe("label.shared.plain and label.run.plain: the data marks on text an identity writes", () => {
+  test("every identity shape: writesAsData and both decisions give today's marks", () => {
+    const identities = writerIdentities();
+    const wrong: string[] = [];
+    // Enabling condition: the grid reaches both answers of both marks.
+    const seen = new Set<string>();
+    for (const identity of identities) {
+      const shown = JSON.stringify(identity);
+      const shared = todayWritesAsData(identity);
+      const run = todayRunMessageIsData(identity);
+      seen.add(`shared ${shared}`);
+      seen.add(`run ${run}`);
+      if (writesAsData(identity) !== shared)
+        wrong.push(`writesAsData ${!shared}: ${shown}`);
+      const facts = writerOf(identity);
+      for (const [action, data] of [
+        ["label.shared.plain", shared],
+        ["label.run.plain", run],
+      ] as const) {
+        const got = decide(writerRequest(action, facts));
+        if (got.allow === data || (!got.allow && got.code !== FORBIDDEN))
+          wrong.push(`${action} ${JSON.stringify(got)}: ${shown}`);
+      }
+    }
+    expect(identities.length).toBe(
+      (4 + 7) * 6 * (MEMBER_CEILING_STOPS.length + 2),
+    );
+    expect([...seen].sort()).toEqual([
+      "run false",
+      "run true",
+      "shared false",
+      "shared true",
+    ]);
+    expect(wrong.slice(0, 20)).toEqual([]);
+    expect(cedarLoaded()).toBe(true);
+    expect(takePolicyEvents()).toEqual([]);
+  });
+
+  // The rule over every Writer fact, written from the design: shared text is
+  // plain unless the writer is a replies-only token, an agent below Standard
+  // (rank 4) or a writer with a pack that counts; a run message is plain only
+  // from a member at the keyboard or an API token that is not replies-only.
+  test("every Writer fact: the designed rule, and a shared-text deny with one reason names its forbid", () => {
+    const diffs = new Diffs();
+    const named: string[] = [];
+    for (const scope of WRITER_SCOPES)
+      for (const repliesOnly of [false, true])
+        for (let stopRank = 0; stopRank <= 5; stopRank++)
+          for (const packCounts of [false, true]) {
+            const facts: WriterFacts = {
+              scope,
+              repliesOnly,
+              stopRank,
+              packCounts,
+            };
+            const reasons = [
+              ...(repliesOnly ? [POLICY_IDS.sharedRepliesOnly] : []),
+              ...(scope === "agent" && stopRank < 4
+                ? [POLICY_IDS.sharedBelowStandard]
+                : []),
+              ...(packCounts ? [POLICY_IDS.sharedPack] : []),
+            ];
+            const shared = decide(writerRequest("label.shared.plain", facts));
+            diffs.check(
+              ["label.shared.plain", facts],
+              shared,
+              reasons.length === 0,
+            );
+            if (
+              reasons.length === 1 &&
+              !shared.allow &&
+              shared.rule !== reasons[0]
+            )
+              named.push(
+                `${shared.rule} != ${reasons[0]}: ${JSON.stringify(facts)}`,
+              );
+            diffs.check(
+              ["label.run.plain", facts],
+              decide(writerRequest("label.run.plain", facts)),
+              scope === "user" || (scope === "api" && !repliesOnly),
+            );
+          }
+    expect(named).toEqual([]);
+    diffs.done(240);
+  });
+
+  test("the loader: an agent with no stop is at Standard; a writer with no pack that counts has packCounts false", () => {
+    const sender = packSenderOf({
+      scope: "api",
+      userId: "u1",
+      role: "member",
+      capabilities: [],
+      apiTokenLimits: parseApiTokenLimits({ areas: { tasks: "write" } })!,
+    });
+    // Enabling condition: tasks write counts for the pack rule.
+    expect(sender).not.toBeNull();
+    expect(
+      writerFacts({
+        scope: "agent",
+        repliesOnly: false,
+        agentAccess: undefined,
+        sender: null,
+      }),
+    ).toEqual({
+      scope: "agent",
+      repliesOnly: false,
+      stopRank: AGENT_ACCESS_STOPS.indexOf("standard"),
+      packCounts: false,
+    });
+    expect(
+      writerFacts({
+        scope: "api",
+        repliesOnly: true,
+        agentAccess: "office",
+        sender,
+      }),
+    ).toEqual({
+      scope: "api",
+      repliesOnly: true,
+      stopRank: AGENT_ACCESS_STOPS.indexOf("office"),
+      packCounts: true,
+    });
+  });
+});
+
 // --------------------------------------------------------- Cedar decides
 
 // A token-free call: the shipped rules allow it (no-limits). Built when a
@@ -998,6 +1223,30 @@ forbid (principal, action == Action::"route.area", resource);
     expect(decide(noLimitsCall()).allow).toBe(true);
   });
 
+  test("with no rule set loaded, a member's shared text and run messages are data: the marks fail closed", () => {
+    const member: Identity = {
+      scope: "user",
+      userId: "u1",
+      role: "owner",
+      capabilities: [],
+    };
+    // Enabling condition: with the shipped rules both are plain.
+    expect([writesAsData(member), runMessageIsData(member)]).toEqual([
+      false,
+      false,
+    ]);
+    unload();
+    let marks: boolean[] = [];
+    errorLines(() => {
+      marks = [writesAsData(member), runMessageIsData(member)];
+    });
+    expect(marks).toEqual([true, true]);
+    expect(takePolicyEvents().map((e) => [e.kind, e.action])).toEqual([
+      ["engine-error", "label.shared.plain"],
+      ["engine-error", "label.run.plain"],
+    ]);
+  });
+
   test("a process that is not a test loads the rules at its first decision", () => {
     const dir = mkdtempSync(join(tmpdir(), "policy-lazy-"));
     try {
@@ -1105,6 +1354,37 @@ describe("facts-invalid: facts no office holds", () => {
         context: {},
       }),
     ],
+    // Each writer below is plain by the permits alone (a member with no pack).
+    [
+      "writer: a scope no identity has",
+      POLICY_IDS.writerFactsInvalid,
+      () => ({
+        action: "label.shared.plain",
+        principal: {
+          scope: "robot",
+          repliesOnly: false,
+          stopRank: 4,
+          packCounts: false,
+        },
+        resource: {},
+        context: {},
+      }),
+    ],
+    [
+      "writer: a stop rank of 6",
+      POLICY_IDS.writerFactsInvalid,
+      () => ({
+        action: "label.run.plain",
+        principal: {
+          scope: "user",
+          repliesOnly: false,
+          stopRank: 6,
+          packCounts: false,
+        },
+        resource: {},
+        context: {},
+      }),
+    ],
   ];
 
   test.each(invalid)(
@@ -1123,6 +1403,33 @@ describe("facts-invalid: facts no office holds", () => {
       ]);
     },
   );
+
+  // Its own case: the log line of a scope no identity has, on the same
+  // action, is logged once per rule set, so this one need not log.
+  test("writer: a stop rank of -1 is a deny with policy_facts_invalid, recorded as its own kind", () => {
+    let d: Decision | undefined;
+    errorLines(() => {
+      d = decide({
+        action: "label.shared.plain",
+        principal: {
+          scope: "user",
+          repliesOnly: false,
+          stopRank: -1,
+          packCounts: false,
+        },
+        resource: {},
+        context: {},
+      });
+    });
+    expect(d).toEqual({
+      allow: false,
+      code: POLICY_FACTS_INVALID,
+      rule: POLICY_IDS.writerFactsInvalid,
+    });
+    expect(takePolicyEvents().map((e) => [e.kind, e.action])).toEqual([
+      ["facts-invalid", "label.shared.plain"],
+    ]);
+  });
 
   test("a label whose facts no office holds falls to limited, where the permits alone would give the top label", () => {
     const sender = {

@@ -76,6 +76,7 @@ import type {
 import {
   ABOVE_AGENT_CEILING,
   ABOVE_MEMBER_CEILING,
+  runMessageIsData,
 } from "../../identity/agent-fit.ts";
 
 export interface CronDeps {
@@ -325,16 +326,6 @@ function hasKey(body: object, key: string): boolean {
 
 function jobById(deps: CronDeps, id: string | undefined): Cronjob | undefined {
   return deps.listCronjobs().find((cronjob) => cronjob.id === id);
-}
-
-// A run message from anyone but a member at the keyboard is data: its file
-// mentions are defused before the engine reads it. A full personal API token
-// is the member, as on the agent message route; a replies-only one is not.
-function runMessageIsData(identity: Identity): boolean {
-  if (identity.scope === "user") return false;
-  if (identity.scope === "api")
-    return identity.apiTokenLimits?.repliesOnly === true;
-  return true;
 }
 
 export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {

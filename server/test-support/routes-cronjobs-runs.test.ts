@@ -821,6 +821,44 @@ describe("routes/cron run-messages: messageId threading (handler boundary)", () 
       { ...ownerIdentity, scope: "cron-run", cronjobId: "job9", runId: "r9" },
       true,
     ],
+    // Task 00d83732: the shapes where a run message and shared text differ.
+    // A member's pack marks their board and chat text, not their run
+    // messages; a privileged agent's chat text is plain, its run messages
+    // are not.
+    [
+      "a member with a permission pack",
+      {
+        ...ownerIdentity,
+        role: "member",
+        apiTokenLimits: { areas: { tasks: "write" } },
+        memberPack: {
+          pack: { areas: { tasks: "write" }, agentCeiling: "office" },
+          rooms: [],
+        },
+      },
+      false,
+    ],
+    [
+      "a full API token whose areas count for the pack rule",
+      {
+        ...ownerIdentity,
+        scope: "api",
+        apiTokenId: "t3",
+        apiTokenName: "ci",
+        apiTokenLimits: { areas: { tasks: "write" } },
+      },
+      false,
+    ],
+    [
+      "a privileged agent",
+      {
+        ...ownerIdentity,
+        scope: "agent",
+        agentId: "a2",
+        agentAccess: "privileged",
+      },
+      true,
+    ],
   ];
   for (const [label, identity, asData] of asDataCases) {
     it(`a run message and its edit from ${label} ${asData ? "are" : "are not"} sent as data`, async () => {

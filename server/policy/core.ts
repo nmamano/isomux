@@ -110,6 +110,20 @@ export interface ReceiverFacts {
   manager: string;
 }
 
+// label.shared.plain and label.run.plain: the identity that writes text for
+// agents to read (rules/text.cedar).
+export interface WriterFacts {
+  // Identity scope: "user", "api", "agent", "cron-run" or "app".
+  scope: string;
+  // An API token with repliesOnly.
+  repliesOnly: boolean;
+  // The agent's stop (agentAccess, Standard when absent); the rules read it
+  // only for scope "agent".
+  stopRank: number;
+  // packSenderOf gave a sender (a pack that counts).
+  packCounts: boolean;
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -147,6 +161,12 @@ export type PolicyRequest =
       principal: AgentSenderFacts;
       resource: ReceiverFacts;
       context: Record<string, never>;
+    }
+  | {
+      action: "label.shared.plain" | "label.run.plain";
+      principal: WriterFacts;
+      resource: Record<string, never>;
+      context: Record<string, never>;
     };
 
 export type PolicyAction = PolicyRequest["action"];
@@ -159,6 +179,8 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "label.text.plain",
   "agent.place",
   ...AGENT_LABEL_ACTIONS,
+  "label.shared.plain",
+  "label.run.plain",
 ];
 
 // The principal and resource entity types of each action in
@@ -178,6 +200,8 @@ export const ACTION_TYPES: Readonly<
   },
   "label.agent.sameManager": { principal: "AgentSender", resource: "Receiver" },
   "label.agent.plain": { principal: "AgentSender", resource: "Receiver" },
+  "label.shared.plain": { principal: "Writer", resource: "Surface" },
+  "label.run.plain": { principal: "Writer", resource: "Surface" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -204,6 +228,13 @@ export const POLICY_IDS = {
   labelSameManager: "label-same-manager",
   labelSameManagerPrivileged: "label-same-manager-privileged",
   labelFactsInvalid: "label-facts-invalid",
+  sharedPlain: "shared-plain",
+  sharedRepliesOnly: "shared-replies-only",
+  sharedBelowStandard: "shared-below-standard",
+  sharedPack: "shared-pack",
+  runMember: "run-member",
+  runFullToken: "run-full-token",
+  writerFactsInvalid: "writer-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -211,6 +242,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.fitFactsInvalid,
   POLICY_IDS.placeFactsInvalid,
   POLICY_IDS.labelFactsInvalid,
+  POLICY_IDS.writerFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

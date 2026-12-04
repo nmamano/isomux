@@ -88,4 +88,24 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "label-replies-only.cedar",
     expect: "holds",
   },
+  ...(["label.shared.plain", "label.run.plain"] as const).map(
+    (action): PropertyCheck => ({
+      name: `${action}: never for a replies-only token`,
+      action,
+      property: "text-replies-only.cedar",
+      expect: "holds",
+    }),
+  ),
+  {
+    name: "label.shared.plain: never for an agent below Standard or a writer with a pack that counts",
+    action: "label.shared.plain",
+    property: "shared-limited.cedar",
+    expect: "holds",
+  },
+  {
+    name: "label.run.plain: never for an agent, a schedule run or an app",
+    action: "label.run.plain",
+    property: "run-member-or-token.cedar",
+    expect: "holds",
+  },
 ];

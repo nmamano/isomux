@@ -3,7 +3,6 @@
 // write must fit, or why it is exempt.
 
 import {
-  belowStandard,
   parseAgentAccessGrant,
   stopIncludes,
   type AgentAccess,
@@ -23,12 +22,14 @@ import {
 import type { UserRecord } from "../../shared/types.ts";
 import type { Identity } from "./index.ts";
 import type { GuardDeps } from "./guards.ts";
-import { decide } from "../policy/core.ts";
+import { decide, type WriterFacts } from "../policy/core.ts";
 import {
   fitRequest,
   placeRequest,
   senderFacts,
   targetFacts,
+  writerFacts,
+  writerRequest,
 } from "../policy/facts.ts";
 
 // A refusal of the executor's agent checks.
@@ -123,18 +124,28 @@ export const FILE_FIT: Readonly<
 };
 
 // Whether text this identity writes for agents to read (a task, a room chat
-// post) is marked limited, so agents read it as data: an agent below
-// Standard, a replies-only API token, or any identity whose pack the
-// messaging rule bounds.
+// post) is marked limited, so agents read it as data: Cedar's
+// label.shared.plain (server/policy/rules/text.cedar) does not allow it
+// plain. Any deny marks it, a failure code too.
 export function writesAsData(identity: Identity): boolean {
-  if (identity.apiTokenLimits?.repliesOnly === true) return true;
-  if (
-    identity.scope === "agent" &&
-    identity.agentAccess !== undefined &&
-    belowStandard(identity.agentAccess)
-  )
-    return true;
-  return packSenderOf(identity) !== null;
+  return !decide(writerRequest("label.shared.plain", writerOf(identity))).allow;
+}
+
+// Whether a schedule run message (start, steer) from this identity is data,
+// its file mentions defused before the engine reads it: Cedar's
+// label.run.plain (rules/text.cedar) does not allow it plain.
+export function runMessageIsData(identity: Identity): boolean {
+  return !decide(writerRequest("label.run.plain", writerOf(identity))).allow;
+}
+
+// The Writer facts of `identity` (facts.ts writerFacts).
+function writerOf(identity: Identity): WriterFacts {
+  return writerFacts({
+    scope: identity.scope,
+    repliesOnly: identity.apiTokenLimits?.repliesOnly === true,
+    agentAccess: identity.agentAccess,
+    sender: packSenderOf(identity),
+  });
 }
 
 // The rule's sender for an identity with a pack that counts, else null: an
