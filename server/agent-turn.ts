@@ -98,6 +98,8 @@ type AgentTurnDeps = {
     managed: ManagedAgent,
     items: QueuedMessage[] | undefined,
     persist: boolean,
+    // The send's receipt id (BackendSession.send).
+    inputId: string | null,
   ) => void;
 };
 
@@ -291,7 +293,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     if (!sentTo) {
       throw new Error("Cannot send: agent has no session.");
     }
-    await sentTo.send(
+    const receipt = await sentTo.send(
       finalText,
       attachments && attachments.length > 0 ? attachments : undefined,
     );
@@ -364,7 +366,12 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
     // session the send went to: a swap during the send installed another
     // one, and these items do not belong to its conversation.
     if (managed.sessionManager.session === sentTo)
-      deps.recordUnsavedDelivery(managed, opts.resend, !onSendAccepted);
+      deps.recordUnsavedDelivery(
+        managed,
+        opts.resend,
+        !onSendAccepted,
+        receipt?.inputId ?? null,
+      );
     if (onSendAccepted) {
       try {
         onSendAccepted();

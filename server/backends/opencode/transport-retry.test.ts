@@ -236,6 +236,27 @@ it("sends a turn the silent server never started again, once, to the replacement
   expect(turn.lease.turnsEnded(), "each turn entry ended").toBe(2);
 });
 
+// Task de7a5f14: the send's receipt names the first prompt's input, which
+// the retry withdrew before it sent the text again under a new id. The
+// office asks about the input later, on the session it resumes (a new
+// transport), so the retry reports the new id for the office's record.
+// MUTANT: no report (dies on the event).
+it("reports the retry's prompt id as the input's new name", async () => {
+  const turn = retryHarness();
+  expect(await turn.send()).toBe(turn.input(1));
+  await freeze(turn);
+  await settleUntil(() => turn.fake.prompts() === 2);
+  await settleUntil(() =>
+    turn.events.some((event) => event.kind === "input_renamed"),
+  );
+  expect(turn.events.filter((event) => event.kind === "input_renamed")).toEqual(
+    [{ kind: "input_renamed", from: turn.input(1), to: turn.input(2) }],
+  );
+  turn.complete(turn.input(2));
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turnCompletions(turn)).toMatchObject([{ status: "completed" }]);
+});
+
 for (const [what, frames] of [
   ["OpenCode delivered the input", [f.delivered("msg_input_1")]],
   // The delivery frame got lost; a frame of the run still came.

@@ -415,7 +415,10 @@ import { serverStopping } from "./server-stop.ts";
 import {
   bindUnsavedSessionId,
   clearUnsavedDeliveryOnTurnEnd,
+  renameUnsavedInput,
   recordUnsavedDelivery,
+  removeStoppedSend,
+  unsettledUnsaved,
   resendWaits,
 } from "./unsaved-delivery.ts";
 // AgentManager was a singleton function-module (module-level officeState /
@@ -807,8 +810,8 @@ export function createAgentManager(deps: ManagerDeps) {
           { notice: "settings" },
         ),
       logUsageHeadsUp,
-      recordUnsavedDelivery: (managed, items, persist) => {
-        if (recordUnsavedDelivery(managed, items) && persist)
+      recordUnsavedDelivery: (managed, items, persist, inputId) => {
+        if (recordUnsavedDelivery(managed, items, inputId) && persist)
           persistQueueState(managed.info.id, managed);
       },
     });
@@ -906,6 +909,7 @@ export function createAgentManager(deps: ManagerDeps) {
     removeQueueRecord,
     readPersistedQueueRecord,
     requeueUnsavedDelivery,
+    reconcileUnsavedDelivery,
     generateQueuedId,
     isQueueIdleState,
     steerRateLimited,
@@ -928,6 +932,7 @@ export function createAgentManager(deps: ManagerDeps) {
     memberPackOf: (userId) => memberPackOf(userId, getUserById),
     managerRoomsOf: (userId) =>
       managerRoomsOf(userId ? getUserById(userId) : null),
+    settleClock: () => deathClock,
   });
   // The office MCP servers of each agent and the chat affordances
   // (server/agent-affordances.ts). Built right after the message queue, its
@@ -3045,12 +3050,65 @@ export function createAgentManager(deps: ManagerDeps) {
     // the queue at the reset, and a retry now only meets the same limit.
     if (managed.turnFlags.limitStopped) return;
     if (managed.failedTurnRecoveryUsed) return;
-    if (unclaimedQueue(managed).length === 0) return;
+    const queued = unclaimedQueue(managed).length > 0;
+    const unsettled = unsettledUnsaved(managed);
+    if (!queued && !unsettled) return;
     managed.failedTurnRecoveryUsed = true;
     console.log(
-      `[resume] agent ${agentId}: a turn ended in error with ${managed.messageQueue.length} queued; recovering to deliver them`,
+      `[resume] agent ${agentId}: a turn ended in error with ${managed.messageQueue.length} queued${unsettled ? " and messages the engine may not have saved" : ""}; recovering to deliver them`,
     );
-    claimAutoResume(agentId, managed, resumeIdOrDrop(agentId, managed));
+    const sessionId = resumeIdOrDrop(agentId, managed);
+    // A drop put the record back in the queue: the plain recovery sends it.
+    if (queued || sessionId === null || !unsettledUnsaved(managed))
+      claimAutoResume(agentId, managed, sessionId);
+    else claimUnsavedRecovery(agentId, managed, sessionId);
+  }
+
+  // The failed-turn recovery of a record alone. The session is resumed in a
+  // new process, which closes the one that took the record, and the engine is
+  // asked what it saved. What it never saved is delivered; when it saved
+  // everything, the cut turn is not recovered and the agent stays in error,
+  // so the member still sees that the last turn failed. That ends the
+  // recovery's streak: a later requeue gets its own.
+  function claimUnsavedRecovery(
+    agentId: string,
+    managed: ManagedAgent,
+    sessionId: string,
+  ): void {
+    if (managed.autoResumeInProgress) return;
+    managed.autoResumeInProgress = true;
+    const recovery = (async () => {
+      try {
+        await recoverOwnedSession(agentId, managed, sessionId);
+        await managed.sessionManager.replaceWith(managed, sessionId);
+        if (agents.get(agentId) !== managed) return;
+        await reconcileUnsavedDelivery(agentId, managed);
+        if (agents.get(agentId) !== managed || managed.info.state !== "error")
+          return;
+        if (unclaimedQueue(managed).length > 0)
+          updateState(agentId, "waiting_for_response");
+        else managed.failedTurnRecoveryUsed = false;
+      } catch (err) {
+        console.error(
+          `Agent ${agentId}: the recovery of unsaved messages failed:`,
+          errMessage(err),
+        );
+      }
+    })();
+    void recovery.finally(() => {
+      managed.autoResumeInProgress = false;
+    });
+  }
+
+  // A drop put messages back in the queue of an errored agent: nothing else
+  // would start their turn until a new message arrives.
+  function recoverRequeueInError(
+    agentId: string,
+    managed: ManagedAgent,
+    resent: number,
+  ): void {
+    if (resent > 0 && managed.info.state === "error")
+      scheduleFailedTurnRecovery(agentId, managed);
   }
 
   // A caller's turn failed after its backend sent auth_needed: the event
@@ -3831,6 +3889,11 @@ export function createAgentManager(deps: ManagerDeps) {
   // Process one normalized event from a BackendSession stream.
   function processNormalizedEvent(agentId: string, ev: NormalizedEvent) {
     const eventManaged = agents.get(agentId);
+    if (ev.kind === "input_renamed") {
+      if (eventManaged && renameUnsavedInput(eventManaged, ev.from, ev.to))
+        persistQueueState(agentId, eventManaged);
+      return;
+    }
     // Background work is not turn activity: it moves no state, stamps no
     // liveness or idle clock (so it holds the idle release only until
     // BACKGROUND_HOLD_MS after the last turn, never longer) and writes no log
@@ -5970,6 +6033,7 @@ export function createAgentManager(deps: ManagerDeps) {
     } else if (!managed.sessionManager.sessionId) {
       // The chat still shows these messages: no conversation was cleared.
       const resent = requeueUnsavedDelivery(agentId, managed, null, true);
+      recoverRequeueInError(agentId, managed, resent);
       if (resent > 0) {
         console.log(
           `[resume] agent ${agentId}: its process ended before it reported a session; sending its ${resent} message(s) again`,
@@ -6007,6 +6071,7 @@ export function createAgentManager(deps: ManagerDeps) {
     }
     const cleared = clearStaleAutoResumeState(agentId, managed);
     const resent = requeueUnsavedDelivery(agentId, managed, sessionId, false);
+    recoverRequeueInError(agentId, managed, resent);
     noteUnresumableSession(
       agentId,
       managed.info.agentType,
@@ -6797,7 +6862,9 @@ export function createAgentManager(deps: ManagerDeps) {
   function flushStillWanted(agentId: string, managed: ManagedAgent): boolean {
     return (
       agents.get(agentId) === managed &&
-      (managed.messageQueue.length > 0 || handoffWaiting(managed)) &&
+      (managed.messageQueue.length > 0 ||
+        handoffWaiting(managed) ||
+        unsettledUnsaved(managed)) &&
       !queueHeld(managed) &&
       isQueueIdleState(managed.info.state) &&
       !inMultiStepFlow(managed) &&
@@ -6982,6 +7049,25 @@ export function createAgentManager(deps: ManagerDeps) {
             }),
           );
           updateState(agentId, "error");
+          return;
+        }
+      }
+
+      // A record a turn left without turn_completed: the engine is asked
+      // which of it the conversation holds, and the rest goes first in this
+      // batch. The process that took it is gone or its turn is over: a flush
+      // runs with no owned turn, and a swap closed the old process.
+      if (unsettledUnsaved(managed)) {
+        const sessionAtAsk = managed.sessionManager.session;
+        await reconcileUnsavedDelivery(agentId, managed);
+        if (!flushStillWanted(agentId, managed)) return;
+        // A swap during the question: the flush goes again on the session
+        // it installs.
+        if (
+          managed.sessionManager.session !== sessionAtAsk ||
+          managed.sessionManager.swapping
+        ) {
+          run.rerun = true;
           return;
         }
       }
@@ -8901,11 +8987,9 @@ export function createAgentManager(deps: ManagerDeps) {
     }
     managed.sessionManager.aborting = true;
     // A Stop ends the turn on purpose: what it accepted is not sent again
-    // when the engine did not save it (server/unsaved-delivery.ts).
-    if (managed.unsavedDelivery) {
-      managed.unsavedDelivery = null;
-      persistQueueState(agentId, managed);
-    }
+    // when the engine did not save it. Earlier sends stay for the reconcile
+    // (server/unsaved-delivery.ts).
+    if (removeStoppedSend(managed)) persistQueueState(agentId, managed);
     let abortDone!: (result: AbortResult) => void;
     managed.sessionManager.abortPromise = new Promise<AbortResult>((res) => {
       abortDone = res;

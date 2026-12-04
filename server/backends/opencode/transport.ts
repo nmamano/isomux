@@ -967,7 +967,12 @@ export class OpenCodeTransport {
     };
   }
 
-  async send(parts: OpenCodePromptPart[], sink: EventSink): Promise<void> {
+  // Resolves with the prompt's id once OpenCode answered it (null when the
+  // turn ended before an answer): it names the input (settleInputs).
+  async send(
+    parts: OpenCodePromptPart[],
+    sink: EventSink,
+  ): Promise<string | null> {
     // The owned turn reads a stream of its own. A turn of OpenCode's own ends
     // first: the desk shows it busy, so a message waits for it anyway.
     this.stopWatcher();
@@ -1085,14 +1090,14 @@ export class OpenCodeTransport {
         new Error(),
         "OpenCode cannot send a turn without an Isomux system prompt",
       );
-      return;
+      return null;
     }
     if (this.systemPrompt.includes(OPENCODE_TURN_HANDLE_PLACEHOLDER)) {
       fail(
         new Error(),
         "OpenCode cannot send office instructions without an authority binding",
       );
-      return;
+      return null;
     }
     // A skill's office calls carry the turn handle placeholder too
     // (command-handlers.ts executeSkill).
@@ -1112,7 +1117,7 @@ export class OpenCodeTransport {
           new Error(),
           "OpenCode cannot send office calls without an authority binding",
         );
-        return;
+        return null;
       }
       turnText = fillAuthority(turnText, this.authorityBinding);
     }
@@ -1383,6 +1388,10 @@ export class OpenCodeTransport {
         if (!input)
           throw new Error("OpenCode returned an invalid prompt answer.");
         this.turnInput.id = input;
+        // The send's receipt names the first attempt's input, which the
+        // retry withdrew: the office's record takes the new id.
+        if (lost?.input)
+          emitHere({ kind: "input_renamed", from: lost.input, to: input });
         this.turnInput.onId?.();
       } catch (error) {
         if (attempt !== mine) return;
@@ -1409,6 +1418,7 @@ export class OpenCodeTransport {
       }
     };
     await runAttempt(1);
+    return this.turnInput.id;
   }
 
   // The shared server was lost under the turn, and nothing the turn did
@@ -1743,6 +1753,31 @@ export class OpenCodeTransport {
       this.contractShapeSink?.("http:fork:{data:{id:string}}");
       return child;
     });
+  }
+
+  // Of these inputs (their prompt ids), the ones the conversation holds.
+  // Each other one is withdrawn from the inbox, where a frozen server keeps
+  // an answered input that a later prompt would promote. A failed read or
+  // withdraw cannot tell (null).
+  async settleInputs(inputIds: string[]): Promise<Set<string> | null> {
+    try {
+      return await this.outsideTurn(async (sessionId) => {
+        const messages = (await this.readMessages(sessionId)).map(asRecord);
+        const held = new Set(
+          inputIds.filter((id) =>
+            messages.some(
+              (message) =>
+                stringField(message, "id") === id && message.type === "user",
+            ),
+          ),
+        );
+        for (const id of inputIds)
+          if (!held.has(id)) await this.cancelPendingInput(sessionId, id);
+        return held;
+      });
+    } catch {
+      return null;
+    }
   }
 
   async deleteSession(): Promise<void> {

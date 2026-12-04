@@ -404,7 +404,7 @@ describe("ClaudeSession send", () => {
   });
   afterAll(() => removeStateDir(join(STATE_ROOT, "logs", "test-agent")));
 
-  it("sends text alone as a string, and text with attachments as one notice block after it", async () => {
+  it("sends text alone as a user message, and text with attachments as one notice block after it", async () => {
     mkdirSync(FILES_DIR, { recursive: true });
     writeFileSync(join(FILES_DIR, "shot.png"), Buffer.from([0x89, 0x50]));
     writeFileSync(join(FILES_DIR, "notes.md"), "SECRET CONTENTS\n");
@@ -418,7 +418,7 @@ describe("ClaudeSession send", () => {
     ]);
     await session.send("", [att("missing.txt", "text/plain")]);
     await session.send("", [att("shot.png", "image/png")]);
-    expect(conv.sends[0]).toBe("hello");
+    expect((conv.sends[0] as SDKUserMessage).message.content).toBe("hello");
     const blocks = conv.sends.slice(1).map(
       (sent) =>
         (sent as SDKUserMessage).message.content as {
@@ -436,6 +436,27 @@ describe("ClaudeSession send", () => {
     expect(blocks[1]).toEqual([{ type: "text", text: "" }]);
     expect(blocks[2]).toHaveLength(1);
     expect(blocks[2][0].text).toContain(join(FILES_DIR, "shot.png"));
+  });
+
+  // Task de7a5f14: the CLI keeps a streamed message's uuid on its transcript
+  // line (probe, Claude 2.1.322), and drops a second message with a uuid it
+  // has. MUTANTS: no uuid on the message (dies on the receipt); one id for
+  // the session (dies on the inequality); the attachment path without it.
+  it("names each input: the receipt is the uuid of the message the CLI gets, new per send", async () => {
+    const fake = new FakeSdkClient();
+    const { session, conv } = makeSession(fake);
+    const receipts: unknown[] = [
+      await session.send("hello"),
+      await session.send("again"),
+      await session.send("", [att("missing.txt", "text/plain")]),
+    ];
+    const uuids = conv.sends.map((sent) => (sent as SDKUserMessage).uuid);
+    expect(uuids).toHaveLength(3);
+    for (const [i, uuid] of uuids.entries()) {
+      expect(typeof uuid).toBe("string");
+      expect(receipts[i]).toEqual({ inputId: uuid });
+    }
+    expect(new Set(uuids).size).toBe(3);
   });
 });
 
@@ -1962,7 +1983,9 @@ describe("ClaudeSession plan mode", () => {
     expect(conv.sends).toEqual([]);
     release();
     await sent;
-    expect(conv.sends).toEqual(["go"]);
+    expect(
+      conv.sends.map((m) => (m as SDKUserMessage).message.content),
+    ).toEqual(["go"]);
   });
 
   it("a refused start-in-plan request reports plan mode off", async () => {

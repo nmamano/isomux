@@ -92,6 +92,7 @@ import {
   type UserSkillRoot,
 } from "./skills.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
+import { unsettledUnsaved } from "./unsaved-delivery.ts";
 import { nextFailure, persistedFailure } from "./agent-failure.ts";
 import type { createTaskStore } from "./task-store.ts";
 
@@ -538,7 +539,13 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       managed.queueDedupe = persisted.dedupe;
       // No process from before the restart is left to bind to.
       if (persisted.unsaved)
-        managed.unsavedDelivery = { ...persisted.unsaved, session: null };
+        managed.unsavedDelivery = {
+          sessionId: persisted.unsaved.sessionId,
+          session: null,
+          groups: persisted.unsaved.groups ?? [
+            { inputId: null, items: persisted.unsaved.items },
+          ],
+        };
     }
     agents.set(p.id, managed);
     deps.refreshMemberSkills(p.id);
@@ -856,10 +863,17 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     // resume branch. The turn runner is configured before restoreAgents runs
     // (see isomux-office.ts boot ordering), so runAgentTurn is safe to enter. The
     // queue watchdog is the backstop if any kick is lost.
+    // An agent with a record the engine can be asked about wakes too: its
+    // flush asks the resumed session what it saved and sends the rest.
     for (const [agentId, m] of agents) {
       if (m.messageQueue.length > 0) {
         console.log(
           `Replaying ${m.messageQueue.length} queued message(s) for ${m.info.name} (${agentId})`,
+        );
+        requestFlush(agentId, "boot-replay");
+      } else if (unsettledUnsaved(m)) {
+        console.log(
+          `Checking the messages ${m.info.name} (${agentId}) took before the restart`,
         );
         requestFlush(agentId, "boot-replay");
       }

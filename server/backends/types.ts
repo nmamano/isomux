@@ -403,6 +403,10 @@ export type NormalizedEvent =
   // except a task's end with no owned turn on an engine that declares
   // engineTurns (a turn of the engine's own follows).
   | { kind: "background_tasks"; tasks: ReportedBackgroundTask[] }
+  // The engine took a sent input again under a new id (an OpenCode turn
+  // retried on a new server): the unsaved-delivery record's receipt `from`
+  // becomes `to`. Not a turn event: it moves no state and writes no log.
+  | { kind: "input_renamed"; from: string; to: string }
   // A tool call was auto-denied without an interactive prompt: newer Claude
   // SDKs emit system/permission_denied for the deny short-circuit in
   // canUseTool - auto-mode classifier, deny rules, dontAsk mode. A refusal
@@ -538,6 +542,13 @@ export type SubscriptionUsageResult =
   | { kind: "unavailable" }
   | { kind: "unknown" };
 
+// What BackendSession.send returns. `inputId`: the id of the input in the
+// engine's conversation (Claude: the user line's uuid; Codex: the turn id;
+// OpenCode: the prompt's message id).
+export interface SendReceipt {
+  inputId?: string;
+}
+
 export interface BackendSession {
   // Stream of normalized events. The persistent consumer (SessionManager.consume)
   // iterates this for the session's lifetime; `close()` ends the iteration.
@@ -572,7 +583,21 @@ export interface BackendSession {
   // path-notice text line (shared convention in server/attachment-prompt.ts)
   // and the agent opens the file on demand. Backends only differ in the wire
   // wrapper (Claude: ContentBlockParam[]; Codex: UserInput text items).
-  send(text: string, attachments?: AttachmentSpec[]): Promise<void>;
+  // Resolves when the engine took the input; the receipt names the input in
+  // the engine's conversation (settleInputs). A resend is a new send, so it
+  // gets a new id: Claude drops a second input with an id it already has.
+  send(
+    text: string,
+    attachments?: AttachmentSpec[],
+  ): Promise<SendReceipt | void>;
+
+  // Inputs an earlier process of this conversation took (send's receipt
+  // ids), or this session took in a turn that ended without turn_completed:
+  // the ids the conversation holds. Every other id is never taken later (a
+  // backend withdraws what it still holds). Null: the backend cannot tell.
+  // The caller calls it only after the process that took the inputs closed
+  // or its turn ended. Never rejects.
+  settleInputs?(inputIds: string[]): Promise<Set<string> | null>;
 
   // Resolve a previously-yielded approval_request. Idempotent per approvalId.
   approve(approvalId: string, decision: ApprovalDecision): Promise<void>;

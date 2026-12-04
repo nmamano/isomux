@@ -35,6 +35,7 @@ import type {
   SubscriptionUsageResult,
   StoredSessionState,
   SessionAccessOptions,
+  SendReceipt,
   TokenUsage,
 } from "../backends/types.ts";
 import { DEFAULT_AGENT_CAPABILITIES } from "../../shared/types.ts";
@@ -94,7 +95,19 @@ export interface FakeSessionConfig {
   // When set, the session implements BackendSession.reloadSkills() (like
   // Codex): each call counts in reloadSkillsCount and runs this hook first.
   onReloadSkills?: (session: FakeSession) => void;
+  // When true, send() returns a receipt with a fresh input id (unique across
+  // every session of the process), like a backend that names the inputs it
+  // takes. The ids land in receipts, in send order.
+  inputIds?: boolean;
+  // When set, the session implements BackendSession.settleInputs with it:
+  // the test plays the engine's answer. Each call lands in settleCalls.
+  settleInputs?: (
+    inputIds: string[],
+    session: FakeSession,
+  ) => Promise<Set<string> | null>;
 }
+
+let fakeInputCounter = 0;
 
 // A scriptable BackendSession. Construct via FakeBackend.createSession /
 // resumeSession; drive it from a test with push()/pushAll()/completeTurn().
@@ -121,7 +134,14 @@ export class FakeSession implements BackendSession {
   // Present only when FakeSessionConfig.onReloadSkills is set.
   reloadSkills?: () => Promise<void>;
   reloadSkillsCount = 0;
+  // The receipt ids send() returned (inputIds sessions only), in order.
+  readonly receipts: string[] = [];
+  // Every settleInputs() call's ids, in order (settleInputs sessions only).
+  readonly settleCalls: string[][] = [];
+  // Present only when FakeSessionConfig.settleInputs is set.
+  settleInputs?: (inputIds: string[]) => Promise<Set<string> | null>;
 
+  private readonly inputIds: boolean;
   private buffer: NormalizedEvent[] = [];
   private resolveWake: (() => void) | null = null;
   private ended = false;
@@ -154,6 +174,14 @@ export class FakeSession implements BackendSession {
     this.manualSend = cfg.manualSend ?? false;
     this.hangOnClose = cfg.hangOnClose ?? false;
     this.planModeError = cfg.planModeError;
+    this.inputIds = cfg.inputIds ?? false;
+    const settle = cfg.settleInputs;
+    if (settle) {
+      this.settleInputs = (inputIds) => {
+        this.settleCalls.push([...inputIds]);
+        return settle(inputIds, this);
+      };
+    }
     if (cfg.steerPush) {
       const answer = cfg.steerAnswer;
       this.steer = (text, steerId) =>
@@ -269,14 +297,20 @@ export class FakeSession implements BackendSession {
     }
   }
 
-  async send(text: string, attachments?: AttachmentSpec[]): Promise<void> {
+  async send(
+    text: string,
+    attachments?: AttachmentSpec[],
+  ): Promise<SendReceipt | void> {
     this.sent.push({ text, attachments });
+    const inputId = this.inputIds ? `fake-input-${++fakeInputCounter}` : null;
+    if (inputId) this.receipts.push(inputId);
     this.onSend?.(text, attachments, this);
     if (this.manualSend) {
       await new Promise<void>((resolve, reject) => {
         this.sendWaiters.push({ resolve, reject });
       });
     }
+    if (inputId) return { inputId };
   }
 
   // Set by a test to make approve() reject, modelling a backend that will not

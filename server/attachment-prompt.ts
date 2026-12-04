@@ -296,10 +296,10 @@ export async function prepareMemberCopies(
 // Keeps the sends of one session in order when some must wait for an async
 // step first (prepareMemberCopies): each send's step starts after the
 // previous send was handed to the engine.
-export function createSendOrder(): <T>(
+export function createSendOrder(): <T, R = void>(
   prepare: () => Promise<T>,
-  deliver: (prepared: T) => Promise<void>,
-) => Promise<void> {
+  deliver: (prepared: T) => Promise<R>,
+) => Promise<R> {
   let last: Promise<unknown> = Promise.resolve();
   return (prepare, deliver) => {
     const prepared = last.then(prepare);

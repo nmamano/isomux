@@ -515,8 +515,13 @@ export interface ManagedAgent {
   // Messages a backend process accepted (runAgentTurn) in a turn it has not
   // ended (server/unsaved-delivery.ts). Mirrored to the agent's message-queue
   // record. When the session they went to is dropped because the engine
-  // never saved it, they go back to the head of the queue. Unset: none.
+  // never saved it, they go back to the head of the queue. When a turn ended
+  // without turn_completed and the session resumes, the engine is asked
+  // which of them it saved (reconcileUnsavedDelivery). Unset: none.
   unsavedDelivery?: UnsavedDelivery | null;
+  // The running reconcile of that record: a second caller waits for it and
+  // never asks the engine a second time. In memory only.
+  unsavedReconcile?: Promise<number> | null;
   // Date.now() of the watchdog's last forced recovery for this agent. Forced
   // recovery is rate-limited (cooldown) so a truly unrecoverable wedge (an
   // adapter that ignores close/send teardown) escalates via logs instead of
@@ -884,8 +889,23 @@ export type RunSendResult =
 // that accepted the items, null while that session had not reported one.
 // `session` binds a null-id record to the process that accepted it; it is
 // never persisted, so a record read at boot has none.
+// `groups`: one per accepted send, in send order. `inputId` is the send's
+// receipt id (BackendSession.settleInputs), null when the backend gave none
+// or the record predates ids.
 export interface UnsavedDelivery {
   sessionId: string | null;
   session: BackendSession | null;
+  groups: UnsavedSend[];
+}
+
+// `unknown`: settleInputs could not tell for this group, so it is not sent
+// again and wakes nothing; it goes at the next turn end. In memory only: a
+// boot asks once more.
+// `turn`: the turn deferred that was open when the send was accepted, so a
+// Stop finds its own send. In memory only.
+export interface UnsavedSend {
+  inputId: string | null;
   items: QueuedMessage[];
+  unknown?: true;
+  turn?: unknown;
 }

@@ -117,6 +117,7 @@ import type {
   NormalizedMessage,
   OneShotOptions,
   PermissionModeOption,
+  SendReceipt,
   SessionAccessOptions,
   SubscriptionUsageResult,
   SubscriptionUsageWindow,
@@ -1819,7 +1820,34 @@ export class CodexSession implements BackendSession {
     }
   }
 
-  async send(text: string, attachments?: AttachmentSpec[]): Promise<void> {
+  // BackendSession.settleInputs (task de7a5f14).
+  // An input is named by its turn (turn/start's answer comes before Codex
+  // writes the input), so a stored turn that holds a userMessage item is a
+  // saved input. A turn of a closed process takes nothing later. A failed
+  // read cannot tell.
+  async settleInputs(inputIds: string[]): Promise<Set<string> | null> {
+    if (!this.threadId) return null;
+    try {
+      const turns = await listThreadTurns(this.client, this.threadId, "full");
+      const held = new Set(
+        turns
+          .filter((turn) =>
+            turn.items.some(
+              (item) => (item as { type?: unknown })?.type === "userMessage",
+            ),
+          )
+          .map((turn) => turn.id),
+      );
+      return new Set(inputIds.filter((id) => held.has(id)));
+    } catch {
+      return null;
+    }
+  }
+
+  async send(
+    text: string,
+    attachments?: AttachmentSpec[],
+  ): Promise<SendReceipt> {
     // A member's agent at folder and web: their runner makes the copies, and
     // every send waits for the one before it.
     if (this.inFolder && hostForEnv(this.opts.env).member !== undefined) {
@@ -1845,7 +1873,7 @@ export class CodexSession implements BackendSession {
     text: string,
     attachments: AttachmentSpec[] | undefined,
     copies: AttachmentNotice[] | null,
-  ): Promise<void> {
+  ): Promise<SendReceipt> {
     // Wait for bootstrap (initialize + thread/start) to finish so callers
     // who fire send() immediately after a session swap don't race. After
     // bootstrap, threadId is either set (success) or still null (bootstrap
@@ -1899,8 +1927,12 @@ export class CodexSession implements BackendSession {
     // - the orchestrator would surface a bogus mid-turn failure.
     const starting: CodexTurn = { kind: "starting", attempt: "send" };
     this.setTurn(starting);
+    let answer: unknown;
     try {
-      await this.client.request("turn/start", this.turnStartParams(input));
+      answer = await this.client.request(
+        "turn/start",
+        this.turnStartParams(input),
+      );
     } catch (err) {
       // If turn/start itself rejects with an auth-shaped error (a future
       // codex revision could pre-check auth before accepting the turn),
@@ -1929,6 +1961,9 @@ export class CodexSession implements BackendSession {
     this.lateToolResultNoticeEmitted = false;
     this.lateToolResultNoticeArmed = false;
     if (this.abandonedTurn?.id === null) this.abandonedTurn = null;
+    const turnId = (answer as { turn?: { id?: unknown } } | undefined)?.turn
+      ?.id;
+    return typeof turnId === "string" ? { inputId: turnId } : {};
   }
 
   private scheduleCapacityRetry(delayMs: number, run: () => void): () => void {

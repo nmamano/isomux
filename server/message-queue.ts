@@ -11,7 +11,7 @@ import type {
 } from "../shared/types.ts";
 import { accessGrantOf } from "../shared/agent-access.ts";
 import { errMessage } from "../shared/errors.ts";
-import { msg, type LogText } from "../shared/i18n/log-message.ts";
+import { msg, msgN, type LogText } from "../shared/i18n/log-message.ts";
 import {
   defuseFileMentions,
   defuseSenderLabels,
@@ -47,12 +47,15 @@ import {
   type EnqueueResult,
   type ManagedAgent,
   type SendNowResult,
+  type UnsavedSend,
 } from "./internal-types.ts";
 import { loadMessageQueuesRaw, saveMessageQueues } from "./persistence.ts";
 import { queueHeld } from "./queue-flush.ts";
 import { engineTurnAwaited } from "./idle-release.ts";
 import {
+  cleanedForReconcile,
   cleanedForSendAgain,
+  unsavedItems,
   unsavedItemsToSendAgain,
   type PersistedUnsavedDelivery,
 } from "./unsaved-delivery.ts";
@@ -108,6 +111,12 @@ export interface MessageQueueDeps {
   // An agent's message reached another agent: the receiver may reply to it
   // under the pack rule.
   recordHeardFrom: (receiverId: string, writerId: string) => void;
+  // The clock that bounds the engine's answer in reconcileUnsavedDelivery
+  // (the restart-wake clock; tests inject it).
+  settleClock: () => {
+    setTimeout(fn: () => void, ms: number): unknown;
+    clearTimeout(handle: unknown): void;
+  };
 }
 
 export function createMessageQueue(deps: MessageQueueDeps) {
@@ -128,9 +137,12 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     recordHeardFrom,
     memberPackOf,
     managerRoomsOf,
+    settleClock,
   } = deps;
 
   const QUEUE_MAX = 50;
+  // How long a reconcile waits for the engine's answer (settleInputs).
+  const SETTLE_TIMEOUT_MS = 30_000;
   const QUEUE_DEDUPE_TTL_MS = 5 * 60_000;
   // Agent-initiated steering: how many times other agents may
   // interrupt one receiver's turns within a rolling window before further
@@ -762,7 +774,11 @@ export function createMessageQueue(deps: MessageQueueDeps) {
         ? {
             unsaved: {
               sessionId: unsaved.sessionId,
-              items: [...unsaved.items],
+              items: unsavedItems(unsaved),
+              groups: unsaved.groups.map((g) => ({
+                inputId: g.inputId,
+                items: [...g.items],
+              })),
             },
           }
         : {}),
@@ -859,11 +875,33 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       if (
         items.length > 0 &&
         (u.sessionId === null || typeof u.sessionId === "string")
-      )
-        unsaved = { sessionId: u.sessionId, items };
+      ) {
+        const groups = readPersistedGroups(u.groups);
+        unsaved = {
+          sessionId: u.sessionId,
+          items,
+          ...(groups ? { groups } : {}),
+        };
+      }
     }
     if (queue.length === 0 && dedupe.size === 0 && !unsaved) return null;
     return { queue, dedupe, unsaved };
+  }
+
+  // The `groups` of a persisted record, or null when any group is invalid:
+  // the record then reads as one group with no input id.
+  function readPersistedGroups(raw: unknown): UnsavedSend[] | null {
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    const groups: UnsavedSend[] = [];
+    for (const g of raw) {
+      if (typeof g !== "object" || g === null) return null;
+      const r = g as Record<string, unknown>;
+      if (r.inputId !== null && typeof r.inputId !== "string") return null;
+      if (!Array.isArray(r.items) || r.items.length === 0) return null;
+      if (!r.items.every((item) => isValidQueuedMessage(item))) return null;
+      groups.push({ inputId: r.inputId, items: r.items });
+    }
+    return groups;
   }
 
   // The items of ManagedAgent.unsavedDelivery for `droppedId` go back to the
@@ -892,6 +930,120 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     emitQueueUpdate(agentId, managed);
     persistQueueState(agentId, managed);
     return back.length;
+  }
+
+  // The record of the installed session, left by a turn that ended without
+  // turn_completed (its process is gone, or the turn failed): the groups the
+  // engine saved are dropped, the others go back to the head of the queue,
+  // in one store write (server/unsaved-delivery.ts). Groups the engine cannot
+  // tell about are marked and stay until the next turn end. One run per
+  // agent: a second caller waits for the running one. The caller calls it
+  // only after the process that took the record closed or its turn ended.
+  // Returns how many items went back.
+  function reconcileUnsavedDelivery(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<number> {
+    if (managed.unsavedReconcile) return managed.unsavedReconcile;
+    const run = reconcileOnce(agentId, managed).finally(() => {
+      if (managed.unsavedReconcile === run) managed.unsavedReconcile = null;
+    });
+    managed.unsavedReconcile = run;
+    return run;
+  }
+
+  async function reconcileOnce(
+    agentId: string,
+    managed: ManagedAgent,
+  ): Promise<number> {
+    const record = managed.unsavedDelivery;
+    const session = managed.sessionManager.session;
+    const sessionId = managed.sessionManager.sessionId;
+    if (!record || !session || !sessionId || record.sessionId !== sessionId)
+      return 0;
+    const asked = record.groups.filter(
+      (g): g is UnsavedSend & { inputId: string } =>
+        g.inputId !== null && !g.unknown,
+    );
+    if (asked.length === 0) return 0;
+    const contextGen = managed.contextGen;
+    const saved = await settleWithin(
+      session,
+      asked.map((g) => g.inputId),
+    );
+    // The answer is about the conversation and record it was asked for: a
+    // swap, a conversation change, a Stop, a drop or a kill during the wait
+    // makes it stale.
+    if (
+      agents.get(agentId) !== managed ||
+      managed.unsavedDelivery !== record ||
+      managed.sessionManager.session !== session ||
+      managed.sessionManager.sessionId !== sessionId ||
+      managed.contextGen !== contextGen
+    )
+      return 0;
+    const live = asked.filter((g) => record.groups.includes(g));
+    if (saved === null) {
+      for (const g of live) g.unknown = true;
+      return 0;
+    }
+    const settled = new Set<UnsavedSend>(live);
+    record.groups = record.groups.filter((g) => !settled.has(g));
+    if (record.groups.length === 0) managed.unsavedDelivery = null;
+    const items = live
+      .filter((g) => !saved.has(g.inputId))
+      .flatMap((g) => g.items);
+    const back: QueuedMessage[] = [];
+    for (const item of cleanedForReconcile(items, managed.messageQueue)) {
+      back.push({
+        ...item,
+        id: generateQueuedId([...managed.messageQueue, ...back]),
+        queuedAt: Date.now(),
+      });
+    }
+    managed.messageQueue.unshift(...back);
+    if (back.length > 0) emitQueueUpdate(agentId, managed);
+    persistQueueState(agentId, managed);
+    if (back.length > 0) {
+      console.log(
+        `[resume] agent ${agentId}: the engine never saved ${back.length} message(s) its last process took; sending them again`,
+      );
+      addLogEntry(
+        agentId,
+        "system",
+        msgN("systemEntries.unsavedResent", back.length),
+      );
+    }
+    return back.length;
+  }
+
+  // The engine's answer, or null when it cannot tell, throws, or does not
+  // answer within SETTLE_TIMEOUT_MS.
+  function settleWithin(
+    session: BackendSession,
+    inputIds: string[],
+  ): Promise<Set<string> | null> {
+    if (!session.settleInputs) return Promise.resolve(null);
+    const clock = settleClock();
+    return new Promise((resolve) => {
+      const timer = clock.setTimeout(() => {
+        console.error(
+          `settleInputs did not answer within ${SETTLE_TIMEOUT_MS} ms; the messages are not sent again`,
+        );
+        resolve(null);
+      }, SETTLE_TIMEOUT_MS);
+      session.settleInputs!(inputIds).then(
+        (answer) => {
+          clock.clearTimeout(timer);
+          resolve(answer);
+        },
+        (err: unknown) => {
+          clock.clearTimeout(timer);
+          console.error("settleInputs failed:", errMessage(err));
+          resolve(null);
+        },
+      );
+    });
   }
 
   function generateQueuedId(existing: QueuedMessage[]): string {
@@ -1232,6 +1384,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     removeQueueRecord,
     readPersistedQueueRecord,
     requeueUnsavedDelivery,
+    reconcileUnsavedDelivery,
     generateQueuedId,
     isQueueIdleState,
     steerRateLimited,

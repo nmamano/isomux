@@ -3,6 +3,7 @@ import {
   type SessionFiles,
   type SessionFilesPrepare,
 } from "../engine-session-store.ts";
+import { randomUUID } from "node:crypto";
 import { claudeSessionStore } from "./claude/session-store.ts";
 import { withAgentSpawn } from "./claude/agent-spawn.ts";
 import { hostForEnv, isMemberEnv } from "../member-hosts.ts";
@@ -162,6 +163,7 @@ import type {
   NormalizedMessage,
   OneShotOptions,
   PermissionModeOption,
+  SendReceipt,
   SessionPluginReload,
   StoredSessionState,
   SubagentOrigin,
@@ -1151,6 +1153,14 @@ export class ClaudeSession implements BackendSession {
   // first message cannot reach the CLI before the mode change.
   private planModeReady: Promise<void> | null = null;
 
+  // What settleInputs reads the stored conversation with.
+  private readonly store: {
+    sdkClient: SdkClient;
+    cwd: string;
+    env?: { [key: string]: string | undefined };
+    sessionId?: string;
+  };
+
   constructor(
     private readonly agentId: string,
     sdkClient: SdkClient,
@@ -1164,6 +1174,12 @@ export class ClaudeSession implements BackendSession {
     // Filled by the safety hooks of sdkOpts (buildSdkOpts).
     private readonly denials: SafetyDenials = new SafetyDenials(),
   ) {
+    this.store = {
+      sdkClient,
+      cwd: sdkOpts.cwd,
+      env: sdkOpts.env,
+      sessionId: resumeSessionId,
+    };
     this.bypassPermissions = sdkOpts.permissionMode === "bypassPermissions";
     this.baseMode = sdkOpts.permissionMode ?? "default";
     this.imageSink = ({ data, mediaType, suggestedName }) =>
@@ -1411,7 +1427,35 @@ export class ClaudeSession implements BackendSession {
     }
   }
 
-  async send(text: string, attachments?: AttachmentSpec[]): Promise<void> {
+  // BackendSession.settleInputs (task de7a5f14).
+  // The CLI keeps a streamed message's uuid on its transcript line, so the
+  // ids found as user lines are saved. A process this session runs could
+  // still take an input, so a resumed session answers only for the earlier
+  // process's inputs: the caller asks after that process closed. A
+  // transcript with no messages (the CLI may have swept it; the resume puts
+  // it back) or a failed read cannot tell.
+  async settleInputs(inputIds: string[]): Promise<Set<string> | null> {
+    const { sdkClient, cwd, env, sessionId } = this.store;
+    if (!sessionId) return null;
+    try {
+      const messages = await sdkClient.getSessionMessages(sessionId, {
+        dir: cwd,
+        sessionStore: claudeSessionStore(sessionId, cwd, env),
+      });
+      if (messages.length === 0) return null;
+      const held = new Set(
+        messages.filter((m) => m.type === "user").map((m) => m.uuid),
+      );
+      return new Set(inputIds.filter((id) => held.has(id)));
+    } catch {
+      return null;
+    }
+  }
+
+  async send(
+    text: string,
+    attachments?: AttachmentSpec[],
+  ): Promise<SendReceipt> {
     // A member's agent at folder and web: every send waits for the one
     // before it, since a send with uploads first waits for their copies.
     if (this.attachmentDelivery?.kind === "member-copy") {
@@ -1430,19 +1474,21 @@ export class ClaudeSession implements BackendSession {
     text: string,
     attachments: AttachmentSpec[] | undefined,
     delivery: AttachmentDelivery | undefined,
-  ): Promise<void> {
+  ): Promise<SendReceipt> {
     if (this.planModeReady) await this.planModeReady;
-    if (attachments && attachments.length > 0) {
-      const message = buildClaudeUserMessage(
-        this.agentId,
-        text,
-        attachments,
-        delivery,
-      );
-      await this.conversation.send(message);
-    } else {
-      await this.conversation.send(text);
-    }
+    // A new uuid per send: the CLI drops a message with a uuid it has, so a
+    // resend must never reuse one.
+    const uuid = randomUUID();
+    const message: SDKUserMessage =
+      attachments && attachments.length > 0
+        ? buildClaudeUserMessage(this.agentId, text, attachments, delivery)
+        : {
+            type: "user",
+            message: { role: "user", content: text },
+            parent_tool_use_id: null,
+          };
+    await this.conversation.send({ ...message, uuid });
+    return { inputId: uuid };
   }
 
   approve(approvalId: string, decision: ApprovalDecision): Promise<void> {

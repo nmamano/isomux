@@ -10,12 +10,17 @@
 import { describe, it, expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FakeBackend, type FakeSession } from "./fake-backend.ts";
+import {
+  FakeBackend,
+  type FakeSession,
+  type FakeSessionConfig,
+} from "./fake-backend.ts";
 import { OfficeState } from "../../shared/office-state.ts";
-import type { RoomWire } from "../../shared/types.ts";
+import type { AgentInfo, RoomWire } from "../../shared/types.ts";
 import { STATE_ROOT } from "../config.ts";
-import { createAgentManager } from "../agent-manager.ts";
-import { loadMessageQueuesRaw } from "../persistence.ts";
+import { createAgentManager, type LimitResumeClock } from "../agent-manager.ts";
+import { loadMessageQueuesRaw, saveMessageQueues } from "../persistence.ts";
+import { RESTART_WAKE_CLEAR_DELAY_MS } from "../restart-wake.ts";
 import type { EventHandler } from "../internal-types.ts";
 import { removeStateDir } from "./temp-state.ts";
 
@@ -53,12 +58,18 @@ function backend(): { fake: FakeBackend; first: () => FakeSession } {
   return { fake, first: () => fake.sessions[0] };
 }
 
-function manager(fake: FakeBackend, room: string, sink?: EventHandler) {
+function manager(
+  fake: FakeBackend,
+  room: string,
+  sink?: EventHandler,
+  clock?: LimitResumeClock,
+) {
   const mgr = createAgentManager({
     resolveBackend: () => fake,
     officeState: new OfficeState({ rooms: rooms(room) }),
     initialRooms: [],
     ...(sink ? { eventSink: sink } : {}),
+    ...(clock ? { restartWakeClock: clock } : {}),
   });
   mgr.configureAgentTurnDeps();
   return mgr;
@@ -109,7 +120,11 @@ function entriesWithKey(mgr: Manager, id: string, key: string): number {
 // The agent's stored queue record, as the next boot reads it.
 function stored(id: string): {
   queue?: unknown[];
-  unsaved?: { sessionId: string | null; items: { text: string }[] };
+  unsaved?: {
+    sessionId: string | null;
+    items: { text: string }[];
+    groups?: { inputId: string | null }[];
+  };
 } {
   return (loadMessageQueuesRaw()[id] ?? {}) as ReturnType<typeof stored>;
 }
@@ -427,6 +442,668 @@ describe("after a restart", () => {
     expect(after.createSessionCount).toBe(1);
     expect(entriesWithKey(mgr, id, "systemEntries.unsavedResent")).toBe(1);
     await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
+    fake.sessions.forEach((s) => s.close());
+    after.sessions.forEach((s) => s.close());
+  });
+});
+
+// Task de7a5f14: the session is resumed (the engine holds earlier turns), so
+// no drop sends the record again. The office asks the resumed session which
+// of the record's inputs its conversation holds (BackendSession.settleInputs)
+// at the first flush, and sends the others again. The test plays the engine:
+// `saved` holds the input ids its conversation has.
+
+// advance() runs every timer due by the new time, in order.
+function fakeClock() {
+  let now = Date.now();
+  const timers: { at: number; fn: () => void; done: boolean }[] = [];
+  const clock: LimitResumeClock & { advance(ms: number): Promise<void> } = {
+    now: () => now,
+    setTimeout(fn, ms) {
+      const t = { at: now + ms, fn, done: false };
+      timers.push(t);
+      return t;
+    },
+    clearTimeout(handle) {
+      if (handle) (handle as { done: boolean }).done = true;
+    },
+    async advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const next = timers
+          .filter((t) => !t.done && t.at <= end)
+          .sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        now = next.at;
+        next.done = true;
+        next.fn();
+        await sleep(0);
+      }
+      now = end;
+    },
+  };
+  return clock;
+}
+
+// Past the failed-turn recovery's wait, with its resume and flush settled.
+async function pastRecovery(clock: ReturnType<typeof fakeClock>) {
+  await clock.advance(RESTART_WAKE_CLEAR_DELAY_MS);
+  await sleep(100);
+}
+
+// A backend that names its inputs. The FIRST session never ends a turn (its
+// process is killed in the test); later sessions answer every send, unless
+// `answer` is false. `settle`: the engine's answer; by default the ids in
+// `saved`.
+function namingBackend(
+  opts: {
+    answer?: boolean;
+    settle?: FakeSessionConfig["settleInputs"];
+  } = {},
+) {
+  const saved = new Set<string>();
+  const fake: FakeBackend = new FakeBackend({
+    session: {
+      inputIds: true,
+      settleInputs:
+        opts.settle ??
+        (async (ids) => new Set(ids.filter((i) => saved.has(i)))),
+      onSend: (_t, _a, s) => {
+        if (s !== fake.sessions[0] && opts.answer !== false)
+          s.completeTurn({ text: "ok" });
+      },
+    },
+  });
+  return { fake, saved, first: () => fake.sessions[0] };
+}
+
+// How many times any session was sent `text`.
+const sentCount = (fake: FakeBackend, text: string) =>
+  fake.sessions
+    .flatMap((s) => s.sent.map((m) => m.text))
+    .filter((t) => t.includes(text)).length;
+const chatCount = (mgr: Manager, id: string, text: string) =>
+  mgr
+    .getAgentLogs(id)
+    .filter((e) => e.kind === "user_message" && e.content.includes(text))
+    .length;
+const storedTexts = (id: string) =>
+  stored(id).unsaved?.items.map((m) => m.text) ?? null;
+
+// A promise the test settles.
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+describe("a resumed session and the record of a dead process", () => {
+  // MUTANT: claimUnsavedRecovery without the reconcile (dies on the resumed
+  // session's send). The reconcile appending at the tail dies in the
+  // ordering case below; a reused input id is the Claude backend's
+  // (claude.session.test.ts).
+  it("gets what the engine never saved, first and once, with no new message", async () => {
+    const room = "room-reconcile-unsaved";
+    const { fake, first } = namingBackend();
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    await killFirstTurn(mgr, fake, first, id, "durable");
+    // The enabling state: the send was named, nothing went out again yet.
+    expect(first().receipts).toHaveLength(1);
+    expect(fake.sessions).toHaveLength(1);
+
+    await pastRecovery(clock);
+    await waitUntil(
+      () => sentText(fake.sessions[1]).includes("first"),
+      "the resumed session got the message",
+    );
+    const resumed = fake.sessions[1];
+    expect(resumed.isResume).toBe(true);
+    expect(resumed.sessionId).toBe(first().sessionId);
+    // The question was about the dead process's input.
+    expect(resumed.settleCalls).toEqual([[first().receipts[0]]]);
+    // A resend is a new input: Claude drops one with an id it already has.
+    expect(resumed.receipts[0]).not.toBe(first().receipts[0]);
+    expect(entriesWithKey(mgr, id, "systemEntries.unsavedResent")).toBe(1);
+    // The chat already shows it.
+    expect(chatCount(mgr, id, "first")).toBe(1);
+    await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
+    await clock.advance(10 * RESTART_WAKE_CLEAR_DELAY_MS);
+    await sleep(50);
+    expect(sentCount(fake, "first")).toBe(2);
+    expect(fake.sessions).toHaveLength(2);
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // The engine has it: nothing goes twice, and the agent still shows the
+  // failed turn (the resume recovered nothing). MUTANT: resending every
+  // group (dies on the count); the flush leaving the agent idle (dies on the
+  // state).
+  it("does not get what the engine saved, and the agent stays in error", async () => {
+    const room = "room-reconcile-saved";
+    const { fake, saved, first } = namingBackend();
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    await killFirstTurn(mgr, fake, first, id, "durable");
+    saved.add(first().receipts[0]);
+
+    await pastRecovery(clock);
+    await waitUntil(
+      () => (fake.sessions[1]?.settleCalls.length ?? 0) === 1,
+      "the resumed session was asked",
+    );
+    await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
+    await sleep(50);
+    expect(sentCount(fake, "first")).toBe(1);
+    expect(entriesWithKey(mgr, id, "systemEntries.unsavedResent")).toBe(0);
+    expect(mgr.getAgent(id)?.state).toBe("error");
+
+    expect(send(mgr, id, "second").ok).toBe(true);
+    await waitUntil(
+      () => sentCount(fake, "second") === 1,
+      "a new message is delivered",
+    );
+    expect(sentCount(fake, "first")).toBe(1);
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // A backend that cannot tell: no resend (a duplicate is worse than this
+  // loss), and no wake or question again for the same record. MUTANT: a
+  // null answer read as "nothing saved" (dies on the count); the group left
+  // without a verdict (the next flush asks again: dies on the last settle
+  // count).
+  it("keeps what the engine cannot tell about, and asks only once", async () => {
+    const room = "room-reconcile-null";
+    const { fake, first } = namingBackend({ settle: async () => null });
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    await killFirstTurn(mgr, fake, first, id, "durable");
+
+    await pastRecovery(clock);
+    await waitUntil(
+      () => (fake.sessions[1]?.settleCalls.length ?? 0) === 1,
+      "the resumed session was asked",
+    );
+    await clock.advance(10 * RESTART_WAKE_CLEAR_DELAY_MS);
+    await sleep(100);
+    expect(fake.sessions).toHaveLength(2);
+    expect(fake.sessions[1].settleCalls).toHaveLength(1);
+    expect(sentCount(fake, "first")).toBe(1);
+    expect(storedTexts(id)).toEqual(["first"]);
+
+    expect(send(mgr, id, "second").ok).toBe(true);
+    await waitUntil(
+      () => sentCount(fake, "second") === 1,
+      "a new message is delivered",
+    );
+    expect(sentCount(fake, "first")).toBe(1);
+    expect(fake.sessions.flatMap((s) => s.settleCalls)).toHaveLength(1);
+    // That turn's end clears the record, as before.
+    await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // The third path: a turn fails (error event) before the engine saved its
+  // input, and nothing else is queued. MUTANT: the recovery counting only
+  // the queue (dies on the delivery); the settle before the old process
+  // closed (dies on the closed check).
+  it("a turn that fails before the save: the recovery sends its input again, after the old process closed", async () => {
+    const room = "room-reconcile-error-event";
+    let closedAtSettle = null as boolean | null;
+    const saved = new Set<string>();
+    const { fake, first } = namingBackend({
+      settle: async (ids) => {
+        closedAtSettle = first().closed;
+        return new Set(ids.filter((i) => saved.has(i)));
+      },
+    });
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    expect(send(mgr, id, "first").ok).toBe(true);
+    await waitUntil(() => (first()?.sent.length ?? 0) > 0, "first accepted");
+    await waitUntil(() => storedTexts(id)?.length === 1, "record stored");
+    first().push({ kind: "error", message: "kaput" });
+    await waitUntil(() => mgr.getAgent(id)?.state === "error", "turn failed");
+    expect(stored(id).queue ?? []).toEqual([]);
+
+    await pastRecovery(clock);
+    await waitUntil(
+      () => sentCount(fake, "first") === 2,
+      "the recovery sent it again",
+    );
+    expect(closedAtSettle).toBe(true);
+    expect(fake.sessions[1].isResume).toBe(true);
+    await clock.advance(10 * RESTART_WAKE_CLEAR_DELAY_MS);
+    await sleep(50);
+    expect(sentCount(fake, "first")).toBe(2);
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // A new message while the engine is asked waits behind the resend.
+  // MUTANT: the reconcile outside the flush's single run (dies on the order
+  // or the settle count).
+  it("a message that arrives during the question goes after the resend, each once", async () => {
+    const room = "room-reconcile-overlap";
+    const answer = deferred<Set<string> | null>();
+    const { fake, first } = namingBackend({ settle: () => answer.promise });
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    await killFirstTurn(mgr, fake, first, id, "durable");
+    await pastRecovery(clock);
+    await waitUntil(
+      () => (fake.sessions[1]?.settleCalls.length ?? 0) === 1,
+      "the question is open",
+    );
+    expect(send(mgr, id, "second").ok).toBe(true);
+    await sleep(50);
+    expect(sentCount(fake, "second")).toBe(0);
+
+    answer.resolve(new Set());
+    await waitUntil(
+      () => sentCount(fake, "first") === 2 && sentCount(fake, "second") === 1,
+      "both delivered",
+    );
+    const text = fake.sessions
+      .slice(1)
+      .flatMap((s) => s.sent.map((m) => m.text))
+      .join("\n");
+    expect(text.indexOf("first")).toBeLessThan(text.indexOf("second"));
+    await sleep(50);
+    expect(sentCount(fake, "first")).toBe(2);
+    expect(sentCount(fake, "second")).toBe(1);
+    expect(fake.sessions.flatMap((s) => s.settleCalls)).toHaveLength(1);
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // A conversation change during the question: the answer is about the old
+  // conversation, so nothing of it goes to the new one. MUTANT: the
+  // reconcile writing without checking the record and session again after
+  // the await (dies on the count).
+  it("a /clear during the question: the stale answer sends nothing", async () => {
+    const room = "room-reconcile-clear";
+    const answer = deferred<Set<string> | null>();
+    const { fake, first } = namingBackend({ settle: () => answer.promise });
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    await killFirstTurn(mgr, fake, first, id, "durable");
+    await pastRecovery(clock);
+    await waitUntil(
+      () => (fake.sessions[1]?.settleCalls.length ?? 0) === 1,
+      "the question is open",
+    );
+    const oldSessionId = first().sessionId;
+    const cleared = mgr.newConversation(id);
+    await sleep(20);
+    answer.resolve(new Set());
+    await cleared;
+    expect(mgr.getCurrentSessionId(id)).not.toBe(oldSessionId);
+
+    expect(send(mgr, id, "after-clear").ok).toBe(true);
+    await waitUntil(
+      () => sentCount(fake, "after-clear") === 1,
+      "the new conversation answers",
+    );
+    await sleep(50);
+    expect(sentCount(fake, "first")).toBe(1);
+    expect(entriesWithKey(mgr, id, "systemEntries.unsavedResent")).toBe(0);
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // A question the engine never answers ends the flush: the queue moves on.
+  // The wait runs on the restart-wake clock and is under a minute. MUTANT:
+  // no bound on the wait (dies on the delivery).
+  it("an engine that never answers: the flush goes on without a resend", async () => {
+    const room = "room-reconcile-hang";
+    const { fake, first } = namingBackend({
+      settle: () => new Promise<Set<string> | null>(() => {}),
+    });
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    await killFirstTurn(mgr, fake, first, id, "durable");
+    await pastRecovery(clock);
+    await waitUntil(
+      () => (fake.sessions[1]?.settleCalls.length ?? 0) === 1,
+      "the question is open",
+    );
+    expect(send(mgr, id, "second").ok).toBe(true);
+    await sleep(50);
+    expect(sentCount(fake, "second")).toBe(0);
+
+    await clock.advance(60_000);
+    await waitUntil(
+      () => sentCount(fake, "second") === 1,
+      "the queue moved on",
+    );
+    expect(sentCount(fake, "first")).toBe(1);
+    fake.sessions.forEach((s) => s.close());
+  });
+});
+
+describe("an input the engine renamed", () => {
+  // An OpenCode turn retried on a new server sends the text again under a
+  // new prompt id (task 824be3df). The record follows the rename, on disk
+  // too, so the resumed session is asked about the input the conversation
+  // may hold. MUTANTS: the event ignored (dies on the stored id); the rename
+  // kept in memory only (dies on the stored id).
+  it("is asked about under its new id, and a held one is not sent again", async () => {
+    const room = "room-reconcile-renamed";
+    const { fake, saved, first } = namingBackend();
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    expect(send(mgr, id, "first").ok).toBe(true);
+    await waitUntil(() => (first()?.sent.length ?? 0) > 0, "first accepted");
+    await waitUntil(() => storedTexts(id)?.length === 1, "record stored");
+    const renamed = `${first().receipts[0]}-retry`;
+    first().push({
+      kind: "input_renamed",
+      from: first().receipts[0],
+      to: renamed,
+    });
+    await waitUntil(
+      () => stored(id).unsaved?.groups?.[0]?.inputId === renamed,
+      "the stored record names the retry",
+    );
+    saved.add(renamed);
+    fake.setStoredSessionState(first().sessionId, "durable");
+    first().endStream();
+    await waitUntil(() => mgr.getAgent(id)?.state === "error", "process died");
+
+    await pastRecovery(clock);
+    await waitUntil(
+      () => (fake.sessions[1]?.settleCalls.length ?? 0) === 1,
+      "the resumed session was asked",
+    );
+    expect(fake.sessions[1].settleCalls).toEqual([[renamed]]);
+    await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
+    await sleep(50);
+    expect(sentCount(fake, "first")).toBe(1);
+    fake.sessions.forEach((s) => s.close());
+  });
+});
+
+describe("an errored agent and the record", () => {
+  // requeueInError: a backend that names no inputs. The failed turn's input
+  // stays in the record and the recovery has nothing to send. An access
+  // change (it swaps the session and, unlike a settings edit, leaves the
+  // error state) then drops the never-saved session and puts the input back
+  // in the queue of the errored agent. MUTANT: the requeue without the
+  // recovery schedule (dies on the delivery).
+  it("a drop that puts messages back schedules the recovery, which delivers them", async () => {
+    const room = "room-requeue-in-error";
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, s) => {
+          if (s !== fake.sessions[0]) s.completeTurn({ text: "ok" });
+        },
+      },
+    });
+    const first = () => fake.sessions[0];
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    expect(send(mgr, id, "first").ok).toBe(true);
+    await waitUntil(() => (first()?.sent.length ?? 0) > 0, "first accepted");
+    await waitUntil(() => storedTexts(id)?.length === 1, "record stored");
+    first().push({ kind: "error", message: "kaput" });
+    await waitUntil(() => mgr.getAgent(id)?.state === "error", "turn failed");
+    await pastRecovery(clock);
+    // Nothing to send: the recovery did not start a session.
+    expect(fake.sessions).toHaveLength(1);
+    expect(mgr.getAgent(id)?.state).toBe("error");
+
+    fake.setStoredSessionState(first().sessionId, "empty");
+    expect(await mgr.setPrivileged(id, true)).toMatchObject({ id });
+    expect(fake.sessions).toHaveLength(2);
+    await sleep(50);
+    expect(mgr.getAgent(id)?.state).toBe("error");
+    expect(stored(id).queue?.length ?? 0).toBe(1);
+    expect(sentCount(fake, "first")).toBe(1);
+
+    await pastRecovery(clock);
+    await waitUntil(
+      () => sentCount(fake, "first") === 2,
+      "the recovery delivered it",
+    );
+    await clock.advance(10 * RESTART_WAKE_CLEAR_DELAY_MS);
+    await sleep(50);
+    expect(sentCount(fake, "first")).toBe(2);
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // The recovery's own drop puts messages back while the agent is still in
+  // error: that schedules nothing that claims a second time. A regression
+  // guard for the schedule above (green before it).
+  it("the recovery's own drop starts one session, not two", async () => {
+    const room = "room-requeue-one-claim";
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, s) => {
+          if (s !== fake.sessions[0]) s.completeTurn({ text: "ok" });
+        },
+      },
+    });
+    const first = () => fake.sessions[0];
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    expect(send(mgr, id, "kickoff").ok).toBe(true);
+    await waitUntil(() => (first()?.sent.length ?? 0) > 0, "kickoff accepted");
+    expect(send(mgr, id, "queued").ok).toBe(true);
+    await waitUntil(() => (stored(id).queue ?? []).length === 1, "queued");
+    fake.setStoredSessionState(first().sessionId, "empty");
+    first().push({ kind: "error", message: "kaput" });
+    await waitUntil(() => mgr.getAgent(id)?.state === "error", "turn failed");
+
+    await pastRecovery(clock);
+    await waitUntil(
+      () => sentCount(fake, "queued") === 1,
+      "the recovery delivered the queue",
+    );
+    await pastRecovery(clock);
+    await pastRecovery(clock);
+    expect(fake.sessions).toHaveLength(2);
+    expect(fake.sessions[1].isResume).toBe(false);
+    expect(sentCount(fake, "kickoff")).toBe(2);
+    expect(sentCount(fake, "queued")).toBe(1);
+    fake.sessions.forEach((s) => s.close());
+  });
+
+  // A backend that names no inputs: a failed turn with nothing queued
+  // starts no recovery (the record cannot be settled). MUTANT: the recovery
+  // claiming for a group with no input id (dies on the session count).
+  it("a record the backend cannot settle wakes nothing", async () => {
+    const room = "room-unnamed-no-wake";
+    const { fake, first } = backend();
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    expect(send(mgr, id, "first").ok).toBe(true);
+    await waitUntil(() => (first()?.sent.length ?? 0) > 0, "first accepted");
+    await waitUntil(() => storedTexts(id)?.length === 1, "record stored");
+    first().push({ kind: "error", message: "kaput" });
+    await waitUntil(() => mgr.getAgent(id)?.state === "error", "turn failed");
+    await pastRecovery(clock);
+    await pastRecovery(clock);
+    expect(fake.sessions).toHaveLength(1);
+    expect(mgr.getAgent(id)?.state).toBe("error");
+    expect(storedTexts(id)).toEqual(["first"]);
+    fake.sessions.forEach((s) => s.close());
+  });
+});
+
+describe("a Stop and the record", () => {
+  // stopClearsUnsaved: the record holds an earlier group the engine could
+  // not tell about and the stopped turn's group. The Stop ends only its own
+  // turn. MUTANT: the Stop clearing the whole record (dies on the stored
+  // record).
+  it("removes only the stopped turn's input; an earlier one stays", async () => {
+    const room = "room-reconcile-stop";
+    const { fake, first } = namingBackend({
+      answer: false,
+      settle: async () => null,
+    });
+    const clock = fakeClock();
+    const mgr = manager(fake, room, undefined, clock);
+    const id = await spawn(mgr, room);
+    await killFirstTurn(mgr, fake, first, id, "durable");
+    await pastRecovery(clock);
+    await waitUntil(
+      () => (fake.sessions[1]?.settleCalls.length ?? 0) === 1,
+      "the resumed session was asked",
+    );
+
+    expect(send(mgr, id, "second").ok).toBe(true);
+    await waitUntil(() => sentCount(fake, "second") === 1, "second running");
+    await waitUntil(
+      () => storedTexts(id)?.join(",") === "first,second",
+      "both in the record",
+    );
+    void mgr.abort(id);
+    await waitUntil(
+      () => storedTexts(id)?.join(",") === "first",
+      "the Stop removed its own turn's input",
+    );
+    await sleep(50);
+    expect(storedTexts(id)).toEqual(["first"]);
+    fake.sessions.forEach((s) => s.close());
+  });
+});
+
+describe("a boot and the record", () => {
+  function bootManager(
+    fake: FakeBackend,
+    room: string,
+    id: string,
+    sessionId: string,
+    name: string,
+    outfit: AgentInfo["outfit"],
+  ) {
+    const mgr = createAgentManager({
+      resolveBackend: () => fake,
+      officeState: new OfficeState({ rooms: rooms(room) }),
+      initialRooms: [
+        {
+          id: room,
+          name: room,
+          prompt: null,
+          agents: [
+            {
+              id,
+              name,
+              desk: 0,
+              cwd: STATE_ROOT,
+              outfit,
+              permissionMode: "default",
+              modelFamily: "opencode/fake",
+              agentType: "opencode",
+              lastSessionId: sessionId,
+              topic: null,
+              customInstructions: null,
+              userId: null,
+            },
+          ],
+        },
+      ],
+    });
+    mgr.configureAgentTurnDeps();
+    return mgr;
+  }
+
+  // StrandedUnsaved at boot: the restart killed the turn after the send,
+  // before the save; the session is durable. The boot asks and sends it
+  // again with no new message. MUTANTS: the groups not persisted (dies on
+  // the settle ids); no boot kick for a record alone (dies on the delivery).
+  it("a stored record with input ids is settled and sent again with no new message", async () => {
+    const room = "room-reconcile-boot";
+    const { fake, first } = namingBackend();
+    const before = manager(fake, room);
+    const id = await spawn(before, room);
+    expect(send(before, id, "the brief").ok).toBe(true);
+    await waitUntil(() => (first()?.sent.length ?? 0) > 0, "brief accepted");
+    await waitUntil(() => storedTexts(id)?.length === 1, "record stored");
+    const sessionId = first().sessionId;
+    const inputId = first().receipts[0];
+    const persisted = before.getAgent(id)!;
+
+    const after = new FakeBackend({
+      storedSessionState: "durable",
+      session: {
+        inputIds: true,
+        settleInputs: async () => new Set(),
+        onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }),
+      },
+    });
+    const mgr = bootManager(
+      after,
+      room,
+      id,
+      sessionId,
+      persisted.name,
+      persisted.outfit,
+    );
+    await mgr.restoreAgents();
+    await waitUntil(
+      () => sentText(after.lastSession).includes("the brief"),
+      "the boot sent it again",
+    );
+    expect(after.lastSession!.isResume).toBe(true);
+    expect(after.lastSession!.settleCalls).toEqual([[inputId]]);
+    expect(entriesWithKey(mgr, id, "systemEntries.unsavedResent")).toBe(1);
+    await waitUntil(() => stored(id).unsaved === undefined, "record cleared");
+    fake.sessions.forEach((s) => s.close());
+    after.sessions.forEach((s) => s.close());
+  });
+
+  // A record an older server wrote (items, no groups): no input ids, so
+  // nothing is asked or sent again. MUTANT: reading it as unsaved (dies on
+  // the count).
+  it("a stored record without groups is kept, not sent again", async () => {
+    const room = "room-reconcile-boot-old";
+    const { fake, first } = namingBackend();
+    const before = manager(fake, room);
+    const id = await spawn(before, room);
+    expect(send(before, id, "the brief").ok).toBe(true);
+    await waitUntil(() => (first()?.sent.length ?? 0) > 0, "brief accepted");
+    await waitUntil(() => storedTexts(id)?.length === 1, "record stored");
+    const sessionId = first().sessionId;
+    const persisted = before.getAgent(id)!;
+    const raw = loadMessageQueuesRaw();
+    const rec = raw[id] as { unsaved: Record<string, unknown> };
+    delete rec.unsaved.groups;
+    saveMessageQueues(raw);
+
+    const after = new FakeBackend({
+      storedSessionState: "durable",
+      session: {
+        inputIds: true,
+        settleInputs: async () => new Set(),
+        onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }),
+      },
+    });
+    const mgr = bootManager(
+      after,
+      room,
+      id,
+      sessionId,
+      persisted.name,
+      persisted.outfit,
+    );
+    await mgr.restoreAgents();
+    expect(send(mgr, id, "second").ok).toBe(true);
+    await waitUntil(
+      () => sentText(after.lastSession).includes("second"),
+      "a new message is delivered",
+    );
+    expect(sentText(after.lastSession)).not.toContain("the brief");
+    expect(after.sessions.flatMap((s) => s.settleCalls)).toEqual([]);
     fake.sessions.forEach((s) => s.close());
     after.sessions.forEach((s) => s.close());
   });

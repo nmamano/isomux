@@ -15,37 +15,53 @@
 // clear of its own.
 
 import type { QueuedMessage } from "../shared/types.ts";
-import type { ManagedAgent } from "./internal-types.ts";
+import type {
+  ManagedAgent,
+  UnsavedDelivery,
+  UnsavedSend,
+} from "./internal-types.ts";
 
 // The record as the message-queue store keeps it (field `unsaved` of the
-// agent's record): the session object does not survive a restart.
+// agent's record): the session object does not survive a restart. `items`
+// holds every group's items in order, so a server without groups reads it;
+// a record without valid `groups` reads as one group with no input id.
 export interface PersistedUnsavedDelivery {
   sessionId: string | null;
   items: QueuedMessage[];
+  groups?: UnsavedSend[];
+}
+
+// Every item of the record, in send order.
+export function unsavedItems(record: UnsavedDelivery | null | undefined) {
+  return record ? record.groups.flatMap((g) => g.items) : [];
 }
 
 // A send was accepted: its items join the record of the session they went
-// to, or start a new record. True when the record changed.
+// to as one group, or start a new record. `inputId`: the send's receipt id.
+// True when the record changed.
 export function recordUnsavedDelivery(
   managed: ManagedAgent,
   items: QueuedMessage[] | undefined,
+  inputId: string | null = null,
 ): boolean {
   if (!items || items.length === 0) return false;
   const session = managed.sessionManager.session;
   const sessionId = managed.sessionManager.sessionId;
   const current = managed.unsavedDelivery;
-  const copies = items.map((m) => ({ ...m }));
+  const group: UnsavedSend = { inputId, items: items.map((m) => ({ ...m })) };
+  const turn = managed.sessionManager.pendingTurn;
+  if (turn) group.turn = turn;
   if (
     current &&
     ((current.session !== null && current.session === session) ||
       (current.sessionId !== null && current.sessionId === sessionId))
   ) {
-    current.items.push(...copies);
+    current.groups.push(group);
     if (current.sessionId === null) current.sessionId = sessionId;
     current.session = session;
     return true;
   }
-  managed.unsavedDelivery = { sessionId, session, items: copies };
+  managed.unsavedDelivery = { sessionId, session, groups: [group] };
   return true;
 }
 
@@ -64,6 +80,20 @@ export function bindUnsavedSessionId(
   )
     return false;
   current.sessionId = sessionId;
+  return true;
+}
+
+// The engine took a send again under a new id: the group with receipt `from`
+// takes `to`, so a later reconcile asks about the input the conversation may
+// hold. True when the record changed.
+export function renameUnsavedInput(
+  managed: ManagedAgent,
+  from: string,
+  to: string,
+): boolean {
+  const group = managed.unsavedDelivery?.groups.find((g) => g.inputId === from);
+  if (!group) return false;
+  group.inputId = to;
   return true;
 }
 
@@ -88,9 +118,66 @@ export function clearUnsavedDeliveryOnTurnEnd(managed: ManagedAgent): boolean {
 // them back.
 export function resendWaits(managed: ManagedAgent): boolean {
   return (
-    managed.sessionManager.session === null &&
-    (managed.unsavedDelivery?.items.length ?? 0) > 0
+    unsettledUnsaved(managed) ||
+    (managed.sessionManager.session === null &&
+      unsavedItems(managed.unsavedDelivery).length > 0)
   );
+}
+
+// The record of the agent's conversation holds a group the engine can still
+// be asked about: it has an input id and no answer yet. Only such a group
+// wakes a flush or a recovery; a group with no id, or one the engine could
+// not tell about, waits for the next turn end. A record of another
+// conversation (a conversation change) wakes nothing.
+export function unsettledUnsaved(managed: ManagedAgent): boolean {
+  const current = managed.unsavedDelivery;
+  return (
+    !!current &&
+    current.sessionId !== null &&
+    current.sessionId === managed.sessionManager.sessionId &&
+    current.groups.some((g) => g.inputId !== null && !g.unknown)
+  );
+}
+
+// The items of settled groups as they go back in the queue of the
+// conversation they were sent to: the marks of the turn that carried them
+// are cleared and the chat already shows them. Unlike a drop, the items that
+// continue the conversation go back too, since it exists. A restart wake is
+// left out only when the queue holds a newer one.
+export function cleanedForReconcile(
+  items: QueuedMessage[],
+  queue: QueuedMessage[],
+): Omit<QueuedMessage, "id">[] {
+  const newerWake = queue.some((m) => m.restartWake);
+  const out: Omit<QueuedMessage, "id">[] = [];
+  for (const item of items) {
+    if (item.restartWake && newerWake) continue;
+    const {
+      id: _id,
+      echoed: _echoed,
+      steer: _steer,
+      interruptCause: _interruptCause,
+      queuedDuringBusyTurn: _busy,
+      modelRetry: _modelRetry,
+      ...rest
+    } = item;
+    out.push({ ...rest, echoed: true });
+  }
+  return out;
+}
+
+// A Stop ends the running turn on purpose: the input of the send it stops
+// is not sent again. Earlier groups stay for the reconcile. True when the
+// record changed.
+export function removeStoppedSend(managed: ManagedAgent): boolean {
+  const current = managed.unsavedDelivery;
+  const turn = managed.sessionManager.pendingTurn;
+  if (!current || !turn) return false;
+  const kept = current.groups.filter((g) => g.turn !== turn);
+  if (kept.length === current.groups.length) return false;
+  current.groups = kept;
+  if (kept.length === 0) managed.unsavedDelivery = null;
+  return true;
 }
 
 // The record to send again when a session is dropped (`droppedId`) or
@@ -104,7 +191,7 @@ export function unsavedItemsToSendAgain(
   if (!current) return null;
   if (current.sessionId !== null && current.sessionId !== droppedId)
     return null;
-  return current.items;
+  return unsavedItems(current);
 }
 
 // The items as they go back in the queue, without ids (the caller assigns

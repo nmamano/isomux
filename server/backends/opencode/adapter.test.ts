@@ -438,6 +438,64 @@ describe("OpenCode pinned transport", () => {
       oneShot.succeeded(),
     ]);
 
+  // Task de7a5f14: the prompt answer names the input, and a frozen server
+  // keeps an answered input as a pending inbox row that a later prompt
+  // promotes (task 824be3df). So an input the conversation does not hold
+  // is withdrawn before the office sends it again.
+  describe("input ids and settleInputs", () => {
+    function settleHarness(held: unknown[], options: FakeOptions = {}) {
+      const harness = oneShotHarness([], 2_000, {
+        pendingInputs: true,
+        messages: () => held,
+        ...options,
+      });
+      const session = harness.backend.resumeSession(ONE_SHOT_SESSION, {
+        ...opts,
+        modelFamily: "gate/free",
+      });
+      cleanup.push(() => session.close());
+      return { ...harness, session };
+    }
+    const cancels = (fake: ReturnType<typeof fakeOpenCode>) =>
+      fake
+        .calls("DELETE", /\/inbox\/[^/]+$/)
+        .map((request) => decodeURIComponent(request.path.split("/").pop()!));
+
+    // MUTANTS: send returning nothing (dies on the receipt); a held input
+    // withdrawn anyway (dies on the cancels).
+    it("names an input with the prompt answer's id; one the conversation holds stays", async () => {
+      const held: unknown[] = [];
+      const { fake, session } = settleHarness(held);
+      const receipt = await session.send("taken");
+      expect(receipt).toEqual({ inputId: "msg_input_1" });
+      held.push({ id: "msg_input_1", type: "user" });
+      expect(await session.settleInputs!(["msg_input_1"])).toEqual(
+        new Set(["msg_input_1"]),
+      );
+      expect(cancels(fake)).toEqual([]);
+    });
+
+    // MUTANT: no withdraw for an input the conversation lacks (dies on the
+    // row state: the resend would go in beside it).
+    it("withdraws an input the conversation does not hold", async () => {
+      const { fake, session } = settleHarness([]);
+      await session.send("lost");
+      expect(fake.inboxRow("msg_input_1")?.state).toBe("pending");
+      expect(await session.settleInputs!(["msg_input_1"])).toEqual(new Set());
+      expect(fake.inboxRow("msg_input_1")?.state).toBe("cancelled");
+    });
+
+    // MUTANTS: a failed withdraw answered as "not saved" (dies on null); a
+    // failed message read answered the same.
+    for (const route of ["inbox.list", "messages"] as const) {
+      it(`cannot tell when ${route} fails`, async () => {
+        const { session } = settleHarness([], { status: { [route]: 500 } });
+        await session.send("lost");
+        expect(await session.settleInputs!(["msg_input_1"])).toBeNull();
+      });
+    }
+  });
+
   it("reports context fullness from the latest complete OpenCode step", async () => {
     const harness = oneShotHarness([
       measuredTurn(

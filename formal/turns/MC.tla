@@ -1,6 +1,6 @@
 ---------------------------------- MODULE MC ----------------------------------
 (* Values for the models: two messages, one of them an ask answer, and    *)
-(* three session ids. MCUnsaved has a third message.                      *)
+(* three session ids. MCUnsaved and MCNoTell have a third message.        *)
 EXTENDS Turns, TLC
 
 MCMsgs == {"m1", "m2"}

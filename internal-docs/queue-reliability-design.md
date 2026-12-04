@@ -256,6 +256,44 @@ conversation found". Two parts close that:
   member's message and a skill run go through the queue, behind the messages
   the wake sends again.
 
+**A resumed session and the record (task de7a5f14).** A resume used to keep
+the record until the next turn end cleared it, so a message the engine took
+and had not saved was lost; a failed turn's input waited for a new message.
+Now:
+
+- `BackendSession.send` resolves with a receipt naming the input in the
+  engine's conversation: Claude a new uuid per send on the `SDKUserMessage`
+  (the CLI keeps it on the user line, and drops a second message with a uuid
+  it has, so a resend gets a new one); Codex the turn id from `turn/start`'s
+  answer (Codex writes the input after it answers); OpenCode the prompt's id.
+  The record keeps one group per send with its id, stored as
+  `unsaved: {sessionId, items, groups}` (`items` stays for older readers; a
+  record with no groups reads as one group with no id).
+- `settleInputs(ids)` on the installed session answers which ids the
+  conversation holds: Claude reads the transcript through the session store
+  (member hosts too), Codex lists the thread's turns (a turn with a
+  userMessage item), OpenCode reads the messages and withdraws each other id's
+  pending inbox row. Null: cannot tell (no transcript, a failed read).
+- An OpenCode turn retried on a new server (task 824be3df) sends the input
+  again under a new prompt id: the transport emits `input_renamed`, and the
+  record's group takes the new id (persisted).
+- `reconcileUnsavedDelivery` runs at the start of a flush, after the wake, when
+  the record belongs to the agent's conversation and has a group with an id
+  and no answer: saved groups go, the rest go back to the head of the queue
+  (the chat already shows them), once per agent at a time, checked again after
+  the wait, bounded at 30 s. A null answer marks the groups: they are not sent
+  again and wake nothing, and the next turn end clears them.
+- A record alone wants a flush (`flushStillWanted`), and starts the boot kick.
+- The failed-turn recovery counts the record: with nothing queued, it resumes
+  the session in a new process (closing the one that took the record) and
+  reconciles; when the engine saved everything, the agent stays in error. A
+  drop that puts messages back in an errored agent's queue (an access change)
+  schedules the recovery.
+- A Stop removes only the stopped turn's send; earlier groups stay.
+
+Known limits: a turn the engine starts on its own ends with `turn_completed`,
+which clears the record even when the CLI had only queued the send.
+
 Known limits: a process killed after the send was accepted but before Claude
 created the file leaves no file, which reads as durable, so its resume still
 fails. Skill runs and message edits pass no resend, so they are not recorded.

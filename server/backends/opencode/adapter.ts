@@ -24,6 +24,7 @@ import type {
   NormalizedMessage,
   OneShotOptions,
   PermissionModeOption,
+  SendReceipt,
   SessionAccessOptions,
   SessionEnvironmentOptions,
   StoredSessionState,
@@ -325,7 +326,15 @@ class OpenCodeServerSession implements BackendSession {
     return { kind: "unavailable" };
   }
 
-  async send(text: string, attachments?: AttachmentSpec[]): Promise<void> {
+  // BackendSession.settleInputs (task de7a5f14).
+  settleInputs(inputIds: string[]): Promise<Set<string> | null> {
+    return this.transport.settleInputs(inputIds);
+  }
+
+  async send(
+    text: string,
+    attachments?: AttachmentSpec[],
+  ): Promise<SendReceipt> {
     // A member's agent at folder and web: their runner makes the copies, and
     // every send waits for the one before it.
     if (this.delivery?.kind === "member-copy") {
@@ -344,13 +353,14 @@ class OpenCodeServerSession implements BackendSession {
     text: string,
     attachments: AttachmentSpec[] | undefined,
     delivery: AttachmentDelivery | undefined,
-  ): Promise<void> {
-    await this.transport.send(
+  ): Promise<SendReceipt> {
+    const inputId = await this.transport.send(
       delivery
         ? limitedPromptParts(text, attachments, this.agentId, delivery)
         : buildOpenCodePromptParts(text, attachments, this.agentId),
       this.push,
     );
+    return inputId ? { inputId } : {};
   }
 
   async approve(approvalId: string, decision: ApprovalDecision): Promise<void> {

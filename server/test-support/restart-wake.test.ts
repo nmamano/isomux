@@ -22,7 +22,11 @@ import { createAgentManager, type LimitResumeClock } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
 import { translatorForLanguage } from "../i18n.ts";
 import { loadAgents, loadMessageQueuesRaw } from "../persistence.ts";
-import { FakeBackend, type FakeSession } from "./fake-backend.ts";
+import {
+  FakeBackend,
+  type FakeSession,
+  type FakeSessionConfig,
+} from "./fake-backend.ts";
 import {
   RESTART_WAKE_BOOT_DELAY_MS,
   RESTART_WAKE_CLEAR_DELAY_MS,
@@ -116,11 +120,15 @@ function makeHarness(
     manualSend?: boolean;
     // The sink throws once, at the first entry this picks.
     sinkThrowsAt?: (entry: LogEntry) => boolean;
+    session?: FakeSessionConfig;
   } = {},
 ): Harness {
-  const fake = new FakeBackend(
-    opts.manualSend ? { session: { manualSend: true } } : {},
-  );
+  const fake = new FakeBackend({
+    session: {
+      ...(opts.manualSend ? { manualSend: true } : {}),
+      ...opts.session,
+    },
+  });
   const clock = fakeClock();
   const logs: LogEntry[] = [];
   const stopping = { value: false };
@@ -262,7 +270,7 @@ const roomWith = (...agents: ReturnType<typeof persisted>[]) => [
 async function boot(
   record: DiskRecord,
   agents: ReturnType<typeof persisted>[],
-  opts: { manualSend?: boolean } = {},
+  opts: { manualSend?: boolean; session?: FakeSessionConfig } = {},
 ): Promise<Harness> {
   seedRecord(record);
   const h = makeHarness(roomWith(...agents), opts);
@@ -468,6 +476,36 @@ describe("wake after a restart", () => {
     await h2.clock.advance(10 * HOUR);
     await settle();
     expect(wakesTo(h2, "cut")).toBe(0);
+  });
+
+  // Task de7a5f14: the woken process dies with no restart before the engine
+  // saved the wake, so no boot plans another. The resumed session does not
+  // hold it, and the wake goes again, once. MUTANT: the reconcile leaving
+  // every restartWake item out, as a drop does (dies on the count).
+  it("a wake the engine never saved goes again when its process dies with no restart", async () => {
+    const h = await boot(
+      { cut: { since: Date.now() - 1000 } },
+      [persisted("cut", "opencode", "s-cut")],
+      { session: { inputIds: true, settleInputs: async () => new Set() } },
+    );
+    await toFirstWakes(h);
+    await waitUntil(() => busy(h, "cut"), "woken turn running");
+    const woken = h.fake.sessionForAgent("cut")!;
+    expect(wakesTo(h, "cut")).toBe(1);
+    expect(woken.receipts).toHaveLength(1);
+    woken.endStream();
+    await waitUntil(() => stateOf(h, "cut") === "error", "process died");
+
+    await pastClearDelay(h);
+    await waitUntil(() => wakesTo(h, "cut") === 2, "the wake went again");
+    const resumed = h.fake.sessionForAgent("cut")!;
+    expect(resumed).not.toBe(woken);
+    expect(resumed.isResume).toBe(true);
+    expect(resumed.sessionId).toBe("s-cut");
+    expect(resumed.settleCalls).toEqual([[woken.receipts[0]]]);
+    await h.clock.advance(10 * HOUR);
+    await settle();
+    expect(wakesTo(h, "cut")).toBe(2);
   });
 
   it("a boot that ends before its wakes go out leaves them to the next boot", async () => {

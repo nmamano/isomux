@@ -116,13 +116,13 @@ expect() {
   fi
 }
 
-models=(MCQueue MCDeep MCCrash MCOpenCode MCUnsaved MCLive MCLiveTriggers)
+models=(MCQueue MCDeep MCCrash MCOpenCode MCUnsaved MCLive MCLiveTriggers MCNoTell MCLiveNoTell)
 
 # <base cfg>:<witness>
 witnesses=(
   MCQueue:W_IdleRelease MCQueue:W_EnvRelease MCQueue:W_PreSendCancel
   MCQueue:W_EngineTurnHoldsQueue MCQueue:W_CancelOutsideBatch
-  MCUnsaved:W_UnsavedLost MCQueue:W_StopClearsUnsaved MCQueue:W_Requeue
+  MCQueue:W_Requeue MCQueue:W_Reconcile MCLive:W_UnsavedRecovered
   MCQueue:W_GoneRecovered MCQueue:W_Normalized MCQueue:W_CleanEnd
   MCQueue:W_BusyArm MCQueue:W_ForcedArm
   MCQueue:W_FailRecovered MCQueue:W_CutTold
@@ -149,19 +149,20 @@ mutants=(
   'cancelDropsAsk:"cancelDropsAsk":MCQueue:AskNeverOrphaned'
   'retryAfterEffect:"retryAfterEffect":MCOpenCode:NoDuplicate'
   'cancelInFlight:"cancelInFlight":MCQueue:CancelHonest'
+  'noReconcile:"noReconcile":MCUnsaved:NoLoss'
+  'stopClearsAll:"stopClearsAll":MCNoTell:NoLoss'
+  'noUnsavedRecovery:"noUnsavedRecovery":MCLiveTriggers:EveryQueuedGetsTurn'
+  'noRequeueRecovery:"noRequeueRecovery":MCLiveNoTell:EveryQueuedGetsTurn'
 )
 
-# <gap>:<base cfg>:<property>, one run per property the gap excuses. By
-# design: atLeastOnce, convChangeEnds, stopEnds. The rest have board tasks
-# (README "Known gaps").
+# <gap>:<base cfg>:<property>, one run per property the gap excuses. All
+# are by design (README "Known gaps").
 gaps=(
   atLeastOnce:MCCrash:NoDuplicate
+  cannotTell:MCNoTell:NoLoss
+  cannotTell:MCLiveNoTell:EveryQueuedGetsTurn
   convChangeEnds:MCQueue:NoLoss
   stopEnds:MCQueue:NoLoss
-  stopClearsUnsaved:MCQueue:NoLoss
-  unsavedOnResume:MCUnsaved:NoLoss
-  unsavedOnResume:MCLive:EveryQueuedGetsTurn
-  requeueInError:MCLive:EveryQueuedGetsTurn
 )
 
 if [ $# -gt 0 ]; then

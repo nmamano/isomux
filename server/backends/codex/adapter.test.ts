@@ -7362,3 +7362,85 @@ describe("CodexSession refused cards", () => {
 // Later files in the same bun process: none of this file's members or their
 // files on disk (task 3a93528c).
 afterAll(() => resetStateRoot(STATE_ROOT));
+
+// ---------------------------------------------------------------------------
+// Input ids and settleInputs (task de7a5f14). turn/start answers with the
+// turn before Codex writes the user's input (probe, Codex 0.170): the turn id
+// names the input, and a turn of the stored thread that holds a userMessage
+// item is a saved input.
+// ---------------------------------------------------------------------------
+describe("CodexSession input ids", () => {
+  class NamingFake extends FakeCodexTransport {
+    storedTurns: unknown[] = [];
+    turnsListError: Error | null = null;
+    private turnsStarted = 0;
+    override request<T = unknown>(
+      method: string,
+      params?: unknown,
+    ): Promise<T> {
+      if (method === "turn/start") {
+        void super.request(method, params);
+        return Promise.resolve({
+          turn: {
+            id: `turn-${++this.turnsStarted}`,
+            items: [],
+            status: "inProgress",
+            error: null,
+          },
+        } as T);
+      }
+      if (method === "thread/turns/list") {
+        this.requests.push({ method, params });
+        return this.turnsListError
+          ? Promise.reject(this.turnsListError)
+          : Promise.resolve({ data: this.storedTurns, nextCursor: null } as T);
+      }
+      return super.request<T>(method, params);
+    }
+  }
+
+  // MUTANT: send returning nothing (dies on the receipt).
+  it("names an input with the id of the turn turn/start answers", async () => {
+    const fake = new NamingFake();
+    const { session } = await bootstrapped(fake);
+    const receipt: unknown = await session.send("one");
+    expect(receipt).toEqual({ inputId: "turn-1" });
+  });
+
+  // MUTANTS: a listed turn counted without its user item (dies on turn-2);
+  // every id answered (dies on turn-3).
+  it("answers with the stored turns that hold the user's input", async () => {
+    const fake = new NamingFake();
+    fake.storedTurns = [
+      {
+        id: "turn-1",
+        status: "completed",
+        items: [
+          {
+            type: "userMessage",
+            id: "item-u1",
+            content: [{ type: "text", text: "one" }],
+          },
+          { type: "agentMessage", id: "item-a1", text: "ok" },
+        ],
+      },
+      {
+        id: "turn-2",
+        status: "failed",
+        items: [{ type: "agentMessage", id: "item-a2", text: "no input" }],
+      },
+    ];
+    const { session } = await bootstrapped(fake);
+    expect(await session.settleInputs!(["turn-1", "turn-2", "turn-3"])).toEqual(
+      new Set(["turn-1"]),
+    );
+  });
+
+  // MUTANT: a failed read answered as "none saved" (dies on null).
+  it("cannot tell when the thread's turns cannot be read", async () => {
+    const fake = new NamingFake();
+    fake.turnsListError = new Error("app-server gone");
+    const { session } = await bootstrapped(fake);
+    expect(await session.settleInputs!(["turn-1"])).toBeNull();
+  });
+});

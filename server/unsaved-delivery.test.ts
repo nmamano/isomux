@@ -12,6 +12,7 @@ import {
   cleanedForSendAgain,
   clearUnsavedDeliveryOnTurnEnd,
   recordUnsavedDelivery,
+  unsavedItems,
   unsavedItemsToSendAgain,
 } from "./unsaved-delivery.ts";
 
@@ -36,7 +37,7 @@ function item(text: string, extra: Partial<QueuedMessage> = {}): QueuedMessage {
 }
 
 const texts = (m: ManagedAgent) =>
-  m.unsavedDelivery?.items.map((i) => i.text) ?? null;
+  m.unsavedDelivery ? unsavedItems(m.unsavedDelivery).map((i) => i.text) : null;
 
 describe("the record", () => {
   // MUTANT: always start a new record (dies on the append).
