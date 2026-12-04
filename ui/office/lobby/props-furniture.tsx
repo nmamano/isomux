@@ -1,13 +1,8 @@
 import { IsoBox, IsoCylinder, iso, poly, shade } from "./iso.tsx";
-import { useContext, useEffect } from "react";
+import { useContext } from "react";
 import { LobbyLiveCtx } from "./live.ts";
 import { useI18n } from "../../i18n.tsx";
-import {
-  stopJukebox,
-  toggleJukebox,
-  useJukebox,
-  type StyleId,
-} from "./jukebox.ts";
+import { toggleJukebox, useJukebox, type StyleId } from "./jukebox.ts";
 import { Leg } from "./props-seating.tsx";
 
 // Tables, fireplaces, shelves, tanks and lamps.
@@ -562,8 +557,6 @@ function RecordPlayer({ h }: { h: number }) {
   const { t } = useI18n();
   const { playing, style } = useJukebox();
   const live = useContext(LobbyLiveCtx);
-  // Leaving the lobby stops the music.
-  useEffect(() => () => stopJukebox(), []);
   const [rx, ry] = iso(PLAYER.a, PLAYER.b, h + PLAYER.h);
   return (
     <g

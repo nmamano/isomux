@@ -7,6 +7,7 @@
 export const MESSAGING_APP_NAMES: Readonly<Record<string, string>> = {
   whatsapp: "WhatsApp",
   discord: "Discord",
+  telegram: "Telegram",
 };
 
 export function messagingAppName(app: string): string | undefined {
@@ -34,7 +35,7 @@ export type MessagingReplyAccepted =
 // use.
 export interface MessagingRouteListed {
   id: string;
-  app: "whatsapp" | "discord";
+  app: "whatsapp" | "discord" | "telegram";
   name: string;
 }
 

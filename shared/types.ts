@@ -19,6 +19,7 @@ import type { RecordingWord } from "./recording-redact.ts";
 import type { VoiceInput, VoiceName, VoiceOutput } from "./voice.ts";
 import type { WhatsAppStatus } from "./whatsapp.ts";
 import type { DiscordBot } from "./discord.ts";
+import type { TelegramBot } from "./telegram.ts";
 import type { Floor } from "./floors.ts";
 import type { MemberPack } from "./pack-fit.ts";
 import type { AgentAccess } from "./agent-access.ts";
@@ -3348,6 +3349,7 @@ export type ServerMessage =
   | { type: "provider_accounts_updated"; accounts: ProviderAccountWire[] }
   | { type: "whatsapp_status"; status: WhatsAppStatus }
   | { type: "discord_status"; bots: DiscordBot[] }
+  | { type: "telegram_status"; bot: TelegramBot | null }
   | { type: "session_context"; context: SessionContext }
   // totalOnlineUsers counts distinct userIds across ALL live presence
   // entries (including off-scene viewMode="away" sessions whose
