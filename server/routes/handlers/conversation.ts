@@ -172,10 +172,10 @@ export interface ConversationDeps {
   // A member's own session had a message accepted for the agent: the agent
   // moves to the front of that member's Recent list (task 5dac6b9b).
   noteRecentAgent?(userId: string, agentId: string): void;
-  // Whether a write by `identity` to the agent fits the pack rule
-  // (server/identity/agent-fit.ts identityFitsAgent). A token message that
-  // passes only as a reply is marked as data.
-  identityFitsAgent?(identity: Identity, agentId: string): boolean;
+  // Whether text `identity` sends the agent reaches it with no data mark
+  // (server/identity/agent-fit.ts textIsPlain): false for a replies-only
+  // token, and for a message that passes only as a reply.
+  textIsPlain?(identity: Identity, agentId: string): boolean;
   // API-token human send. Resolves at the queue-or-direct acceptance decision,
   // never at turn completion.
   sendAsApi(
@@ -611,9 +611,10 @@ export function conversationHandlers(
         // A replies-only token's device carries the marker, so its message
         // reaches the agent as data; so does a reply from a token whose pack
         // the agent does not fit.
-        const repliesOnly =
-          ctx.identity.apiTokenLimits?.repliesOnly === true ||
-          deps.identityFitsAgent?.(ctx.identity, ctx.params.id) === false;
+        const repliesOnly = !(
+          deps.textIsPlain?.(ctx.identity, ctx.params.id) ??
+          ctx.identity.apiTokenLimits?.repliesOnly !== true
+        );
         const r = await deps.sendAsApi(
           ctx.params.id,
           b.text,
@@ -666,7 +667,7 @@ export function conversationHandlers(
       // reaches the agent as data.
       const memberReply =
         ctx.identity.memberPack !== undefined &&
-        deps.identityFitsAgent?.(ctx.identity, ctx.params.id) === false;
+        deps.textIsPlain?.(ctx.identity, ctx.params.id) === false;
       const device = memberReply ? memberReplyDevice(b.device) : b.device;
       const r = await deps.sendAsUser(
         ctx.params.id,

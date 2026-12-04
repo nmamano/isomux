@@ -5,8 +5,9 @@
 // carries to its command.
 
 import { API_ROUTES } from "./routes/table.ts";
+import { decide } from "./policy/core.ts";
+import { routeRequest } from "./policy/facts.ts";
 import {
-  routeAllowedByLimits,
   type ApiTokenLimits,
   type RouteTokenArea,
 } from "../shared/api-token-limits.ts";
@@ -101,7 +102,7 @@ function commandAreaRefused(
 ): TokenArea | null {
   if (!limits || !handler) return null;
   for (const area of COMMAND_AREAS.get(handler) ?? []) {
-    if (!routeAllowedByLimits(limits, area))
+    if (!decide(routeRequest("route.area", limits, area)).allow)
       return area === "always" ? null : { area: area.area, level: area.level };
   }
   return null;

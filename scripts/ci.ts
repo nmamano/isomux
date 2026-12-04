@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heapEnv, heapLines, readHeapReport, rssLines } from "./heap-report";
 import { stallLines } from "./test-shards";
+import { findProofTools } from "./policy-proof-tools";
 
 export type StageName =
   | "format:check"
@@ -24,6 +25,7 @@ export type StageName =
   | "ci:web"
   | "container"
   | "install smoke"
+  | "policy proofs"
   | "audit";
 
 export type StageResult = {
@@ -98,6 +100,9 @@ export const stages: Stage[] = [
     // a wall-clock kill has no cause, so neither runs again (task d381f3e2).
     retryOnExit: 75,
   },
+  // The properties of the policy core's Cedar rules (server/policy/proofs.ts),
+  // proved by `cedar symcc` (task 00d83732).
+  { name: "policy proofs", command: ["bun", "scripts/policy-proofs.ts"] },
   // Critical and high advisories in the runtime dependencies of both
   // lockfiles. It reads the registry's advisory list, which changes with no
   // commit here, so it warns and never fails CI (task c33cb42f).
@@ -479,10 +484,20 @@ export function hasDocker(PATH = process.env.PATH ?? ""): boolean {
   );
 }
 
+// Whether the policy proofs stage runs: the Cedar CLI and cvc5 are there
+// (scripts/policy-proofs.ts findProofTools), or POLICY_PROOFS_REQUIRED=1, when
+// the stage itself fails on missing tools.
+export function policyProofsRun(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.POLICY_PROOFS_REQUIRED === "1" || findProofTools(env) !== null;
+}
+
 export async function runPipeline(
   stage: (name: StageName) => Promise<StageResult>,
   logFor: (name: StageName) => string,
   docker: boolean,
+  proofs = false,
 ): Promise<StageResult[]> {
   const skipped = (name: StageName, reason: string): StageResult => {
     console.log(`↷ ${name} skipped (${reason})`);
@@ -501,6 +516,9 @@ export async function runPipeline(
   const installSmoke = docker
     ? stage("install smoke")
     : skipped("install smoke", "no Docker");
+  const policyProofs = proofs
+    ? stage("policy proofs")
+    : skipped("policy proofs", "no Cedar CLI");
   // Needs neither the UI build nor Docker, and gates nothing: it only warns.
   const audit = stage("audit");
   const tests = build.then((result): Promise<StageResult> | StageResult =>
@@ -521,6 +539,7 @@ export async function runPipeline(
     web,
     container,
     installSmoke,
+    policyProofs,
     audit,
   ]);
 }
@@ -544,7 +563,12 @@ async function main(): Promise<void> {
   const started = performance.now();
 
   try {
-    const results = await runPipeline(stage, logFor, hasDocker());
+    const results = await runPipeline(
+      stage,
+      logFor,
+      hasDocker(),
+      policyProofsRun(),
+    );
     const seconds = (performance.now() - started) / 1_000;
     const { failed, shown } = ciVerdict(results);
 

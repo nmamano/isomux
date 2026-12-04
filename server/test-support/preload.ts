@@ -30,6 +30,7 @@ import {
   _testStopAgentManagers,
 } from "../agent-manager-stops.ts";
 import { _testResetStateCaches } from "../state-cache-resets.ts";
+import { takeShadowEvents } from "../policy/shadow-registry.ts";
 
 // Next builds its request store once, at load, from globalThis.AsyncLocalStorage,
 // and falls back to a fake whose exit() throws. A Next server sets the global
@@ -240,4 +241,19 @@ beforeEach(() => {
 afterEach(() => {
   _testStopAgentManagers();
   _testResetStateCaches();
+});
+
+// The policy core's Cedar shadow (server/policy/core.ts) runs on every
+// decision a test reaches: a test in which Cedar and the TS rules disagree,
+// Cedar failed, or the loader gave facts no office holds fails here. A test
+// that plants such an event on purpose takes it itself.
+afterEach(() => {
+  const events = takeShadowEvents();
+  if (events.length > 0)
+    throw new Error(
+      `policy shadow (server/policy/core.ts): ${events.length} event(s):\n${events
+        .slice(0, 5)
+        .map((e) => `${e.kind} ${e.action}: ${e.detail}`)
+        .join("\n")}`,
+    );
 });

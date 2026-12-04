@@ -1,0 +1,128 @@
+### never-errors (fit)
+✓ Policy never errors: VERIFIED
+time=0.00s maxrss=14744KB
+exit=0
+### mutant equivalent to fit?
+✗ Policy sets are equivalent: DOES NOT HOLD
+  Counterexample found:
+principal: Sender::"", action: Action::"fit", resource: Agent::""
+context: {}
+entities: [
+  Room::"",
+  Sender::"" {
+    allRooms: true,
+    ceilingRank: -1,
+    isAgent: false,
+    lv: {"agentManagement": -1, "agents": -1, "apps": -1, "asks": -1, "directMessages": -1, "environment": -1, "files": -1, "logs": -1, "membersChat": -1, "memory": -1, "office": -1, "pager": -1, "rooms": -1, "schedules": -1, "skills": -1, "tasks": -1, "voice": -1, "webhooks": -1},
+    rooms: [],
+  },
+  Action::"fit",
+  Agent::"" {
+    hasFolder: true,
+    hasPack: true,
+    lv: {"agentManagement": -1, "agents": -1, "apps": -1, "asks": -1, "directMessages": -1, "environment": -1, "files": -1, "logs": -1, "membersChat": -1, "memory": -1, "office": -1, "pager": -1, "rooms": -1, "schedules": -1, "skills": -1, "tasks": -1, "voice": -1, "webhooks": -1},
+    managerAllRooms: true,
+    managerRooms: [Room::""],
+    room: Room::"",
+    stopRank: -1,
+  },
+]
+time=0.04s maxrss=14724KB
+exit=0
+### fit implies ceiling property
+✓ Policy set 1 implies policy set 2: VERIFIED
+time=0.01s maxrss=14292KB
+exit=0
+### fit implies agent-folder property
+✗ Policy set 1 implies policy set 2: DOES NOT HOLD
+  Counterexample found:
+principal: Sender::"", action: Action::"fit", resource: Agent::""
+context: {}
+entities: [
+  Room::"",
+  Agent::"" {
+    hasFolder: true,
+    hasPack: true,
+    lv: {"agentManagement": -1, "agents": -1, "apps": -1, "asks": -1, "directMessages": -1, "environment": -1, "files": -1, "logs": -1, "membersChat": -1, "memory": -1, "office": -1, "pager": -1, "rooms": -1, "schedules": -1, "skills": -1, "tasks": -1, "voice": -1, "webhooks": -1},
+    managerAllRooms: true,
+    managerRooms: [Room::""],
+    room: Room::"",
+    stopRank: 0,
+  },
+  Action::"fit",
+  Sender::"" {
+    allRooms: true,
+    ceilingRank: 0,
+    isAgent: true,
+    lv: {"agentManagement": -1, "agents": -1, "apps": -1, "asks": -1, "directMessages": -1, "environment": -1, "files": -1, "logs": -1, "membersChat": -1, "memory": -1, "office": -1, "pager": -1, "rooms": -1, "schedules": -1, "skills": -1, "tasks": -1, "voice": -1, "webhooks": -1},
+    rooms: [],
+  },
+]
+time=0.03s maxrss=14964KB
+exit=0
+### fit implies rooms property
+✓ Policy set 1 implies policy set 2: VERIFIED
+time=0.01s maxrss=14292KB
+exit=0
+### fit implies a false property
+✗ Policy set 1 implies policy set 2: DOES NOT HOLD
+  Counterexample found:
+principal: Sender::"", action: Action::"fit", resource: Agent::""
+context: {}
+entities: [
+  Agent::"" {
+    hasFolder: true,
+    hasPack: true,
+    lv: {"agentManagement": -1, "agents": -1, "apps": -1, "asks": -1, "directMessages": -1, "environment": -1, "files": -1, "logs": -1, "membersChat": 9223372036854775807, "memory": -1, "office": -1, "pager": -1, "rooms": -1, "schedules": -1, "skills": -1, "tasks": -1, "voice": -1, "webhooks": -1},
+    managerAllRooms: true,
+    managerRooms: [Room::""],
+    room: Room::"",
+    stopRank: -1,
+  },
+  Action::"fit",
+  Sender::"" {
+    allRooms: true,
+    ceilingRank: -1,
+    isAgent: false,
+    lv: {"agentManagement": -1, "agents": -1, "apps": -1, "asks": -1, "directMessages": -1, "environment": -1, "files": -1, "logs": -1, "membersChat": 9223372036854775807, "memory": -1, "office": -1, "pager": -1, "rooms": -1, "schedules": -1, "skills": -1, "tasks": -1, "voice": -1, "webhooks": -1},
+    rooms: [],
+  },
+  Room::"",
+]
+time=0.04s maxrss=14964KB
+exit=0
+### fit implies agent-folder property under the invariant
+✓ Policy set 1 implies policy set 2: VERIFIED
+exit=0
+### with the invariants policy: mutant equivalent to fit?
+✗ Policy sets are equivalent: DOES NOT HOLD
+  Counterexample found:
+principal: Sender::"", action: Action::"fit", resource: Agent::""
+context: {}
+entities: [
+  Room::"",
+  Agent::"" {
+    hasFolder: true,
+    hasPack: true,
+    lv: {"agentManagement": 2, "agents": 2, "apps": 2, "asks": 2, "directMessages": 2, "environment": 2, "files": 2, "logs": 2, "membersChat": 2, "memory": 2, "office": 2, "pager": 2, "rooms": 2, "schedules": 2, "skills": 2, "tasks": 2, "voice": 2, "webhooks": 2},
+    managerAllRooms: true,
+    managerRooms: [Room::""],
+    room: Room::"",
+    stopRank: 2,
+  },
+  Action::"fit",
+  Sender::"" {
+    allRooms: true,
+    ceilingRank: 5,
+    isAgent: false,
+    lv: {"agentManagement": 2, "agents": 2, "apps": 2, "asks": 2, "directMessages": 2, "environment": 2, "files": 2, "logs": 2, "membersChat": 1, "memory": 2, "office": 2, "pager": 2, "rooms": 2, "schedules": 2, "skills": 2, "tasks": 2, "voice": 2, "webhooks": 2},
+    rooms: [],
+  },
+]
+exit=0
+### with the invariants policy: fit implies agent-folder property (no hypothesis in the property)
+✓ Policy set 1 implies policy set 2: VERIFIED
+exit=0
+### with the invariants policy: never-errors
+✓ Policy never errors: VERIFIED
+exit=0

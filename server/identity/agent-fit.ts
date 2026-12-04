@@ -14,7 +14,6 @@ import {
   type RouteTokenArea,
 } from "../../shared/api-token-limits.ts";
 import {
-  fitsInside,
   managerRoomsOf,
   packCountsForRule,
   type FitTarget,
@@ -24,6 +23,13 @@ import {
 import type { UserRecord } from "../../shared/types.ts";
 import type { Identity } from "./index.ts";
 import type { GuardDeps } from "./guards.ts";
+import { decide } from "../policy/core.ts";
+import {
+  fitRequest,
+  placeRequest,
+  senderFacts,
+  targetFacts,
+} from "../policy/facts.ts";
 
 // A refusal of the executor's agent checks.
 export interface AgentWriteRefusal {
@@ -203,6 +209,25 @@ export function agentPackSender(
   };
 }
 
+// The pack rule's facts for a write by `identity` to agent `agentId`
+// (server/policy/facts.ts), or null when the deps cannot load the target
+// (a wiring gap: the caller refuses a sender with a pack).
+function fitFacts(
+  identity: Identity,
+  agentId: string,
+  deps: Pick<GuardDeps, "agentFitTarget">,
+): {
+  sender: PackSender | null;
+  target: FitTarget | null;
+  self: boolean;
+} | null {
+  const sender = packSenderOf(identity);
+  const self = agentId === identity.agentId;
+  if (!deps.agentFitTarget)
+    return sender && !self ? null : { sender, target: null, self };
+  return { sender, target: deps.agentFitTarget(agentId), self };
+}
+
 // Whether a write by `identity` to agent `agentId` fits the rule, without the
 // reply right. Unknown agents fit: the route's own checks answer them.
 export function identityFitsAgent(
@@ -210,11 +235,37 @@ export function identityFitsAgent(
   agentId: string,
   deps: Pick<GuardDeps, "agentFitTarget">,
 ): boolean {
-  const sender = packSenderOf(identity);
-  if (!sender || agentId === identity.agentId) return true;
-  if (!deps.agentFitTarget) return false;
-  const target = deps.agentFitTarget(agentId);
-  return !target || fitsInside(sender, target);
+  const facts = fitFacts(identity, agentId, deps);
+  if (!facts) return false;
+  return decide(
+    fitRequest(
+      "agent.fit",
+      senderFacts(facts.sender),
+      targetFacts(facts.target),
+      { self: facts.self, reply: false, heardFrom: false },
+    ),
+  ).allow;
+}
+
+// Whether text `identity` sends agent `agentId` (a message, an ask answer)
+// reaches it with no data mark: the agent fits the identity's pack, and the
+// identity is not a replies-only token.
+export function textIsPlain(
+  identity: Identity,
+  agentId: string,
+  deps: Pick<GuardDeps, "agentFitTarget">,
+): boolean {
+  const repliesOnly = identity.apiTokenLimits?.repliesOnly === true;
+  const facts = fitFacts(identity, agentId, deps);
+  if (!facts) return false;
+  return decide(
+    fitRequest(
+      "label.text.plain",
+      senderFacts(facts.sender, repliesOnly),
+      targetFacts(facts.target),
+      { self: facts.self, reply: false, heardFrom: false },
+    ),
+  ).allow;
 }
 
 // Whether the identity's sender heard from agent `agentId` first, so it may
@@ -304,9 +355,7 @@ export function agentStopRefusal(
   manager: Pick<UserRecord, "role" | "pack"> | null | undefined,
   stop: AgentAccess,
 ): boolean {
-  const ceiling =
-    manager?.role === "member" ? manager.pack?.agentCeiling : null;
-  return !!ceiling && !stopIncludes(ceiling, stop);
+  return !decide(placeRequest(manager, stop)).allow;
 }
 
 // The English name of a stop, as the access slider shows it.
@@ -407,15 +456,39 @@ export function agentWriteRefusal(
       deps,
       identity.userId ?? null,
     );
-    return target !== null && fitsInside(sender, target)
+    // A body or a killed agent's record that does not say enough: refused.
+    if (target === null) return notFit(RESULT_OUTSIDE);
+    return decide(
+      fitRequest("agent.fit", senderFacts(sender), targetFacts(target), {
+        self: false,
+        reply: false,
+        heardFrom: false,
+      }),
+    ).allow
       ? null
       : notFit(RESULT_OUTSIDE);
   }
   const agentId = params[fit.name] ?? "";
-  if (identityFitsAgent(identity, agentId, deps)) return null;
   const reply =
     typeof route.tokenArea === "object" && route.tokenArea.reply === true;
-  return reply && heardFrom(identity, agentId, deps)
+  const facts = fitFacts(identity, agentId, deps);
+  // No target lookup wired: only the reply right lets the write through.
+  if (!facts)
+    return reply && heardFrom(identity, agentId, deps)
+      ? null
+      : notFit(TARGET_OUTSIDE);
+  return decide(
+    fitRequest(
+      "agent.write",
+      senderFacts(facts.sender),
+      targetFacts(facts.target),
+      {
+        self: facts.self,
+        reply,
+        heardFrom: heardFrom(identity, agentId, deps),
+      },
+    ),
+  ).allow
     ? null
     : notFit(TARGET_OUTSIDE);
 }

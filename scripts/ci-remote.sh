@@ -53,9 +53,10 @@
 # refuses.
 #
 # The remote needs git, curl, unzip, flock, jq, a working `docker compose`,
-# a user systemd manager and a writable /dev/shm; it needs no sudo. It keeps
-# ~/.cache/isomux-ci-remote: a bare repo, the pinned node, bun and Postgres,
-# and the bun package cache. A run's checkout and HOME live in runs/<id>
+# a user systemd manager, a writable /dev/shm and, for CI, cargo (Rust) in
+# PATH or ~/.cargo/bin; it needs no sudo. It keeps
+# ~/.cache/isomux-ci-remote: a bare repo, the pinned node, bun, Postgres,
+# Cedar CLI and cvc5, and the bun package cache. A run's checkout and HOME live in runs/<id>
 # there, and its TMPDIR and database in /dev/shm, in memory; all are deleted
 # when the run ends. The container stage removes its image but leaves Docker
 # build cache in the daemon, which BuildKit's garbage collection bounds.
@@ -66,6 +67,12 @@ NODE_SHA256=eb6728e77c576a35162c122c45ccadf224d89ff00abc8dae46cc2897c6002d7c
 BUN_VERSION=1.4.4
 BUN_SHA256=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
 PG_VERSION=18.4.0-beta.17
+# The policy proofs stage (scripts/policy-proofs.ts, task 00d83732): the Cedar
+# CLI with its analysis, built from crates.io with the remote's cargo (cargo
+# checks each crate against the registry's checksum), and cvc5.
+CEDAR_VERSION=4.15.0
+CVC5_VERSION=1.4.2
+CVC5_SHA256=7eb18f8c814c36a46c5a7d003983e9cfbc4b0a9828d6dd596239291bd4cc61d8
 # The control-plane suite's Postgres port, a constant in control-plane/testing/pg.ts.
 PG_PORT=5433
 RUN_LIMIT=30m
@@ -520,6 +527,26 @@ install_toolchain() {
         "$PG_VERSION" >"$pg_dir/package.json" &&
       "${sandbox[@]}" bun install --cwd "$pg_dir" >/dev/null; } || setup_failed "Postgres $PG_VERSION install"
   fi
+  # The policy proofs run in CI only, the run that takes Postgres.
+  if [[ $with_pg == pg && ! -x $tools/cvc5-$CVC5_VERSION/bin/cvc5 ]]; then
+    say "  installing cvc5 $CVC5_VERSION"
+    { curl -fsSL "https://github.com/cvc5/cvc5/releases/download/cvc5-$CVC5_VERSION/cvc5-Linux-x86_64-static.zip" -o "$tmp/cvc5.zip" &&
+      echo "$CVC5_SHA256  $tmp/cvc5.zip" | sha256sum -c --quiet &&
+      unzip -q "$tmp/cvc5.zip" -d "$tmp" &&
+      mkdir -p "$tools/cvc5-$CVC5_VERSION/bin" &&
+      mv "$tmp/cvc5-Linux-x86_64-static/bin/cvc5" "$tools/cvc5-$CVC5_VERSION/bin/cvc5"; } || setup_failed "cvc5 $CVC5_VERSION download"
+  fi
+  if [[ $with_pg == pg && ! -x $tools/cedar-$CEDAR_VERSION/bin/cedar ]]; then
+    local cargo
+    cargo=$(command -v cargo || echo "$HOME/.cargo/bin/cargo")
+    [[ -x $cargo ]] || setup_failed "cargo is missing (the Cedar CLI is built with it)"
+    say "  building the Cedar CLI $CEDAR_VERSION (once)"
+    "$cargo" install --quiet --locked --features analyze --root "$tools/cedar-$CEDAR_VERSION" \
+      "cedar-policy-cli@$CEDAR_VERSION" >"$tmp/cedar-build.log" 2>&1 || {
+      tail -20 "$tmp/cedar-build.log"
+      setup_failed "Cedar CLI $CEDAR_VERSION build"
+    }
+  fi
   exec 7>&-
 }
 
@@ -592,9 +619,9 @@ remote_main() {
   # Every command below runs in this scrubbed environment, so no install,
   # build or test writes outside $run or $root/cache.
   local sandbox=(env -i --default-signal=PIPE
-    PATH="$tools/node-$NODE_VERSION-linux-x64/bin:$tools/bun-$BUN_VERSION:/usr/local/bin:/usr/bin:/bin"
+    PATH="$tools/node-$NODE_VERSION-linux-x64/bin:$tools/bun-$BUN_VERSION:$tools/cedar-$CEDAR_VERSION/bin:$tools/cvc5-$CVC5_VERSION/bin:/usr/local/bin:/usr/bin:/bin"
     HOME="$run/home" TMPDIR="$tmp" BUN_INSTALL_CACHE_DIR="$root/cache/bun"
-    SMOKE_DOCKER_LABEL="$SMOKE_LABEL"
+    SMOKE_DOCKER_LABEL="$SMOKE_LABEL" POLICY_PROOFS_REQUIRED=1
     NEXT_TELEMETRY_DISABLED=1 LANG=C.UTF-8 USER="$USER" LOGNAME="$USER" SHELL=/bin/bash)
   clear_run() {
     local dir=$1 id=${1##*/}

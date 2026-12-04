@@ -2,6 +2,8 @@
 
 Models of parts of Isomux that a tool checks. CI does not run them; run them on a machine with free cores.
 
+The allow/deny rules of the policy core are checked apart from these models: their Cedar properties (`server/policy/proofs.ts`) run in CI (`internal-docs/policy-core-design.md`).
+
 | Model                                      | What it checks                                                                                                                                                                                                                  | Run                              |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
 | [authority-bend](authority-bend/README.md) | Bend 2: the access decision as one pure function. Bend proves for every input that an identity takes only steps its member's session may take, with two named exceptions, and that limited text never drives a privileged step. | `formal/authority-bend/check.sh` |

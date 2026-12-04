@@ -13,7 +13,8 @@ import { z } from "zod";
 import type { Identity } from "./identity/index.ts";
 import type { ApiTokenInboxDrainRes } from "../shared/contract-shapes.ts";
 import { AGENT_ACCESS_STOPS } from "../shared/agent-access.ts";
-import { routeAllowedByLimits } from "../shared/api-token-limits.ts";
+import { decide } from "./policy/core.ts";
+import { routeRequest } from "./policy/facts.ts";
 import { WHATSAPP_CHAT_LOG_MAX } from "./whatsapp/chat-log.ts";
 import { matchRoute } from "./routes/match.ts";
 import { API_ROUTES } from "./routes/table.ts";
@@ -137,7 +138,13 @@ function buildServer(
       const match = matchRoute(API_ROUTES, method, path);
       return (
         match !== null &&
-        routeAllowedByLimits(identity.apiTokenLimits, match.route.tokenArea)
+        decide(
+          routeRequest(
+            "route.area",
+            identity.apiTokenLimits,
+            match.route.tokenArea,
+          ),
+        ).allow
       );
     });
 

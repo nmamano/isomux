@@ -1,0 +1,75 @@
+// The facts of the policy core (server/policy/core.ts, facts.ts). Levels:
+// 0 none, 1 read, 2 write. Ranks: the index in AGENT_ACCESS_STOPS (0 chat,
+// 1 office, 2 folder, 3 web, 4 standard, 5 privileged). A Cedar schema
+// cannot bound a number: each family's facts-invalid policy does.
+
+type Levels = {
+  office: Long,
+  rooms: Long,
+  agents: Long,
+  agentManagement: Long,
+  logs: Long,
+  files: Long,
+  tasks: Long,
+  asks: Long,
+  membersChat: Long,
+  directMessages: Long,
+  memory: Long,
+  skills: Long,
+  schedules: Long,
+  apps: Long,
+  webhooks: Long,
+  pager: Long,
+  environment: Long,
+  voice: Long,
+};
+
+// route.call, route.area
+entity Caller = { limited: Bool, hasAreas: Bool, lv: Levels, repliesOnly: Bool };
+entity Route = { declared: Bool, always: Bool, area: String, level: Long, reply: Bool };
+action "route.call" appliesTo {
+  principal: Caller,
+  resource: Route,
+  context: { heardFrom: Bool },
+};
+action "route.area" appliesTo { principal: Caller, resource: Route, context: {} };
+
+// agent.fit, agent.write, label.text.plain
+entity Sender = {
+  counts: Bool,
+  isAgent: Bool,
+  lv: Levels,
+  allRooms: Bool,
+  rooms: Set<String>,
+  ceilingRank: Long,
+  repliesOnlyToken: Bool,
+};
+entity Target = {
+  known: Bool,
+  stopRank: Long,
+  hasPack: Bool,
+  hasFolder: Bool,
+  lv: Levels,
+  room: String,
+  managerAllRooms: Bool,
+  managerRooms: Set<String>,
+};
+action "agent.fit", "agent.write", "label.text.plain" appliesTo {
+  principal: Sender,
+  resource: Target,
+  context: { self: Bool, reply: Bool, heardFrom: Bool },
+};
+
+// agent.place
+entity Manager = { hasCeiling: Bool, ceilingRank: Long };
+entity Placement = { stopRank: Long };
+action "agent.place" appliesTo { principal: Manager, resource: Placement, context: {} };
+
+// label.agent.*
+entity AgentSender = { live: Bool, stopRank: Long, privileged: Bool, manager: String };
+entity Receiver = { manager: String };
+action "label.agent.sameManagerPrivileged", "label.agent.sameManager", "label.agent.plain" appliesTo {
+  principal: AgentSender,
+  resource: Receiver,
+  context: {},
+};

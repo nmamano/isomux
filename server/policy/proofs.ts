@@ -1,0 +1,92 @@
+// The properties the Cedar checker proves about the rules of rules/*.cedar
+// (scripts/policy-proofs.ts runs them with `cedar symcc`). Every check runs
+// with the family's facts-invalid policy in the rules, as the hypothesis.
+//
+// A check's name starts with its action. Besides this list the runner checks, for every action: never-errors
+// (must hold), and always-denies (must NOT hold: rules that deny every
+// request would make every property hold with no meaning).
+
+import type { PolicyAction } from "./core.ts";
+
+export interface PropertyCheck {
+  name: string;
+  action: PolicyAction;
+  // The file under properties/ that the rules must imply.
+  property: string;
+  // fails: a known finding; the check is red when it starts to hold, so the
+  // fix updates this entry. Needs `task`.
+  expect: "holds" | "fails";
+  task?: string;
+}
+
+export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
+  {
+    name: "route.call: replies-only reaches an agent only as a reply",
+    action: "route.call",
+    property: "replies-agents-write.cedar",
+    expect: "holds",
+  },
+  {
+    name: "route.call: replies-only writes no memory",
+    action: "route.call",
+    property: "replies-no-memory-write.cedar",
+    expect: "fails",
+    task: "df0026db",
+  },
+  // The pack rule's arms, for each action that shares its permits: a write
+  // may still pass as a reply; the text label has no such escape.
+  ...(
+    [
+      ["fit-ceiling.cedar", "no agent above the sender's ceiling"],
+      [
+        "fit-agent-folder.cedar",
+        "an agent sender reaches no folder or web agent",
+      ],
+      [
+        "fit-rooms.cedar",
+        "a room-limited sender reaches no agent outside its rooms",
+      ],
+    ] as const
+  ).flatMap(([property, what]) =>
+    (["agent.fit", "agent.write", "label.text.plain"] as const).map(
+      (action): PropertyCheck => ({
+        name: `${action}: ${what}${action === "agent.write" ? " (except as a reply)" : ""}`,
+        action,
+        property,
+        expect: "holds",
+      }),
+    ),
+  ),
+  {
+    name: "agent.place: at or below the manager's ceiling",
+    action: "agent.place",
+    property: "place-ceiling.cedar",
+    expect: "holds",
+  },
+  ...(
+    [
+      "label.agent.sameManagerPrivileged",
+      "label.agent.sameManager",
+      "label.agent.plain",
+    ] as const
+  ).map((action): PropertyCheck => ({
+    name: `${action}: never for a live agent below Standard`,
+    action,
+    property: "label-limited.cedar",
+    expect: "holds",
+  })),
+  ...(
+    ["label.agent.sameManagerPrivileged", "label.agent.sameManager"] as const
+  ).map((action): PropertyCheck => ({
+    name: `${action}: one manager on both sides`,
+    action,
+    property: "label-same-manager.cedar",
+    expect: "holds",
+  })),
+  {
+    name: "label.text.plain: never for a replies-only token",
+    action: "label.text.plain",
+    property: "label-replies-only.cedar",
+    expect: "holds",
+  },
+];

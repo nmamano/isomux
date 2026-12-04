@@ -1,0 +1,8 @@
+validateRequest=true decision=allow usPerCall=633.4
+validateRequest=false decision=allow usPerCall=412.5
+--- room guard, 20 Room entities, 50 wroteTo tokens
+validateRequest=true decision=allow usPerCall=2854.1
+validateRequest=false decision=allow usPerCall=2188.3
+--- same guard, slim slice (strings, heardFrom in context)
+validateRequest=true decision=allow usPerCall=458.9
+validateRequest=false decision=allow usPerCall=244.0

@@ -1728,6 +1728,11 @@ async function remote(opts: {
    * as an install smoke stage killed before run.sh's cleanup does.
    */
   ciLeavesSmoke?: boolean;
+  /**
+   * The Cedar CLI is not installed yet and `cargo install` exits with this
+   * code (the policy proofs stage, task 00d83732).
+   */
+  cedarBuild?: number;
 }): Promise<Remote> {
   const dir = mkdtempSync(join(tmpdir(), "isomux-ci-remote-half-"));
   dirs.push(dir);
@@ -1770,6 +1775,19 @@ async function remote(opts: {
   );
   for (const d of [nodeBin, bunDir, pgBin]) mkdirSync(d, { recursive: true });
   stub(join(nodeBin, "node"), "exit 0");
+  // The policy proofs' tools: installed, or the Cedar CLI's build fails.
+  const cvc5Bin = join(tools, `cvc5-${pinOf("CVC5_VERSION")}`, "bin");
+  const cedarBin = join(tools, `cedar-${pinOf("CEDAR_VERSION")}`, "bin");
+  mkdirSync(cvc5Bin, { recursive: true });
+  stub(join(cvc5Bin, "cvc5"), "exit 0");
+  if (opts.cedarBuild === undefined) {
+    mkdirSync(cedarBin, { recursive: true });
+    stub(join(cedarBin, "cedar"), "exit 0");
+  } else
+    stub(
+      join(bin, "cargo"),
+      `echo "$*" >> "${dir}/cargo.log"; exit ${opts.cedarBuild}`,
+    );
   // Docker keeps its containers, volumes and images as files under
   // docker/<kind>/<name>, each holding the resource's labels, one per line.
   const dockerState = join(dir, "docker");
@@ -1829,6 +1847,7 @@ touch "$TMPDIR/bun-was-here" && echo "$*|$TMPDIR" >> "${dir}/bun-tmpdirs"
 # resource that is already there when CI starts.
 if [[ $* == "run ci" ]]; then
   printf '%s' "\${SMOKE_DOCKER_LABEL-<unset>}" > "${dir}/ci-smoke-label"
+  printf '%s\n' "\${POLICY_PROOFS_REQUIRED-<unset>}" "$(command -v cedar)" "$(command -v cvc5)" > "${dir}/ci-proof-tools"
   if [[ -n \${SMOKE_DOCKER_LABEL:-} ]]; then
     for file in "${dockerState}"/*/*; do
       [[ -e $file ]] && grep -qxF -- "$SMOKE_DOCKER_LABEL" "$file" && echo "$file" >> "${dir}/ci-saw-smoke"
@@ -2055,6 +2074,20 @@ describe("ci-remote, the remote half", () => {
     );
   });
 
+  // The policy proofs stage fails, not skips, on the remote: CI gets the
+  // pinned tools on PATH and POLICY_PROOFS_REQUIRED=1 (task 00d83732).
+  it("gives CI the pinned Cedar CLI and cvc5, and requires the policy proofs", async () => {
+    const r = await remote({ ci: 0 });
+    const res = r.run(runId());
+    expect(res.status, res.out).toBe(0);
+    const [required, cedar, cvc5] = read(join(r.dir, "ci-proof-tools")).split(
+      "\n",
+    );
+    expect(required).toBe("1");
+    expect(cedar!.startsWith(join(r.root, "toolchain", "cedar-"))).toBe(true);
+    expect(cvc5!.startsWith(join(r.root, "toolchain", "cvc5-"))).toBe(true);
+  });
+
   // The suite's temp files and the database are most of a run's writes:
   // they stay in memory, off the remote's disk.
   it.each([0, 1])(
@@ -2150,6 +2183,7 @@ describe("ci-remote, the remote half", () => {
     ["Docker is not running", { docker: 1 }],
     ["Postgres does not start", { pg: 1 }],
     ["the commit pins another bun", { pin: "1.3.12" }],
+    ["the Cedar CLI does not build", { cedarBuild: 1 }],
   ])("exits 3 without running CI when %s", async (_, opts) => {
     const r = await remote(opts);
     const res = r.run(runId());

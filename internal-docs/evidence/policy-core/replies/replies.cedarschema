@@ -1,0 +1,5 @@
+// Slice of server/routes/executor.ts authorizeRoute: token areas and the
+// replies-only rule. Levels: 0 none, 1 read, 2 write.
+entity ApiToken = { repliesOnly: Bool, agents: Long, memory: Long };
+entity Agent = { wroteTo: Set<ApiToken> };
+action sendMessage, setInstructions, writeMemory appliesTo { principal: ApiToken, resource: Agent };

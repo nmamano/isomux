@@ -84,9 +84,9 @@ export interface SessionProjectionDeps {
   emitPrivateUserRecord: (user: UserRecord) => void;
   emitUserUpdated: (user: UserRecord, prevName?: string) => void;
   emitUsersList: AccessPolicy["emitUsersList"];
-  // Whether a write by `identity` to the agent fits the pack rule
-  // (server/identity/agent-fit.ts identityFitsAgent).
-  identityFitsAgent: (identity: Identity, agentId: string) => boolean;
+  // Whether text `identity` sends the agent reaches it with no data mark
+  // (server/identity/agent-fit.ts textIsPlain).
+  textIsPlain: (identity: Identity, agentId: string) => boolean;
   officeSend: (
     ws: ServerWebSocket<OfficeWsData>,
     kind: WsPushKind,
@@ -127,7 +127,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     emitPrivateUserRecord,
     emitUserUpdated,
     emitUsersList,
-    identityFitsAgent,
+    textIsPlain,
     officeSend,
     officeSendBackground,
     officeSendLazy,
@@ -918,7 +918,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     // as a token does.
     if (identity.scope !== "api")
       return send(
-        identity.memberPack && !identityFitsAgent(identity, entry.agentId)
+        identity.memberPack && !textIsPlain(identity, entry.agentId)
           ? memberReplyDevice(opts.device)
           : opts.device,
       );
@@ -936,8 +936,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
           formatApiTokenDevice(
             identity.apiTokenName ?? "unknown",
             identity.apiTokenId ?? "reply unavailable: missing token id",
-            identity.apiTokenLimits?.repliesOnly === true ||
-              !identityFitsAgent(identity, entry.agentId),
+            !textIsPlain(identity, entry.agentId),
           ),
         ),
     ).then((result) => (result.ok ? { ok: true } : result));

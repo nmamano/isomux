@@ -1,0 +1,123 @@
+# One policy core for every allow/deny decision
+
+Status: slice 1 built (task 00d83732): rows 3 to 5 decide through `server/policy/`, with the TS rules deciding and Cedar in shadow. Section 6 is the code as built. The prototype and its logs are in `internal-docs/evidence/policy-core/`.
+
+Nil, 2026-12-03: "in the current world formal verification is not optional"; on Cedar: "agree on cedar style check, just not sure about cedar". This doc lists the places the server decides allow or deny, proposes one pure decision function that they call, and compares rule languages that a tool can analyse.
+
+## 1. Where the server decides today
+
+Inventory of 2026-12-04 (main at ac98b0d73). The counts are of that commit.
+
+| # | Decision | Where | Form |
+| --- | --- | --- | --- |
+| 1 | The capability set of an identity: 5 scopes, 53 capabilities, cut by the access stop, the privileged flag, app inheritance, token limits and the member's pack | `server/identity/index.ts`, `member-pack.ts`, `shared/agent-access.ts` | constant lists + functions |
+| 2 | HTTP stage 1 (capability) and stage 2 (resource guard) | `server/identity/dispatch.ts`, `guards.ts`, `server/routes/table.ts` | route table + guards over `GuardDeps` |
+| 3 | Token areas and the replies-only rule | `shared/api-token-limits.ts` `routeAllowedByLimits`, `server/routes/executor.ts` `authorizeRoute` | `tokenArea` per route + inline rule |
+| 4 | Pack fit and the member and agent ceilings: a sender with a pack writes only to agents that fit inside it | `shared/pack-fit.ts` `fitsInside`, `server/identity/agent-fit.ts`; a second site at enqueue, `server/message-queue.ts` `agentSendDoesNotFit` | table + predicate |
+| 5 | The trust label on delivered text (same manager, privileged, limited, replies only): an agent follows a message because of it | `shared/identity.ts` `AgentSenderTrust`, `formatAgentSenderPrefix` | function |
+| 6 | Member reach: a member with their own OS user reaches no office-user process | `server/identity/member-reach.ts` (`REACH_TABLE`, `WS_REACH`) | table + predicate |
+| 7 | Route preconditions on live state (revive last room, invite and session ownership, last owner, webhook target, Enterprise lock) | `RoutePrecondition` in `table.ts` | named checks |
+| 8 | Checks inside handler bodies on the record the handler changes (post ownership, office-scope accounts, own records) | `fail(403, …)` in about a third of `server/routes/handlers/` | inline |
+| 9 | Room access, and the room filter on the WebSocket (per event, per session) | `guard-deps.ts` `hasRoomAccess`, `isomux-office.ts` `roomAllowedForSession` and direct `buildLiveGuardDeps()` calls | predicate |
+| 10 | Who sees what: event audiences, and cron, webhook, app and task visibility | `server/events/`, `cronjob-visibility.ts`, `webhook-visibility.ts`, `office-access-policy.ts` | facts + pure predicate |
+| 11 | Chat commands: the token area of a command's twin route | `server/command-areas.ts` | table read from the route table |
+| 12 | Which process may use an agent's token: the OpenCode broker, the Codex folder MCP endpoint | `backends/opencode/authority-broker.ts`, `folder-mcp-endpoint.ts` | peer and agent-type checks |
+| 13 | Secret proxy: which connection may swap which secret; app secret grants | `secret-proxy/proxy.ts` `mayUse`, `secret-store.ts` | predicate on peer uid |
+| 14 | Folder rules of the folder and web stops | `agent-folder-rules.ts`, `office-access-policy.ts` (`spawnAccessRefusal`, `cwdFolderRefusal` and others) | path predicates |
+| 15 | App hosts: origin, sign-in, preview grants, who opens an app | `app-auth.ts`, `app-preview-grant.ts`, `office-access-policy.ts` `canUserAccessApp` | predicates |
+| 16 | Outside senders: which Discord and WhatsApp sender reaches which agent (route match, bots, own-bot drop), webhook deliveries | `server/discord/inbound.ts`, `server/whatsapp/`, webhook routes | route rules |
+| 17 | Devices: browser extension tabs (modelled in `formal/browser-grants`), computer companion, pairing, office pages an agent may open | `browser-extension-service.ts`, `computer-service.ts`, `device-pairing.ts`, `browser-office-gate.ts` | protocol checks |
+| 18 | Sudo and secret requests: who answers an ask | `sudo-requests.ts`, `secret-requests.ts`, `step-asks*.ts` | predicates |
+| 19 | Sign-in, WS upgrade, invites, sessions, owner recovery | `auth-middleware.ts`, `admin-socket.ts` | authentication |
+| 20 | Usage caps | `member-usage-cap.ts`, `cron-agent-limits.ts`, `message-queue.ts` `enqueueCapRefusal` | limits |
+| 21 | Safety hooks on tool calls | `server/safety-policy.ts` | command parsing; not a boundary (security audit) |
+
+What the inventory shows:
+
+- HTTP goes through one function, `authorizeRoute`, but it runs five rule layers (rows 3, 2, 4, 6, then 7), and row 8 adds checks after it. The WebSocket, visibility, and rows 12 to 18 decide in their own modules.
+- The rules live in at least six tables and dozens of predicates. The TLA+ authority model (`formal/authority/Authority.tla`, on branch `t-46e0b8e5`, not yet in main) copies them by hand; its conformance test compares constants, not rules.
+- Rows 10 and parts of 2 already use the target shape: a fact record, then a pure predicate (`cronjobFactsFor` then `cronjobVisibleTo`). Cedar calls that entities plus policies.
+
+## 2. The proposal: one decision function
+
+```ts
+// server/policy/core.ts
+type Decision = { allow: true } | { allow: false; code: string; rule: string | null };
+function decide(req: { principal: Principal; action: Action; resource: Resource; context: Context }): Decision;
+```
+
+- **Pure.** `decide` reads only its argument. A fact loader (`server/policy/facts.ts`, `GuardDeps` grown up) builds the records from live state.
+- **What it answers:** "may this principal do this to this resource". In scope: rows 1 to 6, 8 to 11, 13 to 16 and 18. Rows 12 and 17 establish who the principal is, as row 19 does; after them the request goes to `decide`.
+- **Out of scope, with the reason:** row 7 is state integrity (the last owner, a live room), not authority, and it answers 409, not 403: it stays a precondition. Row 20 limits how much, not who; it stays with the rate limits. Row 21 is a command filter, not a boundary. The control plane of Hosted has its own authorization code.
+- **Several decisions per request.** A row 8 check reads the record that the handler then changes, so the handler calls `decide` on that same record. One request can make more than one decision.
+- **One envelope.** `decide` returns the rule that decided (Cedar returns the policy ids; a default deny names none). A TS map turns that into the HTTP status and code, with the non-leak 403 of `guards.ts` as the default for "no permit". A hidden resource and a missing one stay the same answer. A deny by `facts-invalid` (below) is a bug, not a refusal: the loader and the rules disagree, for example after a seventh stop is added in TS. It gets its own code and an error log line, never the silent 403.
+- **One log line per decision** (principal kind, action, resource kind, allow or deny, rule). The trace checking of task 06452ac6 reads this one stream; it must expect several lines per request.
+- **Invariants live in the rules.** An analysis checks a rule over every value the schema allows, and a Cedar schema cannot bound a number. So each family gets one `forbid` policy, `facts-invalid`, that denies a request whose facts no office can hold (a stop is one of six; a folder exists exactly at folder and web; a level is 0, 1 or 2). At run time it is the loader's check, and it fails closed; in a proof it is the hypothesis. The run time and the proof read one text (section 4, item 3). It is still a hand statement of TS facts (`AGENT_ACCESS_STOPS`, `stopHasPack`, `stopHasFolder`); the shadow and diff tests check it against the TS.
+- **Precomputed facts are lookups.** To keep the JSON small, the loader may pass a fact as a context flag ("this agent wrote to this token"). Such a flag is one raw lookup (one membership or one field), never a condition; the condition stays in Cedar, where it is proved.
+- **Labels.** The trust label (row 5) has four values, and `decide` answers allow or deny. So each label is one action (`label.sameManager`, `label.privileged`, `label.limited`, `label.repliesOnly`), and the delivered label is the most trusted one that `decide` allows.
+
+## 3. The rule language
+
+| | Cedar in the server | TypeScript core |
+| --- | --- | --- |
+| Where rules live | `.cedar` files, with the properties beside them | TS tables and predicates in `server/policy/` |
+| What runs | Cedar's Rust evaluator, compiled to WASM (`@cedar-policy/cedar-wasm`, Apache-2.0) | TS |
+| What a tool proves | Each property over all inputs, and each rule change (`implies` both ways names every request it opens or closes), with no test to write per property | Bounded exhaustive checks, which someone writes per rule (section 4, item 2) |
+| Cost | 4.4 MB WASM that ships with every release to self-hosters (no native build); 0.25 to 0.45 ms per decision with a slim fact slice (section 4, item 5); a second language | None new |
+| Analysis limits | No loops or recursion: per-area conditions are generated | None |
+
+A third shape, Cedar as a checked copy beside TS rules, is the state of each family during step 2 below. As an end state its only tie to the running code is a differential test, and item 2 shows a weak one passes a wrong rule. Not recommended.
+
+What Cedar's verification covers, and what it does not:
+
+- The Lean model in `cedar-spec` is the specification. Proved about it: a satisfied forbid denies, a request with no satisfied permit is denied, the validator is sound, and the symbolic compiler (SymCC) and its checks (equivalence, implication) are sound and complete against it.
+- The Rust evaluator (also in the WASM build) and the Rust SymCC that `cedar symcc` runs are ports. Cedar ties them to the Lean model by differential random testing (`cedar-drt`, including the `symcc-term-drt-*` targets), not by proof. Running the Lean SymCC in CI is possible; unchecked.
+- cvc5 is trusted: an UNSAT answer is not checked.
+- Hand-made links stay: the translation of each TS rule to Cedar (shadow mode checks it), the fact loader (it maps live state to facts; `facts-invalid` checks the facts' shape, not their truth), the precomputed context flags, and the properties (each a hand copy of a TLA+ property).
+
+Other options, set aside: OPA / Rego (no verified evaluator, no equivalence or implication check), OpenFGA / Zanzibar (relationship tuples suit rooms and managers, but no analysis, and a separate service), rules written in Lean (no path from Lean to the TS server), AWS Verified Permissions (a cloud call per request does not fit self-hosted offices).
+
+## 4. Prototype
+
+`internal-docs/evidence/policy-core/`. Cedar 4.15.0 (WASM in Bun on auntie-2); `cedar symcc` 4.15.0 with cvc5 1.4.2 on the desktop.
+
+1. **Pack fit in Cedar.** `fit/gen.ts` writes `fitsInside` (`shared/pack-fit.ts`) as two Cedar policies, one condition per token area, plus `facts-invalid`. `fit/diff.ts` compares it with the TS rule: 0 mismatches on 20,000 random pairs, and 0 on 46,656 per-area pairs (every area at every sender and target level, with every stop, ceiling, sender kind and room shape) (`fit/diff*.txt`).
+2. **Bounded tests against proofs.** `fit-mut.cedar` drops the room-chat exception (a sender needs only read in room chat). The 20,000 random pairs miss it; the per-area pairs find it (34 mismatches); `symcc equivalent` finds it in 0.04 s. So a TS core can catch this mutant too, with an exhaustive test written for the rule's shape. Cedar catches it with no such test, and proves the result for all inputs.
+3. **Properties.** Each in under 0.05 s (`fit/symcc.txt`): the fit rule never errors; never fits an agent above the sender's ceiling; never fits an agent outside a room-limited sender's rooms. Without `facts-invalid`, "an agent never fits an agent with a folder" failed with a chat agent that has a folder, and the mutant's counterexample had levels of -1: values no office has. With `facts-invalid` the property holds, and the mutant's counterexample is the real case: a sender with read in room chat, a folder agent with write there.
+4. **A known finding, reproduced.** `replies/` writes the token-area and replies-only rules of `authorizeRoute`. The property "a replies-only token reaches an agent only as a reply" holds for send and set-instructions, and fails for memory write, with a replies-only token that has memory write (`replies/symcc.txt`). That is task df0026db, which the TLA+ model found by searching states. I wrote the property knowing the finding; the point is that one query of a few milliseconds shows it.
+5. **Cost** (`fit/bench.txt`). The fit decision: 0.41 ms, 0.63 ms with request validation. A room guard with 20 rooms as entities and 50 tokens the agent wrote to: 2.2 to 2.9 ms. The same guard with a slim slice (rooms as strings, the one "wrote to this token" fact as a context flag): 0.24 to 0.46 ms. The cost is the JSON at the WASM boundary, so the loader sends only what the rules read. A route call makes one to a few decisions: fine. The WebSocket room filter and visibility run per event and per session: not fine as they are.
+
+## 5. Recommendation: Cedar in the server
+
+Cedar proves each rule property and each rule change over all inputs, with a checker whose method is proved sound and complete in Lean. A TS core gets bounded tests that someone writes per rule. The cost is the WASM dependency, about 0.3 ms per decision, and a second language.
+
+The plan, one rule family at a time, first proof in the first task:
+
+1. **First slice.** `decide` and the loader for token areas, replies-only, pack fit and the trust label (rows 3, 4, 5), TS rules behind them. Cedar runs the same family in shadow: both run, TS decides, and a mismatch fails the tests and is logged in production. The properties live in the repo beside the rules, and `cedar symcc` runs in CI on the desktop: a failing property fails the merge. Per action, CI also runs `always-denies` on the family with `facts-invalid`, and it must come back DOES NOT HOLD: a `facts-invalid` that denies everything would make every property hold with no meaning. Ship the first properties (below) with this slice.
+2. **Switch the family** when shadow has run clean, and delete its TS rules.
+3. **Next families**, each with the same shadow harness before its old path goes: route guards (2), member reach (6), handler checks (8), chat commands (11), secrets (13), folder rules (14), app hosts (15), outside senders (16), asks (18). Existing tests passing is not enough for a family whose tests are thin; shadow is the check.
+4. **Hot paths last:** room access (9) and visibility (10). Options then: Cedar's type-aware partial evaluation per viewer, or a cache keyed on fact versions. Measure first.
+
+Properties for the first slice, each a single-request mirror of a TLA+ property:
+
+- A replies-only token reaches an agent only as a reply (fails today: df0026db).
+- A sender with a pack writes to no agent above the pack's highest stop (`PackCeilingHolds`), and to no agent that does not fit.
+- Text from a limited agent or a replies-only token is labelled as data.
+- Every rule change: `implies` in both directions, so a review sees each request it opens or closes.
+
+Later families add: an agent below Standard is never allowed a shell, a spawn, a manager change, a schedule or a webhook (`BelowStandardHolds`); only a member's browser session changes an agent's access (`OnlyMembersSetAccess`), and only an owner's makes an owner (`OwnerMadeByOwnerSession`).
+
+Cedar checks each decision over all inputs; the TLA+ authority model checks chains of steps. With one core, the model's guards copy one source, and the trace checking of 06452ac6 reads one log.
+
+Not proved by this: that the loader's facts and context flags are true, what a shell does once allowed, the engines' tool lists, and the OS boundaries of per-member users.
+
+If Cedar is not chosen, step 1 still stands without the shadow and symcc parts: `decide` gives one choke point and one log stream, and each family gets exhaustive tests of its rule's shape plus the TLA+ trace checking.
+
+## 6. Slice 1 as built
+
+- `server/policy/core.ts`: the fact types, `decide`, `onDecision` (no subscriber yet) and `agentSenderLabel`. `facts.ts` is the loader; `ts-rules.ts` the TS rules that decide; `cedar.ts` the shadow engine (one preparsed set per action: a policy whose action scope leaves an action out never applies to it, and fewer policies make a call about twice as fast); `shadow-registry.ts` the record of shadow events.
+- Actions: `route.call` (token areas and replies-only: `authorizeRoute`), `route.area` (the same areas without replies-only: the MCP tool list, chat command areas), `agent.fit` and `agent.write` (`identityFitsAgent`, `agentWriteRefusal`, the queue's `agentSendDoesNotFit`), `label.text.plain` (the data mark on a token's or a member's text: it shares the fit permits), `agent.place` (`agentStopRefusal`), and the three `label.agent.*` actions (`agentSenderTrust`). The rules are `server/policy/rules/*.cedar`.
+- The shadow loads at boot (`startServer`), and in a test process at the first decision. A difference (the allow, or the rule TS names not among Cedar's reasons), a Cedar error and a `facts-invalid` deny are recorded and logged once per key per process. A load failure leaves TS deciding alone. The test preload fails a test that recorded an event.
+- Facts come from server state and the route table; a request value enters only through a parser that accepts only valid values (`facts.ts`).
+- Proofs: `scripts/policy-proofs.ts`, the `policy proofs` stage of CI (`internal-docs/testing-guide.md`). `never-errors` takes one policy, so it runs per policy of each action. The replies-only memory write is an expected failure until df0026db.
+- Left for slice 2 and later, beside the families of section 5: switching each family to Cedar and deleting its TS rule (`routeAllowedByLimits`, `fitsInside` and the TS rules here); the other data marks: `writesAsData` (tasks and room chat; df0026db changes it), `refusePromptAnswer` (a replies-only token never answers a prompt, `conversation.ts`) and `runMessageIsData` (`cron.ts`). When a family switches, a `facts-invalid` deny becomes 500 `policy_facts_invalid`.

@@ -9,8 +9,7 @@ import type {
   LogEntry,
   QueuedMessage,
 } from "../shared/types.ts";
-import { accessGrantOf, belowStandard } from "../shared/agent-access.ts";
-import { fitsInside } from "../shared/pack-fit.ts";
+import { accessGrantOf } from "../shared/agent-access.ts";
 import { errMessage } from "../shared/errors.ts";
 import { msg, type LogText } from "../shared/i18n/log-message.ts";
 import {
@@ -34,6 +33,14 @@ import {
 import type { BackendSession } from "./backends/types.ts";
 import { getAgentTokenIdentity } from "./identity/tokens.ts";
 import { AGENT_DOES_NOT_FIT, agentPackSender } from "./identity/agent-fit.ts";
+import { agentSenderLabel, decide } from "./policy/core.ts";
+import {
+  agentSenderFacts,
+  fitRequest,
+  receiverFacts,
+  senderFacts,
+  targetFacts,
+} from "./policy/facts.ts";
 import {
   inMultiStepFlow,
   type AgentEvent,
@@ -177,15 +184,16 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   // The label marker for an agent sender, from the sender's live token and the
   // receiver's manager at delivery. A sender with no live token (killed, or gone
   // before its scheduled message fired) and a side with no manager get none.
+  // The label of an agent's message to another agent (server/policy/
+  // rules/label.cedar): from the sender's live token, never from the text.
   function agentSenderTrust(
     senderAgentId: string,
     receiverAgentId: string,
   ): AgentSenderTrust | undefined {
-    const sender = getAgentTokenIdentity(senderAgentId);
-    if (sender && belowStandard(sender.access)) return "limited";
-    const receiverUserId = agents.get(receiverAgentId)?.info.userId;
-    if (!sender?.userId || sender.userId !== receiverUserId) return undefined;
-    return sender.privileged ? "same-manager-privileged" : "same-manager";
+    return agentSenderLabel(
+      agentSenderFacts(getAgentTokenIdentity(senderAgentId)),
+      receiverFacts(agents.get(receiverAgentId)?.info.userId),
+    );
   }
 
   // Whether an agent sender's message to `receiverId` breaks the pack rule
@@ -193,23 +201,34 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   // pack and did not write to the sender first. A sender with no live token
   // (killed, or gone before its scheduled message fired) carries no pack.
   function agentSendDoesNotFit(senderId: string, receiverId: string): boolean {
-    if (senderId === receiverId) return false;
     const token = getAgentTokenIdentity(senderId);
     const sender = token
       ? agentPackSender(token.access, token.limits, memberPackOf(token.userId))
       : null;
     const receiver = agents.get(receiverId)?.info;
-    if (!sender || !receiver) return false;
-    const managerRooms = managerRoomsOf(receiver.userId);
-    if (
-      fitsInside(sender, {
-        ...accessGrantOf(receiver),
-        roomId: receiver.roomId,
-        ...(managerRooms ? { managerRooms } : {}),
-      })
-    )
-      return false;
-    return !agents.get(senderId)?.heardFrom?.has(receiverId);
+    const managerRooms = receiver ? managerRoomsOf(receiver.userId) : undefined;
+    return !decide(
+      fitRequest(
+        "agent.write",
+        senderFacts(sender),
+        targetFacts(
+          receiver
+            ? {
+                ...accessGrantOf(receiver),
+                roomId: receiver.roomId,
+                ...(managerRooms ? { managerRooms } : {}),
+              }
+            : null,
+        ),
+        {
+          self: senderId === receiverId,
+          // Every agent message may answer: one to an agent that wrote first
+          // passes.
+          reply: true,
+          heardFrom: agents.get(senderId)?.heardFrom?.has(receiverId) ?? false,
+        },
+      ),
+    ).allow;
   }
 
   function senderPrefixText(

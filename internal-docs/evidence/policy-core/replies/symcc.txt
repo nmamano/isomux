@@ -1,0 +1,24 @@
+### sendMessage: replies.cedar implies the replies-only property
+✓ Policy set 1 implies policy set 2: VERIFIED
+exit=0
+### setInstructions: replies.cedar implies the replies-only property
+✓ Policy set 1 implies policy set 2: VERIFIED
+exit=0
+### writeMemory: replies.cedar implies the replies-only property
+✗ Policy set 1 implies policy set 2: DOES NOT HOLD
+  Counterexample found:
+principal: ApiToken::"", action: Action::"writeMemory", resource: Agent::""
+context: {}
+entities: [
+  ApiToken::"" {
+    agents: 1,
+    memory: 2,
+    repliesOnly: true,
+  },
+  Action::"writeMemory",
+  Action::"sendMessage",
+  Action::"setInstructions",
+  Agent::"" {
+    wroteTo: [],
+  },
+exit=0

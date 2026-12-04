@@ -1,0 +1,6 @@
+
+entity Room;
+type Levels = { office: Long, rooms: Long, agents: Long, agentManagement: Long, logs: Long, files: Long, tasks: Long, asks: Long, membersChat: Long, directMessages: Long, memory: Long, skills: Long, schedules: Long, apps: Long, webhooks: Long, pager: Long, environment: Long, voice: Long };
+entity Sender = { isAgent: Bool, lv: Levels, allRooms: Bool, rooms: Set<Room>, ceilingRank: Long };
+entity Agent = { stopRank: Long, hasPack: Bool, hasFolder: Bool, lv: Levels, room: Room, managerAllRooms: Bool, managerRooms: Set<Room> };
+action fit appliesTo { principal: Sender, resource: Agent };

@@ -185,7 +185,12 @@ import {
   buildProductionGuardDeps,
   type GuardDepsLiveReaders,
 } from "./identity/guard-deps.ts";
-import { identityFitsAgent, writesAsData } from "./identity/agent-fit.ts";
+import { bootPolicyShadow } from "./policy/core.ts";
+import {
+  identityFitsAgent,
+  textIsPlain,
+  writesAsData,
+} from "./identity/agent-fit.ts";
 import {
   agentReachRefusal,
   promptAnswerRefused,
@@ -1670,8 +1675,8 @@ const {
   emitPrivateUserRecord,
   emitUserUpdated,
   emitUsersList,
-  identityFitsAgent: (identity, agentId) =>
-    identityFitsAgent(identity, agentId, buildLiveGuardDeps()),
+  textIsPlain: (identity, agentId) =>
+    textIsPlain(identity, agentId, buildLiveGuardDeps()),
   officeSend,
   officeSendBackground,
   officeSendLazy,
@@ -6167,8 +6172,8 @@ function buildExecutorDeps(
         }),
       promptAnswerRefused: (identity, agentId) =>
         promptAnswerRefused(identity, agentId, buildLiveGuardDeps()),
-      identityFitsAgent: (identity, agentId) =>
-        identityFitsAgent(identity, agentId, buildLiveGuardDeps()),
+      textIsPlain: (identity, agentId) =>
+        textIsPlain(identity, agentId, buildLiveGuardDeps()),
       noteRecentAgent,
       sendAsApi: (agentId, text, username, device, tokenId, opts) =>
         sendApiTokenMessage(
@@ -7769,6 +7774,9 @@ export async function startServer(
 ): Promise<ServerHandle> {
   resetServerModuleState();
   bootPrelude();
+  // The Cedar shadow of the policy core loads here, before the first request
+  // (server/policy/core.ts).
+  bootPolicyShadow();
   createManagers(opts, {
     liveEmit,
     stepsChanged,

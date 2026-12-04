@@ -32,7 +32,8 @@ import type { Identity } from "../identity/index.ts";
 import { passesRouteStageOne, authorize } from "../identity/dispatch.ts";
 import { agentWriteRefusal } from "../identity/agent-fit.ts";
 import { memberReachRefusal } from "../identity/member-reach.ts";
-import { routeAllowedByLimits } from "../../shared/api-token-limits.ts";
+import { decide, POLICY_IDS } from "../policy/core.ts";
+import { routeRequest } from "../policy/facts.ts";
 import {
   ALLOW,
   FORBIDDEN,
@@ -293,37 +294,33 @@ export function authorizeRoute(
 ): HandlerResult | null {
   // A limited API token is refused a route outside its areas before any guard
   // runs, so a refused call learns nothing about the resource. The detail names
-  // what to grant; the route-to-area map is public.
-  if (!routeAllowedByLimits(identity.apiTokenLimits, route.tokenArea)) {
-    return fail(
-      403,
-      "forbidden",
-      limitsRefusalMessage(identity),
-      typeof route.tokenArea === "object" ? { ...route.tokenArea } : undefined,
-    );
-  }
-
-  // A replies-only token writes to an agent only as a reply (a send, an abort
-  // or a queue cancel) and only once that agent wrote to it. Every other
-  // agent write is an order.
-  const tokenArea = route.tokenArea;
-  if (
-    identity.apiTokenLimits?.repliesOnly &&
-    typeof tokenArea === "object" &&
-    tokenArea.area === "agents" &&
-    tokenArea.level === "write" &&
-    !(
-      tokenArea.reply &&
-      guardDeps.apiTokenHeardFrom(identity.apiTokenId ?? "", params.id ?? "")
-    )
-  ) {
+  // what to grant; the route-to-area map is public. A replies-only token writes
+  // to an agent only as a reply (a send, an abort or a queue cancel) and only
+  // once that agent wrote to it: every other agent write is an order
+  // (server/policy/rules/route.cedar).
+  const limits = decide(
+    routeRequest(
+      "route.call",
+      identity.apiTokenLimits,
+      route.tokenArea,
+      identity.apiTokenId !== undefined &&
+        guardDeps.apiTokenHeardFrom(identity.apiTokenId, params.id ?? ""),
+    ),
+  );
+  if (!limits.allow && limits.rule === POLICY_IDS.repliesOnly)
     return fail(
       403,
       "forbidden",
       "This API token may only reply to an agent that wrote to it.",
       { area: "agents", level: "write", repliesOnly: true },
     );
-  }
+  if (!limits.allow)
+    return fail(
+      403,
+      "forbidden",
+      limitsRefusalMessage(identity),
+      typeof route.tokenArea === "object" ? { ...route.tokenArea } : undefined,
+    );
 
   const authz = runAuthorize(route.auth, identity, params, body, guardDeps);
   if (!authz.ok) return fail(authz.status, authz.code);

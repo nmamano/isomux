@@ -1,0 +1,1 @@
+mode=per-area cases=46656 allowed=11482 mismatches=0 cedarMsPerCall~0.660 (incl. TS + entity build)
