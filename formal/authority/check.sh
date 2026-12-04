@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Model-check the authority model (formal/authority/README.md).
+#
+#   formal/authority/check.sh            every model and every witness
+#   formal/authority/check.sh MCPack     one model (a .cfg name in this folder)
+#   formal/authority/check.sh MCFull     every step family at once (about an hour)
+#
+# A model passes when TLC finds no violation. A witness passes when TLC finds
+# a step that matches it and no other check fails: a witness that holds means
+# part of the model is unreachable, so the run fails.
+#
+# Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
+# checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 4g),
+# TLC_CACHE (default ~/.cache/isomux-tla). The log of each failed run stays in
+# $TLC_CACHE/logs.
+set -euo pipefail
+
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+here=$(cd "$(dirname "$0")" && pwd)
+cache=${TLC_CACHE:-$HOME/.cache/isomux-tla}
+jar=$cache/tla2tools-$TLA_VERSION.jar
+workers=${TLC_WORKERS:-4}
+heap=${TLC_HEAP:-4g}
+
+command -v java >/dev/null || { echo "check.sh: java is not installed" >&2; exit 2; }
+
+if [ ! -f "$jar" ]; then
+  mkdir -p "$cache"
+  curl -sSfL -o "$jar.part" \
+    "https://github.com/tlaplus/tlaplus/releases/download/v$TLA_VERSION/tla2tools.jar"
+  mv "$jar.part" "$jar"
+fi
+if ! echo "$TLA_SHA256  $jar" | sha256sum -c --status; then
+  echo "check.sh: $jar does not match its sha256; delete it and run again" >&2
+  exit 2
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM
+cp "$here"/*.tla "$work"/
+
+# tlc <cfg file> <log file>: runs TLC, echoes its exit code.
+tlc() {
+  local code=0
+  (cd "$work" && java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$work" \
+    -cp "$jar" tlc2.TLC -workers "$workers" -metadir "$work/states-$RANDOM" \
+    -deadlock -config "$1" MC.tla) >"$2" 2>&1 || code=$?
+  echo "$code"
+}
+
+logs=$cache/logs
+mkdir -p "$logs"
+
+# The step that broke a check: the last `bad` record of a TLC trace.
+bad_step() {
+  awk '/^\/\\ bad = /{b=""; on=1} on{b=b $0 "\n"} on && /^\/\\ / && !/^\/\\ bad = /{on=0} END{printf "%s", b}' "$1" | sed '$d'
+}
+
+summary() {
+  grep -E "distinct states found|Finished in" "$1" | tail -2 | tr '\n' ' '
+}
+
+failed=0
+
+# A model: no violation (TLC exit 0).
+check_model() {
+  local name=$1 log="$work/$1.log" code
+  code=$(tlc "$here/$name.cfg" "$log")
+  if [ "$code" = 0 ] && grep -q "No error has been found" "$log"; then
+    echo "ok    $name: $(summary "$log")"
+  else
+    cp "$log" "$logs/$name.log"
+    echo "FAIL  $name (TLC exit $code); trace in $logs/$name.log"
+    grep -m1 "^Error:" "$log" || true
+    bad_step "$log"
+    failed=1
+  fi
+}
+
+# A witness: the cfg names one witness in Checked; TLC must report a step
+# whose fails set is exactly that witness.
+check_witness() {
+  local base=$1 witness=$2 cfg="$work/$1-$2.cfg" log="$work/$1-$2.log" code
+  sed "s/WITNESS/\"$witness\"/" "$here/$base.cfg" >"$cfg"
+  code=$(tlc "$cfg" "$log")
+  if [ "$code" = 12 ] && grep -q "fails |-> {\"$witness\"}" "$log"; then
+    echo "ok    $witness ($base): reachable"
+  else
+    cp "$log" "$logs/$witness.log"
+    echo "FAIL  $witness ($base): TLC exit $code, the witness step was not reached; log in $logs/$witness.log"
+    failed=1
+  fi
+}
+
+models=(MCPack MCTaintPrompt MCTaintInjectable MCMembers MCIsolated)
+prompt_witnesses=(W_OwnerMakesPrivileged W_TokenSpawns W_NewMemberActs W_HookDrivesShell
+  W_ScheduleDrivesShell W_SysTextDrivesSpawn W_InstructionsOutliveRaise
+  W_MessageOutlivesRaise W_RelayAfterRaise W_RepliesTokenShared)
+injectable_witnesses=(W_InjectionReachesShell W_PackedTextDrivesShell W_LaunderedTaint)
+
+if [ $# -gt 0 ]; then
+  for name in "$@"; do check_model "$name"; done
+else
+  for name in "${models[@]}"; do check_model "$name"; done
+  for w in "${prompt_witnesses[@]}"; do check_witness MCWitnessPrompt "$w"; done
+  for w in "${injectable_witnesses[@]}"; do check_witness MCWitnessInjectable "$w"; done
+fi
+exit $failed

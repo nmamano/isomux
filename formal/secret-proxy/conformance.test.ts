@@ -29,91 +29,52 @@ import {
   type Identity,
 } from "../../server/identity/index.ts";
 import type { ExchangeSpec } from "../../shared/secret-hosts.ts";
-
-const BEGIN = "\\* BEGIN CONFORMANCE";
-const END = "\\* END CONFORMANCE";
+import {
+  afterBlock,
+  num,
+  parseConformanceBlock,
+  stringSet,
+  strings,
+  type TlaValue,
+} from "../tla-literal.ts";
 
 const source = readFileSync(join(import.meta.dir, "SecretProxy.tla"), "utf8");
+const DEFS = parseConformanceBlock(source);
 
-// TLA+ text without its line comments.
-const code = (text: string): string =>
-  text
-    .split("\n")
-    .map((line) => line.replace(/\\\*.*$/, ""))
-    .join("\n");
-
-function block(): string {
-  const start = source.indexOf(BEGIN);
-  const end = source.indexOf(END);
-  if (start < 0 || end < start) throw new Error("no conformance block");
-  return code(source.slice(start + BEGIN.length, end));
+function def(name: string): TlaValue {
+  const value = DEFS.get(name);
+  if (!value) throw new Error(`${name} is not in the conformance block`);
+  return value;
 }
 
-// The right-hand side of `NAME == ...` in the block, up to the next
-// definition. Throws unless NAME is defined exactly once.
-function definition(name: string): string {
-  const body = block();
-  const heads = [...body.matchAll(new RegExp(`^${name}\\s*==`, "gm"))];
-  if (heads.length !== 1)
-    throw new Error(`${name} is defined ${heads.length} times`);
-  const rest = body.slice(heads[0]!.index! + heads[0]![0].length);
-  const next = /^\w+\s*==/m.exec(rest);
-  return (next ? rest.slice(0, next.index) : rest).trim();
-}
+const set = (name: string): string[] => stringSet(def(name), name);
 
-// A set `{...}` or tuple `<<...>>` of quoted strings, as a list in source
-// order. Throws on anything else, so a definition this cannot read fails
-// instead of passing as empty.
-function strings(name: string, shape: "set" | "tuple"): string[] {
-  const literal = definition(name);
-  const match =
-    shape === "set"
-      ? /^\{([^}]*)\}$/.exec(literal)
-      : /^<<([^>]*)>>$/.exec(literal);
-  if (!match) throw new Error(`${name} is not one ${shape} literal`);
-  const tokens = match[1]!.match(/"[^"\\]*"|,|\S+/g) ?? [];
-  const out: string[] = [];
-  tokens.forEach((token, i) => {
-    const want = i % 2 === 0 ? "string" : "comma";
-    if (want === "comma" ? token !== "," : !token.startsWith('"'))
-      throw new Error(`${name}: expected a ${want} at ${token}`);
-    if (want === "string") out.push(token.slice(1, -1));
-  });
-  if (tokens.length > 0 && tokens.length % 2 === 0)
-    throw new Error(`${name}: trailing comma`);
-  return out;
-}
-
-function set(name: string): string[] {
-  const out = strings(name, "set");
-  if (new Set(out).size !== out.length)
-    throw new Error(`${name} lists a member twice`);
-  return [...out].sort();
-}
-
-function number(name: string): number {
-  const literal = definition(name);
-  if (!/^\d+$/.test(literal)) throw new Error(`${name} is not a number`);
-  return Number(literal);
+// A tuple <<..>> of strings, in source order.
+function tuple(name: string): string[] {
+  const value = def(name);
+  if (value.kind !== "seq") throw new Error(`${name} is not a tuple`);
+  return strings(value, name);
 }
 
 // Every name the block defines.
-const NAMES = [...block().matchAll(/^(\w+)\s*==/gm)].map((m) => m[1]!);
+const NAMES = [...DEFS.keys()];
 
 describe("SecretProxy.tla copies the proxy's constants", () => {
   it("copies each constant exactly", () => {
     expect(set("NO_INJECT_METHODS")).toEqual([...NO_INJECT_METHODS].sort());
-    expect(number("MIN_SCRUB_LENGTH")).toBe(MIN_SCRUB_LENGTH);
+    expect(num(def("MIN_SCRUB_LENGTH"), "MIN_SCRUB_LENGTH")).toBe(
+      MIN_SCRUB_LENGTH,
+    );
     expect(set("SCRUB_ENCODINGS")).toEqual([...SCRUB_ENCODINGS].sort());
-    expect(number("TERMINATE_PORT")).toBe(TERMINATE_PORT);
+    expect(num(def("TERMINATE_PORT"), "TERMINATE_PORT")).toBe(TERMINATE_PORT);
     // Order too: the cache key hashes the fields in this order.
-    expect(strings("CACHE_KEY_FIELDS", "tuple")).toEqual([...CACHE_KEY_FIELDS]);
+    expect(tuple("CACHE_KEY_FIELDS")).toEqual([...CACHE_KEY_FIELDS]);
   });
 
   // A copied constant that the model never reads proves nothing.
   it("uses every name of the block in the model", () => {
     expect(NAMES.length).toBeGreaterThan(0);
-    const model = code(source.slice(source.indexOf(END) + END.length));
+    const model = afterBlock(source);
     const unused = NAMES.filter(
       (name) => !new RegExp(`\\b${name}\\b`).test(model),
     );

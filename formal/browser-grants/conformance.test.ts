@@ -10,75 +10,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { validGrantScope } from "../../shared/browser-extension-protocol.ts";
+import {
+  parseConformanceBlock,
+  stringSet,
+  strings,
+  type TlaValue,
+} from "../tla-literal.ts";
 
 const ROOT = join(import.meta.dir, "../..");
 const SPEC = readFileSync(join(import.meta.dir, "BrowserGrants.tla"), "utf8");
-
-// A parsed TLA+ literal: a string, a set {..} or a sequence <<..>>.
-type TlaValue =
-  | { kind: "string"; value: string }
-  | { kind: "set"; items: TlaValue[] }
-  | { kind: "seq"; items: TlaValue[] };
-
-const BEGIN = "\\* BEGIN CONFORMANCE";
-const END = "\\* END CONFORMANCE";
-
-// The definitions between the markers, by name. Throws on anything that is
-// not a literal of strings, so a definition the test cannot read fails
-// instead of passing as empty.
-function parseConformanceBlock(source: string): Map<string, TlaValue> {
-  const start = source.indexOf(BEGIN);
-  const end = source.indexOf(END);
-  if (start < 0 || end < start) throw new Error("no conformance block");
-  const body = source
-    .slice(start + BEGIN.length, end)
-    .split("\n")
-    .map((line) => line.replace(/\\\*.*$/, ""))
-    .join("\n");
-  const defs = new Map<string, TlaValue>();
-  const heads = [...body.matchAll(/^([A-Z][A-Z0-9_]*)\s*==/gm)];
-  if (body.slice(0, heads[0]?.index ?? body.length).trim() !== "")
-    throw new Error("text before the first definition");
-  heads.forEach((head, i) => {
-    const name = head[1]!;
-    const from = head.index! + head[0].length;
-    const to = heads[i + 1]?.index ?? body.length;
-    if (defs.has(name)) throw new Error(`${name} is defined twice`);
-    defs.set(name, parseLiteral(body.slice(from, to), name));
-  });
-  return defs;
-}
-
-function parseLiteral(text: string, name: string): TlaValue {
-  const tokens = text.match(/<<|>>|[{},]|"[^"\\]*"|\S+/g) ?? [];
-  let pos = 0;
-  const fail = (why: string): never => {
-    throw new Error(`${name}: ${why} at token ${pos} (${tokens[pos]})`);
-  };
-  const value = (): TlaValue => {
-    const token = tokens[pos++];
-    if (token === undefined) return fail("unexpected end");
-    if (token.startsWith('"'))
-      return { kind: "string", value: token.slice(1, -1) };
-    if (token !== "{" && token !== "<<") return fail("not a literal");
-    const close = token === "{" ? "}" : ">>";
-    const items: TlaValue[] = [];
-    if (tokens[pos] === close) {
-      pos++;
-    } else {
-      for (;;) {
-        items.push(value());
-        const next = tokens[pos++];
-        if (next === close) break;
-        if (next !== ",") fail(`expected , or ${close}`);
-      }
-    }
-    return { kind: token === "{" ? "set" : "seq", items };
-  };
-  const result = value();
-  if (pos !== tokens.length) fail("text after the literal");
-  return result;
-}
 
 const DEFS = parseConformanceBlock(SPEC);
 
@@ -88,29 +28,17 @@ function def(name: string): TlaValue {
   return value;
 }
 
-function stringSet(name: string): string[] {
-  const value = def(name);
-  if (value.kind !== "set") throw new Error(`${name} is not a set`);
-  return value.items
-    .map((item) => {
-      if (item.kind !== "string") throw new Error(`${name}: not a string`);
-      return item.value;
-    })
-    .sort();
-}
+const stringSetOf = (name: string): string[] => stringSet(def(name), name);
 
+// A relation {<<a, b>>, ..} as sorted "a>b" strings.
 function pairSet(name: string): string[] {
   const value = def(name);
   if (value.kind !== "set") throw new Error(`${name} is not a set`);
   return value.items
     .map((item) => {
-      if (
-        item.kind !== "seq" ||
-        item.items.length !== 2 ||
-        item.items.some((x) => x.kind !== "string")
-      )
+      if (item.kind !== "seq" || item.items.length !== 2)
         throw new Error(`${name}: not a pair of strings`);
-      return item.items.map((x) => (x as { value: string }).value).join(">");
+      return strings(item, name).join(">");
     })
     .sort();
 }
@@ -373,7 +301,7 @@ describe("BrowserGrants.tla conformance block", () => {
   });
 
   it("has the grant scope kinds the protocol defines", () => {
-    const kinds = stringSet("GRANT_SCOPES");
+    const kinds = stringSetOf("GRANT_SCOPES");
     expect(kinds).toEqual(scopeKinds());
     // Each kind is one validGrantScope accepts, in the shape the spec gives.
     const sample = (kind: string): unknown =>
@@ -386,21 +314,21 @@ describe("BrowserGrants.tla conformance block", () => {
   });
 
   it("has the extension's tab phases", () => {
-    expect(stringSet("EXT_TAB_PHASES")).toEqual(ownedTabPhases());
+    expect(stringSetOf("EXT_TAB_PHASES")).toEqual(ownedTabPhases());
   });
 
   it("has the release causes and the ones that close an opened tab", () => {
-    expect(stringSet("RELEASE_CAUSES")).toEqual(
+    expect(stringSetOf("RELEASE_CAUSES")).toEqual(
       unionStrings(typeAlias(BRIDGE, "ReleaseCause").type).sort(),
     );
-    const close = stringSet("CLOSE_CAUSES");
+    const close = stringSetOf("CLOSE_CAUSES");
     expect(close).toEqual(closeCauses());
     for (const cause of close)
-      expect(stringSet("RELEASE_CAUSES")).toContain(cause);
+      expect(stringSetOf("RELEASE_CAUSES")).toContain(cause);
   });
 
   it("has the browser access modes", () => {
-    expect(stringSet("ACCESS_MODES")).toEqual(accessModes());
+    expect(stringSetOf("ACCESS_MODES")).toEqual(accessModes());
   });
 });
 

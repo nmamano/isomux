@@ -2,10 +2,13 @@
 
 Models of parts of Isomux that a tool checks. CI does not run them; run them on a machine with free cores.
 
+A conformance test compares the constants a spec copies with the code. A new one reads its spec's conformance block with `formal/tla-literal.ts`.
+
 The allow/deny rules of the policy core are checked apart from these models: their Cedar properties (`server/policy/proofs.ts`) run in CI (`internal-docs/policy-core-design.md`).
 
 | Model                                      | What it checks                                                                                                                                                                                                                  | Run                              |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| [authority](authority/README.md)           | TLA+: no chain of actions gives an identity more than its member has, and text from strangers does not drive a privileged action.                                                                                               | `formal/authority/check.sh`      |
 | [authority-bend](authority-bend/README.md) | Bend 2: the access decision as one pure function. Bend proves for every input that an identity takes only steps its member's session may take, with two named exceptions, and that limited text never drives a privileged step. | `formal/authority-bend/check.sh` |
 | [browser-grants](browser-grants/README.md) | TLA+: an agent drives only a tab the member's setting lets it drive, a released grant runs nothing more, and no grant or connection touches another grant's debugger attachment.                                                | `formal/browser-grants/check.sh` |
 | [companion](companion/README.md)           | TLA+: the computer use companion acts only on apps the member allowed, Stop and Unpair win over an update, no grant outlives its pairing, and two companions never run at once.                                                 | `formal/companion/check.sh`      |
