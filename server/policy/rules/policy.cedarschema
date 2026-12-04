@@ -84,3 +84,28 @@ action "label.shared.plain", "label.run.plain" appliesTo {
   resource: Surface,
   context: {},
 };
+
+// route.guard and route.capability: the route guards (row 2). Scope: "user",
+// "api", "agent", "cron-run" or "app"; role "owner" or "member"; "" for an
+// id the identity does not carry. stage1: "capability" or "authenticated".
+// guard: the route's guard id (server/identity/guards.ts guardId).
+entity GuardCaller = {
+  scope: String,
+  role: String,
+  userId: String,
+  agentId: String,
+  cronjobId: String,
+  runId: String,
+  apiTokenId: String,
+  appName: String,
+  actsForAgent: Bool,
+  hasTokenLimits: Bool,
+  roomLimited: Bool,
+  caps: Set<String>,
+};
+entity GuardRoute = { guard: String, stage1: String, required: Set<String> };
+action "route.guard", "route.capability" appliesTo {
+  principal: GuardCaller,
+  resource: GuardRoute,
+  context: { ownerUser: Bool, paramUserId: String, paramId: String, paramRunId: String },
+};

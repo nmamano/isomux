@@ -124,6 +124,46 @@ export interface WriterFacts {
   packCounts: boolean;
 }
 
+// route.guard and route.capability (row 2, server/policy/route-guard.ts):
+// the identity that calls a route. "" for an id it does not carry.
+export interface GuardCallerFacts {
+  // Identity scope: "user", "api", "agent", "cron-run" or "app".
+  scope: string;
+  // "owner" or "member".
+  role: string;
+  userId: string;
+  agentId: string;
+  cronjobId: string;
+  runId: string;
+  apiTokenId: string;
+  appName: string;
+  // index.ts actsForAgent: an agent, or an app with a live owner agent.
+  actsForAgent: boolean;
+  // apiTokenLimits is set (a token's limits or a member's pack).
+  hasTokenLimits: boolean;
+  // index.ts tokenRooms is not null.
+  roomLimited: boolean;
+  caps: string[];
+}
+
+// The route: its guard id, its stage 1 and the capabilities stage 1 needs
+// (any of them).
+export interface GuardRouteFacts {
+  guard: string;
+  stage1: "capability" | "authenticated";
+  required: string[];
+}
+
+// Raw lookups and params, loaded for every request ("" when absent).
+export interface GuardContextFacts {
+  // The caller's userId names a live office owner (isOfficeOwnerUserId).
+  ownerUser: boolean;
+  // userIdForUsername(params.username).
+  paramUserId: string;
+  paramId: string;
+  paramRunId: string;
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -163,6 +203,12 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "route.guard" | "route.capability";
+      principal: GuardCallerFacts;
+      resource: GuardRouteFacts;
+      context: GuardContextFacts;
+    }
+  | {
       action: "label.shared.plain" | "label.run.plain";
       principal: WriterFacts;
       resource: Record<string, never>;
@@ -181,6 +227,8 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   ...AGENT_LABEL_ACTIONS,
   "label.shared.plain",
   "label.run.plain",
+  "route.guard",
+  "route.capability",
 ];
 
 // The principal and resource entity types of each action in
@@ -202,6 +250,8 @@ export const ACTION_TYPES: Readonly<
   "label.agent.plain": { principal: "AgentSender", resource: "Receiver" },
   "label.shared.plain": { principal: "Writer", resource: "Surface" },
   "label.run.plain": { principal: "Writer", resource: "Surface" },
+  "route.guard": { principal: "GuardCaller", resource: "GuardRoute" },
+  "route.capability": { principal: "GuardCaller", resource: "GuardRoute" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -235,6 +285,9 @@ export const POLICY_IDS = {
   runMember: "run-member",
   runFullToken: "run-full-token",
   writerFactsInvalid: "writer-facts-invalid",
+  guardStage1: "guard-stage-1",
+  capabilityAll: "capability-all",
+  guardFactsInvalid: "guard-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -243,6 +296,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.placeFactsInvalid,
   POLICY_IDS.labelFactsInvalid,
   POLICY_IDS.writerFactsInvalid,
+  POLICY_IDS.guardFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules
@@ -366,6 +420,25 @@ function cedarDecision(req: PolicyRequest): Decision {
   return cedar.allow
     ? { allow: true, rules: reasons }
     : { allow: false, code: "forbidden", rule: reasons[0] ?? null };
+}
+
+// A family in shadow: Cedar answered `cedar` where the TS rule answered
+// `tsAllow`. Recorded each time, logged once per action, guard and answers.
+export function shadowMismatch(
+  req: PolicyRequest,
+  tsAllow: boolean,
+  cedar: Decision,
+): void {
+  const answer = cedar.allow
+    ? `allow ${cedar.rules.join(",")}`
+    : `deny ${cedar.rule ?? "(no permit)"}`;
+  const detail = describe(req, answer);
+  recordPolicyEvent({ kind: "mismatch", action: req.action, detail });
+  const guard = "guard" in req.resource ? req.resource.guard : "";
+  logOnce(
+    `mismatch ${req.action} ${guard} ${tsAllow} ${answer}`,
+    `[policy] shadow mismatch: TS ${tsAllow ? "allows" : "denies"}, ${detail}`,
+  );
 }
 
 // The label an agent's message to another agent carries: the most trusted of

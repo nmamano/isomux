@@ -108,4 +108,31 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "run-member-or-token.cedar",
     expect: "holds",
   },
+  // Row 2, the route guards (rules/guard.cedar).
+  ...(["route.guard", "route.capability"] as const).map(
+    (action): PropertyCheck => ({
+      name: `${action}: no capability route without one of its capabilities`,
+      action,
+      property: "guard-stage-1.cedar",
+      expect: "holds",
+    }),
+  ),
+  {
+    name: "route.guard: an app with no owner agent passes only appScope",
+    action: "route.guard",
+    property: "guard-app.cedar",
+    expect: "holds",
+  },
+  {
+    name: "route.guard: no owner reach for a room-limited token or a cron run",
+    action: "route.guard",
+    property: "guard-owner-reach.cedar",
+    expect: "holds",
+  },
+  {
+    name: "route.guard: officeOwner only for an owner's session",
+    action: "route.guard",
+    property: "guard-office-owner.cedar",
+    expect: "holds",
+  },
 ];

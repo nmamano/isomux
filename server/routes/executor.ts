@@ -4,6 +4,7 @@ import {
   notedAuditMember,
   withAuditContext,
 } from "../audit-context.ts";
+import { shadowRouteAuthorize } from "../policy/route-guard.ts";
 import type { ExecutorAudit } from "./audit.ts";
 // HTTP executor. The single pipeline that consumes the typed route
 // table for the migrated /api surface. Given a matched route + a resolved
@@ -255,6 +256,19 @@ export function errorResponse(
 // given identity and would otherwise have to restate this mapping - and a test
 // that restates the thing it is checking stops checking it.
 export function runAuthorize(
+  auth: RouteAuth,
+  identity: Identity,
+  params: Record<string, string>,
+  body: unknown,
+  guardDeps: GuardDeps,
+): AuthzOutcome {
+  const outcome = tsAuthorize(auth, identity, params, body, guardDeps);
+  // Row 2 in shadow (server/policy/route-guard.ts): TS decides.
+  shadowRouteAuthorize(auth, identity, params, guardDeps, outcome);
+  return outcome;
+}
+
+function tsAuthorize(
   auth: RouteAuth,
   identity: Identity,
   params: Record<string, string>,

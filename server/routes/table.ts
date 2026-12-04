@@ -77,6 +77,7 @@ import {
   ownerProxyMemberCreate,
   userScope,
   memberScope,
+  named,
   requiresRoomAccess,
   agentParamMustEqualTokenAgent,
   agentManagerMatch,
@@ -494,10 +495,10 @@ const roomParam = (name: string): Guard =>
 // their issuing user's room projection.
 const agentParam = (name: string): Guard => {
   const roomAccess = requiresRoomAccess({ kind: "paramAgentId", name });
-  return (ctx) => {
+  return named(`agentParam(${name})`, (ctx) => {
     const identityGate = operationalAuthenticated(ctx);
     return identityGate.ok ? roomAccess(ctx) : identityGate;
-  };
+  });
 };
 const bodyRoom = (name: string): Guard =>
   requiresRoomAccess({ kind: "bodyRoomId", name });

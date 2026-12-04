@@ -166,6 +166,36 @@ export interface GuardContext {
 
 export type Guard = (ctx: GuardContext) => AuthzOutcome;
 
+// The policy id of each guard (task 00d83732, row 2 of
+// internal-docs/policy-core-design.md): the export name of an atom, the
+// factory with its argument, and "and(a,b)" / "or(a,b)" of the parts' ids. The
+// Cedar shadow (server/policy/route-guard.ts) finds a route's rule by it.
+const guardIds = new WeakMap<Guard, string>();
+
+// Gives `guard` the id `id`, unless it has one (an alias keeps the first).
+export function named<G extends Guard>(id: string, guard: G): G {
+  if (!guardIds.has(guard)) guardIds.set(guard, id);
+  return guard;
+}
+
+// The policy id of `guard`, or undefined for one that was never named (or a
+// composition with such a part).
+export function guardId(guard: Guard): string | undefined {
+  return guardIds.get(guard);
+}
+
+// The id of a composition: its parts' ids, when every part has one.
+function composed(
+  op: "and" | "or",
+  parts: readonly Guard[],
+  guard: Guard,
+): Guard {
+  const ids = parts.map(guardId);
+  if (ids.every((id) => id !== undefined))
+    named(`${op}(${ids.join(",")})`, guard);
+  return guard;
+}
+
 // Where a room-scoped guard reads its room reference. An explicit union (rather
 // than a stringly-typed lookup) so a route declares intent, and so ref
 // resolution is centralized and testable - every unresolved path collapses to
@@ -605,7 +635,7 @@ export function sharesRoomWithMember(
 // session-revoke ask it can expect to apply. An unknown username denies like
 // any other member.
 export function memberSessionsReader(usernameParamName = "username"): Guard {
-  return ({ identity, params, deps }) => {
+  const guard: Guard = ({ identity, params, deps }) => {
     if (!actsForAgent(identity) || !identity.userId) return FORBIDDEN;
     const username = params[usernameParamName];
     const userId = username ? deps.userIdForUsername(username) : null;
@@ -614,13 +644,14 @@ export function memberSessionsReader(usernameParamName = "username"): Guard {
       ? ALLOW
       : FORBIDDEN;
   };
+  return named(`memberSessionsReader(${usernameParamName})`, guard);
 }
 
 // users.readInstructions: a caller that shares a room with the member
 // (sharesRoomWithMember). An unknown username denies like a member with no
 // shared room.
 export function memberSharesRoom(usernameParamName = "username"): Guard {
-  return (ctx) => {
+  const guard: Guard = (ctx) => {
     const gate = operationalAuthenticated(ctx);
     if (!gate.ok) return gate;
     const username = ctx.params[usernameParamName];
@@ -630,6 +661,7 @@ export function memberSharesRoom(usernameParamName = "username"): Guard {
       ? ALLOW
       : FORBIDDEN;
   };
+  return named(`memberSharesRoom(${usernameParamName})`, guard);
 }
 
 // AGENT-only self-affordance gate: the `:id` path param must equal the token's
@@ -689,7 +721,7 @@ export const runParamMustEqualTokenRun: Guard = ({ identity, params }) =>
 // userScope is what keeps every agent (privileged or not) out at stage 2 - do
 // NOT use this bare, or a userId coincidence would leak the toggle to an agent.
 export function agentManagerMatch(idParamName = "id"): Guard {
-  return ({ identity, params, deps }) => {
+  const guard: Guard = ({ identity, params, deps }) => {
     const agentId = params[idParamName];
     if (!agentId) return FORBIDDEN;
     const managerUserId = deps.agentManagerUserId(agentId);
@@ -697,6 +729,7 @@ export function agentManagerMatch(idParamName = "id"): Guard {
       ? ALLOW
       : FORBIDDEN;
   };
+  return named(`agentManagerMatch(${idParamName})`, guard);
 }
 
 // Room/agent-scoped access. Resolves the room reference (agent → room when the
@@ -704,7 +737,7 @@ export function agentManagerMatch(idParamName = "id"): Guard {
 // unknown agent, and an inaccessible-but-existing room ALL deny with the
 // identical FORBIDDEN envelope - the guard never reveals which.
 export function requiresRoomAccess(ref: RoomRef): Guard {
-  return ({ identity, params, body, deps }) => {
+  const guard: Guard = ({ identity, params, body, deps }) => {
     // An APP without a live owner agent reaches no room, and this is checked
     // HERE rather than left to the dep because the dep cannot express it:
     // hasRoomAccess keys on the identity's userId, and an app's userId is its
@@ -718,6 +751,7 @@ export function requiresRoomAccess(ref: RoomRef): Guard {
     if (roomId === null) return FORBIDDEN;
     return deps.hasRoomAccess(identity, roomId) ? ALLOW : FORBIDDEN;
   };
+  return named(`requiresRoomAccess(${ref.kind}:${ref.name})`, guard);
 }
 
 // App read/delete: the USER who OWNS the app, an office owner, an agent whose
@@ -746,7 +780,7 @@ export function requiresRoomAccess(ref: RoomRef): Guard {
 // and API tokens, deliberately gets office-wide app control.
 // Enumeration through apps.list uses a separate visibility seam.
 export function appOwnerOrOfficeOwner(nameParamName = "name"): Guard {
-  return (ctx) => {
+  const guard: Guard = (ctx) => {
     const { identity, params, deps } = ctx;
     const participates =
       identity.scope === "user" ||
@@ -763,6 +797,7 @@ export function appOwnerOrOfficeOwner(nameParamName = "name"): Guard {
       ? ALLOW
       : FORBIDDEN;
   };
+  return named(`appOwnerOrOfficeOwner(${nameParamName})`, guard);
 }
 
 // Webhook routes with an :id. Shaped like appOwnerOrOfficeOwner, with the
@@ -773,7 +808,7 @@ export function appOwnerOrOfficeOwner(nameParamName = "name"): Guard {
 // office owners included (design section 7). Every hook has an owner (create
 // requires hasOwningUser), so a null owner means an unknown id.
 export function webhookOwnerOrOfficeOwner(idParamName = "id"): Guard {
-  return (ctx) => {
+  const guard: Guard = (ctx) => {
     const { identity, params, deps } = ctx;
     const participates =
       identity.scope === "user" ||
@@ -791,13 +826,14 @@ export function webhookOwnerOrOfficeOwner(idParamName = "id"): Guard {
       ? ALLOW
       : FORBIDDEN;
   };
+  return named(`webhookOwnerOrOfficeOwner(${idParamName})`, guard);
 }
 
 // The rotate route's agent arm (task 37b2876b): the agent that made the hook,
 // while its manager still owns it. No office-owner arm: an office owner's
 // agent rotates only the hooks it made.
 export function webhookMakerAgent(idParamName = "id"): Guard {
-  return ({ identity, params, deps }) => {
+  const guard: Guard = ({ identity, params, deps }) => {
     if (identity.scope !== "agent" || !identity.agentId) return FORBIDDEN;
     const id = params[idParamName];
     if (!id) return FORBIDDEN;
@@ -808,6 +844,7 @@ export function webhookMakerAgent(idParamName = "id"): Guard {
       ? ALLOW
       : FORBIDDEN;
   };
+  return named(`webhookMakerAgent(${idParamName})`, guard);
 }
 
 // Cronjob mutate/run: the USER who created the cronjob, an office owner, a
@@ -829,7 +866,7 @@ export function webhookMakerAgent(idParamName = "id"): Guard {
 // so a privileged agent can NEVER get office-wide cron powers - only its own
 // jobs. (cron.setPrompt keeps its own officeOwner guard and stays owner-only.)
 export function cronjobOwnerOrOfficeOwner(idParamName = "id"): Guard {
-  return (ctx) => {
+  const guard: Guard = (ctx) => {
     const { identity, params, deps } = ctx;
     // An ordinary agent (cron:own, no cron:manage) reaches only the jobs its
     // agent made, and only while they are still its manager's: no office-owner
@@ -867,6 +904,7 @@ export function cronjobOwnerOrOfficeOwner(idParamName = "id"): Guard {
       ? ALLOW
       : FORBIDDEN;
   };
+  return named(`cronjobOwnerOrOfficeOwner(${idParamName})`, guard);
 }
 
 // Composite send-message guard. CALLER AUTHORIZATION ONLY:
@@ -1180,20 +1218,21 @@ export const queueCancelAccess: Guard = (ctx) =>
 // guard allows, ALLOW. An empty composition allows (vacuous truth) - callers
 // pass at least one guard in practice.
 export function and(...guards: readonly Guard[]): Guard {
-  return (ctx) => {
+  const guard: Guard = (ctx) => {
     for (const g of guards) {
       const outcome = g(ctx);
       if (!outcome.ok) return outcome;
     }
     return ALLOW;
   };
+  return composed("and", guards, guard);
 }
 
 // Any may allow (first-allow-wins). Returns ALLOW on the first passing guard;
 // otherwise the LAST denial verbatim (so a meaningful status/code survives
 // rather than a synthesized one). An empty composition denies with FORBIDDEN.
 export function or(...guards: readonly Guard[]): Guard {
-  return (ctx) => {
+  const guard: Guard = (ctx) => {
     let lastDeny: AuthzOutcome = FORBIDDEN;
     for (const g of guards) {
       const outcome = g(ctx);
@@ -1202,6 +1241,7 @@ export function or(...guards: readonly Guard[]): Guard {
     }
     return lastDeny;
   };
+  return composed("or", guards, guard);
 }
 
 // agents.setManager (cap agent:manage): an owner's reach (Nil, 2026-10-26).
@@ -1218,3 +1258,62 @@ export const auditOwner: Guard = ({ identity, deps }) =>
 // Member UI helpers also serve remote API tokens owned by the member.
 export const memberScope: Guard = ({ identity }) =>
   identity.scope === "user" || identity.scope === "api" ? ALLOW : FORBIDDEN;
+
+// The atoms, by export name: a name replaces a factory's id
+// (agentFilesUpload), and an alias such as officeEnvReader keeps the name of
+// the guard it names.
+const atomIds = new Set<string>();
+for (const [id, guard] of Object.entries({
+  notApp,
+  authenticated,
+  operationalAuthenticated,
+  agentDirectoryReader,
+  agentFilesRead,
+  agentFilesUpload,
+  agentReferenceReader,
+  agentTokenSender,
+  apiTokenInboxSelf,
+  appScope,
+  hasOwningUser,
+  officeOwner,
+  officeOwnerOrOwnersAgent,
+  officeEnvOwner,
+  ownerProxyMemberCreate,
+  userScope,
+  selfUser,
+  selfUserOrApi,
+  userOrApi,
+  selfOrEnvOwner,
+  officeEnvReader,
+  integrationOfficeOwner,
+  integrationSelfOrOwner,
+  discordSelf,
+  integrationOfficeReader,
+  officeSettingsOwner,
+  memberPinsOwner,
+  memberOsUserOwner,
+  selfOrOwner,
+  proxyMemberPrompt,
+  proxyMemberRename,
+  agentParamMustEqualTokenAgent,
+  senderMustEqualTokenAgent,
+  runParamMustEqualTokenRun,
+  messageSend,
+  agentKill,
+  agentAbort,
+  taskDelete,
+  scheduledMessagesOwner,
+  conversationReset,
+  logSearchAccess,
+  liveAgentReadAccess,
+  queueCancelAny,
+  queueCancelAccess,
+  agentManagerOwner,
+  auditOwner,
+  memberScope,
+})) {
+  const had = guardIds.get(guard);
+  if (had !== undefined && atomIds.has(had)) continue;
+  guardIds.set(guard, id);
+  atomIds.add(id);
+}

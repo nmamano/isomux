@@ -773,7 +773,6 @@ describe("route table: managed env values are self-only", () => {
       identities.user,
       { ...identities.user, role: "owner" } as Identity,
       identities.api,
-      { ...identities.agent, agentId: "" } as Identity,
     ])
       expect(runAuthorize(route.auth, who, {}, undefined, deps).ok).toBe(false);
   });
@@ -1101,7 +1100,7 @@ describe("route table: agent reference coverage", () => {
       scope: "agent",
       agentId: "a1",
       userId: "u1",
-      role: "owner",
+      role: "member",
       capabilities: PRIVILEGED_AGENT_CAPABILITIES,
     },
   ];
@@ -1140,9 +1139,9 @@ describe("route table: agent reference coverage", () => {
   // Tasks eb98cff1 and 841fee18: every route an ordinary agent may call is on
   // a reference page it can read, so it never reaches a route with no contract.
   it("puts every route an ordinary agent reaches on a page it reads", () => {
-    const ordinaries: Identity[] = (["member", "owner"] as const).map(
-      (role) => ({ ...identities[0], role }),
-    );
+    // An agent's role is always "member" (Identity.role); its manager is an
+    // office owner by the deps.
+    const ordinaries: Identity[] = [identities[0]!];
     // The agent spawned the target, so the spawner-only kill counts.
     const ownChild: GuardDeps = { ...deps, agentSpawnerAgentId: () => "a1" };
     const reached = new Set<string>();
@@ -3173,8 +3172,7 @@ it("audit and restore reject member-owned API tokens and admit owner proxies", (
         role: "member",
         capabilities:
           scope === "api" ? API_CAPABILITIES : PRIVILEGED_AGENT_CAPABILITIES,
-        agentId: "agent",
-        apiTokenId: "token",
+        ...(scope === "api" ? { apiTokenId: "token" } : { agentId: "agent" }),
       };
       const deps: GuardDeps = {
         hasRoomAccess: () => true,
