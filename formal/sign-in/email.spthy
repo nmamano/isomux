@@ -1,0 +1,663 @@
+theory IsomuxSignInEmail
+begin
+
+/* Email sign-in: the wall, the confirm link, email changes and address-bound links. */
+
+builtins: hashing
+
+/* Action labels the lemmas use (the rules emit them; README.md says which
+   code each rule mirrors). m, o: members (o an owner); s: a session id;
+   t: a link token; c: a pairing code; cr: a device credential; a: an
+   address; v: an address version; b: a browser; d: a device; k: a link
+   kind ('owner', 'self', 'email', 'confirm', or 'claim' for the setup
+   claim); store: 'browser' or 'computer'; via: 'session' or 'agent'.
+
+   Members:   CreateMember(m, role)  Claim(o)  DeleteDevices(m)  DeleteUser(m)
+              Evict(m)  Restore(m)  RevokeAll(m)
+   Sessions:  SessionFor(s, m, k)  UseSession(s, m)  RevokeSession(s)
+              BrowserSignedIn(b, m, s)
+   Links:     MintLink(m, k, t)  BoundTo(t, a)  Accept(t, m, s)
+              ConfirmOnly(t, m)  BrowserAccept(b, t, m)  Expire(t)  Extend(t)
+   Email:     SetEmail(m, a, v, o)  MailSent(a, t)  WallRequest(a)
+              ConfirmEmail(m, a)  SignIn(m)
+   Agents:    CreateAgent(a, m)  TabUse(a, m)  OfferOfficeTab(m, scope, s)
+              with scope 'mine' or 'all'
+   Devices:   MintCode(m, store, c, via)  Redeem(c, m, cr)  UseCred(cr, m)
+              RevokeCred(cr)  ExpireCode(c)  DevicePaste(d, c)  DevicePaired(d, m)
+   Attacker:  LeakLink(t, m)  LeakCookie(s, m)  LeakCode(c, m)
+              CompromiseMailbox(a)  CompromiseAgent(a, m)  DiskRead()
+
+   In core.spthy, email sign-in is abstract: EmailSignIn(s, m) for the
+   mailbox holder's session, and MailboxSignIn(s, m) when the attacker holds
+   a mailbox an owner set on m (email.spthy proves when that can happen). */
+
+/* The order in which the prover solves goals, for every lemma (README.md,
+   "Helper lemmas and prover settings"): link rows first, then the actions
+   a lemma names and case splits; the guards that only say "something
+   happened before" (SignIn, Confirmed) last. */
+tactic: email_first
+presort: s
+prio:
+    regex "Row\("
+prio:
+    regex "Accept\(" | regex "ConfirmOnly\(" | regex "∥"
+deprio:
+    regex "SignIn\(" | regex "Confirmed\("
+
+heuristic: {email_first}
+
+/* ---------- Rules ----------
+   The same discipline as core.spthy: persistent facts for what the code
+   keeps, a linear Row for a link (spent once), guard actions with the
+   restrictions at the end of this section. Member delete and restore,
+   expiry, extension, agents and devices are in core.spthy only; here a link
+   never expires, which only adds traces. An address has versions: each
+   change (setMemberEmail with changed: true) makes a new one, so a row
+   bound to an old version is dead even when the address comes back.
+
+   Three simplifications keep the prover fast (README.md says why each one
+   loses no attack): an owner's email actions need no session here; a
+   browser opens a link signed out (the accept of a signed-in browser is in
+   core.spthy); and "signed in before" and "confirmed" are guards on
+   earlier actions, not state facts. */
+
+rule CreateMember:
+    [ Fr(~v) ]
+  --[ CreateMember($m, $r), EmailVersion($m, 'none', ~v) ]->
+    [ !Member($m, $r), !EmailSet($m, 'none', ~v) ]
+
+rule Claim:
+    [ !Member(o, 'owner'), Fr(~b), Fr(~s) ]
+  --[ Claim(o), SessionFor(~s, o, 'claim'), SignIn(o), BrowserSignedIn(~b, o, ~s) ]->
+    [ !Sess(h(~s), o), !BrSess(~b, o, ~s) ]
+
+rule AuthBrowser:
+    [ !BrSess(b, m, s), !Sess(h(s), m) ] --[ UseSession(s, m) ]-> [ Auth(<'b', b>, m) ]
+rule AuthAdv:
+    [ In(s), !Sess(h(s), m) ] --[ UseSession(s, m) ]-> [ Auth('adv', m) ]
+rule LeakCookie:
+    [ !BrSess(b, m, ~s) ] --[ LeakCookie(~s, m) ]-> [ Out(~s) ]
+rule RevokeSession:
+    [ !Sess(h(~s), m) ] --[ RevokeSession(~s) ]-> [ ]
+
+/* Channels: out of band to the member's human, or mail to an address. */
+
+rule ReplyAdv:
+    [ Reply('adv', ~t, m) ] --> [ Out(~t) ]
+rule ReplyBrowser:
+    [ Reply(<'b', b>, ~t, m) ] --> [ !Oob(m, ~t) ]
+rule LeakLink:
+    [ !Oob(m, ~t) ] --[ LeakLink(~t, m) ]-> [ Out(~t) ]
+rule GotOob:
+    [ !Oob(m, ~t) ] --> [ !Got(~t) ]
+rule GotMail:
+    [ !Mail(a, ~t) ] --> [ !Got(~t) ]
+rule CompromiseMailbox:
+    [ !Mail(a, ~t) ] --[ CompromiseMailbox(a) ]-> [ Out(~t) ]
+rule GotForeign:
+    [ In(t) ] --> [ !Got(t) ]
+
+/* Member email (member-email routes: invite:manage, owners only). An owner
+   acts; a session of the owner adds nothing here, because the attacker
+   gains only from a mailbox it holds (README.md). A member who signed in
+   before gets a confirm link at the new address. */
+
+rule SetEmailFirst:
+    [ !Member(o, 'owner'), !EmailSet(m, b, vb), Fr(~v) ]
+  --[ SetEmail(m, $a, ~v, o), EmailVersion(m, $a, ~v), HoldsEmail(m, b, vb), StillPending(m),
+      Neq($a, b), NotNone($a) ]->
+    [ !EmailSet(m, $a, ~v) ]
+rule SetEmailSignedIn:
+    [ !Member(o, 'owner'), !EmailSet(m, b, vb), Fr(~v), Fr(~t) ]
+  --[ SetEmail(m, $a, ~v, o), EmailVersion(m, $a, ~v), HoldsEmail(m, b, vb), Neq($a, b), NotNone($a),
+      SignedInBefore(m), MintLink(m, 'confirm', ~t), BoundTo(~t, $a), MailSent($a, ~t) ]->
+    [ !EmailSet(m, $a, ~v), Row(h(~t), m, 'confirm', <$a, ~v>), !RowInfo(h(~t)), !Mail($a, ~t) ]
+rule RemoveEmail:
+    [ !Member(o, 'owner'), !EmailSet(m, b, vb), Fr(~v) ]
+  --[ SetEmail(m, 'none', ~v, o), EmailVersion(m, 'none', ~v), HoldsEmail(m, b, vb), NotNone(b) ]->
+    [ !EmailSet(m, 'none', ~v) ]
+
+/* Links. invites.mint (an owner's session; the URL goes to whoever asked);
+   the owner link mailed from New member to a member who never signed in
+   (bound to the address); the wall (POST /auth/email-link, anyone; the
+   mail job then mints a link for an address the wall matches). */
+
+rule MintOwnerLink:
+    [ Auth(who, o), !Member(o, 'owner'), !Member(m, r), Fr(~t) ]
+  --[ MintLink(m, 'owner', ~t) ]->
+    [ Row(h(~t), m, 'owner', 'none'), !RowInfo(h(~t)), Reply(who, ~t, m) ]
+rule MintOwnerMailedLink:
+    [ !Member(o, 'owner'), !EmailSet(m, a, v), Fr(~t) ]
+  --[ MintLink(m, 'owner', ~t), BoundTo(~t, a), MailSent(a, ~t), HoldsEmail(m, a, v),
+      StillPending(m), NotNone(a) ]->
+    [ Row(h(~t), m, 'owner', <a, v>), !RowInfo(h(~t)), !Mail(a, ~t) ]
+rule WallRequest:
+    [ In(a) ] --[ WallRequest(a) ]-> [ WallReq(a) ]
+rule WallConfirmed:
+    [ WallReq(a), !EmailSet(m, a, v), Fr(~t) ]
+  --[ MintLink(m, 'email', ~t), BoundTo(~t, a), MailSent(a, ~t), HoldsEmail(m, a, v),
+      IsConfirmed(m, a, v), NotNone(a) ]->
+    [ Row(h(~t), m, 'email', <a, v>), !RowInfo(h(~t)), !Mail(a, ~t) ]
+rule WallFirst:
+    [ WallReq(a), !EmailSet(m, a, v), Fr(~t) ]
+  --[ MintLink(m, 'email', ~t), BoundTo(~t, a), MailSent(a, ~t), HoldsEmail(m, a, v),
+      StillPending(m), NotNone(a) ]->
+    [ Row(h(~t), m, 'email', <a, v>), !RowInfo(h(~t)), !Mail(a, ~t) ]
+
+/* acceptInvite, in a signed-out browser (a new one) or by the attacker
+   (In). Unbound: a row bound to no address signs in. Bound: a row bound to
+   the member's current address signs in when it is an owner row of a
+   member who signed in before, or a wall row of a confirmed address
+   (emailLinkUsable). Confirming: a confirm row, or a bound row of a member
+   who never signed in, signs in and confirms the address. */
+
+rule AcceptUnbound:
+    [ !Got(t), Row(h(t), m, k, 'none'), Fr(~b), Fr(~s) ]
+  --[ Accept(t, m, ~s), SessionFor(~s, m, k), Held(t, m, k), SignIn(m),
+      BrowserAccept(~b, t, m), BrowserSignedIn(~b, m, ~s) ]->
+    [ !Sess(h(~s), m), !BrSess(~b, m, ~s) ]
+rule AcceptUnboundAdv:
+    [ In(t), Row(h(t), m, k, 'none'), Fr(~s) ]
+  --[ Accept(t, m, ~s), SessionFor(~s, m, k), Held(t, m, k), SignIn(m) ]->
+    [ !Sess(h(~s), m), Out(~s) ]
+
+rule AcceptBound:
+    [ !Got(t), Row(h(t), m, k, <a, v>), Fr(~b), Fr(~s) ]
+  --[ Accept(t, m, ~s), SessionFor(~s, m, k), Held(t, m, k), SignIn(m), HoldsEmail(m, a, v),
+      NotNone(a), BoundOk(m, k, a, v), BrowserAccept(~b, t, m), BrowserSignedIn(~b, m, ~s) ]->
+    [ !Sess(h(~s), m), !BrSess(~b, m, ~s) ]
+rule AcceptBoundAdv:
+    [ In(t), Row(h(t), m, k, <a, v>), Fr(~s) ]
+  --[ Accept(t, m, ~s), SessionFor(~s, m, k), Held(t, m, k), SignIn(m), HoldsEmail(m, a, v),
+      NotNone(a), BoundOk(m, k, a, v) ]->
+    [ !Sess(h(~s), m), Out(~s) ]
+
+rule AcceptConfirming:
+    [ !Got(t), Row(h(t), m, k, <a, v>), Fr(~b), Fr(~s) ]
+  --[ Accept(t, m, ~s), SessionFor(~s, m, k), Held(t, m, k), SignIn(m), HoldsEmail(m, a, v),
+      NotNone(a), ConfirmingOk(m, k), ConfirmEmail(m, a), Confirmed(m, a, v),
+      BrowserAccept(~b, t, m), BrowserSignedIn(~b, m, ~s) ]->
+    [ !Sess(h(~s), m), !BrSess(~b, m, ~s) ]
+rule AcceptConfirmingAdv:
+    [ In(t), Row(h(t), m, k, <a, v>), Fr(~s) ]
+  --[ Accept(t, m, ~s), SessionFor(~s, m, k), Held(t, m, k), SignIn(m), HoldsEmail(m, a, v),
+      NotNone(a), ConfirmingOk(m, k), ConfirmEmail(m, a), Confirmed(m, a, v) ]->
+    [ !Sess(h(~s), m), Out(~s) ]
+
+// A confirm row in a browser signed in as its member: confirms only
+// (confirmEmailInvite).
+rule ConfirmOnly:
+    [ !Got(t), !BrSess(b, m, s), !Sess(h(s), m), Row(h(t), m, 'confirm', <a, v>) ]
+  --[ ConfirmOnly(t, m), Held(t, m, 'confirm'), UseSession(s, m), HoldsEmail(m, a, v), NotNone(a),
+      ConfirmEmail(m, a), Confirmed(m, a, v), BrowserAccept(b, t, m) ]->
+    [ ]
+
+rule DiskSessions:
+    [ !Sess(h(~s), m) ] --[ DiskRead() ]-> [ Out(h(~s)) ]
+rule DiskLinks:
+    [ !RowInfo(h(~t)) ] --[ DiskRead() ]-> [ Out(h(~t)) ]
+
+/* Guards. */
+
+restriction claim_once:
+  "All a b #i #j. Claim(a) @ #i & Claim(b) @ #j ==> #i = #j"
+restriction member_once:
+  "All m r1 r2 #i #j. CreateMember(m, r1) @ #i & CreateMember(m, r2) @ #j ==> #i = #j"
+restriction session_not_revoked:
+  "All s m #u #x. UseSession(s, m) @ #u & RevokeSession(s) @ #x ==> #u < #x"
+restriction row_not_replaced:
+  "All t m k t2 #i #j #x. MintLink(m, k, t) @ #i & Held(t, m, k) @ #j & MintLink(m, k, t2) @ #x & #i < #x ==> #j < #x"
+// The member's current address: no change after this version (a change
+// checks the old version in the same step that makes the new one).
+restriction holds_email:
+  "All m a v b v2 #i #j #x. EmailVersion(m, a, v) @ #i & HoldsEmail(m, a, v) @ #j
+     & EmailVersion(m, b, v2) @ #x & #i < #x & #x < #j ==> F"
+// The member never signed in (pendingSignIn).
+restriction still_pending:
+  "All m #i #j. StillPending(m) @ #i & SignIn(m) @ #j ==> #i < #j | #i = #j"
+restriction signed_in_before:
+  "All m #i. SignedInBefore(m) @ #i ==> Ex #j. SignIn(m) @ #j & #j < #i"
+// The wall matches a confirmed address: this version was confirmed.
+restriction confirmed_before:
+  "All m a v #i. IsConfirmed(m, a, v) @ #i ==> Ex #j. Confirmed(m, a, v) @ #j & #j < #i"
+restriction bound_ok:
+  "All m k a v #i. BoundOk(m, k, a, v) @ #i ==>
+     (k = 'owner' & (Ex #g. SignIn(m) @ #g & #g < #i))
+   | (k = 'email' & (Ex #c. Confirmed(m, a, v) @ #c & #c < #i))"
+restriction confirming_ok:
+  "All m k #i. ConfirmingOk(m, k) @ #i ==> k = 'confirm' | not (Ex #g. SignIn(m) @ #g & #g < #i)"
+restriction neq:
+  "All a b #i. Neq(a, b) @ #i ==> not (a = b)"
+restriction not_none:
+  "All a #i. NotNone(a) @ #i ==> not (a = 'none')"
+
+
+/* ---------- Lemmas ----------
+   Each lemma has its expected verdict on the line above it (check.sh). For
+   an exists-trace lemma, verified means Tamarin found the trace.
+   Label use assumed here: SetEmail(m, a, v, o) is emitted only when m's
+   address changes (setMemberEmail changed: true), and a removal is
+   SetEmail(m, 'none', v, o). The confirm-only path emits
+   BrowserAccept(b, t, m) as an accept does. */
+
+predicates:
+  /* Some owner was compromised: an owner can set any member's address and
+     mint links for any member. */
+  OwnerEscape() <=>
+      Ex o #y. CreateMember(o, 'owner') @ #y &
+        ( (Ex t #x. LeakLink(t, o) @ #x)
+        | (Ex s #x. LeakCookie(s, o) @ #x)
+        | (Ex a v o2 #x #z. SetEmail(o, a, v, o2) @ #x & CompromiseMailbox(a) @ #z))
+
+/* ---------- Helper lemmas ----------
+   The worker's: they guide the prover (reuse, induction) and say nothing
+   new. README.md lists them. */
+
+// expect: verified
+lemma helper_version_unique [reuse]:
+  "All m m2 a a2 v #i #j. EmailVersion(m, a, v) @ #i & EmailVersion(m2, a2, v) @ #j ==> #i = #j"
+
+// expect: verified
+lemma helper_version_set [reuse]:
+  "All m a v #i. EmailVersion(m, a, v) @ #i & not (a = 'none') ==> Ex o. SetEmail(m, a, v, o) @ #i"
+
+// expect: verified
+lemma helper_set_version [reuse]:
+  "All m a v o #i. SetEmail(m, a, v, o) @ #i ==> EmailVersion(m, a, v) @ #i"
+
+// expect: verified
+lemma helper_holds_version [reuse]:
+  "All m a v #j. HoldsEmail(m, a, v) @ #j ==> Ex #e. EmailVersion(m, a, v) @ #e & #e < #j"
+
+// expect: verified
+lemma helper_bound_version [reuse, heuristic=C]:
+  "(All t a m s #b #j. BoundTo(t, a) @ #b & Accept(t, m, s) @ #j ==>
+      Ex v #e. HoldsEmail(m, a, v) @ #j & EmailVersion(m, a, v) @ #e & (#e < #b | #e = #b))
+ & (All t a m #b #j. BoundTo(t, a) @ #b & ConfirmOnly(t, m) @ #j ==>
+      Ex v #e. HoldsEmail(m, a, v) @ #j & EmailVersion(m, a, v) @ #e & (#e < #b | #e = #b))"
+
+// expect: verified
+lemma helper_confirmed_holds [reuse]:
+  "All m a v #c. Confirmed(m, a, v) @ #c ==> ConfirmEmail(m, a) @ #c & HoldsEmail(m, a, v) @ #c"
+
+// expect: verified
+lemma helper_session_secret [use_induction, reuse, heuristic=c]:
+  "All s m k #i #j. SessionFor(s, m, k) @ #i & K(s) @ #j ==>
+     (Ex a v o #x #y. SetEmail(m, a, v, o) @ #x & CompromiseMailbox(a) @ #y)
+   | (Ex t #x. LeakLink(t, m) @ #x)
+   | (Ex s2 #x. LeakCookie(s2, m) @ #x)
+   | OwnerEscape()"
+
+/* 1. Each email, confirm or owner link works once, also across the
+   accept and confirm-only paths. */
+// expect: verified
+lemma link_single_use:
+  "All t m1 m2 s1 s2 #i #j. Accept(t, m1, s1) @ #i & Accept(t, m2, s2) @ #j ==> #i = #j"
+
+// expect: verified
+lemma confirm_single_use:
+  "(All t m1 m2 #i #j. ConfirmOnly(t, m1) @ #i & ConfirmOnly(t, m2) @ #j ==> #i = #j)
+ & (All t m1 m2 s #i #j. ConfirmOnly(t, m1) @ #i & Accept(t, m2, s) @ #j ==> F)"
+
+/* 3. A newer link of the same kind ends the older one: a new wall request
+   ends the earlier email link, a new confirm mail the earlier confirm link. */
+// expect: verified
+lemma replaced_link_dead [heuristic=c]:
+  "(All m k t t2 s #i #x #j. MintLink(m, k, t) @ #i & MintLink(m, k, t2) @ #x & #i < #x
+      & Accept(t, m, s) @ #j ==> #j < #x)
+ & (All m k t t2 #i #x #j. MintLink(m, k, t) @ #i & MintLink(m, k, t2) @ #x & #i < #x
+      & ConfirmOnly(t, m) @ #j ==> #j < #x)"
+
+/* 6. An address-bound link works only while its member holds the address
+   it was mailed to (addressStillHeld, confirmAddressOf). */
+// expect: verified
+lemma address_bound [heuristic=C]:
+  "(All t a m s #b #j. BoundTo(t, a) @ #b & Accept(t, m, s) @ #j ==>
+      Ex v o #x. SetEmail(m, a, v, o) @ #x & #x < #j
+        & not (Ex a2 v2 o2 #y. SetEmail(m, a2, v2, o2) @ #y & #x < #y & #y < #j))
+ & (All t a m #b #j. BoundTo(t, a) @ #b & ConfirmOnly(t, m) @ #j ==>
+      Ex v o #x. SetEmail(m, a, v, o) @ #x & #x < #j
+        & not (Ex a2 v2 o2 #y. SetEmail(m, a2, v2, o2) @ #y & #x < #y & #y < #j))"
+
+/* 6b. An address change kills the bound links, also when the address later
+   comes back (revokeAddressBoundInvites on every change). */
+// expect: verified
+lemma address_change_kills_links [heuristic=c]:
+  "(All t a m s a2 v2 o2 #b #y #j. BoundTo(t, a) @ #b & SetEmail(m, a2, v2, o2) @ #y & #b < #y
+      & not (a2 = a) & Accept(t, m, s) @ #j ==> #j < #y)
+ & (All t a m a2 v2 o2 #b #y #j. BoundTo(t, a) @ #b & SetEmail(m, a2, v2, o2) @ #y & #b < #y
+      & not (a2 = a) & ConfirmOnly(t, m) @ #j ==> #j < #y)"
+
+/* 6c. The address a confirmation confirms is the member's current one. */
+// expect: verified
+lemma confirm_current_address:
+  "All m a #j. ConfirmEmail(m, a) @ #j ==>
+     Ex v o #x. SetEmail(m, a, v, o) @ #x & #x < #j
+       & not (Ex a2 v2 o2 #y. SetEmail(m, a2, v2, o2) @ #y & #x < #y & #y < #j)"
+
+/* 6d. A wall link signs in only while the wall would match the address:
+   confirmed since the last change, or the member never signed in
+   (emailLinkUsable). */
+// expect: verified
+lemma email_link_matchable:
+  "All t a m s #i #b #j. MintLink(m, 'email', t) @ #i & BoundTo(t, a) @ #b & Accept(t, m, s) @ #j ==>
+     (Ex v o #x #c. SetEmail(m, a, v, o) @ #x & ConfirmEmail(m, a) @ #c & #x < #c & #c < #j
+        & not (Ex a2 v2 o2 #y. SetEmail(m, a2, v2, o2) @ #y & #x < #y & #y < #j))
+   | not (Ex #g. SignIn(m) @ #g & #g < #j)"
+
+/* 7. A confirmation needs a link that was mailed to that address. */
+// expect: verified
+lemma confirm_needs_mailbox:
+  "All m a #i. ConfirmEmail(m, a) @ #i ==>
+     (Ex t s #x. MailSent(a, t) @ #x & Accept(t, m, s) @ #i & #x < #i)
+   | (Ex t #x. MailSent(a, t) @ #x & ConfirmOnly(t, m) @ #i & #x < #i)"
+
+/* A mailed link reaches the attacker only through its mailbox. */
+// expect: verified
+lemma mailed_link_secret [heuristic=C]:
+  "All a t #x #k. MailSent(a, t) @ #x & K(t) @ #k ==> Ex #c. CompromiseMailbox(a) @ #c"
+
+/* 8, email part. The attacker knows a session of m only through a mailbox
+   of an address set on m, a leaked link or cookie of m, or an owner's
+   escape. core.spthy's MailboxSignIn is the first case. */
+// expect: verified
+lemma no_takeover_session:
+  "All s m k #i #j. SessionFor(s, m, k) @ #i & K(s) @ #j ==>
+     (Ex a v o #x #y. SetEmail(m, a, v, o) @ #x & CompromiseMailbox(a) @ #y)
+   | (Ex t #x. LeakLink(t, m) @ #x)
+   | (Ex s2 #x. LeakCookie(s2, m) @ #x)
+   | OwnerEscape()"
+
+/* 11, email part. A browser signed in as m1 never opens m2's link (the
+   confirm conflict page), and a browser signed in as the member only
+   confirms with a confirm link: it gets no new session. */
+// expect: verified
+lemma no_session_swap [heuristic=C]:
+  "All b t m1 m2 s0 #i #j. BrowserSignedIn(b, m1, s0) @ #i & BrowserAccept(b, t, m2) @ #j & #i < #j
+     & not (Ex #x. RevokeSession(s0) @ #x & #x < #j) ==> m1 = m2"
+
+// expect: verified
+lemma confirm_in_signed_in_browser_only_confirms:
+  "All b m s0 t #i #k #j. BrowserSignedIn(b, m, s0) @ #i & MintLink(m, 'confirm', t) @ #k
+     & BrowserAccept(b, t, m) @ #j & #i < #j & not (Ex #x. RevokeSession(s0) @ #x & #x < #j)
+     ==> ConfirmOnly(t, m) @ #j"
+
+/* 13. Each honest flow can run (exists-trace; verified = a trace exists),
+   with no mailbox compromised. */
+// expect: verified
+lemma exec_wall_first_sign_in [heuristic=C]: exists-trace
+  "Ex m a v o t s b #e #w #i #x #j. SetEmail(m, a, v, o) @ #e & WallRequest(a) @ #w
+     & MintLink(m, 'email', t) @ #i & MailSent(a, t) @ #x & Accept(t, m, s) @ #j
+     & BrowserAccept(b, t, m) @ #j & #e < #w & #w < #i & #x < #j
+     & not (Ex #g. SignIn(m) @ #g & #g < #j) & not (Ex a2 #c. CompromiseMailbox(a2) @ #c)"
+
+// expect: verified (stored trace)
+lemma exec_wall_confirmed [hide_lemma=helper_version_unique, hide_lemma=helper_version_set, hide_lemma=helper_set_version, hide_lemma=helper_holds_version, hide_lemma=helper_bound_version, hide_lemma=helper_confirmed_holds, hide_lemma=helper_session_secret]: exists-trace
+  "Ex m a t s b #g #c #i #x #j. SignIn(m) @ #g & ConfirmEmail(m, a) @ #c
+     & MintLink(m, 'email', t) @ #i & MailSent(a, t) @ #x & Accept(t, m, s) @ #j
+     & BrowserAccept(b, t, m) @ #j & #g < #i & #c < #i & #x < #j
+     & not (Ex a2 #z. CompromiseMailbox(a2) @ #z)"
+simplify
+solve( Accept( t, m, s ) @ #j )
+  case AcceptBound
+  solve( Row( h(t), m, k, <a, v> ) ▶₁ #j )
+    case WallConfirmed_case_2
+    solve( Confirmed( m, $a, ~v ) @ #c.1 )
+      case ConfirmOnly
+      solve( Row( h(t.1), m, 'confirm', <$a, ~v> ) ▶₃ #c )
+        case SetEmailSignedIn
+        solve( BrowserAccept( b.4, ~t.1, m ) @ #j )
+          case AcceptBound
+          solve( !Got( ~t.1 ) ▶₀ #j )
+            case GotMail
+            solve( !Got( ~t ) ▶₀ #c )
+              case GotMail
+              solve( !BrSess( b, m, s ) ▶₁ #c )
+                case Claim
+                solve( !Sess( h(~s), $m ) ▶₂ #c )
+                  case Claim
+                  solve( !EmailSet( $m, b.2, vb ) ▶₁ #vr.2 )
+                    case CreateMember
+                    solve( MintLink( $m, 'email', ~t.1 ) @ #i )
+                      case WallConfirmed
+                      solve( MailSent( a.2, ~t.1 ) @ #x )
+                        case WallConfirmed
+                        solve( ConfirmEmail( $m, $a ) @ #c.1 )
+                          case ConfirmOnly
+                          solve( Row( h(t.2), $m, 'confirm', <$a, v.1> ) ▶₃ #c.1 )
+                            case SetEmailSignedIn
+                            solve( !Got( ~t.2 ) ▶₀ #c.1 )
+                              case GotMail
+                              solve( !BrSess( b.2, $m, s.2 ) ▶₁ #c.1 )
+                                case Claim
+                                solve( !Sess( h(~s), $m ) ▶₂ #c.1 )
+                                  case Claim
+                                  solve( (#vr.1 = #vr.7)  ∥ (#vr.7 < #vr.1) )
+                                    case case_1
+                                    solve( Confirmed( $m, $a, ~v ) @ #j.1 )
+                                      case ConfirmOnly
+                                      solve( Row( h(t.2), $m, 'confirm', <$a, ~v> ) ▶₃ #j.1 )
+                                        case SetEmailSignedIn
+                                        solve( Confirmed( $m, $a, ~v ) @ #j.3 )
+                                          case ConfirmOnly
+                                          solve( Row( h(t.2), $m, 'confirm', <$a, ~v> ) ▶₃ #j.1 )
+                                            case SetEmailSignedIn
+                                            solve( Confirmed( $m, $a, ~v ) @ #j.5 )
+                                              case ConfirmOnly
+                                              solve( Row( h(t.2), $m, 'confirm', <$a, ~v>
+                                              ) ▶₃ #j.1 )
+                                                case SetEmailSignedIn
+                                                solve( Confirmed( $m, $a, ~v ) @ #j.5 )
+                                                  case ConfirmOnly
+                                                  solve( Row( h(t.2), $m, 'confirm', <$a, ~v>
+                                                  ) ▶₃ #j.1 )
+                                                    case SetEmailSignedIn
+                                                    solve( SignIn( $m ) @ #g )
+                                                      case Claim
+                                                      solve( SignIn( $m ) @ #j.1 )
+                                                        case Claim
+                                                        solve( SignIn( $m ) @ #j.1 )
+                                                          case Claim
+                                                          solve( SignIn( $m ) @ #j.1 )
+                                                            case Claim
+                                                            solve( SignIn( $m ) @ #j.1 )
+                                                              case Claim
+                                                              solve( SignIn( $m ) @ #j.1 )
+                                                                case Claim
+                                                                solve( SignIn( $m ) @ #j.1 )
+                                                                  case Claim
+                                                                  solve( SignIn( $m ) @ #j.1 )
+                                                                    case Claim
+                                                                    solve( SignIn( $m ) @ #j.1 )
+                                                                      case Claim
+                                                                      solve( SignIn( $m ) @ #j.1 )
+                                                                        case Claim
+                                                                        solve( SignIn( $m ) @ #j.1 )
+                                                                          case Claim
+                                                                          SOLVED // trace found
+                                                                        qed
+                                                                      qed
+                                                                    qed
+                                                                  qed
+                                                                qed
+                                                              qed
+                                                            qed
+                                                          qed
+                                                        qed
+                                                      qed
+                                                    qed
+                                                  qed
+                                                qed
+                                              qed
+                                            qed
+                                          qed
+                                        qed
+                                      qed
+                                    qed
+                                  qed
+                                qed
+                              qed
+                            qed
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+// expect: verified (stored trace)
+lemma exec_confirm_signed_out [hide_lemma=helper_version_unique, hide_lemma=helper_version_set, hide_lemma=helper_set_version, hide_lemma=helper_holds_version, hide_lemma=helper_bound_version, hide_lemma=helper_confirmed_holds, hide_lemma=helper_session_secret]: exists-trace
+  "Ex m a t s b #i #x #j #c. MintLink(m, 'confirm', t) @ #i & MailSent(a, t) @ #x
+     & Accept(t, m, s) @ #j & BrowserAccept(b, t, m) @ #j & ConfirmEmail(m, a) @ #c
+     & #x < #j & not (Ex a2 #z. CompromiseMailbox(a2) @ #z)"
+simplify
+solve( Accept( t, m, s ) @ #j )
+  case AcceptConfirming
+  solve( Row( h(t), m, k, <a, v> ) ▶₁ #j )
+    case SetEmailSignedIn
+    solve( (#i = #vr)  ∥ (#vr < #i) )
+      case case_1
+      solve( BrowserAccept( b.2, ~t, m.1 ) @ #j )
+        case AcceptConfirming
+        solve( !Got( ~t ) ▶₀ #j )
+          case GotMail
+          solve( !EmailSet( m.1, b, vb ) ▶₁ #i )
+            case CreateMember
+            solve( MintLink( $m.1, 'confirm', ~t ) @ #i )
+              case SetEmailSignedIn
+              solve( MailSent( a.1, ~t ) @ #x )
+                case SetEmailSignedIn
+                solve( ConfirmEmail( $m.1, $a ) @ #c )
+                  case AcceptConfirming
+                  solve( Row( h(t), $m, k, <$a, v> ) ▶₁ #c )
+                    case SetEmailSignedIn
+                    solve( !Got( ~t ) ▶₀ #c )
+                      case GotMail
+                      solve( !EmailSet( $m, b.2, vb ) ▶₁ #vr.3 )
+                        case CreateMember
+                        solve( (#i = #vr.3)  ∥ (#vr.3 < #i) )
+                          case case_1
+                          solve( SignIn( $m ) @ #j )
+                            case Claim
+                            solve( SignIn( $m ) @ #j.1 )
+                              case Claim
+                              solve( SignIn( $m ) @ #j.1 )
+                                case Claim
+                                solve( SignIn( $m ) @ #j.1 )
+                                  case Claim
+                                  solve( SignIn( $m ) @ #j.1 )
+                                    case Claim
+                                    solve( !Member( $m, 'owner' ) ▶₀ #j )
+                                      case CreateMember
+                                      SOLVED // trace found
+                                    qed
+                                  qed
+                                qed
+                              qed
+                            qed
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+// expect: verified (stored trace)
+lemma exec_confirm_only [hide_lemma=helper_version_unique, hide_lemma=helper_version_set, hide_lemma=helper_set_version, hide_lemma=helper_holds_version, hide_lemma=helper_bound_version, hide_lemma=helper_confirmed_holds, hide_lemma=helper_session_secret]: exists-trace
+  "Ex m a t b s0 #g #i #j #c. BrowserSignedIn(b, m, s0) @ #g & MintLink(m, 'confirm', t) @ #i
+     & ConfirmOnly(t, m) @ #j & BrowserAccept(b, t, m) @ #j & ConfirmEmail(m, a) @ #c
+     & #g < #j & not (Ex a2 #z. CompromiseMailbox(a2) @ #z)"
+simplify
+solve( Row( h(t), m, 'confirm', <a, v> ) ▶₃ #j )
+  case SetEmailSignedIn
+  solve( BrowserAccept( b.2, ~t, m ) @ #j )
+    case ConfirmOnly
+    solve( !BrSess( b, m, s ) ▶₁ #j )
+      case Claim
+      solve( !Sess( h(~s), $m ) ▶₂ #j )
+        case Claim
+        solve( !Got( ~t ) ▶₀ #j )
+          case GotMail
+          solve( !EmailSet( $m, b.1, vb ) ▶₁ #vr )
+            case CreateMember
+            solve( BrowserSignedIn( ~b, $m, s0 ) @ #g )
+              case Claim
+              solve( MintLink( $m, 'confirm', ~t ) @ #i )
+                case SetEmailSignedIn
+                solve( ConfirmEmail( $m, a.2 ) @ #c )
+                  case ConfirmOnly
+                  solve( Row( h(t), $m, 'confirm', <a, v> ) ▶₃ #c )
+                    case SetEmailSignedIn
+                    solve( !Got( ~t ) ▶₀ #c )
+                      case GotMail
+                      solve( !BrSess( b, $m, s ) ▶₁ #c )
+                        case Claim
+                        solve( !Sess( h(~s), $m ) ▶₂ #c )
+                          case Claim
+                          solve( (#vr.3 = #i)  ∥ (#i < #vr.3) )
+                            case case_1
+                            solve( SignIn( $m ) @ #j )
+                              case Claim
+                              solve( SignIn( $m ) @ #j )
+                                case Claim
+                                solve( SignIn( $m ) @ #j )
+                                  case Claim
+                                  solve( SignIn( $m ) @ #j )
+                                    case Claim
+                                    solve( SignIn( $m ) @ #j )
+                                      case Claim
+                                      SOLVED // trace found
+                                    qed
+                                  qed
+                                qed
+                              qed
+                            qed
+                          qed
+                        qed
+                      qed
+                    qed
+                  qed
+                qed
+              qed
+            qed
+          qed
+        qed
+      qed
+    qed
+  qed
+qed
+
+/* An owner mails a never-signed-in member an owner link bound to the
+   address; it signs in and confirms. */
+// expect: verified
+lemma exec_owner_mailed_link [hide_lemma=helper_version_unique, hide_lemma=helper_version_set, hide_lemma=helper_set_version, hide_lemma=helper_holds_version, hide_lemma=helper_bound_version, hide_lemma=helper_confirmed_holds, hide_lemma=helper_session_secret]: exists-trace
+  "Ex m a t s #i #b #j #c. MintLink(m, 'owner', t) @ #i & BoundTo(t, a) @ #b
+     & Accept(t, m, s) @ #j & ConfirmEmail(m, a) @ #c & #i < #j
+     & not (Ex a2 #z. CompromiseMailbox(a2) @ #z)"
+
+/* After A, then B, then A again, a new link to A still works (6b does not
+   over-kill). */
+// expect: verified
+lemma exec_address_back_and_forth [hide_lemma=helper_version_unique, hide_lemma=helper_version_set, hide_lemma=helper_set_version, hide_lemma=helper_holds_version, hide_lemma=helper_bound_version, hide_lemma=helper_confirmed_holds, hide_lemma=helper_session_secret]: exists-trace
+  "Ex m a a2 v1 v2 v3 o t s #x1 #x2 #x3 #b #j. SetEmail(m, a, v1, o) @ #x1
+     & SetEmail(m, a2, v2, o) @ #x2 & SetEmail(m, a, v3, o) @ #x3 & not (a = a2)
+     & BoundTo(t, a) @ #b & Accept(t, m, s) @ #j
+     & #x1 < #x2 & #x2 < #x3 & #x3 < #b & #b < #j"
+
+end
