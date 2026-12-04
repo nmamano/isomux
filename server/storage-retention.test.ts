@@ -63,7 +63,7 @@ function fake(o: FakeOpts = {}) {
   let settings: LogRetentionSettings = o.settings ?? {
     compressAfterDays: 7,
     deleteAfterDays: null,
-  };
+  retention: "flat", stabilityDays: 21, };
   let state: LogRetentionState = o.state ?? {
     lastRunAt: null,
     lastRun: null,
@@ -164,7 +164,7 @@ function fake(o: FakeOpts = {}) {
 const DELETE_ON: LogRetentionSettings = {
   compressAfterDays: 7,
   deleteAfterDays: 30,
-};
+retention: "flat", stabilityDays: 21, };
 
 describe("when a run is due", () => {
   it("does nothing until the agents are restored", async () => {
@@ -202,7 +202,7 @@ describe("when a run is due", () => {
 describe("what a run does", () => {
   it("with deletes off, only compresses at the compress age, and clears an earlier error", async () => {
     const f = fake({
-      settings: { compressAfterDays: 9, deleteAfterDays: null },
+      settings: { compressAfterDays: 9, deleteAfterDays: null, retention: "flat", stabilityDays: 21 },
       state: { lastRunAt: null, lastRun: null, lastError: "old failure" },
     });
     expect(await createLogRetention(f.deps).runIfDue()).toBe("ran");
@@ -297,7 +297,7 @@ describe("what a run does", () => {
     const origApply = f.deps.ops.applyPrune;
     f.deps.ops.applyPrune = (plan, opts) => {
       // A save while the run is under way.
-      f.setSettings({ compressAfterDays: 21, deleteAfterDays: null });
+      f.setSettings({ compressAfterDays: 21, deleteAfterDays: null, retention: "flat", stabilityDays: 21 });
       return origApply(plan, opts);
     };
     await createLogRetention(f.deps).runIfDue();

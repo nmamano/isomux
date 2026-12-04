@@ -104,6 +104,7 @@ const SKIP_KEYS: Record<
   Extract<MessageKey, `settings.storage.skip.${string}`>
 > = {
   "too-recent": "settings.storage.skip.tooRecent",
+  "curve-representative": "settings.storage.skip.curveRepresentative",
   "keep-newest": "settings.storage.skip.keepNewest",
   "active-session": "settings.storage.skip.activeSession",
   "fork-ancestor": "settings.storage.skip.forkAncestor",

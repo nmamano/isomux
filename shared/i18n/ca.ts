@@ -1011,6 +1011,7 @@ Coses que pots fer per ell:
   "settings.storage.category.backups": "Còpies de seguretat",
   "settings.storage.category.updateSnapshots": "Instantànies d'actualització",
   "settings.storage.skip.tooRecent": "més recents que el límit d'antiguitat",
+  "settings.storage.skip.curveRepresentative": "conservat com a representant del seu període",
   "settings.storage.skip.keepNewest":
     "entre les més recents que es conserven per al seu agent",
   "settings.storage.skip.activeSession":

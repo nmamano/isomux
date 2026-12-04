@@ -33,6 +33,8 @@ const { footerButtons } =
 const FRESH: LogRetentionWire = {
   compressAfterDays: 7,
   deleteAfterDays: null,
+    retention: "flat",
+    stabilityDays: 21,
   keepPerAgent: 2,
   lastRunAt: null,
   lastRun: null,
@@ -117,6 +119,8 @@ describe("the automatic cleanup block", () => {
       ...FRESH,
       compressAfterDays: 3,
       deleteAfterDays: 90,
+    retention: "flat",
+    stabilityDays: 21,
     });
     expect(v.compress().value).toBe("3");
     expect(v.off().checked).toBe(false);

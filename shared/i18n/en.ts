@@ -1004,6 +1004,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.storage.category.backups": "Backups",
   "settings.storage.category.updateSnapshots": "Update snapshots",
   "settings.storage.skip.tooRecent": "newer than the age limit",
+  "settings.storage.skip.curveRepresentative": "kept as its period's representative",
   "settings.storage.skip.keepNewest": "among the newest kept for their agent",
   "settings.storage.skip.activeSession":
     "belongs to a conversation that is still live",

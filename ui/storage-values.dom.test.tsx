@@ -54,6 +54,8 @@ const BACKUP: BackupStatusWire = {
 const RETENTION: LogRetentionWire = {
   compressAfterDays: 7,
   deleteAfterDays: 90,
+    retention: "flat",
+    stabilityDays: 21,
   keepPerAgent: 2,
   lastRunAt: null,
   lastRun: null,

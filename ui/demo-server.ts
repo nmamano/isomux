@@ -206,6 +206,8 @@ const state = new OfficeState();
 // The automatic log cleanup's settings (GET/PUT /api/storage/retention).
 let demoLogRetention: LogRetentionWire = {
   compressAfterDays: 7,
+  retention: "flat",
+  stabilityDays: 21,
   deleteAfterDays: null,
   keepPerAgent: 2,
   // The cleanup runs once a day, so an office as old as the demo's has a

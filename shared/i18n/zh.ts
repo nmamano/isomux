@@ -912,6 +912,7 @@ export const zh: Catalog = {
   "settings.storage.category.backups": "备份",
   "settings.storage.category.updateSnapshots": "更新快照",
   "settings.storage.skip.tooRecent": "未超过保留期限",
+  "settings.storage.skip.curveRepresentative": "作为该时期的代表保留",
   "settings.storage.skip.keepNewest": "属于该智能体保留的最新对话",
   "settings.storage.skip.activeSession": "属于仍在进行的对话",
   "settings.storage.skip.forkAncestor": "其他对话由此派生",

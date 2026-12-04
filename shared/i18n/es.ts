@@ -1015,6 +1015,8 @@ Cosas que puedes hacer por él:
   "settings.storage.category.updateSnapshots": "Instantáneas de actualización",
   "settings.storage.skip.tooRecent":
     "más recientes que el límite de antigüedad",
+  "settings.storage.skip.curveRepresentative":
+    "conservado como representante de su periodo",
   "settings.storage.skip.keepNewest":
     "entre las más recientes que se conservan para su agente",
   "settings.storage.skip.activeSession":

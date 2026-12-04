@@ -2210,7 +2210,7 @@ describe("storage-retention asks", () => {
     expect(loadLogRetentionSettings()).toEqual({
       compressAfterDays: 14,
       deleteAfterDays: 30,
-    });
+    retention: "flat", stabilityDays: 21, });
     await closesDone(o, asker.id, entry.id);
     expect(stepLines(o, asker.id)).toHaveLength(1);
     auditedOnce("storage.setRetention", entry.id, o.morganId);
@@ -2254,7 +2254,7 @@ describe("storage-retention asks", () => {
     expect(await askStatus(o, asker.id, entry.id)).toBe("open");
     const res = await asSession(o, o.morgan, "PUT", "/api/storage/retention", {
       deleteAfterDays: 90,
-    });
+    retention: "flat", stabilityDays: 21, });
     expect(res.status).toBe(200);
     await closesDone(o, asker.id, entry.id);
   });
