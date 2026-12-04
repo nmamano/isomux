@@ -921,6 +921,7 @@ describe("an office owner on a member's secret", () => {
       "secret_host_add_refused",
       "secret_app_add_refused",
       "secret_exchange_change_refused",
+      "secret_form_change_refused",
     ]) {
       setApiShim(async (method, path, body) => {
         if (method === "PATCH") throw new ApiError(403, code, "refused");
@@ -938,6 +939,7 @@ describe("an office owner on a member's secret", () => {
     }
     expect(texts[0]).not.toBe("");
     expect(texts[0]).not.toBe(t("settings.secrets.saveFailed"));
-    expect(texts).toEqual([texts[0]!, texts[0]!, texts[0]!]);
+    expect(texts).toHaveLength(4);
+    expect(new Set(texts).size).toBe(1);
   });
 });

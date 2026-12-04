@@ -1451,7 +1451,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.secrets.error.appClash":
     "One of these apps already reads a secret with this name.",
   "settings.secrets.error.memberOnly":
-    "Only the member can add addresses or apps, or change the token exchange. You can remove addresses and apps.",
+    "Only the member can add addresses or apps, or change the header or the token exchange. You can remove addresses and apps.",
   "settings.connections.bedrockHint":
     "Want to connect Bedrock? Read <link>here</link>.",
   "settings.mcpServers.loadFailed": "Could not load MCP servers.",

@@ -11,6 +11,7 @@ import {
   checkSecretValue,
   isAppReservedSecretName,
   SECRET_EXCHANGE_CHANGE_REFUSED,
+  SECRET_FORM_CHANGE_REFUSED,
   SECRET_MAX_APPS,
   secretFieldErrorMessage,
   type ExchangeSpec,
@@ -211,18 +212,17 @@ export function demoSecretsRoute(
   if (form.kind === "query" && !exchange)
     refuse({ field: "form", reason: "invalid" });
   // An owner on another member's secret only narrows it, as on a server
-  // (secrets.ts mayWiden): no host or app added, the exchange as it is.
+  // (secrets.ts mayWiden): no host or app added, the exchange and the form
+  // as they are.
   if (!office && viewer.userId !== null && key !== viewer.userId) {
     if (hosts.some((host) => !secret.hosts.includes(host)))
       throw new ApiError(403, "secret_host_add_refused", "Forbidden");
     if (apps.some((app) => !secret.apps.includes(app)))
       throw new ApiError(403, "secret_app_add_refused", "Forbidden");
-    if (
-      exchangeKey(exchange) !== exchangeKey(secret.exchange) ||
-      ((form.kind === "query" || secret.form.kind === "query") &&
-        JSON.stringify(form) !== JSON.stringify(secret.form))
-    )
+    if (exchangeKey(exchange) !== exchangeKey(secret.exchange))
       throw new ApiError(403, SECRET_EXCHANGE_CHANGE_REFUSED, "Forbidden");
+    if (JSON.stringify(form) !== JSON.stringify(secret.form))
+      throw new ApiError(403, SECRET_FORM_CHANGE_REFUSED, "Forbidden");
   }
   secret.hosts = hosts;
   secret.apps = apps;

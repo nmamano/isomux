@@ -205,7 +205,8 @@ const CASES: Record<string, Case[]> = {
       stored: { hosts: ["api.example.com"] },
     },
   ],
-  // Any header name, and back: the member's place is not kept.
+  // To any header name, between two headers, and back: the place where the
+  // proxy puts the value is the member's (task 77565852).
   formSwitch: [
     {
       secret: PLAIN,
@@ -289,7 +290,8 @@ const REFUSAL: Record<string, string> = {
   addHost: "secret_host_add_refused",
   addApp: "secret_app_add_refused",
   changeExchange: "secret_exchange_change_refused",
-  queryMove: "secret_exchange_change_refused",
+  queryMove: "secret_form_change_refused",
+  formSwitch: "secret_form_change_refused",
 };
 
 // Saves the case's secret as the member and applies its patch as `who`.

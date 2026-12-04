@@ -1480,7 +1480,7 @@ Coses que pots fer per ell:
   "settings.secrets.error.appClash":
     "Una d'aquestes apps ja llegeix un secret amb aquest nom.",
   "settings.secrets.error.memberOnly":
-    "Només el membre pot afegir adreces o apps, o canviar l'intercanvi de testimoni. Pots treure adreces i apps.",
+    "Només el membre pot afegir adreces o apps, o canviar la capçalera o l'intercanvi de testimoni. Pots treure adreces i apps.",
   "settings.connections.bedrockHint":
     "Vols connectar Bedrock? Llegeix <link>aquí</link>.",
   "settings.mcpServers.loadFailed":

@@ -1,8 +1,8 @@
 // A secret with a token exchange (task 124eb47e) through the secrets
 // handlers and the real store: what saves, what persists, and what an agent
 // may not change on a saved secret. The raw app secret goes to the token
-// address, and the query form puts the token in a web address, so after a
-// save only a human moves either.
+// address, and the form is where the proxy puts the token, so after a save
+// only a caller with Show changes either.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -224,32 +224,82 @@ describe("an agent on a saved secret", () => {
     expect((await listed(t, "PLAIN_APP"))?.exchange).toBeUndefined();
   });
 
-  it("may not move the token into or out of the web address, or rename its parameter", async () => {
+  // Each place, the web address or a header, is one the member vouched
+  // that the host does not show (task 77565852). The query moves are in
+  // formal/secret-proxy/conformance.test.ts too; the rename and the move
+  // bundled with an allowed narrow are here.
+  it("may not move the token to another place, or rename its parameter, also with a host drop in the same patch", async () => {
+    const formRefused = { status: 403, code: "secret_form_change_refused" };
     const t = setup();
     await t.human("secrets.create", BODY);
     await t.human("secrets.create", QUERY_BODY);
+    await t.human("secrets.create", {
+      ...BODY,
+      name: "HEADER_APP",
+      form: { kind: "header", header: "x-acs-token" },
+    });
     const cases: [string, Record<string, unknown>][] = [
       ["FEISHU_APP", { form: { kind: "query", param: "access_token" } }],
       ["WECOM_APP", { form: { kind: "query", param: "text" } }],
       ["WECOM_APP", { form: { kind: "authorization" } }],
       ["WECOM_APP", { form: { kind: "header", header: "x-token" } }],
+      [
+        "FEISHU_APP",
+        {
+          hosts: ["open.example.com"],
+          form: { kind: "header", header: "x-acs-token" },
+        },
+      ],
+      [
+        "HEADER_APP",
+        {
+          hosts: ["open.example.com"],
+          form: { kind: "header", header: "user-agent" },
+        },
+      ],
     ];
     for (const [name, patch] of cases)
       expect([
         name,
         patch,
         errorOf(await t.agent("secrets.update", patch, name)),
-      ]).toEqual([name, patch, refused]);
+      ]).toEqual([name, patch, formRefused]);
     expect((await listed(t, "WECOM_APP"))?.form).toEqual(QUERY_BODY.form);
-    expect((await listed(t, "FEISHU_APP"))?.form).toEqual(BODY.form);
+    for (const [name, form] of [
+      ["FEISHU_APP", BODY.form],
+      ["HEADER_APP", { kind: "header", header: "x-acs-token" }],
+    ] as const) {
+      const row = await listed(t, name);
+      expect([name, row?.form, row?.hosts]).toEqual([
+        name,
+        form,
+        [...BODY.hosts].sort(),
+      ]);
+    }
   });
 
-  it("may still send the same exchange, move the token between headers, drop another host, edit the note and rotate", async () => {
+  // An edit panel sends the form it shows with every save: the same place
+  // is no move, also with the header name in another case.
+  it("may still send the same exchange and the same form, drop another host, edit the note and rotate", async () => {
     const t = setup();
     await t.human("secrets.create", BODY);
+    await t.human("secrets.create", {
+      ...BODY,
+      name: "HEADER_APP",
+      form: { kind: "header", header: "x-acs-token" },
+    });
+    expect(
+      (
+        await t.agent(
+          "secrets.update",
+          { form: { kind: "header", header: "X-Acs-Token" }, note: "Same." },
+          "HEADER_APP",
+        )
+      ).kind,
+    ).toBe("json");
+    expect((await listed(t, "HEADER_APP"))?.note).toBe("Same.");
     for (const patch of [
       { exchange: EXCHANGE, note: "Same exchange." },
-      { form: { kind: "header", header: "x-acs-token" } },
       { form: { kind: "authorization" } },
       { hosts: ["open.example.com"] },
     ])

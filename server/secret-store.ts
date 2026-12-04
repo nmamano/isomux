@@ -105,12 +105,13 @@ export type SecretChange =
   | { ok: false; kind: "exists" }
   | { ok: false; kind: "not_found" };
 // An update that would add a host or an app the caller may not add, or
-// change a token exchange (or the query form) that the caller may not change.
+// change a token exchange or a form that the caller may not change.
 export type SecretUpdateChange =
   | SecretChange
   | { ok: false; kind: "host_added" }
   | { ok: false; kind: "app_added" }
-  | { ok: false; kind: "exchange_changed" };
+  | { ok: false; kind: "exchange_changed" }
+  | { ok: false; kind: "form_changed" };
 
 export interface SecretStoreOptions {
   // Whether a grant names a live app (same name and creation time). The wire
@@ -540,12 +541,18 @@ export function createSecretStore(
         addHosts: boolean;
         addApps: boolean;
         // false (as addHosts, task 124eb47e): no add, change or removal
-        // of `exchange`, and no switch to or from the query form.
-        changeExchange?: boolean;
+        // of `exchange`.
+        changeExchange: boolean;
+        // false (as addHosts, task 77565852): the form stays as it is. The
+        // member vouched that the listed hosts do not send the value back
+        // from the place they chose (section 2.5 of the design); a host
+        // can log or show another header, or the web address.
+        changeForm: boolean;
       } = {
         addHosts: true,
         addApps: true,
         changeExchange: true,
+        changeForm: true,
       },
     ): SecretUpdateChange {
       let hosts: string[] | undefined;
@@ -639,18 +646,11 @@ export function createSecretStore(
           kind: "invalid",
           error: { field: "form", reason: "invalid" },
         };
-      // An agent keeps the exchange as it is, and keeps the token where it
-      // is when either place is the web address: a query parameter can be
-      // one a service shows or stores.
-      if (options.changeExchange === false) {
-        if (!sameExchange(exchange, secret.exchange))
-          return { ok: false, kind: "exchange_changed" };
-        if (
-          (nextForm.kind === "query" || secret.form.kind === "query") &&
-          !sameForm(nextForm, secret.form)
-        )
-          return { ok: false, kind: "exchange_changed" };
-      }
+      // A caller without Show keeps the exchange and the form as they are.
+      if (!options.changeExchange && !sameExchange(exchange, secret.exchange))
+        return { ok: false, kind: "exchange_changed" };
+      if (!options.changeForm && !sameForm(nextForm, secret.form))
+        return { ok: false, kind: "form_changed" };
       if (apps && clashes(scope, name, apps))
         return {
           ok: false,

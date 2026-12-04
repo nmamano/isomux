@@ -140,7 +140,7 @@ models=(MCSingle MCOwner MCOwnerLeak MCOwnerWidens MCFormSwitch MCFormFixed MCBa
   MCAgentChangesExchange MCAgentQueryMove MCAgentAddsHosts MCAgentAddsApps MCNoHostCheck
   MCNoDirChecks MCDialByHost MCKeyNoValue MCInjectTrace MCInjectTraceShort
   MCScrub MCNoScrub MCHex MCShortRaw MCSplit MCNoTieWait)
-witnesses=(W_ValueReachesApi W_TokenReachesApi W_SentUnlisted W_FormSwitched W_SplitConn
+witnesses=(W_ValueReachesApi W_TokenReachesApi W_SentUnlisted W_SplitConn
   W_AppGranted W_EvilTerminated)
 
 if [ $# -gt 0 ]; then

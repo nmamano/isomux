@@ -33,7 +33,7 @@ You never read a value. Variable values and a secret's Show stay with members. A
 
 You cannot add a host to a saved secret: 403 `secret_host_add_refused`. You can remove hosts, and you set them when you save a new secret.
 
-On a saved secret you cannot add, change or remove `exchange`, or move its form to or from `query`: 403 `secret_exchange_change_refused`. The host of the token address stays while `exchange` is set (400 `invalid_secret`, field `exchange`).
+On a saved secret you cannot add, change or remove `exchange` (403 `secret_exchange_change_refused`), or change its `form` (403 `secret_form_change_refused`). The host of the token address stays while `exchange` is set (400 `invalid_secret`, field `exchange`).
 
 A secret with a host cannot use a model sign-in key name such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`: the engine signs in with it and fails. The save or edit gets 400 `invalid_secret` with reason `model_key`; set it as a variable.
 

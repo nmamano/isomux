@@ -36,6 +36,7 @@ import {
 import { hasCredentialShape } from "../../log-redaction.ts";
 import {
   SECRET_EXCHANGE_CHANGE_REFUSED,
+  SECRET_FORM_CHANGE_REFUSED,
   secretFieldErrorMessage,
 } from "../../../shared/secret-hosts.ts";
 import type {
@@ -203,8 +204,16 @@ function answer(
         403,
         SECRET_EXCHANGE_CHANGE_REFUSED,
         refused === "owner"
-          ? "only the member can change their saved secret's token exchange, or move its token to or from the web address"
-          : "only a member can change a saved secret's token exchange, or move its token to or from the web address",
+          ? "only the member can change their saved secret's token exchange"
+          : "only a member can change a saved secret's token exchange",
+      );
+    case "form_changed":
+      return fail(
+        403,
+        SECRET_FORM_CHANGE_REFUSED,
+        refused === "owner"
+          ? "only the member can change their saved secret's form"
+          : "only a member can change a saved secret's form",
       );
   }
 }
@@ -349,6 +358,7 @@ function scopedHandlers(
               addHosts: mayWiden(ctx, scope),
               addApps: mayWiden(ctx, scope),
               changeExchange: mayWiden(ctx, scope),
+              changeForm: mayWiden(ctx, scope),
             },
           ),
           "ok",

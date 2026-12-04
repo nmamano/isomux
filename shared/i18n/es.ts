@@ -1485,7 +1485,7 @@ Cosas que puedes hacer por él:
   "settings.secrets.error.appClash":
     "Una de estas apps ya lee un secreto con este nombre.",
   "settings.secrets.error.memberOnly":
-    "Solo el miembro puede añadir direcciones o apps, o cambiar el intercambio de token. Puedes quitar direcciones y apps.",
+    "Solo el miembro puede añadir direcciones o apps, o cambiar la cabecera o el intercambio de token. Puedes quitar direcciones y apps.",
   "settings.connections.bedrockHint":
     "¿Quieres conectar Bedrock? Lee <link>aquí</link>.",
   "settings.mcpServers.loadFailed": "No se pudieron cargar los servidores MCP.",

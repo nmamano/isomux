@@ -27,10 +27,12 @@ SCRUB_ENCODINGS == {"raw", "url", "base64"}
 TERMINATE_PORT == 443
 \* exchange.ts CACHE_KEY_FIELDS: what a cached token is bound to.
 CACHE_KEY_FIELDS == <<"scope", "name", "value", "exchange">>
-\* secret-store.ts update with the agent options (addHosts, addApps and
-\* changeExchange false): the patches it refuses and the ones it allows.
-AGENT_REFUSED_PATCHES == {"addHost", "addApp", "changeExchange", "queryMove"}
-AGENT_ALLOWED_PATCHES == {"narrowHosts", "formSwitch"}
+\* secret-store.ts update with the agent options (addHosts, addApps,
+\* changeExchange and changeForm false): the patches it refuses and the ones
+\* it allows.
+AGENT_REFUSED_PATCHES == {"addHost", "addApp", "changeExchange", "queryMove",
+                          "formSwitch"}
+AGENT_ALLOWED_PATCHES == {"narrowHosts"}
 \* END CONFORMANCE
 
 CONSTANTS
@@ -143,8 +145,7 @@ proxy == <<snap, snapTied, cache, conns>>
 flags == <<leaked, badSend, foreign, seen>>
 
 \* What the witnesses ask for (seen).
-Events == {"valueAtApi", "tokenAtApi", "sentUnlisted", "formSwitched",
-           "split"}
+Events == {"valueAtApi", "tokenAtApi", "sentUnlisted", "split"}
 
 Secret == [on : BOOLEAN, val : [kind : {"val"}, slot : SlotNames \cup {"atk"},
            gen : 0..2, xch : {None}], hosts : SUBSET Hosts, form : Forms,
@@ -247,17 +248,14 @@ Member ==
 ---------------------------------------------------------------------------
 (* Edits of a saved secret by a caller without show rights on it: an      *)
 (* agent, or the owner m1 on m2's secrets (secret-store.ts update with    *)
-(* addHosts, addApps and changeExchange false; secrets.ts mayWiden). P is *)
-(* the patch kinds the store allows that caller. Such an edit binds and   *)
-(* vouches for nothing.                                                   *)
+(* addHosts, addApps, changeExchange and changeForm false; secrets.ts     *)
+(* mayWiden). P is the patch kinds the store allows that caller. Such an  *)
+(* edit binds and vouches for nothing.                                    *)
 
 Edit(s, new) ==
     /\ Valid(new) /\ new # store[s]
     /\ Change(s, new)
-    /\ seen' = IF new.on /\ store[s].on /\ new.form # store[s].form
-                  /\ FromMember(new.val)
-               THEN seen \cup {"formSwitched"} ELSE seen
-    /\ UNCHANGED <<tied, rights, proxy, leaked, badSend, foreign>>
+    /\ UNCHANGED <<tied, rights, proxy, leaked, badSend, foreign, seen>>
 
 HostEdits(P, s) ==
     IF store[s].on /\ "narrowHosts" \in P
@@ -519,7 +517,6 @@ NoForeignUse == ~foreign
 W_ValueReachesApi == "valueAtApi" \notin seen
 W_TokenReachesApi == "tokenAtApi" \notin seen
 W_SentUnlisted == "sentUnlisted" \notin seen
-W_FormSwitched == "formSwitched" \notin seen
 W_SplitConn == "split" \notin seen
 W_AppGranted == \A s \in Slots : ~granted[s]
 W_EvilTerminated == \A c \in conns : c.host # "evil"

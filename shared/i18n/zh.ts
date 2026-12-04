@@ -1322,7 +1322,7 @@ export const zh: Catalog = {
   "settings.secrets.error.apps": "某个应用已不存在或属于其他成员。",
   "settings.secrets.error.appClash": "其中某个应用已读取同名密钥。",
   "settings.secrets.error.memberOnly":
-    "只有该成员可以添加地址或应用，或更改令牌交换。你可以移除地址和应用。",
+    "只有该成员可以添加地址或应用，或更改请求头或令牌交换。你可以移除地址和应用。",
   "settings.connections.bedrockHint":
     "想连接 Bedrock？请阅读<link>此处</link>。",
   "settings.mcpServers.loadFailed": "无法加载 MCP 服务器。",

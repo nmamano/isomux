@@ -391,9 +391,12 @@ export function checkSecretForm(
   return { ok: true, form: { kind: "header", header: name } };
 }
 
-// The error code of an agent's change to a saved secret's token exchange, or
-// to or from the query form (task 124eb47e).
+// The error code of an agent's change to a saved secret's token exchange
+// (task 124eb47e).
 export const SECRET_EXCHANGE_CHANGE_REFUSED = "secret_exchange_change_refused";
+// The error code of an agent's change to a saved secret's form (task
+// 77565852).
+export const SECRET_FORM_CHANGE_REFUSED = "secret_form_change_refused";
 
 // Presets for the token exchange. "OAuth client credentials" leaves the
 // address and hosts to the member.

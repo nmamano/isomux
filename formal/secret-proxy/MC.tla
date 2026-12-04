@@ -15,11 +15,13 @@ MCNoSlots == {}
 MCShort == {"sM"}
 \* The code: AGENT_ALLOWED_PATCHES.
 MCCodePatches == CodePatches
-MCFixedPatches == AGENT_ALLOWED_PATCHES \ {"formSwitch"}
 MCPatchesAddHost == AGENT_ALLOWED_PATCHES \cup {"addHost"}
 MCPatchesAddApp == AGENT_ALLOWED_PATCHES \cup {"addApp"}
-MCPatchesExchange == MCFixedPatches \cup {"changeExchange"}
-MCPatchesQueryMove == MCFixedPatches \cup {"queryMove"}
+MCPatchesExchange == AGENT_ALLOWED_PATCHES \cup {"changeExchange"}
+MCPatchesQueryMove == AGENT_ALLOWED_PATCHES \cup {"queryMove"}
+\* Before task 77565852: the store let an agent move a secret between the
+\* authorization form and any named header.
+MCPatchesFormSwitch == AGENT_ALLOWED_PATCHES \cup {"formSwitch"}
 \* Before task 5fb58a38: the store let the owner make every patch.
 MCEveryPatch == AGENT_ALLOWED_PATCHES \cup AGENT_REFUSED_PATCHES
 ===============================================================================

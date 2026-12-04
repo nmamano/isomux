@@ -355,15 +355,15 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     if (valueError) return { ok: false, kind: "invalid", error: valueError };
     const updated = deps.store.update(scope, name, fields);
     if (!updated.ok)
-      return updated.kind === "host_added" ||
-        updated.kind === "app_added" ||
-        updated.kind === "exchange_changed"
-        ? {
+      return updated.kind === "invalid" ||
+        updated.kind === "exists" ||
+        updated.kind === "not_found"
+        ? updated
+        : {
             ok: false,
             kind: "invalid",
             error: { field: "hosts", reason: "invalid" },
-          }
-        : updated;
+          };
     return deps.store.rotate(scope, name, value);
   }
 

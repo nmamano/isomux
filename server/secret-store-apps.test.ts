@@ -196,7 +196,12 @@ describe("one app cannot read two secrets with the same name", () => {
 });
 
 describe("a caller that may not add an app", () => {
-  const narrow = { addHosts: false, addApps: false };
+  const narrow = {
+    addHosts: false,
+    addApps: false,
+    changeExchange: false,
+    changeForm: false,
+  };
 
   it("is refused a grant whose name is held but whose app is another one", () => {
     // A stale grant for a deleted "bot", and a new app "bot": sending the

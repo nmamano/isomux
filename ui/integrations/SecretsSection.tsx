@@ -14,6 +14,7 @@ import type {
 import {
   isModelKeySecretName,
   SECRET_EXCHANGE_CHANGE_REFUSED,
+  SECRET_FORM_CHANGE_REFUSED,
   SECRET_PRESETS,
   type ExchangeSpec,
   type SecretForm,
@@ -139,11 +140,12 @@ function rowsOf(result: unknown): SecretRow[] | null {
 }
 
 // The refusals of an edit that adds a host or an app, or changes the token
-// exchange, by a caller without Show on the secret.
+// exchange or the form, by a caller without Show on the secret.
 const WIDENING_REFUSALS = new Set([
   "secret_host_add_refused",
   "secret_app_add_refused",
   SECRET_EXCHANGE_CHANGE_REFUSED,
+  SECRET_FORM_CHANGE_REFUSED,
 ]);
 
 export function useSecretErrorText() {
