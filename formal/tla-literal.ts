@@ -3,13 +3,16 @@
 // formal/*/conformance.test.ts reads its block with this parser and compares
 // every value with the code.
 
-// A parsed TLA+ literal: a string, a natural number, a set {..} or a
-// sequence <<..>>.
+// A TLA+ literal: a string, a natural number, a set {..} or a sequence
+// <<..>>. The parser reads only these; printTla also writes a boolean and a
+// record [k |-> v, ..].
 export type TlaValue =
   | { kind: "string"; value: string }
   | { kind: "number"; value: number }
   | { kind: "set"; items: TlaValue[] }
-  | { kind: "seq"; items: TlaValue[] };
+  | { kind: "seq"; items: TlaValue[] }
+  | { kind: "bool"; value: boolean }
+  | { kind: "record"; fields: Record<string, TlaValue> };
 
 export const BEGIN = "\\* BEGIN CONFORMANCE";
 export const END = "\\* END CONFORMANCE";
@@ -121,4 +124,29 @@ export function stringMap(v: TlaValue, name: string): Record<string, string> {
     out[k] = val;
   }
   return out;
+}
+
+// The TLA+ text of a value (formal/authority/trace.ts writes its lines with
+// it).
+export function printTla(v: TlaValue): string {
+  switch (v.kind) {
+    case "string":
+      if (/["\\\n]/.test(v.value))
+        throw new Error(`printTla: ${JSON.stringify(v.value)} needs an escape`);
+      return `"${v.value}"`;
+    case "number":
+      return String(v.value);
+    case "bool":
+      return v.value ? "TRUE" : "FALSE";
+    case "set":
+      return `{${v.items.map(printTla).join(", ")}}`;
+    case "seq":
+      return `<<${v.items.map(printTla).join(", ")}>>`;
+    case "record": {
+      const fields = Object.entries(v.fields);
+      // TLA+ has no empty record: a function with an empty domain.
+      if (fields.length === 0) return "[x \\in {} |-> TRUE]";
+      return `[${fields.map(([k, f]) => `${k} |-> ${printTla(f)}`).join(", ")}]`;
+    }
+  }
 }

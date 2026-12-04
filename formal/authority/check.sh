@@ -4,12 +4,14 @@
 #   formal/authority/check.sh            every model and every witness
 #   formal/authority/check.sh MCPack     one model (a .cfg name in this folder)
 #   formal/authority/check.sh MCFull     every step family at once (about an hour)
+#   formal/authority/check.sh Trace      the model's guards against the server's
+#                                        checks (trace.ts, Trace.tla; about a minute)
 #
 # A model passes when TLC finds no violation. A witness passes when TLC finds
 # a step that matches it and no other check fails: a witness that holds means
 # part of the model is unreachable, so the run fails.
 #
-# Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
+# Needs java 11 or newer, and bun for Trace. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 4g),
 # TLC_CACHE (default ~/.cache/isomux-tla). The log of each failed run stays in
 # $TLC_CACHE/logs.
@@ -41,12 +43,13 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 cp "$here"/*.tla "$work"/
 
-# tlc <cfg file> <log file>: runs TLC, echoes its exit code.
+# tlc <cfg file> <log file> [module]: runs TLC (on MC.tla by default),
+# echoes its exit code.
 tlc() {
   local code=0
   (cd "$work" && java -Xmx"$heap" -XX:+UseParallelGC -Djava.io.tmpdir="$work" \
     -cp "$jar" tlc2.TLC -workers "$workers" -metadir "$work/states-$RANDOM" \
-    -deadlock -config "$1" MC.tla) >"$2" 2>&1 || code=$?
+    -deadlock -config "$1" "${3:-MC.tla}") >"$2" 2>&1 || code=$?
   echo "$code"
 }
 
@@ -64,17 +67,32 @@ summary() {
 
 failed=0
 
-# A model: no violation (TLC exit 0).
+# A model: no violation (TLC exit 0). Trace first writes the lines it checks.
 check_model() {
-  local name=$1 log="$work/$1.log" code
-  code=$(tlc "$here/$name.cfg" "$log")
+  local name=$1 log="$work/$1.log" module=MC.tla code
+  if [ "$name" = Trace ]; then
+    command -v bun >/dev/null || { echo "check.sh: Trace needs bun" >&2; exit 2; }
+    bun "$here/trace.ts" "$work/TraceLines.tla"
+    module=Trace.tla
+  fi
+  code=$(tlc "$here/$name.cfg" "$log" "$module")
   if [ "$code" = 0 ] && grep -q "No error has been found" "$log"; then
     echo "ok    $name: $(summary "$log")"
   else
     cp "$log" "$logs/$name.log"
     echo "FAIL  $name (TLC exit $code); trace in $logs/$name.log"
+    if [ "$name" = Trace ]; then
+      # The failing line names its office by index: keep the module.
+      cp "$work/TraceLines.tla" "$logs/TraceLines.tla"
+      echo "      the line's state |-> k is States[k] in $logs/TraceLines.tla"
+    fi
     grep -m1 "^Error:" "$log" || true
-    bad_step "$log"
+    if [ "$name" = Trace ]; then
+      # The line whose guard did not give the server's answer.
+      awk '/^\/\\ line = /{on=1} on && /^\/\\ / && !/^\/\\ line = /{exit} on' "$log"
+    else
+      bad_step "$log"
+    fi
     failed=1
   fi
 }
@@ -94,10 +112,10 @@ check_witness() {
   fi
 }
 
-models=(MCPack MCTaintPrompt MCTaintInjectable MCMembers MCIsolated)
+models=(Trace MCPack MCTaintPrompt MCTaintInjectable MCMembers MCIsolated)
 prompt_witnesses=(W_OwnerMakesPrivileged W_TokenSpawns W_NewMemberActs W_HookDrivesShell
   W_ScheduleDrivesShell W_SysTextDrivesSpawn W_InstructionsOutliveRaise
-  W_MessageOutlivesRaise W_RelayAfterRaise)
+  W_MessageOutlivesRaise W_RelayAfterRaise W_AgentMessagesAnyRoom)
 injectable_witnesses=(W_InjectionReachesShell W_PackedTextDrivesShell W_LaunderedTaint)
 
 if [ $# -gt 0 ]; then

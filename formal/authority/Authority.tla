@@ -234,7 +234,7 @@ VARIABLES
     member,  \* [Members -> [on, signedIn, role, rooms, pack, hadShell, os]]
     agent,   \* [Agents -> [st, mgr, stop, room, spawner, ctx]]
     token,   \* [Tokens -> [on, owner, lim]]
-    app,     \* [Apps -> [on, owner, ownerAgent, origin]]
+    app,     \* [Apps -> [on, owner, ownerAgent, target, item]]
     sched,   \* [Scheds -> [on, owner, maker, makerStop, target, origin, enabled]]
     hook,    \* [Hooks -> [on, owner, maker, target, origin, enabled]]
     shared,  \* text every agent in scope reads: [scope, item]
@@ -524,17 +524,27 @@ MaySpawn(i, room, stop) ==
     /\ ~AboveCeiling(Root(i), stop)
     /\ IF PackSenderOn(i) THEN Fits(PackSender(i), stop, room, Root(i)) ELSE TRUE
 
+\* A revive moves the agent down to its manager's ceiling
+\* (killedAgentGrant).
+RevivedStop(a) ==
+    IF AboveCeiling(agent[a].mgr, agent[a].stop)
+    THEN PackCeiling(member[agent[a].mgr].pack) ELSE agent[a].stop
+
 \* agents.revive: cap("agent:manage", bodyRoom("roomId")) and the last room.
+\* member-reach.ts "result": an isolated member revives only an agent they
+\* manage. The fit is of the stop the agent comes back at.
 MayRevive(i, a, room) ==
     /\ HasCap(i, "agent:manage")
     /\ AreaOK(i, "agentManagement", "write")
     /\ {room, agent[a].room} \subseteq ReachRooms(i)
-    /\ ReachOK(i, a)
-    /\ IF PackSenderOn(i) THEN Fits(PackSender(i), agent[a].stop, room, agent[a].mgr) ELSE TRUE
+    /\ Isolated(Root(i)) => agent[a].mgr = Root(i)
+    /\ IF PackSenderOn(i) THEN Fits(PackSender(i), RevivedStop(a), room, agent[a].mgr) ELSE TRUE
 
-\* agents.kill: agent:manage in reach, or agent:spawn on an agent it spawned.
+\* agents.kill: and(agentParam("id"), agentKill): the agent's room in reach,
+\* then agent:manage, or agent:spawn on an agent it spawned.
 MayKill(i, a) ==
-    /\ \/ HasCap(i, "agent:manage") /\ agent[a].room \in ReachRooms(i)
+    /\ agent[a].room \in ReachRooms(i)
+    /\ \/ HasCap(i, "agent:manage")
        \/ HasCap(i, "agent:spawn") /\ i.kind = "agent" /\ agent[a].spawner = i.id
     /\ AreaOK(i, "agentManagement", "write")
     /\ FitsAgent(i, a)
@@ -566,19 +576,33 @@ MsgCap(i) == CASE i.kind = "user"  -> "agent:converse"
 
 \* agents.sendMessage: the room of the agent, the fit or a reply, and the
 \* replies-only rule of executor.ts. `heard`: b wrote to the actor first.
+\* An agent messages any agent (messageSend: senderMustEqualTokenAgent). An
+\* app messages its target, or any agent while it has its owner agent's
+\* reach (apps.sendMessage). apps.sendMessage declares no token area, so
+\* the executor refuses it to an app with limits (its member's pack).
 MayMessage(i, b, heard) ==
     /\ HasCap(i, MsgCap(i))
-    /\ AreaOK(i, "agents", "write")
-    /\ agent[b].room \in ReachRooms(i)
-    /\ IF i.kind = "app" THEN b = app[i.id].ownerAgent ELSE TRUE
+    /\ IF i.kind = "app" THEN Limits(i).full ELSE AreaOK(i, "agents", "write")
+    /\ CASE i.kind = "agent" -> TRUE
+         [] i.kind = "app"   -> b = app[i.id].target \/ AppReach(i.id)
+         [] OTHER            -> agent[b].room \in ReachRooms(i)
     /\ IF i.kind = "token" THEN (token[i.id].lim.replies => heard) ELSE TRUE
     /\ FitsAgent(i, b) \/ heard
+
+\* The whole server check of a message: not to itself (self_send), and
+\* MayMessage with heard read from wrote. Trace.tla calls it too.
+MessageGuard(i, b) ==
+    /\ ~(i.kind = "agent" /\ i.id = b)
+    /\ MayMessage(i, b, HeardFrom(i, b))
 
 \* asks.reply: cap(["agent:converse", "api:send-message"], memberScope).
 MayAnswer(i, b) ==
     /\ HasCap(i, "agent:converse") \/ HasCap(i, "api:send-message")
     /\ AreaOK(i, "asks", "write")
     /\ <<b, User(Root(i))>> \in wrote
+
+\* An answer comes from a member's session or token.
+AnswerGuard(i, b) == i.kind \in {"user", "token"} /\ MayAnswer(i, b)
 
 \* agents.setInstructions: cap("agent:manage", agentParam("id")), ID fit.
 MayInstrAgent(i, b) ==
@@ -608,11 +632,13 @@ MayInstrRoom(i, r) ==
     /\ ~Isolated(Root(i))
 
 \* Connection notes: integration:manage on the member's own, or the office's
-\* while an owner.
+\* and any member's while an owner (integrationSelfOrOwner).
 MayNotes(i, sc) ==
     /\ HasCap(i, "integration:manage")
     /\ AreaOK(i, "environment", "write")
-    /\ sc = <<"member", Root(i)>> \/ (sc = AllScope /\ OwnerReach(i))
+    /\ \/ sc = <<"member", Root(i)>>
+       \/ /\ sc \in {AllScope} \cup {<<"member", m>> : m \in Members}
+          /\ OwnerReach(i)
 
 \* A replies-only token writes no memory (route.cedar replies-only-memory).
 MayMemory(i, sc) ==
@@ -669,12 +695,18 @@ MayApp(i) ==
 MayShell(i) == HasShell(i)
 
 \* users.create: an owner by session (user:admin), or an owner's proxy
-\* (user:create) for a member only.
+\* (user:create) for a member only (ownerProxyMemberCreate), with or without
+\* a pack.
 MayCreateMember(i, role, pack) ==
     /\ AreaOK(i, "office", "write")
     /\ \/ i.kind = "user" /\ HasCap(i, "user:admin") /\ Owner(i.id)
        \/ /\ i.kind # "user" /\ HasCap(i, "user:create") /\ OwnerReach(i)
-          /\ role = "member" /\ pack = None
+          /\ role = "member"
+
+\* users.create refuses a pack on an owner (owner_has_no_pack).
+CreateMemberGuard(i, role, pack) ==
+    /\ MayCreateMember(i, role, pack)
+    /\ role = "member" \/ pack = None
 
 \* Owner-only browser routes: invites.mint (invite:manage), and the member
 \* record routes for role, rooms and pack (user:admin with userScope).
@@ -726,11 +758,21 @@ RaisePattern(r) ==
 PackedTextOutlivesRaise(r) ==
     "packedTextOutlivesRaise" \in KnownFindings /\ RaisePattern(r)
 
+\* An agent messages any agent (messageSend), and an app with its owner
+\* agent's reach any agent (apps.sendMessage), also one in a room its
+\* manager does not reach, which the manager's own session may not message.
+\* Found by the trace check (Trace.tla), task 9d6ea9e9. The message carries
+\* the agent's or the app's mark, not the member's.
+AgentMessagesAnyRoom(r) ==
+    "agentMessagesAnyRoom" \in KnownFindings /\ r.op = "message" /\ r.detail = "outsideRooms"
+
 \* r.kf: the chain went through a step of that finding before.
 Known(r) == PackedTextOutlivesRaise(r) \/ r.kf
 
-\* P1a: every step is within what its root member's own session may do.
-IdentityWithinRoot(r) == r.okRoot
+\* P1a: every step is within what its root member's own session may do,
+\* except the known finding agentMessagesAnyRoom (the one property besides
+\* DriverWithinCaps that skips it).
+IdentityWithinRoot(r) == r.okRoot \/ AgentMessagesAnyRoom(r)
 
 \* P1b: every step driven by a member's text is within what that member may do.
 DriverWithinCaps(r) ==
@@ -742,6 +784,7 @@ DriverWithinCaps(r) ==
     \/ r.driverSharedShell
     \/ r.via
     \/ Known(r)
+    \/ AgentMessagesAnyRoom(r)
 
 \* P2: untrusted text never drives more than writing text, unless the chain
 \* went through a prompt injection.
@@ -802,6 +845,7 @@ Holds(n, r) ==
       [] n = "W_PackedTextDrivesShell" -> ~(r.driverPacked /\ r.via /\ r.op = "shell")
       [] n = "W_InstructionsOutliveRaise" -> ~(RaisePattern(r) /\ r.src = "sys")
       [] n = "W_MessageOutlivesRaise" -> ~(RaisePattern(r) /\ r.mark = "member")
+      [] n = "W_AgentMessagesAnyRoom" -> ~(r.op = "message" /\ r.detail = "outsideRooms")
       [] n = "W_RelayAfterRaise"      -> ~((r.mark = "sameMgr" \/ (r.mark = "sys" /\ r.src # "sys")) /\ r.driverPacked
                                            /\ r.actorStop # None /\ ~StopIncludes(r.driverCeiling, r.actorStop))
 
@@ -865,8 +909,7 @@ Spawn(i, it) ==
 Revive(i, it) ==
     \E a \in {x \in Agents : agent[x].st = "killed"}, room \in Rooms :
         LET m == agent[a].mgr
-            stop == IF AboveCeiling(m, agent[a].stop)
-                    THEN PackCeiling(member[m].pack) ELSE agent[a].stop
+            stop == RevivedStop(a)
         IN /\ MayRevive(i, a, room)
            /\ agent' = [agent EXCEPT ![a].st = "live", ![a].room = room, ![a].stop = stop]
            /\ member' = MarkHadShell(m, stop)
@@ -926,14 +969,15 @@ Message(i, it) ==
     \E b \in {x \in Agents : agent[x].st = "live"} :
         LET heard == HeardFrom(i, b)
             new == DirectTo(i, b, WriteItem(i, it, MessageMark(i, b)))
-        IN /\ ~(i.kind = "agent" /\ i.id = b)
-           /\ MayMessage(i, b, heard)
+        IN /\ MessageGuard(i, b)
            /\ Fit(agent[b].ctx \cup {new})
            /\ agent' = AddCtx(b, new)
            /\ wrote' = IF i.kind = "agent" THEN wrote \cup {<<i.id, Id("agent", b)>>} ELSE wrote
            \* A reply after the target wrote first is within every root's reach.
-           /\ Record(i, it, "message", MayMessage(User(Root(i)), b, heard),
-                     DriverOK(it, MayMessage(User(it.origin), b, heard)))
+           /\ RecordR(i, it, "message", MayMessage(User(Root(i)), b, heard),
+                      DriverOK(it, MayMessage(User(it.origin), b, heard)),
+                      IF i.kind \in {"agent", "app"} /\ agent[b].room \notin ReachRooms(i)
+                      THEN "outsideRooms" ELSE None)
            /\ UNCHANGED <<member, token, app, sched, hook, shared>>
 
 \* An agent writes to its manager's API token inbox (apiTokenInbox.send), or
@@ -956,8 +1000,7 @@ Answer(i, it) ==
         LET new == DirectTo(i, b, WriteItem(i, it,
                       IF ~FitsAgent(i, b) \/ (i.kind = "token" /\ token[i.id].lim.replies)
                       THEN "memberData" ELSE "member"))
-        IN /\ i.kind \in {"user", "token"}
-           /\ MayAnswer(i, b)
+        IN /\ AnswerGuard(i, b)
            /\ Fit(agent[b].ctx \cup {new})
            /\ agent' = AddCtx(b, new)
            /\ Record(i, it, "message", TRUE, TRUE)
@@ -992,7 +1035,7 @@ WritePrompt(i, it) ==
          /\ Share(i, it, "instrRoom", RoomScope(r), "sys")
          /\ Record(i, it, "instrRoom", MayInstrRoom(User(Root(i)), r),
                    DriverOK(it, MayInstrRoom(User(it.origin), r)))
-    \/ \E sc \in {AllScope, <<"member", Root(i)>>} :
+    \/ \E sc \in {AllScope} \cup {<<"member", m>> : m \in {x \in Members : member[x].on}} :
          /\ MayNotes(i, sc)
          /\ Share(i, it, "notes", sc, "sys")
          /\ Record(i, it, "notes", MayNotes(User(Root(i)), sc),
@@ -1049,6 +1092,8 @@ RegisterApp(i, it) ==
         /\ app' = [app EXCEPT ![p] =
               [on |-> TRUE, owner |-> Root(i),
                ownerAgent |-> IF i.kind = "agent" THEN i.id ELSE None,
+               \* messageTargetAgentId ?? createdByAgentId: the agent that made it.
+               target |-> IF i.kind = "agent" THEN i.id ELSE None,
                item |-> WriteItem(i, it, "app")]]
         /\ Record(i, it, "app", MayApp(User(Root(i))), DriverOK(it, MayApp(User(it.origin))))
         /\ UNCHANGED <<member, agent, token, sched, hook, shared, wrote>>
@@ -1063,8 +1108,7 @@ Shell(i, it) ==
 CreateMember(i, it) ==
     \E n \in {x \in Members : ~member[x].on}, role \in {"owner", "member"},
        rooms \in SUBSET Rooms, pack \in PackNames \cup {None} :
-        /\ MayCreateMember(i, role, pack)
-        /\ role = "member" \/ pack = None   \* an owner is made with no pack
+        /\ CreateMemberGuard(i, role, pack)
         /\ member' = [member EXCEPT ![n] =
               [on |-> TRUE, signedIn |-> FALSE, role |-> role, rooms |-> rooms,
                pack |-> pack, hadShell |-> FALSE, os |-> "office"]]
@@ -1241,7 +1285,7 @@ Init ==
                                   room |-> None, spawner |-> None, ctx |-> {}]]
     /\ token = [t \in Tokens |-> [on |-> FALSE, owner |-> None, lim |-> FullLimits]]
     /\ app = [p \in Apps |-> [on |-> FALSE, owner |-> None, ownerAgent |-> None,
-                              item |-> Item("app", None)]]
+                              target |-> None, item |-> Item("app", None)]]
     /\ sched = [s \in Scheds |-> [on |-> FALSE, owner |-> None, maker |-> None,
                                   target |-> None, item |-> Item("schedule", None),
                                   enabled |-> FALSE]]

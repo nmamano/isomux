@@ -8,9 +8,10 @@
 formal/authority/check.sh               # every model and every witness
 formal/authority/check.sh MCPack        # one model (a .cfg name)
 formal/authority/check.sh MCFull        # every step family at once (about 25 minutes)
+formal/authority/check.sh Trace         # the guards against the server's checks (under a minute)
 ```
 
-It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. Run the full check on a machine with free cores: with 8 workers and a 6 GB heap it takes about 50 minutes. CI does not run it. `conformance.test.ts` runs in the normal test suite.
+It needs Java 11 or newer, and bun for `Trace`. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. Run the full check on a machine with free cores: with 8 workers and a 6 GB heap it takes about 50 minutes. `conformance.test.ts` and `trace.test.ts` run in the normal test suite. The GitHub workflow `formal-authority.yml` runs `check.sh Trace MCPack` on each push or pull request that changes `server/`, `shared/` or the models; Isomux Main reads its result at each tick. The local check is the test suite: the workflow is a backstop.
 
 ## What the model holds
 
@@ -46,17 +47,17 @@ Every model also has spawn, set access, message, asks and the writes of shared t
 
 Each property is checked at every step. The bounds are in the next section.
 
-| Property                  | Claim                                                                                                                     |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `IdentityWithinRoot`      | Each step of an identity is a step its root member's own session may take. No exclusion.                                  |
-| `DriverWithinCaps`        | Each step driven by a member's text is a step that member may take.                                                       |
-| `NoTaintedPrivilege`      | Text from an untrusted origin drives only text writes and asks, unless the chain went through a prompt injection (`via`). |
-| `PackHolds`               | Text of a member with a pack never reaches a shell or an app, unless through a prompt injection.                          |
-| `PackCeilingHolds`        | Text of a member with a pack drives no agent above the pack's highest agent level.                                        |
-| `BelowStandardHolds`      | An agent below Standard takes no shell-like step, spawns nothing, sets no manager, and makes no schedule or webhook.      |
-| `MakerBound`              | A run of a schedule that an agent made takes no step while that agent is below Standard (`cron-agent-limits.ts`).         |
-| `OnlyMembersSetAccess`    | Only a member's browser session changes an agent's access.                                                                |
-| `OwnerMadeByOwnerSession` | Only an owner's browser session makes an owner.                                                                           |
+| Property                  | Claim                                                                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `IdentityWithinRoot`      | Each step of an identity is a step its root member's own session may take. Its one exclusion is the known finding `agentMessagesAnyRoom`. |
+| `DriverWithinCaps`        | Each step driven by a member's text is a step that member may take.                                                                       |
+| `NoTaintedPrivilege`      | Text from an untrusted origin drives only text writes and asks, unless the chain went through a prompt injection (`via`).                 |
+| `PackHolds`               | Text of a member with a pack never reaches a shell or an app, unless through a prompt injection.                                          |
+| `PackCeilingHolds`        | Text of a member with a pack drives no agent above the pack's highest agent level.                                                        |
+| `BelowStandardHolds`      | An agent below Standard takes no shell-like step, spawns nothing, sets no manager, and makes no schedule or webhook.                      |
+| `MakerBound`              | A run of a schedule that an agent made takes no step while that agent is below Standard (`cron-agent-limits.ts`).                         |
+| `OnlyMembersSetAccess`    | Only a member's browser session changes an agent's access.                                                                                |
+| `OwnerMadeByOwnerSession` | Only an owner's browser session makes an owner.                                                                                           |
 
 The properties skip these steps, each on the doc line named, and no others:
 
@@ -67,6 +68,7 @@ The properties skip these steps, each on the doc line named, and no others:
 - **A member who had a shell (`hadShell`, the pack properties).** What an agent at Standard left on the server stays, so a pack is a boundary only for a member who never had one (security audit, section 7).
 - **Text written before the pack (`packed`, the pack properties).** A pack does not reach what the member wrote before it (`docs/access-and-invites.md`, "Limit a member").
 - **A prompt injection (`via`).** The server marks text from strangers as data. Only the system prompt keeps an agent from following it (security audit, section 5.1).
+- **A message outside the manager's rooms (`agentMessagesAnyRoom`, `IdentityWithinRoot` and `DriverWithinCaps`).** The known finding below, task 9d6ea9e9.
 
 A shell ends a chain in the model: a step records that a chain reached a shell, and the properties check who may reach one. What a shell can do after that is section 3.2 of the security audit: it acts as anything of its OS user.
 
@@ -87,22 +89,24 @@ A property that holds because a step is unreachable proves nothing. Each witness
 | `W_LaunderedTaint`                                     | Under `injectable`, untrusted text comes back as shared text with no mark, and keeps its untrusted origin.                                                                 |
 | `W_InstructionsOutliveRaise`, `W_MessageOutlivesRaise` | The accepted behaviour below is still reachable, through instructions and through a message.                                                                               |
 | `W_RelayAfterRaise`                                    | An agent the accepted behaviour raised passes the text to another agent of its manager, above the pack's level, in a message or in the instructions of an agent it spawns. |
+| `W_AgentMessagesAnyRoom`                               | An agent or an app messages an agent in a room its manager does not reach.                                                                                                 |
 
 ## Bounds
 
 Each model runs to `MaxSteps` steps from the start state, with 2 agent slots, 1 token, app, schedule and webhook where the model has them, and 2 items in an agent's context (`MaxCtx`). The agent slots are symmetric. A chain longer than `MaxSteps` is not checked. With one worker the bound is exact; with more workers TLC may reach a state first by a longer chain, and then some chains near `MaxSteps` are cut.
 
-Last full run, 2026-12-04, TLA+ 1.7.4, 8 workers (`MCFull`: 2026-12-03, before task df0026db):
+Last full run, 2026-12-04, TLA+ 1.7.4, 8 workers. `MCFull` last ran on 2026-12-03, before tasks df0026db and 06452ac6 changed the model.
 
-| Model                             | MaxSteps | Distinct states | Time     |
-| --------------------------------- | -------- | --------------- | -------- |
-| `MCPack`                          | 5        | 20.1M           | 8 min    |
-| `MCTaintPrompt`                   | 5        | 12.5M           | 6 min    |
-| `MCTaintInjectable`               | 5        | 10.7M           | 10.5 min |
-| `MCMembers`                       | 5        | 19.1M           | 8 min    |
-| `MCIsolated`                      | 5        | 9.1M            | 4 min    |
-| The 12 witnesses                  | 5        |                 | 6 min    |
-| `MCFull` (not in the default run) | 5        | 53.1M           | 24 min   |
+| Model                             | MaxSteps | Distinct states | Time    |
+| --------------------------------- | -------- | --------------- | ------- |
+| `Trace`                           |          | 15,873          | 18 s    |
+| `MCPack`                          | 5        | 20.2M           | 7.5 min |
+| `MCTaintPrompt`                   | 5        | 12.5M           | 6 min   |
+| `MCTaintInjectable`               | 5        | 10.8M           | 7 min   |
+| `MCMembers`                       | 5        | 19.1M           | 13 min  |
+| `MCIsolated`                      | 5        | 9.2M            | 4 min   |
+| The 13 witnesses                  | 5        |                 | 7 min   |
+| `MCFull` (not in the default run) | 5        | 53.1M           | 24 min  |
 
 No config exercises these, so the model makes no claim for them:
 
@@ -114,7 +118,9 @@ No config exercises these, so the model makes no claim for them:
 
 TLC found these, and the code confirms each. `KnownFindings` in the configs lets the run go past them and past the accepted behaviour below; take one out to see its trace.
 
-None is open. The last one, `repliesTokenWritesShared` (a replies-only API token with memory write wrote memory, tasks and room chat with no data mark), is fixed: such a token writes no memory, and its tasks and room chat posts are marked limited. The `repliesMemory` preset keeps checking it. No preset gives such a token write in another full-access area, which is still open (task 1e0d0e5f).
+- `agentMessagesAnyRoom` (task 9d6ea9e9): an agent messages any agent, and an app with its owner agent's reach any agent, also one in a room its manager does not reach, which the manager's own session may not message. The receiver sees the agent's or the app's mark, not the member's. The trace check found it: the model had copied a room check that the server does not make.
+
+Fixed: `repliesTokenWritesShared` (a replies-only API token with memory write wrote memory, tasks and room chat with no data mark). Such a token writes no memory, and its tasks and room chat posts are marked limited. The `repliesMemory` preset keeps checking it. No preset gives such a token write in another full-access area, which is still open (task 1e0d0e5f).
 
 ## Accepted behaviour
 
@@ -140,5 +146,10 @@ The model also found two gaps that are now fixed: a schedule with no target agen
 ## Keep it honest
 
 - **Conformance test.** `conformance.test.ts` parses the block between `BEGIN CONFORMANCE` and `END CONFORMANCE` and compares each set with the TypeScript constant it copies. It fails when a capability, a stop, an area or a pack preset changes in the code and not in the spec. It also fails when a capability has no `CAP_CLASS` entry, so each new capability needs a decision here.
-- **Trace checking (plan, board task 06452ac6).** The guard contract tests (`server/identity/*.test.ts`, `server/routes/routes-table.test.ts`) call each guard with an identity and a resource. They can write each call as one line: identity, step, and allowed or refused. A TLA+ trace module then reads the lines and checks that each allowed call is a step `Next` allows from a state that matches, and each refusal is a step it does not allow. That finds the guards whose copy here has drifted. It needs the tests to share one fixture office that maps to `MC.tla`'s members, rooms and agents.
-- **CI (plan).** A CI step with Java can run `check.sh MCPack` on each change to `server/identity/`, `shared/agent-access.ts`, `shared/pack-fit.ts` or `shared/api-token-limits.ts`.
+- **Trace check.** `trace.ts` asks the server about offices on `MC.tla`'s names (members `o`, `m` and `p`, rooms `r1` and `r2`, agents `a1` to `a5`) and writes each call as one line of `TraceLines.tla`: the step, the identity, the arguments, the server's answer, and the office as the model's state. `Trace.tla` takes each line as a state and checks that the guard of the step (`StepGuard`) gives the server's answer. The server's answer is the executor's `authorizeRoute` and the handler's refusals, through `formal/guard-calls.ts`, which the Bend model's conformance test uses too. `trace.test.ts` checks, with no Java, that each step reaches both answers and that each line's state is the office the server was asked about.
+  - Checked: spawn, kill, set access, set manager, message, agent instructions, revive, answer, member, office and room instructions, connection notes, room chat, app registration, member creation and the owner's member edits.
+  - Not checked (task 333ed613): memory, tasks, schedules and webhooks. Their scope or target check is inline in the route handler, so there is no function to call.
+  - Copies, not calls: `guard-calls.ts` copies the handler refusals that are inline: Privileged at spawn, a send to itself, the last room of a revive, the chosen target of an app, and a pack on an owner.
+  - Not in a guard: a step of `Next` also checks the model's bounds (`Fit` on the context, a free agent slot, a live agent) and skips a change to the same value (set access, set manager). The trace does not check these, nor the agent's behaviour (`PromptOK`).
+  - Not told apart: `MaySpawn`'s member ceiling (`~AboveCeiling`). Every pack in the trace counts for the messaging rule, so the fit already refuses each stop above the ceiling. An answer line always holds the open ask, so `MayAnswer`'s `wrote` conjunct is not checked.
+  - The trace found five guards whose copy had drifted, now fixed: an agent messages any agent, an app its target or any agent while it has its owner agent's reach (and none while its member has a pack), a kill needs the agent's room, a revive fits at the stop the agent comes back at and an isolated member revives only their own agents, an owner's proxy may give a new member a pack, and an owner writes any member's connection notes.
