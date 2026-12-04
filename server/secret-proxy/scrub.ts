@@ -33,16 +33,27 @@ function base64Cores(value: Buffer): string[] {
   return cores;
 }
 
+// The forms of a value that the scrub removes (formal/secret-proxy copies
+// this list). Any other form, hex for one, reaches the client.
+export const SCRUB_ENCODINGS = ["raw", "url", "base64"] as const;
+
+const ENCODE: Record<
+  (typeof SCRUB_ENCODINGS)[number],
+  (value: string) => string[]
+> = {
+  raw: (value) => [value],
+  url: (value) => [encodeURIComponent(value)],
+  base64: (value) => base64Cores(Buffer.from(value, "latin1")),
+};
+
 // The strings to remove for a set of values, longest first so that a longer
 // form is replaced before a shorter one inside it.
 export function scrubPatterns(values: Iterable<string>): string[] {
   const patterns = new Set<string>();
   for (const value of values) {
     if (!value) continue;
-    patterns.add(value);
-    patterns.add(encodeURIComponent(value));
-    for (const core of base64Cores(Buffer.from(value, "latin1")))
-      patterns.add(core);
+    for (const encoding of SCRUB_ENCODINGS)
+      for (const pattern of ENCODE[encoding](value)) patterns.add(pattern);
   }
   return [...patterns]
     .filter((pattern) => pattern.length >= MIN_SCRUB_LENGTH)

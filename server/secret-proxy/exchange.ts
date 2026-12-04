@@ -207,16 +207,14 @@ interface Entry {
 
 const FAILURES = new Set<string>(["unreachable", "timeout", "redirect"]);
 
+// What a cached token is bound to (formal/secret-proxy copies this list): a
+// new value or exchange gets a new token. The hosts are not in it: only a
+// member adds one (secret-store.ts update).
+export const CACHE_KEY_FIELDS = ["scope", "name", "value", "exchange"] as const;
+
 function cacheKey(secret: ProxySecret): string {
   return createHash("sha256")
-    .update(
-      JSON.stringify([
-        secret.scope,
-        secret.name,
-        secret.value,
-        secret.exchange,
-      ]),
-    )
+    .update(JSON.stringify(CACHE_KEY_FIELDS.map((field) => secret[field])))
     .digest("hex");
 }
 

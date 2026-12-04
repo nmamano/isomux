@@ -139,6 +139,15 @@ const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const BASE64 =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const IDLE_MS = 5 * 60 * 1000;
+
+// Methods that never carry a value: TRACE reflects the request (Omnigent).
+// formal/secret-proxy copies this set and the port below.
+export const NO_INJECT_METHODS: ReadonlySet<string> = new Set([
+  "TRACE",
+  "OPTIONS",
+]);
+// The only port the proxy ends TLS on.
+export const TERMINATE_PORT = 443;
 const CONNECT_TIMEOUT_MS = 30 * 1000;
 
 // Headers that belong to one connection, or to the proxy hop.
@@ -263,7 +272,7 @@ function membersByUid(
 // The proxy ends TLS for this host on this port.
 function terminates(state: State, host: string, port: number): boolean {
   return (
-    port === 443 &&
+    port === TERMINATE_PORT &&
     state.listed.has(host) &&
     isValidSecretHost(host) &&
     !isNeverListed(host)
@@ -428,7 +437,7 @@ async function openTcp(
 }
 
 async function openTls(state: State, host: string): Promise<TLSSocket> {
-  const { socket, early } = await openTcp(state, host, 443);
+  const { socket, early } = await openTcp(state, host, TERMINATE_PORT);
   if (early.length > 0) {
     socket.destroy();
     throw new Error("unexpected bytes before TLS");
@@ -494,7 +503,7 @@ function swapPlaceholders(
   path: string,
   valueOf: ValueOf,
 ): SwapResult {
-  const inject = method !== "TRACE" && method !== "OPTIONS";
+  const inject = !NO_INJECT_METHODS.has(method);
   const used: ProxySecret[] = [];
   const out: HeaderList = [];
   // Returns the replacement for `candidate`, or null to leave it, or a
