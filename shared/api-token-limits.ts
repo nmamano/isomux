@@ -165,21 +165,3 @@ export function parseApiTokenLimits(value: unknown): ApiTokenLimits | null {
   }
   return out;
 }
-
-// Whether a token with `limits` may call a route declaring `tokenArea`.
-// Undefined limits is full access; a limited token fails closed on a route
-// without a tokenArea.
-export function routeAllowedByLimits(
-  limits: ApiTokenLimits | undefined,
-  tokenArea: RouteTokenArea | undefined,
-): boolean {
-  if (!limits) return true;
-  if (!tokenArea) return false;
-  if (!limits.areas) return true;
-  if (tokenArea === "always") return true;
-  const held = Object.hasOwn(limits.areas, tokenArea.area)
-    ? limits.areas[tokenArea.area]
-    : undefined;
-  if (held === "write") return true;
-  return held === "read" && tokenArea.level === "read";
-}

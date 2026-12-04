@@ -12,7 +12,6 @@ import {
   READ_SHOWS_SECRETS,
   intersectAreas,
   parseApiTokenLimits,
-  routeAllowedByLimits,
   type ApiTokenLimits,
 } from "./api-token-limits.ts";
 
@@ -103,57 +102,6 @@ describe("parseApiTokenLimits: replies only", () => {
         parsed: null,
       });
     }
-  });
-});
-
-describe("routeAllowedByLimits", () => {
-  const readTasks: ApiTokenLimits = { areas: { tasks: "read" } };
-  const writeTasks: ApiTokenLimits = { areas: { tasks: "write" } };
-
-  it("lets a token without limits call every route, with or without an area", () => {
-    expect(routeAllowedByLimits(undefined, undefined)).toBe(true);
-    expect(
-      routeAllowedByLimits(undefined, { area: "environment", level: "write" }),
-    ).toBe(true);
-  });
-
-  it("fails closed for a limited token on a route without an area", () => {
-    expect(routeAllowedByLimits({ areas: {} }, undefined)).toBe(false);
-    expect(routeAllowedByLimits(writeTasks, undefined)).toBe(false);
-  });
-
-  it("lets every limited token call an always route", () => {
-    expect(routeAllowedByLimits({ areas: {} }, "always")).toBe(true);
-  });
-
-  it("gives a rooms-only token every area at write, and still fails closed without an area", () => {
-    const roomsOnly: ApiTokenLimits = { rooms: ["room-a"] };
-    expect(
-      routeAllowedByLimits(roomsOnly, { area: "environment", level: "write" }),
-    ).toBe(true);
-    expect(
-      routeAllowedByLimits({ rooms: [] }, { area: "tasks", level: "read" }),
-    ).toBe(true);
-    expect(routeAllowedByLimits(roomsOnly, undefined)).toBe(false);
-  });
-
-  it("grants read with read, read and write with write, and nothing in another area", () => {
-    const cases: Array<[ApiTokenLimits, "read" | "write", boolean]> = [
-      [readTasks, "read", true],
-      [readTasks, "write", false],
-      [writeTasks, "read", true],
-      [writeTasks, "write", true],
-    ];
-    for (const [limits, level, allowed] of cases) {
-      expect({
-        held: limits.areas?.tasks,
-        level,
-        allowed: routeAllowedByLimits(limits, { area: "tasks", level }),
-      }).toEqual({ held: limits.areas?.tasks, level, allowed });
-    }
-    expect(
-      routeAllowedByLimits(writeTasks, { area: "pager", level: "read" }),
-    ).toBe(false);
   });
 });
 

@@ -1,14 +1,13 @@
-// The policy core, slice 1 (task 00d83732): decide() answers with the TS
-// rules, and the Cedar rules run in shadow on the same request.
+// The policy core (task 00d83732). Slice 2: decide() answers with the Cedar
+// rules (rules/*.cedar); the TS rules are gone.
 //
-// Each grid compares three things on every request of a family's real domain:
-// the TS answer (decide) with today's function, Cedar's answer (cedarDecide)
-// with today's function, and the shadow (no event may be recorded). Today's
-// functions are the oracle: shared/api-token-limits.ts routeAllowedByLimits
-// plus the replies-only block of authorizeRoute, shared/pack-fit.ts
-// fitsInside, server/identity/agent-fit.ts agentStopRefusal, and the label
-// rule of message-queue.ts agentSenderTrust (copied below, as it is not
-// exported).
+// Each grid compares decide() on every request of a family's real domain with
+// today's rule, frozen below as the oracle: routeAllowedByLimits (the token
+// area rule of shared/api-token-limits.ts) plus the replies-only block of
+// authorizeRoute, fitsInside (shared/pack-fit.ts), agentStopRefusal before the
+// policy core, and agentSenderTrust of message-queue.ts. Copies as of main
+// bc745fda0: a change to a rule changes its copy here in the same commit, so
+// a review sees each request it opens or closes.
 //
 // The domain is the values the loader can see: token limits that
 // parseApiTokenLimits accepts, cut by a member pack as withMemberPack cuts
@@ -16,16 +15,21 @@
 // office grant (grantAt), as accessGrantOf gives.
 
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import {
   AGENT_ACCESS_STOPS,
   belowStandard,
   grantAt,
+  stopHasFolder,
+  stopHasPack,
+  stopIncludes,
   type AgentAccess,
 } from "../../shared/agent-access.ts";
 import {
   API_TOKEN_AREAS,
   parseApiTokenLimits,
-  routeAllowedByLimits,
   writesEqualFullAccess,
   type ApiTokenAccess,
   type ApiTokenArea,
@@ -35,7 +39,6 @@ import {
 } from "../../shared/api-token-limits.ts";
 import type { AgentSenderTrust } from "../../shared/identity.ts";
 import {
-  fitsInside,
   MEMBER_CEILING_STOPS,
   packCountsForRule,
   type FitTarget,
@@ -54,6 +57,7 @@ import {
   setCedarPoliciesForTest,
   shippedPolicyText,
   shippedSchemaText,
+  unloadCedarPoliciesForTest,
 } from "./cedar.ts";
 import {
   agentSenderLabel,
@@ -63,6 +67,7 @@ import {
   POLICY_ACTIONS,
   POLICY_FACTS_INVALID,
   POLICY_IDS,
+  type Decision,
   type PolicyRequest,
 } from "./core.ts";
 import {
@@ -76,14 +81,19 @@ import {
   senderFacts,
   targetFacts,
 } from "./facts.ts";
-import { takeShadowEvents, type ShadowEvent } from "./shadow-registry.ts";
+import { takePolicyEvents, type PolicyEvent } from "./policy-events.ts";
+
+// Protocol values: the code of an ordinary refusal, and of a deny because the
+// engine failed.
+const FORBIDDEN = "forbidden";
+const POLICY_ENGINE_ERROR = "policy_engine_error";
 
 beforeAll(() => {
   loadCedarPolicies();
 }, 30_000);
 
-// A test that plants another policy set puts the shipped one back, even when
-// it fails half way.
+// A test that plants another policy set, or unloads it, puts the shipped one
+// back, even when it fails half way.
 let planted = false;
 afterEach(() => {
   if (planted) restoreShippedCedarPolicies();
@@ -93,25 +103,22 @@ function plant(text: string): void {
   planted = true;
   setCedarPoliciesForTest(text);
 }
-
-// Runs `req` through decide and cedarDecide; returns both answers. The grids
-// assert no shadow event after their loop.
-function both(req: PolicyRequest): { ts: boolean; cedar: boolean } {
-  const d = decide(req);
-  const c = cedarDecide(req);
-  expect(c.errors).toEqual([]);
-  return { ts: d.allow, cedar: c.allow };
+function unload(): void {
+  planted = true;
+  unloadCedarPoliciesForTest();
 }
 
-// Collects every disagreement of a grid, so one failure shows them all.
+// Collects every disagreement of a grid, so one failure shows them all. A
+// refusal is an ordinary one: a deny with a policy failure code is a wrong
+// answer even where the oracle refuses.
 class Diffs {
   private lines: string[] = [];
   count = 0;
-  check(label: unknown, got: { ts: boolean; cedar: boolean }, want: boolean) {
+  check(label: unknown, got: Decision, want: boolean) {
     this.count += 1;
-    if (got.ts !== want || got.cedar !== want)
+    if (got.allow !== want || (!got.allow && got.code !== FORBIDDEN))
       this.lines.push(
-        `want ${want} ts ${got.ts} cedar ${got.cedar}: ${JSON.stringify(label)}`,
+        `want ${want} got ${JSON.stringify(got)}: ${JSON.stringify(label)}`,
       );
   }
   done(minCases: number): void {
@@ -119,9 +126,49 @@ class Diffs {
     expect(this.count).toBeGreaterThanOrEqual(minCases);
     expect(this.lines.slice(0, 20)).toEqual([]);
     expect(cedarLoaded()).toBe(true);
-    const events = takeShadowEvents();
+    const events = takePolicyEvents();
     expect(events.slice(0, 10)).toEqual([]);
   }
+}
+
+// ------------------------------------------------------ today's rules, frozen
+
+// shared/api-token-limits.ts routeAllowedByLimits as of main bc745fda0.
+function todayAreaRule(
+  limits: ApiTokenLimits | undefined,
+  tokenArea: RouteTokenArea | undefined,
+): boolean {
+  if (!limits) return true;
+  if (!tokenArea) return false;
+  if (!limits.areas) return true;
+  if (tokenArea === "always") return true;
+  const held = Object.hasOwn(limits.areas, tokenArea.area)
+    ? limits.areas[tokenArea.area]
+    : undefined;
+  if (held === "write") return true;
+  return held === "read" && tokenArea.level === "read";
+}
+
+const LEVEL_RANK = { read: 1, write: 2 } as const;
+
+// shared/pack-fit.ts fitsInside as of main bc745fda0.
+function todayFitsInside(sender: PackSender, target: FitTarget): boolean {
+  if (target.access === "chat") return true;
+  if (!stopHasPack(target.access) || !target.pack?.areas) return false;
+  if (!stopIncludes(sender.ceiling, target.access)) return false;
+  if (sender.agent && stopHasFolder(target.access)) return false;
+  for (const [area, level] of Object.entries(target.pack.areas)) {
+    const own = sender.areas[area as ApiTokenArea];
+    const needed = area === "membersChat" ? "read" : level;
+    if (!own || LEVEL_RANK[own] < LEVEL_RANK[needed]) return false;
+  }
+  if (sender.rooms) {
+    const rooms = sender.rooms;
+    if (!rooms.includes(target.roomId)) return false;
+    if (!target.managerRooms?.every((room) => rooms.includes(room)))
+      return false;
+  }
+  return true;
 }
 
 const LEVELS = [undefined, "read", "write"] as const;
@@ -149,7 +196,7 @@ function areasWith(
 
 // ---------------------------------------------------------------- route.call
 
-// Today: routeAllowedByLimits, then the replies-only block of authorizeRoute
+// Today: the area rule, then the replies-only block of authorizeRoute
 // (route.call only).
 function routeOracle(
   action: "route.call" | "route.area",
@@ -157,7 +204,7 @@ function routeOracle(
   tokenArea: RouteTokenArea | undefined,
   heardFrom: boolean,
 ): boolean {
-  if (!routeAllowedByLimits(limits, tokenArea)) return false;
+  if (!todayAreaRule(limits, tokenArea)) return false;
   if (action === "route.area") return true;
   return !(
     limits?.repliesOnly &&
@@ -232,7 +279,7 @@ function limitsGrid(area: ApiTokenArea): ApiTokenLimits[] {
   return [...out.values()];
 }
 
-describe("route.call and route.area: TS and Cedar equal today's rule", () => {
+describe("route.call and route.area: decide() gives today's rule", () => {
   test.each([...API_TOKEN_AREAS])("area %s", (area) => {
     const diffs = new Diffs();
     const grid = limitsGrid(area);
@@ -248,7 +295,7 @@ describe("route.call and route.area: TS and Cedar equal today's rule", () => {
             const req = routeRequest(action, limits, tokenArea, heardFrom);
             diffs.check(
               { action, limits, tokenArea, heardFrom },
-              both(req),
+              decide(req),
               routeOracle(action, limits, tokenArea, heardFrom),
             );
           }
@@ -277,7 +324,7 @@ describe("route.call and route.area: TS and Cedar equal today's rule", () => {
           for (const heardFrom of [false, true])
             diffs.check(
               { action, limits, tokenArea, heardFrom },
-              both(routeRequest(action, limits, tokenArea, heardFrom)),
+              decide(routeRequest(action, limits, tokenArea, heardFrom)),
               routeOracle(action, limits, tokenArea, heardFrom),
             );
     diffs.done(100);
@@ -295,7 +342,7 @@ describe("route.call and route.area: TS and Cedar equal today's rule", () => {
         level: "write",
       }),
     );
-    expect(area).toMatchObject({ allow: false, rule: null });
+    expect(area).toMatchObject({ allow: false, code: FORBIDDEN, rule: null });
 
     const replies = parseApiTokenLimits({
       areas: { agents: "write" },
@@ -304,7 +351,11 @@ describe("route.call and route.area: TS and Cedar equal today's rule", () => {
     const order = decide(
       routeRequest("route.call", replies, { area: "agents", level: "write" }),
     );
-    expect(order).toMatchObject({ allow: false, rule: POLICY_IDS.repliesOnly });
+    expect(order).toMatchObject({
+      allow: false,
+      code: FORBIDDEN,
+      rule: POLICY_IDS.repliesOnly,
+    });
     // A reply to an agent that wrote first passes.
     expect(
       decide(
@@ -316,7 +367,71 @@ describe("route.call and route.area: TS and Cedar equal today's rule", () => {
         ),
       ).allow,
     ).toBe(true);
-    expect(takeShadowEvents()).toEqual([]);
+    expect(takePolicyEvents()).toEqual([]);
+  });
+
+  // The cases of shared/api-token-limits.test.ts before slice 2, where the
+  // area rule lived.
+  test("route.area case by case: no limits, a route with no area, always, rooms only, read and write", () => {
+    const readTasks: ApiTokenLimits = { areas: { tasks: "read" } };
+    const writeTasks: ApiTokenLimits = { areas: { tasks: "write" } };
+    const roomsOnly: ApiTokenLimits = { rooms: ["room-a"] };
+    const cases: [
+      string,
+      ApiTokenLimits | undefined,
+      RouteTokenArea | undefined,
+      boolean,
+    ][] = [
+      ["no limits, no area", undefined, undefined, true],
+      [
+        "no limits, an area",
+        undefined,
+        { area: "environment", level: "write" },
+        true,
+      ],
+      ["limited, no area", { areas: {} }, undefined, false],
+      ["write tasks, no area", writeTasks, undefined, false],
+      ["no areas held, always", { areas: {} }, "always", true],
+      [
+        "rooms only, environment write",
+        roomsOnly,
+        { area: "environment", level: "write" },
+        true,
+      ],
+      [
+        "no rooms, tasks read",
+        { rooms: [] },
+        { area: "tasks", level: "read" },
+        true,
+      ],
+      ["rooms only, no area", roomsOnly, undefined, false],
+      ["read tasks, read", readTasks, { area: "tasks", level: "read" }, true],
+      [
+        "read tasks, write",
+        readTasks,
+        { area: "tasks", level: "write" },
+        false,
+      ],
+      ["write tasks, read", writeTasks, { area: "tasks", level: "read" }, true],
+      [
+        "write tasks, write",
+        writeTasks,
+        { area: "tasks", level: "write" },
+        true,
+      ],
+      [
+        "write tasks, pager read",
+        writeTasks,
+        { area: "pager", level: "read" },
+        false,
+      ],
+    ];
+    const got = cases.map(([label, limits, tokenArea]) => [
+      label,
+      decide(routeRequest("route.area", limits, tokenArea)).allow,
+    ]);
+    expect(got).toEqual(cases.map(([label, , , allowed]) => [label, allowed]));
+    expect(takePolicyEvents()).toEqual([]);
   });
 });
 
@@ -327,7 +442,7 @@ function fitOracle(
   target: FitTarget | null,
   self: boolean,
 ): boolean {
-  return !sender || self || !target || fitsInside(sender, target);
+  return !sender || self || !target || todayFitsInside(sender, target);
 }
 
 function targetAt(
@@ -351,7 +466,7 @@ const CONTEXTS = [
   { reply: true, heardFrom: true },
 ];
 
-describe("agent.fit, agent.write and label.text.plain: TS and Cedar equal today's rule", () => {
+describe("agent.fit, agent.write and label.text.plain: decide() gives today's rule", () => {
   test.each([...API_TOKEN_AREAS])("area %s", (area) => {
     const diffs = new Diffs();
     for (const level of LEVELS)
@@ -367,7 +482,7 @@ describe("agent.fit, agent.write and label.text.plain: TS and Cedar equal today'
               const ctx = { self: false, reply: false, heardFrom: false };
               diffs.check(
                 { action: "agent.fit", sender, target },
-                both(
+                decide(
                   fitRequest(
                     "agent.fit",
                     senderFacts(sender),
@@ -384,7 +499,7 @@ describe("agent.fit, agent.write and label.text.plain: TS and Cedar equal today'
             for (const c of CONTEXTS)
               diffs.check(
                 { action: "agent.write", sender, target, c },
-                both(
+                decide(
                   fitRequest(
                     "agent.write",
                     senderFacts(sender),
@@ -402,7 +517,7 @@ describe("agent.fit, agent.write and label.text.plain: TS and Cedar equal today'
                   target,
                   repliesOnlyToken,
                 },
-                both(
+                decide(
                   fitRequest(
                     "label.text.plain",
                     senderFacts(sender, repliesOnlyToken),
@@ -442,7 +557,7 @@ describe("agent.fit, agent.write and label.text.plain: TS and Cedar equal today'
             for (const c of [CONTEXTS[0]!, CONTEXTS[3]!])
               diffs.check(
                 { sender, target, c },
-                both(
+                decide(
                   fitRequest(
                     "agent.write",
                     senderFacts(sender),
@@ -454,7 +569,7 @@ describe("agent.fit, agent.write and label.text.plain: TS and Cedar equal today'
               );
             diffs.check(
               { action: "agent.fit", sender, target },
-              both(
+              decide(
                 fitRequest(
                   "agent.fit",
                   senderFacts(sender),
@@ -489,17 +604,17 @@ describe("agent.fit, agent.write and label.text.plain: TS and Cedar equal today'
           const label = { sender, tgt, self, repliesOnlyToken };
           diffs.check(
             { ...label, action: "agent.fit" },
-            both(fitRequest("agent.fit", s, t, ctx)),
+            decide(fitRequest("agent.fit", s, t, ctx)),
             fits,
           );
           diffs.check(
             { ...label, action: "agent.write" },
-            both(fitRequest("agent.write", s, t, ctx)),
+            decide(fitRequest("agent.write", s, t, ctx)),
             fits,
           );
           diffs.check(
             { ...label, action: "label.text.plain" },
-            both(fitRequest("label.text.plain", s, t, ctx)),
+            decide(fitRequest("label.text.plain", s, t, ctx)),
             !repliesOnlyToken && fits,
           );
         }
@@ -510,7 +625,18 @@ describe("agent.fit, agent.write and label.text.plain: TS and Cedar equal today'
 
 // ---------------------------------------------------------------- agent.place
 
-describe("agent.place: TS and Cedar equal agentStopRefusal", () => {
+// agentStopRefusal before the policy core: a member whose pack sets an agent
+// ceiling places no agent above it.
+function todayPlaceAllowed(
+  manager: Pick<UserRecord, "role" | "pack"> | null | undefined,
+  stop: AgentAccess,
+): boolean {
+  const ceiling =
+    manager?.role === "member" ? manager.pack?.agentCeiling : undefined;
+  return !ceiling || stopIncludes(ceiling, stop);
+}
+
+describe("agent.place: decide() gives today's ceiling rule", () => {
   test("every manager shape at every stop", () => {
     const diffs = new Diffs();
     type Manager = Parameters<typeof agentStopRefusal>[0];
@@ -528,8 +654,8 @@ describe("agent.place: TS and Cedar equal agentStopRefusal", () => {
       for (const stop of AGENT_ACCESS_STOPS)
         diffs.check(
           { manager, stop },
-          both(placeRequest(manager, stop)),
-          !agentStopRefusal(manager, stop),
+          decide(placeRequest(manager, stop)),
+          todayPlaceAllowed(manager, stop),
         );
     diffs.done(48);
   });
@@ -577,124 +703,272 @@ describe("agent sender labels", () => {
     expect(count).toBe(148);
     expect(wrong).toEqual([]);
     expect(cedarLoaded()).toBe(true);
-    expect(takeShadowEvents()).toEqual([]);
+    expect(takePolicyEvents()).toEqual([]);
   });
 
-  test("the label goes through the shadow: a Cedar rule that denies every label is a mismatch, and TS still decides", () => {
+  test("Cedar decides the label: a rule set that denies every label gives the floor, limited", () => {
+    const privilegedSender = agentSenderFacts({
+      userId: "u1",
+      privileged: true,
+      access: "privileged",
+    });
+    // Enabling condition: the shipped rules give this sender the top label.
+    expect(agentSenderLabel(privilegedSender, receiverFacts("u1"))).toBe(
+      "same-manager-privileged",
+    );
     plant(
       `${shippedPolicyText()}\n@id("planted-deny-all")\nforbid (principal, action, resource);\n`,
     );
-    const label = agentSenderLabel(
-      agentSenderFacts({
-        userId: "u1",
-        privileged: true,
-        access: "privileged",
-      }),
-      receiverFacts("u1"),
+    expect(agentSenderLabel(privilegedSender, receiverFacts("u1"))).toBe(
+      "limited",
     );
-    expect(label).toBe("same-manager-privileged");
-    const events = takeShadowEvents();
-    expect(
-      events.some(
-        (e) => e.kind === "mismatch" && e.action.startsWith("label.agent."),
-      ),
-    ).toBe(true);
+    // An ordinary forbid is no policy event.
+    expect(takePolicyEvents()).toEqual([]);
   });
 });
 
-// ----------------------------------------------------------------- the shadow
+// --------------------------------------------------------- Cedar decides
 
-// A token-free call: every rule set allows it. Built when a test runs.
+// A token-free call: the shipped rules allow it (no-limits). Built when a
+// test runs.
 const noLimitsCall = (): PolicyRequest =>
   routeRequest("route.call", undefined, { area: "logs", level: "read" });
 
-describe("the shadow", () => {
-  test("a Cedar rule set that denies what TS allows is recorded and logged once per key; TS still decides", () => {
+const DENY_ALL = `\n@id("planted-deny-all")\nforbid (principal, action, resource);\n`;
+
+// The console.error lines of `fn`, joined.
+function errorLines(fn: () => void): { calls: number; text: string } {
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    fn();
+    return {
+      calls: error.mock.calls.length,
+      text: error.mock.calls.map((args) => args.join(" ")).join("\n"),
+    };
+  } finally {
+    error.mockRestore();
+  }
+}
+
+describe("Cedar decides", () => {
+  test("a forbid in the Cedar rules refuses what no TS rule would: an ordinary refusal that names the forbid", () => {
+    expect(decide(noLimitsCall())).toEqual({
+      allow: true,
+      rules: [POLICY_IDS.noLimits],
+    });
+    plant(`${shippedPolicyText()}${DENY_ALL}`);
+    expect(decide(noLimitsCall())).toEqual({
+      allow: false,
+      code: FORBIDDEN,
+      rule: "planted-deny-all",
+    });
+    expect(takePolicyEvents()).toEqual([]);
+  });
+
+  test("the answer does not depend on Cedar's reason order: sorted permits, the first forbid in sorted order", () => {
+    // Planted ids that sort before and after the shipped ones, written in
+    // the other order.
     plant(
-      `${shippedPolicyText()}\n@id("planted-deny-all")\nforbid (principal, action, resource);\n`,
+      `${shippedPolicyText()}
+@id("zzz-planted-permit")
+permit (principal, action == Action::"route.call", resource);
+@id("aaa-planted-permit")
+permit (principal, action == Action::"route.call", resource);
+@id("zzz-planted-forbid")
+forbid (principal, action == Action::"route.area", resource);
+@id("aaa-planted-forbid")
+forbid (principal, action == Action::"route.area", resource);
+`,
     );
-    const error = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      for (let i = 0; i < 5; i++)
-        expect(decide(noLimitsCall()).allow).toBe(true);
-      expect(error).toHaveBeenCalledTimes(1);
-      // Another action is another key.
-      const area = routeRequest("route.area", undefined, {
-        area: "logs",
-        level: "read",
-      });
-      expect(decide(area).allow).toBe(true);
-      expect(error).toHaveBeenCalledTimes(2);
-    } finally {
-      error.mockRestore();
-    }
-    const events = takeShadowEvents();
-    expect(events.map((e) => [e.kind, e.action])).toEqual([
-      ...Array.from({ length: 5 }, () => ["mismatch", "route.call"]),
-      ["mismatch", "route.area"],
-    ]);
+    expect(decide(noLimitsCall())).toEqual({
+      allow: true,
+      rules: ["aaa-planted-permit", POLICY_IDS.noLimits, "zzz-planted-permit"],
+    });
+    expect(
+      decide(
+        routeRequest("route.area", undefined, { area: "logs", level: "read" }),
+      ),
+    ).toEqual({ allow: false, code: FORBIDDEN, rule: "aaa-planted-forbid" });
+    expect(takePolicyEvents()).toEqual([]);
   });
 
-  test("the same answer from another rule is a mismatch (allow side)", () => {
-    const id = `@id("${POLICY_IDS.noLimits}")`;
-    const text = shippedPolicyText();
-    expect(text).toContain(id);
-    plant(text.replace(id, `@id("planted-renamed")`));
-    expect(decide(noLimitsCall()).allow).toBe(true);
-    const events = takeShadowEvents();
-    expect(events.map((e) => [e.kind, e.action])).toEqual([
-      ["mismatch", "route.call"],
-    ]);
-  });
-
-  test("the same answer from another rule is a mismatch (deny side)", () => {
-    const id = `@id("${POLICY_IDS.repliesOnly}")`;
-    const text = shippedPolicyText();
-    expect(text).toContain(id);
-    plant(text.replace(id, `@id("planted-renamed")`));
-    const replies = parseApiTokenLimits({
-      areas: { agents: "write" },
-      repliesOnly: true,
-    })!;
-    const d = decide(
-      routeRequest("route.call", replies, { area: "agents", level: "write" }),
+  test("a facts-invalid forbid wins over another forbid beside it, whatever their order", () => {
+    plant(
+      `${shippedPolicyText()}\n@id("aaa-planted-forbid")\nforbid (principal, action, resource);\n`,
     );
-    expect(d).toMatchObject({ allow: false, rule: POLICY_IDS.repliesOnly });
-    const events = takeShadowEvents();
-    expect(events.map((e) => [e.kind, e.action])).toEqual([
-      ["mismatch", "route.call"],
+    const limits = parseApiTokenLimits({ areas: { logs: "read" } })!;
+    const req: PolicyRequest = {
+      action: "route.call",
+      principal: {
+        ...callerFacts(limits),
+        lv: { ...callerFacts(limits).lv, logs: 3 as 2 },
+      },
+      resource: routeFacts({ area: "logs", level: "read" }),
+      context: { heardFrom: false },
+    };
+    // Enabling condition: both forbids fire.
+    expect([...cedarDecide(req).reasons].sort()).toEqual([
+      "aaa-planted-forbid",
+      POLICY_IDS.routeFactsInvalid,
+    ]);
+    let d: Decision | undefined;
+    errorLines(() => {
+      d = decide(req);
+    });
+    expect(d).toEqual({
+      allow: false,
+      code: POLICY_FACTS_INVALID,
+      rule: POLICY_IDS.routeFactsInvalid,
+    });
+    expect(takePolicyEvents().map((e) => [e.kind, e.action])).toEqual([
+      ["facts-invalid", "route.call"],
     ]);
   });
 
-  test("a Cedar evaluation error never reaches the caller: TS decides and the error is recorded", () => {
+  test("an allow that comes with a Cedar evaluation error is a deny: Cedar skips a policy that errors, and a skipped forbid would open the gate", () => {
     // Overflows for any level above 0.
     plant(
-      `${shippedPolicyText()}\n@id("planted-overflow")\npermit (principal is Caller, action == Action::"route.call", resource)\nwhen { principal.lv.logs + 9223372036854775807 > 0 };\n`,
+      `${shippedPolicyText()}\n@id("planted-overflow")\nforbid (principal is Caller, action == Action::"route.call", resource)\nwhen { principal.lv.logs + 9223372036854775807 > 0 };\n`,
     );
     const limits = parseApiTokenLimits({ areas: { logs: "read" } })!;
     const req = routeRequest("route.call", limits, {
       area: "logs",
       level: "read",
     });
-    expect(cedarDecide(req).errors.length).toBeGreaterThan(0);
-    const error = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      expect(decide(req).allow).toBe(true);
-    } finally {
-      error.mockRestore();
-    }
-    const events = takeShadowEvents();
+    // Enabling condition: Cedar allows (the forbid is skipped) and reports
+    // the error.
+    const raw = cedarDecide(req);
+    expect(raw.allow).toBe(true);
+    expect(raw.errors.length).toBeGreaterThan(0);
+    let d: Decision | undefined;
+    const log = errorLines(() => {
+      d = decide(req);
+      d = decide(req);
+    });
+    expect(d).toMatchObject({ allow: false, code: POLICY_ENGINE_ERROR });
+    // Logged once per key, and the line names the code.
+    expect(log.calls).toBe(1);
+    expect(log.text).toContain(POLICY_ENGINE_ERROR);
+    const events: PolicyEvent[] = takePolicyEvents();
     expect(events.length).toBeGreaterThan(0);
     expect(
       events.every(
-        (e) =>
-          e.action === "route.call" &&
-          (e.kind === "mismatch" || e.kind === "engine-error"),
+        (e) => e.kind === "engine-error" && e.action === "route.call",
       ),
     ).toBe(true);
   });
 
-  test("onDecision sees each decision with the TS answer until it unsubscribes", () => {
+  test("with no rule set loaded, every family fails closed with policy_engine_error, and the core does not load it again", () => {
+    // Enabling condition: each request is allowed with the shipped set.
+    const requests: PolicyRequest[] = [
+      noLimitsCall(),
+      routeRequest("route.area", undefined, { area: "logs", level: "read" }),
+      fitRequest("agent.fit", senderFacts(null), targetFacts(null), {
+        self: false,
+        reply: false,
+        heardFrom: false,
+      }),
+      fitRequest("agent.write", senderFacts(null), targetFacts(null), {
+        self: false,
+        reply: false,
+        heardFrom: false,
+      }),
+      fitRequest("label.text.plain", senderFacts(null), targetFacts(null), {
+        self: false,
+        reply: false,
+        heardFrom: false,
+      }),
+      placeRequest(null, "office"),
+      {
+        action: "label.agent.plain",
+        principal: agentSenderFacts(null),
+        resource: receiverFacts(null),
+        context: {},
+      },
+    ];
+    expect(requests.map((r) => decide(r).allow)).toEqual(
+      requests.map(() => true),
+    );
+    expect(agentStopRefusal(null, "office")).toBe(false);
+    unload();
+    let decisions: Decision[] = [];
+    let label: AgentSenderTrust | undefined;
+    let refused = false;
+    const log = errorLines(() => {
+      decisions = requests.map((r) => decide(r));
+      label = agentSenderLabel(agentSenderFacts(null), receiverFacts(null));
+      refused = agentStopRefusal(null, "office");
+      // A second round: still no set (no lazy load after the unload).
+      decisions.push(decide(noLimitsCall()));
+    });
+    expect(cedarLoaded()).toBe(false);
+    expect(decisions.map((d) => [d.allow, d.allow ? null : d.code])).toEqual(
+      decisions.map(() => [false, POLICY_ENGINE_ERROR]),
+    );
+    // The label falls to the floor; the placement is refused.
+    expect(label).toBe("limited");
+    expect(refused).toBe(true);
+    expect(log.text).toContain(POLICY_ENGINE_ERROR);
+    const events = takePolicyEvents();
+    expect(new Set(events.map((e) => e.kind))).toEqual(
+      new Set(["engine-error"]),
+    );
+    expect(new Set(events.map((e) => e.action))).toEqual(
+      new Set(
+        requests
+          .map((r) => r.action)
+          .concat([
+            "label.agent.sameManager",
+            "label.agent.sameManagerPrivileged",
+          ]),
+      ),
+    );
+    // The shipped set back, the same request is allowed again.
+    restoreShippedCedarPolicies();
+    expect(decide(noLimitsCall()).allow).toBe(true);
+  });
+
+  test("a process that is not a test loads the rules at its first decision", () => {
+    const dir = mkdtempSync(join(tmpdir(), "policy-lazy-"));
+    try {
+      const file = join(dir, "first-decision.ts");
+      const core = new URL("./core.ts", import.meta.url).pathname;
+      const facts = new URL("./facts.ts", import.meta.url).pathname;
+      writeFileSync(
+        file,
+        `import { decide } from ${JSON.stringify(core)};
+import { routeRequest } from ${JSON.stringify(facts)};
+const d = decide(routeRequest("route.call", undefined, { area: "logs", level: "read" }));
+console.log(JSON.stringify({ env: process.env.NODE_ENV ?? null, d }));
+`,
+      );
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => key !== "NODE_ENV"),
+      );
+      const run = Bun.spawnSync(["bun", file], {
+        cwd: dir,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = run.stdout.toString().trim().split("\n").pop() ?? "";
+      expect({ exit: run.exitCode, stderr: run.stderr.toString() }).toEqual({
+        exit: 0,
+        stderr: "",
+      });
+      const { env: childEnv, d } = JSON.parse(out) as {
+        env: string | null;
+        d: Decision;
+      };
+      // Enabling condition: the child is not a test process.
+      expect(childEnv).not.toBe("test");
+      expect(d).toEqual({ allow: true, rules: [POLICY_IDS.noLimits] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("onDecision sees each decision with its answer until it unsubscribes", () => {
     const call = noLimitsCall();
     const seen: [PolicyRequest, unknown][] = [];
     const off = onDecision((req, d) => seen.push([req, d]));
@@ -702,7 +976,7 @@ describe("the shadow", () => {
     off();
     decide(call);
     expect(seen).toEqual([[call, d]]);
-    expect(takeShadowEvents()).toEqual([]);
+    expect(takePolicyEvents()).toEqual([]);
   });
 });
 
@@ -711,9 +985,10 @@ describe("the shadow", () => {
 describe("facts-invalid: facts no office holds", () => {
   // Built inside each test: the loader runs only once the case runs.
   const logsRead = () => parseApiTokenLimits({ areas: { logs: "read" } })!;
-  const invalid: [string, () => PolicyRequest][] = [
+  const invalid: [string, string, () => PolicyRequest][] = [
     [
       "route: a level of 3",
+      POLICY_IDS.routeFactsInvalid,
       () => ({
         action: "route.call",
         principal: {
@@ -726,6 +1001,7 @@ describe("facts-invalid: facts no office holds", () => {
     ],
     [
       "fit: a stop rank of 7",
+      POLICY_IDS.fitFactsInvalid,
       () => ({
         action: "agent.fit",
         principal: senderFacts({ agent: false, areas: {}, ceiling: "office" }),
@@ -735,6 +1011,7 @@ describe("facts-invalid: facts no office holds", () => {
     ],
     [
       "place: a stop rank of 6",
+      POLICY_IDS.placeFactsInvalid,
       () =>
         ({
           ...placeRequest(null, "office"),
@@ -743,6 +1020,7 @@ describe("facts-invalid: facts no office holds", () => {
     ],
     [
       "label: a stop rank of -1",
+      POLICY_IDS.labelFactsInvalid,
       () => ({
         action: "label.agent.plain",
         principal: {
@@ -760,30 +1038,40 @@ describe("facts-invalid: facts no office holds", () => {
   ];
 
   test.each(invalid)(
-    "%s: Cedar denies by its facts-invalid rule, recorded as its own kind and logged",
-    (_name, build) => {
+    "%s: a deny with policy_facts_invalid that names the facts-invalid rule, recorded as its own kind and logged",
+    (_name, id, build) => {
       const req = build();
-      const cedar = cedarDecide(req);
-      expect(cedar.allow).toBe(false);
-      expect(cedar.reasons.some((id) => FACTS_INVALID_IDS.has(id))).toBe(true);
-      const error = spyOn(console, "error").mockImplementation(() => {});
-      let logged: string;
-      try {
-        decide(req);
-        logged = error.mock.calls.map((args) => args.join(" ")).join("\n");
-      } finally {
-        error.mockRestore();
-      }
+      let d: Decision | undefined;
+      const log = errorLines(() => {
+        d = decide(req);
+      });
+      expect(d).toEqual({ allow: false, code: POLICY_FACTS_INVALID, rule: id });
       // The code is a protocol value: the log names it.
-      expect(logged).toContain(POLICY_FACTS_INVALID);
-      const events: ShadowEvent[] = takeShadowEvents();
-      expect(
-        events.some(
-          (e) => e.kind === "facts-invalid" && e.action === req.action,
-        ),
-      ).toBe(true);
+      expect(log.text).toContain(POLICY_FACTS_INVALID);
+      expect(takePolicyEvents().map((e) => [e.kind, e.action])).toEqual([
+        ["facts-invalid", req.action],
+      ]);
     },
   );
+
+  test("a label whose facts no office holds falls to limited, where the permits alone would give the top label", () => {
+    const sender = {
+      ...agentSenderFacts({
+        userId: "u1",
+        privileged: true,
+        access: "privileged",
+      }),
+      stopRank: 9,
+    };
+    let label: AgentSenderTrust | undefined;
+    errorLines(() => {
+      label = agentSenderLabel(sender, receiverFacts("u1"));
+    });
+    expect(label).toBe("limited");
+    const events = takePolicyEvents();
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every((e) => e.kind === "facts-invalid")).toBe(true);
+  });
 });
 
 // ----------------------------------------------------------- the rule files
@@ -796,7 +1084,7 @@ describe("the rule files", () => {
     expect([...keys].sort()).toEqual([...API_TOKEN_AREAS].sort());
   });
 
-  test("every action is in the schema, and every rule TS names is a Cedar policy id", () => {
+  test("every action is in the schema, and every policy id the core names is a Cedar policy id", () => {
     const schema = shippedSchemaText();
     for (const action of POLICY_ACTIONS)
       expect(schema).toContain(`"${action}"`);

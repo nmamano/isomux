@@ -32,7 +32,12 @@ import type { Identity } from "../identity/index.ts";
 import { passesRouteStageOne, authorize } from "../identity/dispatch.ts";
 import { agentWriteRefusal } from "../identity/agent-fit.ts";
 import { memberReachRefusal } from "../identity/member-reach.ts";
-import { decide, POLICY_IDS } from "../policy/core.ts";
+import {
+  decide,
+  POLICY_ENGINE_ERROR,
+  POLICY_FACTS_INVALID,
+  POLICY_IDS,
+} from "../policy/core.ts";
 import { routeRequest } from "../policy/facts.ts";
 import {
   ALLOW,
@@ -307,6 +312,13 @@ export function authorizeRoute(
         guardDeps.apiTokenHeardFrom(identity.apiTokenId, params.id ?? ""),
     ),
   );
+  // A failure of the policy core is a bug, not a refusal (core.ts).
+  if (
+    !limits.allow &&
+    (limits.code === POLICY_FACTS_INVALID ||
+      limits.code === POLICY_ENGINE_ERROR)
+  )
+    return fail(500, limits.code);
   if (!limits.allow && limits.rule === POLICY_IDS.repliesOnly)
     return fail(
       403,

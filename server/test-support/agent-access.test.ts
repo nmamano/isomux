@@ -24,7 +24,8 @@ import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { writeRoutes } from "../whatsapp/routes-store.ts";
 import { openChatLog } from "../whatsapp/chat-log.ts";
 import { API_ROUTES } from "../routes/table.ts";
-import { routeAllowedByLimits } from "../../shared/api-token-limits.ts";
+import { decide } from "../policy/core.ts";
+import { routeRequest } from "../policy/facts.ts";
 import {
   ATTACHMENT_NOT_ALLOWED,
   FOLDER_NOT_ALLOWED,
@@ -656,7 +657,9 @@ describe("the fixed grant limits the agent's token", () => {
     // The fixed grant has asks write, so a refusal of the reply is the
     // member-only guard, not the grant.
     const reply = API_ROUTES.find((r) => r.opId === "asks.reply")!;
-    expect(routeAllowedByLimits(FIXED_GRANT, reply.tokenArea)).toBe(true);
+    expect(
+      decide(routeRequest("route.area", FIXED_GRANT, reply.tokenArea)).allow,
+    ).toBe(true);
     const answered = await asToken(
       o,
       token,

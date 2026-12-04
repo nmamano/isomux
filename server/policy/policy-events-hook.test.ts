@@ -1,5 +1,6 @@
-// The test preload fails a test in which the policy shadow recorded an event
-// (task 00d83732), so every route and queue test is a shadow check too. Run
+// The test preload fails a test in which the policy core recorded an event
+// (a facts-invalid deny or an engine error; task 00d83732), so every route
+// and queue test checks that the loader and the rules agree. Run
 // in a child `bun test` from the repo root, so the real preload
 // (bunfig.toml) runs.
 
@@ -9,7 +10,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
-const REGISTRY = new URL("./shadow-registry.ts", import.meta.url).pathname;
+const REGISTRY = new URL("./policy-events.ts", import.meta.url).pathname;
 
 const AGENT_ENV = new Set([
   "CLAUDECODE",
@@ -24,17 +25,17 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-test("a test that leaves a shadow event fails with its detail; a clean test beside it passes", () => {
-  const dir = mkdtempSync(join(tmpdir(), "shadow-hook-"));
+test("a test that leaves a policy event fails with its detail; a clean test beside it passes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "policy-events-hook-"));
   dirs.push(dir);
   const file = join(dir, "planted.fixture.ts");
   writeFileSync(
     file,
     `import { test } from "bun:test";
-import { recordShadowEvent } from ${JSON.stringify(REGISTRY)};
+import { recordPolicyEvent } from ${JSON.stringify(REGISTRY)};
 test("clean case", () => {});
 test("planted case", () => {
-  recordShadowEvent({ kind: "mismatch", action: "route.call", detail: "planted-detail-7f3a" });
+  recordPolicyEvent({ kind: "engine-error", action: "route.call", detail: "planted-detail-7f3a" });
 });
 `,
   );

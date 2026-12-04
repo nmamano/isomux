@@ -311,7 +311,8 @@ Limits(i) ==
                 [] OTHER -> FullLimits,
               Root(i))
 
-\* routeAllowedByLimits for a route with an area.
+\* The token-area rule (server/policy/rules/route.cedar) for a route with an
+\* area.
 AreaOK(i, area, level) ==
     LET l == Limits(i) IN
     \/ l.full
@@ -332,7 +333,7 @@ HasCap(i, c) == c \in Caps(i)
 
 (***************************************************************************)
 (* The messaging rule of packs (server/identity/agent-fit.ts packSenderOf, *)
-(* shared/pack-fit.ts fitsInside).                                        *)
+(* server/policy/rules/fit.cedar).                                        *)
 (***************************************************************************)
 PackSender(i) ==
     LET l == Limits(i)
@@ -361,7 +362,8 @@ PackSenderOn(i) ==
     /\ CountsForRule(l.areas)
     /\ i.kind \in {"agent", "token"} \/ PackOn(Root(i))
 
-\* fitsInside, for a target with this stop, room and manager.
+\* The fit-pack rule (fit.cedar), for a target with this stop, room and
+\* manager.
 Fits(s, stop, room, mgr) ==
     \/ stop = "chat"
     \/ /\ StopHasPack(stop)
@@ -506,7 +508,7 @@ ReachOK(i, b) == ~Isolated(Root(i)) \/ SameOs(Root(i), agent[b].mgr)
 (* TLC explores every disjunct of an action, also after one is true, so a *)
 (* guard whose second part is defined only in some cases uses IF.         *)
 (* Guards. Each mirrors a route's checks: the capability (stage 1), the   *)
-(* token area (routeAllowedByLimits), the resource guard and the fit and   *)
+(* token area (route.cedar), the resource guard and the fit and           *)
 (* reach refusals (agent-fit.ts, member-reach.ts). The root and driver    *)
 (* checks call them with the member's own browser session.               *)
 (***************************************************************************)

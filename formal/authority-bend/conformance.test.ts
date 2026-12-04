@@ -1,8 +1,10 @@
 // The link between the access decision core in Bend 2 (core.bend, built to
-// core.mjs) and the TypeScript it copies. LAWS.bend proves laws about the
-// Bend functions; they say something about the server only while each Bend
-// function gives the same answer as its TypeScript twin. A rule that changes
-// in TypeScript fails here until core.bend copies it (README.md).
+// core.mjs) and the server it copies. LAWS.bend proves laws about the Bend
+// functions; they say something about the server only while each Bend
+// function gives the same answer as its server twin: TypeScript, or for the
+// token areas and the pack fit the policy core's Cedar rules (decide). A rule
+// that changes in the server fails here until core.bend copies it
+// (README.md).
 
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
@@ -23,19 +25,19 @@ import {
 import {
   API_TOKEN_AREAS,
   intersectAreas,
-  routeAllowedByLimits,
   writesEqualFullAccess,
   type ApiTokenAccess,
+  type ApiTokenArea,
   type ApiTokenAreaLevels,
   type ApiTokenLimits,
 } from "../../shared/api-token-limits.ts";
 import {
   MEMBER_CEILING_STOPS,
-  fitsInside,
   managerRoomsOf,
   packCountsForRule,
   type FitTarget,
   type MemberPack,
+  type PackSender,
 } from "../../shared/pack-fit.ts";
 import {
   AGENT_CAPABILITIES,
@@ -63,6 +65,35 @@ import { API_ROUTES } from "../../server/routes/table.ts";
 import { authorizeRoute } from "../../server/routes/executor.ts";
 import { buildProductionGuardDeps } from "../../server/identity/guard-deps.ts";
 import type { GuardDeps } from "../../server/identity/guards.ts";
+import { decide } from "../../server/policy/core.ts";
+import {
+  fitRequest,
+  routeRequest,
+  senderFacts,
+  targetFacts,
+} from "../../server/policy/facts.ts";
+
+// The token-area rule (server/policy/rules/route.cedar) for one route.
+function areaAllowed(
+  limits: ApiTokenLimits | undefined,
+  area: ApiTokenArea,
+  needed: ApiTokenAccess,
+): boolean {
+  return decide(routeRequest("route.area", limits, { area, level: needed }))
+    .allow;
+}
+
+// The pack fit (server/policy/rules/fit.cedar) of a sender with a pack that
+// counts, to a live agent other than itself.
+function fitsPack(sender: PackSender, target: FitTarget): boolean {
+  return decide(
+    fitRequest("agent.fit", senderFacts(sender), targetFacts(target), {
+      self: false,
+      reply: false,
+      heardFrom: false,
+    }),
+  ).allow;
+}
 
 // A Bend value as core.mjs passes it: a constructor is {$: name, ...fields}.
 type B = { $: string; [field: string]: unknown };
@@ -497,7 +528,7 @@ describe("areas", () => {
     ]);
   });
 
-  it("routeAllowedByLimits for every area, held level and route level", () => {
+  it("the token-area rule for every area, held level and route level", () => {
     for (const a of API_TOKEN_AREAS)
       for (const held of [undefined, "read", "write"] as const)
         for (const needed of ["read", "write"] as const) {
@@ -511,10 +542,7 @@ describe("areas", () => {
             a,
             held,
             needed,
-            ok: routeAllowedByLimits(
-              { areas: levels },
-              { area: a, level: needed },
-            ),
+            ok: areaAllowed({ areas: levels }, a, needed),
           });
         }
   });
@@ -579,7 +607,7 @@ describe("areas", () => {
             s,
             a,
             needed,
-            ok: routeAllowedByLimits(limits, { area: a, level: needed }),
+            ok: areaAllowed(limits, a, needed),
           });
     }
   });
@@ -729,34 +757,35 @@ describe("identities", () => {
         });
   });
 
-  it("Core.area is routeAllowedByLimits on the identity's limits", () => {
+  it("Core.area is the token-area rule on the identity's limits", () => {
     // The identity's limits are its token's, its agent grant's, and its
-    // member's pack (memberPackLimits), as withMemberPack makes them.
+    // member's pack (memberPackLimits), as withMemberPack makes them. One
+    // area and level per identity, in turn: an engine call costs about
+    // 0.3 ms, and every area and level still meets about 80 identities.
+    const LEVELS = ["read", "write"] as const;
     let limited = 0;
-    for (const { spec, i, id } of cases) {
+    cases.forEach(({ spec, i, id }, n) => {
       if (id.apiTokenLimits) limited++;
-      for (const a of API_TOKEN_AREAS)
-        for (const needed of ["read", "write"] as const)
-          expect({
-            spec,
-            a,
-            needed,
-            ok: callBool(
-              "Core.area",
-              i,
-              con(`A${a[0]!.toUpperCase()}${a.slice(1)}`),
-              level(needed),
-            ),
-          }).toEqual({
-            spec,
-            a,
-            needed,
-            ok: routeAllowedByLimits(id.apiTokenLimits, {
-              area: a,
-              level: needed,
-            }),
-          });
-    }
+      const a = API_TOKEN_AREAS[n % API_TOKEN_AREAS.length]!;
+      const needed =
+        LEVELS[Math.floor(n / API_TOKEN_AREAS.length) % LEVELS.length]!;
+      expect({
+        spec,
+        a,
+        needed,
+        ok: callBool(
+          "Core.area",
+          i,
+          con(`A${a[0]!.toUpperCase()}${a.slice(1)}`),
+          level(needed),
+        ),
+      }).toEqual({
+        spec,
+        a,
+        needed,
+        ok: areaAllowed(id.apiTokenLimits, a, needed),
+      });
+    });
     expect(limited).toBeGreaterThan(CASES / 3);
   });
 
@@ -773,7 +802,7 @@ describe("identities", () => {
         spec,
         ceiling: stopFromBend(call("Core.sender_ceiling", i)),
         areas: areasFromBend(call("Core.areas", i)),
-        // A set: fitsInside reads the rooms only with includes.
+        // A set: the fit rule reads the rooms only as membership.
         rooms:
           rooms.$ === "RAll"
             ? undefined
@@ -811,7 +840,7 @@ describe("identities", () => {
       });
   });
 
-  it("Core.fits and Core.fits_agent are fitsInside and identityFitsAgent", () => {
+  it("Core.fits and Core.fits_agent are the pack fit rule and identityFitsAgent", () => {
     // The target: an agent at every stop, in a room, managed by a member.
     const t = new Gen(4);
     let fits = 0;
@@ -831,7 +860,7 @@ describe("identities", () => {
       };
       const sender = packSenderOf(id);
       if (sender) {
-        const want = fitsInside(sender, target);
+        const want = fitsPack(sender, target);
         if (want) fits++;
         else refused++;
         expect({

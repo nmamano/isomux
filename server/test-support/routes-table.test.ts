@@ -36,10 +36,11 @@ import {
 } from "../identity/index.ts";
 import type { GuardDeps } from "../identity/guards.ts";
 import { AGENT_WRITE_FIT_TABLE } from "../identity/agent-fit.ts";
+import { decide } from "../policy/core.ts";
+import { routeRequest } from "../policy/facts.ts";
 import {
   API_TOKEN_AREAS,
   API_TOKEN_PRESETS,
-  routeAllowedByLimits,
 } from "../../shared/api-token-limits.ts";
 import { belowStandard } from "../../shared/agent-access.ts";
 import { MEMBER_CEILING_STOPS } from "../../shared/pack-fit.ts";
@@ -3597,16 +3598,26 @@ describe("route table: API token areas", () => {
       "officeSecrets.reveal",
       "webhooks.readSecret",
     ];
-    const reached = showsSecrets.filter((opId) =>
-      routeAllowedByLimits(API_TOKEN_PRESETS.readOnly, byOpId(opId).tokenArea),
+    const reached = showsSecrets.filter(
+      (opId) =>
+        decide(
+          routeRequest(
+            "route.area",
+            API_TOKEN_PRESETS.readOnly,
+            byOpId(opId).tokenArea,
+          ),
+        ).allow,
     );
     expect(reached).toEqual([]);
     // The preset itself is not empty: it does reach a plain read.
     expect(
-      routeAllowedByLimits(
-        API_TOKEN_PRESETS.readOnly,
-        byOpId("agents.discovery").tokenArea,
-      ),
+      decide(
+        routeRequest(
+          "route.area",
+          API_TOKEN_PRESETS.readOnly,
+          byOpId("agents.discovery").tokenArea,
+        ),
+      ).allow,
     ).toBe(true);
   });
 

@@ -185,7 +185,7 @@ import {
   buildProductionGuardDeps,
   type GuardDepsLiveReaders,
 } from "./identity/guard-deps.ts";
-import { bootPolicyShadow } from "./policy/core.ts";
+import { bootPolicy } from "./policy/core.ts";
 import {
   identityFitsAgent,
   textIsPlain,
@@ -7774,9 +7774,10 @@ export async function startServer(
 ): Promise<ServerHandle> {
   resetServerModuleState();
   bootPrelude();
-  // The Cedar shadow of the policy core loads here, before the first request
-  // (server/policy/core.ts).
-  bootPolicyShadow();
+  // The policy core's rules load here, before the first request
+  // (server/policy/core.ts). The main process already refused to start when
+  // they do not load.
+  bootPolicy();
   createManagers(opts, {
     liveEmit,
     stepsChanged,
@@ -8175,6 +8176,14 @@ export async function runOfficeMain(): Promise<void> {
     process.exit(1);
   }
   if (split.mode === "split") setOfficeAgentHost(split.host);
+  // The policy core decides every token area, pack fit and trust label
+  // (server/policy/core.ts): without its rules it refuses them all, so an
+  // office whose rules do not load does not start.
+  const policyError = bootPolicy();
+  if (policyError !== null) {
+    console.error(`[policy] refusing to start: ${policyError}`);
+    process.exit(1);
+  }
   // Close the state root to other OS users (task fe7619bc). After the split
   // check, which must still see and refuse a root that is not private.
   secureStateRoot();

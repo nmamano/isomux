@@ -19,7 +19,7 @@ check.sh needs bun and git. It fetches Bend 2 at a pinned commit once into `~/.c
 - `LAWS.bend`: the laws, the well-formedness conditions, and the witnesses.
 - `PROOF.bend`: the proofs, generated: edit the files in `proof/` and run `proof/build.py`. Bend infers no argument, so every lemma call spells its terms; the generators build them from each guard's conjuncts (`proof/chains.py`, which must follow `core.bend`). The kernel checks `PROOF.bend` itself, so the generator needs no trust.
 - `core.mjs`: the JavaScript build of `core.bend`, with the sha256 of the `core.bend` it came from.
-- `conformance.test.ts`: runs `core.mjs` against the TypeScript. Part A compares the helpers (stops, areas, capabilities, limits, fit, ceiling) with their TypeScript twins over random identities built as the server builds them. Part B compares `Core.decide` with the executor's `authorizeRoute` for every step that has a route, both ways.
+- `conformance.test.ts`: runs `core.mjs` against the TypeScript. Part A compares the helpers (stops, areas, capabilities, limits, fit, ceiling) with their TypeScript twins over random identities built as the server builds them; the twins of the area and fit rules are the policy core's `decide` (Cedar). Part B compares `Core.decide` with the executor's `authorizeRoute` for every step that has a route, both ways.
 
 ## The laws
 

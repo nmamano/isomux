@@ -1,5 +1,5 @@
-// The Cedar shadow engine: @cedar-policy/cedar-wasm with the rules of
-// rules/*.cedar and rules/policy.cedarschema.
+// The Cedar engine of the policy core: @cedar-policy/cedar-wasm with the
+// rules of rules/*.cedar and rules/policy.cedarschema.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,19 +20,22 @@ const RULE_DIR = join(import.meta.dir, "rules");
 
 let wasm: CedarWasm | null = null;
 let loaded = false;
-// The loaded set is the shipped rules (not a test's planted set).
-let shippedLoaded = false;
+// A load was tried in this process (the boot's, or the first decision's).
+let tried = false;
+// Loads so far, failed ones too.
+let loads = 0;
 
 // Cedar's answers by request. Cedar is pure for a loaded set and an office
-// has few distinct fact sets, so nearly every call hits: the shadow costs
-// about 0.3 ms per Cedar call, and an MCP request lists its tools with about
-// 25 decisions. Cleared at each load.
+// has few distinct fact sets, so nearly every call hits: a miss costs about
+// 0.3 ms, and an MCP request lists its tools with about 25 decisions.
+// Cleared at each load.
 const ANSWERS_KEPT = 1024;
 const answers = new Map<string, CedarAnswer>();
 
 // The WASM module, loaded at the first use (Bun compiles it synchronously from
 // the package's nodejs build). Not a static import: every module that reaches
-// a decision imports this one, and only the shadow needs the WASM.
+// a decision imports this one, and a test process that never decides need not
+// compile the WASM.
 function cedarWasm(): CedarWasm {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy, see above
   wasm ??= require("@cedar-policy/cedar-wasm/nodejs") as CedarWasm;
@@ -116,6 +119,8 @@ function setId(action: string): string {
 // with the schema, after the schema validates it. Throws when the WASM or
 // the text does not load.
 export function loadCedarPolicies(policyText?: string): void {
+  tried = true;
+  loads += 1;
   const cedar = cedarWasm();
   const schema = shippedSchemaText();
   const staticPolicies = policiesById(cedar, policyText ?? shippedPolicyText());
@@ -136,7 +141,6 @@ export function loadCedarPolicies(policyText?: string): void {
     ([id, policy]) => [id, policy, policyActions(cedar, policy)] as const,
   );
   loaded = false;
-  shippedLoaded = false;
   answers.clear();
   for (const action of POLICY_ACTIONS) {
     const own = Object.fromEntries(
@@ -150,17 +154,21 @@ export function loadCedarPolicies(policyText?: string): void {
   }
   answers.clear();
   loaded = true;
-  shippedLoaded = policyText === undefined;
-}
-
-// Whether the shipped rules are loaded.
-export function cedarShippedLoaded(): boolean {
-  return loaded && shippedLoaded;
 }
 
 // Whether a policy set is loaded.
 export function cedarLoaded(): boolean {
   return loaded;
+}
+
+// Whether a load was tried in this process.
+export function cedarLoadTried(): boolean {
+  return tried;
+}
+
+// Loads so far: a new set (a test's planted one) is a new count.
+export function cedarLoadCount(): number {
+  return loads;
 }
 
 // The request as Cedar JSON: the principal and the resource are one entity
@@ -232,4 +240,13 @@ export function setCedarPoliciesForTest(policyText: string): void {
 }
 export function restoreShippedCedarPolicies(): void {
   loadCedarPolicies();
+}
+// Test only: unload the set, as a failed load leaves it. The next decision
+// finds no set and does not try to load again; restoreShippedCedarPolicies
+// puts the shipped set back.
+export function unloadCedarPoliciesForTest(): void {
+  loads += 1;
+  loaded = false;
+  tried = true;
+  answers.clear();
 }

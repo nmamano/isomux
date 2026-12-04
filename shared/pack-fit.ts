@@ -1,12 +1,7 @@
 // The messaging rule of permission packs (task 134b8f77): a sender with a
 // pack writes only to agents whose access fits inside that pack.
 
-import {
-  stopHasFolder,
-  stopHasPack,
-  stopIncludes,
-  type AgentAccess,
-} from "./agent-access.ts";
+import type { AgentAccess } from "./agent-access.ts";
 import {
   API_TOKEN_PRESETS,
   parseApiTokenLimits,
@@ -101,33 +96,6 @@ export function packCountsForRule(areas: ApiTokenAreaLevels): boolean {
     ([area, level]) =>
       level === "write" && writesEqualFullAccess(area as ApiTokenArea),
   );
-}
-
-const LEVEL_RANK = { read: 1, write: 2 } as const;
-
-// Whether `target` fits inside `sender`. An agent at chat has no tools and
-// fits every sender.
-export function fitsInside(sender: PackSender, target: FitTarget): boolean {
-  if (target.access === "chat") return true;
-  if (!stopHasPack(target.access) || !target.pack?.areas) return false;
-  if (!stopIncludes(sender.ceiling, target.access)) return false;
-  if (sender.agent && stopHasFolder(target.access)) return false;
-  for (const [area, level] of Object.entries(target.pack.areas)) {
-    const own = sender.areas[area as ApiTokenArea];
-    // The target posts in a room chat as itself, marked limited, so the
-    // sender needs only to read it (task 5b055cf3).
-    const needed = area === "membersChat" ? "read" : level;
-    if (!own || LEVEL_RANK[own] < LEVEL_RANK[needed]) return false;
-  }
-  // The target reaches every room its manager reaches: a room-limited sender
-  // must have them all.
-  if (sender.rooms) {
-    const rooms = sender.rooms;
-    if (!rooms.includes(target.roomId)) return false;
-    if (!target.managerRooms?.every((room) => rooms.includes(room)))
-      return false;
-  }
-  return true;
 }
 
 // The close code of an office socket whose member's permission pack changed:

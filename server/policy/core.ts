@@ -2,22 +2,21 @@
 // per (principal, action, resource, context). The loader (facts.ts) builds
 // the request from live state; decide() reads only its argument.
 //
-// Slice 1 (task 00d83732): the TS rules (ts-rules.ts) decide, and the Cedar
-// rules (rules/*.cedar, cedar.ts) run in shadow on the same request. A
-// difference is recorded (shadow-registry.ts), logged once per key in
-// production, and fails the test it happens in.
+// The Cedar rules (rules/*.cedar, cedar.ts) decide. A facts-invalid deny or
+// an engine failure is a deny with its own code, recorded
+// (policy-events.ts), logged once per key, and fails the test it happens in.
 
 import type { ApiTokenArea } from "../../shared/api-token-limits.ts";
 import type { AgentSenderTrust } from "../../shared/identity.ts";
 import {
   cedarDecide,
+  cedarLoadCount,
   cedarLoaded,
-  cedarShippedLoaded,
+  cedarLoadTried,
   loadCedarPolicies,
   type CedarAnswer,
 } from "./cedar.ts";
-import { recordShadowEvent, shadowEventCount } from "./shadow-registry.ts";
-import { tsDecide } from "./ts-rules.ts";
+import { recordPolicyEvent } from "./policy-events.ts";
 
 // 0 none, 1 read, 2 write.
 export type Level = 0 | 1 | 2;
@@ -217,25 +216,30 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
 // disagree, a bug and not a refusal.
 export const POLICY_FACTS_INVALID = "policy_facts_invalid";
 
-// allow: the policies that permit (TS names one). deny: the forbid that
-// decided, or null for no permit (default deny).
+// The code of a deny because the engine failed: no rules loaded, Cedar threw,
+// or a rule errored. A bug, not a refusal.
+export const POLICY_ENGINE_ERROR = "policy_engine_error";
+
+// allow: the policies that permit, sorted. deny: code "forbidden" with the
+// forbid that decided (the first in sorted order), or null for no permit
+// (default deny); or a failure code (POLICY_FACTS_INVALID,
+// POLICY_ENGINE_ERROR).
 export type Decision =
   | { allow: true; rules: string[] }
   | { allow: false; code: string; rule: string | null };
 
-// The decision for one request: the TS rules' answer. The Cedar shadow runs
-// on the same request when its rules are loaded (bootPolicyShadow; in a test
-// process at the first decision).
+// The decision for one request: Cedar's answer with the loaded rules. The
+// rules load at boot (bootPolicy) or at the first decision of the process,
+// once; with none loaded, every decision is a deny.
 export function decide(req: PolicyRequest): Decision {
-  const decision = tsDecide(req);
-  if (cedarLoaded() || loadForTests()) shadow(req, decision);
+  const decision = cedarDecision(req);
   for (const fn of listeners) fn(req, decision);
   return decision;
 }
 
 const listeners = new Set<(req: PolicyRequest, decision: Decision) => void>();
 
-// Called after each decision with the request and the TS answer (the trace
+// Called after each decision with the request and the answer (the trace
 // checking of task 06452ac6). Returns the unsubscribe.
 export function onDecision(
   fn: (req: PolicyRequest, decision: Decision) => void,
@@ -245,116 +249,90 @@ export function onDecision(
   return () => listeners.delete(own);
 }
 
-let loadTried = false;
-
-// Loads and preparses the Cedar rules, off the request path, at boot. A load
-// failure logs one error line and leaves the shadow off (TS still decides).
-export function bootPolicyShadow(): void {
-  loadTried = true;
-  // A server started again in one process (the test harness) keeps the set.
-  if (cedarShippedLoaded()) return;
+// Loads and preparses the Cedar rules, off the request path. Returns the
+// error, or null when they loaded. The office's main process calls it at boot
+// and refuses to start on an error; any other process loads at its first
+// decision. One try per process.
+export function bootPolicy(): string | null {
+  if (cedarLoaded()) return null;
+  if (cedarLoadTried()) return "the policy rules did not load";
   try {
     loadCedarPolicies();
+    return null;
   } catch (error) {
-    recordShadowEvent({
-      kind: "engine-error",
-      action: "load",
-      detail: String(error),
-    });
-    console.error(
-      `[policy] the Cedar shadow did not load; the TS rules decide alone: ${String(error)}`,
-    );
+    const detail = String(error);
+    recordPolicyEvent({ kind: "engine-error", action: "load", detail });
+    console.error(`[policy] the Cedar rules did not load: ${detail}`);
+    return detail;
   }
 }
 
-// bun test sets NODE_ENV to "test": there the first decision loads the
-// shadow, so every test that reaches a decision checks it.
-function loadForTests(): boolean {
-  if (loadTried || process.env.NODE_ENV !== "test") return false;
-  bootPolicyShadow();
-  return cedarLoaded();
-}
-
-// Logged keys: a systematic difference logs once per process, not once per
-// call.
+// Logged keys: a systematic failure logs once per loaded rule set, not once
+// per call.
 const logged = new Set<string>();
 
 function logOnce(key: string, line: string): void {
-  if (logged.has(key)) return;
-  logged.add(key);
+  const own = `${cedarLoadCount()} ${key}`;
+  if (logged.has(own)) return;
+  logged.add(own);
   console.error(line);
 }
 
-// The facts and both answers, as the log and the event carry them: ids,
+// The facts and Cedar's answer, as the log and the event carry them: ids,
 // areas and levels only.
-function describe(req: PolicyRequest, ts: Decision, cedar: string): string {
-  const tsText = ts.allow
-    ? `allow ${ts.rules.join(",")}`
-    : `deny ${ts.rule ?? "(no permit)"}`;
-  return `${req.action}: ts ${tsText}; cedar ${cedar}; facts ${JSON.stringify({
+function describe(req: PolicyRequest, cedar: string): string {
+  return `${req.action}: cedar ${cedar}; facts ${JSON.stringify({
     principal: req.principal,
     resource: req.resource,
     context: req.context,
   })}`;
 }
 
-// Whether Cedar's answer is the TS answer: the same allow, and the rule TS
-// names among Cedar's reasons (a deny with no rule: no reason either).
-function sameAnswer(ts: Decision, cedar: CedarAnswer): boolean {
-  if (ts.allow !== cedar.allow) return false;
-  const rule = ts.allow ? ts.rules[0] : ts.rule;
-  return rule === null || rule === undefined
-    ? cedar.reasons.length === 0
-    : cedar.reasons.includes(rule);
+function engineError(req: PolicyRequest, why: string, key: string): Decision {
+  const detail = describe(req, why);
+  recordPolicyEvent({ kind: "engine-error", action: req.action, detail });
+  logOnce(
+    `error ${req.action} ${key}`,
+    `[policy] ${POLICY_ENGINE_ERROR}: ${detail}`,
+  );
+  return { allow: false, code: POLICY_ENGINE_ERROR, rule: null };
 }
 
-function shadow(req: PolicyRequest, ts: Decision): void {
+function cedarDecision(req: PolicyRequest): Decision {
+  if (!cedarLoaded() && bootPolicy() !== null)
+    return engineError(req, "no rules loaded", "unloaded");
   let cedar: CedarAnswer;
   try {
     cedar = cedarDecide(req);
   } catch (error) {
-    const detail = describe(req, ts, `threw ${String(error)}`);
-    recordShadowEvent({ kind: "engine-error", action: req.action, detail });
-    logOnce(
-      `error ${req.action}`,
-      `[policy] the Cedar shadow failed: ${detail}`,
-    );
-    return;
+    return engineError(req, `threw ${String(error)}`, "threw");
   }
-  const factsInvalid =
-    !cedar.allow && cedar.reasons.some((id) => FACTS_INVALID_IDS.has(id));
-  if (!factsInvalid && cedar.errors.length === 0 && sameAnswer(ts, cedar))
-    return;
-  // Only an event builds its detail: the facts as JSON.
-  const detail = describe(
-    req,
-    ts,
-    `${cedar.allow ? "allow" : "deny"} ${cedar.reasons.join(",") || "(no permit)"}${
-      cedar.errors.length > 0 ? ` errors ${cedar.errors.join("; ")}` : ""
-    }`,
-  );
-  if (factsInvalid) {
-    recordShadowEvent({ kind: "facts-invalid", action: req.action, detail });
+  const reasons = [...cedar.reasons].sort();
+  const answer = `${cedar.allow ? "allow" : "deny"} ${reasons.join(",") || "(no permit)"}`;
+  // A facts-invalid deny wins over every other forbid beside it.
+  const invalid = cedar.allow
+    ? undefined
+    : reasons.find((id) => FACTS_INVALID_IDS.has(id));
+  if (invalid !== undefined) {
+    const detail = describe(req, answer);
+    recordPolicyEvent({ kind: "facts-invalid", action: req.action, detail });
     logOnce(
-      `facts ${req.action} ${cedar.reasons.join(",")}`,
+      `facts ${req.action} ${reasons.join(",")}`,
       `[policy] ${POLICY_FACTS_INVALID}: the loader gave facts no office holds: ${detail}`,
     );
-    return;
+    return { allow: false, code: POLICY_FACTS_INVALID, rule: invalid };
   }
-  if (cedar.errors.length > 0) {
-    recordShadowEvent({ kind: "engine-error", action: req.action, detail });
-    logOnce(
-      `error ${req.action} ${cedar.errors.join(",")}`,
-      `[policy] a Cedar rule errored: ${detail}`,
+  // Cedar skips a policy that errors, so a forbid that errors would let the
+  // request through: any error is a deny.
+  if (cedar.errors.length > 0)
+    return engineError(
+      req,
+      `${answer} errors ${cedar.errors.join("; ")}`,
+      cedar.errors.join(","),
     );
-    return;
-  }
-  recordShadowEvent({ kind: "mismatch", action: req.action, detail });
-  const tsRule = ts.allow ? ts.rules.join(",") : (ts.rule ?? "");
-  logOnce(
-    `mismatch ${req.action} ${ts.allow} ${tsRule} ${cedar.allow} ${cedar.reasons.join(",")}`,
-    `[policy] shadow mismatch (count ${shadowEventCount()}): ${detail}`,
-  );
+  return cedar.allow
+    ? { allow: true, rules: reasons }
+    : { allow: false, code: "forbidden", rule: reasons[0] ?? null };
 }
 
 // The label an agent's message to another agent carries: the most trusted of
