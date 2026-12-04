@@ -74,12 +74,17 @@ import {
 } from "../../server/policy/facts.ts";
 
 // The token-area rule (server/policy/rules/route.cedar) for one route.
+// Core.area is the area rule alone: a guard that a replies-only token may
+// not pass (memory) adds its own conjunct, so the switch is left out here.
 function areaAllowed(
   limits: ApiTokenLimits | undefined,
   area: ApiTokenArea,
   needed: ApiTokenAccess,
 ): boolean {
-  return decide(routeRequest("route.area", limits, { area, level: needed }))
+  const areasOnly = limits?.repliesOnly
+    ? { ...limits, repliesOnly: undefined }
+    : limits;
+  return decide(routeRequest("route.area", areasOnly, { area, level: needed }))
     .allow;
 }
 

@@ -394,3 +394,165 @@ describe("replies-only API token: its messages are data", () => {
     expect(pending(peer.id)).toHaveLength(0);
   });
 });
+
+// Task df0026db. A member may give a custom replies-only token memory write
+// (and no areas at all means every area). Agents read memory as their own
+// notes, with no data mark, so the token writes none; its task and room chat
+// text carries the limited mark, which a full-access area's write would
+// otherwise drop (writesAsData).
+describe("replies-only API token: no memory, and marked shared text", () => {
+  const MEMORY_WRITE = {
+    areas: {
+      ...API_TOKEN_PRESETS.talkToAgents.areas,
+      memory: "write",
+      tasks: "write",
+      membersChat: "write",
+      // Agent memory also needs agents.setInstructions.
+      agentManagement: "write",
+    },
+  };
+
+  it("refuses a memory write whatever its areas say, and still reads memory", async () => {
+    const { srv, owner, ownerId, mint } = await office();
+    const agent = await spawn(srv, "Worker", ownerId);
+    const custom = await mint({ ...MEMORY_WRITE, repliesOnly: true });
+    const noAreas = await mint({ repliesOnly: true });
+    const plain = await mint(MEMORY_WRITE);
+    expect([custom.status, noAreas.status, plain.status]).toEqual([
+      201, 201, 201,
+    ]);
+    const officeMemory = async () =>
+      (
+        await call(srv, "/api/memory?scope=office", {
+          rawSessionId: owner.rawSessionId,
+        })
+      ).body as { text: string; version: string };
+
+    // The enabling condition: the same areas without the switch write memory.
+    const control = await call(
+      srv,
+      "/api/memory",
+      { bearer: plain.bearer },
+      { method: "POST", body: { scope: "office", text: "control line" } },
+    );
+    expect(control.status).toBe(201);
+    const before = await officeMemory();
+    expect(before.text).toContain("control line");
+    // Agent memory: the route's refusal answers before the handler's check.
+    const agentMemory = async () =>
+      (
+        await call(srv, `/api/memory?scope=agent&scopeId=${agent.id}`, {
+          rawSessionId: owner.rawSessionId,
+        })
+      ).body as { text: string; version: string };
+    const agentControl = await call(
+      srv,
+      "/api/memory",
+      { bearer: plain.bearer },
+      {
+        method: "POST",
+        body: { scope: "agent", scopeId: agent.id, text: "agent control" },
+      },
+    );
+    expect(agentControl.status).toBe(201);
+    const agentBefore = await agentMemory();
+    expect(agentBefore.text).toContain("agent control");
+
+    for (const [name, token] of [
+      ["custom", custom],
+      ["noAreas", noAreas],
+    ] as const) {
+      const append = await call(
+        srv,
+        "/api/memory",
+        { bearer: token.bearer },
+        {
+          method: "POST",
+          body: { scope: "office", text: `planted by ${name}` },
+        },
+      );
+      const replace = await call(
+        srv,
+        "/api/memory",
+        { bearer: token.bearer },
+        {
+          method: "PUT",
+          body: {
+            scope: "office",
+            text: `replaced by ${name}`,
+            version: before.version,
+          },
+        },
+      );
+      const agentAppend = await call(
+        srv,
+        "/api/memory",
+        { bearer: token.bearer },
+        {
+          method: "POST",
+          body: { scope: "agent", scopeId: agent.id, text: `by ${name}` },
+        },
+      );
+      for (const [verb, res] of [
+        ["append", append],
+        ["replace", replace],
+        ["agent append", agentAppend],
+      ] as const)
+        expect({ name, verb, status: res.status, error: res.error }).toEqual({
+          name,
+          verb,
+          status: 403,
+          error: expect.objectContaining({
+            code: "forbidden",
+            area: "memory",
+            level: "write",
+            repliesOnly: true,
+          }),
+        });
+      const read = await call(srv, "/api/memory?scope=office", {
+        bearer: token.bearer,
+      });
+      expect({ name, status: read.status }).toEqual({ name, status: 200 });
+    }
+    expect(await officeMemory()).toEqual(before);
+    expect(await agentMemory()).toEqual(agentBefore);
+  });
+
+  it("marks the tasks and room chat posts it writes limited, where the same areas without the switch write plain text", async () => {
+    const { srv, mint } = await office();
+    const roomId = srv.agentManager.getRooms()[0].id;
+    const custom = await mint({ ...MEMORY_WRITE, repliesOnly: true });
+    const noAreas = await mint({ repliesOnly: true });
+    const plain = await mint(MEMORY_WRITE);
+    const limitedOf = (body: unknown) =>
+      (body as { limited?: unknown } | null)?.limited === true;
+    const marks: Record<string, unknown> = {};
+    for (const [name, token] of [
+      ["custom", custom],
+      ["noAreas", noAreas],
+      ["plain", plain],
+    ] as const) {
+      const task = await call(
+        srv,
+        "/api/tasks",
+        { bearer: token.bearer },
+        { method: "POST", body: { title: `a task from ${name}` } },
+      );
+      const post = await call(
+        srv,
+        `/api/rooms/${encodeURIComponent(roomId)}/chat`,
+        { bearer: token.bearer },
+        { method: "POST", body: { text: `a post from ${name}` } },
+      );
+      marks[name] = {
+        task: [task.status, limitedOf(task.body)],
+        post: [post.status, limitedOf(post.body)],
+      };
+    }
+    expect(marks).toEqual({
+      custom: { task: [201, true], post: [201, true] },
+      noAreas: { task: [201, true], post: [201, true] },
+      plain: { task: [201, false], post: [201, false] },
+    });
+  });
+});

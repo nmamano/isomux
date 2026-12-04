@@ -1342,7 +1342,7 @@ Cosas que puedes hacer por él:
   "settings.apiTokens.access.talkToAgents": "Hablar con agentes",
   "settings.apiTokens.access.repliesOnly": "Solo respuestas",
   "settings.apiTokens.repliesOnlyHint":
-    "Solo envía a los agentes que le escribieron primero",
+    "Solo envía a los agentes que le escribieron primero. No escribe en la memoria",
   "settings.apiTokens.access.custom": "Personalizado",
   "settings.memberPack.workWithAgents": "Trabajar con agentes",
   "settings.memberPack.hint":

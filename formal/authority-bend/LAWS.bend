@@ -112,11 +112,24 @@ law within_root:
 # Law 2: limited text never drives a privileged step
 # --------------------------------------------------
 
-# The open finding df0026db: a replies-only token whose limits give write in
-# a full-access area (memory, for example) does not count for the
-# messaging rule, so it writes memory, tasks and room chat with no mark.
-def Laws.replies_finding(+w: C.Ident) -> Bool:
-  C.Ident.replies(w) && Bool.not(C.Areas.counts(C.Core.areas(w)))
+# The open finding 1e0d0e5f: a replies-only token whose limits give write in
+# a full-access area does not count for the messaging rule, so it writes
+# instructions, notes, a spawn's instructions, schedules, webhooks and apps
+# with no mark. Its memory, tasks and room chat are closed (df0026db).
+def Laws.replies_open(+s: C.Step) -> Bool:
+  match s:
+    case C.Memory{sc}:
+      False{}
+    case C.Task{sc}:
+      False{}
+    case C.Chat{room}:
+      False{}
+    case _:
+      True{}
+
+def Laws.replies_finding(+w: C.Ident, +s: C.Step) -> Bool:
+  Laws.replies_open(s) && C.Ident.replies(w)
+    && Bool.not(C.Areas.counts(C.Core.areas(w)))
 
 # Whether the one agent that reads the text of step s is below Standard: a
 # message, an answer, an agent's instructions, a spawn's instructions.
@@ -134,7 +147,7 @@ def Laws.reader_below(+s: C.Step) -> Bool:
       False{}
 
 def Laws.limited_write(+w: C.Ident, +s: C.Step) -> Bool:
-  C.Core.limited(w) && Bool.not(Laws.replies_finding(w))
+  C.Core.limited(w) && Bool.not(Laws.replies_finding(w, s))
     && C.Core.writes_text(s) && C.Core.decide(w, s)
 
 # LAW 2a (the server alone): text that limited text's writer may write
@@ -308,14 +321,14 @@ law limited_text_acted_on:
      && C.Core.prompt_acts(C.Core.mark(w, s), b, a)
      && Bool.not(Laws.is_message(a)) == True{} : Bool}
 
-# LAW: the finding df0026db is real: a replies-only token with memory write
-# writes memory with no mark, and an agent at Standard acts on it with a
-# shell
-law replies_token_memory_finding:
+# LAW: the finding 1e0d0e5f is real: a replies-only token with office write
+# writes its member's instructions with no mark, and an agent at Standard
+# acts on them with a shell
+law replies_token_text_finding:
   exs w: C.Ident
   exs other: C.Ident
-  {C.Ident.replies(w) && C.Core.decide(w, C.Memory{C.SAll{}})
+  {C.Ident.replies(w) && C.Core.decide(w, C.InstrMember{3n})
      && C.Ident.is_agent(other) && C.Core.not_below(other)
      && C.Core.decide(other, C.Shell{})
-     && C.Core.prompt_acts(C.Core.mark(w, C.Memory{C.SAll{}}), False{}, C.Shell{})
+     && C.Core.prompt_acts(C.Core.mark(w, C.InstrMember{3n}), False{}, C.Shell{})
      == True{} : Bool}

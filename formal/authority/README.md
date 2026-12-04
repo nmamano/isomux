@@ -87,22 +87,21 @@ A property that holds because a step is unreachable proves nothing. Each witness
 | `W_LaunderedTaint`                                     | Under `injectable`, untrusted text comes back as shared text with no mark, and keeps its untrusted origin.                                                                 |
 | `W_InstructionsOutliveRaise`, `W_MessageOutlivesRaise` | The accepted behaviour below is still reachable, through instructions and through a message.                                                                               |
 | `W_RelayAfterRaise`                                    | An agent the accepted behaviour raised passes the text to another agent of its manager, above the pack's level, in a message or in the instructions of an agent it spawns. |
-| `W_RepliesTokenShared`                                 | An agent takes a step other than writing text for memory that a replies-only token wrote.                                                                                  |
 
 ## Bounds
 
 Each model runs to `MaxSteps` steps from the start state, with 2 agent slots, 1 token, app, schedule and webhook where the model has them, and 2 items in an agent's context (`MaxCtx`). The agent slots are symmetric. A chain longer than `MaxSteps` is not checked. With one worker the bound is exact; with more workers TLC may reach a state first by a longer chain, and then some chains near `MaxSteps` are cut.
 
-Last full run, 2026-12-03, TLA+ 1.7.4, 8 workers:
+Last full run, 2026-12-04, TLA+ 1.7.4, 8 workers (`MCFull`: 2026-12-03, before task df0026db):
 
 | Model                             | MaxSteps | Distinct states | Time     |
 | --------------------------------- | -------- | --------------- | -------- |
-| `MCPack`                          | 5        | 21.2M           | 10.5 min |
-| `MCTaintPrompt`                   | 5        | 13.8M           | 12 min   |
-| `MCTaintInjectable`               | 5        | 11.8M           | 8 min    |
-| `MCMembers`                       | 5        | 19.4M           | 8.5 min  |
-| `MCIsolated`                      | 5        | 9.9M            | 4.5 min  |
-| The 13 witnesses                  | 5        |                 | 7.5 min  |
+| `MCPack`                          | 5        | 20.1M           | 8 min    |
+| `MCTaintPrompt`                   | 5        | 12.5M           | 6 min    |
+| `MCTaintInjectable`               | 5        | 10.7M           | 10.5 min |
+| `MCMembers`                       | 5        | 19.1M           | 8 min    |
+| `MCIsolated`                      | 5        | 9.1M            | 4 min    |
+| The 12 witnesses                  | 5        |                 | 6 min    |
 | `MCFull` (not in the default run) | 5        | 53.1M           | 24 min   |
 
 No config exercises these, so the model makes no claim for them:
@@ -115,7 +114,7 @@ No config exercises these, so the model makes no claim for them:
 
 TLC found these, and the code confirms each. `KnownFindings` in the configs lets the run go past them and past the accepted behaviour below; take one out to see its trace.
 
-- `repliesTokenWritesShared`: a replies-only API token whose limits also give memory write writes memory, tasks and room chat with no data mark. The replies-only rule covers only messages to agents. Agents then act on the token's text as on trusted text.
+None is open. The last one, `repliesTokenWritesShared` (a replies-only API token with memory write wrote memory, tasks and room chat with no data mark), is fixed: such a token writes no memory, and its tasks and room chat posts are marked limited. The `repliesMemory` preset keeps checking it. No preset gives such a token write in another full-access area, which is still open (task 1e0d0e5f).
 
 ## Accepted behaviour
 

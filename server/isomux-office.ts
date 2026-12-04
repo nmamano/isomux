@@ -5265,8 +5265,9 @@ function buildExecutorDeps(
   const membersChatAuthorFor = (
     identity: Identity,
   ): MembersChatAuthor | null => {
-    // An agent below Standard, or an identity whose pack the messaging rule
-    // bounds, writes text agents read as data, as on the board.
+    // An agent below Standard, a replies-only API token, or an identity whose
+    // pack the messaging rule bounds, writes text agents read as data, as on
+    // the board.
     const limited = writesAsData(identity) ? { limited: true as const } : {};
     if (identity.scope === "agent" && identity.agentId) {
       const display = agentManager.getAgentDisplay(identity.agentId);

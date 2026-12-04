@@ -384,6 +384,7 @@ FitsAgent(i, b) ==
 \* writesAsData: the server marks what this identity writes as data.
 WritesAsData(i) ==
     \/ i.kind = "agent" /\ BelowStandard(agent[i.id].stop)
+    \/ i.kind = "token" /\ token[i.id].lim.replies
     \/ PackSenderOn(i)
 
 \* Whether agent b wrote to identity i, so i may reply to b.
@@ -613,9 +614,11 @@ MayNotes(i, sc) ==
     /\ AreaOK(i, "environment", "write")
     /\ sc = <<"member", Root(i)>> \/ (sc = AllScope /\ OwnerReach(i))
 
+\* A replies-only token writes no memory (route.cedar replies-only-memory).
 MayMemory(i, sc) ==
     /\ HasCap(i, "memory:write")
     /\ AreaOK(i, "memory", "write")
+    /\ ~(i.kind = "token" /\ token[i.id].lim.replies)
     /\ sc = AllScope \/ sc \in {RoomScope(r) : r \in ReachRooms(i)} \/ sc = <<"member", Root(i)>>
 
 MayTask(i, sc) ==
@@ -723,16 +726,8 @@ RaisePattern(r) ==
 PackedTextOutlivesRaise(r) ==
     "packedTextOutlivesRaise" \in KnownFindings /\ RaisePattern(r)
 
-\* A replies-only token with memory write (or a token whose limits do not
-\* count for the pack rule) writes shared text with no data mark: memory,
-\* and tasks and room chat. Agents then read a stranger's text as trusted.
-\* The replies-only rule covers only the agents area (executor.ts).
-RepliesSharedPattern(r) == r.origin = "replyOnly" /\ r.src \in {"sys", "task", "chat"}
-RepliesTokenWritesShared(r) ==
-    "repliesTokenWritesShared" \in KnownFindings /\ RepliesSharedPattern(r)
-
 \* r.kf: the chain went through a step of that finding before.
-Known(r) == PackedTextOutlivesRaise(r) \/ r.kf \/ RepliesTokenWritesShared(r)
+Known(r) == PackedTextOutlivesRaise(r) \/ r.kf
 
 \* P1a: every step is within what its root member's own session may do.
 IdentityWithinRoot(r) == r.okRoot
@@ -807,7 +802,6 @@ Holds(n, r) ==
       [] n = "W_PackedTextDrivesShell" -> ~(r.driverPacked /\ r.via /\ r.op = "shell")
       [] n = "W_InstructionsOutliveRaise" -> ~(RaisePattern(r) /\ r.src = "sys")
       [] n = "W_MessageOutlivesRaise" -> ~(RaisePattern(r) /\ r.mark = "member")
-      [] n = "W_RepliesTokenShared"   -> ~(RepliesSharedPattern(r) /\ r.op \notin TextOps)
       [] n = "W_RelayAfterRaise"      -> ~((r.mark = "sameMgr" \/ (r.mark = "sys" /\ r.src # "sys")) /\ r.driverPacked
                                            /\ r.actorStop # None /\ ~StopIncludes(r.driverCeiling, r.actorStop))
 

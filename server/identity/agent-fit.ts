@@ -124,8 +124,10 @@ export const FILE_FIT: Readonly<
 
 // Whether text this identity writes for agents to read (a task, a room chat
 // post) is marked limited, so agents read it as data: an agent below
-// Standard, or any identity whose pack the messaging rule bounds.
+// Standard, a replies-only API token, or any identity whose pack the
+// messaging rule bounds.
 export function writesAsData(identity: Identity): boolean {
+  if (identity.apiTokenLimits?.repliesOnly === true) return true;
   if (
     identity.scope === "agent" &&
     identity.agentAccess !== undefined &&

@@ -196,8 +196,9 @@ function areasWith(
 
 // ---------------------------------------------------------------- route.call
 
-// Today: the area rule, then the replies-only block of authorizeRoute
-// (route.call only).
+// Today: the area rule, then the replies-only rules of authorizeRoute:
+// a replies-only token writes no memory (both actions: the call can never
+// pass), and writes to an agent only as a reply (route.call only).
 function routeOracle(
   action: "route.call" | "route.area",
   limits: ApiTokenLimits | undefined,
@@ -205,6 +206,13 @@ function routeOracle(
   heardFrom: boolean,
 ): boolean {
   if (!todayAreaRule(limits, tokenArea)) return false;
+  if (
+    limits?.repliesOnly &&
+    typeof tokenArea === "object" &&
+    tokenArea.area === "memory" &&
+    tokenArea.level === "write"
+  )
+    return false;
   if (action === "route.area") return true;
   return !(
     limits?.repliesOnly &&
@@ -310,6 +318,11 @@ describe("route.call and route.area: decide() gives today's rule", () => {
       parseApiTokenLimits({ repliesOnly: true })!,
       parseApiTokenLimits({ areas: {} })!,
       parseApiTokenLimits({ areas: { agents: "write" }, repliesOnly: true })!,
+      parseApiTokenLimits({
+        areas: { agents: "write", memory: "write" },
+        repliesOnly: true,
+      })!,
+      parseApiTokenLimits({ areas: { memory: "write" } })!,
     ];
     const tokenAreas: (RouteTokenArea | undefined)[] = [
       undefined,
@@ -317,6 +330,8 @@ describe("route.call and route.area: decide() gives today's rule", () => {
       { area: "agents", level: "write" },
       { area: "agents", level: "write", reply: true },
       { area: "logs", level: "read" },
+      { area: "memory", level: "read" },
+      { area: "memory", level: "write" },
     ];
     for (const action of ["route.call", "route.area"] as const)
       for (const limits of limitsList)
@@ -431,6 +446,61 @@ describe("route.call and route.area: decide() gives today's rule", () => {
       decide(routeRequest("route.area", limits, tokenArea)).allow,
     ]);
     expect(got).toEqual(cases.map(([label, , , allowed]) => [label, allowed]));
+    expect(takePolicyEvents()).toEqual([]);
+  });
+
+  // Task df0026db: memory is a full-access area agents read as their own
+  // notes, so a replies-only token never writes it, whatever its areas say.
+  // Both actions refuse it (the MCP tool list and a chat command's areas
+  // offer no call that can never pass); an area refusal still answers first.
+  test("a replies-only token writes no memory: the memory rule names itself, after an area refusal", () => {
+    const MEMORY_RULE = "replies-only-memory";
+    const write: RouteTokenArea = { area: "memory", level: "write" };
+    const read: RouteTokenArea = { area: "memory", level: "read" };
+    const withMemory = parseApiTokenLimits({
+      areas: { agents: "write", memory: "write" },
+      repliesOnly: true,
+    })!;
+    const noAreas = parseApiTokenLimits({ repliesOnly: true })!;
+    const readMemory = parseApiTokenLimits({
+      areas: { agents: "write", memory: "read" },
+      repliesOnly: true,
+    })!;
+    const plain = parseApiTokenLimits({
+      areas: { agents: "write", memory: "write" },
+    })!;
+    // The enabling condition: these areas let a memory write through.
+    expect(todayAreaRule(withMemory, write)).toBe(true);
+    expect(todayAreaRule(noAreas, write)).toBe(true);
+    for (const action of ["route.call", "route.area"] as const) {
+      for (const limits of [withMemory, noAreas]) {
+        for (const heardFrom of [false, true])
+          expect({
+            action,
+            limits,
+            heardFrom,
+            d: decide(routeRequest(action, limits, write, heardFrom)),
+          }).toMatchObject({
+            action,
+            limits,
+            heardFrom,
+            d: { allow: false, rule: MEMORY_RULE },
+          });
+        expect({
+          action,
+          limits,
+          read: decide(routeRequest(action, limits, read)).allow,
+        }).toEqual({ action, limits, read: true });
+      }
+      // No memory write in its areas: the area refusal, which names no rule.
+      expect(decide(routeRequest(action, readMemory, write))).toMatchObject({
+        allow: false,
+        rule: null,
+      });
+      // The same areas without the switch write memory.
+      expect(decide(routeRequest(action, plain, write)).allow).toBe(true);
+    }
+    expect(Object.values(POLICY_IDS)).toContain(MEMORY_RULE);
     expect(takePolicyEvents()).toEqual([]);
   });
 });

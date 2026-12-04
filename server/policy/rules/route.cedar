@@ -1,10 +1,11 @@
 // Token areas and the replies-only rule (task 00d83732, row 3 of
-// internal-docs/policy-core-design.md). Today's TS: server/policy/ts-rules.ts
-// (routeAllowedByLimits of shared/api-token-limits.ts and the replies-only
-// block of server/routes/executor.ts authorizeRoute).
+// internal-docs/policy-core-design.md). Since slice 2 they decide alone, in
+// place of routeAllowedByLimits (shared/api-token-limits.ts) and the
+// replies-only block of server/routes/executor.ts authorizeRoute.
 //
 // route.call is a route call; route.area is the same area check without the
-// replies-only rule (the MCP tool list, the areas of a chat command).
+// replies-only rule for agents, which a reply can pass (the MCP tool list,
+// the areas of a chat command).
 
 // An identity with no token limits has full access.
 @id("no-limits")
@@ -57,6 +58,17 @@ when {
   resource.area == "agents" && resource.level == 2 &&
   (!principal.hasAreas || principal.lv.agents == 2) &&
   !(resource.reply && context.heardFrom)
+};
+
+// A replies-only token writes no memory: agents read memory as their own
+// trusted notes, with no data mark. Also on route.area: no reply passes it.
+// Only once its areas let the call through, as above.
+@id("replies-only-memory")
+forbid (principal is Caller, action in [Action::"route.call", Action::"route.area"], resource is Route)
+when {
+  principal.repliesOnly &&
+  resource.area == "memory" && resource.level == 2 &&
+  (!principal.hasAreas || principal.lv.memory == 2)
 };
 
 // Facts no office holds: a bug in the loader, never a refusal.

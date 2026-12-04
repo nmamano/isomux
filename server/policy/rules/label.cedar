@@ -2,8 +2,8 @@
 // row 5 of internal-docs/policy-core-design.md). One action per label; the
 // delivered label is the most trusted one allowed, in the order
 // sameManagerPrivileged, sameManager, plain, and "limited" when none is
-// (core.ts agentSenderLabel). Today's TS: server/policy/ts-rules.ts
-// (agentSenderTrust of server/message-queue.ts). Ranks: 4 is standard.
+// (core.ts agentSenderLabel). Since slice 2 they decide alone, in place of
+// agentSenderTrust of server/message-queue.ts. Ranks: 4 is standard.
 
 // No marker: a sender at Standard or above, or one with no live token
 // (killed, or gone before its scheduled message fired), as before the

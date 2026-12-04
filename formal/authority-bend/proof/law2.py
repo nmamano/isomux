@@ -45,17 +45,6 @@ def P.wt_false(+x: Bool, +d: Bool, +c: Bool) -> {C.Core.imp((x && False{}) && d,
       {==}
 
 # A replies-only token: k is whether its areas count for the rule.
-def P.marked(+k: Bool, +d: Bool, +ml: C.Mark, +mt: C.Mark) ->
-  {C.Mark.trusted(ml) == False{} : Bool} ->
-  {C.Core.imp((Bool.not(Bool.not(k)) && True{}) && d,
-     Bool.not(C.Mark.trusted(Bool.pick(C.Mark, k && True{}, ml, mt))) || False{}) == True{} : Bool}:
-  match k:
-    case True{}:
-      h => %Equal.sym(Bool, C.Mark.trusted(ml), False{}, h) : {C.Core.imp(d, Bool.not(_) || False{}) == True{} : Bool}
-        P.imp_true(d)
-    case False{}:
-      h => {==}
-
 def P.counted(+k: Bool, +d: Bool, +c: Bool) -> {C.Core.imp(k && d, c) == True{} : Bool} ->
   {C.Core.imp((Bool.not(Bool.not(k)) && True{}) && d, c) == True{} : Bool}:
   match k:
@@ -203,10 +192,14 @@ def token_case():
       L.append(f"      P.wt_false(Bool.not(Bool.not({K})), {D}, Bool.not(C.Mark.trusted(C.Core.mark({I}, {pat}))) || Laws.Laws.reader_below({pat}))")
     elif ctor in ("Message","Answer"):
       L.append(f"      P.imp_true(Laws.Laws.limited_write({I}, {pat}))")
-    elif ctor == "Task":
-      L.append(f"      P.marked({K}, {D}, C.MTaskLimited{{}}, C.MTask{{}}, {{==}})")
-    elif ctor == "Chat":
-      L.append(f"      P.marked({K}, {D}, C.MChatLimited{{}}, C.MChat{{}}, {{==}})")
+    elif ctor in ("Task","Chat"):
+      # writesAsData marks every text of a replies-only token.
+      L.append(f"      P.imp_true({D})")
+    elif ctor == "Memory":
+      # A replies-only token writes no memory: the last conjunct is false.
+      cs = CHAINS[ch][1](I)
+      z = zero(cs, len(cs) - 1, "{==}")
+      L.append(f"      P.from_false({D}, Bool.not(C.Mark.trusted(C.Core.mark({I}, {pat}))) || Laws.Laws.reader_below({pat}), {z})")
     elif ch in AREA_IDX:
       k, a = AREA_IDX[ch]
       cs = CHAINS[ch][1](I)

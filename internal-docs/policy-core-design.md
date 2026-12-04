@@ -100,7 +100,7 @@ The plan, one rule family at a time, first proof in the first task:
 
 Properties for the first slice, each a single-request mirror of a TLA+ property:
 
-- A replies-only token reaches an agent only as a reply (fails today: df0026db).
+- A replies-only token reaches an agent only as a reply, and writes no memory (df0026db).
 - A sender with a pack writes to no agent above the pack's highest stop (`PackCeilingHolds`), and to no agent that does not fit.
 - Text from a limited agent or a replies-only token is labelled as data.
 - Every rule change: `implies` in both directions, so a review sees each request it opens or closes.
@@ -116,9 +116,9 @@ If Cedar is not chosen, step 1 still stands without the shadow and symcc parts: 
 ## 6. Rows 3 to 5 as built
 
 - `server/policy/core.ts`: the fact types, `decide`, `onDecision` (no subscriber yet) and `agentSenderLabel`. `facts.ts` is the loader; `cedar.ts` the engine (one preparsed set per action: a policy whose action scope leaves an action out never applies to it, and fewer policies make a call about twice as fast); `policy-events.ts` the record of failures.
-- Actions: `route.call` (token areas and replies-only: `authorizeRoute`), `route.area` (the same areas without replies-only: the MCP tool list, chat command areas), `agent.fit` and `agent.write` (`identityFitsAgent`, `agentWriteRefusal`, the queue's `agentSendDoesNotFit`), `label.text.plain` (the data mark on a token's or a member's text: it shares the fit permits), `agent.place` (`agentStopRefusal`), and the three `label.agent.*` actions (`agentSenderTrust`). The rules are `server/policy/rules/*.cedar`.
+- Actions: `route.call` (token areas and replies-only: `authorizeRoute`), `route.area` (the same areas without the replies-only rule for agents: the MCP tool list, chat command areas), `agent.fit` and `agent.write` (`identityFitsAgent`, `agentWriteRefusal`, the queue's `agentSendDoesNotFit`), `label.text.plain` (the data mark on a token's or a member's text: it shares the fit permits), `agent.place` (`agentStopRefusal`), and the three `label.agent.*` actions (`agentSenderTrust`). The rules are `server/policy/rules/*.cedar`.
 - `decide` answers with Cedar: an allow lists its permits, a deny names the first forbid that fired (code `forbidden`), both sorted by id. A `facts-invalid` forbid wins over the others (code `policy_facts_invalid`). No loaded rules, a Cedar exception, or a rule that errored is a deny with code `policy_engine_error`: Cedar skips a policy that errors, so a skipped forbid would let the request through. Both failure codes are recorded and logged once per key; `authorizeRoute` answers them with 500, the other sites refuse, and a label falls to `limited`. The test preload fails a test that recorded one.
 - The rules load once per process: the office's main process at boot, and it refuses to start when they do not load (every decision would deny); any other process at its first decision.
 - Facts come from server state and the route table; a request value enters only through a parser that accepts only valid values (`facts.ts`).
-- Proofs: `scripts/policy-proofs.ts`, the `policy proofs` stage of CI (`internal-docs/testing-guide.md`). `never-errors` takes one policy, so it runs per policy of each action. The replies-only memory write is an expected failure until df0026db.
-- Left for later slices, beside the families of section 5: the other data marks: `writesAsData` (tasks and room chat; df0026db changes it), `refusePromptAnswer` (a replies-only token never answers a prompt, `conversation.ts`) and `runMessageIsData` (`cron.ts`). Each next family runs in shadow beside its TS rule first, as slice 1 did.
+- Proofs: `scripts/policy-proofs.ts`, the `policy proofs` stage of CI (`internal-docs/testing-guide.md`). `never-errors` takes one policy, so it runs per policy of each action.
+- Left for later slices, beside the families of section 5: the other data marks: `writesAsData` (tasks and room chat), `refusePromptAnswer` (a replies-only token never answers a prompt, `conversation.ts`) and `runMessageIsData` (`cron.ts`). Each next family runs in shadow beside its TS rule first, as slice 1 did.

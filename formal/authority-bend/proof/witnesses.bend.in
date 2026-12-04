@@ -73,6 +73,6 @@ def Laws.limited_text_acted_on():
    (C.Spawn{7n, C.SOffice{}},
     (C.User{P.plain()}, (11n, (C.Task{C.SAll{}}, (False{}, {==}))))))
 
-def Laws.replies_token_memory_finding():
+def Laws.replies_token_text_finding():
   (C.Token{P.plain(), C.Limits{C.Areas.all(C.LWrite{}), C.AnyRoom{}, True{}}},
    (C.Agent{P.plain(), 1n, C.SStandard{}, 7n}, {==}))

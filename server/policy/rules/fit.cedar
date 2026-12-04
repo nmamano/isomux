@@ -1,8 +1,8 @@
 // The messaging rule of permission packs (task 00d83732, row 4 of
 // internal-docs/policy-core-design.md): a sender with a pack writes only to
-// agents that fit inside it. Today's TS: server/policy/ts-rules.ts
-// (fitsInside of shared/pack-fit.ts, identityFitsAgent of
-// server/identity/agent-fit.ts).
+// agents that fit inside it. Since slice 2 they decide alone, in place of
+// fitsInside (shared/pack-fit.ts), for identityFitsAgent of
+// server/identity/agent-fit.ts.
 //
 // agent.fit: the target fits the sender. agent.write: it fits, or the write
 // is a reply to an agent that wrote first. label.text.plain: a token's or a

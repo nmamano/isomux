@@ -82,8 +82,8 @@ export function routeFacts(tokenArea: RouteTokenArea | undefined): RouteFacts {
   };
 }
 
-// A route call (with the replies-only rule) or a route listing (route.area:
-// the MCP tool list, chat command areas).
+// A route call (with the replies-only rule for agents) or a route listing
+// (route.area: the MCP tool list, chat command areas).
 export function routeRequest(
   action: "route.call" | "route.area",
   limits: ApiTokenLimits | undefined,

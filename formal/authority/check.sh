@@ -97,7 +97,7 @@ check_witness() {
 models=(MCPack MCTaintPrompt MCTaintInjectable MCMembers MCIsolated)
 prompt_witnesses=(W_OwnerMakesPrivileged W_TokenSpawns W_NewMemberActs W_HookDrivesShell
   W_ScheduleDrivesShell W_SysTextDrivesSpawn W_InstructionsOutliveRaise
-  W_MessageOutlivesRaise W_RelayAfterRaise W_RepliesTokenShared)
+  W_MessageOutlivesRaise W_RelayAfterRaise)
 injectable_witnesses=(W_InjectionReachesShell W_PackedTextDrivesShell W_LaunderedTaint)
 
 if [ $# -gt 0 ]; then

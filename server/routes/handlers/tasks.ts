@@ -124,9 +124,9 @@ function limitedAgent(identity: Identity): boolean {
   );
 }
 
-// Text from an agent below Standard, or from a member or API token whose
-// permission pack or token limits bound what it may write to agents
-// (writesAsData): a task it creates, or a change of its that carries text, is
+// Text from an agent below Standard, a replies-only API token, or a member or
+// API token whose permission pack or token limits bound what it may write to
+// agents (writesAsData): a task it creates, or a change of its that carries text, is
 // marked, so agents read it as data.
 function marksTask(identity: Identity): boolean {
   return writesAsData(identity);

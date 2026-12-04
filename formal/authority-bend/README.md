@@ -40,7 +40,7 @@ A `Message` step carries one `heard` fact for both sides. On the server the two 
 
 `limited_text_marked` and `below_standard_text_only` together cover every hop: an agent below Standard that reads limited text is itself a limited writer, so what it writes falls under `limited_text_marked` again.
 
-`limited_text_marked` excludes one case: the open finding df0026db, a replies-only token whose limits give write in a full-access area. Such limits do not count for the messaging rule, so the token writes memory, tasks and room chat with no mark. `replies_token_memory_finding` proves the finding exists: such a token writes memory, and an agent at Standard acts on it with a shell.
+`limited_text_marked` excludes one case: the open finding 1e0d0e5f, a replies-only token whose limits give write in a full-access area. Such limits do not count for the messaging rule, so the token writes instructions, notes, a spawn's instructions, schedules, webhooks and apps with no mark. Its memory, tasks and room chat are covered: it writes no memory, and the rest is marked. `replies_token_text_finding` proves the finding exists: such a token writes its member's instructions, and an agent at Standard acts on them with a shell.
 
 `limited_text_never_privileged` depends on the model of the system prompt (`Core.prompt_acts`), which is not code. `limited_text_marked` does not.
 

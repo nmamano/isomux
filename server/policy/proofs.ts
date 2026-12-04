@@ -30,8 +30,7 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     name: "route.call: replies-only writes no memory",
     action: "route.call",
     property: "replies-no-memory-write.cedar",
-    expect: "fails",
-    task: "df0026db",
+    expect: "holds",
   },
   // The pack rule's arms, for each action that shares its permits: a write
   // may still pass as a reply; the text label has no such escape.

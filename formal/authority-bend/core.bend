@@ -1370,10 +1370,12 @@ def Core.memory_scope(+i: Ident, +sc: Scope) -> Bool:
       Nat.is_eq(id, Member.id(Ident.member(i)))
 
 # memory.append, memory.replace: the office, a room in reach, the member.
+# A replies-only token writes no memory (route.cedar replies-only-memory).
 def Core.may_memory(+i: Ident, +sc: Scope) -> Bool:
   Core.cap(i, CMemoryWrite{})
     && Core.area(i, AMemory{}, LWrite{})
     && Core.memory_scope(i, sc)
+    && Bool.not(Ident.replies(i))
 
 def Core.task_scope(+i: Ident, +sc: Scope) -> Bool:
   match sc:
@@ -1571,10 +1573,10 @@ def Mark.trusted(+k: Mark) -> Bool:
       False{}
 
 # writesAsData: text this identity writes for agents (a task, a room chat
-# post) is marked limited: an agent below Standard, or an identity the
-# messaging rule bounds.
+# post) is marked limited: a replies-only token, an agent below Standard, or
+# an identity the messaging rule bounds.
 def Core.writes_as_data(+i: Ident) -> Bool:
-  Bool.not(Core.not_below(i)) || Core.sender_on(i)
+  Ident.replies(i) || Bool.not(Core.not_below(i)) || Core.sender_on(i)
 
 # The mark on a message (conversation.ts, formatApiTokenDevice): an agent
 # below Standard is limited; another agent is same-manager or other; an

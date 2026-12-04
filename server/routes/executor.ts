@@ -301,8 +301,8 @@ export function authorizeRoute(
   // runs, so a refused call learns nothing about the resource. The detail names
   // what to grant; the route-to-area map is public. A replies-only token writes
   // to an agent only as a reply (a send, an abort or a queue cancel) and only
-  // once that agent wrote to it: every other agent write is an order
-  // (server/policy/rules/route.cedar).
+  // once that agent wrote to it: every other agent write is an order. It
+  // writes no memory either (server/policy/rules/route.cedar).
   const limits = decide(
     routeRequest(
       "route.call",
@@ -325,6 +325,13 @@ export function authorizeRoute(
       "forbidden",
       "This API token may only reply to an agent that wrote to it.",
       { area: "agents", level: "write", repliesOnly: true },
+    );
+  if (!limits.allow && limits.rule === POLICY_IDS.repliesOnlyMemory)
+    return fail(
+      403,
+      "forbidden",
+      "This API token may only reply, so it cannot write memory.",
+      { area: "memory", level: "write", repliesOnly: true },
     );
   if (!limits.allow)
     return fail(

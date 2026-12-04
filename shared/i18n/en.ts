@@ -1313,7 +1313,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.apiTokens.access.talkToAgents": "Talk to agents",
   "settings.apiTokens.access.repliesOnly": "Replies only",
   "settings.apiTokens.repliesOnlyHint":
-    "Sends only to agents that wrote to it first",
+    "Sends only to agents that wrote to it first. Writes no memory",
   "settings.apiTokens.access.custom": "Custom",
   "settings.memberPack.workWithAgents": "Work with agents",
   "settings.memberPack.hint":
