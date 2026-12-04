@@ -7022,6 +7022,8 @@ export function createAgentManager(deps: ManagerDeps) {
         const firstRetry = items.findIndex((m) => m.modelRetry);
         if (firstRetry > 0) items = items.slice(0, firstRetry);
       }
+      // From here on, a cancel of these items is refused (cancelQueued).
+      run.batch = new Set(items);
 
       // Member usage cap, decided per item. The claim is the flush's run; the
       // token and session are captured before the provider read and checked
@@ -7059,7 +7061,8 @@ export function createAgentManager(deps: ManagerDeps) {
           drainQueueItems(agentId, managed, refused);
           addLogEntry(agentId, "error", usageCapText(admission));
         }
-        // Items cancelled during the read are gone from the queue.
+        // Items another path took out of the queue during the read are not
+        // sent. A cancel cannot take them: they are in run.batch.
         items = items.filter(
           (m) => !refused.has(m) && managed.messageQueue.includes(m),
         );
@@ -7128,10 +7131,9 @@ export function createAgentManager(deps: ManagerDeps) {
           onSendAccepted: () => {
             // Send accepted by the backend. Finalize: write per-message log
             // entries (provenance) and remove the items from the live queue.
-            // Items cancelled mid-send are still in `items` (they did reach
-            // the SDK) - log them so chat history matches what the receiver
-            // actually saw. Runs synchronously inside runAgentTurn after
-            // session.send resolves.
+            // A cancel cannot take them out meanwhile (run.batch), so every
+            // item logged here reached the SDK. Runs synchronously inside
+            // runAgentTurn after session.send resolves.
             logDeliveredItems(agentId, managed, items);
             drainQueueItems(agentId, managed, new Set(items));
             if (usageHeadsUp) logUsageHeadsUp(managed, usageHeadsUp);
@@ -7242,9 +7244,10 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   // The removed item, or null when nothing was cancelled: no such item,
-  // already delivered, or (with senderAgentId) an item that agent did not
-  // send. Ids are unique only within the live queue, so the sender match is
-  // what keeps a reused id safe.
+  // already delivered, or in the batch the running flush sends, or (with
+  // senderAgentId) an item that agent did not send. Ids are unique only
+  // within the live queue, so the sender match is what keeps a reused id
+  // safe.
   function cancelQueued(
     agentId: string,
     messageId: string,
@@ -7262,6 +7265,8 @@ export function createAgentManager(deps: ManagerDeps) {
     }
     // Already delivered inside the running turn; only the drain is pending.
     if (liveClaimed(managed).has(item)) return null;
+    // The running flush took it to send; the prompt already holds it.
+    if (managed.flush.running?.batch?.has(item)) return null;
     managed.messageQueue.splice(idx, 1);
     emitQueueUpdate(agentId, managed);
     persistQueueState(agentId, managed);

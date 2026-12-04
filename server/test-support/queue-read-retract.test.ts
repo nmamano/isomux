@@ -619,3 +619,227 @@ describe("agents.cancelQueued: members and privileged agents", () => {
     expect(queueOf(srv, recv.id).map((m) => m.id)).toEqual([a.messageId]);
   });
 });
+
+// Task b6cdff80 (found by the queue model, formal/turns gap cancelInFlight).
+// A flush takes a snapshot of the queue (its batch) and then awaits - the
+// context sample wait and session.send - before the backend takes it and the
+// items leave the queue. A take-back in that window must not answer 204 while
+// the prompt built from the snapshot still reaches the agent: an item of the
+// batch answers 404 not_queued and is delivered once, and every item outside
+// the batch (behind a native command, queued after the snapshot) can still be
+// taken back and is never sent.
+describe("agents.cancelQueued: the batch a flush is sending (task b6cdff80)", () => {
+  // Each send parks until releaseSends()/failSends(); each turn parks in
+  // "thinking" until completeTurn().
+  function heldSendBackend(
+    contextUsage?: () => Promise<null>,
+    storedSessionState: "missing" | "durable" = "missing",
+  ): FakeBackend {
+    return new FakeBackend({
+      storedSessionState,
+      session: {
+        manualSend: true,
+        contextUsage,
+        onSend: (_t, _a, s) => s.push({ kind: "assistant_text", text: "..." }),
+      },
+    });
+  }
+
+  async function world(backend: FakeBackend) {
+    const srv = await startTestServer({ fakeBackend: backend });
+    server = srv;
+    const r1 = srv.agentManager.getRooms()[0].id;
+    const owner = await srv.seedOwner("Morgan");
+    const ownerId = userIdOf(owner);
+    const recv = await spawnIn(srv, "Receiver", r1, owner);
+    // Off: an automatic handoff would hold the flush for the context sample
+    // before its snapshot, and the windows below are after it.
+    await srv.agentManager.editAgent(recv.id, { autoHandoff: false });
+    const sender = await spawnIn(srv, "Sender", r1, owner);
+    const senderTok = { bearer: mintAgentToken(sender.id, ownerId) };
+    const ownerUser = { rawSessionId: owner.rawSessionId };
+    const session = () => srv.fakeBackend.sessionForAgent(recv.id)!;
+    const sentTexts = () =>
+      srv.fakeBackend.sessions
+        .filter((s) => s.opts.agentId === recv.id)
+        .flatMap((s) => s.sent.map((m) => m.text));
+    const timesSent = (marker: string) =>
+      sentTexts().filter((t) => t.includes(marker)).length;
+    const stateOf = () =>
+      srv.agentManager.getAllAgents().find((a) => a.id === recv.id)?.state;
+    // The receiver runs a turn the backend has taken, so later sends queue.
+    const busyAccepted = async () => {
+      await send(srv, senderTok, recv.id, "kickoff");
+      await waitUntil(() => sentTexts().length === 1, "kickoff sent");
+      session().releaseSends();
+      await waitUntil(() => stateOf() === "thinking", "receiver busy");
+    };
+    return {
+      srv,
+      owner,
+      recv,
+      senderTok,
+      ownerUser,
+      session,
+      sentTexts,
+      timesSent,
+      stateOf,
+      busyAccepted,
+    };
+  }
+
+  it("while session.send runs: the batch's item answers 404 and arrives once; an item behind a native command, the native command and an item queued during the send are taken back and never sent", async () => {
+    const w = await world(heldSendBackend());
+    await w.busyAccepted();
+    const inBatch = await send(w.srv, w.senderTok, w.recv.id, "IN-BATCH");
+    const native = w.srv.agentManager.enqueueMessage(w.recv.id, {
+      sender: { kind: "user", username: w.owner.username },
+      text: "/compact",
+      native: true,
+    });
+    expect(native.ok).toBe(true);
+    const afterNative = await send(
+      w.srv,
+      w.senderTok,
+      w.recv.id,
+      "AFTER-NATIVE",
+    );
+    const queued = queueOf(w.srv, w.recv.id);
+    expect(queued.map((m) => m.text)).toEqual([
+      "IN-BATCH",
+      "/compact",
+      "AFTER-NATIVE",
+    ]);
+    const nativeId = queued[1].id;
+
+    // The turn ends: the flush sends a batch of the one item before the
+    // native command, and the send stays in flight.
+    w.session().completeTurn();
+    await waitUntil(() => w.sentTexts().length === 2, "batch sent");
+    // The enabling state: the backend has the batch's prompt, the send has
+    // not returned, and the item is still in the queue.
+    const prompt = w.sentTexts()[1];
+    expect(prompt).toContain("IN-BATCH");
+    expect(prompt).not.toContain("AFTER-NATIVE");
+    expect(prompt).not.toContain("/compact");
+    expect(queueOf(w.srv, w.recv.id).map((m) => m.id)).toContain(
+      inBatch.messageId,
+    );
+
+    const late = await send(w.srv, w.senderTok, w.recv.id, "LATE");
+    expect(queueOf(w.srv, w.recv.id).map((m) => m.id)).toContain(
+      late.messageId,
+    );
+
+    // The batch's item: the sender and a member both get the honest miss,
+    // and the item stays where it is.
+    for (const caller of [w.senderTok, w.ownerUser]) {
+      const r = await cancel(w.srv, caller, w.recv.id, inBatch.messageId);
+      expect(r.status).toBe(404);
+      expect(errCode(r.body)).toBe("not_queued");
+    }
+    expect(queueOf(w.srv, w.recv.id).map((m) => m.id)).toContain(
+      inBatch.messageId,
+    );
+
+    // Items outside the batch are still waiting, so they can be taken back.
+    const outside: Array<[string, Caller, string]> = [
+      ["after the native command", w.senderTok, afterNative.messageId],
+      ["the native command", w.ownerUser, nativeId],
+      ["queued during the send", w.senderTok, late.messageId],
+    ];
+    for (const [label, caller, id] of outside) {
+      const r = await cancel(w.srv, caller, w.recv.id, id);
+      expect({ label, status: r.status }).toEqual({ label, status: 204 });
+    }
+
+    // The backend takes the send: the batch leaves the queue, and nothing
+    // else is left to flush.
+    w.session().releaseSends();
+    await waitUntil(
+      () => queueOf(w.srv, w.recv.id).length === 0,
+      "batch drained",
+    );
+    w.session().completeTurn();
+    await waitUntil(
+      () => w.stateOf() === "waiting_for_response",
+      "receiver idle",
+    );
+    expect(w.timesSent("IN-BATCH")).toBe(1);
+    for (const marker of ["AFTER-NATIVE", "/compact", "LATE"])
+      expect({ marker, sent: w.timesSent(marker) }).toEqual({
+        marker,
+        sent: 0,
+      });
+  });
+
+  it("while the flush waits for the context sample before its send: the batch's item answers 404 and arrives once", async () => {
+    let entered!: () => void;
+    let openGate!: () => void;
+    const enteredP = new Promise<void>((r) => (entered = r));
+    const gate = new Promise<void>((r) => (openGate = r));
+    let armed = true;
+    // The first sample (the kickoff turn's end) parks until the gate opens.
+    const sample = async () => {
+      if (!armed) return null;
+      armed = false;
+      entered();
+      await gate;
+      return null;
+    };
+    const w = await world(heldSendBackend(sample, "durable"));
+    w.srv.agentManager.configureAgentTurnDeps(1_500);
+    try {
+      await w.busyAccepted();
+      const item = await send(w.srv, w.senderTok, w.recv.id, "IN-WAIT");
+      expect(item.queued).toBe(true);
+      w.session().completeTurn();
+      await enteredP;
+      await waitUntil(() => w.stateOf() === "thinking", "flush took the turn");
+      // The enabling state: the flush took the turn but has not called
+      // session.send, and the item is still queued.
+      expect(w.sentTexts().length).toBe(1);
+      expect(queueOf(w.srv, w.recv.id).map((m) => m.id)).toEqual([
+        item.messageId,
+      ]);
+
+      const r = await cancel(w.srv, w.senderTok, w.recv.id, item.messageId);
+      expect(r.status).toBe(404);
+      expect(errCode(r.body)).toBe("not_queued");
+
+      openGate();
+      await waitUntil(() => w.sentTexts().length === 2, "batch sent");
+      w.session().releaseSends();
+      await waitUntil(
+        () => queueOf(w.srv, w.recv.id).length === 0,
+        "batch drained",
+      );
+      expect(w.timesSent("IN-WAIT")).toBe(1);
+    } finally {
+      openGate();
+    }
+  });
+
+  it("a send that fails leaves the item queued, and it can be taken back again", async () => {
+    const w = await world(heldSendBackend());
+    await w.busyAccepted();
+    const item = await send(w.srv, w.senderTok, w.recv.id, "FAILS");
+    w.session().completeTurn();
+    await waitUntil(() => w.sentTexts().length === 2, "batch sent");
+    // In flight: refused.
+    const during = await cancel(w.srv, w.senderTok, w.recv.id, item.messageId);
+    expect(during.status).toBe(404);
+
+    w.session().failSends(new Error("backend refused the send"));
+    await waitUntil(() => w.stateOf() !== "thinking", "failed turn settled");
+    // The enabling state: the item was not drained and no flush sends it.
+    expect(queueOf(w.srv, w.recv.id).map((m) => m.id)).toEqual([
+      item.messageId,
+    ]);
+    expect(w.sentTexts().length).toBe(2);
+
+    const after = await cancel(w.srv, w.senderTok, w.recv.id, item.messageId);
+    expect(after.status).toBe(204);
+    expect(queueOf(w.srv, w.recv.id)).toEqual([]);
+  });
+});

@@ -3,6 +3,7 @@
 // requestFlush (agent-manager.ts) is the one entry point that starts a flush;
 // these helpers only read and change the state.
 
+import type { QueuedMessage } from "../shared/types.ts";
 import type { ManagedAgent } from "./internal-types.ts";
 
 // Why the queue is held. "conversation": a conversation change swaps
@@ -25,6 +26,12 @@ export interface FlushRun {
   // The turn this flush starts carries a wake after a server restart
   // (server/restart-wake.ts). recordTurnStart reads and clears it.
   restartWake: boolean;
+  // The items this flush takes to send, from its snapshot on. cancelQueued
+  // refuses them: a cancel after the snapshot cannot take them out of the
+  // prompt. A flush that ends without sending frees them with the run; a
+  // hung send is ended by the queue watchdog's session replace, so no
+  // timeout is needed here.
+  batch?: ReadonlySet<QueuedMessage>;
 }
 
 export interface FlushState {

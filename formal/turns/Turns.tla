@@ -229,9 +229,12 @@ Arrive(m) ==
                    cutBy, badRelease, badTell, wrongBlame, sentCancelled, reqErr>>
 
 \* cancelQueued: the sender takes a waiting message back. An ask answer
-\* reopens its ask (de3b773c), so the member may answer again.
+\* reopens its ask (de3b773c), so the member may answer again. A message
+\* of the running flush's batch is refused (FlushRun.batch, b6cdff80).
 Cancel(m) ==
     /\ Atomic /\ m \in queue /\ status[m] = "acked" /\ cancels < MaxCancel
+    /\ (fl \in {"prep", "send", "accepted", "await"} /\ m \in batch)
+       => Bug("cancelInFlight")
     /\ cancels' = cancels + 1
     /\ queue' = queue \ {m}
     /\ status' = [status EXCEPT ![m] =
@@ -933,7 +936,6 @@ NoDuplicate ==
     \A m \in Msgs :
         \/ saves[m] <= 1
         \/ dupWin[m] /\ Gap("atLeastOnce")
-        \/ m \in sentCancelled /\ Gap("cancelInFlight")
 
 \* A release never closes a process that runs a turn or owes a turn end.
 ReleaseOnlyWhenQuiet == ~badRelease
@@ -947,7 +949,7 @@ NoFalseBlame == ~wrongBlame
 AskNeverOrphaned == \A m \in AskMsgs : status[m] # "cancelled"
 
 \* A message its sender took back does not reach the engine.
-CancelHonest == sentCancelled = {} \/ Gap("cancelInFlight")
+CancelHonest == sentCancelled = {}
 
 \* No missed trigger: messages never wait on an idle agent with no flush
 \* running, which is the guard of the watchdog's idle arm. The arm stays a
@@ -998,7 +1000,6 @@ W_EnvRelease == released # "env"
 W_PreSendCancel == ~(swap /\ fl = "prep" /\ flCancel)
 W_EngineTurnHoldsQueue == ~(turn = "engine" /\ queue # {} /\ fl = "none")
 W_AtLeastOnce == \A m \in Msgs : ~(saves[m] >= 2 /\ dupWin[m])
-W_CancelInFlight == sentCancelled = {}
 W_UnsavedLost == \A m \in Msgs : ~(<<m, "unsavedOnResume">> \in gapLost)
 W_StopClearsUnsaved == \A m \in Msgs : ~(<<m, "stopClearsUnsaved">> \in gapLost)
 W_ServerRetry == ~(retried /\ tsaved)
@@ -1017,5 +1018,9 @@ W_BusyArm == [][~(stalled /\ swap')]_vars
 W_ForcedArm == [][~(forced' > forced)]_vars
 W_FailRecovered == [][~(state = "error" /\ failUsed' /\ ~failUsed)]_vars
 W_CutTold == [][~(notice # "none" /\ fl = "send" /\ fl' = "accepted")]_vars
+\* The batch guard is not too wide: a message queued after the snapshot is
+\* taken back while the flush sends.
+W_CancelOutsideBatch == [][~(fl \in {"prep", "send"} /\ cancels' > cancels
+                              /\ \E m \in queue \ batch : m \notin queue')]_vars
 
 =============================================================================

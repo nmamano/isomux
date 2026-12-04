@@ -71,17 +71,21 @@ async function call(
   };
 }
 
-// Each turn parks (no turn_completed), so every later send queues.
-const parkingBackend = () =>
+// Each turn parks (no turn_completed), so every later send queues. With
+// manualSend, each send also parks until releaseSends().
+const parkingBackend = (manualSend = false) =>
   new FakeBackend({
     storedSessionState: "missing",
     session: {
+      manualSend,
       onSend: (_t, _a, s) => s.push({ kind: "assistant_text", text: "..." }),
     },
   });
 
-async function world() {
-  server = await startTestServer({ fakeBackend: parkingBackend() });
+async function world(opts: { manualSend?: boolean } = {}) {
+  server = await startTestServer({
+    fakeBackend: parkingBackend(opts.manualSend),
+  });
   const srv = server;
   const owner = await srv.seedOwner("Nil");
   const ownerId = getUserByName(owner.username)!.id;
@@ -309,6 +313,51 @@ describe("the x on a queued ask answer (task de3b773c)", () => {
       "closed",
       "created",
     ]);
+  });
+
+  // Task b6cdff80: the flush that sends the answer has built its prompt and
+  // waits for session.send. The x must not reopen the ask then: the answer
+  // reaches the agent, and a second answer would reach it too.
+  it("an answer whose send is in flight cannot be taken back: 404, the ask stays closed, and the agent gets the one answer", async () => {
+    const w = await world({ manualSend: true });
+    await w.busy();
+    const kickoff = w.srv.fakeBackend.sessionForAgent(w.asker.id)!;
+    kickoff.releaseSends();
+    const made = await w.open("Ship it?");
+    expect(
+      (await w.answer(made.id, "reply", { text: "ONLY-ANSWER" })).status,
+    ).toBe(204);
+    const item = w.queuedFor(made.id);
+
+    kickoff.completeTurn();
+    await waitUntil(
+      () => w.sent().some((t) => t.includes("ONLY-ANSWER")),
+      "answer sent",
+    );
+    // The enabling state: the backend has the answer, the send has not
+    // returned, and the item is still queued.
+    expect(w.queue().some((m) => m.id === item.id)).toBe(true);
+
+    const del = await w.takeBack(item.id);
+    expect([del.status, del.code]).toEqual([404, "not_queued"]);
+    expect(await w.isOpen(made.id)).toBe(false);
+    expect((await w.events(made.id)).map((e) => e.kind)).toEqual([
+      "closed",
+      "created",
+    ]);
+    // The ask is still closed, so a second answer is not taken.
+    const again = await w.answer(made.id, "reply", { text: "SECOND-ANSWER" });
+    expect(again.status).toBeGreaterThanOrEqual(400);
+
+    w.srv.fakeBackend.sessionForAgent(w.asker.id)!.releaseSends();
+    await waitUntil(
+      () => !w.queue().some((m) => m.id === item.id),
+      "answer drained",
+    );
+    const delivered = w.sent().join("\n");
+    expect(delivered.split("ONLY-ANSWER").length - 1).toBe(1);
+    expect(delivered).not.toContain("SECOND-ANSWER");
+    expect(w.queue().length).toBe(0);
   });
 
   it("a queued rewrite request taken back: the ask no longer waits for a rewrite, and a new rewrite is taken", async () => {

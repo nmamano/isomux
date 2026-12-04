@@ -116,13 +116,13 @@ expect() {
   fi
 }
 
-models=(MCQueue MCDeep MCCrash MCOpenCode MCLive MCLiveTriggers)
+models=(MCQueue MCDeep MCCrash MCOpenCode MCUnsaved MCLive MCLiveTriggers)
 
 # <base cfg>:<witness>
 witnesses=(
   MCQueue:W_IdleRelease MCQueue:W_EnvRelease MCQueue:W_PreSendCancel
-  MCQueue:W_EngineTurnHoldsQueue MCQueue:W_CancelInFlight
-  MCQueue:W_UnsavedLost MCQueue:W_StopClearsUnsaved MCQueue:W_Requeue
+  MCQueue:W_EngineTurnHoldsQueue MCQueue:W_CancelOutsideBatch
+  MCUnsaved:W_UnsavedLost MCQueue:W_StopClearsUnsaved MCQueue:W_Requeue
   MCQueue:W_GoneRecovered MCQueue:W_Normalized MCQueue:W_CleanEnd
   MCQueue:W_BusyArm MCQueue:W_ForcedArm
   MCQueue:W_FailRecovered MCQueue:W_CutTold
@@ -148,6 +148,7 @@ mutants=(
   'memberCutCause:"releaseEngineTurn", "memberCutCause":MCQueue:NoFalseBlame'
   'cancelDropsAsk:"cancelDropsAsk":MCQueue:AskNeverOrphaned'
   'retryAfterEffect:"retryAfterEffect":MCOpenCode:NoDuplicate'
+  'cancelInFlight:"cancelInFlight":MCQueue:CancelHonest'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses. By
@@ -157,9 +158,8 @@ gaps=(
   atLeastOnce:MCCrash:NoDuplicate
   convChangeEnds:MCQueue:NoLoss
   stopEnds:MCQueue:NoLoss
-  cancelInFlight:MCQueue:CancelHonest
   stopClearsUnsaved:MCQueue:NoLoss
-  unsavedOnResume:MCQueue:NoLoss
+  unsavedOnResume:MCUnsaved:NoLoss
   unsavedOnResume:MCLive:EveryQueuedGetsTurn
   requeueInError:MCLive:EveryQueuedGetsTurn
 )
