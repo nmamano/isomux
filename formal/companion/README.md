@@ -7,7 +7,7 @@
 ```
 formal/companion/check.sh               # the finding, ablation and witness models, a few minutes
 formal/companion/check.sh --all         # also the five MCFixed models (about 1 hour with 6 workers; up to 20 GB of TLC state each)
-formal/companion/check.sh MCF2          # one model (a .cfg name)
+formal/companion/check.sh MCF3          # one model (a .cfg name)
 ```
 
 It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. CI does not run it. `conformance.test.ts` runs in the normal test suite.
@@ -35,7 +35,6 @@ Each open finding has a toggle: `FALSE` is the code as it is, `TRUE` a fix. A fi
 | `MCFixedUpdWin`    | Windows, every fix on: one sign-in, the update hand-over, two calls, a crash; no second start, new key or revoke. | Every property holds.        |
 | `MCFixedUpdMac`    | As `MCFixedUpdWin`, on the Mac.                                                                                   | Every property holds.        |
 | `MCFixedCli`       | Windows, every fix on, with `--unpair`; no update.                                                                | Every property holds.        |
-| `MCF2`             | F2 as the code is.                                                                                                | Breaks `OneCompanion`.       |
 | `MCF3`             | F3 as the code is.                                                                                                | Breaks `AlwaysEndsAtUnpair`. |
 | `MCF5`             | F5 as the code is.                                                                                                | Breaks `AlwaysEndsAtUnpair`. |
 | `MCCrashAfterStop` | Every fix on, without A5.                                                                                         | Breaks `StopWinsStrict`.     |
@@ -67,14 +66,14 @@ Where each property counts from: `StopWins` and `GrantedOnly` count from the req
 
 Every open finding below is a red TLC trace in its model, and each window was read against the real handler order (file:line at the time of writing).
 
-- **F2, two companions at once.** `takeLock` reads `companion.pid` (`lock.ts:79`) and writes its own pid (`lock.ts:82`) as two steps, with no exclusive create. Two starts that both read before either writes both run: a sign-in's start and a double-click at the same moment, or (Windows) the old watchdog's restart after a crash in the hand-over and the new watchdog, which both wait on the same hand-over pid. The two then take the office socket from each other, and Stop on one icon leaves the other one acting. The window is the time between the read and the write in each process, so it is rare. Fix modeled: an atomic lock.
 - **F3, an "Always allow" answer comes back after Unpair.** `uninstall()` clears `grants.json` through a new `GrantStore` (`main.ts:175`), so the running companion's store keeps its "Always allow" apps in memory, and `allowAlways` writes all of them (`grants.ts:249`). A prompt answered as the icon closes (the prompt's exit and the tray helper's exit read in the same turn, so `killAll` finds the prompt already ended) writes them all back after the clear. The refused path clears the companion's own store (`main.ts:531`), but an answer read after it, followed by a crash before `uninstall`, does the same. Narrow. Fix modeled: a companion that stops or was refused writes no grant, and `uninstall` clears its own store.
 - **F5, a crash in Unpair hands the old grants to the next pairing.** `uninstall()` removes `office.json` (`main.ts:174`) and then clears `grants.json`; the refused path does the same (`main.ts:530`). A crash between the two leaves an unpaired companion with the old grants; the restart asks for a pairing key, and the new pairing reads them. Fix modeled: clear the grants first.
 
 ### Fixed
 
-Task 7b0d01f9 fixed these in the code; their models are gone and each fix is now the model of the code.
+Task 7b0d01f9 fixed these in the code, and task f8c94ff3 fixed F2; their models are gone and each fix is now the model of the code.
 
+- **F2, two companions at once.** `takeLock` read `companion.pid` and wrote its own pid in a later step, so two starts at the same moment could both run. It now takes an OS file lock on `companion.lock` (flock; `LockFileEx` on Windows) in one step, and the OS frees it when the holder dies, so no lock of a dead process is left to break (`LkX`).
 - **F1, a Stop or Unpair during an update's hand-over was lost.** The update now closes the icon after the driver stop and before its `stopped()` check, and `tray.close()` hands every Stop or Unpair the helper printed to the companion before it resolves (`UpdDriverStopped`, `UpdTrayClosed`).
 - **F4, Unpair still took calls while it waited for the office.** A call that arrives during the wait is answered `companion_unpairing` and not run (`HandleFrame`).
 - **F6, `--unpair` left a running companion running.** It takes the lock first and refuses while a companion runs (`Cli1`).
@@ -83,32 +82,31 @@ Task 7b0d01f9 fixed these in the code; their models are gone and each fix is now
 
 ## State counts
 
-Distinct states and wall time on `c371dfc8`'s `Companion.tla` (sha256 `5614238a`), one `check.sh --all` run with 6 workers on Nil's desktop (task 7b0d01f9). A red model and a witness stop at the first trace, so their counts are the states TLC read until then; the fixed models finish, with every state read.
+Distinct states and wall time on `d7f318b6`'s `Companion.tla` (sha256 `98122fa9`), one `check.sh` run and one run of the five `MCFixed` models, with 6 workers on Nil's desktop (task f8c94ff3). A red model and a witness stop at the first trace, so their counts are the states TLC read until then; the fixed models finish, with every state read.
 
 | Model                    | Distinct states | Time      | Note                   |
 | ------------------------ | --------------- | --------- | ---------------------- |
-| `MCFixedCore`            | 32,263,423      | 08min 40s | full run               |
-| `MCFixedCoreMac`         | 107,109,982     | 31min 29s | full run               |
-| `MCFixedUpdWin`          | 22,654,814      | 06min 38s | full run               |
-| `MCFixedUpdMac`          | 15,009,032      | 03min 57s | full run               |
-| `MCFixedCli`             | 28,762,009      | 07min 44s | full run               |
-| `MCF2`                   | 1,079           | 00s       | stops at the first red |
-| `MCF3`                   | 127,618         | 03s       | stops at the first red |
-| `MCF5`                   | 890             | 00s       | stops at the first red |
-| `MCCrashAfterStop`       | 4,050           | 01s       | stops at the first red |
-| `MCNoFifo`               | 5,546,251       | 01min 02s | stops at the first red |
-| `MCClickAnyTime`         | 51,849          | 01s       | stops at the first red |
-| `MCAnyStart`             | 152,117         | 03s       | stops at the first red |
-| `W_Updated (Win)`        | 271,732         | 04s       | stops when reached     |
-| `W_StopInUpdate (Win)`   | 255,199         | 04s       | stops when reached     |
-| `W_Replaced (Win)`       | 855,737         | 11s       | stops when reached     |
-| `W_PromptAct (Win)`      | 69,316          | 02s       | stops when reached     |
-| `W_WdRestart (Win)`      | 256             | 00s       | stops when reached     |
-| `W_Refused (Win)`        | 8,024           | 01s       | stops when reached     |
-| `W_CliUnpair (Win)`      | 100             | 00s       | stops when reached     |
-| `W_UnpairDone (Win)`     | 15,749          | 01s       | stops when reached     |
-| `W_Updated (Mac)`        | 154,575         | 03s       | stops when reached     |
-| `W_LaunchdRestart (Mac)` | 144             | 00s       | stops when reached     |
+| `MCFixedCore`            | 32,263,423      | 07min 45s | full run               |
+| `MCFixedCoreMac`         | 107,109,982     | 22min 23s | full run               |
+| `MCFixedUpdWin`          | 22,654,814      | 08min 12s | full run               |
+| `MCFixedUpdMac`          | 15,009,032      | 05min 01s | full run               |
+| `MCFixedCli`             | 28,762,009      | 08min 49s | full run               |
+| `MCF3`                   | 114,992         | 02s       | stops at the first red |
+| `MCF5`                   | 796             | 00s       | stops at the first red |
+| `MCCrashAfterStop`       | 3,716           | 00s       | stops at the first red |
+| `MCNoFifo`               | 5,497,620       | 01min 01s | stops at the first red |
+| `MCClickAnyTime`         | 51,634          | 02s       | stops at the first red |
+| `MCAnyStart`             | 164,723         | 03s       | stops at the first red |
+| `W_Updated (Win)`        | 270,898         | 04s       | stops when reached     |
+| `W_StopInUpdate (Win)`   | 273,426         | 05s       | stops when reached     |
+| `W_Replaced (Win)`       | 900,991         | 13s       | stops when reached     |
+| `W_PromptAct (Win)`      | 70,938          | 02s       | stops when reached     |
+| `W_WdRestart (Win)`      | 240             | 00s       | stops when reached     |
+| `W_Refused (Win)`        | 8,925           | 01s       | stops when reached     |
+| `W_CliUnpair (Win)`      | 103             | 00s       | stops when reached     |
+| `W_UnpairDone (Win)`     | 15,838          | 01s       | stops when reached     |
+| `W_Updated (Mac)`        | 157,861         | 03s       | stops when reached     |
+| `W_LaunchdRestart (Mac)` | 187             | 00s       | stops when reached     |
 
 ## Assumptions
 

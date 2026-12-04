@@ -5,7 +5,9 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -13,7 +15,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDOVER_FILE, LOCK_FILE, takeLock, writeHandover } from "./lock";
+import {
+  HANDOVER_FILE,
+  LOCK_FILE,
+  releaseLock,
+  takeLock,
+  writeHandover,
+} from "./lock";
 
 const root = mkdtempSync(join(tmpdir(), "companion-lock-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -75,6 +83,15 @@ test("another live companion and no hand-over: this one does not start", async (
   writeFileSync(join(dir, LOCK_FILE), String(running.pid));
   expect(await takeLock(dir, { waitMs: 300 })).toBe(false);
   expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(running.pid));
+
+  // An older companion holds only companion.pid, no OS lock: still running.
+  const older = fresh();
+  mkdirSync(older, { recursive: true });
+  writeFileSync(join(older, LOCK_FILE), String(running.pid));
+  expect(await takeLock(older, { waitMs: 300, busyMs: 300 })).toBe(false);
+  expect(readFileSync(join(older, LOCK_FILE), "utf8")).toBe(
+    String(running.pid),
+  );
 });
 
 test("a fresh hand-over: the new companion waits for the old one to exit, then takes the lock", async () => {
@@ -136,4 +153,134 @@ test("a stale hand-over, or one that names another process, does not let a secon
   expect(await takeLock(dir, { waitMs: 300 })).toBe(false);
   expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(running.pid));
   expect(alive(running.pid)).toBe(true);
+});
+
+// The lock is an OS file lock (formal/companion F2): a companion that holds
+// it is running, whatever companion.pid says, and the OS frees it when the
+// holder dies. A real process holds it here (test-fixtures/lock-holder.ts).
+const holderScript = join(import.meta.dir, "test-fixtures", "lock-holder.ts");
+type Holder = {
+  child: Bun.Subprocess<"ignore", "pipe", "inherit">;
+  took: boolean;
+  pid: number;
+};
+// Starts a holder; the line it prints settles once its takeLock returned.
+function startHolder(dir: string, flags: string[] = []) {
+  const child = Bun.spawn([process.execPath, holderScript, dir, ...flags], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  children.push(child);
+  const line = (async (): Promise<Holder> => {
+    const decoder = new TextDecoder();
+    let text = "";
+    for await (const chunk of child.stdout) {
+      text += decoder.decode(chunk, { stream: true });
+      if (text.includes("\n")) break;
+    }
+    const out = JSON.parse(text.split("\n")[0] ?? "") as Omit<Holder, "child">;
+    return { child, ...out };
+  })();
+  return line;
+}
+
+test("a holder between its lock and its pid write: a second start does not run", async () => {
+  // companion.pid not written yet.
+  const absent = fresh();
+  const first = await startHolder(absent, ["--pid", "0"]);
+  expect(first.took).toBe(true);
+  expect(existsSync(join(absent, LOCK_FILE))).toBe(false);
+  const started = Date.now();
+  expect(await takeLock(absent, { busyMs: 300 })).toBe(false);
+  // It waited for the busy limit: the holder may have been about to exit.
+  expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+  expect(alive(first.pid)).toBe(true);
+
+  // companion.pid still names a companion that is gone.
+  const stale = fresh();
+  const gone = await deadPid();
+  const second = await startHolder(stale, ["--pid", String(gone)]);
+  expect(second.took).toBe(true);
+  expect(await takeLock(stale, { busyMs: 300 })).toBe(false);
+  expect(readFileSync(join(stale, LOCK_FILE), "utf8")).toBe(String(gone));
+  expect(alive(second.pid)).toBe(true);
+});
+
+test("a holder that lets go during the busy wait: this start runs once it is free", async () => {
+  const dir = fresh();
+  const first = await startHolder(dir, ["--pid", "0", "--exit-after", "400"]);
+  expect(first.took).toBe(true);
+  const started = Date.now();
+  expect(await takeLock(dir, { busyMs: 5000 })).toBe(true);
+  // Not before the holder let go.
+  expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+  expect(await first.child.exited).toBe(0);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(process.pid));
+});
+
+// A child of the holder never keeps the lock: Bun opens the file
+// close-on-exec, and Bun.spawn passes a child no descriptor beyond stdio
+// either (a probe with O_CLOEXEC cleared found none), so no test here can
+// see an inherited lock.
+test("a holder killed with SIGKILL: the next start runs at once", async () => {
+  const dir = fresh();
+  const first = await startHolder(dir);
+  expect(first.took).toBe(true);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(first.pid));
+  first.child.kill("SIGKILL");
+  await first.child.exited;
+  const started = Date.now();
+  expect(await takeLock(dir, { busyMs: 3000 })).toBe(true);
+  expect(Date.now() - started).toBeLessThan(1000);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(process.pid));
+});
+
+test("releaseLock: another start runs at once, and this process no longer holds it", async () => {
+  const dir = fresh();
+  expect(await takeLock(dir)).toBe(true);
+  releaseLock(dir);
+  expect(existsSync(join(dir, LOCK_FILE))).toBe(false);
+  const next = await startHolder(dir, ["--busy-ms", "300"]);
+  expect(next.took).toBe(true);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(next.pid));
+  expect(await takeLock(dir, { busyMs: 300 })).toBe(false);
+});
+
+test("an update with two waiting starts: the new companion runs after the old one exits, and only one does", async () => {
+  const dir = fresh();
+  const old = await startHolder(dir, ["--handover", "--exit-after", "600"]);
+  expect(old.took).toBe(true);
+  expect(readFileSync(join(dir, HANDOVER_FILE), "utf8").trim()).toBe(
+    String(old.pid),
+  );
+  // The other start (Windows: the old watchdog's restart) waits on the same
+  // hand-over.
+  const other = startHolder(dir, ["--wait-ms", "5000", "--busy-ms", "3000"]);
+  const started = Date.now();
+  const here = await takeLock(dir, { waitMs: 5000, busyMs: 3000 });
+  expect(Date.now() - started).toBeGreaterThanOrEqual(300);
+  expect(await old.child.exited).toBe(0);
+  const there = (await other).took;
+  expect([here, there].filter(Boolean)).toHaveLength(1);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(
+    String(here ? process.pid : (await other).pid),
+  );
+});
+
+test("many starts at the same moment: exactly one runs", async () => {
+  const dir = fresh();
+  mkdirSync(dir, { recursive: true });
+  const go = join(dir, "go");
+  const starts = Array.from({ length: 6 }, () =>
+    startHolder(dir, ["--go", go, "--busy-ms", "2000"]),
+  );
+  // Every process at the barrier first.
+  while (readdirSync(dir).filter((f) => f.endsWith(".ready")).length < 6)
+    await Bun.sleep(10);
+  writeFileSync(go, "");
+  const results = await Promise.all(starts);
+  const runs = results.filter((r) => r.took);
+  expect(runs).toHaveLength(1);
+  expect(readFileSync(join(dir, LOCK_FILE), "utf8")).toBe(String(runs[0]?.pid));
 });

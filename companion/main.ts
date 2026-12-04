@@ -43,7 +43,7 @@ import {
 } from "./driver-daemon";
 import { GrantStore, NEVER_LIST, type AppIdentity } from "./grants";
 import { createResolver } from "./identity";
-import { takeLock } from "./lock";
+import { releaseLock, takeLock } from "./lock";
 import { McpClient, type ToolResult } from "./mcp";
 import {
   connect,
@@ -74,7 +74,6 @@ const home = companionHome(process.platform, process.env, homedir());
 const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
 const configPath = join(home, "office.json");
 const grantsPath = join(home, "grants.json");
-const lockPath = join(home, "companion.pid");
 const logPath = join(home, "activity.log");
 const TARGETS: Partial<Record<NodeJS.Platform, CompanionTarget>> = {
   win32: "windows-x64",
@@ -292,7 +291,7 @@ async function main(): Promise<void> {
   if (process.argv.includes("--unpair")) {
     await unpairCommand({
       platform: process.platform,
-      takeLock: () => takeLock(home),
+      takeLock: () => takeLock(home, { log }),
       stopDriver: async () => {
         // A failed rename must not keep the credential: the stop below goes
         // through the socket and only logs its own errors.
@@ -304,12 +303,12 @@ async function main(): Promise<void> {
         await driverSupervisor(driverPath(home)).stop();
       },
       uninstall,
-      removeLock: () => rmSync(lockPath, { force: true }),
+      removeLock: () => releaseLock(home),
       say,
     });
     return;
   }
-  if (!(await takeLock(home))) {
+  if (!(await takeLock(home, { log }))) {
     await say(
       windows
         ? "The Isomux companion is already running on this computer. Its icon is in the notification area of the taskbar."
@@ -336,7 +335,7 @@ async function main(): Promise<void> {
   } else {
     const key = await askPairingKey();
     if (!key) {
-      rmSync(lockPath, { force: true });
+      releaseLock(home);
       return;
     }
     origin = key.origin;
@@ -363,7 +362,7 @@ async function main(): Promise<void> {
     closeTray: () => tray.close(),
     closeWindows: () => runner.killAll(),
     uninstall,
-    removeLock: () => rmSync(lockPath, { force: true }),
+    removeLock: () => releaseLock(home),
     say,
     log,
     exit: () => process.exit(0),

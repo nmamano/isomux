@@ -18,6 +18,9 @@
 // a folder whose name holds an apostrophe and a $; the copy it starts
 // outlives the old companion and its watchdog. The watchdog (supervise.ts)
 // starts a companion killed with taskkill /F again, and ends at its exit 0.
+// The companion lock (lock.ts) is an OS lock between two processes, in a
+// folder whose name is not ASCII, and a holder killed with taskkill /F frees
+// it.
 import { randomBytes } from "node:crypto";
 import {
   copyFileSync,
@@ -36,6 +39,7 @@ import { GrantStore, NEVER_LIST, appKey } from "../grants";
 import { createResolver, loadWin32 } from "../identity";
 import { McpClient } from "../mcp";
 import { createPrompt } from "../prompt";
+import { LOCK_FILE, releaseLock, takeLock } from "../lock";
 import { createUiRunner } from "../ui-runner";
 import { supervise } from "../supervise";
 import { restartCommand, swapInstalled } from "../update";
@@ -83,6 +87,7 @@ async function main() {
   try {
     await updateCheck(dir);
     await killCheck(dir);
+    await lockCheck(dir);
     const exe = await ensureDriver(dir);
     driver = await McpClient.spawn([exe, "mcp"], {
       env: DRIVER_ENV,
@@ -434,6 +439,42 @@ async function killCheck(dir: string) {
   );
 }
 
+// The lock between two processes: a copy (--lock-holder) takes it and
+// idles. With its companion.pid removed (a holder between its lock and its
+// pid write), this process is still refused: only the OS lock refuses it.
+// After taskkill /F of the holder, this process takes it.
+async function lockCheck(dir: string) {
+  const lockDir = join(dir, "lock-\u00e9\u4e2d");
+  const holder = Bun.spawn([process.execPath, "--lock-holder", lockDir], {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const held = join(lockDir, "held");
+  for (let i = 0; i < 100 && !existsSync(held); i++) await Bun.sleep(100);
+  const took = existsSync(held) && readFileSync(held, "utf8") === "true";
+  rmSync(join(lockDir, LOCK_FILE), { force: true });
+  const second = await takeLock(lockDir, { busyMs: 500, log: () => {} });
+  check(
+    "a second start is refused while another process holds the lock, also with no pid written",
+    took && !second,
+    `holder took ${took}, second start took ${second}`,
+  );
+  const killed = Bun.spawnSync(
+    [systemProgram("taskkill.exe"), "/F", "/PID", String(holder.pid)],
+    { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+  ).exitCode;
+  await holder.exited;
+  const from = Date.now();
+  const after = await takeLock(lockDir, { log: (line) => console.log(line) });
+  check(
+    "after taskkill /F of the holder, the next start takes the lock",
+    killed === 0 && after,
+    `taskkill ${killed}, took ${after} in ${Date.now() - from} ms`,
+  );
+  releaseLock(lockDir);
+}
+
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -475,6 +516,12 @@ if (process.argv[2] === "--watchdog") {
   }
   writeFileSync(`${victim}.1`, String(process.pid));
   setTimeout(() => process.exit(0), 60_000);
+} else if (process.argv[2] === "--lock-holder") {
+  const lockDir = process.argv[3];
+  void takeLock(lockDir, { log: (line) => console.log(line) }).then((took) => {
+    writeFileSync(join(lockDir, "held"), String(took));
+    setTimeout(() => process.exit(0), 60_000);
+  });
 } else if (process.argv.includes("--idle")) {
   setTimeout(() => process.exit(0), 20_000);
 } else if (restartAt > 0) {

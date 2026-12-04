@@ -54,7 +54,6 @@ CONSTANTS
     UpdateOn,      \* the office serves a newer build
     CliOn,         \* the member may run `--unpair`
     \* The finding toggles: FALSE is the code as it is, TRUE the fix.
-    FixF2,         \* takeLock reads and writes the lock in one atomic step
     FixF3,         \* a companion that stops or was refused writes no
                    \* grant, and uninstall clears its own grant store
     FixF5,         \* unpair clears grants.json before it removes the
@@ -538,7 +537,7 @@ Lk1(p) ==
             wait == fresh /\ holder # None /\ holder # p /\ handover = holder
         IN P' = [P EXCEPT ![p].holder = holder,
                           ![p].main = IF wait THEN "lkwait"
-                                      ELSE IF FixF2 THEN "lkx" ELSE "lk3"]
+                                      ELSE "lkx"]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
@@ -563,7 +562,7 @@ LkWait(p) ==
 LkRm(p) ==
     /\ Free(p) /\ P[p].main = "lkrm"
     /\ handover' = None
-    /\ P' = [P EXCEPT ![p].main = IF FixF2 THEN "lkx" ELSE "lk3"]
+    /\ P' = [P EXCEPT ![p].main = "lkx"]
     /\ UNCHANGED <<nProcs, lockFile, configFile, grantsFile, installed,
                    runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
                    nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
@@ -571,21 +570,7 @@ LkRm(p) ==
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
-\* Code: reads the pid in companion.pid ...
-Lk3(p) ==
-    /\ Free(p) /\ P[p].main = "lk3"
-    /\ LET cur == lockFile
-       IN P' = [P EXCEPT ![p].main =
-                  IF cur # None /\ cur # p /\ Alive(cur) THEN "lkfail"
-                  ELSE "lk4"]
-    /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
-                   installed, runEntry, jobLoaded, jobProc, creds, nCreds,
-                   codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
-                   nStarts, nCrashes, nUpdates, nRevokes, memberAlways,
-                   reqClick, reqHandled, crashAfterReq, unpairPending,
-                   revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
-
-\* ... then writes its own (writeFileSync), in a later step.
+\* Took the lock: companion.pid names this process.
 Held(p) ==
     /\ P' = [P EXCEPT ![p].main = "setup", ![p].held = TRUE,
                       ![p].holder = None]
@@ -593,17 +578,9 @@ Held(p) ==
     /\ UNCHANGED <<badStart, badStrict, badUnpair, reqN, alwaysAtReq>>
     /\ UNCHANGED wit
 
-Lk4(p) ==
-    /\ Free(p) /\ P[p].main = "lk4"
-    /\ Held(p)
-    /\ UNCHANGED <<nProcs, handover, configFile, grantsFile, installed,
-                   runEntry, jobLoaded, jobProc, creds, nCreds, codeLive,
-                   nCodes, osock, ocred, outbox, nCalls, nLogins, nStarts,
-                   nCrashes, nUpdates, nRevokes, memberAlways, reqClick,
-                   reqHandled, crashAfterReq, unpairPending, revoked,
-                   badAdmit, badGrant, badPair>>
-
-\* FixF2: test and write in one step (an exclusive create or file lock).
+\* The OS file lock (lock.ts): the test and the take are one step, and a
+\* dead holder holds nothing. The wait while the OS frees a dead holder's
+\* lock (LOCK_BUSY_MS) is not modeled: the model frees it at the exit.
 LkX(p) ==
     /\ Free(p) /\ P[p].main = "lkx"
     /\ IF lockFile # None /\ lockFile # p /\ Alive(lockFile)
@@ -1411,7 +1388,7 @@ Next ==
         \/ \E a \in Apps, ans \in PROMPT_ANSWERS : Answer(p, a, ans)
         \/ \E a \in Apps : OfficeCall(p, a) \/ PromptThen(p, a)
         \/ OfficeHello(p) \/ OfficeUnpair(p)
-        \/ Lk1(p) \/ LkWait(p) \/ LkRm(p) \/ Lk3(p) \/ Lk4(p) \/ LkX(p)
+        \/ Lk1(p) \/ LkWait(p) \/ LkRm(p) \/ LkX(p)
         \/ LkFail(p) \/ Setup(p) \/ PairDialog(p) \/ Install(p)
         \/ Ensure(p) \/ DriverUp(p) \/ DriverUpConnect(p) \/ Redial(p) \/ MainDone(p)
         \/ HandleFrame(p) \/ Refused2(p) \/ UnpairTimeout(p)

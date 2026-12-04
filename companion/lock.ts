@@ -2,8 +2,17 @@
 // companion writes HANDOVER_FILE with its pid before it starts the new one,
 // and the new one waits for that pid to exit instead of stopping with
 // "already running" (internal-docs/computer-use.md).
+//
+// The lock is an OS file lock on OS_LOCK_FILE, held for the companion's life:
+// taking it is one atomic step, and the OS frees it when its holder dies, so
+// no lock of a dead process is left to break (two starts that broke the same
+// stale lock would both run: formal/companion F2). LOCK_FILE names the
+// holder, for the hand-over and for an older companion, which locked with
+// LOCK_FILE only.
 import {
+  closeSync,
   mkdirSync,
+  openSync,
   readFileSync,
   rmSync,
   statSync,
@@ -12,11 +21,19 @@ import {
 import { join } from "node:path";
 
 export const LOCK_FILE = "companion.pid";
+// Held with an OS file lock for the companion's life; never deleted
+// (a new holder would lock a new file while the old one still holds the
+// deleted one).
+export const OS_LOCK_FILE = "companion.lock";
 export const HANDOVER_FILE = "companion.updating";
 // How long a new companion waits for the one it replaces to exit.
 export const HANDOVER_WAIT_MS = 30_000;
 // A hand-over file older than this is left from a failed update: ignored.
 export const HANDOVER_STALE_MS = 60_000;
+// How long a start waits for a lock that is held while LOCK_FILE names no
+// running companion: the holder is between its lock and its pid write, or it
+// just died and the OS has not freed the lock yet (Windows documents a lag).
+export const LOCK_BUSY_MS = 3_000;
 
 // Whether a process with this pid runs. EPERM: it runs as someone else.
 function alive(pid: number): boolean {
@@ -37,6 +54,138 @@ function readPid(path: string): number | undefined {
   }
 }
 
+// Takes the OS lock on a file: its release, or undefined when another holder
+// has it. Any failure counts as held (fail closed).
+type OsLock = (path: string) => (() => void) | undefined;
+
+// flock on the Mac and on Linux (tests and development). flock is not
+// variadic; open and fcntl are, and Apple arm64 passes variadic arguments on
+// the stack, so they are not called through bun:ffi. The descriptor is
+// close-on-exec, so no child process keeps the lock after the companion
+// dies: Bun's openat adds O_CLOEXEC on every POSIX target, macOS included
+// (src/sys/lib.rs at Bun 1.4.4, 38afee6c8), and a probe on Linux read
+// FD_CLOEXEC set and no inherited descriptor in a child.
+function posixLock(library: string): OsLock {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- bun:ffi only where it runs
+  const { dlopen, FFIType } = require("bun:ffi") as typeof import("bun:ffi");
+  const { flock } = dlopen(library, {
+    flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+  }).symbols;
+  const LOCK_EX = 2;
+  const LOCK_NB = 4;
+  return (path) => {
+    let fd: number;
+    try {
+      fd = openSync(path, "a");
+    } catch {
+      return undefined;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) === 0) return () => closeSync(fd);
+    closeSync(fd);
+    return undefined;
+  };
+}
+
+// LockFileEx on Windows, on a handle that shares read, write and delete, so a
+// virus scanner that opens the file does not read as a running companion.
+function windowsLock(): OsLock {
+  const { dlopen, FFIType, ptr } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- bun:ffi only where it runs
+    require("bun:ffi") as typeof import("bun:ffi");
+  const kernel32 = dlopen("kernel32.dll", {
+    CreateFileW: {
+      args: [
+        FFIType.ptr,
+        FFIType.u32,
+        FFIType.u32,
+        FFIType.ptr,
+        FFIType.u32,
+        FFIType.u32,
+        FFIType.ptr,
+      ],
+      returns: FFIType.i64,
+    },
+    LockFileEx: {
+      args: [
+        FFIType.i64,
+        FFIType.u32,
+        FFIType.u32,
+        FFIType.u32,
+        FFIType.u32,
+        FFIType.ptr,
+      ],
+      returns: FFIType.i32,
+    },
+    CloseHandle: { args: [FFIType.i64], returns: FFIType.i32 },
+  }).symbols;
+  const GENERIC_READ_WRITE = 0x80000000 | 0x40000000;
+  const SHARE_ALL = 0x1 | 0x2 | 0x4;
+  const OPEN_ALWAYS = 4;
+  const FILE_ATTRIBUTE_NORMAL = 0x80;
+  const LOCKFILE_FAIL_IMMEDIATELY = 0x1;
+  const LOCKFILE_EXCLUSIVE_LOCK = 0x2;
+  const INVALID_HANDLE_VALUE = -1n;
+  return (path) => {
+    // UTF-16LE with a NUL end: a user name in LOCALAPPDATA may be non-ASCII.
+    const wide = Buffer.from(`${path}\0`, "utf16le");
+    // No security attributes: the handle is not inherited by a child.
+    const handle = BigInt(
+      kernel32.CreateFileW(
+        ptr(wide),
+        GENERIC_READ_WRITE,
+        SHARE_ALL,
+        null,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        null,
+      ),
+    );
+    if (handle === INVALID_HANDLE_VALUE) return undefined;
+    // A zeroed OVERLAPPED (offset 0), alive as long as the lock.
+    const overlapped = new Uint8Array(32);
+    const locked = kernel32.LockFileEx(
+      handle,
+      LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+      0,
+      1,
+      0,
+      ptr(overlapped),
+    );
+    if (locked !== 0) {
+      return () => {
+        void overlapped;
+        kernel32.CloseHandle(handle);
+      };
+    }
+    kernel32.CloseHandle(handle);
+    return undefined;
+  };
+}
+
+// Loaded once per process. Null: no OS lock here, and the lock falls back to
+// LOCK_FILE alone, as before the OS lock (a wrong library path or symbol must
+// not stop every start).
+let osLock: OsLock | null | undefined;
+function loadOsLock(log: (line: string) => void): OsLock | null {
+  if (osLock !== undefined) return osLock;
+  try {
+    if (process.platform === "win32") osLock = windowsLock();
+    else if (process.platform === "darwin")
+      osLock = posixLock("/usr/lib/libSystem.B.dylib");
+    else if (process.platform === "linux") osLock = posixLock("libc.so.6");
+    else throw new Error(`no OS file lock on ${process.platform}`);
+  } catch (error) {
+    log(
+      `Could not load the OS file lock, so only ${LOCK_FILE} is checked: ${(error as Error).message}`,
+    );
+    osLock = null;
+  }
+  return osLock;
+}
+
+// The releases of the OS locks this process holds, by OS_LOCK_FILE path.
+const held = new Map<string, () => void>();
+
 // Writes the hand-over file of this process before it starts its successor.
 export function writeHandover(dir: string, pid: number): void {
   mkdirSync(dir, { recursive: true });
@@ -48,11 +197,19 @@ export function writeHandover(dir: string, pid: number): void {
 // hand-over does not exit within waitMs.
 export async function takeLock(
   dir: string,
-  options: { waitMs?: number; staleMs?: number; now?: () => number } = {},
+  options: {
+    waitMs?: number;
+    staleMs?: number;
+    busyMs?: number;
+    now?: () => number;
+    log?: (line: string) => void;
+  } = {},
 ): Promise<boolean> {
   const waitMs = options.waitMs ?? HANDOVER_WAIT_MS;
   const staleMs = options.staleMs ?? HANDOVER_STALE_MS;
+  const busyMs = options.busyMs ?? LOCK_BUSY_MS;
   const now = options.now ?? Date.now;
+  const log = options.log ?? ((line: string) => console.error(line));
   mkdirSync(dir, { recursive: true });
   const lockPath = join(dir, LOCK_FILE);
   const handoverPath = join(dir, HANDOVER_FILE);
@@ -76,9 +233,53 @@ export async function takeLock(
     if (alive(holder)) return false;
     rmSync(handoverPath, { force: true });
   }
-  const current = readPid(lockPath);
-  if (current !== undefined && current !== process.pid && alive(current))
+  // A live companion other than this one named in LOCK_FILE.
+  const named = () => {
+    const pid = readPid(lockPath);
+    return pid !== undefined && pid !== process.pid && alive(pid);
+  };
+  const osPath = join(dir, OS_LOCK_FILE);
+  let tookOs = false;
+  const lock = held.has(osPath) ? null : loadOsLock(log);
+  if (lock) {
+    const until = Date.now() + busyMs;
+    for (;;) {
+      const release = lock(osPath);
+      if (release) {
+        held.set(osPath, release);
+        tookOs = true;
+        break;
+      }
+      if (named()) return false;
+      if (Date.now() >= until) {
+        log(
+          `${OS_LOCK_FILE} stayed locked for ${busyMs / 1000} s with no running companion in ${LOCK_FILE}.`,
+        );
+        return false;
+      }
+      await Bun.sleep(100);
+    }
+  }
+  // An older companion locks with LOCK_FILE only, and holds no OS lock.
+  if (named()) {
+    if (tookOs) releaseOs(osPath);
     return false;
+  }
   writeFileSync(lockPath, String(process.pid));
   return true;
+}
+
+function releaseOs(osPath: string): void {
+  const release = held.get(osPath);
+  held.delete(osPath);
+  release?.();
+}
+
+// Frees the lock in `dir`. LOCK_FILE goes first, and only when it names this
+// process: freed first, the OS lock could pass to a new companion that writes
+// its pid before this removal deletes it.
+export function releaseLock(dir: string): void {
+  const lockPath = join(dir, LOCK_FILE);
+  if (readPid(lockPath) === process.pid) rmSync(lockPath, { force: true });
+  releaseOs(join(dir, OS_LOCK_FILE));
 }
