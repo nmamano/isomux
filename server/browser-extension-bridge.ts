@@ -2390,6 +2390,10 @@ export class ExtensionConnection {
           finish = resolve;
         });
         a.reattaches++;
+        // The extension's own timer ends a popup's recovery with recovered;
+        // the office's bound for it outlasts that timer.
+        const sessionId = fields(msg.params).sessionId;
+        const popup = typeof sessionId === "string" && a.popups.has(sessionId);
         // Retire only this CDP client. Its close cannot revoke the retained
         // grant, and late results cannot enter the next client session.
         const peer = a.peer;
@@ -2399,7 +2403,7 @@ export class ExtensionConnection {
           finish,
           timer: setTimeout(
             () => this.release(a, "recovery_timeout"),
-            BROWSER_REATTACH_MS,
+            popup ? 2 * BROWSER_REATTACH_MS : BROWSER_REATTACH_MS,
           ),
         });
         a.children.clear();
@@ -2425,12 +2429,9 @@ export class ExtensionConnection {
         this.release(a, "extension_detached", extensionCause(msg.params));
         return;
       }
-      if (
-        a.state.kind === "recovering" ||
-        !a.target ||
-        typeof msg.method !== "string"
-      )
-        return;
+      // A popup's bookkeeping goes on during a recovery, so that the office
+      // and the extension agree on the leaf; every other event waits.
+      if (!a.target || typeof msg.method !== "string") return;
       if (msg.method === "popup") {
         const params = fields(msg.params);
         const target = fields(params.targetInfo);
@@ -2484,6 +2485,7 @@ export class ExtensionConnection {
         });
         return;
       }
+      if (a.state.kind === "recovering") return;
 
       // Every screencast is a capture kick's, which no client asked for.
       if (

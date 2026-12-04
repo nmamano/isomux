@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import {
   ATTACH_ANSWER_MS,
   BROWSER_EXTENSION_PROTOCOL,
+  BROWSER_REATTACH_MS,
   CHROME_WEB_STORE_URL,
   EXTENSION_MAX_BYTES,
   EXTENSION_MIN_PROTOCOL,
@@ -728,9 +729,13 @@ async function harness(
         });
       return () => finish();
     },
+    // Every next attach fails; the returned function lets them succeed again.
     failAttach: (message = "attach failed") => {
       attach = async () => {
         throw new Error(message);
+      };
+      return () => {
+        attach = async () => {};
       };
     },
     // Chrome's answer to the next Runtime.evaluate commands.
@@ -1859,6 +1864,10 @@ test("target_closed reattaches once only when the same tab and page target survi
   await settle();
   expect(h.calls.filter((call) => call === "attach")).toHaveLength(2);
   expect(recoveryEvents(h)).toEqual(["recovering", "recovered"]);
+  // The tab's own recovery names no popup.
+  expect(h.socket.sent.find((m) => m.method === "recovering")?.params).toEqual(
+    {},
+  );
   expect((await h.ui({ action: "state" })).assignments).toHaveLength(1);
 });
 
@@ -2018,6 +2027,139 @@ test("commands cannot dispatch while detached target identity is being checked",
 // whether it still holds.
 const ORIGIN = "https://example.com";
 type Harness = Awaited<ReturnType<typeof harness>>;
+
+// Task cab1be8b: a popup's debugger recovery is the popup's, not the tab's.
+// The recovering event names the popup. A recovery that fails drops the
+// popup and the pages under it and, once recovering went out, ends the
+// recovery at the office; the tab's grant stays.
+const POPUP_PAGES = [
+  { id: "owned", tabId: 7, type: "page" },
+  { id: "target-8", tabId: 8, type: "page" },
+  { id: "target-10", tabId: 10, type: "page" },
+];
+const popupKeys = (h: Harness) =>
+  h.socket.sent
+    .filter((m) => m.method === "popup")
+    .map((m) => fields(m.params).sessionId);
+const detachedKeys = (h: Harness) =>
+  h.socket.sent
+    .filter((m) => m.method === "popupDetached")
+    .map((m) => fields(m.params).sessionId);
+// The tab 7 opens the popup 8, which Chrome finds and the extension sets up.
+const popupOn = async (h: Harness, from: number, to: number) => {
+  h.siteTab(to);
+  h.navigation(from, to);
+  await settle();
+};
+
+test("a popup whose recovery fails is dropped and ends the recovery, and the tab's grant stays", async () => {
+  const h = await harness();
+  await h.offer();
+  h.targets(POPUP_PAGES);
+  await popupOn(h, 7, 8);
+  const [key] = popupKeys(h);
+  const attachWorks = h.failAttach();
+  h.debuggerDetached("target_closed", 8);
+  await settle();
+  attachWorks();
+  expect(recoveryEvents(h)).toEqual([
+    "popup",
+    "recovering",
+    "popupDetached",
+    "recovered",
+  ]);
+  expect(h.socket.sent.find((m) => m.method === "recovering")?.params).toEqual({
+    sessionId: key,
+  });
+  expect(detachedKeys(h)).toEqual([key]);
+  expect((await h.ui({ action: "state" })).assignments).toHaveLength(1);
+  // The recovery ended: the tab takes commands again.
+  h.command(50, "cdp", {
+    method: "Runtime.evaluate",
+    params: { expression: "1" },
+  });
+  await settle();
+  const reply = h.socket.sent.find((m) => m.kind === "result" && m.id === 50);
+  expect(reply).toBeDefined();
+  expect(reply?.error).toBeUndefined();
+  // The leaf is the tab again: a page it opens is the next popup.
+  h.targets([...POPUP_PAGES, { id: "target-9", tabId: 9, type: "page" }]);
+  await popupOn(h, 7, 9);
+  const popups = h.socket.sent.filter((m) => m.method === "popup");
+  expect(popups).toHaveLength(2);
+  expect(fields(fields(popups[1].params).targetInfo).openerId).toBe("owned");
+});
+
+test("a popup's recovery that outlasts BROWSER_REATTACH_MS drops the popup and ends the recovery, and a late attach changes nothing", async () => {
+  const h = await harness();
+  await h.offer();
+  h.targets(POPUP_PAGES);
+  await popupOn(h, 7, 8);
+  const finish = h.delayPopup("attach");
+  h.debuggerDetached("target_closed", 8);
+  await settle();
+  expect(recoveryEvents(h)).toEqual(["popup", "recovering"]);
+  expect(h.fire(BROWSER_REATTACH_MS)).toBe(1);
+  await settle();
+  const ended = ["popup", "recovering", "popupDetached", "recovered"];
+  expect(recoveryEvents(h)).toEqual(ended);
+  finish();
+  await settle();
+  expect(recoveryEvents(h)).toEqual(ended);
+  expect((await h.ui({ action: "state" })).assignments).toHaveLength(1);
+});
+
+test("a popup's recovery that ends before recovering went out sends no recovered", async () => {
+  const h = await harness();
+  await h.offer();
+  h.navigation(7, 8);
+  await settle();
+  // The recovery's tab lookup waits.
+  const finish = h.delayCreate();
+  h.debuggerDetached("target_closed", 8);
+  await settle();
+  expect(h.fire(BROWSER_REATTACH_MS)).toBe(1);
+  await settle();
+  finish();
+  await settle();
+  expect(recoveryEvents(h)).toEqual(["popup", "popupDetached"]);
+});
+
+test("the opener of a recovering popup closes: both leave, deepest first, then one recovered", async () => {
+  const h = await harness();
+  await h.offer();
+  h.targets(POPUP_PAGES);
+  await popupOn(h, 7, 8);
+  await popupOn(h, 8, 10);
+  const [outer, inner] = popupKeys(h);
+  expect(inner).toBeDefined();
+  const finish = h.delayPopup("attach");
+  h.debuggerDetached("target_closed", 10);
+  await settle();
+  expect(h.socket.sent.find((m) => m.method === "recovering")?.params).toEqual({
+    sessionId: inner,
+  });
+  h.removedTabs.push(8);
+  h.debuggerDetached("target_closed", 8);
+  const ended = [
+    "popup",
+    "popup",
+    "recovering",
+    "popupDetached",
+    "popupDetached",
+    "recovered",
+  ];
+  // At once, so no later recovering can reach the office before it.
+  expect(recoveryEvents(h)).toEqual(ended);
+  expect(detachedKeys(h)).toEqual([inner, outer]);
+  finish();
+  await settle();
+  h.fire(BROWSER_REATTACH_MS);
+  await settle();
+  expect(recoveryEvents(h)).toEqual(ended);
+  expect((await h.ui({ action: "state" })).assignments).toHaveLength(1);
+});
+
 async function onOffer(h: Harness) {
   const { result, assignment } = await h.startOffer();
   h.command(1, "attach");

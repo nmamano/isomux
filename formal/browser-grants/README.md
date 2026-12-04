@@ -49,7 +49,7 @@ A run is finite without a depth bound: assignment ids are used once, connections
 - `NoBlockWhilePaired`: the extension stops until a new pairing only when its credential is no longer paired.
 - `PopupCloseKeepsRoot`: in a run where only popups open, close or swap (a `popupsOnly` model), every grant that turned ON stays ON at the extension and live at the office.
 
-The `popupsOnly` runs (`MCPopups`, `MCPopups3` and the two popup findings) hold popups that open, close and swap, the timers, and agent clients with their commands. They leave out Off and Close tab, the agent's close, a close or swap of the root tab, the setting, room reach and agent deletion, unpair and pair, loss and Disconnect, expiry, and tabs that agents open. A client's close and retire stay in: neither ends a grant. Revalidation stays in too, but nothing in these runs changes who may drive.
+The `popupsOnly` runs (`MCPopups` and `MCPopups3`) hold popups that open, close and swap, the timers, and agent clients with their commands. They leave out Off and Close tab, the agent's close, a close or swap of the root tab, the setting, room reach and agent deletion, unpair and pair, loss and Disconnect, expiry, and tabs that agents open. A client's close and retire stay in: neither ends a grant. Revalidation stays in too, but nothing in these runs changes who may drive.
 
 ## The models
 
@@ -65,7 +65,7 @@ Every model runs with every fix on (see Findings). Each model has witnesses: ste
 | `MCPopups`   | popups only: open, close, PDF swap, timers            | 2 popups                                | 3      | 119,746                    | 119,746          |
 | `MCRecovery` | root and popup recovery, closes, timers, Off          | 1 popup                                 | 3      | 160,815                    | 160,815          |
 | `MCOffices`  | one Chrome profile in two offices, loss, Off          | 2 offices, 3 connections, 2 ids         | 2      | 250,487                    | 496,599          |
-| `MCPopups3`  | as `MCPopups`, a popup set up while another recovers  | 3 popups                                | 4      | 2,185,405                  | desktop only     |
+| `MCPopups3`  | as `MCPopups`, a popup set up while another recovers  | 3 popups                                | 4      | 2,146,102                  | desktop only     |
 | `MCFull`     | every step family at once                             | 2 connections, 2 ids, 1 popup           | 4      | did not finish (see below) | desktop only     |
 
 The default run (every model, witness and finding) took 561 s on auntie-2 with `TLC_JOBS=2 TLC_WORKERS=2`, next to other TLC runs (load about 20). Without symmetry (`TLC_NOSYM=1`) every model gives the same verdict and reaches the same witnesses; the states are in the last column.
@@ -76,11 +76,9 @@ The default run (every model, witness and finding) took 561 s on auntie-2 with `
 
 Each finding has a `MCFinding*.cfg` with its fix off; `check.sh` passes when TLC breaks exactly the invariant it names. A fix flag in `Fixes` models the proposed code fix; the task that fixes the code makes the fix unconditional and deletes the finding's .cfg.
 
-| Finding                                                                                                                                                                                                                                         | Invariant             | Fix flag                | Task     |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------------- | -------- |
-| A popup's debugger recovery that fails after its `recovering` event (the member closes the popup, or the 3 s timer fires) revokes the whole grant, and the office's own recovery timer releases it.                                             | `PopupCloseKeepsRoot` | `PopupRecoveryScoped`   | cab1be8b |
-| A popup that finishes its setup while another popup recovers sends its `popup` event during the recovery; the office drops it, the two sides disagree on the leaf, and the next popup's event ends the grant (`Invalid popup`). Needs 3 popups. | `PopupCloseKeepsRoot` | `PopupEventsInRecovery` | 7a91ce6e |
-| Two offices in one Chrome profile: `close()` clears the tabs at once, so `holder()` frees a tab whose detach is still to run; another office attaches it, and the late detach by tab id ends that attachment with no `onDetach`.                | `NoForeignAttachment` | `CleanupHoldsTab`       | 8abe3d0d |
+| Finding                                                                                                                                                                                                                          | Invariant             | Fix flag          | Task     |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------- | -------- |
+| Two offices in one Chrome profile: `close()` clears the tabs at once, so `holder()` frees a tab whose detach is still to run; another office attaches it, and the late detach by tab id ends that attachment with no `onDetach`. | `NoForeignAttachment` | `CleanupHoldsTab` | 8abe3d0d |
 
 ## Not in the model
 

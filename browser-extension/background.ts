@@ -62,7 +62,9 @@ type OwnedTab = {
   phase?: "offering" | "on" | "revoking";
   work?: Promise<Fields>;
   releasing?: Promise<void>;
-  recovery?: object;
+  // A debugger recovery in flight; sent once its "recovering" event went
+  // out, so the office waits for a "recovered".
+  recovery?: { sent: boolean };
   epoch?: number;
   // The origin the office pinned at the offer, sent back to resume it.
   offerOrigin?: string;
@@ -2081,7 +2083,7 @@ function recoverDebugger(
   main: OwnedTab,
   tab: OwnedTab,
 ): void {
-  const recovery = {};
+  const recovery = { sent: false };
   tab.recovery = recovery;
   tab.epoch = (tab.epoch ?? 0) + 1;
   const owned = () => {
@@ -2094,15 +2096,12 @@ function recoverDebugger(
     )
       throw new Error("Browser control ended");
   };
-  let recovering = false;
-  const retire = () => {
-    if (recovering) void revoke(c, assignment, "recovery_failed");
-    else retireDebugger(c, assignment, main, tab.tabId, "recovery_failed");
-  };
+  // The root ends the grant. A popup leaves with the pages under it, and
+  // retireDebugger ends its recovery at the office; the root grant stays.
+  const retire = () =>
+    retireDebugger(c, assignment, main, tab.tabId, "recovery_failed");
   const timer = setTimeout(() => {
-    if (tab.recovery !== recovery) return;
-    tab.recovery = undefined;
-    retire();
+    if (tab.recovery === recovery) retire();
   }, BROWSER_REATTACH_MS);
   tab.work = (async () => {
     let attached = false;
@@ -2121,13 +2120,14 @@ function recoverDebugger(
         )
       )
         throw new Error("Page target changed");
-      recovering = true;
+      recovery.sent = true;
+      const popup = [...main.popups].find(([, node]) => node === tab)?.[0];
       send(c, {
         kind: "event",
         generation: c.generation,
         assignment,
         method: "recovering",
-        params: {},
+        params: popup === undefined ? {} : { sessionId: popup },
       });
       // One attempt. Every await checks ownership before more work is sent.
       await chrome.debugger.attach({ tabId: tab.tabId }, "1.3");
@@ -2201,6 +2201,7 @@ function retireDebugger(
     }
     // Detach descendants first, so both the server and Playwright return
     // through the exact parent chain rather than map insertion order.
+    let recovered = false;
     const retiring = [...tab.popups].filter(([, node]) =>
       removed.has(node.tabId),
     );
@@ -2211,6 +2212,7 @@ function retireDebugger(
       );
       const [sessionId, node] = retiring.splice(index, 1)[0];
       tab.popups.delete(sessionId);
+      if (node.recovery?.sent) recovered = true;
       node.recovery = undefined;
       void detach(node);
       send(c, {
@@ -2222,6 +2224,16 @@ function retireDebugger(
       });
     }
     tab.leafTabId = popup[1].parentTabId ?? tab.tabId;
+    // A popup whose recovery the office waits for: end it there, in this
+    // step, so no other recovering event comes first.
+    if (recovered)
+      send(c, {
+        kind: "event",
+        generation: c.generation,
+        assignment,
+        method: "recovered",
+        params: {},
+      });
   }
 }
 

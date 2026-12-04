@@ -128,7 +128,7 @@ vars == <<store, extCred, blocked, reach, alive, extAccess, open, dbg, nconn,
 \* offer) or "opened" (a tab an agent opened, its agent in agent). actor and
 \* ep: the agent of the current client and the client's number.
 \* popups, parent and leaf: the popup chain as the office knows it.
-\* recPop: with the fix, the popup whose debugger recovers.
+\* recPop: the popup whose debugger recovers, named by its recovering event.
 Grant(scope, agent) ==
     [phase |-> "creating", scope |-> scope, agent |-> agent, actor |-> None,
      ep |-> 0, tab |-> None, popups |-> {}, parent |-> [q \in Pops |-> None],
@@ -189,6 +189,10 @@ SawAll(names) == seen' = seen \cup (names \cap {Witness})
 SawAlso(name, extra, cond) ==
     seen' = seen \cup ({name} \cap {Witness})
                  \cup (IF extra = Witness /\ cond THEN {extra} ELSE {})
+SawAlso2(name, extra, cond, extra2, cond2) ==
+    seen' = seen \cup ({name} \cap {Witness})
+                 \cup (IF extra = Witness /\ cond THEN {extra} ELSE {})
+                 \cup (IF extra2 = Witness /\ cond2 THEN {extra2} ELSE {})
 
 LiveExt(k) == ext[k].st \in {"open", "ready"}
 \* The extension's current connection of browser b (connections.get(office)).
@@ -1206,10 +1210,14 @@ Under(tab, p) ==
 
 \* retireDebugger for a popup: it and the pages opened under it leave, each
 \* with a popupDetached event, deepest first; the leaf goes back to p's
-\* opener. Returns the tab; the events come from PopupDetachedMsgs.
+\* opener. A recovery of a page that leaves ends with it; once its
+\* recovering event went out, a recovered event follows the popupDetached
+\* events. Returns the tab; the events come from PopupDetachedMsgs.
 DropPopups(tab, p) ==
     [tab EXCEPT !.pops = [q \in Pops |-> IF q \in Under(tab, p) THEN "no" ELSE @[q]],
-                !.leaf = IF tab.leaf \in Under(tab, p) THEN tab.parent[p] ELSE @]
+                !.leaf = IF tab.leaf \in Under(tab, p) THEN tab.parent[p] ELSE @,
+                !.rec = IF tab.rec \in Under(tab, p) THEN None ELSE @,
+                !.recSent = IF tab.rec \in Under(tab, p) THEN FALSE ELSE @]
 PopupDetachedMsgs(id, tab, p) ==
     LET qs == {q \in Under(tab, p) : tab.pops[q] = "on"}
         \* Only the leaf opens the next popup, so the popups form a chain and
@@ -1220,6 +1228,18 @@ PopupDetachedMsgs(id, tab, p) ==
                    \A x, y \in 1..Cardinality(qs) : x < y => depth(f[x]) >= depth(f[y])
     IN [x \in 1..Cardinality(qs) |-> [t |-> "event", id |-> id, ev |-> "popupDetached",
                                       pop |-> order[x]]]
+       \o IF tab.rec \in Under(tab, p) /\ tab.recSent
+          THEN <<[t |-> "event", id |-> id, ev |-> "recovered", pop |-> tab.rec]>>
+          ELSE <<>>
+
+\* A popup whose recovering event went out left a grant that is still on
+\* at the extension, in a step other than the end of its own recovery (its
+\* opener closed). It reads ext', so it comes after the step sets ext'.
+RecDropped ==
+    \E k \in Conns, i \in Ids :
+        /\ ext[k].tabs[i].recSent
+        /\ ext'[k].tabs[i].rec = None
+        /\ ext'[k].tabs[i].phase = "on"
 
 \* A popup left a grant in this step, and the grant is still on at the
 \* extension. It reads ext', so it comes after the step sets ext'.
@@ -1370,30 +1390,23 @@ ExtOnDetach(e) ==
                   ELSE /\ ext' = [ext EXCEPT ![k].tabs[i] = DropPopups(tab, p)]
                        /\ toSrv' = [toSrv EXCEPT ![k] = @ \o PopupDetachedMsgs(i, tab, p)]
                        /\ UNCHANGED resumable
-    /\ SawAlso("onDetach", "popupGoneRootOn", PopupGoneRootOn)
+    /\ SawAlso2("onDetach", "popupGoneRootOn", PopupGoneRootOn,
+                "recDropped", RecDropped)
     /\ UNCHANGED <<store, extCred, blocked, reach, alive, extAccess, open, dbg,
                    nconn, connOf, srv, toExt, cleanup, used, conts, bad, wasOn>>
 
-\* The end of a recovery that failed (retire() of recoverDebugger): before
-\* the recovering event, retireDebugger(page); after it, revoke() of the
-\* whole grant. With the fix, a popup's failed recovery drops the popup and
-\* ends the recovery at the office instead.
+\* The end of a recovery that failed (retire() of recoverDebugger, which is
+\* retireDebugger(page)): the root ends the grant; a popup leaves with the
+\* pages under it and, once its recovering event went out, ends the
+\* recovery at the office (DropPopups).
 RecoveryFails(k, i) ==
     LET tab == ext[k].tabs[i]
         p == tab.rec
-        clear == [tab EXCEPT !.rec = None, !.recSent = FALSE]
     IN IF p = tab.tab
-       THEN RevokeTab(k, i, clear, FALSE)
-       ELSE IF ~tab.recSent
-       THEN /\ ext' = [ext EXCEPT ![k].tabs[i] = DropPopups(clear, p)]
+       THEN RevokeTab(k, i, [tab EXCEPT !.rec = None, !.recSent = FALSE], FALSE)
+       ELSE /\ ext' = [ext EXCEPT ![k].tabs[i] = DropPopups(tab, p)]
             /\ toSrv' = [toSrv EXCEPT ![k] = @ \o PopupDetachedMsgs(i, tab, p)]
             /\ UNCHANGED resumable
-       ELSE IF "PopupRecoveryScoped" \in Fixes
-       THEN /\ ext' = [ext EXCEPT ![k].tabs[i] = DropPopups(clear, p)]
-            /\ toSrv' = [toSrv EXCEPT ![k] = @ \o PopupDetachedMsgs(i, tab, p)
-                           \o <<[t |-> "event", id |-> i, ev |-> "recovered", pop |-> p]>>]
-            /\ UNCHANGED resumable
-       ELSE RevokeTab(k, i, clear, FALSE)
 
 \* copies: browser-extension/background.ts#recoverDebugger
 \* After chrome.tabs.get and getTargets: a page that is gone fails the
@@ -1479,11 +1492,8 @@ SrvPopup(k) ==
     /\ EventOf(k, "popup")
     /\ LET m == Head(toSrv[k])
            g == srv[k].grants[m.id]
-           \* receive() drops every event but recovering, recovered and
-           \* detached while the grant recovers. With the fix, the popup
-           \* bookkeeping goes on during a recovery.
+           \* The popup bookkeeping goes on during a recovery.
            dropped == \/ g.phase = "released" \/ g.tab = None
-                      \/ g.phase = "recovering" /\ "PopupEventsInRecovery" \notin Fixes
        IN IF dropped
           THEN UNCHANGED <<srv, toExt, conts, seen>>
           ELSE IF m.opener = (IF g.leaf = None THEN None ELSE g.leaf)
@@ -1506,7 +1516,6 @@ SrvPopupDetached(k) ==
     /\ LET m == Head(toSrv[k])
            g == srv[k].grants[m.id]
            dropped == \/ g.phase = "released" \/ m.pop \notin g.popups
-                      \/ g.phase = "recovering" /\ "PopupEventsInRecovery" \notin Fixes
        IN IF dropped
           THEN UNCHANGED srv
           ELSE srv' = [srv EXCEPT ![k].grants[m.id] = [g EXCEPT
@@ -1531,7 +1540,7 @@ SrvRecovering(k) ==
           THEN SrvReleaseStep(k, m.id, "recovery_unexpected")
           ELSE /\ srv' = [srv EXCEPT ![k].grants[m.id] =
                             [Enter(g, "recovering") EXCEPT !.actor = None,
-                               !.recPop = IF "PopupRecoveryScoped" \in Fixes THEN m.pop ELSE None],
+                               !.recPop = m.pop],
                           ![k].pend = {p \in @ : p.id # m.id}]
                /\ conts' = {c \in conts : ~(c.k = k /\ c.id = m.id)}
                /\ UNCHANGED toExt
@@ -1596,8 +1605,9 @@ SrvOfferExpired(k) ==
 
 \* copies: server/browser-extension-bridge.ts#receive
 \* The office's BROWSER_REATTACH_MS timer of a recovery ends the grant
-\* (recovery_timeout). With the fix, the office leaves a popup's recovery
-\* to the extension's own timer, which always ends it with recovered.
+\* (recovery_timeout). The office leaves a popup's recovery to the
+\* extension's own timer, which always ends it with recovered: the office's
+\* bound for a popup (2 * BROWSER_REATTACH_MS) outlasts that timer.
 SrvRecTimeout(k, i) ==
     /\ UNCHANGED budget
     /\ "timers" \in Features

@@ -1608,6 +1608,149 @@ test("a missing recovery completion releases the grant and bounded waiters", asy
   }
 });
 
+// Task cab1be8b: a popup's debugger recovery is the popup's, not the tab's.
+// The recovering event names the popup; the extension's own timer ends it
+// (popupDetached, then recovered), so the office waits past
+// BROWSER_REATTACH_MS and keeps only a longer backstop. Popup bookkeeping
+// goes on during any recovery, so the office's leaf stays the extension's.
+describe("a popup's debugger recovery", () => {
+  type H = Awaited<ReturnType<typeof harness>>;
+  const lifecycle = (h: H, method: string, params: Fields) =>
+    h.connection.receive({
+      kind: "event",
+      generation: h.connection.generation,
+      assignment: h.connection.offered("agent"),
+      method,
+      params,
+    });
+  const popup = (h: H, key: string, opener: string) =>
+    lifecycle(h, "popup", {
+      sessionId: key,
+      targetInfo: {
+        type: "page",
+        targetId: `${key}-target`,
+        openerId: opener,
+        url: `https://example.com/${key}`,
+      },
+    });
+  // The session of the page the grant's leaf commands go to: stopLoading
+  // targets the leaf, and an offered grant sends it to the extension.
+  const leafSession = (h: H, assignment: string) => {
+    const from = h.extension.messages.length;
+    void h.connection.stopLoading(assignment).catch(() => {});
+    const sent = h.extension.messages
+      .slice(from)
+      .find(
+        (m) =>
+          m.method === "cdp" && fields(m.params).method === "Page.stopLoading",
+      );
+    expect(sent).toBeDefined();
+    return fields(sent!.params).sessionId;
+  };
+  // The timers that run() sets, by delay.
+  const timersOf = (run: () => void) => {
+    const native = globalThis.setTimeout;
+    const set: { ms: number; callback: () => void }[] = [];
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: () => void,
+      ms: number,
+    ) => {
+      set.push({ ms, callback });
+      return native(() => {}, ms);
+    }) as typeof setTimeout);
+    try {
+      run();
+    } finally {
+      spy.mockRestore();
+    }
+    return set;
+  };
+
+  test("the office waits for the extension past BROWSER_REATTACH_MS, and a longer backstop ends a stuck one", async () => {
+    const h = await harness(true);
+    try {
+      const assignment = h.connection.offered("agent")!;
+      popup(h, "p1", "owned");
+      const timers = timersOf(() =>
+        lifecycle(h, "recovering", { sessionId: "p1" }),
+      );
+      // The whole grant waits, as for the tab's own recovery.
+      expect(h.connection.isRecovering(assignment)).toBe(true);
+      expect(h.client.closed).toBe(true);
+      for (const t of timers.filter((t) => t.ms <= BROWSER_REATTACH_MS))
+        t.callback();
+      expect(h.connection.isRecovering(assignment)).toBe(true);
+      expect(h.connection.offered("agent")).toBe(assignment);
+      const backstop = timers.filter((t) => t.ms > BROWSER_REATTACH_MS);
+      expect(backstop.length).toBeGreaterThan(0);
+      // A bound, not a wait without end: a few times the extension's timer.
+      for (const t of backstop)
+        expect(t.ms).toBeLessThanOrEqual(4 * BROWSER_REATTACH_MS);
+      for (const t of backstop) t.callback();
+      expect(h.connection.offered("agent")).toBeUndefined();
+      expect(h.connection.isRecovering(assignment)).toBe(false);
+    } finally {
+      h.connection.close();
+    }
+  });
+
+  // The tab's own recovery, an old extension's (no session) and one that
+  // names no popup the office knows keep the BROWSER_REATTACH_MS timer.
+  for (const params of [{}, { sessionId: "unknown" }] as Fields[])
+    test(`a recovery that names no known popup (${JSON.stringify(params)}) still ends at BROWSER_REATTACH_MS`, async () => {
+      const h = await harness(true);
+      try {
+        const assignment = h.connection.offered("agent")!;
+        popup(h, "p1", "owned");
+        const timers = timersOf(() => lifecycle(h, "recovering", params));
+        expect(h.connection.isRecovering(assignment)).toBe(true);
+        for (const t of timers.filter((t) => t.ms <= BROWSER_REATTACH_MS))
+          t.callback();
+        expect(h.connection.offered("agent")).toBeUndefined();
+      } finally {
+        h.connection.close();
+      }
+    });
+
+  test("a popup set up during a recovery is the leaf after it, and the next popup opens from it", async () => {
+    const h = await harness(true);
+    try {
+      const assignment = h.connection.offered("agent")!;
+      popup(h, "p1", "owned");
+      lifecycle(h, "recovering", { sessionId: "p1" });
+      popup(h, "p2", "p1-target");
+      lifecycle(h, "recovered", {});
+      expect(h.connection.offered("agent")).toBe(assignment);
+      expect(leafSession(h, assignment)).toBe("p2");
+      popup(h, "p3", "p2-target");
+      expect(h.connection.offered("agent")).toBe(assignment);
+      expect(leafSession(h, assignment)).toBe("p3");
+    } finally {
+      h.connection.close();
+    }
+  });
+
+  test("a popup that leaves during a recovery moves the leaf back to its opener", async () => {
+    const h = await harness(true);
+    try {
+      const assignment = h.connection.offered("agent")!;
+      popup(h, "p1", "owned");
+      popup(h, "p2", "p1-target");
+      // p2's recovery fails: the extension drops it, then ends the recovery.
+      lifecycle(h, "recovering", { sessionId: "p2" });
+      lifecycle(h, "popupDetached", { sessionId: "p2" });
+      lifecycle(h, "recovered", {});
+      expect(h.connection.offered("agent")).toBe(assignment);
+      expect(leafSession(h, assignment)).toBe("p1");
+      popup(h, "p4", "p1-target");
+      expect(h.connection.offered("agent")).toBe(assignment);
+      expect(leafSession(h, assignment)).toBe("p4");
+    } finally {
+      h.connection.close();
+    }
+  });
+});
+
 // One fake timeline for the bridge clock (the kicks) and the bridge's bare
 // 30 s command timeout, so a test can run both in order.
 function fakeTimeline() {

@@ -85,9 +85,10 @@ declare -A witnesses=(
   [MCPopups]="popupReady popupRuns onDetach recAttach pageClosed pageSwapped recTimer popupGoneRootOn recovered"
   [MCRecovery]="recAttach recTimer srvRecTimeout pageClosed popupRuns popupGoneRootOn recovered"
   [MCOffices]="cleanup offer"
+  [MCPopups3]="recDropped"
 )
 models=(MCAuth MCReach MCOpen MCGen MCRevoke MCPopups MCRecovery MCOffices)
-findings=(MCFindingPopupRecovery MCFindingPopupLeaf MCFindingCleanup)
+findings=(MCFindingCleanup)
 # Too large for the default run: name them to run them (on the desktop).
 desktop=(MCPopups3 MCFull)
 
