@@ -5,11 +5,12 @@
 // which a human, an API token and a privileged agent hold; member secrets for
 // the member or an office owner (integrationSelfOrOwner), office secrets
 // owner-only (integrationOfficeOwner), and the office list for members too
-// (integrationOfficeReader), as a summary. An agent caller may not add a host
-// to a saved secret, and may not give a secret to an app (task c7007f8b: an
-// agent can read an app's environment). Only Show returns a value: cap secret:show, which no
-// agent holds, the member's own (selfUserOrApi) or an office one for an
-// owner. No error echoes any input: a value pasted into the wrong field
+// (integrationOfficeReader), as a summary. Only a caller with Show on the
+// scope may add a host or an app to a saved secret, or change its exchange:
+// an agent holds the placeholder and can read an app's environment (task
+// c7007f8b), and an owner on a member's secret never reads it (task
+// 5fb58a38). Only Show returns a value: cap secret:show, which no agent
+// holds, the member's own (selfUserOrApi) or an office one for an owner. No error echoes any input: a value pasted into the wrong field
 // does not come back.
 //
 // Every failure is answered here, never rethrown: the executor logs a thrown
@@ -106,15 +107,34 @@ function officeSecretSummary(secret: SecretWire): OfficeSecretSummaryWire {
 const invalidRequest = () =>
   fail(400, "invalid_request", "the request body has the wrong shape");
 
-const appAddRefused = () =>
+// Who met a widening refusal: an agent (or an app), or a person without
+// Show on the secret, which is an office owner on a member's secret.
+type Refused = "agent" | "owner";
+
+const appAddRefused = (by: Refused = "agent") =>
   fail(
     403,
     "secret_app_add_refused",
-    "only a member can give a secret to an app; an agent can remove apps",
+    by === "owner"
+      ? "only the member can give their secret to an app; you can remove apps"
+      : "only a member can give a secret to an app; an agent can remove apps",
   );
 
 const isHuman = (ctx: Parameters<RouteHandler>[0]): boolean =>
   ctx.identity.scope === "user" || ctx.identity.scope === "api";
+
+// Who may widen a saved secret (add hosts or apps, change the exchange): the
+// callers with Show on its scope (secrets.reveal, officeSecrets.reveal). For
+// a member secret that is the member, by cookie or by their own API token;
+// for an office secret, an owner (the route admits only owners). An office
+// owner on a member's secret gets the agent rules: else it could send the
+// value to a host of its choice (task 5fb58a38).
+const mayWiden = (
+  ctx: Parameters<RouteHandler>[0],
+  scope: SecretScope,
+): boolean =>
+  isHuman(ctx) &&
+  (scope.kind === "office" || ctx.identity.userId === scope.userId);
 
 // The apps field as grants: each name a live app, and for a member secret
 // an app that member owns. The store checks the rest (count, names, clash,
@@ -150,6 +170,7 @@ function resolveApps(
 function answer(
   change: SecretChange | SecretUpdateChange,
   status: "ok" | "created" = "ok",
+  refused: Refused = "agent",
 ) {
   if (change.ok)
     return status === "created"
@@ -171,15 +192,19 @@ function answer(
       return fail(
         403,
         "secret_host_add_refused",
-        "an agent cannot add a host to a saved secret; it can remove hosts",
+        refused === "owner"
+          ? "only the member can add a host to their saved secret; you can remove hosts"
+          : "an agent cannot add a host to a saved secret; it can remove hosts",
       );
     case "app_added":
-      return appAddRefused();
+      return appAddRefused(refused);
     case "exchange_changed":
       return fail(
         403,
         SECRET_EXCHANGE_CHANGE_REFUSED,
-        "only a member can change a saved secret's token exchange, or move its token to or from the web address",
+        refused === "owner"
+          ? "only the member can change their saved secret's token exchange, or move its token to or from the web address"
+          : "only a member can change a saved secret's token exchange, or move its token to or from the web address",
       );
   }
 }
@@ -319,13 +344,15 @@ function scopedHandlers(
             ctx.params.name ?? "",
             { ...body, ...(apps.grants ? { apps: apps.grants } : {}) },
             {
-              // Only a human, by cookie or API token, adds hosts or apps;
-              // every other caller (an agent, an app) only narrows them.
-              addHosts: isHuman(ctx),
-              addApps: isHuman(ctx),
-              changeExchange: isHuman(ctx),
+              // Only a caller with Show widens; every other caller (an
+              // agent, an app, an owner on a member's secret) only narrows.
+              addHosts: mayWiden(ctx, scope),
+              addApps: mayWiden(ctx, scope),
+              changeExchange: mayWiden(ctx, scope),
             },
           ),
+          "ok",
+          isHuman(ctx) ? "owner" : "agent",
         ),
         scope,
       );

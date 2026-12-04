@@ -40,6 +40,9 @@ CONSTANTS
                          \* principal with show rights, and m1 binds no evil
     AgentPatches,        \* the agent patches the store allows (code:
                          \* AGENT_ALLOWED_PATCHES)
+    OwnerPatches,        \* the patches the store allows the owner m1 on m2's
+                         \* secrets, when it is not trusted (code: the
+                         \* agent's, AGENT_ALLOWED_PATCHES)
     HostCheck,           \* swap: the secret lists the CONNECT host, or 403
     DirChecks,           \* serveTerminated: SNI and Host name the CONNECT
                          \* host, or 421
@@ -58,9 +61,11 @@ CONSTANTS
     Budget,              \* how many store changes a behaviour makes
     MaxConns             \* how many terminated connections stay open
 
-\* The code's agent rules, and the names a config may give AgentPatches.
+\* The code's agent rules, and the names a config may give AgentPatches and
+\* OwnerPatches.
 CodePatches == AGENT_ALLOWED_PATCHES
 ASSUME AgentPatches \subseteq AGENT_ALLOWED_PATCHES \cup AGENT_REFUSED_PATCHES
+ASSUME OwnerPatches \subseteq AGENT_ALLOWED_PATCHES \cup AGENT_REFUSED_PATCHES
 
 None == "none"
 SlotNames == {"sM", "sX", "sO", "s1"}
@@ -240,31 +245,59 @@ Member ==
     \/ Tie
 
 ---------------------------------------------------------------------------
-(* The owner m1 on m2's secrets, when it is not trusted: a human, so the  *)
-(* store lets it add any host and change the exchange (secrets.ts update, *)
-(* isHuman). What it binds is not bound by show rights.                   *)
+(* Edits of a saved secret by a caller without show rights on it: an      *)
+(* agent, or the owner m1 on m2's secrets (secret-store.ts update with    *)
+(* addHosts, addApps and changeExchange false; secrets.ts mayWiden). P is *)
+(* the patch kinds the store allows that caller. Such an edit binds and   *)
+(* vouches for nothing.                                                   *)
 
-OwnerEdit(s) ==
-    /\ ~OwnerTrusted /\ Scope(s) = "m2" /\ store[s].on
-    /\ \E hs \in SUBSET Hosts, x \in Exchanges :
-        LET new == [store[s] EXCEPT !.hosts = hs, !.xch = x]
-        IN /\ Valid(new) /\ new # store[s]
-           /\ Change(s, new)
-    /\ UNCHANGED <<tied, rights, proxy, flags>>
-
----------------------------------------------------------------------------
-(* Agents' routes, with the store's agent rules (secret-store.ts update   *)
-(* with addHosts, addApps and changeExchange false). Rotate, create and   *)
-(* delete are open to an agent with integration:manage.                   *)
-
-AgentChange(a, s, new) ==
-    /\ a \in PrivAgents /\ s \in Reach(a)
+Edit(s, new) ==
     /\ Valid(new) /\ new # store[s]
     /\ Change(s, new)
     /\ seen' = IF new.on /\ store[s].on /\ new.form # store[s].form
                   /\ FromMember(new.val)
                THEN seen \cup {"formSwitched"} ELSE seen
     /\ UNCHANGED <<tied, rights, proxy, leaked, badSend, foreign>>
+
+HostEdits(P, s) ==
+    IF store[s].on /\ "narrowHosts" \in P
+    THEN {[store[s] EXCEPT !.hosts = hs] :
+            hs \in {hs \in SUBSET Hosts :
+                        hs \subseteq store[s].hosts \/ "addHost" \in P}}
+    ELSE {}
+
+\* A move to or from the query form is its own patch kind.
+FormEdits(P, s) ==
+    IF store[s].on
+    THEN {[store[s] EXCEPT !.form = f] :
+            f \in {f \in Forms :
+                      IF f = "query" \/ store[s].form = "query"
+                      THEN "queryMove" \in P
+                      ELSE "formSwitch" \in P}}
+    ELSE {}
+
+ExchangeEdits(P, s) ==
+    IF store[s].on /\ "changeExchange" \in P
+    THEN {[store[s] EXCEPT !.xch = x] : x \in Exchanges}
+    ELSE {}
+
+\* It removes the app; it adds it only when the store lets it.
+AppEdits(P, s) ==
+    IF store[s].on /\ (store[s].app \/ "addApp" \in P)
+    THEN {[store[s] EXCEPT !.app = ~store[s].app]}
+    ELSE {}
+
+PatchEdits(P, s) ==
+    HostEdits(P, s) \cup FormEdits(P, s) \cup ExchangeEdits(P, s)
+        \cup AppEdits(P, s)
+
+---------------------------------------------------------------------------
+(* Agents' routes. Rotate, create and delete are open to an agent with    *)
+(* integration:manage; an update makes the patches of AgentPatches.       *)
+
+AgentChange(a, s, new) ==
+    /\ a \in PrivAgents /\ s \in Reach(a)
+    /\ Edit(s, new)
 
 AgentRotate(a, s) ==
     /\ store[s].on
@@ -280,39 +313,23 @@ AgentCreate(a, s) ==
         AgentChange(a, s, [on |-> TRUE, val |-> AtkVal, hosts |-> hs,
                            form |-> f, xch |-> x, app |-> FALSE])
 
-AgentSetHosts(a, s) ==
-    \E hs \in SUBSET Hosts :
-        /\ store[s].on
-        /\ "narrowHosts" \in AgentPatches
-        /\ hs \subseteq store[s].hosts \/ "addHost" \in AgentPatches
-        /\ AgentChange(a, s, [store[s] EXCEPT !.hosts = hs])
-
-AgentSetForm(a, s) ==
-    \E f \in Forms :
-        /\ store[s].on
-        \* A move to or from the query form is its own patch kind.
-        /\ IF f = "query" \/ store[s].form = "query"
-           THEN "queryMove" \in AgentPatches
-           ELSE "formSwitch" \in AgentPatches
-        /\ AgentChange(a, s, [store[s] EXCEPT !.form = f])
-
-AgentSetExchange(a, s) ==
-    \E x \in Exchanges :
-        /\ store[s].on
-        /\ "changeExchange" \in AgentPatches
-        /\ AgentChange(a, s, [store[s] EXCEPT !.xch = x])
-
-\* An agent removes the app; it adds it only when the store lets it.
-AgentSetApp(a, s) ==
-    /\ store[s].on
-    /\ store[s].app \/ "addApp" \in AgentPatches
-    /\ AgentChange(a, s, [store[s] EXCEPT !.app = ~store[s].app])
+AgentUpdate(a, s) ==
+    \E new \in PatchEdits(AgentPatches, s) : AgentChange(a, s, new)
 
 AgentRoute ==
     \E a \in Agents, s \in Slots :
         \/ AgentRotate(a, s) \/ AgentDelete(a, s) \/ AgentCreate(a, s)
-        \/ AgentSetHosts(a, s) \/ AgentSetForm(a, s)
-        \/ AgentSetExchange(a, s) \/ AgentSetApp(a, s)
+        \/ AgentUpdate(a, s)
+
+---------------------------------------------------------------------------
+(* The owner m1 on m2's secrets, when it is not trusted: it has no show   *)
+(* rights there, so an update makes the patches of OwnerPatches (the code *)
+(* gives it the agent rules, secrets.ts mayWiden). Its rotate, create and *)
+(* delete are those of its agent a1, which reaches every scope.          *)
+
+OwnerEdit(s) ==
+    /\ ~OwnerTrusted /\ Scope(s) = "m2"
+    /\ \E new \in PatchEdits(OwnerPatches, s) : Edit(s, new)
 
 ---------------------------------------------------------------------------
 (* Sends. A member's term at host h: badSend unless a principal with show *)

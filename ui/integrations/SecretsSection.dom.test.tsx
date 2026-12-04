@@ -12,7 +12,7 @@ setUpDomTestFile();
 
 const { act, fireEvent, render } = await import("@testing-library/react");
 const { createElement } = await import("react");
-const { setApiShim } = await import("../api.ts");
+const { ApiError, setApiShim } = await import("../api.ts");
 const { SecretsSection } = await import("./SecretsSection.tsx");
 const { demoSecretsRoute } = await import("../demo-secrets.ts");
 const { IntegrationsFake } =
@@ -34,7 +34,7 @@ beforeEach(() => {
 // The target member's user id: alice's for her own card, none for the
 // office, whose secrets may go to every app.
 async function mount(
-  target: { kind: string } = SELF,
+  target: { kind: string; username?: string } = SELF,
   role = "owner",
   ownerUserId: string | null = target.kind === "office" ? null : "u-alice",
 ) {
@@ -855,5 +855,89 @@ describe("a secret with a token exchange", () => {
         form: { kind: "authorization" },
       }),
     );
+  });
+
+  // Task 5fb58a38: an office owner on a member's secret may narrow its
+  // hosts but not change its exchange or move its token, and the store
+  // compares what the edit re-sends with what it holds. So a narrow from
+  // the form must re-send the exchange and the query form exactly as stored.
+  it("an owner's narrow of a member's query-form secret re-sends its exchange and form as stored", async () => {
+    fake.members.push("bob");
+    const stored = {
+      exchange: { ...EXCHANGE, params: { ...EXCHANGE.params } },
+      form: { kind: "query", param: "access_token" },
+    } as const;
+    fake.scope("bob").secrets.push({
+      name: "WECOM_APP",
+      hosts: ["api.example.com", "auth.example.com", "extra.example.com"],
+      ...stored,
+      createdAt: 1,
+      valueSetAt: 1,
+      updatedAt: 1,
+      note: null,
+      apps: [],
+      value: FAKE,
+    });
+    const view = await mount(
+      { kind: "member", username: "bob" },
+      "owner",
+      "u-bob",
+    );
+    await click(view.container.querySelector("[data-secret-edit]"));
+    await type(
+      view.container.querySelector("[data-secret-hosts]"),
+      "api.example.com\nauth.example.com",
+    );
+    await click(view.container.querySelector("[data-panel-save]"));
+    const [sent] = fake.requests("PATCH", "/api/users/bob/secrets/WECOM_APP");
+    const body = sent!.body as Record<string, unknown>;
+    expect(body.hosts).toEqual(["api.example.com", "auth.example.com"]);
+    // The store's comparisons: the exchange field by field, the form as
+    // its JSON text.
+    expect(body.exchange).toEqual(stored.exchange);
+    expect(JSON.stringify(body.form)).toBe(JSON.stringify(stored.form));
+  });
+});
+
+// Task 5fb58a38: the three refusals an office owner meets on a member's
+// secret (an added host, an added app, an exchange change) read as one
+// sentence of their own, not as the generic save failure.
+describe("an office owner on a member's secret", () => {
+  it("reads each widening refusal as one message, not the generic failure", async () => {
+    fake.members.push("bob");
+    fake.scope("bob").secrets.push({
+      name: "BOB_KEY",
+      hosts: ["api.example.com"],
+      form: { kind: "authorization" },
+      createdAt: 1,
+      valueSetAt: 1,
+      updatedAt: 1,
+      note: null,
+      apps: [],
+      value: FAKE,
+    });
+    const texts: string[] = [];
+    for (const code of [
+      "secret_host_add_refused",
+      "secret_app_add_refused",
+      "secret_exchange_change_refused",
+    ]) {
+      setApiShim(async (method, path, body) => {
+        if (method === "PATCH") throw new ApiError(403, code, "refused");
+        return fake.handle(method, path, body);
+      });
+      const view = await mount(
+        { kind: "member", username: "bob" },
+        "owner",
+        "u-bob",
+      );
+      await click(view.container.querySelector("[data-secret-edit]"));
+      await click(view.container.querySelector("[data-panel-save]"));
+      texts.push(view.getByRole("alert").textContent);
+      view.unmount();
+    }
+    expect(texts[0]).not.toBe("");
+    expect(texts[0]).not.toBe(t("settings.secrets.saveFailed"));
+    expect(texts).toEqual([texts[0]!, texts[0]!, texts[0]!]);
   });
 });

@@ -20,4 +20,6 @@ MCPatchesAddHost == AGENT_ALLOWED_PATCHES \cup {"addHost"}
 MCPatchesAddApp == AGENT_ALLOWED_PATCHES \cup {"addApp"}
 MCPatchesExchange == MCFixedPatches \cup {"changeExchange"}
 MCPatchesQueryMove == MCFixedPatches \cup {"queryMove"}
+\* Before task 5fb58a38: the store let the owner make every patch.
+MCEveryPatch == AGENT_ALLOWED_PATCHES \cup AGENT_REFUSED_PATCHES
 ===============================================================================

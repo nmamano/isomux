@@ -24,6 +24,7 @@ import type {
   RouteHandlerContext,
 } from "../../server/routes/executor.ts";
 import {
+  API_CAPABILITIES,
   PRIVILEGED_AGENT_CAPABILITIES,
   USER_CAPABILITIES,
   type Identity,
@@ -84,14 +85,36 @@ describe("SecretProxy.tla copies the proxy's constants", () => {
 
 // The agent's edits of a saved secret, through the secrets handlers and the
 // real store: the model lets an agent do exactly the patches in
-// AGENT_ALLOWED_PATCHES and none in AGENT_REFUSED_PATCHES.
+// AGENT_ALLOWED_PATCHES and none in AGENT_REFUSED_PATCHES. An office owner
+// on a member's secret has no Show there, so it gets the same rules
+// (OwnerPatches <- MCCodePatches); the member, by cookie or API token, makes
+// every patch.
 
-const HUMAN: Identity = {
+// Morgan (u1), the secret's member, and an office owner (u0).
+const MEMBER: Identity = {
   scope: "user",
   userId: "u1",
+  role: "member",
+  capabilities: USER_CAPABILITIES,
+};
+const MEMBER_API: Identity = {
+  scope: "api",
+  userId: "u1",
+  role: "member",
+  capabilities: API_CAPABILITIES,
+} as Identity;
+const OWNER: Identity = {
+  scope: "user",
+  userId: "u0",
   role: "owner",
   capabilities: USER_CAPABILITIES,
 };
+const OWNER_API: Identity = {
+  scope: "api",
+  userId: "u0",
+  role: "owner",
+  capabilities: API_CAPABILITIES,
+} as Identity;
 const AGENT: Identity = {
   scope: "agent",
   userId: "u1",
@@ -215,7 +238,7 @@ function setup() {
   const handlers = secretsHandlers({
     store,
     userIdForUsername: (username) => (username === "morgan" ? "u1" : null),
-    isOfficeOwnerUserId: () => true,
+    isOfficeOwnerUserId: (userId) => userId === "u0",
     auditReveal: () => {},
     onChanged: async () => {},
     appFor: (name) =>
@@ -244,16 +267,35 @@ function setup() {
     const apps = store.list(SCOPE).find((s) => s.name === name)?.apps;
     return { ...values, apps };
   };
-  return { human: as(HUMAN), agent: as(AGENT), stored };
+  return {
+    member: as(MEMBER),
+    memberApi: as(MEMBER_API),
+    owner: as(OWNER),
+    ownerApi: as(OWNER_API),
+    agent: as(AGENT),
+    stored,
+  };
 }
 
 const outcome = (result: HandlerResult) =>
   result.kind === "error" ? { status: result.status, code: result.code } : "ok";
 
-// Saves the case's secret as a human and applies its patch as `who`.
-async function apply(who: "human" | "agent", c: Case) {
+type Who = "member" | "memberApi" | "owner" | "ownerApi" | "agent";
+// The callers the model's agent rules bind on morgan's secret.
+const NARROWERS: Who[] = ["agent", "owner", "ownerApi"];
+
+// The refusal each refused patch kind answers.
+const REFUSAL: Record<string, string> = {
+  addHost: "secret_host_add_refused",
+  addApp: "secret_app_add_refused",
+  changeExchange: "secret_exchange_change_refused",
+  queryMove: "secret_exchange_change_refused",
+};
+
+// Saves the case's secret as the member and applies its patch as `who`.
+async function apply(who: Who, c: Case) {
   const t = setup();
-  const created = await t.human("secrets.create", c.secret);
+  const created = await t.member("secrets.create", c.secret);
   if (created.kind === "error")
     throw new Error(`fixture not saved: ${JSON.stringify(outcome(created))}`);
   const before = t.stored(c.secret.name);
@@ -261,52 +303,65 @@ async function apply(who: "human" | "agent", c: Case) {
   return { result, before, after: t.stored(c.secret.name) };
 }
 
-describe("SecretProxy.tla copies the agent's edit rules", () => {
+describe("SecretProxy.tla copies the agent's and the owner's edit rules", () => {
   it("names every patch kind once, in one of the two sets", () => {
     const refused = set("AGENT_REFUSED_PATCHES");
     const allowed = set("AGENT_ALLOWED_PATCHES");
     expect(refused.filter((p) => allowed.includes(p))).toEqual([]);
     expect([...refused, ...allowed].sort()).toEqual(Object.keys(CASES).sort());
+    expect(Object.keys(REFUSAL).sort()).toEqual([...refused].sort());
   });
 
-  // A human's same patch saves, so the refusal is the agent rule and not a
-  // patch the store refuses from anyone.
-  it("refuses each patch in AGENT_REFUSED_PATCHES to an agent only", async () => {
+  // The member's same patch saves, by cookie and by API token, so the
+  // refusal is the caller's rule and not a patch the store refuses from
+  // anyone.
+  it("refuses each patch in AGENT_REFUSED_PATCHES to an agent and to an office owner, and saves it for the member", async () => {
     for (const kind of set("AGENT_REFUSED_PATCHES"))
       for (const c of CASES[kind]!) {
-        const agent = await apply("agent", c);
-        expect({ kind, outcome: outcome(agent.result) }).toMatchObject({
-          kind,
-          outcome: { status: 403 },
-        });
-        expect({ kind, after: agent.after }).toEqual({
-          kind,
-          after: agent.before,
-        });
-        const human = await apply("human", c);
-        expect({ kind, outcome: outcome(human.result) }).toEqual({
-          kind,
-          outcome: "ok",
-        });
-        expect({ kind, same: human.after }).not.toEqual({
-          kind,
-          same: human.before,
-        });
+        for (const who of NARROWERS) {
+          const run = await apply(who, c);
+          expect({ kind, who, outcome: outcome(run.result) }).toEqual({
+            kind,
+            who,
+            outcome: { status: 403, code: REFUSAL[kind] },
+          });
+          expect({ kind, who, after: run.after }).toEqual({
+            kind,
+            who,
+            after: run.before,
+          });
+        }
+        for (const who of ["member", "memberApi"] as const) {
+          const run = await apply(who, c);
+          expect({ kind, who, outcome: outcome(run.result) }).toEqual({
+            kind,
+            who,
+            outcome: "ok",
+          });
+          expect({ kind, who, same: run.after }).not.toEqual({
+            kind,
+            who,
+            same: run.before,
+          });
+        }
       }
   });
 
-  it("lets an agent make each patch in AGENT_ALLOWED_PATCHES", async () => {
+  it("lets an agent and an office owner make each patch in AGENT_ALLOWED_PATCHES", async () => {
     for (const kind of set("AGENT_ALLOWED_PATCHES"))
-      for (const c of CASES[kind]!) {
-        const agent = await apply("agent", c);
-        expect({ kind, outcome: outcome(agent.result) }).toEqual({
-          kind,
-          outcome: "ok",
-        });
-        expect({ kind, after: agent.after }).toEqual({
-          kind,
-          after: { ...agent.before, ...c.stored },
-        });
-      }
+      for (const c of CASES[kind]!)
+        for (const who of NARROWERS) {
+          const run = await apply(who, c);
+          expect({ kind, who, outcome: outcome(run.result) }).toEqual({
+            kind,
+            who,
+            outcome: "ok",
+          });
+          expect({ kind, who, after: run.after }).toEqual({
+            kind,
+            who,
+            after: { ...run.before, ...c.stored },
+          });
+        }
   });
 });

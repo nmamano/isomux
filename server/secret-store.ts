@@ -525,12 +525,13 @@ export function createSecretStore(
       return { ok: true, secret: wire(secret) };
     },
 
-    // `addHosts: false` (an agent caller, Lead 2026-10-14): the new hosts must
-    // be stored hosts already. Otherwise the agent could send the stand-in it
-    // holds to a host it controls and read the value back. Checked against
-    // the stored list in the same read as the write. `addApps: false` is the
-    // same rule for apps (task c7007f8b): an agent can read the environment
-    // of any app, so only a human gives a secret to one.
+    // `addHosts: false` (a caller without Show on the scope: an agent, Lead
+    // 2026-10-14, or an office owner on a member's secret, task 5fb58a38):
+    // the new hosts must be stored hosts already. Otherwise the caller could
+    // send the stand-in to a host it controls and read the value back.
+    // Checked against the stored list in the same read as the write.
+    // `addApps: false` is the same rule for apps (task c7007f8b): an agent
+    // can read the environment of any app.
     update(
       scope: SecretScope,
       name: string,
@@ -538,7 +539,7 @@ export function createSecretStore(
       options: {
         addHosts: boolean;
         addApps: boolean;
-        // false (an agent caller, task 124eb47e): no add, change or removal
+        // false (as addHosts, task 124eb47e): no add, change or removal
         // of `exchange`, and no switch to or from the query form.
         changeExchange?: boolean;
       } = {

@@ -330,6 +330,123 @@ describe("an office owner", () => {
       });
     }
 
+    // Task 5fb58a38: a host the owner adds would send the member's value
+    // there, and the owner has no Show on it. So on a member's secret only
+    // the member adds a host; the owner narrows. On an office secret the
+    // owner has Show, and adds.
+    it("adds no host to a member's secret by cookie or API token, only narrows; the member and the office secrets widen", async () => {
+      const o = await office();
+      const member = `/api/users/${o.member.username}/secrets`;
+      const ownerCookie = { session: o.owner.rawSessionId };
+      const ownerToken = { bearer: o.ownerApi };
+      const hostsOf = async (base: string, name: string) =>
+        (
+          (await call(o.srv, "GET", base, ownerCookie)).body as {
+            secrets: { name: string; hosts: string[] }[];
+          }
+        ).secrets.find((s) => s.name === name)!.hosts;
+      const patch = async (auth: Auth, path: string, hosts: string[]) => {
+        const res = await call(o.srv, "PATCH", path, {
+          ...auth,
+          body: { hosts },
+        });
+        return [
+          res.status,
+          (res.body as { error?: { code?: string } } | undefined)?.error?.code,
+        ];
+      };
+      const hosts = ["api.example.com", "two.example.com"];
+      expect(
+        (
+          await call(o.srv, "POST", member, {
+            session: o.member.rawSessionId,
+            body: {
+              name: "WIDE",
+              value: FAKE,
+              hosts,
+              form: { kind: "authorization" },
+            },
+          })
+        ).status,
+      ).toBe(201);
+      for (const [via, auth] of [
+        ["cookie", ownerCookie],
+        ["API token", ownerToken],
+      ] as const)
+        for (const added of [
+          [...hosts, "evil.example.net"],
+          ["evil.example.net"],
+        ]) {
+          expect([
+            via,
+            added,
+            ...(await patch(auth, `${member}/WIDE`, added)),
+          ]).toEqual([via, added, 403, "secret_host_add_refused"]);
+          expect(await hostsOf(member, "WIDE")).toEqual(hosts);
+        }
+      // The owner reaches the route: the same hosts and a removal save.
+      expect(await patch(ownerCookie, `${member}/WIDE`, hosts)).toEqual([
+        200,
+        undefined,
+      ]);
+      expect(
+        await patch(ownerToken, `${member}/WIDE`, ["api.example.com"]),
+      ).toEqual([200, undefined]);
+      expect(await hostsOf(member, "WIDE")).toEqual(["api.example.com"]);
+      // The member adds, by API token and by cookie.
+      expect(
+        await patch({ bearer: o.memberApi }, `${member}/WIDE`, [
+          "api.example.com",
+          "three.example.com",
+        ]),
+      ).toEqual([200, undefined]);
+      expect(
+        await patch({ session: o.member.rawSessionId }, `${member}/WIDE`, [
+          "api.example.com",
+          "three.example.com",
+          "four.example.com",
+        ]),
+      ).toEqual([200, undefined]);
+      expect(await hostsOf(member, "WIDE")).toEqual([
+        "api.example.com",
+        "four.example.com",
+        "three.example.com",
+      ]);
+      // An office secret: the owner adds, by cookie and by API token.
+      const officeBase = "/api/office/secrets";
+      expect(
+        (
+          await call(o.srv, "POST", officeBase, {
+            ...ownerCookie,
+            body: {
+              name: "OFFICE_WIDE",
+              value: FAKE,
+              hosts: ["api.example.com"],
+              form: { kind: "authorization" },
+            },
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        await patch(ownerToken, `${officeBase}/OFFICE_WIDE`, [
+          "api.example.com",
+          "two.example.com",
+        ]),
+      ).toEqual([200, undefined]);
+      expect(
+        await patch(ownerCookie, `${officeBase}/OFFICE_WIDE`, [
+          "api.example.com",
+          "two.example.com",
+          "three.example.com",
+        ]),
+      ).toEqual([200, undefined]);
+      expect(await hostsOf(officeBase, "OFFICE_WIDE")).toEqual([
+        "api.example.com",
+        "three.example.com",
+        "two.example.com",
+      ]);
+    });
+
     it("refuses a member on another member and an agent outside its reach, and every agent on a value", async () => {
       const o = await office();
       await seedMember(o);

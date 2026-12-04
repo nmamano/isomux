@@ -113,8 +113,9 @@ check_witness() {
 # The expected violation of each model; none for a model that must hold.
 declare -A expects=(
   [MCSingle]=""
-  [MCOwner]=ValueOnlyToBoundHosts
-  [MCOwnerLeak]=NoValueToAttacker
+  [MCOwner]=""
+  [MCOwnerLeak]=""
+  [MCOwnerWidens]=NoValueToAttacker
   [MCFormSwitch]=NoValueToAttacker
   [MCFormFixed]=""
   [MCBasicUser]=NoValueToAttacker
@@ -135,7 +136,7 @@ declare -A expects=(
   [MCSplit]=""
   [MCNoTieWait]=NoForeignUse
 )
-models=(MCSingle MCOwner MCOwnerLeak MCFormSwitch MCFormFixed MCBasicUser
+models=(MCSingle MCOwner MCOwnerLeak MCOwnerWidens MCFormSwitch MCFormFixed MCBasicUser
   MCAgentChangesExchange MCAgentQueryMove MCAgentAddsHosts MCAgentAddsApps MCNoHostCheck
   MCNoDirChecks MCDialByHost MCKeyNoValue MCInjectTrace MCInjectTraceShort
   MCScrub MCNoScrub MCHex MCShortRaw MCSplit MCNoTieWait)
