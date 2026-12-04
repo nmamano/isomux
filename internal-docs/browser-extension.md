@@ -57,7 +57,8 @@ Pairing returns `{kind: "paired", version: 4, credential}` before
 `{kind: "ready", version: 4, generation}`. `ready` carries the office's
 `package`. Authentication binds the credential
 hash to the saved extension Origin. Each credential has at most one live
-connection; a duplicate is refused.
+connection: a new hello replaces it, since a reconnect after a network change
+can reach the office before it sees the old socket close.
 
 A fault in one tab never ends the connection or another tab (task f63edd81).
 A later message over 8 MiB is parsed and fails only what it belongs to: a

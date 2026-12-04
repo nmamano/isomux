@@ -13,12 +13,12 @@ import { fields, type Fields } from "../shared/browser-extension-protocol";
 
 const origin = "chrome-extension://" + "a".repeat(32);
 // An extension socket as the server opens one on the service.
-function openSocket(service: BrowserExtensionService) {
+function openSocket(service: BrowserExtensionService, from = origin) {
   const messages: Fields[] = [];
   let closed = false;
   let code: number | undefined;
   const ws = {
-    data: { kind: "extension", origin } as ExtensionWsData,
+    data: { kind: "extension", origin: from } as ExtensionWsData,
     send: (value: string) => {
       messages.push(JSON.parse(value));
     },
@@ -1018,6 +1018,103 @@ test("a socket that closes logs its code and reason", async () => {
       cause: "socket_closed",
       code: 1009,
     });
+  } finally {
+    f.done();
+  }
+});
+
+// Task e95cef18: after a network change the extension reconnects before the
+// office sees the old socket close. That hello replaces the old connection:
+// a refusal would make the extension stop until the member pairs again.
+test("a hello for a live credential replaces its connection, and the old ON offer can resume", async () => {
+  const f = serviceFixture("browser-replace-");
+  try {
+    const h = await twoTabs(f.service, f.store.pair("member").code);
+    const [one] = h.tabs;
+    const credential = h.socket.messages.find((m) => m.kind === "paired")!
+      .credential as string;
+    const hash = h.socket.ws.data.credentialHash!;
+    const handle = f.service.bridge.targets(undefined, one.agent)[0].target;
+    // Precondition: the first connection is live with the agent's ON tab.
+    expect(f.service.bridge.forCredentialHash(hash)).toBe(h.connection);
+    expect(h.connection.offered(one.agent)).toBe(one.assignment);
+    expect(f.service.bridge.offline(handle, one.agent)).toBeUndefined();
+
+    // Another extension origin with the same credential is refused and does
+    // not touch the live connection.
+    const foreign = openSocket(
+      f.service,
+      "chrome-extension://" + "b".repeat(32),
+    );
+    f.service.message(foreign.ws, hello({ credential }));
+    expect(foreign.messages.map((m) => m.kind)).toEqual(["refused"]);
+    expect(h.socket.closed()).toBe(false);
+    expect(f.service.bridge.forCredentialHash(hash)).toBe(h.connection);
+
+    const again = openSocket(f.service);
+    const lines = await logged(() =>
+      f.service.message(again.ws, hello({ credential })),
+    );
+    const replacement = again.ws.data.connection;
+    expect(replacement).toBeDefined();
+    expect(replacement).not.toBe(h.connection);
+    expect(again.messages.map((m) => m.kind)).toContain("ready");
+    expect(again.messages.some((m) => m.kind === "refused")).toBe(false);
+    expect(again.closed()).toBe(false);
+    expect(f.service.bridge.forCredentialHash(hash)).toBe(replacement);
+    expect(f.service.bridge.connections("member")).toHaveLength(1);
+    expect(f.store.paired("member")).toBe(true);
+    // The old socket is closed as a loss the extension reconnects after: no
+    // refused message and no 4003.
+    expect(h.socket.closed()).toBe(true);
+    expect(h.socket.code()).not.toBe(4003);
+    expect(h.socket.messages.some((m) => m.kind === "refused")).toBe(false);
+    expect(
+      lines.some(
+        (l) =>
+          l.reason === "connection_ended" &&
+          l.generation === h.connection.generation,
+      ),
+    ).toBe(true);
+    // The old grant ended, and its offer waits to come back with its target.
+    expect(one.client.closed).toBe(true);
+    expect(f.service.bridge.offline(handle, one.agent)).toBeDefined();
+
+    // The extension sends the ON offer again on the new connection.
+    const generation = replacement!.generation;
+    const send = (message: Fields) =>
+      f.service.message(again.ws, JSON.stringify({ generation, ...message }));
+    const before = again.messages.length;
+    send({
+      kind: "offer",
+      durationMinutes: 0,
+      assignment: one.assignment,
+      scope: { kind: "agent", agentId: one.agent },
+      expiresAt: null,
+      offerOrigin: "https://a.test",
+    });
+    const attach = again.messages
+      .slice(before)
+      .find((m) => m.kind === "command" && m.assignment === one.assignment);
+    expect(attach).toBeDefined();
+    send({
+      kind: "result",
+      id: attach!.id,
+      result: {
+        targetInfo: { targetId: "tab-1", type: "page", url: "https://a.test/" },
+      },
+    });
+    await Promise.resolve();
+    expect(replacement!.offered(one.agent)).toBe(one.assignment);
+    expect(
+      f.service.bridge.targets(undefined, one.agent).map((t) => t.target),
+    ).toEqual([handle]);
+    expect(f.service.bridge.offline(handle, one.agent)).toBeUndefined();
+    // The old socket's late events do not end the new connection.
+    f.service.heartbeat(h.socket.ws);
+    f.service.close(h.socket.ws, 1006);
+    expect(f.service.bridge.forCredentialHash(hash)).toBe(replacement);
+    expect(again.closed()).toBe(false);
   } finally {
     f.done();
   }

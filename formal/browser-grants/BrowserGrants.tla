@@ -467,7 +467,8 @@ SetAccess(b, acc) ==
 \* close's detaches (it awaits cleanup), and sends its hello. The office's
 \* hello handling (server/browser-extension-service.ts#message, then
 \* BrowserExtensionBridge#connect) is synchronous: it refuses a credential
-\* that is not paired, or one that already has a live connection.
+\* that is not paired; a hello for a credential that already has a live
+\* connection replaces that connection.
 Connect(b) ==
     /\ UNCHANGED budget
     /\ nconn < MaxConn
@@ -476,25 +477,21 @@ Connect(b) ==
     /\ extCred[b] # 0
     /\ cleanup = {}
     /\ LET k == nconn + 1
-           dup == \E j \in 1..nconn : connOf[j] = b /\ srv[j].st = "active"
-                                      /\ srv[j].cred = extCred[b]
-           ok == extCred[b] = store[b] /\ ~dup
+           \* The bridge keys live connections by credential hash.
+           olds == {j \in 1..nconn : connOf[j] = b /\ srv[j].st = "active"
+                                     /\ srv[j].cred = extCred[b]}
+           dup == olds # {}
        IN /\ nconn' = k
           /\ connOf' = [connOf EXCEPT ![k] = b]
           /\ ext' = [ext EXCEPT ![k] = [ExtInit EXCEPT !.st = "open"]]
-          /\ IF ok
-             THEN /\ srv' = [srv EXCEPT ![k] = [SrvInit EXCEPT !.st = "active",
-                                                          !.cred = extCred[b]]]
+          /\ IF extCred[b] = store[b]
+             THEN \* The new connection replaces a live one of the credential.
+                  /\ srv' = [j \in Conns |->
+                                IF j = k THEN [SrvInit EXCEPT !.st = "active",
+                                                              !.cred = extCred[b]]
+                                ELSE IF j \in olds THEN SrvRefuse(j)[j]
+                                ELSE srv[j]]
                   /\ toExt' = [toExt EXCEPT ![k] = <<[t |-> "ready"]>>]
-             ELSE IF dup /\ extCred[b] = store[b] /\ "DuplicateReplaces" \in Fixes
-             THEN \* The fix: the new connection replaces the old one.
-                  LET olds == {j \in 1..nconn : connOf[j] = b /\ srv[j].st = "active"}
-                  IN /\ srv' = [j \in Conns |->
-                                  IF j = k THEN [SrvInit EXCEPT !.st = "active",
-                                                                !.cred = extCred[b]]
-                                  ELSE IF j \in olds THEN SrvRefuse(j)[j]
-                                  ELSE srv[j]]
-                     /\ toExt' = [toExt EXCEPT ![k] = <<[t |-> "ready"]>>]
              ELSE /\ srv' = [srv EXCEPT ![k] = [SrvInit EXCEPT !.st = "closed"]]
                   /\ toExt' = [toExt EXCEPT ![k] = <<[t |-> "refused"]>>]
           /\ Saw(IF dup THEN "duplicateHello" ELSE "connect")

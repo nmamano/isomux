@@ -87,7 +87,7 @@ declare -A witnesses=(
   [MCOffices]="cleanup offer"
 )
 models=(MCAuth MCReach MCOpen MCGen MCRevoke MCPopups MCRecovery MCOffices)
-findings=(MCFindingDuplicate MCFindingPopupRecovery MCFindingPopupLeaf MCFindingCleanup)
+findings=(MCFindingPopupRecovery MCFindingPopupLeaf MCFindingCleanup)
 # Too large for the default run: name them to run them (on the desktop).
 desktop=(MCPopups3 MCFull)
 

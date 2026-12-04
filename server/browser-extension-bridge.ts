@@ -316,8 +316,11 @@ export class BrowserExtensionBridge {
   connect(credential: string, peer: BridgePeer): ExtensionConnection {
     const hash = browserCredentialHash(credential);
     const member = this.access.memberForCredentialHash(hash);
-    if (!member || this.live.has(hash))
-      throw new Error("Browser connection refused");
+    if (!member) throw new Error("Browser connection refused");
+    // A reconnect after a network change can come before the office sees the
+    // old socket close: the new hello replaces that connection, whose ON
+    // offers wait to resume as after any loss (task e95cef18).
+    this.live.get(hash)?.close("replaced");
     const connection = new ExtensionConnection(
       member,
       peer,

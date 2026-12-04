@@ -263,7 +263,6 @@ describe("browser extension isolation", () => {
   test("credential and member authorization gate assignment", async () => {
     const h = await harness();
     expect(() => h.bridge.connect("wrong", peer())).toThrow();
-    expect(() => h.bridge.connect(h.credential, peer())).toThrow();
     expect(() => h.connection.assign("foreign-agent", peer())).toThrow();
     expect(() => h.connection.assign("agent", peer())).toThrow();
     h.connection.close();
@@ -1446,7 +1445,6 @@ test("offers from several browsers of one member resolve as one set", async () =
   };
   try {
     expect(bridge.connections("member")).toEqual([laptop, desk]);
-    expect(() => bridge.connect("laptop", peer())).toThrow();
     offer(laptop, laptopWire, { kind: "all" }, "laptop-all");
     await Promise.resolve();
     const sole = bridge.resolve("member", "agent")!;

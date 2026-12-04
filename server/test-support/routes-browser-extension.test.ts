@@ -79,8 +79,16 @@ test("production routes pair, bind Origin, reject office credential use, persist
     version: 4,
     credential: paired.credential,
   });
-  await duplicate.wait("refused");
-  expect(socket.closed()).toBe(false);
+  // Task e95cef18: a reconnect that reaches the office before it sees the
+  // old socket close replaces that connection; the old socket closes as a
+  // loss the extension reconnects after.
+  expect((await duplicate.wait("ready")).generation).not.toBe(ready.generation);
+  expect(await socket.waitClosed()).not.toBe(4003);
+  expect(socket.messages.some((m) => m.kind === "refused")).toBe(false);
+  expect(duplicate.closed()).toBe(false);
+  expect(
+    await (await memberRequest(server, owner, "GET", "/api/me/browser")).json(),
+  ).toMatchObject({ paired: true, online: true });
   const reused = await extensionSocket(server, {
     kind: "hello",
     version: 4,

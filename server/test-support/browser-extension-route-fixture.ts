@@ -52,9 +52,11 @@ export async function extensionSocket(
   );
   const messages: Record<string, unknown>[] = [];
   let closed = false;
+  let code: number | undefined;
   ws.onmessage = (event) => messages.push(JSON.parse(String(event.data)));
-  ws.onclose = () => {
+  ws.onclose = (event) => {
     closed = true;
+    code = event.code;
   };
   await new Promise<void>((resolve, reject) => {
     ws.onopen = () => {
@@ -72,5 +74,10 @@ export async function extensionSocket(
     }
     throw new Error("Missing socket frame " + kind);
   };
-  return { ws, messages, wait, closed: () => closed };
+  const waitClosed = async () => {
+    for (let i = 0; i < 200 && !closed; i++) await Bun.sleep(5);
+    if (!closed) throw new Error("Socket still open");
+    return code;
+  };
+  return { ws, messages, wait, waitClosed, closed: () => closed };
 }
