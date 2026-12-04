@@ -392,6 +392,40 @@ function isRealDir(path: string): boolean {
   }
 }
 
+// The period a transcript belongs to under a graded retention curve.
+//
+// Fresh transcripts (younger than a quarter of the stability constant) return
+// null and are all kept. Older ones return the calendar period they fall in:
+// a week, a month, a quarter, then a year. The planner keeps the NEWEST
+// transcript of each period and fades the rest, so an office's history thins
+// by period as it ages instead of ending at one cliff, and two runs a day
+// apart cannot keep two files from the same week: the period key is
+// calendar-based, not an age offset.
+export function curveBucketKey(
+  mtimeMs: number,
+  stabilityDays: number,
+  nowMs: number,
+): string | null {
+  const ageDays = (nowMs - mtimeMs) / DAY_MS;
+  if (ageDays <= stabilityDays / 4) return null;
+  const d = new Date(mtimeMs);
+  if (ageDays <= stabilityDays) {
+    // ISO week: the year of the Thursday of that week.
+    const t = new Date(d.getTime());
+    t.setHours(0, 0, 0, 0);
+    t.setDate(t.getDate() + 3 - ((t.getDay() + 6) % 7));
+    const week = Math.floor(
+      (t.getTime() - new Date(t.getFullYear(), 0, 4).getTime()) / (7 * DAY_MS),
+    ) + 1;
+    return `w${t.getFullYear()}-${String(week).padStart(2, "0")}`;
+  }
+  if (ageDays <= 6 * stabilityDays)
+    return `m${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  if (ageDays <= 24 * stabilityDays)
+    return `q${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
+  return `y${d.getFullYear()}`;
+}
+
 function planTranscripts(
   deps: PruneDeps,
   policy: PrunePolicy,
@@ -448,6 +482,9 @@ function planTranscripts(
     for (const meta of Object.values(deps.loadSessionsMap(agentId))) {
       if (meta?.forkedFrom) forkAncestors.add(meta.forkedFrom);
     }
+    // Under a curve, one transcript per calendar period survives. Newest
+    // first, so the first file seen in a period is the one kept.
+    const keptPeriods = new Set<string>();
 
     files.forEach((file, index) => {
       const rel = join(agentId, file.name);
@@ -467,6 +504,22 @@ function planTranscripts(
       if (file.mtime > cutoff) {
         addSkip(ledger, rel, "too-recent", file.size);
         return;
+      }
+      if (policy.curve) {
+        const period = curveBucketKey(
+          file.mtime,
+          policy.curve.stabilityDays,
+          deps.now,
+        );
+        if (period === null) {
+          addSkip(ledger, rel, "too-recent", file.size);
+          return;
+        }
+        if (!keptPeriods.has(period)) {
+          keptPeriods.add(period);
+          addSkip(ledger, rel, "curve-representative", file.size);
+          return;
+        }
       }
       candidates.push({
         path: rel,
@@ -630,6 +683,7 @@ const SKIP_ORDER: PruneSkipReason[] = [
   "live-recording",
   "keep-newest",
   "fork-ancestor",
+  "curve-representative",
   "referenced",
   "too-recent",
 ];

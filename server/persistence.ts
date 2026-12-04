@@ -1506,11 +1506,15 @@ export function saveBackupSettingsRaw(settings: {
 export function loadLogRetentionRaw(): {
   compressAfterDays: unknown;
   deleteAfterDays: unknown;
+  retention: unknown;
+  stabilityDays: unknown;
 } {
   const raw = readOfficeConfigRaw();
   return {
     compressAfterDays: raw.logsCompressAfterDays,
     deleteAfterDays: raw.logsDeleteAfterDays,
+    retention: raw.logsRetention,
+    stabilityDays: raw.logsStabilityDays,
   };
 }
 
@@ -1518,6 +1522,8 @@ export function loadLogRetentionRaw(): {
 export function saveLogRetentionRaw(settings: {
   compressAfterDays: number;
   deleteAfterDays: number | null;
+  retention: "flat" | "ebbinghaus";
+  stabilityDays: number;
 }): void {
   atomicWriteFileSync(
     OFFICE_CONFIG_FILE,
@@ -1526,6 +1532,8 @@ export function saveLogRetentionRaw(settings: {
         ...readOfficeConfigRaw(),
         logsCompressAfterDays: settings.compressAfterDays,
         logsDeleteAfterDays: settings.deleteAfterDays,
+        logsRetention: settings.retention,
+        logsStabilityDays: settings.stabilityDays,
       },
       null,
       2,
@@ -1586,6 +1594,8 @@ export const OFFICE_CONFIG_OFFICE_KEYS: readonly string[] = [
   "backupRetention",
   "logsCompressAfterDays",
   "logsDeleteAfterDays",
+  "logsRetention",
+  "logsStabilityDays",
   "cronjobsPrompt",
 ];
 

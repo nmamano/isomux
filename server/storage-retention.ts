@@ -15,6 +15,7 @@ import { join } from "path";
 import { readFileSync } from "fs";
 import {
   LOG_RETENTION_DAYS_RANGE,
+  LOG_RETENTION_STABILITY_RANGE,
   type LogRetentionReq,
   type LogRetentionRunWire,
 } from "../shared/contract-shapes.ts";
@@ -36,12 +37,30 @@ export interface LogRetentionSettings {
   compressAfterDays: number;
   // null: automatic deletes are off.
   deleteAfterDays: number | null;
+  // "flat": one age, everything past it goes. "ebbinghaus": that age is a
+  // floor, and past it only the newest transcript of each period survives.
+  retention: "flat" | "ebbinghaus";
+  // The curve's stability constant; periods are S/4, S, 6S and 24S days.
+  stabilityDays: number;
 }
 
 export const DEFAULT_LOG_RETENTION: LogRetentionSettings = {
   compressAfterDays: 7,
   deleteAfterDays: null,
+  retention: "flat",
+  stabilityDays: 21,
 };
+
+const RETENTION_MODES = ["flat", "ebbinghaus"] as const;
+
+function validStabilityDays(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= LOG_RETENTION_STABILITY_RANGE.min &&
+    value <= LOG_RETENTION_STABILITY_RANGE.max
+  );
+}
 
 // keepPerAgent of the automatic transcripts prune.
 export const RETENTION_KEEP_PER_AGENT = 2;
@@ -79,6 +98,12 @@ export function loadLogRetentionSettings(): LogRetentionSettings {
     deleteAfterDays: validDays(raw.deleteAfterDays)
       ? raw.deleteAfterDays
       : DEFAULT_LOG_RETENTION.deleteAfterDays,
+    retention: RETENTION_MODES.includes(raw.retention as "flat" | "ebbinghaus")
+      ? (raw.retention as "flat" | "ebbinghaus")
+      : DEFAULT_LOG_RETENTION.retention,
+    stabilityDays: validStabilityDays(raw.stabilityDays)
+      ? raw.stabilityDays
+      : DEFAULT_LOG_RETENTION.stabilityDays,
   };
 }
 
@@ -86,6 +111,8 @@ export function loadLogRetentionSettings(): LogRetentionSettings {
 export function logRetentionSettingsShapeError(input: {
   compressAfterDays?: unknown;
   deleteAfterDays?: unknown;
+  retention?: unknown;
+  stabilityDays?: unknown;
 }): string | null {
   const { min, max } = LOG_RETENTION_DAYS_RANGE;
   if (
@@ -99,6 +126,18 @@ export function logRetentionSettingsShapeError(input: {
     !validDays(input.deleteAfterDays)
   )
     return `deleteAfterDays must be a whole number from ${min} to ${max}, or null for off`;
+  if (
+    input.retention !== undefined &&
+    !RETENTION_MODES.includes(input.retention as "flat" | "ebbinghaus")
+  )
+    return 'retention must be "flat" or "ebbinghaus"';
+  if (
+    input.stabilityDays !== undefined &&
+    !validStabilityDays(input.stabilityDays)
+  ) {
+    const r = LOG_RETENTION_STABILITY_RANGE;
+    return `stabilityDays must be a whole number from ${r.min} to ${r.max}`;
+  }
   return null;
 }
 
@@ -114,6 +153,9 @@ export function saveLogRetentionSettings(
     next.compressAfterDays = input.compressAfterDays;
   if (input.deleteAfterDays !== undefined)
     next.deleteAfterDays = input.deleteAfterDays;
+  if (input.retention !== undefined) next.retention = input.retention;
+  if (input.stabilityDays !== undefined)
+    next.stabilityDays = input.stabilityDays;
   try {
     saveLogRetentionRaw(next);
   } catch (err) {
@@ -222,6 +264,9 @@ export function createLogRetention(deps: LogRetentionDeps): LogRetention {
       const policy = {
         olderThanDays: settings.deleteAfterDays,
         keepPerAgent: RETENTION_KEEP_PER_AGENT,
+        ...(settings.retention === "ebbinghaus"
+          ? { curve: { stabilityDays: settings.stabilityDays } }
+          : {}),
       };
       // Transcripts first: the files they referenced become unreferenced.
       const transcripts = ops.applyPrune(ops.planPrune("transcripts", policy));

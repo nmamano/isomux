@@ -52,6 +52,10 @@ An office owner can delete old conversation transcripts, API token conversations
 
 Once a day, Isomux compresses agent conversations older than 7 days. Compression loses nothing. An office owner can change that age, and can set an age after which the same daily run deletes old conversations and then the attachments that no remaining conversation uses. Automatic deletes are off until an owner sets that age. Deleted files stay in the backups until those backups rotate out.
 
+### Graded retention
+
+The age above can be a floor instead of a cliff. With `retention: "ebbinghaus"`, nothing younger than the age is touched, and past it a conversation survives only as the newest transcript of its period: a week, then a month, then a quarter, then a year, with the periods set by `stabilityDays` (default 21, so the boundaries are 5 days, 3 weeks, 4 months and 17 months). History thins instead of ending, and the share kept falls the way a forgetting curve does. The live session, each live agent's newest conversations, forked-from ancestors and attachments still in use are never candidates, exactly as with the flat policy, and automatic deletes are still off until an owner chooses a mode and an age.
+
 ## Where office data is
 
 These directories in the state directory hold the most office data:

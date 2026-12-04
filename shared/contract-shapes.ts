@@ -2538,6 +2538,10 @@ export type PruneTarget =
 export interface PrunePolicy {
   olderThanDays: number;
   keepPerAgent: number;
+  // Transcripts only. When set, the single age cutoff stops being the whole
+  // rule: past olderThanDays, the newest transcript of each period survives
+  // (see curveBucket in server/storage-prune.ts) and the rest fade through.
+  curve?: { stabilityDays: number };
 }
 
 export interface PruneCandidateWire {
@@ -2559,6 +2563,9 @@ export type PruneSkipReason =
   | "keep-newest"
   | "active-session"
   | "fork-ancestor"
+  // Transcripts only, and only with PrunePolicy.curve: the newest transcript
+  // of its period, kept so an old conversation still has a representative.
+  | "curve-representative"
   // Attachments only: still referenced by a surviving transcript, or still
   // owed to an undelivered queued message. Deleting it would leave a broken
   // file chip in a conversation you can still read, or destroy an attachment
@@ -2706,6 +2713,9 @@ export interface LogRetentionWire {
   compressAfterDays: number;
   // null: automatic deletes are off.
   deleteAfterDays: number | null;
+  // "flat": one age. "ebbinghaus": that age is a floor and history thins by period.
+  retention: "flat" | "ebbinghaus";
+  stabilityDays: number;
   // The newest sessions of each live agent an automatic delete keeps.
   keepPerAgent: number;
   lastRunAt: number | null;
@@ -2719,7 +2729,15 @@ export interface LogRetentionWire {
 export interface LogRetentionReq {
   compressAfterDays?: number;
   deleteAfterDays?: number | null;
+  // "flat" (default): one age, delete everything past it. "ebbinghaus": the
+  // age is a floor and transcripts fade by period as they get older.
+  retention?: "flat" | "ebbinghaus";
+  // The curve's stability constant in days; periods are S/4, S, 6S, 24S.
+  stabilityDays?: number;
 }
+
+// The whole-number range PUT /api/storage/retention accepts for stabilityDays.
+export const LOG_RETENTION_STABILITY_RANGE = { min: 1, max: 365 } as const;
 
 // The whole-number range PUT /api/storage/retention accepts for both ages.
 export const LOG_RETENTION_DAYS_RANGE = { min: 1, max: 3650 } as const;
