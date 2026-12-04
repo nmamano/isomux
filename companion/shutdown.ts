@@ -19,6 +19,8 @@ export interface ShutdownSteps {
   closeTray(): Promise<void>;
   // runner.killAll: the prompt, dialogs and the log window.
   closeWindows(): void;
+  // GrantStore.close: a prompt answered from now on writes no grant.
+  closeGrants(): void;
   uninstall(): Promise<void>;
   removeLock(): void;
   say(text: string): Promise<void>;
@@ -97,6 +99,8 @@ export function createShutdown(steps: ShutdownSteps): Shutdown {
         join(after);
         return stopping;
       }
+      // Before any await: a prompt answered from now on writes no grant.
+      steps.closeGrants();
       unpair = after.unpair === true;
       tellsOffice = after.tellOffice === true;
       message = after.message;
@@ -105,6 +109,23 @@ export function createShutdown(steps: ShutdownSteps): Shutdown {
     },
     started: () => stopping !== undefined,
   };
+}
+
+// Unpair's two file steps (the menu's Unpair, `--unpair`, a refused
+// credential): the grants first, then the credential, so a crash between
+// them leaves a paired computer with no grants, never an unpaired one with
+// its old grants (formal/companion F5). A failed clear still removes the
+// credential: the unpair wins, and the next pairing clears grants.json
+// (main.ts).
+export function forgetPairing(steps: {
+  clearGrants(): void;
+  removeCredential(): void;
+}): void {
+  try {
+    steps.clearGrants();
+  } finally {
+    steps.removeCredential();
+  }
 }
 
 export interface UnpairCommandSteps {

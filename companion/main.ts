@@ -54,7 +54,12 @@ import {
 import { createPairDialog } from "./pair-dialog";
 import { companionHome, createPlatform, terminalHandOver } from "./platform";
 import { createPrompt } from "./prompt";
-import { createShutdown, unpairCommand, type ShutdownAfter } from "./shutdown";
+import {
+  createShutdown,
+  forgetPairing,
+  unpairCommand,
+  type ShutdownAfter,
+} from "./shutdown";
 import { createTray, trayStatus, type TrayState } from "./tray";
 import { SUPERVISED_FLAG, supervise, superviseMode } from "./supervise";
 import { createUiRunner, showLog, showMessage } from "./ui-runner";
@@ -165,9 +170,13 @@ const platform = createPlatform({
   run,
 });
 
-async function uninstall(): Promise<void> {
-  rmSync(configPath, { force: true });
-  new GrantStore(grantsPath).clear();
+// The running companion passes its own store, so its memory is cleared
+// too; `--unpair` has none.
+async function uninstall(grants = new GrantStore(grantsPath)): Promise<void> {
+  forgetPairing({
+    clearGrants: () => grants.clear(),
+    removeCredential: () => rmSync(configPath, { force: true }),
+  });
   await platform.uninstall();
 }
 
@@ -340,9 +349,17 @@ async function main(): Promise<void> {
     }
     origin = key.origin;
     auth = { code: key.code };
+    // No grant outlives its pairing. Unpair clears grants.json before it
+    // removes the credential, which covers a crash between the two; this
+    // clear covers a clear that failed there, and a computer an older
+    // build left unpaired with grants.
+    new GrantStore(grantsPath).clear();
   }
   log(`Office: ${origin}`);
   await platform.install();
+
+  // Before the shutdown and stopWith: both close it.
+  const grants = new GrantStore(grantsPath);
 
   // Set as they start; shutdown stops what has started.
   const live: {
@@ -361,7 +378,8 @@ async function main(): Promise<void> {
     },
     closeTray: () => tray.close(),
     closeWindows: () => runner.killAll(),
-    uninstall,
+    closeGrants: () => grants.close(),
+    uninstall: () => uninstall(grants),
     removeLock: () => releaseLock(home),
     say,
     log,
@@ -449,7 +467,6 @@ async function main(): Promise<void> {
       (r): r is { window_id: number; pid: number; app_name?: string } =>
         typeof r.window_id === "number" && typeof r.pid === "number",
     );
-  const grants = new GrantStore(grantsPath);
   const installed = async () =>
     records(await ready.call("list_apps", {}))
       .map(installedIdentity)
@@ -522,10 +539,11 @@ async function main(): Promise<void> {
         // With only a pairing code, the connection stops and says why.
         if (config) checkForUpdate(true);
       },
-      refused: () => {
-        rmSync(configPath, { force: true });
-        grants.clear();
-      },
+      refused: () =>
+        forgetPairing({
+          clearGrants: () => grants.clear(),
+          removeCredential: () => rmSync(configPath, { force: true }),
+        }),
       status: (s) => {
         state.connection = s;
         refresh();

@@ -1,6 +1,6 @@
 ---------------------------------- MODULE MC ----------------------------------
 EXTENDS Companion
-\* The finding toggles and assumptions of each model come from its .cfg.
+\* The assumptions of each model come from its .cfg.
 \* The apps are model values: no rule tells one from another.
 AppSymmetry == Permutations(Apps)
 \* MCAnyStart: the ablation of A8 (the member clicks and runs --unpair

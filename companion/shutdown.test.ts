@@ -6,6 +6,7 @@ import { expect, test } from "bun:test";
 import {
   OFFICE_KEEPS_COMPUTER,
   createShutdown,
+  forgetPairing,
   unpairCommand,
   type ShutdownSteps,
 } from "./shutdown";
@@ -24,6 +25,8 @@ function rig(
   const events: string[] = [];
   const said: string[] = [];
   const logged: string[] = [];
+  // At each closeGrants call, the steps that ran before it.
+  const grantsClosed: string[][] = [];
   const held = new Map<Step, () => void>();
   const step = async (name: Step) => {
     events.push(name);
@@ -40,6 +43,9 @@ function rig(
     stopDriver: () => step("stopDriver"),
     closeTray: () => step("closeTray"),
     closeWindows: () => events.push("closeWindows"),
+    closeGrants: () => {
+      grantsClosed.push([...events]);
+    },
     uninstall: () => step("uninstall"),
     removeLock: () => events.push("removeLock"),
     say: async (text) => {
@@ -62,6 +68,7 @@ function rig(
     events,
     said,
     logged,
+    grantsClosed,
     until,
     // Lets a held step go on.
     release: async (name: Step) => {
@@ -212,6 +219,62 @@ test("the lock: the update's exit joined to a Stop frees it; a Stop joined to th
   expect(updateFirst.events).not.toContain("removeLock");
   // Precondition: it went through to the end.
   expect(updateFirst.events).toContain("closeTray");
+});
+
+// F3: a grant prompt answered while the companion stops (the prompt's exit
+// read in the same turn as the icon's) must write no grant, also not one
+// that brings back the grants an Unpair cleared. The store closes inside the
+// first shutdown call, before any step and before any await.
+test.each([
+  ["Stop", {}],
+  ["Unpair", { unpair: true, tellOffice: true }],
+  ["refused", { unpair: true, message: "refused" }],
+  ["update", { keepLock: true }],
+] as const)(
+  "%s: the grant store closes at once, before any other step, once",
+  async (_name, after) => {
+    const r = rig({ hold: ["stopDriver"] });
+    void r.sd.shutdown(after);
+    expect(r.grantsClosed).toEqual([[]]);
+    // A second stop joins: the store is already closed.
+    void r.sd.shutdown({ unpair: true, tellOffice: true });
+    await r.release("stopDriver");
+    await r.exited();
+    expect(r.grantsClosed).toHaveLength(1);
+    // Precondition: the shutdown went through to the end.
+    expect(r.events).toContain("closeWindows");
+  },
+);
+
+// F5: Unpair and the refused path clear the grants before they remove the
+// credential, so a crash between the two leaves a paired computer, never an
+// unpaired one with the old grants.
+test("forgetting a pairing clears the grants first, then removes the credential", () => {
+  const events: string[] = [];
+  forgetPairing({
+    clearGrants: () => events.push("clearGrants"),
+    removeCredential: () => events.push("removeCredential"),
+  });
+  expect(events).toEqual(["clearGrants", "removeCredential"]);
+});
+
+test("a failed grant clear still removes the credential, and the error goes on", () => {
+  const events: string[] = [];
+  const failure = new Error("disk full");
+  let thrown: unknown;
+  try {
+    forgetPairing({
+      clearGrants: () => {
+        events.push("clearGrants");
+        throw failure;
+      },
+      removeCredential: () => events.push("removeCredential"),
+    });
+  } catch (error) {
+    thrown = error;
+  }
+  expect(thrown).toBe(failure);
+  expect(events).toEqual(["clearGrants", "removeCredential"]);
 });
 
 // `isomux-companion --unpair`.

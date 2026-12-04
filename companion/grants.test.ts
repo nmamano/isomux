@@ -341,6 +341,49 @@ test("always grants persist in the file; session grants and clear() do not survi
   expect(new GrantStore(path).grants().always.size).toBe(0);
 });
 
+// F3: a stopping or unpaired companion takes no grant, in memory or in the
+// file.
+test("a closed store takes no grant, and closing twice is harmless", () => {
+  const path = join(dir, "closed.json");
+  const store = new GrantStore(path);
+  store.allowAlways(appKey(calculator));
+  store.close();
+  store.close();
+  store.allowAlways(appKey(charmap));
+  store.allowForSession(appKey(settings));
+  expect([...store.grants().always]).toEqual([appKey(calculator)]);
+  expect(store.grants().session.size).toBe(0);
+  expect([...new GrantStore(path).grants().always]).toEqual([
+    appKey(calculator),
+  ]);
+});
+
+// F3: the running companion's store holds its Always allow apps in memory,
+// and allowAlways writes them all. After the Unpair's clear, an answer must
+// not write them back.
+test("after clear(), an Always allow answer writes no grant back", () => {
+  const path = join(dir, "cleared.json");
+  const store = new GrantStore(path);
+  store.allowAlways(appKey(calculator));
+  store.clear();
+  store.allowAlways(appKey(charmap));
+  store.allowForSession(appKey(settings));
+  expect(store.grants().always.size).toBe(0);
+  expect(store.grants().session.size).toBe(0);
+  expect(new GrantStore(path).grants().always.size).toBe(0);
+});
+
+// The refused path clears the store, and the Unpair clears it again.
+test("clear() on a closed store still empties the file", () => {
+  const path = join(dir, "closed-then-cleared.json");
+  const store = new GrantStore(path);
+  store.allowAlways(appKey(calculator));
+  store.close();
+  store.clear();
+  expect(store.grants().always.size).toBe(0);
+  expect(new GrantStore(path).grants().always.size).toBe(0);
+});
+
 test("a damaged grants file grants nothing", () => {
   const path = join(dir, "damaged.json");
   for (const body of [

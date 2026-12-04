@@ -53,11 +53,6 @@ CONSTANTS
     InitPaired,    \* the computer starts paired
     UpdateOn,      \* the office serves a newer build
     CliOn,         \* the member may run `--unpair`
-    \* The finding toggles: FALSE is the code as it is, TRUE the fix.
-    FixF3,         \* a companion that stops or was refused writes no
-                   \* grant, and uninstall clears its own grant store
-    FixF5,         \* unpair clears grants.json before it removes the
-                   \* credential
     \* Assumptions with an ablation each.
     ClickAtAwait,  \* A3: a tray click is handled only at an await
     FifoSocket     \* A4: the socket keeps the order of frames
@@ -804,17 +799,14 @@ HandleFrame(p) ==
               /\ UNCHANGED <<configFile, grantsFile, osock, memberAlways,
                              unpairPending, badAdmit, wit>>
          [] f.k = "refused" ->
-              \* hooks.refused: rm office.json, then grants.clear() on the
-              \* companion's own store (FixF5: the clear first); then
-              \* stop("refused").
+              \* hooks.refused (forgetPairing): grants.clear() on the
+              \* companion's own store, which closes it; then rm
+              \* office.json (Refused2); then stop("refused").
               /\ P' = [P EXCEPT ![p] = [r EXCEPT !.busy = "rf2",
                                                  !.refused = TRUE,
                                                  !.told = TRUE]]
-              /\ IF FixF5
-                 THEN /\ grantsFile' = {}
-                      /\ UNCHANGED configFile
-                 ELSE /\ configFile' = None
-                      /\ UNCHANGED grantsFile
+              /\ grantsFile' = {}
+              /\ UNCHANGED configFile
               /\ unpairPending' = unpairPending \cup {p}
               /\ wit' = wit \cup {"refused"}
               /\ UNCHANGED <<osock, memberAlways, badAdmit>>
@@ -854,11 +846,8 @@ HandleFrame(p) ==
 \* The rest of hooks.refused, then stop("refused").
 Refused2(p) ==
     /\ Alive(p) /\ P[p].busy = "rf2"
-    /\ IF FixF5
-       THEN /\ configFile' = None
-            /\ UNCHANGED grantsFile
-       ELSE /\ grantsFile' = {}
-            /\ UNCHANGED configFile
+    /\ configFile' = None
+    /\ UNCHANGED grantsFile
     /\ P' = [P EXCEPT ![p] = [Stopped(@) EXCEPT !.busy = "none",
                                  !.sess = {}, !.mem = {}]]
     /\ osock' = [osock EXCEPT ![p] = "closed"]
@@ -922,11 +911,12 @@ CallUnanswered(p) ==
 
 \* The prompt child ended: authorize's .then writes the grant
 \* (GrantStore.allowAlways writes every key of the store's memory) and the
-\* waiting call gets the answer.
+\* waiting call gets the answer. A store that a shutdown closed, or the
+\* refused hook cleared, takes no grant.
 PromptThen(p, a) ==
     /\ Free(p) /\ P[p].prm[a] \in PROMPT_ANSWERS
     /\ LET ans == P[p].prm[a]
-           write == ~(FixF3 /\ (P[p].stopping \/ P[p].refused))
+           write == ~(P[p].stopping \/ P[p].refused)
            mem2 == IF ans = "always" /\ write THEN P[p].mem \cup {a}
                    ELSE P[p].mem
            sess2 == IF ans = "session" /\ write THEN P[p].sess \cup {a}
@@ -1012,16 +1002,14 @@ SdDrv(p) ==
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
 \* The icon is gone. runner.killAll(): a prompt still shown dies (deny).
-\* Unpair: uninstall() starts (rm office.json; FixF5: the clear first).
+\* Unpair: uninstall() starts (forgetPairing: the clear first).
 \* Else: rm the lock (not for an update) and exit 0.
 SdTray(p) ==
     /\ Free(p) /\ P[p].sd = "tray" /\ P[p].clicks = {}
     /\ IF P[p].sdUnpair
        THEN /\ P' = [P EXCEPT ![p] = [Killed(@) EXCEPT !.tray = "none",
                                          !.sd = "u2", !.busy = "u2"]]
-            /\ IF FixF5
-               THEN /\ grantsFile' = {} /\ UNCHANGED configFile
-               ELSE /\ configFile' = None /\ UNCHANGED grantsFile
+            /\ grantsFile' = {} /\ UNCHANGED configFile
             /\ UNCHANGED <<lockFile, osock, unpairPending, badUnpair>>
             /\ UNCHANGED <<reqN, alwaysAtReq>>
        ELSE /\ lockFile' = IF P[p].sdKeep THEN lockFile ELSE None
@@ -1037,16 +1025,14 @@ SdTray(p) ==
                    memberAlways, reqClick, reqHandled, crashAfterReq,
                    revoked, badStart, badStrict, badAdmit, badGrant, badPair, wit>>
 
-\* The second file step of uninstall: a FRESH GrantStore clears
-\* grants.json (FixF3: the companion's own store, memory too).
+\* The second file step of uninstall: rm office.json, and the store's
+\* memory empties (the code's clear() empties it at the first step; the
+\* closed store writes nothing in between).
 SdU2(p) ==
     /\ Alive(p) /\ P[p].busy = "u2"
-    /\ IF FixF5
-       THEN /\ configFile' = None /\ UNCHANGED grantsFile
-       ELSE /\ grantsFile' = {} /\ UNCHANGED configFile
+    /\ configFile' = None /\ UNCHANGED grantsFile
     /\ P' = [P EXCEPT ![p].busy = "none", ![p].sd = "uninst",
-                      ![p].mem = IF FixF3 THEN {} ELSE @,
-                      ![p].sess = IF FixF3 THEN {} ELSE @]
+                      ![p].mem = {}, ![p].sess = {}]
     /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,
                    osock, ocred, outbox, nCalls, nLogins, nStarts,
@@ -1300,7 +1286,7 @@ ScriptRun(s) ==
                    badAdmit, badGrant, badPair, wit>>
 
 -----------------------------------------------------------------------------
-(* `--unpair` (main.ts): rm office.json, a fresh GrantStore clear, the    *)
+(* `--unpair` (main.ts): a fresh GrantStore clear, rm office.json, the    *)
 (* Run entry; then "This computer is unpaired". The lock first.            *)
 
 Cli1(p) ==
@@ -1328,9 +1314,8 @@ Cli1(p) ==
 Cli2(p) ==
     /\ Alive(p) /\ P[p].kind = "cli" /\ P[p].main \in {"c2", "c3"}
     /\ LET first == P[p].main = "c2"
-           cfgStep == (first /\ ~FixF5) \/ (~first /\ FixF5)
-       IN /\ IF cfgStep THEN configFile' = None /\ UNCHANGED grantsFile
-                        ELSE grantsFile' = {} /\ UNCHANGED configFile
+       IN /\ IF first THEN grantsFile' = {} /\ UNCHANGED configFile
+                    ELSE configFile' = None /\ UNCHANGED grantsFile
           /\ P' = [P EXCEPT ![p].main = IF first THEN "c3" ELSE "c4"]
     /\ UNCHANGED <<nProcs, lockFile, handover, installed, runEntry,
                    jobLoaded, jobProc, creds, nCreds, codeLive, nCodes,

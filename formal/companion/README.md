@@ -5,9 +5,9 @@
 ## Run it
 
 ```
-formal/companion/check.sh               # the finding, ablation and witness models, a few minutes
+formal/companion/check.sh               # the ablation and witness models, a few minutes
 formal/companion/check.sh --all         # also the five MCFixed models (about 1 hour with 6 workers; up to 20 GB of TLC state each)
-formal/companion/check.sh MCF3          # one model (a .cfg name)
+formal/companion/check.sh MCNoFifo      # one model (a .cfg name)
 ```
 
 It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. CI does not run it. `conformance.test.ts` runs in the normal test suite.
@@ -26,7 +26,7 @@ Each process runs its JavaScript between two awaits as one step: its own parts (
 
 No single model with every fix on and every step finishes (one passed 110 million states, still growing), so the fixed check is five bounded models that each finish; a combination none of them holds (an update together with `--unpair`, or with a revoke) is not checked.
 
-Each open finding has a toggle: `FALSE` is the code as it is, `TRUE` a fix. A finding model turns one toggle off and the others on, so each red has one cause. A fixed finding has no toggle: its fix is the model of the code.
+Every finding is fixed, and each fix is the model of the code. A new finding gets a toggle (`FALSE` the code as it is, `TRUE` the fix) and a model that turns it off, until the code fixes it.
 
 | Model              | What it is                                                                                                        | Expected                     |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -35,14 +35,12 @@ Each open finding has a toggle: `FALSE` is the code as it is, `TRUE` a fix. A fi
 | `MCFixedUpdWin`    | Windows, every fix on: one sign-in, the update hand-over, two calls, a crash; no second start, new key or revoke. | Every property holds.        |
 | `MCFixedUpdMac`    | As `MCFixedUpdWin`, on the Mac.                                                                                   | Every property holds.        |
 | `MCFixedCli`       | Windows, every fix on, with `--unpair`; no update.                                                                | Every property holds.        |
-| `MCF3`             | F3 as the code is.                                                                                                | Breaks `AlwaysEndsAtUnpair`. |
-| `MCF5`             | F5 as the code is.                                                                                                | Breaks `AlwaysEndsAtUnpair`. |
 | `MCCrashAfterStop` | Every fix on, without A5.                                                                                         | Breaks `StopWinsStrict`.     |
 | `MCNoFifo`         | Every fix on, without A4.                                                                                         | Breaks `AlwaysEndsAtUnpair`. |
 | `MCClickAnyTime`   | Every fix on, without A3.                                                                                         | Breaks `StopWins`.           |
 | `MCAnyStart`       | Every fix on, without A8 (the `.cfg` replaces `StartUnderWay`).                                                   | Breaks `StopWins`.           |
 
-`check.sh` fails when a model does not break the invariant it is expected to break. When the code fixes a finding, its model passes, `check.sh` fails, and the spec must change with the code: the toggle's fixed branch becomes the model of the code.
+`check.sh` fails when a model does not break the invariant it is expected to break, so a change that hides a modeled case fails there until the spec changes with the code.
 
 The witness models show that the states the properties speak about are reachable: an update that ends with the new version running, a Stop during an update that takes the `stopped()` branch, a re-pair that replaces an entry, an act after the member allowed the app at the prompt, a watchdog restart, a launchd restart, the refused path, a `--unpair` run, and an Unpair that completes.
 
@@ -58,21 +56,16 @@ Deadlock checking is on. The `Done` step stutters only when no process runs and 
 | `OneCompanion`       | At most one companion holds the lock (took it, has not exited or removed it).                                                                                                                                                                           |
 | `PairingRules`       | The office lets no revoked credential in, and a re-pair replaces only entries with no live socket.                                                                                                                                                      |
 
-Where each property counts from: `StopWins` and `GrantedOnly` count from the request a companion handled (the menu pick it read, the `--unpair` run, the revoke in Integrations); a call admitted before it may finish, as with Stop today. The click part of `StopWins` counts from the click itself, since an update can drop a pick it never read. `AlwaysEndsAtUnpair` counts from the end of the unpair (the process that handles it exits), because `grants.json` holds the grants until the clear; a process that dies first ends it too, which is F5's case.
+Where each property counts from: `StopWins` and `GrantedOnly` count from the request a companion handled (the menu pick it read, the `--unpair` run, the revoke in Integrations); a call admitted before it may finish, as with Stop today. The click part of `StopWins` counts from the click itself, since an update can drop a pick it never read. `AlwaysEndsAtUnpair` counts from the end of the unpair (the process that handles it exits), because `grants.json` holds the grants until the clear; a process that dies first ends it too, which was F5's case.
 
 "Allow until restart" lives in one process's memory, and every start builds an empty one, so no such grant outlives a restart or an update; `GrantedOnly` checks that a session grant came from the same process's prompt.
 
 ## Findings
 
-Every open finding below is a red TLC trace in its model, and each window was read against the real handler order (file:line at the time of writing).
+No finding is open. Task 7b0d01f9 fixed F1, F4, F6, F7 and F8 in the code, task f8c94ff3 fixed F2, and task 006ca4f1 fixed F3 and F5; their models are gone and each fix is now the model of the code.
 
-- **F3, an "Always allow" answer comes back after Unpair.** `uninstall()` clears `grants.json` through a new `GrantStore` (`main.ts:175`), so the running companion's store keeps its "Always allow" apps in memory, and `allowAlways` writes all of them (`grants.ts:249`). A prompt answered as the icon closes (the prompt's exit and the tray helper's exit read in the same turn, so `killAll` finds the prompt already ended) writes them all back after the clear. The refused path clears the companion's own store (`main.ts:531`), but an answer read after it, followed by a crash before `uninstall`, does the same. Narrow. Fix modeled: a companion that stops or was refused writes no grant, and `uninstall` clears its own store.
-- **F5, a crash in Unpair hands the old grants to the next pairing.** `uninstall()` removes `office.json` (`main.ts:174`) and then clears `grants.json`; the refused path does the same (`main.ts:530`). A crash between the two leaves an unpaired companion with the old grants; the restart asks for a pairing key, and the new pairing reads them. Fix modeled: clear the grants first.
-
-### Fixed
-
-Task 7b0d01f9 fixed these in the code, and task f8c94ff3 fixed F2; their models are gone and each fix is now the model of the code.
-
+- **F3, an "Always allow" answer came back after Unpair.** `uninstall()` cleared `grants.json` through a new `GrantStore`, so the running companion's store kept its "Always allow" apps in memory, and `allowAlways` writes all of them. A prompt answered as the icon closed wrote them all back after the clear. Now the first `shutdown()` call closes the store before any await, the refused hook's `clear()` closes it too, and a closed store takes no grant; the running companion's `uninstall` clears its own store (`PromptThen`, `SdU2`).
+- **F5, a crash in Unpair handed the old grants to the next pairing.** `uninstall()` removed `office.json` and then cleared `grants.json`, and so did the refused path: a crash between the two left an unpaired companion with the old grants. Now both clear the grants first (`forgetPairing` in `shutdown.ts`; `SdTray`, `HandleFrame` and `Cli2`). A start with no credential also clears `grants.json` before it pairs, for a clear that failed and for a computer an older build left that way; the model has no failed write, so it does not hold that step.
 - **F2, two companions at once.** `takeLock` read `companion.pid` and wrote its own pid in a later step, so two starts at the same moment could both run. It now takes an OS file lock on `companion.lock` (flock; `LockFileEx` on Windows) in one step, and the OS frees it when the holder dies, so no lock of a dead process is left to break (`LkX`).
 - **F1, a Stop or Unpair during an update's hand-over was lost.** The update now closes the icon after the driver stop and before its `stopped()` check, and `tray.close()` hands every Stop or Unpair the helper printed to the companion before it resolves (`UpdDriverStopped`, `UpdTrayClosed`).
 - **F4, Unpair still took calls while it waited for the office.** A call that arrives during the wait is answered `companion_unpairing` and not run (`HandleFrame`).
@@ -82,31 +75,29 @@ Task 7b0d01f9 fixed these in the code, and task f8c94ff3 fixed F2; their models 
 
 ## State counts
 
-Distinct states and wall time on `d7f318b6`'s `Companion.tla` (sha256 `98122fa9`), one `check.sh` run and one run of the five `MCFixed` models, with 6 workers on Nil's desktop (task f8c94ff3). A red model and a witness stop at the first trace, so their counts are the states TLC read until then; the fixed models finish, with every state read.
+Distinct states and wall time on task 006ca4f1's `Companion.tla` (sha256 `fd6ae3d2`), one `check.sh` run and `MCFixedCore` and `MCFixedCli`, with 4 workers on Nil's desktop. `MCFixedCoreMac`, `MCFixedUpdWin` and `MCFixedUpdMac` come from task f8c94ff3's run (sha256 `98122fa9`, 6 workers): those models already ran with the F3 and F5 fixes on, which is all that task 006ca4f1 changed in the spec. A red model and a witness stop at the first trace, so their counts are the states TLC read until then and change with the worker count; the fixed models finish, with every state read.
 
 | Model                    | Distinct states | Time      | Note                   |
 | ------------------------ | --------------- | --------- | ---------------------- |
-| `MCFixedCore`            | 32,263,423      | 07min 45s | full run               |
+| `MCFixedCore`            | 32,263,423      | 13min 42s | full run               |
 | `MCFixedCoreMac`         | 107,109,982     | 22min 23s | full run               |
 | `MCFixedUpdWin`          | 22,654,814      | 08min 12s | full run               |
 | `MCFixedUpdMac`          | 15,009,032      | 05min 01s | full run               |
-| `MCFixedCli`             | 28,762,009      | 08min 49s | full run               |
-| `MCF3`                   | 114,992         | 02s       | stops at the first red |
-| `MCF5`                   | 796             | 00s       | stops at the first red |
-| `MCCrashAfterStop`       | 3,716           | 00s       | stops at the first red |
-| `MCNoFifo`               | 5,497,620       | 01min 01s | stops at the first red |
-| `MCClickAnyTime`         | 51,634          | 02s       | stops at the first red |
-| `MCAnyStart`             | 164,723         | 03s       | stops at the first red |
-| `W_Updated (Win)`        | 270,898         | 04s       | stops when reached     |
-| `W_StopInUpdate (Win)`   | 273,426         | 05s       | stops when reached     |
-| `W_Replaced (Win)`       | 900,991         | 13s       | stops when reached     |
-| `W_PromptAct (Win)`      | 70,938          | 02s       | stops when reached     |
-| `W_WdRestart (Win)`      | 240             | 00s       | stops when reached     |
-| `W_Refused (Win)`        | 8,925           | 01s       | stops when reached     |
-| `W_CliUnpair (Win)`      | 103             | 00s       | stops when reached     |
-| `W_UnpairDone (Win)`     | 15,838          | 01s       | stops when reached     |
-| `W_Updated (Mac)`        | 157,861         | 03s       | stops when reached     |
-| `W_LaunchdRestart (Mac)` | 187             | 00s       | stops when reached     |
+| `MCFixedCli`             | 28,762,009      | 10min 26s | full run               |
+| `MCCrashAfterStop`       | 3,925           | 01s       | stops at the first red |
+| `MCNoFifo`               | 5,385,483       | 01min 48s | stops at the first red |
+| `MCClickAnyTime`         | 47,415          | 02s       | stops at the first red |
+| `MCAnyStart`             | 158,990         | 03s       | stops at the first red |
+| `W_Updated (Win)`        | 231,201         | 04s       | stops when reached     |
+| `W_StopInUpdate (Win)`   | 224,066         | 04s       | stops when reached     |
+| `W_Replaced (Win)`       | 894,493         | 16s       | stops when reached     |
+| `W_PromptAct (Win)`      | 72,943          | 02s       | stops when reached     |
+| `W_WdRestart (Win)`      | 222             | 00s       | stops when reached     |
+| `W_Refused (Win)`        | 8,311           | 01s       | stops when reached     |
+| `W_CliUnpair (Win)`      | 79              | 00s       | stops when reached     |
+| `W_UnpairDone (Win)`     | 15,350          | 01s       | stops when reached     |
+| `W_Updated (Mac)`        | 172,777         | 03s       | stops when reached     |
+| `W_LaunchdRestart (Mac)` | 155             | 00s       | stops when reached     |
 
 ## Assumptions
 

@@ -224,6 +224,10 @@ export function decide(
 export class GrantStore {
   private session = new Set<string>();
   private always = new Set<string>();
+  // Set when the companion stops or is unpaired: a prompt answered after
+  // that writes no grant, so an Unpair's clear stays clear
+  // (formal/companion F3).
+  private closed = false;
   constructor(readonly path: string) {
     try {
       const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -242,14 +246,22 @@ export class GrantStore {
   grants(): Grants {
     return { session: new Set(this.session), always: new Set(this.always) };
   }
+  // From now on no grant is taken: the companion is stopping or unpaired.
+  close(): void {
+    this.closed = true;
+  }
   allowForSession(key: string): void {
+    if (this.closed) return;
     this.session.add(key);
   }
   allowAlways(key: string): void {
+    if (this.closed) return;
     this.always.add(key);
     this.write();
   }
+  // Empties the memory and the file, and closes the store.
   clear(): void {
+    this.closed = true;
     this.session.clear();
     this.always.clear();
     this.write();

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Model-check the computer use companion model (formal/companion/README.md).
 #
-#   formal/companion/check.sh             the finding, ablation and witness models
+#   formal/companion/check.sh             the ablation and witness models
 #   formal/companion/check.sh --all       also the MCFixed models (hours)
-#   formal/companion/check.sh MCF3 ...    the named models (.cfg names here)
+#   formal/companion/check.sh MCNoFifo ...  the named models (.cfg names here)
 #
 # A model with no expected violation passes when TLC finds none. A model
 # with an expected violation passes only when TLC breaks that invariant, so
@@ -107,14 +107,12 @@ declare -A expects=(
   [MCFixedUpdWin]=""
   [MCFixedUpdMac]=""
   [MCFixedCli]=""
-  [MCF3]=AlwaysEndsAtUnpair
-  [MCF5]=AlwaysEndsAtUnpair
   [MCCrashAfterStop]=StopWinsStrict
   [MCNoFifo]=AlwaysEndsAtUnpair
   [MCClickAnyTime]=StopWins
   [MCAnyStart]=StopWins
 )
-quick=(MCF3 MCF5 MCCrashAfterStop MCNoFifo MCClickAnyTime MCAnyStart)
+quick=(MCCrashAfterStop MCNoFifo MCClickAnyTime MCAnyStart)
 witnesses=(Win:W_Updated Win:W_StopInUpdate Win:W_Replaced Win:W_PromptAct
   Win:W_WdRestart Win:W_Refused Win:W_CliUnpair Win:W_UnpairDone
   Mac:W_Updated Mac:W_LaunchdRestart)
