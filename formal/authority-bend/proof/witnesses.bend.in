@@ -1,0 +1,78 @@
+
+# Witnesses
+# ---------
+# A target's manager is the identity's own member record whenever it has
+# that member's id, so each witness is a state the server can hold.
+
+# A member, not an owner, with no pack, in room 7.
+def P.plain() -> C.Member:
+  C.Member{3n, C.RMember{}, C.NoPack{}, [7n], 0n}
+
+# A member with a pack that gives every area at write (apps write too).
+def P.apps_member() -> C.Member:
+  C.Member{2n, C.RMember{}, C.Pack{C.Areas.all(C.LWrite{}), C.KOffice{}}, [7n], 0n}
+
+def P.target(+mgr: C.Member) -> C.Target:
+  C.Target{9n, C.SOffice{}, 7n, mgr, None{}}
+
+# An agent of mgr at Chat in room 8.
+def P.target_room8(+mgr: C.Member) -> C.Target:
+  C.Target{9n, C.SChat{}, 8n, mgr, None{}}
+
+# A replies-only token's limits that count for the messaging rule, with
+# agent management write and the office grant.
+def P.replies_spawner() -> C.Limits:
+  C.Limits{C.Areas{C.LNone{}, C.LNone{}, C.LWrite{}, C.LWrite{}, C.LNone{},
+    C.LNone{}, C.LWrite{}, C.LWrite{}, C.LWrite{}, C.LNone{}, C.LNone{},
+    C.LNone{}, C.LNone{}, C.LNone{}, C.LNone{}, C.LNone{}, C.LNone{},
+    C.LNone{}}, C.AnyRoom{}, True{}}
+
+def Laws.witness_token():
+  (C.Token{Laws.Laws.packed_member(), C.Limits.full()},
+   (C.Spawn{7n, C.SOffice{}}, {==}))
+
+def Laws.witness_agent():
+  (C.Agent{Laws.Laws.packed_member(), 5n, C.SOffice{}, 7n},
+   (C.Task{C.SRoom{7n}}, {==}))
+
+def Laws.witness_run():
+  (C.Run{Laws.Laws.packed_member(), True{}},
+   (C.Message{P.target(Laws.Laws.packed_member()), False{}}, {==}))
+
+def Laws.witness_app():
+  (C.AppToken{P.plain(), Some{4n}, Some{C.SStandard{}}}, (C.RegisterApp{}, {==}))
+
+def Laws.needs_agent_within_ceiling():
+  (C.Agent{Laws.Laws.packed_member(), 5n, C.SStandard{}, 7n}, (C.Shell{}, {==}))
+
+def Laws.needs_app_may_run():
+  (C.AppToken{Laws.Laws.packed_member(), None{}, None{}}, (C.Shell{}, {==}))
+
+def Laws.needs_run_targeted():
+  (C.Run{Laws.Laws.packed_member(), False{}}, (C.Shell{}, {==}))
+
+def Laws.needs_agent_message():
+  (C.Agent{P.plain(), 5n, C.SStandard{}, 7n},
+   (C.Message{P.target_room8(P.plain()), False{}}, {==}))
+
+def Laws.needs_app_message():
+  (C.AppToken{P.plain(), None{}, Some{C.SStandard{}}},
+   (C.Message{P.target_room8(P.plain()), False{}}, {==}))
+
+def Laws.needs_app_shell():
+  (C.AppToken{P.apps_member(), None{}, None{}}, (C.Shell{}, {==}))
+
+def Laws.limited_text_marked_data():
+  (C.Agent{P.plain(), 5n, C.SOffice{}, 7n}, (C.Task{C.SRoom{7n}}, {==}))
+
+def Laws.limited_text_marked_below():
+  (C.Token{P.plain(), P.replies_spawner()}, (C.Spawn{7n, C.SOffice{}}, {==}))
+
+def Laws.limited_text_acted_on():
+  (C.Token{P.plain(), P.replies_spawner()},
+   (C.Spawn{7n, C.SOffice{}},
+    (C.User{P.plain()}, (11n, (C.Task{C.SAll{}}, (False{}, {==}))))))
+
+def Laws.replies_token_memory_finding():
+  (C.Token{P.plain(), C.Limits{C.Areas.all(C.LWrite{}), C.AnyRoom{}, True{}}},
+   (C.Agent{P.plain(), 1n, C.SStandard{}, 7n}, {==}))

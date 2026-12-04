@@ -28,6 +28,8 @@ export default tseslint.config(
       // config under the typed root parser reports two tsconfig roots and
       // fails every file (CI 2026-09-16). Lint one with its own config.
       "prototypes/",
+      // Bend 2 compiler output (formal/authority-bend/check.sh --mjs).
+      "formal/authority-bend/core.mjs",
     ],
   },
   js.configs.recommended,

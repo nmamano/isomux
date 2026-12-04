@@ -1,0 +1,442 @@
+import Base
+import ./core.bend as C
+import ./LAWS.bend as Laws
+
+# Bool logic
+# ----------
+
+def P.disc(+b: Bool) -> Type:
+  match b:
+    case False{}:
+      Unit
+    case True{}:
+      Empty
+
+def P.absurd(+h: {False{} == True{} : Bool}) -> Empty:
+  %h : P.disc(_)
+  Unit{}
+
+def P.ex_falso(-A: Type, +e: Empty) -> A:
+  match e:
+
+def P.imp_refl(+a: Bool) -> {C.Core.imp(a, a) == True{} : Bool}:
+  match a:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def P.imp_true(+a: Bool) -> {C.Core.imp(a, True{}) == True{} : Bool}:
+  match a:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def P.or_true(+a: Bool) -> {(a || True{}) == True{} : Bool}:
+  match a:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def P.and_mono(+a: Bool, +b: Bool, +c: Bool, +d: Bool) ->
+  {C.Core.imp(a, c) == True{} : Bool} -> {C.Core.imp(b, d) == True{} : Bool} ->
+  {C.Core.imp(a && b, c && d) == True{} : Bool}:
+  match a c:
+    case False{} c:
+      h1 => h2 => {==}
+    case True{} True{}:
+      h1 => h2 => h2
+    case True{} False{}:
+      h1 => h2 => P.ex_falso({C.Core.imp(b, False{}) == True{} : Bool}, P.absurd(h1))
+
+def P.or_mono(+a: Bool, +b: Bool, +c: Bool, +d: Bool) ->
+  {C.Core.imp(a, c) == True{} : Bool} -> {C.Core.imp(b, d) == True{} : Bool} ->
+  {C.Core.imp(a || b, c || d) == True{} : Bool}:
+  match a c:
+    case False{} True{}:
+      h1 => h2 => P.imp_true(b)
+    case False{} False{}:
+      h1 => h2 => h2
+    case True{} True{}:
+      h1 => h2 => {==}
+    case True{} False{}:
+      h1 => h2 => P.ex_falso({C.Core.imp(True{}, d) == True{} : Bool}, P.absurd(h1))
+
+def P.not_anti(+a: Bool, +c: Bool) -> {C.Core.imp(c, a) == True{} : Bool} ->
+  {C.Core.imp(Bool.not(a), Bool.not(c)) == True{} : Bool}:
+  match a c:
+    case False{} False{}:
+      h => {==}
+    case False{} True{}:
+      h => P.ex_falso({C.Core.imp(True{}, False{}) == True{} : Bool}, P.absurd(h))
+    case True{} c:
+      h => {==}
+
+def P.imp_trans(+a: Bool, +b: Bool, +c: Bool) -> {C.Core.imp(a, b) == True{} : Bool} ->
+  {C.Core.imp(b, c) == True{} : Bool} -> {C.Core.imp(a, c) == True{} : Bool}:
+  match a b:
+    case False{} b:
+      h1 => h2 => {==}
+    case True{} True{}:
+      h1 => h2 => h2
+    case True{} False{}:
+      h1 => h2 => P.ex_falso({C.Core.imp(True{}, c) == True{} : Bool}, P.absurd(h1))
+
+# imp(a, imp(b, c)) shape: an implication under a condition.
+def P.imp_imp(+c: Bool, +a: Bool, +b: Bool, +d: Bool) -> {C.Core.imp(c, a) == True{} : Bool} ->
+  ({c == True{} : Bool} -> {C.Core.imp(b, d) == True{} : Bool}) ->
+  {C.Core.imp(C.Core.imp(a, b), C.Core.imp(c, d)) == True{} : Bool}:
+  match c a:
+    case False{} a:
+      h1 => h2 => P.imp_true(C.Core.imp(a, b))
+    case True{} True{}:
+      h1 => h2 => h2({==})
+    case True{} False{}:
+      h1 => h2 => P.ex_falso({C.Core.imp(True{}, d) == True{} : Bool}, P.absurd(h1))
+
+
+
+# Levels and areas
+# ----------------
+
+def P.lvl_ok(+l: C.Level, +n: C.Level) -> Bool:
+  C.Level.ok(l, n)
+
+# min(x, p) is at most x and at most p.
+def P.min_le_l(+x: C.Level, +p: C.Level, +l: C.Level) ->
+  {C.Core.imp(C.Level.ok(C.Level.min(x, p), l), C.Level.ok(x, l)) == True{} : Bool}:
+  match x p l:
+    case C.LNone{} p l:
+      P.imp_refl(C.Level.ok(C.LNone{}, l))
+    case C.LRead{} C.LNone{} l:
+      match l:
+        case C.LNone{}:
+          {==}
+        case C.LRead{}:
+          {==}
+        case C.LWrite{}:
+          {==}
+    case C.LRead{} C.LRead{} l:
+      P.imp_refl(C.Level.ok(C.LRead{}, l))
+    case C.LRead{} C.LWrite{} l:
+      P.imp_refl(C.Level.ok(C.LRead{}, l))
+    case C.LWrite{} p l:
+      match p l:
+        case C.LNone{} C.LNone{}:
+          {==}
+        case C.LNone{} C.LRead{}:
+          {==}
+        case C.LNone{} C.LWrite{}:
+          {==}
+        case C.LRead{} C.LNone{}:
+          {==}
+        case C.LRead{} C.LRead{}:
+          {==}
+        case C.LRead{} C.LWrite{}:
+          {==}
+        case C.LWrite{} l:
+          P.imp_refl(C.Level.ok(C.LWrite{}, l))
+
+def P.min_le_r(+x: C.Level, +p: C.Level, +l: C.Level) ->
+  {C.Core.imp(C.Level.ok(C.Level.min(x, p), l), C.Level.ok(p, l)) == True{} : Bool}:
+  match x p l:
+    case C.LNone{} p l:
+      match p l:
+        case C.LNone{} l:
+          P.imp_refl(C.Level.ok(C.LNone{}, l))
+        case C.LRead{} C.LNone{}:
+          {==}
+        case C.LRead{} C.LRead{}:
+          {==}
+        case C.LRead{} C.LWrite{}:
+          {==}
+        case C.LWrite{} C.LNone{}:
+          {==}
+        case C.LWrite{} C.LRead{}:
+          {==}
+        case C.LWrite{} C.LWrite{}:
+          {==}
+    case C.LRead{} C.LNone{} l:
+      P.imp_refl(C.Level.ok(C.LNone{}, l))
+    case C.LRead{} C.LRead{} l:
+      P.imp_refl(C.Level.ok(C.LRead{}, l))
+    case C.LRead{} C.LWrite{} l:
+      match l:
+        case C.LNone{}:
+          {==}
+        case C.LRead{}:
+          {==}
+        case C.LWrite{}:
+          {==}
+    case C.LWrite{} p l:
+      P.imp_refl(C.Level.ok(p, l))
+
+def P.inter_le_l(+x: C.Areas, +p: C.Areas, +a: C.Area, +l: C.Level) ->
+  {C.Core.imp(C.Level.ok(C.Areas.get(C.Areas.inter(x, p), a), l), C.Level.ok(C.Areas.get(x, a), l)) == True{} : Bool}:
+  match x p a:
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AOffice{}:
+      P.min_le_l(x1, p1, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ARooms{}:
+      P.min_le_l(x2, p2, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAgents{}:
+      P.min_le_l(x3, p3, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAgentManagement{}:
+      P.min_le_l(x4, p4, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ALogs{}:
+      P.min_le_l(x5, p5, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AFiles{}:
+      P.min_le_l(x6, p6, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ATasks{}:
+      P.min_le_l(x7, p7, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAsks{}:
+      P.min_le_l(x8, p8, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AMembersChat{}:
+      P.min_le_l(x9, p9, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ADirectMessages{}:
+      P.min_le_l(x10, p10, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AMemory{}:
+      P.min_le_l(x11, p11, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ASkills{}:
+      P.min_le_l(x12, p12, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ASchedules{}:
+      P.min_le_l(x13, p13, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AApps{}:
+      P.min_le_l(x14, p14, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AWebhooks{}:
+      P.min_le_l(x15, p15, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.APager{}:
+      P.min_le_l(x16, p16, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AEnvironment{}:
+      P.min_le_l(x17, p17, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AVoice{}:
+      P.min_le_l(x18, p18, l)
+
+def P.write_ok(+x: C.Areas, +a: C.Area, +l: C.Level) ->
+  {C.Core.imp(C.Level.ok(C.Areas.get(x, a), l), C.Level.ok(C.Areas.get(C.Areas.all(C.LWrite{}), a), l)) == True{} : Bool}:
+  match a l:
+    case C.AOffice{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AOffice{}), C.LNone{}))
+    case C.AOffice{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AOffice{}), C.LRead{}))
+    case C.AOffice{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AOffice{}), C.LWrite{}))
+    case C.ARooms{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ARooms{}), C.LNone{}))
+    case C.ARooms{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ARooms{}), C.LRead{}))
+    case C.ARooms{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ARooms{}), C.LWrite{}))
+    case C.AAgents{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAgents{}), C.LNone{}))
+    case C.AAgents{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAgents{}), C.LRead{}))
+    case C.AAgents{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAgents{}), C.LWrite{}))
+    case C.AAgentManagement{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAgentManagement{}), C.LNone{}))
+    case C.AAgentManagement{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAgentManagement{}), C.LRead{}))
+    case C.AAgentManagement{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAgentManagement{}), C.LWrite{}))
+    case C.ALogs{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ALogs{}), C.LNone{}))
+    case C.ALogs{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ALogs{}), C.LRead{}))
+    case C.ALogs{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ALogs{}), C.LWrite{}))
+    case C.AFiles{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AFiles{}), C.LNone{}))
+    case C.AFiles{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AFiles{}), C.LRead{}))
+    case C.AFiles{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AFiles{}), C.LWrite{}))
+    case C.ATasks{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ATasks{}), C.LNone{}))
+    case C.ATasks{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ATasks{}), C.LRead{}))
+    case C.ATasks{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ATasks{}), C.LWrite{}))
+    case C.AAsks{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAsks{}), C.LNone{}))
+    case C.AAsks{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAsks{}), C.LRead{}))
+    case C.AAsks{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AAsks{}), C.LWrite{}))
+    case C.AMembersChat{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AMembersChat{}), C.LNone{}))
+    case C.AMembersChat{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AMembersChat{}), C.LRead{}))
+    case C.AMembersChat{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AMembersChat{}), C.LWrite{}))
+    case C.ADirectMessages{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ADirectMessages{}), C.LNone{}))
+    case C.ADirectMessages{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ADirectMessages{}), C.LRead{}))
+    case C.ADirectMessages{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ADirectMessages{}), C.LWrite{}))
+    case C.AMemory{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AMemory{}), C.LNone{}))
+    case C.AMemory{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AMemory{}), C.LRead{}))
+    case C.AMemory{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AMemory{}), C.LWrite{}))
+    case C.ASkills{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ASkills{}), C.LNone{}))
+    case C.ASkills{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ASkills{}), C.LRead{}))
+    case C.ASkills{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ASkills{}), C.LWrite{}))
+    case C.ASchedules{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ASchedules{}), C.LNone{}))
+    case C.ASchedules{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ASchedules{}), C.LRead{}))
+    case C.ASchedules{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.ASchedules{}), C.LWrite{}))
+    case C.AApps{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AApps{}), C.LNone{}))
+    case C.AApps{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AApps{}), C.LRead{}))
+    case C.AApps{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AApps{}), C.LWrite{}))
+    case C.AWebhooks{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AWebhooks{}), C.LNone{}))
+    case C.AWebhooks{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AWebhooks{}), C.LRead{}))
+    case C.AWebhooks{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AWebhooks{}), C.LWrite{}))
+    case C.APager{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.APager{}), C.LNone{}))
+    case C.APager{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.APager{}), C.LRead{}))
+    case C.APager{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.APager{}), C.LWrite{}))
+    case C.AEnvironment{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AEnvironment{}), C.LNone{}))
+    case C.AEnvironment{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AEnvironment{}), C.LRead{}))
+    case C.AEnvironment{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AEnvironment{}), C.LWrite{}))
+    case C.AVoice{} C.LNone{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AVoice{}), C.LNone{}))
+    case C.AVoice{} C.LRead{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AVoice{}), C.LRead{}))
+    case C.AVoice{} C.LWrite{}:
+      P.imp_true(C.Level.ok(C.Areas.get(x, C.AVoice{}), C.LWrite{}))
+
+def P.inter_all(+p: C.Areas, +a: C.Area, +l: C.Level) ->
+  {C.Core.imp(C.Level.ok(C.Areas.get(p, a), l), C.Level.ok(C.Areas.get(C.Areas.inter(C.Areas.all(C.LWrite{}), p), a), l)) == True{} : Bool}:
+  match p a:
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AOffice{}:
+      P.imp_refl(C.Level.ok(p1, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ARooms{}:
+      P.imp_refl(C.Level.ok(p2, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAgents{}:
+      P.imp_refl(C.Level.ok(p3, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAgentManagement{}:
+      P.imp_refl(C.Level.ok(p4, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ALogs{}:
+      P.imp_refl(C.Level.ok(p5, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AFiles{}:
+      P.imp_refl(C.Level.ok(p6, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ATasks{}:
+      P.imp_refl(C.Level.ok(p7, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAsks{}:
+      P.imp_refl(C.Level.ok(p8, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AMembersChat{}:
+      P.imp_refl(C.Level.ok(p9, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ADirectMessages{}:
+      P.imp_refl(C.Level.ok(p10, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AMemory{}:
+      P.imp_refl(C.Level.ok(p11, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ASkills{}:
+      P.imp_refl(C.Level.ok(p12, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ASchedules{}:
+      P.imp_refl(C.Level.ok(p13, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AApps{}:
+      P.imp_refl(C.Level.ok(p14, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AWebhooks{}:
+      P.imp_refl(C.Level.ok(p15, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.APager{}:
+      P.imp_refl(C.Level.ok(p16, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AEnvironment{}:
+      P.imp_refl(C.Level.ok(p17, l))
+    case C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AVoice{}:
+      P.imp_refl(C.Level.ok(p18, l))
+
+def P.inter_le_r(+x: C.Areas, +p: C.Areas, +a: C.Area, +l: C.Level) ->
+  {C.Core.imp(C.Level.ok(C.Areas.get(C.Areas.inter(x, p), a), l), C.Level.ok(C.Areas.get(p, a), l)) == True{} : Bool}:
+  match x p a:
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AOffice{}:
+      P.min_le_r(x1, p1, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ARooms{}:
+      P.min_le_r(x2, p2, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAgents{}:
+      P.min_le_r(x3, p3, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAgentManagement{}:
+      P.min_le_r(x4, p4, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ALogs{}:
+      P.min_le_r(x5, p5, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AFiles{}:
+      P.min_le_r(x6, p6, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ATasks{}:
+      P.min_le_r(x7, p7, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AAsks{}:
+      P.min_le_r(x8, p8, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AMembersChat{}:
+      P.min_le_r(x9, p9, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ADirectMessages{}:
+      P.min_le_r(x10, p10, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AMemory{}:
+      P.min_le_r(x11, p11, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ASkills{}:
+      P.min_le_r(x12, p12, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.ASchedules{}:
+      P.min_le_r(x13, p13, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AApps{}:
+      P.min_le_r(x14, p14, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AWebhooks{}:
+      P.min_le_r(x15, p15, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.APager{}:
+      P.min_le_r(x16, p16, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AEnvironment{}:
+      P.min_le_r(x17, p17, l)
+    case C.Areas{x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18} C.Areas{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18} C.AVoice{}:
+      P.min_le_r(x18, p18, l)
+
+# A member's pack only cuts: an area of cut(x, m) is at most that of x, and
+# at most that of the pack.
+def P.area_cut(+x: C.Areas, +m: C.Member, +a: C.Area, +l: C.Level) ->
+  {C.Core.imp(C.Level.ok(C.Areas.get(C.Core.cut(x, m), a), l), C.Level.ok(C.Areas.get(x, a), l)) == True{} : Bool}:
+  match m:
+    case C.Member{id, role, pack, rooms, os}:
+      match role:
+        case C.ROwner{}:
+          P.imp_refl(C.Level.ok(C.Areas.get(x, a), l))
+        case C.RMember{}:
+          match pack:
+            case C.NoPack{}:
+              P.imp_refl(C.Level.ok(C.Areas.get(x, a), l))
+            case C.Pack{pa, c}:
+              P.inter_le_l(x, pa, a, l)
+
+# The area check of any identity implies its member's session's.
+def P.area_root(+x: C.Areas, +m: C.Member, +a: C.Area, +l: C.Level) ->
+  {C.Core.imp(C.Level.ok(C.Areas.get(C.Core.cut(x, m), a), l), C.Level.ok(C.Areas.get(C.Core.cut(C.Areas.all(C.LWrite{}), m), a), l)) == True{} : Bool}:
+  match m:
+    case C.Member{id, role, pack, rooms, os}:
+      match role:
+        case C.ROwner{}:
+          P.write_ok(x, a, l)
+        case C.RMember{}:
+          match pack:
+            case C.NoPack{}:
+              P.write_ok(x, a, l)
+            case C.Pack{pa, c}:
+              P.imp_trans(C.Level.ok(C.Areas.get(C.Areas.inter(x, pa), a), l),
+                C.Level.ok(C.Areas.get(pa, a), l),
+                C.Level.ok(C.Areas.get(C.Areas.inter(C.Areas.all(C.LWrite{}), pa), a), l),
+                P.inter_le_r(x, pa, a, l), P.inter_all(pa, a, l))
+
+
