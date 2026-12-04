@@ -5,8 +5,8 @@
 ## Run it
 
 ```
-formal/companion/check.sh               # the finding, ablation and witness models, about 20 minutes
-formal/companion/check.sh --all         # also the five MCFixed models (about 2.5 hours with 4-6 workers; up to 20 GB of TLC state each)
+formal/companion/check.sh               # the finding, ablation and witness models, a few minutes
+formal/companion/check.sh --all         # also the five MCFixed models (about 1 hour with 6 workers; up to 20 GB of TLC state each)
 formal/companion/check.sh MCF2          # one model (a .cfg name)
 ```
 
@@ -17,7 +17,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 Each process runs its JavaScript between two awaits as one step: its own parts (the start, a call, the prompt, the menu, the socket, the update, the shutdown) take turns only at awaits. Other processes and the office move between any two file steps, and a crash can come at any line. A sync code path with a file step in it is split at that step, and only a crash or another process moves in between.
 
 - **Files**: `companion.pid`, `companion.updating`, `office.json` (the credential), `grants.json` (the "Always allow" apps), the installed binary (old or new), the Run entry or LaunchAgent plist.
-- **A companion** (`main.ts`): `takeLock` (`lock.ts`) as its file steps, the pairing dialog, the install, `ensureDriver` and the driver start, the grant store (`grants.ts`: "Allow until restart" in memory, "Always allow" in memory and in `grants.json`), the connection (`office.ts`: hello, ready or paired, refused, unpair and its 5 s timer, the drain), one call at a time (`core.ts`: decide, the prompt shared per app, the 30 s wait, the act), the menu picks, the shutdown as its awaits (the unpair wait, the driver stop, the tray close, `killAll`, `uninstall` as its file steps, the lock, the message box), and the update (`update.ts`) as its awaits.
+- **A companion** (`main.ts`, `shutdown.ts`): `takeLock` (`lock.ts`) as its file steps, the pairing dialog, the install, `ensureDriver` and the driver start, the grant store (`grants.ts`: "Allow until restart" in memory, "Always allow" in memory and in `grants.json`), the connection (`office.ts`: hello, ready or paired, refused, unpair and its 5 s timer, the drain), one call at a time (`core.ts`: decide, the prompt shared per app, the 30 s wait, the act), the menu picks (also those the closing icon still delivers), the shutdown as its awaits (the unpair wait, the driver stop, the tray close, `killAll`, `uninstall` as its file steps, the lock, the message box) and a second shutdown that joins it, and the update (`update.ts`) as its awaits.
 - **Starts**: a sign-in (the Run entry's watchdog, or launchd's RunAtLoad), a double-click (Windows: a new watchdog; Mac: the program outside launchd), the watchdog's restart after a non-zero exit (`supervise.ts`), launchd's KeepAlive, the update's `Start-Process` (a new watchdog) or the Mac restart script.
 - **The member**: Stop agent use and Unpair in the menu of a visible icon, the prompt's answers, the pairing key, `--unpair`, a new pairing key, Unpair in Integrations.
 - **The office** (`computer-service.ts`, `computer-store.ts`, `device-pairing.ts`): one pairing code (single use, a new one voids the old, it can expire), the credentials, the re-pair that replaces entries with no live socket, the newest socket of a credential wins, the unpair frame (revoke, `unpaired`, close), the refused frame, and an agent that sends one call at a time to an open socket of a valid credential.
@@ -26,7 +26,7 @@ Each process runs its JavaScript between two awaits as one step: its own parts (
 
 No single model with every fix on and every step finishes (one passed 110 million states, still growing), so the fixed check is five bounded models that each finish; a combination none of them holds (an update together with `--unpair`, or with a revoke) is not checked.
 
-Each finding has a toggle: `FALSE` is the code as it is, `TRUE` a fix. A finding model turns one toggle off and the others on, so each red has one cause.
+Each open finding has a toggle: `FALSE` is the code as it is, `TRUE` a fix. A finding model turns one toggle off and the others on, so each red has one cause. A fixed finding has no toggle: its fix is the model of the code.
 
 | Model              | What it is                                                                                                        | Expected                     |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -35,14 +35,9 @@ Each finding has a toggle: `FALSE` is the code as it is, `TRUE` a fix. A finding
 | `MCFixedUpdWin`    | Windows, every fix on: one sign-in, the update hand-over, two calls, a crash; no second start, new key or revoke. | Every property holds.        |
 | `MCFixedUpdMac`    | As `MCFixedUpdWin`, on the Mac.                                                                                   | Every property holds.        |
 | `MCFixedCli`       | Windows, every fix on, with `--unpair`; no update.                                                                | Every property holds.        |
-| `MCF1`, `MCF1Mac`  | F1 as the code is (Windows, Mac).                                                                                 | Breaks `StopWins`.           |
 | `MCF2`             | F2 as the code is.                                                                                                | Breaks `OneCompanion`.       |
 | `MCF3`             | F3 as the code is.                                                                                                | Breaks `AlwaysEndsAtUnpair`. |
-| `MCF4`             | F4 as the code is.                                                                                                | Breaks `StopWins`.           |
 | `MCF5`             | F5 as the code is.                                                                                                | Breaks `AlwaysEndsAtUnpair`. |
-| `MCF6`             | F6 as the code is.                                                                                                | Breaks `StopWins`.           |
-| `MCF7`             | F7 as the code is.                                                                                                | Breaks `StopWins`.           |
-| `MCF8`             | F8 as the code is.                                                                                                | Breaks `StopWins`.           |
 | `MCCrashAfterStop` | Every fix on, without A5.                                                                                         | Breaks `StopWinsStrict`.     |
 | `MCNoFifo`         | Every fix on, without A4.                                                                                         | Breaks `AlwaysEndsAtUnpair`. |
 | `MCClickAnyTime`   | Every fix on, without A3.                                                                                         | Breaks `StopWins`.           |
@@ -70,51 +65,50 @@ Where each property counts from: `StopWins` and `GrantedOnly` count from the req
 
 ## Findings
 
-Every finding below is a red TLC trace in its model, and each window was read against the real handler order (file:line at the time of writing).
+Every open finding below is a red TLC trace in its model, and each window was read against the real handler order (file:line at the time of writing).
 
-- **F1, a Stop or Unpair during an update's hand-over is lost.** The update checks `stopped()` (`update.ts:323`), writes `companion.updating`, starts the new version and calls `exit()`, which starts `shutdown({keepLock})` (`main.ts:568`). A pick that the companion reads after that gets the same shutdown promise (`stopping ??=`, `main.ts:367`) and is dropped, and the new version starts. On Windows the start is `Bun.spawnSync` of PowerShell `Start-Process` (`main.ts:564`), which blocks the event loop for the whole PowerShell start: a pick made then is read after `exit()`. On both platforms the icon stays until the shutdown's `tray.close()`, a few milliseconds later on Windows, after the Mac driver stop on the Mac. Fix modeled: close the icon before the `stopped()` check and read every pick the helper printed.
 - **F2, two companions at once.** `takeLock` reads `companion.pid` (`lock.ts:79`) and writes its own pid (`lock.ts:82`) as two steps, with no exclusive create. Two starts that both read before either writes both run: a sign-in's start and a double-click at the same moment, or (Windows) the old watchdog's restart after a crash in the hand-over and the new watchdog, which both wait on the same hand-over pid. The two then take the office socket from each other, and Stop on one icon leaves the other one acting. The window is the time between the read and the write in each process, so it is rare. Fix modeled: an atomic lock.
-- **F3, an "Always allow" answer comes back after Unpair.** `uninstall()` clears `grants.json` through a new `GrantStore` (`main.ts:170`), so the running companion's store keeps its "Always allow" apps in memory, and `allowAlways` writes all of them (`grants.ts:249`). A prompt answered as the icon closes (the prompt's exit and the tray helper's exit read in the same turn, so `killAll` finds the prompt already ended) writes them all back after the clear. The refused path clears the companion's own store (`main.ts:524`), but an answer read after it, followed by a crash before `uninstall`, does the same. Narrow. Fix modeled: a companion that stops or was refused writes no grant, and `uninstall` clears its own store.
-- **F4, Unpair still takes calls while it waits.** Unpair sends the unpair frame and waits up to 5 s for the answer (`office.ts:336`). `onCall` refuses new calls only while an update drains (`office.ts:167`), so a call the office sent before it read the unpair frame runs, and acts on the app. Stop closes the socket first and has no such window. Fix modeled: no call while an unpair waits.
-- **F5, a crash in Unpair hands the old grants to the next pairing.** `uninstall()` removes `office.json` (`main.ts:169`) and then clears `grants.json`; the refused path does the same (`main.ts:523`). A crash between the two leaves an unpaired companion with the old grants; the restart asks for a pairing key, and the new pairing reads them. Fix modeled: clear the grants first.
-- **F6, `--unpair` leaves a running companion running.** `--unpair` (`main.ts:294`) takes no lock, tells no office and stops no companion (on the Mac it stops the driver daemon, which the running companion's supervisor can start again), then says the computer is unpaired. The running companion keeps its credential, its connection and its grants in memory, and acts on the next call. Fix modeled: `--unpair` takes the lock and refuses while a companion runs.
-- **F7, Unpair after Stop is lost.** A Stop starts the shutdown; an Unpair picked before the icon goes gets the same promise, so the computer stays paired with its grants. Fix modeled: an Unpair joins a shutdown under way (the uninstall comes after the icon closes).
-- **F8, an Unpair during the first driver download leaves a connection running behind its message box.** `live.driver` is set only after `ensureDriver` returns (`main.ts:437`, `main.ts:439`); the first run downloads the driver there. A shutdown in that time stops no driver and closes no connection (there is none yet), and goes on to close the icon. The start then goes on: it starts the driver, reads `grants.json` and connects, and agents can act until the process exits. After an Unpair with no office to tell, or any other shutdown with a message (the icon that cannot start), that is when the member closes the message box (`main.ts:382`). After a Stop, the shutdown exits right after `tray.close()`, so the start can connect only in that short window. The model's trace connects during `tray.close()` (A9: an over-approximation of the window). Fix modeled: the start ends when a shutdown began. Checked and dropped: a shutdown after `live.driver` is set stops the start in flight (`driver-daemon.ts` sets `stopped` at once).
+- **F3, an "Always allow" answer comes back after Unpair.** `uninstall()` clears `grants.json` through a new `GrantStore` (`main.ts:175`), so the running companion's store keeps its "Always allow" apps in memory, and `allowAlways` writes all of them (`grants.ts:249`). A prompt answered as the icon closes (the prompt's exit and the tray helper's exit read in the same turn, so `killAll` finds the prompt already ended) writes them all back after the clear. The refused path clears the companion's own store (`main.ts:531`), but an answer read after it, followed by a crash before `uninstall`, does the same. Narrow. Fix modeled: a companion that stops or was refused writes no grant, and `uninstall` clears its own store.
+- **F5, a crash in Unpair hands the old grants to the next pairing.** `uninstall()` removes `office.json` (`main.ts:174`) and then clears `grants.json`; the refused path does the same (`main.ts:530`). A crash between the two leaves an unpaired companion with the old grants; the restart asks for a pairing key, and the new pairing reads them. Fix modeled: clear the grants first.
+
+### Fixed
+
+Task 7b0d01f9 fixed these in the code; their models are gone and each fix is now the model of the code.
+
+- **F1, a Stop or Unpair during an update's hand-over was lost.** The update now closes the icon after the driver stop and before its `stopped()` check, and `tray.close()` hands every Stop or Unpair the helper printed to the companion before it resolves (`UpdDriverStopped`, `UpdTrayClosed`).
+- **F4, Unpair still took calls while it waited for the office.** A call that arrives during the wait is answered `companion_unpairing` and not run (`HandleFrame`).
+- **F6, `--unpair` left a running companion running.** It takes the lock first and refuses while a companion runs (`Cli1`).
+- **F7, an Unpair after a Stop was lost.** A second shutdown joins the one under way: its unpair is read after the icon closes, so also a pick the closing icon delivers counts (`Shutdown`, `SdDrv`, `SdTray`). The refused path joins the same way.
+- **F8, a shutdown during the first driver download left a connection running.** The start checks after each await that no shutdown began (`Ensure`).
 
 ## State counts
 
-Distinct states and wall time on `ab101d79`'s `Companion.tla` (sha256 `c65c91af`). A red model and a witness stop at the first trace, so their counts are the states TLC read until then. The quick set ran with 4 workers on the office box; the fixed models finish, with every state read.
+Distinct states and wall time on `c371dfc8`'s `Companion.tla` (sha256 `5614238a`), one `check.sh --all` run with 6 workers on Nil's desktop (task 7b0d01f9). A red model and a witness stop at the first trace, so their counts are the states TLC read until then; the fixed models finish, with every state read.
 
 | Model                    | Distinct states | Time      | Note                   |
 | ------------------------ | --------------- | --------- | ---------------------- |
-| `MCFixedCore`            | 30,816,309      | 59min 21s | full run, 4 workers    |
-| `MCFixedCoreMac`         | 101,712,311     | 37min 57s | full run, 6 workers    |
-| `MCFixedUpdWin`          | 20,299,436      | 12min 23s | full run, 6 workers    |
-| `MCFixedUpdMac`          | 13,461,482      | 09min 06s | full run, 6 workers    |
-| `MCFixedCli`             | 28,181,559      | 11min 43s | full run, 6 workers    |
-| `MCF1`                   | 15,770          | 07s       | stops at the first red |
-| `MCF1Mac`                | 16,514          | 07s       | stops at the first red |
-| `MCF2`                   | 946             | 03s       | stops at the first red |
-| `MCF3`                   | 107,273         | 18s       | stops at the first red |
-| `MCF4`                   | 3,164           | 04s       | stops at the first red |
-| `MCF5`                   | 758             | 03s       | stops at the first red |
-| `MCF6`                   | 1,795           | 03s       | stops at the first red |
-| `MCF7`                   | 934             | 03s       | stops at the first red |
-| `MCF8`                   | 466             | 03s       | stops at the first red |
-| `MCCrashAfterStop`       | 3,455           | 05s       | stops at the first red |
-| `MCNoFifo`               | 5,332,598       | 12min 29s | stops at the first red |
-| `MCClickAnyTime`         | 41,712          | 12s       | stops at the first red |
-| `MCAnyStart`             | 141,936         | 15s       | stops at the first red |
-| `W_Updated (Win)`        | 221,944         | 33s       | stops when reached     |
-| `W_StopInUpdate (Win)`   | 218,856         | 33s       | stops when reached     |
-| `W_Replaced (Win)`       | 797,282         | 01min 48s | stops when reached     |
-| `W_PromptAct (Win)`      | 56,118          | 15s       | stops when reached     |
-| `W_WdRestart (Win)`      | 209             | 03s       | stops when reached     |
-| `W_Refused (Win)`        | 8,524           | 07s       | stops when reached     |
-| `W_CliUnpair (Win)`      | 65              | 02s       | stops when reached     |
-| `W_UnpairDone (Win)`     | 14,985          | 09s       | stops when reached     |
-| `W_Updated (Mac)`        | 139,526         | 25s       | stops when reached     |
-| `W_LaunchdRestart (Mac)` | 132             | 03s       | stops when reached     |
+| `MCFixedCore`            | 32,263,423      | 08min 40s | full run               |
+| `MCFixedCoreMac`         | 107,109,982     | 31min 29s | full run               |
+| `MCFixedUpdWin`          | 22,654,814      | 06min 38s | full run               |
+| `MCFixedUpdMac`          | 15,009,032      | 03min 57s | full run               |
+| `MCFixedCli`             | 28,762,009      | 07min 44s | full run               |
+| `MCF2`                   | 1,079           | 00s       | stops at the first red |
+| `MCF3`                   | 127,618         | 03s       | stops at the first red |
+| `MCF5`                   | 890             | 00s       | stops at the first red |
+| `MCCrashAfterStop`       | 4,050           | 01s       | stops at the first red |
+| `MCNoFifo`               | 5,546,251       | 01min 02s | stops at the first red |
+| `MCClickAnyTime`         | 51,849          | 01s       | stops at the first red |
+| `MCAnyStart`             | 152,117         | 03s       | stops at the first red |
+| `W_Updated (Win)`        | 271,732         | 04s       | stops when reached     |
+| `W_StopInUpdate (Win)`   | 255,199         | 04s       | stops when reached     |
+| `W_Replaced (Win)`       | 855,737         | 11s       | stops when reached     |
+| `W_PromptAct (Win)`      | 69,316          | 02s       | stops when reached     |
+| `W_WdRestart (Win)`      | 256             | 00s       | stops when reached     |
+| `W_Refused (Win)`        | 8,024           | 01s       | stops when reached     |
+| `W_CliUnpair (Win)`      | 100             | 00s       | stops when reached     |
+| `W_UnpairDone (Win)`     | 15,749          | 01s       | stops when reached     |
+| `W_Updated (Mac)`        | 154,575         | 03s       | stops when reached     |
+| `W_LaunchdRestart (Mac)` | 144             | 00s       | stops when reached     |
 
 ## Assumptions
 
@@ -127,6 +121,9 @@ Distinct states and wall time on `ab101d79`'s `Companion.tla` (sha256 `c65c91af`
 - **A7.** `launchctl kickstart` of a job that runs starts nothing and succeeds (unchecked). The watchdog restarts the binary `process.execPath` names after the update's rename, old or new (unchecked): the model picks either.
 - **A8.** The member clicks Stop or Unpair, or runs `--unpair`, when no other start is under way; only the clicked companion's own update races a click. A start the member made before the click (also its watchdog's restart after that start crashed before taking the lock) may still come up after a Stop: that is the member's own start, not a lost Stop. `MCAnyStart` drops A8 and shows that case.
 - **A9.** An await in the model may resume later than it does in Bun: a model step stands for any resumption, so traces may be longer than the real window. Each finding's window above is the real one.
+- **A10.** `tray.close()` handles every pick the helper printed. In the code it waits at most 500 ms for the helper's output after the helper exits (a process the helper started can keep the pipe open), so a pick held back longer is lost.
+- **A11.** The update has no failure after it leaves the office. In the code a failed driver stop is logged and the update goes on, and a hand-over file it cannot write starts nothing; either way the companion exits (`update.ts`).
+- **A12.** `DriverUp` is one await for `ready.start()` and the Mac permission check. The code checks for a shutdown after each of them (`main.ts` `goOn`). A fatal error that joins a shutdown adds nothing; the model has no fatal path after the start.
 
 ## What it leaves out
 

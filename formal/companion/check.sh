@@ -107,22 +107,15 @@ declare -A expects=(
   [MCFixedUpdWin]=""
   [MCFixedUpdMac]=""
   [MCFixedCli]=""
-  [MCF1]=StopWins
-  [MCF1Mac]=StopWins
   [MCF2]=OneCompanion
   [MCF3]=AlwaysEndsAtUnpair
-  [MCF4]=StopWins
   [MCF5]=AlwaysEndsAtUnpair
-  [MCF6]=StopWins
-  [MCF7]=StopWins
-  [MCF8]=StopWins
   [MCCrashAfterStop]=StopWinsStrict
   [MCNoFifo]=AlwaysEndsAtUnpair
   [MCClickAnyTime]=StopWins
   [MCAnyStart]=StopWins
 )
-quick=(MCF1 MCF1Mac MCF2 MCF3 MCF4 MCF5 MCF6 MCF7 MCF8 MCCrashAfterStop
-  MCNoFifo MCClickAnyTime MCAnyStart)
+quick=(MCF2 MCF3 MCF5 MCCrashAfterStop MCNoFifo MCClickAnyTime MCAnyStart)
 witnesses=(Win:W_Updated Win:W_StopInUpdate Win:W_Replaced Win:W_PromptAct
   Win:W_WdRestart Win:W_Refused Win:W_CliUnpair Win:W_UnpairDone
   Mac:W_Updated Mac:W_LaunchdRestart)

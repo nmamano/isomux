@@ -313,13 +313,18 @@ export interface Tray {
   update(status: TrayStatus): void;
   balloon(text: string): void;
   // Ends the helper's stdin and waits for it to exit (bounded), so the icon
-  // is gone.
+  // is gone. A Stop or Unpair the helper printed until then still reaches
+  // onCommand before this resolves. Every call gets the same promise.
   close(): Promise<void>;
 }
 
 // How long close() waits for the helper to remove its icon and exit before
 // it kills it.
 const CLOSE_WAIT_MS = 2000;
+// How long close() then waits for the end of the helper's output. A process
+// the helper started can keep the pipe open; a pick that arrives after this
+// is lost, and the companion stops anyway.
+const READ_WAIT_MS = 500;
 
 const COMMANDS: readonly TrayCommand[] = ["stop", "unpair", "open-log"];
 
@@ -337,6 +342,11 @@ export function createTray(options: TrayOptions): Tray {
     return { update() {}, balloon() {}, close: () => Promise.resolve() };
   const restartMs = options.restartMs ?? 1000;
   let current: UiProcess | undefined;
+  // The read of the current helper's output.
+  let currentRead: Promise<void> | undefined;
+  // The helper that close() ends: its last Stop or Unpair still counts.
+  let closing: UiProcess | undefined;
+  let closeDone: Promise<void> | undefined;
   let shown = false;
   let everShown = false;
   let failures = 0;
@@ -393,12 +403,22 @@ export function createTray(options: TrayOptions): Tray {
         balloons.shift();
       return;
     }
+    pick(line);
+  };
+
+  const pick = (line: string) => {
     if (!COMMANDS.includes(line as TrayCommand)) return;
     try {
       options.onCommand(line as TrayCommand);
     } catch {
       // One pick that fails does not end the menu.
     }
+  };
+
+  // A line of the helper that close() ends: only a Stop or Unpair, picked
+  // before its icon went. No log window opens, and "ready" shows nothing.
+  const lateLine = (line: string) => {
+    if (line === "stop" || line === "unpair") pick(line);
   };
 
   const read = async (child: UiProcess) => {
@@ -412,6 +432,7 @@ export function createTray(options: TrayOptions): Tray {
           const line = buffer.slice(0, end).trim();
           buffer = buffer.slice(end + 1);
           if (current === child) onLine(line);
+          else if (closing === child) lateLine(line);
         }
       }
     } catch {
@@ -433,6 +454,7 @@ export function createTray(options: TrayOptions): Tray {
     current = child;
     shown = false;
     const reading = read(child);
+    currentRead = reading;
     void child.exited.then(async () => {
       await reading;
       if (current !== child) return;
@@ -456,25 +478,31 @@ export function createTray(options: TrayOptions): Tray {
     balloon(text) {
       if (!send({ balloon: text })) balloons.push(text);
     },
-    async close() {
-      closed = true;
-      clearTimeout(restartTimer);
-      const child = current;
-      current = undefined;
-      if (!child) return;
-      try {
-        pipeDone(child.stdin.end());
-      } catch {
-        // already gone
-      }
-      const exited = await Promise.race([
-        child.exited.then(() => true),
-        Bun.sleep(CLOSE_WAIT_MS).then(() => false),
-      ]);
-      if (!exited) {
-        child.kill("SIGKILL");
-        await child.exited;
-      }
+    close() {
+      closeDone ??= (async () => {
+        closed = true;
+        clearTimeout(restartTimer);
+        const child = current;
+        const reading = currentRead;
+        current = undefined;
+        if (!child) return;
+        closing = child;
+        try {
+          pipeDone(child.stdin.end());
+        } catch {
+          // already gone
+        }
+        const exited = await Promise.race([
+          child.exited.then(() => true),
+          Bun.sleep(CLOSE_WAIT_MS).then(() => false),
+        ]);
+        if (!exited) {
+          child.kill("SIGKILL");
+          await child.exited;
+        }
+        await Promise.race([reading, Bun.sleep(READ_WAIT_MS)]);
+      })();
+      return closeDone;
     },
   };
 }

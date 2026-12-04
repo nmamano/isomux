@@ -164,6 +164,21 @@ export function connect(
       });
       return;
     }
+    // A guard: a call read after the connection stopped must not run. Bun
+    // delivers no frame after stop() closes the socket today.
+    if (stopped) return;
+    // The member picked Unpair: a call the office sent before it read the
+    // unpair frame must not act on the computer.
+    if (unpairing) {
+      answer(ws, {
+        kind: "result",
+        id,
+        ok: false,
+        code: "companion_unpairing",
+        error: "The member is unpairing this computer.",
+      });
+      return;
+    }
     if (draining) {
       answer(ws, {
         kind: "result",

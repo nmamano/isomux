@@ -81,7 +81,11 @@ function rig(
     launchAgentPlist?: string | null;
     // The member stops the companion (Stop agent use, Unpair, a signal)
     // during this step of the update.
-    stopAt?: "drain" | "stopDriver";
+    stopAt?: "drain" | "stopDriver" | "closeTray";
+    // The driver stop fails (the Mac's 10 s cua-driver stop timeout).
+    stopDriverThrows?: boolean;
+    // The hand-over file cannot be written.
+    handoverBlocked?: boolean;
   } = {},
 ) {
   const dir = join(root, String(++n));
@@ -89,6 +93,8 @@ function rig(
   const lockDir = join(dir, "state");
   mkdirSync(app, { recursive: true });
   mkdirSync(lockDir, { recursive: true });
+  // A folder where the hand-over file goes: writing it fails.
+  if (over.handoverBlocked) mkdirSync(join(lockDir, HANDOVER_FILE));
   const platform = over.platform ?? "win32";
   const installed = join(
     app,
@@ -138,6 +144,14 @@ function rig(
     stopDriver: async () => {
       events.push("stopDriver");
       if (over.stopAt === "stopDriver") stopped = true;
+      if (over.stopDriverThrows)
+        throw new Error("fixture: cua-driver stop did not finish");
+    },
+    closeTray: async () => {
+      events.push("closeTray");
+      // A pick the closing helper printed is handled inside close().
+      await Bun.sleep(5);
+      if (over.stopAt === "closeTray") stopped = true;
     },
     ...(launchAgentPlist ? { launchAgentPlist } : {}),
     stopped: () => stopped,
@@ -452,6 +466,7 @@ test.each(["win32", "darwin"] as const)(
       "drain",
       "closeOffice",
       "stopDriver",
+      "closeTray",
       "spawn",
       "exit",
     ]);
@@ -568,7 +583,13 @@ test("a swap that fails takes calls again and starts nothing", async () => {
   expect(await r.check()).toBe("failed");
   expect(r.events).toContain("drain");
   expect(r.events.at(-1)).toBe("undrain");
-  for (const step of ["closeOffice", "stopDriver", "spawn", "exit"])
+  for (const step of [
+    "closeOffice",
+    "stopDriver",
+    "closeTray",
+    "spawn",
+    "exit",
+  ])
     expect(r.events).not.toContain(step);
   chmodSync(app, 0o755);
   expect(readFileSync(r.installed, "utf8")).toBe("OLD");
@@ -610,6 +631,7 @@ test("a new binary that does not start still ends this one: the office and drive
     "drain",
     "closeOffice",
     "stopDriver",
+    "closeTray",
     "spawn",
     "exit",
   ]);
@@ -621,6 +643,9 @@ test.each([
   ["win32", "stopDriver"],
   ["darwin", "drain"],
   ["darwin", "stopDriver"],
+  // F1 (formal/companion): a pick the closing icon printed.
+  ["win32", "closeTray"],
+  ["darwin", "closeTray"],
 ] as const)(
   "%s: a Stop, Unpair or quit during the update's %s starts no new version; this one exits",
   async (platform, stopAt) => {
@@ -631,5 +656,40 @@ test.each([
     expect(r.spawned).toEqual([]);
     expect(r.events.at(-1)).toBe("exit");
     expect(r.events).not.toContain("spawn");
+    // The icon closed before the decision, so no later pick is lost.
+    expect(r.events).toContain("closeTray");
   },
 );
+
+test("a driver stop that fails still hands over: the icon closes, the new version starts, this one exits", async () => {
+  const r = rig({
+    platform: "darwin",
+    respond: async () => newBuild(),
+    stopDriverThrows: true,
+  });
+  await r.check();
+  expect(r.events).toEqual([
+    "runBuild",
+    "drain",
+    "closeOffice",
+    "stopDriver",
+    "closeTray",
+    "spawn",
+    "exit",
+  ]);
+  expect(r.seen.handover).toBe(String(process.pid));
+});
+
+test("a hand-over that cannot be written starts nothing, but this one still exits: no companion runs on without its icon", async () => {
+  const r = rig({ respond: async () => newBuild(), handoverBlocked: true });
+  await r.check();
+  expect(r.events).toEqual([
+    "runBuild",
+    "drain",
+    "closeOffice",
+    "stopDriver",
+    "closeTray",
+    "exit",
+  ]);
+  expect(readFileSync(r.installed, "utf8")).toBe("NEW");
+});

@@ -54,20 +54,11 @@ CONSTANTS
     UpdateOn,      \* the office serves a newer build
     CliOn,         \* the member may run `--unpair`
     \* The finding toggles: FALSE is the code as it is, TRUE the fix.
-    FixF1,         \* update: the old icon closes, and every click it took
-                   \* is handled, before the update decides to start the
-                   \* new version
     FixF2,         \* takeLock reads and writes the lock in one atomic step
     FixF3,         \* a companion that stops or was refused writes no
                    \* grant, and uninstall clears its own grant store
-    FixF4,         \* the connection takes no call while an unpair waits
     FixF5,         \* unpair clears grants.json before it removes the
                    \* credential
-    FixF6,         \* `--unpair` takes the lock: it refuses while a
-                   \* companion runs
-    FixF7,         \* an Unpair picked while a Stop is under way joins it
-    FixF8,         \* the start goes on after ensureDriver only when no
-                   \* shutdown began
     \* Assumptions with an ablation each.
     ClickAtAwait,  \* A3: a tray click is handled only at an await
     FifoSocket     \* A4: the socket keeps the order of frames
@@ -97,10 +88,11 @@ Blank == [
     viaL |-> FALSE, other |-> None,
     \* the start (main.ts main) and takeLock (lock.ts)
     main |-> "none", holder |-> None, held |-> FALSE,
-    \* the shutdown (main.ts shutdown)
+    \* the shutdown (shutdown.ts)
     sd |-> "none", sdUnpair |-> FALSE, sdKeep |-> FALSE, stopping |-> FALSE,
     busy |-> "none",
-    \* the tray: none, up, closing; clicks taken by the helper, not handled
+    \* the tray: none, up, draining (closing); clicks taken by the helper,
+    \* not handled
     tray |-> "none", clicks |-> {},
     \* the office connection (office.ts connect)
     conn |-> "none", letIn |-> FALSE, draining |-> FALSE, refused |-> FALSE,
@@ -226,10 +218,16 @@ SockGone(p) == osock' = [osock EXCEPT ![p] = "closed"]
 \* Connection stop (office.ts stop): stopped for good, the socket closes.
 Stopped(r) == [r EXCEPT !.conn = "closed", !.inbox = <<>>]
 
-\* main.ts shutdown(after): the sync part up to its first await. A second
-\* call returns the first promise: its options are dropped.
+\* shutdown.ts shutdown(after): the sync part up to its first await. A
+\* second call joins the first: an unpair joins (it is read after the icon
+\* closes), with a message when the shutdown under way is not an unpair (a
+\* Stop closed the socket, or the refused path's reason); every other
+\* option is dropped.
 Shutdown(r, unpair, tell, keep) ==
-    IF r.stopping THEN r
+    IF r.stopping
+    THEN IF unpair /\ ~r.sdUnpair
+         THEN [r EXCEPT !.sdUnpair = TRUE, !.msg = TRUE]
+         ELSE r
     \* connection.unpair() sends the frame only when the office let the
     \* socket in; else it resolves false at once, and the await on a
     \* settled promise resumes before any socket frame: the close follows
@@ -398,8 +396,8 @@ Revoke(c) ==
                    crashAfterReq, unpairPending, badStart, badStrict, badUnpair, badAdmit,
                    badGrant, badPair, wit>>
 
-\* The member runs `isomux-companion --unpair` (main.ts): it takes no lock
-\* and tells no office (FixF6: it takes the lock first).
+\* The member runs `isomux-companion --unpair` (shutdown.ts unpairCommand):
+\* it takes the lock first and tells no office.
 CliStart ==
     /\ CliOn
     \* A8, as for a click.
@@ -692,11 +690,10 @@ Install(p) ==
 
 \* `await ensureDriver()` done (the first run downloads the driver), then
 \* `live.driver = ready`. A shutdown that ran meanwhile stopped no driver,
-\* so this start goes on (FixF8: it ends when a shutdown began).
+\* so the start ends (main.ts goOn).
 Ensure(p) ==
     /\ Free(p) /\ P[p].main = "ens"
-    /\ P' = [P EXCEPT ![p].main = IF FixF8 /\ P[p].stopping THEN "end"
-                                  ELSE "drv",
+    /\ P' = [P EXCEPT ![p].main = IF P[p].stopping THEN "end" ELSE "drv",
                       ![p].drvSet = TRUE]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
@@ -756,9 +753,10 @@ Redial(p) ==
 MainDone(p) ==
     /\ Free(p) /\ P[p].main = "run" /\ P[p].conn = "closed"
     /\ LET r0 == [P[p] EXCEPT !.main = "end"]
-           r1 == IF P[p].refused
-                 THEN [Shutdown(r0, TRUE, FALSE, FALSE) EXCEPT !.msg = TRUE]
-                 ELSE r0
+           \* A join to a shutdown under way follows Shutdown's rule.
+           r1 == IF ~P[p].refused THEN r0
+                 ELSE IF r0.stopping THEN Shutdown(r0, TRUE, FALSE, FALSE)
+                 ELSE [Shutdown(r0, TRUE, FALSE, FALSE) EXCEPT !.msg = TRUE]
        IN P' = [P EXCEPT ![p] = r1]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
@@ -769,16 +767,15 @@ MainDone(p) ==
 
 -----------------------------------------------------------------------------
 (* The tray: a pick reaches main.ts onCommand at an await. While the tray *)
-(* closes (tray.ts close sets current to undefined) picks are dropped.     *)
+(* closes ("draining"), a Stop or Unpair its helper printed still reaches *)
+(* it (tray.ts close), and no new pick can be made.                       *)
 
-\* FixF7: an Unpair that lands on a Stop under way joins it.
+\* An Unpair that lands on a shutdown under way joins it (Shutdown).
 HandleClick(p, c) ==
     /\ IF ClickAtAwait THEN Free(p) ELSE Alive(p)
     /\ c \in P[p].clicks /\ P[p].tray \in {"up", "draining"}
     /\ LET r0 == [P[p] EXCEPT !.clicks = @ \ {c}]
            r1 == IF c = "stop" THEN Shutdown(r0, FALSE, FALSE, FALSE)
-                 ELSE IF FixF7 /\ r0.stopping
-                 THEN [r0 EXCEPT !.sdUnpair = TRUE]
                  ELSE Shutdown(r0, TRUE, TRUE, FALSE)
            r2 == IF c = "unpair" THEN [r1 EXCEPT !.reqAlways = @ \cup memberAlways]
                  ELSE r1
@@ -862,8 +859,8 @@ HandleFrame(p) ==
               /\ UNCHANGED <<configFile, grantsFile, memberAlways,
                              unpairPending, badAdmit, wit>>
          [] f.k = "call" ->
-              \* onCall: an update drains; FixF4: an unpair waits.
-              /\ IF P[p].draining \/ (FixF4 /\ P[p].conn = "unpairing")
+              \* onCall: an update drains, or an unpair waits.
+              /\ IF P[p].draining \/ P[p].conn = "unpairing"
                  THEN P' = [P EXCEPT ![p] = r]
                  ELSE P' = [P EXCEPT ![p] = [r EXCEPT !.cpc = "resolve",
                               !.capp = f.v.a, !.cn = f.v.n,
@@ -1023,11 +1020,12 @@ SdUnpw(p) ==
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
-\* `await live.driver.stop()` done; tray.close() starts: picks drop.
+\* `await live.driver.stop()` done; tray.close() starts: no new pick, and
+\* the picks the helper printed are still handled (SdTray waits for them).
 SdDrv(p) ==
     /\ Alive(p) /\ P[p].sd = "drv" /\ P[p].busy \in {"none", "drv0"}
     /\ P' = [P EXCEPT ![p].driver = IF P[p].drvSet THEN "down" ELSE @,
-                      ![p].tray = "closing", ![p].clicks = {},
+                      ![p].tray = IF @ = "up" THEN "draining" ELSE @,
                       ![p].sd = "tray", ![p].busy = "none"]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
@@ -1040,7 +1038,7 @@ SdDrv(p) ==
 \* Unpair: uninstall() starts (rm office.json; FixF5: the clear first).
 \* Else: rm the lock (not for an update) and exit 0.
 SdTray(p) ==
-    /\ Free(p) /\ P[p].sd = "tray"
+    /\ Free(p) /\ P[p].sd = "tray" /\ P[p].clicks = {}
     /\ IF P[p].sdUnpair
        THEN /\ P' = [P EXCEPT ![p] = [Killed(@) EXCEPT !.tray = "none",
                                          !.sd = "u2", !.busy = "u2"]]
@@ -1162,13 +1160,12 @@ UpdSwap(p) ==
                    reqHandled, crashAfterReq, unpairPending, revoked,
                    badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
-\* FixF1: the update closes the icon first (no new pick) and handles
-\* every pick the helper printed before it decides.
+\* The update closes the icon before it decides (no new pick), and handles
+\* every pick the helper printed (update.ts closeTray).
 UpdDriverStopped(p) ==
     /\ Free(p) /\ P[p].upd = "sdrv"
-    /\ P' = [P EXCEPT ![p].driver = "down",
-                      ![p].upd = IF FixF1 THEN "trayc" ELSE "decide",
-                      ![p].tray = IF FixF1 /\ @ = "up" THEN "draining" ELSE @]
+    /\ P' = [P EXCEPT ![p].driver = "down", ![p].upd = "trayc",
+                      ![p].tray = IF @ = "up" THEN "draining" ELSE @]
     /\ UNCHANGED <<nProcs, lockFile, handover, configFile, grantsFile,
                    installed, runEntry, jobLoaded, jobProc, creds, nCreds,
                    codeLive, nCodes, osock, ocred, outbox, nCalls, nLogins,
@@ -1176,7 +1173,7 @@ UpdDriverStopped(p) ==
                    reqClick, reqHandled, crashAfterReq, unpairPending,
                    revoked, badStart, badStrict, badUnpair, reqN, alwaysAtReq, badAdmit, badGrant, badPair, wit>>
 
-\* FixF1: the helper has exited and its last picks are handled.
+\* The helper has exited and its last picks are handled.
 UpdTrayClosed(p) ==
     /\ Free(p) /\ P[p].upd = "trayc" /\ P[p].clicks = {}
     /\ P' = [P EXCEPT ![p].upd = "decide",
@@ -1209,8 +1206,8 @@ Spawn(p) ==
 \* One sync step: stopped() check, writeHandover, spawn (Windows: the
 \* blocking spawnSync of Start-Process, which starts a new watchdog; Mac:
 \* the detached restart script), exit(): shutdown({keepLock}) sets
-\* `stopping`. A pick printed during spawnSync is handled after this step
-\* and gets the same shutdown promise.
+\* `stopping`. The icon is gone (UpdTrayClosed), so no pick comes during
+\* spawnSync.
 UpdDecide(p) ==
     /\ Free(p) /\ P[p].upd = "decide"
     /\ IF P[p].stopping
@@ -1327,17 +1324,17 @@ ScriptRun(s) ==
 
 -----------------------------------------------------------------------------
 (* `--unpair` (main.ts): rm office.json, a fresh GrantStore clear, the    *)
-(* Run entry; then "This computer is unpaired". FixF6: the lock first.     *)
+(* Run entry; then "This computer is unpaired". The lock first.            *)
 
 Cli1(p) ==
     /\ Alive(p) /\ P[p].kind = "cli" /\ P[p].main = "c1"
-    /\ IF FixF6 /\ lockFile # None /\ Alive(lockFile)
+    /\ IF lockFile # None /\ Alive(lockFile)
        THEN \* "A companion runs: unpair it from its menu." No request.
             /\ ExitVars(p, TRUE)
             /\ UNCHANGED <<lockFile, reqClick, reqHandled, memberAlways,
                            wit, reqN, alwaysAtReq>>
        ELSE /\ P' = [P EXCEPT ![p].main = "c2"]
-            /\ lockFile' = IF FixF6 THEN p ELSE lockFile
+            /\ lockFile' = p
             /\ reqClick' = TRUE /\ reqHandled' = TRUE
             /\ memberAlways' = {}
             /\ reqN' = reqN + 1

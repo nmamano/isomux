@@ -139,7 +139,7 @@ function completeLines(path: string): string[] {
 const helper = join(import.meta.dir, "test-fixtures", "fake-tray.ts");
 type Event = {
   pid: number;
-  event: "start" | "line" | "eof" | "exit";
+  event: "start" | "line" | "eof" | "exit" | "grandchild";
   text?: string;
 };
 let n = 0;
@@ -337,6 +337,70 @@ test(
     expect(Date.now() - started).toBeLessThan(4000);
     expect(h.events().some((e) => e.event === "eof")).toBe(true);
     expect(() => process.kill(pid, 0)).toThrow();
+  },
+  { timeout: 10_000 },
+);
+
+// F1 and F7 (formal/companion): the update closes the icon before it
+// decides, and the shutdown closes it before it reads the Unpair flag. A Stop
+// or Unpair the member picked while the icon closes must reach the companion
+// before close() resolves; a log window or a new "ready" must not.
+test("close: a Stop or Unpair the closing helper printed reaches the companion before close resolves; other lines do not", async () => {
+  const h = tray(
+    "ready,at-eof:unpair,at-eof:open-log,at-eof:ready,at-eof:stop",
+  );
+  h.t.update(status("one"));
+  await h.until(() => h.received(0).length === 1, "status");
+  // Precondition: nothing picked before the close.
+  expect(h.commands).toEqual([]);
+  await h.t.close();
+  expect(h.commands).toEqual(["unpair", "stop"]);
+  // The helper did see the end of stdin: the picks came after it.
+  expect(h.events().some((e) => e.event === "eof")).toBe(true);
+});
+
+test("close: every caller waits for the same end; a second call does not return while the helper still runs", async () => {
+  const h = tray("ready,at-eof:sleep:200,at-eof:stop");
+  h.t.update(status("one"));
+  await h.until(() => h.received(0).length === 1, "status");
+  const pid = h.starts()[0].pid;
+  const first = h.t.close();
+  // The update and the shutdown both close the icon.
+  await h.t.close();
+  expect(() => process.kill(pid, 0)).toThrow();
+  expect(h.commands).toEqual(["stop"]);
+  await first;
+});
+
+test(
+  "close does not hang on a helper whose stdout a grandchild keeps open",
+  async () => {
+    const h = tray("ready,hold-stdout");
+    h.t.update(status("one"));
+    await h.until(
+      () => h.events().some((e) => e.event === "grandchild"),
+      "grandchild",
+    );
+    const grandchild = Number(
+      h.events().find((e) => e.event === "grandchild")!.text,
+    );
+    try {
+      // Precondition: the grandchild holds the pipe (kill throws when it
+      // is gone).
+      process.kill(grandchild, 0);
+      const started = Date.now();
+      await h.t.close();
+      expect(Date.now() - started).toBeLessThan(4000);
+      expect(h.events().some((e) => e.event === "eof")).toBe(true);
+      // Still running: the pipe was open for the whole close.
+      process.kill(grandchild, 0);
+    } finally {
+      try {
+        process.kill(grandchild, "SIGKILL");
+      } catch {
+        // gone
+      }
+    }
   },
   { timeout: 10_000 },
 );

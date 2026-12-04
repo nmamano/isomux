@@ -54,6 +54,7 @@ import {
 import { createPairDialog } from "./pair-dialog";
 import { companionHome, createPlatform, terminalHandOver } from "./platform";
 import { createPrompt } from "./prompt";
+import { createShutdown, unpairCommand, type ShutdownAfter } from "./shutdown";
 import { createTray, trayStatus, type TrayState } from "./tray";
 import { SUPERVISED_FLAG, supervise, superviseMode } from "./supervise";
 import { createUiRunner, showLog, showMessage } from "./ui-runner";
@@ -234,9 +235,6 @@ function records(result: ToolResult): Record<string, unknown>[] {
   return Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
 }
 
-const OFFICE_KEEPS_COMPUTER =
-  "This computer is unpaired, but the office did not answer. Unpair it in Integrations too.";
-
 // Set once main() can stop in order: a fatal error stops agent use in order
 // too.
 let stopWith: ((message: string) => Promise<never>) | undefined;
@@ -292,19 +290,23 @@ async function main(): Promise<void> {
   }
   process.title = "Isomux companion";
   if (process.argv.includes("--unpair")) {
-    // A Cua Driver daemon of this companion may still run (Mac).
-    if (mac) {
-      // A failed rename must not keep the credential: the stop below goes
-      // through the socket and only logs its own errors.
-      try {
-        migrateMacDriverApp(home);
-      } catch (error) {
-        log(`Could not rename the driver app: ${(error as Error).message}`);
-      }
-      await driverSupervisor(driverPath(home)).stop();
-    }
-    await uninstall();
-    await say("This computer is unpaired. Agents can no longer use it.");
+    await unpairCommand({
+      platform: process.platform,
+      takeLock: () => takeLock(home),
+      stopDriver: async () => {
+        // A failed rename must not keep the credential: the stop below goes
+        // through the socket and only logs its own errors.
+        try {
+          migrateMacDriverApp(home);
+        } catch (error) {
+          log(`Could not rename the driver app: ${(error as Error).message}`);
+        }
+        await driverSupervisor(driverPath(home)).stop();
+      },
+      uninstall,
+      removeLock: () => rmSync(lockPath, { force: true }),
+      say,
+    });
     return;
   }
   if (!(await takeLock(home))) {
@@ -348,40 +350,33 @@ async function main(): Promise<void> {
     connection?: OfficeConnection;
     driver?: DriverSupervisor;
   } = {};
-  // Stop agent use, in order: no more calls from the office, no driver (on
-  // the Mac its daemon too, which is not this process's child) and no
-  // prompt, then the icon goes (a killed helper leaves a ghost icon).
-  // tellOffice: first ask the office to forget this computer (the menu's
-  // Unpair); here, so a Stop during the wait still unpairs.
-  // It always exits 0: each of these stops is the member's choice or is
-  // told to the member, and the Mac LaunchAgent (KeepAlive, SuccessfulExit
-  // false) starts the companion again only after a non-zero exit or a
-  // crash.
-  let stopping: Promise<never> | undefined;
-  const shutdown = (after?: {
-    unpair?: boolean;
-    tellOffice?: boolean;
-    message?: string;
-    keepLock?: boolean;
-  }): Promise<never> =>
-    (stopping ??= (async () => {
-      let message = after?.message;
-      if (
-        after?.tellOffice &&
-        !(await live.connection?.unpair().catch(() => false))
-      ) {
-        log(OFFICE_KEEPS_COMPUTER);
-        message ??= OFFICE_KEEPS_COMPUTER;
-      }
-      live.connection?.close();
+  // Stop agent use (shutdown.ts). tellOffice: first ask the office to
+  // forget this computer (the menu's Unpair); here, so a Stop during the
+  // wait still unpairs.
+  const sd = createShutdown({
+    unpairOffice: async () =>
+      (await live.connection?.unpair().catch(() => false)) ?? false,
+    closeOffice: () => live.connection?.close(),
+    stopDriver: async () => {
       await live.driver?.stop().catch(() => {});
-      await tray.close();
-      runner.killAll();
-      if (after?.unpair) await uninstall();
-      if (!after?.keepLock) rmSync(lockPath, { force: true });
-      if (message) await say(message);
-      process.exit(0);
-    })());
+    },
+    closeTray: () => tray.close(),
+    closeWindows: () => runner.killAll(),
+    uninstall,
+    removeLock: () => rmSync(lockPath, { force: true }),
+    say,
+    log,
+    exit: () => process.exit(0),
+  });
+  const shutdown = (after?: ShutdownAfter) => sd.shutdown(after);
+  // The start goes on after each await only when no shutdown began: the
+  // shutdown stopped only what had started then (formal/companion F8). The
+  // driver's start also rejects once its supervisor stopped
+  // (driver-daemon.ts), which the model's DriverUp relies on; this check
+  // covers the awaits around it.
+  const goOn = async (): Promise<void> => {
+    if (sd.started()) await sd.shutdown();
+  };
 
   stopWith = (message) => shutdown({ message });
   // Every way out stops the driver. On the Mac, a signal (launchd's SIGTERM
@@ -435,11 +430,20 @@ async function main(): Promise<void> {
 
   log("Getting Cua Driver ready...");
   const exe = await ensureDriver(home, { log });
+  await goOn();
   const ready = driverSupervisor(exe);
   live.driver = ready;
   await ready.start();
+  await goOn();
   log("Cua Driver is ready.");
-  if (mac) await checkMacPermissions(ready, (text) => tray.balloon(text));
+  if (mac) {
+    await checkMacPermissions(
+      ready,
+      () => sd.started(),
+      (text) => tray.balloon(text),
+    );
+    await goOn();
+  }
 
   const listWindows = async () =>
     records(await ready.call("list_windows", {})).filter(
@@ -546,8 +550,9 @@ async function main(): Promise<void> {
       closeOffice: () => connection.close(),
       // Mac: also stops the daemon, which is not this process's child.
       stopDriver: () => ready.stop(),
+      closeTray: () => tray.close(),
       launchAgentPlist: platform.launchAgentPlist,
-      stopped: () => stopping !== undefined,
+      stopped: () => sd.started(),
       spawn: (command) => {
         const options = {
           env: { ...process.env, ...command.env },
@@ -603,6 +608,8 @@ async function main(): Promise<void> {
 // action. Say so in a notification and the log.
 async function checkMacPermissions(
   driver: DriverSupervisor,
+  // A shutdown began: the driver is stopping, so the check proves nothing.
+  stopped: () => boolean,
   notify: (text: string) => void,
 ): Promise<void> {
   try {
@@ -617,6 +624,7 @@ async function checkMacPermissions(
   } catch {
     // Same message: the member can check the switches.
   }
+  if (stopped()) return;
   const text =
     "Turn on Isomux in System Settings > Privacy & Security, under Accessibility and then Screen Recording. Agents can use apps here after that.";
   log(text);

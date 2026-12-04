@@ -542,3 +542,64 @@ test("unpair: false when the office did not answer: not yet let in, closed first
   expect(Date.now() - started).toBeGreaterThanOrEqual(140);
   expect(Date.now() - started).toBeLessThan(2000);
 });
+
+// F4 (formal/companion): the member picked Unpair; a call the office sent
+// before it read the unpair frame must not act on the computer.
+test("unpair: while it waits for the office, a new call is answered as unpairing and not run; the call in flight finishes", async () => {
+  const office = fakeOffice();
+  const handled: string[] = [];
+  let finish!: () => void;
+  let ready = 0;
+  connection = connect(
+    office.url,
+    { credential: "C".repeat(43) },
+    async (call) => {
+      handled.push(call.id);
+      if (call.id === "slow")
+        await new Promise<void>((resolve) => (finish = resolve));
+      return { kind: "result", id: call.id, ok: true, detail: call.id };
+    },
+    hello,
+    { ready: () => ready++, reconnectMs: 20 },
+  );
+  await office.frame(0, "hello");
+  const ws = office.sockets[0].ws;
+  ws.send(JSON.stringify({ kind: "ready" }));
+  await office.until(() => (ready ? true : undefined), "ready");
+  const send = (id: string) =>
+    ws.send(
+      JSON.stringify({
+        kind: "call",
+        id,
+        agent: { id: "a", name: "Helper" },
+        action: "apps",
+        args: {},
+      }),
+    );
+  const result = (id: string) =>
+    office.until(
+      () =>
+        office.sockets[0].frames.find(
+          (f) => f.kind === "result" && f.id === id,
+        ),
+      `result ${id}`,
+    );
+  send("slow");
+  await office.until(
+    () => (handled.includes("slow") ? true : undefined),
+    "slow call",
+  );
+  const answer = connection.unpair(5000);
+  await office.frame(0, "unpair");
+  send("during");
+  expect(await result("during")).toMatchObject({
+    ok: false,
+    code: "companion_unpairing",
+  });
+  expect(handled).toEqual(["slow"]);
+  finish();
+  expect(await result("slow")).toMatchObject({ ok: true, detail: "slow" });
+  ws.send(JSON.stringify({ kind: "unpaired" }));
+  expect(await within(answer)).toBe(true);
+  expect(handled).toEqual(["slow"]);
+});

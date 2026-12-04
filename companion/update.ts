@@ -66,6 +66,9 @@ export interface UpdaterOptions {
   closeOffice(): void;
   // Stops the Cua Driver child, so it does not outlive this process.
   stopDriver(): Promise<void>;
+  // Closes the icon and handles every pick its helper printed (tray.ts
+  // close), so a Stop or Unpair picked during the update is not lost.
+  closeTray(): Promise<void>;
   // Mac: the LaunchAgent plist (Platform.launchAgentPlist).
   launchAgentPlist?: string;
   // True once the companion stops for another reason (Stop agent use,
@@ -317,26 +320,39 @@ export function createUpdater(options: UpdaterOptions): {
       o.undrain();
       return "failed";
     }
-    o.closeOffice();
-    await o.stopDriver();
-    // The member stopped the companion meanwhile: no new version starts.
-    if (o.stopped?.()) {
-      o.log("The update is installed. It runs at the next start.");
-      o.exit();
-      return "restarting";
-    }
-    writeHandover(o.lockDir, process.pid);
-    o.log("Starting the new version.");
-    // The office socket and the driver are gone: exit either way.
+    // From here this process ends whatever happens: it has no office and
+    // no driver, and soon no icon, so a companion left running could be
+    // neither stopped nor started again.
     try {
-      o.spawn(restart);
-    } catch (error) {
-      o.log(
-        `The update is installed, but the new version did not start (${(error as Error).message}). Start the companion again, or it starts at your next sign-in.`,
-      );
+      o.closeOffice();
+      try {
+        await o.stopDriver();
+      } catch (error) {
+        // Logged and passed, as in the shutdown.
+        o.log(`Could not stop Cua Driver: ${(error as Error).message}`);
+      }
+      // Before the decision: a Stop or Unpair picked until the icon is gone
+      // is handled first, and none can come while the new version starts
+      // (on Windows spawnSync blocks this process).
+      await o.closeTray();
+      // The member stopped the companion meanwhile: no new version starts.
+      if (o.stopped?.()) {
+        o.log("The update is installed. It runs at the next start.");
+        return "restarting";
+      }
+      writeHandover(o.lockDir, process.pid);
+      o.log("Starting the new version.");
+      try {
+        o.spawn(restart);
+      } catch (error) {
+        o.log(
+          `The update is installed, but the new version did not start (${(error as Error).message}). Start the companion again, or it starts at your next sign-in.`,
+        );
+      }
+      return "restarting";
+    } finally {
+      o.exit();
     }
-    o.exit();
-    return "restarting";
   }
 
   return {
