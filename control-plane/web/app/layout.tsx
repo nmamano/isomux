@@ -23,6 +23,10 @@ const analyticsBootstrap = `
       anonymize_ip: true,
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
+      // Every event from this config (page_view, outbound clicks) reports the
+      // normalized page and no referrer, never the URL's office name or error.
+      page_location: "https://cloud.isomux.com" + normalizedPath,
+      page_referrer: "",
       send_page_view: false,
     });
     window.gtag("event", "page_view", {

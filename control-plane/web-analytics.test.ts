@@ -41,6 +41,10 @@ describe("hosted analytics", () => {
     const { calls, tags } = run("/signup");
 
     expect(calls).toHaveLength(3);
+    // The location and referrer go in the config, not only on the page view:
+    // events gtag sends on its own (an Enhanced measurement outbound click)
+    // take them from the config, or else from the real URL and referrer,
+    // which carry the office name and the signup error.
     expect(calls[1]).toEqual([
       "config",
       "G-6QKGF1LV4X",
@@ -49,6 +53,8 @@ describe("hosted analytics", () => {
         allow_google_signals: false,
         allow_ad_personalization_signals: false,
         send_page_view: false,
+        page_location: "https://cloud.isomux.com/signup",
+        page_referrer: "",
       },
     ]);
     expect(calls[2]).toEqual([
