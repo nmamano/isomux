@@ -28,7 +28,9 @@ import {
   exitRunner,
   readRunnerInfo,
   RunnerAgentHost,
+  RUNNER_PEER_REFUSED,
   RunnerProcess,
+  runnerFs,
   runRunnerEntry,
 } from "./client.ts";
 import {
@@ -383,6 +385,155 @@ describe("agent runner client failures", () => {
       runRunnerEntry(socketPath, "diff", {}),
       /diff failed/,
     );
+  });
+});
+
+// Task 232eaed2: a member's runner target names the uid that must listen at
+// the socket. The client reads the listener's uid from its own end (here
+// through the injected reader) and sends nothing before it matches. A fake
+// listener records what each connection sent: a real runner's answer would
+// hide whether the request arrived.
+// MUTANTS: the uid comparison never refuses (`if (false)`); the connect
+// handler sets ready and pumps before it reads the uid; `ready` starts true
+// for a peer target; the refusal branch does not report the error control.
+describe("the client's listener peer check", () => {
+  const uid = process.getuid!();
+
+  // Each connection's bytes, resolved when the connection closes. It answers
+  // an fs request, and a spawn once the client sends a signal.
+  async function recordingRunner(): Promise<Promise<Buffer>[]> {
+    const connections: Promise<Buffer>[] = [];
+    await fakeRunner((socket) => {
+      const chunks: Buffer[] = [];
+      const decode = createFrameDecoder();
+      socket.on("error", () => {});
+      connections.push(
+        new Promise((resolve) =>
+          socket.once("close", () => resolve(Buffer.concat(chunks))),
+        ),
+      );
+      socket.on("data", (chunk: Buffer) => {
+        chunks.push(chunk);
+        for (const frame of decode(chunk)) {
+          if (frame.type !== FRAME_JSON) continue;
+          const message = JSON.parse(frame.payload.toString());
+          if (message.op === "fs")
+            socket.end(encodeJson({ type: "fs", value: true }));
+          else if (message.type === "signal")
+            socket.end(encodeJson({ type: "exit", code: 5, signal: null }));
+        }
+      });
+    });
+    return connections;
+  }
+
+  // The frames in what a connection sent, JSON frames parsed.
+  function framesOf(bytes: Buffer): unknown[] {
+    return createFrameDecoder()(bytes).map((frame) =>
+      frame.type === FRAME_JSON
+        ? JSON.parse(frame.payload.toString())
+        : { stdin: frame.payload.toString() },
+    );
+  }
+
+  async function nthConnection(
+    connections: Promise<Buffer>[],
+    n: number,
+  ): Promise<Buffer> {
+    expect(await waitFor(() => connections.length >= n)).toBe(true);
+    return connections[n - 1];
+  }
+
+  it("sends an fs request only to a listener of the member's uid", async () => {
+    const connections = await recordingRunner();
+    const cases: [number | null, string | null][] = [
+      [uid, null],
+      [uid + 1, RUNNER_PEER_REFUSED],
+      [null, RUNNER_PEER_REFUSED],
+    ];
+    for (const [index, [listener, refusal]] of cases.entries()) {
+      const fds: unknown[] = [];
+      const target = {
+        path: socketPath,
+        peer: {
+          uid,
+          read: (fd: number) => {
+            fds.push(fd);
+            return listener;
+          },
+        },
+      };
+      const outcome = await runnerFs(target, {
+        call: "exists",
+        path: dir,
+      }).then(
+        (answer) => ({ value: answer.value, code: null }),
+        (error: NodeJS.ErrnoException) => ({ value: null, code: error.code }),
+      );
+      const sent = await nthConnection(connections, index + 1);
+      expect(fds).toHaveLength(1);
+      expect(Number.isInteger(fds[0]) && (fds[0] as number) >= 0).toBe(true);
+      if (refusal === null) {
+        // The recorder sees a request that is sent.
+        expect(outcome).toEqual({ value: true, code: null });
+        expect(framesOf(sent)).toEqual([
+          { op: "fs", call: "exists", path: dir },
+        ]);
+      } else {
+        expect(outcome).toEqual({ value: null, code: refusal });
+        expect(sent.length).toBe(0);
+      }
+    }
+  });
+
+  it("holds input and a signal until the check, and drops them on a refusal", async () => {
+    const connections = await recordingRunner();
+    const early = (child: RunnerProcess) => {
+      void child.stdin.write("early input");
+      void child.stdin.end();
+      child.kill("SIGTERM");
+    };
+    // Input while the check runs: the socket is connected, the uid not known.
+    const duringCheck = (listener: number) => {
+      const child: RunnerProcess = new RunnerProcess(
+        {
+          path: socketPath,
+          peer: {
+            uid,
+            read: () => {
+              early(child);
+              return listener;
+            },
+          },
+        },
+        ["cat"],
+      );
+      return child;
+    };
+
+    // Matching uid: everything arrives, the request first, the signal last.
+    const accepted = duringCheck(uid);
+    expect(await accepted.exited).toBe(5);
+    expect(framesOf(await nthConnection(connections, 1))).toEqual([
+      { op: "spawn", argv: ["cat"], stderr: "pipe" },
+      { stdin: "early input" },
+      { type: "stdin-end" },
+      { type: "signal", signal: "SIGTERM" },
+    ]);
+
+    // Another uid, input while the check runs.
+    const refusedDuring = duringCheck(uid + 1);
+    expect(await refusedDuring.exited).toBe(127);
+    expect((await nthConnection(connections, 2)).length).toBe(0);
+
+    // Another uid, input before the connection opens.
+    const refusedBefore = new RunnerProcess(
+      { path: socketPath, peer: { uid, read: () => uid + 1 } },
+      ["cat"],
+    );
+    early(refusedBefore);
+    expect(await refusedBefore.exited).toBe(127);
+    expect((await nthConnection(connections, 3)).length).toBe(0);
   });
 });
 
