@@ -14,7 +14,13 @@
 //
 // LEAF over the executor, the supervisor and the routes.
 
-import { fail, noContent, ok, type RouteHandler } from "../executor.ts";
+import {
+  fail,
+  noContent,
+  ok,
+  type RouteHandler,
+  memberIdOf,
+} from "../executor.ts";
 import {
   discordInviteUrl,
   type DiscordRouteCreateReq,
@@ -72,8 +78,7 @@ export function discordHandlers(
 ): Record<string, RouteHandler> {
   return {
     "discord.list": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return ok(
         deps.supervisor
           .list(userId)
@@ -82,8 +87,7 @@ export function discordHandlers(
     },
 
     "discord.connect": async (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const token = isObject(ctx.body) ? ctx.body.token : undefined;
       if (typeof token !== "string" || token.trim() === "")
         return fail(400, "invalid_request", 'send {"token": "<bot token>"}');
@@ -93,16 +97,14 @@ export function discordHandlers(
     },
 
     "discord.disconnect": async (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return (await deps.supervisor.disconnect(userId, ctx.params.botId))
         ? noContent()
         : fail(404, "not_found", "no such bot");
     },
 
     "discord.guilds": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const guilds = deps.supervisor.guilds(userId, ctx.params.botId);
       return guilds
         ? ok(guilds)
@@ -110,14 +112,12 @@ export function discordHandlers(
     },
 
     "discordRoutes.list": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return ok(deps.routes.list(userId));
     },
 
     "discordRoutes.create": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       if (!isObject(ctx.body))
         return fail(400, "invalid_request", "send a route as JSON");
       const req = pick(ctx.body, [
@@ -132,16 +132,14 @@ export function discordHandlers(
 
     // The bot and the place are not fields of an update.
     "discordRoutes.update": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const body = isObject(ctx.body) ? ctx.body : {};
       const req = pick(body, SETTINGS) as DiscordRouteUpdateReq;
       return routeResult(deps.routes.update(userId, ctx.params.routeId, req));
     },
 
     "discordRoutes.delete": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return deps.routes.remove(userId, ctx.params.routeId)
         ? noContent()
         : fail(404, "not_found", "no such route");

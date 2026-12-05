@@ -323,14 +323,18 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 // server/policy/rules/guard.cedar (a GUARD_FACTS row of route-guard.ts);
 // `requiredCapability` is stage 1 (any-of: the caller needs at least one). A
 // `public` route carries no guard; an `authenticated` route needs an identity
-// but no capability (e.g. logout).
+// but no capability (e.g. logout). `member`: the handler acts for the
+// caller's member (memberIdOf in executor.ts); the guard, or user:self at
+// stage 1, admits only an identity with a userId (MEMBER_GUARDS in
+// server/policy/route-guard.ts, proved by properties/guard-member.cedar).
 export type RouteAuth =
   | {
       kind: "capability";
       requiredCapability: Capability | readonly Capability[];
       guard: GuardId;
+      member?: true;
     }
-  | { kind: "authenticated"; guard: GuardId }
+  | { kind: "authenticated"; guard: GuardId; member?: true }
   | { kind: "public" };
 
 // Route-contract PRECONDITIONS: semantic checks the core op MUST enforce
@@ -432,6 +436,10 @@ function authn(guard: GuardId): RouteAuth {
   return { kind: "authenticated", guard };
 }
 const pub: RouteAuth = { kind: "public" };
+function member(auth: RouteAuth): RouteAuth {
+  if (auth.kind === "public") throw new Error("a public route has no member");
+  return { ...auth, member: true };
+}
 
 type NoContent = void;
 interface OfficeExportStatusRes {
@@ -1718,7 +1726,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "memberDms.list",
     method: "GET",
     path: "/api/member-chats",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "read" },
     emits: [],
   }),
@@ -1726,7 +1736,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "memberDms.page",
     method: "GET",
     path: "/api/users/:username/chat",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "read" },
     emits: [],
   }),
@@ -1735,7 +1747,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/users/:username/chat",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "write" },
     emits: ["dm_message"],
   }),
@@ -1744,7 +1758,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "PUT",
     path: "/api/users/:username/chat/:id/thumbs-up",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "write" },
     emits: ["dm_message"],
   }),
@@ -1753,7 +1769,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "PATCH",
     path: "/api/users/:username/chat/:id",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "write" },
     emits: ["dm_message"],
   }),
@@ -1762,7 +1780,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "DELETE",
     path: "/api/users/:username/chat/:id",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "write" },
     emits: ["dm_deleted"],
   }),
@@ -1771,7 +1791,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "none", reason: "Read markers are internal bookkeeping." },
     method: "POST",
     path: "/api/users/:username/chat/read",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "write" },
     emits: ["dm_read"],
   }),
@@ -1780,7 +1802,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "store" },
     method: "POST",
     path: "/api/users/:username/chat/uploads",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "write" },
     emits: [],
   }),
@@ -1788,7 +1812,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "memberDms.getFile",
     method: "GET",
     path: "/api/users/:username/chat/files/:filename",
-    auth: cap("chat:members", "operationalAuthenticated"),
+    auth: member(
+      cap("chat:members", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "directMessages", level: "read" },
     emits: [],
   }),
@@ -1898,7 +1924,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "PUT",
     path: "/api/rooms/:roomId/github-link",
-    auth: cap("task:write", "integrationOfficeOwner"),
+    auth: member(cap("task:write", "integrationOfficeOwner")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2180,7 +2206,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "whatsapp.status",
     method: "GET",
     path: "/api/whatsapp",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
@@ -2189,7 +2215,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/whatsapp/link",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "write" },
     emits: ["whatsapp_status"],
   }),
@@ -2198,7 +2224,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",
     path: "/api/whatsapp",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "write" },
     emits: ["whatsapp_status"],
   }),
@@ -2208,7 +2234,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "whatsapp.chats",
     method: "GET",
     path: "/api/whatsapp/chats",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
@@ -2216,7 +2242,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "whatsappRoutes.list",
     method: "GET",
     path: "/api/whatsapp/routes",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
@@ -2225,7 +2251,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/whatsapp/routes",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2234,7 +2260,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PATCH",
     path: "/api/whatsapp/routes/:routeId",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2278,7 +2304,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",
     path: "/api/whatsapp/routes/:routeId",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2292,7 +2318,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "discord.list",
     method: "GET",
     path: "/api/discord",
-    auth: cap("integration:manage", "discordSelf"),
+    auth: member(cap("integration:manage", "discordSelf")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
@@ -2301,7 +2327,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/discord/bots",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     tokenArea: { area: "environment", level: "write" },
     emits: ["discord_status"],
   }),
@@ -2310,7 +2336,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",
     path: "/api/discord/bots/:botId",
-    auth: cap("integration:manage", "discordSelf"),
+    auth: member(cap("integration:manage", "discordSelf")),
     tokenArea: { area: "environment", level: "write" },
     emits: ["discord_status"],
   }),
@@ -2318,7 +2344,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "discord.guilds",
     method: "GET",
     path: "/api/discord/bots/:botId/guilds",
-    auth: cap("integration:manage", "discordSelf"),
+    auth: member(cap("integration:manage", "discordSelf")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
@@ -2326,7 +2352,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "discordRoutes.list",
     method: "GET",
     path: "/api/discord/routes",
-    auth: cap("integration:manage", "discordSelf"),
+    auth: member(cap("integration:manage", "discordSelf")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
@@ -2335,7 +2361,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/discord/routes",
-    auth: cap("integration:manage", "discordSelf"),
+    auth: member(cap("integration:manage", "discordSelf")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2344,7 +2370,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PATCH",
     path: "/api/discord/routes/:routeId",
-    auth: cap("integration:manage", "discordSelf"),
+    auth: member(cap("integration:manage", "discordSelf")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2353,7 +2379,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "DELETE",
     path: "/api/discord/routes/:routeId",
-    auth: cap("integration:manage", "discordSelf"),
+    auth: member(cap("integration:manage", "discordSelf")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2410,7 +2436,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "userEnv.get",
     method: "GET",
     path: "/api/users/:username/env",
-    auth: cap("user:env", "selfUserOrApi"),
+    auth: member(cap("user:env", "selfUserOrApi")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
@@ -2419,7 +2445,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "PUT",
     path: "/api/users/:username/env",
-    auth: cap("user:env", "selfUserOrApi"),
+    auth: member(cap("user:env", "selfUserOrApi")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2721,7 +2747,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/users/:username/mcp-servers/:name/sign-in",
-    auth: cap("user:env", "selfOrEnvOwner"),
+    auth: member(cap("user:env", "selfOrEnvOwner")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2779,7 +2805,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ fixed: "office" }) },
     method: "POST",
     path: "/api/office/mcp-servers/:name/sign-in",
-    auth: cap("user:env", "officeEnvOwner"),
+    auth: member(cap("user:env", "officeEnvOwner")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2790,7 +2816,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "mcpOAuth.callback",
     method: "GET",
     path: "/api/mcp-oauth/callback",
-    auth: cap("user:env", "userScope"),
+    auth: member(cap("user:env", "userScope")),
     tokenArea: { area: "environment", level: "write" },
     emits: [],
   }),
@@ -2937,7 +2963,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "pushDevices.list",
     method: "GET",
     path: "/api/users/:username/push-devices",
-    auth: cap("user:env", "selfUserOrApi"),
+    auth: member(cap("user:env", "selfUserOrApi")),
     tokenArea: { area: "pager", level: "read" },
     emits: [],
   }),
@@ -2946,7 +2972,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/users/:username/push-devices",
-    auth: cap("user:env", "selfUserOrApi"),
+    auth: member(cap("user:env", "selfUserOrApi")),
     tokenArea: { area: "pager", level: "write" },
     emits: [],
   }),
@@ -2955,7 +2981,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "DELETE",
     path: "/api/users/:username/push-devices/:id",
-    auth: cap("user:env", "selfUserOrApi"),
+    auth: member(cap("user:env", "selfUserOrApi")),
     tokenArea: { area: "pager", level: "write" },
     emits: [],
   }),
@@ -2964,7 +2990,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/users/:username/push-devices/:id/test",
-    auth: cap("user:env", "selfUserOrApi"),
+    auth: member(cap("user:env", "selfUserOrApi")),
     tokenArea: { area: "pager", level: "write" },
     emits: [],
   }),
@@ -2976,7 +3002,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "integrationChanges.list",
     method: "GET",
     path: "/api/me/integration-changes",
-    auth: cap("user:env", "userOrApi"),
+    auth: member(cap("user:env", "userOrApi")),
     tokenArea: { area: "environment", level: "read" },
     emits: [],
   }),
@@ -2996,7 +3022,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "environment", level: "read" },
     method: "GET",
     path: "/api/me/provider-accounts",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
   // OpenCode on the Model providers tab: the office's free-limit state and
@@ -3007,7 +3033,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "environment", level: "read" },
     method: "GET",
     path: "/api/me/opencode",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
   // The integrations list: names of variables, connected sign-ins and the
@@ -3051,7 +3077,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/provider-accounts/:provider/login",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: ["provider_accounts_updated"],
   }),
   defineRoute<ProviderLoginCallbackReq, { submitted: true }>({
@@ -3060,7 +3086,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/provider-accounts/:provider/callback",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: ["provider_accounts_updated"],
   }),
   defineRoute<void, ProviderAccountsWire>({
@@ -3069,7 +3095,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/provider-accounts/refresh",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: ["provider_accounts_updated"],
   }),
   defineRoute<ProviderLoginCancelReq, { canceled: true }>({
@@ -3078,7 +3104,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/provider-accounts/:provider/cancel",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: ["provider_accounts_updated"],
   }),
   defineRoute<ProviderDisconnectReq, ProviderAccountsWire>({
@@ -3087,7 +3113,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/provider-accounts/:provider/disconnect",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: ["provider_accounts_updated"],
   }),
   // A member's own Claude and Codex sign-ins, for an office owner who sets
@@ -3105,7 +3131,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "environment", level: "read" },
     method: "GET",
     path: "/api/office/account-usage",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
   // One row once its read ends (at most the 20 s probe bound).
@@ -3114,7 +3140,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: { area: "environment", level: "read" },
     method: "GET",
     path: "/api/office/account-usage/:rowId",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
   defineRoute<void, ProviderAccountsWire>({
@@ -3880,7 +3906,12 @@ export const API_ROUTES: readonly RouteDef[] = [
     path: "/api/backends/:agentType/models",
     // Every agent spawns (agent:spawn), so it may read the models it can
     // spawn with; the handler applies the spawn folder rule.
-    auth: cap(["agent:manage", "agent:spawn"], "operationalAuthenticated"),
+    auth: member(
+      cap(
+        ["agent:manage", "agent:spawn"],
+        "and(operationalAuthenticated,hasOwningUser)",
+      ),
+    ),
     tokenArea: { area: "agentManagement", level: "read" },
     emits: [],
   }),
@@ -4291,7 +4322,9 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/webhooks",
-    auth: cap("webhook:write", "and(operationalAuthenticated,hasOwningUser)"),
+    auth: member(
+      cap("webhook:write", "and(operationalAuthenticated,hasOwningUser)"),
+    ),
     tokenArea: { area: "webhooks", level: "write" },
     emits: ["webhook_upserted"],
     preconditions: ["webhookTargetAllowed"],

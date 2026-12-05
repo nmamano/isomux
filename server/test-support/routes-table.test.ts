@@ -150,6 +150,7 @@ describe("provider account routes", () => {
           userId: "u1",
           capabilities: USER_CAPABILITIES,
         },
+        memberId: "u1",
         params: { provider: "claude" },
         body,
       }) as never;
@@ -188,6 +189,7 @@ describe("provider account routes", () => {
           userId: "u1",
           capabilities: USER_CAPABILITIES,
         },
+        memberId: "u1",
         params: { provider: "codex" },
         body: { scope: "office" },
       } as never);
@@ -233,6 +235,7 @@ describe("provider account routes", () => {
           userId: "u1",
           capabilities: USER_CAPABILITIES,
         },
+        memberId: "u1",
         params: { provider: "claude" },
         body: { ...bodies[opId], scope },
       } as never);
@@ -277,6 +280,7 @@ describe("provider account routes", () => {
         userId: "u2",
         capabilities: USER_CAPABILITIES,
       },
+      memberId: "u2",
       params: { provider: "claude" },
       body: { scope: "office" },
     } as never);
@@ -310,6 +314,7 @@ describe("provider account routes", () => {
         userId: "u1",
         capabilities: USER_CAPABILITIES,
       },
+      memberId: "u1",
       params: { provider: "codex" },
       body: { method: "browser" },
     } as never);

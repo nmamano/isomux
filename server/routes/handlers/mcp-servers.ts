@@ -18,6 +18,7 @@ import {
   ok,
   type HandlerResult,
   type RouteHandler,
+  memberIdOf,
 } from "../executor.ts";
 import {
   McpServerStoreUnreadableError,
@@ -207,7 +208,7 @@ function scopedHandlers(
     // back to that ask card (task e3d1bc63); the id goes into the landing
     // page, so it must have an ask id's shape.
     signIn: async (ctx) => {
-      if (!ctx.identity.userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const body = ctx.body ?? {};
       if (typeof body !== "object" || Array.isArray(body))
         return invalidRequest();
@@ -222,7 +223,7 @@ function scopedHandlers(
       const result = await deps.oauth.startSignIn(
         scope,
         ctx.params.name ?? "",
-        ctx.identity.userId,
+        userId,
         askId,
       );
       if (result.ok) return ok({ authorizationUrl: result.authorizationUrl });
@@ -253,8 +254,7 @@ function backToIntegrations(flag: string, askId?: string): HandlerResult {
 
 function callbackHandler(deps: McpServersDeps): RouteHandler {
   return async (ctx) => {
-    const userId = ctx.identity.scope === "user" ? ctx.identity.userId : null;
-    if (!userId) return fail(403, "forbidden");
+    const userId = memberIdOf(ctx);
     // The person who started the flow must still be allowed the scope: an
     // office server, an owner; another member's server, an owner too.
     const result = await deps.oauth.finishSignIn(userId, ctx.query, (scope) =>

@@ -7,7 +7,13 @@
 //
 // LEAF over the executor, the web push store and the delivery service.
 
-import { ok, fail, noContent, type RouteHandler } from "../executor.ts";
+import {
+  ok,
+  fail,
+  noContent,
+  type RouteHandler,
+  memberIdOf,
+} from "../executor.ts";
 import type {
   PushDevicesRes,
   PushTestRes,
@@ -23,13 +29,6 @@ import { isP256PublicKey } from "../../web-push-crypto.ts";
 export interface PushDevicesDeps {
   store: WebPushStore;
   sendTest(userId: string, deviceId: string): Promise<PushTestRes | null>;
-}
-
-function subjectUserId(ctx: Parameters<RouteHandler>[0]): string | null {
-  return (ctx.identity.scope === "user" || ctx.identity.scope === "api") &&
-    ctx.identity.userId
-    ? ctx.identity.userId
-    : null;
 }
 
 // Every failure is answered here, never rethrown: the executor logs a thrown
@@ -53,8 +52,7 @@ export function pushDevicesHandlers(
 ): Record<string, RouteHandler> {
   const handlers: Record<string, RouteHandler> = {
     "pushDevices.list": async (ctx) => {
-      const userId = subjectUserId(ctx);
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const res: PushDevicesRes = {
         publicKey: (await deps.store.vapid()).publicKey,
         devices: deps.store.list(userId).map(toPushDevice),
@@ -63,8 +61,7 @@ export function pushDevicesHandlers(
     },
 
     "pushDevices.add": async (ctx) => {
-      const userId = subjectUserId(ctx);
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const parsed = parsePushDeviceInput(ctx.body ?? {});
       if (!parsed.ok) return fail(422, "invalid_request", parsed.message);
       if (!(await isP256PublicKey(parsed.input.p256dh))) {
@@ -75,8 +72,7 @@ export function pushDevicesHandlers(
     },
 
     "pushDevices.remove": (ctx) => {
-      const userId = subjectUserId(ctx);
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       if (!deps.store.remove(userId, ctx.params.id)) {
         return fail(404, "not_found");
       }
@@ -84,8 +80,7 @@ export function pushDevicesHandlers(
     },
 
     "pushDevices.test": async (ctx) => {
-      const userId = subjectUserId(ctx);
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const res = await deps.sendTest(userId, ctx.params.id);
       return res ? ok(res) : fail(404, "not_found");
     },

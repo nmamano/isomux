@@ -40,6 +40,7 @@ function rig(result: DiscordConnectResult) {
     Promise.resolve(
       connect({
         identity: member,
+        memberId: member.userId!,
         params: {},
         body,
         rawBody: "",
@@ -123,6 +124,7 @@ describe("discord.list", () => {
     const res = await Promise.resolve(
       list({
         identity: member,
+        memberId: member.userId!,
         params: {},
         body: undefined,
         rawBody: "",

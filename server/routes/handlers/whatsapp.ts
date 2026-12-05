@@ -4,7 +4,13 @@
 //
 // LEAF over the executor and the supervisor.
 
-import { fail, noContent, ok, type RouteHandler } from "../executor.ts";
+import {
+  fail,
+  noContent,
+  ok,
+  type RouteHandler,
+  memberIdOf,
+} from "../executor.ts";
 import type {
   WhatsAppLinkReq,
   WhatsAppRouteCreateReq,
@@ -91,14 +97,12 @@ export function whatsappHandlers(
 ): Record<string, RouteHandler> {
   return {
     "whatsapp.status": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return ok(deps.supervisor.status(userId));
     },
 
     "whatsapp.link": async (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const req = parseLinkReq(ctx.body);
       if (!req)
         return fail(
@@ -113,18 +117,15 @@ export function whatsappHandlers(
 
     // The contact rows and the chats-seen picker (slice 2).
     "whatsapp.chats": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return ok(deps.supervisor.chatsSeen(userId));
     },
     "whatsappRoutes.list": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return ok(deps.routes.list(userId));
     },
     "whatsappRoutes.create": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const req = parseCreateReq(ctx.body);
       if (!req)
         return fail(
@@ -135,8 +136,7 @@ export function whatsappHandlers(
       return routeResult(deps.routes.create(userId, req));
     },
     "whatsappRoutes.update": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const body = isObject(ctx.body) ? ctx.body : {};
       // The chat is not a field of an update.
       const req: WhatsAppRouteUpdateReq = {};
@@ -152,16 +152,14 @@ export function whatsappHandlers(
       return routeResult(deps.routes.update(userId, ctx.params.routeId, req));
     },
     "whatsappRoutes.delete": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return deps.routes.remove(userId, ctx.params.routeId)
         ? noContent()
         : fail(404, "not_found", "no such row");
     },
 
     "whatsapp.unlink": async (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       await deps.supervisor.unlink(userId);
       return noContent();
     },

@@ -27,6 +27,7 @@ import {
   type HandlerResult,
   type RouteHandler,
   type RouteHandlerContext,
+  memberIdOf,
 } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
 import type { MembersChatMessage } from "../../../shared/types.ts";
@@ -100,9 +101,11 @@ export function memberDmHandlers(
 ): Record<string, RouteHandler> {
   // The caller and the peer, or the refusal. Every handler starts here.
   function pairOf(ctx: RouteHandlerContext): Pair | HandlerResult {
-    const myId = ctx.identity.userId;
-    const me = myId ? deps.nameOf(myId) : null;
-    if (!myId || !me || me.removed) return fail(403, "forbidden");
+    const myId = memberIdOf(ctx);
+    // The member's record is gone or removed: an existence check, not a
+    // decision.
+    const me = deps.nameOf(myId);
+    if (!me || me.removed) return fail(403, "forbidden");
     const param = ctx.params.username;
     let peer = deps.resolvePeer(param);
     if (!peer) {
@@ -128,8 +131,7 @@ export function memberDmHandlers(
 
   return {
     "memberDms.list": (ctx) => {
-      const myId = ctx.identity.userId;
-      if (!myId) return fail(403, "forbidden");
+      const myId = memberIdOf(ctx);
       return ok({ chats: deps.dms.conversationsOf(myId, deps.nameOf) });
     },
 

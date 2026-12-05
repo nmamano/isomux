@@ -132,6 +132,21 @@ export const GUARD_FACTS = {
 // guard by id (routes/table.ts).
 export type GuardId = keyof typeof GUARD_FACTS;
 
+// The guards whose every permit admits only an identity with a userId
+// (properties/guard-member.cedar proves it, with guard-facts-invalid as the
+// hypothesis). A route with `member: true` (routes/table.ts) names one of
+// them, or needs user:self at stage 1, which only a member's session holds.
+export const MEMBER_GUARDS = [
+  "discordSelf",
+  "userScope",
+  "selfUserOrApi",
+  "userOrApi",
+  "and(operationalAuthenticated,hasOwningUser)",
+  "integrationOfficeOwner",
+  "selfOrEnvOwner",
+  "officeEnvOwner",
+] as const satisfies readonly GuardId[];
+
 // The facts of GUARD_FACTS[guard] for this request; the others keep the
 // defaults ("" and false). Each is one lookup, or the room answer
 // (hasRoomAccess) on the room the TS resolves (resolveRoomId). A blank param

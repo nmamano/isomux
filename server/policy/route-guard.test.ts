@@ -13,6 +13,8 @@
 // with the rules.
 
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   belowStandard,
   AGENT_ACCESS_STOPS,
@@ -64,6 +66,7 @@ import {
   GUARD_FACTS,
   guardAllows,
   guardRequest,
+  MEMBER_GUARDS,
   type GuardId,
 } from "./route-guard.ts";
 import { WebhookRegistryError } from "../webhooks/registry.ts";
@@ -365,9 +368,12 @@ function identities(): [string, Identity][] {
 
 // The identity with the capabilities `auth` needs added, so the resource
 // guard alone answers.
+// Only a member's session holds user:self (guard-facts-invalid row ii), so
+// another caller gets the rest of the route's set: stage 1 is any-of.
 function withRouteCaps(identity: Identity, auth: GuardedAuth): Identity {
-  const required =
-    auth.kind === "capability" ? [auth.requiredCapability].flat() : [];
+  const required = (
+    auth.kind === "capability" ? [auth.requiredCapability].flat() : []
+  ).filter((c) => identity.scope === "user" || c !== "user:self");
   return {
     ...identity,
     capabilities: [
@@ -1148,6 +1154,19 @@ describe("facts-invalid: guard facts no identity or office has", () => {
       () => user("owner"),
       (_p, _r, ctx) => (ctx.bodySenderAgentId = "a1"),
     ],
+    // Slice 10: what the member routes rely on (properties/guard-member.cedar).
+    // A member, not an owner: an owner's ownerUser answer would trip row (iii).
+    ["a user with no user id", () => user("member"), (p) => (p.userId = "")],
+    [
+      "user:self held by a caller that is not a user",
+      () => agent(OWNER, true, false),
+      (p) => (p.caps = [...(p.caps as string[]), "user:self"]),
+    ],
+    [
+      "an owner answer for a caller with no user id",
+      () => api(true),
+      (p, _r, ctx) => ((p.userId = ""), (ctx.ownerUser = true)),
+    ],
   ];
   test.each(cases)(
     "%s: a deny with policy_facts_invalid, recorded as its own kind",
@@ -1178,6 +1197,107 @@ describe("facts-invalid: guard facts no identity or office has", () => {
       );
     },
   );
+});
+
+// ------------------------------------------------------------ member routes
+
+// Slice 10 (task 00d83732): a route with `member: true` acts for the caller's
+// member, and the executor refuses it a caller with no user id as a bug (a
+// 500). The route table ties each such route to a guard that admits only a
+// caller with a user id: MEMBER_GUARDS, proved by properties/guard-member.cedar,
+// or a stage 1 that needs exactly user:self (only a member's session holds
+// it).
+describe("member routes: the guard admits only a caller with a user id", () => {
+  const isUserSelfOnly = (auth: RouteAuth) =>
+    auth.kind === "capability" &&
+    [auth.requiredCapability].flat().join() === "user:self";
+  const memberGuards: readonly string[] = MEMBER_GUARDS;
+
+  // MUTANT: mark a route member whose guard is operationalAuthenticated, or
+  // whose stage 1 also admits another capability (dies on the list).
+  test("every member route names a member guard or needs exactly user:self", () => {
+    const members = ALL_ROUTES.filter(
+      (r) => r.auth.kind !== "public" && r.auth.member === true,
+    );
+    const wrong = members
+      .filter(
+        (r) =>
+          r.auth.kind === "public" ||
+          !(memberGuards.includes(r.auth.guard) || isUserSelfOnly(r.auth)),
+      )
+      .map((r) => r.opId);
+    expect(wrong).toEqual([]);
+    // The enabling routes: both arms are used.
+    expect(
+      members.some(
+        (r) => r.auth.kind !== "public" && memberGuards.includes(r.auth.guard),
+      ),
+    ).toBe(true);
+    expect(
+      members.some(
+        (r) =>
+          r.auth.kind !== "public" &&
+          !memberGuards.includes(r.auth.guard) &&
+          isUserSelfOnly(r.auth),
+      ),
+    ).toBe(true);
+  });
+
+  // The property names the guards it proves: its list must be MEMBER_GUARDS,
+  // or the table test above trusts a guard nothing proved. MUTANT: add a
+  // guard to MEMBER_GUARDS only (dies on the comparison).
+  test("the property's guard list is MEMBER_GUARDS", () => {
+    const text = readFileSync(
+      join(import.meta.dir, "properties", "guard-member.cedar"),
+      "utf8",
+    );
+    const list = /!\[([^\]]*)\]\.contains\(resource\.guard\)/.exec(text);
+    expect(list).not.toBeNull();
+    const named = [...list![1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    expect(named.sort()).toEqual([...MEMBER_GUARDS].sort());
+  });
+
+  // memberDms.* and backends.listModels moved from operationalAuthenticated
+  // to and(operationalAuthenticated,hasOwningUser): a caller with no user id
+  // passes stage 1 and the old guard, and is now refused by the route's
+  // guard. MUTANT: one of them back on operationalAuthenticated.
+  test("a privileged agent with no manager passes stage 1 and the old guard, and the new guard refuses it", () => {
+    const moved = ALL_ROUTES.filter(
+      (r) =>
+        r.opId.startsWith("memberDms.") || r.opId === "backends.listModels",
+    );
+    expect(moved.some((r) => r.opId === "backends.listModels")).toBe(true);
+    expect(
+      moved.filter((r) => r.opId.startsWith("memberDms.")).length,
+    ).toBeGreaterThan(1);
+    const orphan = agent(null, true, false);
+    const managed = agent(MEMBER, true, false);
+    const answers = moved.map((r) => {
+      const params = { username: MEMBER, id: "m1", agentType: "claude" };
+      return {
+        opId: r.opId,
+        stage1: passesRouteStageOne(r.auth, orphan),
+        oldGuard: guardAllows(
+          "operationalAuthenticated",
+          orphan,
+          params,
+          undefined,
+          DEPS,
+        ),
+        orphan: runAuthorize(r.auth, orphan, params, undefined, DEPS).ok,
+        managed: runAuthorize(r.auth, managed, params, undefined, DEPS).ok,
+      };
+    });
+    expect(answers).toEqual(
+      moved.map((r) => ({
+        opId: r.opId,
+        stage1: true,
+        oldGuard: true,
+        orphan: false,
+        managed: true,
+      })),
+    );
+  });
 });
 
 // ------------------------------------------------------------ runAuthorize

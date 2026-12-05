@@ -3,6 +3,7 @@ import {
   ok,
   type HandlerErrorStatus,
   type RouteHandler,
+  memberIdOf,
 } from "../executor.ts";
 import {
   isOfficeOwnerIdentity,
@@ -85,8 +86,6 @@ function answer(result: Result) {
 export function providerAccountsHandlers(
   deps: ProviderAccountsDeps,
 ): Record<string, RouteHandler> {
-  const userId = (ctx: Parameters<RouteHandler>[0]): string | null =>
-    ctx.identity.scope === "user" ? ctx.identity.userId : null;
   // Only an owner signs the office account in or out (Nil, 2026-10-14).
   const officeDenied = (
     ctx: Parameters<RouteHandler>[0],
@@ -94,13 +93,11 @@ export function providerAccountsHandlers(
   ): boolean => selected === "office" && !isOfficeOwnerIdentity(ctx.identity);
   return {
     "providerAccounts.list": async (ctx) => {
-      const id = userId(ctx);
-      if (!id) return fail(403, "forbidden");
+      const id = memberIdOf(ctx);
       return ok({ accounts: await deps.list(id) });
     },
     "providerAccounts.start": async (ctx) => {
-      const id = userId(ctx);
-      if (!id) return fail(403, "forbidden");
+      const id = memberIdOf(ctx);
       const selectedProvider = provider(ctx.params.provider);
       if (!selectedProvider) return fail(404, "provider_not_found");
       const body = (ctx.body ?? {}) as { method?: unknown; scope?: unknown };
@@ -124,8 +121,7 @@ export function providerAccountsHandlers(
         : fail(result.status, result.code, result.message, result.detail);
     },
     "providerAccounts.callback": async (ctx) => {
-      const id = userId(ctx);
-      if (!id) return fail(403, "forbidden");
+      const id = memberIdOf(ctx);
       const selectedProvider = provider(ctx.params.provider);
       if (!selectedProvider) return fail(404, "provider_not_found");
       const body = (ctx.body ?? {}) as { scope?: unknown; code?: unknown };
@@ -144,13 +140,11 @@ export function providerAccountsHandlers(
         : fail(result.status, result.code, result.message);
     },
     "providerAccounts.refresh": async (ctx) => {
-      const id = userId(ctx);
-      if (!id) return fail(403, "forbidden");
+      const id = memberIdOf(ctx);
       return ok({ accounts: await deps.refresh(id) });
     },
     "providerAccounts.cancel": async (ctx) => {
-      const id = userId(ctx);
-      if (!id) return fail(403, "forbidden");
+      const id = memberIdOf(ctx);
       const selectedProvider = provider(ctx.params.provider);
       if (!selectedProvider) return fail(404, "provider_not_found");
       const selectedScope = scope(
@@ -167,8 +161,7 @@ export function providerAccountsHandlers(
         : fail(409, "no_login_in_progress");
     },
     "providerAccounts.disconnect": async (ctx) => {
-      const id = userId(ctx);
-      if (!id) return fail(403, "forbidden");
+      const id = memberIdOf(ctx);
       const selectedProvider = provider(ctx.params.provider);
       if (!selectedProvider) return fail(404, "provider_not_found");
       const selectedScope = scope(

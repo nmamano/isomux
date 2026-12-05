@@ -5,6 +5,7 @@ import {
   type HandlerErrorStatus,
   type HandlerResult,
   type RouteHandler,
+  memberIdOf,
 } from "../executor.ts";
 import type {
   UserEnvNamesRes,
@@ -54,13 +55,6 @@ export interface UserEnvDeps {
   setOfficeOne(name: string, value: string, note: unknown): Outcome;
   removeOfficeOne(name: string): Outcome | false;
   pushOpenCodeSettings?: PushOpenCodeSettings;
-}
-
-function subjectUserId(ctx: Parameters<RouteHandler>[0]): string | null {
-  return (ctx.identity.scope === "user" || ctx.identity.scope === "api") &&
-    ctx.identity.userId
-    ? ctx.identity.userId
-    : null;
 }
 
 function valuesFromBody(body: unknown): Record<string, string> | null {
@@ -142,8 +136,7 @@ export function userEnvHandlers(
   };
   return {
     "userEnv.get": (ctx) => {
-      const userId = subjectUserId(ctx);
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       try {
         return ok(deps.get(userId));
       } catch {
@@ -164,8 +157,7 @@ export function userEnvHandlers(
       }
     },
     "userEnv.replace": (ctx) => {
-      const userId = subjectUserId(ctx);
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const values = valuesFromBody(ctx.body);
       if (!values)
         return fail(400, "invalid_env", "values must be a string map");

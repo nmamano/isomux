@@ -4225,7 +4225,6 @@ function buildExecutorDeps(
       // Read at request time: createManagers makes a new store on each boot.
       links: () => githubLinks,
       roomExists: (roomId) => !!agentManager.roomById(roomId),
-      userIdOf: (identity) => identity.userId,
       linked: stepsChanged,
     }),
   );

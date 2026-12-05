@@ -29,6 +29,7 @@ import {
   type PreconditionFn,
   type RouteHandler,
   type RouteHandlerContext,
+  memberIdOf,
 } from "../executor.ts";
 import {
   WEBHOOK_DELIVERY_LOG_MAX,
@@ -362,9 +363,7 @@ export function webhooksHandlers(
     }),
 
     "webhooks.create": guarded((ctx) => {
-      // hasOwningUser has run; this narrows the type.
-      const userId = ctx.identity.userId;
-      if (userId === null) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const fields = resolveWebhookFields(ctx.identity, ctx.body, null);
       const { createdBy, username } = deps.attributionFor(ctx.identity);
       const record = registry.create({

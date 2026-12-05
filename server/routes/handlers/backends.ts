@@ -20,7 +20,7 @@
 // SPAWN_EXCEEDS_AGENT). The agent record and the folder check come in through
 // BackendsDeps.
 
-import { ok, fail, type RouteHandler } from "../executor.ts";
+import { ok, fail, type RouteHandler, memberIdOf } from "../executor.ts";
 import type { AgentInfo, BackendModelWire } from "../../../shared/types.ts";
 import { identityHasCapability } from "../../identity/index.ts";
 import { hasFullReach, SPAWN_EXCEEDS_AGENT } from "../../spawn-agent-limits.ts";
@@ -49,10 +49,8 @@ export function backendsHandlers(
 ): Record<string, RouteHandler> {
   return {
     "backends.listModels": async (ctx) => {
-      // Every caller acts for a member; fail closed if somehow absent rather
-      // than resolve env for nobody.
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      // Every caller acts for a member (the guard needs one).
+      const userId = memberIdOf(ctx);
       const body = (ctx.body ?? {}) as {
         cwd?: unknown;
         includeHidden?: unknown;

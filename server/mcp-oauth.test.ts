@@ -593,6 +593,7 @@ describe("the callback route", () => {
   function callbackCtx(userId: string, query: URLSearchParams) {
     return {
       identity: { scope: "user", userId },
+      memberId: userId,
       params: {},
       body: undefined,
       rawBody: "",

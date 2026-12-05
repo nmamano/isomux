@@ -128,6 +128,12 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     expect: "holds",
   },
   {
+    name: "route.guard: a member guard, or user:self alone at stage 1, admits only an identity with a userId",
+    action: "route.guard",
+    property: "guard-member.cedar",
+    expect: "holds",
+  },
+  {
     name: "route.guard: officeOwner only for an owner's session",
     action: "route.guard",
     property: "guard-office-owner.cedar",

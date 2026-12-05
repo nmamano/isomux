@@ -12,7 +12,7 @@
 //
 // LEAF over the executor and the injected deps.
 
-import { ok, fail, type RouteHandler } from "../executor.ts";
+import { memberIdOf, ok, type RouteHandler } from "../executor.ts";
 import type {
   IntegrationChange,
   IntegrationChangeKind,
@@ -68,8 +68,7 @@ export function integrationChangesHandlers(
   };
   return {
     "integrationChanges.list": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       const now = deps.now?.() ?? Date.now();
       const entries = deps.memberChanges({
         userId,

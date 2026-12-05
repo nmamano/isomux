@@ -2,13 +2,14 @@
 // idempotency(handler) -> render in isolation with fake routes/identities/deps
 // (no server boot, no managers). Zero LLM.
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
 import {
   executeRoute,
   ok,
   created,
   noContent,
   fail,
+  memberIdOf,
   type ExecutorDeps,
   type RouteHandler,
   type PreconditionFn,
@@ -160,6 +161,97 @@ describe("executor: authorization", () => {
       expect((await res.json()).error.code).toBe("forbidden");
       expect(ran).toBe(false);
     }
+  });
+});
+
+// --- Member routes ----------------------------------------------------------
+// Slice 10 of task 00d83732: a route with `member: true` acts for the
+// caller's member. Its guard admits only a caller with a user id (the route
+// table test in server/policy/route-guard.test.ts), so a null here is a bug:
+// the executor answers 500 internal and never runs the handler. A handler that
+// reads the member on a route that did not declare one fails the same way.
+describe("executor: a member route", () => {
+  // The guard "authenticated" admits a caller with no user id: here it
+  // stands in for a guard bug.
+  const memberAuth: RouteAuth = {
+    kind: "capability",
+    requiredCapability: "task:read",
+    guard: "authenticated",
+    member: true,
+  };
+  // An agent with no manager: the guard rows allow it (a user session with
+  // no user id is facts-invalid at the guard and never reaches the executor).
+  const noUser: Identity = { ...agentIdentity(), userId: null };
+
+  it("hands the handler the caller's member", async () => {
+    const r = route("m.get", "GET", "/api/m", memberAuth);
+    const deps = makeDeps({ "m.get": (ctx) => ok({ me: memberIdOf(ctx) }) });
+    const res = await executeRoute(
+      match(r),
+      req("GET", "/api/m"),
+      userIdentity("member"),
+      deps,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ me: "u1" });
+  });
+
+  // MUTANT: the executor sets no member check (the handler runs, or reads
+  // undefined as the member).
+  it("answers 500 internal for a caller with no user id, and the handler does not run", async () => {
+    let ran = false;
+    const r = route("m.get", "GET", "/api/m", memberAuth);
+    const deps = makeDeps({
+      "m.get": () => {
+        ran = true;
+        return noContent();
+      },
+    });
+    // The guard admits this caller: without `member` the handler runs.
+    const plain = route("m.get", "GET", "/api/m", {
+      ...memberAuth,
+      member: undefined,
+    });
+    const admitted = await executeRoute(
+      match(plain),
+      req("GET", "/api/m"),
+      noUser,
+      deps,
+    );
+    expect(admitted.status).toBe(204);
+    expect(ran).toBe(true);
+    ran = false;
+    const spy = spyOn(console, "error").mockImplementation(() => {});
+    let res: Response;
+    try {
+      res = await executeRoute(match(r), req("GET", "/api/m"), noUser, deps);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe("internal");
+    expect(ran).toBe(false);
+  });
+
+  // MUTANT: memberIdOf falls back to identity.userId on a route that did not
+  // declare a member.
+  it("answers 500 internal when a handler reads the member of a route that declares none", async () => {
+    const r = route("m.get", "GET", "/api/m", capAuth("task:read"));
+    const deps = makeDeps({ "m.get": (ctx) => ok({ me: memberIdOf(ctx) }) });
+    const spy = spyOn(console, "error").mockImplementation(() => {});
+    let res: Response;
+    try {
+      res = await executeRoute(
+        match(r),
+        req("GET", "/api/m"),
+        userIdentity("member"),
+        deps,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe("internal");
   });
 });
 

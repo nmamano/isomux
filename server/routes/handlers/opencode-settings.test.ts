@@ -32,6 +32,7 @@ function ctx(
 ): RouteHandlerContext {
   return {
     identity,
+    memberId: "u1",
     params,
     body,
     rawBody: "",

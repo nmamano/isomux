@@ -41,7 +41,12 @@ when {
   (context.agentLive &&
    (context.killedRoomKnown || context.killedManagerUserId != "")) ||
   (context.killedRoomExists && !context.killedRoomKnown) ||
-  (context.bodySenderAgentId != "" && !context.bodySenderSet)
+  (context.bodySenderAgentId != "" && !context.bodySenderSet) ||
+  // A member's session always names its member (identityFromSession), only
+  // a session holds user:self, and the owner lookup needs a userId.
+  (principal.scope == "user" && principal.userId == "") ||
+  (principal.caps.contains("user:self") && principal.scope != "user") ||
+  (context.ownerUser && principal.userId == "")
 };
 
 @id("guard:operationalAuthenticated")

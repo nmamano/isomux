@@ -92,6 +92,7 @@ async function landing(
   });
   const result = await handlers["mcpOAuth.callback"]({
     identity: { scope: "user", userId },
+    memberId: userId,
     params: {},
     body: undefined,
     rawBody: "",

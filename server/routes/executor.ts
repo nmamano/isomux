@@ -173,6 +173,18 @@ export interface RouteHandlerContext {
   // "text" when the body was built from the text/plain form (its query and
   // text), so a handler can tell a list parameter from a JSON array.
   form?: "text";
+  // The caller's member, on a route with `member: true` (RouteAuth): the
+  // executor sets it after authorization. Read it with memberIdOf.
+  memberId?: string;
+}
+
+// The member a `member: true` route acts for. Its guard admits only an
+// identity with a userId, so a missing one is a bug: the throw is a 500
+// internal, as is a call on a route that did not declare `member`.
+export function memberIdOf(ctx: RouteHandlerContext): string {
+  if (ctx.memberId === undefined)
+    throw new Error("memberIdOf on a route without member: true");
+  return ctx.memberId;
 }
 
 export type RouteHandler = (
@@ -477,6 +489,17 @@ export async function executeRoute(
 
   const refused = authorizeRoute(route, identity, params, body, deps.guardDeps);
   if (refused) return render(refused);
+  // A member route's guard admits only an identity with a userId
+  // (MEMBER_GUARDS): a null here is a bug, not a refusal.
+  if (route.auth.member) {
+    if (!identity.userId) {
+      console.error(
+        `[executor] ${route.opId}: a member route admitted an identity with no member (${identity.scope})`,
+      );
+      return render(fail(500, "internal"));
+    }
+    ctx.memberId = identity.userId;
+  }
 
   for (const pid of route.preconditions ?? []) {
     const fn = deps.preconditions.get(pid);

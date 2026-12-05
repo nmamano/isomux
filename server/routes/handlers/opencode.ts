@@ -3,7 +3,7 @@
 //
 // LEAF over the executor + shared types. Only the injected OpenCodeDeps.
 
-import { fail, ok, type RouteHandler } from "../executor.ts";
+import { memberIdOf, ok, type RouteHandler } from "../executor.ts";
 import type { OpenCodeStatusRes } from "../../../shared/contract-shapes.ts";
 
 export interface OpenCodeDeps {
@@ -15,8 +15,7 @@ export function openCodeHandlers(
 ): Record<string, RouteHandler> {
   return {
     "openCode.status": async (ctx) => {
-      const userId = ctx.identity.scope === "user" ? ctx.identity.userId : null;
-      if (!userId) return fail(403, "forbidden");
+      const userId = memberIdOf(ctx);
       return ok(deps.status(userId));
     },
   };

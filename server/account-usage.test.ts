@@ -770,6 +770,7 @@ describe("accountUsageHandlers", () => {
     query = "",
   ): RouteHandlerContext => ({
     identity,
+    memberId: "u1",
     params,
     body: undefined,
     rawBody: "",
@@ -842,6 +843,7 @@ describe("accountUsageHandlers", () => {
     const as = (who: Identity, params: Record<string, string> = {}) => ({
       ...ctx(params),
       identity: who,
+      memberId: who.userId!,
     });
     await handlers["accountUsage.list"]!(as(identity));
     await handlers["accountUsage.list"]!(as(member));
