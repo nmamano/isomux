@@ -249,6 +249,45 @@ export interface ReachContextFacts {
   textIsData: boolean;
 }
 
+// record.* (row 8, server/policy/records.ts): the identity that changes a
+// stored record inside a handler. "" for an id it does not carry.
+export interface RecordActorFacts {
+  // Identity scope: "user", "api", "agent", "cron-run" or "app".
+  scope: string;
+  // identity.userId, "" for none.
+  userId: string;
+  // identity.agentId, "" for none.
+  agentId: string;
+  // The agent's stop (agentAccess, Standard when absent); the rules read it
+  // only for scope "agent".
+  stopRank: number;
+  // isPrivilegedAgent(identity): false for every scope but "agent".
+  privileged: boolean;
+  // record.chat.delete only, for an identity that is not room-bound:
+  // hasOfficeOwnerReach. false otherwise (not looked up).
+  officeOwner: boolean;
+}
+
+// The stored record the handler changes. "" for an id it does not carry,
+// and for every field an action does not read.
+export interface RecordFacts {
+  // A chat post's or a DM message's userId.
+  userId: string;
+  // A room chat post's agentId.
+  agentId: string;
+  // A task's createdByAgentId.
+  createdByAgentId: string;
+}
+
+export const RECORD_ACTIONS = [
+  "record.task.change",
+  "record.chat.edit",
+  "record.chat.delete",
+  "record.chat.markRead",
+  "record.dm.change",
+] as const;
+export type RecordAction = (typeof RECORD_ACTIONS)[number];
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -300,6 +339,12 @@ export type PolicyRequest =
       context: ReachContextFacts;
     }
   | {
+      action: RecordAction;
+      principal: RecordActorFacts;
+      resource: RecordFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "label.shared.plain" | "label.run.plain";
       principal: WriterFacts;
       resource: Record<string, never>;
@@ -321,6 +366,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "route.guard",
   "reach.call",
   "prompt.answer",
+  ...RECORD_ACTIONS,
 ];
 
 // The principal and resource entity types of each action in
@@ -345,6 +391,11 @@ export const ACTION_TYPES: Readonly<
   "route.guard": { principal: "GuardCaller", resource: "GuardRoute" },
   "reach.call": { principal: "ReachActor", resource: "ReachRoute" },
   "prompt.answer": { principal: "ReachActor", resource: "ReachRoute" },
+  "record.task.change": { principal: "RecordActor", resource: "Record" },
+  "record.chat.edit": { principal: "RecordActor", resource: "Record" },
+  "record.chat.delete": { principal: "RecordActor", resource: "Record" },
+  "record.chat.markRead": { principal: "RecordActor", resource: "Record" },
+  "record.dm.change": { principal: "RecordActor", resource: "Record" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -381,6 +432,7 @@ export const POLICY_IDS = {
   guardStage1: "guard-stage-1",
   guardFactsInvalid: "guard-facts-invalid",
   reachFactsInvalid: "reach-facts-invalid",
+  recordFactsInvalid: "record-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -391,6 +443,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.writerFactsInvalid,
   POLICY_IDS.guardFactsInvalid,
   POLICY_IDS.reachFactsInvalid,
+  POLICY_IDS.recordFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

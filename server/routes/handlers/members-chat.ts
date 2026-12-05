@@ -30,6 +30,7 @@ import {
   created,
   noContent,
   fail,
+  recordRefusal,
   file,
   type HandlerResult,
   type RouteHandler,
@@ -55,7 +56,12 @@ import {
   type MembersChatStore,
   type PostInput,
 } from "../../members-chat.ts";
-import { agentAccessOf } from "../../../shared/agent-access.ts";
+import {
+  chatDeleteAllowed,
+  chatEditAllowed,
+  chatMarkReadAllowed,
+  isRoomBoundAgent,
+} from "../../policy/records.ts";
 import { LOBBY_ROOM_ID } from "../../../shared/types.ts";
 
 // Same limits as agents.upload.
@@ -236,25 +242,6 @@ export interface RoomChatReachDeps {
 
 export type RoomChatReach = { ok: true } | { ok: false; status: 403 | 404 };
 
-// Whether an agent identity is at the privileged stop: the stop its token
-// was minted with, or for a token from before the slider, its privileged
-// set. Never chat:room, which every agent stop holds.
-export function isPrivilegedAgent(identity: Identity): boolean {
-  if (identity.scope !== "agent") return false;
-  if (identity.agentAccess) return identity.agentAccess === "privileged";
-  return (
-    agentAccessOf({
-      privileged: identity.capabilities.includes("chat:members"),
-    }) === "privileged"
-  );
-}
-
-// An agent that is not privileged: it reaches only its live room, edits only
-// its own posts and has no read pointer of its own.
-function isRoomBoundAgent(identity: Identity): boolean {
-  return identity.scope === "agent" && !isPrivilegedAgent(identity);
-}
-
 // Whether identity reaches roomId's chat. An unknown or closed room is 404 for
 // everyone, owners too. People, API tokens and privileged agents: the lobby
 // always, other rooms by room access. Any other agent: only its live room,
@@ -301,13 +288,6 @@ export interface RoomChatDeps extends RoomChatReachDeps {
     readPointer: string | null,
     unread: number,
   ): void;
-}
-
-// Whether identity wrote `message` in the ownership sense of the header.
-function ownsPost(identity: Identity, message: MembersChatMessage): boolean {
-  if (isRoomBoundAgent(identity))
-    return !!identity.agentId && message.agentId === identity.agentId;
-  return !!identity.userId && message.userId === identity.userId;
 }
 
 const OP_SUFFIXES = [
@@ -409,7 +389,11 @@ export function roomChatHandlers(
       if (!isOpen(r)) return r;
       const existing = r.store.get(ctx.params.id);
       if (!existing) return fail(404, "not_found");
-      if (!ownsPost(ctx.identity, existing)) return fail(403, "forbidden");
+      const refused = recordRefusal(
+        chatEditAllowed(ctx.identity, existing),
+        "forbidden",
+      );
+      if (refused) return refused;
       const body = (ctx.body ?? {}) as Partial<MembersChatEditReq>;
       if (typeof body.text !== "string") {
         return fail(400, "invalid_request", "text must be a string");
@@ -461,10 +445,11 @@ export function roomChatHandlers(
       if (!isOpen(r)) return r;
       const existing = r.store.get(ctx.params.id);
       if (!existing) return fail(404, "not_found");
-      const ownerReach =
-        !isRoomBoundAgent(ctx.identity) && deps.isOwner(ctx.identity);
-      if (!ownsPost(ctx.identity, existing) && !ownerReach)
-        return fail(403, "forbidden");
+      const refused = recordRefusal(
+        chatDeleteAllowed(ctx.identity, existing, (i) => deps.isOwner(i)),
+        "forbidden",
+      );
+      if (refused) return refused;
       if (!r.store.delete(existing.id)) return fail(404, "not_found");
       deps.emitDeleted(r.roomId, existing.id);
       return noContent();
@@ -474,9 +459,14 @@ export function roomChatHandlers(
       const r = open(ctx, roomOf(ctx));
       if (!isOpen(r)) return r;
       const userId = ctx.identity.userId;
-      // An agent that is not privileged would move its manager's pointer.
-      if (!userId || isRoomBoundAgent(ctx.identity))
-        return fail(403, "forbidden");
+      const refused = recordRefusal(
+        chatMarkReadAllowed(ctx.identity),
+        "forbidden",
+      );
+      if (refused) return refused;
+      // Narrows the type: chatMarkReadAllowed refuses an identity with no
+      // user.
+      if (!userId) return fail(403, "forbidden");
       const body = (ctx.body ?? {}) as Partial<MembersChatReadReq>;
       if (typeof body.lastReadId !== "string") {
         return fail(400, "invalid_request", "lastReadId must be a string");

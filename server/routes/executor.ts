@@ -49,6 +49,7 @@ import {
 import type { IdempotencyCache } from "../transport/idempotency.ts";
 import { readPlainTextForm } from "../../shared/plain-text-form.ts";
 import { REPLIES_ONLY_READ_AREAS } from "../../shared/api-token-limits.ts";
+import type { RecordAnswer } from "../policy/records.ts";
 
 // A typed union so resource handlers do not construct a Response; the executor
 // renders it (status, envelope, idempotency storage). `file` is for byte/stream
@@ -130,6 +131,20 @@ export const fail = (
   message?: string,
   detail?: Record<string, unknown>,
 ): HandlerResult => ({ kind: "error", status, code, message, detail });
+
+// The answer of a record check (server/policy/records.ts) as a handler
+// result: null when allowed, the handler's 403 when refused, and a 500 with
+// the code and no message on a policy core failure.
+export const recordRefusal = (
+  answer: RecordAnswer,
+  code: string,
+  message?: string,
+): HandlerResult | null =>
+  answer === true
+    ? null
+    : answer === false
+      ? fail(403, code, message)
+      : fail(500, answer);
 
 // What every resource handler / precondition sees. `body` is the parsed JSON
 // body (undefined for GET / multipart / empty); `rawBody` is the exact received

@@ -20,6 +20,12 @@ import {
 } from "./harness.ts";
 import { getAgentTokenRaw, mintRunToken } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
+import {
+  restoreShippedCedarPolicies,
+  setCedarPoliciesForTest,
+  shippedPolicyText,
+} from "../policy/cedar.ts";
+import { takePolicyEvents } from "../policy/policy-events.ts";
 import { acceptInvite } from "../auth.ts";
 import { mintMemberLink } from "./member-link.ts";
 import { createMembersChatStore } from "../members-chat.ts";
@@ -550,6 +556,32 @@ describe("room chat reach: agents", () => {
 });
 
 describe("room chat ownership", () => {
+  // A failure of the policy core on a post's record check (task 00d83732
+  // slice 9) is a 500 with its code, never the 403. MUTANT: answer a failed
+  // decision with the 403.
+  it("a policy core failure on the edit check is a 500, and the post stays", async () => {
+    const o = await office();
+    const mine = await posted(o.srv, o.mia.who, o.roomA, "mia");
+    setCedarPoliciesForTest(`${shippedPolicyText()}
+@id("test-record-error")
+permit (principal, action == Action::"record.chat.edit", resource)
+when { 9223372036854775807 + 1 > 0 };
+`);
+    let r: Res;
+    try {
+      r = await api(o.srv, o.mia.who, "PATCH", chat(o.roomA, `/${mine.id}`), {
+        text: "edited",
+      });
+    } finally {
+      restoreShippedCedarPolicies();
+    }
+    expect(`${r.status} ${r.code}`).toBe("500 policy_engine_error");
+    expect(takePolicyEvents().map((e) => `${e.kind} ${e.action}`)).toContain(
+      "engine-error record.chat.edit",
+    );
+    expect(contents(await pageOf(o.srv, o.mia.who, o.roomA))).toContain("mia");
+  });
+
   it("an agent edits and deletes only its own posts; owner reach is for people and privileged agents", async () => {
     const o = await office();
     const owner = { username: o.owner.username, userId: o.owner.userId };

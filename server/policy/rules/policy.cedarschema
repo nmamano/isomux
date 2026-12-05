@@ -166,3 +166,21 @@ action "reach.call", "prompt.answer" appliesTo {
     textIsData: Bool,
   },
 };
+
+// record.*: the record checks inside handlers (row 8,
+// server/policy/records.ts). Scope: "user", "api", "agent", "cron-run" or
+// "app"; "" for an id the identity or the record does not carry.
+entity RecordActor = {
+  scope: String,
+  userId: String,
+  agentId: String,
+  stopRank: Long,
+  privileged: Bool,
+  officeOwner: Bool,
+};
+entity Record = { userId: String, agentId: String, createdByAgentId: String };
+action "record.task.change", "record.chat.edit", "record.chat.delete", "record.chat.markRead", "record.dm.change" appliesTo {
+  principal: RecordActor,
+  resource: Record,
+  context: {},
+};

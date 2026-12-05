@@ -25,6 +25,12 @@ import { mintAgentToken } from "../identity/tokens.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import { dropRemovedMember } from "../removed-members.ts";
 import { getUserByName } from "../users.ts";
+import {
+  restoreShippedCedarPolicies,
+  setCedarPoliciesForTest,
+  shippedPolicyText,
+} from "../policy/cedar.ts";
+import { takePolicyEvents } from "../policy/policy-events.ts";
 import type {
   AgentInfo,
   MemberDmSummary,
@@ -426,6 +432,35 @@ describe("1:1 chats: who is in the pair", () => {
     expect((await pageOf(srv, mia, pau.id)).messages.map((m) => m.id)).toEqual([
       sent.id,
     ]);
+  });
+
+  // A failure of the policy core on a message's record check (task 00d83732
+  // slice 9) is a 500 with its code, never the 403. MUTANT: answer a failed
+  // decision with the 403.
+  it("a policy core failure on the edit check is a 500, and the message stays", async () => {
+    const { srv, nil, pau } = await office();
+    const fromPau = await sayOk(srv, pau, nil.id, "pau's");
+    setCedarPoliciesForTest(`${shippedPolicyText()}
+@id("test-record-error")
+permit (principal, action == Action::"record.dm.change", resource)
+when { 9223372036854775807 + 1 > 0 };
+`);
+    let r: Res;
+    try {
+      r = await call(srv, pau, "PATCH", `${chat(nil.id)}/${fromPau.id}`, {
+        text: "edited",
+      });
+    } finally {
+      restoreShippedCedarPolicies();
+    }
+    const code = (r.body as { error?: { code?: string } } | null)?.error?.code;
+    expect(`${r.status} ${code}`).toBe("500 policy_engine_error");
+    expect(takePolicyEvents().map((e) => `${e.kind} ${e.action}`)).toContain(
+      "engine-error record.dm.change",
+    );
+    expect(
+      (await pageOf(srv, pau, nil.id)).messages.map((m) => m.content),
+    ).toEqual(["pau's"]);
   });
 
   it("edit and delete are your own only; an owner in the pair cannot delete the peer's", async () => {

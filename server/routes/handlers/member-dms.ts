@@ -22,6 +22,7 @@ import {
   created,
   noContent,
   fail,
+  recordRefusal,
   file,
   type HandlerResult,
   type RouteHandler,
@@ -36,6 +37,7 @@ import type {
   MembersChatReadReq,
 } from "../../../shared/contract-shapes.ts";
 import { downloadHeader } from "../../mime-types.ts";
+import { dmChangeAllowed } from "../../policy/records.ts";
 import type { MemberDmsStore, MemberNameOf } from "../../member-dms.ts";
 import { validateContent, type MembersChatStore } from "../../members-chat.ts";
 import {
@@ -203,7 +205,11 @@ export function memberDmHandlers(
       const store = existing(p);
       const target = store?.get(ctx.params.id);
       if (!store || !target) return fail(404, "not_found");
-      if (target.userId !== p.me.id) return fail(403, "forbidden");
+      const refused = recordRefusal(
+        dmChangeAllowed(ctx.identity, target),
+        "forbidden",
+      );
+      if (refused) return refused;
       const body = (ctx.body ?? {}) as Partial<MembersChatEditReq>;
       if (typeof body.text !== "string")
         return fail(400, "invalid_request", "text must be a string");
@@ -244,7 +250,11 @@ export function memberDmHandlers(
       const store = existing(p);
       const target = store?.get(ctx.params.id);
       if (!store || !target) return fail(404, "not_found");
-      if (target.userId !== p.me.id) return fail(403, "forbidden");
+      const refused = recordRefusal(
+        dmChangeAllowed(ctx.identity, target),
+        "forbidden",
+      );
+      if (refused) return refused;
       if (!store.delete(target.id)) return fail(404, "not_found");
       deps.emitDeleted(p.me.id, p.peer.id, target.id);
       deps.emitDeleted(p.peer.id, p.me.id, target.id);

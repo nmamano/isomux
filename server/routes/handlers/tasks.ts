@@ -25,10 +25,11 @@ import {
   created,
   noContent,
   fail,
+  recordRefusal,
   type RouteHandler,
 } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
-import { belowStandard } from "../../../shared/agent-access.ts";
+import { taskChangeAllowed } from "../../policy/records.ts";
 import { writesAsData } from "../../identity/agent-fit.ts";
 import type { TaskDetailExternal, TaskItem } from "../../../shared/types.ts";
 import { taskVisibleTo, type TaskViewer } from "../../task-visibility.ts";
@@ -114,28 +115,12 @@ function taskVisible(task: TaskItem, viewer: TaskViewer): boolean {
   return taskVisibleTo(task.roomId, viewer);
 }
 
-// An agent below Standard (no shell, may read text from strangers): its tasks
-// are marked, and it changes only the tasks it created.
-function limitedAgent(identity: Identity): boolean {
-  return (
-    identity.scope === "agent" &&
-    identity.agentAccess !== undefined &&
-    belowStandard(identity.agentAccess)
-  );
-}
-
 // Text from an agent below Standard, a replies-only API token, or a member or
 // API token whose permission pack or token limits bound what it may write to
 // agents (writesAsData): a task it creates, or a change of its that carries text, is
 // marked, so agents read it as data.
 function marksTask(identity: Identity): boolean {
   return writesAsData(identity);
-}
-
-// Whether `identity` may change `task`: everyone the board lets see it, except
-// an agent below Standard on a task it did not create.
-function mayChange(task: TaskItem, identity: Identity): boolean {
-  return !limitedAgent(identity) || task.createdByAgentId === identity.agentId;
 }
 
 const NOT_YOUR_TASK =
@@ -402,8 +387,12 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
       // task the caller can't see is the same 404 as an unknown id).
       const current = visibleTask(ctx.params.id, ctx.identity);
       if (!current) return fail(404, "not_found");
-      if (!mayChange(current, ctx.identity))
-        return fail(403, "forbidden", NOT_YOUR_TASK);
+      const refused = recordRefusal(
+        taskChangeAllowed(ctx.identity, current),
+        "forbidden",
+        NOT_YOUR_TASK,
+      );
+      if (refused) return refused;
       // The check and the write below run in one synchronous step, so no
       // other write can land between them.
       if (body.version !== current.version) {
@@ -456,8 +445,12 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
       const body = (ctx.body ?? {}) as TaskClaimReq;
       const current = visibleTask(ctx.params.id, ctx.identity);
       if (!current) return fail(404, "not_found");
-      if (!mayChange(current, ctx.identity))
-        return fail(403, "forbidden", NOT_YOUR_TASK);
+      const refused = recordRefusal(
+        taskChangeAllowed(ctx.identity, current),
+        "forbidden",
+        NOT_YOUR_TASK,
+      );
+      if (refused) return refused;
       // A claim takes an unheld task, or one the named assignee already holds.
       // Taking a task from its holder is an explicit PATCH of assignee, which
       // carries the version (task 4243ecc0).
@@ -501,8 +494,12 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
     "tasks.done": (ctx) => {
       const current = visibleTask(ctx.params.id, ctx.identity);
       if (!current) return fail(404, "not_found");
-      if (!mayChange(current, ctx.identity))
-        return fail(403, "forbidden", NOT_YOUR_TASK);
+      const refused = recordRefusal(
+        taskChangeAllowed(ctx.identity, current),
+        "forbidden",
+        NOT_YOUR_TASK,
+      );
+      if (refused) return refused;
       const task = deps.updateTask(ctx.params.id, { status: "done" });
       return task ? ok(task) : fail(404, "not_found");
     },
@@ -510,8 +507,12 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
     "tasks.delete": (ctx) => {
       const current = visibleTask(ctx.params.id, ctx.identity);
       if (!current) return fail(404, "not_found");
-      if (!mayChange(current, ctx.identity))
-        return fail(403, "forbidden", NOT_YOUR_TASK);
+      const refused = recordRefusal(
+        taskChangeAllowed(ctx.identity, current),
+        "forbidden",
+        NOT_YOUR_TASK,
+      );
+      if (refused) return refused;
       return deps.deleteTask(ctx.params.id)
         ? noContent()
         : fail(404, "not_found");

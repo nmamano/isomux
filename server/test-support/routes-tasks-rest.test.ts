@@ -22,6 +22,12 @@ import {
 import { mintAgentToken, mintRunToken } from "../identity/tokens.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import { mintApiToken } from "../api-tokens.ts";
+import {
+  restoreShippedCedarPolicies,
+  setCedarPoliciesForTest,
+  shippedPolicyText,
+} from "../policy/cedar.ts";
+import { takePolicyEvents } from "../policy/policy-events.ts";
 import type { AgentInfo, TaskItem } from "../../shared/types.ts";
 import {
   MAX_TASK_IDS_PER_LOOKUP,
@@ -229,6 +235,46 @@ describe("routes/tasks REST: attribution and lifecycle", () => {
       body: { version: "any", title: "x" },
     });
     expect(missing.status).toBe(404);
+  });
+
+  // A failure of the policy core on the task's record check (task 00d83732
+  // slice 9) is a 500 with its code, never the handler's 403 with its
+  // refusal text. MUTANT: answer a failed decision with the 403.
+  it("a policy core failure on the record check is a 500, and the task stays", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const sid = owner.rawSessionId;
+    const created = (
+      await api(srv, "/api/tasks", {
+        method: "POST",
+        rawSessionId: sid,
+        body: { title: "T" },
+      })
+    ).body as TaskItem;
+    setCedarPoliciesForTest(`${shippedPolicyText()}
+@id("test-record-error")
+permit (principal, action == Action::"record.task.change", resource)
+when { 9223372036854775807 + 1 > 0 };
+`);
+    let r: Res;
+    try {
+      r = await api(srv, `/api/tasks/${created.id}`, {
+        method: "PATCH",
+        rawSessionId: sid,
+        body: { version: currentVersion(srv, created.id), title: "T2" },
+      });
+    } finally {
+      restoreShippedCedarPolicies();
+    }
+    const code = (r.body as { error?: { code?: string } } | null)?.error?.code;
+    expect(`${r.status} ${code}`).toBe("500 policy_engine_error");
+    expect(takePolicyEvents().map((e) => `${e.kind} ${e.action}`)).toContain(
+      "engine-error record.task.change",
+    );
+    expect(
+      srv.agentManager.getTasks().find((t) => t.id === created.id)?.title,
+    ).toBe("T");
   });
 
   it("an agent token: createdBy is the agent and username its manager; a create files into its own room and '' files it global; it re-files a task into its own room and filters the list by it", async () => {

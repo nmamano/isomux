@@ -203,4 +203,33 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "prompt-answer.cedar",
     expect: "holds",
   },
+  // The record checks inside handlers (row 8, slice 9).
+  {
+    name: "record.task.change: an agent below Standard changes only the tasks it created",
+    action: "record.task.change",
+    property: "record-task-own.cedar",
+    expect: "holds",
+  },
+  ...(
+    ["record.chat.edit", "record.chat.delete", "record.chat.markRead"] as const
+  ).map((action): PropertyCheck => ({
+    name: `${action}: a room-bound agent ${action === "record.chat.markRead" ? "moves no read pointer" : "changes only its own posts"}`,
+    action,
+    property: "record-chat-room-bound.cedar",
+    expect: "holds",
+  })),
+  ...(["record.chat.edit", "record.chat.delete"] as const).map(
+    (action): PropertyCheck => ({
+      name: `${action}: another's post ${action === "record.chat.edit" ? "by nobody" : "only by an office owner that is not room-bound"}`,
+      action,
+      property: "record-chat-others-post.cedar",
+      expect: "holds",
+    }),
+  ),
+  {
+    name: "record.dm.change: only the member who wrote the message",
+    action: "record.dm.change",
+    property: "record-dm-own.cedar",
+    expect: "holds",
+  },
 ];
