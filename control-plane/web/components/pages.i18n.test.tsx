@@ -371,6 +371,7 @@ describe("the office page", () => {
         comped: false,
         endedAt: null,
         customerCancelled: true,
+        scheduledEndBy: "customer",
         cancellationPolicy: "launch",
       },
     };

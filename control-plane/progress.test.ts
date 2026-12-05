@@ -862,6 +862,57 @@ describe("comped means an ACTIVE full discount", () => {
   });
 });
 
+describe("who scheduled the end", () => {
+  // The page shows "Keep my office" only for "customer", so every other reason
+  // (a dispute, a failed payment, none, one Stripe adds later) must not read as
+  // "customer". Null once the subscription has ended or no end is scheduled.
+  test("each reason maps to who scheduled the end, and only a running scheduled end has one", async () => {
+    const NOW = 1_700_000_000_000;
+    const store = await tempStore(() => NOW);
+    const { reservation, account } = await signedUp(store);
+    await store.sqlRun(
+      "insert into subscriptions (id, account_id, instance_id, stripe_customer_id, " +
+        "status, current_period_end, cancel_at_period_end, cancellation_policy, " +
+        "ever_full_discount, payment_failures, episode_state, version, created_at, updated_at) " +
+        "values ('sub_1', $1, $2, 'cus_1', 'active', $3, 0, 'launch', 0, 0, 'none', 1, $4, $4)",
+      [account.id, reservation.instance_id, NOW + 86_400_000, NOW],
+    );
+    const cases: [number, string | null, number | null, string | null][] = [
+      [1, "cancellation_requested", null, "customer"],
+      [1, "payment_disputed", null, "dispute"],
+      [1, "payment_failed", null, "other"],
+      [1, null, null, "other"],
+      [1, "a_reason_stripe_adds_later", null, "other"],
+      [0, null, null, null],
+      [0, "payment_disputed", null, null],
+      [1, "payment_disputed", NOW - 1000, null],
+      [1, "cancellation_requested", NOW - 1000, null],
+    ];
+    const seen: unknown[] = [];
+    for (const [scheduled, reason, endedAt] of cases) {
+      await store.sqlRun(
+        "update subscriptions set cancel_at_period_end = $1, cancellation_reason = $2, " +
+          "ended_at = $3, status = $4 where id = 'sub_1'",
+        [scheduled, reason, endedAt, endedAt === null ? "active" : "canceled"],
+      );
+      const view = (await projectionFor(store, {
+        accountId: account.id,
+        instanceId: reservation.instance_id,
+      }))!;
+      // The row under test is the one the view read.
+      expect(view.subscription?.cancelAtPeriodEnd).toBe(scheduled === 1);
+      expect(view.subscription?.endedAt).toBe(endedAt);
+      seen.push([
+        scheduled,
+        reason,
+        endedAt,
+        view.subscription?.scheduledEndBy,
+      ]);
+    }
+    expect(seen).toEqual(cases);
+  });
+});
+
 describe("the price the office shows", () => {
   async function tierWith(
     currency: string | null | "no subscription",

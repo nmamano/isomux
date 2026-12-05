@@ -340,6 +340,12 @@ export const es: Catalog = {
     "Tu suscripción está programada para terminar el {date}. Tu oficina sigue sirviendo hasta el {date}, y después 7 días más hasta el {graceEnd}.",
   "office.cancel.scheduledAfter":
     "Después del {graceEnd} tu servidor se apaga. Tus datos se quedan en él durante un mes natural, y después el servidor se elimina de forma permanente.",
+  "office.cancel.scheduledDispute":
+    "Tu suscripción está programada para terminar el {date} porque se ha disputado uno de sus pagos.",
+  "office.cancel.scheduledOther":
+    "Tu suscripción está programada para terminar el {date}.",
+  "office.cancel.keepByEmail":
+    "Para conservar tu oficina, escribe a <mail>{address}</mail>.",
   "office.cancel.keep": "Mantener mi oficina",
   "office.cancel.keepCaveat":
     " Mantener tu oficina significa que tu suscripción se renueva el {date} y la facturación normal continúa.",
@@ -400,6 +406,8 @@ export const es: Catalog = {
     "Tu suscripción ya está programada para terminar.",
   "refusals.cancelNotCancelled":
     "Tu suscripción no está programada para terminar.",
+  "refusals.cancelNotCustomerCancel":
+    "No programaste tú esta cancelación, así que no puedes deshacerla aquí. Contacta con soporte para conservar tu oficina.",
   "refusals.cancelSubscriptionEnded":
     "Esta suscripción ha terminado, así que no se puede cambiar aquí. Contacta con soporte si necesitas ayuda.",
   "refusals.reinstatementNotCancelled":

@@ -342,6 +342,12 @@ export const en = {
     "Your subscription is scheduled to end on {date}. Your office keeps serving until {date}, and then for a further 7 days until {graceEnd}.",
   "office.cancel.scheduledAfter":
     "After {graceEnd} your server is powered off. Your data stays on it for one calendar month, and then the server is permanently deleted.",
+  "office.cancel.scheduledDispute":
+    "Your subscription is scheduled to end on {date} because a payment for it was disputed.",
+  "office.cancel.scheduledOther":
+    "Your subscription is scheduled to end on {date}.",
+  "office.cancel.keepByEmail":
+    "To keep your office, email <mail>{address}</mail>.",
   "office.cancel.keep": "Keep my office",
   "office.cancel.keepCaveat":
     " Keeping your office means your subscription renews on {date} and normal billing continues.",
@@ -407,6 +413,8 @@ export const en = {
   "refusals.cancelAlreadyCancelled":
     "Your subscription is already scheduled to end.",
   "refusals.cancelNotCancelled": "Your subscription is not scheduled to end.",
+  "refusals.cancelNotCustomerCancel":
+    "You did not schedule this cancellation, so you cannot undo it here. Contact support to keep your office.",
   "refusals.cancelSubscriptionEnded":
     "This subscription has ended, so it cannot be changed here. Contact support if you need help.",
   "refusals.reinstatementNotCancelled":

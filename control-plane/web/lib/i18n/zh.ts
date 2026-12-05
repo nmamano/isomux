@@ -269,6 +269,11 @@ export const zh: Catalog = {
     "订阅计划于 {date} 结束。办公室将继续提供服务至 {date}，然后再延长 7 天至 {graceEnd}。",
   "office.cancel.scheduledAfter":
     "{graceEnd} 之后服务器将关机。数据会在服务器上保留一个日历月，然后服务器将被永久删除。",
+  "office.cancel.scheduledDispute":
+    "订阅计划于 {date} 结束，因为其中一笔付款被提出争议。",
+  "office.cancel.scheduledOther": "订阅计划于 {date} 结束。",
+  "office.cancel.keepByEmail":
+    "如需保留办公室，请发送邮件至 <mail>{address}</mail>。",
   "office.cancel.keep": "保留我的办公室",
   "office.cancel.keepCaveat":
     "保留办公室意味着订阅将于 {date} 续订，并继续正常计费。",
@@ -316,6 +321,8 @@ export const zh: Catalog = {
   "refusals.cancelNoSubscription": "此办公室还没有订阅。",
   "refusals.cancelAlreadyCancelled": "你的订阅已安排结束。",
   "refusals.cancelNotCancelled": "你的订阅未安排结束。",
+  "refusals.cancelNotCustomerCancel":
+    "此取消并非由你安排，因此无法在此撤销。如需保留办公室，请联系支持人员。",
   "refusals.cancelSubscriptionEnded":
     "此订阅已结束，无法在此更改。如需帮助，请联系支持人员。",
   "refusals.reinstatementNotCancelled": "此办公室不处于取消后保留状态。",

@@ -60,6 +60,7 @@ const baseView: ProgressView = {
     comped: false,
     endedAt: 0,
     customerCancelled: true,
+    scheduledEndBy: null,
     cancellationPolicy: "launch",
   },
   lifecycle: null,
@@ -510,7 +511,12 @@ test("refund terms stay visible before and after cancellation is scheduled", () 
       language="en"
       initial={{
         ...active,
-        subscription: { ...active.subscription, cancelAtPeriodEnd: true },
+        subscription: {
+          ...active.subscription,
+          cancelAtPeriodEnd: true,
+          // The customer's own cancel: only that one keeps the refund notice.
+          scheduledEndBy: "customer",
+        },
       }}
       instanceId={active.instanceId}
     />,

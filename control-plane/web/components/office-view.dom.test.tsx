@@ -26,6 +26,7 @@ const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { OfficeView } = await import("./office-view");
 const { webTranslatorFor } = await import("../lib/i18n/rich");
+const { SUPPORT_EMAIL } = await import("../lib/support-email");
 
 const realFetch = globalThis.fetch;
 afterAll(async () => {
@@ -102,6 +103,7 @@ const liveView: ProgressView = {
     comped: false,
     endedAt: null,
     customerCancelled: false,
+    scheduledEndBy: null,
     cancellationPolicy: "launch",
   },
   lifecycle: null,
@@ -759,4 +761,93 @@ describe("an office whose subscription Stripe ended", () => {
     expect(shown(box, "reinstate-button")).toBe(true);
     expect(shown(box, "cancel-button")).toBe(false);
   });
+});
+
+describe("an end that the customer did not schedule", () => {
+  // "Keep my office" undoes only an end the customer scheduled. For an end set
+  // by a dispute or anything else, the page names the date and the support
+  // address instead, and offers no undo.
+  const PERIOD_END = liveView.subscription!.currentPeriodEnd!;
+  const scheduledView = (
+    by: "customer" | "dispute" | "other" | null,
+    policy: "legacy" | "launch",
+  ): ProgressView => ({
+    ...liveView,
+    subscription: {
+      ...liveView.subscription!,
+      cancelAtPeriodEnd: true,
+      scheduledEndBy: by,
+      cancellationPolicy: policy,
+    },
+  });
+  const page = (view: ProgressView): HTMLElement => {
+    const box = document.createElement("div");
+    box.innerHTML = renderToStaticMarkup(
+      createElement(OfficeView, {
+        language: "en",
+        initial: view,
+        instanceId: view.instanceId,
+      }),
+    );
+    return box;
+  };
+  const count = (box: HTMLElement, selector: string): number =>
+    box.querySelectorAll(selector).length;
+  const panelText = (box: HTMLElement): string =>
+    box.querySelector('[data-testid="cancel-scheduled-billing"]')
+      ?.textContent ?? "";
+
+  const CASES = (["dispute", "other", null] as const).flatMap((by) =>
+    (["legacy", "launch"] as const).map(
+      (policy) => [String(by), policy, by] as const,
+    ),
+  );
+  test.each(CASES)(
+    "set by %s (policy %s): no Keep my office, the end date and a support mail link",
+    (_name, policy, by) => {
+      const box = page(scheduledView(by, policy));
+      const label = [by, policy];
+      expect([
+        ...label,
+        count(box, '[data-testid="uncancel-button"]'),
+        count(box, '[data-testid="uncancel-caveat"]'),
+        count(box, '[data-testid="cancel-button"]'),
+        count(box, '[data-testid="cancel-scheduled-billing"]'),
+        count(
+          box,
+          `[data-testid="cancel-scheduled-billing"] a[href="mailto:${SUPPORT_EMAIL}"]`,
+        ),
+        panelText(box).includes(
+          new Date(PERIOD_END).toISOString().slice(0, 10),
+        ),
+      ]).toEqual([...label, 0, 0, 0, 1, 1, true]);
+    },
+  );
+
+  test("a dispute says why; another reason does not claim one", () => {
+    // The two must read differently: the dispute sentence names the reason,
+    // and the other one must not borrow it.
+    for (const policy of ["legacy", "launch"] as const) {
+      const dispute = panelText(page(scheduledView("dispute", policy)));
+      const other = panelText(page(scheduledView("other", policy)));
+      expect([policy, dispute.length > 0, dispute === other]).toEqual([
+        policy,
+        true,
+        false,
+      ]);
+    }
+  });
+
+  test.each(["legacy", "launch"] as const)(
+    "set by the customer (policy %s): Keep my office as before, no support panel",
+    (policy) => {
+      const box = page(scheduledView("customer", policy));
+      expect([
+        policy,
+        count(box, '[data-testid="uncancel-button"]'),
+        count(box, '[data-testid="cancel-scheduled"]'),
+        count(box, '[data-testid="cancel-scheduled-billing"]'),
+      ]).toEqual([policy, 1, 1, 0]);
+    },
+  );
 });

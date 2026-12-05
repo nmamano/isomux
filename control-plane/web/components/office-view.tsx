@@ -1420,6 +1420,29 @@ function CancelPanel({
   }
 
   if (sub.cancelAtPeriodEnd && sub.currentPeriodEnd !== null) {
+    // Only the customer's own scheduled end can be undone. An end that Stripe
+    // scheduled (after a dispute, or for any other reason) shows its date and
+    // the support address, and no Keep my office.
+    if (sub.scheduledEndBy !== "customer") {
+      return (
+        <section data-testid="cancel-scheduled-billing">
+          <p>
+            {i18n.t(
+              sub.scheduledEndBy === "dispute"
+                ? "office.cancel.scheduledDispute"
+                : "office.cancel.scheduledOther",
+              { date: day(sub.currentPeriodEnd) },
+            )}
+          </p>
+          <p>
+            {i18n.rich("office.cancel.keepByEmail", {
+              address: SUPPORT_EMAIL,
+              mail: (chunk) => <a href={`mailto:${SUPPORT_EMAIL}`}>{chunk}</a>,
+            })}
+          </p>
+        </section>
+      );
+    }
     if (sub.cancellationPolicy === "launch") {
       return (
         <section data-testid="cancel-scheduled">

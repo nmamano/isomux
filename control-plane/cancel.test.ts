@@ -193,11 +193,14 @@ describe("the durable key", () => {
   });
 });
 
-/** Move the cached flag the way a webhook would, so the next verb is legal. */
+/** Move the cached flag and reason the way a webhook would after the
+ * customer's own request, so the next verb is legal. Measured 2026-08-10: a
+ * customer cancel sets reason cancellation_requested at once, and an
+ * un-cancel reverts it to null. */
 async function flip(store: Store, to: number): Promise<void> {
   await store.sqlRun(
-    "update subscriptions set cancel_at_period_end = $1 where id = $2",
-    [to, "sub_1"],
+    "update subscriptions set cancel_at_period_end = $1, cancellation_reason = $2 where id = $3",
+    [to, to === 1 ? "cancellation_requested" : null, "sub_1"],
   );
 }
 
@@ -303,6 +306,83 @@ describe("refusals", () => {
         verb === "cancel"
           ? await requestCancel(b.store, client, req)
           : await requestUncancel(b.store, client, req);
+      expect(outcome).toMatchObject({ ok: false, kind: "customer", code });
+      expect(calls).toHaveLength(0);
+      await b.store.close();
+    });
+  }
+
+  // "Keep my office" undoes only an end the customer scheduled. A dispute, a
+  // failed payment, or a reason we cannot read (null) is refused before the
+  // audit row and before Stripe: the end stays scheduled.
+  for (const reason of ["payment_disputed", "payment_failed", null]) {
+    test(`un-cancelling an end scheduled with reason ${reason} is refused as not_customer_cancel, with no Stripe call and no audit row`, async () => {
+      const calls: Call[] = [];
+      const b = await bed({
+        cancel_at_period_end: 1,
+        cancellation_reason: reason,
+      });
+      const outcome = await requestUncancel(
+        b.store,
+        clientRecording(calls, b.store),
+        { accountId: b.accountId, instanceId: b.instanceId },
+      );
+      expect(outcome).toMatchObject({
+        ok: false,
+        kind: "customer",
+        code: "not_customer_cancel",
+      });
+      expect(calls).toHaveLength(0);
+      const audit = await b.store.auditEvents();
+      expect(audit.filter((e) => e.action === "request_uncancel").length).toBe(
+        0,
+      );
+      await b.store.close();
+    });
+  }
+
+  test("un-cancelling an end the customer scheduled still reaches Stripe", async () => {
+    const calls: Call[] = [];
+    const b = await bed({
+      cancel_at_period_end: 1,
+      cancellation_reason: "cancellation_requested",
+    });
+    const outcome = await requestUncancel(
+      b.store,
+      clientRecording(calls, b.store),
+      { accountId: b.accountId, instanceId: b.instanceId },
+    );
+    expect(outcome).toMatchObject({ ok: true, recorded: true });
+    expect(calls.map((c) => c.body)).toEqual(["cancel_at_period_end=false"]);
+    await b.store.close();
+  });
+
+  // The older refusals keep their codes when the reason is not the
+  // customer's: an ended subscription and one with no end scheduled.
+  for (const [label, over, code] of [
+    [
+      "an ended subscription",
+      {
+        ended_at: Date.parse("2027-06-01T00:00:00Z"),
+        cancel_at_period_end: 1,
+        cancellation_reason: "payment_disputed",
+      },
+      "subscription_ended",
+    ],
+    [
+      "a subscription with no end scheduled",
+      { cancel_at_period_end: 0, cancellation_reason: "payment_disputed" },
+      "not_cancelled",
+    ],
+  ] as const) {
+    test(`un-cancelling ${label} with a dispute reason is still refused as ${code}`, async () => {
+      const calls: Call[] = [];
+      const b = await bed(over);
+      const outcome = await requestUncancel(
+        b.store,
+        clientRecording(calls, b.store),
+        { accountId: b.accountId, instanceId: b.instanceId },
+      );
       expect(outcome).toMatchObject({ ok: false, kind: "customer", code });
       expect(calls).toHaveLength(0);
       await b.store.close();

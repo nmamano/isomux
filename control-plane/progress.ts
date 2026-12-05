@@ -29,7 +29,9 @@ import {
   latestDunningSuspension,
   paymentDeletionDue,
   RETENTION_MS,
+  scheduledEndBy,
   type LifecyclePhase,
+  type ScheduledEndBy,
 } from "./lifecycle.ts";
 import {
   checkReinstatementEligibility,
@@ -101,6 +103,10 @@ export interface SubscriptionView {
   /** True only for the customer's own cancellation. A dunning cancellation ends
    * the same subscription and means something completely different. */
   customerCancelled: boolean;
+  /** Who scheduled the end at the period end, while the subscription still
+   * runs; null when none is scheduled. Keep my office shows only for
+   * "customer". */
+  scheduledEndBy: ScheduledEndBy | null;
   cancellationPolicy: "legacy" | "launch";
 }
 
@@ -434,6 +440,11 @@ function subscriptionViewOf(
     comped: row.discount_percent_off === 100 && discountLive,
     endedAt: row.ended_at,
     customerCancelled: isCustomerCancellation({
+      endedAt: row.ended_at,
+      cancellationReason: row.cancellation_reason,
+    }),
+    scheduledEndBy: scheduledEndBy({
+      cancelAtPeriodEnd: row.cancel_at_period_end === 1,
       endedAt: row.ended_at,
       cancellationReason: row.cancellation_reason,
     }),

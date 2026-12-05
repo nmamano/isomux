@@ -3355,6 +3355,30 @@ so the dashboard says "we asked, waiting for Stripe" until the projection
 catches up. A remote success whose local audit write fails returns
 `recorded: false` and is still reported to the customer as sent.
 
+Only the customer's own scheduled end can be undone. `scheduledEndBy` in
+`lifecycle.ts` reads the cached `cancellation_reason`: `cancellation_requested`
+is "customer", `payment_disputed` (Stripe's "Manage disputed payments" setting
+set to cancel at the period end) is "dispute", and any other reason or none is
+"other". The un-cancel refuses every end but "customer" (`not_customer_cancel`)
+before its audit row and the Stripe call, and the office page shows Keep my
+office only for "customer"; for the others it names the end date and the
+support address. Known limits, with no code for them:
+
+- The rule reads the cached row. A dispute that reaches Stripe before its
+  webhook reaches us leaves a short window where the un-cancel still goes out;
+  the next event corrects the row, and an end with `payment_disputed` still
+  goes through the payment lifecycle.
+- A customer who cancels and then disputes may keep `cancellation_requested`
+  (unmeasured), so Keep my office stays. We track no dispute objects.
+- A cancel that an operator schedules in the Stripe Dashboard or API also gets
+  `cancellation_requested`, so the customer can undo it. No code path schedules
+  one; an operator who must end an office does not use a scheduled cancel.
+- The Stripe customer portal is not a second undo path: on our portal
+  configuration (`subscription_cancel` and `subscription_update` disabled), a
+  test-mode subscription with `cancel_at_period_end=true` showed "Cancels" and
+  no Renew control (measured 2026-12-05, with reason `cancellation_requested`;
+  the API cannot set `payment_disputed`, so the dispute case is unmeasured).
+
 ### What non-Managed Payments Stripe did at period end (measured 2026-08-10, API `2026-07-29.dahlia`)
 
 This test-clock exercise created its subscription directly through

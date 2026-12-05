@@ -30,6 +30,7 @@
 // `customer.subscription.updated` lands. That sentence is the truth, and a
 // locally-flipped flag would be a guess that looks like a fact.
 
+import { customerCanUndoCancel } from "./lifecycle.ts";
 import { instanceOwnedBy } from "./signup.ts";
 import type { StripeClient } from "./stripe/client.ts";
 import type { SubscriptionRow } from "./stripe/billing-store.ts";
@@ -43,6 +44,7 @@ export type CancelRefusal =
   | "already_cancelled"
   | "not_cancelled"
   | "subscription_ended"
+  | "not_customer_cancel"
   | "stripe_unavailable"
   | "stripe_ambiguous";
 
@@ -63,6 +65,8 @@ export const CANCEL_REFUSAL_WORDS: Record<CancelRefusal, string> = {
   not_cancelled: "your subscription is not scheduled to end.",
   subscription_ended:
     "this subscription has ended, so it cannot be changed here. Contact support if you need help.",
+  not_customer_cancel:
+    "you did not schedule this cancellation, so you cannot undo it here. Contact support to keep your office.",
   stripe_unavailable:
     "we could not reach our payment provider just now. Try again in a moment.",
   stripe_ambiguous:
@@ -84,6 +88,7 @@ const CANCEL_REFUSAL_KINDS: Record<CancelRefusal, RefusalKind> = {
   already_cancelled: "customer",
   not_cancelled: "customer",
   subscription_ended: "customer",
+  not_customer_cancel: "customer",
   stripe_unavailable: "transient",
   stripe_ambiguous: "transient",
 };
@@ -135,6 +140,18 @@ async function prepare(
     }
     if (verb === "uncancel" && row.cancel_at_period_end === 0) {
       return refuse("not_cancelled");
+    }
+    // Only the customer's own scheduled end can be undone here. An end that
+    // Stripe scheduled after a dispute, or for any other reason, stays.
+    if (
+      verb === "uncancel" &&
+      !customerCanUndoCancel({
+        cancelAtPeriodEnd: row.cancel_at_period_end === 1,
+        endedAt: row.ended_at,
+        cancellationReason: row.cancellation_reason,
+      })
+    ) {
+      return refuse("not_customer_cancel");
     }
     const requestKey = `cp-${verb}-${await store.nextSeq("audit")}`;
     await store.appendAudit({

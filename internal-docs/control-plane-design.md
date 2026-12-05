@@ -773,6 +773,12 @@ against that same cutover. An un-cancel resets a non-terminal row to `launch`,
 so a later cancellation does not inherit the old promise. Unknown policy fails
 closed to legacy.
 
+**Settled 2026-12-05 (Nil).** The customer can undo only a cancellation they
+scheduled (`cancellation_requested`). A cancellation at the period end that
+Stripe's dispute setting scheduled (`payment_disputed`), or one with any other
+reason or none, cannot be undone from the dashboard: the office page names the
+end date and the support address, and the un-cancel route refuses it.
+
 Payment failure remains a separate lifecycle. Its resumable suspension rules do
 not enter the customer-cancellation machine. **Settled 2026-11-10 (Nil):** a
 payment-suspended server is treated like a cancellation. The customer is

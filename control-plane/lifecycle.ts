@@ -44,6 +44,9 @@ export const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
  */
 export const CUSTOMER_CANCELLATION_REASON = "cancellation_requested";
 
+/** Stripe's word for an end that its dispute setting scheduled or applied. */
+export const DISPUTE_CANCELLATION_REASON = "payment_disputed";
+
 /**
  * One calendar month later, in UTC, with an explicit end-of-month CLAMP.
  *
@@ -160,6 +163,43 @@ export function restartAllowedIn(phase: LifecyclePhase): boolean {
       return neverPhase;
     }
   }
+}
+
+/** Who scheduled a subscription's end at the period end. */
+export type ScheduledEndBy = "customer" | "dispute" | "other";
+
+/**
+ * Who scheduled the end of a subscription that still runs, from the reason
+ * Stripe gives. Null when no end is scheduled or the subscription has ended.
+ *
+ * Stripe's "Manage disputed payments" setting can schedule the end at the
+ * period end after a dispute (reason payment_disputed). Only
+ * cancellation_requested is the customer's own act; any other reason, or none,
+ * is "other", so an unknown reason is never undoable.
+ */
+export function scheduledEndBy(facts: {
+  cancelAtPeriodEnd: boolean;
+  endedAt: number | null;
+  cancellationReason: string | null;
+}): ScheduledEndBy | null {
+  if (!facts.cancelAtPeriodEnd || facts.endedAt !== null) return null;
+  if (facts.cancellationReason === CUSTOMER_CANCELLATION_REASON) {
+    return "customer";
+  }
+  if (facts.cancellationReason === DISPUTE_CANCELLATION_REASON) {
+    return "dispute";
+  }
+  return "other";
+}
+
+/** May the customer undo the scheduled end ("Keep my office")? Only an end
+ * they scheduled themselves. */
+export function customerCanUndoCancel(facts: {
+  cancelAtPeriodEnd: boolean;
+  endedAt: number | null;
+  cancellationReason: string | null;
+}): boolean {
+  return scheduledEndBy(facts) === "customer";
 }
 
 /** Is this a CUSTOMER cancellation - the only thing this machine drives? */
