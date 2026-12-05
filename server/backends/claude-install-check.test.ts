@@ -314,8 +314,10 @@ describe("claude auth status result", () => {
   it("closes its end of the output at the deadline", async () => {
     const status = join(tempDir(), "status");
     // The child writes after the deadline: into a closed pipe the write fails.
+    // macOS /bin/sh (bash 3.2) keeps failed bytes in the stdio buffer, so the
+    // write runs in its own process.
     const cli = fakeCli(
-      `( trap '' PIPE; sleep 1; echo late; echo $? > ${status}.new; mv ${status}.new ${status} ) & echo '${out(false)}'; exit 1`,
+      `( trap '' PIPE; sleep 1; (echo late); echo $? > ${status}.new; mv ${status}.new ${status} ) & echo '${out(false)}'; exit 1`,
     );
     expect(await settled(runClaudeAuthStatus({}, cli, 300))).toBe("unknown");
     const until = Date.now() + 2_000;
