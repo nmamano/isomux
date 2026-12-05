@@ -138,7 +138,8 @@ const PRE_MIGRATION = [
   "drop table status_customers, incidents, incident_updates, incident_keys",
   "alter table subscriptions drop column currency",
   "alter table subscriptions drop column item_price_state, drop column item_price_amount, " +
-    "drop column item_price_currency, drop column plan_mismatch_since",
+    "drop column item_price_currency, drop column plan_mismatch_since, " +
+    "drop column stripe_refresh_at",
   "drop table enterprise_accounts, enterprise_offices",
 ];
 
@@ -164,6 +165,7 @@ suite("migrate-all", () => {
           "item_price_amount",
           "item_price_currency",
           "plan_mismatch_since",
+          "stripe_refresh_at",
         ]) {
           expect([
             column,

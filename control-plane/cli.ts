@@ -128,6 +128,7 @@ import {
 import { LiveStripeReader, type StripeObjectReader } from "./stripe/reader.ts";
 import { WebhookProcessor } from "./stripe/webhook.ts";
 import { pollPendingCheckouts } from "./stripe/checkout-poll.ts";
+import { refreshLinkedSubscriptions } from "./stripe/subscription-refresh.ts";
 import {
   DriveWake,
   driveTicks,
@@ -745,6 +746,19 @@ async function runLifecycleCadence(
     if (checkouts.failed > 0) {
       reporter.problem(
         `Checkout poll had ${checkouts.failed} failed candidate(s)`,
+      );
+    }
+    // After the poll and before the lifecycle pass, so an end this finds that
+    // a missed webhook never delivered starts its power-off in this pass.
+    const refreshed = await refreshLinkedSubscriptions(
+      store,
+      checkoutReader,
+      store.now(),
+      (line) => reporter.line(`Subscription refresh: ${line}`),
+    );
+    if (refreshed.failed > 0) {
+      reporter.problem(
+        `subscription refresh had ${refreshed.failed} failed subscription(s)`,
       );
     }
   }

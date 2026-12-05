@@ -10,7 +10,8 @@ import {
   recordTerminalOrdinarySession,
 } from "../signup.ts";
 import type { StripeObjectReader } from "./reader.ts";
-import { applyPolledCheckout } from "./reconcile.ts";
+import { applyPolledCheckout, StaleStripeSnapshot } from "./reconcile.ts";
+import { readSubscriptionVersion } from "./billing-store.ts";
 
 export interface CheckoutPollSummary {
   examined: number;
@@ -100,6 +101,11 @@ export async function pollPendingCheckouts(
         );
         continue;
       }
+      // Read BEFORE the GET (reconcile.ts StaleStripeSnapshot).
+      const expectedVersion = await readSubscriptionVersion(
+        store,
+        session.subscriptionId,
+      );
       const subscription = await reader.getSubscription(session.subscriptionId);
       if (subscription.kind !== "ok") {
         await deferOrdinaryCheckoutPoll(
@@ -116,12 +122,25 @@ export async function pollPendingCheckouts(
         applyPolledCheckout(store, {
           reservationId: reservation.id,
           subscription: subscription.object,
+          expectedVersion,
           session,
           now,
         }),
       );
       summary.reconciled++;
     } catch (err) {
+      if (err instanceof StaleStripeSnapshot) {
+        // A webhook wrote the row while this poll was fetching: a race, not a
+        // failure. The next poll fetches again, and once the row is linked
+        // dueOrdinaryCheckouts no longer returns this reservation.
+        await deferOrdinaryCheckoutPoll(
+          store,
+          reservation.id,
+          sessionId,
+          now + CHECKOUT_POLL_INTERVAL_MS,
+        ).catch(() => {});
+        continue;
+      }
       summary.failed++;
       await deferOrdinaryCheckoutPoll(
         store,

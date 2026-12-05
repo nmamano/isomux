@@ -63,6 +63,24 @@ import { reservationForInstance } from "../signup.ts";
 import { startProvisioningIn } from "../provisioning-start.ts";
 
 export const WEBHOOK_ACTOR = "stripe-webhook";
+export const REFRESH_ACTOR = "subscription-refresh";
+
+/**
+ * The row moved after the caller read its version and before the snapshot
+ * fetched after that read was applied. Nothing was written: the snapshot may
+ * be older than what the row holds now, so the caller fetches again (a
+ * webhook answers 500 so Stripe redelivers; the poll and the refresh retry
+ * later).
+ */
+export class StaleStripeSnapshot extends Error {
+  constructor(subscriptionId: string) {
+    super(
+      `subscription ${subscriptionId} moved after its version was read; ` +
+        `the fetched snapshot may be older than the row, so nothing was applied`,
+    );
+    this.name = "StaleStripeSnapshot";
+  }
+}
 
 export interface ReconcileInput {
   eventId: string;
@@ -70,6 +88,9 @@ export interface ReconcileInput {
   /** Milliseconds. Stored as evidence only. */
   eventCreated: number;
   subscription: SubscriptionSnapshot;
+  /** The row version read (readSubscriptionVersion) BEFORE the subscription
+   * was fetched; null when no row existed then. */
+  expectedVersion: number | null;
   invoice?: InvoiceSnapshot | null;
   /** The fetched Checkout session, for the events that carry one. Linkage comes
    * from here or from the subscription's own metadata - never from a redirect. */
@@ -92,6 +113,8 @@ export type ReconcileOutcome =
 export interface PolledCheckoutInput {
   reservationId: string;
   subscription: SubscriptionSnapshot;
+  /** As in ReconcileInput: read before the subscription was fetched. */
+  expectedVersion: number | null;
   session: SessionSnapshot;
   now: number;
 }
@@ -114,9 +137,9 @@ async function applyFetchedStripeTruth(
     ...linkage.patch,
   });
   if (!current) {
-    throw new Error(
-      `subscription ${row.id} moved while its Stripe snapshot was being applied`,
-    );
+    // A writer committed after this transaction read the row: the snapshot
+    // may be older than what the row holds now.
+    throw new StaleStripeSnapshot(row.id);
   }
   if (linkage.blockedInstanceId) {
     await raiseAttentionIn(store, {
@@ -170,7 +193,8 @@ export async function applyPolledCheckout(
     subscription: input.subscription,
     session: input.session,
   };
-  const row = await ensureRow(store, common, report);
+  const { row, inserted } = await ensureRow(store, common, report);
+  if (!inserted) assertFresh(row, input.expectedVersion);
   const { current: afterOwned } = await applyFetchedStripeTruth(
     store,
     common,
@@ -244,7 +268,8 @@ export async function applyEvent(
     return { kind: "duplicate", subscriptionId: already.subscription_id };
   }
 
-  const row = await ensureRow(store, input, report);
+  const { row, inserted } = await ensureRow(store, input, report);
+  if (!inserted) assertFresh(row, input.expectedVersion);
   const decision = decide({
     officeGone: await officeGone(store, row.instance_id),
     row,
@@ -256,13 +281,187 @@ export async function applyEvent(
     now: input.now,
   });
 
+  const { current, suspensionOpId, resumeOpId } = await applyDecision(
+    store,
+    input,
+    row,
+    decision,
+    WEBHOOK_ACTOR,
+    `event=${input.eventId}; observed=${new Date(input.now).toISOString()}`,
+    report,
+  );
+
+  // Checkout is the latency edge. The cadence is the guarantee: it calls the
+  // same gate from reconciled subscription state, including delayed settlement.
+  // A fully discounted Checkout session was observed on 2026-08-09 to report
+  // payment_status=paid too.
+  if (
+    input.eventType === "checkout.session.completed" &&
+    input.session?.status === "complete" &&
+    input.session.paymentStatus === "paid"
+  ) {
+    await startProvisioningIn(store, current);
+  }
+
+  await claimEvent(store, {
+    id: input.eventId,
+    type: input.eventType,
+    created: input.eventCreated,
+    subscription_id: current.id,
+    outcome: "applied",
+    detail: decision.note,
+  });
+  await store.appendAudit({
+    actor: WEBHOOK_ACTOR,
+    instance_id: current.instance_id,
+    action: input.eventType,
+    target: current.id,
+    outcome: "succeeded",
+    detail: decision.note,
+  });
+
+  return {
+    kind: "applied",
+    subscriptionId: current.id,
+    suspensionOpId,
+    resumeOpId,
+    note: decision.note,
+  };
+}
+
+export interface RefreshedSubscriptionInput {
+  subscription: SubscriptionSnapshot;
+  /** The latest invoice, fetched when the subscription is in an unpaid status
+   * and names one. */
+  invoice: InvoiceSnapshot | null;
+  /** As in ReconcileInput: read before the subscription was fetched. */
+  expectedVersion: number;
+  now: number;
+}
+
+export type RefreshOutcome =
+  | { kind: "changed"; subscriptionId: string; note: string }
+  | { kind: "unchanged"; subscriptionId: string };
+
+/** What decide() sees as the event type of a refresh: not a Stripe type, so
+ * no branch keyed on one (the failure count, the Checkout start) fires. The
+ * fetched object is the same truth a customer.subscription.updated carries. */
+export const REFRESH_EVENT_TYPE = "isomux.subscription.refresh";
+
+/**
+ * Apply a subscription the refresh fetched (stripe/subscription-refresh.ts).
+ * MUST be called inside `store.tx`.
+ *
+ * The same decision and effects as applyEvent, so a refresh does what a missed
+ * event would have done, with no event: no ledger row, last_event_* kept, no
+ * Checkout start, actor REFRESH_ACTOR. A refresh that changes nothing writes
+ * nothing, so an hourly pass leaves the version and the audit trail alone.
+ */
+export async function applyRefreshedSubscription(
+  store: Store,
+  input: RefreshedSubscriptionInput,
+  report: (line: string) => void = () => {},
+): Promise<RefreshOutcome> {
+  if (!store.inTransaction()) {
+    throw new Error("applyRefreshedSubscription must run inside a transaction");
+  }
+  const row = await getSubscription(store, input.subscription.id);
+  // The refresh only fetches rows it read, and rows are never deleted.
+  if (!row) throw new StaleStripeSnapshot(input.subscription.id);
+  assertFresh(row, input.expectedVersion);
+  const decision = decide({
+    officeGone: await officeGone(store, row.instance_id),
+    row,
+    subscription: input.subscription,
+    invoice: input.invoice,
+    // Names a dunning episode a refresh opens; never written as an event id.
+    eventId: `refresh-${row.id}-${input.now}`,
+    eventType: REFRESH_EVENT_TYPE,
+    eventCreated: input.now,
+    now: input.now,
+  });
+  const {
+    last_event_id: _eventId,
+    last_event_created: _eventCreated,
+    ...stripeOwned
+  } = decision.stripeOwned;
+  void _eventId;
+  void _eventCreated;
+  if (
+    !patchChanges(row, stripeOwned) &&
+    !patchChanges(row, decision.episode) &&
+    !decision.suspension &&
+    !decision.resume
+  ) {
+    return { kind: "unchanged", subscriptionId: row.id };
+  }
+
+  const { current } = await applyDecision(
+    store,
+    { subscription: input.subscription, session: null, now: input.now },
+    row,
+    { ...decision, stripeOwned },
+    REFRESH_ACTOR,
+    `refresh; observed=${new Date(input.now).toISOString()}`,
+    report,
+  );
+  await store.appendAudit({
+    actor: REFRESH_ACTOR,
+    instance_id: current.instance_id,
+    action: "subscription.refreshed",
+    target: current.id,
+    outcome: "succeeded",
+    detail: decision.note,
+  });
+  return { kind: "changed", subscriptionId: current.id, note: decision.note };
+}
+
+/** Does writing `patch` change any column of `row`? */
+function patchChanges(row: SubscriptionRow, patch: object): boolean {
+  const current = row as unknown as Record<string, unknown>;
+  return Object.entries(patch).some(
+    ([key, value]) => value !== undefined && current[key] !== value,
+  );
+}
+
+/** A row that moved since its version was read refuses the snapshot. */
+function assertFresh(
+  row: SubscriptionRow,
+  expectedVersion: number | null,
+): void {
+  if (row.version !== expectedVersion) throw new StaleStripeSnapshot(row.id);
+}
+
+/**
+ * Everything a fetched snapshot's decision writes, shared by the webhook and
+ * the refresh: the fetched truth and linkage, the cancellation-policy reset,
+ * the episode, the instance mirror, the suspension and resume requests, and the
+ * billing attention. The caller owns the ledger, the Checkout start and its
+ * own audit row.
+ */
+async function applyDecision(
+  store: Store,
+  input: Pick<ReconcileInput, "subscription" | "session" | "now">,
+  row: SubscriptionRow,
+  decision: Pick<
+    ReturnType<typeof decide>,
+    "stripeOwned" | "episode" | "suspension" | "resume" | "attention"
+  >,
+  actor: string,
+  detail: string,
+  report: (line: string) => void,
+): Promise<{
+  current: SubscriptionRow;
+  suspensionOpId: string | null;
+  resumeOpId: string | null;
+}> {
   const { current: afterOwned, linkage } = await applyFetchedStripeTruth(
     store,
     input,
     row,
     decision.stripeOwned,
-    WEBHOOK_ACTOR,
-    `event=${input.eventId}; observed=${new Date(input.now).toISOString()}`,
+    actor,
+    detail,
   );
 
   let current: SubscriptionRow = afterOwned;
@@ -316,7 +515,7 @@ export async function applyEvent(
         current,
         decision.suspension.episodeId,
         input.now,
-        WEBHOOK_ACTOR,
+        actor,
       )
     : null;
   // The resume is a REQUEST that re-checks its own predicates against rows this
@@ -325,7 +524,7 @@ export async function applyEvent(
   // outcome and is not an error: most recoveries have no suspended box.
   let resumeOpId: string | null = null;
   if (decision.resume) {
-    const asked = await requestResume(store, current, input.now, WEBHOOK_ACTOR);
+    const asked = await requestResume(store, current, input.now, actor);
     if (asked.ok) {
       resumeOpId = asked.operationId;
       report(
@@ -343,7 +542,7 @@ export async function applyEvent(
           "the customer paid after this office's payment deletion started, so " +
           "the server cannot be restored; refund the payment in Stripe",
         severity: "critical",
-        actor: WEBHOOK_ACTOR,
+        actor,
         detail: `subscription=${current.id}; status=${current.status}; observed=${new Date(input.now).toISOString()}`,
         once: true,
       });
@@ -365,49 +564,8 @@ export async function applyEvent(
         `subscription=${current.id}; power-on predicates failed; observed=${new Date(store.now()).toISOString()}`,
       );
   }
-  await applyBillingAttention(
-    store,
-    current,
-    decision.attention,
-    WEBHOOK_ACTOR,
-  );
-
-  // Checkout is the latency edge. The cadence is the guarantee: it calls the
-  // same gate from reconciled subscription state, including delayed settlement.
-  // A fully discounted Checkout session was observed on 2026-08-09 to report
-  // payment_status=paid too.
-  if (
-    input.eventType === "checkout.session.completed" &&
-    input.session?.status === "complete" &&
-    input.session.paymentStatus === "paid"
-  ) {
-    await startProvisioningIn(store, current);
-  }
-
-  await claimEvent(store, {
-    id: input.eventId,
-    type: input.eventType,
-    created: input.eventCreated,
-    subscription_id: current.id,
-    outcome: "applied",
-    detail: decision.note,
-  });
-  await store.appendAudit({
-    actor: WEBHOOK_ACTOR,
-    instance_id: current.instance_id,
-    action: input.eventType,
-    target: current.id,
-    outcome: "succeeded",
-    detail: decision.note,
-  });
-
-  return {
-    kind: "applied",
-    subscriptionId: current.id,
-    suspensionOpId,
-    resumeOpId,
-    note: decision.note,
-  };
+  await applyBillingAttention(store, current, decision.attention, actor);
+  return { current, suspensionOpId, resumeOpId };
 }
 
 /**
@@ -454,37 +612,41 @@ export async function recordIgnoredEvent(
 
 // ----------------------------------------------------------------- helpers
 
-/** The cache row for this subscription, created from the FETCHED object if this
- * is the first event we have applied for it. */
 /**
  * The first row for a subscription, when two deliveries may both be making it.
  *
  * Both can read absent under read committed, and the primary key is what
- * decides. The loser reads the winner's row back and carries on with it, which
- * is what the previous engine's serialised writers gave for free: its second
- * transaction ran after the first had committed, so its own read found the row.
+ * decides. The loser reads the winner's row back and reports it as NOT
+ * inserted: its snapshot was fetched before the winner's row existed, so the
+ * stale guard refuses it and the loser fetches again.
  */
 async function insertFirstRow(
   store: Store,
   row: Parameters<typeof insertSubscription>[1],
-): Promise<SubscriptionRow> {
+): Promise<{ row: SubscriptionRow; inserted: boolean }> {
   try {
-    return await store.recoverable(() => insertSubscription(store, row));
+    return {
+      row: await store.recoverable(() => insertSubscription(store, row)),
+      inserted: true,
+    };
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
     const winner = await getSubscription(store, row.id);
     if (!winner) throw err;
-    return winner;
+    return { row: winner, inserted: false };
   }
 }
 
+/** The cache row for this subscription, created from the FETCHED object if this
+ * is the first event we have applied for it. `inserted` is true only when this
+ * transaction made the row. */
 async function ensureRow(
   store: Store,
   input: Pick<ReconcileInput, "subscription" | "session">,
   report: (line: string) => void,
-): Promise<SubscriptionRow> {
+): Promise<{ row: SubscriptionRow; inserted: boolean }> {
   const existing = await getSubscription(store, input.subscription.id);
-  if (existing) return existing;
+  if (existing) return { row: existing, inserted: false };
   // ...and if two deliveries for one subscription both read absent here, the
   // primary key settles it below, where the loser reads the winner's row back.
 

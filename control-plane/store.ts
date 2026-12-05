@@ -42,6 +42,7 @@ import {
   SUBSCRIPTION_PLAN_PRICE_DDL,
   SUBSCRIPTION_REQUIRED_COLUMNS,
 } from "./subscription-plan-price-ddl.ts";
+import { REFRESH_DUE_AT_SQL, refreshDueSql } from "./stripe/refresh-due.ts";
 import { invoiceDue } from "./enterprise-ddl.ts";
 import { WELCOME_MAILS_APPROVED } from "./welcome-mail-copy.ts";
 import {
@@ -2283,6 +2284,8 @@ export class Store {
         "left join subscriptions s on s.instance_id = n.instance_id " +
         "where n.checkout_state = 'pending' and n.checkout_session_id is not null " +
         "and n.checkout_next_check_at <= $1 and s.id is null)) " +
+        // The subscription refresh: exactly the pass's own predicate.
+        `or ($6 = 1 and exists (select 1 from subscriptions s where ${refreshDueSql("$1")})) ` +
         "or exists (select 1 from instances where customer_ssh_key is not null " +
         "and access_window_expires_at is not null and access_window_expires_at <= $1) " +
         "or exists (select 1 from subscriptions s join instances i on i.id = s.instance_id " +
@@ -2362,6 +2365,7 @@ export class Store {
         "left join subscriptions s on s.instance_id = n.instance_id " +
         "where $10 = 1 and $6 = 1 and n.checkout_state = 'pending' " +
         "and n.checkout_session_id is not null and n.checkout_next_check_at is not null and s.id is null " +
+        `union all ${REFRESH_DUE_AT_SQL} and $10 = 1 and $6 = 1 ` +
         "union all select access_window_expires_at from instances where customer_ssh_key is not null " +
         "and $10 = 1 and access_window_expires_at is not null " +
         "union all select s.ended_at + case when s.cancellation_policy = 'launch' then 0 else $2 end " +

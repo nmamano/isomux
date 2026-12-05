@@ -142,8 +142,9 @@ restore and no temporary access.
    is issued. Do not leave it scheduled: a refunded office must stop serving
    now, not at period end.
 2. Confirm that the cancellation reached the control plane. Within a few
-   minutes, the local `subscriptions` row must show `ended_at` set and
-   `cancellation_reason = 'cancellation_requested'`. If `cancellation_reason`
+   minutes (within the hour if the webhook was lost: the hourly subscription
+   refresh fetches it), the local `subscriptions` row must show `ended_at` set
+   and `cancellation_reason = 'cancellation_requested'`. If `cancellation_reason`
    holds another value, the automatic teardown never starts and the box stays
    up: stop and escalate. Do not edit the database to compensate.
 3. Confirm the power-off: `instances.service_state` becomes `suspended` when
@@ -169,7 +170,8 @@ Do not force an earlier deletion:
 
 - Do not edit `subscriptions` or `instances` rows. Lifecycle operation ids
   derive from `ended_at`, so editing it orphans the operations already on
-  record, and webhooks are the only sanctioned writer of subscription rows.
+  record, and reconciliation of fetched Stripe objects (webhooks and the
+  hourly refresh) is the only sanctioned writer of subscription rows.
 - Do not use the `recycle` CLI command or a provider reinstall to wipe the
   box. They bypass the control-plane store, leave it believing the office is
   still retained, and arm a fresh live SSH key.

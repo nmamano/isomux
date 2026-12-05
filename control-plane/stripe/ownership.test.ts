@@ -1,6 +1,6 @@
 // Who may write what, asserted against the source.
 //
-// "Webhooks are the only writer of subscription state" is a property of the code's
+// "Reconciliation is the only writer of subscription state" is a property of the code's
 // SHAPE, not of any single run, so no behavioural test can hold it: a future
 // dashboard button or Checkout success handler would pass every other test in this
 // suite while quietly becoming a second writer. This file is the guard that fails
@@ -146,6 +146,7 @@ describe("the subscription insert", () => {
       "stripe/billing-tick.test.ts",
       "stripe/cancellation-policy.test.ts",
       "stripe/reconcile.ts",
+      "stripe/subscription-refresh.test.ts",
       "web-store-lifetime.test.ts",
       "web/e2e/lifecycle.e2e.ts",
       "web/e2e/production-server.e2e.ts",

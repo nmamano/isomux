@@ -34,6 +34,7 @@ import type {
   SubscriptionSnapshot,
 } from "./shapes.ts";
 import { verifySignature } from "./signature.ts";
+import { readSubscriptionVersion } from "./billing-store.ts";
 
 /** An event disagreed with configured mode. Nothing is read or written. */
 class StripeModeEventRefused extends Error {}
@@ -81,10 +82,12 @@ export class WebhookProcessor {
    * The fetch happens outside the transaction, so two deliveries about the same
    * subscription could otherwise interleave as fetch-fetch-apply-apply and let
    * the older fetch write last. Serialising per subscription removes that window
-   * inside this process. During a provisioner deploy overlap, a subscription CAS
-   * miss throws and rolls the whole event transaction back; Stripe redelivery then
-   * converges on fetched truth. The durable transaction also covers crashes and
-   * duplicate delivery.
+   * inside this process. Across processes (a provisioner deploy overlap), the
+   * stale guard covers it: the row version is read before the subscription GET,
+   * and applyEvent refuses the snapshot when the row moved since
+   * (StaleStripeSnapshot), which answers 500 so Stripe redelivers and the new
+   * fetch converges on fetched truth. The durable transaction also covers
+   * crashes and duplicate delivery.
    */
   private readonly chains = new Map<string, Promise<unknown>>();
 
@@ -272,6 +275,13 @@ export class WebhookProcessor {
         }
       }
 
+      // Read BEFORE the GET: the snapshot applies only against this version,
+      // so a row another writer moved meanwhile refuses it (reconcile.ts
+      // StaleStripeSnapshot).
+      const expectedVersion = await readSubscriptionVersion(
+        this.deps.store,
+        subscriptionId,
+      );
       const subRead = await this.deps.reader.getSubscription(subscriptionId);
       if (subRead.kind === "unavailable") return retry(subRead.reason);
       const subscription = await this.subscriptionOrDeleted(
@@ -295,6 +305,7 @@ export class WebhookProcessor {
             eventType: type,
             eventCreated: created,
             subscription,
+            expectedVersion,
             invoice,
             session,
             now: this.now(),

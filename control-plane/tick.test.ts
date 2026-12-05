@@ -29,6 +29,7 @@ import {
 } from "./tick.ts";
 import { raiseAttention } from "./attention.ts";
 import { repointDnsHandler, type HandlerDeps } from "./handlers.ts";
+import { markSubscriptionsRefreshed } from "./testing/stripe-apply.ts";
 
 async function tempStore(now: () => number): Promise<Store> {
   return await openTestStore(now);
@@ -648,6 +649,8 @@ describe("reconcile", () => {
         "('sub-waiting', 'acct-waiting', 'inst-waiting', 'cus-waiting', 'active', 1, $1, $2)",
       [c.now(), c.now()],
     );
+    // Refreshed: this case is about the Checkout poll, not the refresh.
+    await markSubscriptionsRefreshed(store);
     expect(
       (
         await store.workSchedule(c.now(), 0, 0, {

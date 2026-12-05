@@ -22,8 +22,8 @@ import {
 } from "../testing/pg.ts";
 import { ensureAccount, getSubscription } from "./billing-store.ts";
 import { META_ACCOUNT, META_EMAIL, META_INSTANCE } from "./metadata.ts";
-import { applyEvent } from "./reconcile.ts";
 import type { SubscriptionSnapshot } from "./shapes.ts";
+import { applyEventAtReadVersion } from "../testing/stripe-apply.ts";
 
 const NOW = 1_777_000_000_000;
 const OLD = "old-victim@example.test";
@@ -102,7 +102,9 @@ describe("a new subscription binds to the account id Checkout recorded", () => {
     expect(other.id).not.toBe(victim.id);
 
     const sub = paid("sub-victim", metadata);
-    await store.tx(() => applyEvent(store, created("evt-victim", sub)));
+    await store.tx(() =>
+      applyEventAtReadVersion(store, created("evt-victim", sub)),
+    );
 
     expect((await getSubscription(store, sub.id))?.account_id).toBe(victim.id);
     expect(await stripeCustomersForAccount(store, victim.id)).toEqual([
@@ -117,7 +119,9 @@ describe("a new subscription binds to the account id Checkout recorded", () => {
     const { victim, metadata } = await victimWithCheckout(store);
 
     const sub = paid("sub-alone", metadata);
-    await store.tx(() => applyEvent(store, created("evt-alone", sub)));
+    await store.tx(() =>
+      applyEventAtReadVersion(store, created("evt-alone", sub)),
+    );
 
     expect((await getSubscription(store, sub.id))?.account_id).toBe(victim.id);
     expect(await claimed(store, "evt-alone")).toBe(true);
@@ -128,7 +132,9 @@ describe("a new subscription binds to the account id Checkout recorded", () => {
     const buyer = await accountForEmailSignIn(store, "buyer@example.test");
 
     const sub = paid("sub-no-email", { [META_ACCOUNT]: buyer.id });
-    await store.tx(() => applyEvent(store, created("evt-no-email", sub)));
+    await store.tx(() =>
+      applyEventAtReadVersion(store, created("evt-no-email", sub)),
+    );
 
     expect((await getSubscription(store, sub.id))?.account_id).toBe(buyer.id);
   });
@@ -144,7 +150,7 @@ describe("a new subscription binds to the account id Checkout recorded", () => {
       [META_EMAIL]: OLD,
     });
     const failure = await store
-      .tx(() => applyEvent(store, created("evt-orphan", sub)))
+      .tx(() => applyEventAtReadVersion(store, created("evt-orphan", sub)))
       .then(
         () => null,
         (err: unknown) => err,

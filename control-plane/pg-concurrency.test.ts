@@ -25,7 +25,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { deadlinesFor } from "./operations.ts";
 import { accountForDevSignIn, reserveOffice } from "./signup.ts";
 import { ensureAccount } from "./stripe/billing-store.ts";
-import { applyEvent, recordIgnoredEvent } from "./stripe/reconcile.ts";
+import {
+  applyEvent,
+  recordIgnoredEvent,
+  StaleStripeSnapshot,
+} from "./stripe/reconcile.ts";
 import { isUniqueViolation, type SqlArgs, type Store } from "./store.ts";
 import {
   openTestStoreOn,
@@ -368,18 +372,29 @@ describe("the billing ledger's two insert races", () => {
     ).toEqual({ n: 1 });
   });
 
-  test("two deliveries for one new subscription: one row, and both see it", async () => {
-    // `ensureRow`'s "read, else insert" has the same shape, and the loser reads
-    // the winner's row back instead of losing its whole delivery. Driven
-    // through the real reconciliation entry point, so it is the shipped path
-    // that is raced.
+  test("two deliveries for one new subscription: one row, and the loser is refused as stale", async () => {
+    // `ensureRow`'s "read, else insert" has the same shape. Both contenders
+    // read "no row" before their fetch (expectedVersion null), so the loser's
+    // snapshot may be older than the winner's: it reads the winner's row back
+    // and refuses to apply over it, and its delivery is retried (task
+    // be694469). Driven through the real reconciliation entry point, so it is
+    // the shipped path that is raced.
     const { a, b } = await contenders();
     const { results, pids } = await race(a, b, (store, i) =>
-      applyEvent(store, subscriptionEvent(`evt_sub_${i}`)),
+      applyEvent(store, {
+        ...subscriptionEvent(`evt_sub_${i}`),
+        expectedVersion: null,
+      }),
     );
 
     expect(new Set(pids).size).toBe(2);
-    expect(committed(results)).toHaveLength(2);
+    expect(committed(results)).toHaveLength(1);
+    const refused = results.flatMap((r) =>
+      r.status === "rejected" ? [r.reason] : [],
+    );
+    expect(refused.map((e) => e instanceof StaleStripeSnapshot)).toEqual([
+      true,
+    ]);
     expect(
       await a.sqlGet<{ n: number }>(
         "select count(*)::int as n from subscriptions",

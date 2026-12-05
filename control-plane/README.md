@@ -2131,7 +2131,7 @@ credential-shaped literals and for personal data in fixtures, and the guards the
 name the `sk_live_` prefix - so those scans look for a credential-shaped BODY
 after a prefix rather than for the prefix alone.
 
-### Webhooks are the only writer, and they write from a FETCH
+### Reconciliation is the only writer, and it writes from a FETCH
 
 A webhook is a notification, not truth. Two events about one subscription can
 carry the same one-second `created` value, so ordering them by their own
@@ -2165,14 +2165,26 @@ recorded as `ignored`, because a 4xx would make Stripe retry it forever.
 
 Concurrency: deliveries for one subscription are serialised in-process by a
 per-subscription promise chain, so two of them cannot interleave fetch and
-write. That is enough for one endpoint, which is all this slice runs. A second
-provisioner would need a database-level lock instead; the durable event
-transaction is what covers crashes and redelivery either way.
+write. Across processes (a deploy overlap), and against the Checkout poll and
+the refresh below, the stale guard decides: every writer reads the row version
+before its subscription GET, and the apply refuses the snapshot when the row
+moved since (`StaleStripeSnapshot`). Nothing is written; a webhook answers 500
+so Stripe redelivers, and the poll and the refresh try again later. The durable
+event transaction covers crashes and redelivery.
+
+A webhook is the latency edge, not the guarantee: Stripe stops retrying an
+event after three days. Once an hour, the lifecycle cadence re-fetches every
+linked subscription that has not ended, on an office that is not deprovisioned
+(`stripe/subscription-refresh.ts`, due time in `stripe_refresh_at`) and applies it through the same decision as a
+webhook, with no event claimed. A refresh that changes nothing writes nothing.
+A 404 is never read as a cancellation: without an event naming the
+subscription, it means a wrong key, account or mode. The first unavailable
+answer ends the pass and defers every due row by five minutes.
 
 ### Who may write what
 
 `subscriptions` has two column families with different writers, and they are
-separate so that "webhooks are the only writer of subscription state" is
+separate so that "reconciliation is the only writer of subscription state" is
 literally true rather than roughly true:
 
 - **Stripe-owned** (`status`, `current_period_end`, `cancel_at_period_end`, the
@@ -2181,8 +2193,9 @@ literally true rather than roughly true:
   which only ever writes from a fetched object.
 - **Ours** (`payment_failures`, `exhaustion_observed_at`, `coupon_grace_until`,
   `episode_id`, `episode_state`) - dunning bookkeeping, written by
-  reconciliation and by the coupon-hold deadline tick, which is the single
-  non-webhook transition the design asks for.
+  reconciliation (from a webhook or the hourly refresh) and by the coupon-hold
+  deadline tick. `stripe_refresh_at` is the refresh's own schedule, written
+  without a version bump.
 
 `ownership.test.ts` asserts that split against the source, because no
 behavioural test can catch a future dashboard button or success-URL handler

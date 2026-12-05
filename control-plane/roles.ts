@@ -547,7 +547,7 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
   {
     table: "subscriptions",
     verb: "select",
-    via: "lifecycle-tick.ts cancelledSubscriptions and the transactional subscription re-read (FOR UPDATE in the payment arm); payment-notice.ts paymentNoticeHandler re-reads the subscription before it mails, and paymentReminderHandler re-reads it through lifecycle-tick.ts loadPaymentLifecycleInputs (no lock); certificate-credentials.ts liveWithSubscription, from the certificate-contact watch",
+    via: "lifecycle-tick.ts cancelledSubscriptions and the transactional subscription re-read (FOR UPDATE in the payment arm); payment-notice.ts paymentNoticeHandler re-reads the subscription before it mails, and paymentReminderHandler re-reads it through lifecycle-tick.ts loadPaymentLifecycleInputs (no lock); certificate-credentials.ts liveWithSubscription, from the certificate-contact watch; stripe/subscription-refresh.ts refreshLinkedSubscriptions reads the due linked rows",
   },
   {
     table: "subscriptions",
@@ -559,7 +559,9 @@ export const PROVISIONER_REACHABLE: readonly ReachableVerb[] = [
     verb: "update",
     via:
       "stripe/reconcile.ts applies fetched Stripe truth through the subscription CAS setters; " +
-      "plan-price-check.ts sweepPlanPrices writes plan_mismatch_since, from cli.ts runLifecycleCadence",
+      "plan-price-check.ts sweepPlanPrices writes plan_mismatch_since, from cli.ts runLifecycleCadence; " +
+      "stripe/subscription-refresh.ts refreshLinkedSubscriptions writes stripe_refresh_at and applies " +
+      "through reconcile.ts applyRefreshedSubscription, from cli.ts runLifecycleCadence",
   },
   {
     table: "accounts",
@@ -1635,6 +1637,7 @@ export const AUDITED_CMDRUN_HELPER_SURFACES: Readonly<
     "subscription",
     "lifecycleTick",
     "pollPendingCheckouts",
+    "refreshLinkedSubscriptions",
     "reporter.problem",
     "running.handles",
     "store.now",

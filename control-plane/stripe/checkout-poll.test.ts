@@ -25,7 +25,6 @@ import {
 } from "../signup.ts";
 import { ensureAccount, getSubscription, listEvents } from "./billing-store.ts";
 import { pollPendingCheckouts } from "./checkout-poll.ts";
-import { applyEvent, applyPolledCheckout } from "./reconcile.ts";
 import type { ReadResult, StripeObjectReader } from "./reader.ts";
 import { continueSignup } from "../web/lib/services.server.ts";
 import { translatorFor } from "../web/lib/i18n/translate.ts";
@@ -35,6 +34,10 @@ import type {
   SessionSnapshot,
   SubscriptionSnapshot,
 } from "./shapes.ts";
+import {
+  applyEventAtReadVersion,
+  applyPolledCheckoutAtReadVersion,
+} from "../testing/stripe-apply.ts";
 
 const NOW = 1_777_000_000_000;
 const STORE_SLOT = Symbol.for("isomux.control-plane.web.store");
@@ -684,7 +687,7 @@ describe("pending ordinary Checkout polling", () => {
       reservation.instance_id,
     );
     await store.tx(() =>
-      applyEvent(store, {
+      applyEventAtReadVersion(store, {
         eventId: "evt_race_webhook",
         eventType: "checkout.session.completed",
         eventCreated: NOW,
@@ -723,7 +726,7 @@ describe("pending ordinary Checkout polling", () => {
     await pollPendingCheckouts(store, reader, NOW);
 
     await store.tx(() =>
-      applyEvent(store, {
+      applyEventAtReadVersion(store, {
         eventId: "evt_after_poll",
         eventType: "checkout.session.completed",
         eventCreated: NOW + 1,
@@ -738,6 +741,69 @@ describe("pending ordinary Checkout polling", () => {
       ),
     ).toHaveLength(1);
     expect(await listEvents(store)).toHaveLength(1);
+  });
+
+  test("a cancellation the webhooks apply during the poll's fetch is not overwritten, and opens no create", async () => {
+    // The poll race the TLA+ model found (formal/provisioning, gap-poll-race):
+    // the poll fetches the subscription (active); meanwhile the webhooks link
+    // the row and apply the customer's cancellation; then the poll applies the
+    // active it fetched. It must refuse that older snapshot (task be694469).
+    const store = await tempStore();
+    const reservation = await pending(store, "juliet", "cs_race_cancel");
+    const fetchedSession = session(
+      "cs_race_cancel",
+      "complete",
+      "sub_race_cancel",
+      "paid",
+    );
+    const active = subscription("sub_race_cancel", reservation.instance_id);
+    const cancelled: SubscriptionSnapshot = {
+      ...active,
+      status: "canceled",
+      endedAt: NOW - 1000,
+      canceledAt: NOW - 1000,
+      cancellationReason: "cancellation_requested",
+    };
+    class RacingReader extends FakeReader {
+      override async getSubscription(
+        id: string,
+      ): Promise<ReadResult<SubscriptionSnapshot>> {
+        const answer = await super.getSubscription(id);
+        for (const [eventId, eventType, snap] of [
+          ["evt_created", "customer.subscription.created", active],
+          ["evt_deleted", "customer.subscription.deleted", cancelled],
+        ] as const) {
+          await store.tx(() =>
+            applyEventAtReadVersion(store, {
+              eventId,
+              eventType,
+              eventCreated: NOW,
+              subscription: snap,
+              now: NOW,
+            }),
+          );
+        }
+        return answer;
+      }
+    }
+    const reader = new RacingReader();
+    reader.sessions.set(fetchedSession.id, fetchedSession);
+    reader.subscriptions.set(active.id, active);
+
+    const summary = await pollPendingCheckouts(store, reader, NOW);
+    // The enabling condition: the webhooks linked and cancelled the row.
+    expect(await listEvents(store)).toHaveLength(2);
+    expect(summary).toMatchObject({ examined: 1, reconciled: 0, failed: 0 });
+    const row = await getSubscription(store, active.id);
+    expect([row?.status, row?.instance_id]).toEqual([
+      "canceled",
+      reservation.instance_id,
+    ]);
+    expect(
+      (await store.operationsFor(reservation.instance_id)).filter(
+        (op) => op.kind === "create_instance",
+      ),
+    ).toHaveLength(0);
   });
 });
 
@@ -847,7 +913,7 @@ privileged("the poll as the provisioner's role", () => {
     expect(
       await code(
         role.tx(() =>
-          applyPolledCheckout(role, {
+          applyPolledCheckoutAtReadVersion(role, {
             reservationId: paid.id,
             subscription: sub.object,
             session: fetched.object,

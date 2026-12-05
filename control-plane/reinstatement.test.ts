@@ -27,7 +27,6 @@ import { es as spanishCatalog } from "./web/lib/i18n/es.ts";
 import { en as englishCatalog } from "./web/lib/i18n/en.ts";
 import { SUPPORT_EMAIL } from "./web/lib/support-email.ts";
 import { accountForDevSignIn, reserveOffice } from "./signup.ts";
-import { applyEvent } from "./stripe/reconcile.ts";
 import {
   ensureAccount,
   insertSubscription,
@@ -46,6 +45,10 @@ import {
 import { StripeClient } from "./stripe/client.ts";
 import { RemoteBudget, type HandlerContext } from "./tick.ts";
 import { CANCELLATION_POLICY_CUTOVER_KEY } from "./bootstrap.ts";
+import {
+  applyEventAtReadVersion,
+  markSubscriptionsRefreshed,
+} from "./testing/stripe-apply.ts";
 
 afterEach(releaseTestStores, PG_TEST_HOOK_TIMEOUT_MS);
 const ENDED = Date.parse("2027-01-01T00:00:00Z");
@@ -303,7 +306,7 @@ describe("retained-office reinstatement", () => {
     if (!prepared.ok) throw new Error(prepared.reason);
     await recordReinstatementSession(f.store, prepared, "cs_link");
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-link",
         eventType: "checkout.session.completed",
         eventCreated: f.c.now(),
@@ -345,7 +348,7 @@ describe("retained-office reinstatement", () => {
       ),
     ).toBe(true);
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-old-late",
         eventType: "customer.subscription.deleted",
         eventCreated: f.c.now(),
@@ -410,7 +413,7 @@ describe("retained-office reinstatement", () => {
     ).toBe(true);
     // The webhook transaction cannot half-link after the deletion transaction.
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-late",
         eventType: "checkout.session.completed",
         eventCreated: f.c.now(),
@@ -477,7 +480,7 @@ describe("retained-office reinstatement", () => {
       livemode: false,
     };
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-sca-incomplete",
         eventType: "customer.subscription.created",
         eventCreated: f.c.now(),
@@ -497,7 +500,7 @@ describe("retained-office reinstatement", () => {
       raiseRefundRequired(f.store, attempt, "injected stale incident"),
     );
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-sca-active",
         eventType: "customer.subscription.updated",
         eventCreated: f.c.now() + 1,
@@ -753,7 +756,7 @@ describe("retained-office reinstatement", () => {
       [CANCELLATION_POLICY_CUTOVER_KEY, String(ENDED - 1)],
     );
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-second-live",
         eventType: "checkout.session.completed",
         eventCreated: f.c.now(),
@@ -1183,7 +1186,7 @@ describe("restarting a subscription Stripe ended", () => {
     // The operator's billing row, raised by the end arm itself: the end event
     // applied (the power-off above already exists, so it opens nothing more).
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-end",
         eventType: "customer.subscription.deleted",
         eventCreated: OFF - 60_000,
@@ -1287,7 +1290,7 @@ describe("restarting a subscription Stripe ended", () => {
     if (!prepared.ok) throw new Error(prepared.reason);
     await recordReinstatementSession(f.store, prepared, "cs_end");
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-restart",
         eventType: "checkout.session.completed",
         eventCreated: f.c.now(),
@@ -1323,6 +1326,8 @@ describe("restarting a subscription Stripe ended", () => {
     ).toBe(true);
 
     f.c.set(DUE + DAY);
+    // Both subscriptions were refreshed: the billing row alone decides below.
+    await markSubscriptionsRefreshed(f.store);
     // The open billing row of a reinstated office is work: the schedule wakes
     // the pass that clears it.
     expect((await schedule(f.store, f.c.now())).cadenceDue).toBe(true);
@@ -1339,7 +1344,7 @@ describe("restarting a subscription Stripe ended", () => {
     // for days) must not raise its row again on the reinstated office: the
     // warning is raised once per subscription, ever.
     await f.store.tx(() =>
-      applyEvent(f.store, {
+      applyEventAtReadVersion(f.store, {
         eventId: "evt-old-late",
         eventType: "invoice.payment_failed",
         eventCreated: f.c.now(),

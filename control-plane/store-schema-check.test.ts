@@ -216,6 +216,7 @@ suite("the schema check reads the catalog, not the privilege view", () => {
       ["subscriptions", "canceled_at"],
       ["subscriptions", "cancellation_reason"],
       ["subscriptions", "cancellation_policy"],
+      ["subscriptions", "stripe_refresh_at"],
     ]) {
       const t = `${quoteIdentifier(schema)}.${table}`;
       await admin.query(`alter table ${t} rename column ${column} to gone`);

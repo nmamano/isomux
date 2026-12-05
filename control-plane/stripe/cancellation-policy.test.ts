@@ -12,8 +12,8 @@ import {
   insertSubscription,
 } from "./billing-store.ts";
 import { META_ACCOUNT, META_EMAIL, META_INSTANCE } from "./metadata.ts";
-import { applyEvent } from "./reconcile.ts";
 import type { SubscriptionSnapshot } from "./shapes.ts";
+import { applyEventAtReadVersion } from "../testing/stripe-apply.ts";
 
 const CUTOVER = Date.parse("2026-08-13T00:00:00Z");
 
@@ -101,7 +101,7 @@ describe("cancellation policy ownership", () => {
       cancellationReason: "cancellation_requested",
     });
     await store.tx(() =>
-      applyEvent(store, {
+      applyEventAtReadVersion(store, {
         eventId: "evt-old",
         eventType: "customer.subscription.updated",
         eventCreated: CUTOVER,
@@ -124,7 +124,7 @@ describe("cancellation policy ownership", () => {
       cancellationReason: "cancellation_requested",
     });
     await store.tx(() =>
-      applyEvent(store, {
+      applyEventAtReadVersion(store, {
         eventId: "evt-first",
         eventType: "customer.subscription.updated",
         eventCreated: CUTOVER,
@@ -133,7 +133,7 @@ describe("cancellation policy ownership", () => {
       }),
     );
     await store.tx(() =>
-      applyEvent(store, {
+      applyEventAtReadVersion(store, {
         eventId: "evt-uncancel",
         eventType: "customer.subscription.updated",
         eventCreated: CUTOVER + 1,
@@ -199,7 +199,7 @@ describe("cancellation policy ownership", () => {
       },
     });
     await store.tx(() =>
-      applyEvent(store, {
+      applyEventAtReadVersion(store, {
         eventId: "evt-link",
         eventType: "customer.subscription.updated",
         eventCreated: CUTOVER + 2,

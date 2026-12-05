@@ -22,10 +22,14 @@ import {
   dropLeastPrivilegedRoles,
   leastPrivilegedDsn,
 } from "./testing/least-privilege.ts";
-import { applyEvent, applyPolledCheckout } from "./stripe/reconcile.ts";
 import { PROVISIONER_GRANTS } from "./roles.ts";
 import { GRACE_MS, RETENTION_MS } from "./lifecycle.ts";
 import { Store } from "./store.ts";
+import {
+  applyEventAtReadVersion,
+  applyPolledCheckoutAtReadVersion,
+  markSubscriptionsRefreshed,
+} from "./testing/stripe-apply.ts";
 
 afterEach(releaseTestStores, PG_TEST_HOOK_TIMEOUT_MS);
 
@@ -81,6 +85,7 @@ async function bed(status = "active") {
       last_event_created: null,
     }),
   );
+  await markSubscriptionsRefreshed(store);
   return { store, subscription, instanceId: signup.reservation.instance_id };
 }
 
@@ -120,7 +125,7 @@ describe("automatic provisioning start", () => {
   test("a fetched paid Checkout event opens the create in its claim transaction", async () => {
     const b = await bed();
     await b.store.tx(() =>
-      applyEvent(b.store, {
+      applyEventAtReadVersion(b.store, {
         eventId: "evt-paid",
         eventType: "checkout.session.completed",
         eventCreated: 1_700_000_000_000,
@@ -323,7 +328,7 @@ async function webhookCompleted(
   status = "active",
 ): Promise<void> {
   await store.tx(() =>
-    applyEvent(store, {
+    applyEventAtReadVersion(store, {
       eventId,
       eventType: "checkout.session.completed",
       eventCreated: store.now(),
@@ -338,7 +343,7 @@ async function polledCompleted(
   reservationId: string,
 ): Promise<void> {
   await store.tx(() =>
-    applyPolledCheckout(store, {
+    applyPolledCheckoutAtReadVersion(store, {
       reservationId,
       now: store.now(),
       ...snapshots("active", "paid"),

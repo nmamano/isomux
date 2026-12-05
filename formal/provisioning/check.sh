@@ -153,6 +153,9 @@ holds=(
   faulty-orphan-charge:MCLiveFaulty:NoOrphanCharge
   dispute-ended:MCDispute:EndedStops
   stale-dunning-ended:MCStaleDunning:EndedStops
+  dropped-end:MCDropEnd:EndedStops
+  poll-race:MCPollRace:EndedStops
+  two-procs:MCTwoProcs:EndedStops
 )
 
 # <base cfg>:<witness> that TLC must reach.
@@ -173,9 +176,6 @@ witnesses=(
 gaps=(
   gap-crash-before-call:MCLiveCrash:PaidGetsBox
   gap-reject-crash:MCRejectCrash:NoOrphanCharge
-  gap-dropped-end:MCDropEnd:EndedStops
-  gap-poll-race:MCPollRace:EndedStops
-  gap-two-procs:MCTwoProcs:EndedStops
 )
 
 # <label>:<mutants>:<base cfg>:<property> (README "Mutants").
@@ -189,6 +189,9 @@ mutants=(
   'M10:"M10":MCLiveDrops:PaidGetsBox'
   'M11:"M11":MCIsolation:KeysOnlyToOwnBox'
   'M12:"M12":MCSafe:OneChargePerOffice'
+  'M14:"M14":MCDropEnd:EndedStops'
+  'M14M15-poll:"M14", "M15":MCPollRace:EndedStops'
+  'M14M15-procs:"M14", "M15":MCTwoProcs:EndedStops'
 )
 
 # <label>:<mutants>:<base cfg>:<property>:<witness>: the property still
@@ -202,6 +205,10 @@ survivors=(
   'M4-alone:"M4":MCSafe:AtMostOneBox:W_FiredM4'
   'M6-alone:"M6":MCSafe:AtMostOneBox:W_FiredM6'
   'M13-alone:"M13":MCSafe:AtMostOneBox:W_FiredM13'
+  'M14-poll:"M14":MCPollRace:EndedStops:W_FiredM14'
+  'M14-procs:"M14":MCTwoProcs:EndedStops:W_FiredM14'
+  'M15-poll:"M15":MCPollRace:EndedStops:W_FiredM15'
+  'M15-procs:"M15":MCTwoProcs:EndedStops:W_FiredM15'
 )
 
 selected() { [ $# -eq 0 ] || [[ " $* " == *" $label "* ]]; }

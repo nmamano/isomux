@@ -39,6 +39,7 @@ function row(over: Partial<SubscriptionRow> = {}): SubscriptionRow {
     item_price_amount: null,
     item_price_currency: null,
     plan_mismatch_since: null,
+    stripe_refresh_at: null,
     payment_failures: 0,
     exhaustion_observed_at: null,
     coupon_grace_until: null,

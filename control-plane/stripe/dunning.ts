@@ -35,7 +35,7 @@ export const COUPON_HOLD_MS = 14 * 24 * 60 * 60 * 1000;
 /** Stripe statuses that mean the customer is paid up. */
 const HEALTHY = new Set(["active", "trialing"]);
 /** Stripe statuses that mean an invoice went unpaid. */
-const UNPAID = new Set(["past_due", "unpaid"]);
+export const UNPAID: ReadonlySet<string> = new Set(["past_due", "unpaid"]);
 
 export interface LadderInputs {
   /** The cached row, or null when this event establishes it. */

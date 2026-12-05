@@ -37,6 +37,7 @@ import { RemoteBudget, Ticker } from "./tick.ts";
 import { removeDnsHandler } from "./deprovision.ts";
 import { ensureAccount, insertSubscription } from "./stripe/billing-store.ts";
 import { powerOffHandler } from "./stripe/suspension.ts";
+import { markSubscriptionsRefreshed } from "./testing/stripe-apply.ts";
 
 const temps: string[] = [];
 afterEach(async () => {
@@ -134,6 +135,7 @@ async function seed(
       last_event_created: null,
     });
   });
+  await markSubscriptionsRefreshed(store);
 }
 
 /** Complete an operation the way a leased tick would, evidence and all. Written

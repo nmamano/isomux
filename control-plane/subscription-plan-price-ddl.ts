@@ -14,6 +14,9 @@
  *   item_price_currency the price's own currency, for 'single' only.
  * Ours: plan_mismatch_since, when plan-price-check.ts first saw the price and
  * instances.plan disagree; null while they agree.
+ * Ours: stripe_refresh_at, when stripe/subscription-refresh.ts next fetches a
+ * linked subscription from Stripe (task be694469); null = due now. Written
+ * without a version bump: it schedules a fetch and holds no Stripe truth.
  */
 export const SUBSCRIPTION_PLAN_PRICE_DDL = `
 alter table if exists subscriptions add column if not exists item_price_state text check (
@@ -22,6 +25,7 @@ alter table if exists subscriptions add column if not exists item_price_state te
 alter table if exists subscriptions add column if not exists item_price_amount bigint;
 alter table if exists subscriptions add column if not exists item_price_currency text;
 alter table if exists subscriptions add column if not exists plan_mismatch_since bigint;
+alter table if exists subscriptions add column if not exists stripe_refresh_at bigint;
 `;
 
 /** The subscriptions columns added after the table was first created, which
@@ -38,4 +42,5 @@ export const SUBSCRIPTION_REQUIRED_COLUMNS: [string, string][] = [
   ["subscriptions", "item_price_amount"],
   ["subscriptions", "item_price_currency"],
   ["subscriptions", "plan_mismatch_since"],
+  ["subscriptions", "stripe_refresh_at"],
 ];

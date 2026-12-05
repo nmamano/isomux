@@ -1029,6 +1029,79 @@ describe("ordering", () => {
     // The second fetch happened AFTER the first apply had committed its event.
     expect(eventsSeenAtFetch).toEqual([0, 1]);
   });
+
+  test("two processes, fetch-fetch-apply-apply: the older snapshot does not win", async () => {
+    // A deploy overlap: two webhook processes, so the per-subscription chain
+    // does not serialise them. Process A fetches the subscription (active);
+    // before A applies, process B fetches the cancellation and applies it. A's
+    // older snapshot must not write active back over it (task be694469).
+    const store = await tempStore();
+    const ended = NOW - 60_000;
+    const cancelled = subscription({
+      status: "canceled",
+      endedAt: ended,
+      canceledAt: ended,
+      cancellationReason: "cancellation_requested",
+    });
+    const readerB = new FakeReader("test");
+    readerB.subscriptions.set("sub_1", cancelled);
+    const processB = processorFor(store, readerB);
+    const outcomesB: string[] = [];
+    let armed = false;
+    const readerA = new FakeReader("test", {
+      onFetch: async (what) => {
+        if (!armed || what !== "subscription:sub_1") return;
+        armed = false;
+        outcomesB.push(
+          (
+            await deliver(
+              processB,
+              body({
+                id: "evt_B",
+                type: "customer.subscription.deleted",
+                object: { id: "sub_1" },
+              }),
+            )
+          ).kind,
+        );
+      },
+    });
+    readerA.subscriptions.set("sub_1", subscription({ status: "active" }));
+    const processA = processorFor(store, readerA);
+    expect(
+      (
+        await deliver(
+          processA,
+          body({
+            id: "evt_0",
+            type: "customer.subscription.created",
+            object: { id: "sub_1" },
+          }),
+        )
+      ).kind,
+    ).toBe("applied");
+
+    armed = true;
+    const late = body({
+      id: "evt_A",
+      type: "customer.subscription.updated",
+      object: { id: "sub_1" },
+    });
+    const outcomeA = await deliver(processA, late);
+    // The enabling condition: B applied between A's fetch and A's apply.
+    expect(outcomesB).toEqual(["applied"]);
+    expect([outcomeA.status, outcomeA.kind]).toEqual([500, "retry"]);
+    expect((await getSubscription(store, "sub_1"))?.status).toBe("canceled");
+    expect((await listEvents(store)).map((e) => e.id).sort()).toEqual([
+      "evt_0",
+      "evt_B",
+    ]);
+
+    // Stripe redelivers A; its new fetch sees the cancellation.
+    readerA.subscriptions.set("sub_1", cancelled);
+    expect((await deliver(processA, late)).kind).toBe("applied");
+    expect((await getSubscription(store, "sub_1"))?.status).toBe("canceled");
+  });
 });
 
 describe("suspension: exactly once per episode", () => {

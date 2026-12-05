@@ -96,6 +96,9 @@ export interface SubscriptionRow {
   item_price_currency: string | null;
   /** Ours: when the price-against-plan check first saw a mismatch. */
   plan_mismatch_since: number | null;
+  /** Ours: when the subscription refresh next fetches this row from Stripe
+   * (stripe/subscription-refresh.ts); null = due now. */
+  stripe_refresh_at: number | null;
   payment_failures: number;
   /** When Stripe was authoritatively observed to have given up retrying. Set
    * per episode; cleared with the episode. */
@@ -285,6 +288,7 @@ export async function insertSubscription(
     | "item_price_amount"
     | "item_price_currency"
     | "plan_mismatch_since"
+    | "stripe_refresh_at"
   > & {
     episode_state?: EpisodeState;
     cancellation_policy?: CancellationPolicy;
@@ -416,6 +420,23 @@ export async function casStripeOwnedSubscription(
     expectedVersion,
     patch,
   );
+}
+
+/**
+ * The row's version, or null when no row exists. Every writer of fetched
+ * Stripe truth reads it BEFORE its subscription GET, outside any transaction,
+ * and applies the snapshot only against this version (reconcile.ts
+ * StaleStripeSnapshot).
+ */
+export async function readSubscriptionVersion(
+  store: Store,
+  id: string,
+): Promise<number | null> {
+  const row = await store.sqlGet<{ version: number }>(
+    "select version from subscriptions where id = $1",
+    [id],
+  );
+  return row ? Number(row.version) : null;
 }
 
 /** Our dunning bookkeeping. Reconciliation and the coupon-hold tick. */

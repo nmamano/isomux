@@ -29,7 +29,10 @@ import {
   type SubscriptionRow,
 } from "./stripe/billing-store.ts";
 import { suspensionOperationId } from "./stripe/dunning.ts";
-import { applyEvent } from "./stripe/reconcile.ts";
+import {
+  applyEventAtReadVersion,
+  markSubscriptionsRefreshed,
+} from "./testing/stripe-apply.ts";
 
 afterEach(async () => {
   await releaseTestStores();
@@ -132,6 +135,7 @@ async function seed(
       last_event_created: null,
     });
   });
+  await markSubscriptionsRefreshed(store);
 }
 
 /** Insert an operation in a given state, with its evidence. */
@@ -577,7 +581,9 @@ describe("a payment inside the window resumes; after the deletion started it is 
       },
       now,
     });
-    await store.tx(() => applyEvent(store, recovered("evt_paid_1")));
+    await store.tx(() =>
+      applyEventAtReadVersion(store, recovered("evt_paid_1")),
+    );
     expect(await store.getOperation(resumeOperationId(EP))).toBeNull();
     const rows = (await store.openReasons("inst-1")).filter(
       (r) => r.source_op_id === PAYMENT_AFTER_DELETION,
@@ -614,7 +620,7 @@ describe("a payment inside the window resumes; after the deletion started it is 
       "deprovisioned",
     );
     await store.tx(() =>
-      applyEvent(store, {
+      applyEventAtReadVersion(store, {
         eventId: "evt_paid_late",
         eventType: "customer.subscription.updated",
         eventCreated: now,
@@ -780,6 +786,7 @@ describe("a subscription Stripe ended, from the event to the deletion", () => {
         last_event_created: null,
       });
     });
+    await markSubscriptionsRefreshed(store);
   }
 
   /** One event whose fetched subscription is canceled with this reason. */
@@ -790,7 +797,7 @@ describe("a subscription Stripe ended, from the event to the deletion", () => {
     reason: string | null,
   ): Promise<void> {
     await store.tx(() =>
-      applyEvent(store, {
+      applyEventAtReadVersion(store, {
         eventId,
         eventType,
         eventCreated: store.now(),
