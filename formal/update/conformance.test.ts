@@ -173,6 +173,7 @@ describe("Update.tla conformance block", () => {
         "REPAIR_ERROR_RESTORES",
         "ERR_TRAP_OFF_PHASE",
         "FINALIZE_ORDER",
+        "REPAIR_FINALIZE_ORDER",
         "DEPS_ONLY_ORDER",
         "WEB_RULES",
         "FIREWALL_RECORD_KINDS",
@@ -284,23 +285,41 @@ describe("Update.tla conformance block", () => {
     );
   });
 
-  it("FINALIZE_ORDER is git_finalize's writes, in order and complete", () => {
-    const text = body(UPDATE, "git_finalize");
-    const order = seqOf("FINALIZE_ORDER");
+  // Each step of a finalize order is a function of update.sh, called in
+  // that order, and the body calls no other record, prune, refresh, write or
+  // clear function.
+  function expectFinalizeOrder(fn: string, constant: string): void {
+    const text = body(UPDATE, fn);
+    const order = seqOf(constant);
+    for (const name of order) expect(defined(UPDATE, name)).toBe(true);
     const at = order.map((name) =>
-      name.startsWith("$")
-        ? text.indexOf(`"${name}"`)
-        : text.search(new RegExp(`^\\s*${escape(name)}\\b`, "m")),
+      text.search(new RegExp(`^\\s*${escape(name)}\\b`, "m")),
     );
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    // No other record, prune or clear call.
     const calls = [
-      ...text.matchAll(/^\s*((?:record|prune|write|clear)_[a-z_]+)\b/gm),
+      ...text.matchAll(
+        /^\s*((?:record|prune|refresh|write|clear)_[a-z_]+)\b/gm,
+      ),
     ].map((m) => m[1]!);
-    expect(sorted(new Set(calls))).toEqual(
-      sorted(order.filter((n) => !n.startsWith("$"))),
-    );
+    expect(sorted(new Set(calls))).toEqual(sorted(order));
+  }
+
+  it("FINALIZE_ORDER is git_finalize's writes, in order and complete", () => {
+    expectFinalizeOrder("git_finalize", "FINALIZE_ORDER");
+  });
+
+  // The already-on-target arm's finalize (after a restart, or for a record
+  // that lags) is one function, called after the arm's `phase finalize`.
+  it("REPAIR_FINALIZE_ORDER is repair_finalize's writes, in order and complete", () => {
+    expectFinalizeOrder("repair_finalize", "REPAIR_FINALIZE_ORDER");
+    const prepare = body(UPDATE, "git_prepare");
+    const from = prepare.indexOf("trap repair_error ERR");
+    const to = prepare.indexOf("trap - ERR", from);
+    const arm = prepare.slice(from, to);
+    const fin = arm.search(/^\s*phase finalize\s*$/m);
+    expect(fin).toBeGreaterThan(0);
+    expect(arm.slice(fin).search(/^\s*repair_finalize\b/m)).toBeGreaterThan(0);
   });
 
   it("DEPS_ONLY_ORDER is deps_only's order of the steps the model holds", () => {

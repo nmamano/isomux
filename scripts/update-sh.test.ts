@@ -63,6 +63,9 @@ let fx: Fixture;
 let readyServer: ReturnType<typeof Bun.serve> | null = null;
 // What /readyz answers once the office is up: "locked" for a locked office.
 let readyBody = "ok\n";
+// How many more /readyz probes answer 503 although the office is up. A test
+// may raise it between two runs (a busy office).
+let lateReady = 0;
 
 // Mitigation: avoid a synchronous child-exit wait on the main thread.
 // Bun 1.3.11 timed out a live sleep with BOTH helpers on 2026-09-10:
@@ -271,12 +274,12 @@ exit 0
   );
   chmodSync(join(bin, "signal-point"), 0o755);
 
-  let late = opts.lateReadyPolls ?? 0;
+  lateReady = opts.lateReadyPolls ?? 0;
   readyServer = Bun.serve({
     port: 0,
     fetch(req) {
       if (new URL(req.url).pathname === "/readyz" && existsSync(readyFlag)) {
-        if (late-- <= 0) return new Response(readyBody);
+        if (lateReady-- <= 0) return new Response(readyBody);
       }
       return new Response("not ready", { status: 503 });
     },
@@ -688,6 +691,8 @@ exec /usr/bin/mktemp "$@"
     expect(progress().attempt).not.toBe(first);
     expect(r.out).toContain("already on");
     expect(r.out).not.toContain("--- deps");
+    // Nothing lags, so no record is written again.
+    expect(loggedPhases(r.out)).not.toContain("finalize");
     expect(stubCalls().filter((l) => / stop /.test(l))).toEqual([]);
     // A terminal result, so no screen waits on a run that already ended.
     expect(progress().result).toBe("ok");
@@ -2481,5 +2486,265 @@ exit 0
     expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("");
     expect(serviceOps()).toEqual([]);
     expect(status().result).toBe("failed");
+  });
+});
+
+// ---- The status and the records after a crash (formal/update F3, F5, F6,
+// F10) ----
+
+function installedUpdater(): string | null {
+  const path = join(fx.base, "installed-updater");
+  return existsSync(path) ? readFileSync(path, "utf8") : null;
+}
+
+function depsSynced(): string | null {
+  const path = join(fx.statusDir, "deps-synced");
+  return existsSync(path) ? readFileSync(path, "utf8").trim() : null;
+}
+
+// Sets (or, with null, removes) one key of the fixture's update.conf.
+function setConf(key: string, value: string | null): void {
+  const lines = readFileSync(fx.conf, "utf8")
+    .split("\n")
+    .filter((l) => l !== "" && !l.startsWith(`${key}=`));
+  if (value !== null) lines.push(`${key}=${value}`);
+  writeFileSync(fx.conf, `${lines.join("\n")}\n`);
+}
+
+// A PATH stub in front of a real command: it exits 1 when the bash test
+// `failWhen` holds (with the call's arguments in "$@"), else runs the real
+// command.
+function failStub(name: string, failWhen: string): void {
+  const real = Bun.which(name, { PATH: process.env.PATH ?? "" });
+  if (!real) throw new Error(`no ${name} on PATH`);
+  writeFileSync(
+    join(fx.base, "bin", name),
+    `#!/usr/bin/env bash
+if ${failWhen}; then echo "${name} $* (failed by the test)" >> "$STUB_LOG"; exit 1; fi
+exec ${real} "$@"
+`,
+    { mode: 0o755 },
+  );
+}
+
+// The repair arm on a tagged box with no dependency record, with the
+// dependency sync failing (the seam the tests above use).
+function depsFailingUpdater(): string {
+  const path = join(fx.base, "failing-updater");
+  const source = readFileSync(UPDATE_SH, "utf8");
+  const changed = source.replace(
+    "sync_system_deps() {\n",
+    "sync_system_deps() {\n  return 42\n",
+  );
+  expect(changed).not.toBe(source);
+  writeFileSync(path, changed, { mode: 0o700 });
+  return path;
+}
+
+describe("update.sh status and records after a crash", () => {
+  beforeEach(async () => {
+    fx = await buildFixture({});
+  });
+
+  // F10: finalize runs with no ERR trap under set -e, so an unguarded step
+  // there ended the run with the status still "running".
+  it("a failed step in finalize still ends with a final ok status that warns about it", async () => {
+    // Every mktemp in finalize fails but the progress file's own.
+    failStub(
+      "mktemp",
+      `grep -q '"phase":"finalize"' "$PROGRESS_FILE" 2>/dev/null && [[ $* != */.progress.* ]]`,
+    );
+    const r = await runUpdate(["v2026.7.20"]);
+    // The condition: the run reached finalize and a mktemp failed there.
+    expect(stubCalls().some((l) => l.endsWith("(failed by the test)"))).toBe(
+      true,
+    );
+    expect(r.code).toBe(0);
+    expect(await head()).toBe(fx.newCommit);
+    expect(status().result).toBe("ok");
+    expect(progress().result).toBe("ok");
+    // The final status names what was not refreshed.
+    expect(status().message).toContain(join(fx.base, "installed-updater"));
+    // The steps after the failed one ran.
+    expect(depsSynced()).toBe(fx.newCommit);
+    expect(readJournal()).toBeNull();
+  });
+
+  // F10's middle step (install after a good mktemp) and F3/F6: the next run
+  // on the same release catches up the installed updater, with no restart.
+  it("a failed refresh of the installed updater warns, and the next run installs it without a restart", async () => {
+    const updater = join(fx.base, "installed-updater");
+    failStub("install", `[[ \${*: -1} == "$FAIL_INSTALL_TO" ]]`);
+    fx.env.FAIL_INSTALL_TO = updater;
+    const first = await runUpdate(["v2026.7.20"]);
+    expect(stubCalls().some((l) => l.endsWith("(failed by the test)"))).toBe(
+      true,
+    );
+    expect(first.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(status().message).toContain(updater);
+    expect(installedUpdater()).toBeNull();
+
+    delete fx.env.FAIL_INSTALL_TO;
+    rmSync(fx.stubLog);
+    const again = await runUpdate(["v2026.7.20"]);
+    expect(again.code).toBe(0);
+    expect(installedUpdater() ?? "").toContain("v-new");
+    expect(serviceOps()).toEqual([]);
+    expect(status().result).toBe("ok");
+  });
+
+  // The catch-up run's message names what it did, not what it set out to
+  // do: a refresh that fails again is only in the warning.
+  it("a catch-up run whose refresh fails again does not claim the install", async () => {
+    const updater = join(fx.base, "installed-updater");
+    failStub("install", `[[ \${*: -1} == "$FAIL_INSTALL_TO" ]]`);
+    fx.env.FAIL_INSTALL_TO = updater;
+    expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
+    rmSync(fx.stubLog);
+    const again = await runUpdate(["v2026.7.20"]);
+    // The condition: the catch-up run tried the refresh, and it failed.
+    expect(stubCalls().some((l) => l.endsWith("(failed by the test)"))).toBe(
+      true,
+    );
+    expect(again.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(installedUpdater()).toBeNull();
+    expect(serviceOps()).toEqual([]);
+    // The path is in the warning, and nowhere else.
+    expect(status().message!.split(updater)).toHaveLength(2);
+  });
+
+  // F3: deps-synced is the last record, so a crash before it sends the
+  // retry down a path that writes the records again.
+  it("a kill in finalize before the last record leaves deps-synced unwritten, and the retry writes every record", async () => {
+    signalStub("install");
+    const r = await runSignaled(["KILL|1|install -m 755 *"]);
+    expect(r.signal).toBe("SIGKILL");
+    // The condition: the kill came in the updater refresh, in finalize.
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]!.endsWith(` ${join(fx.base, "installed-updater")}`)).toBe(
+      true,
+    );
+    expect(progress().phase).toBe("finalize");
+    expect(progress().result).toBe("running");
+    expect(depsSynced()).toBeNull();
+    await sh(fx.base, `flock -w 10 ${join(fx.statusDir, "lock")} true`);
+
+    delete fx.env.SIGNAL_AT;
+    const retry = await runUpdate(["v2026.7.20"]);
+    expect(retry.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(await head()).toBe(fx.newCommit);
+    expect(readRecord()).toBe("v2026.7.20");
+    expect(depsSynced()).toBe(fx.newCommit);
+    expect(installedUpdater() ?? "").toContain("v-new");
+    expect(readJournal()).toBeNull();
+  });
+
+  // F3: the repair arm refreshes the installed updater too.
+  it("a repair of the release the checkout is on refreshes the installed updater", async () => {
+    await sh(fx.repo, `git checkout -q --detach ${fx.newCommit}`);
+    expect(installedUpdater()).toBeNull();
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("--- restart");
+    expect(status().result).toBe("ok");
+    expect(installedUpdater() ?? "").toContain("v-new");
+    expect(depsSynced()).toBe(fx.newCommit);
+  });
+
+  // F6, the model's trace: the repair arm's provisional tag survives a kill
+  // between its stop and its start, and the retry found tag + record.
+  it("after a kill between the repair arm's stop and start, the retry starts the office", async () => {
+    expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
+    await sh(fx.repo, "git tag -d v2026.7.20");
+    rmSync(fx.stubLog);
+    const killed = await runSignaled(["KILL|1|systemctl --user stop *"]);
+    expect(killed.signal).toBe("SIGKILL");
+    // The office went down with the stop; the fixture's /readyz follows a
+    // flag, not the stub's service state.
+    rmSync(fx.readyFlag);
+    expect(serviceState()).toBe("inactive");
+    // The condition: the provisional tag is still there, and the record.
+    expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("v2026.7.20");
+    expect(depsSynced()).toBe(fx.newCommit);
+    await sh(fx.base, `flock -w 10 ${join(fx.statusDir, "lock")} true`);
+
+    delete fx.env.SIGNAL_AT;
+    rmSync(fx.stubLog);
+    const retry = await runUpdate(["v2026.7.20"]);
+    expect(retry.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(serviceOps()).toContain("start");
+    expect(serviceState()).toBe("active");
+    expect(existsSync(fx.readyFlag)).toBe(true);
+  });
+
+  // The already-on-target check waits for an office whose unit runs, so a
+  // busy office is not restarted.
+  it("an already-current office that answers late is waited for, not restarted", async () => {
+    expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
+    setConf("READY_TIMEOUT_S", "8");
+    // lock_gate's probe takes one 503, the check's first probe the other.
+    lateReady = 2;
+    rmSync(fx.stubLog);
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    // The condition: the check probed again after both late answers.
+    expect(lateReady).toBeLessThan(0);
+    expect(serviceOps()).toEqual([]);
+    expect(status().result).toBe("ok");
+  });
+
+  // F6: a lagging record is written with no restart.
+  it("an already-current office with a lagging installed-release record gets the record, with no restart", async () => {
+    expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
+    writeRecord("v2026.7.1\n");
+    rmSync(fx.stubLog);
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    expect(readRecord()).toBe("v2026.7.20");
+    expect(serviceOps()).toEqual([]);
+    expect(status().result).toBe("ok");
+  });
+
+  // No installed updater to compare: nothing lags, so no finalize loop.
+  it("with no installed updater configured, an already-current box stays a true no-op", async () => {
+    setConf("UPDATER_PATH", null);
+    expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
+    rmSync(fx.stubLog);
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    expect(loggedPhases(r.out)).not.toContain("finalize");
+    expect(serviceOps()).toEqual([]);
+    expect(status().result).toBe("ok");
+  });
+
+  // F5: the deps failure's message said "the service is still running"
+  // without looking. It must depend on what the service is doing.
+  it("a failed dependency sync says what it found of the service", async () => {
+    await sh(fx.repo, "git fetch -q --tags origin");
+    await sh(fx.repo, `git checkout -q --detach ${fx.newCommit}`);
+    const failing = depsFailingUpdater();
+    const messages: Record<string, string> = {};
+    for (const office of ["answering", "busy", "stopped"] as const) {
+      if (office === "answering") writeFileSync(fx.readyFlag, "");
+      else rmSync(fx.readyFlag, { force: true });
+      writeFileSync(
+        join(fx.base, "service-state"),
+        office === "stopped" ? "inactive\n" : "active\n",
+      );
+      rmSync(fx.stubLog, { force: true });
+      const r = await runUpdate(["v2026.7.20"], failing);
+      expect(r.code).not.toBe(0);
+      // The condition: the repair arm failed in deps, before it touched
+      // the service.
+      expect(loggedPhases(r.out).at(-1)).toBe("deps");
+      expect(serviceOps()).toEqual([]);
+      expect(status().result).toBe("failed");
+      messages[office] = status().message!;
+    }
+    expect(new Set(Object.values(messages)).size).toBe(3);
   });
 });

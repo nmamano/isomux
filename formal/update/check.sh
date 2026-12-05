@@ -4,13 +4,13 @@
 #   formal/update/check.sh              every check below
 #   formal/update/check.sh <label>...   only the checks with these labels
 #
-# Each check runs TLC on one base config (MCGood, MCBad, MCClaimed: every fix
-# on) with the overrides it names, for example FixFinalizeGuard=FALSE. A "holds"
-# check lists every invariant and passes when TLC finds no error. A finding,
-# an assumption and a witness check one invariant and pass only when TLC
-# reports that invariant violated: a change that fixes a finding or hides
-# one fails here until the spec, the README and this list change with it. A
-# parse error or a TLC crash never counts as a violation.
+# Each check runs TLC on one base config (MCGood, MCBad, MCClaimed) with the
+# overrides it names, for example StateBackCompat=FALSE. A "holds" check
+# lists every invariant and passes when TLC finds no error. An assumption and
+# a witness check one invariant and pass only when TLC reports that invariant
+# violated: a change that makes a witness unreachable fails here until the
+# spec, the README and this list change with it. A parse error or a TLC crash
+# never counts as a violation.
 #
 # Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 2g),
@@ -72,7 +72,7 @@ tlc() {
   echo "$code"
 }
 
-# Every invariant a model with every fix on must hold.
+# Every invariant the model must hold.
 ALL="TypeOK NoHalfState OfficeUp StateReadable FailedStartRestoresOld StatusTruthful FirewallOnlyRecorded CaddyAsFound OutcomeNote RecordsCatchUp Converges"
 
 # derive <base> <out> <invariants> <overrides...>: <base>.cfg with each
@@ -129,34 +129,32 @@ run() {
   failed=1
 }
 
-NOFIX="FixFinalizeOrder=FALSE FixRepairMessage=FALSE FixNoopCheck=FALSE FixFinalizeGuard=FALSE"
-
 # <label> <base> <invariant> <want> <overrides>, one per line.
 checks="
-fixed-good MCGood ALL holds
-fixed-bad MCBad ALL holds
-fixed-claimed MCClaimed ALL holds
-fixed-deep MCGood ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
-fixed-deep-bad MCBad ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
-f3 MCGood RecordsCatchUp violated FixFinalizeOrder=FALSE
-f5 MCGood StatusTruthful violated FixRepairMessage=FALSE InitShapes={\"unsynced\"} MaxTerms=0
-f6 MCGood StatusTruthful violated FixNoopCheck=FALSE InitShapes={\"untagged\"}
-f10 MCGood StatusTruthful violated FixFinalizeGuard=FALSE
+good MCGood ALL holds
+bad MCBad ALL holds
+claimed MCClaimed ALL holds
+deep MCGood ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
+deep-bad MCBad ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
 assume-back-compat MCBad StateReadable violated StateBackCompat=FALSE
-w-updated MCGood W_Updated violated $NOFIX
-w-rolled-back MCGood W_RolledBack violated $NOFIX
-w-build-restored MCGood W_BuildRestored violated $NOFIX
-w-repaired MCGood W_Repaired violated $NOFIX
-w-second-start MCGood W_SecondStart violated $NOFIX
-w-fw-restored MCGood W_FwRestored violated $NOFIX
-w-caddy-masked MCGood W_CaddyMasked violated $NOFIX
-w-landed-after-term MCGood W_LandedAfterTerm violated $NOFIX
-w-fixed-landed-after-kill MCGood W_LandedAfterKill violated
-w-fixed-snap-from-file MCGood W_SnapFromFile violated
-w-fixed-note-kept MCGood W_NoteKept violated
-w-fixed-rolled-back-after-kill MCBad W_RolledBackAfterKill violated
-w-fixed-full-rollback-deps MCGood W_FullRollbackFromDeps violated
-w-fixed-full-rollback-build MCGood W_FullRollbackFromBuild violated
+w-updated MCGood W_Updated violated
+w-rolled-back MCGood W_RolledBack violated
+w-build-restored MCGood W_BuildRestored violated
+w-repaired MCGood W_Repaired violated
+w-second-start MCGood W_SecondStart violated
+w-noop-restart MCGood W_NoopRestart violated
+w-records-caught-up MCGood W_RecordsCaughtUp violated
+w-refresh-failed MCGood W_RefreshFailed violated
+w-deps-down MCGood W_DepsDown violated
+w-fw-restored MCGood W_FwRestored violated
+w-caddy-masked MCGood W_CaddyMasked violated
+w-landed-after-term MCGood W_LandedAfterTerm violated
+w-landed-after-kill MCGood W_LandedAfterKill violated
+w-snap-from-file MCGood W_SnapFromFile violated
+w-note-kept MCGood W_NoteKept violated
+w-rolled-back-after-kill MCBad W_RolledBackAfterKill violated
+w-full-rollback-deps MCGood W_FullRollbackFromDeps violated
+w-full-rollback-build MCGood W_FullRollbackFromBuild violated
 "
 
 want_labels=("$@")

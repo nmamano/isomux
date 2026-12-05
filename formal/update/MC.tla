@@ -35,4 +35,13 @@ W_FullRollbackFromDeps == ~(Ended /\ status = "rolledBack" /\ failPhase = "deps"
 W_FullRollbackFromBuild == ~(Ended /\ status = "rolledBack" /\ failPhase \in {"checkout", "install", "build"} /\ UpOn("Old"))
 \* The repair arm's second start brings the office back.
 W_SecondStart == ~(Ended /\ status = "secondStart" /\ Up)
+\* The already-on-target check finds the office down and restarts it.
+W_NoopRestart == ~(Ended /\ status = "repaired" /\ noop = "down" /\ UpOn("New"))
+\* The already-on-target check finds a record that lags and writes it.
+W_RecordsCaughtUp == ~(Ended /\ status = "repaired" /\ noop = "lag" /\ UpOn("New")
+                       /\ instRel = "New" /\ updater = "New")
+\* A failed refresh of the installed updater is a warning: the run lands.
+W_RefreshFailed == ~(Ended /\ status = "updated" /\ updater # "New" /\ UpOn("New"))
+\* A failed dependency sync says the office is down when it is.
+W_DepsDown == ~(Ended /\ status = "depsDown")
 =============================================================================

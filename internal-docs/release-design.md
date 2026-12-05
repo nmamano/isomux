@@ -267,6 +267,15 @@ or a commit and was never updated has no record and no release tag in
    record is provisional in this arm: a failed restart or readiness poll leaves
    it unwritten, so the retry syncs again. The record works in the installed
    updater, so it has effect from the update after the one that installs it.
+
+   The tag and the record do not show that the office runs: the repair writes
+   the tag before its restart, so a kill between the stop and the start leaves
+   both. So the already-on-target exit also checks the office. When its unit
+   is not active, or it does not answer `/readyz` within the readiness
+   timeout, the run takes the restart above. When it answers but
+   `installed-release` or the installed updater does not name the target (a
+   crash or a failed refresh in finalize), the run writes them with no
+   restart. Only an answering office with current records is a true no-op.
 2b. Then, still before the checkout, install the system dependencies the
    target needs by
    running THAT release's `deploy/install.sh` with `ISOMUX_DEPS_ONLY=1`
@@ -408,6 +417,12 @@ or a commit and was never updated has no record and no release tag in
    version, check out the previous tag, reinstall, build, start, report in the
    status file. The state root
    stays as the new version left it.
+8. Finalize: record the previous and the installed release, prune old Bun
+   versions, refresh the installed updater, record the dependency sync and
+   remove the journal. A crash before the journal goes sends the retry down
+   the full path, which writes the records again; the dependency record comes
+   last as defense in depth. Every step is guarded: a failure is a warning in
+   the final status, never an exit with no status.
 
 **Interrupted updates.** Before its first change (the Bun switch), the
 updater writes `$STATUS_DIR/update-journal`: the commit and the Bun the box
@@ -616,8 +631,8 @@ Remaining:
   untagged, already-on-target shape, runs the target release's narrow
   deps-only installer, records the tag, and restarts so the app user-manager
   drop-in takes effect. A box that has the tag but no dependency record (step
-  2) takes the same path. A tagged invocation with the record remains a true
-  no-op.
+  2) takes the same path. A tagged invocation with the record, an answering
+  office and current records remains a true no-op.
   Existing app hostnames are separate: the updater deliberately never rewrites
   Caddy because the operator must add wildcard DNS and opt into that migration;
   follow `docs/self-hosted.md`.

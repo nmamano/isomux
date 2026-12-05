@@ -2,13 +2,13 @@
 
 `Update.tla` is a model of the update of a git, system-kind install (a self-hosted VPS): `scripts/update.sh` and the target release's `deploy/install.sh` in its `ISOMUX_DEPS_ONLY` mode, with a failure, a kill, a stop signal or a reboot between any two steps, and the retries after. TLC checks that the office ends on the old release or the new one and never on a mix, that a failed start goes back to the old release, that the firewall and Caddy end as the update found them, that the final status tells what happened, and that a second update after a crash lands.
 
-It found ten gaps (Findings). Each open one has a fix flag in the spec: the code as it is today breaks a named property, and the model with every fix on holds every property. A fixed finding has no flag: the spec models its fix as the code.
+It found ten gaps (Findings), all fixed now: the spec models each fix as the code, and every property holds.
 
 ## Run it
 
 ```
 formal/update/check.sh              # every check, about 5 minutes with 6 workers
-formal/update/check.sh f3 f5        # some checks (a label in check.sh)
+formal/update/check.sh good w-noop-restart   # some checks (a label in check.sh)
 ```
 
 It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS`, `TLC_HEAP` and `TLC_DISK_MB` set the threads, the heap and the cap on TLC's state files; `TLC_KEEP=1` keeps every log. CI does not run it. `conformance.test.ts` runs in the normal test suite: it compares the spec's conformance block (the phases, the recovery arms of `on_error` and `repair_error`, the finalize order, the steps of `deps_only`, the firewall constants, and the trap and unit facts the environment rests on) with the scripts, and checks that each action's `\* code:` line names a function that exists.
@@ -24,7 +24,7 @@ One step is one command that changes the disk, the service or a record: `git che
 
 Between any two steps:
 
-- **A failure** (bounded): the step's ERR path: `report_failure` in the installer, then `on_error` (`fail_deps`, `fail_build`, `fail_ready` (also for the stop phase), or a plain die; `fail_deps` and `fail_build` roll back in full like `fail_ready` unless this run wrote the journal and the office runs) or `repair_error` (the tag goes back, then `on_error`'s deps arm, one more start, or a die). `finalize` runs with the ERR trap off: an unguarded failure there exits with no final status.
+- **A failure** (bounded): the step's ERR path: `report_failure` in the installer, then `on_error` (`fail_deps`, `fail_build`, `fail_ready` (also for the stop phase), or a plain die; `fail_deps` and `fail_build` roll back in full like `fail_ready` unless this run wrote the journal and the office runs) or `repair_error` (the tag goes back, then `on_error`'s deps arm, one more start, or a die). `finalize` runs with the ERR trap off, and every step in it is guarded: a failure of the updater refresh is a warning, and the run goes on to its next step and its final status.
 - **A stop signal**: `systemctl stop` of the unit, Ctrl-C, or a clean reboot. The unit is a oneshot with the default control-group kill, so the installer child gets TERM too and runs `report_failure`. `on_signal` runs the recovery a failure in the same phase runs; in a recovery the updater ignores the signal, and in finalize the run goes on. A child of a recovery that a second signal kills is a failure of that step.
 - **A kill** (the OOM killer, systemd's kill after its stop timeout), alone or with a power loss. Nothing runs after it; the status stays "running", which the office reads as a failure once the process is gone.
 - **A reboot** while no updater runs, after a stop signal. `isomux.service` starts from the disk (`Restart=always`, wanted by `multi-user.target`), and Caddy starts if it is enabled and not masked.
@@ -39,7 +39,7 @@ Then the same update runs again, up to three runs in all.
 
 ## What the model leaves out
 
-Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`, a second target release, two updaters at once (the flock refuses the second), apt's own package state, the readiness poll's timing, the release banner, and an older installed updater: every run is today's `update.sh`. The ordering the room knows (an `update.sh` change lands on the second update, an `install.sh` change on the first) shows as the record of the installed updater: `Converges` asks that after a landed update it is the target's.
+Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`, a second target release, two updaters at once (the flock refuses the second), apt's own package state, the readiness poll's timing (the already-on-target check sees the office as the code does: the unit runs and `/readyz` answers), the release banner, and an older installed updater: every run is today's `update.sh`. The ordering the room knows (an `update.sh` change lands on the second update, an `install.sh` change on the first) shows as the record of the installed updater: `Converges` asks that after a landed update it is the target's.
 
 ## Properties
 
@@ -60,24 +60,16 @@ Container and user-kind installs, `--allow-downgrade`, `isomux-rescue rollback`,
 
 ## Checks
 
-| Label                                      | Model                                                                                                                                                                                                                                                                                                                                                                                                                          | Expected                       |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
-| `fixed-good`, `fixed-bad`, `fixed-claimed` | Every fix on; the new release good or bad; the office claimed or not.                                                                                                                                                                                                                                                                                                                                                          | Every property holds.          |
-| `fixed-deep`, `fixed-deep-bad`             | As above, with four runs, two failures and two kills.                                                                                                                                                                                                                                                                                                                                                                          | Every property holds.          |
-| `f3` ... `f10`                             | Every fix on but the finding's own.                                                                                                                                                                                                                                                                                                                                                                                            | Breaks the finding's property. |
-| `assume-back-compat`                       | Every fix on, the old release cannot read new state.                                                                                                                                                                                                                                                                                                                                                                           | Breaks `StateReadable`.        |
-| `w-*`                                      | Witnesses: an update, a rollback, a build restore, a repair, a second start, a restored rule in the note, a masked Caddy, and a landing after a signal, in today's code; a landing and a rollback after a kill, and a full rollback when a retry fails in the deps phase or the build, a sync that restores Caddy from an earlier sync's snapshot file, and a retry that keeps the note of a restored rule, with every fix on. | TLC reaches each.              |
+| Label                    | Model                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Expected                |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `good`, `bad`, `claimed` | The new release good or bad; the office claimed or not.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Every property holds.   |
+| `deep`, `deep-bad`       | As above, with four runs, two failures and two kills.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Every property holds.   |
+| `assume-back-compat`     | The old release cannot read new state.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Breaks `StateReadable`. |
+| `w-*`                    | Witnesses: an update, a rollback, a build restore, a repair, a second start, a restart of an office the already-on-target check found down, a record that check found lagging and wrote, a landed update whose updater refresh failed, a dependency failure that says the office is down, a restored rule in the note, a masked Caddy, a landing after a signal, a landing and a rollback after a kill, a full rollback when a retry fails in the deps phase or the build, a sync that restores Caddy from an earlier sync's snapshot file, and a retry that keeps the note of a restored rule. | TLC reaches each.       |
 
 ## Findings
 
-Each finding is a property today's code breaks, and the fix flag that makes it hold.
-
-- **F3, the records stay behind for good** (`FixFinalizeOrder`; `f3`). `git_finalize` writes `deps-synced` first. A kill, a stop signal, or the failure of the updater refresh's `mktemp` after it, and every retry says "already on X; nothing to do", so `installed-release`, `previous-release` and the installed updater never catch up. And the repair arm writes `installed-release` but never refreshes the updater. Fix: `deps-synced` last; the repair arm refreshes the updater, which also catches up a refresh that failed. (`f3` keeps F6's fix on, so its retry writes `installed-release` and only the updater stays behind.)
-- **F5, the repair arm says the office runs when it is down** (`FixRepairMessage`; `f5`). After a crash between the repair arm's stop and start, a failed dependency sync on the retry says "the service is still running" without looking.
-- **F6, the already-on-target exit trusts the tag alone** (`FixNoopCheck`; `f6`). The repair arm writes the tag before the restart, and nothing but `repair_error` puts it back. After a kill between stop and start, the retry says "already on X; nothing to do" while the office is down, and it never writes a lagging record.
-- **F10, a failure in finalize reports a landed update as failed** (`FixFinalizeGuard`; `f10`). `finalize` runs with the ERR trap off under `set -e`. The updater refresh's unguarded `mktemp` exits with no final status: the office runs the new release, and the update screen says it did not finish.
-
-Fixed:
+Each finding was a property the code broke. All ten are fixed:
 
 - **F1, a crash after the checkout forgets the old release.** The updater writes `update-journal` (the old commit and Bun) before its first change and removes it when the update lands or rolls back. A run that finds it takes the full path with its rollback, never the already-on-target arm.
 - **F2, a stop signal leaves a mix or a down office.** `on_signal` only died: a stop after the Bun switch left the old office with the new `$BUN` for its next start; after the build, the old server served the new UI; between stop and start, the office stayed down. It now runs the phase's recovery, as `on_error` does (`repair_error` in the repair arm), ignores further stop signals while it recovers, and lets finalize finish. The update unit's `TimeoutStopSec` gives the recovery time before systemd's kill.
@@ -85,17 +77,21 @@ Fixed:
 - **F8, the updater's own half checkout blocks every retry.** With the journal, a dirty checkout is the updater's own: the run removes the lock files a killed `git checkout` leaves, and checks out with `--force` and `git clean`.
 - **F4, a stop signal or a crash in the dependency sync leaves Caddy masked.** On a box whose claim it cannot verify, `install_packages` masks Caddy around apt, and the installer trapped only ERR: after a TERM, a kill or a power loss every later sync kept Caddy down. The installer now traps TERM, INT and HUP and runs `report_failure`, and `deps_only` keeps its snapshot in `CADDY_SNAPSHOT_FILE` until the restore works, so the next sync after a kill restores from it. The restore unmasks a mask the snapshot did not find.
 - **F7, the note of a restored firewall rule is lost.** `write_update_outcome` ran only at the end of the sync, with that sync's messages: a sync that stopped after a `ufw allow`, or a retry that found the rule in place, left no note. `outcome_note` now writes the note at once, and `outcome.json` keeps it for its target; a condition (`outcome_add`) is checked again by each sync.
+- **F3, the records stay behind for good.** `git_finalize` wrote `deps-synced` first. A kill, a stop signal, or a failed updater refresh after it, and every retry said "already on X; nothing to do", so `installed-release`, `previous-release` and the installed updater never caught up; the repair arm never refreshed the updater. Two things now send a retry back to write the records: the journal, removed last, takes it down the full path, and the already-on-target exit writes a record that lags (F6). The repair arm's `repair_finalize` refreshes the updater too (`REPAIR_FINALIZE_ORDER`). `deps-synced` is now the last record (`FINALIZE_ORDER`) as defense in depth: the model holds every property with either order.
+- **F5, the repair arm said the office runs when it was down.** After a crash between the repair arm's stop and start, a failed dependency sync on the retry said "the service is still running" without looking. `fail_deps` now says what it sees: the service stopped, running and answering, or running with no answer.
+- **F6, the already-on-target exit trusted the tag alone.** The repair arm writes the tag before its restart. After a kill between the stop and the start, the retry said "already on X; nothing to do" while the office was down, and never wrote a lagging record. The exit now checks that the unit runs and `/readyz` answers (else the arm restarts the office), and that `installed-release` and the installed updater name the target (else it writes them, with no restart).
+- **F10, a failure in finalize reported a landed update as failed.** The updater refresh's unguarded `mktemp` exited under `set -e` with no final status. Every step of the refresh is guarded now; a failure is a warning in the final status, and the next run of the same update installs the updater.
 
 ## State counts
 
-Distinct states and time with 3 workers on auntie-2, one `check.sh` run.
+Distinct states and time with 6 workers on Nil's desktop, one `check.sh` run. The CI-yield service paused the run while Isomux CI ran, so `good` and `deep` took longer than their state counts need.
 
-| Check            | Distinct states | Time       |
-| ---------------- | --------------- | ---------- |
-| `fixed-good`     | 756,555         | 16 s       |
-| `fixed-bad`      | 858,470         | 15 s       |
-| `fixed-claimed`  | 718,148         | 14 s       |
-| `fixed-deep`     | 8,445,683       | 2 min 50 s |
-| `fixed-deep-bad` | 8,261,071       | 2 min 48 s |
+| Check      | Distinct states | Time       |
+| ---------- | --------------- | ---------- |
+| `good`     | 764,721         | 1 min 19 s |
+| `bad`      | 858,470         | 9 s        |
+| `claimed`  | 726,266         | 8 s        |
+| `deep`     | 8,486,645       | 5 min 20 s |
+| `deep-bad` | 8,261,071       | 1 min 53 s |
 
-A finding or a witness stops at its first trace, so its count changes with the worker count.
+A witness stops at its first trace, so its count changes with the worker count.

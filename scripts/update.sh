@@ -669,6 +669,53 @@ record_previous_release() {
     add_deps_warning "could not record $1 as the previous release in $STATUS_DIR/previous-release, so name the release when you run isomux-rescue rollback"
 }
 
+# The target's scripts/update.sh in the ROOT-OWNED trust objects. The
+# service checkout must never be the source: the service user (which agents
+# run as) could have replaced scripts/update.sh there while the new server
+# was already running.
+target_has_updater() {
+  git -C "$TRUST_REPO" cat-file -e "$target_commit:scripts/update.sh" 2>/dev/null
+}
+
+# Installs the target's updater at $UPDATER_PATH. Guarded: a failure is a
+# warning in the final status, and a run of the same update installs it then
+# (updater_lags).
+refresh_installed_updater() {
+  [[ -n $UPDATER_PATH ]] || return 0
+  if ! target_has_updater; then
+    log "note: $TARGET_TAG carries no scripts/update.sh; leaving the installed updater as is"
+    return 0
+  fi
+  local newupd
+  if newupd=$(mktemp /tmp/isomux-update-new.XXXXXXXXXX 2>/dev/null) &&
+    git -C "$TRUST_REPO" cat-file -p "$target_commit:scripts/update.sh" >"$newupd" 2>/dev/null &&
+    install -m 755 "$newupd" "$UPDATER_PATH" 2>/dev/null; then
+    rm -f "$newupd" 2>/dev/null || true
+    return 0
+  fi
+  [[ -z ${newupd:-} ]] || rm -f "$newupd" 2>/dev/null || true
+  add_deps_warning "could not install $TARGET_TAG's updater at $UPDATER_PATH; run the update to $TARGET_TAG again to install it"
+  log "warning: could not install $TARGET_TAG's updater at $UPDATER_PATH"
+}
+
+# True when the installed updater is not the target's: a refresh failed, or
+# an earlier run ended before it. With no installed updater configured, or a
+# target that ships none, there is nothing to catch up.
+updater_lags() {
+  [[ -n $UPDATER_PATH ]] && target_has_updater || return 1
+  ! git -C "$TRUST_REPO" cat-file -p "$target_commit:scripts/update.sh" 2>/dev/null |
+    cmp -s - "$UPDATER_PATH" 2>/dev/null
+}
+
+# The already-on-target arm's finalize, after its restart or for a record
+# that lags. deps-synced last, as in git_finalize. A repair of the same
+# release keeps the previous-release record.
+repair_finalize() {
+  record_installed_release
+  refresh_installed_updater
+  record_deps_synced "$target_commit"
+}
+
 # A locked office (a marker, or a /readyz that says so) takes only a release
 # that has locked mode: an older one reads no marker and would start every
 # agent, schedule, webhook and app again. And only while its unit is enabled:
@@ -727,6 +774,24 @@ ready_poll() {
     ((SECONDS < deadline)) || return 1
     sleep 2
   done
+}
+
+# The office's unit runs and its /readyz answers within $1 seconds (0: one
+# probe). A unit that does not run fails at once, with no poll.
+office_answers() {
+  svc is-active --quiet "$SERVICE_NAME" 2>/dev/null && ready_poll "$1"
+}
+
+# What a failure that never touched the service says of it: what this run
+# sees now, not what the run found at its start.
+office_seen() {
+  if ! svc is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+    printf 'the service is stopped'
+  elif ready_poll 0; then
+    printf 'the service is still running %s' "$OLD_DESC"
+  else
+    printf 'the service is running but does not answer'
+  fi
 }
 
 check_public_front_door() {
@@ -832,11 +897,15 @@ fail_deps() {
   if restore_bun; then
     clear_update_journal
   fi
+  # The repair arm comes here also after an earlier run was killed between
+  # its stop and its start, so the service may be down.
+  local seen
+  seen=$(office_seen)
   [[ -z $SIGNALED ]] ||
-    die "update to $TARGET_TAG was stopped during the dependency sync; $BUN is bun $(bun_running); the checkout, its dependencies, the built UI and the office state are unchanged, and the service is still running $OLD_DESC, but system package changes may be partial"
+    die "update to $TARGET_TAG was stopped during the dependency sync; $BUN is bun $(bun_running); the checkout, its dependencies, the built UI and the office state are unchanged, and $seen, but system package changes may be partial"
   [[ -z $BUN_SWITCH_FAILED ]] ||
-    die "could not switch to bun@$TARGET_BUN, which $TARGET_TAG pins; $BUN is bun $(bun_running), the checkout is unchanged and the service is still running $OLD_DESC"
-  die "could not install $TARGET_TAG's system dependencies; the checkout, its dependencies, the built UI and the office state are unchanged and the service is still running $OLD_DESC, but system package changes may be partial"
+    die "could not switch to bun@$TARGET_BUN, which $TARGET_TAG pins; $BUN is bun $(bun_running), the checkout is unchanged and $seen"
+  die "could not install $TARGET_TAG's system dependencies; the checkout, its dependencies, the built UI and the office state are unchanged and $seen, but system package changes may be partial"
 }
 
 # A stop signal (systemctl stop of the unit, Ctrl-C, a clean reboot) runs the
@@ -948,10 +1017,24 @@ git_prepare() {
     # A box an older updater moved to this release, or whose Bun a member
     # upgraded, runs the release with a Bun it does not pin.
     bun_switch_needed && need_bun=1
+    # The tag alone does not show the box is whole: the arm writes it before
+    # its restart, so a kill between the stop and the start leaves the tag
+    # with the office down. A tagged, synced box takes the restart when the
+    # office does not answer, and only the finalize when a record lags.
+    local need_restart=1 office_down="" lag_release="" lag_updater=""
     if [[ $had_tag == "$target_commit" && -z $need_deps && -z $need_bun ]]; then
-      log "already on $TARGET_TAG; nothing to do"
-      write_status ok "already on $TARGET_TAG"
-      exit 0
+      if ! office_answers "$READY_TIMEOUT_S"; then
+        office_down=1
+      else
+        [[ $(read_installed_release) == "$TARGET_TAG" ]] || lag_release=1
+        if updater_lags; then lag_updater=1; fi
+        if [[ -z $lag_release && -z $lag_updater ]]; then
+          log "already on $TARGET_TAG; nothing to do"
+          write_status ok "already on $TARGET_TAG"
+          exit 0
+        fi
+        need_restart=""
+      fi
     fi
     # The box runs this release, but the checkout was not recording its tag,
     # or no completed update recorded syncing its system dependencies (or
@@ -959,7 +1042,8 @@ git_prepare() {
     # their first update refreshes the installed updater, but cannot deliver
     # this release's system dependencies. Run the target's narrow deps-only
     # installer now so the next invocation converges that box. A tagged,
-    # synced no-op stays a true no-op.
+    # synced box whose office answers and whose records name the release
+    # stays a true no-op.
     # update-ref ran before this branch so the running server can identify the
     # release after its restart. Until every repair step succeeds, however,
     # that ref is provisional: leaving it behind on one transient failure
@@ -976,7 +1060,16 @@ git_prepare() {
       undone="the code is unchanged from before this run"
       retry="a retry can finish it"
       unrecorded=""
+      if [[ -n $office_down ]]; then
+        repaired="found $SERVICE_NAME not answering on $TARGET_TAG"
+      elif [[ -z $need_restart ]]; then
+        # Named after repair_finalize, from what it got done.
+        repaired="already on $TARGET_TAG"
+      fi
     fi
+    # The final message of a repair that lands.
+    local landed=$repaired
+    [[ -z $office_down ]] || landed="$repaired and restarted it"
     restore_repair_tag() {
       if [[ -n $had_tag ]]; then
         as_repo_user git -C "$REPO_DIR" update-ref \
@@ -1039,30 +1132,44 @@ git_prepare() {
     # recovery ladder does not apply. server/version.ts reads the tag once per
     # process, and configure_user_manager's drop-in also takes effect on the
     # restart below.
-    if [[ $had_tag == "$target_commit" && -z $need_deps ]]; then
-      log "already on $TARGET_TAG, but on bun $OLD_BUN_VERSION; restarting on bun@$TARGET_BUN, which it pins"
-    elif [[ $had_tag == "$target_commit" ]]; then
-      log "already on $TARGET_TAG, but its system dependencies were never recorded as synced; restarting so the office runs with them"
-    else
-      log "already on $TARGET_TAG, which the checkout was not recording; restarting so the office reports it"
+    if [[ -n $need_restart ]]; then
+      if [[ -n $office_down ]]; then
+        log "already on $TARGET_TAG, but $SERVICE_NAME does not answer; restarting it"
+      elif [[ $had_tag == "$target_commit" && -z $need_deps ]]; then
+        log "already on $TARGET_TAG, but on bun $OLD_BUN_VERSION; restarting on bun@$TARGET_BUN, which it pins"
+      elif [[ $had_tag == "$target_commit" ]]; then
+        log "already on $TARGET_TAG, but its system dependencies were never recorded as synced; restarting so the office runs with them"
+      else
+        log "already on $TARGET_TAG, which the checkout was not recording; restarting so the office reports it"
+      fi
+      phase restart
+      svc stop "$SERVICE_NAME"
+      wait_inactive
+      svc start "$SERVICE_NAME"
+      phase readiness
+      ready_poll "$READY_TIMEOUT_S"
+      check_public_front_door
     fi
-    phase restart
-    svc stop "$SERVICE_NAME"
-    wait_inactive
-    svc start "$SERVICE_NAME"
-    phase readiness
-    ready_poll "$READY_TIMEOUT_S"
-    check_public_front_door
     phase finalize
-    record_deps_synced "$target_commit"
-    record_installed_release
+    repair_finalize
+    if [[ -z $need_restart ]]; then
+      local did=()
+      [[ -z $lag_release || $(read_installed_release) != "$TARGET_TAG" ]] ||
+        did+=("recorded $TARGET_TAG as the installed release")
+      [[ -z $lag_updater ]] || updater_lags ||
+        did+=("installed $TARGET_TAG's updater at $UPDATER_PATH")
+      if ((${#did[@]} > 0)); then
+        landed+="; ${did[0]}"
+        ((${#did[@]} < 2)) || landed+=" and ${did[1]}"
+      fi
+    fi
     if [[ -n $DEPS_WARNING ]]; then
-      write_status ok "$repaired; warning: $DEPS_WARNING"
+      write_status ok "$landed; warning: $DEPS_WARNING"
     else
-      write_status ok "$repaired"
+      write_status ok "$landed"
     fi
     trap - ERR
-    log "$repaired"
+    log "$landed"
     exit 0
   fi
   # A second, service-user-side check: it can only add a refusal, and it is
@@ -1109,26 +1216,18 @@ git_ready() {
   ready_poll "$READY_TIMEOUT_S" || fail_ready
 }
 
+# Every finalize step is guarded (a warning in the final status): finalize
+# runs with no ERR trap under set -e, so an unguarded failure would end the
+# run with its status still "running" while the office runs the target.
+# A crash before the journal goes sends the retry down the full path, which
+# writes the records again; the already-on-target exit also writes a record
+# that lags. deps-synced is the last record as defense in depth.
 git_finalize() {
-  record_deps_synced "$target_commit"
-  record_installed_release
   record_previous_release "$PREV_RELEASE"
+  record_installed_release
   prune_bun || log "warning: could not remove old Bun versions from $(bun_dir)"
-  # Refresh the installed updater from the ROOT-OWNED trust objects. The
-  # service checkout must never be the source: the service user (which
-  # agents run as) could have replaced scripts/update.sh there while the
-  # new server was already running.
-  if [[ -n $UPDATER_PATH ]]; then
-    local newupd
-    newupd=$(mktemp /tmp/isomux-update-new.XXXXXXXXXX)
-    if git -C "$TRUST_REPO" cat-file -p "$target_commit:scripts/update.sh" >"$newupd" 2>/dev/null; then
-      install -m 755 "$newupd" "$UPDATER_PATH" 2>/dev/null ||
-        log "warning: could not refresh the installed updater at $UPDATER_PATH"
-    else
-      log "note: $TARGET_TAG carries no scripts/update.sh; leaving the installed updater as is"
-    fi
-    rm -f "$newupd"
-  fi
+  refresh_installed_updater
+  record_deps_synced "$target_commit"
   clear_update_journal
  }
 
