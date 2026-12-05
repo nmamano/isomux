@@ -22,6 +22,7 @@ export const ca: Catalog = {
   "home.ready": "a punt",
   "home.notReady": "encara no està a punt",
   "home.ended": "eliminada",
+  "home.poweredOff": "apagada",
   "home.viewOffice": "Vés a l'oficina",
   "home.setUpAnother": "Configura una altra oficina",
   "home.noOffice": "Encara no tens cap oficina. <link>Configura'n una</link>.",

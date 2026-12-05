@@ -83,6 +83,7 @@ const office: OfficeCard = {
   hostname: "acme.isomux.app",
   ready: true,
   ended: false,
+  poweredOff: false,
   plan: {
     label: "Entry",
     specification: "4 vCPU, 8 GB RAM, 100 GB SSD",
@@ -169,6 +170,24 @@ describe("the office list", () => {
     ).toBe("ended");
     expect(ended.textContent).toContain("Entry");
     expect(ended.textContent).not.toContain(price);
+  });
+
+  // Sign-off of task 4f950673: a powered-off office is still "ready" in the
+  // projection (its HTTPS probe once succeeded); its card says powered off.
+  test("a powered-off office's card says so, not ready", () => {
+    const i18n = webTranslatorFor("en");
+    const box = dashboard([
+      { ...office, poweredOff: true },
+      { ...office, instanceId: "i-2", officeName: "live" },
+    ]);
+    const chip = (name: string) =>
+      card(box, name).querySelector("[data-state]");
+    // The enabling condition: the same office running reads ready.
+    expect(chip("live")?.getAttribute("data-state")).toBe("done");
+    expect(chip("acme")?.getAttribute("data-state")).toBe("powered-off");
+    expect(chip("acme")?.textContent).toBe(i18n.t("home.poweredOff"));
+    expect(chip("acme")?.textContent).not.toBe(i18n.t("home.ready"));
+    expect(card(box, "acme").hasAttribute("data-ended")).toBe(false);
   });
 
   test("the head offers another office only to an account that has one", () => {

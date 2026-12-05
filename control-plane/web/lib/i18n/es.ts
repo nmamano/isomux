@@ -23,6 +23,7 @@ export const es: Catalog = {
   "home.ready": "lista",
   "home.notReady": "aún no está lista",
   "home.ended": "eliminada",
+  "home.poweredOff": "apagada",
   "home.viewOffice": "Ver oficina",
   "home.setUpAnother": "Configurar otra oficina",
   "home.noOffice":

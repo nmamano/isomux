@@ -32,7 +32,7 @@ const baseView: ProgressView = {
     customerPrice: { amounts: { USD: 9, EUR: 8 }, billingPeriod: "month" },
     currency: "EUR" as const,
   },
-  serviceState: "suspended",
+  serviceState: "live",
   goal: "live",
   origin: "created",
   steps: [],
@@ -575,6 +575,145 @@ test("a deleted office reads as ended, with nothing to open, reach or restart", 
   expect(notReady).toContain('data-testid="restart-button"');
   expect(notReady).toContain('data-testid="steps"');
   expect(notReady).toContain('data-testid="office-tier"');
+});
+
+// Sign-off of task 4f950673 (Nil, 2026-12-05): a powered-off office showed
+// "not ready yet" and a "Waiting for payment - done" ladder. service_state
+// "suspended" is set when the box is switched off, for a failed payment (no
+// lifecycle) and for a subscription Stripe ended (lifecycle "suspended") alike.
+// The projection still sends ready (the HTTPS probe succeeded before), and the
+// last liveness row still says the office serves: liveness-watch probes only
+// live boxes.
+test("a powered-off office reads as powered off, with nothing that needs the box running", () => {
+  const render = (view: ProgressView) =>
+    renderToStaticMarkup(
+      <OfficeView language="en" initial={view} instanceId={view.instanceId} />,
+    );
+  const status = (html: string) =>
+    /data-state="([^"]*)" data-testid="office-status">([^<]*)</.exec(html);
+  // Neutral kinds: no app file may name a real operation kind
+  // (web-boundary.test.ts), and the page draws a step from its label.
+  const done = (kind: string): ProgressView["steps"][number] => ({
+    kind: kind as ProgressView["steps"][number]["kind"],
+    label: kind,
+    state: "done",
+    detail: null,
+    startedAt: 1,
+    finishedAt: 2,
+    elapsedMs: 1,
+  });
+  // A real built office: every rung done, ready, invite minted and still
+  // mintable, a last liveness check that got through.
+  const live: ProgressView = {
+    ...baseView,
+    serviceState: "live",
+    ready: true,
+    steps: [done("first-rung"), done("last-rung")],
+    access: { state: "held", expiresAt: null, ceilingProven: true },
+    handoff: {
+      ...baseView.handoff,
+      canMint: true,
+      invite: { state: "done", operationId: "op-1", mintedAt: 1 },
+    },
+    liveness: {
+      rung: "ok",
+      words: "the office is serving",
+      strikes: 0,
+      checkedAt: 1,
+      unreachable: false,
+    },
+    subscription: {
+      ...baseView.subscription!,
+      status: "active",
+      currentPeriodEnd: Date.UTC(2027, 0, 31),
+      endedAt: null,
+      customerCancelled: false,
+    },
+    lifecycle: null,
+  };
+  const offOps = { otherOperations: [done("switching-off")] };
+  const cases: [string, ProgressView][] = [
+    // Dunning: the subscription is past due and has not ended.
+    [
+      "payment-suspended",
+      {
+        ...live,
+        ...offOps,
+        serviceState: "suspended",
+        subscription: { ...live.subscription!, status: "past_due" },
+      },
+    ],
+    // A dispute or a dunning cancel: Stripe ended the subscription.
+    [
+      "ended-by-stripe",
+      {
+        ...live,
+        ...offOps,
+        serviceState: "suspended",
+        subscription: {
+          ...live.subscription!,
+          status: "canceled",
+          endedAt: 1,
+          customerCancelled: false,
+        },
+        lifecycle: {
+          phase: "suspended",
+          graceEnd: 1,
+          retentionEnd: Date.UTC(2027, 1, 14),
+          poweredOff: true,
+          reinstate: { allowed: true, reason: null },
+        },
+      },
+    ],
+  ];
+
+  // The enabling condition, per property: the same office running shows each
+  // thing the powered-off one must not.
+  const running = render(live);
+  expect(status(running)?.[1]).toBe("done");
+  expect(running).toContain(
+    '<a class="btn btn-primary" href="https://test-office.example.test"',
+  );
+  expect(running).toContain('data-testid="steps"');
+  expect(running).toContain('data-testid="liveness"');
+  expect(running).toContain('data-testid="handoff"');
+  expect(running).toContain('data-testid="restart-button"');
+  expect(running).not.toMatch(/data-testid="restart-button"[^>]*disabled/);
+
+  for (const [name, view] of cases) {
+    const html = render(view);
+    const chip = status(html);
+    expect([name, chip?.[1]]).toEqual([name, "powered-off"]);
+    expect([name, chip?.[2]]).toEqual([name, english.t("home.poweredOff")]);
+    for (const other of [
+      "home.ready",
+      "home.notReady",
+      "home.ended",
+    ] as const) {
+      expect([name, chip?.[2] === english.t(other)]).toEqual([name, false]);
+    }
+    // The box is off: nothing to open, follow, watch, get into or restart.
+    expect([
+      name,
+      html.includes('href="https://test-office.example.test"'),
+    ]).toEqual([name, false]);
+    for (const section of ["steps", "liveness", "handoff"]) {
+      expect([
+        name,
+        section,
+        html.includes(`data-testid="${section}"`),
+      ]).toEqual([name, section, false]);
+    }
+    expect([
+      name,
+      /data-testid="restart-button"[^>]*disabled=""/.test(html),
+    ]).toEqual([name, true]);
+    // What powered it off stays in view.
+    expect([name, html.includes('data-testid="other-operations"')]).toEqual([
+      name,
+      true,
+    ]);
+  }
 });
 
 test("a reservation whose checkout is over offers a new signup for its name, not Continue", () => {

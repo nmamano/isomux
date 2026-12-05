@@ -183,13 +183,23 @@ function OfficeCardLink({
             same here as it does inside the office. An ended office gets the
             plain chip. */}
         <span
-          data-state={office.ended ? "ended" : office.ready ? "done" : "active"}
+          data-state={
+            office.ended
+              ? "ended"
+              : office.poweredOff
+                ? "powered-off"
+                : office.ready
+                  ? "done"
+                  : "active"
+          }
         >
           {office.ended
             ? i18n.t("home.ended")
-            : office.ready
-              ? i18n.t("home.ready")
-              : i18n.t("home.notReady")}
+            : office.poweredOff
+              ? i18n.t("home.poweredOff")
+              : office.ready
+                ? i18n.t("home.ready")
+                : i18n.t("home.notReady")}
         </span>
       </span>
       {/* The plan name and its figures are the product's own words (ruling 11). */}

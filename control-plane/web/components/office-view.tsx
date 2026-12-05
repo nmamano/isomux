@@ -453,6 +453,10 @@ export function OfficeView({
   const [portalProblem, setPortalProblem] = useState<string | null>(null);
   const invitePathOffered =
     view.origin === "adopted" || view.handoff.invite.mintedAt !== null;
+  // Set once the box is powered off, for a failed payment and for a subscription
+  // Stripe ended alike. The page then offers nothing that needs the box: the
+  // projection still says ready, and the last liveness row still says serving.
+  const poweredOff = view.serviceState === "suspended";
   const paymentStep: ProgressView["steps"][number] = {
     kind: "waiting-for-payment" as ProgressView["steps"][number]["kind"],
     // The only step this page invents. Its label is the English fallback for a
@@ -768,7 +772,9 @@ export function OfficeView({
 
   // The way in, while the office is being built, waits in the side column:
   // there is nothing to do with it yet. Once the office is ready it leads.
-  const gettingIn = !view.ended && (
+  // With the box off, nothing here works: the invite, the sign-in and the
+  // removal of our access all run on the box.
+  const gettingIn = !view.ended && !poweredOff && (
     <section className="card" data-testid="handoff">
       <h2>{i18n.t("office.gettingInHeading")}</h2>
       {view.sshTarget && (
@@ -962,16 +968,26 @@ export function OfficeView({
       <div className="page-head" data-testid="office-header">
         <h1 data-testid="office-hostname">{view.hostname}</h1>
         <span
-          data-state={view.ended ? "ended" : view.ready ? "done" : "active"}
+          data-state={
+            view.ended
+              ? "ended"
+              : poweredOff
+                ? "powered-off"
+                : view.ready
+                  ? "done"
+                  : "active"
+          }
           data-testid="office-status"
         >
           {view.ended
             ? i18n.t("home.ended")
-            : view.ready
-              ? i18n.t("home.ready")
-              : i18n.t("home.notReady")}
+            : poweredOff
+              ? i18n.t("home.poweredOff")
+              : view.ready
+                ? i18n.t("home.ready")
+                : i18n.t("home.notReady")}
         </span>
-        {view.ready && invitePathOffered && (
+        {view.ready && !poweredOff && invitePathOffered && (
           <a
             className="btn btn-primary"
             href={`https://${view.hostname}`}
@@ -1051,9 +1067,9 @@ export function OfficeView({
       <div className="office-columns">
         <div>
           {view.ready && gettingIn}
-          {/* An ended office has no build to follow and no plan to show: its
-              status line already says it is gone. */}
-          {!view.ended && (
+          {/* An ended or powered-off office has no build to follow: its status
+              line already says so. */}
+          {!view.ended && !poweredOff && (
             <section className="card">
               <h2>{i18n.t("office.progressHeading")}</h2>
               <Steps
@@ -1147,7 +1163,7 @@ export function OfficeView({
           {/* An ended office has no box: nothing to get into, watch or restart. */}
           {!view.ended && (
             <>
-              {view.liveness && (
+              {view.liveness && !poweredOff && (
                 <section className="card">
                   <h2>{i18n.t("office.livenessHeading")}</h2>
                   <p data-testid="liveness">
@@ -1172,6 +1188,7 @@ export function OfficeView({
                     disabled={
                       !view.subscription ||
                       !view.ready ||
+                      poweredOff ||
                       view.restart.active ||
                       !!(view.lifecycle && view.lifecycle.phase !== "grace")
                     }

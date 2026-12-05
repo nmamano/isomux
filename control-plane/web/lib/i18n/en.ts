@@ -25,6 +25,7 @@ export const en = {
   "home.ready": "ready",
   "home.notReady": "not ready yet",
   "home.ended": "deleted",
+  "home.poweredOff": "powered off",
   "home.viewOffice": "View office",
   "home.setUpAnother": "Set up another office",
   "home.noOffice": "You have no office yet. <link>Set one up</link>.",

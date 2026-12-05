@@ -23,6 +23,8 @@ let gate: Promise<void> | null = null;
 let enterprise = false;
 // What the stand-in operator read answers.
 let operator = false;
+// What the stand-in office read answers; null is the one default office.
+let offices: ProgressView[] | null = null;
 
 const SESSION_EMAIL = "old@example.com";
 const ACCOUNT_EMAIL = "new@example.com";
@@ -42,6 +44,7 @@ const office = {
   hostname: "acme.isomux.app",
   ready: true,
   ended: false,
+  serviceState: "live",
   tier,
 } as unknown as ProgressView;
 
@@ -59,7 +62,7 @@ await mock.module("../../../lib/services.server", () => ({
   officesForAccount: async () => {
     calls.push("officesForAccount");
     if (gate) await gate;
-    return [office];
+    return offices ?? [office];
   },
   accountSettings: async () => {
     calls.push("accountSettings");
@@ -103,6 +106,7 @@ beforeEach(() => {
   gate = null;
   enterprise = false;
   operator = false;
+  offices = null;
 });
 
 describe("GET /api/session", () => {
@@ -172,6 +176,7 @@ describe("GET /api/session", () => {
           hostname: "acme.isomux.app",
           ready: true,
           ended: false,
+          poweredOff: false,
           plan: tier,
         },
       ],
@@ -182,6 +187,36 @@ describe("GET /api/session", () => {
       "accountHasEnterprise:account-1",
       "accountSettings",
       "officesForAccount",
+    ]);
+  });
+
+  // A suspended office's box is powered off (task 4f950673 sign-off), and its
+  // projection may still say ready.
+  test("?offices=1 marks a suspended office powered off", async () => {
+    offices = [
+      office,
+      {
+        ...office,
+        instanceId: "i-2",
+        serviceState: "suspended",
+      },
+      {
+        ...office,
+        instanceId: "i-3",
+        serviceState: "deprovisioned",
+        ready: false,
+        ended: true,
+      },
+    ];
+    const view = await ask("?offices=1");
+    expect(view.signedIn).toBe(true);
+    if (!view.signedIn) return;
+    expect(
+      view.offices?.map((card) => [card.instanceId, card.poweredOff]),
+    ).toEqual([
+      ["i-1", false],
+      ["i-2", true],
+      ["i-3", false],
     ]);
   });
 

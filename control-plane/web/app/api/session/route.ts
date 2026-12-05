@@ -80,6 +80,7 @@ export async function GET(request: Request): Promise<Response> {
       officeName: office.officeName,
       hostname: office.hostname,
       ready: office.ready,
+      poweredOff: office.serviceState === "suspended",
       ended: office.ended,
       plan: office.tier,
     })),

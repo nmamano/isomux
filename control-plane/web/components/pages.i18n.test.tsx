@@ -90,6 +90,7 @@ describe("the prerendered shells", () => {
       hostname: "acme.isomux.app",
       ready: true,
       ended: false,
+      poweredOff: false,
       plan: {
         label: "Entry",
         specification: "4 vCPU, 8 GB RAM, 100 GB SSD",

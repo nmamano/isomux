@@ -23,6 +23,8 @@ export interface OfficeCard {
   officeName: string;
   hostname: string;
   ready: boolean;
+  /** The box is powered off (a payment suspension or an end by Stripe). */
+  poweredOff: boolean;
   ended: boolean;
   plan: PlanDisplay;
 }
