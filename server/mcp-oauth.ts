@@ -585,13 +585,18 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
         }
         if (!current) return null;
         if (before && url !== before.url) {
-          // Another URL: a new sign-in. A pasted client stays.
+          // Another URL: a new sign-in. A pasted client stays only when a
+          // sign-in bound it to an issuer: the next sign-in drops it when the
+          // new URL names another one. An unbound client goes, so that its
+          // secret never reaches an authorization server the member did not
+          // paste it for.
           const next = freshOAuth();
-          if (current.pasted) {
+          if (current.pasted && current.issuer !== null) {
             next.clientId = current.clientId;
             next.pasted = true;
             next.clientSecret = current.clientSecret;
             next.tokenEndpointAuth = current.tokenEndpointAuth;
+            next.issuer = current.issuer;
             next.ownedSecrets = owned.filter((s) => s === current.clientSecret);
           }
           dropped = owned.filter((s) => !next.ownedSecrets.includes(s));
@@ -667,6 +672,18 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
       const found = await discover(url, signal);
       const issuerChanged =
         oauth.issuer !== null && oauth.issuer !== found.issuer;
+      if (issuerChanged) {
+        // Another authorization server: the client and the refresh token are
+        // the old one's, and go before anything is sent. A pasted client is
+        // pasted again by the member (or the server registers a client). The
+        // secrets go before the record lets go of them.
+        removeOwnedSecrets(scope, oauth.ownedSecrets);
+        Object.assign(oauth, freshOAuth());
+        // On "changed" the record still names the removed secrets: a token
+        // request then sends no secret, which fails closed.
+        if (!deps.servers.setOAuth(scope, name, url, oauth))
+          throw new Failure("changed");
+      }
       oauth.issuer = found.issuer;
       oauth.authorizationEndpoint = found.authorizationEndpoint;
       oauth.tokenEndpoint = found.tokenEndpoint;
@@ -678,11 +695,7 @@ export function createMcpOAuth(deps: McpOAuthDeps) {
             found.authMethods.includes("client_secret_basic")
               ? "client_secret_basic"
               : "client_secret_post";
-      } else if (
-        !oauth.clientId ||
-        oauth.redirectUri !== redirectUri ||
-        issuerChanged
-      ) {
+      } else if (!oauth.clientId || oauth.redirectUri !== redirectUri) {
         if (!found.registrationEndpoint) throw new Failure("client_needed");
         const answer = await send(
           found.registrationEndpoint,

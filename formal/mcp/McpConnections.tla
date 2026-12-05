@@ -57,13 +57,11 @@ CONSTANTS
     Bugs,        \* defects put back (README "Mutants")
     KnownGaps,   \* gaps the board tracks; a property excuses only these
     Limits,      \* documented limits switched on: "proxyOff"
-    Fixes,       \* a fix put in: "pinOAuthUrl" (an OAuth server keeps its URL)
     MaxSteps     \* changes per behaviour
 
 Bug(b) == b \in Bugs
 Gap(g) == g \in KnownGaps
 Limit(l) == l \in Limits
-Fix(f) == f \in Fixes
 
 \* ---------------------------------------------------------------------------
 \* m1 is an office owner, m2 a member. a1 is m1's agent, a2 is m2's; both
@@ -80,12 +78,19 @@ Agents == {"a1", "a2"}
 Manager0 == [a \in Agents |-> IF a = "a1" THEN "m1" ELSE "m2"]
 JobOwner == "m2"
 Scopes == {"office"} \cup Members
-Hosts == {"api", "evil"}
+Hosts == {"api", "evil", "mirror"}
 Honest == {"api"}
+\* mirror: the attacker's MCP server whose metadata names the honest
+\* authorization server. It matters only for OAuth, so no secret lists it
+\* and only an OAuth registration names it (a smaller state space).
+OAuthOnly == {"mirror"}
+SecretHosts == Hosts \ OAuthOnly
 AsOf(h) == IF h = "evil" THEN "evilAs" ELSE "as"
 Creds == {"none", "secret", "oauth"}
+\* drop (ghost, for the witnesses): where a pasted client was last dropped,
+\* "move" (a URL change before any sign-in) or "signIn" (another issuer).
 NoReg == [exists |-> FALSE, host |-> "api", cred |-> "none", pasted |-> FALSE,
-          pastedFor |-> "none",
+          pastedFor |-> "none", drop |-> "none",
           signedIn |-> FALSE, issuer |-> "none", aud |-> "none"]
 Sessions == Agents \cup {"cron"}
 
@@ -187,6 +192,7 @@ Register(p, s, h, c, pasted) ==
   /\ Manages(p, s) /\ ~reg[s].exists
   /\ Trusted(p, s) => h \in Honest
   /\ pasted => c = "oauth"
+  /\ h \in OAuthOnly => c = "oauth"
   /\ reg' = [reg EXCEPT ![s] = [NoReg EXCEPT !.exists = TRUE, !.host = h,
                                               !.cred = c, !.pasted = pasted,
                                               !.pastedFor = IF pasted THEN h ELSE "none"]]
@@ -196,22 +202,28 @@ Register(p, s, h, c, pasted) ==
 
 \* mcpServers.update with another URL. An OAuth registration needs a new
 \* sign-in: its tokens go (Bug "tokenKeptOnMove": they stay) and the
-\* sign-in resets; a pasted client stays, still the one pasted for the old
-\* host (mcp-oauth.ts update). Fix "pinOAuthUrl": an OAuth server keeps its
-\* URL.
+\* sign-in resets. A pasted client stays, with the issuer it is bound to,
+\* only when a sign-in bound it to one; else it goes (mcp-oauth.ts update).
+\* Bug "keepUnbound": an unbound client stays too. Bug "clientFollowsMove"
+\* (the code before task df618608): every pasted client stays and its
+\* issuer resets.
 MoveUrl(p, s, h) ==
   /\ Manages(p, s) /\ reg[s].exists /\ reg[s].host # h
   /\ Trusted(p, s) => h \in Honest
-  /\ Fix("pinOAuthUrl") => reg[s].cred # "oauth"
-  /\ reg' = [reg EXCEPT ![s].host = h,
-               ![s].signedIn = IF reg[s].cred = "oauth" /\ ~Bug("tokenKeptOnMove")
-                               THEN FALSE ELSE @,
-               ![s].issuer = IF reg[s].cred = "oauth" /\ ~Bug("tokenKeptOnMove")
-                             THEN "none" ELSE @,
-               ![s].aud = IF reg[s].cred = "oauth" /\ ~Bug("tokenKeptOnMove")
-                          THEN "none" ELSE @]
-  /\ tokens' = IF reg[s].cred = "oauth" /\ ~Bug("tokenKeptOnMove")
-               THEN {x \in tokens : x[1] # s} ELSE tokens
+  /\ h \in OAuthOnly => reg[s].cred = "oauth"
+  /\ LET reset == reg[s].cred = "oauth" /\ ~Bug("tokenKeptOnMove")
+         keep == reg[s].pasted /\
+                   (reg[s].issuer # "none" \/ Bug("keepUnbound") \/
+                    Bug("clientFollowsMove"))
+     IN /\ reg' = [reg EXCEPT ![s].host = h,
+                     ![s].signedIn = IF reset THEN FALSE ELSE @,
+                     ![s].issuer = IF reset /\ ~(keep /\ ~Bug("clientFollowsMove"))
+                                   THEN "none" ELSE @,
+                     ![s].aud = IF reset THEN "none" ELSE @,
+                     ![s].pasted = keep,
+                     ![s].pastedFor = IF keep THEN @ ELSE "none",
+                     ![s].drop = IF reg[s].pasted /\ ~keep THEN "move" ELSE @]
+        /\ tokens' = IF reset THEN {x \in tokens : x[1] # s} ELSE tokens
   /\ Step
   /\ UNCHANGED <<manager, access, sec, bound, proxy, sess, built, got, held>>
 
@@ -226,6 +238,7 @@ Unregister(p, s) ==
 \* narrows them.
 SetSecret(p, s, hosts, xch) ==
   /\ Manages(p, s)
+  /\ hosts \subseteq SecretHosts
   /\ IF Trusted(p, s)
      THEN /\ hosts \subseteq Honest
           /\ sec' = [sec EXCEPT ![s] = [exists |-> TRUE, hosts |-> hosts,
@@ -240,20 +253,26 @@ SetSecret(p, s, hosts, xch) ==
   /\ UNCHANGED <<manager, access, reg, tokens, proxy, sess, built, got, held>>
 
 \* A member signs in an OAuth registration of their scope, or an office
-\* owner any scope's (selfOrEnvOwner): discovery from
-\* the registration's URL names the authorization server; a pasted client
-\* sends its client secret there; the token is cached for that URL.
+\* owner any scope's (selfOrEnvOwner): discovery from the registration's URL
+\* names the authorization server. A pasted client bound to another issuer
+\* goes before anything is sent (Bug "noSignInCheck", "clientFollowsMove":
+\* no check); a pasted client sends its client secret there and is bound
+\* to it; the token is cached for that URL.
 SignIn(m, s) ==
   /\ Manages(m, s) /\ m \in Members
   /\ reg[s].exists /\ reg[s].cred = "oauth"
   /\ LET as == AsOf(reg[s].host)
+         drop == reg[s].pasted /\ reg[s].issuer \notin {"none", as} /\
+                 ~Bug("noSignInCheck") /\ ~Bug("clientFollowsMove")
      IN /\ got' = got \cup
-             (IF reg[s].pasted
-              THEN {<<as, <<"client", s, reg[s].pastedFor,
-                            reg[s].host # reg[s].pastedFor>>>>}
+             (IF reg[s].pasted /\ ~drop
+              THEN {<<as, <<"client", s, reg[s].pastedFor, reg[s].host>>>>}
               ELSE {})
         /\ reg' = [reg EXCEPT ![s].signedIn = TRUE, ![s].issuer = as,
-                              ![s].aud = reg[s].host]
+                              ![s].aud = reg[s].host,
+                              ![s].pasted = @ /\ ~drop,
+                              ![s].pastedFor = IF drop THEN "none" ELSE @,
+                              ![s].drop = IF drop THEN "signIn" ELSE @]
   /\ tokens' = tokens \cup {<<s, reg[s].host, reg[s].host>>}
   /\ Step
   /\ UNCHANGED <<manager, access, sec, bound, proxy, sess, built, held>>
@@ -397,8 +416,7 @@ NoValueInSession ==
 \* A secret's value reaches only a host a person bound to it; an access
 \* token only the host it was issued for; a refresh token only
 \* its issuer; a pasted client secret only the authorization server of the
-\* host it was pasted for (Gap "pastedClientMoves": a sign-in after the URL
-\* moved off that host).
+\* host it was pasted for.
 ValueOnlyToBoundHosts ==
   \A x \in got :
     LET h == x[1]
@@ -407,7 +425,7 @@ ValueOnlyToBoundHosts ==
          [] w[1] = "token" -> h = w[3]
          [] w[1] = "refresh" -> h = w[3]
          [] w[1] = "client" ->
-              h = AsOf(w[3]) \/ (Gap("pastedClientMoves") /\ w[4])
+              h = AsOf(w[3])
          [] OTHER -> FALSE
 
 \* No engine holds an access token itself. Limit "proxyOff" (no proxy, or
@@ -426,8 +444,13 @@ W_StaleAfterDelete ==
   ~\E x \in Sessions : \E en \in sess[x] : ~reg[en.scope].exists
 W_AgentMovesUrl == ~\E s \in Scopes : reg[s].host = "evil"
 W_ClientSent == ~\E x \in got : x[2][1] = "client"
-\* A pasted client signed in after a move: the gap's path, which the excuse
-\* covers in McpBase.
-W_ClientMoved == ~\E x \in got : x[2][1] = "client" /\ x[2][4]
+\* A pasted client kept across a move to another host whose metadata names
+\* the same authorization server, and sent from there.
+W_ClientKeptOnMove ==
+  ~\E x \in got : x[2][1] = "client" /\ x[2][4] = "mirror" /\ x[2][3] = "api"
+\* A pasted client dropped at a URL change before any sign-in, and at a
+\* sign-in whose metadata names another issuer.
+W_DropOnMove == ~\E s \in Scopes : reg[s].drop = "move"
+W_DropOnSignIn == ~\E s \in Scopes : reg[s].drop = "signIn"
 
 =============================================================================

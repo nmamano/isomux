@@ -30,6 +30,9 @@ import {
   ISSUER,
   LEAK,
   MCP_URL,
+  MIRROR_URL,
+  OTHER_ISSUER,
+  OTHER_URL,
   stubRig,
   type StubOptions,
 } from "./test-support/mcp-oauth-stub.ts";
@@ -556,6 +559,147 @@ describe("a change to the registration", () => {
     expect(started.ok).toBe(true);
     expect(context.oauth.remove(member, "mail2")).toBe(true);
     expect(context.sources.secrets.list(member)).toEqual([]);
+  });
+});
+
+describe("a pasted client and the authorization server (task df618608)", () => {
+  const SECRET = `${LEAK}client-secret`;
+  const pasted = { oauth: { clientId: "pasted-client", clientSecret: SECRET } };
+
+  // Every request from `from` on that carries the pasted secret: in a body,
+  // in a header, or inside a Basic header.
+  function carriers(context: ReturnType<typeof setup>, from: number) {
+    return context.rig.calls.slice(from).filter(({ init }) => {
+      const body = typeof init.body === "string" ? init.body : "";
+      const headers = [...new Headers(init.headers).values()];
+      const decoded = headers.map((v) =>
+        /^Basic /i.test(v)
+          ? Buffer.from(v.replace(/^Basic /i, ""), "base64").toString()
+          : v,
+      );
+      return [body, ...headers, ...decoded].some((v) =>
+        decodeURIComponent(v.replace(/\+/g, " ")).includes(SECRET),
+      );
+    });
+  }
+
+  function clientSecretValue(context: ReturnType<typeof setup>) {
+    return context.sources.secrets.readSecretValues(
+      member,
+      oauthSecretNames("mail").clientSecret,
+    );
+  }
+
+  function move(context: ReturnType<typeof setup>, url: string) {
+    const result = context.oauth.update(member, "mail", { url });
+    expect(result.ok && result.change.ok).toBe(true);
+  }
+
+  it("drops the client when the new URL names another authorization server, and never sends it there", async () => {
+    const context = setup();
+    register(context.oauth, pasted);
+    await signIn(context);
+    // The enabling condition: the first sign-in sent the pasted client.
+    expect(carriers(context, 0).length).toBeGreaterThan(0);
+    move(context, OTHER_URL);
+    const from = context.rig.calls.length;
+    const authorizationUrl = await signIn(context);
+    expect(new URL(authorizationUrl).origin).toBe(OTHER_ISSUER);
+    expect(carriers(context, from).map((c) => c.url)).toEqual([]);
+    expect(new URL(authorizationUrl).searchParams.get("client_id")).not.toBe(
+      "pasted-client",
+    );
+    expect(clientSecretValue(context)).toBeNull();
+    expect(context.sources.servers.list(member)[0].oauth).toEqual({
+      clientId: "client-other-1",
+      signedIn: true,
+    });
+  });
+
+  it("keeps the client when the new URL names the same authorization server", async () => {
+    const context = setup();
+    register(context.oauth, pasted);
+    await signIn(context);
+    move(context, MIRROR_URL);
+    const from = context.rig.calls.length;
+    await signIn(context);
+    expect(carriers(context, from).map((c) => c.url)).toEqual([
+      `${ISSUER}/token`,
+    ]);
+    const auth = context.rig.tokenAuth.at(-1)!;
+    expect(Buffer.from(auth.replace(/^Basic /, ""), "base64").toString()).toBe(
+      `pasted-client:${SECRET}`,
+    );
+    expect(context.rig.registeredRedirects).toEqual([]);
+  });
+
+  it("drops a client that never signed in when the URL changes", () => {
+    const context = setup();
+    register(context.oauth, pasted);
+    expect(clientSecretValue(context)?.value).toBe(SECRET);
+    move(context, MIRROR_URL);
+    expect(context.sources.secrets.list(member)).toEqual([]);
+    expect(
+      context.sources.servers.oauthOf(member, "mail")?.oauth,
+    ).toMatchObject({ clientId: null, pasted: false, clientSecret: null });
+  });
+
+  it("keeps the client dropped when the other authorization server then needs a pasted client", async () => {
+    const context = setup({ otherRegistration: false });
+    register(context.oauth, pasted);
+    await signIn(context);
+    move(context, OTHER_URL);
+    const from = context.rig.calls.length;
+    expect(await context.oauth.startSignIn(member, "mail", "u1")).toEqual({
+      ok: false,
+      reason: "client_needed",
+    });
+    expect(carriers(context, from).map((c) => c.url)).toEqual([]);
+    expect(clientSecretValue(context)).toBeNull();
+    expect(
+      context.sources.servers.oauthOf(member, "mail")?.oauth,
+    ).toMatchObject({ clientId: null, pasted: false, clientSecret: null });
+  });
+
+  it("drops the client when the same URL starts naming another authorization server", async () => {
+    const context = setup();
+    register(context.oauth, pasted);
+    await signIn(context);
+    context.rig.mcpIssuer = OTHER_ISSUER;
+    const from = context.rig.calls.length;
+    await signIn(context);
+    expect(carriers(context, from).map((c) => c.url)).toEqual([]);
+    expect(clientSecretValue(context)).toBeNull();
+    expect(context.sources.servers.list(member)[0].oauth).toEqual({
+      clientId: "client-other-1",
+      signedIn: true,
+    });
+  });
+
+  // The same branch without a pasted client: a sign-in that finds another
+  // issuer and is never finished must not leave the old server's refresh
+  // token for the new server's token endpoint.
+  it("never sends a refresh token to another authorization server after a sign-in started there", async () => {
+    const context = setup();
+    register(context.oauth);
+    await signIn(context);
+    const oldRefresh = context.rig.refreshValue();
+    context.rig.mcpIssuer = OTHER_ISSUER;
+    const from = context.rig.calls.length;
+    const started = await context.oauth.startSignIn(member, "mail", "u1");
+    // The enabling condition: the sign-in reached the other server.
+    expect(started.ok && new URL(started.authorizationUrl).origin).toBe(
+      OTHER_ISSUER,
+    );
+    clock += 3600_000;
+    await context.oauth.refreshDue();
+    const sent = context.rig.calls
+      .slice(from)
+      .filter(({ init }) =>
+        (typeof init.body === "string" ? init.body : "").includes(oldRefresh),
+      )
+      .map((c) => c.url);
+    expect(sent).toEqual([]);
   });
 });
 

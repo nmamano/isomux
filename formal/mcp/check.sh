@@ -124,14 +124,14 @@ expect() {
   fi
 }
 
-models=(McpBase McpProxyOff McpPinned)
+models=(McpBase McpProxyOff)
 
 # <base cfg>:<witness>
 witnesses=(
   McpBase:W_ValueReachesApi McpBase:W_TokenReachesApi McpBase:W_CronSession
   McpBase:W_OfficeServer McpBase:W_OAuthPlaceholder McpBase:W_StaleAfterDelete
-  McpBase:W_AgentMovesUrl McpProxyOff:W_TokenReachesApi McpBase:W_ClientMoved
-  McpPinned:W_ClientSent
+  McpBase:W_AgentMovesUrl McpProxyOff:W_TokenReachesApi McpBase:W_ClientSent
+  McpBase:W_ClientKeptOnMove McpBase:W_DropOnMove McpBase:W_DropOnSignIn
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -143,12 +143,14 @@ mutants=(
   'keepOnManager:"keepOnManager":McpBase:OnlyNamedAgents'
   'keepOnAccess:"keepOnAccess":McpBase:OnlyNamedAgents'
   'tokenKeptOnMove:"tokenKeptOnMove":McpBase:ValueOnlyToBoundHosts'
+  'clientFollowsMove:"clientFollowsMove":McpBase:ValueOnlyToBoundHosts'
+  'noSignInCheck:"noSignInCheck":McpBase:ValueOnlyToBoundHosts'
+  'keepUnbound:"keepUnbound":McpBase:ValueOnlyToBoundHosts'
 )
 
-# <gap>:<base cfg>:<property>, one run per property the gap excuses.
-gaps=(
-  pastedClientMoves:McpBase:ValueOnlyToBoundHosts
-)
+# <gap>:<base cfg>:<property>, one run per property the gap excuses. None
+# is open.
+gaps=()
 
 # <label>:<limits>:<base cfg>:<property>
 limits=(

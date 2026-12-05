@@ -7,6 +7,11 @@ import { createHash } from "crypto";
 
 export const MCP_URL = "https://mcp.example.test/mcp";
 export const ISSUER = "https://auth.example.test";
+// Two more MCP servers (task df618608): one names ISSUER, the other names
+// a second authorization server, OTHER_ISSUER.
+export const MIRROR_URL = "https://mirror.example.test/mcp";
+export const OTHER_URL = "https://other.example.test/mcp";
+export const OTHER_ISSUER = "https://auth.other.test";
 // Fake values with a fixed prefix, so one search finds any that leak.
 export const LEAK = "fake-oauth-";
 
@@ -18,6 +23,8 @@ export interface StubOptions {
   dcrError?: string;
   // The status the registration refusal answers with (400 by default).
   dcrStatus?: number;
+  // OTHER_ISSUER offers client registration (true by default).
+  otherRegistration?: boolean;
 }
 
 export function stubRig(options: StubOptions = {}) {
@@ -32,6 +39,8 @@ export function stubRig(options: StubOptions = {}) {
     registeredRedirects: [] as string[],
     tokenBodies: [] as URLSearchParams[],
     tokenAuth: [] as (string | null)[],
+    // The authorization server MCP_URL's metadata names.
+    mcpIssuer: ISSUER,
     access: () => `${LEAK}access-${issued}`,
     refreshValue: () => `${LEAK}refresh-${issued}`,
     authorize(authorizationUrl: string): { code: string; state: string } {
@@ -52,7 +61,8 @@ export function stubRig(options: StubOptions = {}) {
           headers: { "Content-Type": "application/json" },
         });
       const headers = new Headers(init.headers);
-      if (url === MCP_URL) {
+      const mcpHost = [MCP_URL, MIRROR_URL, OTHER_URL].find((u) => u === url);
+      if (mcpHost) {
         // The current access token only: initialize and tools/list.
         if (headers.get("authorization") === `Bearer ${rig.access()}`) {
           if (init.method === "DELETE")
@@ -81,7 +91,7 @@ export function stubRig(options: StubOptions = {}) {
         return new Response("", {
           status: 401,
           headers: {
-            "WWW-Authenticate": `Bearer resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/mcp"`,
+            "WWW-Authenticate": `Bearer resource_metadata="${new URL(mcpHost).origin}/.well-known/oauth-protected-resource/mcp"`,
           },
         });
       }
@@ -91,9 +101,34 @@ export function stubRig(options: StubOptions = {}) {
       )
         return json({
           resource: options.resource ?? MCP_URL,
-          authorization_servers: [ISSUER],
+          authorization_servers: [rig.mcpIssuer],
           scopes_supported: ["mail.read"],
         });
+      for (const [mcp, issuer] of [
+        [MIRROR_URL, ISSUER],
+        [OTHER_URL, OTHER_ISSUER],
+      ])
+        if (
+          url ===
+          `${new URL(mcp).origin}/.well-known/oauth-protected-resource/mcp`
+        )
+          return json({
+            resource: mcp,
+            authorization_servers: [issuer],
+            scopes_supported: ["mail.read"],
+          });
+      if (url === `${OTHER_ISSUER}/.well-known/oauth-authorization-server`)
+        return json({
+          issuer: OTHER_ISSUER,
+          authorization_endpoint: `${OTHER_ISSUER}/authorize`,
+          token_endpoint: `${OTHER_ISSUER}/token`,
+          ...(options.otherRegistration === false
+            ? {}
+            : { registration_endpoint: `${OTHER_ISSUER}/register` }),
+          code_challenge_methods_supported: ["S256"],
+        });
+      if (url === `${OTHER_ISSUER}/register`)
+        return json({ client_id: "client-other-1" }, 201);
       if (url === `${ISSUER}/.well-known/oauth-authorization-server`)
         return json({
           issuer: options.issuer ?? ISSUER,
@@ -111,7 +146,7 @@ export function stubRig(options: StubOptions = {}) {
           return json({ error: options.dcrError }, options.dcrStatus ?? 400);
         return json({ client_id: "client-dcr-1" }, 201);
       }
-      if (url === `${ISSUER}/token`) {
+      if (url === `${ISSUER}/token` || url === `${OTHER_ISSUER}/token`) {
         const body = new URLSearchParams(
           typeof init.body === "string" ? init.body : "",
         );
