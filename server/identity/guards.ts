@@ -29,7 +29,8 @@ export type CeilingManager = Pick<
 // hidden resource and a missing one return the very same FORBIDDEN value, so the
 // guard cannot reveal which.
 export type AuthzOutcome =
-  { ok: true } | { ok: false; status: 403 | 500; code: string };
+  | { ok: true }
+  | { ok: false; status: 403 | 500; code: string; message?: string };
 
 export const ALLOW: AuthzOutcome = Object.freeze({ ok: true });
 

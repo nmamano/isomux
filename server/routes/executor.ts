@@ -5,6 +5,8 @@ import {
   withAuditContext,
 } from "../audit-context.ts";
 import { authorizeGuard } from "../policy/route-guard.ts";
+import { AppRegistryError } from "../app-registry.ts";
+import { WebhookRegistryError } from "../webhooks/registry.ts";
 import type { ExecutorAudit } from "./audit.ts";
 // HTTP executor. The single pipeline that consumes the typed route
 // table for the migrated /api surface. Given a matched route + a resolved
@@ -250,6 +252,11 @@ export function errorResponse(
 // 1 and the route's guard (server/policy/route-guard.ts); `public` is
 // unreachable here (served around the dispatcher) but kept total.
 //
+// A damaged app or webhook registry throws from the guard's owner lookups
+// (route-guard.ts loadGuardFacts). That throw becomes the registry's own
+// answer, registry_corrupt with its recovery advice, as the handlers and the
+// list routes give it; any other throw propagates (500 internal).
+//
 // Exported for the route-table contract tests, which walk EVERY route with a
 // given identity and would otherwise have to restate this mapping - and a test
 // that restates the thing it is checking stops checking it.
@@ -261,7 +268,22 @@ export function runAuthorize(
   guardDeps: GuardDeps,
 ): AuthzOutcome {
   if (auth.kind === "public") return ALLOW;
-  return authorizeGuard(auth, identity, params, body, guardDeps);
+  try {
+    return authorizeGuard(auth, identity, params, body, guardDeps);
+  } catch (err) {
+    if (
+      (err instanceof AppRegistryError ||
+        err instanceof WebhookRegistryError) &&
+      err.code === "registry_corrupt"
+    )
+      return {
+        ok: false,
+        status: 500,
+        code: "registry_corrupt",
+        message: err.message,
+      };
+    throw err;
+  }
 }
 
 // The message of a refusal for `identity`'s limits: a member's pack, or an
@@ -338,7 +360,7 @@ export function authorizeRoute(
     );
 
   const authz = runAuthorize(route.auth, identity, params, body, guardDeps);
-  if (!authz.ok) return fail(authz.status, authz.code);
+  if (!authz.ok) return fail(authz.status, authz.code, authz.message);
 
   // A sender with a permission pack writes only to agents that fit inside it
   // (server/identity/agent-fit.ts).

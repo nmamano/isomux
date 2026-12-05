@@ -354,7 +354,8 @@ export function guardRequest(
 // guard. A deny is FORBIDDEN, the same value for a hidden and a missing
 // resource; a facts-invalid deny or an engine error is a 500 with the core's
 // code (decide() records it). A lookup that throws in the loader (a damaged
-// app or webhook registry) propagates: the front door answers 500.
+// app or webhook registry) propagates to runAuthorize (routes/executor.ts),
+// which turns a registry_corrupt into the registry's own answer.
 export function authorizeGuard(
   auth: Exclude<RouteAuth, { kind: "public" }>,
   identity: Identity,

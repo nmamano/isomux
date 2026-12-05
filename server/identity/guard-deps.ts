@@ -202,15 +202,17 @@ export function buildProductionGuardDeps(
       // Deliberately NOT wrapped in a try/catch. A corrupt app registry must
       // not degrade into "no app has an owner", which would answer 403 for
       // every app including the caller's own; the throw propagates to the
-      // executor, which logs it and answers 500 - a loud failure, which is the
-      // registry's whole posture (see server/app-registry.ts).
+      // executor, which answers 500 registry_corrupt with the registry's
+      // recovery advice - a loud failure, which is the registry's whole
+      // posture (see server/app-registry.ts).
       const app = live.listApps().find((a) => a.name === name);
       // Unknown app collapses with unowned into the same null (non-leak deny).
       return app?.userId ?? null;
     },
 
     webhookOwnerUserId(id: string): string | null {
-      // Not caught, as appOwnerUserId: a corrupt registry answers 500.
+      // Not caught, as appOwnerUserId: a corrupt registry answers 500
+      // registry_corrupt.
       return live.listWebhooks().find((w) => w.id === id)?.userId ?? null;
     },
 

@@ -61,7 +61,8 @@ describe("guard-deps (unit): roomIdForAgent resolves the GLOBAL room id", () => 
   it("appOwnerUserId lets a corrupt registry THROW rather than answering null", () => {
     // Reading "no app has an owner" out of an unreadable registry would deny
     // every caller their own apps while looking like a permission decision.
-    // The throw reaches the executor, which logs it and answers 500.
+    // The throw reaches the executor, which answers 500 registry_corrupt with
+    // the registry's recovery advice.
     const boom = buildProductionGuardDeps({
       ...readers,
       listApps: () => {

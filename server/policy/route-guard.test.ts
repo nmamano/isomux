@@ -22,6 +22,7 @@ import {
   type ApiTokenLimits,
 } from "../../shared/api-token-limits.ts";
 import type { UserRecord } from "../../shared/types.ts";
+import { AppRegistryError } from "../app-registry.ts";
 import { passesRouteStageOne } from "../identity/dispatch.ts";
 import { ALLOW, FORBIDDEN, type GuardDeps } from "../identity/guards.ts";
 import {
@@ -65,6 +66,7 @@ import {
   guardRequest,
   type GuardId,
 } from "./route-guard.ts";
+import { WebhookRegistryError } from "../webhooks/registry.ts";
 
 beforeAll(() => {
   loadCedarPolicies();
@@ -1385,39 +1387,131 @@ describe("runAuthorize: Cedar decides stage 1 and the route's guard", () => {
     ]);
   });
 
-  test("a lookup that throws in the loader propagates, also for an office owner the frozen guard allowed before the lookup, and records no policy event", () => {
-    const { identity, deps } = freshOwner();
-    const auth = routeWith("appOwnerOrOfficeOwner(name)");
-    const damaged: GuardDeps = {
-      ...deps,
-      appOwnerUserId: () => {
-        throw new Error("the app registry is damaged");
-      },
-    };
-    // Enabling condition: the frozen path allows the owner by owner reach
-    // without the lookup, and the same request on a sound registry is
-    // allowed.
-    expect(
-      frozenAuthorize(auth, {
-        identity,
-        params: { name: "app1" },
-        deps: damaged,
+  // A damaged app or webhook registry: every caller of an app's or a webhook's
+  // own route gets the registry's own registry_corrupt answer, its recovery
+  // advice included, as the handlers and the list routes give it (Nil's
+  // sign-off note on task 00d83732). Any other throw still propagates.
+  const corruptCases: readonly [
+    string,
+    GuardId,
+    Record<string, string>,
+    Partial<World>,
+    (message: string) => Error,
+    (deps: GuardDeps, boom: () => never) => GuardDeps,
+  ][] = [
+    [
+      "the app registry",
+      "appOwnerOrOfficeOwner(name)",
+      { name: "app1" },
+      { appOwner: { app1: MEMBER } },
+      (message) => new AppRegistryError("registry_corrupt", message),
+      (deps, boom) => ({ ...deps, appOwnerUserId: boom }),
+    ],
+    [
+      "the webhook registry",
+      "webhookOwnerOrOfficeOwner(id)",
+      { id: "wh1" },
+      { webhookOwner: { wh1: MEMBER } },
+      (message) => new WebhookRegistryError("registry_corrupt", message),
+      (deps, boom) => ({
+        ...deps,
+        webhookOwnerUserId: boom,
+        webhookCreatorAgentId: boom,
       }),
-    ).toEqual(ALLOW);
-    expect(
-      runAuthorize(auth, identity, { name: "app1" }, undefined, deps),
-    ).toEqual(ALLOW);
-    let thrown: unknown;
-    errorCalls(() => {
-      try {
-        runAuthorize(auth, identity, { name: "app1" }, undefined, damaged);
-      } catch (error) {
-        thrown = error;
-      }
-    });
-    expect(String(thrown)).toContain("the app registry is damaged");
-    expect(takePolicyEvents()).toEqual([]);
-  });
+    ],
+  ];
+  const callers: readonly [string, () => Identity][] = [
+    ["an office owner", () => user("owner")],
+    ["the resource's owner, a member", () => user("member")],
+  ];
+
+  test.each(
+    corruptCases.flatMap(([what, guard, params, world, make, damage]) =>
+      callers.map(
+        ([who, identity]) =>
+          [what, who, guard, params, world, make, damage, identity] as const,
+      ),
+    ),
+  )(
+    "%s damaged: %s gets 500 registry_corrupt with the registry's own message, and no policy event",
+    (_what, _who, guard, params, world, make, damage, identity) => {
+      const auth = routeWith(guard);
+      const deps = depsOf({ ...EMPTY, ...world }, new Set([OWNER]));
+      // Enabling condition: on a sound registry the caller is allowed.
+      expect(runAuthorize(auth, identity(), params, undefined, deps)).toEqual(
+        ALLOW,
+      );
+      takePolicyEvents();
+      const error = make(`registry damaged ${++fresh}`);
+      const damaged = damage(deps, () => {
+        throw error;
+      });
+      expect(
+        runAuthorize(auth, identity(), params, undefined, damaged),
+      ).toEqual({
+        ok: false,
+        status: 500,
+        code: "registry_corrupt",
+        message: error.message,
+      });
+      expect(takePolicyEvents()).toEqual([]);
+    },
+  );
+
+  // Flip cases, one per property the answer depends on: the error's class,
+  // and its code.
+  test.each([
+    [
+      "a plain Error that carries the code registry_corrupt",
+      (message: string) =>
+        Object.assign(new Error(message), { code: "registry_corrupt" }),
+    ],
+    [
+      "an AppRegistryError with another code",
+      (message: string) => new AppRegistryError("persist_failed", message),
+    ],
+    [
+      "a WebhookRegistryError with another code",
+      (message: string) => new WebhookRegistryError("persist_failed", message),
+    ],
+  ] as const)(
+    "%s thrown in the loader propagates, also for an office owner, and records no policy event",
+    (_name, make) => {
+      const auth = routeWith("appOwnerOrOfficeOwner(name)");
+      const deps = depsOf(
+        { ...EMPTY, appOwner: { app1: MEMBER } },
+        new Set([OWNER]),
+      );
+      const error = make(`lookup failed ${++fresh}`);
+      const damaged: GuardDeps = {
+        ...deps,
+        appOwnerUserId: () => {
+          throw error;
+        },
+      };
+      // Enabling condition: the same request on a sound registry is allowed.
+      expect(
+        runAuthorize(auth, user("owner"), { name: "app1" }, undefined, deps),
+      ).toEqual(ALLOW);
+      takePolicyEvents();
+      let thrown: unknown;
+      errorCalls(() => {
+        try {
+          runAuthorize(
+            auth,
+            user("owner"),
+            { name: "app1" },
+            undefined,
+            damaged,
+          );
+        } catch (caught) {
+          thrown = caught;
+        }
+      });
+      expect(thrown).toBe(error);
+      expect(takePolicyEvents()).toEqual([]);
+    },
+  );
 });
 
 // ------------------------------------------------------------ guardAllows

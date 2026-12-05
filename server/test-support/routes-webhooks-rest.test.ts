@@ -1190,3 +1190,46 @@ describe("webhook rooms: the audience moves with the target", () => {
     carolWs.close();
   });
 });
+
+describe("routes/webhooks REST: a damaged registry on a hook's own route", () => {
+  it("an office owner and the hook's owner get the list route's registry_corrupt answer, recovery advice included, from the guard", async () => {
+    const { srv, owner, alice, roomA } = await office();
+    const bot = await spawnAgent(srv, "HookBot", roomA);
+    const made = await api(
+      srv,
+      "/api/webhooks",
+      { rawSessionId: alice.rawSessionId },
+      { method: "POST", body: hookBody({ kind: "agent", agentId: bot.id }) },
+    );
+    expect(made.status).toBe(201);
+    const id = (made.body as WebhookWire).id;
+    const callers = [
+      ["office owner", { rawSessionId: owner.rawSessionId }],
+      ["hook owner", { rawSessionId: alice.rawSessionId }],
+    ] as const;
+    // A route whose guard reads the registry (webhookOwnerOrOfficeOwner).
+    const route = `/api/webhooks/${id}/secret`;
+    // Enabling condition: on a sound registry both callers pass the guard.
+    for (const [who, caller] of callers) {
+      const res = await api(srv, route, caller);
+      expect({ who, status: res.status }).toEqual({ who, status: 200 });
+    }
+
+    writeFileSync(join(STATE_ROOT, "webhooks", "webhooks.json"), "{oops");
+    const listed = await api(srv, "/api/webhooks", {
+      rawSessionId: owner.rawSessionId,
+    });
+    expect([listed.status, errCode(listed)]).toEqual([500, "registry_corrupt"]);
+    const listError = (listed.body as { error: { message?: string } }).error;
+    // The answer carries the registry's advice, not just a code.
+    expect(listError.message ?? "").not.toBe("");
+    for (const [who, caller] of callers) {
+      const res = await api(srv, route, caller);
+      expect({
+        who,
+        status: res.status,
+        error: (res.body as { error?: unknown } | null)?.error,
+      }).toEqual({ who, status: 500, error: listError });
+    }
+  });
+});

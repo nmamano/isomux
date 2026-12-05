@@ -2680,3 +2680,45 @@ describe("routes/apps REST: a record with the retired inboxAccess key", () => {
     expect(persisted()).not.toHaveProperty("inboxAccess");
   });
 });
+
+describe("routes/apps REST: a damaged registry on an app's own route", () => {
+  it("an office owner and the app's owner get the list route's registry_corrupt answer, recovery advice included, from the guard", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const alice = await srv.seedMember("Alice");
+    const bot = await spawnAgent(srv, "AppBot");
+    const reg = await api(srv, "/api/apps", {
+      method: "POST",
+      bearer: mintAgentToken(bot.id, getUserByName("Alice")!.id),
+      body: body(srv, "alice-app"),
+    });
+    expect(reg.status).toBe(201);
+    const callers = [
+      ["office owner", owner.rawSessionId],
+      ["app owner", alice.rawSessionId],
+    ] as const;
+    // Enabling condition: on a sound registry both callers read the app.
+    for (const [who, rawSessionId] of callers) {
+      const res = await api(srv, "/api/apps/alice-app", { rawSessionId });
+      expect({ who, status: res.status }).toEqual({ who, status: 200 });
+    }
+
+    writeFileSync(join(srv.stateRoot, "apps", "apps.json"), "{oops");
+    const listed = await api(srv, "/api/apps", {
+      rawSessionId: owner.rawSessionId,
+    });
+    expect([listed.status, errCode(listed)]).toEqual([500, "registry_corrupt"]);
+    const listError = (listed.body as { error: { message?: string } }).error;
+    // The answer carries the registry's advice, not just a code.
+    expect(listError.message ?? "").not.toBe("");
+    for (const [who, rawSessionId] of callers) {
+      const res = await api(srv, "/api/apps/alice-app", { rawSessionId });
+      expect({
+        who,
+        status: res.status,
+        error: (res.body as { error?: unknown } | null)?.error,
+      }).toEqual({ who, status: 500, error: listError });
+    }
+  });
+});
