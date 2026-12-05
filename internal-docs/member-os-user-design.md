@@ -241,6 +241,8 @@ The agent does not start there: its turn fails with the folder and the ACL comma
 - Members on one OS user can read each other's sign-ins, variables, secrets and agent tokens, so they act as each other's agents; a member on an owner's OS user can act as that owner. An owner with an OS user still reaches the office's user through office variables (task 12c796b2).
 - The member's agents see other users' process lists, as today; each agent session has its own PID namespace on Linux.
 
+**Model.** `formal/os-users` model-checks this boundary in TLA+: the runner and its unit, the root command's steps in order, removal and the rescue lockdown. Its README states what it assumes about the kernel and what it found.
+
 ## 6. Slices
 
 Each slice keeps an office with no isolated member unchanged and is tested with the two-user container rig of the split design (scripts/split-rig.sh), changed to one office user and one member user. The server answers "not ready" to the enable command until slice 4.
