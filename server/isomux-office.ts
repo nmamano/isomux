@@ -4368,10 +4368,10 @@ function buildExecutorDeps(
           : null;
       },
       osUserRunMode: () => memberOsUserRun.mode(),
-      osUserNames: async () => {
+      osUserNames: async (memberId) => {
         const [existing, taken] = await Promise.all([
-          readMemberUserCandidateNames(),
-          takenOsUserNames(),
+          readMemberUserCandidateNames(memberId),
+          takenOsUserNames(memberId),
         ]);
         return { existing, taken };
       },

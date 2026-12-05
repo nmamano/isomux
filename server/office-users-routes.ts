@@ -415,10 +415,10 @@ export function createUsersRoutes(
         memberOsUserState(user.id).kind === "none";
       const candidates =
         off && support.shape === "installer"
-          ? await readMemberUserCandidates()
+          ? await readMemberUserCandidates(user.id)
           : null;
       // Task 3b5234dc: the names a new user cannot take, for its default.
-      const osUserNames = off ? await takenOsUserNames() : null;
+      const osUserNames = off ? await takenOsUserNames(user.id) : null;
       // The member may be gone during the probe.
       const now = getUserById(user.id);
       return now

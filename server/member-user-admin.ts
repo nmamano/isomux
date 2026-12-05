@@ -87,9 +87,9 @@ export interface MemberUserAdminDeps {
   // How long go-on tries to connect (the unit may not listen yet).
   connectWaitMs: number;
   connectPollMs: number;
-  // The names a new member user cannot take (readTakenOsUserNames); the
-  // info verb's userName is the first free name.
-  takenOsUserNames: () => Promise<string[] | null>;
+  // The names a new user of the member cannot take (readTakenOsUserNames);
+  // the info verb's userName is the first free name.
+  takenOsUserNames: (memberId: string) => Promise<string[] | null>;
   // The file move (server/member-move.ts). holdMember resolves once every
   // process of the member's agents has ended; their messages queue until
   // releaseMember.
@@ -357,14 +357,17 @@ export function memberUsersSupport(): MemberUserSupport {
   return deps.support;
 }
 
-// The names a new member user cannot take; the page and the info verb read
-// the same ones, so the page and the command's default agree.
-export function takenOsUserNames(): Promise<string[] | null> {
-  return deps.takenOsUserNames();
+// The names a new user of the member cannot take; the page and the info
+// verb read the same ones, so the page and the command's default agree.
+export function takenOsUserNames(memberId: string): Promise<string[] | null> {
+  return deps.takenOsUserNames(memberId);
 }
 
-async function defaultOsUserName(name: string): Promise<string> {
-  const taken = await takenOsUserNames();
+async function defaultOsUserName(
+  name: string,
+  memberId: string,
+): Promise<string> {
+  const taken = await takenOsUserNames(memberId);
   return freeOsUserName(memberOsUserName(name), taken ? new Set(taken) : null);
 }
 
@@ -486,7 +489,7 @@ async function handleVerb(pathname: string, body: unknown): Promise<Response> {
       // member runs as no user: the command reads it only then.
       ...(state.kind === "isolated"
         ? {}
-        : { userName: await defaultOsUserName(user.name) }),
+        : { userName: await defaultOsUserName(user.name, user.id) }),
       osUser: state.kind === "isolated" ? state.osUser : null,
       state: state.kind,
       onUser,

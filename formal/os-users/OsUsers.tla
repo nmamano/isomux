@@ -107,6 +107,7 @@ CONSTANTS
     ReachRules,      \* member-reach.ts: no terminal on, spawn of, or folder of an office agent
     FolderRule,      \* agent-host-move.ts: a folder the old member's user owns is not kept
     RemovalGuard,    \* a member with an OS user cannot be removed
+    ReopenOnlyRan,   \* reopen only for a member that ran on the user (its .members file, task 7db754d2)
     UnlockOnlyRecorded \* unlock lingers only the users that lockdown recorded
 
 \* The old code's kill loop ran at most 20 rounds (tries++ < 20); the
@@ -700,11 +701,21 @@ StartDisable(m) ==
     /\ rootRuns' = rootRuns + 1
     /\ UNCHANGED closed
 
+\* enable() picks a reopen: a user the command made, that no member runs as.
+IsReopen(u) ==
+    /\ userExists[u] /\ made[u] /\ ~adopted[u]
+    /\ ~\E m2 \in Members : record[m2] = u
+
+\* enable() refuses a reopen for a member that never ran on the user (the
+\* .members file is everUid, written at go-on), before any change.
+ReopenRefused(m, u) == ReopenOnlyRan /\ IsReopen(u) /\ u \notin everUid[m]
+
 StartEnable(m) ==
     /\ rootPc = Idle /\ ~locked /\ serverUp /\ rootRuns < MaxRootRuns
     /\ mode[m] = "office"
     /\ EnableTarget[m] # "none"
     /\ ~MayJoin => \A m2 \in Members : record[m2] # EnableTarget[m]
+    /\ ~ReopenRefused(m, EnableTarget[m])
     /\ LET u == EnableTarget[m]
            \* An adopted mark with no record is an enable --existing-user that
            \* did not finish: the script resumes it.
@@ -718,6 +729,23 @@ StartEnable(m) ==
        IN /\ rootPc' = [kind |-> kind, m |-> m, u |-> u, steps |-> steps, i |-> 1]
           /\ closed' = closed \ {u}
     /\ rootRuns' = rootRuns + 1
+
+\* An enable that enable() refuses before any change (task 7db754d2).
+RootRefuse ==
+    /\ rootPc = Idle /\ ~locked /\ serverUp /\ rootRuns < MaxRootRuns
+    /\ \E m \in Members :
+          /\ mode[m] = "office"
+          /\ EnableTarget[m] # "none"
+          /\ ~MayJoin => \A m2 \in Members : record[m2] # EnableTarget[m]
+          /\ ReopenRefused(m, EnableTarget[m])
+    /\ rootRuns' = rootRuns + 1
+    /\ seen' = seen \cup {"reopenRefused"}
+    /\ UNCHANGED <<procs, mode, record, everUid, userExists, expired, made,
+                   adopted, rootCapable, rcAllowed, shareExists, envFile,
+                   linger, lingerBefore, mgrUp, unitOn, unitUp, linked, fake,
+                   planted, homeData, rootPc, killScan, scanning, killRound,
+                   closed, serverUp, locked, lockPc, lockRecord, lockRuns,
+                   rootGranted, learned, wrote, signaled, rcStart, widened>>
 
 RootStart ==
     /\ \E m \in Members : StartDisable(m) \/ StartEnable(m)
@@ -1178,6 +1206,7 @@ Next ==
     \/ RootGrant
     \/ RootStart
     \/ RootStep
+    \/ RootRefuse
     \/ RootDies
     \/ LockStart \/ LockStep \/ UnlockStep
 
@@ -1250,6 +1279,8 @@ W_DisableDone == closed = {}
 W_ReEnabled == ~(rootRuns >= 2 /\ rootPc = Idle /\ \A m \in Members : record[m] # "none")
 W_Removed == ~\E m \in Members : mode[m] = "removed"
 W_RootCheckRefused == "rootCheckRefused" \notin seen
+\* enable() refuses a reopen for a member that never ran on the user.
+W_ReopenRefused == "reopenRefused" \notin seen
 \* Each kind of enable passes go-on (in its own model, check.sh).
 W_EnableNew == "enabled-new" \notin seen
 W_EnableReopen == "enabled-reopen" \notin seen

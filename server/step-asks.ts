@@ -240,10 +240,13 @@ export interface StepRunDeps {
   // How the office can run the member's root command itself (the GET's run
   // field): null where it cannot.
   osUserRunMode(): Promise<MemberOsUserWire["run"]>;
-  // The existing OS users an owner can give a member, and the names a new
-  // user cannot take. Each null when it could not be read in full: the
-  // create then accepts the name, and the root command checks it at run.
-  osUserNames(): Promise<{ existing: string[] | null; taken: string[] | null }>;
+  // The existing OS users an owner can give the member, and the names a new
+  // user of the member cannot take. Each null when it could not be read in
+  // full: the create then accepts the name, and the root command checks it
+  // at run.
+  osUserNames(
+    memberId: string,
+  ): Promise<{ existing: string[] | null; taken: string[] | null }>;
   // Whether the member passes the route's own authorization, as from the
   // page: the refusal, or null. Runs nothing.
   authorizeAs(

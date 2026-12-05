@@ -180,12 +180,18 @@ describe("GET /api/users/:username/os-user", () => {
   // Task 3b5234dc: a taken name gives the next free one, and the page and
   // the root command's default (info's userName, for a command line with no
   // --user) give the same name from the same names.
+  // Task 7db754d2: both read the names for the member asked about (a made
+  // user is free only for a member that ran on it).
   it("gives the next free name while the member's name is taken, the same name the root command's default takes", async () => {
     const o = await office();
+    const askedFor = new Set<unknown>();
     const both = async (taken: string[] | null) => {
       setMemberUserAdminDeps({
         ...CONTAINER_DEPS,
-        takenOsUserNames: async () => taken,
+        takenOsUserNames: async (...args: unknown[]) => {
+          askedFor.add(args[0]);
+          return taken;
+        },
       });
       const view = (await get(o.srv, "Mia", o.callers.ownerSession))
         .body as MemberOsUserWire;
@@ -200,6 +206,7 @@ describe("GET /api/users/:username/os-user", () => {
       expect(await both(["mia", "mia2"])).toEqual(["mia3", "mia3"]);
       expect(await both(["bob"])).toEqual(["mia", "mia"]);
       expect(await both(null)).toEqual(["mia", "mia"]);
+      expect([...askedFor]).toEqual([o.ids.mia]);
     } finally {
       setMemberUserAdminDeps(CONTAINER_DEPS);
     }

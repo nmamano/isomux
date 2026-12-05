@@ -618,6 +618,7 @@ describe("the candidates", () => {
     loginDefs: "",
     officeOsUser: "isomux",
     taken: [],
+    memberId: "m1",
     made: [],
     ...over,
   });
@@ -669,10 +670,10 @@ describe("the candidates", () => {
   });
 
   // Task 12c796b2: several members may run as one OS user, so a user that
-  // members run as, and a user the root command made, are candidates too,
-  // each with the members on it (the page's note names them, and says when
-  // one is an owner).
-  it("leave out the office's user, and list a user members run as with its members, and a user the root command made", () => {
+  // members run as, and a user the root command made for this member, are
+  // candidates too, each with the members on it (the page's note names
+  // them, and says when one is an owner).
+  it("leave out the office's user, and list a user members run as with its members, and a user the root command made for this member", () => {
     const lines = [
       line("isomux", 1001),
       line("isomux-mia", 1002),
@@ -687,7 +688,7 @@ describe("the candidates", () => {
       memberUserCandidates(
         input(lines, {
           taken: [{ name: "isomux-mia", members: mia }],
-          made: ["isomux-old"],
+          made: [{ name: "isomux-old", members: ["m0", "m1"] }],
         }),
       ),
     ).toEqual([
@@ -697,6 +698,40 @@ describe("the candidates", () => {
     ]);
     // The office's user is left out by name, whatever its uid.
     expect(names(input(lines, { officeOsUser: null }))).toContain("isomux");
+  });
+
+  // Task 7db754d2: the root command reopens a made user that no member runs
+  // as only for a member that ran on it, so the list holds it only for
+  // them. A user that members still run as is a join, listed for anyone.
+  it("list a made user that no member runs as only for a member that ran on it, and never when its members cannot be read", () => {
+    const lines = [line("isomux-old", 1003), line("erin", 1004)];
+    const made = [{ name: "isomux-old", members: ["m0", "m1"] }];
+    expect(names(input(lines, { made, memberId: "m1" }))).toEqual([
+      "erin",
+      "isomux-old",
+    ]);
+    expect(names(input(lines, { made, memberId: "m2" }))).toEqual(["erin"]);
+    expect(
+      names(
+        input(lines, {
+          made: [{ name: "isomux-old", members: null }],
+          memberId: "m1",
+        }),
+      ),
+    ).toEqual(["erin"]);
+    const mia = [{ name: "Mia", owner: false }];
+    expect(
+      memberUserCandidates(
+        input(lines, {
+          made,
+          memberId: "m2",
+          taken: [{ name: "isomux-old", members: mia }],
+        }),
+      ),
+    ).toEqual([
+      { name: "erin", uid: 1004 },
+      { name: "isomux-old", uid: 1003, members: mia },
+    ]);
   });
 
   it("leave out a name a root command line cannot hold, and a line that does not parse", () => {
@@ -971,6 +1006,7 @@ describe("the names a new user cannot take", () => {
         passwd: PASSWD,
         group: GROUP,
         recorded: [],
+        memberId: "m1",
         made: [],
         ...over,
       }),
@@ -986,12 +1022,18 @@ describe("the names a new user cannot take", () => {
     expect(taken({ recorded: ["mia"] })).toContain("mia");
   });
 
-  it("leave out a user the root command made, unless a member runs as it", () => {
+  it("leave out a user the root command made only for a member that ran on it, and only while no member runs as it", () => {
     // A user that a plain disable kept (locked, its mark kept): the root
-    // command resumes it for the same member, so it is offered.
-    expect(taken({ made: ["isomux-old"] })).not.toContain("isomux-old");
-    // A member runs as it: taken, mark or not.
-    expect(taken({ recorded: ["isomux-old"], made: ["isomux-old"] })).toContain(
+    // command reopens it only for a member that ran on it (task 7db754d2).
+    const made = [{ name: "isomux-old", members: ["m0", "m1"] }];
+    expect(taken({ made, memberId: "m1" })).not.toContain("isomux-old");
+    expect(taken({ made, memberId: "m2" })).toContain("isomux-old");
+    // Its members cannot be read: taken for every member.
+    expect(
+      taken({ made: [{ name: "isomux-old", members: null }], memberId: "m1" }),
+    ).toContain("isomux-old");
+    // A member runs as it: taken, also for a member that ran on it.
+    expect(taken({ recorded: ["isomux-old"], made, memberId: "m1" })).toContain(
       "isomux-old",
     );
   });

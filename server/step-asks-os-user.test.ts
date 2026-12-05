@@ -82,6 +82,10 @@ function setup() {
       existing: ["alice", "carol"] as string[] | null,
       taken: ["alice", "carol", "mia2", "root"] as string[] | null,
     },
+    namesOf: new Map<
+      string,
+      { existing: string[] | null; taken: string[] | null }
+    >(),
   };
   const settled: Settled[] = [];
   const runs = {
@@ -95,7 +99,10 @@ function setup() {
     memberOsUser: (userId: string) =>
       box.memberName.has(userId) ? box.view : null,
     osUserRunMode: async () => box.run,
-    osUserNames: async () => box.names_,
+    // Task 7db754d2: the names depend on the member (a made user is a
+    // candidate, and free, only for a member that ran on it).
+    osUserNames: async (userId?: string) =>
+      box.namesOf.get(userId ?? "") ?? box.names_,
     // The run route is owner-only, browser sessions only.
     authorizeAs: (userId: string) =>
       userId === OWNER
@@ -290,6 +297,36 @@ describe("a member-os-user step's create", () => {
       answer(await s.check(step({ osUser: "mallory", existing: true }))),
     ).toBe("ok");
     expect(answer(await s.check(step({ osUser: "mia2" })))).toBe("ok");
+  });
+});
+
+describe("a member-os-user step's names", () => {
+  // Task 7db754d2: a made user that no member runs as is reopened only for
+  // a member that ran on it: it is an existing user for that member and a
+  // taken name for the others.
+  it("are the names of the step's member", async () => {
+    const s = setup();
+    s.box.namesOf.set(MIA, {
+      existing: ["alice", "isomux-old"],
+      taken: ["alice", "root"],
+    });
+    s.box.namesOf.set(BOB, {
+      existing: ["alice"],
+      taken: ["alice", "isomux-old", "root"],
+    });
+    expect(
+      answer(await s.check(step({ osUser: "isomux-old", existing: true }))),
+    ).toBe("ok");
+    expect(
+      answer(
+        await s.check(
+          step({ username: "bob", osUser: "isomux-old", existing: true }),
+        ),
+      ),
+    ).toBe("422 unknown_os_user");
+    expect(
+      answer(await s.check(step({ username: "bob", osUser: "isomux-old" }))),
+    ).toBe("422 os_user_taken");
   });
 });
 

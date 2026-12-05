@@ -91,7 +91,8 @@ check() {
 # The model of each witness that MCWitness cannot reach.
 declare -A witness_model=([W_EnableNew]=MCEnableNew [W_EnableReopen]=MCEnableReopen
   [W_EnableExisting]=MCEnableExisting [W_EnableResume]=MCEnableResume
-  [W_PrivateGroupRefused]=MCAdoptedSharedGroup [W_KillLoopScans]=MCCloseFixedLoop)
+  [W_PrivateGroupRefused]=MCAdoptedSharedGroup [W_KillLoopScans]=MCCloseFixedLoop
+  [W_ReopenRefused]=MCReopenOther)
 
 # check_witness <witness>: its model (MCWitness if none above) with that
 # witness as its only invariant.
@@ -112,14 +113,14 @@ models=(MCCode MCOfficeMember MCShared MCEnableNew MCEnableReopen MCEnableExisti
   MCEnableResume MCFallback MCRunnerNoPeer MCEnvMisroute
   MCKillAsOffice MCNoFence MCLinkWritable MCHomeOx MCHomeOxNoCheck MCOfficeGroup
   MCOfficeGroupNoCheck MCNoReach MCNoFolderRule MCRemoveWithRecord MCClose
-  MCCloseAtomic MCCloseFixedLoop MCReopenOther
+  MCCloseAtomic MCCloseFixedLoop MCReopenOther MCReopenOtherNoCheck
   MCReopenProc MCReopenSignal MCRootGrant MCRootGrantLate MCAdoptedRoot MCAdoptedSharedGroup
   MCAdoptedSharedGroupNoCheck MCSharedGroupBroker MCBrokerNoPeer MCLockdown MCRescue MCRescueUnlockAll)
 witnesses=(W_AgentRuns W_Fork W_FakeEnv W_BrokerOwn
   W_RunnerRefused W_NotReady W_CronFired W_SshLogin W_UserUnitFired
   W_DisableDone W_ReEnabled W_Removed W_RootCheckRefused W_KillLoopScans
   W_LockedStopped W_Unlocked W_EnableNew W_EnableReopen W_EnableExisting
-  W_EnableResume W_PrivateGroupRefused)
+  W_EnableResume W_PrivateGroupRefused W_ReopenRefused)
 
 if [ $# -gt 0 ]; then
   for name in "$@"; do

@@ -378,6 +378,7 @@ describe("the model reads what the block copies", () => {
     "MCEnableResume",
     "MCRootGrant",
     "MCAdoptedSharedGroup",
+    "MCReopenOther",
   ])("%s runs the code's step orders", (model) => {
     const cfg = readFileSync(join(HERE, `${model}.cfg`), "utf8");
     const bound = (constant: string) =>
@@ -398,6 +399,9 @@ describe("the model reads what the block copies", () => {
     // Task 41ecf13c: the code refuses a primary group that is not the
     // user's own (check_existing_user and the trusted check).
     expect(cfg).toMatch(/^\s*PrivateGroupCheck\s*=\s*TRUE\s*$/m);
+    // Task 7db754d2: the code reopens a made user only for a member that
+    // ran on it (enable, ran_on).
+    expect(cfg).toMatch(/^\s*ReopenOnlyRan\s*=\s*TRUE\s*$/m);
   });
 
   // MCAdoptedSharedGroup holds only if go-on's refusal runs in it (a model
@@ -407,5 +411,13 @@ describe("the model reads what the block copies", () => {
     const check = readFileSync(join(HERE, "check.sh"), "utf8");
     expect(check).toMatch(/\[W_PrivateGroupRefused\]=MCAdoptedSharedGroup\b/);
     expect(check).toMatch(/\bW_PrivateGroupRefused\b(?![\]=])/);
+  });
+
+  // Task 7db754d2: likewise MCReopenOther holds only if mB's enable reaches
+  // the reopen refusal.
+  it("the reopen refusal is reached in MCReopenOther", () => {
+    const check = readFileSync(join(HERE, "check.sh"), "utf8");
+    expect(check).toMatch(/\[W_ReopenRefused\]=MCReopenOther\b/);
+    expect(check).toMatch(/\bW_ReopenRefused\b(?![\]=])/);
   });
 });

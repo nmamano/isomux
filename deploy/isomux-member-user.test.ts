@@ -142,6 +142,8 @@ else command -p stat "$@"; fi`,
 # Task 12c796b2: made-id prints the id in the mark ($T/made-id, else the
 # member of these tests).
 if [[ $3 == made-id ]]; then [[ -e $T/made-id ]] && cat "$T/made-id" || echo u-0123456789ab; fi
+# Task 7db754d2: ran-on answers whether the member is a line of $T/ran-on.
+if [[ $3 == ran-on ]]; then [[ -e $T/ran-on ]] && grep -qxF -- "$5" "$T/ran-on"; exit; fi
 exit 0`,
   // The office: the answer to each verb is $T/answers/<verb> (body, then a
   // line with the status); a verb with no file answers 500.
@@ -316,6 +318,7 @@ function expectNothingLeft(): void {
   expect(existsSync(join(root, "users", OS_USER))).toBe(false);
   expect(existsSync(share())).toBe(false);
   expect(existsSync(etc(`${OS_USER}.made`))).toBe(false);
+  expect(existsSync(etc(`${OS_USER}.members`))).toBe(false);
   expect(existsSync(etc(`${OS_USER}.env`))).toBe(false);
   // A unit whose enable was tried is disabled again, even when the start
   // failed: `enable --now` links the unit before it starts it, and a linked
@@ -374,6 +377,11 @@ describe("enable", () => {
     expect(limit("go-on")).toBeGreaterThan(7230);
     expect(readFileSync(etc(`${OS_USER}.made`), "utf8").trim()).toBe(USER_ID);
     expect(statSync(etc(`${OS_USER}.made`)).mode & 0o777).toBe(0o600);
+    // Task 7db754d2: the members that ran on the user; the office reads it.
+    expect(readFileSync(etc(`${OS_USER}.members`), "utf8")).toBe(
+      `${USER_ID}\n`,
+    );
+    expect(statSync(etc(`${OS_USER}.members`)).mode & 0o777).toBe(0o644);
     expect(readFileSync(etc(`${OS_USER}.env`), "utf8")).toBe(
       "ISOMUX_OFFICE_UID=1000\n",
     );
@@ -842,6 +850,43 @@ describe("a member who came with an office move", () => {
     expectNothingLeft();
   });
 
+  // Task 7db754d2: a user of her name that this command made here for
+  // another member is not hers: her moved home would go next to what that
+  // member's agents left, and their code would run as her uid.
+  it("refuses before any change when a user of her name here was made for another member", () => {
+    movedIn();
+    mkdirSync(join(root, "users"), { recursive: true });
+    writeFileSync(join(root, "users", OS_USER), "");
+    mkdirSync(join(root, "home", OS_USER), { recursive: true });
+    writeFileSync(etc(`${OS_USER}.made`), "u-first\n");
+    writeFileSync(etc(`${OS_USER}.members`), "u-first\n");
+    const result = run("enable", "Alice");
+    expect(result.code).toBe(1);
+    expect(result.stderr.length).toBeGreaterThan(0);
+    for (const change of ["useradd", "loginctl", "systemctl", "usermod"])
+      expect([change, called(change)]).toEqual([change, false]);
+    expect(sent("prepare")).toBeNull();
+    expect(goOnCalls()).toBe(0);
+    expect(readFileSync(etc(`${OS_USER}.members`), "utf8")).toBe("u-first\n");
+  });
+
+  it("resumes her own user that a cut enable made here", () => {
+    movedIn();
+    mkdirSync(join(root, "users"), { recursive: true });
+    writeFileSync(join(root, "users", OS_USER), "");
+    mkdirSync(join(root, "home", OS_USER), { recursive: true });
+    mkdirSync(share(), { recursive: true });
+    writeFileSync(etc(`${OS_USER}.made`), `${USER_ID}\n`);
+    writeFileSync(etc(`${OS_USER}.members`), `${USER_ID}\n`);
+    expect(run("enable", "Alice").code).toBe(0);
+    expect(called("useradd")).toBe(false);
+    expect(sent("go-on")).toEqual({
+      member: USER_ID,
+      osUser: OS_USER,
+      uid: 2001,
+    });
+  });
+
   it("keeps the user when the place fails after it started (kept), so the same enable resumes", () => {
     movedIn();
     goOnAnswers(
@@ -1007,9 +1052,11 @@ describe("disable", () => {
 
   it("deletes the user with --delete-user when this command made it for this member", () => {
     isolated(USER_ID);
+    writeFileSync(etc(`${OS_USER}.members`), `${USER_ID}\n`);
     expect(run("disable", "Alice", "--delete-user").code).toBe(0);
     expect(log()).toContain(`userdel --remove ${OS_USER}`);
     expect(existsSync(etc(`${OS_USER}.made`))).toBe(false);
+    expect(existsSync(etc(`${OS_USER}.members`))).toBe(false);
   });
 
   for (const [name, made] of [["it did not make the user", null]] as const)
@@ -1029,6 +1076,8 @@ describe("disable", () => {
       ])
         expect([change, called(change)]).toEqual([change, false]);
       expect(existsSync(share())).toBe(true);
+      // Task 7db754d2: no record of members for a user it did not make.
+      expect(existsSync(etc(`${OS_USER}.members`))).toBe(false);
     });
 
   it("stops nothing when the office refuses", () => {
@@ -1054,7 +1103,18 @@ describe("several members on one OS user", () => {
   const OTHER = "u-first";
   // The user this command made for the first member on it, as a finished
   // enable left it.
-  function madeForOther(onUser: string[], markId = OTHER): void {
+  // ran: the lines of its .members file (task 7db754d2); null: none, as a
+  // user made before that file.
+  function madeForOther(
+    onUser: string[],
+    markId = OTHER,
+    ran: string[] | null = [markId],
+  ): void {
+    if (ran !== null)
+      writeFileSync(
+        etc(`${OS_USER}.members`),
+        ran.map((id) => `${id}\n`).join(""),
+      );
     mkdirSync(join(root, "users"), { recursive: true });
     writeFileSync(join(root, "users", OS_USER), "");
     mkdirSync(join(root, "home", OS_USER), { recursive: true });
@@ -1161,7 +1221,7 @@ describe("several members on one OS user", () => {
   // D7: a made user whose last member was disabled without --delete-user:
   // its account expired at the disable, and its share went.
   it("reopens a made user that no member runs as: the expiry cleared, the share and the unit again, then go-on", () => {
-    madeForOther([]);
+    madeForOther([], OTHER, [OTHER, USER_ID]);
     rmSync(share(), { recursive: true });
     const result = run("enable", "Alice");
     expect(result.code).toBe(0);
@@ -1181,7 +1241,7 @@ describe("several members on one OS user", () => {
   });
 
   it("expires a reopened user again, and keeps it, when the office refuses its go-on", () => {
-    madeForOther([]);
+    madeForOther([], OTHER, [OTHER, USER_ID]);
     rmSync(share(), { recursive: true });
     answer("go-on", 200, {
       ok: false,
@@ -1208,7 +1268,7 @@ describe("several members on one OS user", () => {
   // starts its manager: code left in its home would start as a uid that
   // can become root.
   it("refuses to reopen a made user that can become root before its account opens or anything of it starts", () => {
-    madeForOther([]);
+    madeForOther([], OTHER, [OTHER, USER_ID]);
     rmSync(share(), { recursive: true });
     writeFileSync(join(root, "groups"), `${OS_USER} sudo\n`);
     expect(run("enable", "Alice").code).toBe(1);
@@ -1231,7 +1291,7 @@ describe("several members on one OS user", () => {
   // with a planted key, a planted user unit): the account expires first,
   // then one kill -1 as the user, then its crontab and at jobs.
   it("expires a reopened user, then ends its processes as that user, then removes its crontab and at jobs, when the office refuses its go-on", () => {
-    madeForOther([]);
+    madeForOther([], OTHER, [OTHER, USER_ID]);
     rmSync(share(), { recursive: true });
     writeFileSync(
       join(root, "atq"),
@@ -1278,12 +1338,114 @@ describe("several members on one OS user", () => {
     expectSharedUserKept();
   });
 
+  // Task 7db754d2: a made user that no member runs as is reopened only for
+  // a member that ran on it (its .members, else the id in its .made mark).
+  // For another member, code the old member's agents left in the home
+  // would start as the new member's uid. Refused before any change.
+  const membersFile = () => readFileSync(etc(`${OS_USER}.members`), "utf8");
+  function expectReopenRefused(result: ReturnType<typeof run>): void {
+    expect(result.code).toBe(1);
+    expect(result.stderr.length).toBeGreaterThan(0);
+    // The enabling condition: the command reached the made user's branch
+    // (it asked who runs as the user, and the user and its mark are there).
+    expect(sent("info")).toEqual({ member: "Alice", osUser: OS_USER });
+    expect(existsSync(join(root, "users", OS_USER))).toBe(true);
+    for (const change of [
+      "usermod",
+      "loginctl",
+      "systemctl",
+      "install",
+      "setpriv",
+      "crontab",
+      "useradd",
+      "userdel",
+    ])
+      expect([change, called(change)]).toEqual([change, false]);
+    expect(sent("prepare")).toBeNull();
+    expect(sent("go-on")).toBeNull();
+    expect(existsSync(share())).toBe(false);
+    expect(readFileSync(etc(`${OS_USER}.made`), "utf8")).toBe(`${OTHER}\n`);
+  }
+
+  for (const extra of [[], ["--user", OS_USER], ["--existing-user", OS_USER]])
+    it(`refuses to reopen a made user for a member that never ran on it, before any change${extra.length ? ` (${extra[0]})` : ""}`, () => {
+      madeForOther([], OTHER, [OTHER, "u-second"]);
+      rmSync(share(), { recursive: true });
+      expectReopenRefused(run("enable", "Alice", ...extra));
+      expect(membersFile()).toBe(`${OTHER}\nu-second\n`);
+    });
+
+  it("reopens a made user with no .members only for the member in its .made mark", () => {
+    madeForOther([], OTHER, null);
+    rmSync(share(), { recursive: true });
+    expectReopenRefused(run("enable", "Alice"));
+    expect(existsSync(etc(`${OS_USER}.members`))).toBe(false);
+
+    rmSync(join(root, "log"));
+    rmSync(join(root, "sent-info"));
+    writeFileSync(etc(`${OS_USER}.made`), `${USER_ID}\n`);
+    expect(run("enable", "Alice").code).toBe(0);
+    expect(
+      log().some((l) =>
+        /^usermod .*(--expiredate|-e) '' isomux-alice$/.test(l),
+      ),
+    ).toBe(true);
+    expect(sent("go-on")).toEqual({
+      member: USER_ID,
+      osUser: OS_USER,
+      uid: 2001,
+    });
+  });
+
+  // A join records the member only once go-on took it: a join the office
+  // refuses leaves no trace, so a later reopen for that member is refused.
+  it("adds a joining member to .members after go-on, and not when go-on refuses", () => {
+    madeForOther(["Bob"]);
+    answer("go-on", 200, {
+      ok: false,
+      ready: false,
+      reason: "the runner did not connect",
+    });
+    expect(run("enable", "Alice").code).toBe(1);
+    expect(membersFile()).toBe(`${OTHER}\n`);
+
+    answer("go-on", 200, { ok: true, ready: true });
+    expect(run("enable", "Alice").code).toBe(0);
+    expect(membersFile()).toBe(`${OTHER}\n${USER_ID}\n`);
+  });
+
+  // The first member of a user made before .members is in its .made mark
+  // only: a file with the joining member alone would refuse them later.
+  it("starts .members with the .made mark's member when a join writes it first", () => {
+    madeForOther(["Bob"], OTHER, null);
+    expect(run("enable", "Alice").code).toBe(0);
+    expect(membersFile()).toBe(`${OTHER}\n${USER_ID}\n`);
+    expect(statSync(etc(`${OS_USER}.members`)).mode & 0o777).toBe(0o644);
+  });
+
+  it("lists a member once when its enable runs again", () => {
+    madeForOther([], OTHER, [OTHER, USER_ID]);
+    answer("info", 200, {
+      ok: true,
+      userId: USER_ID,
+      role: "member",
+      userName: OS_USER,
+      osUser: { name: OS_USER, uid: 2001 },
+      state: "isolated",
+      onUser: [],
+    });
+    expect(run("enable", "Alice").code).toBe(0);
+    expect(sent("go-on")).not.toBeNull();
+    expect(membersFile()).toBe(`${OTHER}\n${USER_ID}\n`);
+  });
+
   function sharedDisable(
     disableAnswer: object,
     onUser = ["Bob"],
     markId = OTHER,
+    ran: string[] | null = [markId],
   ): void {
-    madeForOther(onUser, markId);
+    madeForOther(onUser, markId, ran);
     answer("info", 200, {
       ok: true,
       userId: USER_ID,
@@ -1313,6 +1475,23 @@ describe("several members on one OS user", () => {
       expect(called("systemctl")).toBe(false);
     });
 
+  // Task 7db754d2: a disable records the member as one that ran on the user
+  // (users made before .members get it this way), whether the user stays
+  // for other members or closes. The first member stays in it.
+  for (const [label, onUser, answerBody] of [
+    ["other members still run as it", ["Bob"], { ok: true, userStays: true }],
+    ["it is the last member on it", [], { ok: true }],
+  ] as const)
+    for (const ran of [[OTHER], null])
+      it(`adds the member to .members at a disable when ${label}${ran ? "" : " (no .members yet)"}`, () => {
+        sharedDisable(answerBody, [...onUser], OTHER, ran);
+        expect(run("disable", "Alice").code).toBe(0);
+        expect(readFileSync(etc(`${OS_USER}.members`), "utf8")).toBe(
+          `${OTHER}\n${USER_ID}\n`,
+        );
+        expect(readFileSync(etc(`${OS_USER}.made`), "utf8")).toBe(`${OTHER}\n`);
+      });
+
   // The mark names Alice, so only the other members can refuse.
   it("refuses --delete-user before any change while other members run as the user", () => {
     sharedDisable({ ok: true, userStays: true }, ["Bob"], USER_ID);
@@ -1331,6 +1510,7 @@ describe("several members on one OS user", () => {
     expect(log()).toContain(`systemctl disable --now ${UNIT}`);
     expect(log()).toContain(`userdel --remove ${OS_USER}`);
     expect(existsSync(etc(`${OS_USER}.made`))).toBe(false);
+    expect(existsSync(etc(`${OS_USER}.members`))).toBe(false);
   });
 
   // D1: one enable or disable per OS user at a time; a second refuses at
@@ -1546,6 +1726,8 @@ describe("in the container", () => {
       curl("prepare"),
       `${HELPER_CALL} start ${OS_USER}`,
       curl("go-on"),
+      // Task 7db754d2: the member ran on the user once go-on took them.
+      `${HELPER_CALL} ran-add ${OS_USER} ${USER_ID}`,
     ]);
   });
 
@@ -1595,10 +1777,16 @@ describe("in the container", () => {
 
   // Task 41ecf13c: the account expires before the helper ends the user's
   // processes, as on a host install.
+  // Task 7db754d2: the helper's ran-add records the member as one that ran
+  // on the user; the order of the other steps is the property here.
+  const RAN_ADD = `${HELPER_CALL} ran-add ${OS_USER} ${USER_ID}`;
+  const withoutRanAdd = () => changes().filter((l) => l !== RAN_ADD);
+
   it("disable asks the office, expires the account, stops the loop, then keeps the record locked", () => {
     isolatedHere();
     expect(run("disable", "Alice").code).toBe(0);
-    expect(changes()).toEqual([
+    expect(changes()).toContain(RAN_ADD);
+    expect(withoutRanAdd()).toEqual([
       curl("info"),
       curl("disable"),
       `usermod --lock --expiredate 1 ${OS_USER}`,
@@ -1610,7 +1798,7 @@ describe("in the container", () => {
   it("disable --delete-user checks the mark first, expires the account, and removes the folders through the helper before the user", () => {
     isolatedHere();
     expect(run("disable", "Alice", "--delete-user").code).toBe(0);
-    expect(changes()).toEqual([
+    expect(withoutRanAdd()).toEqual([
       curl("info"),
       `${HELPER_CALL} made-id ${OS_USER}`,
       curl("disable"),
@@ -1626,7 +1814,7 @@ describe("in the container", () => {
     isolatedHere();
     fail("python3", "made-id");
     expect(run("disable", "Alice", "--delete-user").code).toBe(1);
-    expect(changes()).toEqual([
+    expect(withoutRanAdd()).toEqual([
       curl("info"),
       `${HELPER_CALL} made-id ${OS_USER}`,
     ]);
@@ -1636,10 +1824,16 @@ describe("in the container", () => {
   // no loop (the helper's start ends every process of the uid, the other
   // members' runner included); a reopen of a user no member runs as clears
   // the record's lock first; a disable of one of several changes nothing.
-  function madeHereForOther(onUser: string[], osUser: object | null): void {
+  // ran: the members the helper's ran-on answers yes for (task 7db754d2).
+  function madeHereForOther(
+    onUser: string[],
+    osUser: object | null,
+    ran: string[] = ["u-first", USER_ID],
+  ): void {
     mkdirSync(join(root, "users"), { recursive: true });
     writeFileSync(join(root, "users", OS_USER), "");
     writeFileSync(join(root, "made-id"), "u-first\n");
+    writeFileSync(join(root, "ran-on"), ran.map((id) => `${id}\n`).join(""));
     answer("info", 200, {
       ok: true,
       userId: USER_ID,
@@ -1665,21 +1859,47 @@ describe("in the container", () => {
       "usermod",
     ].some((p) => line.startsWith(p));
 
-  it("joins a user the helper made for another member: no new user, no loop start, prepare and go-on", () => {
-    madeHereForOther(["Bob"], null);
+  it("joins a user the helper made for another member: no new user, no loop start, prepare and go-on, then records the member", () => {
+    madeHereForOther(["Bob"], null, ["u-first"]);
     expect(run("enable", "Alice").code).toBe(0);
     expect(changes().filter(makesOrEnds)).toEqual([]);
     const body = { member: USER_ID, osUser: OS_USER, uid: 2001 };
     expect(sent("prepare")).toEqual(body);
     expect(sent("go-on")).toEqual(body);
+    // Task 7db754d2: ran-add once go-on took the member.
+    expectOrder([
+      ["go-on", changes().findIndex((l) => /\/member-user\/go-on$/.test(l))],
+      ["ran-add", changes().indexOf(RAN_ADD)],
+    ]);
   });
 
-  it("undoes nothing of a joined user when the office refuses go-on", () => {
-    madeHereForOther(["Bob"], null);
+  it("undoes nothing of a joined user, and records no member, when the office refuses go-on", () => {
+    madeHereForOther(["Bob"], null, ["u-first"]);
     answer("go-on", 200, { ok: false, ready: false, reason: "no" });
     expect(run("enable", "Alice").code).toBe(1);
     expect(sent("go-on")).not.toBeNull();
     expect(changes().filter(makesOrEnds)).toEqual([]);
+    expect(changes()).not.toContain(RAN_ADD);
+  });
+
+  // Task 7db754d2: only for a member that ran on the user (the helper's
+  // ran-on), and refused before any change for another one.
+  it("refuses to reopen a user the helper made for a member that never ran on it, before any change", () => {
+    madeHereForOther([], null, ["u-first"]);
+    const result = run("enable", "Alice");
+    expect(result.code).toBe(1);
+    expect(result.stderr.length).toBeGreaterThan(0);
+    expect(changes()).toContain(`${HELPER_CALL} ran-on ${OS_USER} ${USER_ID}`);
+    expect(
+      changes().filter(
+        (l) =>
+          makesOrEnds(l) ||
+          l.startsWith(`${HELPER_CALL} unlock`) ||
+          l.startsWith(`${HELPER_CALL} ran-add`),
+      ),
+    ).toEqual([]);
+    expect(sent("prepare")).toBeNull();
+    expect(sent("go-on")).toBeNull();
   });
 
   it("reopens a user the helper made that no member runs as: unlock, then the loop, then go-on", () => {
@@ -1727,12 +1947,13 @@ describe("in the container", () => {
     ]);
   });
 
-  it("disable of one of several members on the user stops nothing and keeps the record open", () => {
+  it("disable of one of several members on the user stops nothing, keeps the record open and records the member", () => {
     madeHereForOther(["Bob"], { name: OS_USER, uid: 2001 });
     answer("disable", 200, { ok: true, userStays: true });
     expect(run("disable", "Alice").code).toBe(0);
     expect(sent("disable")).toEqual({ member: USER_ID });
     expect(changes().filter(makesOrEnds)).toEqual([]);
+    expect(changes()).toContain(RAN_ADD);
   });
 
   it("the container conf of the host still points to docker exec", () => {

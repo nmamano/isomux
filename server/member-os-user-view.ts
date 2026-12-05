@@ -5,8 +5,9 @@
 // nothing a member typed (their name) reaches a line an owner runs as root.
 
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { hostname as osHostname, userInfo } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
 import type {
@@ -121,8 +122,10 @@ export function memberUserCommands(
 // pattern, a uid in UID_MIN..UID_MAX (defaults 1000..60000), a login shell
 // (not nologin or false) and not the office's user. Task 12c796b2: a user
 // that members run as is listed with them (several members may run as one
-// OS user), and a user the root command made is listed too (a join, or a
-// reopen once its members left). Sorted by name, at most
+// OS user), and a user the root command made is listed too (a join). Task
+// 7db754d2: a made user that no member runs as is listed only for a member
+// that ran on it (its home keeps their files and code; the root command
+// refuses a reopen for another member). Sorted by name, at most
 // MEMBER_USER_CANDIDATES_MAX. The root command applies the same rule.
 export const MEMBER_USER_CANDIDATES_MAX = 500;
 
@@ -134,9 +137,18 @@ export interface MemberUserCandidatesInput {
   officeOsUser: string | null;
   // The OS users that members run as (member-os-users.json), with them.
   taken: { name: string; members: MemberOsUserMemberWire[] }[];
-  // The users with a .made mark of the root command. Listed like any user;
-  // kept in the input for the root command's rule.
-  made: string[];
+  // The member the list is for.
+  memberId: string;
+  // The users with a .made mark of the root command, with the members that
+  // ran on each (its .members file; null: not read).
+  made: MadeOsUser[];
+}
+
+// A user the root command made, and the ids in its .members file (every
+// member that ran on it); null when the file cannot be read.
+export interface MadeOsUser {
+  name: string;
+  members: string[] | null;
 }
 
 // UID_MIN and UID_MAX of login.defs, else the defaults (also for a value
@@ -161,6 +173,7 @@ export function memberUserCandidates(
   const left = new Set<string>();
   if (input.officeOsUser) left.add(input.officeOsUser);
   const membersOf = new Map(input.taken.map((t) => [t.name, t.members]));
+  const ranOn = new Map(input.made.map((m) => [m.name, m.members]));
   const found = new Map<string, number>();
   for (const line of input.passwd.split("\n")) {
     const fields = line.split(":");
@@ -173,6 +186,13 @@ export function memberUserCandidates(
     if (uid === 0 || uid < min || uid > max) continue;
     if (shell === "nologin" || shell === "false") continue;
     if (left.has(name) || found.has(name)) continue;
+    const ran = ranOn.get(name);
+    if (
+      ran !== undefined &&
+      !membersOf.get(name)?.length &&
+      !ran?.includes(input.memberId)
+    )
+      continue;
     found.set(name, uid);
   }
   return [...found]
@@ -230,17 +250,34 @@ function readGetent(db: "passwd" | "group"): Promise<string | null> {
 
 // The users with a .made mark of the root command: in ETC_DIR on the
 // installer's install, in the helper's etc folder in the container.
-function readMadeNames(): string[] {
+function readMadeUsers(): MadeOsUser[] {
   return [MEMBER_RUNNER_ETC, CONTAINER_MEMBER_ETC].flatMap((dir) => {
     try {
       return readdirSync(dir)
         .filter((file) => file.endsWith(".made"))
-        .map((file) => file.slice(0, -".made".length));
+        .map((file) => {
+          const name = file.slice(0, -".made".length);
+          return { name, members: readMembersFile(dir, name) };
+        });
     } catch {
       // No marks yet, or not this shape.
       return [];
     }
   });
+}
+
+// Task 7db754d2: the ids in <user>.members (every member that ran on the
+// user), or null: no such regular file, or it cannot be read.
+function readMembersFile(dir: string, name: string): string[] | null {
+  const path = join(dir, `${name}.members`);
+  try {
+    if (!lstatSync(path).isFile()) return null;
+    return readFileSync(path, "utf8")
+      .split("\n")
+      .filter((line) => line !== "");
+  } catch {
+    return null;
+  }
 }
 
 // The names that members run as (member-os-users.json).
@@ -254,23 +291,29 @@ function recordedOsUserNames(): string[] {
 // The candidates of this box, for a member whose OS user is off on the
 // installer's install. A passwd that cannot be read in time gives none: the
 // owner can still type an existing user's name.
-export async function readMemberUserCandidates(): Promise<
+export async function readMemberUserCandidates(
+  memberId: string,
+): Promise<
   { name: string; uid: number; members?: MemberOsUserMemberWire[] }[]
 > {
-  return (await readCandidates()) ?? [];
+  return (await readCandidates(memberId)) ?? [];
 }
 
 // Task 4088f164: the names of the candidates, or null when the list is not
 // the whole of them: passwd could not be read, or the list stops at
 // MEMBER_USER_CANDIDATES_MAX.
-export async function readMemberUserCandidateNames(): Promise<string[] | null> {
-  const list = await readCandidates();
+export async function readMemberUserCandidateNames(
+  memberId: string,
+): Promise<string[] | null> {
+  const list = await readCandidates(memberId);
   return list && list.length < MEMBER_USER_CANDIDATES_MAX
     ? list.map((c) => c.name)
     : null;
 }
 
-async function readCandidates(): Promise<
+async function readCandidates(
+  memberId: string,
+): Promise<
   { name: string; uid: number; members?: MemberOsUserMemberWire[] }[] | null
 > {
   const passwd = await readGetent("passwd");
@@ -281,7 +324,7 @@ async function readCandidates(): Promise<
   } catch {
     // The defaults.
   }
-  const made = readMadeNames();
+  const made = readMadeUsers();
   const names = new Set(
     memberOsUserIds().flatMap((id) => {
       const state = memberOsUserState(id);
@@ -299,6 +342,7 @@ async function readCandidates(): Promise<
     loginDefs,
     officeOsUser: serverOsUser(),
     taken,
+    memberId,
     made,
   });
 }
@@ -337,16 +381,19 @@ export function freeOsUserName(
 // The names a new member user cannot take, from what readTakenOsUserNames
 // read: every passwd and group name (useradd --user-group and groupadd fail
 // on a group of that name), the names that members run as, without the
-// users the root command made that no member runs as (it resumes its own
-// user for the same member and refuses it for another).
+// users the root command made that no member runs as and that the member
+// ran on (it reopens its own user for them and refuses it for another, task
+// 7db754d2).
 export function osUserNamesTaken(input: {
   // getent passwd's and getent group's output.
   passwd: string;
   group: string;
   // The OS users that members run as (member-os-users.json).
   recorded: string[];
+  // The member the default name is for.
+  memberId: string;
   // The users with a .made mark of the root command.
-  made: string[];
+  made: MadeOsUser[];
 }): string[] {
   const names = new Set<string>();
   for (const text of [input.passwd, input.group])
@@ -354,15 +401,18 @@ export function osUserNamesTaken(input: {
       const name = line.split(":")[0];
       if (line.includes(":") && name) names.add(name);
     }
-  for (const name of input.made) names.delete(name);
+  for (const { name, members } of input.made)
+    if (members?.includes(input.memberId)) names.delete(name);
   // A made user that a member runs as stays taken.
   for (const name of input.recorded) names.add(name);
   return [...names].sort();
 }
 
-// The names a new member user cannot take (osUserNamesTaken); null when
-// passwd or group cannot be read.
-export async function readTakenOsUserNames(): Promise<string[] | null> {
+// The names a new user of the member cannot take (osUserNamesTaken); null
+// when passwd or group cannot be read.
+export async function readTakenOsUserNames(
+  memberId: string,
+): Promise<string[] | null> {
   const [passwd, group] = await Promise.all([
     readGetent("passwd"),
     readGetent("group"),
@@ -372,7 +422,8 @@ export async function readTakenOsUserNames(): Promise<string[] | null> {
     passwd,
     group,
     recorded: recordedOsUserNames(),
-    made: readMadeNames(),
+    memberId,
+    made: readMadeUsers(),
   });
 }
 

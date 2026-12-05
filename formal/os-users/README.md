@@ -22,7 +22,7 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 - **Processes.** A uid, whose code it runs (a member, or the office), its cgroup (the runner unit, the user manager, a login session, cron/atd, the office unit), and a fork bit that tells a forked process from its parent.
 - **The attacker.** Every process that runs the code of an isolated or a removed member in `Attackers` (`mA`; `mB` in the G1 models). The other member is the victim: its agents run, and its code does not act. It reads and writes what the kernel lets its uid, reads the env of and signals a process of the same uid, plants a crontab, an `at` job, an SSH key or a user unit, forks out of its process group, replaces `runner.sock` in its own run dir, connects to another user's runner or authority socket, becomes root when its user can, and asks the office for the reach that `member-reach.ts` refuses.
 - **The office.** `hostFor` (`server/member-hosts.ts`): no record, the office user; a record and a connected runner, the runner; else not ready. The env tag, the path fence, kills through the runner, the runtime link rule, the trusted checks at go-on and connect, and member removal.
-- **Root's command.** Each step of the script as a TLA+ step, in the script's order (the conformance block), so the attacker and the daemons act between two steps. A refused step runs the script's undo. Each kind of enable (new, reopen, existing, resume) runs to go-on in a model that holds (`MCEnableNew`, `MCEnableReopen`, `MCEnableExisting`, `MCEnableResume`), and a witness in that model shows it.
+- **Root's command.** Each step of the script as a TLA+ step, in the script's order (the conformance block), so the attacker and the daemons act between two steps. A refused step runs the script's undo. enable() refuses a reopen for a member that never ran on the user before any step (`ReopenOnlyRan`): the code's `<user>.members` file is the model's `everUid`, which go-on sets. Each kind of enable (new, reopen, existing, resume) runs to go-on in a model that holds (`MCEnableNew`, `MCEnableReopen`, `MCEnableExisting`, `MCEnableResume`), and a witness in that model shows it.
 - **The box.** cron, atd, sshd and logind start processes for a user; the runner unit restarts; the box's admin may add a member user whose last disable ended to a privileged group (`RootMayGrant`); root's command may die between two steps (`RootMayStop`); an enable may join a user another member runs as (`MayJoin`).
 - **Rescue.** `lockdown --stop` (the office stops, `kill_leftovers`, linger off and user managers stopped for each member user, recorded) and `unlock` (linger again for each recorded user still of the office, then the office starts).
 
@@ -31,12 +31,12 @@ The history sets keep only what a property forbids: a read, write or signal of t
 | Step                                        | Model that goes red through it | Why only that step                                                                                                                 |
 | ------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `ReadObj` (a file)                          | `MCHomeOxNoCheck`              | The office file is the only foreign data `uA` reaches; the fence, the broker check and the env tag hold.                           |
-| `ReadProc` (a process's env)                | `MCReopenProc`                 | A step probe: `AttackSteps` holds only that read and the plant.                                                                    |
+| `ReadProc` (a process's env)                | `MCReopenProc`                 | A step probe: `AttackSteps` holds only that read and the plant, with the reopen refusal off.                                       |
 | `NamePath` (the office reads for the agent) | `MCNoFence`                    | Only the office user reaches `STATE_ROOT`.                                                                                         |
 | `SpawnAgent` to the member's own listener   | none                           | Only the member's user can write its run dir (K2), so the env its listener gets is its own. `W_FakeEnv` shows that the step fires. |
 | `ConnectBroker`                             | `MCBrokerNoPeer`               | A step probe: `AttackSteps` holds only the broker step (the G1 shape, where another uid reaches the socket).                       |
 | `WriteObj`                                  | `MCLinkWritable`               | The only step that writes `wrote`.                                                                                                 |
-| `SignalProc`                                | `MCReopenSignal`               | A step probe: `AttackSteps` holds only the signal and the plant.                                                                   |
+| `SignalProc`                                | `MCReopenSignal`               | A step probe: `AttackSteps` holds only the signal and the plant, with the reopen refusal off.                                      |
 | `FakeReportsPid`                            | `MCKillAsOffice`               | With one member per user, the kernel lets `SignalProc` reach only the attacker's own processes.                                    |
 
 `MaxRootRuns` bounds the root commands of a behaviour (2, or 3 for the witnesses) and `KillRounds` the rounds of the old kill loop in its mutants (2; the old code had 20, and a process that forks each round outlives any finite count).
@@ -92,9 +92,10 @@ Other assumptions:
 | `MCClose`                     | The code's disable: the account expires first, then `kill -1` as the user, then the crontab and `at` jobs (a process still alive could plant them again).      | Holds, also `RemovedRunsNothing`.                                                                                                                       |
 | `MCCloseAtomic`               | Mutant: the old disable (the processes end before the crontab, the `at` jobs and the expiry) with an atomic `pkill`.                                           | Breaks `DisableCloses` (H1 alone).                                                                                                                      |
 | `MCCloseFixedLoop`            | Mutant: the code's order with the old kill loop in place of `kill -1`.                                                                                         | Breaks `DisableCloses` (G3 alone).                                                                                                                      |
-| `MCReopenOther`               | `mA` is disabled and removed; `mB`'s enable reopens `uA`. `MayJoin` is off: a join while `mA` runs on `uA` is the documented shared case (design 2.5), not H2. | Breaks `NoForeignRead` (H2).                                                                                                                            |
-| `MCReopenProc`                | Step probe: `MCReopenOther` with only `ReadProc` and the plant. It goes red through the H2 path: if H2 is fixed, it needs a new red path.                      | Breaks `NoForeignRead`.                                                                                                                                 |
-| `MCReopenSignal`              | Step probe: `MCReopenOther` with only `SignalProc` and the plant. It goes red through the H2 path: if H2 is fixed, it needs a new red path.                    | Breaks `NoForeignSignal`.                                                                                                                               |
+| `MCReopenOther`               | `mA` is disabled and removed; `mB`'s enable targets `uA`. `MayJoin` is off: a join while `mA` runs on `uA` is the documented shared case (design 2.5), not H2. | Holds: enable refuses `mB`, which never ran on `uA` (`W_ReopenRefused`).                                                                                |
+| `MCReopenOtherNoCheck`        | Mutant: `MCReopenOther` without the refusal (`ReopenOnlyRan` off), so `mB`'s enable reopens `uA`.                                                              | Breaks `NoForeignRead` (H2).                                                                                                                            |
+| `MCReopenProc`                | Step probe: `MCReopenOtherNoCheck` with only `ReadProc` and the plant.                                                                                         | Breaks `NoForeignRead`.                                                                                                                                 |
+| `MCReopenSignal`              | Step probe: `MCReopenOtherNoCheck` with only `SignalProc` and the plant.                                                                                       | Breaks `NoForeignSignal`.                                                                                                                               |
 | `MCRootGrant`                 | `uA` becomes root-capable while unused; reopen for `mA`. The code runs the root check first.                                                                   | Holds.                                                                                                                                                  |
 | `MCRootGrantLate`             | Mutant: `MCRootGrant` with the old reopen and resume, which checked root after the account opened and the unit started.                                        | Breaks `NoRootCapableStart` (G2).                                                                                                                       |
 | `MCAdoptedRoot`               | Known limit: an adopted user that can become root.                                                                                                             | Breaks `NoForeignRead`.                                                                                                                                 |
@@ -106,32 +107,33 @@ Other assumptions:
 | `MCRescue`                    | Lockdown and unlock, with a root command that may die part way.                                                                                                | Holds.                                                                                                                                                  |
 | `MCRescueUnlockAll`           | Mutant: unlock lingers every member user.                                                                                                                      | Breaks `RescueNeverWidens`.                                                                                                                             |
 
-Results, 6 TLC workers on Nil's desktop, 2026-12-05 (task 41ecf13c). A green model's distinct states and time; a red model stops at its first violation, and the states column shows the trace length.
+Results, 4 TLC workers on Nil's desktop, 2026-12-05 (task 7db754d2). A green model's distinct states and time; a red model stops at its first violation, and the states column shows the trace length.
 
-| Model                  | Distinct states | Time    |
-| ---------------------- | --------------- | ------- |
-| `MCCode`               | 627,328         | 1.1 min |
-| `MCOfficeMember`       | 75,648          | 5 s     |
-| `MCShared`             | 231,552         | 17 s    |
-| `MCEnableNew`          | 1,178,880       | 2.1 min |
-| `MCEnableReopen`       | 713,152         | 1.1 min |
-| `MCEnableExisting`     | 808,192         | 1.2 min |
-| `MCEnableResume`       | 412,160         | 34 s    |
-| `MCHomeOx`             | 4               | 0 s     |
-| `MCOfficeGroup`        | 76              | 0 s     |
-| `MCClose`              | 627,328         | 1.1 min |
-| `MCRootGrant`          | 104,576         | 7 s     |
-| `MCAdoptedSharedGroup` | 1,023,616       | 1.8 min |
-| `MCSharedGroupBroker`  | 1,080           | 0 s     |
-| `MCRescue`             | 12,054,656      | 16 min  |
+| Model                  | Distinct states | Time     |
+| ---------------------- | --------------- | -------- |
+| `MCCode`               | 627,328         | 1.6 min  |
+| `MCOfficeMember`       | 75,648          | 8 s      |
+| `MCShared`             | 231,552         | 26 s     |
+| `MCEnableNew`          | 1,178,880       | 3.1 min  |
+| `MCEnableReopen`       | 713,152         | 1.7 min  |
+| `MCEnableExisting`     | 808,192         | 1.8 min  |
+| `MCEnableResume`       | 391,552         | 47 s     |
+| `MCHomeOx`             | 4               | 0 s      |
+| `MCOfficeGroup`        | 76              | 0 s      |
+| `MCClose`              | 627,328         | 1.5 min  |
+| `MCReopenOther`        | 75,776          | 8 s      |
+| `MCRootGrant`          | 104,576         | 11 s     |
+| `MCAdoptedSharedGroup` | 1,023,616       | 2.7 min  |
+| `MCSharedGroupBroker`  | 1,080           | 0 s      |
+| `MCRescue`             | 12,054,656      | 24.2 min |
 
-Trace lengths of the red models: `MCFallback` 3, `MCRunnerNoPeer` 2, `MCEnvMisroute` 2, `MCKillAsOffice` 3, `MCNoFence` 2, `MCLinkWritable` 2, `MCHomeOxNoCheck` 2, `MCOfficeGroupNoCheck` 2, `MCNoReach` 2, `MCNoFolderRule` 2, `MCRemoveWithRecord` 2, `MCCloseAtomic` 14, `MCCloseFixedLoop` 19, `MCReopenOther` 25, `MCReopenProc` 26, `MCReopenSignal` 26, `MCRootGrantLate` 17, `MCAdoptedRoot` 5, `MCAdoptedSharedGroupNoCheck` 2, `MCBrokerNoPeer` 2, `MCLockdown` 7, `MCRescueUnlockAll` 14. Every witness is reachable.
+Trace lengths of the red models: `MCFallback` 3, `MCRunnerNoPeer` 2, `MCEnvMisroute` 2, `MCKillAsOffice` 3, `MCNoFence` 2, `MCLinkWritable` 2, `MCHomeOxNoCheck` 2, `MCOfficeGroupNoCheck` 2, `MCNoReach` 2, `MCNoFolderRule` 2, `MCRemoveWithRecord` 2, `MCCloseAtomic` 14, `MCCloseFixedLoop` 19, `MCReopenOtherNoCheck` 25, `MCReopenProc` 26, `MCReopenSignal` 26, `MCRootGrantLate` 17, `MCAdoptedRoot` 5, `MCAdoptedSharedGroupNoCheck` 2, `MCBrokerNoPeer` 2, `MCLockdown` 7, `MCRescueUnlockAll` 14. Every witness is reachable.
 
 **Why one attacker is enough.** In most models `mA` and `mB` are alike (each on a user of its own, the same groups, the same guards), so `mA` as the attacker stands for both. The models that are not alike:
 
 - `MCEnableNew` and `MCEnableResume`: `mB` starts as the office user, and the model checks `mA`'s code while `mB`'s enable runs.
 - `MCEnableExisting`: only `uA` is a person's user.
-- `MCOfficeMember`, `MCReopenOther`, `MCReopenProc`, `MCReopenSignal`, `MCRootGrant`, `MCRootGrantLate`: `mB` starts as the office user, which is no attacker. In the reopen models `mB` becomes isolated on `uA`; the model shows `mA`'s left code reaching `mB`, and one red trace is enough for the finding. The other direction (`mB` reads what `mA` left in the home) is the same H2 finding.
+- `MCOfficeMember`, `MCReopenOther`, `MCReopenOtherNoCheck`, `MCReopenProc`, `MCReopenSignal`, `MCRootGrant`, `MCRootGrantLate`: `mB` starts as the office user, which is no attacker. In the reopen mutants `mB` becomes isolated on `uA`; the model shows `mA`'s left code reaching `mB`, and one red trace is enough for the finding. The other direction (`mB` reads what `mA` left in the home) is the same H2 finding.
 - `MCOfficeGroup` and its mutant: only `uA` is in the office user's group, so `mA` is the member that could read office files.
 - `MCAdoptedRoot`: only `uA` can become root.
 - `MCAdoptedSharedGroup`, its mutant, `MCSharedGroupBroker` and `MCBrokerNoPeer`: the attacker is `mB`, the member whose user is in `uA`'s primary group. `uA` cannot search `uB`'s share (group `gB`, no other bits), so `mA` reaches nothing of `mB`. In `MCAdoptedSharedGroup` go-on refuses `uA`, so `mA` stays on the office user and is no attacker.
@@ -139,7 +141,7 @@ Trace lengths of the red models: `MCFallback` 3, `MCRunnerNoPeer` 2, `MCEnvMisro
 
 **H3, expected before the first run** (Isomux Reviewer 1 asked for it in writing): `MCLockdown` breaks `LockdownStopsMemberCode`. `lockdown --stop` stops the office, its leftovers and each member user's `user@`, not the `isomux-member-runner@` units. The office's stop ends each runner connection's process group, so an agent process that left its group (a fork with `setsid`) keeps running in the runner unit, and a cron job outside the user slice keeps running too. The design calls the stop of a member's apps best effort; the probe is not a task property.
 
-Witnesses (each must be reachable). In its own model: `W_EnableNew`, `W_EnableReopen`, `W_EnableExisting`, `W_EnableResume` (that kind of enable passes go-on, in `MCEnable<kind>`), `W_PrivateGroupRefused` (in `MCAdoptedSharedGroup`), `W_KillLoopScans` (in `MCCloseFixedLoop`: the code has no kill loop). In `MCWitness`: `W_AgentRuns`, `W_Fork`, `W_FakeEnv` (the member's own listener at `runner.sock` gets its env), `W_BrokerOwn` (an agent uses its own user's broker), `W_RunnerRefused`, `W_NotReady`, `W_CronFired`, `W_SshLogin`, `W_UserUnitFired`, `W_DisableDone`, `W_ReEnabled`, `W_Removed`, `W_RootCheckRefused`, `W_LockedStopped`, `W_Unlocked`.
+Witnesses (each must be reachable). In its own model: `W_EnableNew`, `W_EnableReopen`, `W_EnableExisting`, `W_EnableResume` (that kind of enable passes go-on, in `MCEnable<kind>`), `W_PrivateGroupRefused` (in `MCAdoptedSharedGroup`), `W_ReopenRefused` (in `MCReopenOther`), `W_KillLoopScans` (in `MCCloseFixedLoop`: the code has no kill loop). In `MCWitness`: `W_AgentRuns`, `W_Fork`, `W_FakeEnv` (the member's own listener at `runner.sock` gets its env), `W_BrokerOwn` (an agent uses its own user's broker), `W_RunnerRefused`, `W_NotReady`, `W_CronFired`, `W_SshLogin`, `W_UserUnitFired`, `W_DisableDone`, `W_ReEnabled`, `W_Removed`, `W_RootCheckRefused`, `W_LockedStopped`, `W_Unlocked`.
 
 ## What it proves
 
@@ -160,7 +162,7 @@ Witnesses (each must be reachable). In its own model: `W_EnableNew`, `W_EnableRe
 - **F1 (H1, G3), fixed: a disable left a process of the member's user running** (task 41ecf13c). `disable_systemd` ended the user's processes before it removed the crontab and `at` jobs and expired the account. A cron or `at` job, or an SSH login with a key the agents planted, that started after the kill loop's last `pgrep` survived the disable outside every cgroup the command ends (K8), also after the member's removal (`MCCloseAtomic`). The kill loop itself was not atomic (K12): a process that forks every round outlives it (`MCCloseFixedLoop`). The code now does what holds (`MCClose`): expire the account first, then stop the unit, the slice and linger, then `kill -KILL -1` as the user (never as root or the office's uid), and only then remove the crontab and `at` jobs; a first try that removed them before the kill went red, since a live process planted them again. A reopen's undo ends the user the same way.
 - **F2 (G1), fixed: an adopted user with a shared primary group shared its share** (tasks 4cb4d4fd, 41ecf13c). The share takes the user's primary group; on a box where people share one (`users`), the other users in it read the member's uploads and shown files (`MCAdoptedSharedGroupNoCheck`). The authority socket in the same share holds through the broker's peer check (`MCSharedGroupBroker`, `MCBrokerNoPeer`). The code now refuses a primary group another user is in, in `check_existing_user` and in the trusted checks at go-on and each connect, so the member stays on the office user (`MCAdoptedSharedGroup`). The code also refuses a primary group that does not have the user's name, which covers a user database that does not list every user; the model, which knows every user, does not need that rule.
 - **F3 (G2), fixed: reopen and resume checked root after they started the user** (tasks fb089b39, 41ecf13c). A user that became root-capable while unused ran the member's left code (an SSH login, a user unit) before `can_become_root` refused, and the refusal's undo did not end it (`MCRootGrantLate`). The code now runs the root check first (`MCRootGrant`).
-- **F4 (H2): reopen for another member hands over the old member's home** (task 7db754d2, a question for Nil). Code that a removed member's agents left in the home starts under the new member and reads their agents' env and files (`MCReopenOther`, `MCReopenProc`, `MCReopenSignal`); the new member reads the old member's files.
+- **F4 (H2), fixed: reopen for another member handed over the old member's home** (task 7db754d2). Code that a removed member's agents left in the home started under the new member and read their agents' env and files (`MCReopenOtherNoCheck`, `MCReopenProc`, `MCReopenSignal`); the new member read the old member's files. Nil chose: reopen only for a member that ran on the user (`<user>.members`); another member gets a new user. The code refuses before any change (`MCReopenOther`). The model leaves out an office move's member, whom the code refuses the same way.
 - **H3: `lockdown --stop` leaves member code running** (`MCLockdown`, as the README said before the first run). The runner units stay up, so a process that left its connection's process group keeps running, as does a cron job outside the slice. The design calls the stop of member apps best effort; not filed.
 
 ## Guards that the properties do not need

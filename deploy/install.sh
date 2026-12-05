@@ -1478,7 +1478,14 @@ enable() {
   # still runs as it (a join): finish it, with no undo. A made user that no
   # member runs as any more (its last member's disable locked it): reopen it.
   if getent passwd "$os_user" >/dev/null && made_by_command "$os_user"; then
+    # Task 7db754d2: the home holds the files and code of the members that
+    # ran on the user. A member who came with an office move gets her home
+    # placed in it, and a reopen gives it to the member: only for one of them.
+    [[ $moved_in != true ]] || ran_on "$os_user" "$user_id" ||
+      die "the OS user $current exists here; $member came with an office move and needs a new user of that name."
     if [[ -z $current ]] && ((others == 0)); then
+      ran_on "$os_user" "$user_id" ||
+        die "the OS user $os_user was made for another member; choose a new user with --user."
       reopen "$user_id" "$os_user"
       echo "$member runs as $os_user."
       return
@@ -1550,6 +1557,10 @@ resume() {
   fi
   MEMBER_UID=$uid
   go_on "$user_id" "$os_user"
+  # Task 7db754d2: once the member runs as the user, a later reopen is
+  # theirs too.
+  [[ -n $ADOPTED ]] || ran_add "$os_user" "$user_id" ||
+    echo "isomux-member-user: cannot add $user_id to $ETC_DIR/$os_user.members; once no member runs as $os_user, enable refuses to open it for this member." >&2
 }
 
 # A user that this command made, that no member runs as any more: its last
@@ -1684,6 +1695,9 @@ enable_systemd() {
   printf '%s\n' "$user_id" >"$ETC_DIR/$os_user.made" &&
     chmod 600 "$ETC_DIR/$os_user.made" || fail "cannot write $ETC_DIR/$os_user.made"
   UNDO+=("rm -f $(printf '%q' "$ETC_DIR/$os_user.made")")
+  printf '%s\n' "$user_id" >"$ETC_DIR/$os_user.members" &&
+    chmod 644 "$ETC_DIR/$os_user.members" || fail "cannot write $ETC_DIR/$os_user.members"
+  UNDO+=("rm -f $(printf '%q' "$ETC_DIR/$os_user.members")")
 
   make_share "$os_user" "$gid"
 
@@ -1731,6 +1745,12 @@ disable() {
       die "$os_user is an existing user that enable --existing-user took, so this command does not delete it; run disable without --delete-user."
     made_by_command "$os_user" ||
       die "this command did not make $os_user, so it does not delete it; run disable without --delete-user."
+  fi
+  # Task 7db754d2: the member ran on the user, whatever the office answers.
+  # Also writes the file of a user made before it.
+  if [[ -n $made || -n $IN_CONTAINER ]]; then
+    ran_add "$os_user" "$user_id" ||
+      echo "isomux-member-user: cannot add $user_id to $ETC_DIR/$os_user.members; once no member runs as $os_user, enable refuses to open it for this member." >&2
   fi
   # The office moves the member's files back and stops using their host
   # first. With --keep-files it only stops using the host. With
@@ -1787,6 +1807,44 @@ made_by_command() {
   else
     [[ -f $ETC_DIR/$os_user.made && ! -L $ETC_DIR/$os_user.made ]]
   fi
+}
+
+# Task 7db754d2: the members that ran on a user this command made, one id
+# per line in <user>.members, 0644: the office reads it for the owner's page
+# (a member id is no secret). The user's files and the code its members'
+# agents left stay in its home, so only these members open it again. A user
+# made before the file has only the id in its .made mark. In the container
+# the helper keeps the file in its etc folder.
+ran_on() {
+  local os_user=$1 user_id=$2 file=$ETC_DIR/$1.members
+  if [[ -n $IN_CONTAINER ]]; then
+    helper ran-on "$os_user" "$user_id"
+    return
+  fi
+  if [[ -f $file && ! -L $file ]]; then
+    grep -qxF -- "$user_id" "$file"
+  else
+    made_by_command "$os_user" &&
+      [[ $(head -n 1 "$ETC_DIR/$os_user.made") == "$user_id" ]]
+  fi
+}
+
+# Add the member to <user>.members; a new file starts with the id of the
+# .made mark. Fails on a file that is not a regular file.
+ran_add() {
+  local os_user=$1 user_id=$2 file=$ETC_DIR/$1.members first
+  if [[ -n $IN_CONTAINER ]]; then
+    helper ran-add "$os_user" "$user_id"
+    return
+  fi
+  made_by_command "$os_user" || return 1
+  if [[ ! -f $file || -L $file ]]; then
+    [[ ! -e $file && ! -L $file ]] || return 1
+    first=$(head -n 1 "$ETC_DIR/$os_user.made") || return 1
+    printf '%s\n' "$first" >"$file" || return 1
+  fi
+  grep -qxF -- "$user_id" "$file" || printf '%s\n' "$user_id" >>"$file" || return 1
+  chmod 644 "$file"
 }
 
 # In the container the record stays, locked, unless the user is deleted, so
@@ -1859,7 +1917,7 @@ disable_systemd() {
   rm -f "$ETC_DIR/$os_user.env"
   if [[ -n $delete_user ]]; then
     userdel --remove "$os_user"
-    rm -f "$ETC_DIR/$os_user.made"
+    rm -f "$ETC_DIR/$os_user.made" "$ETC_DIR/$os_user.members"
     echo "$member runs as the office's user again; $os_user is deleted."
   else
     [[ -n $expired ]] || die "cannot lock the account of $os_user; run usermod --lock --expiredate 1 $os_user as root."

@@ -251,7 +251,7 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
     const refused = osUserRunRefusal(step, false);
     if (refused) return refused;
     if (step.osUser === undefined) return null;
-    const names = await runs.osUserNames();
+    const names = await runs.osUserNames(step.userId);
     if (step.existing) {
       if (names.existing && !names.existing.includes(step.osUser))
         return {

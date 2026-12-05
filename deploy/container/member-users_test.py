@@ -532,6 +532,11 @@ class Add(Base):
         self.assertIn((share, OFFICE, 1601), self.chowns)
         self.assertEqual(stat.S_IMODE(os.lstat(mark).st_mode), 0o600)
         self.assertEqual(Path(mark).read_text().strip(), "u-alice")
+        # Task 7db754d2: the members that ran on the user, the office may
+        # read it (the owner's page lists the user only for them).
+        members = os.path.join(self.root, "etc", f"{ALICE}.members")
+        self.assertEqual(stat.S_IMODE(os.lstat(members).st_mode), 0o644)
+        self.assertEqual(Path(members).read_text(), "u-alice\n")
         self.assertEqual(self.users(), {"isomux-bob": {"uid": 1500, "gid": 1500}, ALICE: {"uid": 1600, "gid": 1601}})
         self.assertEqual(stat.S_IMODE(os.lstat(os.path.join(self.root, "users.json")).st_mode), 0o644)
         self.assertEqual(sorted(os.listdir(self.root)), ["etc", "home", "share", "users.json"])
@@ -573,7 +578,11 @@ class Add(Base):
             os.mkdir(os.path.join(self.tmp, "target"), 0o755)
             os.symlink(os.path.join(self.tmp, "target"), os.path.join(self.root, "share", ALICE))
 
-        for label, change in {"a home": stale_home, "a mark": stale_mark, "a share link": share_link}.items():
+        def stale_members():
+            Path(self.root, "etc", f"{ALICE}.members").write_text("u-other\n")
+
+        cases = {"a home": stale_home, "a mark": stale_mark, "a share link": share_link, "a members file": stale_members}
+        for label, change in cases.items():
             with self.subTest(label):
                 shutil.rmtree(self.root, ignore_errors=True)
                 shutil.rmtree(os.path.join(self.tmp, "target"), ignore_errors=True)
@@ -629,8 +638,9 @@ class LockAndDelete(Base):
         os.mkdir(outside, 0o755)
         Path(outside, "keep").write_text("x")
         os.symlink(outside, os.path.join(self.root, "home", ALICE, "link"))
+        Path(self.root, "etc", f"{ALICE}.members").write_text("u-alice\nu-bob\n")
         self.assertEqual(self.main("delete", ALICE, "u-alice"), 0, self.err)
-        for path in (("home", ALICE), ("share", ALICE), ("etc", f"{ALICE}.made")):
+        for path in (("home", ALICE), ("share", ALICE), ("etc", f"{ALICE}.made"), ("etc", f"{ALICE}.members")):
             self.assertFalse(os.path.lexists(os.path.join(self.root, *path)), path)
         self.assertEqual(self.users(), {"isomux-bob": {"uid": 1500, "gid": 1500}})
         self.assertTrue(Path(outside, "keep").exists())
@@ -659,6 +669,12 @@ class LockAndDelete(Base):
                 self.assertEqual(self.main("delete", ALICE, "u-alice"), 1)
                 self.assertEqual(snapshot(self.tmp), before, label)
                 self.assertEqual(self.main("check-made", ALICE, "u-alice"), 1)
+
+    def test_delete_of_a_user_made_before_the_members_file_removes_it_all(self):
+        self.made()
+        self.assertEqual(self.main("delete", ALICE, "u-alice"), 0, self.err)
+        self.assertFalse(os.path.lexists(os.path.join(self.root, "home", ALICE)))
+        self.assertEqual(self.users(), {"isomux-bob": {"uid": 1500, "gid": 1500}})
 
     def test_check_made_answers_the_mark_of_this_member(self):
         self.made()
@@ -723,6 +739,89 @@ class SharedUser(Base):
         before = snapshot(self.tmp)
         self.assertEqual(self.main("unlock", ALICE), 1)
         self.assertEqual(snapshot(self.tmp), before)
+
+
+class RanOn(Base):
+    """Task 7db754d2: <user>.members lists every member that ran on a made
+    user. ran-on answers whether a member did (the file, else the id in the
+    made mark, for a user made before the file); ran-add adds a member. A
+    made user that no member runs as is reopened only for them."""
+
+    def made(self, members=None, mark="u-first"):
+        self.layout({ALICE: {"uid": 1600, "gid": 1600, "locked": True}})
+        self.home()
+        path = Path(self.root, "etc", f"{ALICE}.made")
+        path.write_text(mark + "\n")
+        os.chmod(path, 0o600)
+        if members is not None:
+            path = Path(self.root, "etc", f"{ALICE}.members")
+            path.write_text("".join(m + "\n" for m in members))
+            os.chmod(path, 0o644)
+
+    def members(self):
+        return Path(self.root, "etc", f"{ALICE}.members").read_text()
+
+    def test_ran_on_answers_from_the_members_file_by_whole_line(self):
+        self.made(["u-first", "u-joined", "u-alice2"])
+        for member, code in {"u-first": 0, "u-joined": 0, "u-alice": 1, "u-other": 1}.items():
+            with self.subTest(member):
+                self.assertEqual(self.main("ran-on", ALICE, member), code, self.err)
+
+    def test_ran_on_takes_the_made_mark_for_a_user_made_before_the_members_file(self):
+        self.made()
+        self.assertEqual(self.main("ran-on", ALICE, "u-first"), 0, self.err)
+        self.assertEqual(self.main("ran-on", ALICE, "u-alice"), 1)
+
+    def test_ran_on_does_not_read_a_members_file_that_is_a_link(self):
+        self.made()
+        target = os.path.join(self.tmp, "members")
+        Path(target).write_text("u-alice\n")
+        os.symlink(target, os.path.join(self.root, "etc", f"{ALICE}.members"))
+        self.assertEqual(self.main("ran-on", ALICE, "u-alice"), 1)
+
+    def test_ran_on_refuses_a_user_with_no_mark(self):
+        self.made(["u-alice"])
+        os.unlink(os.path.join(self.root, "etc", f"{ALICE}.made"))
+        self.assertEqual(self.main("ran-on", ALICE, "u-alice"), 1)
+
+    def test_ran_add_adds_a_member_once(self):
+        self.made(["u-first"])
+        self.assertEqual(self.main("ran-add", ALICE, "u-bob"), 0, self.err)
+        self.assertEqual(self.main("ran-add", ALICE, "u-bob"), 0, self.err)
+        self.assertEqual(self.main("ran-add", ALICE, "u-first"), 0, self.err)
+        self.assertEqual(self.members(), "u-first\nu-bob\n")
+        self.assertEqual(self.main("ran-on", ALICE, "u-bob"), 0)
+
+    # The first member is in the made mark only: a file made with the new
+    # member alone would refuse the first one at reopen.
+    def test_ran_add_on_a_user_made_before_the_members_file_starts_it_with_the_mark(self):
+        self.made()
+        self.assertEqual(self.main("ran-add", ALICE, "u-bob"), 0, self.err)
+        self.assertEqual(self.members(), "u-first\nu-bob\n")
+        path = os.path.join(self.root, "etc", f"{ALICE}.members")
+        self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o644)
+        self.assertEqual(self.main("ran-on", ALICE, "u-first"), 0)
+
+    def test_ran_add_refuses_a_user_with_no_mark_or_a_members_file_that_is_a_link(self):
+        def no_mark():
+            os.unlink(os.path.join(self.root, "etc", f"{ALICE}.made"))
+
+        def members_link():
+            target = os.path.join(self.tmp, "members")
+            Path(target).write_text("u-first\n")
+            os.unlink(os.path.join(self.root, "etc", f"{ALICE}.members"))
+            os.symlink(target, os.path.join(self.root, "etc", f"{ALICE}.members"))
+
+        for label, change in {"no mark": no_mark, "a link": members_link}.items():
+            with self.subTest(label):
+                shutil.rmtree(self.root, ignore_errors=True)
+                if os.path.lexists(os.path.join(self.tmp, "members")):
+                    os.unlink(os.path.join(self.tmp, "members"))
+                self.made(["u-first"])
+                change()
+                before = snapshot(self.tmp)
+                self.assertEqual(self.main("ran-add", ALICE, "u-bob"), 1)
+                self.assertEqual(snapshot(self.tmp), before, label)
 
 
 class StartAndStop(Base):

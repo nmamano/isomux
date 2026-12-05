@@ -16,6 +16,8 @@ through a path that the office user could replace with a link.
   member-users.py stop <osuser>
   member-users.py lock <osuser>
   member-users.py check-made <osuser> <member id>
+  member-users.py ran-on <osuser> <member id>
+  member-users.py ran-add <osuser> <member id>
   member-users.py delete <osuser> <member id>
 
 The tests change the constants below through importlib; nothing here reads
@@ -454,6 +456,11 @@ def add(name, uid, gid, member_id):
             with os.fdopen(fd, "w") as file:
                 os.fchmod(fd, 0o600)
                 file.write(member_id + "\n")
+            fd = os.open(f"{name}.members", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=layout.fds["etc"])
+            made.append(("etc", f"{name}.members"))
+            with os.fdopen(fd, "w") as file:
+                os.fchmod(fd, 0o644)
+                file.write(member_id + "\n")
             users[name] = entry
             layout.write_users(users)
         except BaseException:
@@ -567,6 +574,83 @@ def check_made(name, member_id):
         layout.close()
 
 
+def members_of(layout, name):
+    """Task 7db754d2: the ids in the .members file of `name` (every member
+    that ran on the user), or None: no file, not a regular file, a link, or
+    not root's."""
+    try:
+        fd = os.open(f"{name}.members", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=layout.fds["etc"])
+    except OSError:
+        return None
+    with os.fdopen(fd) as file:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != EXPECT_UID:
+            return None
+        return [line for line in file.read().split("\n") if line]
+
+
+def write_members(layout, name, members):
+    """The .members file of `name`, 0644: the office reads it for the
+    owner's page."""
+    fd = os.open(f"{name}.members", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=layout.fds["etc"])
+    with os.fdopen(fd, "w") as file:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused(f"{name}.members is not a file")
+        os.fchmod(fd, 0o644)
+        file.write("".join(f"{member}\n" for member in members))
+
+
+def check_args(name, member_id):
+    if not NAME.fullmatch(name):
+        raise Refused(f"{name} is not a user name")
+    if not member_id or "\n" in member_id:
+        raise Refused("no member id")
+
+
+def ran_on(name, member_id):
+    """Task 7db754d2: exit 0 when `member_id` ran on `name`: its .members
+    file, or for a user made before the file, the id in its made mark. A
+    reopen is only for them: the home keeps their files and code."""
+    check_args(name, member_id)
+    layout = Layout(create=False)
+    try:
+        first = mark_id(layout, name)
+        if not first:
+            return 1
+        members = members_of(layout, name)
+        if members is None:
+            members = [first]
+        return 0 if member_id in members else 1
+    finally:
+        layout.close()
+
+
+def ran_add(name, member_id):
+    """Task 7db754d2: add `member_id` to the .members file of `name`; a new
+    file starts with the id in the made mark. Only for a user this command
+    made."""
+    check_args(name, member_id)
+    layout = Layout(create=False)
+    try:
+        layout.lock()
+        first = mark_id(layout, name)
+        if not first:
+            raise Refused(f"this command did not make {name}")
+        members = members_of(layout, name)
+        if members is None:
+            if stat_at(layout.fds["etc"], f"{name}.members") is not None:
+                raise Refused(f"{name}.members is not a file of root")
+            members = [first]
+        elif member_id in members:
+            return 0
+        if member_id not in members:
+            members.append(member_id)
+        write_members(layout, name, members)
+        return 0
+    finally:
+        layout.close()
+
+
 def delete(name, member_id):
     """disable --delete-user, and the undo of a failed enable: the home, the
     share, the mark, then the entry. Only for a user this command made."""
@@ -579,6 +663,10 @@ def delete(name, member_id):
         remove_tree(layout.fds["home"], name)
         remove_tree(layout.fds["share"], name)
         os.unlink(f"{name}.made", dir_fd=layout.fds["etc"])
+        try:
+            os.unlink(f"{name}.members", dir_fd=layout.fds["etc"])
+        except FileNotFoundError:
+            pass
         if name in users:
             del users[name]
             layout.write_users(users)
@@ -596,6 +684,8 @@ VERBS = {
     "lock": (lock, 1),
     "check-made": (check_made, 2),
     "made-id": (made_id, 1),
+    "ran-on": (ran_on, 2),
+    "ran-add": (ran_add, 2),
     "unlock": (unlock, 1),
     "delete": (delete, 2),
 }

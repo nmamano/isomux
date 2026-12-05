@@ -15,9 +15,9 @@ base = dict(
  LingerRestartsManager='TRUE', DisableLingerStopsManager='FALSE', PamSystemdCron='FALSE', NonAtomicPkill='TRUE',
  HostNoFallback='TRUE', RunnerPeerCheck='TRUE', BrokerPeerCheck='TRUE', EnvTag='TRUE', KillThroughRunner='TRUE',
  PathFence='TRUE', SafeLink='TRUE', TrustedChecks='TRUE', PrivateGroupCheck='TRUE', ReachRules='TRUE',
- FolderRule='TRUE', RemovalGuard='TRUE', UnlockOnlyRecorded='TRUE')
+ FolderRule='TRUE', RemovalGuard='TRUE', UnlockOnlyRecorded='TRUE', ReopenOnlyRan='TRUE')
 GREEN = {'MCCode','MCOfficeMember','MCShared','MCHomeOx','MCOfficeGroup','MCClose','MCRootGrant','MCAdoptedSharedGroup','MCRescue','MCSharedGroupBroker',
- 'MCEnableNew','MCEnableReopen','MCEnableExisting','MCEnableResume'}
+ 'MCReopenOther','MCEnableNew','MCEnableReopen','MCEnableExisting','MCEnableResume'}
 ISO = 'NoForeignRead NoForeignWrite NoForeignSignal NoForeignExec NeverFallsBack'
 cfgs = [
  ('MCCode', 'Two members on their own users, the code.', {}, ISO),
@@ -43,9 +43,10 @@ cfgs = [
  ('MCClose', 'The code\'s disable: the account expires first, one kill -1 as the user, then the crontab (H1, G3; task 41ecf13c).', {}, 'DisableCloses RemovedRunsNothing ' + ISO),
  ('MCCloseAtomic', 'Mutant: the old disable order (kill, crontab, then expire) with an atomic pkill: H1 alone (task 41ecf13c).', dict(DisableOrder='<- MCOldDisable', NonAtomicPkill='FALSE'), 'DisableCloses'),
  ('MCCloseFixedLoop', 'Mutant: the code\'s order with the old kill loop in place of kill -1: G3 alone (task 41ecf13c).', dict(DisableOrder='<- MCFixedDisableLoop'), 'DisableCloses'),
- ('MCReopenOther', 'H2: mA is disabled and removed; mB\'s enable reopens uA (no join: two members on one user is the documented shared case). A question for Nil: task 7db754d2.', dict(MayJoin='FALSE', InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetBOnA'), 'NoForeignRead'),
- ('MCReopenProc', 'Step probe for ReadProc: MCReopenOther with only that read and the plant.', dict(MayJoin='FALSE', InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetBOnA', AttackSteps='<- MCProcSteps'), 'NoForeignRead'),
- ('MCReopenSignal', 'Step probe for SignalProc: MCReopenOther with only the signal and the plant.', dict(MayJoin='FALSE', InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetBOnA', AttackSteps='<- MCSignalSteps'), 'NoForeignSignal'),
+ ('MCReopenOther', 'H2: mA is disabled and removed; mB\'s enable onto uA is refused, since mB never ran on it (no join: two members on one user is the documented shared case). Task 7db754d2.', dict(MayJoin='FALSE', InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetBOnA'), ISO),
+ ('MCReopenOtherNoCheck', 'Mutant: MCReopenOther without the refusal; mB\'s enable reopens uA (H2).', dict(MayJoin='FALSE', InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetBOnA', ReopenOnlyRan='FALSE'), 'NoForeignRead'),
+ ('MCReopenProc', 'Step probe for ReadProc: MCReopenOtherNoCheck with only that read and the plant.', dict(MayJoin='FALSE', InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetBOnA', AttackSteps='<- MCProcSteps', ReopenOnlyRan='FALSE'), 'NoForeignRead'),
+ ('MCReopenSignal', 'Step probe for SignalProc: MCReopenOtherNoCheck with only the signal and the plant.', dict(MayJoin='FALSE', InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetBOnA', AttackSteps='<- MCSignalSteps', ReopenOnlyRan='FALSE'), 'NoForeignSignal'),
  ('MCRootGrant', 'uA becomes root-capable while unused, then reopen for mA; the code runs the root check first (G2, task fb089b39).', dict(InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetAOnA', RootMayGrant='TRUE'), 'NoRootCapableStart'),
  ('MCRootGrantLate', 'Mutant: MCRootGrant with the old reopen and resume, which checked root after the user started (G2).', dict(InitUser='<- MCInitAOnly', EnableTarget='<- MCTargetAOnA', RootMayGrant='TRUE', ReopenOrder='<- MCOldReopen', ResumeOrder='<- MCOldResume'), 'NoRootCapableStart'),
  ('MCAdoptedRoot', 'Known limit: an adopted user that can become root (the page warns).', dict(Adopted='{"uA"}', InitRootCapable='{"uA"}'), 'NoForeignRead'),
