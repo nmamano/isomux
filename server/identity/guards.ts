@@ -402,8 +402,10 @@ export function hasOfficeOwnerReach(
   );
 }
 
-// A room-limited API token's "your own X" arm: the resource's live room must be
-// one it reaches. Every other identity passes, as before.
+// A room-limited token's "your own X" arm (an API token, or an agent token
+// whose limits carry rooms): the resource's live room must be one it reaches.
+// Every other identity passes. Every own arm asks it, an ordinary agent's
+// cron:own arm too.
 function ownArmInTokenRooms(
   identity: Identity,
   deps: Pick<GuardDeps, "hasRoomAccess" | "resourceRoomId">,
@@ -862,7 +864,8 @@ export function webhookMakerAgent(idParamName = "id"): Guard {
 // owner-match.
 //
 // An ordinary agent holds cron:own instead, and its arm matches the maker
-// agent, never the user (see cronOwnOnly).
+// agent and that agent's manager, never the user alone (see cronOwnOnly). For
+// a room-limited token it also needs the job's room, as every own arm does.
 //
 // The officeOwner branch is unchanged and still requires scope==="user" + owner,
 // so a privileged agent can NEVER get office-wide cron powers - only its own
@@ -872,7 +875,8 @@ export function cronjobOwnerOrOfficeOwner(idParamName = "id"): Guard {
     const { identity, params, deps } = ctx;
     // An ordinary agent (cron:own, no cron:manage) reaches only the jobs its
     // agent made, and only while they are still its manager's: no office-owner
-    // arm and no member-maker arm (task c4233bfd).
+    // arm and no member-maker arm (task c4233bfd). A room-limited one also
+    // needs the job's room.
     if (cronOwnOnly(identity)) {
       const cronjobId = params[idParamName];
       if (!cronjobId) return FORBIDDEN;
@@ -881,7 +885,8 @@ export function cronjobOwnerOrOfficeOwner(idParamName = "id"): Guard {
       return agentId !== null &&
         deps.cronjobCreatorAgentId(cronjobId) === agentId &&
         creatorUserId !== null &&
-        creatorUserId === identity.userId
+        creatorUserId === identity.userId &&
+        ownArmInTokenRooms(identity, deps, "cronjob", cronjobId)
         ? ALLOW
         : FORBIDDEN;
     }

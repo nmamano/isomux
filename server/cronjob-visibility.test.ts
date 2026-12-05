@@ -197,6 +197,38 @@ describe("cronjob visibility: identities", () => {
     expect(cronjobVisibleTo(facts(), v)).toBe(true);
   });
 
+  // Task 0305b6b6: as the guard (cronjobOwnerOrOfficeOwner), so the list
+  // never offers a room-limited agent a job every change to it refuses.
+  it("a room-limited ordinary agent sees and manages the job it made only in a room it reaches", () => {
+    const own: Identity = {
+      ...identity("agent", AGENT_CAPABILITIES),
+      agentId: "a-maker",
+    };
+    const limited: Identity = {
+      ...own,
+      apiTokenLimits: { areas: {}, rooms: [ROOM] },
+    };
+    const answer = (who: Identity, liveRoomId: string | null) => {
+      const v = cronjobViewerForIdentity(who, inRoom(ROOM));
+      const f = facts({ makerAgentId: "a-maker", liveRoomId });
+      return [cronjobVisibleTo(f, v), cronjobManageFor(f, v)];
+    };
+    expect([
+      ["limited, room reached", answer(limited, ROOM)],
+      ["limited, room not reached", answer(limited, OTHER_ROOM)],
+      ["limited, no live room", answer(limited, null)],
+      // Enabling: without the room limit the same job is its own.
+      ["not limited, room not reached", answer(own, OTHER_ROOM)],
+      ["not limited, no live room", answer(own, null)],
+    ]).toEqual([
+      ["limited, room reached", [true, true]],
+      ["limited, room not reached", [false, false]],
+      ["limited, no live room", [false, false]],
+      ["not limited, room not reached", [true, true]],
+      ["not limited, no live room", [true, true]],
+    ]);
+  });
+
   it("an API token that only reads cronjobs sees the job without manage authority", () => {
     const v = cronjobViewerForIdentity(
       identity("api", ["cron:read"]),

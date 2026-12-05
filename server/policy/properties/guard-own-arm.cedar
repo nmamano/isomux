@@ -24,14 +24,7 @@ when {
       "and(notApp,cronjobOwnerOrOfficeOwner(id))"].contains(resource.guard) ||
     (context.cronjobCreatorUserId != "" &&
      context.cronjobCreatorUserId == principal.userId &&
-     (!principal.roomLimited ||
-      context.cronjobRoomAccess ||
-      // An ordinary agent's own job (cron:own): its agent made it, so the
-      // TS asks no room (guards.ts cronjobOwnerOrOfficeOwner).
-      (principal.actsForAgent &&
-       principal.caps.contains("cron:own") &&
-       !principal.caps.contains("cron:manage") &&
-       context.cronjobMakerAgentId == principal.reachAgentId)))) &&
+     (!principal.roomLimited || context.cronjobRoomAccess))) &&
    (resource.guard != "memberSessionsReader(username)" ||
     (context.paramUserId != "" && context.paramUserId == principal.userId)) &&
    (resource.guard != "memberSharesRoom(username)" ||

@@ -570,7 +570,8 @@ when {
 
 // An ordinary agent (cron:own, no cron:manage) reaches only the jobs its
 // agent made while they are its manager's; a user or a privileged operator
-// reaches the jobs its user made, an owner's session every job.
+// reaches the jobs its user made, an owner's session every job. Both own arms
+// need the job's room for a room-limited caller.
 @id("guard:cronjobOwnerOrOfficeOwner(id)")
 permit (principal, action == Action::"route.guard", resource)
 when {
@@ -582,7 +583,8 @@ when {
     principal.reachAgentId != "" &&
     context.cronjobMakerAgentId == principal.reachAgentId &&
     context.cronjobCreatorUserId != "" &&
-    context.cronjobCreatorUserId == principal.userId) ||
+    context.cronjobCreatorUserId == principal.userId &&
+    (!principal.roomLimited || context.cronjobRoomAccess)) ||
    (!(principal.actsForAgent &&
       principal.caps.contains("cron:own") &&
       !principal.caps.contains("cron:manage")) &&
@@ -608,7 +610,8 @@ when {
     principal.reachAgentId != "" &&
     context.cronjobMakerAgentId == principal.reachAgentId &&
     context.cronjobCreatorUserId != "" &&
-    context.cronjobCreatorUserId == principal.userId) ||
+    context.cronjobCreatorUserId == principal.userId &&
+    (!principal.roomLimited || context.cronjobRoomAccess)) ||
    (!(principal.actsForAgent &&
       principal.caps.contains("cron:own") &&
       !principal.caps.contains("cron:manage")) &&

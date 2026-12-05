@@ -443,6 +443,44 @@ describe("guard: cronjobOwnerOrOfficeOwner", () => {
       guard(ctx(privilegedAgent, { id: "job-1" }, undefined, deps)),
     ).toEqual(DENY);
   });
+  // Task 0305b6b6: an ordinary agent's own arm (cron:own) needs the job's
+  // room for a room-limited agent, as every other own arm does.
+  it("a room-limited ordinary agent reaches the job it made only while the job's room is one it reaches", () => {
+    const limited: Identity = {
+      ...agent,
+      apiTokenLimits: { areas: {}, rooms: ["r-in"] },
+    };
+    const deps = (jobRoom: string | null, maker = "a-1") =>
+      makeDeps({
+        cronjobCreatorUserId: () => "u-spawn",
+        cronjobCreatorAgentId: () => maker,
+        resourceRoomId: (kind, id) =>
+          kind === "cronjob" && id === "job-1" ? jobRoom : null,
+        hasRoomAccess: (_identity, roomId) => roomId === "r-in",
+      });
+    const answer = (who: Identity, jobRoom: string | null, maker?: string) =>
+      guard(ctx(who, { id: "job-1" }, undefined, deps(jobRoom, maker))).ok;
+    expect([
+      ["limited, room reached", answer(limited, "r-in")],
+      ["limited, room not reached", answer(limited, "r-out")],
+      // No room, or a closed one: resourceRoomId has no live room.
+      ["limited, no room", answer(limited, null)],
+      [
+        "limited, room reached, another agent's job",
+        answer(limited, "r-in", "a-2"),
+      ],
+      // Enabling: the same jobs without the room limit pass the maker match.
+      ["not limited, room not reached", answer(agent, "r-out")],
+      ["not limited, no room", answer(agent, null)],
+    ]).toEqual([
+      ["limited, room reached", true],
+      ["limited, room not reached", false],
+      ["limited, no room", false],
+      ["limited, room reached, another agent's job", false],
+      ["not limited, room not reached", true],
+      ["not limited, no room", true],
+    ]);
+  });
 });
 
 // --- messageSend (composite, caller-authz only) -----------------------------

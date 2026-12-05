@@ -8,7 +8,9 @@
 //   MANAGE - run/edit/delete: the maker or an office owner, plus
 //            `cron:manage`. Read authority alone never reports canManage.
 //   An ordinary agent (cron:own, no cron:manage) sees and manages only the
-//   jobs its agent made, and none through the room or its manager.
+//   jobs its agent made, and none through the room or its manager. A
+//   room-limited one sees them only in a live room it reaches, as the
+//   other own arms.
 //
 // The maker and office-owner arms are cronjobOwnerOrOfficeOwner's: an office
 // owner is a USER-scope owner (a privileged agent or API token of an owner gets
@@ -61,12 +63,24 @@ export interface CronjobViewer {
   // cron:manage.
   canManage: boolean;
   hasRoomAccess(roomId: string): boolean;
-  // A room-limited API token: its member's own jobs count only in a room it
-  // reaches.
+  // A room-limited token (an API token, or an agent token whose limits carry
+  // rooms): its own jobs count only in a live room it reaches.
   ownNeedsRoom?: boolean;
   // Set for an own-only caller (cronOwnOnly): the agent whose jobs alone it
   // sees and manages. Absent for every other viewer.
   ownAgentId?: string | null;
+}
+
+// The room part of every own arm: a room-limited viewer's own job counts only
+// in a live room it reaches; any other viewer passes.
+function ownArmInRoom(
+  facts: CronjobVisibilityFacts,
+  viewer: CronjobViewer,
+): boolean {
+  return (
+    !viewer.ownNeedsRoom ||
+    (facts.liveRoomId !== null && viewer.hasRoomAccess(facts.liveRoomId))
+  );
 }
 
 function makerOrOfficeOwner(
@@ -78,13 +92,12 @@ function makerOrOfficeOwner(
     viewer.userId !== null &&
     facts.makerUserId !== null &&
     facts.makerUserId === viewer.userId &&
-    (!viewer.ownNeedsRoom ||
-      (facts.liveRoomId !== null && viewer.hasRoomAccess(facts.liveRoomId)))
+    ownArmInRoom(facts, viewer)
   );
 }
 
 // An own-only viewer's whole rule: the job its agent made, while it is still
-// that agent's manager's.
+// that agent's manager's, and for a room-limited viewer in a room it reaches.
 function madeByOwnAgent(
   facts: CronjobVisibilityFacts,
   viewer: CronjobViewer,
@@ -93,7 +106,8 @@ function madeByOwnAgent(
     !!viewer.ownAgentId &&
     facts.makerAgentId === viewer.ownAgentId &&
     viewer.userId !== null &&
-    facts.makerUserId === viewer.userId
+    facts.makerUserId === viewer.userId &&
+    ownArmInRoom(facts, viewer)
   );
 }
 
