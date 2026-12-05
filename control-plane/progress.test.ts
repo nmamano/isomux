@@ -1146,3 +1146,170 @@ test("the customer's view never carries an invite or anything URL-shaped", async
   // It may say a link EXISTS, which is the point of the panel.
   expect(view.handoff.invite.mintedAt).not.toBeNull();
 });
+
+// A subscription Stripe ended (task 4f950673). The office page shows the
+// payment machine's timeline - the suspension and the deletion date - from
+// the same functions the tick acts on, never the customer-cancel wording and
+// never a grace week. The view is keyed on the end's power-off: a canceled
+// row with no such row (an end before this rule, a legacy row) keeps today's
+// view.
+describe("an office whose subscription Stripe ended", () => {
+  const NOW = Date.parse("2027-03-10T10:00:00Z");
+  const DAY = 24 * 60 * 60 * 1000;
+  const RETENTION = 14 * DAY;
+  const ENDED_AT = NOW - 2 * DAY;
+
+  async function endedOffice(
+    reason: string | null,
+    serviceState: "live" | "suspended",
+  ) {
+    const store = await tempStore(() => NOW);
+    const { reservation, account } = await signedUp(store);
+    const instanceId = reservation.instance_id;
+    await adopt(store, instanceId);
+    const instance = (await store.getInstance(instanceId))!;
+    await store.casInstance(instance.id, instance.version, {
+      service_state: serviceState,
+      customer_ssh_key_fingerprint: "SHA256:customer",
+    });
+    // Policy legacy: the grace-week policy, which this path never applies.
+    await store.sqlRun(
+      "insert into subscriptions (id, account_id, instance_id, stripe_customer_id, " +
+        "status, cancel_at_period_end, ended_at, cancellation_reason, cancellation_policy, " +
+        "ever_full_discount, payment_failures, episode_state, version, created_at, updated_at) " +
+        "values ('sub_ended', $1, $2, 'cus_1', 'canceled', 0, $3, $4, 'legacy', 0, 0, " +
+        "'suspension_requested', 1, $3, $3)",
+      [account.id, instanceId, ENDED_AT, reason],
+    );
+    return { store, instanceId, accountId: account.id };
+  }
+
+  async function dunningPowerOff(
+    store: Store,
+    instanceId: string,
+    over: {
+      episode: string;
+      subscription?: string;
+      poweredOffAt?: number;
+    },
+  ): Promise<void> {
+    const stamp = {
+      reason: "dunning",
+      subscription: over.subscription ?? "sub_ended",
+      episode: over.episode,
+    };
+    await store.enqueue({
+      id: `op-power_off-${over.episode}`,
+      instance_id: instanceId,
+      kind: "power_off",
+      inactivity_deadline_at: NOW + 60_000,
+      absolute_deadline_at: NOW + 120_000,
+      evidence: stamp,
+    });
+    if (over.poweredOffAt !== undefined) {
+      await store.sqlRun(
+        "update operations set status = 'succeeded', evidence = $1 where id = $2",
+        [
+          JSON.stringify({
+            ...stamp,
+            poweredOff: true,
+            poweredOffAt: over.poweredOffAt,
+          }),
+          `op-power_off-${over.episode}`,
+        ],
+      );
+    }
+  }
+
+  const view = async (s: {
+    store: Store;
+    instanceId: string;
+    accountId: string;
+  }) =>
+    (await projectionFor(s.store, {
+      accountId: s.accountId,
+      instanceId: s.instanceId,
+    }))!;
+
+  test.each([
+    ["the end's own power-off", "end-sub_ended"],
+    ["an open dunning episode's power-off (the fold)", "dun-evt_1"],
+  ])(
+    "while %s is still running: being powered off, the earliest date, no grace, no customer-cancel claim",
+    async (_label, episode) => {
+      const s = await endedOffice("payment_disputed", "live");
+      await dunningPowerOff(s.store, s.instanceId, { episode });
+      const v = await view(s);
+      expect(v.subscription?.customerCancelled).toBe(false);
+      // The true policy, not a stand-in (agreed design D).
+      expect(v.subscription?.cancellationPolicy).toBe("legacy");
+      expect(v.lifecycle).toMatchObject({
+        phase: "power_off_due",
+        graceEnd: null,
+        // Before the power-off is proven, 14 days from the end: the earliest
+        // the deletion can be. The real date is never earlier.
+        retentionEnd: ENDED_AT + RETENTION,
+        poweredOff: false,
+      });
+    },
+  );
+
+  test("after a proven power-off and the mail: suspended, the date the machine deletes at, and the restart offered", async () => {
+    const s = await endedOffice("payment_failed", "suspended");
+    const off = NOW - DAY;
+    const sentAt = off + 60_000;
+    await dunningPowerOff(s.store, s.instanceId, {
+      episode: "dun-evt_1",
+      poweredOffAt: off,
+    });
+    await s.store.enqueue({
+      id: "op-payment_notice-payment-dun-evt_1",
+      instance_id: s.instanceId,
+      kind: "payment_notice",
+      inactivity_deadline_at: NOW + 60_000,
+      absolute_deadline_at: NOW + 120_000,
+      evidence: {},
+    });
+    await s.store.sqlRun(
+      "update operations set status = 'succeeded', evidence = $1 where id = $2",
+      [
+        JSON.stringify({
+          reason: "payment",
+          subscription: "sub_ended",
+          episode: "dun-evt_1",
+          deletesAt: off + RETENTION,
+          sent: true,
+          sentAt,
+        }),
+        "op-payment_notice-payment-dun-evt_1",
+      ],
+    );
+    const v = await view(s);
+    expect(v.lifecycle).toEqual({
+      phase: "suspended",
+      graceEnd: null,
+      retentionEnd: sentAt + RETENTION,
+      poweredOff: true,
+      reinstate: { allowed: true, reason: null },
+    });
+  });
+
+  test.each([
+    ["no power-off at all", null],
+    ["a power-off for another subscription", "sub_other"],
+  ])(
+    "a canceled row with %s keeps today's view",
+    async (_label, otherSubscription) => {
+      const s = await endedOffice("payment_disputed", "live");
+      if (otherSubscription)
+        await dunningPowerOff(s.store, s.instanceId, {
+          episode: "end-sub_other",
+          subscription: otherSubscription,
+        });
+      const v = await view(s);
+      // The enabling condition: the ended subscription is the one shown.
+      expect(v.subscription?.endedAt).toBe(ENDED_AT);
+      expect(v.lifecycle).toBeNull();
+    },
+  );
+});

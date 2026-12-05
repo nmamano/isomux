@@ -151,6 +151,8 @@ holds=(
   faulty-ended:MCLiveFaulty:EndedStops
   faulty-orphan-box:MCLiveFaulty:NoOrphanBox
   faulty-orphan-charge:MCLiveFaulty:NoOrphanCharge
+  dispute-ended:MCDispute:EndedStops
+  stale-dunning-ended:MCStaleDunning:EndedStops
 )
 
 # <base cfg>:<witness> that TLC must reach.
@@ -160,7 +162,8 @@ witnesses=(
   MCLiveFaulty:W_AmbiguousRaised
   MCLive:W_PoweredOffAfterCancel
   MCLive:W_EndedWithBox
-  MCLive:W_DunningRaised
+  MCDispute:W_EndedStripeOff
+  MCDispute:W_PowerOffFatal
   MCSafe:W_PolledStart
   MCSafe:W_Swept
   MCSafe:W_SecondGeneration
@@ -170,8 +173,6 @@ witnesses=(
 gaps=(
   gap-crash-before-call:MCLiveCrash:PaidGetsBox
   gap-reject-crash:MCRejectCrash:NoOrphanCharge
-  gap-dispute:MCDispute:EndedStops
-  gap-stale-dunning:MCStaleDunning:EndedStops
   gap-dropped-end:MCDropEnd:EndedStops
   gap-poll-race:MCPollRace:EndedStops
   gap-two-procs:MCTwoProcs:EndedStops

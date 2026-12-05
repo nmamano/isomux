@@ -32,7 +32,7 @@ import {
   type SubscriptionRow,
 } from "./billing-store.ts";
 import { decide, ownedFrom } from "./dunning.ts";
-import { PAYMENT_AFTER_DELETION } from "../lifecycle.ts";
+import { GONE_STATES, PAYMENT_AFTER_DELETION } from "../lifecycle.ts";
 import { requestResume } from "../resume.ts";
 import { requestSuspension } from "./suspension.ts";
 import type {
@@ -209,6 +209,22 @@ export async function applyPolledCheckout(
 }
 
 /**
+ * Is the linked office already gone (deprovisioned, or its provider asset
+ * cancelled or absent)? An end Stripe reports for such an office has nothing
+ * to power off, and nobody to tell.
+ */
+async function officeGone(
+  store: Store,
+  instanceId: string | null,
+): Promise<boolean> {
+  if (!instanceId) return false;
+  const instance = await store.getInstance(instanceId);
+  if (instance?.service_state === "deprovisioned") return true;
+  const asset = await store.assetForInstance(instanceId);
+  return !!asset && GONE_STATES.has(asset.asset_state);
+}
+
+/**
  * Apply one event. MUST be called inside `store.tx`.
  *
  * Returns `duplicate` without writing anything when the event id is already in
@@ -230,6 +246,7 @@ export async function applyEvent(
 
   const row = await ensureRow(store, input, report);
   const decision = decide({
+    officeGone: await officeGone(store, row.instance_id),
     row,
     subscription: input.subscription,
     invoice: input.invoice ?? null,

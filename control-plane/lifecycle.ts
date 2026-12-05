@@ -118,6 +118,9 @@ export interface TimelineFacts {
   } | null;
 }
 
+/** A reinstatement attempt, as the lifecycle machines read it. */
+export type ReinstatementFacts = NonNullable<TimelineFacts["reinstatement"]>;
+
 export interface Timeline {
   phase: LifecyclePhase;
   /** Null until `endedAt` exists: before that every date here is a projection,
@@ -1074,7 +1077,48 @@ export interface PaymentLifecycleInputs {
     endedAt: number | null;
     cancellationReason: string | null;
   };
+  /** The reinstatement attempt for this subscription, or null for none. */
+  reinstatement?: ReinstatementFacts | null;
   now: number;
+}
+
+/**
+ * Did Stripe end this subscription for a reason other than the customer's own
+ * cancellation (a dispute, a failed payment, or no reason)?
+ */
+export function isEndedByStripe(facts: {
+  status: string;
+  endedAt: number | null;
+  cancellationReason: string | null;
+}): boolean {
+  return (
+    facts.status === "canceled" &&
+    facts.endedAt !== null &&
+    facts.cancellationReason !== CUSTOMER_CANCELLATION_REASON
+  );
+}
+
+/**
+ * The payment deletion date decidePaymentLifecycle acts on for this
+ * suspension: the latest of the computed date, the date the mail named, and
+ * 14 days after the mail went out.
+ */
+export function paymentDeletionDue(
+  operations: OperationRow[],
+  suspension: DunningSuspension & { poweredOffAt: number },
+): number {
+  const noticeId = paymentOperationId("payment_notice", suspension.episode);
+  const noticeRow = operations.find((op) => op.id === noticeId) ?? null;
+  const named = noticeRow ? numberEvidence(noticeRow, "deletesAt") : null;
+  const sentAt =
+    noticeRow?.status === "succeeded"
+      ? numberEvidence(noticeRow, "sentAt")
+      : null;
+  return Math.max(
+    paymentDeletionAt(suspension.poweredOffAt),
+    named ?? -Infinity,
+    sentAt === null ? -Infinity : sentAt + RETENTION_MS,
+  );
 }
 
 /** Stripe statuses that mean the customer is paid up (dunning.ts, resume.ts). */
@@ -1138,7 +1182,6 @@ export function decidePaymentLifecycle(
 
   const noticeId = paymentOperationId("payment_notice", episode);
   const noticeRow = operations.find((op) => op.id === noticeId) ?? null;
-  const named = noticeRow ? numberEvidence(noticeRow, "deletesAt") : null;
   const sentAt =
     noticeRow?.status === "succeeded"
       ? numberEvidence(noticeRow, "sentAt")
@@ -1146,17 +1189,26 @@ export function decidePaymentLifecycle(
   const computed = paymentDeletionAt(suspension.poweredOffAt);
   // Before the mail went out this is the earliest the deletion can be; after,
   // it is the deletion date.
-  const promised = Math.max(
-    computed,
-    named ?? -Infinity,
-    sentAt === null ? -Infinity : sentAt + RETENTION_MS,
-  );
+  const promised = paymentDeletionDue(operations, {
+    ...suspension,
+    poweredOffAt: suspension.poweredOffAt,
+  });
   const atRisk = promiseAtRisk(asset, promised);
   const stamp = {
     reason: PAYMENT_LIFECYCLE_REASON,
     subscription: subscription.id,
     episode,
   };
+  // Stripe ended the subscription (a dispute, a failed-payment cancel): the
+  // mails ask for a restart, because there is no open invoice to pay.
+  const mailStamp = isEndedByStripe(subscription)
+    ? { ...stamp, ended: true }
+    : stamp;
+  // The operator's billing rows (dunning.ts raises them with the subscription
+  // as source). Nothing else clears them once the subscription has ended, so
+  // this machine does when the office is reinstated or gone.
+  const clearBilling: AttentionAction = { kind: "clear", key: subscription.id };
+  const reinstatement = inputs.reinstatement ?? null;
 
   if (asset && GONE_STATES.has(asset.asset_state)) {
     // The same rule as the cancellation's ended arm: provider truth records
@@ -1175,6 +1227,7 @@ export function decidePaymentLifecycle(
       finish: instance.service_state !== "deprovisioned",
       attention: [
         clearHeld,
+        clearBilling,
         { kind: "clear", key: LIFECYCLE_ASSET_GONE },
         { kind: "clear", key: PROMISE_AT_RISK },
         ...(early
@@ -1199,9 +1252,33 @@ export function decidePaymentLifecycle(
     };
   }
 
+  if (reinstatement?.state === "accepted") {
+    // The customer restarted the subscription: the new one governs the office
+    // and reinstatement.ts powers it back on. Nothing here may delete it.
+    return {
+      open: [],
+      finish: false,
+      attention: [
+        clearHeld,
+        clearBilling,
+        { kind: "clear", key: PROMISE_AT_RISK },
+      ],
+      phase: "reinstated",
+      note: "the office was reinstated on a new subscription",
+    };
+  }
+
   if (instance.service_state !== "suspended") {
     return none(`the office is ${instance.service_state}, not suspended`);
   }
+
+  // A restart Checkout the customer opened. Until its fence (the deletion
+  // date it was opened against) it holds the deletion; past the fence the
+  // Checkout must be expired and fetched first, as in phaseAt.
+  const pending = reinstatement?.state === "pending" ? reinstatement : null;
+  const holding = pending !== null && now < pending.fenceExpiresAt;
+  const expiryDue =
+    pending !== null && !holding && !pending.expiryProven ? pending : null;
 
   const open: LifecycleDecision["open"] = [];
   const attention: AttentionAction[] = [
@@ -1218,9 +1295,23 @@ export function decidePaymentLifecycle(
     open.push({
       kind: "payment_notice",
       id: noticeId,
-      evidence: { ...stamp, deletesAt: computed },
+      evidence: { ...mailStamp, deletesAt: computed },
     });
   }
+  if (expiryDue) {
+    // Past the fence with the Checkout not proven expired: a payment could
+    // still land, so it is expired before anything is deleted.
+    open.push({
+      kind: "expire_checkout",
+      id: `op-checkout_expire-${expiryDue.attemptId}`,
+      evidence: { reason: "reinstatement", attempt: expiryDue.attemptId },
+    });
+  }
+  const waitPhase: LifecyclePhase = expiryDue
+    ? "checkout_expiry_due"
+    : holding
+      ? "reinstatement_pending"
+      : "suspended";
   if (sentAt === null) {
     // Held: the date has come and the customer has not been told. One key,
     // one sentence, no date in it; cleared by this same arm once the mail
@@ -1241,7 +1332,7 @@ export function decidePaymentLifecycle(
       open,
       finish: false,
       attention,
-      phase: "suspended",
+      phase: waitPhase,
       note: `payment suspension; mail not sent yet (deletion not before ${iso(promised)})`,
     };
   }
@@ -1258,14 +1349,16 @@ export function decidePaymentLifecycle(
       open.push({
         kind: "payment_reminder",
         id: reminderId,
-        evidence: { ...stamp, deletesAt: promised },
+        evidence: { ...mailStamp, deletesAt: promised },
       });
     }
+  }
+  if (now < promised || holding || expiryDue) {
     return {
       open,
       finish: false,
       attention,
-      phase: "suspended",
+      phase: waitPhase,
       note: `payment suspension; deletion due ${iso(promised)}`,
     };
   }
@@ -1291,18 +1384,21 @@ export function decidePaymentLifecycle(
  * decidePaymentLifecycle, so a pass the schedule wakes does work, and handled
  * work goes idle.
  *
- * `cte`: the offices the payment arm owns - the latest succeeded dunning
- * power_off per office (by its recorded instant, then id), with a proven
- * instant, on a subscription that is not paid up, not a customer cancellation,
- * not resumed for that episode, on a suspended office. `computed` is
- * paymentDeletionAt. The CASE keeps the jsonb cast off rows that are not
- * dunning stamps.
+ * `cte`: `owned`, the offices the payment arm decides on - the latest
+ * succeeded dunning power_off per office (by its recorded instant, then id),
+ * with a proven instant, on a subscription that is not paid up, not a
+ * customer cancellation, not resumed for that episode - and `payment`, those
+ * of them that are suspended, not reinstated and whose asset is not gone.
+ * `computed` is paymentDeletionAt. The CASE keeps the jsonb cast off rows
+ * that are not dunning stamps.
  * `due`: the mail when it was never opened; the deletion at the latest of the
- * three instants once the mail went out; the reminder from 3 days before that
- * instant until it, once; the held row's raise once the date
- * came with no mail sent, and its clear once that stopped being true.
- * `times`: the next instants the deletion, the reminder or the held raise
- * fall due.
+ * three instants once the mail went out and no restart Checkout holds it; the
+ * Checkout's expiry once its fence passed; the reminder from 3 days before
+ * that instant until it, once; the held row's raise once the date came with
+ * no mail sent, and its clear once that stopped being true; the clear of the
+ * billing rows of a reinstated office or one whose asset is gone.
+ * `times`: the next instants the deletion, a restart fence, the reminder or
+ * the held raise fall due.
  */
 export function paymentScheduleSql(p: {
   now: string;
@@ -1324,33 +1420,63 @@ export function paymentScheduleSql(p: {
     "where o.kind = 'power_off' and o.status = 'succeeded' and j.ev ->> 'reason' = 'dunning' " +
     "and coalesce(j.ev ->> 'episode', '') <> '' " +
     "order by o.instance_id, (j.ev ->> 'poweredOffAt')::bigint desc nulls last, o.id desc), " +
+    // The offices the payment arm decides on at all, whatever their service
+    // state: the restart and asset-gone arms run before the suspended check.
+    "owned as (select d.*, i.service_state, " +
+    "exists (select 1 from reinstatement_attempts ra where ra.closed_subscription_id = d.subscription " +
+    "and ra.state = 'accepted') as reinstated, " +
+    "coalesce((select pa.asset_state from provider_assets pa where pa.instance_id = d.instance_id " +
+    "order by pa.created_at limit 1) in ('cancelled', 'absent'), false) as asset_gone " +
+    "from dunning d join subscriptions s on s.id = d.subscription and s.instance_id = d.instance_id " +
+    "join instances i on i.id = d.instance_id " +
+    "where d.powered_off_at is not null " +
+    `and not (s.ended_at is not null and s.cancellation_reason = '${CUSTOMER_CANCELLATION_REASON}') ` +
+    "and s.status not in ('active', 'trialing') " +
+    "and not exists (select 1 from operations p where p.id = 'op-power_on-' || d.episode " +
+    "and p.status = 'succeeded')), " +
     `payment as (select d.instance_id, greatest(d.powered_off_at, ${p.effective}) + ${p.retention} as computed, ` +
     "n.status as notice_status, (n.ev ->> 'deletesAt')::bigint as deletes_at, " +
     "case when n.status = 'succeeded' then (n.ev ->> 'sentAt')::bigint end as sent_at, " +
     "exists (select 1 from operations c where c.id = 'op-cancel_asset-payment-' || d.episode) as deleting, " +
     "exists (select 1 from operations m where m.id = 'op-payment_reminder-payment-' || d.episode) as reminded, " +
     "exists (select 1 from attention_reasons r where r.instance_id = d.instance_id " +
-    `and r.cleared_at is null and r.source_op_id = ${p.heldKey}) as held_open ` +
-    "from dunning d join subscriptions s on s.id = d.subscription and s.instance_id = d.instance_id " +
-    "join instances i on i.id = d.instance_id " +
+    `and r.cleared_at is null and r.source_op_id = ${p.heldKey}) as held_open, ` +
+    // A restart Checkout the customer opened (opening or pending): it holds
+    // the deletion before its fence, and past the fence until its expiry is
+    // proven (the expire_checkout row succeeded).
+    "coalesce(a.state in ('opening', 'pending'), false) as checkout_pending, a.fence_expires_at as fence, " +
+    "exists (select 1 from operations x where x.id = 'op-checkout_expire-' || a.id " +
+    "and x.status = 'succeeded') as expiry_proven, " +
+    "exists (select 1 from operations x where x.id = 'op-checkout_expire-' || a.id) as expiring " +
+    "from owned d " +
     "left join lateral (select n0.status, n0.evidence::jsonb as ev from operations n0 " +
     "where n0.id = 'op-payment_notice-payment-' || d.episode) n on true " +
-    "where d.powered_off_at is not null " +
-    `and not (s.ended_at is not null and s.cancellation_reason = '${CUSTOMER_CANCELLATION_REASON}') ` +
-    "and s.status not in ('active', 'trialing') " +
-    "and not exists (select 1 from operations p where p.id = 'op-power_on-' || d.episode " +
-    "and p.status = 'succeeded') and i.service_state = 'suspended')";
+    "left join lateral (select a0.id, a0.state, a0.fence_expires_at from reinstatement_attempts a0 " +
+    "where a0.closed_subscription_id = d.subscription) a on true " +
+    "where not d.reinstated and not d.asset_gone and d.service_state = 'suspended')";
+  // decidePaymentLifecycle's restart hold: before the fence, and past it
+  // until the Checkout's expiry is proven.
+  const free = `not (p.checkout_pending and (${p.now} < p.fence or not p.expiry_proven))`;
   const due =
     "(exists (select 1 from payment p where p.notice_status is null " +
-    `or (p.sent_at is not null and not p.deleting and ${p.now} >= ${deleteAt}) ` +
+    `or (p.sent_at is not null and not p.deleting and ${free} and ${p.now} >= ${deleteAt}) ` +
+    `or (p.checkout_pending and not p.expiring and ${p.now} >= p.fence) ` +
     `or (p.sent_at is not null and not p.reminded and ${p.now} >= ${remindAt} and ${p.now} < ${deleteAt}) ` +
     `or (p.sent_at is null and not p.held_open and ${p.now} >= ${named})) ` +
     "or exists (select 1 from attention_reasons r where r.cleared_at is null " +
     `and r.source_op_id = ${p.heldKey} and not exists (select 1 from payment p ` +
-    `where p.instance_id = r.instance_id and p.sent_at is null and ${p.now} >= ${named})))`;
+    `where p.instance_id = r.instance_id and p.sent_at is null and ${p.now} >= ${named})) ` +
+    // The billing rows (source: the subscription) clear once the office is
+    // reinstated or its asset is gone.
+    "or exists (select 1 from owned d join attention_reasons r on r.instance_id = d.instance_id " +
+    "and r.cleared_at is null and r.source_op_id = d.subscription " +
+    "where d.reinstated or d.asset_gone))";
   const times =
     `union all select ${deleteAt} from payment p where ${p.enabled} = 1 ` +
     "and p.sent_at is not null and not p.deleting " +
+    "and not (p.checkout_pending and not p.expiry_proven) " +
+    `union all select p.fence from payment p where ${p.enabled} = 1 ` +
+    "and p.checkout_pending and not p.expiring " +
     `union all select ${remindAt} from payment p where ${p.enabled} = 1 ` +
     "and p.sent_at is not null and not p.reminded and not p.deleting " +
     `union all select ${named} from payment p where ${p.enabled} = 1 ` +

@@ -1,5 +1,7 @@
 // The payment-suspension mail: one plain-text mail that tells the customer their
-// office is powered off for a failed payment and the date its server is deleted.
+// office is powered off for a failed payment, or because Stripe ended the
+// subscription (a dispute, a failed-payment cancel), and the date its server
+// is deleted.
 // Opened by the lifecycle tick's payment arm (lifecycle.ts
 // decidePaymentLifecycle); the payment deletion waits until it has succeeded.
 //
@@ -100,8 +102,22 @@ export function renderPaymentNotice(vars: {
   officeName: string;
   officeUrl: string;
   deletesAt: number;
+  /** Stripe ended the subscription: the mail asks for a restart, not a
+   * payment of the open invoice. */
+  ended?: boolean;
 }): { subject: string; text: string } {
   const date = deletionDay(vars.deletesAt);
+  if (vars.ended) {
+    return {
+      subject: "Your Isomux office is suspended",
+      text:
+        `Hello,\n\n` +
+        `The subscription for your Isomux office ${vars.officeName} has ` +
+        `ended, so we powered the server off. Your data stays on it, ` +
+        `untouched.\n\n` +
+        restartAndDeletion(date, vars.officeUrl),
+    };
+  }
   return {
     subject: "Your Isomux office is suspended",
     text:
@@ -116,6 +132,28 @@ export function renderPaymentNotice(vars: {
       `that, the data cannot be recovered.\n\n` +
       `Isomux\n`,
   };
+}
+
+/** The end of both mails for a subscription that ended: there is no open
+ * invoice to pay, so the way back is a restart on the office page. */
+function restartAndDeletion(date: string, officeUrl: string): string {
+  return (
+    `To keep the office, restart the subscription on the office page ` +
+    `before ${date}:\n${officeUrl}\n\n` +
+    `The office then comes back exactly as it was.\n\n` +
+    `On ${date}, we ask the server provider to delete the server. After ` +
+    `that, the data cannot be recovered.\n\n` +
+    `Isomux\n`
+  );
+}
+
+/** Did the opener mark this mail as one for a subscription that ended? */
+function endedFlag(raw: string): boolean {
+  try {
+    return (JSON.parse(raw) as Record<string, unknown>).ended === true;
+  } catch {
+    return false;
+  }
 }
 
 function numberField(raw: string, key: string): number | null {
@@ -197,6 +235,7 @@ export function paymentNoticeHandler(deps: PaymentNoticeDeps): Handler {
           officeName: instance.name,
           officeUrl: officePageUrl(reservation?.name ?? null),
           deletesAt,
+          ended: endedFlag(ctx.op.evidence),
         }),
       };
       ctx.budget.claim("payment_notice");
@@ -227,8 +266,21 @@ export function renderPaymentReminder(vars: {
   officeName: string;
   officeUrl: string;
   deletesAt: number;
+  /** Stripe ended the subscription: the mail asks for a restart, not a
+   * payment of the open invoice. */
+  ended?: boolean;
 }): { subject: string; text: string } {
   const date = deletionDay(vars.deletesAt);
+  if (vars.ended) {
+    return {
+      subject: `Restart before ${date} to keep your Isomux office`,
+      text:
+        `Hello,\n\n` +
+        `Your Isomux office ${vars.officeName} is still suspended because ` +
+        `its subscription ended.\n\n` +
+        restartAndDeletion(date, vars.officeUrl),
+    };
+  }
   return {
     subject: `Pay before ${date} to keep your Isomux office`,
     text:
@@ -306,6 +358,7 @@ export function paymentReminderHandler(deps: PaymentNoticeDeps): Handler {
           officeName: inputs.instance.name,
           officeUrl: officePageUrl(reservation?.name ?? null),
           deletesAt,
+          ended: endedFlag(ctx.op.evidence),
         }),
       };
       ctx.budget.claim("payment_reminder");

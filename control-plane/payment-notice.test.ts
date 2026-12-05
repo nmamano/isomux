@@ -48,6 +48,9 @@ async function bed(
     officeName?: string | null;
     /** The store's clock; NOW when not given. */
     clock?: () => number;
+    /** Stripe ended the subscription (a dispute): the row says so, and the
+     * opener stamped `ended` on the mail's evidence (task 4f950673). */
+    ended?: boolean;
   } = {},
 ): Promise<{ store: Store; ctx: HandlerContext }> {
   const store = await openTestStore(over.clock ?? (() => NOW));
@@ -87,12 +90,12 @@ async function bed(
       account_id: account.id,
       instance_id: "inst-1",
       stripe_customer_id: "cus_1",
-      status: over.status ?? "unpaid",
+      status: over.status ?? (over.ended ? "canceled" : "unpaid"),
       current_period_end: P - 20 * DAY,
       cancel_at_period_end: 0,
-      ended_at: null,
-      canceled_at: null,
-      cancellation_reason: null,
+      ended_at: over.ended ? P - 60_000 : null,
+      canceled_at: over.ended ? P - 60_000 : null,
+      cancellation_reason: over.ended ? "payment_disputed" : null,
       discount_percent_off: null,
       discount_coupon_id: null,
       discount_ends_at: null,
@@ -118,6 +121,7 @@ async function bed(
       subscription: "sub_1",
       episode: EP,
       deletesAt: over.deletesAt ?? P + RETENTION_MS,
+      ...(over.ended ? { ended: true } : {}),
     },
   });
   const ctx: HandlerContext = {
@@ -186,6 +190,49 @@ describe("the payment notice handler", () => {
     await r.handler.run({ ...b.ctx, now: NOW + 30 * 60_000 });
     expect(r.sent.length).toBe(2);
     expect(r.sent[1]).toEqual(r.sent[0]!);
+  });
+
+  test("an ended subscription's mail is its own variant, picked from the opener's evidence, with the link and the date", async () => {
+    const vars = {
+      officeName: "cp2.test.isomux.app",
+      officeUrl: `${STOREFRONT_ORIGIN}/office/cp2`,
+      deletesAt: P + RETENTION_MS,
+    };
+    const endedMail = renderPaymentNotice({ ...vars, ended: true });
+    // The enabling condition: the two variants differ.
+    expect(endedMail).not.toEqual(
+      renderPaymentNotice({ ...vars, ended: false }),
+    );
+    // Still a function of the date: a retry renders the same body.
+    expect(
+      renderPaymentNotice({
+        ...vars,
+        deletesAt: vars.deletesAt + DAY,
+        ended: true,
+      }),
+    ).not.toEqual(endedMail);
+    const links = (endedMail.text.match(/https:\/\/\S+/g) ?? []).map((l) =>
+      l.replace(/[.,;:)]+$/, ""),
+    );
+    expect(links).toContain(vars.officeUrl);
+
+    const ended = await bed({ ended: true });
+    const r = recorder();
+    expect((await r.handler.run(ended.ctx)).kind).toBe("done");
+    expect({
+      subject: r.sent[0]!.mail.subject,
+      text: r.sent[0]!.mail.text,
+    }).toEqual(endedMail);
+    await releaseTestStores();
+
+    // The control: an unpaid subscription's mail is the payment variant.
+    const unpaid = await bed();
+    const u = recorder();
+    await u.handler.run(unpaid.ctx);
+    expect({
+      subject: u.sent[0]!.mail.subject,
+      text: u.sent[0]!.mail.text,
+    }).toEqual(renderPaymentNotice({ ...vars, ended: false }));
   });
 
   test("the mail links the office's page on the dashboard, where the card is updated", async () => {
@@ -377,9 +424,11 @@ describe("the payment reminder handler", () => {
   /** A payment-suspended office whose suspension mail went out at NOW, with
    * its reminder opened (pending). The store's clock and ctx.now move
    * together through `at`. */
-  async function reminderBed(over: { openerDeletesAt?: number } = {}) {
+  async function reminderBed(
+    over: { openerDeletesAt?: number; ended?: boolean } = {},
+  ) {
     const time = { t: IN_WINDOW };
-    const b = await bed({ clock: () => time.t });
+    const b = await bed({ clock: () => time.t, ended: over.ended });
     await powerOffRow(b.store, EP, P);
     await b.store.sqlRun(
       "update operations set status = 'succeeded', evidence = $1, version = version + 1 where id = $2",
@@ -399,7 +448,11 @@ describe("the payment reminder handler", () => {
       kind: "payment_reminder",
       inactivity_deadline_at: 0,
       absolute_deadline_at: 0,
-      evidence: { ...stamp(EP), deletesAt: over.openerDeletesAt ?? DUE },
+      evidence: {
+        ...stamp(EP),
+        deletesAt: over.openerDeletesAt ?? DUE,
+        ...(over.ended ? { ended: true } : {}),
+      },
     });
     const base: HandlerContext = {
       ...b.ctx,
@@ -465,6 +518,34 @@ describe("the payment reminder handler", () => {
       l.replace(/[.,;:)]+$/, ""),
     );
     expect(links).toContain(vars.officeUrl);
+  });
+
+  test("an ended subscription's reminder is its own variant, picked from the opener's evidence", async () => {
+    const vars = {
+      officeName: "cp2.test.isomux.app",
+      officeUrl: `${STOREFRONT_ORIGIN}/office/cp2`,
+      deletesAt: DUE,
+    };
+    const endedMail = renderPaymentReminder({ ...vars, ended: true });
+    expect(endedMail).not.toEqual(
+      renderPaymentReminder({ ...vars, ended: false }),
+    );
+    // Not the ended suspension mail again either.
+    expect(endedMail.subject).not.toBe(
+      renderPaymentNotice({ ...vars, ended: true }).subject,
+    );
+    const links = (endedMail.text.match(/https:\/\/\S+/g) ?? []).map((l) =>
+      l.replace(/[.,;:)]+$/, ""),
+    );
+    expect(links).toContain(vars.officeUrl);
+
+    const b = await reminderBed({ ended: true });
+    const r = reminderRecorder();
+    expect((await r.handler.run(b.at(IN_WINDOW))).kind).toBe("done");
+    expect({
+      subject: r.sent[0]!.mail.subject,
+      text: r.sent[0]!.mail.text,
+    }).toEqual(endedMail);
   });
 
   test("a retry the same day or the next sends the same mail", async () => {

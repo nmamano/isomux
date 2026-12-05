@@ -82,11 +82,13 @@ Requested == CUSTOMER_CANCELLATION_REASON
 
 \* The places that raise attention, each one named in the README with its
 \* line: create_ambiguous and create_fatal (tick.ts:815), deadline
-\* (tick.ts:956), adopt_refused (handlers.ts:1541), dunning_ended
-\* (dunning.ts:358), prior_data (reconcile.ts:121), stall
-\* (provisioning-stall.ts:46).
+\* (tick.ts:956), adopt_refused (handlers.ts:1541), dunning_ended and
+\* ended_stripe (dunning.ts decide), prior_data (reconcile.ts:121), stall
+\* (provisioning-stall.ts:46), poweroff_fatal (the tick's finish of a fatal
+\* power_off).
 RaiseSites == {"create_ambiguous", "create_fatal", "deadline",
-  "adopt_refused", "dunning_ended", "prior_data", "stall"}
+  "adopt_refused", "dunning_ended", "ended_stripe", "prior_data", "stall",
+  "poweroff_fatal"}
 \* What the create operation's own successful finish clears (tick.ts:778).
 OpReasons == {"create_ambiguous", "deadline"}
 
@@ -107,7 +109,9 @@ VARIABLES
   op,         \* [o]: the create_instance operation
   intent,     \* [o]: create_intents row state
   asset,      \* [o]: provider_assets.provider_id (NoBox = none)
-  lc,         \* [o]: the cancellation lifecycle's power_off row
+  lc,         \* [o]: the power_off row of the cancellation lifecycle or of
+              \* an end by Stripe (dunning.ts decide): none, power_off,
+              \* fatal, cancel_asset
   attn,       \* [o]: open attention reasons
   epoch,      \* [o]: the create operation's lease generation (the fence)
   \* ---- process memory, lost on Crash
@@ -230,14 +234,29 @@ LinkVerdict(o, k, st) ==
   ELSE "linked"
 
 \* dunning.ts decide: the episode after a fetched status, and whether the
-\* ended-with-an-open-episode raise fires (:358-379).
+\* expired-with-an-open-episode raise fires. "requested" is
+\* suspension_requested, which only the end-by-Stripe arm writes here (the
+\* model has no retry exhaustion).
 \* code: control-plane/stripe/dunning.ts decide
 EpisodeAfter(ep, st) ==
   IF st \in HEALTHY_STATUSES THEN "none"
-  ELSE IF st \in UNPAID_STATUSES THEN "open"
+  ELSE IF st \in UNPAID_STATUSES THEN IF ep = "requested" THEN ep ELSE "open"
   ELSE ep
-DunningRaise(ep, st) ==
-  st \in {"canceled", "incomplete_expired"} /\ ep # "none" /\ "M8" \notin Mutants
+DunningRaise(ep, st) == st = "incomplete_expired" /\ ep # "none"
+
+\* dunning.ts decide, the end-by-Stripe arm: a canceled subscription whose
+\* reason is not the customer's own, on an office that is not gone
+\* (reconcile.ts officeGone). It moves the episode to suspension_requested,
+\* opens the power_off once (requestSuspension, in the same transaction) and
+\* raises a warning. M8 removes the arm.
+\* code: control-plane/stripe/reconcile.ts officeGone
+OfficeGone(o) ==
+  \/ svc[o] = "deprovisioned"
+  \/ asset[o] # NoBox /\ boxes[asset[o]].power \in GONE_STATES
+EndArm(o, snap) ==
+  /\ snap.st = "canceled" /\ snap.why # Requested
+  /\ ~OfficeGone(o)
+  /\ "M8" \notin Mutants
 
 \* The subscription row after one fetched snapshot is applied
 \* (applyFetchedStripeTruth + casEpisodeBookkeeping).
@@ -461,17 +480,26 @@ WhApply(p) ==
                   /\ GateOpens(e.o, row.linked, snap.st)
      IN
      IF wh[p].e \in claimed
-     THEN UNCHANGED <<lsub, claimed, op, attn, fired>>
+     THEN UNCHANGED <<lsub, claimed, op, attn, lc, fired>>
      ELSE
-       /\ lsub' = [lsub EXCEPT ![s] = row]
+       LET ended == EndArm(e.o, snap)
+           \* requestSuspension and applyBillingAttention act only on a
+           \* subscription linked to an office.
+           told == ended /\ row.linked
+       IN
+       /\ lsub' = [lsub EXCEPT ![s] =
+            IF ended THEN [row EXCEPT !.ep = "requested"] ELSE row]
        /\ claimed' = claimed \cup {wh[p].e}
        /\ attn' = [attn EXCEPT ![e.o] = @
             \cup (IF DunningRaise(lsub[s].ep, snap.st) THEN {"dunning_ended"} ELSE {})
+            \cup (IF told THEN {"ended_stripe"} ELSE {})
             \cup (IF verdict = "blocked" THEN {"prior_data"} ELSE {})]
+       /\ lc' = IF told /\ lsub[s].ep # "requested" /\ lc[e.o] = "none"
+                THEN [lc EXCEPT ![e.o] = "power_off"] ELSE lc
        /\ op' = IF start THEN [op EXCEPT ![e.o] = "pending"] ELSE op
   /\ wh' = [wh EXCEPT ![p] = [e |-> 0, snap |-> NoSnap]]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
-       intent, asset, lc, epoch, web, adv, poll, pm, fm, fin, boxes, crashes,
+       intent, asset, epoch, web, adv, poll, pm, fm, fin, boxes, crashes,
        steals, drops, adoptedVia, fired>>
 
 -----------------------------------------------------------------------------
@@ -837,6 +865,18 @@ LcPowerOff(o) ==
        lsub, claimed, op, intent, asset, lc, attn, epoch, web, adv, wh, poll, pm,
        fm, fin, crashes, steals, drops, adoptedVia, fired>>
 
+\* powerOffHandler on an office whose asset row names no box: a fatal
+\* result, and the tick's finish raises attention for it.
+\* code: control-plane/stripe/suspension.ts powerOffHandler
+LcPowerOffFatal(o) ==
+  /\ lc[o] = "power_off"
+  /\ asset[o] = NoBox
+  /\ lc' = [lc EXCEPT ![o] = "fatal"]
+  /\ attn' = [attn EXCEPT ![o] = @ \cup {"poweroff_fatal"}]
+  /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
+       lsub, claimed, op, intent, asset, epoch, web, adv, wh, poll, pm, fm,
+       fin, boxes, crashes, steals, drops, adoptedVia, fired>>
+
 \* deprovision.ts cancelAssetHandler at deprovision_due: the provider ends
 \* the box (Contabo: at the end of its term).
 \* code: control-plane/deprovision.ts cancelAssetHandler
@@ -877,7 +917,7 @@ Server(o) ==
                         \/ FindApply(o, w) \/ Finish(o, w)
   \/ Deadline(o) \/ Install(o)
   \/ StallSweep(o)
-  \/ LcOpen(o) \/ LcPowerOff(o) \/ LcCancelAsset(o)
+  \/ LcOpen(o) \/ LcPowerOff(o) \/ LcPowerOffFatal(o) \/ LcCancelAsset(o)
 
 Environment ==
   \/ \E o \in Offices :
@@ -915,6 +955,7 @@ Fairness ==
        /\ SF_vars(Deadline(o)) /\ WF_vars(Install(o))
        /\ WF_vars(StallSweep(o))
        /\ WF_vars(LcOpen(o)) /\ WF_vars(LcPowerOff(o))
+       /\ WF_vars(LcPowerOffFatal(o))
        /\ WF_vars(LcCancelAsset(o))
   /\ \A p \in Procs : WF_vars(WhApply(p))
   /\ \A p \in Procs : WF_vars(\E id \in EventIds : WhFetch(p, id))
@@ -968,7 +1009,7 @@ PaidGetsBox == \A o \in Offices : Charged(o) ~> (AdoptedRunning(o) \/ Ended(o))
 \* tells about a running box only while the asset row names none.
 CreateReasons == {"create_ambiguous", "create_fatal", "deadline", "adopt_refused"}
 EndedTold(o) ==
-  \/ "dunning_ended" \in attn[o]
+  \/ attn[o] \cap {"dunning_ended", "poweroff_fatal"} # {}
   \/ asset[o] = NoBox /\ attn[o] \cap (CreateReasons \cup {"stall"}) # {}
 OrphanBoxTold(o) ==
   attn[o] \cap {"create_ambiguous", "deadline", "adopt_refused"} # {}
@@ -1000,7 +1041,13 @@ W_AmbiguousRaised ==
       /\ asset[o] = NoBox
 W_PoweredOffAfterCancel ==
   ~\E o \in Offices : Ended(o) /\ BoxesOf(o) # {} /\ NoRunning(o)
-W_DunningRaised == ~\E o \in Offices : "dunning_ended" \in attn[o]
+\* An end by Stripe opened a power_off before the office had a box, and the
+\* power_off failed with a raise.
+W_PowerOffFatal == ~\E o \in Offices : "poweroff_fatal" \in attn[o]
+\* An end by Stripe raised its warning, and the box it stopped is off.
+W_EndedStripeOff ==
+  ~\E o \in Offices : "ended_stripe" \in attn[o] /\ BoxesOf(o) # {}
+      /\ NoRunning(o)
 W_PolledStart ==
   ~\E o \in Offices : res[o].st = "reconciled" /\ op[o] # "none"
 W_Swept == ~\E o \in Offices : svc[o] = "deprovisioned"

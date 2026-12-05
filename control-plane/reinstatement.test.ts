@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   CUSTOMER_CANCELLATION_REASON,
+  GRACE_MS,
   LIFECYCLE_REASON,
+  PAYMENT_LIFECYCLE_REASON,
   RETENTION_MS,
   lifecycleOperationId,
+  paymentOperationId,
   phaseAt,
 } from "./lifecycle.ts";
+import { suspensionOperationId } from "./stripe/dunning.ts";
 import { lifecycleTick } from "./lifecycle-tick.ts";
 import {
   attemptById,
+  checkoutExpiryOperationId,
   checkReinstatementEligibility,
   prepareReinstatementCheckout,
   recordReinstatementCheckoutFailure,
@@ -44,6 +49,7 @@ import { CANCELLATION_POLICY_CUTOVER_KEY } from "./bootstrap.ts";
 
 afterEach(releaseTestStores, PG_TEST_HOOK_TIMEOUT_MS);
 const ENDED = Date.parse("2027-01-01T00:00:00Z");
+const DAY = 24 * 60 * 60 * 1000;
 
 function clock(at: number) {
   const value = { at };
@@ -1100,4 +1106,313 @@ describe("each prepare refusal says who may read it", () => {
       );
     });
   }
+});
+
+// A subscription Stripe ended (task 4f950673; Nil, 2026-12-05): the hosted
+// promise is that restarting the subscription before the deletion date brings
+// the same office back. The box was powered off by dunning.ts's end arm
+// (episode end-<subscription>); the payment lifecycle names the date, and the
+// reinstatement's fence is that same date.
+describe("restarting a subscription Stripe ended", () => {
+  const OFF = ENDED + 60 * 60_000;
+  const SENT = OFF + 60_000;
+  /** The payment deletion date: 14 days after the mail went out. */
+  const DUE = SENT + RETENTION_MS;
+  const EPE = "end-sub-old";
+
+  async function endedFixture(
+    over: {
+      reason?: string | null;
+      powerOffStatus?: "succeeded" | "pending";
+      suspensionSubscription?: string;
+    } = {},
+  ) {
+    const f = await fixture(SENT + DAY);
+    // The signup's 7-day key window falls due inside these timelines and would
+    // wake the schedule on its own; these cases read only the payment arm.
+    await f.store.sqlRun(
+      "update instances set access_window_expires_at = null where id = $1",
+      [f.instanceId],
+    );
+    // The same office, but its subscription ended by Stripe and its box went
+    // off through the payment lifecycle, not the cancellation one.
+    await f.store.sqlRun(
+      "delete from operations where instance_id = $1 and kind = 'power_off'",
+      [f.instanceId],
+    );
+    await f.store.sqlRun(
+      "update subscriptions set cancellation_reason = $1, cancellation_policy = 'legacy', " +
+        "cancel_at_period_end = 0, episode_state = 'suspension_requested', episode_id = $2 " +
+        "where id = 'sub-old'",
+      [over.reason === undefined ? "payment_disputed" : over.reason, EPE],
+    );
+    const stamp = {
+      reason: "dunning",
+      subscription: over.suspensionSubscription ?? "sub-old",
+      episode: EPE,
+    };
+    await f.store.enqueue({
+      id: suspensionOperationId(EPE),
+      instance_id: f.instanceId,
+      kind: "power_off",
+      status: over.powerOffStatus ?? "succeeded",
+      inactivity_deadline_at: 0,
+      absolute_deadline_at: 0,
+      evidence:
+        (over.powerOffStatus ?? "succeeded") === "succeeded"
+          ? { ...stamp, poweredOff: true, poweredOffAt: OFF }
+          : stamp,
+    });
+    await f.store.enqueue({
+      id: paymentOperationId("payment_notice", EPE),
+      instance_id: f.instanceId,
+      kind: "payment_notice",
+      status: "succeeded",
+      inactivity_deadline_at: 0,
+      absolute_deadline_at: 0,
+      evidence: {
+        reason: PAYMENT_LIFECYCLE_REASON,
+        subscription: "sub-old",
+        episode: EPE,
+        deletesAt: OFF + RETENTION_MS,
+        ended: true,
+        sent: true,
+        sentAt: SENT,
+      },
+    });
+    // The operator's billing row, raised by the end arm itself: the end event
+    // applied (the power-off above already exists, so it opens nothing more).
+    await f.store.tx(() =>
+      applyEvent(f.store, {
+        eventId: "evt-end",
+        eventType: "customer.subscription.deleted",
+        eventCreated: OFF - 60_000,
+        now: f.c.now(),
+        subscription: {
+          id: "sub-old",
+          customerId: "cus-same",
+          status: "canceled",
+          currentPeriodEnd: ENDED,
+          cancelAtPeriodEnd: false,
+          endedAt: ENDED,
+          canceledAt: ENDED - 1,
+          cancellationReason:
+            over.reason === undefined ? "payment_disputed" : over.reason,
+          discount: null,
+          latestInvoiceId: null,
+          metadata: {},
+          livemode: false,
+        },
+      }),
+    );
+    return f;
+  }
+
+  const closedOf = async (store: Store) =>
+    (await store.sqlGet<SubscriptionRow>(
+      "select * from subscriptions where id='sub-old'",
+    ))!;
+  const eligibleAt = async (
+    f: Awaited<ReturnType<typeof endedFixture>>,
+    now: number,
+  ) =>
+    checkReinstatementEligibility(f.store, {
+      reservation: f.reservation.reservation,
+      closed: await closedOf(f.store),
+      now,
+    });
+  const schedule = (store: Store, now: number) =>
+    store.workSchedule(now, GRACE_MS, RETENTION_MS, {
+      providerConfigured: false,
+      provisioningConfigured: true,
+      checkoutConfigured: true,
+      cadenceConfigured: true,
+      livenessConfigured: false,
+      staleProvisioningMs: 30 * 60_000,
+      staleProvisioningReason: "stalled",
+    });
+  const deletionRows = async (store: Store, instanceId: string) =>
+    (await store.operationsFor(instanceId))
+      .filter((op) => ["cancel_asset", "remove_dns"].includes(op.kind))
+      .map((op) => op.id);
+
+  test.each(["payment_disputed", "payment_failed", null])(
+    "ended (%p): eligible until the deletion date, which is the attempt's fence",
+    async (reason) => {
+      const f = await endedFixture({ reason });
+      expect(await eligibleAt(f, f.c.now())).toMatchObject({ ok: true });
+      expect(await eligibleAt(f, DUE - 1)).toMatchObject({ ok: true });
+      expect(await eligibleAt(f, DUE)).toMatchObject({
+        ok: false,
+        code: "too_late",
+      });
+      const prepared = await prepareReinstatementCheckout(
+        f.store,
+        f.reservation.reservation.account_id,
+        f.instanceId,
+        f.c.now(),
+      );
+      expect(prepared).toMatchObject({ ok: true });
+      if (!prepared.ok) return;
+      // Not ended_at + 14 days: the date the payment lifecycle deletes at.
+      expect(ENDED + RETENTION_MS).not.toBe(DUE);
+      expect(
+        (await attemptById(f.store, prepared.attemptId))?.fence_expires_at,
+      ).toBe(DUE);
+    },
+  );
+
+  test("no proven power-off for THIS subscription, no restart", async () => {
+    for (const over of [
+      { powerOffStatus: "pending" as const },
+      { suspensionSubscription: "sub-other" },
+    ]) {
+      await releaseTestStores();
+      const f = await endedFixture(over);
+      expect([over, await eligibleAt(f, f.c.now())]).toMatchObject([
+        over,
+        { ok: false, code: "power_off_not_proven" },
+      ]);
+    }
+  });
+
+  test("a restart Stripe accepts brings the same office back: powered on, never deleted, the billing row cleared, the schedule idle", async () => {
+    const f = await endedFixture();
+    const prepared = await prepareReinstatementCheckout(
+      f.store,
+      f.reservation.reservation.account_id,
+      f.instanceId,
+      f.c.now(),
+    );
+    if (!prepared.ok) throw new Error(prepared.reason);
+    await recordReinstatementSession(f.store, prepared, "cs_end");
+    await f.store.tx(() =>
+      applyEvent(f.store, {
+        eventId: "evt-restart",
+        eventType: "checkout.session.completed",
+        eventCreated: f.c.now(),
+        now: f.c.now(),
+        subscription: {
+          id: "sub-new",
+          customerId: "cus-same",
+          status: "active",
+          currentPeriodEnd: DUE + 30 * DAY,
+          cancelAtPeriodEnd: false,
+          endedAt: null,
+          canceledAt: null,
+          cancellationReason: null,
+          discount: null,
+          latestInvoiceId: null,
+          metadata: {
+            isomux_account: prepared.account.id,
+            isomux_email: prepared.account.email,
+            isomux_instance: f.instanceId,
+            isomux_reinstatement: prepared.attemptId,
+          },
+          livemode: false,
+        },
+      }),
+    );
+    expect((await attemptById(f.store, prepared.attemptId))?.state).toBe(
+      "accepted",
+    );
+    expect(
+      (await f.store.operationsFor(f.instanceId)).some(
+        (op) => op.kind === "power_on",
+      ),
+    ).toBe(true);
+
+    f.c.set(DUE + DAY);
+    // The open billing row of a reinstated office is work: the schedule wakes
+    // the pass that clears it.
+    expect((await schedule(f.store, f.c.now())).cadenceDue).toBe(true);
+    await lifecycleTick(f.store, f.c.now());
+    expect(await deletionRows(f.store, f.instanceId)).toEqual([]);
+    expect(
+      (await f.store.openReasons(f.instanceId))
+        .filter((r) => r.source_op_id === "sub-old")
+        .map((r) => r.reason),
+    ).toEqual([]);
+    expect((await schedule(f.store, f.c.now())).cadenceDue).toBe(false);
+
+    // A late event for the old subscription (Stripe retries a failed delivery
+    // for days) must not raise its row again on the reinstated office: the
+    // warning is raised once per subscription, ever.
+    await f.store.tx(() =>
+      applyEvent(f.store, {
+        eventId: "evt-old-late",
+        eventType: "invoice.payment_failed",
+        eventCreated: f.c.now(),
+        now: f.c.now(),
+        subscription: {
+          id: "sub-old",
+          customerId: "cus-same",
+          status: "canceled",
+          currentPeriodEnd: ENDED,
+          cancelAtPeriodEnd: false,
+          endedAt: ENDED,
+          canceledAt: ENDED - 1,
+          cancellationReason: "payment_disputed",
+          discount: null,
+          latestInvoiceId: null,
+          metadata: {},
+          livemode: false,
+        },
+      }),
+    );
+    // The enabling condition: the late event was applied, not skipped.
+    expect(
+      (await f.store.sqlGet<{ last_event_id: string }>(
+        "select last_event_id from subscriptions where id = 'sub-old'",
+      ))!.last_event_id,
+    ).toBe("evt-old-late");
+    expect(
+      (await f.store.openReasons(f.instanceId))
+        .filter((r) => r.source_op_id === "sub-old")
+        .map((r) => r.reason),
+    ).toEqual([]);
+  });
+
+  test("a restart left unpaid at the date: its Checkout is expired first, then the deletion opens", async () => {
+    const f = await endedFixture();
+    const prepared = await prepareReinstatementCheckout(
+      f.store,
+      f.reservation.reservation.account_id,
+      f.instanceId,
+      f.c.now(),
+    );
+    if (!prepared.ok) throw new Error(prepared.reason);
+    await recordReinstatementSession(f.store, prepared, "cs_unpaid");
+    const expiry = checkoutExpiryOperationId(prepared.attemptId);
+
+    f.c.set(DUE - 1);
+    await lifecycleTick(f.store, f.c.now());
+    expect(await f.store.getOperation(expiry)).toBeNull();
+    expect(await deletionRows(f.store, f.instanceId)).toEqual([]);
+
+    f.c.set(DUE);
+    expect((await schedule(f.store, f.c.now())).cadenceDue).toBe(true);
+    await lifecycleTick(f.store, f.c.now());
+    expect((await f.store.getOperation(expiry))?.kind).toBe("expire_checkout");
+    expect(await deletionRows(f.store, f.instanceId)).toEqual([]);
+    expect((await schedule(f.store, f.c.now())).cadenceDue).toBe(false);
+
+    // The expiry proven, as its handler leaves it.
+    await f.store.sqlRun(
+      "update operations set status = 'succeeded', version = version + 1 where id = $1",
+      [expiry],
+    );
+    await f.store.sqlRun(
+      "update reinstatement_attempts set state = 'expired', version = version + 1 where id = $1",
+      [prepared.attemptId],
+    );
+    expect((await schedule(f.store, f.c.now())).cadenceDue).toBe(true);
+    await lifecycleTick(f.store, f.c.now());
+    expect((await deletionRows(f.store, f.instanceId)).sort()).toEqual(
+      [
+        paymentOperationId("cancel_asset", EPE),
+        paymentOperationId("remove_dns", EPE),
+      ].sort(),
+    );
+  });
 });

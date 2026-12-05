@@ -35,10 +35,7 @@ import {
 } from "./lifecycle.ts";
 import type { InstanceRow, Store } from "./store.ts";
 import type { SubscriptionRow } from "./stripe/billing-store.ts";
-import {
-  checkoutExpiryOperationId,
-  type ReinstatementAttemptRow,
-} from "./reinstatement.ts";
+import { reinstatementFactsFor } from "./reinstatement.ts";
 
 const LIFECYCLE_TICK_ACTOR = "lifecycle-tick";
 
@@ -80,8 +77,10 @@ export async function loadPaymentLifecycleInputs(
   if (!sub || sub.instance_id !== instanceId) return null;
   const instance = await store.getInstance(instanceId);
   if (!instance) return null;
+  const reinstatement = await reinstatementFactsFor(store, sub.id, opts);
   return {
     instance,
+    reinstatement,
     asset: await store.assetForInstance(instance.id),
     operations: await store.operationsFor(instance.id),
     subscription: {
@@ -457,27 +456,9 @@ export async function lifecycleTick(
         const instance = await store.getInstance(sub.instance_id);
         if (!instance) return null;
 
-        // Same serialization row as webhook linkage. If linkage wins, this
-        // sees accepted and opens no deletion. If this wins at the boundary,
-        // linkage later sees the expiry/deletion path and becomes a refund.
-        const attempt = await store.sqlGet<ReinstatementAttemptRow>(
-          "select * from reinstatement_attempts where closed_subscription_id = $1 for update",
-          [sub.id],
-        );
-        const expiry = attempt
-          ? await store.getOperation(checkoutExpiryOperationId(attempt.id))
-          : null;
-        const reinstatement = attempt
-          ? {
-              state: attempt.state === "opening" ? "pending" : attempt.state,
-              attemptId: attempt.id,
-              fenceExpiresAt: attempt.fence_expires_at,
-              expiryProven:
-                attempt.state === "expired" ||
-                attempt.state === "attention" ||
-                expiry?.status === "succeeded",
-            }
-          : null;
+        const reinstatement = await reinstatementFactsFor(store, sub.id, {
+          lock: true,
+        });
 
         const decision = decideLifecycle({
           instance,

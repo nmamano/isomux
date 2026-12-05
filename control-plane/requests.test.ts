@@ -402,15 +402,10 @@ describe("a suspended office is not restarted", () => {
     ).toBe(false);
   }
 
-  for (const billing of [
-    { status: "past_due" },
-    { status: "unpaid" },
-    {
-      status: "canceled",
-      ended_at: 1,
-      cancellation_reason: "payment_failed",
-    },
-  ]) {
+  for (const billing of [{ status: "past_due" }, { status: "unpaid" }] as {
+    status: string;
+    cancellation_reason?: string;
+  }[]) {
     test(`a dunning suspension (${billing.status}${billing.cancellation_reason ? `, ${billing.cancellation_reason}` : ""}) refuses restart before enqueue`, async () => {
       const b = await bed();
       await subscribe(b, billing);
@@ -419,6 +414,28 @@ describe("a suspended office is not restarted", () => {
         ok: false,
         code: "payment_suspended",
         reason: REFUSAL_WORDS.payment_suspended,
+      });
+      await nothingOpened(b);
+    });
+  }
+
+  // A subscription Stripe ended (task 4f950673): no invoice is left to pay and
+  // a dispute is no failed payment, so the payment refusal's words would be
+  // wrong. The neutral refusal sends the customer to the dashboard, which
+  // offers the restart.
+  for (const reason of ["payment_failed", "payment_disputed", null]) {
+    test(`a suspension after Stripe ended the subscription (${reason}) refuses restart with the neutral words`, async () => {
+      const b = await bed();
+      await subscribe(b, {
+        status: "canceled",
+        ended_at: 1,
+        cancellation_reason: reason,
+      });
+      await poweredOff(b, dunning);
+      expect(await restart(b)).toMatchObject({
+        ok: false,
+        code: "cancellation_suspended",
+        reason: REFUSAL_WORDS.cancellation_suspended,
       });
       await nothingOpened(b);
     });

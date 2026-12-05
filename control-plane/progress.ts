@@ -23,13 +23,17 @@
 import { accessForRows, windowIsOpen, type AccessView } from "./access.ts";
 import {
   cancellationStateFrom,
+  decidePaymentLifecycle,
   isCustomerCancellation,
+  isEndedByStripe,
+  latestDunningSuspension,
+  paymentDeletionDue,
+  RETENTION_MS,
   type LifecyclePhase,
 } from "./lifecycle.ts";
 import {
-  attemptForClosedSubscription,
   checkReinstatementEligibility,
-  checkoutExpiryOperationId,
+  reinstatementFactsFor,
   type ReinstatementRefusal,
 } from "./reinstatement.ts";
 import { LIVENESS_STRIKES } from "./liveness.ts";
@@ -450,8 +454,25 @@ async function lifecycleViewOf(
   asset: AssetRow | null,
   now: number,
 ): Promise<LifecycleView | null> {
+  if (!row) return null;
   if (
-    !row ||
+    isEndedByStripe({
+      status: row.status,
+      endedAt: row.ended_at,
+      cancellationReason: row.cancellation_reason,
+    })
+  ) {
+    return paymentEndViewOf(
+      store,
+      instanceId,
+      reservation,
+      row,
+      operations,
+      asset,
+      now,
+    );
+  }
+  if (
     !isCustomerCancellation({
       endedAt: row.ended_at,
       cancellationReason: row.cancellation_reason,
@@ -460,10 +481,9 @@ async function lifecycleViewOf(
     return null;
   }
   const subscriptionId = row.id;
-  const attempt = await attemptForClosedSubscription(store, subscriptionId);
-  const expiry = attempt
-    ? await store.getOperation(checkoutExpiryOperationId(attempt.id))
-    : null;
+  const reinstatement = await reinstatementFactsFor(store, subscriptionId, {
+    lock: false,
+  });
   const state = subscriptionId
     ? cancellationStateFrom(
         {
@@ -475,17 +495,7 @@ async function lifecycleViewOf(
         operations,
         asset,
         now,
-        attempt
-          ? {
-              state: attempt.state === "opening" ? "pending" : attempt.state,
-              attemptId: attempt.id,
-              fenceExpiresAt: attempt.fence_expires_at,
-              expiryProven:
-                attempt.state === "expired" ||
-                attempt.state === "attention" ||
-                expiry?.status === "succeeded",
-            }
-          : null,
+        reinstatement,
       )
     : null;
   if (!state) return null;
@@ -508,6 +518,97 @@ async function lifecycleViewOf(
       ? { allowed: true, reason: null }
       : { allowed: false, code: eligibility.code, reason: eligibility.reason },
   };
+}
+
+/**
+ * The timeline of a subscription Stripe ended (a dispute, a failed-payment
+ * cancel): the payment lifecycle's, from the same functions the tick decides
+ * with. Keyed on the end's power-off - a dunning power_off for THIS
+ * subscription, in any status - so an end with none (one before this rule, a
+ * legacy row) keeps the plain view rather than claim a power-off nobody runs.
+ * No grace week on this path, so graceEnd is always null.
+ */
+async function paymentEndViewOf(
+  store: Store,
+  instanceId: string,
+  reservation: ReservationRow,
+  row: SubscriptionRow,
+  operations: OperationRow[],
+  asset: AssetRow | null,
+  now: number,
+): Promise<LifecycleView | null> {
+  if (!operations.some((op) => isDunningPowerOffFor(op, row.id))) return null;
+  const eligibility = await checkReinstatementEligibility(store, {
+    reservation,
+    closed: row,
+    now,
+  });
+  const reinstate: LifecycleView["reinstate"] = eligibility.ok
+    ? { allowed: true, reason: null }
+    : { allowed: false, code: eligibility.code, reason: eligibility.reason };
+  const suspension = latestDunningSuspension(operations);
+  const instance = await store.getInstance(instanceId);
+  if (
+    !instance ||
+    !suspension ||
+    suspension.subscription !== row.id ||
+    suspension.poweredOffAt === null
+  ) {
+    // Not proven off yet: 14 days from the end is the earliest the deletion
+    // can be, and the real date is never earlier.
+    return {
+      phase: "power_off_due",
+      graceEnd: null,
+      retentionEnd: row.ended_at! + RETENTION_MS,
+      poweredOff: false,
+      reinstate,
+    };
+  }
+  const reinstatement = await reinstatementFactsFor(store, row.id, {
+    lock: false,
+  });
+  const decision = decidePaymentLifecycle({
+    instance,
+    asset,
+    operations,
+    subscription: {
+      id: row.id,
+      status: row.status,
+      endedAt: row.ended_at,
+      cancellationReason: row.cancellation_reason,
+    },
+    reinstatement,
+    now,
+  });
+  if (decision.phase === "serving") return null;
+  return {
+    phase: decision.phase,
+    graceEnd: null,
+    retentionEnd: paymentDeletionDue(operations, {
+      ...suspension,
+      poweredOffAt: suspension.poweredOffAt,
+    }),
+    poweredOff:
+      decision.phase === "suspended" ||
+      decision.phase === "reinstatement_pending" ||
+      decision.phase === "checkout_expiry_due" ||
+      decision.phase === "deprovision_due",
+    reinstate,
+  };
+}
+
+/** A dunning power_off stamped with this subscription, in any status. */
+function isDunningPowerOffFor(
+  op: OperationRow,
+  subscriptionId: string,
+): boolean {
+  if (op.kind !== "power_off") return false;
+  try {
+    const ev = JSON.parse(op.evidence) as Record<string, unknown>;
+    return ev.reason === "dunning" && ev.subscription === subscriptionId;
+  } catch {
+    return false;
+  }
 }
 
 /**

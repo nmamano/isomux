@@ -712,3 +712,259 @@ describe("the race: a payment that lands while the deletion is being decided", (
     expect(blocked).toBe(true);
   }, 20_000);
 });
+
+// A subscription Stripe ended (task 4f950673; Nil, 2026-12-05: "Power off,
+// email the deletion date, delete after 14 days"), through the webhook
+// processor and the lifecycle tick. formal/provisioning gap-dispute and
+// gap-stale-dunning are the two shapes: a dispute cancel, and a failed-payment
+// cancel whose events all fetch the subscription as canceled, so no dunning
+// episode was ever opened.
+describe("a subscription Stripe ended, from the event to the deletion", () => {
+  const END_EP = "end-sub_1";
+  const END_OFF = suspensionOperationId(END_EP);
+  const ENDED_AT = P - 60_000;
+
+  /** A live office on an active subscription with no dunning episode. */
+  async function seedLive(
+    store: Store,
+    over: { serviceState?: string; assetState?: string } = {},
+  ): Promise<void> {
+    await store.createInstance({
+      id: "inst-1",
+      run_id: null,
+      name: "cp2.test.isomux.app",
+      plan: "V153",
+      region: "EU",
+      service_state: (over.serviceState ?? "live") as never,
+      goal: "live",
+      access_window_expires_at: null,
+    });
+    await store.createAsset({
+      id: "asset-1",
+      instance_id: "inst-1",
+      provider: "contabo",
+      provider_id: "203474835",
+      intent_id: null,
+      asset_state: (over.assetState ?? "active") as never,
+      ipv4: "169.58.97.2",
+      service_ends_at: null,
+      host_key_fingerprint: null,
+      next_reconcile_at: 0,
+    });
+    await store.tx(async () => {
+      const account = await ensureAccount(store, {
+        id: "acct-1",
+        email: "owner@example.test",
+      });
+      await insertSubscription(store, {
+        id: "sub_1",
+        account_id: account.id,
+        instance_id: "inst-1",
+        stripe_customer_id: "cus_1",
+        status: "active",
+        current_period_end: P + 20 * DAY,
+        cancel_at_period_end: 0,
+        ended_at: null,
+        canceled_at: null,
+        cancellation_reason: null,
+        discount_percent_off: null,
+        discount_coupon_id: null,
+        discount_ends_at: null,
+        ever_full_discount: 0,
+        latest_invoice_id: null,
+        payment_failures: 0,
+        exhaustion_observed_at: null,
+        coupon_grace_until: null,
+        episode_id: null,
+        last_event_id: null,
+        last_event_created: null,
+      });
+    });
+  }
+
+  /** One event whose fetched subscription is canceled with this reason. */
+  async function endEvent(
+    store: Store,
+    eventId: string,
+    eventType: string,
+    reason: string | null,
+  ): Promise<void> {
+    await store.tx(() =>
+      applyEvent(store, {
+        eventId,
+        eventType,
+        eventCreated: store.now(),
+        now: store.now(),
+        subscription: {
+          id: "sub_1",
+          customerId: "cus_1",
+          status: "canceled",
+          currentPeriodEnd: P + 20 * DAY,
+          cancelAtPeriodEnd: false,
+          endedAt: ENDED_AT,
+          canceledAt: ENDED_AT,
+          cancellationReason: reason,
+          discount: null,
+          latestInvoiceId: null,
+          metadata: {},
+          livemode: false,
+        },
+      }),
+    );
+  }
+
+  async function powerOffs(store: Store) {
+    return (await store.operationsFor("inst-1"))
+      .filter((o) => o.kind === "power_off")
+      .map((o) => ({
+        id: o.id,
+        status: o.status,
+        evidence: JSON.parse(o.evidence) as Record<string, unknown>,
+      }));
+  }
+
+  /** The open rows whose source is the subscription: the billing rows. */
+  async function billingRows(store: Store) {
+    return (await store.openReasons("inst-1"))
+      .filter((r) => r.source_op_id === "sub_1")
+      .map((r) => r.severity);
+  }
+
+  test.each([
+    [
+      "payment_failed",
+      "customer.subscription.deleted",
+      "invoice.payment_failed",
+    ],
+    [
+      "payment_failed",
+      "invoice.payment_failed",
+      "customer.subscription.deleted",
+    ],
+    [
+      "payment_disputed",
+      "customer.subscription.deleted",
+      "customer.subscription.updated",
+    ],
+  ])(
+    "ended (%s), seen by %s then %s: one power-off and one warning row",
+    async (reason, firstType, secondType) => {
+      const c = clock(P);
+      const store = await openTestStore(c.now);
+      await seedLive(store);
+
+      await endEvent(store, "evt_a", firstType, reason);
+      await endEvent(store, "evt_b", secondType, reason);
+
+      const offs = await powerOffs(store);
+      expect(offs.map((o) => [o.id, o.status])).toEqual([[END_OFF, "pending"]]);
+      // The payment lifecycle's readers key on this stamp (agreed design: the
+      // reason stays "dunning"; the subscription row tells the end apart).
+      expect(offs[0]!.evidence).toMatchObject({
+        reason: "dunning",
+        subscription: "sub_1",
+        episode: END_EP,
+      });
+      expect(await billingRows(store)).toEqual(["warning"]);
+    },
+  );
+
+  test("the box goes off, the customer is mailed that the subscription ended, and the server is deleted at the date", async () => {
+    const c = clock(P);
+    const store = await openTestStore(c.now);
+    await seedLive(store);
+    await endEvent(
+      store,
+      "evt_end",
+      "customer.subscription.deleted",
+      "payment_disputed",
+    );
+    expect((await store.getOperation(END_OFF))?.status).toBe("pending");
+    // The power-off as the ticker completes it.
+    await succeed(store, END_OFF, {
+      reason: "dunning",
+      subscription: "sub_1",
+      episode: END_EP,
+      poweredOff: true,
+      poweredOffAt: P,
+    });
+    const inst = (await store.getInstance("inst-1"))!;
+    await store.casInstance(inst.id, inst.version, {
+      service_state: "suspended",
+    });
+
+    c.set(P + 60_000);
+    expect((await schedule(store, c.now())).cadenceDue).toBe(true);
+    await lifecycleTick(store, c.now());
+    const notice = paymentOperationId("payment_notice", END_EP);
+    const mail = (await store.getOperation(notice))!;
+    expect(mail.kind).toBe("payment_notice");
+    expect(JSON.parse(mail.evidence)).toMatchObject({
+      reason: PAYMENT_LIFECYCLE_REASON,
+      subscription: "sub_1",
+      episode: END_EP,
+      deletesAt: P + RETENTION_MS,
+      ended: true,
+    });
+
+    const sent = P + 60_000;
+    const due = sent + RETENTION_MS;
+    await succeed(store, notice, {
+      reason: PAYMENT_LIFECYCLE_REASON,
+      subscription: "sub_1",
+      episode: END_EP,
+      deletesAt: P + RETENTION_MS,
+      ended: true,
+      sent: true,
+      sentAt: sent,
+    });
+    c.set(P + 2 * DAY);
+    const between = await schedule(store, c.now());
+    expect(between.cadenceDue).toBe(false);
+    expect(between.nextDueAt).toBe(due - 3 * DAY);
+
+    c.set(due - 1);
+    await lifecycleTick(store, c.now());
+    const cancel = paymentOperationId("cancel_asset", END_EP);
+    expect(await store.getOperation(cancel)).toBeNull();
+    const reminder = (await store.getOperation(
+      paymentOperationId("payment_reminder", END_EP),
+    ))!;
+    expect(JSON.parse(reminder.evidence)).toMatchObject({ ended: true });
+
+    c.set(due);
+    await lifecycleTick(store, c.now());
+    expect((await store.getOperation(cancel))?.kind).toBe("cancel_asset");
+    expect(
+      (await store.getOperation(paymentOperationId("remove_dns", END_EP)))
+        ?.kind,
+    ).toBe("remove_dns");
+  });
+
+  test.each([
+    ["deprovisioned", "deprovisioned", "cancelled"],
+    ["live with its asset cancelled", "live", "cancelled"],
+    ["live with its asset absent", "live", "absent"],
+  ])(
+    "an end seen on an office that is %s powers nothing off and raises nothing",
+    async (_label, serviceState, assetState) => {
+      const c = clock(P);
+      const store = await openTestStore(c.now);
+      await seedLive(store, { serviceState, assetState });
+      await endEvent(
+        store,
+        "evt_late",
+        "invoice.payment_failed",
+        "payment_disputed",
+      );
+      // The enabling condition: the event was applied.
+      expect(
+        (await store.sqlGet<{ status: string }>(
+          "select status from subscriptions where id = 'sub_1'",
+        ))!.status,
+      ).toBe("canceled");
+      expect(await powerOffs(store)).toEqual([]);
+      expect(await billingRows(store)).toEqual([]);
+    },
+  );
+});

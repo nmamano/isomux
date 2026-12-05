@@ -3,7 +3,11 @@
 // proof that it is allowed to govern the old instance.
 
 import {
+  type ReinstatementFacts,
+  isEndedByStripe,
+  latestDunningSuspension,
   lifecycleOperationId,
+  paymentDeletionDue,
   RETENTION_MS,
   poweredOffAtFrom,
 } from "./lifecycle.ts";
@@ -126,7 +130,13 @@ export type ReinstatementRefused = Refusal & {
 };
 
 export type Eligibility =
-  { ok: true; operations: OperationRow[] } | ReinstatementRefused;
+  | {
+      ok: true;
+      operations: OperationRow[];
+      /** The last instant a restart may land before: the attempt's fence. */
+      deadline: number;
+    }
+  | ReinstatementRefused;
 
 function refusal(code: ReinstatementRefusal): ReinstatementRefused {
   return {
@@ -147,13 +157,23 @@ export async function checkReinstatementEligibility(
   },
 ): Promise<Eligibility> {
   const { reservation, closed, now } = args;
+  // Two ends can be restarted: the customer's own cancellation (the
+  // cancellation lifecycle retains the box 14 days from the end), and an end
+  // by Stripe (a dispute, a failed-payment cancel), whose box the payment
+  // lifecycle retains until the deletion date it mailed.
+  const endedByStripe = isEndedByStripe({
+    status: closed.status,
+    endedAt: closed.ended_at,
+    cancellationReason: closed.cancellation_reason,
+  });
   if (
     closed.instance_id !== reservation.instance_id ||
     closed.ended_at === null ||
-    closed.cancellation_reason !== "cancellation_requested"
+    (closed.cancellation_reason !== "cancellation_requested" && !endedByStripe)
   )
     return refusal("not_cancelled");
-  if (now >= closed.ended_at + RETENTION_MS) return refusal("too_late");
+  if (!endedByStripe && now >= closed.ended_at + RETENTION_MS)
+    return refusal("too_late");
   const instance = await store.getInstance(reservation.instance_id);
   if (!instance || instance.service_state !== "suspended")
     return refusal("not_suspended");
@@ -167,18 +187,35 @@ export async function checkReinstatementEligibility(
     )
   )
     return refusal("deletion_started");
-  const expectedPowerOff = lifecycleOperationId(
-    "power_off",
-    closed.id,
-    closed.ended_at,
-  );
-  const powerOff = operations.find((op) => op.id === expectedPowerOff);
-  if (
-    !powerOff ||
-    powerOff.status !== "succeeded" ||
-    poweredOffAtFrom(operations, closed.id, closed.ended_at) === null
-  )
-    return refusal("power_off_not_proven");
+  let deadline = closed.ended_at + RETENTION_MS;
+  if (endedByStripe) {
+    // The payment lifecycle's suspension of THIS subscription, proven off.
+    const suspension = latestDunningSuspension(operations);
+    if (
+      !suspension ||
+      suspension.subscription !== closed.id ||
+      suspension.poweredOffAt === null
+    )
+      return refusal("power_off_not_proven");
+    deadline = paymentDeletionDue(operations, {
+      ...suspension,
+      poweredOffAt: suspension.poweredOffAt,
+    });
+    if (now >= deadline) return refusal("too_late");
+  } else {
+    const expectedPowerOff = lifecycleOperationId(
+      "power_off",
+      closed.id,
+      closed.ended_at,
+    );
+    const powerOff = operations.find((op) => op.id === expectedPowerOff);
+    if (
+      !powerOff ||
+      powerOff.status !== "succeeded" ||
+      poweredOffAtFrom(operations, closed.id, closed.ended_at) === null
+    )
+      return refusal("power_off_not_proven");
+  }
   const foreign = await store.sqlGet<{ id: string }>(
     "select id from subscriptions where instance_id = $1 and account_id <> $2 limit 1",
     [instance.id, reservation.account_id],
@@ -192,7 +229,41 @@ export async function checkReinstatementEligibility(
   // customer supplied no key. Only the installed-key fingerprint proves access.
   if (!handoff && instance.customer_ssh_key_fingerprint === null)
     return refusal("no_customer_access");
-  return { ok: true, operations };
+  return { ok: true, operations, deadline };
+}
+
+/**
+ * The restart (reinstatement) attempt for a closed subscription, as both
+ * lifecycle machines and the office page read it, or null for none.
+ *
+ * `lock` takes the attempt FOR UPDATE inside the caller's transaction: the
+ * same serialization row as webhook linkage. If linkage wins, the machine sees
+ * accepted and opens no deletion. If the machine wins at the boundary, linkage
+ * later sees the expiry/deletion path and becomes a refund.
+ */
+export async function reinstatementFactsFor(
+  store: Store,
+  closedSubscriptionId: string,
+  opts: { lock: boolean },
+): Promise<ReinstatementFacts | null> {
+  const attempt = await store.sqlGet<ReinstatementAttemptRow>(
+    "select * from reinstatement_attempts where closed_subscription_id = $1" +
+      (opts.lock ? " for update" : ""),
+    [closedSubscriptionId],
+  );
+  if (!attempt) return null;
+  const expiry = await store.getOperation(
+    checkoutExpiryOperationId(attempt.id),
+  );
+  return {
+    state: attempt.state === "opening" ? "pending" : attempt.state,
+    attemptId: attempt.id,
+    fenceExpiresAt: attempt.fence_expires_at,
+    expiryProven:
+      attempt.state === "expired" ||
+      attempt.state === "attention" ||
+      expiry?.status === "succeeded",
+  };
 }
 
 export function reinstatementAttemptId(closedSubscriptionId: string): string {
@@ -267,12 +338,13 @@ export async function prepareReinstatementCheckout(
       ? existing.checkout_generation + (existing.state === "expired" ? 1 : 0)
       : 1;
     // Five seconds is transport/API-floor safety only. The customer boundary
-    // is fence_expires_at, which remains the old subscription retention end.
+    // is fence_expires_at: the old subscription's retention end, or for an
+    // end by Stripe the payment lifecycle's deletion date.
     const stripeExpiresAt =
       existing && existing.state !== "expired"
         ? existing.stripe_expires_at
         : stripeCallPreparedAt + REINSTATEMENT_CHECKOUT_MS + 5_000;
-    const fenceExpiresAt = closed.ended_at! + RETENTION_MS;
+    const fenceExpiresAt = eligible.deadline;
     if (!existing) {
       await store.sqlRun(
         "insert into reinstatement_attempts " +

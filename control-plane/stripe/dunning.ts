@@ -22,6 +22,7 @@ import type {
   StripeOwnedPatch,
   SubscriptionRow,
 } from "./billing-store.ts";
+import { isEndedByStripe } from "../lifecycle.ts";
 import type { InvoiceSnapshot, SubscriptionSnapshot } from "./shapes.ts";
 
 /**
@@ -48,6 +49,9 @@ export interface LadderInputs {
   /** Milliseconds. Recorded as evidence; never used to order anything. */
   eventCreated: number;
   now: number;
+  /** The linked office is deprovisioned or its provider asset is gone: an
+   * end seen now powers nothing off and tells nobody. */
+  officeGone?: boolean;
 }
 
 export interface LadderDecision {
@@ -65,7 +69,13 @@ export interface LadderDecision {
    */
   resume: boolean;
   attention:
-    | { kind: "raise"; reason: string; severity: "warning" | "critical" }
+    | {
+        kind: "raise";
+        reason: string;
+        severity: "warning" | "critical";
+        /** Raise at most once per subscription, ever (raiseAttentionIn). */
+        once?: boolean;
+      }
     | { kind: "clear" }
     | { kind: "none" };
   /** Classified, for the audit row. Never an object body. */
@@ -342,24 +352,85 @@ export function decide(inputs: LadderInputs): LadderDecision {
     };
   }
 
-  // ------------------------------------------- ended while owing money
+  // ------------------------------------------------- ended by Stripe
   //
-  // OBSERVED 2026-08-09 (slice 3, live test-clock exercise): on an account whose
-  // failed-payment setting is "cancel subscription", Stripe's retry exhaustion
-  // arrives as `customer.subscription.deleted` with
-  // `cancellation_details.reason = "payment_failed"` - NOT as a lingering
-  // `past_due`. So the suspension boundary is never reached on that setting, and a
-  // ladder that only watched for unpaid statuses would leave a live box behind an
-  // unpaid subscription with nobody told.
+  // Stripe ended the subscription for a reason other than the customer's own
+  // cancel: a dispute, a failed payment (observed 2026-08-09 as
+  // `customer.subscription.deleted` with `payment_failed` on the "cancel
+  // subscription" failed-payment setting), or no reason. No other machine owns
+  // such a box (decideLifecycle acts only on a customer cancellation), so this
+  // arm powers it off once, and the payment lifecycle then mails the deletion
+  // date and deletes it 14 days later unless the customer restarts it.
   //
-  // No suspension is requested here: ending a service is cancellation, which is
-  // slice 5's boundary, not this slice's. What this does is refuse to be silent -
-  // the episode stays open as the record, and a human is told.
+  // Edge-triggered, like the ladder's own suspension: whichever event first
+  // sees the end asks, and the episode moves to `suspension_requested` so a
+  // later event asks nothing more. With no episode open, the episode id is
+  // derived from the subscription, so the power-off id does not depend on
+  // which event came first.
   if (
-    (subscription.status === "canceled" ||
-      subscription.status === "incomplete_expired") &&
-    state !== "none"
+    isEndedByStripe({
+      status: subscription.status,
+      endedAt: subscription.endedAt,
+      cancellationReason: subscription.cancellationReason,
+    })
   ) {
+    if (inputs.officeGone) {
+      return {
+        stripeOwned,
+        episode: {},
+        suspension: null,
+        resume: false,
+        attention: { kind: "none" },
+        note: `ended by Stripe (${subscription.cancellationReason ?? "no reason"}) on an office already gone; nothing to power off`,
+      };
+    }
+    const attention = {
+      kind: "raise" as const,
+      reason:
+        `Stripe ended this subscription ` +
+        `(${subscription.cancellationReason ?? "no reason given"}); the ` +
+        `office is being suspended, and its server is deleted at least 14 ` +
+        `days after the customer is mailed, unless they restart the ` +
+        `subscription`,
+      severity: "warning" as const,
+      // Once per subscription, ever: the payment lifecycle clears it when the
+      // office is reinstated or gone, and a late event for this ended
+      // subscription (Stripe retries for days) must not raise it again.
+      once: true,
+    };
+    if (state === "suspension_requested") {
+      return {
+        stripeOwned,
+        episode: {},
+        suspension: null,
+        resume: false,
+        attention,
+        note: `ended by Stripe after a dunning suspension was requested`,
+      };
+    }
+    const episodeId =
+      state === "none" || !row?.episode_id
+        ? `end-${subscription.id}`
+        : row.episode_id;
+    return {
+      stripeOwned,
+      episode: {
+        episode_state: "suspension_requested",
+        episode_id: episodeId,
+        coupon_grace_until: null,
+      },
+      suspension: { episodeId },
+      resume: false,
+      attention,
+      note: `ended by Stripe (${subscription.cancellationReason ?? "no reason"}); suspension requested`,
+    };
+  }
+
+  // ---------------------------------------- expired with an episode open
+  //
+  // A first payment that never completed has no box to power off; an episode
+  // open on one is unexpected, so a human is told.
+  if (subscription.status === "incomplete_expired" && state !== "none") {
     return {
       stripeOwned,
       episode: {},
@@ -378,8 +449,9 @@ export function decide(inputs: LadderInputs): LadderDecision {
   }
 
   // -------------------------------------------------- everything else
-  // incomplete, paused, and a clean cancellation with no episode open: cached, no
-  // ladder transition, nothing to tell anyone.
+  // incomplete, paused, and a customer's own cancellation (the cancellation
+  // machine's, whatever the episode): cached, no ladder transition, nothing to
+  // tell anyone.
   return {
     stripeOwned,
     episode: {},

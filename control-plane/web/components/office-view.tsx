@@ -1368,7 +1368,9 @@ function CancelPanel({
         </p>
       );
     }
-    if (sub.cancellationPolicy === "launch") {
+    // No grace week: the launch policy, or an end by Stripe (a dispute, a
+    // failed-payment cancel), whose timeline never has one.
+    if (sub.cancellationPolicy === "launch" || life.graceEnd === null) {
       return (
         <>
           <p className="callout" data-testid="cancel-power-off">
@@ -1388,7 +1390,7 @@ function CancelPanel({
         <p className="callout" data-testid="cancel-grace">
           {i18n.t("office.cancel.grace", {
             endedAt: day(sub.endedAt!),
-            graceEnd: day(life.graceEnd!),
+            graceEnd: day(life.graceEnd),
           })}
         </p>
         {life.phase === "grace" ? null : (

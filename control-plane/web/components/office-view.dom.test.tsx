@@ -684,3 +684,79 @@ describe("the card and payment button", () => {
     });
   }
 });
+
+// A subscription Stripe ended (task 4f950673). Its timeline has no grace week
+// (graceEnd null), whatever the subscription's own cancellation policy says:
+// a legacy-policy subscription must get the no-grace sentence with the real
+// date, never the grace sentence (which would print day(null)).
+describe("an office whose subscription Stripe ended", () => {
+  const RESTART_BY = Date.UTC(2027, 1, 14);
+  const endedView = (
+    phase: "power_off_due" | "suspended",
+    policy: "legacy" | "launch",
+  ): ProgressView => ({
+    ...liveView,
+    serviceState: phase === "suspended" ? "suspended" : "live",
+    ready: false,
+    subscription: {
+      ...liveView.subscription!,
+      status: "canceled",
+      endedAt: Date.UTC(2027, 0, 31),
+      customerCancelled: false,
+      cancellationPolicy: policy,
+    },
+    lifecycle: {
+      phase,
+      graceEnd: null,
+      retentionEnd: RESTART_BY,
+      poweredOff: phase === "suspended",
+      reinstate:
+        phase === "suspended"
+          ? { allowed: true, reason: null }
+          : {
+              allowed: false,
+              code: "power_off_not_proven",
+              reason: "The English sentence the server sent.",
+            },
+    },
+  });
+  const page = (view: ProgressView): HTMLElement => {
+    const box = document.createElement("div");
+    box.innerHTML = renderToStaticMarkup(
+      createElement(OfficeView, {
+        language: "en",
+        initial: view,
+        instanceId: view.instanceId,
+      }),
+    );
+    return box;
+  };
+  const shown = (box: HTMLElement, testId: string): boolean =>
+    box.querySelector(`[data-testid="${testId}"]`) !== null;
+
+  test.each(["legacy", "launch"] as const)(
+    "being powered off (policy %s): the no-grace sentence with the date, no grace, no cancel offer",
+    (policy) => {
+      const box = page(endedView("power_off_due", policy));
+      expect([policy, shown(box, "cancel-power-off")]).toEqual([policy, true]);
+      expect([policy, shown(box, "cancel-grace")]).toEqual([policy, false]);
+      expect([policy, shown(box, "cancel-button")]).toEqual([policy, false]);
+      const text =
+        box.querySelector('[data-testid="cancel-power-off"]')?.textContent ??
+        "";
+      expect([policy, text.includes("2027-02-14")]).toEqual([policy, true]);
+    },
+  );
+
+  test("suspended: the suspension and its date, and the restart offered", () => {
+    const box = page(endedView("suspended", "legacy"));
+    expect(shown(box, "cancel-suspended")).toBe(true);
+    expect(
+      (
+        box.querySelector('[data-testid="cancel-suspended"]')?.textContent ?? ""
+      ).includes("2027-02-14"),
+    ).toBe(true);
+    expect(shown(box, "reinstate-button")).toBe(true);
+    expect(shown(box, "cancel-button")).toBe(false);
+  });
+});

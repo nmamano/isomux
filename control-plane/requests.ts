@@ -18,7 +18,11 @@
 //   message's provenance, never the outcome.
 
 import { accessForInstance, windowIsOpen, type AccessView } from "./access.ts";
-import { cancellationStateFrom, restartAllowedIn } from "./lifecycle.ts";
+import {
+  cancellationStateFrom,
+  isEndedByStripe,
+  restartAllowedIn,
+} from "./lifecycle.ts";
 import {
   deadlinesFor,
   newOperationId,
@@ -332,9 +336,23 @@ export async function requestRestart(
     if (cancellation && !restartAllowedIn(cancellation.timeline.phase)) {
       return refuse("cancellation_suspended");
     }
+    // A suspended office whose subscription Stripe ended (a dispute, a
+    // failed-payment cancel) has no invoice to pay: the office page offers a
+    // restart of the subscription instead.
+    const instance = await store.getInstance(req.instanceId);
+    if (
+      instance?.service_state === "suspended" &&
+      cancelled &&
+      isEndedByStripe({
+        status: cancelled.status,
+        endedAt: cancelled.ended_at,
+        cancellationReason: cancelled.cancellation_reason,
+      })
+    ) {
+      return refuse("cancellation_suspended");
+    }
     // Past the cancellation fence, a suspended office is a dunning suspension;
     // requestResume is the way out.
-    const instance = await store.getInstance(req.instanceId);
     if (instance?.service_state === "suspended") {
       return refuse("payment_suspended");
     }

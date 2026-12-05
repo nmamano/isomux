@@ -668,7 +668,11 @@ shape-change list in `control-plane/README.md`):
   (dashboard-only; there is no API for it), or this section should say that
   exhaustion ends the service rather than suspending it. Until then the ladder
   treats a cancellation with an open dunning episode as a critical attention case
-  rather than passing over it in silence.
+  rather than passing over it in silence. (Since task 4f950673, any end by
+  Stripe that is not the customer's own cancel powers the box off and the
+  payment lifecycle deletes it 14 days after the mail, unless the customer
+  restarts the subscription; control-plane/README.md, "A subscription Stripe
+  ended".)
 
   **RESOLVED, verified 2026-08-10.** Nil flipped the setting to *mark unpaid*
   in the dashboard on 2026-08-10 (live mode; the dashboard mirrors these

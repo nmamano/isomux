@@ -2254,8 +2254,9 @@ that older examples get wrong.
   `next_payment_attempt: null`. That is the account's "manage failed payments"
   setting, and it means the design's suspend-on-exhaustion boundary is not
   reachable while it says "cancel": a subscription never sits unpaid. The ladder
-  therefore treats a cancellation with an open episode as a critical attention
-  case rather than silence.
+  first treated a cancellation with an open episode as a critical attention
+  case; since task 4f950673 it powers the box off and the payment lifecycle
+  deletes it ("A subscription Stripe ended").
 - **A subscription's period end lives on its ITEMS**
   (`items.data[].current_period_end`), not on the subscription.
 - **An invoice names its subscription through
@@ -3229,6 +3230,33 @@ the window resumes the office as before. Once a payment deletion row exists,
 `attention --resolve`): the refund is done by hand in Stripe. After the
 deletion the Stripe subscription stays `unpaid`; Stripe leaves its new invoices
 as unattempted drafts.
+
+### A subscription Stripe ended (task 4f950673)
+
+Nil, 2026-12-05: a subscription that Stripe ends for a reason other than the
+customer's own cancel (`payment_disputed`, `payment_failed`, or no reason) goes
+the same way. The first applied event that fetches it `canceled` with such a
+reason (`dunning.ts` decide, the end-by-Stripe arm) moves the episode to
+`suspension_requested` and requests the suspension: under episode
+`end-<subscription>` when no episode was open, under the open episode's own id
+otherwise. It raises one warning billing row (source: the subscription). A later
+event asks nothing more. An office already deprovisioned, or whose asset is
+`cancelled` or `absent` (`officeGone` in reconcile.ts), gets neither. From the
+proven power-off the payment arm above owns it, with three differences:
+
+- The mail and the reminder carry `ended: true` in their opener evidence and
+  ask the customer to restart the subscription on the office page, not to pay
+  an invoice.
+- The customer can restart it (reinstatement.ts) until the deletion date
+  (`paymentDeletionDue`), which is also the attempt's fence. A pending restart
+  holds the deletion; past the fence its Checkout is expired first, as in the
+  cancellation timeline. An accepted restart stops the arm (`reinstated`).
+- The arm clears the billing rows on the subscription once the office is
+  reinstated or its asset is gone.
+
+The office page shows this timeline from the same functions (`progress.ts`),
+and a server restart there is refused with the cancellation wording, not the
+"pay the open invoice" one.
 
 ### Reinstating the retained office
 

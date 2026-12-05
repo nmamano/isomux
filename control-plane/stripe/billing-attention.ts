@@ -13,7 +13,13 @@ import type { Store } from "../store.ts";
 import type { SubscriptionRow } from "./billing-store.ts";
 
 export type BillingAttention =
-  | { kind: "raise"; reason: string; severity: "warning" | "critical" }
+  | {
+      kind: "raise";
+      reason: string;
+      severity: "warning" | "critical";
+      /** Refuse the raise if this row was ever raised (raiseAttentionIn). */
+      once?: boolean;
+    }
   | { kind: "clear" }
   | { kind: "none" };
 
@@ -59,6 +65,7 @@ export async function applyBillingAttention(
       reason: attention.reason,
       severity: attention.severity,
       actor,
+      once: attention.once,
     });
     return;
   }

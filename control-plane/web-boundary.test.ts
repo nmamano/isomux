@@ -383,10 +383,20 @@ describe("the privileged half of the control plane is unreachable", () => {
       "cancel_asset",
       "remove_dns",
     ];
+    // A kind as a whole token: "power_off" inside an op id or a quoted string,
+    // but not the lifecycle phase "power_off_due", which names no operation.
+    const names = (source: string, kind: string): boolean =>
+      new RegExp(`(?<![A-Za-z0-9_])${kind}(?![A-Za-z0-9_])`).test(source);
+    // The token match still finds each kind where a page could route it.
+    for (const kind of KINDS) {
+      for (const shape of [`"${kind}"`, `'op-${kind}-x'`, `\`${kind}\``])
+        expect([kind, shape, names(shape, kind)]).toEqual([kind, shape, true]);
+    }
+    expect(names('phase: "power_off_due"', "power_off")).toBe(false);
     for (const file of FILES) {
       const source = read(file);
       for (const kind of KINDS) {
-        expect([path.basename(file), kind, source.includes(kind)]).toEqual([
+        expect([path.basename(file), kind, names(source, kind)]).toEqual([
           path.basename(file),
           kind,
           false,

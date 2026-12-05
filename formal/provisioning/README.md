@@ -2,7 +2,7 @@
 
 `Provisioning.tla` is a model of one Hosted order from Checkout to the end of its subscription: the storefront opens a Checkout session and records it, the customer pays, Stripe sends webhooks (late, twice, out of order or never), the checkout poll covers a missed webhook, the provisioner arms and sends the one paid create, the provider answers created, ambiguous or rejected, `find` recovers an unanswered create, the SSH chain installs the customer's key, and the cancellation lifecycle powers the box off. Processes crash between any two steps, and a lease can run out under a hung worker.
 
-TLC checks that one paid order makes at most one box, that no box runs without a payment, that an office's key reaches only its own box, and that an ended subscription leaves no running box. It finds three ways for a box to keep running after its subscription ended with nobody told, and one way for a paid order to end with no box and nobody told (Findings).
+TLC checks that one paid order makes at most one box, that no box runs without a payment, that an office's key reaches only its own box, and that an ended subscription leaves no running box. It found three ways for a box to keep running after its subscription ended with nobody told (one is fixed), and one way for a paid order to end with no box and nobody told (Findings).
 
 ## Run it
 
@@ -25,7 +25,7 @@ One action is one database transaction or one call to Stripe or the provider, ne
 
 ## What the model leaves out
 
-The clock (an order of steps, not dates; the retention and grace periods collapse to "later"), reinstatement checkouts, enterprise billing, the operator CLI's checkout, DNS, TLS and installer steps other than "the key goes to the box the asset row names", reboots and the customer's restart, provider term renewals, the payment lifecycle after a dunning suspension, and the host key pinning of first contact.
+The clock (an order of steps, not dates; the retention and grace periods collapse to "later"), reinstatement checkouts, enterprise billing, the operator CLI's checkout, DNS, TLS and installer steps other than "the key goes to the box the asset row names", reboots and the customer's restart, provider term renewals, the payment lifecycle's mails and dates (an end by Stripe reuses the power-off and deletion steps of a cancellation), and the host key pinning of first contact.
 
 ## Properties
 
@@ -40,9 +40,9 @@ The clock (an order of steps, not dates; the retention and grace periods collaps
 | `NoOrphanBox`        | liveness | A box at the provider is adopted, or a person is told.                                                         |
 | `NoOrphanCharge`     | liveness | A paid office gets its box, or a person is told, or its subscription ended (a refund is an operator's cancel). |
 
-"A person is told" is an attention row about the property's condition, raised at one of the code's raise sites: an ambiguous or fatal create result (`tick.ts` finish), a deadline (`evaluateDeadlines`), a refused adoption (`persistAdoptionRefusal`), a subscription that ended with a dunning episode open (`dunning.ts` decide), a link refused for prior-customer data (`applyFetchedStripeTruth`), and a paid office with no operation after 30 minutes (`sweepProvisioningStalls`). The model has no free raise action. Each liveness property accepts only the reasons about its own condition:
+"A person is told" is an attention row about the property's condition, raised at one of the code's raise sites: an ambiguous or fatal create result (`tick.ts` finish), a deadline (`evaluateDeadlines`), a refused adoption (`persistAdoptionRefusal`), a subscription that expired with a dunning episode open (`dunning.ts` decide), a power_off that failed because the office has no box (the tick's finish), a link refused for prior-customer data (`applyFetchedStripeTruth`), and a paid office with no operation after 30 minutes (`sweepProvisioningStalls`). The model has no free raise action. Each liveness property accepts only the reasons about its own condition:
 
-- `EndedStops`: the dunning raise, or a create, find or stall reason while the asset row names no box (a box nobody adopted is not the lifecycle's to stop).
+- `EndedStops`: the dunning raise, a failed power_off, or a create, find or stall reason while the asset row names no box (a box nobody adopted is not the lifecycle's to stop). The warning that Stripe ended a subscription does not count: the box must go off.
 - `NoOrphanBox`: an ambiguous create or find, a deadline, a refused adoption.
 - `NoOrphanCharge`: a create, find, deadline or stall reason, or a refused link for prior-customer data.
 
@@ -67,15 +67,15 @@ Fairness: weak fairness on every server step (the record, the advance, the webho
 
 ## Findings
 
-All three end the same way: the subscription has ended at Stripe, the box keeps running, the provider keeps billing us, and no attention row is open.
+F1 to F3 end the same way: the subscription has ended at Stripe, the box keeps running, the provider keeps billing us, and no attention row is open.
 
-- **F1, an ended subscription that no machine owns** (`MCDispute`, `MCStaleDunning`). `decideLifecycle` acts only on `cancellation_requested`, `decidePaymentLifecycle` only after a dunning power-off, and `dunning.ts` raises only when a dunning episode is open. A subscription that Stripe ends with `payment_disputed`, or with `payment_failed` when the first event the processor applies already fetches `canceled` (so no episode was opened), falls through all three: `decide` reads it as "a clean cancellation with no episode open".
+- **F1, an ended subscription that no machine owns** (`MCDispute`, `MCStaleDunning`). FIXED (task 4f950673): `dunning.ts` decide now powers off the box of any subscription Stripe ends for a reason other than `cancellation_requested`, and `EndedStops` holds in both configs (`dispute-ended`, `stale-dunning-ended`). Before, `decideLifecycle` acted only on `cancellation_requested`, `decidePaymentLifecycle` only after a dunning power-off, and `dunning.ts` raised only when a dunning episode was open, so a subscription that Stripe ended with `payment_disputed`, or with `payment_failed` when the first event the processor applied already fetched `canceled`, fell through all three.
 - **F2, a missed end event is never repaired** (`MCDropEnd`). Once a subscription is linked, only a webhook refreshes its cached status. When Stripe gives up on `customer.subscription.deleted` (three days of failed deliveries), the cache says `active` for good. The checkout poll covers only an unlinked subscription. The support runbook's refund steps tell the operator to confirm the cancel reached the control plane, which covers a refund, not a customer's own cancel.
 - **F3, an older fetch can overwrite a newer one** (`MCPollRace`, `MCTwoProcs`). The poll fetches, the customer or an operator cancels, the webhooks link and cancel the row, and the poll then writes the `active` it fetched. Two webhook processes do the same with fetch-fetch-apply-apply. The comment in `webhook.ts` says a CAS miss rolls the later write back, but `casStripeOwnedSubscription` compares against the version that the same transaction just read, so an older snapshot that commits second wins. The window is short (one fetch), but nothing repairs it.
 
 - **F4, a rejected create can end with nobody told** (`MCRejectCrash`). `settleOutcome` writes a rejected create as `failed` in its own transaction; the tick's finish raises the critical attention row in the next one. A crash, or a lease that runs out, between the two leaves a paid office with a terminal create and no attention row. The deadline pass looks only at live operations, and the stall sweep only at an office with no operation at all, so neither catches it.
 
-A level-triggered refresh of every linked subscription from Stripe would close F2 and F3; F1 needs a rule for an ended subscription that is neither a customer cancellation nor an open dunning episode; F4 needs the raise in the settle transaction, or a sweep for a paid office whose create failed. Filed as tasks 4f950673 (F1), be694469 (F2, F3) and 7bf37e76 (F4); when one is fixed, its gap checks turn green and `check.sh` fails until they move to the checks that hold.
+A level-triggered refresh of every linked subscription from Stripe would close F2 and F3; F4 needs the raise in the settle transaction, or a sweep for a paid office whose create failed. Filed as tasks 4f950673 (F1), be694469 (F2, F3) and 7bf37e76 (F4); when one is fixed, its gap checks turn green and `check.sh` fails until they move to the checks that hold.
 
 ## Known gaps by design
 
@@ -99,7 +99,7 @@ Each one is a code change written into the spec as a flag; `check.sh` expects it
 | M1 + M13 | The intent insert without its primary key, and the arm's CAS without its fence.        | `AtMostOneBox`       |
 | M5       | Linkage of a never-paid subscription and a gate without its status check.              | `NoBoxWithoutCharge` |
 | M7       | A Checkout URL before the session is recorded.                                         | `NoOrphanCharge`     |
-| M8       | No raise for a subscription that ended with a dunning episode open.                    | `EndedStops`         |
+| M8       | No power-off and no raise for a subscription Stripe ended.                             | `EndedStops`         |
 | M9       | A null find read as "never created", and the create opened again.                      | `AtMostOneBox`       |
 | M10      | No checkout poll.                                                                      | `PaidGetsBox`        |
 | M11      | A find that ignores the stamp.                                                         | `KeysOnlyToOwnBox`   |

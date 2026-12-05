@@ -12,6 +12,8 @@ import {
 } from "./dunning.ts";
 import type { InvoiceSnapshot, SubscriptionSnapshot } from "./shapes.ts";
 
+const CUSTOMER = "cancellation_requested";
+
 const NOW = 1_770_000_000_000;
 
 function row(over: Partial<SubscriptionRow> = {}): SubscriptionRow {
@@ -354,40 +356,189 @@ describe("recovery", () => {
     expect(d.episode).toEqual({});
     expect(d.attention).toEqual({ kind: "none" });
   });
+});
 
-  test("a cancellation with an OPEN episode is cached and escalated to a human", async () => {
-    // OBSERVED 2026-08-09 live: on an account set to cancel at retry exhaustion,
-    // this is how exhaustion actually arrives. Suspension is not requested -
-    // ending a service is slice 5's boundary - but it must not pass in silence.
-    const d = decide({
-      row: row({
-        status: "past_due",
-        episode_state: "open",
+// A subscription Stripe ended for a reason other than the customer's own
+// cancellation (task 4f950673; Nil, 2026-12-05: "Power off, email the deletion
+// date, delete after 14 days"): a dispute, a failed-payment cancel seen late,
+// or no reason. The box is powered off once, under an id that does not depend
+// on which event saw the end, and an operator is told. The payment lifecycle
+// owns it from the proven power-off on (payment-lifecycle*.test.ts).
+describe("a subscription Stripe ended", () => {
+  const ENDED_AT = NOW - 60_000;
+  const ended = (reason: string | null): SubscriptionSnapshot =>
+    snapshot({
+      status: "canceled",
+      endedAt: ENDED_AT,
+      canceledAt: ENDED_AT,
+      cancellationReason: reason,
+    });
+  const see = (
+    r: SubscriptionRow,
+    s: SubscriptionSnapshot,
+    over: Partial<Parameters<typeof decide>[0]> = {},
+  ) =>
+    decide({
+      row: r,
+      subscription: s,
+      invoice: null,
+      eventId: "evt_end",
+      eventType: "customer.subscription.deleted",
+      eventCreated: NOW,
+      now: NOW,
+      ...over,
+    });
+
+  test.each(["payment_disputed", "payment_failed", null])(
+    "ended (%p) with no episode open: one power-off under an id derived from the subscription, and a warning",
+    (reason) => {
+      const d = see(row({ status: "active" }), ended(reason));
+      expect(d.suspension).toEqual({ episodeId: "end-sub_1" });
+      expect(suspensionOperationId(d.suspension!.episodeId)).toBe(
+        "op-power_off-end-sub_1",
+      );
+      expect(d.episode).toMatchObject({
+        episode_state: "suspension_requested",
+        episode_id: "end-sub_1",
+      });
+      expect(d.attention).toMatchObject({ kind: "raise", severity: "warning" });
+      expect(d.resume).toBe(false);
+      expect(d.stripeOwned.status).toBe("canceled");
+      // Any event that sees the end asks for the same power-off: the operations
+      // primary key then opens it once.
+      for (const eventType of [
+        "invoice.payment_failed",
+        "customer.subscription.updated",
+      ]) {
+        expect(
+          see(row({ status: "active" }), ended(reason), {
+            eventId: "evt_other",
+            eventType,
+          }).suspension,
+        ).toEqual({ episodeId: "end-sub_1" });
+      }
+    },
+  );
+
+  test.each(["open", "coupon_hold"] as const)(
+    "ended with a dunning episode %s: that episode's own power-off, and a warning (no longer attention-only)",
+    (state) => {
+      const d = see(
+        row({ status: "past_due", episode_state: state, episode_id: "dun-1" }),
+        ended("payment_failed"),
+      );
+      expect(d.suspension).toEqual({ episodeId: "dun-1" });
+      expect(d.episode).toMatchObject({
+        episode_state: "suspension_requested",
+      });
+      // The episode keeps its identity: its derived ids stay the same.
+      expect(d.episode.episode_id ?? "dun-1").toBe("dun-1");
+      expect(d.attention).toMatchObject({ kind: "raise", severity: "warning" });
+    },
+  );
+
+  test("ended after a dunning suspension: no second power-off, and the operator is still told", () => {
+    const d = see(
+      row({
+        status: "unpaid",
+        episode_state: "suspension_requested",
         episode_id: "dun-1",
       }),
-      subscription: snapshot({ status: "canceled" }),
-      eventId: "evt_gone",
-      eventType: "customer.subscription.deleted",
-      eventCreated: NOW,
-      now: NOW,
-    });
-    expect(d.stripeOwned.status).toBe("canceled");
-    expect(d.episode).toEqual({});
+      ended("payment_failed"),
+    );
     expect(d.suspension).toBeNull();
-    expect(d.attention).toMatchObject({ kind: "raise", severity: "critical" });
+    expect(d.attention).toMatchObject({ kind: "raise", severity: "warning" });
   });
 
-  test("a cancellation with NO episode open says nothing", async () => {
-    const d = decide({
-      row: row({ status: "active" }),
-      subscription: snapshot({ status: "canceled" }),
-      eventId: "evt_bye",
-      eventType: "customer.subscription.deleted",
-      eventCreated: NOW,
-      now: NOW,
-    });
-    expect(d.attention).toEqual({ kind: "none" });
-    expect(d.stripeOwned.status).toBe("canceled");
+  // The stale-dunning order (formal/provisioning gap-stale-dunning): Stripe
+  // cancels with payment_failed, and both events the processor applies fetch
+  // the subscription as canceled, in either order. The dispute (gap-dispute)
+  // arrives as a deleted event and a later update.
+  test.each([
+    [
+      "payment_failed",
+      "customer.subscription.deleted",
+      "invoice.payment_failed",
+    ],
+    [
+      "payment_failed",
+      "invoice.payment_failed",
+      "customer.subscription.deleted",
+    ],
+    [
+      "payment_disputed",
+      "customer.subscription.deleted",
+      "customer.subscription.updated",
+    ],
+  ])(
+    "ended (%s), seen by %s then %s: opens on the first, asks nothing more on the second, and words both raises alike",
+    (reason, firstType, secondType) => {
+      const before = row({ status: "past_due" });
+      const first = see(before, ended(reason), {
+        eventId: "evt_a",
+        eventType: firstType,
+      });
+      expect(first.suspension).toEqual({ episodeId: "end-sub_1" });
+      // The row as applyEvent leaves it after the first event.
+      const after = row({
+        ...before,
+        ...first.stripeOwned,
+        ...first.episode,
+      } as Partial<SubscriptionRow>);
+      expect(after.episode_state).toBe("suspension_requested");
+      const second = see(after, ended(reason), {
+        eventId: "evt_b",
+        eventType: secondType,
+      });
+      expect(second.suspension).toBeNull();
+      // raiseAttentionIn dedupes on (source, sentence): one row per end.
+      expect(second.attention).toEqual(first.attention);
+    },
+  );
+
+  test.each(["none", "open", "coupon_hold", "suspension_requested"] as const)(
+    "a customer's own cancellation (episode %s) is the cancellation machine's: no power-off here, nobody raised",
+    (state) => {
+      const d = see(
+        row({
+          status: state === "none" ? "active" : "past_due",
+          episode_state: state,
+          episode_id: state === "none" ? null : "dun-1",
+        }),
+        ended(CUSTOMER),
+      );
+      expect(d.stripeOwned.status).toBe("canceled");
+      expect(d.suspension).toBeNull();
+      expect(d.attention).toEqual({ kind: "none" });
+    },
+  );
+
+  test.each(["none", "open"] as const)(
+    "an end seen on an office that is already gone (episode %s) powers nothing off and raises nothing",
+    (state) => {
+      const r = row({
+        status: state === "none" ? "active" : "past_due",
+        episode_state: state,
+        episode_id: state === "none" ? null : "dun-1",
+      });
+      // The enabling condition: the same end on a live office does act.
+      expect(
+        see(r, ended("payment_disputed"), { officeGone: false }).suspension,
+      ).not.toBeNull();
+      const d = see(r, ended("payment_disputed"), { officeGone: true });
+      expect(d.stripeOwned.status).toBe("canceled");
+      expect(d.suspension).toBeNull();
+      expect(d.attention).toEqual({ kind: "none" });
+    },
+  );
+
+  test("incomplete_expired with an episode open is still a human's call", () => {
+    const d = see(
+      row({ status: "past_due", episode_state: "open", episode_id: "dun-1" }),
+      snapshot({ status: "incomplete_expired" }),
+    );
+    expect(d.suspension).toBeNull();
+    expect(d.attention).toMatchObject({ kind: "raise", severity: "critical" });
   });
 });
 

@@ -20,6 +20,7 @@ import {
   PAYMENT_DELETION_HELD,
   PAYMENT_LIFECYCLE_REASON,
   paymentDeletionAt,
+  paymentDeletionDue,
   paymentOperationId,
   PROMISE_AT_RISK,
   PROMISE_BROKEN,
@@ -27,6 +28,7 @@ import {
   type LifecyclePhase,
   type PaymentLifecycleInputs,
 } from "./lifecycle.ts";
+import { checkoutExpiryOperationId } from "./reinstatement.ts";
 import { resumeOperationId } from "./resume.ts";
 import type { AssetRow, InstanceRow, OperationRow } from "./store.ts";
 import { suspensionOperationId } from "./stripe/dunning.ts";
@@ -185,9 +187,12 @@ function expectNoDeletion(d: { open: { kind: string }[] }): void {
 
 /** Fails the test unless the decision opens exactly the two deletion steps,
  * with this episode's ids and the payment stamp. */
-function expectDeletion(d: {
-  open: { kind: string; id: string; evidence: Record<string, unknown> }[];
-}): void {
+function expectDeletion(
+  d: {
+    open: { kind: string; id: string; evidence: Record<string, unknown> }[];
+  },
+  episode: string = EP,
+): void {
   const steps = d.open.filter(
     (o) => o.kind === "cancel_asset" || o.kind === "remove_dns",
   );
@@ -196,7 +201,7 @@ function expectDeletion(d: {
     "remove_dns",
   ]);
   for (const step of steps) {
-    expect(step.id).toBe(paymentOperationId(step.kind as never, EP));
+    expect(step.id).toBe(paymentOperationId(step.kind as never, episode));
     expect(step.evidence.reason).toBe(PAYMENT_LIFECYCLE_REASON);
     // Not a cancellation row: decideLifecycle's stray arm and requestResume's
     // cancellation refusal must not read it as one.
@@ -759,5 +764,194 @@ describe("decidePaymentLifecycle: one reminder, 3 days before the date", () => {
     }
     // The enabling condition: the same instant with none of these opens it.
     expect(reminders(decide({ operations: told, now })).length).toBe(1);
+  });
+});
+
+// A subscription Stripe ended (task 4f950673; Nil, 2026-12-05: "Power off,
+// email the deletion date, delete after 14 days"). dunning.ts powers the box
+// off under episode end-<subscription> (or the open episode's own id), and from
+// the proven power-off this machine owns it like any payment suspension. What
+// differs: the mails say the subscription ended (the opener's evidence carries
+// `ended`), a restart of the subscription (reinstatement) can bring the same
+// office back until the deletion date, and the operator's billing row (source:
+// the subscription id) clears when the office is reinstated or gone.
+describe("decidePaymentLifecycle: a subscription Stripe ended", () => {
+  const EPE = "end-sub_1";
+  const ENDED_SUB = {
+    id: "sub_1",
+    status: "canceled",
+    endedAt: P - 60_000,
+    cancellationReason: "payment_disputed",
+  };
+  const sentAt = P + 60_000;
+  const due = sentAt + RETENTION_MS;
+  const told = (episode: string) => [
+    powerOff(episode, P),
+    notice(episode, { deletesAt: P + RETENTION_MS, sentAt }),
+  ];
+  const ATTEMPT = "reinstate-sub_1";
+  const attempt = (
+    state: "pending" | "accepted" | "expired" | "attention",
+    expiryProven = false,
+  ) => ({ state, attemptId: ATTEMPT, fenceExpiresAt: due, expiryProven });
+
+  test("the mail and the reminder of an ended subscription say so; an unpaid one's do not", () => {
+    for (const [label, episode, subscription] of [
+      ["disputed, own episode", EPE, ENDED_SUB],
+      [
+        "failed-payment cancel after a dunning suspension",
+        EP,
+        { ...ENDED_SUB, cancellationReason: "payment_failed" },
+      ],
+      ["null reason", EPE, { ...ENDED_SUB, cancellationReason: null }],
+    ] as const) {
+      const mail = decide({
+        operations: [powerOff(episode, P)],
+        subscription,
+        now: P + 60_000,
+      });
+      expect([label, kinds(mail)]).toEqual([label, ["payment_notice"]]);
+      expect([label, mail.open[0]!.id]).toEqual([
+        label,
+        paymentOperationId("payment_notice", episode),
+      ]);
+      expect([label, mail.open[0]!.evidence.ended]).toEqual([label, true]);
+      const remind = decide({
+        operations: told(episode),
+        subscription,
+        now: due - DAY,
+      });
+      const opened = remind.open.filter((o) => o.kind === "payment_reminder");
+      expect([label, opened.length]).toEqual([label, 1]);
+      expect([label, opened[0]!.evidence.ended]).toEqual([label, true]);
+    }
+    // The unpaid control: the same rows on a subscription that has not ended.
+    const unpaid = decide({ now: P + 60_000 });
+    expect(kinds(unpaid)).toEqual(["payment_notice"]);
+    expect(unpaid.open[0]!.evidence.ended ?? false).toBe(false);
+  });
+
+  test("deletion at the date and only after the mail, like any payment suspension", () => {
+    expect(
+      kinds(
+        decide({
+          operations: [powerOff(EPE, P)],
+          subscription: ENDED_SUB,
+          now: P + 400 * DAY,
+        }),
+      ).filter((k) => k === "cancel_asset" || k === "remove_dns"),
+    ).toEqual([]);
+    const operations = told(EPE);
+    expectNoDeletion(
+      decide({ operations, subscription: ENDED_SUB, now: due - 1 }),
+    );
+    expectDeletion(
+      decide({ operations, subscription: ENDED_SUB, now: due }),
+      EPE,
+    );
+  });
+
+  test("paymentDeletionDue is the instant the machine deletes at", () => {
+    const suspension = {
+      episode: EPE,
+      subscription: "sub_1",
+      poweredOffAt: P,
+    };
+    // No mail sent yet: 14 days from the proven power-off (a lower bound).
+    expect(paymentDeletionDue([powerOff(EPE, P)], suspension)).toBe(
+      P + RETENTION_MS,
+    );
+    // The mail named a later date.
+    const named = P + RETENTION_MS + 3 * DAY;
+    expect(
+      paymentDeletionDue(
+        [powerOff(EPE, P), notice(EPE, { deletesAt: named, sentAt })],
+        suspension,
+      ),
+    ).toBe(named);
+    // The mail went out late: 14 days after it.
+    const late = P + 5 * DAY;
+    const lateOps = [
+      powerOff(EPE, P),
+      notice(EPE, { deletesAt: P + RETENTION_MS, sentAt: late }),
+    ];
+    expect(paymentDeletionDue(lateOps, suspension)).toBe(late + RETENTION_MS);
+    // And the machine agrees on that instant, to the millisecond.
+    expectNoDeletion(
+      decide({
+        operations: lateOps,
+        subscription: ENDED_SUB,
+        now: late + RETENTION_MS - 1,
+      }),
+    );
+    expectDeletion(
+      decide({
+        operations: lateOps,
+        subscription: ENDED_SUB,
+        now: late + RETENTION_MS,
+      }),
+      EPE,
+    );
+  });
+
+  test("a restart Stripe accepted: nothing is deleted, nothing more is opened, and the billing row clears", () => {
+    const d = decide({
+      operations: told(EPE),
+      subscription: ENDED_SUB,
+      reinstatement: attempt("accepted"),
+      now: due + DAY,
+    });
+    expect(kinds(d)).toEqual([]);
+    expect(d.phase).toBe("reinstated");
+    expect(clearedKeys(d)).toContain("sub_1");
+  });
+
+  test("a restart still pending holds the deletion; past its fence the Checkout is expired first", () => {
+    const pending = decide({
+      operations: told(EPE),
+      subscription: ENDED_SUB,
+      reinstatement: attempt("pending"),
+      now: due - DAY,
+    });
+    expect(pending.phase).toBe("reinstatement_pending");
+    expectNoDeletion(pending);
+
+    // At the fence (the deletion date the attempt was given), with the
+    // Checkout not yet proven expired: expire it, delete nothing.
+    const fence = decide({
+      operations: told(EPE),
+      subscription: ENDED_SUB,
+      reinstatement: attempt("pending"),
+      now: due,
+    });
+    expect(fence.phase).toBe("checkout_expiry_due");
+    expectNoDeletion(fence);
+    expect(fence.open.map((o) => [o.kind, o.id])).toEqual([
+      ["expire_checkout", checkoutExpiryOperationId(ATTEMPT)],
+    ]);
+
+    // Once the expiry is proven, the deletion goes ahead at the date.
+    for (const facts of [attempt("pending", true), attempt("expired")]) {
+      expectDeletion(
+        decide({
+          operations: told(EPE),
+          subscription: ENDED_SUB,
+          reinstatement: facts,
+          now: due,
+        }),
+        EPE,
+      );
+    }
+  });
+
+  test("the provider's end clears the billing row too", () => {
+    const d = decide({
+      operations: told(EPE),
+      subscription: ENDED_SUB,
+      asset: asset({ asset_state: "cancelled" }),
+      now: due + 20 * DAY,
+    });
+    expect(d.phase).toBe("ended");
+    expect(clearedKeys(d)).toContain("sub_1");
   });
 });
