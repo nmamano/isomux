@@ -146,6 +146,37 @@ const NOT_YOUR_TASK =
 const BACKLOG_GONE =
   'status "backlog" no longer exists; backlog tasks are open tasks with priority P4';
 
+// The room tasks.create files a task under: the body's roomId when the caller
+// reaches it ("" is the office board), or the caller's default when the body
+// has none. A room the caller does not reach is a 404.
+export function taskCreateRoom(
+  identity: Identity,
+  body: object,
+  deps: Pick<TasksDeps, "accessibleRoomIds" | "defaultCreateRoomId">,
+):
+  | { ok: true; roomId: string | undefined }
+  | { ok: false; response: ReturnType<typeof fail> } {
+  // Resolve which room the task is filed under:
+  //   - body omits roomId       → scope default (agent's room / global)
+  //   - body roomId === ""       → office-global (explicit)
+  //   - body roomId is a room id → that room, IF the caller can access it
+  // An explicit target the caller can't access is a UNIFORM 404 (no
+  // unknown-vs-forbidden oracle; an owner's all-rooms set naturally lets them
+  // tell a truly unknown id apart). A non-string roomId is a 400 shape error.
+  if (!Object.prototype.hasOwnProperty.call(body, "roomId"))
+    return { ok: true, roomId: deps.defaultCreateRoomId(identity) };
+  const raw = (body as { roomId?: unknown }).roomId;
+  if (typeof raw !== "string")
+    return {
+      ok: false,
+      response: fail(400, "invalid_request", "roomId must be a string"),
+    };
+  if (raw.length === 0) return { ok: true, roomId: undefined }; // explicit global
+  if (deps.accessibleRoomIds(identity).has(raw))
+    return { ok: true, roomId: raw };
+  return { ok: false, response: fail(404, "not_found") };
+}
+
 export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
   // Pre-mutation object-visibility gate: resolve the task and confirm the caller
   // can see it (accessible room ∪ global). A missing task and a task the caller
@@ -300,28 +331,9 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
       if (body.priority !== undefined && !isValidPriority(body.priority)) {
         return fail(400, "invalid_request", "invalid priority, must be P0-P4");
       }
-      // Resolve which room the task is filed under:
-      //   - body omits roomId       → scope default (agent's room / global)
-      //   - body roomId === ""       → office-global (explicit)
-      //   - body roomId is a room id → that room, IF the caller can access it
-      // An explicit target the caller can't access is a UNIFORM 404 (no
-      // unknown-vs-forbidden oracle; an owner's all-rooms set naturally lets them
-      // tell a truly unknown id apart). A non-string roomId is a 400 shape error.
-      let roomId: string | undefined;
-      if (Object.prototype.hasOwnProperty.call(body, "roomId")) {
-        if (typeof body.roomId !== "string") {
-          return fail(400, "invalid_request", "roomId must be a string");
-        }
-        if (body.roomId.length === 0) {
-          roomId = undefined; // explicit global
-        } else if (deps.accessibleRoomIds(ctx.identity).has(body.roomId)) {
-          roomId = body.roomId;
-        } else {
-          return fail(404, "not_found");
-        }
-      } else {
-        roomId = deps.defaultCreateRoomId(ctx.identity);
-      }
+      const room = taskCreateRoom(ctx.identity, body, deps);
+      if (!room.ok) return room.response;
+      const roomId = room.roomId;
       const { createdBy, username } = deps.attributionFor(ctx.identity);
       const task = deps.createTask({
         title: body.title,

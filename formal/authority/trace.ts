@@ -20,6 +20,7 @@ import {
 } from "../../shared/api-token-limits.ts";
 import { MEMBER_PACK_PRESETS, type MemberPack } from "../../shared/pack-fit.ts";
 import {
+  reachAgentOf,
   rng,
   serverAllows,
   type IdentSpec,
@@ -334,6 +335,8 @@ export function tlaState(
     heard: boolean;
     targetAgent: boolean;
     asked: boolean;
+    // A hook on schedule s1: its owner, and the agent that made it.
+    hookSched?: { owner: number; maker: number | null };
   },
 ): TlaValue {
   const members: Record<string, TlaValue> = {};
@@ -385,22 +388,32 @@ export function tlaState(
           target: x.target === null ? NONE : s(agentName(x.target)),
         })
       : rec({ on: b(false), owner: NONE, ownerAgent: NONE, target: NONE });
+  const hs = opts.hookSched;
   const sched =
-    x.kind === "run"
+    hs && x.kind !== "run"
       ? rec({
           on: b(true),
-          owner: root,
-          maker: NONE,
-          target: x.target ? s(agentName(t.id)) : NONE,
+          owner: s(memberName(hs.owner)),
+          maker: hs.maker === null ? NONE : s(agentName(hs.maker)),
+          // Pinned: not a guard input of a hook.
+          target: NONE,
           enabled: b(true),
         })
-      : rec({
-          on: b(false),
-          owner: NONE,
-          maker: NONE,
-          target: NONE,
-          enabled: b(false),
-        });
+      : x.kind === "run"
+        ? rec({
+            on: b(true),
+            owner: root,
+            maker: NONE,
+            target: x.target ? s(agentName(t.id)) : NONE,
+            enabled: b(true),
+          })
+        : rec({
+            on: b(false),
+            owner: NONE,
+            maker: NONE,
+            target: NONE,
+            enabled: b(false),
+          });
   // heard: t wrote to the identity first. asked: t opened an ask to the
   // identity's member, which the server's answer call names (askId k1).
   const wrote = [
@@ -430,6 +443,13 @@ const TARGET_STEPS: ReadonlySet<StepName> = new Set([
   "Answer",
 ]);
 
+// Whether the call acts on the target agent: a target step, a schedule that
+// messages it, or a hook on it.
+const actsOnTarget = (call: StepCall): boolean =>
+  TARGET_STEPS.has(call.step) ||
+  (call.step === "Schedule" && call.target) ||
+  (call.step === "Hook" && call.target === "agent");
+
 // The model's arguments of a call: its fields, rooms as "r<n>", members as
 // their names, and the target agent as b on a step that acts on one.
 function tlaArgs(t: TargetSpec, call: StepCall): TlaValue {
@@ -437,11 +457,12 @@ function tlaArgs(t: TargetSpec, call: StepCall): TlaValue {
   for (const [k, v] of Object.entries(call)) {
     if (k === "step") continue;
     if (k === "room") f[k] = roomName(v as number);
-    else if (k === "who" || k === "other") f[k] = s(memberName(v as number));
+    else if (k === "who" || k === "other" || k === "schedOwner")
+      f[k] = s(memberName(v as number));
     else if (typeof v === "boolean") f[k] = b(v);
     else f[k] = s(v as string);
   }
-  if (TARGET_STEPS.has(call.step)) f.b = s(agentName(t.id));
+  if (actsOnTarget(call)) f.b = s(agentName(t.id));
   return rec(f);
 }
 
@@ -458,6 +479,14 @@ function line(
     heard: call.step === "Revive" ? false : heard,
     targetAgent: call.step !== "Spawn",
     asked: call.step === "Answer",
+    ...(call.step === "Hook" && call.target === "sched"
+      ? {
+          hookSched: {
+            owner: call.schedOwner,
+            maker: call.schedMaker ? reachAgentOf(x) : null,
+          },
+        }
+      : {}),
   });
   const allowed = serverAllows(x, t, call, heard);
   return {
@@ -507,7 +536,33 @@ export function traceLines(seed: number, cases: number): TraceLine[] {
         scope: g.pick(["all", "room", "member"] as const),
         who: g.pick([x.m.id, other]),
       },
+      {
+        step: "Memory",
+        scope: g.pick(["all", "room", "member"] as const),
+        room: g.pick(TRACE_ROOMS),
+        who: g.pick([x.m.id, other]),
+      },
+      {
+        step: "Task",
+        scope: g.chance(0.3) ? "all" : "room",
+        room: g.pick(TRACE_ROOMS),
+      },
       { step: "Chat", room: g.pick(TRACE_ROOMS) },
+      { step: "Schedule", target: g.chance(0.5) },
+      // A run's s1 is its own schedule: its member's, made by no agent.
+      x.kind === "run"
+        ? {
+            step: "Hook",
+            target: g.chance(0.5) ? "agent" : "sched",
+            schedOwner: x.m.id,
+            schedMaker: false,
+          }
+        : {
+            step: "Hook",
+            target: g.chance(0.5) ? "agent" : "sched",
+            schedOwner: g.pick([x.m.id, other]),
+            schedMaker: reachAgentOf(x) !== null && g.chance(0.5),
+          },
       { step: "RegisterApp" },
       {
         step: "CreateMember",

@@ -20,9 +20,17 @@
 // Auto-load is separate (agent-manager): a member's notes auto-load only into
 // that member's own agents' prompts.
 //
-// LEAF over the executor + injected MemoryDeps. No manager/auth/store imports.
+// LEAF over the executor + injected MemoryDeps; memoryAccessDeps reads the
+// route table and the guards. No manager/auth/store imports.
 
-import { ok, created, fail, type RouteHandler } from "../executor.ts";
+import {
+  ok,
+  created,
+  fail,
+  authorizeRoute,
+  type RouteHandler,
+} from "../executor.ts";
+import { API_ROUTES } from "../table.ts";
 import {
   injectedSize,
   MEMORY_LINE_MAX,
@@ -31,6 +39,11 @@ import {
 } from "../../memory-store.ts";
 import { MEMORY_CAPS } from "../../../shared/memory-caps.ts";
 import type { Identity } from "../../identity/index.ts";
+import {
+  hasOfficeOwnerReach,
+  sharesRoomWithMember,
+  type GuardDeps,
+} from "../../identity/guards.ts";
 import type { MemoryItem, MemoryScope } from "../../../shared/types.ts";
 import type {
   MemoryCreateReq,
@@ -87,161 +100,215 @@ export interface MemoryDeps {
 
 // `name` is the room or member name the auto-load label shows, or the agent's
 // name (null for office), so a reader can join a READ to the block in its prompt.
-type Target =
+export type Target =
   | { scope: MemoryScope; scopeId: string | null; name: string | null }
   | { error: ReturnType<typeof fail> };
 
-export function memoryHandlers(deps: MemoryDeps): Record<string, RouteHandler> {
-  // Who writes agent memory: the agent, and whoever can edit its
-  // instructions.
-  function writesAgent(identity: Identity, agentId: string): boolean {
-    if (identity.scope === "agent" && identity.agentId === agentId) return true;
-    return deps.editsAgentInstructions(identity, agentId);
-  }
+// What the scope check reads: who reaches what, and whether the target
+// exists.
+export type MemoryTargetDeps = Pick<
+  MemoryDeps,
+  | "hasRoomAccess"
+  | "sharesRoomWithMember"
+  | "hasOfficeOwnerReach"
+  | "editsAgentInstructions"
+  | "agentRoomId"
+  | "isSafeScopeId"
+  | "roomName"
+  | "agentName"
+  | "userName"
+>;
 
-  function readsAgent(identity: Identity, agentId: string): boolean {
-    if (writesAgent(identity, agentId)) return true;
-    const roomId = deps.agentRoomId(agentId);
-    return roomId !== null && deps.hasRoomAccess(identity, roomId);
-  }
+// The access readers of MemoryTargetDeps, from the guard deps.
+// Agent memory writes follow agents.setInstructions (Nil, 2026-11-05).
+export function memoryAccessDeps(
+  guardDeps: () => GuardDeps,
+): Pick<
+  MemoryDeps,
+  | "hasRoomAccess"
+  | "sharesRoomWithMember"
+  | "hasOfficeOwnerReach"
+  | "editsAgentInstructions"
+> {
+  const setAgentInstructionsRoute = API_ROUTES.find(
+    (r) => r.opId === "agents.setInstructions",
+  );
+  if (!setAgentInstructionsRoute)
+    throw new Error("agents.setInstructions is missing from API_ROUTES");
+  return {
+    hasRoomAccess: (identity, roomId) =>
+      guardDeps().hasRoomAccess(identity, roomId),
+    sharesRoomWithMember: (identity, userId) =>
+      sharesRoomWithMember(identity, userId, guardDeps()),
+    hasOfficeOwnerReach: (identity) =>
+      hasOfficeOwnerReach(identity, guardDeps()),
+    editsAgentInstructions: (identity, agentId) =>
+      authorizeRoute(
+        setAgentInstructionsRoute,
+        identity,
+        { id: agentId },
+        undefined,
+        guardDeps(),
+      ) === null,
+  };
+}
 
-  function writesMember(identity: Identity, userId: string): boolean {
-    return identity.userId === userId || deps.hasOfficeOwnerReach(identity);
-  }
+// Who writes agent memory: the agent, and whoever can edit its
+// instructions.
+function writesAgent(
+  identity: Identity,
+  agentId: string,
+  deps: MemoryTargetDeps,
+): boolean {
+  if (identity.scope === "agent" && identity.agentId === agentId) return true;
+  return deps.editsAgentInstructions(identity, agentId);
+}
 
-  // Resolve the (scope, target file) for this caller, or a deliberate error.
-  // Shared by READ (query) and APPEND/REPLACE (body).
-  //   agent  - omitted scopeId defaults to the caller's own agent (agent token);
-  //            a user cookie must pass an explicit agent id.
-  //   room   - scopeId required + must EXIST.
-  //   office - never takes a scopeId (always office.md).
-  //   member - omitted scopeId defaults to the caller's own/manager userId.
-  //   other  - unsupported.
-  // A target the caller cannot read answers as missing; one it reads but
-  // cannot write (a write verb) answers 403.
-  function resolveTarget(
-    identity: Identity,
-    scope: unknown,
-    rawScopeId: unknown,
-    verb: "read" | "write",
-  ): Target {
-    if (scope === "agent") {
-      if (rawScopeId === undefined || rawScopeId === null) {
-        if (identity.scope === "agent" && identity.agentId) {
-          return {
-            scope: "agent",
-            scopeId: identity.agentId,
-            name: deps.agentName(identity.agentId),
-          };
-        }
+function readsAgent(
+  identity: Identity,
+  agentId: string,
+  deps: MemoryTargetDeps,
+): boolean {
+  if (writesAgent(identity, agentId, deps)) return true;
+  const roomId = deps.agentRoomId(agentId);
+  return roomId !== null && deps.hasRoomAccess(identity, roomId);
+}
+
+function writesMember(
+  identity: Identity,
+  userId: string,
+  deps: MemoryTargetDeps,
+): boolean {
+  return identity.userId === userId || deps.hasOfficeOwnerReach(identity);
+}
+
+// Resolve the (scope, target file) for this caller, or a deliberate error.
+// Shared by READ (query) and APPEND/REPLACE (body).
+//   agent  - omitted scopeId defaults to the caller's own agent (agent token);
+//            a user cookie must pass an explicit agent id.
+//   room   - scopeId required + must EXIST.
+//   office - never takes a scopeId (always office.md).
+//   member - omitted scopeId defaults to the caller's own/manager userId.
+//   other  - unsupported.
+// A target the caller cannot read answers as missing; one it reads but
+// cannot write (a write verb) answers 403.
+export function memoryTarget(
+  identity: Identity,
+  scope: unknown,
+  rawScopeId: unknown,
+  verb: "read" | "write",
+  deps: MemoryTargetDeps,
+): Target {
+  if (scope === "agent") {
+    if (rawScopeId === undefined || rawScopeId === null) {
+      if (identity.scope === "agent" && identity.agentId) {
+        return {
+          scope: "agent",
+          scopeId: identity.agentId,
+          name: deps.agentName(identity.agentId),
+        };
+      }
+      return {
+        error: fail(400, "invalid_scope_id", "agent scope requires a scopeId"),
+      };
+    }
+    if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
+      return { error: fail(400, "invalid_scope_id", "scopeId is malformed") };
+    }
+    const name = deps.agentName(rawScopeId);
+    if (name === null || !readsAgent(identity, rawScopeId, deps)) {
+      return { error: fail(404, "agent_not_found", "no such agent") };
+    }
+    if (verb === "write" && !writesAgent(identity, rawScopeId, deps)) {
+      return {
+        error: fail(
+          403,
+          "memory_write_forbidden",
+          "only the agent and whoever can edit its instructions can change this memory",
+        ),
+      };
+    }
+    return { scope: "agent", scopeId: rawScopeId, name };
+  }
+  if (scope === "room") {
+    if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
+      return {
+        error: fail(
+          400,
+          "invalid_scope_id",
+          "room scope requires a valid scopeId",
+        ),
+      };
+    }
+    const name = deps.roomName(rawScopeId);
+    if (name === null || !deps.hasRoomAccess(identity, rawScopeId)) {
+      return { error: fail(404, "room_not_found", "no such room") };
+    }
+    return { scope: "room", scopeId: rawScopeId, name };
+  }
+  if (scope === "office") {
+    if (rawScopeId !== undefined && rawScopeId !== null) {
+      return {
+        error: fail(400, "invalid_scope_id", "office memory takes no scopeId"),
+      };
+    }
+    return { scope: "office", scopeId: null, name: null };
+  }
+  if (scope === "member") {
+    if (rawScopeId === undefined || rawScopeId === null) {
+      // Default to the caller's own/manager user. An agent token with no
+      // manager userId has no default -> 400 (never members/null.md).
+      const own = identity.userId;
+      if (!own) {
         return {
           error: fail(
             400,
             "invalid_scope_id",
-            "agent scope requires a scopeId",
+            "member scope requires a scopeId (caller has no associated user)",
           ),
         };
       }
-      if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
-        return { error: fail(400, "invalid_scope_id", "scopeId is malformed") };
-      }
-      const name = deps.agentName(rawScopeId);
-      if (name === null || !readsAgent(identity, rawScopeId)) {
-        return { error: fail(404, "agent_not_found", "no such agent") };
-      }
-      if (verb === "write" && !writesAgent(identity, rawScopeId)) {
-        return {
-          error: fail(
-            403,
-            "memory_write_forbidden",
-            "only the agent and whoever can edit its instructions can change this memory",
-          ),
-        };
-      }
-      return { scope: "agent", scopeId: rawScopeId, name };
-    }
-    if (scope === "room") {
-      if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
-        return {
-          error: fail(
-            400,
-            "invalid_scope_id",
-            "room scope requires a valid scopeId",
-          ),
-        };
-      }
-      const name = deps.roomName(rawScopeId);
-      if (name === null || !deps.hasRoomAccess(identity, rawScopeId)) {
-        return { error: fail(404, "room_not_found", "no such room") };
-      }
-      return { scope: "room", scopeId: rawScopeId, name };
-    }
-    if (scope === "office") {
-      if (rawScopeId !== undefined && rawScopeId !== null) {
-        return {
-          error: fail(
-            400,
-            "invalid_scope_id",
-            "office memory takes no scopeId",
-          ),
-        };
-      }
-      return { scope: "office", scopeId: null, name: null };
-    }
-    if (scope === "member") {
-      if (rawScopeId === undefined || rawScopeId === null) {
-        // Default to the caller's own/manager user. An agent token with no
-        // manager userId has no default -> 400 (never members/null.md).
-        const own = identity.userId;
-        if (!own) {
-          return {
-            error: fail(
-              400,
-              "invalid_scope_id",
-              "member scope requires a scopeId (caller has no associated user)",
-            ),
-          };
-        }
-        const name = deps.userName(own);
-        if (name === null) {
-          return { error: fail(404, "user_not_found", "no such user") };
-        }
-        return { scope: "member", scopeId: own, name };
-      }
-      if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
-        return { error: fail(400, "invalid_scope_id", "scopeId is malformed") };
-      }
-      const name = deps.userName(rawScopeId);
-      if (name === null || !deps.sharesRoomWithMember(identity, rawScopeId)) {
+      const name = deps.userName(own);
+      if (name === null) {
         return { error: fail(404, "user_not_found", "no such user") };
       }
-      if (verb === "write" && !writesMember(identity, rawScopeId)) {
-        return {
-          error: fail(
-            403,
-            "memory_write_forbidden",
-            "only the member, their agents, and office owners and their agents can change this memory",
-          ),
-        };
-      }
-      return { scope: "member", scopeId: rawScopeId, name };
+      return { scope: "member", scopeId: own, name };
     }
-    return {
-      error: fail(
-        400,
-        "unsupported_scope",
-        "scope must be agent, room, office, or member",
-      ),
-    };
+    if (typeof rawScopeId !== "string" || !deps.isSafeScopeId(rawScopeId)) {
+      return { error: fail(400, "invalid_scope_id", "scopeId is malformed") };
+    }
+    const name = deps.userName(rawScopeId);
+    if (name === null || !deps.sharesRoomWithMember(identity, rawScopeId)) {
+      return { error: fail(404, "user_not_found", "no such user") };
+    }
+    if (verb === "write" && !writesMember(identity, rawScopeId, deps)) {
+      return {
+        error: fail(
+          403,
+          "memory_write_forbidden",
+          "only the member, their agents, and office owners and their agents can change this memory",
+        ),
+      };
+    }
+    return { scope: "member", scopeId: rawScopeId, name };
   }
+  return {
+    error: fail(
+      400,
+      "unsupported_scope",
+      "scope must be agent, room, office, or member",
+    ),
+  };
+}
 
+export function memoryHandlers(deps: MemoryDeps): Record<string, RouteHandler> {
   return {
     // READ - the whole raw file text + version (uncapped). For the read-modify-
     // replace edit flow and for human curation.
     "memory.read": (ctx) => {
       const scope = ctx.query.get("scope") ?? "agent";
       const scopeId = ctx.query.get("scopeId") ?? undefined;
-      const target = resolveTarget(ctx.identity, scope, scopeId, "read");
+      const target = memoryTarget(ctx.identity, scope, scopeId, "read", deps);
       if ("error" in target) return target.error;
       const memory = deps.read(target.scope, target.scopeId);
       return ok({
@@ -268,11 +335,12 @@ export function memoryHandlers(deps: MemoryDeps): Record<string, RouteHandler> {
       if (text.length === 0) {
         return fail(400, "invalid_text", "text must not be blank");
       }
-      const target = resolveTarget(
+      const target = memoryTarget(
         ctx.identity,
         body.scope,
         body.scopeId,
         "write",
+        deps,
       );
       if ("error" in target) return target.error;
       // Write-time dedup guard: reject an exact restatement already in this scope,
@@ -331,11 +399,12 @@ export function memoryHandlers(deps: MemoryDeps): Record<string, RouteHandler> {
           "version is required (from a preceding READ)",
         );
       }
-      const target = resolveTarget(
+      const target = memoryTarget(
         ctx.identity,
         body.scope,
         body.scopeId,
         "write",
+        deps,
       );
       if ("error" in target) return target.error;
       // Caps are hard on growth too; a replace that shrinks a legacy over-cap

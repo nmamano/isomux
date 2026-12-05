@@ -38,7 +38,15 @@ import {
   type WebhookRegistry,
 } from "../../webhooks/registry.ts";
 import { isWebhookPing, planWebhookDelivery } from "../../webhooks/ingress.ts";
-import type { Identity } from "../../identity/index.ts";
+import { cronOwnOnly, type Identity } from "../../identity/index.ts";
+import {
+  scheduleAccessRefusal,
+  type ScheduleLimitAgent,
+} from "../../cron-agent-limits.ts";
+import {
+  cronjobOwnerOrOfficeOwner,
+  type GuardDeps,
+} from "../../identity/guards.ts";
 import type {
   WebhookRecord,
   WebhookTarget,
@@ -81,11 +89,23 @@ export interface WebhookTargetDeps {
     userId: string | null,
     agentId: string,
   ): "ok" | "invalid_id" | "unavailable";
-  // A room-limited API token also reaches the agent's room itself.
-  callerReachesAgent(identity: Identity, agentId: string): boolean;
+  // The hook owner reaches the agent, and so does the caller (a room-limited
+  // API token reaches only its rooms): target-reach.ts agentTargetReachable.
+  agentTargetReachable(
+    identity: Identity,
+    ownerUserId: string | null,
+    agentId: string,
+  ): boolean;
   cronjobExists(cronjobId: string): boolean;
-  // The caller passes cronjobOwnerOrOfficeOwner for this cronjob.
-  callerManagesCronjob(identity: Identity, cronjobId: string): Promise<boolean>;
+  guardDeps(): GuardDeps;
+  // The settings of the agent whose reach an ordinary agent's caller has, or
+  // null when it is gone (cron handlers' ownScheduleLimits).
+  ownScheduleLimits(
+    identity: Identity,
+  ): Pick<ScheduleLimitAgent, "access"> | null;
+  // An ordinary agent's own job is still within its limits, as for its Run
+  // now: its mode and folder (async).
+  ownJobWithinLimits(identity: Identity, cronjobId: string): Promise<boolean>;
   // The hook owner created the cronjob or is an office owner: the rule each
   // dispatch checks again.
   userMayRunCronjob(userId: string | null, cronjobId: string): boolean;
@@ -193,6 +213,34 @@ export function resolveWebhookFields(
   );
 }
 
+// Whether a webhook may target the schedule: it exists, the caller manages it
+// (cronjobOwnerOrOfficeOwner), an ordinary agent's caller still has its agent
+// and that agent is not below Standard, and the hook owner may run it. The
+// precondition then checks the mode and folder of an ordinary agent's job
+// (async).
+export function webhookCronjobTargetAllowed(
+  identity: Identity,
+  ownerUserId: string | null,
+  cronjobId: string,
+  deps: Pick<
+    WebhookTargetDeps,
+    "cronjobExists" | "guardDeps" | "userMayRunCronjob" | "ownScheduleLimits"
+  >,
+): boolean {
+  if (!deps.cronjobExists(cronjobId)) return false;
+  const manages = cronjobOwnerOrOfficeOwner("id")({
+    identity,
+    params: { id: cronjobId },
+    deps: deps.guardDeps(),
+  }).ok;
+  if (!manages) return false;
+  if (cronOwnOnly(identity)) {
+    const limits = deps.ownScheduleLimits(identity);
+    if (!limits || scheduleAccessRefusal(limits) !== null) return false;
+  }
+  return deps.userMayRunCronjob(ownerUserId, cronjobId);
+}
+
 // webhookTargetAllowed. Runs on the whole resolved record, so a PATCH that
 // edits only rules, note or enabled cannot keep a target the caller could not
 // set. A hidden agent and a missing one get the same 403.
@@ -217,7 +265,7 @@ export function webhookTargetPrecondition(
         return fail(400, "invalid_target", "target.agentId is not an agent id");
       }
       return reach === "ok" &&
-        deps.callerReachesAgent(ctx.identity, target.agentId)
+        deps.agentTargetReachable(ctx.identity, ownerUserId, target.agentId)
         ? null
         : fail(
             403,
@@ -226,9 +274,14 @@ export function webhookTargetPrecondition(
           );
     }
     const allowed =
-      deps.cronjobExists(target.cronjobId) &&
-      (await deps.callerManagesCronjob(ctx.identity, target.cronjobId)) &&
-      deps.userMayRunCronjob(ownerUserId, target.cronjobId);
+      webhookCronjobTargetAllowed(
+        ctx.identity,
+        ownerUserId,
+        target.cronjobId,
+        deps,
+      ) &&
+      (!cronOwnOnly(ctx.identity) ||
+        (await deps.ownJobWithinLimits(ctx.identity, target.cronjobId)));
     return allowed
       ? null
       : fail(

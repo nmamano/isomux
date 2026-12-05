@@ -641,11 +641,16 @@ MayNotes(i, sc) ==
           /\ OwnerReach(i)
 
 \* A replies-only token writes no memory (route.cedar replies-only-memory).
+\* memory.ts memoryTarget: the office, a room in reach, the member's own, or
+\* any member's with an office owner's reach (writesMember).
 MayMemory(i, sc) ==
     /\ HasCap(i, "memory:write")
     /\ AreaOK(i, "memory", "write")
     /\ ~(i.kind = "token" /\ token[i.id].lim.replies)
-    /\ sc = AllScope \/ sc \in {RoomScope(r) : r \in ReachRooms(i)} \/ sc = <<"member", Root(i)>>
+    /\ \/ sc = AllScope
+       \/ sc \in {RoomScope(r) : r \in ReachRooms(i)}
+       \/ sc = <<"member", Root(i)>>
+       \/ sc \in {<<"member", m>> : m \in Members} /\ OwnerReach(i)
 
 MayTask(i, sc) ==
     /\ HasCap(i, "task:write")
@@ -668,14 +673,48 @@ OwnerReachesAgent(o, b) ==
     /\ agent[b].room \in MemberRooms(o)
     /\ FitsAgent(User(o), b)
 
-\* cron.create: cron:manage, or cron:own for the agent's own job; a member
-\* with a pack makes only jobs with a target agent.
+\* The agent whose reach i has: its own, or an app's live owner agent
+\* (identity/index.ts reachAgentId).
+ReachAgent(i) ==
+    CASE i.kind = "agent" -> i.id
+      [] i.kind = "app" /\ AppReach(i.id) -> app[i.id].ownerAgent
+      [] OTHER -> None
+
+\* identity/index.ts cronOwnOnly: an ordinary agent, or an app with one as
+\* its owner agent: cron:own and no cron:manage.
+CronOwnOnly(i) ==
+    /\ ReachAgent(i) # None
+    /\ HasCap(i, "cron:own")
+    /\ ~HasCap(i, "cron:manage")
+
+\* cron.create: cron:manage, or cron:own for the agent's own job, never an
+\* app (notApp), and not while that agent is below Standard
+\* (scheduleMakerRefusal); a member with a pack makes only jobs with a
+\* target agent.
 MaySchedule(i, target) ==
     /\ HasCap(i, "cron:manage") \/ HasCap(i, "cron:own")
+    /\ i.kind # "app"
     /\ AreaOK(i, "schedules", "write")
-    /\ IF i.kind = "agent" THEN ~BelowStandard(agent[i.id].stop) ELSE TRUE
+    /\ IF CronOwnOnly(i) THEN ~BelowStandard(agent[ReachAgent(i)].stop) ELSE TRUE
     /\ IF target = None THEN ~PackOn(Root(i))
        ELSE agent[target].room \in ReachRooms(i) /\ OwnerReachesAgent(Root(i), target)
+
+\* A schedule target of a webhook (webhooks.ts webhookCronjobTargetAllowed):
+\* cronjobOwnerOrOfficeOwner, then the hook owner may run it, which follows.
+\* An ordinary agent's caller reaches only the job its agent made, while
+\* that agent is not below Standard; a session its member's job, or any as
+\* an owner; another identity with cron:manage its member's job. A
+\* room-limited token's job must be in a room of its reach
+\* (ownArmInTokenRooms): the model has no room on a schedule, so it asks only
+\* that the reach has one.
+ManagesSched(i, s) ==
+    IF CronOwnOnly(i)
+    THEN /\ sched[s].maker = ReachAgent(i)
+         /\ sched[s].owner = Root(i)
+         /\ ~BelowStandard(agent[ReachAgent(i)].stop)
+    ELSE \/ i.kind = "user" /\ (sched[s].owner = i.id \/ Owner(i.id))
+         \/ /\ i.kind # "user" /\ HasCap(i, "cron:manage") /\ sched[s].owner = Root(i)
+            /\ (i.kind = "token" /\ token[i.id].lim.roomLimit) => ReachRooms(i) # {}
 
 \* webhooks.create: a target agent in reach, or a schedule it may manage.
 MayHook(i, target) ==
@@ -683,7 +722,7 @@ MayHook(i, target) ==
     /\ AreaOK(i, "webhooks", "write")
     /\ \/ target \in Agents /\ agent[target].room \in ReachRooms(i)
                              /\ OwnerReachesAgent(Root(i), target)
-       \/ target \in Scheds /\ (sched[target].owner = Root(i) \/ OwnerReach(i))
+       \/ target \in Scheds /\ ManagesSched(i, target)
 
 \* apps.register. An app runs code as the OS user: as good as a shell.
 MayApp(i) ==
@@ -1042,7 +1081,8 @@ WritePrompt(i, it) ==
                    DriverOK(it, MayNotes(User(it.origin), sc)))
 \* Memory, tasks and room chat.
 WriteText(i, it) ==
-    \/ \E sc \in {AllScope} \cup {RoomScope(r) : r \in Rooms} \cup {<<"member", Root(i)>>} :
+    \/ \E sc \in {AllScope} \cup {RoomScope(r) : r \in Rooms}
+                 \cup {<<"member", m>> : m \in {x \in Members : member[x].on}} :
          /\ MayMemory(i, sc)
          /\ Share(i, it, "memory", sc, "sys")
          /\ Record(i, it, "memory", MayMemory(User(Root(i)), sc),

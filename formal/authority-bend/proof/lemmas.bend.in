@@ -74,6 +74,13 @@ def P.not_anti(+a: Bool, +c: Bool) -> {C.Core.imp(c, a) == True{} : Bool} ->
     case True{} c:
       h => {==}
 
+def P.and_or(+a: Bool, +b: Bool, +c: Bool) -> {C.Core.imp(a && b, a || c) == True{} : Bool}:
+  match a:
+    case False{}:
+      {==}
+    case True{}:
+      P.imp_true(b)
+
 def P.imp_trans(+a: Bool, +b: Bool, +c: Bool) -> {C.Core.imp(a, b) == True{} : Bool} ->
   {C.Core.imp(b, c) == True{} : Bool} -> {C.Core.imp(a, c) == True{} : Bool}:
   match a b:

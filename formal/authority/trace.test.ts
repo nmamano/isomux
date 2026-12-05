@@ -5,11 +5,14 @@
 // office the server was asked about.
 
 import { describe, expect, it } from "bun:test";
+import { belowStandard } from "../../shared/agent-access.ts";
 import { MEMBER_PACK_PRESETS } from "../../shared/pack-fit.ts";
+import { cronOwnOnly } from "../../server/identity/index.ts";
 import {
   agentId,
   roomId,
   serverAllows,
+  tsIdentity,
   type IdentSpec,
   type MemberSpec,
   type StepName,
@@ -31,7 +34,7 @@ import {
   type TraceLine,
 } from "./trace.ts";
 
-// The steps the trace checks in v1 (README lists the steps it leaves out).
+// The steps the trace checks (README lists what it leaves out).
 const TRACED: readonly StepName[] = [
   "Spawn",
   "Kill",
@@ -45,7 +48,11 @@ const TRACED: readonly StepName[] = [
   "InstrOffice",
   "InstrRoom",
   "Notes",
+  "Memory",
+  "Task",
   "Chat",
+  "Schedule",
+  "Hook",
   "RegisterApp",
   "CreateMember",
   "OwnerBrowser",
@@ -61,6 +68,26 @@ const TARGET_STEPS: ReadonlySet<StepName> = new Set([
   "Revive",
   "Answer",
 ]);
+
+// Whether the line acts on the target agent: a target step, a schedule that
+// messages it, or a hook on it. The line then holds the agent's record and
+// names it as b.
+function actsOnTarget(line: TraceLine): boolean {
+  if (line.t === null) return false;
+  if (TARGET_STEPS.has(line.step)) return true;
+  if (line.call.step === "Schedule") return line.call.target;
+  if (line.call.step === "Hook") return line.call.target === "agent";
+  return false;
+}
+
+// The agent whose reach the identity has: its own agent, or an app's live
+// owner agent (reachAgentId), or none.
+function reachAgent(x: IdentSpec): string | null {
+  if (x.kind === "agent") return agentId(x.id);
+  if (x.kind === "app" && x.owner !== null && x.ownerStop !== null)
+    return agentId(x.owner);
+  return null;
+}
 
 // MC.tla's member names for the spec ids.
 const NAME: Record<number, string> = { 1: "o", 2: "m", 3: "p" };
@@ -339,11 +366,11 @@ function argsMismatch(line: TraceLine): string | null {
   for (const [k, v] of Object.entries(line.call)) {
     if (k === "step") continue;
     if (k === "room") want[k] = roomId(v as number);
-    else if (k === "who" || k === "other") want[k] = name(v as number);
+    else if (k === "who" || k === "other" || k === "schedOwner")
+      want[k] = name(v as number);
     else want[k] = v as string | boolean;
   }
-  if (line.t !== null && TARGET_STEPS.has(line.step))
-    want.b = agentId(line.t.id);
+  if (actsOnTarget(line)) want.b = agentId(line.t!.id);
   const args = at(line.tla, ["args"]);
   if (args.kind !== "record") return "args is not a record";
   const got: Record<string, string | boolean> = {};
@@ -354,6 +381,35 @@ function argsMismatch(line: TraceLine): string | null {
     : `args: ${JSON.stringify({ want, got })}`;
 }
 
+// A hook on a schedule: schedule s1 is on, of member schedOwner, made by the
+// caller's reach agent exactly when schedMaker (MayHook reads owner and
+// maker). The server world holds only the identity's member and the target's
+// manager, so schedOwner is one of them.
+function hookSchedMismatch(line: TraceLine): string | null {
+  const c = line.call;
+  if (c.step !== "Hook" || c.target !== "sched") return null;
+  const held = [line.x.m.id, ...(line.t ? [line.t.mgr.id] : [])];
+  if (!held.includes(c.schedOwner))
+    return `hook: schedOwner ${c.schedOwner} is no member of the world`;
+  const maker = reachAgent(line.x);
+  if (c.schedMaker && maker === null)
+    return "hook: schedMaker on a caller with no reach agent";
+  const k = ["sched", "s1"];
+  const want = {
+    on: true,
+    owner: name(c.schedOwner),
+    maker: c.schedMaker ? maker : "none",
+  };
+  const got = {
+    on: bool(line, [...k, "on"]),
+    owner: str(line, [...k, "owner"]),
+    maker: str(line, [...k, "maker"]),
+  };
+  return Bun.deepEquals(want, got)
+    ? null
+    : `hook sched: ${JSON.stringify({ want, got })}`;
+}
+
 function mismatches(line: TraceLine): string[] {
   const out: (string | null)[] = [
     str(line, ["step"]) === line.step ? null : "step",
@@ -361,11 +417,12 @@ function mismatches(line: TraceLine): string[] {
     memberMismatch(line, line.x.m),
     identMismatch(line),
     argsMismatch(line),
+    hookSchedMismatch(line),
   ];
   if (line.t) {
     // The server world holds the target's manager on every step.
     out.push(memberMismatch(line, line.t.mgr));
-    if (TARGET_STEPS.has(line.step)) out.push(targetMismatch(line, line.t));
+    if (actsOnTarget(line)) out.push(targetMismatch(line, line.t));
     if (line.step === "Message" || line.step === "Answer")
       out.push(heardMismatch(line));
   }
@@ -541,8 +598,72 @@ describe("the trace lines", () => {
     });
   });
 
+  it("reach both answers on the arms the model narrows or widens", () => {
+    // Each bucket is a server arm that the model's guard of the step must
+    // match: both answers must occur, so TLC compares both sides.
+    const buckets: Record<string, { allowed: number; refused: number }> = {
+      // Memory of another member: the office-owner arm (writesMember).
+      memoryOtherMember: { allowed: 0, refused: 0 },
+      // A run files a task: its board room (runBoardRoomId).
+      runTask: { allowed: 0, refused: 0 },
+      // A hook on a schedule by a cron-own-only caller (an ordinary agent,
+      // or an app with an ordinary owner agent), made by its reach agent:
+      // cronjobOwnerOrOfficeOwner's own-only arm.
+      ownOnlyHookOwnJob: { allowed: 0, refused: 0 },
+      // The same caller on a job its reach agent did not make.
+      ownOnlyHookOtherJob: { allowed: 0, refused: 0 },
+      // A schedule by an app whose owner agent is below Standard
+      // (ownScheduleLimits reads the reach agent).
+      appBelowStandardSchedule: { allowed: 0, refused: 0 },
+    };
+    const count = (key: string, l: TraceLine) => {
+      if (l.allowed) buckets[key]!.allowed++;
+      else buckets[key]!.refused++;
+    };
+    for (const l of all()) {
+      const c = l.call;
+      if (c.step === "Memory" && c.scope === "member" && c.who !== l.x.m.id)
+        count("memoryOtherMember", l);
+      if (c.step === "Task" && l.x.kind === "run") count("runTask", l);
+      if (
+        c.step === "Hook" &&
+        c.target === "sched" &&
+        cronOwnOnly(tsIdentity(l.x))
+      )
+        count(c.schedMaker ? "ownOnlyHookOwnJob" : "ownOnlyHookOtherJob", l);
+      if (
+        c.step === "Schedule" &&
+        l.x.kind === "app" &&
+        l.x.ownerStop !== null &&
+        belowStandard(l.x.ownerStop)
+      )
+        count("appBelowStandardSchedule", l);
+    }
+    // A bucket whose arm refuses every case by rule needs only lines: an
+    // own-only caller never reaches a job its agent did not make, and an app
+    // whose owner agent is below Standard makes no schedule (if the server
+    // lets one through, TLC finds it against the model).
+    const alwaysRefused = new Set([
+      "ownOnlyHookOtherJob",
+      "appBelowStandardSchedule",
+    ]);
+    const thin = Object.entries(buckets).filter(([k, n]) =>
+      alwaysRefused.has(k)
+        ? n.allowed + n.refused < 10
+        : n.allowed < 5 || n.refused < 5,
+    );
+    expect(thin).toEqual([]);
+  });
+
   it("carry the server's answer", () => {
-    const wrong = all()
+    // Every fifth line of each step: traceLines asked the server once
+    // already, and a second call of every line costs as much as the build.
+    const nth: Record<string, number> = {};
+    const sample = all().filter(
+      (l) => (nth[l.step] = (nth[l.step] ?? -1) + 1) % 5 === 0,
+    );
+    expect(sample.length).toBeGreaterThan(all().length / 6);
+    const wrong = sample
       .filter((l) => serverAllows(l.x, l.t, l.call, l.heard) !== l.allowed)
       .slice(0, 3);
     expect(wrong).toEqual([]);

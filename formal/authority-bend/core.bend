@@ -969,6 +969,18 @@ def Core.reach(+i: Ident) -> Reach:
 def Core.in_reach(+i: Ident, +r: Nat) -> Bool:
   Reach.has(Core.reach(i), r)
 
+# Whether the reach has a room.
+def Reach.some(+x: Reach) -> Bool:
+  match x:
+    case RAll{}:
+      True{}
+    case ROnly{xs}:
+      match xs:
+        case Nil{}:
+          False{}
+        case h <> t:
+          True{}
+
 def Rooms.Limit.none(+l: Rooms.Limit) -> Bool:
   match l:
     case AnyRoom{}:
@@ -1367,9 +1379,10 @@ def Core.memory_scope(+i: Ident, +sc: Scope) -> Bool:
     case SRoom{r}:
       Core.in_reach(i, r)
     case SMember{id}:
-      Nat.is_eq(id, Member.id(Ident.member(i)))
+      Nat.is_eq(id, Member.id(Ident.member(i))) || Core.owner_reach(i)
 
-# memory.append, memory.replace: the office, a room in reach, the member.
+# memory.append, memory.replace (memory.ts memoryTarget): the office, a room
+# in reach, the member's own, or any member's with an office owner's reach.
 # A replies-only token writes no memory (route.cedar replies-only-memory).
 def Core.may_memory(+i: Ident, +sc: Scope) -> Bool:
   Core.cap(i, CMemoryWrite{})
@@ -1437,16 +1450,48 @@ def Core.may_schedule(+i: Ident, +x: Maybe<&2, Target>) -> Bool:
     && Core.not_below(i)
     && Core.schedule_target(i, x)
 
+# The agent whose reach i has is not below Standard: an agent's own stop,
+# an app's owner agent's.
+def Core.reach_not_below(+i: Ident) -> Bool:
+  match i:
+    case Agent{m, id, s, r}:
+      Bool.not(Core.below(s))
+    case AppToken{m, o, x}:
+      match x:
+        case None{}:
+          True{}
+        case Some{s}:
+          Bool.not(Core.below(s))
+    case _:
+      True{}
+
+# webhooks.ts webhookCronjobTargetAllowed: cronjobOwnerOrOfficeOwner, then
+# the hook owner may run the job, which follows. A session: its member's
+# job, or any as an owner. Any other identity: its member's job, with
+# cron:manage, or with cron:own while its agent is not below Standard (the
+# job its agent made: Part B gives the job that maker). A room-limited
+# token's job is in a room of its reach (ownArmInTokenRooms): there is no
+# room on a schedule here, so the reach must have one.
+def Core.sched_manages(+i: Ident, +owner: Nat) -> Bool:
+  match i:
+    case User{m}:
+      Nat.is_eq(owner, Member.id(m)) || Member.is_owner(m)
+    case _:
+      Nat.is_eq(owner, Member.id(Ident.member(i)))
+        && ((Core.cap(i, CCronManage{})
+          || (Core.cap(i, CCronOwn{}) && Core.reach_not_below(i)))
+          && (Rooms.Limit.none(Core.room_limit(i)) || Reach.some(Core.reach(i))))
+
 def Core.hook_target(+i: Ident, +h: HookTarget) -> Bool:
   match h:
     case HAgent{t}:
       Core.in_reach(i, Target.room(t))
         && Core.owner_reaches(Ident.member(i), t)
     case HSched{owner}:
-      Nat.is_eq(owner, Member.id(Ident.member(i))) || Core.owner_reach(i)
+      Core.sched_manages(i, owner)
 
-# webhooks.create: a target agent in reach, or a schedule the caller's
-# member owns.
+# webhooks.create: a target agent in reach, or a schedule the caller
+# manages.
 def Core.may_hook(+i: Ident, +h: HookTarget) -> Bool:
   Core.cap(i, CWebhookWrite{})
     && Core.area(i, AWebhooks{}, LWrite{})

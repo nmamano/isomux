@@ -201,7 +201,6 @@ import {
   withMemberPack,
 } from "./identity/member-pack.ts";
 import {
-  cronjobOwnerOrOfficeOwner,
   hasOfficeOwnerReach,
   sharesRoomWithMember,
   logSearchAccess,
@@ -290,9 +289,8 @@ import { type McpEndpointDeps } from "./mcp-endpoint.ts";
 import { type FolderMcpDeps } from "./folder-mcp-endpoint.ts";
 import { runFolderFiles } from "./folder-files-host.ts";
 import { hostFileResponse } from "./agent-file-read.ts";
-import { API_ROUTES, type RoutePrecondition } from "./routes/table.ts";
+import { type RoutePrecondition } from "./routes/table.ts";
 import {
-  authorizeRoute,
   fail,
   file,
   type ExecutorDeps,
@@ -301,6 +299,12 @@ import {
   type HandlerErrorStatus,
 } from "./routes/executor.ts";
 import { tasksHandlers } from "./routes/handlers/tasks.ts";
+import {
+  agentTargetReachable,
+  ownerMayRunCronjob,
+  ownerReachesAgent,
+  type TargetReachDeps,
+} from "./identity/target-reach.ts";
 import { pagerHandlers } from "./routes/handlers/pager.ts";
 import {
   pagerEntryFromAsk,
@@ -369,7 +373,7 @@ import { appTokens, setAppOwnerAgentResolver } from "./app-tokens.ts";
 import { appMessageLimiter } from "./app-message-limits.ts";
 import { reconcileAppTokens } from "./app-token-reconcile.ts";
 import { reconcileAppUrls } from "./app-url-reconcile.ts";
-import { memoryHandlers } from "./routes/handlers/memory.ts";
+import { memoryAccessDeps, memoryHandlers } from "./routes/handlers/memory.ts";
 import { memoryStore, isSafeScopeId, versionOf } from "./memory-store.ts";
 import { cronHandlers } from "./routes/handlers/cron.ts";
 import { agentAffordanceHandlers } from "./routes/handlers/agent-affordances.ts";
@@ -796,7 +800,6 @@ import {
   limitToTokenRooms,
   tokenRooms,
   withinTokenRooms,
-  cronOwnOnly,
   type Identity,
 } from "./identity/index.ts";
 import { hidesManagerData } from "./system-prompt.ts";
@@ -2182,6 +2185,14 @@ function currentWebhookIngress(): WebhookIngress {
   return webhookIngress;
 }
 
+// The office's readers for server/identity/target-reach.ts.
+const targetReachDeps: TargetReachDeps = {
+  userById: (userId) => getUserById(userId) ?? null,
+  agentRoomId: (agentId) => agentManager.getAgent(agentId)?.roomId ?? null,
+  accessibleRoomIdsFor: (user) => accessibleRoomIdsFor(user),
+  guardDeps: () => buildLiveGuardDeps(),
+};
+
 // A webhook's agent target: the hook OWNER (not the calling agent) must reach
 // the agent's room, as messageTargetAgentId requires for apps, and an owner
 // with a permission pack must fit the agent (the messaging rule). Checked when
@@ -2190,28 +2201,7 @@ function webhookAgentReachable(
   userId: string | null,
   agentId: string,
 ): "ok" | "invalid_id" | "unavailable" {
-  if (!isSafeScopeId(agentId)) return "invalid_id";
-  const owner = userId ? getUserById(userId) : null;
-  const target = agentManager.getAgent(agentId);
-  if (!owner || !target) return "unavailable";
-  if (!accessibleRoomIdsFor(owner).has(target.roomId)) return "unavailable";
-  const identity = withMemberPack(
-    { scope: "user", userId: owner.id, role: owner.role, capabilities: [] },
-    getUserById,
-  );
-  return identityFitsAgent(identity, agentId, buildLiveGuardDeps())
-    ? "ok"
-    : "unavailable";
-}
-
-// A room-limited token reaches only the agents in its rooms; every other
-// caller reaches any agent (the owner rule is checked apart).
-function callerReachesAgent(identity: Identity, agentId: string): boolean {
-  if (tokenRooms(identity) === null) return true;
-  const target = agentManager.getAgent(agentId);
-  return (
-    !!target && buildLiveGuardDeps().hasRoomAccess(identity, target.roomId)
-  );
+  return ownerReachesAgent(userId, agentId, targetReachDeps);
 }
 
 // A fire of a schedule with an agent target (task a0c26f59): the prompt goes
@@ -2280,15 +2270,10 @@ function webhookCronjobRunnable(
   userId: string | null,
   cronjobId: string,
 ): "ok" | "missing" | "forbidden" {
-  const job = cronjobManager
-    .listCronjobs()
-    .find((candidate) => candidate.id === cronjobId);
-  if (!job) return "missing";
-  if (userId === null) return "forbidden";
-  const owner = getUserById(userId);
-  if (!owner) return "forbidden";
-  if (owner.role === "owner") return "ok";
-  return job.userId === userId ? "ok" : "forbidden";
+  return ownerMayRunCronjob(userId, cronjobId, {
+    userById: (id) => getUserById(id) ?? null,
+    listCronjobs: () => cronjobManager.listCronjobs(),
+  });
 }
 
 // Centralized Idempotency-Key cache. Process-global; reset per boot in
@@ -4855,18 +4840,13 @@ function buildExecutorDeps(
     webhookTargetPrecondition({
       get: (id) => webhookRegistry.get(id),
       agentReachableByUser: webhookAgentReachable,
-      callerReachesAgent,
+      agentTargetReachable: (identity, ownerUserId, agentId) =>
+        agentTargetReachable(identity, ownerUserId, agentId, targetReachDeps),
       cronjobExists: (cronjobId) =>
         cronjobManager.listCronjobs().some((job) => job.id === cronjobId),
-      // An ordinary agent's own job must also still be within its limits,
-      // as for its Run now.
-      callerManagesCronjob: async (identity, cronjobId) => {
-        const manages = cronjobOwnerOrOfficeOwner("id")({
-          identity,
-          params: { id: cronjobId },
-          deps: buildLiveGuardDeps(),
-        }).ok;
-        if (!manages || !cronOwnOnly(identity)) return manages;
+      guardDeps: () => buildLiveGuardDeps(),
+      ownScheduleLimits: ownScheduleLimitsFor,
+      ownJobWithinLimits: async (identity, cronjobId) => {
         const job = cronjobManager
           .listCronjobs()
           .find((c) => c.id === cronjobId);
@@ -4890,28 +4870,10 @@ function buildExecutorDeps(
   // Memory (isomux-memory). scopeId is a target selector, not authority.
   // Access follows the rooms through the guard deps; the audit log records
   // who wrote each line.
-  // Agent memory writes follow agents.setInstructions (Nil, 2026-11-05).
-  const setAgentInstructionsRoute = API_ROUTES.find(
-    (r) => r.opId === "agents.setInstructions",
-  );
-  if (!setAgentInstructionsRoute)
-    throw new Error("agents.setInstructions is missing from API_ROUTES");
+  // Agent memory writes follow agents.setInstructions (memoryAccessDeps).
   register(
     memoryHandlers({
-      hasRoomAccess: (identity, roomId) =>
-        buildLiveGuardDeps().hasRoomAccess(identity, roomId),
-      sharesRoomWithMember: (identity, userId) =>
-        sharesRoomWithMember(identity, userId, buildLiveGuardDeps()),
-      hasOfficeOwnerReach: (identity) =>
-        hasOfficeOwnerReach(identity, buildLiveGuardDeps()),
-      editsAgentInstructions: (identity, agentId) =>
-        authorizeRoute(
-          setAgentInstructionsRoute,
-          identity,
-          { id: agentId },
-          undefined,
-          buildLiveGuardDeps(),
-        ) === null,
+      ...memoryAccessDeps(() => buildLiveGuardDeps()),
       agentRoomId: (agentId) => agentManager.getAgent(agentId)?.roomId ?? null,
       read: (scope, scopeId) => memoryStore.read(scope, scopeId),
       append: (input) => memoryStore.append(input),
@@ -4960,8 +4922,7 @@ function buildExecutorDeps(
       // The webhook rule: the job owner reaches the agent's room, and a
       // room-limited token reaches it too.
       agentTargetReachable: (identity, ownerUserId, agentId) =>
-        webhookAgentReachable(ownerUserId, agentId) === "ok" &&
-        callerReachesAgent(identity, agentId),
+        agentTargetReachable(identity, ownerUserId, agentId, targetReachDeps),
       ownScheduleLimits: ownScheduleLimitsFor,
       // The job runs for its maker: their special instructions follow the
       // member read rule, not the job's audience (hidesManagerData).

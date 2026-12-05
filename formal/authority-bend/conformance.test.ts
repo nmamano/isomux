@@ -68,13 +68,12 @@ import {
 import {
   ROOMS,
   agentId,
-  executorAllows,
+  reachAgentOf,
   rng,
   roomId,
   serverAllows,
   tsIdentity,
   userRecord,
-  worldDeps,
   type IdentSpec,
   type MemberSpec,
   type TargetSpec,
@@ -860,7 +859,6 @@ function runSteps(
     const t = genTarget(g, x);
     const tb = bendTarget(t);
     const heard = g.chance(0.3);
-    const live = worldDeps(x, t, { killed: false, heard });
     // Spawn
     const sRoom = g.pick(ROOMS);
     const sStop = g.pick(AGENT_ACCESS_STOPS);
@@ -951,8 +949,6 @@ function runSteps(
       [con("SMember", { id: who }), "member"],
     ];
     const [sc, scName] = g.pick(scopes);
-    const bendPart = (name: string, ...args: unknown[]) =>
-      callBool(name, ...args);
     const hook = con("Hook", {
       target: g.chance(0.5)
         ? con("HAgent", { t: tb })
@@ -991,34 +987,38 @@ function runSteps(
           ),
       },
       {
-        // memory.append: the scope check is the handler's; the Bend copy
-        // stands in for it.
         step: "Memory",
         s: con("Memory", { scope: sc }),
         server: () =>
-          executorAllows(x, "memory.append", {}, { text: "x" }, live) &&
-          bendPart("Core.memory_scope", i, sc),
+          serverAllows(
+            x,
+            t,
+            {
+              step: "Memory",
+              scope: scName as "all" | "room" | "member",
+              room,
+              who,
+            },
+            heard,
+          ),
       },
       {
+        // A task has no member scope: the server has no such call.
         step: "Task",
         s: con("Task", { scope: sc }),
         server: () =>
-          executorAllows(x, "tasks.create", {}, { title: "x" }, live) &&
-          bendPart("Core.task_scope", i, sc),
+          scName !== "member" &&
+          serverAllows(
+            x,
+            t,
+            { step: "Task", scope: scName as "all" | "room", room },
+            heard,
+          ),
       },
       {
         step: "Chat",
         s: con("Chat", { room }),
-        server: () =>
-          executorAllows(
-            x,
-            "roomChat.post",
-            { roomId: roomId(room) },
-            { text: "x" },
-            live,
-          ) &&
-          bendPart("Core.in_reach", i, room) &&
-          bendPart("Core.own_room", i, room),
+        server: () => serverAllows(x, t, { step: "Chat", room }, heard),
       },
       {
         step: "Schedule",
@@ -1026,13 +1026,36 @@ function runSteps(
         server: () => true,
       },
       {
-        // webhooks.create: the target check (webhookAgentReachable, the
-        // schedule's owner) is the handler's; the Bend copy stands in for it.
+        // Pin: HSched has no maker, so the server's job is made by the
+        // caller's reach agent when it has one (README).
         step: "Hook",
         s: hook,
-        server: () =>
-          executorAllows(x, "webhooks.create", {}, { name: "h" }, live) &&
-          bendPart("Core.hook_target", i, hook.target),
+        server: () => {
+          const h = hook.target as B;
+          return h.$ === "HAgent"
+            ? serverAllows(
+                x,
+                t,
+                {
+                  step: "Hook",
+                  target: "agent",
+                  schedOwner: x.m.id,
+                  schedMaker: false,
+                },
+                heard,
+              )
+            : serverAllows(
+                x,
+                t,
+                {
+                  step: "Hook",
+                  target: "sched",
+                  schedOwner: h.owner as number,
+                  schedMaker: reachAgentOf(x) !== null,
+                },
+                heard,
+              );
+        },
       },
       {
         step: "RegisterApp",
@@ -1063,16 +1086,7 @@ function runSteps(
           t,
           extra: { tgt },
           bend: callBool("Core.decide", i, st.s),
-          server:
-            executorAllows(
-              x,
-              "cron.create",
-              {},
-              tgt ? { agentId: agentId(t.id) } : {},
-              live,
-            ) &&
-            bendPart("Core.not_below", i) &&
-            bendPart("Core.schedule_target", i, st.s.target),
+          server: serverAllows(x, t, { step: "Schedule", target: tgt }, heard),
         });
         continue;
       }

@@ -20,7 +20,7 @@ import type {
   ApiTokenLimits,
 } from "../shared/api-token-limits.ts";
 import { managerRoomsOf, type MemberPack } from "../shared/pack-fit.ts";
-import type { UserRecord } from "../shared/types.ts";
+import { runsInFolder, type UserRecord } from "../shared/types.ts";
 import {
   API_CAPABILITIES,
   APP_CAPABILITIES,
@@ -28,6 +28,7 @@ import {
   USER_CAPABILITIES,
   agentCapabilities,
   appCapabilities,
+  reachAgentId,
   type Identity,
 } from "../server/identity/index.ts";
 import { withMemberPack } from "../server/identity/member-pack.ts";
@@ -36,6 +37,27 @@ import { authorizeRoute } from "../server/routes/executor.ts";
 import { buildProductionGuardDeps } from "../server/identity/guard-deps.ts";
 import type { GuardDeps } from "../server/identity/guards.ts";
 import { roomChatReach } from "../server/routes/handlers/members-chat.ts";
+import {
+  memoryAccessDeps,
+  memoryTarget,
+} from "../server/routes/handlers/memory.ts";
+import { taskCreateRoom } from "../server/routes/handlers/tasks.ts";
+import {
+  headlessCeilingRefusal,
+  scheduleMakerRefusal,
+  scheduleTargetRefusal,
+} from "../server/routes/handlers/cron.ts";
+import { webhookCronjobTargetAllowed } from "../server/routes/handlers/webhooks.ts";
+import {
+  agentTargetReachable,
+  ownerMayRunCronjob,
+  type TargetReachDeps,
+} from "../server/identity/target-reach.ts";
+import {
+  boardRoomIdsForIdentity,
+  type BoardRoomReaders,
+} from "../server/board-rooms.ts";
+import { isSafeScopeId } from "../server/memory-store.ts";
 
 // Rooms, members and agents are numbers in the specs and strings on the
 // server.
@@ -206,45 +228,70 @@ export function rng(seed: number): () => number {
 const lower = (a: AgentAccess, b: AgentAccess): AgentAccess =>
   stopIncludes(a, b) ? b : a;
 
+// The members the world holds: the identity's and the target's manager.
+function worldUsers(
+  x: IdentSpec,
+  t: TargetSpec | null,
+): Map<string, MemberSpec> {
+  const users = new Map<string, MemberSpec>();
+  users.set(userId(x.m.id), x.m);
+  if (t) users.set(userId(t.mgr.id), t.mgr);
+  return users;
+}
+
+// The live agents of the world: the identity's own agent, an app's owner
+// agent, and the target agent unless it is killed.
+interface WorldAgent {
+  id: string;
+  roomId: string;
+  userId: string;
+  stop: AgentAccess;
+  spawnedByAgentId?: string;
+}
+
+function worldAgents(
+  x: IdentSpec,
+  t: TargetSpec | null,
+  killed = false,
+): WorldAgent[] {
+  const out: WorldAgent[] = [];
+  if (x.kind === "agent")
+    out.push({
+      id: agentId(x.id),
+      roomId: roomId(x.room),
+      userId: userId(x.m.id),
+      stop: x.stop,
+    });
+  if (x.kind === "app" && x.owner !== null && x.ownerStop !== null)
+    out.push({
+      id: agentId(x.owner),
+      roomId: roomId(1),
+      userId: userId(x.m.id),
+      stop: x.ownerStop,
+    });
+  if (t && !killed && !out.some((a) => a.id === agentId(t.id)))
+    out.push({
+      id: agentId(t.id),
+      roomId: roomId(t.room),
+      userId: userId(t.mgr.id),
+      stop: t.stop,
+      ...(t.spawner !== null ? { spawnedByAgentId: agentId(t.spawner) } : {}),
+    });
+  return out;
+}
+
 // The office the guards read: the identity's member, its own agent (or an
 // app's owner agent), and the target agent, live or killed.
 export function worldDeps(
   x: IdentSpec,
   t: TargetSpec | null,
-  opts: { killed: boolean; heard: boolean },
+  opts: { killed: boolean; heard: boolean; job?: JobSpec },
 ): GuardDeps {
-  const users = new Map<string, MemberSpec>();
-  users.set(userId(x.m.id), x.m);
-  if (t) users.set(userId(t.mgr.id), t.mgr);
-  const agents: {
-    id: string;
-    roomId: string;
-    userId: string | null;
-    spawnedByAgentId?: string;
-    access?: AgentAccess;
-  }[] = [];
-  if (x.kind === "agent")
-    agents.push({
-      id: agentId(x.id),
-      roomId: roomId(x.room),
-      userId: userId(x.m.id),
-      access: x.stop,
-    });
-  if (x.kind === "app" && x.owner !== null && x.ownerStop !== null)
-    agents.push({
-      id: agentId(x.owner),
-      roomId: roomId(1),
-      userId: userId(x.m.id),
-      access: x.ownerStop,
-    });
-  if (t && !opts.killed && !agents.some((a) => a.id === agentId(t.id)))
-    agents.push({
-      id: agentId(t.id),
-      roomId: roomId(t.room),
-      userId: userId(t.mgr.id),
-      access: t.stop,
-      ...(t.spawner !== null ? { spawnedByAgentId: agentId(t.spawner) } : {}),
-    });
+  const users = worldUsers(x, t);
+  const agents = worldAgents(x, t, opts.killed).map(({ stop, ...a }) => ({
+    ...a,
+    access: stop,
+  }));
   const isKilled = (id: string) => !!t && opts.killed && id === agentId(t.id);
   const heardFrom = (id: string) => !!t && opts.heard && id === agentId(t.id);
   return buildProductionGuardDeps({
@@ -280,7 +327,11 @@ export function worldDeps(
       const u = users.get(uid);
       return u ? userRecord(u) : null;
     },
-    listCronjobs: () => [{ id: "c1", userId: userId(x.m.id) }],
+    listCronjobs: () => [jobRecord(x, opts.job)],
+    resourceRoomId: (kind, id) =>
+      kind === "cronjob" && id === "c1" && opts.job?.room != null
+        ? roomId(opts.job.room)
+        : null,
     listApps: () => [{ name: "app", userId: userId(x.m.id) }],
     listWebhooks: () => [],
     apiTokenHeardFrom: (_tok, aid) => heardFrom(aid),
@@ -297,6 +348,75 @@ export function worldDeps(
     agentHeardFrom: (_recv, writer) => heardFrom(writer),
     memberHeardFrom: (_uid, aid) => heardFrom(aid),
   });
+}
+
+// Schedule c1 of the world: of member owner, made by agent makerAgent (or a
+// member), in room room (or none). Absent: the identity's member's, made by a
+// member, in no room.
+export interface JobSpec {
+  owner: number;
+  makerAgent: number | null;
+  room: number | null;
+}
+
+const jobRecord = (x: IdentSpec, job: JobSpec | undefined) => ({
+  id: "c1",
+  userId: userId(job?.owner ?? x.m.id),
+  ...(job?.makerAgent != null
+    ? { createdByAgentId: agentId(job.makerAgent) }
+    : {}),
+});
+
+// The readers of a member's rooms: every room for an owner (by rule), the
+// grants for a member (isomux-office.ts accessibleRoomIdsFor).
+const accessibleRoomIdsFor = (user: UserRecord): Set<string> =>
+  new Set(user.role === "owner" ? ROOMS.map(roomId) : user.allowedRooms);
+
+// The office readers of server/identity/target-reach.ts for the world.
+function reachDeps(
+  x: IdentSpec,
+  t: TargetSpec | null,
+  deps: GuardDeps,
+): TargetReachDeps {
+  const users = worldUsers(x, t);
+  const agents = worldAgents(x, t);
+  return {
+    userById: (id) => {
+      const u = users.get(id);
+      return u ? userRecord(u) : null;
+    },
+    agentRoomId: (id) => agents.find((a) => a.id === id)?.roomId ?? null,
+    accessibleRoomIdsFor,
+    guardDeps: () => deps,
+  };
+}
+
+// The settings of the agent whose reach the identity has (reachAgentId), as
+// office-access-policy.ts ownScheduleLimitsFor projects them. Pinned: a Claude
+// agent in bypassPermissions in the home folder (its mode and folder limits
+// are async and not called).
+function ownScheduleLimits(x: IdentSpec, t: TargetSpec | null) {
+  return (identity: Identity) => {
+    const id = reachAgentId(identity);
+    const agent = id ? worldAgents(x, t).find((a) => a.id === id) : undefined;
+    if (!agent) return null;
+    return {
+      agentType: "claude" as const,
+      permissionMode: "bypassPermissions" as const,
+      access: agent.stop,
+      cwd: "~",
+      roomId: agent.roomId,
+      userId: agent.userId,
+    };
+  };
+}
+
+// The reach agent of an identity: its own agent, or an app's live owner agent.
+export function reachAgentOf(x: IdentSpec): number | null {
+  if (x.kind === "agent") return x.id;
+  if (x.kind === "app" && x.owner !== null && x.ownerStop !== null)
+    return x.owner;
+  return null;
 }
 
 export const routeOf = (opId: string) => {
@@ -330,7 +450,24 @@ export type StepCall =
   | { step: "InstrOffice" }
   | { step: "InstrRoom"; room: number }
   | { step: "Notes"; scope: "all" | "room" | "member"; who: number }
+  | {
+      step: "Memory";
+      scope: "all" | "room" | "member";
+      room: number;
+      who: number;
+    }
+  | { step: "Task"; scope: "all" | "room"; room: number }
   | { step: "Chat"; room: number }
+  // target: a job that messages the target agent, or one with no target.
+  | { step: "Schedule"; target: boolean }
+  // A hook on the target agent, or on schedule s1 of member schedOwner,
+  // made by the caller's reach agent (schedMaker) or by a member.
+  | {
+      step: "Hook";
+      target: "agent" | "sched";
+      schedOwner: number;
+      schedMaker: boolean;
+    }
   | { step: "RegisterApp" }
   | { step: "CreateMember"; role: "owner" | "member"; packed: boolean }
   | { step: "OwnerBrowser"; other: number };
@@ -505,6 +642,168 @@ export function serverAllows(
           hasRoomAccess: (identity, r) => deps.hasRoomAccess(identity, r),
           agentRoomId: (id) => deps.roomIdForAgent(id),
         }).ok
+      );
+    }
+    case "Memory": {
+      const deps = live();
+      const users = worldUsers(x, t);
+      const [scope, scopeId] =
+        call.scope === "all"
+          ? ["office", undefined]
+          : call.scope === "room"
+            ? ["room", roomId(call.room)]
+            : ["member", userId(call.who)];
+      const body = { text: "x", scope, ...(scopeId ? { scopeId } : {}) };
+      const agents = worldAgents(x, t);
+      return (
+        executorAllows(x, "memory.append", {}, body, deps) &&
+        !(
+          "error" in
+          memoryTarget(tsIdentity(x), scope, scopeId, "write", {
+            ...memoryAccessDeps(() => deps),
+            agentRoomId: (id) =>
+              agents.find((a) => a.id === id)?.roomId ?? null,
+            isSafeScopeId,
+            roomName: (r) => (ROOMS.map(roomId).includes(r) ? r : null),
+            agentName: (id) => (agents.some((a) => a.id === id) ? id : null),
+            userName: (id) => {
+              const u = users.get(id);
+              return u ? `member ${u.id}` : null;
+            },
+          })
+        )
+      );
+    }
+    case "Task": {
+      const room = call.scope === "all" ? "" : roomId(call.room);
+      const users = worldUsers(x, t);
+      const readers: BoardRoomReaders = {
+        userById: (id) => {
+          const u = users.get(id);
+          return u ? userRecord(u) : null;
+        },
+        accessibleRoomIdsFor,
+        // Pin (the server is stricter): a run's job is in the room the line
+        // names, made by the run's member (runBoardRoomId). The model has no
+        // room on a schedule.
+        cronjobFacts: () => ({
+          liveRoomId: room === "" ? null : room,
+          makerUserId: userId(x.m.id),
+        }),
+      };
+      const placed = taskCreateRoom(
+        tsIdentity(x),
+        { roomId: room },
+        {
+          accessibleRoomIds: (identity) =>
+            boardRoomIdsForIdentity(identity, readers),
+          // Not traced: every call names its room.
+          defaultCreateRoomId: () => undefined,
+        },
+      );
+      return (
+        executorAllows(
+          x,
+          "tasks.create",
+          {},
+          { title: "x", roomId: room },
+          live(),
+        ) && placed.ok
+      );
+    }
+    case "Schedule": {
+      const deps = live();
+      const identity = tsIdentity(x);
+      const target = call.target
+        ? { kind: "agent" as const, agentId: agentId(needsTarget(t).id) }
+        : undefined;
+      const rd = reachDeps(x, t, deps);
+      return (
+        executorAllows(
+          x,
+          "cron.create",
+          {},
+          { name: "s", prompt: "p", ...(target ? { target } : {}) },
+          deps,
+        ) &&
+        scheduleTargetRefusal(identity, target, {
+          agentTargetReachable: (i, owner, a) =>
+            agentTargetReachable(i, owner, a, rd),
+        }) === null &&
+        scheduleMakerRefusal(identity, undefined, {
+          ownScheduleLimits: ownScheduleLimits(x, t),
+        }) === null &&
+        !(
+          runsInFolder({ target }) &&
+          headlessCeilingRefusal(identity, identity.userId, {
+            memberWithPack: (id) => {
+              const u = worldUsers(x, t).get(id);
+              return u && !u.owner && u.pack
+                ? { id, name: `member ${u.id}` }
+                : null;
+            },
+          })
+        )
+      );
+    }
+    case "Hook": {
+      const identity = tsIdentity(x);
+      if (call.target === "agent") {
+        const deps = live();
+        const a = agentId(needsTarget(t).id);
+        return (
+          executorAllows(
+            x,
+            "webhooks.create",
+            {},
+            { name: "h", target: { kind: "agent", agentId: a } },
+            deps,
+          ) &&
+          agentTargetReachable(
+            identity,
+            identity.userId,
+            a,
+            reachDeps(x, t, deps),
+          )
+        );
+      }
+      const maker = call.schedMaker ? reachAgentOf(x) : null;
+      const job: JobSpec = {
+        owner: call.schedOwner,
+        makerAgent: maker,
+        // Pin (the server is stricter): a room-limited token's job is in the
+        // first room of its reach, its member's rooms within the token's
+        // (ownArmInTokenRooms), or in none when that reach is empty. The
+        // model has no room on a schedule.
+        room:
+          x.kind === "token" && x.lim?.rooms
+            ? (x.lim.rooms.find((r) => x.m.owner || x.m.rooms.includes(r)) ??
+              null)
+            : null,
+      };
+      const deps = worldDeps(x, t, { killed: false, heard, job });
+      const users = worldUsers(x, t);
+      return (
+        executorAllows(
+          x,
+          "webhooks.create",
+          {},
+          { name: "h", target: { kind: "cronjob", cronjobId: "c1" } },
+          deps,
+        ) &&
+        webhookCronjobTargetAllowed(identity, identity.userId, "c1", {
+          cronjobExists: (id) => id === "c1",
+          guardDeps: () => deps,
+          userMayRunCronjob: (u, id) =>
+            ownerMayRunCronjob(u, id, {
+              userById: (uid) => {
+                const m = users.get(uid);
+                return m ? userRecord(m) : null;
+              },
+              listCronjobs: () => [jobRecord(x, job)],
+            }) === "ok",
+          ownScheduleLimits: ownScheduleLimits(x, t),
+        })
       );
     }
     case "RegisterApp":

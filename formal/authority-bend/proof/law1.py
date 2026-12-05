@@ -245,7 +245,9 @@ def P.memscope_r(+i: C.Ident, +sc: C.Scope) ->
     case C.SRoom{r}:
       P.reach_r(i, r)
     case C.SMember{id}:
-      P.imp_refl(Nat.is_eq(id, C.Member.id(C.Ident.member(i))))
+      P.or_mono(Nat.is_eq(id, C.Member.id(C.Ident.member(i))), C.Core.owner_reach(i),
+        Nat.is_eq(id, C.Member.id(C.Ident.member(i))), C.Core.owner_reach(C.Core.root(i)),
+        P.imp_refl(Nat.is_eq(id, C.Member.id(C.Ident.member(i)))), P.oreach_r(i))
 
 def P.taskscope_r(+i: C.Ident, +sc: C.Scope) ->
   {C.Core.imp(C.Core.task_scope(i, sc), C.Core.task_scope(C.Core.root(i), sc)) == True{} : Bool}:
@@ -284,15 +286,35 @@ def P.schedtarget_r(+i: C.Ident, +x: Maybe<&2, C.Target>) ->
     case Some{t}:
       P.target_r(i, t)
 
+def P.schedman_r(+i: C.Ident, +o: Nat) ->
+  {C.Core.imp(C.Core.sched_manages(i, o), C.Core.sched_manages(C.Core.root(i), o)) == True{} : Bool}:
+  match i:
+    case C.User{m}:
+      P.imp_refl(Nat.is_eq(o, C.Member.id(m)) || C.Member.is_owner(m))
+    case C.Token{m, l}:
+      P.and_or(Nat.is_eq(o, C.Member.id(m)),
+        (C.Core.cap(C.Token{m, l}, C.CCronManage{}) || (C.Core.cap(C.Token{m, l}, C.CCronOwn{}) && C.Core.reach_not_below(C.Token{m, l}))) && (C.Rooms.Limit.none(C.Core.room_limit(C.Token{m, l})) || C.Reach.some(C.Core.reach(C.Token{m, l}))),
+        C.Member.is_owner(m))
+    case C.Agent{m, id, st, ar}:
+      P.and_or(Nat.is_eq(o, C.Member.id(m)),
+        (C.Core.cap(C.Agent{m, id, st, ar}, C.CCronManage{}) || (C.Core.cap(C.Agent{m, id, st, ar}, C.CCronOwn{}) && C.Core.reach_not_below(C.Agent{m, id, st, ar}))) && (C.Rooms.Limit.none(C.Core.room_limit(C.Agent{m, id, st, ar})) || C.Reach.some(C.Core.reach(C.Agent{m, id, st, ar}))),
+        C.Member.is_owner(m))
+    case C.AppToken{m, t, x}:
+      P.and_or(Nat.is_eq(o, C.Member.id(m)),
+        (C.Core.cap(C.AppToken{m, t, x}, C.CCronManage{}) || (C.Core.cap(C.AppToken{m, t, x}, C.CCronOwn{}) && C.Core.reach_not_below(C.AppToken{m, t, x}))) && (C.Rooms.Limit.none(C.Core.room_limit(C.AppToken{m, t, x})) || C.Reach.some(C.Core.reach(C.AppToken{m, t, x}))),
+        C.Member.is_owner(m))
+    case C.Run{m, t}:
+      P.and_or(Nat.is_eq(o, C.Member.id(m)),
+        (C.Core.cap(C.Run{m, t}, C.CCronManage{}) || (C.Core.cap(C.Run{m, t}, C.CCronOwn{}) && C.Core.reach_not_below(C.Run{m, t}))) && (C.Rooms.Limit.none(C.Core.room_limit(C.Run{m, t})) || C.Reach.some(C.Core.reach(C.Run{m, t}))),
+        C.Member.is_owner(m))
+
 def P.hooktarget_r(+i: C.Ident, +h: C.HookTarget) ->
   {C.Core.imp(C.Core.hook_target(i, h), C.Core.hook_target(C.Core.root(i), h)) == True{} : Bool}:
   match h:
     case C.HAgent{t}:
       P.target_r(i, t)
     case C.HSched{o}:
-      P.or_mono(Nat.is_eq(o, C.Member.id(C.Ident.member(i))), C.Core.owner_reach(i),
-        Nat.is_eq(o, C.Member.id(C.Ident.member(i))), C.Core.owner_reach(C.Core.root(i)),
-        P.imp_refl(Nat.is_eq(o, C.Member.id(C.Ident.member(i)))), P.oreach_r(i))
+      P.schedman_r(i, o)
 
 def P.ob_r(+i: C.Ident, +c: C.Cap) ->
   {C.Core.imp(C.Core.may_owner_browser(i, c), C.Core.may_owner_browser(C.Core.root(i), c)) == True{} : Bool}:

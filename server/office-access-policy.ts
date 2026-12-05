@@ -35,6 +35,13 @@ import {
 } from "./agent-folder-rules.ts";
 import type { SpawnAccessRefusal } from "./agent-manager.ts";
 import { resolveAgentEngineSettings } from "./agent-validators.ts";
+import {
+  accessibleRoomIdsForIdentity as accessibleRoomIdsForIdentityOf,
+  boardRoomIdsForIdentity as boardRoomIdsForIdentityOf,
+  type BoardRoomReaders,
+  roomAccessUserFor as roomAccessUserForOf,
+  runBoardRoomId as runBoardRoomIdOf,
+} from "./board-rooms.ts";
 import { appHostDomain, appPublicUrl } from "./app-domain.ts";
 import { appRegistry } from "./app-registry.ts";
 import { appShortUrl } from "./app-short-url.ts";
@@ -60,13 +67,7 @@ import {
 } from "./cronjob-visibility.ts";
 import { limitedClaudeFamiliesForUserId } from "./env-loader.ts";
 import { webhookDeltaFor } from "./events/webhook-delta.ts";
-import {
-  actsForAgent,
-  type Identity,
-  limitToTokenRooms,
-  reachAgentId,
-  tokenRooms,
-} from "./identity/index.ts";
+import { type Identity, reachAgentId, tokenRooms } from "./identity/index.ts";
 import type { EmitContext } from "./events/emit.ts";
 import type { EventId, EventPayloads } from "./events/registry.ts";
 import type { AppChange } from "./events/app-delta.ts";
@@ -232,23 +233,16 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     return `App "${appName}"`;
   }
 
-  // The room ACCESS set for a caller identity (the board, the pager, skills).
-  // Resolves the acting user (a USER identity's own record, or an AGENT identity's
-  // SPAWNING user - "agents are bounded by their manager's room access") and
-  // returns accessibleRoomIdsFor(user): every live room for an owner (by rule),
-  // the granted rooms for a member. This is room ACCESS, never the hidden/order
-  // view filter - a hidden room is still accessible, so its tasks still show.
-  //
-  // A CRON-RUN identity gets the EMPTY set here, and so does a token whose user is
-  // gone. A run's board rooms come from boardRoomIdsForIdentity instead. This set
-  // is not the run's room access either: room-gated guards use hasRoomAccess,
-  // which keys on the run's userId and so gives a run its creator's rooms.
-  //
-  // A room-limited API token keeps only its rooms (tokenRooms).
+  // The office's readers for server/board-rooms.ts.
+  const boardRoomReaders: BoardRoomReaders = {
+    userById: (userId) => getUserById(userId) ?? null,
+    accessibleRoomIdsFor: (user) => accessibleRoomIdsFor(user),
+    cronjobFacts: (jobId) => cronjobFactsById(jobId),
+  };
+
+  // server/board-rooms.ts accessibleRoomIdsForIdentity on the live office.
   function accessibleRoomIdsForIdentity(identity: Identity): Set<string> {
-    const user = roomAccessUserFor(identity);
-    if (!user) return new Set<string>();
-    return limitToTokenRooms(identity, accessibleRoomIdsFor(user));
+    return accessibleRoomIdsForIdentityOf(identity, boardRoomReaders);
   }
 
   // The office-owner rule for an identity's user: false for a room-limited API
@@ -260,26 +254,8 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     return user?.role === "owner" && tokenRooms(identity) === null;
   }
 
-  // The user whose rooms an identity reaches, or null for a scope that reaches
-  // none (a cron run, an ownerless app) and for a token whose user is gone.
   function roomAccessUserFor(identity: Identity): UserRecord | null {
-    // Humans, their agents, and their remote-member API tokens inherit the user's
-    // rooms. Written as an allowlist
-    // rather than "everything except cron-run": an APP identity also carries a
-    // userId (the app's owner), so the fallthrough would have handed a registered
-    // app every room its owner can reach - and with it every room-gated read.
-    // A scope that should see no rooms must be the default, not an exception
-    // somebody remembers to add.
-    // An app with a live owner agent has that agent's rooms (its userId is the
-    // agent's manager); an ownerless app has none.
-    if (
-      identity.scope !== "user" &&
-      !actsForAgent(identity) &&
-      identity.scope !== "api"
-    ) {
-      return null;
-    }
-    return identity.userId ? (getUserById(identity.userId) ?? null) : null;
+    return roomAccessUserForOf(identity, boardRoomReaders);
   }
 
   // The board's visibility rule (server/task-visibility.ts) for one user. A
@@ -308,29 +284,12 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     };
   }
 
-  // The rooms whose tasks a caller sees and files on the board. A CRON-RUN sees
-  // its job's room only (task 033fcb89), never its creator's other rooms: an
-  // owner-made job would otherwise reach every room. A job with no room, or one
-  // whose room is closed or out of its creator's access, leaves the run the
-  // office-global board. Every other scope: its room access.
   function boardRoomIdsForIdentity(identity: Identity): Set<string> {
-    if (identity.scope !== "cron-run")
-      return accessibleRoomIdsForIdentity(identity);
-    const roomId = runBoardRoomId(identity);
-    return roomId ? new Set([roomId]) : new Set<string>();
+    return boardRoomIdsForIdentityOf(identity, boardRoomReaders);
   }
 
-  // A run's board room: its job's live room, while the run still acts for the
-  // job's creator and the creator can access that room. Read on each request, so
-  // a room change, a room close or a lost grant applies to the next call.
   function runBoardRoomId(identity: Identity): string | null {
-    if (!identity.cronjobId || !identity.userId) return null;
-    const facts = cronjobFactsById(identity.cronjobId);
-    if (!facts.liveRoomId || facts.makerUserId !== identity.userId) return null;
-    const creator = getUserById(identity.userId);
-    return creator && accessibleRoomIdsFor(creator).has(facts.liveRoomId)
-      ? facts.liveRoomId
-      : null;
+    return runBoardRoomIdOf(identity, boardRoomReaders);
   }
 
   // The live agent whose settings limit a schedule it made: an ordinary agent.

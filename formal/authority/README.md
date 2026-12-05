@@ -11,7 +11,7 @@ formal/authority/check.sh MCFull        # every step family at once (about 25 mi
 formal/authority/check.sh Trace         # the guards against the server's checks (under a minute)
 ```
 
-It needs Java 11 or newer, and bun for `Trace`. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. Run the full check on a machine with free cores: with 8 workers and a 6 GB heap it takes about 50 minutes. `conformance.test.ts` and `trace.test.ts` run in the normal test suite. The GitHub workflow `formal-authority.yml` runs `check.sh Trace MCPack` on each push or pull request that changes `server/`, `shared/` or the models; Isomux Main reads its result at each tick. The local check is the test suite: the workflow is a backstop.
+It needs Java 11 or newer, and bun for `Trace`. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. Run the full check on a machine with free cores: with 8 workers and a 6 GB heap it takes about an hour. `conformance.test.ts` and `trace.test.ts` run in the normal test suite. The GitHub workflow `formal-authority.yml` runs `check.sh Trace MCPack` on each push or pull request that changes `server/`, `shared/` or the models; Isomux Main reads its result at each tick. The local check is the test suite: the workflow is a backstop.
 
 ## What the model holds
 
@@ -95,18 +95,18 @@ A property that holds because a step is unreachable proves nothing. Each witness
 
 Each model runs to `MaxSteps` steps from the start state, with 2 agent slots, 1 token, app, schedule and webhook where the model has them, and 2 items in an agent's context (`MaxCtx`). The agent slots are symmetric. A chain longer than `MaxSteps` is not checked. With one worker the bound is exact; with more workers TLC may reach a state first by a longer chain, and then some chains near `MaxSteps` are cut.
 
-Last full run, 2026-12-04, TLA+ 1.7.4, 8 workers. `MCFull` last ran on 2026-12-03, before tasks df0026db and 06452ac6 changed the model.
+Last full run, 2026-12-05, TLA+ 1.7.4, 8 workers. `MCFull` last ran on 2026-12-03, before tasks df0026db, 06452ac6 and 333ed613 changed the model: its numbers are from that run.
 
-| Model                             | MaxSteps | Distinct states | Time    |
-| --------------------------------- | -------- | --------------- | ------- |
-| `Trace`                           |          | 15,873          | 18 s    |
-| `MCPack`                          | 5        | 20.2M           | 7.5 min |
-| `MCTaintPrompt`                   | 5        | 12.5M           | 6 min   |
-| `MCTaintInjectable`               | 5        | 10.8M           | 7 min   |
-| `MCMembers`                       | 5        | 19.1M           | 13 min  |
-| `MCIsolated`                      | 5        | 9.2M            | 4 min   |
-| The 13 witnesses                  | 5        |                 | 7 min   |
-| `MCFull` (not in the default run) | 5        | 53.1M           | 24 min  |
+| Model                             | MaxSteps | Distinct states | Time   |
+| --------------------------------- | -------- | --------------- | ------ |
+| `Trace`                           |          | 19,880          | 3 s    |
+| `MCPack`                          | 5        | 20.3M           | 9 min  |
+| `MCTaintPrompt`                   | 5        | 12.7M           | 8 min  |
+| `MCTaintInjectable`               | 5        | 10.9M           | 14 min |
+| `MCMembers`                       | 5        | 22.4M           | 14 min |
+| `MCIsolated`                      | 5        | 9.3M            | 6 min  |
+| The 13 witnesses                  | 5        |                 | 11 min |
+| `MCFull` (not in the default run) | 5        | 53.1M           | 24 min |
 
 No config exercises these, so the model makes no claim for them:
 
@@ -147,9 +147,14 @@ The model also found two gaps that are now fixed: a schedule with no target agen
 
 - **Conformance test.** `conformance.test.ts` parses the block between `BEGIN CONFORMANCE` and `END CONFORMANCE` and compares each set with the TypeScript constant it copies. It fails when a capability, a stop, an area or a pack preset changes in the code and not in the spec. It also fails when a capability has no `CAP_CLASS` entry, so each new capability needs a decision here.
 - **Trace check.** `trace.ts` asks the server about offices on `MC.tla`'s names (members `o`, `m` and `p`, rooms `r1` and `r2`, agents `a1` to `a5`) and writes each call as one line of `TraceLines.tla`: the step, the identity, the arguments, the server's answer, and the office as the model's state. `Trace.tla` takes each line as a state and checks that the guard of the step (`StepGuard`) gives the server's answer. The server's answer is the executor's `authorizeRoute` and the handler's refusals, through `formal/guard-calls.ts`, which the Bend model's conformance test uses too. `trace.test.ts` checks, with no Java, that each step reaches both answers and that each line's state is the office the server was asked about.
-  - Checked: spawn, kill, set access, set manager, message, agent instructions, revive, answer, member, office and room instructions, connection notes, room chat, app registration, member creation and the owner's member edits.
-  - Not checked (task 333ed613): memory, tasks, schedules and webhooks. Their scope or target check is inline in the route handler, so there is no function to call.
+  - Checked: spawn, kill, set access, set manager, message, agent instructions, revive, answer, member, office and room instructions, connection notes, memory, tasks, room chat, schedules, webhooks, app registration, member creation and the owner's member edits.
   - Copies, not calls: `guard-calls.ts` copies the handler refusals that are inline: Privileged at spawn, a send to itself, the last room of a revive, the chosen target of an app, and a pack on an owner.
+  - Each call names its target: memory has no agent scope in the model, and the default room of a task and the default member of a memory write are not traced.
+  - Pins: the model has no room and no maker agent on a schedule. Where the server reads one, the trace gives it a value the server accepts, so the model is as loose as the server or looser, never stricter:
+    - A run files a task only in its job's live room, and only while the job's maker is the run's member (`runBoardRoomId`). The trace puts the job in the room the line names, made by the run's member. The server is stricter: a run reaches no other room of its member.
+    - A room-limited token manages its member's schedule only when the job's room is in its reach, its member's rooms within the token's (`ownArmInTokenRooms`). The trace puts the job in the first room of that reach. The model asks only that the reach has a room. The server is stricter.
+    - The mode and folder limits of a schedule an ordinary agent makes (async), and a schedule's room on create, are not called. The server is stricter.
   - Not in a guard: a step of `Next` also checks the model's bounds (`Fit` on the context, a free agent slot, a live agent) and skips a change to the same value (set access, set manager). The trace does not check these, nor the agent's behaviour (`PromptOK`).
+  - Not told apart: `MaySchedule`'s below-Standard conjunct. No grant pack below Standard has a schedules area, so the executor refuses such an agent first, and `notApp` refuses an app.
   - Not told apart: `MaySpawn`'s member ceiling (`~AboveCeiling`). Every pack in the trace counts for the messaging rule, so the fit already refuses each stop above the ceiling. An answer line always holds the open ask, so `MayAnswer`'s `wrote` conjunct is not checked.
-  - The trace found five guards whose copy had drifted, now fixed: an agent messages any agent, an app its target or any agent while it has its owner agent's reach (and none while its member has a pack), a kill needs the agent's room, a revive fits at the stop the agent comes back at and an isolated member revives only their own agents, an owner's proxy may give a new member a pack, and an owner writes any member's connection notes.
+  - The trace found eight guards whose copy had drifted, now fixed. Task 333ed613: an owner's reach writes any member's memory; no app makes a schedule; a webhook on a schedule needs a session (any job as an owner), cron:manage (its member's job), or an ordinary agent's caller on the job its agent made, while that agent is not below Standard. Task 06452ac6: an agent messages any agent, an app its target or any agent while it has its owner agent's reach (and none while its member has a pack), a kill needs the agent's room, a revive fits at the stop the agent comes back at and an isolated member revives only their own agents, an owner's proxy may give a new member a pack, and an owner writes any member's connection notes.

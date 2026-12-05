@@ -182,6 +182,16 @@ export async function folderInsideFor(
   }
 }
 
+// The refusal reason of an agent below Standard, which makes no schedule
+// whatever the job, else null: the sync head of scheduleExceedsAgentFor.
+export function scheduleAccessRefusal(
+  agent: Pick<ScheduleLimitAgent, "access">,
+): string | null {
+  return agent.access && belowStandard(agent.access)
+    ? accessRefusalText()
+    : null;
+}
+
 // The refusal reason for the agent that asks, else null.
 export function scheduleExceedsAgent(
   job: ScheduleLimitJob,
@@ -205,12 +215,15 @@ export async function scheduleExceedsAgentFor(
   );
 }
 
+function accessRefusalText(): string {
+  return "An agent below Standard cannot make or run a schedule.";
+}
+
 function scheduleExceedsText(
   breach: ScheduleLimitBreach | null,
   job: ScheduleLimitJob,
 ): string | null {
-  if (breach === "access")
-    return "An agent below Standard cannot make or run a schedule.";
+  if (breach === "access") return accessRefusalText();
   if (breach === "mode")
     return job.agentType === "codex"
       ? "A schedule runs with nobody present, so a Codex schedule has no approvals in its sandbox. Only an agent with that access can make one or run one it made: Codex in never with the same sandbox or a wider one, or bypassPermissions. Ask the member to create it on the Schedules tab of the Automations page, or to give you that mode."

@@ -42,6 +42,7 @@ import {
 import {
   SCHEDULE_EXCEEDS_AGENT,
   SCHEDULE_ROOM_REFUSAL,
+  scheduleAccessRefusal,
   scheduleExceedsAgentFor,
   type ScheduleLimitAgent,
   type ScheduleLimitJob,
@@ -275,11 +276,8 @@ async function ownScheduleRefusal(
   jobUserId: string | null,
   roomId?: string,
 ): Promise<ReturnType<typeof fail> | null> {
-  if (!cronOwnOnly(identity)) return null;
-  const limits = deps.ownScheduleLimits(identity);
-  if (!limits) return fail(404, "not_found");
-  if (roomId !== undefined && roomId !== "" && roomId !== limits.roomId)
-    return fail(403, SCHEDULE_EXCEEDS_AGENT, SCHEDULE_ROOM_REFUSAL);
+  const { refusal, limits } = ownScheduleMaker(identity, roomId, deps);
+  if (refusal || !limits) return refusal;
   const reason = await scheduleExceedsAgentFor(
     job,
     limits,
@@ -289,12 +287,60 @@ async function ownScheduleRefusal(
   return reason === null ? null : fail(403, SCHEDULE_EXCEEDS_AGENT, reason);
 }
 
+// cron.create's target check: the job's owner and the caller reach the
+// target agent, else 404.
+export function scheduleTargetRefusal(
+  identity: Identity,
+  target: CronjobTarget | undefined,
+  deps: Pick<CronDeps, "agentTargetReachable">,
+): ReturnType<typeof fail> | null {
+  return target &&
+    !deps.agentTargetReachable(identity, identity.userId, target.agentId)
+    ? fail(404, "not_found")
+    : null;
+}
+
+// The maker check of a job an ordinary agent makes (cron:own only), before
+// the job's mode and folder: its agent is live, the room is its own, and it
+// is not below Standard.
+export function scheduleMakerRefusal(
+  identity: Identity,
+  roomId: string | undefined,
+  deps: Pick<CronDeps, "ownScheduleLimits">,
+): ReturnType<typeof fail> | null {
+  return ownScheduleMaker(identity, roomId, deps).refusal;
+}
+
+// scheduleMakerRefusal, and the limits of the agent when it passes.
+function ownScheduleMaker(
+  identity: Identity,
+  roomId: string | undefined,
+  deps: Pick<CronDeps, "ownScheduleLimits">,
+): {
+  refusal: ReturnType<typeof fail> | null;
+  limits: ReturnType<CronDeps["ownScheduleLimits"]>;
+} {
+  if (!cronOwnOnly(identity)) return { refusal: null, limits: null };
+  const limits = deps.ownScheduleLimits(identity);
+  if (!limits) return { refusal: fail(404, "not_found"), limits };
+  if (roomId !== undefined && roomId !== "" && roomId !== limits.roomId)
+    return {
+      refusal: fail(403, SCHEDULE_EXCEEDS_AGENT, SCHEDULE_ROOM_REFUSAL),
+      limits,
+    };
+  const access = scheduleAccessRefusal(limits);
+  return {
+    refusal: access === null ? null : fail(403, SCHEDULE_EXCEEDS_AGENT, access),
+    limits,
+  };
+}
+
 // The refusal of a job with no target agent whose owner `ownerUserId` has a
 // permission pack: 403 to that member and their identities, 409 to an owner.
-function headlessCeilingRefusal(
+export function headlessCeilingRefusal(
   identity: Identity,
   ownerUserId: string | null,
-  deps: CronDeps,
+  deps: Pick<CronDeps, "memberWithPack">,
 ) {
   const owner = ownerUserId ? deps.memberWithPack?.(ownerUserId) : null;
   if (!owner) return null;
@@ -460,16 +506,8 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
           : room.roomId || undefined;
       if (roomId === undefined && tokenRooms(ctx.identity) !== null)
         return fail(422, "invalid_request", TOKEN_NEEDS_ROOM);
-      if (
-        target &&
-        !deps.agentTargetReachable(
-          ctx.identity,
-          ctx.identity.userId,
-          target.agentId,
-        )
-      ) {
-        return fail(404, "not_found");
-      }
+      const targetRefusal = scheduleTargetRefusal(ctx.identity, target, deps);
+      if (targetRefusal) return targetRefusal;
       const cwd = body.cwd ?? HOME_CWD;
       const refusal = await ownScheduleRefusal(
         ctx.identity,

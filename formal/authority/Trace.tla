@@ -60,7 +60,16 @@ StepGuard(l) ==
               MayNotes(i, CASE a.scope = "all" -> AllScope
                             [] a.scope = "room" -> RoomScope("r1")
                             [] a.scope = "member" -> <<"member", a.who>>)
+         [] l.step = "Memory"       ->
+              MayMemory(i, CASE a.scope = "all" -> AllScope
+                             [] a.scope = "room" -> RoomScope(a.room)
+                             [] a.scope = "member" -> <<"member", a.who>>)
+         [] l.step = "Task"         ->
+              MayTask(i, IF a.scope = "all" THEN AllScope ELSE RoomScope(a.room))
          [] l.step = "Chat"         -> MayChat(i, a.room)
+         [] l.step = "Schedule"     -> MaySchedule(i, IF a.target THEN a.b ELSE None)
+         \* A hook on the target agent, or on schedule s1.
+         [] l.step = "Hook"         -> MayHook(i, IF a.target = "agent" THEN a.b ELSE "s1")
          [] l.step = "RegisterApp"  -> MayApp(i)
          \* The guard reads only whether there is a pack.
          [] l.step = "CreateMember" ->
