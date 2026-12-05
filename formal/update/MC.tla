@@ -1,0 +1,27 @@
+---------------------------------- MODULE MC ----------------------------------
+EXTENDS Update
+\* The constants of each model come from its .cfg; check.sh derives one run
+\* per property, with the fix flags it names turned off.
+
+\* Witnesses: each is violated when TLC reaches the state it names.
+\* An update that lands on the new release.
+W_Updated == ~(Ended /\ status = "updated" /\ UpOn("New"))
+\* A failed start or readiness check that rolls back to the old release.
+W_RolledBack == ~(Ended /\ status = "rolledBack" /\ UpOn("Old"))
+\* A failed build that restores the old code with the service untouched.
+W_BuildRestored == ~(Ended /\ status = "restoredUntouched" /\ DiskIs("Old"))
+\* The already-on-target arm repairs a box an older updater moved.
+W_Repaired == ~(Ended /\ status = "repaired" /\ UpOn("New"))
+\* A deps sync restores a recorded rule and the office shows the note.
+W_FwRestored == ~(UpOn("New") /\ "restored" \in shownNote)
+\* install_packages masks caddy on a box whose claim it cannot verify.
+W_CaddyMasked == ~cMasked
+\* A clean run after a kill lands on the new release.
+W_LandedAfterKill == ~(Ended /\ runClean /\ kills > 0 /\ Landed /\ UpOn("New"))
+\* A clean run after a kill rolls a bad release back.
+W_RolledBackAfterKill == ~(Ended /\ runClean /\ kills > 0 /\ Landed /\ status = "rolledBack")
+\* A clean run after a stop signal lands.
+W_LandedAfterTerm == ~(Ended /\ runClean /\ terms > 0 /\ Landed)
+\* The repair arm's second start brings the office back.
+W_SecondStart == ~(Ended /\ status = "secondStart" /\ Up)
+=============================================================================
