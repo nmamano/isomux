@@ -55,7 +55,37 @@ case "$1 $2" in
   *) exit 1 ;;
 esac`,
   getent: `
+# Task 41ecf13c: a group by gid or name. $T/group/<gid> holds its line (an
+# empty file: no such group); else the private group of the passwd user
+# whose uid is the gid, or of a user this command made (gid 3001).
+if [[ $1 == group ]]; then
+  [[ -n \${2:-} ]] || exit 2
+  for f in "$T"/group/*; do
+    [[ -e $f ]] || continue
+    if [[ \${f##*/} == "$2" ]] || { [[ -s $f ]] && [[ $(cut -d: -f1 "$f") == "$2" ]]; }; then
+      [[ -s $f ]] || exit 2
+      cat "$f"; exit 0
+    fi
+  done
+  for f in "$T"/passwd/*; do
+    [[ -e $f ]] || continue
+    IFS=: read -r n _ u _ <"$f"
+    [[ $u == "$2" || $n == "$2" ]] && { echo "$n:x:$u:"; exit 0; }
+  done
+  [[ ($2 == 3001 || $2 == "$OS_USER") && -e $T/users/$OS_USER ]] && { echo "$OS_USER:x:3001:"; exit 0; }
+  exit 2
+fi
 [[ $1 == passwd ]] || exit 2
+# Task 41ecf13c: with no name, every user: root, the passwd lines, the users
+# this command made.
+if [[ -z \${2:-} ]]; then
+  echo "root:x:0:0:root:/root:/bin/bash"
+  for f in "$T"/passwd/*; do [[ -e $f ]] && cat "$f"; done
+  for f in "$T"/users/*; do
+    [[ -e $f && ! -e $T/passwd/\${f##*/} ]] && echo "\${f##*/}:x:2001:3001::$T/home/\${f##*/}:/bin/bash"
+  done
+  exit 0
+fi
 # Task e15a82e7: a user with a passwd line in $T/passwd/<name>.
 [[ -e $T/passwd/$2 ]] && { cat "$T/passwd/$2"; exit 0; }
 [[ -e $T/users/$2 ]] || exit 2
@@ -93,9 +123,12 @@ else command -p stat "$@"; fi`,
   loginctl: `:`,
   systemctl: `:`,
   pkill: `:`,
+  // Task 41ecf13c: logged only; a test never signals a process.
+  setpriv: `:`,
   pgrep: `exit 1`,
   crontab: `:`,
-  atq: `:`,
+  // $T/atq: the queue's lines (the user is the last field).
+  atq: `[[ -e $T/atq ]] && cat "$T/atq"; exit 0`,
   atrm: `:`,
   sudo: `echo "User $OS_USER is not allowed to run sudo on box."`,
   groupadd: `:`,
@@ -246,6 +279,36 @@ const sent = (verb: string) =>
     : null;
 const share = () => join(root, "share", OS_USER);
 const etc = (name: string) => join(root, "etc", name);
+
+// Task 41ecf13c: a logged call that ends every process of the uid at once,
+// from a process of that uid: setpriv with the real and effective uid both
+// set (--reuid; with --euid alone the real uid stays root's, and kill -1
+// reaches root's processes), then kill with SIGKILL and -1 as its last
+// argument.
+function isKillAllAs(line: string, uid: number): boolean {
+  const argv = line.split(" ");
+  const k = argv.indexOf("kill");
+  if (argv[0] !== "setpriv" || k < 0) return false;
+  const opts = argv.slice(1, k).join(" ");
+  const signal = argv.slice(k + 1, -1).join(" ");
+  return (
+    new RegExp(`(^| )--reuid(=| )${uid}( |$)`).test(opts) &&
+    !/--(ruid|euid)\b/.test(opts) &&
+    /(^| )(-KILL|-9|-SIGKILL|-s (KILL|9|SIGKILL))( |$)/.test(signal) &&
+    argv[argv.length - 1] === "-1"
+  );
+}
+const killAllAt = (uid: number) =>
+  log().findIndex((line) => isKillAllAs(line, uid));
+
+// The steps, by their index in the log, ran in the order given; a missing
+// step is named.
+function expectOrder(steps: [string, number][]): void {
+  expect(steps.filter(([, i]) => i < 0).map(([step]) => step)).toEqual([]);
+  expect([...steps].sort((a, b) => a[1] - b[1]).map(([step]) => step)).toEqual(
+    steps.map(([step]) => step),
+  );
+}
 
 // Nothing of the enable is left: no user, no share, no marks, the unit and
 // the linger undone when they were done.
@@ -516,6 +579,27 @@ describe("enable", () => {
 // stopped the command): the office may have recorded the user, so the
 // command undoes nothing, and a rerun of the same enable finishes it with
 // nothing to undo (design 2.2).
+// Task 41ecf13c: the undo of a user this command made ends what is left of
+// its processes as disable does: one kill -1 as the user, after the unit
+// stops (Restart=always) and before userdel.
+describe("the undo of a made user", () => {
+  it("undoes a made user's processes with one kill as that user, between the unit's stop and userdel", () => {
+    answer("go-on", 200, {
+      ok: false,
+      ready: false,
+      reason: "the runner did not connect",
+    });
+    expect(run("enable", "Alice").code).toBe(1);
+    expectOrder([
+      ["unit-stop", at(`systemctl disable --now ${UNIT}`)],
+      ["kill-all", killAllAt(2001)],
+      ["userdel", at(`userdel --remove ${OS_USER}`)],
+    ]);
+    expect(called("pkill")).toBe(false);
+    expectNothingLeft();
+  });
+});
+
 describe("an enable that go-on did not finish", () => {
   // The office's record of the member, as info answers it after the cut.
   function recorded(over: { uid?: number; userName?: string } = {}) {
@@ -543,6 +627,7 @@ describe("an enable that go-on did not finish", () => {
       "systemctl disable",
       "loginctl disable-linger",
       "pkill",
+      "setpriv",
     ])
       expect([undo, called(undo)]).toEqual([undo, false]);
   }
@@ -789,27 +874,85 @@ describe("disable", () => {
     if (made !== null) writeFileSync(etc(`${OS_USER}.made`), `${made}\n`);
   }
 
-  it("asks the office first, then stops the unit and the user's work, removes the share and locks the user", () => {
+  const officeDisableAt = () =>
+    log().findIndex(
+      (l) => l.startsWith("curl ") && l.endsWith("/member-user/disable"),
+    );
+  // Two jobs in the at queue: one of the user, one of another user.
+  const queueJobs = () =>
+    writeFileSync(
+      join(root, "atq"),
+      `7\tSat Dec  5 10:00:00 2026 a ${OS_USER}\n8\tSat Dec  5 10:00:00 2026 a bob\n`,
+    );
+
+  // Task 41ecf13c (H1, G3): the account expires before anything else, so no
+  // cron or at job and no login starts for the user during the teardown;
+  // one kill -1 as the user then ends every process with no fork in
+  // between; only then go the crontab and the at jobs (a live process could
+  // plant them again).
+  it("asks the office first, expires the account, stops the unit and the session, ends every process of the uid at once as that uid, then removes its crontab and at jobs", () => {
     isolated(USER_ID);
+    queueJobs();
     const result = run("disable", "Alice");
     expect(result.code).toBe(0);
     expect(sent("disable")).toEqual({ member: USER_ID });
-    expect(at("systemctl disable --now")).toBeGreaterThan(-1);
     // The office stops using the host before the runner goes away.
     expect(log().filter((l) => l.startsWith("curl")).length).toBe(2);
-    for (const step of [
-      `systemctl disable --now ${UNIT}`,
-      `loginctl terminate-user ${OS_USER}`,
-      `loginctl disable-linger ${OS_USER}`,
-      `crontab -r -u ${OS_USER}`,
-      `usermod --lock --expiredate 1 ${OS_USER}`,
-    ])
-      expect([step, log().includes(step)]).toEqual([step, true]);
+    expectOrder([
+      ["office", officeDisableAt()],
+      ["expire", at(`usermod --lock --expiredate 1 ${OS_USER}`)],
+      ["unit-stop", at(`systemctl disable --now ${UNIT}`)],
+      ["terminate-user", at(`loginctl terminate-user ${OS_USER}`)],
+      ["disable-linger", at(`loginctl disable-linger ${OS_USER}`)],
+      ["kill-all", killAllAt(2001)],
+      ["crontab-remove", at(`crontab -r -u ${OS_USER}`)],
+      ["at-remove", at("atrm 7")],
+    ]);
+    // One kill of all, no kill loop.
+    expect(log().filter((l) => l.startsWith("setpriv")).length).toBe(1);
+    expect(called("pkill")).toBe(false);
+    expect(called("atrm 8")).toBe(false);
     expect(called("userdel")).toBe(false);
     expect(existsSync(share())).toBe(false);
     expect(existsSync(etc(`${OS_USER}.env`))).toBe(false);
     expect(existsSync(join(root, "users", OS_USER))).toBe(true);
   });
+
+  it("with --delete-user, expires the account and ends every process of the uid before userdel", () => {
+    isolated(USER_ID);
+    expect(run("disable", "Alice", "--delete-user").code).toBe(0);
+    expectOrder([
+      ["office", officeDisableAt()],
+      ["expire", at(`usermod --lock --expiredate 1 ${OS_USER}`)],
+      ["unit-stop", at(`systemctl disable --now ${UNIT}`)],
+      ["kill-all", killAllAt(2001)],
+      ["crontab-remove", at(`crontab -r -u ${OS_USER}`)],
+      ["userdel", at(`userdel --remove ${OS_USER}`)],
+    ]);
+    expect(called("pkill")).toBe(false);
+  });
+
+  // kill -1 as root ends every process of the box, and as the office's uid
+  // the office: a user database that gives the user one of those uids gets
+  // no signal at all.
+  for (const [label, uid] of [
+    ["root's", 0],
+    ["the office's", 1000],
+  ] as const)
+    it(`signals nothing when the user's uid is ${label}`, () => {
+      isolated(USER_ID);
+      mkdirSync(join(root, "passwd"), { recursive: true });
+      writeFileSync(
+        join(root, "passwd", OS_USER),
+        `${OS_USER}:x:${uid}:${uid}::${root}/home/${OS_USER}:/bin/bash\n`,
+      );
+      run("disable", "Alice");
+      // The enabling condition: the teardown ran up to its kill step.
+      expect(called(`loginctl disable-linger ${OS_USER}`)).toBe(true);
+      expect(
+        log().filter((l) => l.startsWith("setpriv") || l.startsWith("pkill")),
+      ).toEqual([]);
+    });
 
   // Slice 1c-ii-b: go-on and disable move files and wait for the office's
   // worst path; the other verbs keep the short limit.
@@ -881,6 +1024,7 @@ describe("disable", () => {
         "systemctl",
         "loginctl",
         "pkill",
+        "setpriv",
         "crontab",
       ])
         expect([change, called(change)]).toEqual([change, false]);
@@ -946,6 +1090,7 @@ describe("several members on one OS user", () => {
       "loginctl disable-linger",
       "loginctl terminate-user",
       "pkill",
+      "setpriv",
       "crontab",
     ])
       expect([step, called(step)]).toEqual([step, false]);
@@ -1056,6 +1201,81 @@ describe("several members on one OS user", () => {
     expect(readFileSync(etc(`${OS_USER}.made`), "utf8")).toBe(`${OTHER}\n`);
     if (called("systemctl enable"))
       expect(called(`systemctl disable --now ${UNIT}`)).toBe(true);
+  });
+
+  // Task 41ecf13c (G2): a made user that became root-capable while no
+  // member ran as it is refused before its account opens or the linger
+  // starts its manager: code left in its home would start as a uid that
+  // can become root.
+  it("refuses to reopen a made user that can become root before its account opens or anything of it starts", () => {
+    madeForOther([]);
+    rmSync(share(), { recursive: true });
+    writeFileSync(join(root, "groups"), `${OS_USER} sudo\n`);
+    expect(run("enable", "Alice").code).toBe(1);
+    // The enabling condition: the command reached the reopen's check.
+    expect(called(`id -Gn ${OS_USER}`)).toBe(true);
+    expect(
+      log().filter(
+        (l) =>
+          /^usermod .*(--expiredate|-e) ''/.test(l) ||
+          l.startsWith("loginctl enable-linger") ||
+          l.startsWith("systemctl enable"),
+      ),
+    ).toEqual([]);
+    expect(sent("prepare")).toBeNull();
+    expect(sent("go-on")).toBeNull();
+    expect(existsSync(share())).toBe(false);
+  });
+
+  // The undo of a reopen ends what the open account let start (a login
+  // with a planted key, a planted user unit): the account expires first,
+  // then one kill -1 as the user, then its crontab and at jobs.
+  it("expires a reopened user, then ends its processes as that user, then removes its crontab and at jobs, when the office refuses its go-on", () => {
+    madeForOther([]);
+    rmSync(share(), { recursive: true });
+    writeFileSync(
+      join(root, "atq"),
+      `7\tSat Dec  5 10:00:00 2026 a ${OS_USER}\n8\tSat Dec  5 10:00:00 2026 a bob\n`,
+    );
+    answer("go-on", 200, {
+      ok: false,
+      ready: false,
+      reason: "the runner did not connect",
+    });
+    expect(run("enable", "Alice").code).toBe(1);
+    expectOrder([
+      [
+        "expire",
+        log().findIndex((l) =>
+          /^usermod .*(--expiredate|-e) 1( |$).*isomux-alice$/.test(l),
+        ),
+      ],
+      ["kill-all", killAllAt(2001)],
+      ["crontab-remove", at(`crontab -r -u ${OS_USER}`)],
+      ["at-remove", at("atrm 7")],
+    ]);
+    expect(called("atrm 8")).toBe(false);
+    expect(called("pkill")).toBe(false);
+    expect(called("userdel")).toBe(false);
+  });
+
+  // A join (resume) of a made user that became root-capable: refused before
+  // the linger, the unit or prepare.
+  it("refuses a join of a made user that can become root before the linger, the unit or prepare", () => {
+    madeForOther(["Bob"]);
+    writeFileSync(join(root, "groups"), `${OS_USER} sudo\n`);
+    expect(run("enable", "Alice").code).toBe(1);
+    expect(called(`id -Gn ${OS_USER}`)).toBe(true);
+    expect(
+      log().filter(
+        (l) =>
+          l.startsWith("loginctl enable-linger") ||
+          l.startsWith("systemctl enable"),
+      ),
+    ).toEqual([]);
+    expect(sent("prepare")).toBeNull();
+    expect(sent("go-on")).toBeNull();
+    expectSharedUserKept();
   });
 
   function sharedDisable(
@@ -1191,6 +1411,7 @@ describe("in the container", () => {
         "chmod",
         "rm",
         "pkill",
+        "setpriv",
       ].some((name) => line.startsWith(`${name} `)),
     );
   const curl = (verb: string) =>
@@ -1372,25 +1593,28 @@ describe("in the container", () => {
     });
   }
 
-  it("disable asks the office, stops the loop, then keeps the record locked", () => {
+  // Task 41ecf13c: the account expires before the helper ends the user's
+  // processes, as on a host install.
+  it("disable asks the office, expires the account, stops the loop, then keeps the record locked", () => {
     isolatedHere();
     expect(run("disable", "Alice").code).toBe(0);
     expect(changes()).toEqual([
       curl("info"),
       curl("disable"),
+      `usermod --lock --expiredate 1 ${OS_USER}`,
       `${HELPER_CALL} stop ${OS_USER}`,
       `${HELPER_CALL} lock ${OS_USER}`,
-      `usermod --lock --expiredate 1 ${OS_USER}`,
     ]);
   });
 
-  it("disable --delete-user checks the mark first, and removes the folders through the helper before the user", () => {
+  it("disable --delete-user checks the mark first, expires the account, and removes the folders through the helper before the user", () => {
     isolatedHere();
     expect(run("disable", "Alice", "--delete-user").code).toBe(0);
     expect(changes()).toEqual([
       curl("info"),
       `${HELPER_CALL} made-id ${OS_USER}`,
       curl("disable"),
+      `usermod --lock --expiredate 1 ${OS_USER}`,
       `${HELPER_CALL} stop ${OS_USER}`,
       `${HELPER_CALL} delete ${OS_USER} ${USER_ID}`,
       `userdel ${OS_USER}`,
@@ -1471,6 +1695,36 @@ describe("in the container", () => {
       uid: 2001,
     });
     expect(called("useradd")).toBe(false);
+  });
+
+  // Task 41ecf13c (G2): the root check before the record opens.
+  it("refuses to reopen a user that can become root before its record opens or its loop starts", () => {
+    madeHereForOther([], null);
+    writeFileSync(join(root, "groups"), `${OS_USER} sudo\n`);
+    expect(run("enable", "Alice").code).toBe(1);
+    expect(called(`id -Gn ${OS_USER}`)).toBe(true);
+    expect(
+      changes().filter(
+        (l) =>
+          l.startsWith(`${HELPER_CALL} unlock`) ||
+          l.startsWith(`${HELPER_CALL} start`),
+      ),
+    ).toEqual([]);
+    expect(sent("prepare")).toBeNull();
+    expect(sent("go-on")).toBeNull();
+  });
+
+  // The undo of a reopen locks the record before the helper ends the
+  // user's processes.
+  it("locks a reopened record again, then ends the user's processes, when the office refuses its go-on", () => {
+    madeHereForOther([], null);
+    answer("go-on", 200, { ok: false, ready: false, reason: "no" });
+    expect(run("enable", "Alice").code).toBe(1);
+    const calls = changes();
+    expectOrder([
+      ["lock", calls.lastIndexOf(`${HELPER_CALL} lock ${OS_USER}`)],
+      ["stop", calls.lastIndexOf(`${HELPER_CALL} stop ${OS_USER}`)],
+    ]);
   });
 
   it("disable of one of several members on the user stops nothing and keeps the record open", () => {
@@ -1588,6 +1842,11 @@ describe("an existing OS user", () => {
     mkdirSync(join(root, "passwd"), { recursive: true });
     writeFileSync(join(root, "passwd", name), `${line}\n`);
   }
+  // Task 41ecf13c: the group entry of a gid ("" for no such group).
+  function group(gid: number, line: string): void {
+    mkdirSync(join(root, "group"), { recursive: true });
+    writeFileSync(join(root, "group", String(gid)), line ? `${line}\n` : "");
+  }
   // One line per path: a second call for a path replaces its line.
   function owner(path: string, uid: number): void {
     const file = join(root, "stat-owner");
@@ -1602,12 +1861,12 @@ describe("an existing OS user", () => {
   // The person: a passwd line, a home of their own (0750, with a file of
   // theirs in it). Each field can be changed for one case.
   function person(
-    over: { uid?: number; home?: string; shell?: string } = {},
+    over: { uid?: number; gid?: number; home?: string; shell?: string } = {},
   ): void {
     const uid = over.uid ?? PERSON_UID;
     passwd(
       PERSON,
-      `${PERSON}:x:${uid}:${uid}:Alice:${over.home ?? home()}:${over.shell ?? "/bin/bash"}`,
+      `${PERSON}:x:${uid}:${over.gid ?? uid}:Alice:${over.home ?? home()}:${over.shell ?? "/bin/bash"}`,
     );
     owner(home(), uid);
     owner(join(home(), ".isomux-agent"), uid);
@@ -1647,7 +1906,7 @@ describe("an existing OS user", () => {
 
   // The person's account and home are as they were.
   function expectPersonUntouched(): void {
-    for (const change of ["useradd", "userdel", "usermod", "pkill"])
+    for (const change of ["useradd", "userdel", "usermod", "pkill", "setpriv"])
       expect([change, called(change)]).toEqual([change, false]);
     expect(called("loginctl terminate-user")).toBe(false);
     expect(called("crontab -r")).toBe(false);
@@ -1729,6 +1988,32 @@ describe("an existing OS user", () => {
 
   // Each case changes one property of the person, the member or the box.
   const refusals: [string, () => void, string?][] = [
+    // Task 41ecf13c (G1): the share takes the user's primary group, so the
+    // group must be the user's own.
+    [
+      "another user has the user's primary group as theirs",
+      () => passwd("bob", `bob:x:2003:${PERSON_UID}::/home/bob:/bin/bash`),
+    ],
+    [
+      "the group entry of the user's primary group lists another user",
+      () => group(PERSON_UID, `${PERSON}:x:${PERSON_UID}:${PERSON},carol`),
+    ],
+    [
+      "the office's user has the user's primary group as its own",
+      () =>
+        passwd(
+          "office",
+          `office:x:1000:${PERSON_UID}::${root}/office-home:/bin/bash`,
+        ),
+    ],
+    [
+      "the user's primary group is a common group of another name",
+      () => {
+        person({ gid: 100 });
+        group(100, "users:x:100:");
+      },
+    ],
+    ["the user's primary group cannot be read", () => group(PERSON_UID, "")],
     ["the user does not exist", () => {}, "carol"],
     ["the name is not a user name", () => {}, "alice/../x"],
     ["the uid is 0", () => person({ uid: 0 })],
@@ -1850,6 +2135,7 @@ describe("an existing OS user", () => {
         "loginctl",
         "systemctl",
         "pkill",
+        "setpriv",
         "python3",
       ])
         expect([change, called(change)]).toEqual([change, false]);
@@ -2062,6 +2348,33 @@ describe("an existing OS user", () => {
     });
   });
 
+  // Task 41ecf13c: the refusal names the group and the other users in it.
+  it("names the other users in the user's primary group when it refuses", () => {
+    group(PERSON_UID, `${PERSON}:x:${PERSON_UID}:carol`);
+    passwd("bob", `bob:x:2003:${PERSON_UID}::/home/bob:/bin/bash`);
+    const result = adopt();
+    expect(result.code).toBe(1);
+    for (const name of ["bob", "carol"])
+      expect([name, result.stderr.includes(name)]).toEqual([name, true]);
+    expect(existsSync(mark())).toBe(false);
+  });
+
+  it("names a primary group of another name when it refuses", () => {
+    person({ gid: 100 });
+    group(100, "users:x:100:");
+    const result = adopt();
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("users");
+    expect(existsSync(mark())).toBe(false);
+  });
+
+  it("takes a user whose primary group lists only itself and root, and has root as another user of it", () => {
+    group(PERSON_UID, `${PERSON}:x:${PERSON_UID}:root,${PERSON}`);
+    passwd("root", `root:x:0:${PERSON_UID}:root:/root:/bin/bash`);
+    expect(adopt().code).toBe(0);
+    expect(sent("go-on")).not.toBeNull();
+  });
+
   describe("an adopt that go-on did not finish", () => {
     function cut(): void {
       rmSync(join(root, "answers", "go-on"));
@@ -2096,6 +2409,35 @@ describe("an existing OS user", () => {
             true,
           ]);
       });
+
+    // Task 41ecf13c: a group shared since the first run is refused before
+    // the rerun starts anything (check_existing_user runs first).
+    it("refuses a rerun when another user joined the user's primary group since, before the linger or the unit", () => {
+      cut();
+      group(PERSON_UID, `${PERSON}:x:${PERSON_UID}:carol`);
+      const result = run("enable", "Alice");
+      expect(result.code).toBe(1);
+      expect(
+        log().filter(
+          (l) =>
+            l.startsWith("loginctl enable-linger") ||
+            l.startsWith("systemctl enable"),
+        ),
+      ).toEqual([]);
+      expect(sent("go-on")).toBeNull();
+    });
+
+    // RESUME_STEPS: the root check before the linger and the unit.
+    it("reads the root check of a rerun before the linger and the unit", () => {
+      cut();
+      writeFileSync(join(root, "groups"), `${PERSON} sudo\n`);
+      expect(run("enable", "Alice").code).toBe(0);
+      expectOrder([
+        ["root-check", at("sudo -n -l -U")],
+        ["linger", at(`loginctl enable-linger ${PERSON}`)],
+        ["unit-start", at(`systemctl enable --now ${PERSON_UNIT}`)],
+      ]);
+    });
 
     it("finishes the rerun of a user that can become root, and tells go-on so", () => {
       cut();

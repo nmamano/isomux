@@ -17,7 +17,6 @@ import { join } from "node:path";
 
 import {
   afterBlock,
-  num,
   parseConformanceBlock,
   str,
   stringSet,
@@ -121,7 +120,11 @@ const STEPS: [string, RegExp][] = [
   ["terminate-user", /\bloginctl terminate-user\b/],
   ["linger-restore", /\bgrep -qx 'linger=1'/],
   ["disable-linger", /\bloginctl disable-linger\b/],
-  ["kill-loop", /\bwhile pgrep -u\b/],
+  // Task 41ecf13c: one kill -1 as the user (kill_all_of); a pkill or a
+  // pgrep-pkill loop is the model's kill-loop, whose rounds a forking
+  // process outlives (G3).
+  ["kill-all", /^\s*kill_all_of "\$os_user"/],
+  ["kill-loop", /\bwhile pgrep -u\b|\bpkill\b/],
   ["crontab-remove", /\bcrontab -r\b/],
   ["at-remove", /\bfor job in \$\(atq\b/],
   [
@@ -214,14 +217,19 @@ describe("OsUsers.tla copies the steps of the root command in order", () => {
     ]);
   });
 
-  it("the rounds of the kill loop", () => {
-    const loop = body(SCRIPT, "disable_systemd").find((l) =>
-      /\bwhile pgrep -u\b/.test(l),
+  // The model's kill-all ends every process of the uid in one step: kill -1
+  // from a process of that uid (setpriv --reuid, real and effective), which
+  // the kernel delivers with no fork in between.
+  it("kill-all: one kill -1 as the user, with no loop", () => {
+    const lines = body(SCRIPT, "kill_all_of");
+    const kills = lines.filter((l) =>
+      /\bsetpriv\b.*--reuid[= ]"?\$\w+"?.*\bkill\b.*(-KILL|-9|-s KILL|-s 9).*\s-1\b/.test(
+        l,
+      ),
     );
-    const rounds = loop?.match(/tries\+\+ < (\d+)/)?.[1];
-    expect(rounds).toBeDefined();
-    expect(num(def("KILL_LOOP_ROUNDS"), "KILL_LOOP_ROUNDS")).toBe(
-      Number(rounds),
+    expect(kills.length).toBe(1);
+    expect(lines.filter((l) => /\b(pkill|while|until|for)\b/.test(l))).toEqual(
+      [],
     );
   });
 });
@@ -357,15 +365,19 @@ describe("the model reads what the block copies", () => {
   // The models whose verdict is about the code take the code's orders. The
   // MCEnable* models are the ones in which each kind of enable runs to go-on
   // (their witnesses, check.sh).
+  // Task 41ecf13c: the code is fixed, so the models of its findings (H1,
+  // G2, G1) check the code and hold; each finding keeps a mutant with the
+  // old shape (MCCloseAtomic, MCCloseFixedLoop, MCRootGrantLate,
+  // MCAdoptedSharedGroupNoCheck).
   it.each([
     "MCCode",
     "MCClose",
-    "MCRemovedSurvivor",
     "MCEnableNew",
     "MCEnableReopen",
     "MCEnableExisting",
     "MCEnableResume",
-    "MCAdoptedSharedGroupFixed",
+    "MCRootGrant",
+    "MCAdoptedSharedGroup",
   ])("%s runs the code's step orders", (model) => {
     const cfg = readFileSync(join(HERE, `${model}.cfg`), "utf8");
     const bound = (constant: string) =>
@@ -383,5 +395,17 @@ describe("the model reads what the block copies", () => {
       NewOrder: "ENABLE_NEW_STEPS",
       ExistingOrder: "ENABLE_EXISTING_STEPS",
     });
+    // Task 41ecf13c: the code refuses a primary group that is not the
+    // user's own (check_existing_user and the trusted check).
+    expect(cfg).toMatch(/^\s*PrivateGroupCheck\s*=\s*TRUE\s*$/m);
+  });
+
+  // MCAdoptedSharedGroup holds only if go-on's refusal runs in it (a model
+  // in which the member never reaches go-on holds by default): its witness
+  // is checked on it.
+  it("the private group refusal is reached in MCAdoptedSharedGroup", () => {
+    const check = readFileSync(join(HERE, "check.sh"), "utf8");
+    expect(check).toMatch(/\[W_PrivateGroupRefused\]=MCAdoptedSharedGroup\b/);
+    expect(check).toMatch(/\bW_PrivateGroupRefused\b(?![\]=])/);
   });
 });

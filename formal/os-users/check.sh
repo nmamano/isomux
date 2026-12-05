@@ -91,7 +91,7 @@ check() {
 # The model of each witness that MCWitness cannot reach.
 declare -A witness_model=([W_EnableNew]=MCEnableNew [W_EnableReopen]=MCEnableReopen
   [W_EnableExisting]=MCEnableExisting [W_EnableResume]=MCEnableResume
-  [W_PrivateGroupRefused]=MCAdoptedSharedGroupFixed)
+  [W_PrivateGroupRefused]=MCAdoptedSharedGroup [W_KillLoopScans]=MCCloseFixedLoop)
 
 # check_witness <witness>: its model (MCWitness if none above) with that
 # witness as its only invariant.
@@ -112,9 +112,9 @@ models=(MCCode MCOfficeMember MCShared MCEnableNew MCEnableReopen MCEnableExisti
   MCEnableResume MCFallback MCRunnerNoPeer MCEnvMisroute
   MCKillAsOffice MCNoFence MCLinkWritable MCHomeOx MCHomeOxNoCheck MCOfficeGroup
   MCOfficeGroupNoCheck MCNoReach MCNoFolderRule MCRemoveWithRecord MCClose
-  MCCloseAtomic MCCloseFixedLoop MCCloseFixed MCRemovedSurvivor MCReopenOther
-  MCReopenProc MCReopenSignal MCRootGrant MCRootGrantFixed MCAdoptedRoot MCAdoptedSharedGroup
-  MCAdoptedSharedGroupFixed MCSharedGroupBroker MCBrokerNoPeer MCLockdown MCRescue MCRescueUnlockAll)
+  MCCloseAtomic MCCloseFixedLoop MCReopenOther
+  MCReopenProc MCReopenSignal MCRootGrant MCRootGrantLate MCAdoptedRoot MCAdoptedSharedGroup
+  MCAdoptedSharedGroupNoCheck MCSharedGroupBroker MCBrokerNoPeer MCLockdown MCRescue MCRescueUnlockAll)
 witnesses=(W_AgentRuns W_Fork W_FakeEnv W_BrokerOwn
   W_RunnerRefused W_NotReady W_CronFired W_SshLogin W_UserUnitFired
   W_DisableDone W_ReEnabled W_Removed W_RootCheckRefused W_KillLoopScans

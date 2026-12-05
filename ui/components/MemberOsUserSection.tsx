@@ -804,6 +804,7 @@ const CHECK_SENTENCE: Record<CheckId, PlainMessageKey> = {
   "agent-not-server": "settings.osUser.check.office",
   "server-group-private": "settings.osUser.check.group",
   "member-privileged-group": "settings.osUser.check.admin",
+  "member-group-private": "settings.osUser.check.primaryGroup",
   missing: "settings.osUser.check.unchecked",
   "acl-unreadable": "settings.osUser.check.unchecked",
   "agent-user": "settings.osUser.check.unchecked",

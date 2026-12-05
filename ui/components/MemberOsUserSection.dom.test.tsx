@@ -1322,6 +1322,7 @@ type CheckSentence = `settings.osUser.check.${
   | "office"
   | "group"
   | "admin"
+  | "primaryGroup"
   | "unchecked"}`;
 const CHECK_SENTENCE: Record<CheckId, CheckSentence> = {
   "private-agent-write": "settings.osUser.check.write",
@@ -1337,6 +1338,7 @@ const CHECK_SENTENCE: Record<CheckId, CheckSentence> = {
   "agent-not-server": "settings.osUser.check.office",
   "server-group-private": "settings.osUser.check.group",
   "member-privileged-group": "settings.osUser.check.admin",
+  "member-group-private": "settings.osUser.check.primaryGroup",
   missing: "settings.osUser.check.unchecked",
   "acl-unreadable": "settings.osUser.check.unchecked",
   "agent-user": "settings.osUser.check.unchecked",
@@ -1353,7 +1355,7 @@ const foldedLines = (m: Awaited<ReturnType<typeof mount>>) => {
 
 it("a trusted-check failure says its check's family in plain words, with the raw reason in closed details even when it is the only one", async () => {
   // Enabling: every family reads differently, so a wrong family shows.
-  expect(new Set(Object.values(CHECK_SENTENCE).map((k) => t(k))).size).toBe(8);
+  expect(new Set(Object.values(CHECK_SENTENCE).map((k) => t(k))).size).toBe(9);
   const seen: Record<string, unknown> = {};
   const want: Record<string, unknown> = {};
   for (const [i, check] of CHECK_IDS.entries()) {

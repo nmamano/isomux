@@ -1217,6 +1217,49 @@ can_become_root() {
 
 cannot_become_root() { ! can_become_root "$1"; }
 
+# End every process of the user at once: kill -1 from a process of its uid
+# signals every process of that uid, with no fork in between (pkill reads
+# the list, then signals, so a process that forks every time outlives it).
+# Never as root or the office's uid: kill -1 would end every process of the
+# box, or the office.
+kill_all_of() {
+  local os_user=$1 uid gid
+  uid=$(id -u "$os_user" 2>/dev/null) && gid=$(id -g "$os_user" 2>/dev/null) &&
+    [[ $uid =~ ^[0-9]{1,10}$ && $gid =~ ^[0-9]{1,10}$ ]] || uid= gid=
+  [[ -z $uid ]] || uid=$((10#$uid)) gid=$((10#$gid))
+  if [[ -z $uid ]] || ((uid == 0 || uid == OFFICE_UID)); then
+    echo "isomux-member-user: $os_user has no uid, or the uid of root or of $SERVICE_USER: its processes are not ended." >&2
+    return 0
+  fi
+  setpriv --reuid="$uid" --regid="$gid" --clear-groups kill -s KILL -- -1 2>/dev/null || true
+  wait_until_gone "$os_user"
+}
+
+# Wait up to 5 s for the processes of the user to go (a kill is not
+# immediate); warn about any left. pgrep -u sees the effective uid only.
+wait_until_gone() {
+  local os_user=$1 tries
+  for ((tries = 0; tries < 20; tries++)); do
+    pgrep -u "$os_user" >/dev/null || return 0
+    sleep 0.25
+  done
+  echo "isomux-member-user: some processes of $os_user are still running" >&2
+}
+
+# The undo of a reopen: what the open account let start (a login with a
+# planted key, a planted user unit) ends, and its crontab and at jobs go.
+# The account is expired before this runs (it is undone after the expiry).
+close_reopened() {
+  local os_user=$1 job
+  kill_all_of "$os_user"
+  crontab -r -u "$os_user" 2>/dev/null || true
+  if command -v atq >/dev/null; then
+    for job in $(atq 2>/dev/null | awk -v u="$os_user" '$NF == u {print $1}'); do
+      atrm "$job" || true
+    done
+  fi
+}
+
 # The base of the homes useradd makes: HOME= of its defaults, else /home.
 useradd_home_base() {
   local line base=/home
@@ -1256,10 +1299,10 @@ path_inside() {
 EXISTING_UID=
 check_existing_user() {
   local os_user=$1 user_id=$2 entry uid home shell min max office_home
-  local owner mode space
+  local owner mode space gid group_entry group_name group_members users others
   [[ $os_user =~ $NAME_RE ]] || die "$os_user is not a user name."
   entry=$(getent passwd "$os_user") || die "no OS user named $os_user."
-  IFS=: read -r _ _ uid _ _ home shell <<<"$entry"
+  IFS=: read -r _ _ uid gid _ home shell <<<"$entry"
   [[ $uid =~ ^[0-9]{1,10}$ ]] || die "$os_user has no uid."
   ((10#$uid != 0)) || die "$os_user is root."
   [[ $os_user != "$SERVICE_USER" ]] && ((10#$uid != OFFICE_UID)) ||
@@ -1272,6 +1315,27 @@ check_existing_user() {
   esac
   [[ ! -e $ETC_DIR/$os_user.made ]] ||
     die "this command made $os_user for a member; --existing-user takes only a user it did not make."
+  # The share takes the user's primary group, so the group must be its own:
+  # named after the user (a common group such as users fails here, also
+  # where the user database does not list every user), and no other user
+  # has it as theirs or is listed in it. Root is left out.
+  [[ $gid =~ ^[0-9]{1,10}$ ]] || die "$os_user has no primary group."
+  gid=$((10#$gid))
+  group_entry=$(getent group "$gid") || die "cannot read the primary group of $os_user (gid $gid)."
+  IFS=: read -r group_name _ _ group_members <<<"$group_entry"
+  [[ $group_name == "$os_user" ]] ||
+    die "the primary group of $os_user is $group_name, not a group of its own; give $os_user a group named $os_user."
+  users=$(getent passwd) || die "cannot read the list of OS users."
+  others=$(awk -F: -v g="$gid" -v u="$os_user" -v m="$group_members" '
+    BEGIN { n = split(m, list, ","); for (i = 1; i <= n; i++) if (list[i] != "") seen[list[i]] = 1 }
+    $4 == g { seen[$1] = 1 }
+    END {
+      delete seen["root"]; delete seen[u]
+      for (name in seen) out = out (out == "" ? "" : ", ") name
+      print out
+    }' <<<"$users")
+  [[ -z $others ]] ||
+    die "other OS users are in the primary group of $os_user ($group_name): $others. They could read the member's files; give $os_user a group of its own."
   # The home: the rule of an office move's check (server/office-move-members.ts
   # moveMemberHomeRefusal).
   office_home=$(getent passwd "$SERVICE_USER" | cut -d: -f6) && [[ -n $office_home ]] ||
@@ -1467,6 +1531,12 @@ resume() {
   uid=$(id -u "$os_user") || fail "cannot look up $os_user"
   [[ -z $recorded_uid || $recorded_uid == "$uid" ]] ||
     fail "the office records uid $recorded_uid for $os_user, which has uid $uid"
+  # Before anything of the user starts: it may have become root-capable
+  # since its last run.
+  if can_become_root "$os_user"; then
+    [[ -n $ADOPTED ]] || fail "$os_user can become root (a privileged group or a sudo rule)"
+    ROOT_CAPABLE=1
+  fi
   prepare "$user_id" "$os_user" "$uid"
   if [[ -n $IN_CONTAINER ]]; then
     ((others > 0)) || helper start "$os_user" || fail "cannot start the runner of $os_user"
@@ -1479,10 +1549,6 @@ resume() {
     systemctl enable --now "$UNIT@$os_user.service" || fail "cannot start $UNIT@$os_user"
   fi
   MEMBER_UID=$uid
-  if can_become_root "$os_user"; then
-    [[ -n $ADOPTED ]] || fail "$os_user can become root (a privileged group or a sudo rule)"
-    ROOT_CAPABLE=1
-  fi
   go_on "$user_id" "$os_user"
 }
 
@@ -1495,13 +1561,20 @@ reopen() {
   local user_id=$1 os_user=$2 uid gid
   uid=$(id -u "$os_user") && gid=$(id -g "$os_user") ||
     fail "cannot look up $os_user"
+  # Before the account opens or anything of the user starts: it may have
+  # become root-capable while no member ran as it.
+  cannot_become_root "$os_user" || fail "$os_user can become root (a privileged group or a sudo rule)"
+  # Each undo below the first runs before it: the account is closed again
+  # first, then what it let start ends.
   if [[ -n $IN_CONTAINER ]]; then
+    UNDO+=("helper stop $(printf '%q' "$os_user")")
     helper unlock "$os_user" || fail "cannot open the record of $os_user again"
     UNDO+=("helper lock $(printf '%q' "$os_user")")
     prepare "$user_id" "$os_user" "$uid"
     UNDO+=("helper stop $(printf '%q' "$os_user")")
     helper start "$os_user" || fail "cannot start the runner of $os_user"
   else
+    UNDO+=("close_reopened $(printf '%q' "$os_user")")
     usermod --expiredate '' "$os_user" || fail "cannot open the account of $os_user again"
     UNDO+=("usermod --expiredate 1 $(printf '%q' "$os_user")")
     [[ -e $SHARE_ROOT/$os_user || -L $SHARE_ROOT/$os_user ]] ||
@@ -1517,7 +1590,6 @@ reopen() {
     UNDO+=("systemctl disable --now $(printf '%q' "$UNIT@$os_user.service")")
     systemctl enable --now "$UNIT@$os_user.service" || fail "cannot start $UNIT@$os_user"
   fi
-  cannot_become_root "$os_user" || fail "$os_user can become root (a privileged group or a sudo rule)"
   MEMBER_UID=$uid
   go_on "$user_id" "$os_user"
   UNDO=()
@@ -1624,7 +1696,7 @@ enable_systemd() {
   UNDO+=("loginctl disable-linger $(printf '%q' "$os_user")")
   # Undone in reverse: the unit stops first (Restart=always), then what is
   # left of the user's processes, then userdel.
-  UNDO+=("pkill -KILL -u $(printf '%q' "$os_user") || true")
+  UNDO+=("kill_all_of $(printf '%q' "$os_user")")
   # enable links the unit before it starts it: a failed start leaves a link.
   UNDO+=("systemctl disable --now $(printf '%q' "$UNIT@$os_user.service")")
   systemctl enable --now "$UNIT@$os_user.service" || fail "cannot start $UNIT@$os_user"
@@ -1721,7 +1793,9 @@ made_by_command() {
 # its uid is never given to a new user. A later enable onto it reopens it
 # (helper unlock) for whichever member (task 12c796b2).
 disable_container() {
-  local member=$1 user_id=$2 os_user=$3 delete_user=$4
+  local member=$1 user_id=$2 os_user=$3 delete_user=$4 expired=1
+  # First, as on a host install: nothing of the user starts from here on.
+  usermod --lock --expiredate 1 "$os_user" || expired=
   helper stop "$os_user" || echo "isomux-member-user: some processes of $os_user are still running" >&2
   if command -v crontab >/dev/null; then crontab -r -u "$os_user" 2>/dev/null || true; fi
   if [[ -n $delete_user ]]; then
@@ -1731,7 +1805,7 @@ disable_container() {
     echo "$member runs as the office's user again; $os_user is deleted."
   else
     helper lock "$os_user" || die "cannot lock the record of $os_user"
-    usermod --lock --expiredate 1 "$os_user"
+    [[ -n $expired ]] || die "cannot lock the account of $os_user; run usermod --lock --expiredate 1 $os_user as root."
     echo "$member runs as the office's user again; $os_user is locked."
   fi
 }
@@ -1763,16 +1837,17 @@ disable_unmarked() {
 }
 
 disable_systemd() {
-  local member=$1 os_user=$2 delete_user=$3
+  local member=$1 os_user=$2 delete_user=$3 expired=1
+  # The account expires first, so cron, atd, sshd and user@ start nothing
+  # for it (their PAM account check) while the rest runs. Then the unit, the
+  # session and the linger stop, and every process left ends at once. The
+  # crontab and at jobs go only then: a process still alive could plant
+  # them again.
+  usermod --lock --expiredate 1 "$os_user" || expired=
   systemctl disable --now "$UNIT@$os_user.service" 2>/dev/null || true
   loginctl terminate-user "$os_user" 2>/dev/null || true
   loginctl disable-linger "$os_user" 2>/dev/null || true
-  local tries=0
-  while pgrep -u "$os_user" >/dev/null && ((tries++ < 20)); do
-    pkill -KILL -u "$os_user" || true
-    sleep 0.25
-  done
-  ! pgrep -u "$os_user" >/dev/null || echo "isomux-member-user: some processes of $os_user are still running" >&2
+  kill_all_of "$os_user"
   crontab -r -u "$os_user" 2>/dev/null || true
   if command -v atq >/dev/null; then
     local job
@@ -1787,7 +1862,7 @@ disable_systemd() {
     rm -f "$ETC_DIR/$os_user.made"
     echo "$member runs as the office's user again; $os_user is deleted."
   else
-    usermod --lock --expiredate 1 "$os_user"
+    [[ -n $expired ]] || die "cannot lock the account of $os_user; run usermod --lock --expiredate 1 $os_user as root."
     echo "$member runs as the office's user again; $os_user is locked."
   fi
 }

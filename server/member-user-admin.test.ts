@@ -626,6 +626,8 @@ describe("go-on", () => {
         officeUid: OFFICE_UID,
         officeGroups: [],
         member: { uid, gid: MEMBER_GID, groups: [MEMBER_GID] },
+        memberName: "isomux-alice",
+        primaryGroup: { name: "isomux-alice", others: [] },
         privilegedGroups: [],
         officeHome: dir,
         stateRoot: dir,

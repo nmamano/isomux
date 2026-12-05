@@ -267,10 +267,25 @@ def processes_of(uid):
 
 
 def stop_uid(uid):
+    """Every process of the uid ends at once: kill -1 from a process of that
+    uid signals all of them with no fork in between (pkill reads the list,
+    then signals, so a process that forks every time outlives it). Never as
+    root or the office's uid: kill -1 would end the container, or the
+    office."""
+    office_uid, _ = office()
+    if uid == 0 or uid == office_uid:
+        raise Refused(f"uid {uid} is root or the office's user")
+    gid = lookup(pwd.getpwuid, uid)
+    gid = gid.pw_gid if gid is not None else uid
+    subprocess.run(
+        [SETPRIV, f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "kill", "-s", "KILL", "--", "-1"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     for _ in range(40):
         if not processes_of(uid):
             return
-        subprocess.run(["pkill", "-KILL", "-u", str(uid)], stdin=subprocess.DEVNULL)
         time.sleep(0.25)
     raise Refused(f"processes of uid {uid} are still running")
 

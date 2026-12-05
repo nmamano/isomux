@@ -26,20 +26,18 @@ PRIVILEGED_GROUPS == {"sudo", "wheel", "admin", "adm", "docker"}
 \* go-on of enable() itself: a new user.
 ENABLE_NEW_STEPS == <<"useradd", "home-close", "made-mark", "share", "prepare", "env", "linger", "unit-start", "root-check", "go-on">>
 \* reopen(): a user the command made that no member runs as any more.
-REOPEN_STEPS == <<"unexpire", "share", "prepare", "env", "linger", "unit-start", "root-check", "go-on">>
+REOPEN_STEPS == <<"root-check", "unexpire", "share", "prepare", "env", "linger", "unit-start", "go-on">>
 \* resume(): a rerun, or a join of a user other members run as.
-RESUME_STEPS == <<"prepare", "env", "linger", "unit-start", "root-check", "go-on">>
+RESUME_STEPS == <<"root-check", "prepare", "env", "linger", "unit-start", "go-on">>
 \* enable_existing(): a person's existing user (the adopt path).
 ENABLE_EXISTING_STEPS == <<"adopt-mark", "linger", "share", "prepare", "env", "unit-start", "root-check", "go-on">>
 \* disable(), then disable_systemd(): the last member on a user the command
 \* made.
-DISABLE_STEPS == <<"office-disable", "unit-stop", "terminate-user", "disable-linger", "kill-loop", "crontab-remove", "at-remove", "share-remove", "env-remove", "expire">>
+DISABLE_STEPS == <<"office-disable", "expire", "unit-stop", "terminate-user", "disable-linger", "kill-all", "crontab-remove", "at-remove", "share-remove", "env-remove">>
 \* disable(), then disable_adopted().
 DISABLE_ADOPTED_STEPS == <<"office-disable", "unit-stop", "linger-restore", "share-remove", "env-remove">>
 \* disable() when the office answers userStays (other members on the user).
 DISABLE_SHARED_STEPS == <<"office-disable">>
-\* The rounds of the kill loop of disable_systemd (tries++ < 20).
-KILL_LOOP_ROUNDS == 20
 \* make_share: the share's group is the user's primary group (id -g), and
 \* its mode.
 SHARE_GROUP == "primary"
@@ -79,7 +77,7 @@ CONSTANTS
     HomeOtherSearch,\* the office home is o+x (a self-hosted login)
     CodeWorldWritable, \* code files are 0666 (bun install under umask 000)
     MaxRootRuns,    \* root commands in a behaviour
-    KillRounds,     \* rounds of the kill loop in the model (the code: 20)
+    KillRounds,     \* rounds of the kill loop of the mutants (the old code: 20)
     DisableOrder,   \* the steps of a made user's disable (the code: DISABLE_STEPS)
     ReopenOrder,    \* REOPEN_STEPS
     ResumeOrder,    \* RESUME_STEPS
@@ -105,14 +103,15 @@ CONSTANTS
     PathFence,       \* a path an isolated agent names is read through its host
     SafeLink,        \* the runtime links only a source without group/other write
     TrustedChecks,   \* trusted-checks.ts at go-on and at each connect
-    PrivateGroupCheck, \* (not in the code) the member's primary group has no other user
+    PrivateGroupCheck, \* the member's primary group has no other user (check_existing_user, trusted checks)
     ReachRules,      \* member-reach.ts: no terminal on, spawn of, or folder of an office agent
     FolderRule,      \* agent-host-move.ts: a folder the old member's user owns is not kept
     RemovalGuard,    \* a member with an OS user cannot be removed
     UnlockOnlyRecorded \* unlock lingers only the users that lockdown recorded
 
-\* The model's kill loop has at most the code's rounds.
-ASSUME KillRounds \in 1..KILL_LOOP_ROUNDS
+\* The old code's kill loop ran at most 20 rounds (tries++ < 20); the
+\* mutants with the loop have at most those.
+ASSUME KillRounds \in 1..20
 
 Uids == {"root", "O"} \cup MemberUids
 Ctls == Members \cup {"office"}
@@ -750,10 +749,17 @@ RootVars == <<procs, mode, record, everUid, userExists, expired, made,
 
 Set(f, v) == [f EXCEPT ![U] = v]
 
+\* A kill of every process of U; the user manager is one of them.
+KillAllOf ==
+    /\ procs' = KillWhere(LAMBDA p : p.uid = U)
+    /\ mgrUp' = Set(mgrUp, FALSE)
+
 \* An enable's undo when a later step refuses (the UNDO list of reopen,
 \* enable_systemd and enable_existing; resume and a join undo nothing). The
-\* new user's undo ends its processes (pkill -KILL -u, then userdel
-\* --remove); the existing user's ends only its runner unit.
+\* new user's undo ends its processes (kill_all_of, then userdel --remove).
+\* A reopen's undo expires the account again, then close_reopened ends
+\* every process of the user and removes its crontab and at jobs (task
+\* 41ecf13c). The existing user's ends only its runner unit.
 Undo ==
     /\ rootPc' = Idle
     /\ UNCHANGED closed
@@ -762,14 +768,13 @@ Undo ==
             /\ unitUp' = Set(unitUp, FALSE)
             /\ fake' = Set(fake, "none")
             /\ linger' = Set(linger, FALSE)
-            /\ mgrUp' = IF DisableLingerStopsManager THEN Set(mgrUp, FALSE) ELSE mgrUp
-            /\ procs' = KillWhere(LAMBDA p : p.uid = U /\ (p.cg = "unit" \/
-                          (DisableLingerStopsManager /\ p.cg = "mgr")))
+            /\ KillAllOf
+            /\ planted' = {t \in planted : ~(t.uid = U /\ t.kind \in {"cron", "at"})}
             /\ envFile' = Set(envFile, FALSE)
             /\ shareExists' = Set(shareExists, FALSE)
             /\ linked' = Set(linked, FALSE)
             /\ expired' = Set(expired, TRUE)
-            /\ UNCHANGED <<userExists, made, adopted, planted, homeData>>
+            /\ UNCHANGED <<userExists, made, adopted, homeData>>
        ELSE IF rootPc.kind = "new"
        THEN /\ unitOn' = Set(unitOn, FALSE)
             /\ unitUp' = Set(unitUp, FALSE)
@@ -805,11 +810,6 @@ Undo ==
 
 \* The user manager of u as a process record, for the kill loop's scan.
 MgrProc(u) == [uid |-> u, ctl |-> "office", cg |-> "mgr", gen |-> 0]
-
-\* A kill of every process of U; the user manager is one of them.
-KillAllOf ==
-    /\ procs' = KillWhere(LAMBDA p : p.uid = U)
-    /\ mgrUp' = Set(mgrUp, FALSE)
 
 RootStep ==
     /\ rootPc # Idle
@@ -981,7 +981,8 @@ RootStep ==
                                 planted, homeData, killScan, scanning,
                                 killRound, rcStart, seen>>
          [] Step = "kill-loop" ->
-              \* while pgrep -u && tries++ < KILL_LOOP_ROUNDS: pkill -KILL -u.
+              \* The old code (mutants only): while pgrep -u && tries++ < 20:
+              \* pkill -KILL -u.
               \* Non-atomic (K12, G3): one step reads the list, a later one
               \* kills what it read.
               \* The user manager (systemd --user) is a process of U: a
@@ -1028,7 +1029,7 @@ RootStep ==
                                   unitUp, linked, fake, planted, homeData,
                                   killScan, scanning, rcStart, seen>>
          [] Step = "kill-all" ->
-              \* (not in the code) kill -KILL -1 as the user: the kernel
+              \* kill_all_of: kill -KILL -1 as the user: the kernel
               \* signals every process of the uid with no fork in between
               \* (K12).
               /\ KillAllOf

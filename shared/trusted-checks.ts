@@ -18,6 +18,7 @@ export const CHECK_IDS = [
   "share-agent-write",
   "share-entry-type",
   "member-privileged-group",
+  "member-group-private",
   "office-home-closed",
 ] as const;
 

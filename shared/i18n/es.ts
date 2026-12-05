@@ -635,6 +635,8 @@ Cosas que puedes hacer por él:
     "El comando falló: su usuario del sistema comparte un grupo con el usuario del sistema de la oficina.",
   "settings.osUser.check.admin":
     "El comando falló: su usuario del sistema está en un grupo de administración, como sudo o docker.",
+  "settings.osUser.check.primaryGroup":
+    "El comando falló: su usuario del sistema no tiene un grupo propio.",
   "settings.osUser.check.unchecked":
     "El comando falló: la oficina no pudo comprobar algunos de sus archivos.",
   "settings.osUser.unfinished":

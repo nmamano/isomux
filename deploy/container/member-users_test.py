@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -99,6 +100,26 @@ class Commands:
 
     def mentions(self, text):
         return [c for c in self.calls if any(text in a for a in c)]
+
+
+def kills_all_as(call, uid):
+    """Task 41ecf13c: a call that ends every process of the uid at once, from
+    a process of that uid: setpriv with the real and effective uid both set
+    (--reuid; with --euid alone the real uid stays root's, and kill -1
+    reaches root's processes), then kill with SIGKILL and -1 last."""
+    if not call or os.path.basename(call[0]) != "setpriv":
+        return False
+    names = [os.path.basename(a) for a in call]
+    if "kill" not in names:
+        return False
+    k = names.index("kill")
+    opts, signal = call[1:k], " ".join(call[k + 1:-1])
+    reuid = f"--reuid={uid}" in opts or any(
+        opts[i] == "--reuid" and opts[i + 1] == str(uid) for i in range(len(opts) - 1)
+    )
+    split = any(o.startswith(("--ruid", "--euid")) for o in opts)
+    sigkill = re.search(r"(^| )(-KILL|-9|-SIGKILL|-s (KILL|9|SIGKILL))( |$)", signal)
+    return reuid and not split and bool(sigkill) and call[-1] == "-1"
 
 
 def snapshot(top):
@@ -710,10 +731,15 @@ class StartAndStop(Base):
         self.layout({ALICE: {"uid": ME, "gid": MY_GID}, "isomux-old": {"uid": 1500, "gid": 1500, "locked": True}})
         self.home()
 
+    def kills(self, uid=ME):
+        return [i for i, c in enumerate(self.commands.calls) if kills_all_as(c, uid)]
+
     def test_start_stops_what_runs_first(self):
         self.commands.alive = 2
         self.assertEqual(self.main("start", ALICE), 0, self.err)
-        kill = self.commands.calls.index(["pkill", "-KILL", "-u", str(ME)])
+        kills = self.kills()
+        self.assertTrue(kills, self.commands.calls)
+        kill = kills[0]
         popen = next(i for i, c in enumerate(self.commands.calls) if c[0] == "<popen>")
         self.assertLess(kill, popen)
         self.assertEqual(self.commands.named("pgrep")[-1], ["pgrep", "-u", str(ME)])
@@ -740,12 +766,31 @@ class StartAndStop(Base):
                 self.commands.calls.clear()
                 self.assertEqual(self.main(verb, ALICE), 1)
                 self.assertEqual(self.commands.popens, [])
-                self.assertTrue(self.commands.named("pkill"))
+                self.assertTrue(self.kills())
 
-    def test_stop_kills_every_process_of_the_uid(self):
-        self.commands.alive = 1
+    # Task 41ecf13c (G3): one kill -1 as the uid ends every process of it,
+    # with no fork in between; pkill reads the list, then signals, so a
+    # process that forks every round outlives a pkill loop.
+    def test_stop_ends_every_process_of_the_uid_with_one_kill_as_that_uid(self):
+        self.commands.alive = 3
         self.assertEqual(self.main("stop", ALICE), 0, self.err)
-        self.assertIn(["pkill", "-KILL", "-u", str(ME)], self.commands.calls)
+        self.assertEqual(len(self.kills()), 1, self.commands.calls)
+        self.assertEqual(self.commands.named("pkill"), [])
+        # The enabling condition: it waited while processes were still listed.
+        self.assertGreaterEqual(len(self.commands.named("pgrep")), 3)
+
+    # kill -1 as root ends every process of the container, and as the
+    # office's uid the office.
+    def test_stop_signals_nothing_as_root_or_the_office(self):
+        for uid in (0, OFFICE):
+            with self.subTest(uid):
+                self.commands.calls.clear()
+                self.commands.alive = 1
+                with self.assertRaises(self.mu.Refused):
+                    self.mu.stop_uid(uid)
+                self.assertEqual(
+                    [c for c in self.commands.calls if c[0] != "pgrep"], []
+                )
 
 
 class Main(Base):

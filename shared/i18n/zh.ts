@@ -587,6 +587,7 @@ export const zh: Catalog = {
     "命令失败：其系统用户与办公室的系统用户在同一个组中。",
   "settings.osUser.check.admin":
     "命令失败：其系统用户属于管理员组，例如 sudo 或 docker。",
+  "settings.osUser.check.primaryGroup": "命令失败：其系统用户没有自己的组。",
   "settings.osUser.check.unchecked": "命令失败：办公室无法检查其部分文件。",
   "settings.osUser.unfinished": "未就绪：其文件迁移到 {name} 的过程没有完成。",
   "settings.osUser.finishHint": "要完成开启，请在办公室的机器上运行：",

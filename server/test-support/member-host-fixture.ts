@@ -195,6 +195,7 @@ export async function isolateMember(userId: string): Promise<IsolatedMember> {
   setMemberHostDeps({
     readPeerUid: () => uid,
     lookupUser: () => ({ uid, gid: 4242, groups: [4242] }),
+    primaryGroup: async (name: string) => ({ name, others: [] }),
     checks: () => [],
     checkShare: () => ({ ok: true }),
     runtime: {

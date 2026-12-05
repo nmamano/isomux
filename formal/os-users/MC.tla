@@ -19,16 +19,15 @@ MCExtraUsers == [u \in {"O", "uA", "uB"} |-> IF u = "uB" THEN {"users"} ELSE {}]
 MCExtraOfficeGroup == [u \in {"O", "uA", "uB"} |-> IF u = "uA" THEN {"gO"} ELSE {}]
 MCNoPeers == [m \in {"mA", "mB"} |-> {}]
 MCPeersAB == [m \in {"mA", "mB"} |-> {"mA", "mB"} \ {m}]
-\* H1 and G3 fixed: expire the account first, so nothing of the user can
-\* start (K7), end every process at once (kill -KILL -1 as the user, K12),
-\* and only then remove the crontab and at jobs: a process still alive
-\* could plant them again.
-MCFixedDisable == <<"office-disable", "expire", "unit-stop", "terminate-user", "disable-linger", "kill-all", "crontab-remove", "at-remove", "share-remove", "env-remove">>
-\* The same order with the code's kill loop: only H1 fixed.
+\* The old orders of the code, before task 41ecf13c, for the mutants that
+\* keep its findings. H1: the disable ended the processes before it removed
+\* the crontab and at jobs and expired the account.
+MCOldDisable == <<"office-disable", "unit-stop", "terminate-user", "disable-linger", "kill-loop", "crontab-remove", "at-remove", "share-remove", "env-remove", "expire">>
+\* G3: the code's order with the old kill loop in place of kill -1.
 MCFixedDisableLoop == <<"office-disable", "expire", "unit-stop", "terminate-user", "disable-linger", "kill-loop", "crontab-remove", "at-remove", "share-remove", "env-remove">>
-\* G2 fixed: the root check before anything of the user starts.
-MCFixedReopen == <<"root-check", "unexpire", "share", "prepare", "env", "linger", "unit-start", "go-on">>
-MCFixedResume == <<"root-check", "prepare", "env", "linger", "unit-start", "go-on">>
+\* G2: the root check after the account opens and the user starts.
+MCOldReopen == <<"unexpire", "share", "prepare", "env", "linger", "unit-start", "root-check", "go-on">>
+MCOldResume == <<"prepare", "env", "linger", "unit-start", "root-check", "go-on">>
 \* Every step family of the attacker.
 MCAllSteps == {"read", "write", "proc", "signal", "plant", "fork", "sock", "runner", "broker", "root", "reach", "folder", "path", "pid"}
 \* Step probes: only these families can break the property, so the trace

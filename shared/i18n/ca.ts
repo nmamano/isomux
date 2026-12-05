@@ -633,6 +633,8 @@ Coses que pots fer per ell:
     "L'ordre ha fallat: el seu usuari del sistema comparteix un grup amb l'usuari del sistema de l'oficina.",
   "settings.osUser.check.admin":
     "L'ordre ha fallat: el seu usuari del sistema és en un grup d'administració, com sudo o docker.",
+  "settings.osUser.check.primaryGroup":
+    "L'ordre ha fallat: el seu usuari del sistema no té un grup propi.",
   "settings.osUser.check.unchecked":
     "L'ordre ha fallat: l'oficina no ha pogut comprovar alguns dels seus fitxers.",
   "settings.osUser.unfinished":

@@ -6,7 +6,7 @@
 // host that fails every operation. hostFor never gives such a member the
 // office host.
 
-import { spawn, spawnSync } from "child_process";
+import { execFile, spawn, spawnSync } from "child_process";
 import { realpathSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
@@ -288,11 +288,23 @@ export function createNotReadyHost(userId: string, reason: string): AgentHost {
   return host;
 }
 
+// A user's primary group: its name, and the users other than root and the
+// user itself that have it as their primary group or are listed in it.
+export interface PrimaryGroup {
+  name: string;
+  others: string[];
+}
+
 export interface MemberCheckInput {
   officeUid: number;
   // The office user's groups (process.getgroups()).
   officeGroups: number[];
   member: { uid: number; gid: number; groups: number[] };
+  // The member's OS user name, and its primary group from the system's user
+  // database (MemberHostDeps.primaryGroup): the group's name and the other
+  // users in it. The share takes this group, so it must be the user's own.
+  memberName: string;
+  primaryGroup: PrimaryGroup;
   // The gids of sudo, wheel, admin, adm and docker that exist on this box.
   privilegedGroups: number[];
   officeHome: string;
@@ -337,6 +349,21 @@ export function memberTrustedChecks(input: MemberCheckInput): CheckFailure[] {
     fail(
       "member-privileged-group",
       `the member's OS user is in the privileged group ${privileged[0]}`,
+    );
+  // The share takes the primary group, and the office writes uploads and
+  // shown files there 0640 with it: the group must be the user's own, named
+  // after it (where the user database does not list every user, a common
+  // group still fails here) and with no other user in it.
+  const group = input.primaryGroup;
+  if (group.name !== input.memberName)
+    fail(
+      "member-group-private",
+      `the primary group of the member's OS user is ${group.name}, not a group of its own`,
+    );
+  else if (group.others.length > 0)
+    fail(
+      "member-group-private",
+      `other OS users are in the primary group of the member's OS user: ${group.others.join(", ")}`,
     );
   if (failures.length > 0) return failures;
 
@@ -517,6 +544,9 @@ export interface MemberHostDeps {
   readPeerUid: (fd: number) => number | null;
   // The system's user database: uid, primary gid and groups of a name.
   lookupUser: (name: string) => { uid: number; gid: number; groups: number[] };
+  // The primary group (gid) of the user `name`, from the system's user
+  // database. Throws when it cannot be read.
+  primaryGroup: (name: string, gid: number) => Promise<PrimaryGroup>;
   checks: (input: MemberCheckInput) => CheckFailure[] | Promise<CheckFailure[]>;
   // Connects the runner at socketPath; all socket work happens here.
   connectRunner: (
@@ -562,6 +592,7 @@ export interface MemberHostDeps {
 const DEFAULT_DEPS: MemberHostDeps = {
   readPeerUid: (fd) => readPeerCredentials(fd)?.uid ?? null,
   lookupUser: readAgentIdentity,
+  primaryGroup: readPrimaryGroup,
   checks: defaultMemberChecks,
   connectRunner: (socketPath, opts) =>
     RunnerAgentHost.connectMember(socketPath, opts),
@@ -592,6 +623,58 @@ let deps: MemberHostDeps = DEFAULT_DEPS;
 // Tests: replace some of the dependencies; null restores the defaults.
 export function setMemberHostDeps(over: Partial<MemberHostDeps> | null): void {
   deps = over ? { ...DEFAULT_DEPS, ...over } : DEFAULT_DEPS;
+}
+
+// How long one getent may take: the user list can come from a directory.
+const GETENT_TIMEOUT_MS = 10_000;
+
+function getent(args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "getent",
+      args,
+      {
+        encoding: "utf8",
+        timeout: GETENT_TIMEOUT_MS,
+        maxBuffer: 64 * 1024 * 1024,
+      },
+      (error, stdout) => {
+        if (error)
+          reject(
+            new Error(`getent ${args.join(" ")} failed: ${error.message}`),
+          );
+        else resolve(stdout);
+      },
+    );
+  });
+}
+
+// The primary group of the user `name` (gid) from the system's user
+// database, as the root command reads it (check_existing_user): the group's
+// name, and the users that have it as theirs or are listed in it, without
+// root and the user. A user database that does not list every user (a
+// directory with enumeration off) misses some of them; the name rule of the
+// trusted checks covers that case.
+export async function readPrimaryGroup(
+  name: string,
+  gid: number,
+): Promise<PrimaryGroup> {
+  const [groupText, passwdText] = await Promise.all([
+    getent(["group", String(gid)]),
+    getent(["passwd"]),
+  ]);
+  const fields = groupText.split("\n")[0].split(":");
+  if (fields.length < 4 || Number(fields[2]) !== gid)
+    throw new Error(`getent group ${gid} gave no group entry`);
+  const others = new Set(fields[3].split(",").filter((user) => user !== ""));
+  for (const line of passwdText.split("\n")) {
+    const entry = line.split(":");
+    if (entry.length >= 4 && entry[3] !== "" && Number(entry[3]) === gid)
+      others.add(entry[0]);
+  }
+  others.delete("root");
+  others.delete(name);
+  return { name: fields[0], others: [...others] };
 }
 
 const PRIVILEGED_GROUP_NAMES = ["sudo", "wheel", "admin", "adm", "docker"];
@@ -753,10 +836,13 @@ async function connectNow(userId: string): Promise<boolean> {
   }
   let failures: CheckFailure[];
   try {
+    const primaryGroup = await deps.primaryGroup(osUser.name, identity.gid);
     failures = await deps.checks({
       officeUid,
       officeGroups: process.getgroups?.() ?? [process.getgid!()],
       member: identity,
+      memberName: osUser.name,
+      primaryGroup,
       privilegedGroups: privilegedGroupIds(),
       ...(state.adopted && state.rootCapable ? { rootCapable: true } : {}),
       officeHome: homedir(),

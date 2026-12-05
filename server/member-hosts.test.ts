@@ -41,12 +41,14 @@ import {
   memberCodeTreeChecks,
   memberTrustedChecks,
   NOT_READY_PATH,
+  readPrimaryGroup,
   resetMemberHosts,
   setMemberHostDeps,
   setMemberConnectedHook,
   setMemberRunnerRoot,
   writeMemberCaBundles,
   type MemberCheckInput,
+  type MemberHostDeps,
 } from "./member-hosts.ts";
 import {
   memberOsUsersPath,
@@ -96,6 +98,8 @@ const UID = process.getuid!();
 const TEST_RUNTIME_HASH = "e".repeat(64);
 const MEMBER_MAIN = join(import.meta.dir, "agent-runner", "member-main.ts");
 const TEST_RUNTIME_DEPS = {
+  // Task 41ecf13c: a private primary group (the real one reads getent).
+  primaryGroup: async (name: string) => ({ name, others: [] as string[] }),
   checkShare: () => ({ ok: true }) as const,
   runtime: {
     hash: async () => TEST_RUNTIME_HASH,
@@ -521,6 +525,7 @@ describe("the connect's runtime", () => {
     setMemberHostDeps({
       readPeerUid: () => UID,
       lookupUser: () => ({ uid: UID, gid: 4242, groups: [4242] }),
+      primaryGroup: TEST_RUNTIME_DEPS.primaryGroup,
       checks: async () => {
         log.push("checks");
         return [];
@@ -703,6 +708,7 @@ describe("the connect's runtime", () => {
     setMemberHostDeps({
       readPeerUid: () => UID,
       lookupUser: () => ({ uid: UID, gid: 4242, groups: [4242] }),
+      primaryGroup: TEST_RUNTIME_DEPS.primaryGroup,
       checks: async () => [],
       checkShare: () => ({ ok: true }),
       runtime: {
@@ -844,6 +850,7 @@ describe("the connect's runtime", () => {
     setMemberHostDeps({
       readPeerUid: () => UID,
       lookupUser: () => ({ uid: UID, gid, groups: [gid] }),
+      primaryGroup: TEST_RUNTIME_DEPS.primaryGroup,
       checks: async () => [],
       checkShare: (input) => checkMemberShare({ ...input, probe }),
       connectRunner: async () => {
@@ -937,6 +944,7 @@ describe("the connects of members on one OS user", () => {
     setMemberHostDeps({
       readPeerUid: () => UID,
       lookupUser: () => ({ uid: UID, gid: 4242, groups: [4242] }),
+      primaryGroup: TEST_RUNTIME_DEPS.primaryGroup,
       checks: async () => [],
       checkShare: () => ({ ok: true }),
       runtime: {
@@ -1221,6 +1229,136 @@ describe("the connect's checks for an existing OS user", () => {
   });
 });
 
+// Task 41ecf13c (G1): each connect reads the member user's primary group
+// and the checks refuse one that is not the user's own.
+describe("the connect's primary group", () => {
+  const NAME = "isomux-alice";
+  let inputs: MemberCheckInput[];
+  let asked: [string, number][];
+  function deps(primaryGroup: MemberHostDeps["primaryGroup"]): void {
+    inputs = [];
+    asked = [];
+    setMemberHostDeps({
+      readPeerUid: () => UID,
+      lookupUser: () => ({ uid: UID, gid: 4242, groups: [4242] }),
+      checks: (input: MemberCheckInput) => {
+        inputs.push(input);
+        return [];
+      },
+      ...TEST_RUNTIME_DEPS,
+      primaryGroup: (name, gid) => {
+        asked.push([name, gid]);
+        return primaryGroup(name, gid);
+      },
+      retryMs: 60_000,
+    });
+    recordMemberOsUser("u-alice", { name: NAME, uid: UID });
+    startMemberRunner(memberRunnerSocketPath(NAME));
+  }
+
+  it("reads the group of the user's name and gid, and gives it to the checks", async () => {
+    const group = { name: "users", others: ["bob"] };
+    deps(async () => group);
+    expect(await connectMemberHost("u-alice")).toBe(true);
+    expect(asked).toEqual([[NAME, 4242]]);
+    expect(
+      inputs.map((i) => ({ name: i.memberName, group: i.primaryGroup })),
+    ).toEqual([{ name: NAME, group }]);
+  });
+
+  it("refuses the member, running no check, when the group cannot be read", async () => {
+    deps(async () => {
+      throw new Error("getent failed");
+    });
+    expect(await connectMemberHost("u-alice")).toBe(false);
+    expect(asked.length).toBe(1);
+    expect(inputs).toEqual([]);
+    expect(hostFor("u-alice")).not.toBeInstanceOf(RunnerAgentHost);
+  });
+});
+
+// The default reader: getent, by name through PATH.
+describe("readPrimaryGroup", () => {
+  let oldPath: string | undefined;
+  beforeEach(() => {
+    oldPath = process.env.PATH;
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    // passwd with no key: $DIR/passwd; group <gid>: the line of $DIR/group
+    // with that gid, else exit 2; $DIR/fail-passwd: passwd exits 1.
+    writeFileSync(
+      join(bin, "getent"),
+      `#!/bin/sh
+D=${JSON.stringify(dir)}
+if [ "$1" = passwd ] && [ $# = 1 ]; then
+  [ -e "$D/fail-passwd" ] && exit 1
+  cat "$D/passwd"; exit 0
+fi
+if [ "$1" = group ] && [ $# = 2 ]; then
+  line=$(awk -F: -v g="$2" '$3 == g || $1 == g' "$D/group")
+  [ -n "$line" ] || exit 2
+  echo "$line"; exit 0
+fi
+exit 2
+`,
+    );
+    chmodSync(join(bin, "getent"), 0o755);
+    process.env.PATH = `${bin}:${oldPath}`;
+  });
+  afterEach(() => {
+    process.env.PATH = oldPath;
+  });
+  const users = (...lines: string[]) =>
+    writeFileSync(join(dir, "passwd"), `${lines.join("\n")}\n`);
+  const groups = (...lines: string[]) =>
+    writeFileSync(join(dir, "group"), `${lines.join("\n")}\n`);
+  const read = async (name: string, gid: number) => {
+    const group = await readPrimaryGroup(name, gid);
+    return { name: group.name, others: [...group.others].sort() };
+  };
+
+  it("a private group: its name, and no other user", async () => {
+    users(
+      "root:x:0:0:root:/root:/bin/bash",
+      "alice:x:2001:2001::/home/alice:/bin/bash",
+      "bob:x:2002:2002::/home/bob:/bin/bash",
+    );
+    groups("alice:x:2001:", "bob:x:2002:");
+    expect(await read("alice", 2001)).toEqual({ name: "alice", others: [] });
+  });
+
+  it("a common group: the users that have it as theirs and its listed members, without root and the user, each once", async () => {
+    // bob only has it as his, carol is only listed, erin is both.
+    users(
+      "root:x:0:100:root:/root:/bin/bash",
+      "alice:x:2001:100::/home/alice:/bin/bash",
+      "bob:x:2002:100::/home/bob:/bin/bash",
+      "erin:x:2005:100::/home/erin:/bin/bash",
+      "dave:x:2004:2004::/home/dave:/bin/bash",
+    );
+    groups("users:x:100:root,alice,carol,erin", "dave:x:2004:");
+    expect(await read("alice", 100)).toEqual({
+      name: "users",
+      others: ["bob", "carol", "erin"],
+    });
+  });
+
+  it("throws when the group or the user list cannot be read, or the group entry has another gid", async () => {
+    users("alice:x:2001:2001::/home/alice:/bin/bash");
+    groups("bob:x:2002:");
+    await expect(readPrimaryGroup("alice", 2001)).rejects.toThrow();
+    // A group named "2001" with another gid is not the user's group.
+    groups("2001:x:5000:");
+    await expect(readPrimaryGroup("alice", 2001)).rejects.toThrow();
+    groups("alice:x:2001:");
+    writeFileSync(join(dir, "fail-passwd"), "");
+    await expect(readPrimaryGroup("alice", 2001)).rejects.toThrow();
+    // The enabling condition: with both readable, it answers.
+    rmSync(join(dir, "fail-passwd"));
+    expect(await read("alice", 2001)).toEqual({ name: "alice", others: [] });
+  });
+});
+
 describe("memberTrustedChecks", () => {
   const OFFICE = 900;
   const MEMBER = { uid: 2001, gid: 2001, groups: [2001] };
@@ -1272,6 +1410,8 @@ describe("memberTrustedChecks", () => {
         officeUid: OFFICE,
         officeGroups: [OFFICE, 1500],
         member: MEMBER,
+        memberName: "isomux-alice",
+        primaryGroup: { name: "isomux-alice", others: [] },
         privilegedGroups: [27, 999],
         officeHome: "/home/office",
         stateRoot: "/home/office/.isomux",
@@ -1337,6 +1477,37 @@ describe("memberTrustedChecks", () => {
         "/home/office",
       ),
     ).toBe(true);
+  });
+
+  // Task 41ecf13c (G1): the share takes the member user's primary group,
+  // and the office writes uploads and shown files there 0640 with it.
+  it("refuses a primary group that is not the member user's own: another name, or other users in it, also for a root-capable user", () => {
+    const { input } = clean();
+    const refused = (over: Partial<MemberCheckInput>) =>
+      memberTrustedChecks({ ...input, ...over }).some(
+        (f) => f.check === "member-group-private",
+      );
+    // The enabling condition: the clean box passes this check.
+    expect(refused({})).toBe(false);
+    for (const primaryGroup of [
+      { name: "users", others: [] },
+      { name: "isomux-alice", others: ["bob"] },
+      { name: "users", others: ["bob", "carol"] },
+    ]) {
+      expect([primaryGroup, refused({ primaryGroup })]).toEqual([
+        primaryGroup,
+        true,
+      ]);
+      // Root reads anything, but the other users of the group are not root.
+      expect([
+        primaryGroup,
+        refused({
+          primaryGroup,
+          rootCapable: true,
+          member: { ...MEMBER, groups: [2001, 27] },
+        }),
+      ]).toEqual([primaryGroup, true]);
+    }
   });
 
   it("refuses search on the office home by other bits, by group and by a named ACL entry", () => {
@@ -1480,6 +1651,8 @@ describe("the code walk of the connect", () => {
       officeUid: UID,
       officeGroups: [],
       member: { uid: 2001, gid: 2001, groups: [2001] },
+      memberName: "isomux-alice",
+      primaryGroup: { name: "isomux-alice", others: [] },
       privilegedGroups: [],
       officeHome: dir,
       stateRoot: dir,
@@ -1509,6 +1682,8 @@ describe("the code walk of the connect", () => {
       officeUid: UID,
       officeGroups: [],
       member: { uid: 2001, gid: 2001, groups: [2001] },
+      memberName: "isomux-alice",
+      primaryGroup: { name: "isomux-alice", others: [] },
       privilegedGroups: [],
       officeHome: dir,
       stateRoot: dir,
