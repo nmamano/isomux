@@ -189,6 +189,9 @@ async function opencode(): Promise<string> {
     // The shape the transport adds at run time; `opencode run` reads it from
     // a config file.
     JSON.stringify({
+      // A model of our own: a pin bump can drop a model from OpenCode's
+      // bundled list (the models fetch is off).
+      provider: { anthropic: { models: { "isomux-live-stub": {} } } },
       mcp: {
         servers: Object.fromEntries(
           mcpServersForUserId(sources, MEMBER).map((server) => [
@@ -204,7 +207,7 @@ async function opencode(): Promise<string> {
       resolveOpenCodeBinary(),
       "run",
       "--model",
-      "anthropic/claude-sonnet-4-5",
+      "anthropic/isomux-live-stub",
       "hello",
     ],
     {

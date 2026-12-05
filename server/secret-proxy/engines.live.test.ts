@@ -390,10 +390,10 @@ describe.skipIf(!LIVE || !HAS_OPENSSL)(
         (s) =>
           s.sni === "api.anthropic.com" && s.target.startsWith("/v1/messages"),
       );
-      expect(call).toBeDefined();
+      expect(call, out).toBeDefined();
       expect(header(call!, "x-api-key")).toBe(FAKE_ANTHROPIC);
       const mcp = mcpRequest();
-      expect(mcp).toBeDefined();
+      expect(mcp, out).toBeDefined();
       expect(header(mcp!, "authorization")).toBe(`Bearer ${VALUE}`);
       expect(out).not.toContain(VALUE);
     }, 30000);
@@ -428,10 +428,10 @@ describe.skipIf(!LIVE || !HAS_OPENSSL)(
         (s) =>
           s.sni === "api.openai.com" && s.target.startsWith("/v1/responses"),
       );
-      expect(call).toBeDefined();
+      expect(call, out).toBeDefined();
       expect(header(call!, "authorization")).toBe(`Bearer ${FAKE_OPENAI}`);
       const mcp = mcpRequest();
-      expect(mcp).toBeDefined();
+      expect(mcp, out).toBeDefined();
       expect(header(mcp!, "authorization")).toBe(`Bearer ${VALUE}`);
       expect(out).not.toContain(VALUE);
     }, 30000);
@@ -445,7 +445,7 @@ describe.skipIf(!LIVE || !HAS_OPENSSL)(
           resolveOpenCodeBinary(),
           "run",
           "--model",
-          "anthropic/claude-sonnet-4-5",
+          "anthropic/isomux-live-stub",
           "hello",
         ],
         {
@@ -454,6 +454,9 @@ describe.skipIf(!LIVE || !HAS_OPENSSL)(
           OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
           OPENCODE_DISABLE_MODELS_FETCH: "1",
           OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            // A model of our own: a pin bump can drop a model from
+            // OpenCode's bundled list (the models fetch is off).
+            provider: { anthropic: { models: { "isomux-live-stub": {} } } },
             mcp: {
               docs: openCodeMcpServerConfig({
                 name: "docs",
@@ -469,10 +472,10 @@ describe.skipIf(!LIVE || !HAS_OPENSSL)(
         (s) =>
           s.sni === "api.anthropic.com" && s.target.startsWith("/v1/messages"),
       );
-      expect(call).toBeDefined();
+      expect(call, out).toBeDefined();
       expect(header(call!, "x-api-key")).toBe(FAKE_ANTHROPIC);
       const mcp = mcpRequest();
-      expect(mcp).toBeDefined();
+      expect(mcp, out).toBeDefined();
       expect(header(mcp!, "authorization")).toBe(`Bearer ${VALUE}`);
       expect(out).not.toContain(VALUE);
     }, 30000);
