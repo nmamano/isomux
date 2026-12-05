@@ -160,15 +160,8 @@ export function macIconCommand(app: string): {
   };
 }
 
-// Mac: true when the driver app already has a custom icon. An install keeps
-// the icon it has; a new driver version is a new bundle and gets the
-// current one.
-export function macDriverIconSet(app: string): boolean {
-  return existsSync(join(app, "Icon\r"));
-}
-
-// How long the icon command may run before it is killed: the driver start
-// waits for it.
+// How long the icon command may run before it is killed: the install waits
+// for it.
 export const ICON_TIMEOUT_MS = 10_000;
 
 // Runs a command with a time limit; rejects on a non-zero exit, or kills the
@@ -219,8 +212,7 @@ export function driverPath(dir: string, platform = process.platform): string {
 }
 
 // Returns the cua-driver executable path under dir, installing it first when
-// it is missing. On the Mac it also sets the Isomux icon on the driver app
-// when the app has none (best effort: a failure is logged).
+// it is missing.
 export async function ensureDriver(
   dir: string,
   options: EnsureDriverOptions = {},
@@ -230,26 +222,44 @@ export async function ensureDriver(
   if (!asset) throw new Error(`no Cua Driver build for ${platform}`);
   if (platform === "darwin") migrateMacDriverApp(dir);
   const exe = driverPath(dir, platform);
-  if (!existsSync(exe)) await installDriver(dir, platform, asset, exe);
-  if (platform === "darwin") {
-    const app = driverApp(dir);
-    if (!macDriverIconSet(app))
-      try {
-        await (options.runIcon ?? runIconCommand)(macIconCommand(app));
-      } catch (error) {
-        options.log?.(
-          `Could not set the Isomux icon on Cua Driver: ${(error as Error).message}`,
-        );
-      }
-  }
+  if (!existsSync(exe)) await installDriver(dir, platform, asset, options);
   return exe;
+}
+
+// Places an unpacked driver: on the Mac renames the asset's bundle to
+// MAC_APP, then moves staging into place and turns the driver's telemetry
+// off. On the Mac it sets the Isomux icon on the bundle once, here and
+// never at a later start: when macOS refuses (App Management), it shows a
+// notice at each try. It runs before anything in the bundle runs, which
+// may be before macOS guards the bundle (unchecked). Best effort: a failure
+// is logged.
+export async function finishInstall(
+  dir: string,
+  staging: string,
+  platform: NodeJS.Platform,
+  options: Pick<EnsureDriverOptions, "runIcon" | "log"> = {},
+): Promise<void> {
+  if (platform === "darwin")
+    renameSync(join(staging, ASSET_MAC_APP), join(staging, MAC_APP));
+  renameSync(staging, join(dir, `cua-driver-${CUA_DRIVER_VERSION}`));
+  if (platform === "darwin")
+    try {
+      await (options.runIcon ?? runIconCommand)(macIconCommand(driverApp(dir)));
+    } catch (error) {
+      options.log?.(
+        `Could not set the Isomux icon on Cua Driver: ${(error as Error).message}`,
+      );
+    }
+  // Before the first start of the driver: on the Mac the daemon starts
+  // through `open`, and its first start would report an install.
+  await run([driverPath(dir, platform), "telemetry", "disable"], DRIVER_ENV);
 }
 
 async function installDriver(
   dir: string,
   platform: NodeJS.Platform,
   asset: { file: string; sha256: string; strip?: number },
-  exe: string,
+  options: Pick<EnsureDriverOptions, "runIcon" | "log">,
 ): Promise<void> {
   const bytes = await download(RELEASE + asset.file);
   const sha = createHash("sha256").update(bytes).digest("hex");
@@ -284,14 +294,9 @@ async function installDriver(
         staging,
         ...(asset.strip ? [`--strip-components=${asset.strip}`] : []),
       ]);
-    if (platform === "darwin")
-      renameSync(join(staging, ASSET_MAC_APP), join(staging, MAC_APP));
-    renameSync(staging, join(dir, `cua-driver-${CUA_DRIVER_VERSION}`));
+    await finishInstall(dir, staging, platform, options);
   } finally {
     rmSync(archive, { force: true });
     rmSync(staging, { recursive: true, force: true });
   }
-  // Before the first start of the driver: on the Mac the daemon starts
-  // through `open`, and its first start would report an install.
-  await run([exe, "telemetry", "disable"], DRIVER_ENV);
 }

@@ -17,7 +17,7 @@ import {
   driverApp,
   driverPath,
   ensureDriver,
-  macDriverIconSet,
+  finishInstall,
   macIconCommand,
   migrateMacDriverApp,
   runIconCommand,
@@ -182,32 +182,22 @@ test("Mac: the icon command is a fixed JXA script; the app path and the PNG reac
   expect(macIconCommand("/elsewhere/Isomux.app").cmd).toEqual(cmd);
 });
 
-test("Mac: the driver app has an icon only when its Icon\\r file exists", () => {
-  const app = join(mkdtempSync(join(dir, "iconset-")), "Isomux.app");
-  mkdirSync(app, { recursive: true });
-  expect(macDriverIconSet(app)).toBe(false);
-  writeFileSync(join(app, "Icon\r"), "");
-  expect(macDriverIconSet(app)).toBe(true);
-});
-
-// A Mac install as ensureDriver finds it at a start: the executable exists,
-// so nothing is downloaded. fetch fails, so a wrong path cannot reach GitHub.
+// The icon runs at install only. A start that finds an install never runs
+// it: a write into a bundle macOS already guards shows the "prevented from
+// modifying apps" notice, and a retry at every start shows it every time.
 function iconRun(fail = false) {
   const runs: { cmd: string[]; env: Record<string, string> }[] = [];
   const logs: string[] = [];
   return {
     runs,
     logs,
-    options: {
-      platform: "darwin" as const,
-      runIcon: (command: { cmd: string[]; env: Record<string, string> }) => {
-        runs.push(command);
-        return fail
-          ? Promise.reject(new Error("osascript failed"))
-          : Promise.resolve();
-      },
-      log: (line: string) => void logs.push(line),
+    runIcon: (command: { cmd: string[]; env: Record<string, string> }) => {
+      runs.push(command);
+      return fail
+        ? Promise.reject(new Error("osascript failed"))
+        : Promise.resolve();
     },
+    log: (line: string) => void logs.push(line),
   };
 }
 
@@ -218,71 +208,118 @@ function noFetch() {
     )) as unknown as typeof fetch);
 }
 
-test("Mac: a start sets the Isomux icon on the companion's bundle, also right after the rename of an older install", async () => {
-  const spy = noFetch();
-  try {
-    const home = mkdtempSync(join(dir, "icon-old-"));
-    const old = oldMacInstall(home);
-    const r = iconRun();
-    expect(await ensureDriver(home, r.options)).toBe(
-      driverPath(home, "darwin"),
-    );
-    expect(existsSync(old.app)).toBe(false);
-    expect(r.runs).toEqual([macIconCommand(driverApp(home))]);
-    expect(r.logs).toHaveLength(0);
-  } finally {
-    spy.mockRestore();
-  }
+test.each([
+  ["the companion's bundle", "new"],
+  ["an older install's bundle, renamed at this start", "old"],
+])(
+  "Mac: a start that finds %s never runs the icon command, also when the bundle has no icon",
+  async (_name, layout) => {
+    const spy = noFetch();
+    try {
+      const home = mkdtempSync(join(dir, `start-${layout}-`));
+      const exe = driverPath(home, "darwin");
+      if (layout === "old") oldMacInstall(home);
+      else {
+        mkdirSync(dirname(exe), { recursive: true });
+        writeFileSync(exe, "driver");
+      }
+      expect(existsSync(join(driverApp(home), "Icon\r"))).toBe(false);
+      const r = iconRun();
+      expect(
+        await ensureDriver(home, {
+          platform: "darwin",
+          runIcon: r.runIcon,
+          log: r.log,
+        }),
+      ).toBe(exe);
+      expect(existsSync(exe)).toBe(true);
+      expect(r.runs).toHaveLength(0);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
+// An unpacked release as installDriver leaves it in staging. The driver is a
+// script that appends its arguments and DO_NOT_TRACK to a record, so a test
+// sees whether and when it ran.
+function stagedRelease(
+  home: string,
+  platform: NodeJS.Platform,
+): { staging: string; record: string } {
+  const staging = join(home, "staging");
+  const record = join(home, "driver-runs");
+  const rel =
+    platform === "darwin"
+      ? "CuaDriver.app/Contents/MacOS/cua-driver"
+      : platform === "win32"
+        ? "cua-driver.exe"
+        : "cua-driver";
+  const exe = join(staging, rel);
+  mkdirSync(dirname(exe), { recursive: true });
+  writeFileSync(exe, `#!/bin/sh\necho "$DO_NOT_TRACK $*" >> '${record}'\n`, {
+    mode: 0o755,
+  });
+  return { staging, record };
+}
+
+test("Mac install: the icon is set once on the bundle in place, before anything in it runs; then telemetry is turned off", async () => {
+  const home = mkdtempSync(join(dir, "install-mac-"));
+  const { staging, record } = stagedRelease(home, "darwin");
+  const exe = driverPath(home, "darwin");
+  const atIcon: { exeInPlace: boolean; driverRan: boolean }[] = [];
+  const r = iconRun();
+  await finishInstall(home, staging, "darwin", {
+    runIcon: (command) => {
+      atIcon.push({
+        exeInPlace: existsSync(exe),
+        driverRan: existsSync(record),
+      });
+      return r.runIcon(command);
+    },
+    log: r.log,
+  });
+  expect(r.runs).toEqual([macIconCommand(driverApp(home))]);
+  expect(atIcon).toEqual([{ exeInPlace: true, driverRan: false }]);
+  expect(readFileSync(record, "utf8")).toBe("1 telemetry disable\n");
+  expect(existsSync(staging)).toBe(false);
+  expect(
+    existsSync(join(home, `cua-driver-${CUA_DRIVER_VERSION}`, "CuaDriver.app")),
+  ).toBe(false);
+  expect(r.logs).toHaveLength(0);
 });
 
-test("Mac: a start does not set the icon again when the bundle has one", async () => {
-  const spy = noFetch();
-  try {
-    const home = mkdtempSync(join(dir, "icon-set-"));
-    const exe = driverPath(home, "darwin");
-    mkdirSync(dirname(exe), { recursive: true });
-    writeFileSync(exe, "driver");
-    writeFileSync(join(driverApp(home), "Icon\r"), "");
+test("Mac install: a refused icon is logged once with its cause, and the install goes on", async () => {
+  const home = mkdtempSync(join(dir, "install-mac-fail-"));
+  const { staging, record } = stagedRelease(home, "darwin");
+  const r = iconRun(true);
+  await finishInstall(home, staging, "darwin", {
+    runIcon: r.runIcon,
+    log: r.log,
+  });
+  expect(r.runs).toHaveLength(1);
+  expect(r.logs).toHaveLength(1);
+  expect(r.logs[0]).toContain("osascript failed");
+  expect(readFileSync(record, "utf8")).toBe("1 telemetry disable\n");
+  expect(existsSync(driverPath(home, "darwin"))).toBe(true);
+});
+
+test.each(["linux", "win32"] as const)(
+  "%s install: no icon command; the driver is placed and telemetry is turned off",
+  async (platform) => {
+    const home = mkdtempSync(join(dir, `install-${platform}-`));
+    const { staging, record } = stagedRelease(home, platform);
     const r = iconRun();
-    expect(await ensureDriver(home, r.options)).toBe(exe);
+    await finishInstall(home, staging, platform, {
+      runIcon: r.runIcon,
+      log: r.log,
+    });
     expect(r.runs).toHaveLength(0);
-  } finally {
-    spy.mockRestore();
-  }
-});
-
-test("Mac: a failed icon command is logged and the driver still starts", async () => {
-  const spy = noFetch();
-  try {
-    const home = mkdtempSync(join(dir, "icon-fail-"));
-    const exe = driverPath(home, "darwin");
-    mkdirSync(dirname(exe), { recursive: true });
-    writeFileSync(exe, "driver");
-    const r = iconRun(true);
-    expect(await ensureDriver(home, r.options)).toBe(exe);
-    expect(r.runs).toHaveLength(1);
-    expect(r.logs).toHaveLength(1);
-  } finally {
-    spy.mockRestore();
-  }
-});
-
-test("other platforms never run the icon command", async () => {
-  const spy = noFetch();
-  try {
-    const home = mkdtempSync(join(dir, "icon-linux-"));
-    const exe = driverPath(home, "linux");
-    mkdirSync(dirname(exe), { recursive: true });
-    writeFileSync(exe, "driver");
-    const r = iconRun();
-    expect(await ensureDriver(home, { ...r.options, platform: "linux" })).toBe(
-      exe,
-    );
-    expect(r.runs).toHaveLength(0);
-  } finally {
-    spy.mockRestore();
-  }
-});
+    expect(existsSync(driverPath(home, platform))).toBe(true);
+    expect(readFileSync(record, "utf8")).toBe("1 telemetry disable\n");
+  },
+);
 
 test("the icon runner gives the command its environment and rejects a non-zero exit", async () => {
   await runIconCommand({
