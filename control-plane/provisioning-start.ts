@@ -11,6 +11,9 @@ import type { SubscriptionRow } from "./stripe/billing-store.ts";
 
 export const PROVISIONING_START_ACTOR = "provisioning-start";
 
+/** The subscription statuses that may open an office's one create. */
+export const PROVISIONING_STATUSES: readonly string[] = ["active", "trialing"];
+
 export function runIdForSignup(instanceId: string): string {
   // Keep operator run ids distinct so ensureInstance cannot mutate a customer row.
   return `run-${instanceId.replace(/^inst-/, "")}`;
@@ -30,7 +33,7 @@ export async function startProvisioningIn(
   }
   if (
     !subscription.instance_id ||
-    !["active", "trialing"].includes(subscription.status)
+    !PROVISIONING_STATUSES.includes(subscription.status)
   ) {
     return null;
   }
@@ -132,7 +135,8 @@ export async function sweepProvisioningStarts(
   if (!handles("create_instance") || !handles("wait_for_address")) return 0;
   const candidates = await store.sqlAll<{ id: string }>(
     "select id from subscriptions where instance_id is not null " +
-      "and status in ('active', 'trialing') order by created_at",
+      `and status in (${PROVISIONING_STATUSES.map((s) => `'${s}'`).join(", ")}) ` +
+      "order by created_at",
   );
   let opened = 0;
   for (const candidate of candidates) {

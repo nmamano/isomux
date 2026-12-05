@@ -194,7 +194,8 @@ eventually consistent, paginated, and not guaranteed to expose our tag. So:
    in `provisioning`.
 
 A paid duplicate is worse than a stalled signup, so the machine fails toward a
-human. The adapter must document its `find` semantics as part of the interface
+human. The TLA+ model in `formal/provisioning/` checks this path, with
+crashes, lost leases and duplicate or lost webhooks, and lists the gaps it finds. The adapter must document its `find` semantics as part of the interface
 contract, and that documentation is what slice 1 verifies.
 
 ## Zero standing access

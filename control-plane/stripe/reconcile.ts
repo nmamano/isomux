@@ -562,7 +562,10 @@ async function policyForFirstRow(
 }
 
 /** Stripe statuses of a subscription whose first invoice was never paid. */
-const NEVER_PAID = new Set(["incomplete", "incomplete_expired"]);
+export const NEVER_PAID: ReadonlySet<string> = new Set([
+  "incomplete",
+  "incomplete_expired",
+]);
 
 async function linkageFrom(
   store: Store,
