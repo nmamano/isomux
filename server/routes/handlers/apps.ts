@@ -46,6 +46,7 @@ import {
   decisionRefusal,
   fail,
   type HandlerErrorStatus,
+  type HandlerResult,
   noContent,
   ok,
   type RouteHandler,
@@ -840,12 +841,17 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         // around it: an agent caller that is not privileged (an app counts as
         // its owner agent) may not point an app at a privileged agent, nor
         // change the owner, command or cwd of an app whose owner is privileged.
-        // The app would run that caller's choice with privileged reach.
-        const callerAgent = reachAgentId(ctx.identity);
-        if (callerAgent !== null && !deps.isPrivilegedAgent(callerAgent)) {
+        // The app would run that caller's choice with privileged reach. It
+        // runs again on the record read after the awaits below, with the
+        // flags read again: a human may change either in the gap.
+        const privilegedRefusal = (record: AppRecord): HandlerResult | null => {
+          const callerAgent = reachAgentId(ctx.identity);
+          if (callerAgent === null || deps.isPrivilegedAgent(callerAgent)) {
+            return null;
+          }
           const ownerPrivileged =
-            !!before.createdByAgentId &&
-            deps.isPrivilegedAgent(before.createdByAgentId);
+            !!record.createdByAgentId &&
+            deps.isPrivilegedAgent(record.createdByAgentId);
           if (
             (creator && deps.isPrivilegedAgent(creator.id)) ||
             (ownerPrivileged &&
@@ -859,7 +865,10 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
               "only a human or a privileged agent can change the owner, command or cwd of a privileged agent's app",
             );
           }
-        }
+          return null;
+        };
+        const refusedBefore = privilegedRefusal(before);
+        if (refusedBefore) return refusedBefore;
         // An empty patch is a caller mistake, not a no-op: answering 200 to a
         // request that asked for nothing hides whatever built it.
         if (
@@ -890,10 +899,13 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
           cwd = resolved.resolved;
         }
         // The checks above await: a write in the gap is what this update
-        // changes, so the compare below reads the record again. An owner
-        // never moves to another host (3d), so the folder check holds.
+        // changes, so the compare below reads the record again, and the
+        // privileged guard runs again on it. An owner never moves to another
+        // host (3d), so the folder check holds.
         const prior = cwd !== undefined ? deps.get(before.name) : before;
         if (!prior) return fail(404, "not_found");
+        const refusedPrior = privilegedRefusal(prior);
+        if (refusedPrior) return refusedPrior;
 
         const after = deps.update(before.name, {
           ...(creator ? { creator } : {}),

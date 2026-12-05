@@ -2188,6 +2188,148 @@ describe("routes/apps: a failed announcement never rewrites a committed answer",
   });
 });
 
+// --- PATCH cwd: the privileged guard holds across the folder checks --------
+// A PATCH with a cwd awaits validateCwd (and folderRefusal) after the
+// privileged guard. A human can promote an agent, or point the app at a
+// privileged agent, inside that await; the write must answer to what is
+// true at the write (task 72a1524f; formal/apps mutant noCwdRecheck). Driven
+// through appsHandlers because only an injected validateCwd can hold the
+// await open while the test acts.
+describe("routes/apps: PATCH cwd checks privilege again after its await", () => {
+  const ownerAgent = "agent-owner";
+  const privAgent = "agent-priv";
+  const agentCtx = (agentId: string, body: unknown) => ({
+    ...unitCtx(body),
+    identity: {
+      scope: "agent",
+      agentId,
+      userId: "u-alice",
+    } as unknown as RouteHandlerContext["identity"],
+  });
+
+  type Flip = (s: {
+    privileged: Set<string>;
+    setReread: (r: AppRecord) => void;
+  }) => void;
+
+  // One PATCH {cwd}. `flip` runs while validateCwd is pending.
+  async function patchCwdWith(opts: {
+    ctx: RouteHandlerContext;
+    privileged: string[];
+    flip: Flip;
+  }) {
+    const base = throwingDeps().get("hello")!;
+    const record: AppRecord = { ...base, createdByAgentId: ownerAgent };
+    let reread: AppRecord = record;
+    let getCalls = 0;
+    const privileged = new Set(opts.privileged);
+    const calls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const handlers = appsHandlers(
+      throwingDeps({
+        get: () => (getCalls++ === 0 ? record : reread),
+        isPrivilegedAgent: (id) => privileged.has(id),
+        validateCwd: async (cwd) => {
+          calls.push("validateCwd");
+          await gate;
+          return { ok: true, resolved: cwd };
+        },
+        update: (_name, patch) => {
+          calls.push("update");
+          return { ...reread, ...patch } as AppRecord;
+        },
+        reinstall: () => calls.push("reinstall"),
+        announce: () => calls.push("announce"),
+      }),
+    );
+    const pending = handlers["apps.update"]({
+      ...opts.ctx,
+      body: { cwd: "/srv/chosen" },
+      rawBody: JSON.stringify({ cwd: "/srv/chosen" }),
+    });
+    // Let the handler reach the await, then change the world inside it.
+    for (let i = 0; i < 5 && !calls.includes("validateCwd"); i++) {
+      await Promise.resolve();
+    }
+    // The enabling condition: the first guard passed and the await is open.
+    expect(calls).toEqual(["validateCwd"]);
+    opts.flip({ privileged, setReread: (r) => (reread = r) });
+    release();
+    const result = await pending;
+    return { result, calls };
+  }
+
+  const refused = (result: unknown) => {
+    const r = result as { kind: string; status?: number; code?: string };
+    return { kind: r.kind, status: r.status, code: r.code };
+  };
+  const FORBIDDEN = { kind: "error", status: 403, code: "forbidden" };
+
+  it("refuses a Standard agent when the owner agent is made Privileged in the await", async () => {
+    const { result, calls } = await patchCwdWith({
+      ctx: agentCtx("agent-std", {}),
+      privileged: [],
+      flip: ({ privileged }) => privileged.add(ownerAgent),
+    });
+    expect(refused(result)).toEqual(FORBIDDEN);
+    expect(calls).toEqual(["validateCwd"]);
+  });
+
+  it("refuses a Standard agent when the app is pointed at a Privileged agent in the await", async () => {
+    const { result, calls } = await patchCwdWith({
+      ctx: agentCtx("agent-std", {}),
+      privileged: [privAgent],
+      flip: ({ setReread }) =>
+        setReread({
+          ...throwingDeps().get("hello")!,
+          createdByAgentId: privAgent,
+        }),
+    });
+    expect(refused(result)).toEqual(FORBIDDEN);
+    expect(calls).toEqual(["validateCwd"]);
+  });
+
+  it("refuses a Privileged agent that is made Standard in the await", async () => {
+    const { result, calls } = await patchCwdWith({
+      ctx: agentCtx(privAgent, {}),
+      privileged: [privAgent, ownerAgent],
+      flip: ({ privileged }) => privileged.delete(privAgent),
+    });
+    expect(refused(result)).toEqual(FORBIDDEN);
+    expect(calls).toEqual(["validateCwd"]);
+  });
+
+  // Controls: the same window writes when nothing makes the caller unfit.
+  it("writes for a human caller and for a Standard agent when nothing changes", async () => {
+    const human = await patchCwdWith({
+      ctx: unitCtx({}),
+      privileged: [],
+      flip: ({ privileged }) => privileged.add(ownerAgent),
+    });
+    expect(human.result.kind).toBe("json");
+    expect(human.calls).toEqual([
+      "validateCwd",
+      "update",
+      "reinstall",
+      "announce",
+    ]);
+
+    const quiet = await patchCwdWith({
+      ctx: agentCtx("agent-std", {}),
+      privileged: [],
+      flip: () => {},
+    });
+    expect(quiet.result.kind).toBe("json");
+    expect(quiet.calls).toEqual([
+      "validateCwd",
+      "update",
+      "reinstall",
+      "announce",
+    ]);
+  });
+});
+
 describe("routes/apps REST: move to another creator", () => {
   it("persists the new creator and matching message target without changing app identity or runtime", async () => {
     const srv = await startTestServer();

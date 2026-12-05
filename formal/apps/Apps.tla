@@ -787,7 +787,7 @@ PatchCommand(by) ==
                    restarts, rollbacks>>
 
 \* PATCH cwd: the guard, then validateCwd and folderRefusal await, then the
-\* write (the record is read again; the guard is not run again).
+\* record is read again and the guard runs again before the write.
 PatchCwdGuard(by) ==
     /\ Step /\ ex /\ patch = NoPatch /\ MayManage(by)
     /\ PrivGuardOk(CallerAgent(by), "cwd", None)
@@ -800,13 +800,23 @@ PatchCwdGuard(by) ==
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, codes, socks, recheck,
                    restarts, rollbacks>>
+\* The second guard reads the flags live. A refusal (403) writes nothing.
+\* noCwdRecheck: the write skips the second guard.
 PatchCwdWrite ==
     /\ Step /\ patch # NoPatch /\ ex
-    /\ cmdBy' = [who |-> patch.who, priv |-> patch.priv,
-                 race |-> ~PrivGuardOk(patch.agent, "cwd", None),
-                 ownerAtSet |-> patch.ownerAtSet,
-                 ownerPrivAtSet |-> patch.ownerPrivAtSet]
-    /\ patch' = NoPatch /\ last' = NoEvent /\ Bump
+    /\ LET guardOk == PrivGuardOk(patch.agent, "cwd", None)
+       IN IF guardOk \/ Bug("noCwdRecheck")
+          THEN /\ cmdBy' = [who |-> patch.who,
+                            priv |-> IF Bug("noCwdRecheck") THEN patch.priv
+                                     ELSE patch.who = "human"
+                                          \/ (patch.agent # None /\ Priv(patch.agent)),
+                            race |-> ~guardOk,
+                            ownerAtSet |-> patch.ownerAtSet,
+                            ownerPrivAtSet |-> patch.ownerPrivAtSet]
+               /\ last' = NoEvent
+          ELSE /\ cmdBy' = cmdBy
+               /\ last' = [kind |-> "cwdRefused"]
+    /\ patch' = NoPatch /\ Bump
     /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cache, rows, olive, osid,
                    booted, old, downPending, codes, socks, recheck, restarts,
@@ -1150,7 +1160,6 @@ PrivReachHumanCode ==
     last.kind = "call" /\ last.ok /\ last.privReach =>
         \/ last.codeOk
         \/ Gap("laterPromotion") /\ ~last.race /\ last.promoted
-        \/ Gap("patchCwdRace") /\ last.race
 
 \* A relayed request or frame carries an app session, and a code, minted for
 \* this registration.
@@ -1211,6 +1220,6 @@ W_OrphanCallExcused == ~(last.kind = "call" /\ last.ok /\ ~last.within
 W_OrphanApp == ~(ex /\ running /\ ~memLive[owner] /\ orphaned)
 W_LaterPromotion == ~(last.kind = "call" /\ last.ok /\ last.privReach
                       /\ ~last.codeOk /\ ~last.race /\ last.promoted)
-W_RaceCall == ~(last.kind = "call" /\ last.ok /\ last.privReach
-                /\ ~last.codeOk /\ last.race)
+\* The second guard of a PATCH cwd refuses.
+W_CwdRefused == ~(last.kind = "cwdRefused")
 =============================================================================

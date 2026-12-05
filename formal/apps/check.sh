@@ -129,7 +129,7 @@ witnesses=(
   AppsBase:W_RecheckCloses AppsBase:W_RolledBack AppsBase:W_HeirApp
   AppsBase:W_PreBootCall AppsBase:W_MovedDown AppsBase:W_SliderExcused
   AppsBase:W_OrphanCallExcused AppsBase:W_OrphanApp AppsBase:W_LaterPromotion
-  AppsBase:W_RaceCall
+  AppsBase:W_CwdRefused
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -147,6 +147,7 @@ mutants=(
   'noLiveCheck:"noLiveCheck":AppsBase:SessionRowsLive'
   'noMoveApps:"noMoveApps":AppsBase:KilledOrRemovedEnds'
   'noPackBelow:"noPackBelow":AppsBase:AppWithinOwner'
+  'noCwdRecheck:"noCwdRecheck":AppsBase:PrivReachHumanCode'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
@@ -155,7 +156,6 @@ gaps=(
   orphanApps:AppsBase:AppWithinOwner
   orphanApps:AppsBase:KilledOrRemovedEnds
   laterPromotion:AppsBase:PrivReachHumanCode
-  patchCwdRace:AppsBase:PrivReachHumanCode
 )
 
 # <cfg>:<property>: a config that leaves out an excuse the code relies on;
