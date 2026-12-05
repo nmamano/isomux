@@ -141,3 +141,28 @@ action "route.guard" appliesTo {
     cronRunVisible: Bool,
   },
 };
+
+// reach.call and prompt.answer: member reach (row 6,
+// server/identity/member-reach.ts; facts in server/policy/reach.ts). rule:
+// the REACH_TABLE row kind, "none" for a route with no row.
+entity ReachActor = {
+  isolated: Bool,
+  unresolved: Bool,
+  member: String,
+  userId: String,
+};
+entity ReachRoute = { rule: String, open: Set<String>, revive: Bool };
+// context: server/policy/core.ts ReachContextFacts.
+action "reach.call", "prompt.answer" appliesTo {
+  principal: ReachActor,
+  resource: ReachRoute,
+  context: {
+    agentLive: Bool,
+    agentManager: String,
+    agentSameOsUser: Bool,
+    bodyKeys: Set<String>,
+    killedManager: String,
+    viaMcp: Bool,
+    textIsData: Bool,
+  },
+};

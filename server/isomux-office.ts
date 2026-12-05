@@ -194,7 +194,7 @@ import {
 } from "./identity/agent-fit.ts";
 import {
   agentReachRefusal,
-  promptAnswerRefused,
+  promptAnswerRefusal,
 } from "./identity/member-reach.ts";
 import {
   memberPackLimits,
@@ -6162,8 +6162,8 @@ function buildExecutorDeps(
           limits,
           refusePromptAnswer,
         }),
-      promptAnswerRefused: (identity, agentId) =>
-        promptAnswerRefused(identity, agentId, buildLiveGuardDeps()),
+      promptAnswerRefusal: (identity, agentId, how) =>
+        promptAnswerRefusal(identity, agentId, how, buildLiveGuardDeps()),
       textIsPlain: (identity, agentId) =>
         textIsPlain(identity, agentId, buildLiveGuardDeps()),
       noteRecentAgent,

@@ -206,6 +206,49 @@ export interface GuardContextFacts {
   cronRunVisible: boolean;
 }
 
+// reach.call and prompt.answer (row 6, server/policy/reach.ts): the member
+// whose OS user a request acts for (identity/member-reach.ts reachActor).
+export interface ReachActorFacts {
+  // memberIsolated of the actor's member; for an unresolved actor, of the
+  // identity's userId.
+  isolated: boolean;
+  // The identity names an agent that is gone (or in no live room).
+  unresolved: boolean;
+  // The actor's member, "" when unresolved or none.
+  member: string;
+  // identity.userId, "" for none.
+  userId: string;
+}
+
+// The route's row of REACH_TABLE: its kind ("none" for a route with no
+// row), the open body keys of an agentFields row, and whether the route is
+// agents.revive.
+export interface ReachRouteFacts {
+  rule: string;
+  open: string[];
+  revive: boolean;
+}
+
+// Raw lookups for an isolated, resolved actor on a row that reads them;
+// "", false or [] otherwise.
+export interface ReachContextFacts {
+  // roomIdForAgent(the row's agent param) is not null.
+  agentLive: boolean;
+  // agentManagerUserId of that agent (read only when live).
+  agentManager: string;
+  // sameMemberOsUser(agentManager, member) (read only when the manager is
+  // set and is not the member).
+  agentSameOsUser: boolean;
+  // The keys of an object body, sorted (agentFields and roomCwd rows).
+  bodyKeys: string[];
+  // killedAgentManagerUserId(params.id) (agents.revive only).
+  killedManager: string;
+  // prompt.answer only: the text comes through MCP, or is marked as data
+  // (label.text.plain denied: a replies-only token, a pack misfit).
+  viaMcp: boolean;
+  textIsData: boolean;
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -251,6 +294,12 @@ export type PolicyRequest =
       context: GuardContextFacts;
     }
   | {
+      action: "reach.call" | "prompt.answer";
+      principal: ReachActorFacts;
+      resource: ReachRouteFacts;
+      context: ReachContextFacts;
+    }
+  | {
       action: "label.shared.plain" | "label.run.plain";
       principal: WriterFacts;
       resource: Record<string, never>;
@@ -270,6 +319,8 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "label.shared.plain",
   "label.run.plain",
   "route.guard",
+  "reach.call",
+  "prompt.answer",
 ];
 
 // The principal and resource entity types of each action in
@@ -292,6 +343,8 @@ export const ACTION_TYPES: Readonly<
   "label.shared.plain": { principal: "Writer", resource: "Surface" },
   "label.run.plain": { principal: "Writer", resource: "Surface" },
   "route.guard": { principal: "GuardCaller", resource: "GuardRoute" },
+  "reach.call": { principal: "ReachActor", resource: "ReachRoute" },
+  "prompt.answer": { principal: "ReachActor", resource: "ReachRoute" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -327,6 +380,7 @@ export const POLICY_IDS = {
   writerFactsInvalid: "writer-facts-invalid",
   guardStage1: "guard-stage-1",
   guardFactsInvalid: "guard-facts-invalid",
+  reachFactsInvalid: "reach-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -336,6 +390,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.labelFactsInvalid,
   POLICY_IDS.writerFactsInvalid,
   POLICY_IDS.guardFactsInvalid,
+  POLICY_IDS.reachFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules
@@ -459,6 +514,41 @@ function cedarDecision(req: PolicyRequest): Decision {
   return cedar.allow
     ? { allow: true, rules: reasons }
     : { allow: false, code: "forbidden", rule: reasons[0] ?? null };
+}
+
+// A family in shadow (row 6 in slice 7): the Cedar answer differs from the
+// TS rule's. Recorded each time (the test preload fails the test), logged
+// once per key.
+export function shadowMismatch(
+  req: PolicyRequest,
+  tsAllow: boolean,
+  cedar: Decision,
+  key: string,
+): void {
+  const answer = cedar.allow
+    ? `allow ${cedar.rules.join(",")}`
+    : `deny ${cedar.rule ?? "(no permit)"}`;
+  const detail = describe(req, answer);
+  recordPolicyEvent({ kind: "mismatch", action: req.action, detail });
+  logOnce(
+    `mismatch ${req.action} ${key} ${tsAllow} ${answer}`,
+    `[policy] shadow mismatch: TS ${tsAllow ? "allows" : "denies"}, ${detail}`,
+  );
+}
+
+// A family in shadow: the fact loader threw (a lookup failed) before Cedar
+// ran. Recorded each time, logged once per action and key.
+export function shadowLoadError(
+  action: PolicyAction,
+  key: string,
+  error: unknown,
+): void {
+  const detail = `${action}: the facts of ${key} did not load: ${String(error)}`;
+  recordPolicyEvent({ kind: "engine-error", action, detail });
+  logOnce(
+    `load ${action} ${key}`,
+    `[policy] ${POLICY_ENGINE_ERROR}: ${detail}`,
+  );
 }
 
 // The label an agent's message to another agent carries: the most trusted of

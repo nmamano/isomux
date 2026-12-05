@@ -18,6 +18,8 @@ import type { ClientCommand } from "../../shared/types.ts";
 import type { Identity } from "./index.ts";
 import type { GuardDeps } from "./guards.ts";
 import type { AgentWriteRefusal } from "./agent-fit.ts";
+import { decide, shadowLoadError, shadowMismatch } from "../policy/core.ts";
+import { loadPromptAnswerFacts, loadReachFacts } from "../policy/reach.ts";
 
 export const MEMBER_REACH = "member_reach";
 
@@ -628,8 +630,31 @@ function ownsAgent(member: string, agentId: string, deps: GuardDeps): boolean {
   );
 }
 
-// The refusal of one rule for this identity, else null.
+// The refusal of one rule for this identity, else null. The TS rule
+// decides; Cedar (reach.call, rules/reach.cedar) runs beside it in shadow
+// (task 00d83732 slice 7), and a different answer is a mismatch event.
 export function reachRuleRefusal(
+  rule: ReachRule | undefined,
+  identity: Identity,
+  params: Readonly<Record<string, string | undefined>>,
+  body: unknown,
+  deps: GuardDeps,
+  opId?: string,
+): AgentWriteRefusal | null {
+  const ts = tsReachRuleRefusal(rule, identity, params, body, deps, opId);
+  const key = `${rule?.kind ?? "none"} ${opId ?? ""}`;
+  try {
+    const req = loadReachFacts(identity, rule, params, body, deps, opId);
+    const cedar = decide(req);
+    if (cedar.allow !== (ts === null))
+      shadowMismatch(req, ts === null, cedar, key);
+  } catch (error) {
+    shadowLoadError("reach.call", key, error);
+  }
+  return ts;
+}
+
+function tsReachRuleRefusal(
   rule: ReachRule | undefined,
   identity: Identity,
   params: Readonly<Record<string, string | undefined>>,
@@ -720,4 +745,30 @@ export function promptAnswerRefused(
   deps: GuardDeps,
 ): boolean {
   return agentReachRefusal(identity, agentId, deps) !== null;
+}
+
+// Whether a message must not answer the agent's pending prompt
+// (conversation.ts): it came through MCP, its text is marked as data
+// (label.text.plain denied), or promptAnswerRefused. The member pack reply
+// and the constant refusals of the admin socket and the browser share stay
+// with their callers.
+export function promptAnswerRefusal(
+  identity: Identity,
+  agentId: string,
+  how: { viaMcp: boolean; textIsData: boolean },
+  deps: GuardDeps,
+): boolean {
+  const ts =
+    how.viaMcp ||
+    how.textIsData ||
+    promptAnswerRefused(identity, agentId, deps);
+  // Cedar (prompt.answer) in shadow, as in reachRuleRefusal.
+  try {
+    const req = loadPromptAnswerFacts(identity, agentId, how, deps);
+    const cedar = decide(req);
+    if (cedar.allow !== !ts) shadowMismatch(req, !ts, cedar, "prompt");
+  } catch (error) {
+    shadowLoadError("prompt.answer", "prompt", error);
+  }
+  return ts;
 }

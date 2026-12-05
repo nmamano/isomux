@@ -164,4 +164,43 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property,
     expect: "holds",
   })),
+  // Member reach (row 6, slice 7). That an actor without its own OS user
+  // passes every row is a lower bound: the reach grid checks it
+  // (reach.test.ts), not a property.
+  ...(
+    [
+      [
+        "reach-own-agent.cedar",
+        "an isolated actor passes an agent row only on its own or a same-OS-user agent",
+      ],
+      [
+        "reach-owners.cedar",
+        "an isolated actor passes no owners, refuse or none row",
+      ],
+      [
+        "reach-unresolved.cedar",
+        "an isolated actor whose agent is gone passes only open rows",
+      ],
+      [
+        "reach-fields.cedar",
+        "agents.update on another's agent passes only the open keys",
+      ],
+      [
+        "reach-result.cedar",
+        "an isolated actor spawns or revives only an agent it manages",
+      ],
+      ["reach-room-cwd.cedar", "an isolated actor sets no room folder"],
+    ] as const
+  ).map(([property, what]): PropertyCheck => ({
+    name: `reach.call: ${what}`,
+    action: "reach.call",
+    property,
+    expect: "holds",
+  })),
+  {
+    name: "prompt.answer: never through MCP or for text marked as data; an isolated actor only on its own or a same-OS-user agent",
+    action: "prompt.answer",
+    property: "prompt-answer.cedar",
+    expect: "holds",
+  },
 ];
