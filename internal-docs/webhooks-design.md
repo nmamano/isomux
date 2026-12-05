@@ -228,6 +228,8 @@ The target is checked at create and update time, and again at each dispatch. The
 
 A failed check at dispatch time gives `target_unavailable`. The log row says why, for example "schedule deleted". Log rows follow the hook's visibility (section 7).
 
+**Model.** `formal/webhooks` model-checks these checks, the delivery stages, the dedup window and who holds a hook's secret in TLA+; its README has what it proves and its findings.
+
 ## 5. Dedup
 
 Goal: within the dedup window, each distinct signed body has at most one row and at most one dispatch (except after a crash, below), and a replay adds no row. A failed dispatch can still be retried. Outside the window, a body counts as new.
