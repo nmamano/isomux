@@ -20,7 +20,13 @@
 //
 // The ask store pushes each change, so these handlers never emit directly.
 
-import { ok, created, fail, type RouteHandler } from "../executor.ts";
+import {
+  agentIdOf,
+  created,
+  fail,
+  ok,
+  type RouteHandler,
+} from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
 import {
   PAGER_RESOLVED_SLICE,
@@ -224,10 +230,7 @@ export function pagerHandlers(deps: PagerDeps): Record<string, RouteHandler> {
 
   const handlers: Record<string, RouteHandler> = {
     "pager.raise": (ctx) => {
-      const agentId = ctx.identity.agentId;
-      if (ctx.identity.scope !== "agent" || !agentId) {
-        return fail(403, "forbidden", "only an agent can raise a page");
-      }
+      const agentId = agentIdOf(ctx);
       const parsed = parseRaiseFields(ctx.body);
       if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
       const agent = deps.agentSource(agentId);

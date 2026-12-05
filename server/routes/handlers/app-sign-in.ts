@@ -4,7 +4,7 @@
 // cookie user only: an agent token has no office session for a code to be
 // bound to.
 
-import { fail, type RouteHandler } from "../executor.ts";
+import { fail, type RouteHandler, memberIdOf } from "../executor.ts";
 
 export interface AppSignInDeps {
   // handleAppMintRequest with the office's app-host domain and access rule.
@@ -19,15 +19,15 @@ export function appSignInHandlers(
   deps: AppSignInDeps,
 ): Record<string, RouteHandler> {
   return {
-    "apps.mintSignIn": ({ identity, req, callerSessionIdHash }) => {
+    "apps.mintSignIn": (ctx) => {
+      const { req, callerSessionIdHash } = ctx;
+      const userId = memberIdOf(ctx);
       // The code binds to the caller's own office session.
-      if (!identity.userId || !callerSessionIdHash) {
-        return fail(403, "forbidden");
-      }
+      if (!callerSessionIdHash) return fail(403, "forbidden");
       return {
         kind: "response",
         response: deps.mint(req, new URL(req.url), {
-          userId: identity.userId,
+          userId,
           sessionIdHash: callerSessionIdHash,
         }),
       };

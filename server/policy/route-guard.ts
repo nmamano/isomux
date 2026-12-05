@@ -147,6 +147,13 @@ export const MEMBER_GUARDS = [
   "officeEnvOwner",
 ] as const satisfies readonly GuardId[];
 
+// The guards whose every permit admits only an agent identity with an
+// agent id (properties/guard-agent.cedar). A route with `agent: true`
+// (routes/table.ts) names one of them.
+export const AGENT_GUARDS = [
+  "agentTokenSender",
+] as const satisfies readonly GuardId[];
+
 // The facts of GUARD_FACTS[guard] for this request; the others keep the
 // defaults ("" and false). Each is one lookup, or the room answer
 // (hasRoomAccess) on the room the TS resolves (resolveRoomId). A blank param

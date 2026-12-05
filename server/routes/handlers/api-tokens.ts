@@ -1,6 +1,7 @@
 import {
   created,
   fail,
+  memberIdOf,
   noContent,
   ok,
   type RouteHandler,
@@ -140,13 +141,11 @@ export function apiTokenHandlers(
 ): Record<string, RouteHandler> {
   return {
     "apiTokens.list": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(401, "not_a_user");
+      const userId = memberIdOf(ctx);
       return ok({ apiTokens: deps.list(userId) } satisfies ApiTokenListRes);
     },
     "apiTokens.mint": async (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(401, "not_a_user");
+      const userId = memberIdOf(ctx);
       const parsed = parseApiTokenCreate(ctx.body, () =>
         deps.limitableRoomIds(userId),
       );
@@ -154,8 +153,7 @@ export function apiTokenHandlers(
       return created(await deps.mint({ userId, ...parsed.req }));
     },
     "apiTokens.revoke": async (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(401, "not_a_user");
+      const userId = memberIdOf(ctx);
       if (!(await deps.revoke(userId, ctx.params.id))) {
         return fail(404, "api_token_not_found", "API token not found");
       }

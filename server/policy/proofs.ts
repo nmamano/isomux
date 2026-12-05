@@ -134,6 +134,12 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     expect: "holds",
   },
   {
+    name: "route.guard: an agent guard admits only an agent with an agent id",
+    action: "route.guard",
+    property: "guard-agent.cedar",
+    expect: "holds",
+  },
+  {
     name: "route.guard: officeOwner only for an owner's session",
     action: "route.guard",
     property: "guard-office-owner.cedar",

@@ -176,6 +176,9 @@ export interface RouteHandlerContext {
   // The caller's member, on a route with `member: true` (RouteAuth): the
   // executor sets it after authorization. Read it with memberIdOf.
   memberId?: string;
+  // The calling agent itself, on a route with `agent: true` (RouteAuth): the
+  // executor sets it after authorization. Read it with agentIdOf.
+  agentId?: string;
 }
 
 // The member a `member: true` route acts for. Its guard admits only an
@@ -185,6 +188,16 @@ export function memberIdOf(ctx: RouteHandlerContext): string {
   if (ctx.memberId === undefined)
     throw new Error("memberIdOf on a route without member: true");
   return ctx.memberId;
+}
+
+// The agent an `agent: true` route acts for: the caller itself. Its guard
+// admits only an agent identity with an id, so a missing one is a bug: the
+// throw is a 500 internal, as is a call on a route that did not declare
+// `agent`.
+export function agentIdOf(ctx: RouteHandlerContext): string {
+  if (ctx.agentId === undefined)
+    throw new Error("agentIdOf on a route without agent: true");
+  return ctx.agentId;
 }
 
 export type RouteHandler = (
@@ -499,6 +512,16 @@ export async function executeRoute(
       return render(fail(500, "internal"));
     }
     ctx.memberId = identity.userId;
+  }
+  // An agent route's guard admits only an agent with an id (AGENT_GUARDS).
+  if (route.auth.agent) {
+    if (identity.scope !== "agent" || !identity.agentId) {
+      console.error(
+        `[executor] ${route.opId}: an agent route admitted an identity that is not an agent (${identity.scope})`,
+      );
+      return render(fail(500, "internal"));
+    }
+    ctx.agentId = identity.agentId;
   }
 
   for (const pid of route.preconditions ?? []) {

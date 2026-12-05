@@ -32,10 +32,11 @@
 // LEAF over the executor + the injected ViewDeps.
 
 import {
-  ok,
-  noContent,
   fail,
   type HandlerResult,
+  memberIdOf,
+  noContent,
+  ok,
   type RouteHandler,
 } from "../executor.ts";
 import {
@@ -112,8 +113,7 @@ export function viewHandlers(deps: ViewDeps): Record<string, RouteHandler> {
       code: string,
     ): RouteHandler =>
     (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(401, "not_a_user", "view is per-user");
+      const userId = memberIdOf(ctx);
       const body = (ctx.body ?? {}) as Record<string, unknown>;
       const value = body[field];
       if (!isStringArray(value)) {
@@ -134,8 +134,7 @@ export function viewHandlers(deps: ViewDeps): Record<string, RouteHandler> {
 
     // The sidebar's pinned agents and members (tasks 5dac6b9b, b2889127).
     "view.setPinned": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(401, "not_a_user", "view is per-user");
+      const userId = memberIdOf(ctx);
       const body = parsePinnedBody(ctx.body);
       if (!body.ok) return body.result;
       if (!deps.applyPinned(userId, body.pinned)) {
@@ -147,8 +146,7 @@ export function viewHandlers(deps: ViewDeps): Record<string, RouteHandler> {
     // The Inbox seen marks (task 64d3950a): only the shape and the bounds
     // are refused.
     "view.markInboxSeen": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(401, "not_a_user", "view is per-user");
+      const userId = memberIdOf(ctx);
       const keys = ((ctx.body ?? {}) as Record<string, unknown>).keys;
       if (
         !isStringArray(keys) ||
@@ -168,8 +166,7 @@ export function viewHandlers(deps: ViewDeps): Record<string, RouteHandler> {
     },
 
     "view.listRooms": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(401, "not_a_user", "view is per-user");
+      const userId = memberIdOf(ctx);
       const rooms = deps.listAccessibleRooms(userId);
       if (rooms === null) return fail(404, "user_not_found");
       return ok({ rooms });

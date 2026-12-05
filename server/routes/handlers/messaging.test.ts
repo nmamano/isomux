@@ -1,5 +1,6 @@
 // The messaging reply handler (task 7fd44c30, slice 2): only an agent
-// replies; the body's text, channelId and replyTo reach the replies as sent;
+// replies (the route's guard, agentTokenSender, and the executor's agent
+// check; route-guard.test.ts and route-executor.test.ts); the body's text, channelId and replyTo reach the replies as sent;
 // a post answers 200 with Discord's message id, a draft 202 with its ask, a
 // refusal its status and code. The replies are a fake whose answers the test
 // picks.
@@ -7,11 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import { messagingHandlers } from "./messaging.ts";
 import type { HandlerResult, RouteHandlerContext } from "../executor.ts";
-import {
-  AGENT_CAPABILITIES,
-  USER_CAPABILITIES,
-  type Identity,
-} from "../../identity/index.ts";
+import { AGENT_CAPABILITIES, type Identity } from "../../identity/index.ts";
 import type {
   MessagingReadOutcome,
   MessagingReplyBody,
@@ -24,12 +21,6 @@ const agent: Identity = {
   agentId: "agent-a",
   role: "member",
   capabilities: AGENT_CAPABILITIES,
-};
-const member: Identity = {
-  scope: "user",
-  userId: "u-alice",
-  role: "member",
-  capabilities: USER_CAPABILITIES,
 };
 
 function rig(result: MessagingReplyResult) {
@@ -56,6 +47,7 @@ function rig(result: MessagingReplyResult) {
     Promise.resolve(
       handler({
         identity,
+        agentId: identity.agentId,
         params: { routeId: "d_00000001" },
         body,
         rawBody: "",
@@ -124,15 +116,6 @@ describe("messaging.reply", () => {
       code: "messaging_channel_required",
     });
   });
-
-  it("a member is 403 and the replies are not asked", async () => {
-    const t = rig({ ok: true, sent: true });
-    expect(await t.run(member, { text: "hi" })).toMatchObject({
-      kind: "error",
-      status: 403,
-    });
-    expect(t.calls).toEqual([]);
-  });
 });
 
 // An agent reads its route (task 682fd65a).
@@ -157,6 +140,7 @@ describe("messaging.read", () => {
       Promise.resolve(
         handler({
           identity,
+          agentId: identity.agentId,
           params: { routeId: "r_00000001" },
           body: undefined,
           rawBody: "",
@@ -190,7 +174,7 @@ describe("messaging.read", () => {
     ]);
   });
 
-  it("a refusal keeps its status and code; a member is 403 and the replies are not asked", async () => {
+  it("a refusal keeps its status and code", async () => {
     const refused = readRig({
       ok: false,
       status: 400,
@@ -202,12 +186,6 @@ describe("messaging.read", () => {
       status: 400,
       code: "messaging_read_unsupported",
     });
-    const t = readRig({ ok: true, messages });
-    expect(await t.run(member, "")).toMatchObject({
-      kind: "error",
-      status: 403,
-    });
-    expect(t.calls).toEqual([]);
   });
 });
 
@@ -233,6 +211,7 @@ describe("messaging.routes", () => {
       Promise.resolve(
         handler({
           identity,
+          agentId: identity.agentId,
           params: {},
           body: undefined,
           rawBody: "",
@@ -243,14 +222,13 @@ describe("messaging.routes", () => {
     return { calls, run };
   }
 
-  it("answers 200 with the calling agent's routes; a member is 403 and the replies are not asked", async () => {
+  it("answers 200 with the calling agent's routes", async () => {
     const t = listRig();
     expect(await t.run(agent)).toEqual({
       kind: "json",
       status: undefined,
       body: { routes: [{ id: "r_1", app: "whatsapp", name: "Mom" }] },
     });
-    expect(await t.run(member)).toMatchObject({ kind: "error", status: 403 });
     expect(t.calls).toEqual(["agent-a"]);
   });
 });

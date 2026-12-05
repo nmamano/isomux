@@ -10,6 +10,7 @@ import {
   noContent,
   fail,
   memberIdOf,
+  agentIdOf,
   type ExecutorDeps,
   type RouteHandler,
   type PreconditionFn,
@@ -252,6 +253,116 @@ describe("executor: a member route", () => {
     }
     expect(res.status).toBe(500);
     expect((await res.json()).error.code).toBe("internal");
+  });
+});
+
+// --- Agent routes -----------------------------------------------------------
+// Slice 11 of task 00d83732: a route with `agent: true` acts for the calling
+// agent itself. Its guard admits only an agent with an id (the route table
+// test in server/policy/route-guard.test.ts), so any other caller here is a
+// bug: the executor answers 500 internal and never runs the handler. A
+// handler that reads the agent on a route that did not declare one fails the
+// same way.
+describe("executor: an agent route", () => {
+  // The guard "authenticated" admits a user session: here it stands in for
+  // a guard bug.
+  const agentAuth: RouteAuth = {
+    kind: "capability",
+    requiredCapability: "task:read",
+    guard: "authenticated",
+    agent: true,
+  };
+
+  it("hands the handler the calling agent", async () => {
+    const r = route("a.get", "GET", "/api/a", agentAuth);
+    const deps = makeDeps({ "a.get": (ctx) => ok({ me: agentIdOf(ctx) }) });
+    const res = await executeRoute(
+      match(r),
+      req("GET", "/api/a"),
+      agentIdentity(),
+      deps,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ me: "a1" });
+  });
+
+  // MUTANT: the executor sets no agent check (the handler runs).
+  it("answers 500 internal for a caller that is not an agent, and the handler does not run", async () => {
+    let ran = false;
+    const deps = makeDeps({
+      "a.get": () => {
+        ran = true;
+        return noContent();
+      },
+    });
+    // The guard admits this caller: without `agent` the handler runs.
+    const plain = route("a.get", "GET", "/api/a", {
+      ...agentAuth,
+      agent: undefined,
+    });
+    const admitted = await executeRoute(
+      match(plain),
+      req("GET", "/api/a"),
+      userIdentity("member"),
+      deps,
+    );
+    expect(admitted.status).toBe(204);
+    expect(ran).toBe(true);
+    ran = false;
+    const r = route("a.get", "GET", "/api/a", agentAuth);
+    const spy = spyOn(console, "error").mockImplementation(() => {});
+    let res: Response;
+    try {
+      res = await executeRoute(
+        match(r),
+        req("GET", "/api/a"),
+        userIdentity("member"),
+        deps,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe("internal");
+    expect(ran).toBe(false);
+  });
+
+  // MUTANT: agentIdOf falls back to identity.agentId on a route that did not
+  // declare an agent.
+  it("answers 500 internal when a handler reads the agent of a route that declares none", async () => {
+    const r = route("a.get", "GET", "/api/a", capAuth("task:read"));
+    const deps = makeDeps({ "a.get": (ctx) => ok({ me: agentIdOf(ctx) }) });
+    const spy = spyOn(console, "error").mockImplementation(() => {});
+    let res: Response;
+    try {
+      res = await executeRoute(
+        match(r),
+        req("GET", "/api/a"),
+        agentIdentity(),
+        deps,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe("internal");
+  });
+
+  // MUTANT: one flag's branch shadows the other (an else, or one check for
+  // both).
+  it("a route that declares both hands the handler the member and the agent", async () => {
+    const r = route("a.get", "GET", "/api/a", { ...agentAuth, member: true });
+    const deps = makeDeps({
+      "a.get": (ctx) => ok({ member: memberIdOf(ctx), agent: agentIdOf(ctx) }),
+    });
+    const res = await executeRoute(
+      match(r),
+      req("GET", "/api/a"),
+      agentIdentity(),
+      deps,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ member: "u1", agent: "a1" });
   });
 });
 

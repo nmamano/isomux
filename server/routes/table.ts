@@ -327,14 +327,17 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 // caller's member (memberIdOf in executor.ts); the guard, or user:self at
 // stage 1, admits only an identity with a userId (MEMBER_GUARDS in
 // server/policy/route-guard.ts, proved by properties/guard-member.cedar).
+// `agent`: the handler acts for the calling agent itself (agentIdOf); the
+// guard is one of AGENT_GUARDS (properties/guard-agent.cedar).
 export type RouteAuth =
   | {
       kind: "capability";
       requiredCapability: Capability | readonly Capability[];
       guard: GuardId;
       member?: true;
+      agent?: true;
     }
-  | { kind: "authenticated"; guard: GuardId; member?: true }
+  | { kind: "authenticated"; guard: GuardId; member?: true; agent?: true }
   | { kind: "public" };
 
 // Route-contract PRECONDITIONS: semantic checks the core op MUST enforce
@@ -439,6 +442,10 @@ const pub: RouteAuth = { kind: "public" };
 function member(auth: RouteAuth): RouteAuth {
   if (auth.kind === "public") throw new Error("a public route has no member");
   return { ...auth, member: true };
+}
+function agentSelf(auth: RouteAuth): RouteAuth {
+  if (auth.kind === "public") throw new Error("a public route has no agent");
+  return { ...auth, agent: true };
 }
 
 type NoContent = void;
@@ -1962,7 +1969,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PUT",
     path: "/api/me/view/order",
-    auth: cap("view:manage", "authenticated"),
+    auth: member(cap("view:manage", "userScope")),
     emits: ["full_state"],
   }),
   defineRoute<ShownRoomsReq, NoContent>({
@@ -1971,7 +1978,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PUT",
     path: "/api/me/view/shown",
-    auth: cap("view:manage", "authenticated"),
+    auth: member(cap("view:manage", "userScope")),
     // full_state for the hidden change; user_updated when the notifRooms
     // re-clamp (hiding a notified room) changes the record.
     emits: ["full_state", "user_updated"],
@@ -1982,7 +1989,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PUT",
     path: "/api/me/view/notif-rooms",
-    auth: cap("view:manage", "authenticated"),
+    auth: member(cap("view:manage", "userScope")),
     emits: ["user_updated"],
   }),
   defineRoute<TuckedRoomsReq, NoContent>({
@@ -1991,7 +1998,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PUT",
     path: "/api/me/view/tucked",
-    auth: cap("view:manage", "authenticated"),
+    auth: member(cap("view:manage", "userScope")),
     // Tucked is a private record field, not in full_state.
     emits: ["user_admin_updated", "user_self_updated"],
   }),
@@ -2001,7 +2008,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PUT",
     path: "/api/me/view/pinned",
-    auth: cap("view:manage", "authenticated"),
+    auth: member(cap("view:manage", "userScope")),
     // The sidebar's pinned agents and members are a private record field,
     // like tucked.
     emits: ["user_admin_updated", "user_self_updated"],
@@ -2014,7 +2021,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "POST",
     path: "/api/me/view/inbox-seen",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     // A private record field, like tucked.
     emits: ["user_admin_updated", "user_self_updated"],
   }),
@@ -2024,7 +2031,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PUT",
     path: "/api/me/view/push-rooms",
-    auth: cap("view:manage", "authenticated"),
+    auth: member(cap("view:manage", "userScope")),
     // pushRooms is a private record field, like tucked.
     emits: ["user_admin_updated", "user_self_updated"],
   }),
@@ -2037,7 +2044,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: "always",
     method: "GET",
     path: "/api/me/rooms",
-    auth: cap("view:manage", "authenticated"),
+    auth: member(cap("view:manage", "userScope")),
     emits: [],
   }),
 
@@ -2154,7 +2161,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: selectedTargets({ self: true }) },
     method: "PATCH",
     path: "/api/me/preferences",
-    auth: cap("user:self", "authenticated"),
+    auth: member(cap("user:self", "authenticated")),
     // SCOPED events only, like users.setAccess: neither preference appears in
     // UserPublicWire, so a public user_updated / users_list would carry no
     // observable change and would only broadcast the TIMING of a private edit.
@@ -2275,7 +2282,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     },
     method: "POST",
     path: "/api/messaging/routes/:routeId/messages",
-    auth: cap("self:affordance", "agentTokenSender"),
+    auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     plainText: { params: MESSAGING_REPLY_PLAIN_TEXT_PARAMS },
     tokenArea: { area: "asks", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
@@ -2285,7 +2292,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "messaging.routes",
     method: "GET",
     path: "/api/messaging/routes",
-    auth: cap("self:affordance", "agentTokenSender"),
+    auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     tokenArea: { area: "asks", level: "read" },
     emits: [],
   }),
@@ -2295,7 +2302,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "messaging.read",
     method: "GET",
     path: "/api/messaging/routes/:routeId/messages",
-    auth: cap("self:affordance", "agentTokenSender"),
+    auth: agentSelf(cap("self:affordance", "agentTokenSender")),
     tokenArea: { area: "asks", level: "read" },
     emits: [],
   }),
@@ -3014,7 +3021,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: "always",
     method: "GET",
     path: "/api/me/api-tokens",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
   defineRoute<void, ProviderAccountsWire>({
@@ -3045,7 +3052,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     tokenArea: "always",
     method: "GET",
     path: "/api/me/connections",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
   // A member's integrations list, for an office owner who helps them (task
@@ -3067,7 +3074,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "agentConnections.list",
     method: "GET",
     path: "/api/agent-connections",
-    auth: authn("agentTokenSender"),
+    auth: agentSelf(authn("agentTokenSender")),
     tokenArea: { area: "agents", level: "read" },
     emits: [],
   }),
@@ -3202,7 +3209,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: createdResource("apiToken", "id") },
     method: "POST",
     path: "/api/me/api-tokens",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
   defineRoute<void, NoContent>({
@@ -3211,7 +3218,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "DELETE",
     path: "/api/me/api-tokens/:id",
-    auth: cap("user:self", "userScope"),
+    auth: member(cap("user:self", "userScope")),
     emits: [],
   }),
   defineRoute<ApiTokenInboxSendReq, ApiTokenInboxSendRes>({
@@ -3991,7 +3998,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/pager",
-    auth: cap("pager:raise", "and(notApp,operationalAuthenticated)"),
+    auth: agentSelf(cap("pager:raise", "agentTokenSender")),
     tokenArea: { area: "pager", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
   }),
@@ -4036,7 +4043,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     opId: "apps.mintSignIn",
     method: "GET",
     path: "/auth/app",
-    auth: authn("userScope"),
+    auth: member(authn("userScope")),
     tokenArea: { area: "apps", level: "write" },
     emits: [],
   }),

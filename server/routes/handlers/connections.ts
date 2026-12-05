@@ -1,4 +1,4 @@
-import { fail, ok, type RouteHandler } from "../executor.ts";
+import { fail, memberIdOf, ok, type RouteHandler } from "../executor.ts";
 import type {
   AgentConnectionWire,
   ConnectionsListRes,
@@ -20,11 +20,8 @@ export function connectionsHandlers(
 ): Record<string, RouteHandler> {
   return {
     "connections.list": async (ctx) => {
-      const { identity } = ctx;
-      if (identity.scope !== "user" || !identity.userId)
-        return fail(403, "forbidden");
       return ok(
-        await deps.list(identity.userId, isOfficeOwnerIdentity(identity)),
+        await deps.list(memberIdOf(ctx), isOfficeOwnerIdentity(ctx.identity)),
       );
     },
     // The route admits an owner's browser session only. The member's list,
@@ -37,11 +34,10 @@ export function connectionsHandlers(
       if (!memberId) return fail(404, "not_found");
       return ok(await deps.list(memberId, false));
     },
-    // The route admits agent tokens only; the scope is the token's member.
+    // An agent route (the executor checks the caller is an agent); the
+    // scope is the token's member.
     "agentConnections.list": (ctx) => {
-      const { identity } = ctx;
-      if (identity.scope !== "agent") return fail(403, "forbidden");
-      return ok({ connections: deps.forAgent(identity.userId) });
+      return ok({ connections: deps.forAgent(ctx.identity.userId) });
     },
   };
 }

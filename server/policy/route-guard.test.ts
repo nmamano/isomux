@@ -63,6 +63,7 @@ import {
 } from "./core.ts";
 import { takePolicyEvents } from "./policy-events.ts";
 import {
+  AGENT_GUARDS,
   GUARD_FACTS,
   guardAllows,
   guardRequest,
@@ -1297,6 +1298,88 @@ describe("member routes: the guard admits only a caller with a user id", () => {
         managed: true,
       })),
     );
+  });
+});
+
+// ------------------------------------------------------------ agent routes
+
+// Slice 11 (task 00d83732): a route with `agent: true` acts for the calling
+// agent itself, and the executor refuses it a caller that is not an agent
+// with an id as a bug (a 500). The route table ties each such route to a
+// guard of AGENT_GUARDS, proved by properties/guard-agent.cedar.
+describe("agent routes: the guard admits only an agent with an agent id", () => {
+  const agentGuards: readonly string[] = AGENT_GUARDS;
+
+  // MUTANT: mark an agent route whose guard is operationalAuthenticated
+  // (dies on the list).
+  test("every agent route names an agent guard", () => {
+    const agents = ALL_ROUTES.filter(
+      (r) => r.auth.kind !== "public" && r.auth.agent === true,
+    );
+    // Enabling condition: the table has agent routes.
+    expect(agents.length).toBeGreaterThan(0);
+    const wrong = agents
+      .filter(
+        (r) => r.auth.kind === "public" || !agentGuards.includes(r.auth.guard),
+      )
+      .map((r) => r.opId);
+    expect(wrong).toEqual([]);
+  });
+
+  // MUTANT: add a guard to AGENT_GUARDS only (dies on the comparison).
+  test("the property's guard list is AGENT_GUARDS", () => {
+    const text = readFileSync(
+      join(import.meta.dir, "properties", "guard-agent.cedar"),
+      "utf8",
+    );
+    const list = /!\[([^\]]*)\]\.contains\(resource\.guard\)/.exec(text);
+    expect(list).not.toBeNull();
+    const named = [...list![1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    expect(named.sort()).toEqual([...AGENT_GUARDS].sort());
+  });
+
+  // pager.raise moved from and(notApp,operationalAuthenticated) to
+  // agentTokenSender, and the view routes that need view:manage from
+  // authenticated to userScope: only AGENT_CAPABILITIES (and an app, which
+  // the old guard refused) hold pager:raise, and only USER_CAPABILITIES hold
+  // view:manage. MUTANT: a moved route on a guard that admits more or fewer
+  // callers (dies on the comparison, naming the caller).
+  test("the moved routes answer every caller as their old guard did", () => {
+    const OLD: Record<string, GuardId> = {
+      "pager.raise": "and(notApp,operationalAuthenticated)",
+      "view.setOrder": "authenticated",
+      "view.setShown": "authenticated",
+      "view.setNotifRooms": "authenticated",
+      "view.setTucked": "authenticated",
+      "view.setPinned": "authenticated",
+      "view.setPushRooms": "authenticated",
+      "view.listRooms": "authenticated",
+    };
+    const moved = ALL_ROUTES.filter((r) => r.opId in OLD);
+    expect(moved.map((r) => r.opId).sort()).toEqual(Object.keys(OLD).sort());
+    let allowed = 0;
+    let denied = 0;
+    const diffs: string[] = [];
+    for (const r of moved) {
+      if (r.auth.kind === "public") throw new Error(`${r.opId} is public`);
+      // Enabling condition: the route really moved.
+      expect([r.opId, r.auth.guard === OLD[r.opId]]).toEqual([r.opId, false]);
+      const old: RouteAuth = { ...r.auth, guard: OLD[r.opId]! };
+      for (const [who, identity] of identities()) {
+        const now = runAuthorize(r.auth, identity, {}, undefined, DEPS);
+        const was = runAuthorize(old, identity, {}, undefined, DEPS);
+        if (now.ok) allowed++;
+        else denied++;
+        if (JSON.stringify(now) !== JSON.stringify(was))
+          diffs.push(
+            `${r.opId} ${who}: ${JSON.stringify(was)} -> ${JSON.stringify(now)}`,
+          );
+      }
+    }
+    // Enabling condition: the grid reaches both answers.
+    expect(allowed).toBeGreaterThan(0);
+    expect(denied).toBeGreaterThan(0);
+    expect(diffs).toEqual([]);
   });
 });
 

@@ -5,7 +5,7 @@
 //
 // LEAF over the executor and the replies.
 
-import { fail, ok, type RouteHandler } from "../executor.ts";
+import { agentIdOf, fail, ok, type RouteHandler } from "../executor.ts";
 import type { MessagingRoutesApi } from "../../messaging/replies.ts";
 
 export interface MessagingDeps {
@@ -21,17 +21,13 @@ export function messagingHandlers(
   return {
     // The agent's own live routes, in every app.
     "messaging.routes": (ctx) => {
-      const agentId = ctx.identity.agentId;
-      if (ctx.identity.scope !== "agent" || !agentId)
-        return fail(403, "forbidden");
+      const agentId = agentIdOf(ctx);
       return ok({ routes: deps.replies.routes(agentId) });
     },
 
     // The last messages of the agent's own route (WhatsApp only).
     "messaging.read": (ctx) => {
-      const agentId = ctx.identity.agentId;
-      if (ctx.identity.scope !== "agent" || !agentId)
-        return fail(403, "forbidden");
+      const agentId = agentIdOf(ctx);
       const res = deps.replies.read(
         agentId,
         ctx.params.routeId,
@@ -43,9 +39,7 @@ export function messagingHandlers(
 
     // A draft that waits for the member (202), or the message sent (200).
     "messaging.reply": async (ctx) => {
-      const agentId = ctx.identity.agentId;
-      if (ctx.identity.scope !== "agent" || !agentId)
-        return fail(403, "forbidden");
+      const agentId = agentIdOf(ctx);
       const body = isObject(ctx.body) ? ctx.body : {};
       // A draft waits for the route's member only (task 9461c464).
       if (Array.isArray(body.member) || body.room !== undefined)

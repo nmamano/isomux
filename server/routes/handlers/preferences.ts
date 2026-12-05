@@ -32,7 +32,13 @@
 // user_self_updated, via emitPrivateUserRecord) - not the public pair, since
 // the preference does not appear in UserPublicWire.
 
-import { noContent, fail, ok, type RouteHandler } from "../executor.ts";
+import {
+  fail,
+  memberIdOf,
+  noContent,
+  ok,
+  type RouteHandler,
+} from "../executor.ts";
 import {
   CHAT_PREFERENCE_KEYS,
   INBOX_DISMISSED_KEY_MAX,
@@ -210,8 +216,7 @@ export function preferencesHandlers(
   const subject = memberSubject(deps.userIdForUsername);
   return {
     "prefs.update": (ctx) => {
-      const userId = ctx.identity.userId;
-      if (!userId) return fail(401, "not_a_user", "preferences are per-user");
+      const userId = memberIdOf(ctx);
       const parsed = parsePreferenceChange(ctx.body ?? {}, PREFERENCE_KEYS);
       if (!parsed.ok) return fail(422, parsed.code, parsed.message);
       if (!deps.applyPreferences(userId, parsed.change)) {
