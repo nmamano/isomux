@@ -21,7 +21,7 @@ Your agents can download the companion and create a pairing key for you.
 
 The companion updates itself from your office.
 
-On its first run the companion downloads [Cua Driver](https://github.com/trycua/cua), an open-source program that reads windows and sends input to them, and turns its telemetry off. On a Mac, System Settings then opens: turn on Isomux under **Accessibility**, then under **Screen Recording**. The first time an agent reads a window, macOS asks whether Isomux may access your screen directly: select **Allow**.
+On its first run the companion downloads [Cua Driver](https://github.com/trycua/cua), an open-source program that reads windows and sends input to them, and turns off its telemetry and its update check. On a Mac, System Settings then opens: turn on Isomux under **Accessibility**, then under **Screen Recording**. The first time an agent reads a window, macOS asks whether Isomux may access your screen directly: select **Allow**.
 
 ## Allow apps
 

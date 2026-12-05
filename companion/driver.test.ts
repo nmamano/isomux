@@ -7,13 +7,16 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   CUA_DRIVER_VERSION,
+  DRIVER_ENV,
   allowedDownloadUrl,
+  disableDriverUpdateCheck,
   driverApp,
   driverPath,
   ensureDriver,
@@ -25,7 +28,15 @@ import {
 import { APP_ICON_PNG_BASE64 } from "./icon";
 
 const dir = mkdtempSync(join(tmpdir(), "companion-driver-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+// A start writes the driver's config under HOME: keep it out of the real
+// home.
+const realHome = process.env.HOME;
+const startHome = join(dir, "start-home");
+process.env.HOME = startHome;
+afterAll(() => {
+  process.env.HOME = realHome;
+  rmSync(dir, { recursive: true, force: true });
+});
 
 test.each([
   ["https://github.com/trycua/cua/releases/download/x/a.zip", true],
@@ -347,4 +358,117 @@ test("the icon runner kills a command that hangs past its limit", async () => {
   const pid = Number(readFileSync(pidFile, "utf8"));
   expect(pid).toBeGreaterThan(0);
   expect(() => process.kill(pid, 0)).toThrow();
+});
+
+// The update check (a GET to GitHub at every `mcp` and `serve` start) is
+// off: in the env of each driver run, and in the config the driver reads
+// when macOS starts it with no env. The live proof is
+// driver-network.live.test.ts.
+test("the env of each driver run turns off telemetry and the update check", () => {
+  expect(DRIVER_ENV).toMatchObject({
+    DO_NOT_TRACK: "1",
+    CUA_DRIVER_RS_UPDATE_CHECK: "false",
+  });
+});
+
+function configIn(home: string): string {
+  return join(home, ".cua-driver", "config.json");
+}
+
+test("the update check is turned off in a new config, folder included", () => {
+  const home = mkdtempSync(join(dir, "cfg-new-"));
+  disableDriverUpdateCheck({ HOME: home });
+  expect(JSON.parse(readFileSync(configIn(home), "utf8"))).toEqual({
+    update_check_enabled: false,
+  });
+});
+
+test("the config keeps its other keys, and is replaced by a rename, never cut in place", () => {
+  const home = mkdtempSync(join(dir, "cfg-keep-"));
+  const file = configIn(home);
+  mkdirSync(dirname(file), { recursive: true });
+  // telemetry_enabled is what `telemetry disable` wrote at the install.
+  writeFileSync(
+    file,
+    JSON.stringify({
+      telemetry_enabled: false,
+      update_check_enabled: true,
+      other: { a: 1 },
+    }),
+  );
+  const before = statSync(file).ino;
+  disableDriverUpdateCheck({ HOME: home });
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+    telemetry_enabled: false,
+    update_check_enabled: false,
+    other: { a: 1 },
+  });
+  // A crash during an in-place write would leave a cut file without
+  // telemetry_enabled; a rename leaves the old file or the new one.
+  expect(statSync(file).ino).not.toBe(before);
+  expect(readdirSync(dirname(file))).toEqual(["config.json"]);
+});
+
+test("a config with the update check already off is not written", () => {
+  const home = mkdtempSync(join(dir, "cfg-off-"));
+  const file = configIn(home);
+  mkdirSync(dirname(file), { recursive: true });
+  const bytes = '{"update_check_enabled": false, "telemetry_enabled": false}';
+  writeFileSync(file, bytes);
+  const before = statSync(file).ino;
+  disableDriverUpdateCheck({ HOME: home });
+  expect(statSync(file).ino).toBe(before);
+  expect(readFileSync(file, "utf8")).toBe(bytes);
+});
+
+test.each(["[1]", "null", '"text"', "{not json"])(
+  "a config that is not a JSON object (%s) is left as it is, with an error",
+  (bytes) => {
+    const home = mkdtempSync(join(dir, "cfg-bad-"));
+    const file = configIn(home);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
+    expect(() => disableDriverUpdateCheck({ HOME: home })).toThrow();
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+    expect(readdirSync(dirname(file))).toEqual(["config.json"]);
+  },
+);
+
+test("the config is under HOME, else USERPROFILE, as the driver reads it", () => {
+  const home = mkdtempSync(join(dir, "cfg-home-"));
+  const profile = mkdtempSync(join(dir, "cfg-profile-"));
+  disableDriverUpdateCheck({ HOME: home, USERPROFILE: profile });
+  expect(existsSync(configIn(home))).toBe(true);
+  expect(existsSync(configIn(profile))).toBe(false);
+  disableDriverUpdateCheck({ USERPROFILE: profile });
+  expect(existsSync(configIn(profile))).toBe(true);
+});
+
+test("a start with the driver installed turns the update check off in the config; a config it cannot write is logged and the start goes on", async () => {
+  const spy = noFetch();
+  try {
+    const home = mkdtempSync(join(dir, "start-cfg-"));
+    const exe = driverPath(home, "linux");
+    mkdirSync(dirname(exe), { recursive: true });
+    writeFileSync(exe, "driver");
+    rmSync(startHome, { recursive: true, force: true });
+    expect(await ensureDriver(home, { platform: "linux" })).toBe(exe);
+    expect(JSON.parse(readFileSync(configIn(startHome), "utf8"))).toMatchObject(
+      { update_check_enabled: false },
+    );
+
+    writeFileSync(configIn(startHome), "[]");
+    const logs: string[] = [];
+    expect(
+      await ensureDriver(home, {
+        platform: "linux",
+        log: (line) => logs.push(line),
+      }),
+    ).toBe(exe);
+    expect(logs).toHaveLength(1);
+    expect(readFileSync(configIn(startHome), "utf8")).toBe("[]");
+    expect(spy).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
 });

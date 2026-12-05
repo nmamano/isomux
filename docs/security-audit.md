@@ -370,6 +370,8 @@ The agent programs that Isomux runs have their own telemetry, which goes to thei
 
 Isomux turns off Claude Code usage metrics and error reports for each agent session, scheduled run, one-shot prompt, usage probe and sign-in client. One exception: on macOS, the Claude sign-in check runs `claude auth status` without these settings, so Claude Code's own telemetry to Anthropic can run for that one command. Isomux turns off Codex analytics and OpenCode sharing.
 
+On a member's computer, the computer use companion turns off the telemetry and the update check of Cua Driver, the program that drives apps there. A test runs the pinned driver's Linux build with the network blocked and fails on any connection it tries.
+
 Model requests, sign-in, updates and operator-configured OpenTelemetry still go to their services. The data policy of each provider applies to model requests.
 
 ### 8.5 Pager

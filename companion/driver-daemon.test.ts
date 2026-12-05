@@ -13,6 +13,7 @@ import {
   type DaemonDeps,
   type DriverClient,
 } from "./driver-daemon";
+import { DRIVER_ENV } from "./driver";
 import type { ToolResult } from "./mcp";
 
 test("the socket lives in the companion's folder; a path macOS cannot bind is refused, counted in bytes", () => {
@@ -29,7 +30,7 @@ test("the socket lives in the companion's folder; a path macOS cannot bind is re
   expect(() => socketPath(wide)).toThrow();
 });
 
-test("the daemon starts from the companion's copy of the app, in the background, telemetry off, on the companion's socket", () => {
+test("the daemon starts from the companion's copy of the app, in the background, telemetry and the update check off, on the companion's socket", () => {
   const app =
     "/Users/mom/Library/Application Support/Isomux/companion/cua-driver-0.68.0/Isomux.app";
   const socket =
@@ -44,7 +45,12 @@ test("the daemon starts from the companion's copy of the app, in the background,
   expect(opts).toContain("-n");
   expect(opts).toContain("-g");
   const envs = opts.flatMap((o, i) => (o === "--env" ? [opts[i + 1]] : []));
+  // Every pair of the env the companion gives each driver run: telemetry
+  // and the update check off.
+  for (const [k, v] of Object.entries(DRIVER_ENV))
+    expect(envs).toContain(`${k}=${v}`);
   expect(envs).toContain("DO_NOT_TRACK=1");
+  expect(envs).toContain("CUA_DRIVER_RS_UPDATE_CHECK=false");
   // macOS asks the member once whether CuaDriver.app may capture the
   // screen; without this the daemon takes no screenshot until a grant
   // through /Applications (task 545c377a, S1).

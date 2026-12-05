@@ -8,6 +8,7 @@
 // that exits when the daemon stops. The companion stops its own daemon on
 // exit (`cua-driver stop --socket`), never another copy of Cua Driver.
 import { join } from "node:path";
+import { DRIVER_ENV } from "./driver";
 import type { ToolResult } from "./mcp";
 
 // macOS limits a socket path to 104 bytes, the terminating NUL included.
@@ -61,8 +62,8 @@ export function socketPath(home: string): string {
 }
 
 // The command that starts the daemon from the companion's copy of the app:
-// a new instance (-n) in the background (-g), with telemetry off (open
-// passes no other environment), on the companion's socket. Cua Driver
+// a new instance (-n) in the background (-g), with DRIVER_ENV (open passes
+// no other environment), on the companion's socket. Cua Driver
 // skips every screenshot until macOS has asked once whether its app may
 // capture the screen directly; CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT lets
 // the first capture show that alert, and macOS keeps the answer.
@@ -74,8 +75,10 @@ export function macLaunchCommand(app: string, socket: string): string[] {
     "/usr/bin/open",
     "-n",
     "-g",
-    "--env",
-    "DO_NOT_TRACK=1",
+    ...Object.entries(DRIVER_ENV).flatMap(([key, value]) => [
+      "--env",
+      `${key}=${value}`,
+    ]),
     "--env",
     "CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1",
     "--env",

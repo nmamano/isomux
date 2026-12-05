@@ -1,9 +1,11 @@
 // The pinned Cua Driver release: download once, check the SHA256, unpack,
-// turn its telemetry off. The companion runs `cua-driver mcp` from there.
+// turn its telemetry and its update check off. The companion runs
+// `cua-driver mcp` from there.
 import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -12,6 +14,8 @@ import { join } from "node:path";
 import { APP_ICON_PNG_BASE64 } from "./icon";
 import { POWERSHELL } from "./windows-system";
 
+// A new pin: run companion/driver-network.live.test.ts on its Linux build,
+// which fails on any network call the driver makes.
 export const CUA_DRIVER_VERSION = "0.68.0";
 const RELEASE = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_DRIVER_VERSION}/`;
 
@@ -105,8 +109,45 @@ async function run(cmd: string[], env?: Record<string, string>): Promise<void> {
     throw new Error(`${cmd[0]} exited with ${child.exitCode}`);
 }
 
-// Telemetry off, for the driver's own runs and in its saved config.
-export const DRIVER_ENV = { DO_NOT_TRACK: "1" };
+// Telemetry and the update check (a GET to GitHub at every start) off, for
+// every driver run the companion starts. Both are also off in the driver's
+// config (`telemetry disable`, disableDriverUpdateCheck), which a start
+// without this env reads: on the Mac, macOS can start the app on its own.
+export const DRIVER_ENV = {
+  DO_NOT_TRACK: "1",
+  CUA_DRIVER_RS_UPDATE_CHECK: "false",
+};
+
+// Sets update_check_enabled false in the driver's config file, where the
+// driver reads it: <HOME, else USERPROFILE>/.cua-driver/config.json. Keeps
+// the other keys (telemetry_enabled), and replaces the file by a rename, so
+// a crash never leaves a cut file. Throws on a file that is not a JSON
+// object, and leaves it as it is.
+export function disableDriverUpdateCheck(
+  env: Record<string, string | undefined> = process.env,
+): void {
+  const home = env.HOME || env.USERPROFILE;
+  if (!home) throw new Error("neither HOME nor USERPROFILE is set");
+  const folder = join(home, ".cua-driver");
+  const file = join(folder, "config.json");
+  let config: Record<string, unknown> = {};
+  if (existsSync(file)) {
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      throw new Error(`${file} is not a JSON object`);
+    config = parsed as Record<string, unknown>;
+    if (config.update_check_enabled === false) return;
+  }
+  config.update_check_enabled = false;
+  mkdirSync(folder, { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, JSON.stringify(config, null, 2) + "\n");
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
 
 // Mac: the release asset's bundle, and the name the companion gives it.
 // macOS names an app by its bundle's file name in its permission prompts and
@@ -223,6 +264,14 @@ export async function ensureDriver(
   if (platform === "darwin") migrateMacDriverApp(dir);
   const exe = driverPath(dir, platform);
   if (!existsSync(exe)) await installDriver(dir, platform, asset, options);
+  // At every start, so an install from before this step gets it too.
+  try {
+    disableDriverUpdateCheck(process.env);
+  } catch (error) {
+    options.log?.(
+      `Could not save the Cua Driver update check setting: ${(error as Error).message}`,
+    );
+  }
   return exe;
 }
 

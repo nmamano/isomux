@@ -136,15 +136,18 @@ async function run(cmd: string[]): Promise<number>;
 async function run(
   cmd: string[],
   timeoutMs: number,
+  env?: Record<string, string>,
 ): Promise<number | "timeout">;
 async function run(
   cmd: string[],
   timeoutMs?: number,
+  env?: Record<string, string>,
 ): Promise<number | "timeout"> {
   const child = Bun.spawn(cmd, {
     stdin: "ignore",
     stdout: "ignore",
     stderr: "ignore",
+    env: { ...process.env, ...env },
     windowsHide: true,
   });
   if (timeoutMs === undefined) return child.exited;
@@ -228,6 +231,7 @@ function driverSupervisor(exe: string): DriverSupervisor {
       const result = await run(
         [exe, "stop", "--socket", socket],
         DRIVER_STOP_TIMEOUT_MS,
+        DRIVER_ENV,
       );
       if (result === "timeout")
         throw new Error(
