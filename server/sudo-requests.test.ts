@@ -14,7 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { AskEntry } from "../shared/types.ts";
+import type { AskClosure, AskEntry } from "../shared/types.ts";
+import type { AskHistory } from "./ask-history.ts";
 import type { LogMessage } from "../shared/i18n/log-message.ts";
 import {
   askShownToOwnerAsOther,
@@ -123,6 +124,9 @@ function setup() {
     next: [] as (() => Promise<SudoStart>)[],
     reportThrows: false,
     removeThrows: false,
+    // Task 5cb34bef: a run store whose write or read fails.
+    addThrows: false,
+    listThrows: false,
     // Task b94dfd25 4b: the agent's cwd on its host, and the agents whose
     // manager has their own OS user.
     cwdState: new Map<string, "ok" | "missing" | "not_ready">(),
@@ -136,20 +140,37 @@ function setup() {
   }[] = [];
   const done: ReturnType<typeof deferred<SudoRunResult>>[] = [];
   let probes = 0;
+  // Each close the ask store records, with the sudo request it closed.
+  const closures: { requestId: string | undefined; closure: AskClosure }[] = [];
+  const history = {
+    record: (entry: AskEntry, closure: AskClosure) =>
+      closures.push({ requestId: entry.sudo?.requestId, closure }),
+    recordEvent: () => {},
+    has: () => false,
+    pageAskId: () => null,
+    recordPage: () => {},
+  } as unknown as AskHistory;
 
   function boot() {
     const asks = createAskStore({
       persistence: createAskFilePersistence(asksPath),
       onChange: (change) => events.push(change),
+      history,
     });
     const store = createSudoRunStore(runsPath);
     const runs: SudoRunStore = {
-      add: (row) => store.add(row),
+      add: (row) => {
+        if (control.addThrows) throw new Error("disk full");
+        store.add(row);
+      },
       remove: (requestId) => {
         if (control.removeThrows) throw new Error("disk full");
         store.remove(requestId);
       },
-      list: () => store.list(),
+      list: () => {
+        if (control.listThrows) throw new Error("EIO");
+        return store.list();
+      },
     };
     const requests = createSudoRequests({
       asks,
@@ -206,6 +227,7 @@ function setup() {
     audience,
     events,
     reports,
+    closures,
     control,
     starts,
     done,
@@ -836,18 +858,57 @@ describe("sudo does not start the command", () => {
     expect(failure(await run(t, requestId))).toBe("ok");
   });
 
-  it("the run row is written only once sudo started the command", async () => {
+  it("the run row is on disk before sudo is spawned, and goes at each refusal and at the lock-out (task 5cb34bef)", async () => {
     const t = setup();
     const requestId = await open(t);
-    const auth = deferred<SudoStart>();
-    t.control.next.push(() => auth.promise);
-    const pending = run(t, requestId);
-    await flush();
-    // During auth: no row, so a restart now tells the agent nothing false.
-    expect(t.runs.list()).toEqual([]);
-    auth.resolve({ kind: "started", done: new Promise(() => {}) });
-    await pending;
-    expect(t.runs.list().map((row) => row.requestId)).toEqual([requestId]);
+    // What a restart while sudo checks the password would find.
+    const atSpawn: unknown[] = [];
+    const left: unknown[] = [];
+    for (let i = 0; i < SUDO_WRONG_PASSWORD_MAX; i++) {
+      t.control.next.push(() => {
+        atSpawn.push(createSudoRunStore(t.runsPath).list());
+        return refused()();
+      });
+      const r = await run(t, requestId, { password: `wrong-${i}` });
+      expect(failure(r)).toBe("422 not_started");
+      left.push(createSudoRunStore(t.runsPath).list());
+    }
+    const row = {
+      requestId,
+      agentId: "a1",
+      command: COMMAND,
+      startedAt: NOW,
+      memberUserId: "u-owner",
+    };
+    expect(atSpawn).toEqual([[row], [row], [row]]);
+    // The last one is the lock-out: the ask closed.
+    expect(left).toEqual([[], [], []]);
+    expect(outcomes(t)).toEqual([["a1", "locked_out", "u-owner"]]);
+  });
+
+  it("a run row that cannot be written: 500 request_failed, sudo is never spawned, the ask stays open (task 5cb34bef)", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    t.control.addThrows = true;
+    const r = await run(t, requestId);
+    expect(failure(r)).toBe("500 request_failed");
+    expect(t.starts).toEqual([]);
+    expect(t.asks.listAll().map((e) => e.sudo?.requestId)).toEqual([requestId]);
+    // The agent is free.
+    t.control.addThrows = false;
+    expect(failure(await run(t, requestId))).toBe("ok");
+    expect(t.starts).toHaveLength(1);
+  });
+
+  it("run rows that cannot be read: 500 request_failed, sudo is never spawned (task 5cb34bef)", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    t.control.listThrows = true;
+    const r = await run(t, requestId);
+    t.control.listThrows = false;
+    expect(failure(r)).toBe("500 request_failed");
+    expect(t.starts).toEqual([]);
+    expect(failure(await run(t, requestId))).toBe("ok");
   });
 });
 
@@ -888,6 +949,428 @@ describe("a restart during a run", () => {
     again.requests.recover();
     expect(t.reports.map((x) => x.agentId).sort()).toEqual(["a1", "a3"]);
     expect(again.runs.list()).toEqual([]);
+  });
+});
+
+// Task 5cb34bef gap startWindow: the server stops after the row is written
+// and before it read sudo's answer. The next boot finds the row and the
+// request still open.
+describe("a stop while sudo checks the password", () => {
+  // A Run left in sudo's auth by a stop, and the instance of the next boot.
+  async function stoppedInAuth(t: T, requestId: string, user = "u-owner") {
+    t.control.next.push(() => new Promise<SudoStart>(() => {}));
+    void run(t, requestId, { user });
+    await flush();
+    expect(t.starts).toHaveLength(1);
+    t.reports.length = 0;
+    return t.boot();
+  }
+
+  it("until the boot's recover, the request is held: Run and Decline are refused and sudo is not spawned again", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    const again = await stoppedInAuth(t, requestId);
+    // The enabling state: the request is open and its row is on disk.
+    expect(again.asks.listAll().map((e) => e.sudo?.requestId)).toEqual([
+      requestId,
+    ]);
+    expect(again.runs.list().map((row) => row.requestId)).toEqual([requestId]);
+    const r = await again.requests.run("u-owner", "a1", requestId, {
+      password: PASSWORD,
+    });
+    expect(failure(r)).toBe("409 run_in_progress");
+    expect(failure(again.requests.decline("u-owner", "a1", requestId))).toBe(
+      "409 run_in_progress",
+    );
+    expect(t.starts).toHaveLength(1);
+    expect(again.runs.list().map((row) => row.requestId)).toEqual([requestId]);
+    expect(again.asks.listAll()).toHaveLength(1);
+  });
+
+  it("a row holds only its own request: another request of the agent runs", async () => {
+    const t = setup();
+    const held = await open(t);
+    const other = await open(t);
+    const again = await stoppedInAuth(t, held);
+    const r = await again.requests.run("u-owner", "a1", other, {
+      password: PASSWORD,
+    });
+    expect(failure(r)).toBe("ok");
+    expect(t.starts).toHaveLength(2);
+  });
+
+  it("recover closes the open request as ran by the row's member, tells the agent the result is unknown and drops the row", async () => {
+    const t = setup();
+    // Dana is the member the request names; the agent's manager is Nil.
+    const requestId = await open(t, "a1", {
+      command: COMMAND,
+      reason: REASON,
+      member: "Dana",
+    });
+    const again = await stoppedInAuth(t, requestId, "u-owner2");
+    again.requests.recover();
+    expect(again.asks.listAll()).toEqual([]);
+    expect(
+      t.closures
+        .filter((c) => c.requestId === requestId)
+        .map((c) => [c.closure.outcome, c.closure.byUserId]),
+    ).toEqual([["ran", "u-owner2"]]);
+    expect(outcomes(t)).toEqual([["a1", "restarted", "u-owner2"]]);
+    expect(again.runs.list()).toEqual([]);
+    // Nothing is left to run.
+    expect(
+      failure(
+        await again.requests.run("u-owner2", "a1", requestId, {
+          password: PASSWORD,
+        }),
+      ),
+    ).toBe("404 not_found");
+    expect(t.starts).toHaveLength(1);
+  });
+
+  it("recover does not close again a request the run already closed", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    await run(t, requestId);
+    const again = t.boot();
+    again.requests.recover();
+    expect(
+      t.closures
+        .filter((c) => c.requestId === requestId)
+        .map((c) => c.closure.outcome),
+    ).toEqual(["ran"]);
+    expect(again.runs.list()).toEqual([]);
+  });
+
+  it("a close that throws stops neither the report nor the other rows", async () => {
+    const t = setup();
+    const first = await open(t);
+    const second = await open(t, "a3");
+    t.control.next.push(() => new Promise<SudoStart>(() => {}));
+    t.control.next.push(() => new Promise<SudoStart>(() => {}));
+    void run(t, first);
+    void run(t, second, { agent: "a3" });
+    await flush();
+    t.reports.length = 0;
+    const again = t.boot();
+    const remove = again.asks.remove.bind(again.asks);
+    let calls = 0;
+    again.asks.remove = (id, close) => {
+      calls++;
+      if (calls === 1) throw new Error("disk full");
+      return remove(id, close);
+    };
+    again.requests.recover();
+    expect(calls).toBe(2);
+    expect(t.reports.map((x) => [x.agentId, x.outcome]).sort()).toEqual([
+      ["a1", "restarted"],
+      ["a3", "restarted"],
+    ]);
+    expect(again.runs.list()).toEqual([]);
+    expect(again.asks.listAll()).toHaveLength(1);
+  });
+});
+
+// The rows recover() reports are the ones a stop left: a Run started after
+// the boot and before recover() is no restart's (task 5cb34bef).
+describe("a Run between the boot and recover()", () => {
+  it("recover() neither reports nor drops the row of a run started after the boot", async () => {
+    const t = setup();
+    const cut = await open(t);
+    t.control.next.push(() => new Promise<SudoStart>(() => {}));
+    void run(t, cut);
+    await flush();
+    const later = await open(t, "a3");
+    const again = t.boot();
+    t.reports.length = 0;
+    expect(
+      failure(
+        await again.requests.run("u-owner", "a3", later, {
+          password: PASSWORD,
+        }),
+      ),
+    ).toBe("ok");
+    again.requests.recover();
+    expect(t.reports.map((x) => [x.agentId, x.outcome])).toEqual([
+      ["a3", "started"],
+      ["a1", "restarted"],
+    ]);
+    expect(again.runs.list().map((row) => row.requestId)).toEqual([later]);
+    // The run still ends as a run.
+    t.done.at(-1)!.resolve(RESULT);
+    await flush();
+    expect(t.reports.map((x) => [x.agentId, x.outcome]).at(-1)).toEqual([
+      "a3",
+      "finished",
+    ]);
+    expect(again.runs.list()).toEqual([]);
+  });
+});
+
+// Where the root side outlives a stop (bun run dev), a sudo that had the
+// password can start the command after the boot: the removal of the agent
+// waits for recover() too, while a row of the agent is left from the stop
+// (Isomux Worker 5's TLC finding, SudoOutlives).
+describe("whenAnswered before recover()", () => {
+  async function leftInAuth(t: T, requestId: string, agent = "a1") {
+    t.control.next.push(() => new Promise<SudoStart>(() => {}));
+    void run(t, requestId, { agent });
+    await flush();
+    t.reports.length = 0;
+  }
+
+  it("waits while a row of the agent is left from the stop, and runs once recover() closed its request as ran", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    const other = await open(t);
+    await leftInAuth(t, requestId);
+    const again = t.boot();
+    const seen: { open: (string | undefined)[]; reports: string[] }[] = [];
+    again.requests.whenAnswered("a1", () => {
+      seen.push({
+        open: again.asks.listAll().map((e) => e.sudo?.requestId),
+        reports: t.reports.map((x) => x.outcome),
+      });
+      again.asks.removeAgent("a1");
+    });
+    expect(seen).toEqual([]);
+    again.requests.recover();
+    expect(seen).toEqual([{ open: [other], reports: ["restarted"] }]);
+    const closed = (id: string) =>
+      t.closures
+        .filter((c) => c.requestId === id)
+        .map((c) => c.closure.outcome);
+    expect(closed(requestId)).toEqual(["ran"]);
+    expect(closed(other)).toEqual(["agent_removed"]);
+  });
+
+  it("a Run of the agent answered before recover(): the removal still waits for recover() when a row of the agent is left", async () => {
+    const t = setup();
+    const left = await open(t);
+    const later = await open(t);
+    await leftInAuth(t, left);
+    const again = t.boot();
+    const auth = deferred<SudoStart>();
+    t.control.next.push(() => auth.promise);
+    const pending = again.requests.run("u-owner", "a1", later, {
+      password: "wrong",
+    });
+    await flush();
+    const seen: (string | undefined)[][] = [];
+    again.requests.whenAnswered("a1", () => {
+      seen.push(again.asks.listAll().map((e) => e.sudo?.requestId));
+      again.asks.removeAgent("a1");
+    });
+    auth.resolve({ kind: "auth_failed", reason: "sudo: 1 incorrect password" });
+    expect(failure(await pending)).toBe("422 not_started");
+    // The left request is still open: its sudo may start the command.
+    expect(seen).toEqual([]);
+    again.requests.recover();
+    expect(seen).toEqual([[later]]);
+    expect(
+      t.closures
+        .filter((c) => c.requestId === left)
+        .map((c) => c.closure.outcome),
+    ).toEqual(["ran"]);
+  });
+
+  it("runs at once for an agent with no row left from the stop", async () => {
+    const t = setup();
+    await leftInAuth(t, await open(t));
+    const again = t.boot();
+    let calls = 0;
+    again.requests.whenAnswered("a3", () => calls++);
+    expect(calls).toBe(1);
+  });
+
+  it("after recover(), the row of a live run does not hold it", async () => {
+    const t = setup();
+    await leftInAuth(t, await open(t));
+    const again = t.boot();
+    again.requests.recover();
+    const opened = await again.requests.open("a1", {
+      command: COMMAND,
+      reason: REASON,
+    });
+    if (!opened.ok) throw new Error("open refused");
+    expect(
+      failure(
+        await again.requests.run("u-owner", "a1", opened.requestId, {
+          password: PASSWORD,
+        }),
+      ),
+    ).toBe("ok");
+    expect(again.runs.list()).toHaveLength(1);
+    let calls = 0;
+    again.requests.whenAnswered("a1", () => calls++);
+    expect(calls).toBe(1);
+  });
+
+  it("a recover() that cannot read the rows still runs the waiting callbacks", async () => {
+    const t = setup();
+    await leftInAuth(t, await open(t));
+    t.control.listThrows = true;
+    const saved = console.error;
+    console.error = () => {};
+    let calls = 0;
+    try {
+      const again = t.boot();
+      again.requests.whenAnswered("a1", () => calls++);
+      again.requests.recover();
+    } finally {
+      console.error = saved;
+      t.control.listThrows = false;
+    }
+    expect(calls).toBe(1);
+  });
+});
+
+// Task 5cb34bef gap agentRemoved: the agent's removal closes its asks only
+// once sudo answered a Run in flight (office-event-fanout.ts calls
+// removeAgent through whenAnswered).
+describe("whenAnswered", () => {
+  it("runs at once when the agent has no Run, and when sudo already started the command", async () => {
+    const t = setup();
+    let calls = 0;
+    t.requests.whenAnswered("a1", () => calls++);
+    expect(calls).toBe(1);
+    await run(t, await open(t));
+    // The command runs (the agent is still busy), but sudo answered.
+    expect(failure(await run(t, await open(t)))).toBe("409 run_in_progress");
+    t.requests.whenAnswered("a1", () => calls++);
+    expect(calls).toBe(2);
+  });
+
+  it("another agent's Run does not hold it", async () => {
+    const t = setup();
+    t.control.next.push(() => new Promise<SudoStart>(() => {}));
+    void run(t, await open(t));
+    await flush();
+    let calls = 0;
+    t.requests.whenAnswered("a3", () => calls++);
+    expect(calls).toBe(1);
+  });
+
+  it("waits while sudo checks the password, and runs once the request closed as ran", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    const other = await open(t);
+    const auth = deferred<SudoStart>();
+    t.control.next.push(() => auth.promise);
+    const pending = run(t, requestId);
+    await flush();
+    const seen: { open: (string | undefined)[]; reports: string[] }[] = [];
+    // What the fan-out does for a removed agent.
+    t.requests.whenAnswered("a1", () => {
+      seen.push({
+        open: t.asks.listAll().map((e) => e.sudo?.requestId),
+        reports: t.reports.map((x) => x.outcome),
+      });
+      t.asks.removeAgent("a1");
+    });
+    expect(seen).toEqual([]);
+    auth.resolve({ kind: "started", done: new Promise(() => {}) });
+    expect(failure(await pending)).toBe("ok");
+    expect(seen).toEqual([{ open: [other], reports: ["started"] }]);
+    const closed = (id: string) =>
+      t.closures
+        .filter((c) => c.requestId === id)
+        .map((c) => c.closure.outcome);
+    expect(closed(requestId)).toEqual(["ran"]);
+    expect(closed(other)).toEqual(["agent_removed"]);
+  });
+
+  it("waits while sudo checks the password, and runs after a refusal, with the request still open", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    const auth = deferred<SudoStart>();
+    t.control.next.push(() => auth.promise);
+    const pending = run(t, requestId, { password: "wrong" });
+    await flush();
+    const seen: (string | undefined)[][] = [];
+    t.requests.whenAnswered("a1", () => {
+      seen.push(t.asks.listAll().map((e) => e.sudo?.requestId));
+      t.asks.removeAgent("a1");
+    });
+    expect(seen).toEqual([]);
+    auth.resolve({ kind: "auth_failed", reason: "sudo: 1 incorrect password" });
+    expect(failure(await pending)).toBe("422 not_started");
+    expect(seen).toEqual([[requestId]]);
+    expect(
+      t.closures
+        .filter((c) => c.requestId === requestId)
+        .map((c) => c.closure.outcome),
+    ).toEqual(["agent_removed"]);
+  });
+
+  it("runs after the lock-out closed the request", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    for (let i = 0; i < SUDO_WRONG_PASSWORD_MAX - 1; i++) {
+      t.control.next.push(refused());
+      await run(t, requestId, { password: `wrong-${i}` });
+    }
+    const auth = deferred<SudoStart>();
+    t.control.next.push(() => auth.promise);
+    const pending = run(t, requestId, { password: "wrong-last" });
+    await flush();
+    const seen: string[][] = [];
+    t.requests.whenAnswered("a1", () =>
+      seen.push(t.reports.map((x) => x.outcome)),
+    );
+    expect(seen).toEqual([]);
+    auth.resolve({
+      kind: "auth_failed",
+      reason: "sudo: 3 incorrect password attempts",
+    });
+    expect(failure(await pending)).toBe("422 not_started");
+    expect(seen).toEqual([["locked_out"]]);
+  });
+
+  it("runs after a start that throws", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    const auth = deferred<SudoStart>();
+    t.control.next.push(() => auth.promise);
+    const pending = run(t, requestId);
+    await flush();
+    let calls = 0;
+    t.requests.whenAnswered("a1", () => calls++);
+    expect(calls).toBe(0);
+    auth.reject(new Error("spawn failed"));
+    expect(failure(await pending)).toBe("500 run_failed");
+    expect(calls).toBe(1);
+  });
+
+  it("a callback that throws reaches neither the Run's answer nor the next callback, and each runs once", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    const auth = deferred<SudoStart>();
+    const ran = deferred<SudoRunResult>();
+    t.control.next.push(() => auth.promise);
+    const pending = run(t, requestId);
+    await flush();
+    const calls: string[] = [];
+    const errors: unknown[][] = [];
+    const saved = console.error;
+    console.error = (...args: unknown[]) => errors.push(args);
+    try {
+      t.requests.whenAnswered("a1", () => {
+        calls.push("first");
+        throw new Error("removeAgent failed");
+      });
+      t.requests.whenAnswered("a1", () => calls.push("second"));
+      auth.resolve({ kind: "started", done: ran.promise });
+      expect(failure(await pending)).toBe("ok");
+    } finally {
+      console.error = saved;
+    }
+    expect(calls).toEqual(["first", "second"]);
+    // A later Run of the agent does not run them again.
+    ran.resolve(RESULT);
+    await flush();
+    expect(failure(await run(t, await open(t)))).toBe("ok");
+    expect(calls).toEqual(["first", "second"]);
   });
 });
 

@@ -128,7 +128,7 @@ expect() {
   fi
 }
 
-models=(SudoBase SudoGraceful SudoNoPassword SudoOutlives SudoFixed SudoFixedWide CopiesBase CopiesFixed)
+models=(SudoBase SudoGraceful SudoNoPassword SudoOutlives SudoWide CopiesBase CopiesFixed)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -136,26 +136,34 @@ witnesses=(
   SudoBase:W_Decline SudoBase:W_AgentRemoved SudoBase:W_Refused
   SudoBase:W_RestartTold SudoBase:W_RunAfterRestart SudoBase:W_BootAfterFinish
   SudoBase:W_StaleCardRefused SudoNoPassword:W_Start SudoOutlives:W_Start
-  SudoOutlives:W_OrphanStart SudoFixedWide:W_OrphanStart
-  SudoFixed:W_Start SudoFixed:W_Finish SudoFixed:W_RestartTold
-  SudoFixed:W_AgentRemoved SudoFixed:W_Lockout SudoFixedWide:W_Start
+  SudoOutlives:W_OrphanStart SudoWide:W_OrphanStart SudoWide:W_Start
   CopiesBase:W_Installed CopiesBase:W_SwapCaught CopiesBase:W_StopMidway
   CopiesFixed:W_Installed CopiesFixed:W_SwapCaught CopiesFixed:W_StopMidway
 )
 
-# <label>:<bugs put back>:<base cfg>:<property>. The sudo mutants run on the
-# fixed config, so no known gap hides them.
+# <label>:<bugs put back>:<base cfg>:<property>.
 mutants=(
-  'editable:"editable":SudoFixed:RunsShownText'
-  'idReuse:"idReuse":SudoFixed:RunsShownText'
-  'noBusy:"noBusy":SudoFixed:AtMostOnce'
-  'withdrawWhileBusy:"withdrawWhileBusy":SudoFixed:NoRunAfterClose'
-  'declineWhileBusy:"declineWhileBusy":SudoFixed:NoRunAfterClose'
-  'lockoutOpen:"lockoutOpen":SudoFixed:NoRunAfterClose'
-  'agentAnswers:"agentAnswers":SudoFixedWide:NoAgentRoot'
-  'anyMember:"anyMember":SudoFixed:RootOnlyApproved'
-  'otherOwner:"otherOwner":SudoFixed:RootOnlyApproved'
-  'recoverReruns:"recoverReruns":SudoFixed:RestartNoRerun'
+  'editable:"editable":SudoBase:RunsShownText'
+  'idReuse:"idReuse":SudoBase:RunsShownText'
+  'noBusy:"noBusy","runWhileRowed":SudoBase:AtMostOnce'
+  'withdrawWhileBusy:"withdrawWhileBusy","withdrawWhileRowed":SudoBase:NoRunAfterClose'
+  'declineWhileBusy:"declineWhileBusy","declineWhileRowed":SudoBase:NoRunAfterClose'
+  'lockoutOpen:"lockoutOpen":SudoBase:NoRunAfterClose'
+  'agentAnswers:"agentAnswers":SudoWide:NoAgentRoot'
+  'anyMember:"anyMember":SudoBase:RootOnlyApproved'
+  'otherOwner:"otherOwner":SudoBase:RootOnlyApproved'
+  'recoverReruns:"recoverReruns":SudoBase:RestartNoRerun'
+  'rowAfterStart:"rowAfterStart":SudoBase:AtMostOnce'
+  'rowAfterStartTold:"rowAfterStart":SudoBase:StartTold'
+  'rowAfterStartGraceful:"rowAfterStart":SudoGraceful:AtMostOnce'
+  'rowAfterStartGracefulTold:"rowAfterStart":SudoGraceful:StartTold'
+  'rowAfterStartOutlives:"rowAfterStart":SudoOutlives:NoRunAfterClose'
+  'removeNoWait:"removeNoWait":SudoBase:NoRunAfterClose'
+  'removeNoWaitOutlives:"removeNoWait":SudoOutlives:NoRunAfterClose'
+  'runWhileRowed:"runWhileRowed":SudoBase:AtMostOnce'
+  'declineWhileRowed:"declineWhileRowed":SudoOutlives:NoRunAfterClose'
+  'withdrawWhileRowed:"withdrawWhileRowed":SudoOutlives:NoRunAfterClose'
+  'recoverAll:"recoverAll":SudoBase:UnknownOnlyCut'
   'checkStaged:"checkStaged":CopiesFixed:InstalledHashShown'
   'installStaged:"installStaged":CopiesFixed:InstalledHashShown'
   'hashAtRun:"hashAtRun":CopiesFixed:InstalledIsMain'
@@ -163,15 +171,7 @@ mutants=(
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  startWindow:SudoBase:AtMostOnce
-  startWindow:SudoBase:StartTold
-  startWindow:SudoGraceful:AtMostOnce
-  startWindow:SudoGraceful:StartTold
-  startWindow:SudoOutlives:AtMostOnce
-  startWindow:SudoOutlives:NoRunAfterClose
-  agentRemoved:SudoBase:NoRunAfterClose
   refusalsReset:SudoBase:LockoutBound
-  refusalsReset:SudoFixed:LockoutBound
   stagedHash:CopiesBase:InstalledIsMain
   halfCopy:CopiesBase:NoHalfCopy
 )

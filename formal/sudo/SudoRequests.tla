@@ -35,8 +35,6 @@ CONSTANTS
                       \* office not run by systemd, for example bun run dev)
     NoPasswordNeeded, \* TRUE: sudo starts the command whatever the password
                       \* (the manager has an own OS user, NOPASSWD sudo)
-    RowFirst,         \* the fix of the start window (README "Findings")
-    RemoveWaits,      \* the fix of the agent removal (README "Findings")
     Bugs,             \* defects put back (README "Teeth")
     KnownGaps         \* gaps the board tracks; a property excuses only these
 
@@ -54,6 +52,7 @@ VARIABLES
     \* Durable.
     ask,       \* [ReqIds -> [st, ag, mem, cmd]]: the asks store's sudo asks
     rows,      \* SUBSET ReqIds: sudo-runs.json
+    rowEp,     \* [ReqIds -> Nat]: the boot (epoch) in which each row was written
     \* In memory.
     up,        \* the server runs
     busy,      \* SUBSET Agents: createSudoRequests' busy set
@@ -74,19 +73,30 @@ VARIABLES
     wrongs,    \* [ReqIds -> Nat]: wrong passwords sudo refused, over all boots
     gone,      \* SUBSET Agents: agents a member removed
     orphans,   \* flights in "auth" whose sudo outlived a stop (RootOutlivesStop)
-    excused    \* requests a stop hit in a window KnownGaps names
+    recovered  \* recover() ran since the last boot
 
-vars == <<ask, rows, up, busy, refusals, flights, root, shown, clicks, stops,
-          epoch, appr, starts, closedG, told, excused, wrongs, gone, orphans>>
+vars == <<ask, rows, rowEp, up, busy, refusals, flights, root, shown, clicks, stops,
+          epoch, appr, starts, closedG, told, recovered, wrongs, gone, orphans>>
 
 Bug(b) == b \in Bugs
 Gap(g) == g \in KnownGaps
+
+\* The run's row is written before sudo is spawned and recover() closes its
+\* ask (task 5cb34bef). Bug "rowAfterStart": the row only after the server
+\* read the start marker.
+RowFirst == ~Bug("rowAfterStart")
+
+\* A row holds its request until recover() drops it: its Run, Decline and
+\* withdraw answer 409. Bugs "runWhileRowed", "declineWhileRowed" and
+\* "withdrawWhileRowed" drop the check in one of them.
+Rowed(r) == RowFirst /\ r \in rows
 
 FreeAsk == [st |-> "free", ag |-> None, mem |-> None, cmd |-> None]
 
 Init ==
     /\ ask = [r \in ReqIds |-> FreeAsk]
     /\ rows = {}
+    /\ rowEp = [r \in ReqIds |-> 0]
     /\ up = TRUE
     /\ busy = {}
     /\ refusals = [r \in ReqIds |-> 0]
@@ -94,7 +104,8 @@ Init ==
     /\ root = {}
     /\ shown = [m \in Members |-> [r \in ReqIds |-> None]]
     /\ clicks = 0 /\ stops = 0 /\ epoch = 0
-    /\ appr = {} /\ starts = {} /\ closedG = {} /\ told = {} /\ excused = {}
+    /\ appr = {} /\ starts = {} /\ closedG = {} /\ told = {}
+    /\ recovered = TRUE
     /\ wrongs = [r \in ReqIds |-> 0]
     /\ gone = {}
     /\ orphans = {}
@@ -118,19 +129,21 @@ Open(a, r, m, c) ==
        \/ Bug("idReuse") /\ ask[r].st = "closed"
     /\ m \in Owners
     /\ ask' = [ask EXCEPT ![r] = [st |-> "open", ag |-> a, mem |-> m, cmd |-> c]]
-    /\ UNCHANGED <<rows, up, busy, refusals, flights, root, shown, clicks,
-                   stops, epoch, appr, starts, closedG, told, excused, wrongs, gone, orphans>>
+    /\ UNCHANGED <<rows, rowEp, up, busy, refusals, flights, root, shown, clicks,
+                   stops, epoch, appr, starts, closedG, told, recovered, wrongs, gone, orphans>>
 
 \* The agent's delete of its ask (handlers/asks.ts): 409 run_in_progress
-\* while a run of the agent holds it.
+\* while a run of the agent holds it, or while a row holds the request
+\* (runInProgress).
 Withdraw(r) ==
     /\ up
     /\ IsOpen(r)
     /\ ask[r].ag \notin busy \/ Bug("withdrawWhileBusy")
+    /\ ~Rowed(r) \/ Bug("withdrawWhileRowed")
     /\ ask' = [ask EXCEPT ![r].st = "closed"]
     /\ closedG' = closedG \cup {<<r, "withdrawn">>}
-    /\ UNCHANGED <<rows, up, busy, refusals, flights, root, shown, clicks,
-                   stops, epoch, appr, starts, told, excused, wrongs, gone, orphans>>
+    /\ UNCHANGED <<rows, rowEp, up, busy, refusals, flights, root, shown, clicks,
+                   stops, epoch, appr, starts, told, recovered, wrongs, gone, orphans>>
 
 \* An edit of a sudo ask answers 409 sudo_request. Bug "editable" lets the
 \* agent change the command of an open request.
@@ -140,24 +153,30 @@ Edit(r, c) ==
     /\ IsOpen(r)
     /\ ask[r].cmd # c
     /\ ask' = [ask EXCEPT ![r].cmd = c]
-    /\ UNCHANGED <<rows, up, busy, refusals, flights, root, shown, clicks,
-                   stops, epoch, appr, starts, closedG, told, excused, wrongs, gone, orphans>>
+    /\ UNCHANGED <<rows, rowEp, up, busy, refusals, flights, root, shown, clicks,
+                   stops, epoch, appr, starts, closedG, told, recovered, wrongs, gone, orphans>>
 
 \* A member removes the agent: asks.removeAgent (office-event-fanout.ts)
-\* closes every ask of the agent as agent_removed. It does not wait for a
-\* run that holds the agent's request; with the fix (RemoveWaits) it does.
+\* closes every ask of the agent as agent_removed, once sudo has answered
+\* the agent's Run in flight and run() has handled the answer
+\* (whenAnswered): no flight of the agent before "run". After a boot it
+\* also waits for recover() when a row of the agent is left: where sudo
+\* outlives a stop, that row's command may still start. Bug
+\* "removeNoWait": the close does not wait.
 RemoveAgent(a) ==
     /\ up
     /\ a \notin gone
-    /\ a \notin busy \/ ~RemoveWaits
+    /\ \/ /\ ~\E f \in flights : f.ag = a /\ f.st \in {"auth", "live", "rowed"}
+          /\ recovered \/ ~\E q \in rows : ask[q].ag = a /\ rowEp[q] < epoch
+       \/ Bug("removeNoWait")
     /\ gone' = gone \cup {a}
     /\ ask' = [r \in ReqIds |->
                  IF ask[r].ag = a /\ IsOpen(r)
                  THEN [ask[r] EXCEPT !.st = "closed"] ELSE ask[r]]
     /\ closedG' = closedG \cup
          {<<r, "agentRemoved">> : r \in {q \in ReqIds : ask[q].ag = a /\ IsOpen(q)}}
-    /\ UNCHANGED <<rows, up, busy, refusals, flights, root, shown, clicks,
-                   stops, epoch, appr, starts, told, excused, wrongs, orphans>>
+    /\ UNCHANGED <<rows, rowEp, up, busy, refusals, flights, root, shown, clicks,
+                   stops, epoch, appr, starts, told, recovered, wrongs, orphans>>
 
 -----------------------------------------------------------------------------
 (* The member *)
@@ -176,8 +195,8 @@ Refresh(m) ==
     /\ up
     /\ shown' = [shown EXCEPT ![m] =
                     [r \in ReqIds |-> IF Sees(m, r) THEN ask[r].cmd ELSE None]]
-    /\ UNCHANGED <<ask, rows, up, busy, refusals, flights, root, clicks,
-                   stops, epoch, appr, starts, closedG, told, excused, wrongs, gone, orphans>>
+    /\ UNCHANGED <<ask, rows, rowEp, up, busy, refusals, flights, root, clicks,
+                   stops, epoch, appr, starts, closedG, told, recovered, wrongs, gone, orphans>>
 
 \* answerable: the request is open, of this agent, for this member, who is
 \* an office owner.
@@ -188,8 +207,8 @@ Answerable(who, r) ==
        \/ Bug("otherOwner") /\ who \in Owners
        \/ Bug("agentAnswers") /\ who \in Agents
 
-\* run: answerable, a one-line password, the agent not busy, then busy.add
-\* before the first await. A member clicks Run on a card their browser
+\* run: answerable, a one-line password, the agent not busy, no row of the
+\* request, then busy.add and the row before the first await. A member clicks Run on a card their browser
 \* shows; an agent (only with bug "agentAnswers": the route admits browser
 \* sessions only) posts any request id. Nobody but a member who knows it
 \* types the right password.
@@ -200,6 +219,7 @@ Run(who, r, pw) ==
     /\ pw = "right" => who \in KnowsPw
     /\ Answerable(who, r)
     /\ ask[r].ag \notin busy \/ Bug("noBusy")
+    /\ ~Rowed(r) \/ Bug("runWhileRowed")
     /\ LET n == clicks + 1 IN
        /\ clicks' = n
        /\ busy' = busy \cup {ask[r].ag}
@@ -213,21 +233,24 @@ Run(who, r, pw) ==
               named |-> who = ask[r].mem, ep |-> epoch]}
        \* The fix: the run's row before sudo is spawned.
        /\ rows' = IF RowFirst THEN rows \cup {r} ELSE rows
+       /\ rowEp' = IF RowFirst THEN [rowEp EXCEPT ![r] = epoch] ELSE rowEp
     /\ UNCHANGED <<ask, up, refusals, root, shown, stops, epoch, starts,
-                   closedG, told, excused, wrongs, gone, orphans>>
+                   closedG, told, recovered, wrongs, gone, orphans>>
 
-\* The member's Decline: the same checks; 409 run_in_progress while busy.
+\* The member's Decline: the same checks; 409 run_in_progress while busy
+\* or while a row holds the request.
 Decline(m, r) ==
     /\ up
     /\ shown[m][r] # None
     /\ Answerable(m, r)
     /\ m \in Members
     /\ ask[r].ag \notin busy \/ Bug("declineWhileBusy")
+    /\ ~Rowed(r) \/ Bug("declineWhileRowed")
     /\ ask' = [ask EXCEPT ![r].st = "closed"]
     /\ refusals' = [refusals EXCEPT ![r] = 0]
     /\ closedG' = closedG \cup {<<r, "declined">>}
-    /\ UNCHANGED <<rows, up, busy, flights, root, shown, clicks, stops, epoch,
-                   appr, starts, told, excused, wrongs, gone, orphans>>
+    /\ UNCHANGED <<rows, rowEp, up, busy, flights, root, shown, clicks, stops, epoch,
+                   appr, starts, told, recovered, wrongs, gone, orphans>>
 
 -----------------------------------------------------------------------------
 (* sudo and the run *)
@@ -246,7 +269,7 @@ Auth(f) ==
                  {[n |-> f.n, r |-> f.r, cmd |-> f.cmd,
                    closed |-> ClosedHow(f.r), ep |-> epoch]}
             /\ flights' = (flights \ {f}) \cup {[f EXCEPT !.st = "live"]}
-            /\ UNCHANGED <<ask, rows, busy, refusals, closedG, wrongs, orphans>>
+            /\ UNCHANGED <<ask, rows, rowEp, busy, refusals, closedG, wrongs, orphans>>
        ELSE LET k == refusals[f.r] + 1 IN
             /\ wrongs' = [wrongs EXCEPT ![f.r] = @ + 1]
             /\ IF k >= SUDO_WRONG_PASSWORD_MAX
@@ -260,7 +283,7 @@ Auth(f) ==
             /\ busy' = busy \ {f.ag}
             /\ rows' = IF RowFirst THEN rows \ {f.r} ELSE rows
             /\ UNCHANGED <<root, starts, orphans>>
-    /\ UNCHANGED <<up, shown, clicks, stops, epoch, appr, told, excused, gone, orphans>>
+    /\ UNCHANGED <<rowEp, up, shown, clicks, stops, epoch, appr, told, recovered, gone, orphans>>
 
 \* run, after startSudo answers "started": the row first (runs.add), then
 \* the ask closes (asks.remove, outcome "ran"). One synchronous block; a
@@ -270,9 +293,10 @@ RowAdd(f) ==
     /\ f \in flights
     /\ f.st = "live"
     /\ rows' = rows \cup {f.r}
+    /\ rowEp' = IF f.r \in rows THEN rowEp ELSE [rowEp EXCEPT ![f.r] = epoch]
     /\ flights' = (flights \ {f}) \cup {[f EXCEPT !.st = "rowed"]}
     /\ UNCHANGED <<ask, up, busy, refusals, root, shown, clicks, stops, epoch,
-                   appr, starts, closedG, told, excused, wrongs, gone, orphans>>
+                   appr, starts, closedG, told, recovered, wrongs, gone, orphans>>
 
 AskClose(f) ==
     /\ up
@@ -281,15 +305,15 @@ AskClose(f) ==
     /\ ask' = [ask EXCEPT ![f.r].st = IF @ = "open" THEN "closed" ELSE @]
     /\ refusals' = [refusals EXCEPT ![f.r] = 0]
     /\ flights' = (flights \ {f}) \cup {[f EXCEPT !.st = "run"]}
-    /\ UNCHANGED <<rows, up, busy, root, shown, clicks, stops, epoch, appr,
-                   starts, closedG, told, excused, wrongs, gone, orphans>>
+    /\ UNCHANGED <<rows, rowEp, up, busy, root, shown, clicks, stops, epoch, appr,
+                   starts, closedG, told, recovered, wrongs, gone, orphans>>
 
 \* The root command ends (its own end, or the 30-minute limit).
 RootEnd(n) ==
     /\ n \in root
     /\ root' = root \ {n}
-    /\ UNCHANGED <<ask, rows, up, busy, refusals, flights, shown, clicks,
-                   stops, epoch, appr, starts, closedG, told, excused, wrongs, gone, orphans>>
+    /\ UNCHANGED <<ask, rows, rowEp, up, busy, refusals, flights, shown, clicks,
+                   stops, epoch, appr, starts, closedG, told, recovered, wrongs, gone, orphans>>
 
 \* finish: the row goes, the agent hears the end, the agent is free.
 Finish(f) ==
@@ -299,10 +323,11 @@ Finish(f) ==
     /\ f.n \notin root
     /\ rows' = rows \ {f.r}
     /\ told' = told \cup {<<f.r, "end", epoch>>}
+    /\ UNCHANGED rowEp
     /\ flights' = flights \ {f}
     /\ busy' = busy \ {f.ag}
     /\ UNCHANGED <<ask, up, refusals, root, shown, clicks, stops, epoch, appr,
-                   starts, closedG, excused, wrongs, gone, orphans>>
+                   starts, closedG, recovered, wrongs, gone, orphans>>
 
 -----------------------------------------------------------------------------
 (* Stop and boot *)
@@ -322,11 +347,8 @@ OrphanAuth(f) ==
             /\ UNCHANGED wrongs
        ELSE /\ wrongs' = [wrongs EXCEPT ![f.r] = @ + 1]
             /\ UNCHANGED <<root, starts>>
-    /\ UNCHANGED <<ask, rows, up, busy, refusals, flights, shown, clicks,
-                   stops, epoch, appr, closedG, told, excused, gone>>
-
-\* The windows where a start has happened and the ask may stay open.
-InWindow(f) == f.st \in {"live", "rowed"}
+    /\ UNCHANGED <<ask, rows, rowEp, up, busy, refusals, flights, shown, clicks,
+                   stops, epoch, appr, closedG, told, recovered, gone>>
 
 \* A stop: the memory goes; under systemd the root command dies with the
 \* unit's control group. A graceful stop (SIGTERM) lets the running
@@ -343,32 +365,44 @@ Stop ==
     /\ root' = IF RootOutlivesStop THEN root ELSE {}
     /\ orphans' = IF RootOutlivesStop
                    THEN orphans \cup {f \in flights : f.st = "auth"} ELSE orphans
-    /\ excused' = excused \cup
-         {f.r : f \in {g \in flights :
-                         (InWindow(g) \/ (RootOutlivesStop /\ g.st = "auth"))
-                         /\ Gap("startWindow")}}
-    /\ UNCHANGED <<ask, rows, shown, clicks, epoch, appr, starts, closedG,
-                   told, wrongs, gone>>
+    /\ UNCHANGED <<ask, rows, rowEp, shown, clicks, epoch, appr, starts, closedG,
+                   told, wrongs, gone, recovered>>
 
-\* Boot: recover() tells the agent of each row that the result is unknown,
-\* and drops the row. With the fix, it also closes the row's ask. Bug
-\* "recoverReruns" starts each row's command again.
+\* Boot: the server is up again, and the routes answer before recover()
+\* runs (runBackgroundBoot, after the listen and the agents' restore).
 Boot ==
     /\ ~up
     /\ up' = TRUE
     /\ epoch' = epoch + 1
-    /\ told' = told \cup {<<r, "unknown", epoch + 1>> : r \in rows}
-    /\ rows' = {}
+    /\ recovered' = FALSE
+    /\ UNCHANGED <<ask, rows, rowEp, busy, refusals, flights, root, shown, clicks,
+                   stops, appr, starts, closedG, told, wrongs, gone, orphans>>
+
+\* recover(): the agent of each row left from before the boot hears that
+\* the result is unknown, and the row goes. With the fix, it also closes the
+\* row's ask (outcome ran). createSudoRequests reads those rows before the
+\* listen; a row written after the boot is a run of this server. Bug
+\* "recoverAll" handles every row; bug "recoverReruns" starts each row's
+\* command again.
+LeftRows == IF Bug("recoverAll") THEN rows
+            ELSE {r \in rows : rowEp[r] < epoch}
+
+Recover ==
+    /\ up
+    /\ ~recovered
+    /\ recovered' = TRUE
+    /\ told' = told \cup {<<r, "unknown", epoch>> : r \in LeftRows}
+    /\ rows' = rows \ LeftRows
     /\ ask' = [r \in ReqIds |->
-                 IF RowFirst /\ r \in rows /\ ask[r].st = "open"
+                 IF RowFirst /\ r \in LeftRows /\ ask[r].st = "open"
                  THEN [ask[r] EXCEPT !.st = "closed"] ELSE ask[r]]
     /\ starts' = IF Bug("recoverReruns")
                  THEN starts \cup {[n |-> 0, r |-> r, cmd |-> ask[r].cmd,
-                                    closed |-> ClosedHow(r), ep |-> epoch + 1]
-                                   : r \in rows}
+                                    closed |-> ClosedHow(r), ep |-> epoch]
+                                   : r \in LeftRows}
                  ELSE starts
-    /\ UNCHANGED <<busy, refusals, flights, root, shown, clicks, stops, appr,
-                   closedG, excused, wrongs, gone, orphans>>
+    /\ UNCHANGED <<rowEp, up, busy, refusals, flights, root, shown, clicks, stops,
+                   epoch, appr, closedG, wrongs, gone, orphans>>
 
 -----------------------------------------------------------------------------
 
@@ -385,6 +419,7 @@ Next ==
     \/ \E f \in orphans : OrphanAuth(f)
     \/ Stop
     \/ Boot
+    \/ Recover
 
 Spec == Init /\ [][Next]_vars
 
@@ -398,6 +433,8 @@ TypeOK ==
     /\ \A f \in flights : f.st \in Stages /\ f.pw \in Pw
     /\ root \subseteq 1..MaxClicks
     /\ \A r \in ReqIds : refusals[r] \in 0..SUDO_WRONG_PASSWORD_MAX
+    /\ recovered \in BOOLEAN
+    /\ \A r \in ReqIds : rowEp[r] \in Nat
 
 ApprOf(s) == {a \in appr : a.n = s.n}
 
@@ -420,13 +457,11 @@ RunsShownText ==
 \* One request starts its command at most once.
 AtMostOnce ==
     \A s1, s2 \in starts :
-        (s1.r = s2.r /\ s1.r \notin excused) => s1.n = s2.n
+        s1.r = s2.r => s1.n = s2.n
 
-\* A withdrawn, declined or locked-out request never starts.
+\* A withdrawn, declined, locked-out or agent-removed request never starts.
 NoRunAfterClose ==
-    \A s \in starts :
-        \/ s.closed \subseteq (IF Gap("agentRemoved") THEN {"agentRemoved"} ELSE {})
-        \/ s.r \in excused
+    \A s \in starts : s.closed = {}
 
 \* sudo refuses at most SUDO_WRONG_PASSWORD_MAX wrong passwords per request.
 LockoutBound ==
@@ -439,11 +474,16 @@ RestartNoRerun ==
         /\ ApprOf(s) # {}
         /\ \A s2 \in starts : s2.n = s.n => s2 = s
 
+\* The agent hears "result unknown" only for a run a stop cut: never for a
+\* run of this server that is still in flight.
+UnknownOnlyCut ==
+    \A t \in told : t[2] = "unknown" => ~\E f \in flights : f.r = t[1]
+
 \* An agent whose command started hears how it ended, or that the result
 \* is unknown.
 StartTold ==
     \A s \in starts :
-        \/ s.r \in ToldRs \/ s.r \in excused \/ s.r \in rows \/ ~up
+        \/ s.r \in ToldRs \/ s.r \in rows \/ ~up
         \/ \E f \in flights : f.r = s.r
 
 -----------------------------------------------------------------------------

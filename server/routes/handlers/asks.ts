@@ -133,9 +133,10 @@ import {
 export interface AsksDeps {
   store: AskStore;
   // Whether a sudo run of the agent holds its sudo requests (task
-  // 43a28eed): from sudo's password check to the run's end. The agent's
-  // withdraw of a sudo request waits for it.
-  sudoRunInProgress?(agentId: string): boolean;
+  // 43a28eed): from sudo's password check to the run's end, and a row a stop
+  // left holds its own request until the boot's recover (task 5cb34bef).
+  // The agent's withdraw of a sudo request waits for it.
+  sudoRunInProgress?(agentId: string, requestId: string): boolean;
   // The agent withdrew a secret request (task 65bfe3a8): its pass-on cards
   // close with it.
   onSecretWithdrawn?(entry: AskEntry): void;
@@ -2000,7 +2001,10 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     "agents.deleteAsk": guarded((ctx) => {
       const entry = own(ctx.params.id, ctx.params.askId);
       if (!entry) return notFound();
-      if (entry.sudo && deps.sudoRunInProgress?.(entry.agentId))
+      if (
+        entry.sudo &&
+        deps.sudoRunInProgress?.(entry.agentId, entry.sudo.requestId)
+      )
         return fail(
           409,
           "run_in_progress",

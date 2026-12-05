@@ -1,6 +1,6 @@
 // The sudo runs in progress (task 43a28eed), kept on disk so that after a
 // restart the agent hears that its run's result is unknown. A row is written
-// when sudo starts the command and holds no password.
+// before sudo is spawned (startedAt is the Run's time) and holds no password.
 
 import { existsSync, readFileSync } from "node:fs";
 

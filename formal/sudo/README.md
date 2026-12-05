@@ -15,40 +15,40 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 ## What the sudo model holds
 
-- **Durable:** the asks store (each request: open or closed, its agent, its member, its command) and `sudo-runs.json`. A Run sends only the request id; the server reads the command from the store.
-- **In memory:** the busy set (one run per agent), the refusal count per request, and the runs in flight with their stage: sudo checks the password (`auth`), the command runs but the server has not read the start marker (`live`), the row is written (`rowed`), the ask is closed (`run`).
+- **Durable:** the asks store (each request: open or closed, its agent, its member, its command) and `sudo-runs.json`, each row with the boot that wrote it. A Run sends only the request id; the server reads the command from the store.
+- **In memory:** the busy set (one run per agent), the refusal count per request, whether `recover` ran since the boot, and the runs in flight with their stage: sudo checks the password (`auth`), the command runs but the server has not read the start marker (`live`), the server read it (`rowed`; with bug `rowAfterStart`, the row is written here), the ask is closed (`run`).
 - **The root side:** a command starts when sudo takes the password, before the server knows. A stop kills it with the unit's control group, unless `RootOutlivesStop`.
 - **The browsers:** each member's cards, as of their last read of the asks. A card can be stale.
 - **Who acts:** one agent, two office owners `o` and `p` (a request names one of them), and a member `x` who is no owner but knows the box password. Two command texts, two request ids, four Run clicks, one stop.
 
-| Action               | Copies                                                                                                                                    |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `Open`               | `open` in server/sudo-requests.ts (a fresh id, one office owner)                                                                          |
-| `Withdraw`           | the agent's delete of its ask (handlers/asks.ts): 409 `run_in_progress` while busy                                                        |
-| `Edit`               | only with bug `editable`: an edit of a sudo ask answers 409 `sudo_request`                                                                |
-| `RemoveAgent`        | `asks.removeAgent` on agent_removed (office-event-fanout.ts): closes every ask of the agent                                               |
-| `Refresh`            | the browser's read of the asks (`askVisibleTo`)                                                                                           |
-| `Run`                | `run` up to the first await: `answerable`, the password, `busy.add`                                                                       |
-| `Decline`            | `decline`                                                                                                                                 |
-| `Auth`               | `startSudo` (sudo-runner.ts): the command starts, or sudo refuses and the count goes up                                                   |
-| `RowAdd`, `AskClose` | `run` after `startSudo` answers `started`: `runs.add`, then `asks.remove`                                                                 |
-| `RootEnd`, `Finish`  | the command's end, then `finish`: the row goes, the agent hears the end                                                                   |
-| `Stop`               | a restart: memory lost, the root command killed (KillMode=control-group)                                                                  |
-| `Boot`               | `recover`: each row's agent hears that the result is unknown                                                                              |
-| `OrphanAuth`         | with `RootOutlivesStop`: a sudo that had the password when the server stopped starts the command (or refuses) later, unseen by the server |
+| Action               | Copies                                                                                                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Open`               | `open` in server/sudo-requests.ts (a fresh id, one office owner)                                                                                                                                   |
+| `Withdraw`           | the agent's delete of its ask (handlers/asks.ts): 409 `run_in_progress` while busy or while a row holds the request                                                                                |
+| `Edit`               | only with bug `editable`: an edit of a sudo ask answers 409 `sudo_request`                                                                                                                         |
+| `RemoveAgent`        | `asks.removeAgent` on agent_removed (office-event-fanout.ts), through `whenAnswered`: once sudo answered the agent's Run, and after a boot once `recover` ran when a row of the agent is left      |
+| `Refresh`            | the browser's read of the asks (`askVisibleTo`)                                                                                                                                                    |
+| `Run`                | `run` up to the first await: `answerable`, the password, the busy set, no row of the request, `busy.add`, the row                                                                                  |
+| `Decline`            | `decline`: 409 while busy or while a row holds the request                                                                                                                                         |
+| `Auth`               | `startSudo` (sudo-runner.ts): the command starts, or sudo refuses and the count goes up                                                                                                            |
+| `RowAdd`, `AskClose` | `run` after `startSudo` answers `started`: the server reads the start marker, then `asks.remove` (outcome ran)                                                                                     |
+| `RootEnd`, `Finish`  | the command's end, then `finish`: the row goes, the agent hears the end                                                                                                                            |
+| `Stop`               | a restart: memory lost, the root command killed (KillMode=control-group)                                                                                                                           |
+| `Boot`               | the listen: the routes answer before `recover` runs                                                                                                                                                |
+| `Recover`            | `recover` (runBackgroundBoot): for each row a stop left (read when `createSudoRequests` is built), the ask closes as ran when still open, the agent hears that the result is unknown, the row goes |
+| `OrphanAuth`         | with `RootOutlivesStop`: a sudo that had the password when the server stopped starts the command (or refuses) later, unseen by the server                                                          |
 
 The routes `sudoRequests.run` and `sudoRequests.decline` admit browser sessions only (`user:admin` in server/routes/table.ts), so no agent answers: the model lets an agent answer only with bug `agentAnswers`.
 
 ### Configs
 
-| Model            | What differs                                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `SudoBase`       | today's code; a stop may land anywhere (SIGKILL, power loss)                                                        |
-| `SudoGraceful`   | today's code; a stop lands only between awaits (a restart's SIGTERM)                                                |
-| `SudoNoPassword` | sudo takes any password (the manager has an own OS user, and the office's sudo needs none)                          |
-| `SudoOutlives`   | the root command outlives a stop (an office not run by systemd)                                                     |
-| `SudoFixed`      | the fixes (Findings): the row before sudo starts and `recover` closes its ask; an agent's removal waits for its run |
-| `SudoFixedWide`  | the fixes, with no password needed and a root command that outlives a stop                                          |
+| Model            | What differs                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------ |
+| `SudoBase`       | the code; a stop may land anywhere (SIGKILL, power loss)                                   |
+| `SudoGraceful`   | a stop lands only between awaits (a restart's SIGTERM)                                     |
+| `SudoNoPassword` | sudo takes any password (the manager has an own OS user, and the office's sudo needs none) |
+| `SudoOutlives`   | the root command outlives a stop (an office not run by systemd)                            |
+| `SudoWide`       | no password needed and a root command that outlives a stop                                 |
 
 ## What the root copy model holds
 
@@ -73,20 +73,21 @@ GNU `install` writes the destination in place: on auntie-2 (coreutils 9.4, check
 | `LockoutBound`       | sudo refuses at most `SUDO_WRONG_PASSWORD_MAX` wrong passwords per request.                                                         |
 | `RestartNoRerun`     | No re-run: every start comes from a member's Run, and one Run starts its command at most once.                                      |
 | `StartTold`          | An agent whose command started hears how it ended, or that the result is unknown.                                                   |
+| `UnknownOnlyCut`     | The agent hears that a result is unknown only for a run a stop cut, never for a run still in flight.                                |
 | `InstalledHashShown` | Root installs only bytes whose hash the approved card shows.                                                                        |
 | `InstalledIsMain`    | Root installs only main's bytes, never bytes an agent wrote.                                                                        |
 | `NoHalfCopy`         | When the command ends or dies, every root copy is whole.                                                                            |
 
 ## Findings
 
-Each is a known gap of today's code (`KnownGaps`). Two tasks on the board cover four of them. `check.sh` runs each gap with its name taken out, once per property it excuses, and the run must find the violation: when a fix lands and the gap is still declared, the check fails until the name is removed.
+Each is a known gap of today's code (`KnownGaps`). A task on the board covers two of them. `check.sh` runs each gap with its name taken out, once per property it excuses, and the run must find the violation: when a fix lands and the gap is still declared, the check fails until the name is removed.
 
-| Gap            | Property                                     | Path                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Task       |
-| -------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| `startWindow`  | `AtMostOnce`, `StartTold`, `NoRunAfterClose` | The command starts when sudo takes the password; the row and the ask's close come after the server reads the start marker. A stop in between leaves the ask open after the boot, with no row: the agent hears nothing, and the owner can run the same card again. Also under a graceful stop (`SudoGraceful`). Where the root side outlives a stop (`SudoOutlives`), a sudo that had the password can start the command after the boot, also after the agent withdrew the request (`NoRunAfterClose`). | `5cb34bef` |
-| `halfCopy`     | `NoHalfCopy`                                 | `install` writes the root copy in place; a stop during the copy leaves it truncated.                                                                                                                                                                                                                                                                                                                                                                                                                   | `34ca4ed8` |
-| `agentRemoved` | `NoRunAfterClose`                            | A member removes the agent while the owner's Run waits for sudo: the request closes as agent_removed (the removal does not wait for the run, the agent's own withdraw does), and the command still runs, for an agent that is gone.                                                                                                                                                                                                                                                                    | `5cb34bef` |
-| `stagedHash`   | `InstalledIsMain`                            | The skill takes the sha256 of the staged file. An agent that rewrites it before Main hashes it gets its bytes installed as root, with a card that looks like any other.                                                                                                                                                                                                                                                                                                                                | `34ca4ed8` |
+| Gap          | Property          | Path                                                                                                                                                                    | Task       |
+| ------------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `halfCopy`   | `NoHalfCopy`      | `install` writes the root copy in place; a stop during the copy leaves it truncated.                                                                                    | `34ca4ed8` |
+| `stagedHash` | `InstalledIsMain` | The skill takes the sha256 of the staged file. An agent that rewrites it before Main hashes it gets its bytes installed as root, with a card that looks like any other. | `34ca4ed8` |
+
+Task `5cb34bef` fixed two more. The start window: the command starts when sudo takes the password, and the row and the ask's close came only after the server read the start marker; a stop in between left the ask open after the boot with no row, so the agent heard nothing and the owner could run the same card again. The row is now written before sudo is spawned, holds its request until `recover`, and `recover` closes the ask (mutants `rowAfterStart`, `runWhileRowed`, `declineWhileRowed`, `withdrawWhileRowed`). The agent's removal: it closed the request as agent_removed while the owner's Run waited for sudo, and the command still ran. The removal now waits for sudo's answer, and after a boot for `recover` (mutant `removeNoWait`). `recover` handles only the rows a stop left, read before the listen (mutant `recoverAll`).
 
 One gap has no task: `refusalsReset` (`LockoutBound`). The refusal count lives in memory, so after a restart a request takes `SUDO_WRONG_PASSWORD_MAX` more wrong passwords. PAM's own limits on the box account still apply.
 
@@ -96,23 +97,29 @@ The root side of the copies is sound: it checks its private copy, so a rewrite a
 
 Each mutant puts a defect back (`Bugs`). `check.sh` runs it and the named property must fail.
 
-| Mutant              | Defect                                                                                                    | Fails                |
-| ------------------- | --------------------------------------------------------------------------------------------------------- | -------------------- |
-| `editable`          | an agent can edit an open sudo request: a card read before the edit runs the new text                     | `RunsShownText`      |
-| `idReuse`           | a request id comes back (a counter that restarts): a stale card runs another command                      | `RunsShownText`      |
-| `anyMember`         | `answerable` lets any member answer, not only the owner the request names                                 | `RootOnlyApproved`   |
-| `otherOwner`        | `askVisibleTo` admits any office owner, not only the one the request names (`askMemberIds(...).includes`) | `RootOnlyApproved`   |
-| `agentAnswers`      | the run route admits an agent's token; where sudo needs no password, it runs alone                        | `NoAgentRoot`        |
-| `noBusy`            | `run` checks the busy set apart from `busy.add` (an await between): two Runs of one card both start       | `AtMostOnce`         |
-| `withdrawWhileBusy` | the agent's withdraw does not wait for a run that holds the request                                       | `NoRunAfterClose`    |
-| `declineWhileBusy`  | the owner's decline does not wait for a run that holds the request                                        | `NoRunAfterClose`    |
-| `lockoutOpen`       | the last refused password leaves the request open                                                         | `NoRunAfterClose`    |
-| `recoverReruns`     | `recover` starts each row's command again                                                                 | `RestartNoRerun`     |
-| `checkStaged`       | the check and the install read the staged file, not root's private copy                                   | `InstalledHashShown` |
-| `installStaged`     | the check reads the private copy, the install the staged file                                             | `InstalledHashShown` |
-| `hashAtRun`         | the command hashes the staged file when it runs, not the hash Main took                                   | `InstalledIsMain`    |
+| Mutant               | Defect                                                                                                    | Fails                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `editable`           | an agent can edit an open sudo request: a card read before the edit runs the new text                     | `RunsShownText`                              |
+| `idReuse`            | a request id comes back (a counter that restarts): a stale card runs another command                      | `RunsShownText`                              |
+| `anyMember`          | `answerable` lets any member answer, not only the owner the request names                                 | `RootOnlyApproved`                           |
+| `otherOwner`         | `askVisibleTo` admits any office owner, not only the one the request names (`askMemberIds(...).includes`) | `RootOnlyApproved`                           |
+| `agentAnswers`       | the run route admits an agent's token; where sudo needs no password, it runs alone                        | `NoAgentRoot`                                |
+| `noBusy`             | `run` checks the busy set apart from `busy.add` (an await between): two Runs of one card both start       | `AtMostOnce`                                 |
+| `withdrawWhileBusy`  | the agent's withdraw does not wait for a run that holds the request                                       | `NoRunAfterClose`                            |
+| `declineWhileBusy`   | the owner's decline does not wait for a run that holds the request                                        | `NoRunAfterClose`                            |
+| `lockoutOpen`        | the last refused password leaves the request open                                                         | `NoRunAfterClose`                            |
+| `recoverReruns`      | `recover` starts each row's command again                                                                 | `RestartNoRerun`                             |
+| `rowAfterStart`      | the row only after the server read the start marker, and `recover` closes no ask                          | `AtMostOnce`, `StartTold`, `NoRunAfterClose` |
+| `runWhileRowed`      | `run` does not check for a row of the request: a Run between the boot and `recover` runs it again         | `AtMostOnce`                                 |
+| `declineWhileRowed`  | `decline` does not check for a row: where sudo outlives a stop, the declined request starts               | `NoRunAfterClose`                            |
+| `withdrawWhileRowed` | the agent's withdraw does not check for a row: the same, for a withdrawn request                          | `NoRunAfterClose`                            |
+| `removeNoWait`       | the removal of the agent does not wait for sudo's answer or for `recover`                                 | `NoRunAfterClose`                            |
+| `recoverAll`         | `recover` handles every row, also a run started after the boot                                            | `UnknownOnlyCut`                             |
+| `checkStaged`        | the check and the install read the staged file, not root's private copy                                   | `InstalledHashShown`                         |
+| `installStaged`      | the check reads the private copy, the install the staged file                                             | `InstalledHashShown`                         |
+| `hashAtRun`          | the command hashes the staged file when it runs, not the hash Main took                                   | `InstalledIsMain`                            |
 
-The sudo mutants run on `SudoFixed` (or `SudoFixedWide`), so no known gap hides them. `check.sh` prints TLC's "Invariant ... is violated" line for each.
+`noBusy`, `withdrawWhileBusy` and `declineWhileBusy` also take the row check out, since it holds a request too. `check.sh` prints TLC's "Invariant ... is violated" line for each.
 
 ## Witnesses
 

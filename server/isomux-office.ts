@@ -1739,6 +1739,9 @@ const { wireEventSinks } = createEventFanout({
   restartLogReplays,
   forgetAgentLogs,
   instructionsChanged: () => stepsChanged(),
+  whenSudoAnswered: (agentId, then) =>
+    sudoRequests ? sudoRequests.whenAnswered(agentId, then) : then(),
+  agentLive: (agentId) => agentManager.getAgent(agentId) !== undefined,
 });
 // The session context carries the Claude families limited in the member's own
 // env and the models they run, so it goes out again when office or personal
@@ -4423,8 +4426,8 @@ function buildExecutorDeps(
   register(
     askHandlers({
       store: askStore!,
-      sudoRunInProgress: (agentId) =>
-        sudoRequests?.runInProgress(agentId) ?? false,
+      sudoRunInProgress: (agentId, requestId) =>
+        sudoRequests?.runInProgress(agentId, requestId) ?? false,
       onSecretWithdrawn: (entry) => secretRequests?.withdrawn(entry),
       history: officeAskHistory(),
       steps: stepAsks,

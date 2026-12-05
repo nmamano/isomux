@@ -80,6 +80,13 @@ export interface EventFanoutDeps {
   // An agent's or a room's instructions changed (task 33891b5b): a rule ask
   // may wait for a line in them.
   instructionsChanged: () => void;
+  // A removed agent's asks close only after sudo answers the agent's Run in
+  // flight (sudo-requests.ts whenAnswered), so a request closed as
+  // agent_removed never starts its command (task 5cb34bef).
+  whenSudoAnswered: (agentId: string, then: () => void) => void;
+  // Whether the agent is in the live map: a revive before sudo answered
+  // keeps the revived agent's asks.
+  agentLive: (agentId: string) => boolean;
 }
 
 export function createEventFanout(deps: EventFanoutDeps) {
@@ -106,6 +113,8 @@ export function createEventFanout(deps: EventFanoutDeps) {
     restartLogReplays,
     forgetAgentLogs,
     instructionsChanged,
+    whenSudoAnswered,
+    agentLive,
   } = deps;
 
   // Per-WS dispatch for events that touch a specific room or agent.
@@ -211,15 +220,19 @@ export function createEventFanout(deps: EventFanoutDeps) {
         break;
       case "agent_removed":
         forgetAgentLogs(event.agentId);
-        // The agent's open asks go with it.
-        try {
-          askStore?.removeAgent(event.agentId);
-        } catch (err) {
-          console.error(
-            `[asks] could not remove ${event.agentId}'s entries:`,
-            errMessage(err),
-          );
-        }
+        // The agent's open asks go with it, once sudo has answered its Run
+        // in flight; a revive meanwhile keeps them.
+        whenSudoAnswered(event.agentId, () => {
+          if (agentLive(event.agentId)) return;
+          try {
+            askStore?.removeAgent(event.agentId);
+          } catch (err) {
+            console.error(
+              `[asks] could not remove ${event.agentId}'s entries:`,
+              errMessage(err),
+            );
+          }
+        });
         // Room-ACL via the CARRIED pre-removal roomId. The agent
         // is already gone from state, so the registry's carriedRoomId projection
         // is what makes the audience computable; sessions that couldn't see the

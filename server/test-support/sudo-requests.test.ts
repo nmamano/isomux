@@ -385,6 +385,215 @@ describe("a sudo request through the routes", () => {
   });
 });
 
+// Task 5cb34bef: a stop or an agent removal while sudo checks the password.
+describe("a run that a stop or a removal cuts", () => {
+  const runsPath = (srv: TestServer) => join(srv.stateRoot, "sudo-runs.json");
+  // A run row for the request, as a server that stopped after it wrote the
+  // row leaves it.
+  function leftRow(
+    w: Awaited<ReturnType<typeof world>>,
+    requestId: string,
+    command: string,
+  ) {
+    createSudoRunStore(runsPath(w.srv)).add({
+      requestId,
+      agentId: w.asker.id,
+      command,
+      startedAt: Date.now(),
+      memberUserId: w.ownerId,
+    });
+  }
+  const openAsks = async (w: Awaited<ReturnType<typeof world>>) =>
+    (
+      (await call(w.srv, "GET", "/api/asks", w.ownerSession)).body as AskEntry[]
+    ).map((e) => e.sudo?.requestId);
+  // The closes the agent's ask history holds, as [requestId, outcome].
+  async function closes(
+    w: Awaited<ReturnType<typeof world>>,
+  ): Promise<string[][]> {
+    const r = await call(
+      w.srv,
+      "GET",
+      `/api/agents/${w.asker.id}/asks/history`,
+      w.ownerSession,
+    );
+    expect(r.status).toBe(200);
+    return (
+      r.body as {
+        asks: (AskEntry & { closed: { outcome: string } })[];
+      }
+    ).asks.map((a) => [a.sudo?.requestId ?? "", a.closed.outcome]);
+  }
+
+  it("a request its run row holds: Run, Decline and the agent's withdraw are refused; another request of the agent is not held", async () => {
+    const w = await world();
+    const held = (
+      (await w.request("echo held-5cb34bef")).body as { requestId: string }
+    ).requestId;
+    const free = (
+      (await w.request("echo free-5cb34bef")).body as { requestId: string }
+    ).requestId;
+    leftRow(w, held, "echo held-5cb34bef");
+    const asks = (await call(w.srv, "GET", "/api/asks", w.ownerSession))
+      .body as AskEntry[];
+    const askOf = (requestId: string) =>
+      asks.find((e) => e.sudo?.requestId === requestId)!.id;
+    // A wrong password: no command runs whatever the answer.
+    const ran = await call(
+      w.srv,
+      "POST",
+      w.runPath(held, "run"),
+      w.ownerSession,
+      {
+        password: "not-it",
+      },
+    );
+    expect(`${ran.status} ${ran.code}`).toBe("409 run_in_progress");
+    const declined = await call(
+      w.srv,
+      "POST",
+      w.runPath(held, "decline"),
+      w.ownerSession,
+    );
+    expect(`${declined.status} ${declined.code}`).toBe("409 run_in_progress");
+    const withdrawn = await call(
+      w.srv,
+      "DELETE",
+      `/api/agents/${w.asker.id}/asks/${askOf(held)}`,
+      w.agent,
+    );
+    expect(`${withdrawn.status} ${withdrawn.code}`).toBe("409 run_in_progress");
+    expect((await openAsks(w)).sort()).toEqual([held, free].sort());
+    const other = await call(
+      w.srv,
+      "DELETE",
+      `/api/agents/${w.asker.id}/asks/${askOf(free)}`,
+      w.agent,
+    );
+    expect(other.status).toBe(204);
+    expect(await openAsks(w)).toEqual([held]);
+  });
+
+  it("after a stop before the server read sudo's answer, the boot closes the request and the agent hears the result is unknown", async () => {
+    const w = await world();
+    const command = "echo cut-5cb34bef";
+    const requestId = ((await w.request(command)).body as { requestId: string })
+      .requestId;
+    leftRow(w, requestId, command);
+    server = await w.srv.restart();
+    const srv = server;
+    const after = { ...w, srv };
+    await waitUntil(
+      () => sentTexts(srv, w.asker.id).some((t) => t.includes(command)),
+      "the restart notice",
+    );
+    expect(await openAsks(after)).toEqual([]);
+    expect(await closes(after)).toEqual([[requestId, "ran"]]);
+    expect(createSudoRunStore(runsPath(srv)).list()).toEqual([]);
+  });
+
+  it("an agent removed while sudo checks the password: its request closes as ran when sudo starts the command", async () => {
+    const w = await world();
+    const requestId = (
+      (await w.request("echo removed-ran-5cb34bef")).body as {
+        requestId: string;
+      }
+    ).requestId;
+    sudo.setAuthDelay(1);
+    let running: Promise<Res> | null = null;
+    try {
+      running = call(
+        w.srv,
+        "POST",
+        w.runPath(requestId, "run"),
+        w.ownerSession,
+        {
+          password: PASSWORD,
+        },
+      );
+      await sleep(300);
+      await w.srv.agentManager.kill(w.asker.id);
+      // sudo has not answered: the request is not closed yet.
+      expect(await closes(w)).toEqual([]);
+      expect((await running!).status).toBe(200);
+    } finally {
+      // A red case must not leave the run in flight past the teardown.
+      await running?.catch(() => undefined);
+      sudo.setAuthDelay(null);
+    }
+    await waitUntil(
+      () => w.srv.agentManager.getAgent(w.asker.id) === undefined,
+      "the agent removed",
+    );
+    expect(await closes(w)).toEqual([[requestId, "ran"]]);
+  });
+
+  it("an agent removed while sudo checks the password: its request closes as agent_removed once sudo refused", async () => {
+    const w = await world();
+    const requestId = (
+      (await w.request("echo removed-refused-5cb34bef")).body as {
+        requestId: string;
+      }
+    ).requestId;
+    sudo.setAuthDelay(1);
+    let running: Promise<Res> | null = null;
+    try {
+      running = call(
+        w.srv,
+        "POST",
+        w.runPath(requestId, "run"),
+        w.ownerSession,
+        {
+          password: "not-it",
+        },
+      );
+      await sleep(300);
+      await w.srv.agentManager.kill(w.asker.id);
+      expect(await closes(w)).toEqual([]);
+      const r = await running!;
+      expect(`${r.status} ${r.code}`).toBe("422 not_started");
+    } finally {
+      // A red case must not leave the run in flight past the teardown.
+      await running?.catch(() => undefined);
+      sudo.setAuthDelay(null);
+    }
+    expect(await closes(w)).toEqual([[requestId, "agent_removed"]]);
+  });
+
+  it("an agent revived before sudo answered keeps its request", async () => {
+    const w = await world();
+    const requestId = (
+      (await w.request("echo revived-5cb34bef")).body as { requestId: string }
+    ).requestId;
+    const [room] = w.srv.agentManager.getRooms();
+    sudo.setAuthDelay(1);
+    let running: Promise<Res> | null = null;
+    try {
+      running = call(
+        w.srv,
+        "POST",
+        w.runPath(requestId, "run"),
+        w.ownerSession,
+        {
+          password: "not-it",
+        },
+      );
+      await sleep(300);
+      await w.srv.agentManager.kill(w.asker.id);
+      const revived = await w.srv.agentManager.revive(w.asker.id, room.id);
+      expect(revived.ok).toBe(true);
+      const r = await running!;
+      expect(`${r.status} ${r.code}`).toBe("422 not_started");
+    } finally {
+      // A red case must not leave the run in flight past the teardown.
+      await running?.catch(() => undefined);
+      sudo.setAuthDelay(null);
+    }
+    expect(await closes(w)).toEqual([]);
+    expect(await openAsks(w)).toEqual([requestId]);
+  });
+});
+
 // Task b94dfd25 4b: an agent of a member with their own OS user. Its cwd is
 // checked through her host, it asks even where the office's sudo needs no
 // password (her user has none), and its run gets root's home, never the
