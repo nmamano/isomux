@@ -16,15 +16,15 @@ import type { AskCommandRun, LogEntry } from "../../../shared/types.ts";
 import { commandForPermissionDenial } from "../../../shared/permission-denial.ts";
 import { isRunnableCommand } from "../../../shared/runnable-command.ts";
 import type { LogMessage } from "../../../shared/i18n/log-message.ts";
-import { RUN_NOT_YOURS } from "../../identity/member-reach.ts";
+import {
+  RUN_NOT_YOURS,
+  type CommandRunRefusal,
+} from "../../identity/member-reach.ts";
 
 export interface DeniedCommandRunDeps {
   // The terminal panel's gate, then the agent's access: the same answer as
   // the ask Run's refusal (isomux-office.ts commandRuns.refusal).
-  refusal(
-    identity: Identity,
-    agentId: string,
-  ): "terminal_forbidden" | "member_reach" | "agent_limited" | null;
+  refusal(identity: Identity, agentId: string): CommandRunRefusal | null;
   // The agent's log entries of its current conversation; null when the
   // agent does not exist.
   logEntries(agentId: string): readonly LogEntry[] | null;
@@ -64,6 +64,9 @@ export function deniedCommandRunHandlers(
         "You cannot use this agent's terminal, so you cannot run its commands.",
       );
     if (refusal === "member_reach") return fail(403, refusal, RUN_NOT_YOURS);
+    // A failure of the policy core: a bug, not a refusal (core.ts).
+    if (refusal === "policy_facts_invalid" || refusal === "policy_engine_error")
+      return fail(500, refusal);
     if (refusal === "agent_limited")
       return fail(403, refusal, "Run is off for agents below Standard access.");
     const body = ctx.body as { toolUseId?: unknown; command?: unknown } | null;

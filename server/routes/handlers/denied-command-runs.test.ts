@@ -10,6 +10,7 @@ import {
   type DeniedCommandRunDeps,
 } from "./denied-command-runs.ts";
 import type { Identity } from "../../identity/index.ts";
+import type { CommandRunRefusal } from "../../identity/member-reach.ts";
 import { USER_CAPABILITIES } from "../../identity/index.ts";
 import type { AskRunResult } from "../../ask-command-runner.ts";
 import type { LogEntry } from "../../../shared/types.ts";
@@ -76,7 +77,7 @@ type Done = {
 
 function rig(
   opts: {
-    refusal?: "terminal_forbidden" | "agent_limited" | null;
+    refusal?: CommandRunRefusal | null;
     startFails?: boolean;
   } = {},
 ) {
@@ -197,14 +198,21 @@ describe("a refused command run from its card", () => {
     expect(t.started).toEqual([]);
   });
 
-  it("refuses with the ask Run's refusal: no terminal, or an agent below Standard", async () => {
-    for (const refusal of ["terminal_forbidden", "agent_limited"] as const) {
+  // A failure of the policy core in the reach check is a 500 with its code,
+  // never the member_reach 403 (task 00d83732 slice 8).
+  it("refuses with the ask Run's refusal: no terminal, an agent below Standard, or a policy core failure", async () => {
+    for (const [refusal, status] of [
+      ["terminal_forbidden", 403],
+      ["agent_limited", 403],
+      ["policy_engine_error", 500],
+      ["policy_facts_invalid", 500],
+    ] as const) {
       const t = rig({ refusal });
       expect(
         await t.outcome(
           t.run({ toolUseId: "toolu-1", command: "rm -rf ./build" }),
         ),
-      ).toBe(`403 ${refusal}`);
+      ).toBe(`${status} ${refusal}`);
       expect(t.started).toEqual([]);
     }
   });

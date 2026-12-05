@@ -516,41 +516,6 @@ function cedarDecision(req: PolicyRequest): Decision {
     : { allow: false, code: "forbidden", rule: reasons[0] ?? null };
 }
 
-// A family in shadow (row 6 in slice 7): the Cedar answer differs from the
-// TS rule's. Recorded each time (the test preload fails the test), logged
-// once per key.
-export function shadowMismatch(
-  req: PolicyRequest,
-  tsAllow: boolean,
-  cedar: Decision,
-  key: string,
-): void {
-  const answer = cedar.allow
-    ? `allow ${cedar.rules.join(",")}`
-    : `deny ${cedar.rule ?? "(no permit)"}`;
-  const detail = describe(req, answer);
-  recordPolicyEvent({ kind: "mismatch", action: req.action, detail });
-  logOnce(
-    `mismatch ${req.action} ${key} ${tsAllow} ${answer}`,
-    `[policy] shadow mismatch: TS ${tsAllow ? "allows" : "denies"}, ${detail}`,
-  );
-}
-
-// A family in shadow: the fact loader threw (a lookup failed) before Cedar
-// ran. Recorded each time, logged once per action and key.
-export function shadowLoadError(
-  action: PolicyAction,
-  key: string,
-  error: unknown,
-): void {
-  const detail = `${action}: the facts of ${key} did not load: ${String(error)}`;
-  recordPolicyEvent({ kind: "engine-error", action, detail });
-  logOnce(
-    `load ${action} ${key}`,
-    `[policy] ${POLICY_ENGINE_ERROR}: ${detail}`,
-  );
-}
-
 // The label an agent's message to another agent carries: the most trusted of
 // AGENT_LABEL_ACTIONS that decide allows, else "limited" (the floor).
 // undefined is the plain label (no marker).

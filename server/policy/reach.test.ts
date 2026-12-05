@@ -1,13 +1,15 @@
-// Row 6 of the policy core (task 00d83732 slice 7): member reach in Cedar
-// (rules/reach.cedar, facts from reach.ts) beside the TS rule of
-// identity/member-reach.ts, which still decides.
+// Row 6 of the policy core (task 00d83732): member reach and the
+// prompt-answer refusal decide with Cedar (rules/reach.cedar, facts from
+// reach.ts) since slice 8.
 //
-// The grid runs every row kind on a fake office and compares the Cedar
-// decision on the loader's facts with the live TS answer; a short spec table
-// pins the security cells on their own, so a change to both sides at once is
-// still seen. The loader's lookups are checked against the TS rule's
-// conditions: an office with no isolated member makes no lookup beyond the
-// actor's own, and the agent-history parse runs only for a revive.
+// The oracle is the TS rule as it decided before the switch, frozen in
+// server/test-support/reach-frozen.ts. The grid runs every row kind on a
+// fake office and compares the live answer (status, code and message) with
+// it; a short spec table pins the security cells on their own, so a change
+// to both sides at once is still seen. The loader's lookups are checked
+// against the TS rule's conditions: an office with no isolated member makes
+// no lookup beyond the actor's own, and the agent-history parse runs only
+// for a revive. A failure of the policy core refuses at every site.
 //
 // The office: alice, carol and dave have their own OS user (alice and carol
 // share one), bob has none. Each manages "<name>-agent"; "unmanaged-agent"
@@ -22,15 +24,26 @@ import {
   memberReachRefusal,
   promptAnswerRefusal,
   reachRuleRefusal,
+  type ReachRefusal,
   type ReachRule,
 } from "../identity/member-reach.ts";
+import {
+  frozenPromptAnswerRefusal,
+  frozenReachRuleRefusal,
+} from "../test-support/reach-frozen.ts";
 import {
   loadCedarPolicies,
   restoreShippedCedarPolicies,
   setCedarPoliciesForTest,
   shippedPolicyText,
+  unloadCedarPoliciesForTest,
 } from "./cedar.ts";
-import { decide } from "./core.ts";
+import {
+  decide,
+  onDecision,
+  POLICY_ENGINE_ERROR,
+  POLICY_FACTS_INVALID,
+} from "./core.ts";
 import { takePolicyEvents } from "./policy-events.ts";
 import { loadPromptAnswerFacts, loadReachFacts } from "./reach.ts";
 
@@ -250,55 +263,51 @@ function cells(): Cell[] {
 
 const CELLS = cells();
 
-function cedarAllows(c: Cell): ReturnType<typeof decide> {
-  return decide(
-    loadReachFacts(
-      c.actor.identity,
-      c.rule,
-      c.params,
-      c.body,
-      office(),
-      c.opId,
-    ),
+function live(c: Cell, deps: GuardDeps = office()) {
+  return reachRuleRefusal(
+    c.rule,
+    c.actor.identity,
+    c.params,
+    c.body,
+    deps,
+    c.opId,
   );
 }
 
-function tsAllows(c: Cell): boolean {
-  return (
-    reachRuleRefusal(
-      c.rule,
-      c.actor.identity,
-      c.params,
-      c.body,
-      office(),
-      c.opId,
-    ) === null
+function frozen(c: Cell) {
+  return frozenReachRuleRefusal(
+    c.rule,
+    c.actor.identity,
+    c.params,
+    c.body,
+    office(),
+    c.opId,
   );
 }
 
 const kindOf = (c: Cell) => c.rule?.kind ?? "none";
 
-describe("reach.call: Cedar on the loader's facts", () => {
+describe("reach.call: the Cedar rules", () => {
   // MUTANT: drop reach-own-agent's same-OS-user arm, or read
   // principal.userId for member in reach-result, or containsAll the other
-  // way round in reach-open-fields (each dies on the mismatch list).
-  test("decides as the TS rule on every cell of the grid", () => {
-    const mismatches: string[] = [];
+  // way round in reach-open-fields; in the message map, swap two kinds'
+  // messages or take unresolved after the row kind (each dies on the list).
+  test("answer as the frozen TS rule on every cell, status, code and message", () => {
+    const wrong: string[] = [];
     const answers = new Map<string, Set<boolean>>();
+    const messages = new Set<string>();
     for (const c of CELLS) {
-      const ts = tsAllows(c);
-      const cedar = cedarAllows(c);
-      if (!cedar.allow)
-        expect({ cell: c.name, code: cedar.code }).toEqual({
-          cell: c.name,
-          code: "forbidden",
-        });
-      if (cedar.allow !== ts)
-        mismatches.push(`${c.name}: TS ${ts}, Cedar ${cedar.allow}`);
+      const want = frozen(c);
+      const got = live(c);
+      if (!Bun.deepEquals(got, want))
+        wrong.push(
+          `${c.name}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`,
+        );
       const key = `${kindOf(c)} ${c.actor.isolated ? "isolated" : "not isolated"}`;
-      answers.set(key, (answers.get(key) ?? new Set()).add(ts));
+      answers.set(key, (answers.get(key) ?? new Set()).add(want === null));
+      if (want) messages.add(want.message);
     }
-    expect(mismatches).toEqual([]);
+    expect(wrong).toEqual([]);
     // The grid reaches both answers on every gated row for an isolated
     // actor, and only allow for one that is not.
     for (const kind of ["agent", "agentFields", "result", "roomCwd"])
@@ -314,7 +323,10 @@ describe("reach.call: Cedar on the loader's facts", () => {
     for (const [key, set] of answers)
       if (key.endsWith(" not isolated"))
         expect([key, [...set]]).toEqual([key, [true]]);
-    // With the shadow wired, every TS call above also ran Cedar beside it.
+    // Every message of the frozen rule is reached: the owner one (owners and
+    // no row), a gone agent, another's agent, a spawn, a room folder and the
+    // refuse row's own.
+    expect(messages.size).toBe(6);
     expect(takePolicyEvents()).toEqual([]);
   });
 
@@ -458,6 +470,21 @@ describe("reach.call: the loader's lookups", () => {
     )!;
     expect(expectedLookups(bobAgent)).toEqual(["memberIsolated(bob)"]);
   });
+
+  // The TS rule is gone: the live rule makes the loader's lookups, once.
+  // MUTANT: keep the TS rule (or the slice 7 shadow) beside the decision
+  // (dies on the doubled list).
+  test("the live rule makes only the loader's lookups", () => {
+    const wrong: string[] = [];
+    for (const c of CELLS) {
+      const log: Call[] = [];
+      live(c, office(log));
+      const want = expectedLookups(c);
+      if (JSON.stringify(log) !== JSON.stringify(want))
+        wrong.push(`${c.name}: ${log.join(" ")} (want ${want.join(" ")})`);
+    }
+    expect(wrong).toEqual([]);
+  });
 });
 
 describe("prompt.answer", () => {
@@ -469,31 +496,42 @@ describe("prompt.answer", () => {
   ];
 
   // MUTANT: drop forbid prompt-via-mcp or prompt-text-data (dies on the
-  // mismatch list for a not-isolated actor), or let prompt.answer skip the
-  // reach permits' agent check.
-  test("decides as the TS expression on every actor, agent and flag", () => {
-    const mismatches: string[] = [];
+  // list for a not-isolated actor), or let prompt.answer skip the reach
+  // permits' agent check; or keep a reach.call decision beside it (dies on
+  // the decision count).
+  test("answers as the frozen TS expression on every actor, agent and flag, in one decision", () => {
+    const wrong: string[] = [];
     const answers = new Set<boolean>();
-    for (const actor of ACTORS)
-      for (const agentId of AGENT_IDS)
-        for (const how of HOWS) {
-          const tsRefused = promptAnswerRefusal(
-            actor.identity,
-            agentId,
-            how,
-            office(),
-          );
-          const cedar = decide(
-            loadPromptAnswerFacts(actor.identity, agentId, how, office()),
-          );
-          if (!cedar.allow) expect(cedar.code).toBe("forbidden");
-          answers.add(tsRefused);
-          if (cedar.allow === tsRefused)
-            mismatches.push(
-              `${actor.name} -> ${agentId} ${JSON.stringify(how)}: TS refused ${tsRefused}, Cedar allow ${cedar.allow}`,
+    const actions: string[] = [];
+    const off = onDecision((req) => actions.push(req.action));
+    try {
+      for (const actor of ACTORS)
+        for (const agentId of AGENT_IDS)
+          for (const how of HOWS) {
+            const want = frozenPromptAnswerRefusal(
+              actor.identity,
+              agentId,
+              how,
+              office(),
             );
-        }
-    expect(mismatches).toEqual([]);
+            const before = actions.length;
+            const got = promptAnswerRefusal(
+              actor.identity,
+              agentId,
+              how,
+              office(),
+            );
+            const made = actions.slice(before);
+            answers.add(want);
+            if (got !== want || made.join() !== "prompt.answer")
+              wrong.push(
+                `${actor.name} -> ${agentId} ${JSON.stringify(how)}: refused ${got}, want ${want}; decisions ${made.join() || "none"}`,
+              );
+          }
+    } finally {
+      off();
+    }
+    expect(wrong).toEqual([]);
     expect([...answers].sort()).toEqual([false, true]);
     expect(takePolicyEvents()).toEqual([]);
   });
@@ -524,49 +562,46 @@ describe("prompt.answer", () => {
   });
 });
 
-describe("the shadow", () => {
-  // Every reach.call and prompt.answer decision denies: each TS allow below
-  // is then a mismatch event. MUTANT: a site that does not run the shadow
-  // (dies on its count).
-  const DENY_ALL = `${shippedPolicyText()}
-@id("test-reach-deny-all")
-forbid (principal, action in [Action::"reach.call", Action::"prompt.answer"], resource);
-`;
+describe("a failure of the policy core", () => {
+  const bob = user("bob");
+  const plain = { viaMcp: false, textIsData: false };
 
-  const mismatchesOf = (action: string) =>
-    takePolicyEvents().filter(
-      (e) => e.kind === "mismatch" && e.action === action,
-    ).length;
-
-  test("runs beside the TS rule at each site, and records a mismatch", () => {
-    setCedarPoliciesForTest(DENY_ALL);
+  // No rules loaded: every decision is an engine error. Bob has no own OS
+  // user, so the TS rule passed him on every row. MUTANT: answer a failed
+  // decision as an allow (null), or with the 403 message map.
+  test("refuses at every site: a 500 for a route and for the agent check, a refused prompt answer", () => {
+    unloadCedarPoliciesForTest();
     planted = true;
-    const bob = user("bob");
-    // The executor's route check.
+    const failed: ReachRefusal = { status: 500, code: POLICY_ENGINE_ERROR };
     expect(
       memberReachRefusal(
         bob,
         { opId: "agents.setInstructions" },
-        { id: "dave-agent" },
+        { id: "bob-agent" },
         {},
         office(),
       ),
-    ).toBeNull();
-    expect(mismatchesOf("reach.call")).toBe(1);
-    // The terminal, command run and prompt checks' agent rule.
-    expect(agentReachRefusal(bob, "dave-agent", office())).toBeNull();
-    expect(mismatchesOf("reach.call")).toBe(1);
-    // A message's prompt-answer check: its own prompt.answer decision.
-    expect(
-      promptAnswerRefusal(
-        bob,
-        "dave-agent",
-        { viaMcp: false, textIsData: false },
-        office(),
-      ),
-    ).toBe(false);
-    expect(mismatchesOf("prompt.answer")).toBe(1);
-    // A cell where TS and Cedar agree records nothing.
+    ).toEqual(failed);
+    expect(agentReachRefusal(bob, "bob-agent", office())).toEqual(failed);
+    expect(promptAnswerRefusal(bob, "bob-agent", plain, office())).toBe(true);
+    const kinds = takePolicyEvents().map((e) => e.kind);
+    expect(kinds.length).toBeGreaterThan(0);
+    expect(kinds.filter((k) => k !== "engine-error")).toEqual([]);
+  });
+
+  // reach-facts-invalid fires on every request: for an isolated actor on a
+  // refused row, the 500 comes before the message map. MUTANT: map every
+  // deny to its 403 message (dies on alice's owners row).
+  test("a facts-invalid deny is a 500, never a 403 with a reach message", () => {
+    const text = shippedPolicyText();
+    const at = text.indexOf('@id("reach-facts-invalid")');
+    const when = text.indexOf("when {", at);
+    expect([at > 0, when > at]).toEqual([true, true]);
+    setCedarPoliciesForTest(
+      `${text.slice(0, when)}when { true ||${text.slice(when + "when {".length)}`,
+    );
+    planted = true;
+    const failed: ReachRefusal = { status: 500, code: POLICY_FACTS_INVALID };
     expect(
       reachRuleRefusal(
         { kind: "owners" },
@@ -575,7 +610,19 @@ forbid (principal, action in [Action::"reach.call", Action::"prompt.answer"], re
         undefined,
         office(),
       ),
-    ).not.toBeNull();
-    expect(takePolicyEvents()).toEqual([]);
+    ).toEqual(failed);
+    expect(
+      memberReachRefusal(
+        bob,
+        { opId: "agents.setInstructions" },
+        { id: "bob-agent" },
+        {},
+        office(),
+      ),
+    ).toEqual(failed);
+    expect(promptAnswerRefusal(bob, "bob-agent", plain, office())).toBe(true);
+    const kinds = takePolicyEvents().map((e) => e.kind);
+    expect(kinds.length).toBeGreaterThan(0);
+    expect(kinds.filter((k) => k !== "facts-invalid")).toEqual([]);
   });
 });

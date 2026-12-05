@@ -60,7 +60,10 @@ import { randomUUID } from "crypto";
 import { basename, extname } from "path";
 import { downloadHeader, mimeTypeForFilename } from "../../mime-types.ts";
 import { actsForAgent, type Identity } from "../../identity/index.ts";
-import { RUN_NOT_YOURS } from "../../identity/member-reach.ts";
+import {
+  RUN_NOT_YOURS,
+  type CommandRunRefusal,
+} from "../../identity/member-reach.ts";
 import {
   ASK_DISMISSED_TEXT,
   ASK_POSTPONED_TEXT,
@@ -202,10 +205,7 @@ export interface AsksDeps {
     // member with their own OS user on an agent that is not theirs
     // (server/identity/member-reach.ts), agent_limited for an
     // agent below Standard access.
-    refusal(
-      identity: Identity,
-      agentId: string,
-    ): "terminal_forbidden" | "member_reach" | "agent_limited" | null;
+    refusal(identity: Identity, agentId: string): CommandRunRefusal | null;
     // Starts the command in the agent's terminal environment; rejects when
     // it cannot start.
     start(
@@ -1792,6 +1792,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         "You cannot use this agent's terminal, so you cannot run its commands.",
       );
     if (refusal === "member_reach") return fail(403, refusal, RUN_NOT_YOURS);
+    // A failure of the policy core: a bug, not a refusal (core.ts).
+    if (refusal === "policy_facts_invalid" || refusal === "policy_engine_error")
+      return fail(500, refusal);
     if (refusal === "agent_limited")
       return fail(403, refusal, "Run is off for agents below Standard access.");
     const command = (ctx.body as { command?: unknown } | null)?.command;

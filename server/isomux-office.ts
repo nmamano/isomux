@@ -195,6 +195,7 @@ import {
 import {
   agentReachRefusal,
   promptAnswerRefusal,
+  type CommandRunRefusal,
 } from "./identity/member-reach.ts";
 import {
   memberPackLimits,
@@ -4383,7 +4384,7 @@ function buildExecutorDeps(
   const commandRunRefusal = (
     identity: Identity,
     agentId: string,
-  ): "terminal_forbidden" | "member_reach" | "agent_limited" | null => {
+  ): CommandRunRefusal | null => {
     const agent = agentManager.getAgent(agentId);
     const user = identity.userId ? getUserById(identity.userId) : null;
     if (
@@ -4395,8 +4396,8 @@ function buildExecutorDeps(
       return "terminal_forbidden";
     // The command runs as the agent's user: a member with their own OS user
     // runs commands only on their own agents.
-    if (agentReachRefusal(identity, agentId, buildLiveGuardDeps()))
-      return "member_reach";
+    const reach = agentReachRefusal(identity, agentId, buildLiveGuardDeps());
+    if (reach) return reach.status === 500 ? reach.code : "member_reach";
     return belowStandard(agentAccessOf(agent)) ? "agent_limited" : null;
   };
   register(

@@ -17,11 +17,29 @@
 import type { ClientCommand } from "../../shared/types.ts";
 import type { Identity } from "./index.ts";
 import type { GuardDeps } from "./guards.ts";
-import type { AgentWriteRefusal } from "./agent-fit.ts";
-import { decide, shadowLoadError, shadowMismatch } from "../policy/core.ts";
+import {
+  decide,
+  POLICY_ENGINE_ERROR,
+  POLICY_FACTS_INVALID,
+} from "../policy/core.ts";
 import { loadPromptAnswerFacts, loadReachFacts } from "../policy/reach.ts";
 
 export const MEMBER_REACH = "member_reach";
+
+// A failure of the policy core (core.ts): a bug, not a refusal.
+export type PolicyFailureCode =
+  typeof POLICY_FACTS_INVALID | typeof POLICY_ENGINE_ERROR;
+
+// A reach refusal: a 403 with its message, or a policy core failure, a 500
+// with no message (as authorizeRoute answers one).
+export type ReachRefusal =
+  | { status: 403; code: typeof MEMBER_REACH; message: string }
+  | { status: 500; code: PolicyFailureCode; message?: undefined };
+
+// Why an ask's Run or a refused command's Run may not run the command
+// (isomux-office.ts commandRunRefusal), else null.
+export type CommandRunRefusal =
+  "terminal_forbidden" | "member_reach" | "agent_limited" | PolicyFailureCode;
 
 export type ReachRule =
   // Refused for every isolated actor. The route is an office owner's, and an
@@ -595,44 +613,42 @@ export function reachActor(identity: Identity, deps: GuardDeps): ReachActor {
   }
 }
 
-// The member an isolated actor acts for, null when the actor is not isolated
-// (every rule then passes), or UNRESOLVED (every gated rule refuses).
-const UNRESOLVED = Symbol("unresolved");
-
-function isolatedActor(
-  identity: Identity,
-  deps: GuardDeps,
-): string | null | typeof UNRESOLVED {
-  const isolated = (userId: string | null): userId is string =>
-    userId !== null && deps.memberIsolated?.(userId) === true;
-  const actor = reachActor(identity, deps);
-  // A gone agent's token: refused only when the member who spawned it has
-  // their own OS user, so an office with no isolated member is unchanged.
-  if (actor.kind === "unresolved")
-    return isolated(identity.userId) ? UNRESOLVED : null;
-  return isolated(actor.userId) ? actor.userId : null;
-}
-
-function refusal(message: string): AgentWriteRefusal {
+function refusal(message: string): ReachRefusal {
   return { status: 403, code: MEMBER_REACH, message };
 }
 
-// Whether `agentId` is managed by `member`, or by another member who runs
-// as the same OS user (task 12c796b2: they share every file already). While
-// the member's own host is not ready, their own agent passes: the write runs
-// nowhere until the host is ready.
-function ownsAgent(member: string, agentId: string, deps: GuardDeps): boolean {
-  if (deps.roomIdForAgent(agentId) === null) return false;
-  const manager = deps.agentManagerUserId(agentId);
-  return (
-    manager === member ||
-    (manager !== null && deps.sameMemberOsUser?.(manager, member) === true)
-  );
+// The message of a deny with code "forbidden", in the order the TS rule
+// read the facts before the switch (task 00d83732 slice 8): no row first,
+// then a gone agent, then the row's kind.
+function denyMessage(rule: ReachRule | undefined, unresolved: boolean): string {
+  if (!rule) return NOT_OWNER;
+  if (unresolved) return AGENT_GONE;
+  switch (rule.kind) {
+    // An open row, or an actor that is not isolated, has a permit for every
+    // valid fact (rules/reach.cedar): a deny there cannot happen.
+    case "open":
+    case "owners":
+      return NOT_OWNER;
+    case "agent":
+    case "agentFields":
+      return NOT_YOURS;
+    case "result":
+      return NOT_YOUR_RESULT;
+    case "roomCwd":
+      return NO_ROOM_SETTING;
+    case "refuse":
+      return rule.message;
+    default: {
+      const never: never = rule;
+      void never;
+      return NOT_OWNER;
+    }
+  }
 }
 
-// The refusal of one rule for this identity, else null. The TS rule
-// decides; Cedar (reach.call, rules/reach.cedar) runs beside it in shadow
-// (task 00d83732 slice 7), and a different answer is a mismatch event.
+// The refusal of one rule for this identity, else null: Cedar decides
+// (reach.call, rules/reach.cedar; facts in server/policy/reach.ts). A
+// failure of the policy core is a 500 before any message.
 export function reachRuleRefusal(
   rule: ReachRule | undefined,
   identity: Identity,
@@ -640,65 +656,16 @@ export function reachRuleRefusal(
   body: unknown,
   deps: GuardDeps,
   opId?: string,
-): AgentWriteRefusal | null {
-  const ts = tsReachRuleRefusal(rule, identity, params, body, deps, opId);
-  const key = `${rule?.kind ?? "none"} ${opId ?? ""}`;
-  try {
-    const req = loadReachFacts(identity, rule, params, body, deps, opId);
-    const cedar = decide(req);
-    if (cedar.allow !== (ts === null))
-      shadowMismatch(req, ts === null, cedar, key);
-  } catch (error) {
-    shadowLoadError("reach.call", key, error);
-  }
-  return ts;
-}
-
-function tsReachRuleRefusal(
-  rule: ReachRule | undefined,
-  identity: Identity,
-  params: Readonly<Record<string, string | undefined>>,
-  body: unknown,
-  deps: GuardDeps,
-  opId?: string,
-): AgentWriteRefusal | null {
-  const member = isolatedActor(identity, deps);
-  // Not isolated: the office is unchanged. This exit comes first.
-  if (member === null) return null;
-  if (rule?.kind === "open") return null;
-  // No row: a route this table does not know is refused (the completeness
-  // test keeps this from happening).
-  if (!rule) return refusal(NOT_OWNER);
-  if (member === UNRESOLVED) return refusal(AGENT_GONE);
-  switch (rule.kind) {
-    case "owners":
-      return refusal(NOT_OWNER);
-    case "agent":
-      return ownsAgent(member, params[rule.param] ?? "", deps)
-        ? null
-        : refusal(NOT_YOURS);
-    case "agentFields": {
-      if (ownsAgent(member, params[rule.param] ?? "", deps)) return null;
-      const keys =
-        typeof body === "object" && body !== null ? Object.keys(body) : [];
-      return keys.every((key) => rule.open.includes(key))
-        ? null
-        : refusal(NOT_YOURS);
-    }
-    case "result": {
-      const manager =
-        opId === "agents.revive"
-          ? deps.killedAgentManagerUserId(params.id ?? "")
-          : identity.userId;
-      return manager === member ? null : refusal(NOT_YOUR_RESULT);
-    }
-    case "roomCwd":
-      return typeof body === "object" && body !== null && "cwd" in body
-        ? refusal(NO_ROOM_SETTING)
-        : null;
-    case "refuse":
-      return refusal(rule.message);
-  }
+): ReachRefusal | null {
+  const req = loadReachFacts(identity, rule, params, body, deps, opId);
+  const decision = decide(req);
+  if (decision.allow) return null;
+  if (
+    decision.code === POLICY_FACTS_INVALID ||
+    decision.code === POLICY_ENGINE_ERROR
+  )
+    return { status: 500, code: decision.code };
+  return refusal(denyMessage(rule, req.principal.unresolved));
 }
 
 // The executor's check for one route call.
@@ -708,7 +675,7 @@ export function memberReachRefusal(
   params: Readonly<Record<string, string | undefined>>,
   body: unknown,
   deps: GuardDeps,
-): AgentWriteRefusal | null {
+): ReachRefusal | null {
   return reachRuleRefusal(
     REACH_TABLE[route.opId],
     identity,
@@ -725,7 +692,7 @@ export function agentReachRefusal(
   identity: Identity,
   agentId: string,
   deps: GuardDeps,
-): AgentWriteRefusal | null {
+): ReachRefusal | null {
   return reachRuleRefusal(
     { kind: "agent", param: "id" },
     identity,
@@ -749,7 +716,8 @@ export function promptAnswerRefused(
 
 // Whether a message must not answer the agent's pending prompt
 // (conversation.ts): it came through MCP, its text is marked as data
-// (label.text.plain denied), or promptAnswerRefused. The member pack reply
+// (label.text.plain denied), or the agent row refuses (promptAnswerRefused).
+// Cedar decides (prompt.answer, rules/reach.cedar). The member pack reply
 // and the constant refusals of the admin socket and the browser share stay
 // with their callers.
 export function promptAnswerRefusal(
@@ -758,17 +726,8 @@ export function promptAnswerRefusal(
   how: { viaMcp: boolean; textIsData: boolean },
   deps: GuardDeps,
 ): boolean {
-  const ts =
-    how.viaMcp ||
-    how.textIsData ||
-    promptAnswerRefused(identity, agentId, deps);
-  // Cedar (prompt.answer) in shadow, as in reachRuleRefusal.
-  try {
-    const req = loadPromptAnswerFacts(identity, agentId, how, deps);
-    const cedar = decide(req);
-    if (cedar.allow !== !ts) shadowMismatch(req, !ts, cedar, "prompt");
-  } catch (error) {
-    shadowLoadError("prompt.answer", "prompt", error);
-  }
-  return ts;
+  // One decision (prompt.answer carries the agent row's permits). Any deny,
+  // a failure of the policy core too, refuses the answer: the message then
+  // waits as data.
+  return !decide(loadPromptAnswerFacts(identity, agentId, how, deps)).allow;
 }

@@ -17,6 +17,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startTestServer, type TestServer } from "./harness.ts";
+import {
+  restoreShippedCedarPolicies,
+  setCedarPoliciesForTest,
+  shippedPolicyText,
+} from "../policy/cedar.ts";
+import { takePolicyEvents } from "../policy/policy-events.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName } from "../users.ts";
@@ -293,6 +299,35 @@ describe("who may tap Run", () => {
     expect((await w.entry(askId, w.caseySession))?.id).toBe(askId);
     const r = await w.tap(askId, command, w.caseySession);
     expect(`${r.status} ${r.code}`).toBe("403 terminal_forbidden");
+  });
+
+  // The Run's reach check (commandRunRefusal) decides with Cedar (task
+  // 00d83732 slice 8): a failure of the policy core is a 500 with its code,
+  // not the member_reach 403. The planted permit errors only on an agent
+  // row, so the route's own reach check (an open row) passes and the Run's
+  // agent check is the one that fails. MUTANT: map a 500 reach refusal to
+  // "member_reach" in commandRunRefusal.
+  it("not when the policy core fails on the agent check: a 500, and nothing runs", async () => {
+    const w = await world();
+    const command = "echo never-c3b91695";
+    const askId = await w.open(w.asker.id, [command]);
+    setCedarPoliciesForTest(`${shippedPolicyText()}
+@id("test-reach-agent-error")
+permit (principal, action == Action::"reach.call", resource)
+when { resource.rule == "agent" && 9223372036854775807 + 1 > 0 };
+`);
+    let r: Res;
+    try {
+      r = await w.tap(askId, command);
+    } finally {
+      restoreShippedCedarPolicies();
+    }
+    expect(`${r.status} ${r.code}`).toBe("500 policy_engine_error");
+    const events = takePolicyEvents();
+    expect(events.map((e) => `${e.kind} ${e.action}`)).toContain(
+      "engine-error reach.call",
+    );
+    expect((await w.entry(askId))?.runs ?? []).toEqual([]);
   });
 
   it("not for an agent below Standard access", async () => {

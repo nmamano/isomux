@@ -1,9 +1,10 @@
 // Member reach (row 6 of internal-docs/policy-core-design.md): the fact
-// loader of reach.call and prompt.answer (rules/reach.cedar). Task 00d83732
-// slice 7 runs them in shadow beside the TS rule (identity/member-reach.ts
-// reachRuleRefusal), which still decides.
+// loader of reach.call and prompt.answer (rules/reach.cedar), which decide
+// identity/member-reach.ts reachRuleRefusal and promptAnswerRefusal (task
+// 00d83732: in shadow in slice 7, deciding since slice 8).
 //
-// The loader makes the lookups of the TS rule, in its order, and no other:
+// The loader makes the lookups of the old TS rule (frozen in
+// test-support/reach-frozen.ts), in its order, and no other:
 // reachActor and memberIsolated for every actor; the agent, same-OS-user and
 // killed-agent lookups only for an isolated, resolved actor on a row that
 // reads them. An office with no isolated member makes no further lookup.
