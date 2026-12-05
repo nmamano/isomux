@@ -9,12 +9,17 @@ import { resetStateRoot } from "./temp-state.ts";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { startTestServer, type TestServer } from "./harness.ts";
+import {
+  startTestServer,
+  type SeededIdentity,
+  type TestServer,
+} from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import {
   acceptInvite,
   buildPublicOrigin,
   INVITE_TTL_MS,
+  listActiveSessionsForUserId,
   listInvites,
   listInvitesForUser,
   mintInvite,
@@ -39,6 +44,20 @@ import { isRepliesOnlyDevice } from "../../shared/identity.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
 import type { AgentInfo } from "../../shared/types.ts";
 import type { ApiTokenCreateRes } from "../../shared/contract-shapes.ts";
+import {
+  office as emailOffice,
+  resetEmailFixture,
+  setEmail,
+  acceptForm,
+  mailsTo,
+  tokenOf as mailTokenOf,
+  wallAndWait,
+  confirmedMember,
+  pendingMember,
+  emailRowsOf,
+} from "./email-sign-in-fixture.ts";
+import { getMemberEmail, MAIL_DIR } from "../mail/member-emails.ts";
+import { runEmailSignInJob } from "../mail/email-sign-in.ts";
 
 const SERVER_UID = process.getuid?.() ?? -1;
 const OWNER_TTL_MS = 15 * 60 * 1000;
@@ -971,6 +990,222 @@ describe("admin revoke and member delete end every way in", () => {
     expect(
       listInvitesForUser({ id: idOf("Casey"), name: "Casey" }).length,
     ).toBe(0);
+  });
+});
+
+// Task d8c886bc: a stolen owner session sets the owner's own sign-in email to
+// an address the attacker holds and confirms it. Admin revoke then also
+// removes the member's sign-in email, so the email sign-in wall no longer
+// signs the attacker in. Email sign-in is on (mail, Public URL, the switch).
+describe("admin revoke removes the sign-in email", () => {
+  afterEach(resetEmailFixture);
+
+  // The email fixture's office (Morgan, owner, morgan@example.com confirmed;
+  // switch on) with this file's admin socket.
+  async function mailOffice() {
+    const peer: { uid: number | null } = { uid: 0 };
+    const socketPath = join(freshFolder(), "admin.sock");
+    const { srv, owner } = await emailOffice({
+      server: {
+        startServer: {
+          adminSocket: { socketPath, readPeerUid: () => peer.uid },
+        },
+      },
+    });
+    await waitUntil(() => existsSync(socketPath), "the admin socket starts");
+    const o: Office = { srv, peer, socketPath };
+    return { o, srv, owner };
+  }
+
+  // The stolen session sets Morgan's own address to the attacker's, and the
+  // attacker confirms it from the mailbox.
+  async function attackerAddress(srv: TestServer, owner: SeededIdentity) {
+    const set = await setEmail(srv, owner, "Morgan", ATTACKER);
+    expect(set.status).toBe(200);
+    const confirm = mailsTo(ATTACKER, "confirm");
+    expect(confirm.length).toBe(1);
+    await acceptForm(srv, mailTokenOf(confirm[0]), owner.rawSessionId);
+    const now = getMemberEmail(idOf("Morgan"));
+    expect({ email: now?.email, confirmed: now?.confirmedAt != null }).toEqual({
+      email: ATTACKER,
+      confirmed: true,
+    });
+  }
+  const ATTACKER = "attacker@example.com";
+
+  // Accept each sign-in mail to `to` in a browser with no session; the
+  // member's live sessions after it.
+  async function signInsFromMails(srv: TestServer, to: string, name: string) {
+    for (const mail of mailsTo(to, "signIn"))
+      await acceptForm(srv, mailTokenOf(mail));
+    return listActiveSessionsForUserId(idOf(name)).length;
+  }
+
+  it("removes the revoked member's address and says so; the wall then signs that address in as nobody, and other addresses stay", async () => {
+    const { o, srv, owner } = await mailOffice();
+    await attackerAddress(srv, owner);
+    const casey = await confirmedMember(
+      srv,
+      owner,
+      "Casey",
+      "casey@example.com",
+    );
+    await srv.seedMember("Dana");
+
+    const res = await admin(o, "/admin/revoke", { name: "Morgan" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, sessions: 1, email: true });
+    expect(getMemberEmail(idOf("Morgan"))).toBeNull();
+    expect(validateSession(owner.rawSessionId)).toBeNull();
+
+    // The attacker asks the wall for a link: no link, no mail, no session.
+    await wallAndWait(srv, ATTACKER);
+    expect(mailsTo(ATTACKER, "signIn").length).toBe(0);
+    expect(emailRowsOf("Morgan").length).toBe(0);
+    expect(listActiveSessionsForUserId(idOf("Morgan")).length).toBe(0);
+
+    // The control: the wall is live, and Casey's address still signs Casey in.
+    const caseyAddress = getMemberEmail(casey.id);
+    expect(caseyAddress?.email).toBe("casey@example.com");
+    expect(caseyAddress?.confirmedAt).not.toBeNull();
+    await wallAndWait(srv, "casey@example.com");
+    expect(mailsTo("casey@example.com", "signIn").length).toBe(1);
+
+    // A member with no address: the answer says nothing was removed.
+    const dana = await admin(o, "/admin/revoke", { name: "Dana" });
+    expect(dana.status).toBe(200);
+    expect(dana.body).toMatchObject({ ok: true, email: false });
+  });
+
+  it("a wall link minted after the revoke, for an address matched before it, does not sign in", async () => {
+    const { srv, owner } = await mailOffice();
+    await attackerAddress(srv, owner);
+    // Started in this order with no await between: the revoke takes the auth
+    // mutex first, the job matches the address now and mints after the
+    // revoke.
+    const revoke = handleRevoke({ name: "Morgan" }, undefined);
+    // The job's match runs while the address is still Morgan's.
+    expect(getMemberEmail(idOf("Morgan"))?.email).toBe(ATTACKER);
+    const job = runEmailSignInJob(ATTACKER, null, () => true);
+    const [res] = await Promise.all([revoke, job]);
+    expect(res.status).toBe(200);
+    // The job minted and mailed: the race window was hit.
+    expect(mailsTo(ATTACKER, "signIn").length).toBe(1);
+    expect(await signInsFromMails(srv, ATTACKER, "Morgan")).toBe(0);
+    expect(getMemberEmail(idOf("Morgan"))).toBeNull();
+  });
+
+  // A request as `who` that sends its headers now (the office resolves who
+  // is calling and waits for the body) and its body only on finish().
+  function heldRequest(
+    srv: TestServer,
+    who: { rawSessionId: string },
+    method: "PUT" | "POST",
+    path: string,
+    body: string,
+  ) {
+    let finish!: () => void;
+    const ready = new Promise<void>((r) => (finish = r));
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        await ready;
+        controller.enqueue(new TextEncoder().encode(body));
+        controller.close();
+      },
+    });
+    const res = fetch(`${srv.baseUrl}${path}`, {
+      method,
+      body: stream,
+      headers: {
+        "Content-Type": "application/json",
+        Origin: buildPublicOrigin().origin,
+        Connection: "close",
+        Cookie: `${sessionCookieName()}=${who.rawSessionId}`,
+      },
+    } as RequestInit);
+    return { res, finish };
+  }
+
+  it("an email change whose body arrives after the revoke of its caller is refused and saves nothing", async () => {
+    const { o, srv, owner } = await mailOffice();
+    // Pat never signed in: an unconfirmed address of Pat's is one the wall
+    // matches.
+    const patId = await pendingMember(srv, owner, "Pat", "pat@example.com");
+    const ownAddress = heldRequest(
+      srv,
+      owner,
+      "PUT",
+      "/api/users/Morgan/email",
+      JSON.stringify({ email: ATTACKER }),
+    );
+    const patAddress = heldRequest(
+      srv,
+      owner,
+      "PUT",
+      "/api/users/Pat/email",
+      JSON.stringify({ email: "attacker2@example.com" }),
+    );
+    // The control: a route that changes no address does not check again, so
+    // its 2xx shows that the office took these requests as Morgan's before
+    // the revoke.
+    const control = heldRequest(
+      srv,
+      owner,
+      "POST",
+      "/api/me/view/inbox-seen",
+      '{"keys":["k1"]}',
+    );
+    await Bun.sleep(100);
+    const res = await admin(o, "/admin/revoke", { name: "Morgan" });
+    expect(res.status).toBe(200);
+    for (const r of [ownAddress, patAddress, control]) r.finish();
+    expect((await control.res).ok).toBe(true);
+    expect(
+      await Promise.all(
+        [ownAddress, patAddress].map(async (r) => (await r.res).status),
+      ),
+    ).toEqual([401, 401]);
+    expect(getMemberEmail(idOf("Morgan"))).toBeNull();
+    expect(getMemberEmail(patId)?.email).toBe("pat@example.com");
+    // The attacker's address signs nobody in as Pat.
+    await wallAndWait(srv, "attacker2@example.com");
+    expect(mailsTo("attacker2@example.com", "signIn").length).toBe(0);
+  });
+
+  it("answers 500 with every count when the address cannot be removed, after the sessions and links end", async () => {
+    const { o, srv, owner } = await mailOffice();
+    await attackerAddress(srv, owner);
+    const link = await mintInvite({
+      userId: idOf("Morgan"),
+      createdBy: "(admin-cli)",
+      kind: "owner",
+      ttlMs: OWNER_TTL_MS,
+      callerSessionIdHash: null,
+    });
+    if (!link.ok) throw new Error("mint failed");
+    // A folder where the write puts its temp file: the write fails.
+    const blocker = join(MAIL_DIR, "member-emails.json.tmp");
+    mkdirSync(blocker);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    let res: { status: number; body: Record<string, unknown> };
+    try {
+      res = await admin(o, "/admin/revoke", { name: "Morgan" });
+    } finally {
+      errors.mockRestore();
+      rmSync(blocker, { recursive: true, force: true });
+    }
+    expect(res.status).toBe(500);
+    expect(res.body).toMatchObject({
+      ok: false,
+      sessions: 1,
+      links: expect.any(Number),
+      devices: 0,
+      email: false,
+    });
+    expect(validateSession(owner.rawSessionId)).toBeNull();
+    expect("error" in peekInvite(link.rawToken)).toBe(true);
+    // The answer is honest: the address is still there.
+    expect(getMemberEmail(idOf("Morgan"))?.email).toBe(ATTACKER);
   });
 });
 

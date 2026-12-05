@@ -6,7 +6,11 @@
 import { expect, setSystemTime } from "bun:test";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
-import { startTestServer, type TestServer } from "./harness.ts";
+import {
+  startTestServer,
+  type StartTestServerOpts,
+  type TestServer,
+} from "./harness.ts";
 import type { SeededIdentity } from "./harness.ts";
 import { buildPublicOrigin, listInvites, peekInvite } from "../auth.ts";
 import {
@@ -181,16 +185,18 @@ export const hasEmailForm = (html: string) =>
 
 // Owner Morgan with a confirmed address, mail set up, a configured Public
 // URL, and (unless off) the switch on. trustedProxy lands in
-// office-config.json before the restart that reads it.
+// office-config.json before the restart that reads it. `server` goes to
+// startTestServer and survives the restart.
 export async function office(
   opts: {
     switchOn?: boolean;
     publicUrl?: boolean;
     mail?: boolean;
     trustedProxy?: string;
+    server?: StartTestServerOpts;
   } = {},
 ): Promise<{ srv: TestServer; owner: SeededIdentity }> {
-  let srv = (fx.server = await startTestServer());
+  let srv = (fx.server = await startTestServer(opts.server));
   const owner = await srv.seedOwner("Morgan");
   if (opts.publicUrl !== false) {
     const r = await api(srv, "/api/office/access", {

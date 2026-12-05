@@ -24,6 +24,7 @@ import {
   addressHash,
   confirmMemberEmail,
   getMemberEmail,
+  removeMemberEmail,
 } from "./mail/member-emails.ts";
 import { isRemovedMemberName } from "./removed-members.ts";
 import { discardSetupKey } from "./setup-key.ts";
@@ -624,14 +625,18 @@ export interface RevokeSignInsResult<T> {
   sessions: { count: number; saved: boolean };
   links: number;
   linksSaved: boolean;
+  email: { removed: boolean; saved: boolean };
   inside: T;
 }
 
-// Admin revoke: the member's sessions, unused links and, through `alsoInside`
-// (the paired devices and their pending codes), in ONE mutex section, so no
-// accept, mint or pairing lands between the steps. It must stay synchronous:
-// the pairing stores are not under this mutex, and an await here would let a
-// pair request in between. A failed links write still runs `alsoInside`.
+// Admin revoke: the member's sessions, unused links, sign-in email and,
+// through `alsoInside` (the paired devices and their pending codes), in ONE
+// mutex section, so no accept, mint or pairing lands between the steps. The
+// email goes too: a stolen owner session can set its own address and sign in
+// by email after the revoke. It must stay synchronous: the pairing and email
+// stores are not under this mutex, and an await here would let a pair request
+// or an address change in between. A failed links or email write still runs
+// the later steps.
 export async function revokeSignIns<T>(
   user: { id: string; name: string },
   alsoInside: () => T,
@@ -646,7 +651,15 @@ export async function revokeSignIns<T>(
       linksSaved = false;
       console.error(`[auth] revokeSignIns: the invites write failed:`, err);
     }
-    return { sessions, links, linksSaved, inside: alsoInside() };
+    const email = { removed: false, saved: true };
+    try {
+      email.removed = removeMemberEmail(user.id) !== null;
+    } catch {
+      // No error text: it can carry the file's content (personal data).
+      email.saved = false;
+      console.error(`[auth] revokeSignIns: the sign-in email write failed`);
+    }
+    return { sessions, links, linksSaved, email, inside: alsoInside() };
   });
 }
 

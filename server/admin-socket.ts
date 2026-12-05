@@ -455,9 +455,10 @@ export async function handleAdminMessage(
 
 // POST /admin/revoke {name}: ends every browser session of the user (every
 // device, the last owner's too: root can mint a new link at once), removes
-// their unused sign-in links, paired browsers and computers and pending
-// pairing codes, in one auth mutex section (revokeSignIns). Agents and API
-// tokens stay; the answer counts the live tokens.
+// their unused sign-in links, sign-in email, paired browsers and computers
+// and pending pairing codes, in one auth mutex section (revokeSignIns).
+// Agents and API tokens stay; the answer counts the live tokens and says
+// whether an email was removed.
 export async function handleRevoke(
   body: unknown,
   deps: AdminSocketDeps | undefined,
@@ -471,8 +472,9 @@ export async function handleRevoke(
     (t) => t.expiresAt === null || t.expiresAt > now,
   ).length;
   // Fail closed: the sessions end in memory even when the write fails, and
-  // come back at a restart. A failed links write does not stop the devices.
-  const { sessions, links, linksSaved, inside } = await revokeSignIns(
+  // come back at a restart. A failed links or email write does not stop the
+  // later steps.
+  const { sessions, links, linksSaved, email, inside } = await revokeSignIns(
     user,
     () => deps?.revokeDevices(user.id) ?? { count: 0, saved: true },
   );
@@ -484,12 +486,13 @@ export async function handleRevoke(
     fields: [],
   });
   if (links > 0) deps?.invitesChanged();
-  if (!sessions.saved || !linksSaved || !inside.saved)
+  if (!sessions.saved || !linksSaved || !email.saved || !inside.saved)
     return jsonResponse(500, {
       ok: false,
       sessions: sessions.count,
       links,
       devices,
+      email: email.removed,
       apiTokens,
       error: [
         sessions.saved
@@ -498,6 +501,9 @@ export async function handleRevoke(
         linksSaved
           ? "The sign-in links are removed."
           : "The invites file could not be written, so the sign-in links still work.",
+        email.saved
+          ? "The sign-in email is removed."
+          : "The sign-in email could not be removed, so it still works.",
         inside.saved
           ? "The paired devices are removed."
           : "The paired devices could not be removed, so they still work.",
@@ -509,6 +515,7 @@ export async function handleRevoke(
     sessions: sessions.count,
     links,
     devices,
+    email: email.removed,
     apiTokens,
   });
 }

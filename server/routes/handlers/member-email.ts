@@ -23,6 +23,7 @@ import type { UserRecord } from "../../../shared/types.ts";
 import { normalizeEmail } from "../../../shared/member-email.ts";
 import {
   buildPublicOrigin,
+  callerLive,
   INVITE_TTL_MS,
   mintInvite,
   revokeAddressBoundInvites,
@@ -211,6 +212,11 @@ export function memberEmailHandlers(
         const refusal = confirmRefusal();
         if (refusal) return refusal;
       }
+      // The caller's session can end while the request runs (an admin
+      // revoke): its address must not land after the revoke removed one. No
+      // await between this check and the write.
+      if (!callerLive(ctx.identity.userId, callerSession(ctx)))
+        return signedOut();
       const saved = setMemberEmail(member.id, email);
       if (!saved.ok)
         return fail(409, "email_taken", "Another member has this email.");
