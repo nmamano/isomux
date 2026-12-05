@@ -870,6 +870,16 @@ export function createAgentManager(deps: ManagerDeps) {
     return agents.get(receiverId)?.heardFrom?.has(writerId) ?? false;
   }
 
+  // The live agents that wrote to `receiverId`, with their current names.
+  function agentWriters(receiverId: string): { id: string; name: string }[] {
+    const writers: { id: string; name: string }[] = [];
+    for (const id of agents.get(receiverId)?.heardFrom ?? []) {
+      const writer = agents.get(id);
+      if (writer) writers.push({ id, name: writer.info.name });
+    }
+    return writers;
+  }
+
   // The same right for a member's session: agent `agentId` opened an ask to
   // member `userId`. Kept on the agent, so a kill drops it.
   function recordMemberHeardFrom(userId: string, agentId: string): void {
@@ -11290,6 +11300,7 @@ export function createAgentManager(deps: ManagerDeps) {
     killedAgentGrant,
     killedAgentCeilingRecord,
     agentHeardFrom,
+    agentWriters,
     recordMemberHeardFrom,
     memberHeardFrom,
     killedAgentLastRoomId,

@@ -20,6 +20,7 @@ import {
   setAgentShareResolver,
   setMemberShareLister,
 } from "./member-share-files.ts";
+import { closestHeardFrom } from "./recipient-hint.ts";
 import { appWidgetHandlers } from "./routes/handlers/app-widget.ts";
 import {
   appFilesRevision,
@@ -6444,7 +6445,22 @@ function buildExecutorDeps(
     // already denied by requiresRoomAccess (403) before preconditions run, so this
     // only meaningfully fires for an agent sender / a post-spawn race.
     if (!agentManager.getAgent(ctx.params.id)) {
-      return fail(404, "recipient_not_found", "Recipient not found.");
+      // An agent that mixed up two ids sees the agents that wrote to it, the
+      // closest id first (server/recipient-hint.ts). It already got their ids
+      // and names in a delivery label.
+      const callerId = ctx.identity.agentId;
+      const hints = callerId
+        ? closestHeardFrom(ctx.params.id, agentManager.agentWriters(callerId))
+        : [];
+      return fail(
+        404,
+        "recipient_not_found",
+        hints.length
+          ? `Recipient not found. Agents that wrote to you, closest id first: ${hints
+              .map((h) => `${JSON.stringify(h.name)} (${h.id})`)
+              .join(", ")}.`
+          : "Recipient not found.",
+      );
     }
     return null;
   });
