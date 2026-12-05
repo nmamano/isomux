@@ -36,6 +36,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { useAppState, useDispatch, type AskResult } from "../store.tsx";
+import { updateScreen } from "../update-watch.ts";
 import { useI18n } from "../i18n.tsx";
 import { Data } from "../components/Data.tsx";
 import { noTranslate } from "../no-translate.ts";
@@ -377,6 +378,7 @@ export function AskActionBlock({
   memberUserId,
   step,
   isMobile,
+  onRunning,
 }: {
   askId: string;
   askingAgentId: string;
@@ -384,6 +386,8 @@ export function AskActionBlock({
   memberUserId?: string;
   step: ActionStepRequest;
   isMobile: boolean;
+  // Whether the action runs: the card is frozen meanwhile (task 895baf2a).
+  onRunning?: (running: boolean) => void;
 }) {
   const i18n = useI18n();
   const { t, tn, rich, language } = i18n;
@@ -399,6 +403,8 @@ export function AskActionBlock({
     invitesList,
     invitesLoaded,
     updateInfo,
+    updateWatch,
+    connected,
   } = useAppState();
   const dispatch = useDispatch();
   // A member's tokens: the member's own list, or an owner's view of another
@@ -511,11 +517,13 @@ export function AskActionBlock({
         .then((r) => dispatch({ type: "invites_list", invites: r.invites }))
         .catch(() => {});
   }, [needs, activeSessionsLoaded, invitesLoaded, sessionContext, dispatch]);
-  // "confirming" after a first click that asks again, "running" while a POST
-  // is out, "ran" after the run's 2xx.
-  const [phase, setPhase] = useState<"idle" | "confirming" | "running" | "ran">(
-    "idle",
-  );
+  // "confirming" after a first click that asks again, "previewing" while a
+  // prune's dry run is out, "running" while the run's POST is out, "ran"
+  // after the run's 2xx. A preview does not freeze the card: the confirm
+  // must take the focus as it comes, and an inert card cannot.
+  const [phase, setPhase] = useState<
+    "idle" | "confirming" | "previewing" | "running" | "ran"
+  >("idle");
   // A prune's dry run, from its first click.
   const [preview, setPreview] = useState<PrunePlanWire | null>(null);
   // Nil's UI rule (AGENTS.md, 2026-11-05): a destructive Apply asks again
@@ -567,12 +575,24 @@ export function AskActionBlock({
   const [osPassword, setOsPassword] = useState("");
   // The attempt's stamp at Apply: a failure with another stamp is this run's.
   const osAttemptAtApply = useRef<number | undefined>(undefined);
-  const readOsUser = (path: string, live: () => boolean = () => true) =>
-    apiFetch<MemberOsUserWire>("GET", path)
+  // Each Apply's 2xx starts a run; a read counts for the run only when it
+  // was made after that 2xx (osReadRun === osRun), as the read from before
+  // has no running attempt yet.
+  const osRunRef = useRef(0);
+  const [osRun, setOsRun] = useState(0);
+  const [osReadRun, setOsReadRun] = useState(0);
+  // The reads stopped at OS_USER_POLL_CAP_MS: the card no longer knows.
+  const [osCapped, setOsCapped] = useState(false);
+  const readOsUser = (path: string, live: () => boolean = () => true) => {
+    const run = osRunRef.current;
+    return apiFetch<MemberOsUserWire>("GET", path)
       .then((next) => {
-        if (live()) setOsView(next);
+        if (!live()) return;
+        setOsView(next);
+        setOsReadRun(run);
       })
       .catch(() => {});
+  };
   useEffect(() => {
     if (!osUserPath) return;
     let live = true;
@@ -592,6 +612,7 @@ export function AskActionBlock({
       ticks++;
       if (ticks * OS_USER_POLL_MS > OS_USER_POLL_CAP_MS) {
         clearInterval(timer);
+        setOsCapped(true);
         return;
       }
       void readOsUser(osUserPath, () => live);
@@ -615,6 +636,24 @@ export function AskActionBlock({
       setPhase("idle");
     }
   }, [phase, step.kind, osAttempt?.status, osAttempt?.at]);
+  // The action runs while its POST is out. After the 2xx, most kinds are
+  // done (the server closes the ask), but an OS user's run goes on until a
+  // read after the 2xx shows it ended (a done one stays: the close comes),
+  // or the reads stop; an update goes on until it is seen to fail.
+  const runGoesOn =
+    phase === "running" ||
+    (phase === "ran" &&
+      (step.kind === "member-os-user"
+        ? !osCapped &&
+          (osReadRun !== osRun ||
+            osBusy ||
+            osView?.state === (step.on ? "on" : "off"))
+        : step.kind === "office-update" &&
+          updateScreen(updateWatch, updateInfo, connected).kind !== "failed"));
+  useEffect(() => {
+    onRunning?.(runGoesOn);
+  }, [onRunning, runGoesOn]);
+  useEffect(() => () => onRunning?.(false), [onRunning]);
   const fontSize = isMobile ? 13 : 12;
   const small = isMobile ? 12 : 11;
   const muted = { color: "var(--text-muted)", fontSize: small };
@@ -630,7 +669,7 @@ export function AskActionBlock({
       return;
     }
     running.current = true;
-    setPhase("running");
+    setPhase("previewing");
     setError(null);
     try {
       const res = await apiFetch<{ plan: PrunePlanWire }>(
@@ -666,8 +705,10 @@ export function AskActionBlock({
     running.current = true;
     setPhase("running");
     setError(null);
-    if (step.kind === "member-os-user")
+    if (step.kind === "member-os-user") {
       osAttemptAtApply.current = osView?.attempt?.at;
+      setOsCapped(false);
+    }
     try {
       const body = await apiFetch<unknown>(
         "POST",
@@ -696,6 +737,7 @@ export function AskActionBlock({
       if (result) dispatch({ type: "ask_result_shown", askId, result });
       if (step.kind === "member-os-user") {
         setOsPassword("");
+        setOsRun(++osRunRef.current);
         if (osUserPath) void readOsUser(osUserPath);
       }
       setPhase("ran");

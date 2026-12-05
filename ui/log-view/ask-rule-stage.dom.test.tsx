@@ -25,6 +25,8 @@ const { NOW, mount, seeded } =
   await import("../test-support/asks-stack-fixture.tsx");
 const { ASK_UNDO_MS } = await import("../components/AsksView.tsx");
 const inbox = await import("../test-support/asks-view.ts");
+const { freezeLook, frozenLook, liveLook } =
+  await import("../test-support/ask-freeze.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 type View = ReturnType<typeof mount>;
 
@@ -199,6 +201,39 @@ it("with the rule: shows the line in the action block; Apply sends the scope and
   await click(q(root, id, "[data-ask-rule-decline]")!);
   await waitFor(() => expect(posts.length).toBe(3));
   expect(posts[2].path).toBe(`/api/asks/${id}/dismiss`);
+});
+
+// Task 895baf2a: the rule's Apply freezes the whole card while its POST is
+// out, as a pending Change does. The server closes the ask after the run;
+// here no close comes, and the card must not stay stuck.
+const RULE_CONTROLS = {
+  action: "[data-ask-action]",
+  change: "[data-ask-rule-change-input]",
+  decline: "[data-ask-rule-decline]",
+};
+it("while the rule's Apply is out the whole card is frozen, and live again after its answer", async () => {
+  const id = "rs15";
+  let release: () => void = () => {};
+  onPost = (path) =>
+    path.endsWith("/action")
+      ? new Promise<void>((r) => (release = r))
+      : undefined;
+  const view = await stack(ask(id, { ...answered(), ...rule() }));
+  const root = view.container;
+  expect(freezeLook(card(root, id)!, RULE_CONTROLS)).toEqual(
+    liveLook(RULE_CONTROLS),
+  );
+  await click(q(root, id, "[data-ask-action-apply]")!);
+  await waitFor(() => expect(posts.length).toBe(1));
+  expect(posts[0].path).toBe(`/api/asks/${id}/action`);
+  expect(freezeLook(card(root, id)!, RULE_CONTROLS)).toEqual(
+    frozenLook(RULE_CONTROLS),
+  );
+  await act(async () => release());
+  expect(freezeLook(card(root, id)!, RULE_CONTROLS)).toEqual(
+    liveLook(RULE_CONTROLS),
+  );
+  view.unmount();
 });
 
 it("while a change is pending, the banner shows over the rule; the agent's new rule brings Apply with the new line", async () => {

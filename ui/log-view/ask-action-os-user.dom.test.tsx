@@ -16,7 +16,12 @@
 //   reads stop on unmount and at OS_USER_POLL_CAP_MS;
 // - a wrong password says how many tries are left;
 // - the other members on the user the step names, or on the member's user,
-//   show before the owner types the password.
+//   show before the owner types the password;
+// - from Apply the whole card is frozen (task 895baf2a: greyed and inert, as
+//   for a pending Rewrite) while the POST is out and while the run goes on,
+//   by a read made after the run's 2xx; it is live again when such a read
+//   shows the run ended with no close (failed, or a state the step does not
+//   ask for), and when the reads stop at OS_USER_POLL_CAP_MS.
 import { afterAll, afterEach, beforeEach, expect, it, jest } from "bun:test";
 import { setUpDomTestFile } from "../test-support/dom.ts";
 
@@ -32,6 +37,8 @@ const { AsksStack } = await import("./AsksStack.tsx");
 const { OS_USER_POLL_MS, OS_USER_POLL_CAP_MS } =
   await import("../components/MemberOsUserSection.tsx");
 const { lineParts } = await import("../test-support/ask-action-fixture.tsx");
+const { freezeLook, frozenLook, liveLook } =
+  await import("../test-support/ask-freeze.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 type MemberOsUserWire =
   import("../../shared/contract-shapes.ts").MemberOsUserWire;
@@ -206,7 +213,11 @@ async function mount(step: Record<string, unknown>) {
     });
     await settle();
   };
-  return { view, block, apply, field, blocker, type, click };
+  const card = () =>
+    view.container.querySelector<HTMLElement>('[data-ask="os000001"]')!;
+  // The card's own run is on: Apply's 2xx came.
+  const started = () => block().hasAttribute("data-ask-action-started");
+  return { view, card, block, apply, field, blocker, type, click, started };
 }
 
 it("names the user the step asks for: the new user's default name for a plain on, the named user otherwise", async () => {
@@ -456,4 +467,111 @@ it("while the OS user is read, the row draws one block after its label, then the
     loading: 0,
   });
   view.unmount();
+});
+
+// Task 895baf2a: an action that runs freezes the whole card, as a pending
+// Rewrite does, so its tags, reply field and Apply cannot be used meanwhile.
+const RUNNING = { action: "enable", status: "running", at: 1 } as const;
+
+it("from Apply the whole card is frozen while the POST is out and while the run goes on; a failed run makes it live again with the field", async () => {
+  views = [osView()];
+  const c = await mount({ on: true });
+  expect(freezeLook(c.card())).toEqual(liveLook());
+  jest.useFakeTimers();
+  let release: (v: unknown) => void = () => {};
+  answer = () => new Promise((r) => (release = r));
+  const running = osView({ attempt: RUNNING });
+  const failed = osView({
+    attempt: {
+      action: "enable",
+      status: "failed",
+      at: 2,
+      message: "useradd: the stand-in refused",
+    },
+  });
+  views = [running, running, failed];
+  await c.type(PASSWORD);
+  await c.click();
+  // The POST is out: no 2xx yet.
+  expect([posts.length, c.started()]).toEqual([1, false]);
+  expect(freezeLook(c.card())).toEqual(frozenLook());
+  await act(async () => release({ action: "enable" }));
+  await settle();
+  // The 2xx came, and the read after it says the run goes on.
+  expect(c.started()).toBe(true);
+  expect(freezeLook(c.card())).toEqual(frozenLook());
+  await advance(OS_USER_POLL_MS);
+  expect(freezeLook(c.card())).toEqual(frozenLook());
+  for (let i = 0; i < 3 && !c.card().textContent?.includes("stand-in"); i++)
+    await advance(OS_USER_POLL_MS);
+  expect(c.card().textContent).toContain("useradd: the stand-in refused");
+  expect(freezeLook(c.card())).toEqual(liveLook());
+  expect(c.field()).not.toBeNull();
+  c.view.unmount();
+});
+
+it("after the 2xx the card stays frozen until a read made after it shows the run ended: the read from before Apply does not count, and an end with no close makes it live", async () => {
+  // Reads wait while `holding`, so the card keeps the read from before Apply.
+  let holding = false;
+  const held: ((v: MemberOsUserWire) => void)[] = [];
+  setApiShim(async (method, path, body) => {
+    if (method === "POST") {
+      posts.push({ path, body });
+      return { action: "enable" };
+    }
+    if (method === "GET" && path === VIEW_PATH) {
+      reads++;
+      if (holding)
+        return new Promise<MemberOsUserWire>((r) => void held.push(r));
+      return views.length > 1 ? views.shift()! : views[0];
+    }
+    return undefined;
+  });
+  views = [osView()];
+  const c = await mount({ on: true });
+  jest.useFakeTimers();
+  await c.type(PASSWORD);
+  holding = true;
+  await c.click();
+  // The enabling condition: the 2xx came, the read after it is out, and the
+  // card holds the read from before Apply (no attempt, state off).
+  expect([c.started(), held.length]).toEqual([true, 1]);
+  expect(freezeLook(c.card())).toEqual(frozenLook());
+  holding = false;
+  await act(async () => held[0](osView({ attempt: RUNNING })));
+  await settle();
+  expect(freezeLook(c.card())).toEqual(frozenLook());
+  // The run ends with no attempt and a state the step does not ask for: the
+  // server does not close the ask.
+  views = [
+    osView({
+      state: "not_ready",
+      osUser: { name: "isomux-mia7", uid: 2001 },
+      unfinished: true,
+    }),
+  ];
+  await advance(OS_USER_POLL_MS);
+  expect(freezeLook(c.card())).toEqual(liveLook());
+  c.view.unmount();
+});
+
+it("a run that still goes on when the reads stop at OS_USER_POLL_CAP_MS leaves the card live", async () => {
+  views = [osView()];
+  const c = await mount({ on: true });
+  jest.useFakeTimers();
+  views = [osView({ attempt: RUNNING })];
+  await c.type(PASSWORD);
+  await c.click();
+  await advance(OS_USER_POLL_MS * 2);
+  // The enabling condition: frozen, and the reads go on.
+  const polling = reads;
+  await advance(OS_USER_POLL_MS);
+  expect(reads).toBeGreaterThan(polling);
+  expect(freezeLook(c.card())).toEqual(frozenLook());
+  await advance(OS_USER_POLL_CAP_MS + OS_USER_POLL_MS);
+  const capped = reads;
+  await advance(OS_USER_POLL_MS * 2);
+  expect(reads).toBe(capped);
+  expect(freezeLook(c.card())).toEqual(liveLook());
+  c.view.unmount();
 });

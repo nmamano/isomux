@@ -1075,7 +1075,10 @@ function ReplyAskCard({
     agents.find((a) => a.id === entry.agentId)?.state,
     connected,
   );
-  const frozen = wait === "updating";
+  // An action that runs freezes the card too (task 895baf2a). The main
+  // action block and the rule stage's never show together, so one flag.
+  const [actionRunning, setActionRunning] = useState(false);
+  const frozen = wait === "updating" || actionRunning;
   // "... and automate" only where the agent could decide asks like this
   // alone (automateOffered), not while a rewrite is pending, and not once
   // asked (a "Rewrite and automate" keeps its words for the answer). While
@@ -1651,6 +1654,7 @@ function ReplyAskCard({
           memberUserId={entry.memberUserId}
           step={ruleStep}
           isMobile={isMobile}
+          onRunning={setActionRunning}
         />
       )}
       {ruleStage && wait === "none" && (
@@ -2119,6 +2123,7 @@ function ReplyAskCard({
             memberUserId={entry.memberUserId}
             step={entry.step}
             isMobile={isMobile}
+            onRunning={setActionRunning}
           />
         )}
         {entry.signInLinkRenewal && (

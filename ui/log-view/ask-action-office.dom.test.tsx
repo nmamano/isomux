@@ -23,6 +23,8 @@ const { setApiShim, ApiError } = await import("../api.ts");
 const { setShim, connect } = await import("../ws.ts");
 const { AsksStack } = await import("./AsksStack.tsx");
 const { en } = await import("../../shared/i18n/en.ts");
+const { freezeLook, frozenLook, liveLook } =
+  await import("../test-support/ask-freeze.ts");
 type AskEntry = import("../../shared/types.ts").AskEntry;
 
 const NOW = Date.now();
@@ -547,6 +549,98 @@ it("an office-update card shows the release now and the one asked for; after the
   expect(posts).toEqual(["/api/asks/upd00001/action"]);
   expect(block("upd00001")!.hasAttribute("data-ask-action-started")).toBe(true);
   expect(apply("upd00001")).toBe(null);
+  view.unmount();
+});
+
+// Task 895baf2a: an action that runs freezes the whole card, as a pending
+// Rewrite does. A kind the server closes after its run is frozen only while
+// its POST is out: in this file no close comes, and the card must not stay
+// stuck. The update is frozen after its 2xx until it is seen to fail.
+it("a one-click Apply freezes the whole card while its POST is out; after a refusal, and after a 2xx with no close, the card is live", async () => {
+  let settle: (ok: boolean) => void = () => {};
+  answer = () =>
+    new Promise((resolve, reject) => {
+      settle = (ok) =>
+        ok
+          ? resolve(undefined)
+          : reject(new ApiError(409, "conflict", "the stand-in refused"));
+    });
+  const [id, step] = ONE_CLICK[0];
+  const { view, card, block, apply } = await mount([
+    memberAsk(id, { ...step }),
+  ]);
+  expect(freezeLook(card(id))).toEqual(liveLook());
+  for (const ok of [false, true]) {
+    await act(async () => {
+      fireEvent.click(apply(id)!);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(posts.length).toBe(ok ? 2 : 1);
+    expect(freezeLook(card(id))).toEqual(frozenLook());
+    await act(async () => {
+      settle(ok);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    // The enabling condition of the refusal: its message shows.
+    if (!ok) expect(block(id)!.textContent).toContain("the stand-in refused");
+    expect(freezeLook(card(id))).toEqual(liveLook());
+  }
+  view.unmount();
+});
+
+it("an office-update card is live while it asks again, and frozen from its confirmed run until the update is seen to fail", async () => {
+  read = (path) =>
+    path === "/api/office/update"
+      ? { managed: true, serviceKind: "user", busyAgents: 2 }
+      : undefined;
+  answer = async () => ({ ok: true, via: "user", tag: "v2026.11.2" });
+  const id = "upd00002";
+  const { view, card, block, apply } = await mount([
+    memberAsk(id, { kind: "office-update", tag: "v2026.11.2" }),
+  ]);
+  const status = (progress?: Record<string, unknown>) =>
+    act(async () => {
+      seeded({
+        type: "update_status",
+        mode: "release",
+        updateAvailable: true,
+        current: { release: "v2026.10.1", version: "v2026.10.1" },
+        latest: { tag: "v2026.11.2", publishedAt: null, url: null },
+        securityUpdate: null,
+        apply: { kind: "host" },
+        ...(progress ? { progress } : {}),
+      } as never);
+    });
+  await status();
+  const press = () =>
+    act(async () => {
+      fireEvent.click(apply(id)!);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  await press();
+  expect([posts.length, isConfirm(apply(id))]).toEqual([0, true]);
+  expect(freezeLook(card(id))).toEqual(liveLook());
+  await press();
+  // The 2xx came, and no status says the update is requested yet.
+  expect(posts).toEqual([`/api/asks/${id}/action`]);
+  expect(block(id)!.hasAttribute("data-ask-action-started")).toBe(true);
+  expect(freezeLook(card(id))).toEqual(frozenLook());
+  await status({ attempt: null, phase: null, result: "requested" });
+  expect(freezeLook(card(id))).toEqual(frozenLook());
+  const attempt = {
+    attempt: "att-895baf2a",
+    started: NOW,
+    target: "v2026.11.2",
+  };
+  await status({ ...attempt, phase: "install", result: "running" });
+  expect(freezeLook(card(id))).toEqual(frozenLook());
+  await status({
+    ...attempt,
+    phase: "install",
+    result: "failed",
+    message: "the stand-in failed",
+  });
+  expect(freezeLook(card(id))).toEqual(liveLook());
   view.unmount();
 });
 
