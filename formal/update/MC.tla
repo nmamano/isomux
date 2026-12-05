@@ -22,6 +22,10 @@ W_LandedAfterKill == ~(Ended /\ runClean /\ kills > 0 /\ Landed /\ UpOn("New"))
 W_RolledBackAfterKill == ~(Ended /\ runClean /\ kills > 0 /\ Landed /\ status = "rolledBack")
 \* A clean run after a stop signal lands.
 W_LandedAfterTerm == ~(Ended /\ runClean /\ terms > 0 /\ Landed)
+\* A retry (a journal from an earlier run) that fails in the deps phase, or
+\* in checkout, install or build, rolls back in full and the office runs.
+W_FullRollbackFromDeps == ~(Ended /\ status = "rolledBack" /\ failPhase = "deps" /\ UpOn("Old"))
+W_FullRollbackFromBuild == ~(Ended /\ status = "rolledBack" /\ failPhase \in {"checkout", "install", "build"} /\ UpOn("Old"))
 \* The repair arm's second start brings the office back.
 W_SecondStart == ~(Ended /\ status = "secondStart" /\ Up)
 =============================================================================

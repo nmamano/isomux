@@ -226,6 +226,7 @@ describe("Update.tla conformance block", () => {
     const arms = caseArms(body(UPDATE, "on_error"));
     const recoveries = [
       "fail_build",
+      "fail_deps",
       "fail_ready",
       "restore_bun",
       "restore_old_code",
@@ -291,9 +292,9 @@ describe("Update.tla conformance block", () => {
     );
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    // No other record or prune call.
+    // No other record, prune or clear call.
     const calls = [
-      ...text.matchAll(/^\s*((?:record|prune|write)_[a-z_]+)\b/gm),
+      ...text.matchAll(/^\s*((?:record|prune|write|clear)_[a-z_]+)\b/gm),
     ].map((m) => m[1]!);
     expect(sorted(new Set(calls))).toEqual(
       sorted(order.filter((n) => !n.startsWith("$"))),

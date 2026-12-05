@@ -402,6 +402,20 @@ or a commit and was never updated has no record and no release tag in
    status file. The state root
    stays as the new version left it.
 
+**Interrupted updates.** Before its first change (the Bun switch), the
+updater writes `$STATUS_DIR/update-journal`: the commit and the Bun the box
+ran. It removes the journal when the update lands or rolls back. A kill, a
+power loss, a stop signal or a failed recovery leaves it, and the next run
+takes the old release from it instead of from the checkout. That run owns the
+changes in the checkout (a killed `git checkout` leaves a half tree and its
+lock files), takes the full path with its rollback even when the target is
+the journal's commit, and checks out with `--force` and `git clean`. A
+failure in the dependency sync or the build undoes only what the run changed
+when the run wrote the journal and the office runs. Otherwise (a journal from
+an earlier run, or the office down) it rolls back in full, as in step 7, and
+the office is started again. A recovery that fails keeps the journal, so
+running the update again finishes or rolls back the update.
+
 The code-only rollback rests on three things: releases keep state readable
 by the previous release, a migration copies the files it touches before it
 changes them (`server/migrations.ts`), and the daily backup covers the rest.

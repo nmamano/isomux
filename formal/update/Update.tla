@@ -16,10 +16,10 @@ REPAIR_PHASES == <<"deps", "restart", "readiness", "finalize">>
 \* update.sh on_error: the phases whose failure runs a recovery, and the
 \* recovery it runs. Every other phase (validate, fetch, stop, finalize) is a
 \* plain die.
-ON_ERROR_ARMS == {<<"deps", "restore_bun">>, <<"checkout", "fail_build">>, <<"install", "fail_build">>, <<"build", "fail_build">>, <<"start", "fail_ready">>, <<"readiness", "fail_ready">>}
+ON_ERROR_ARMS == {<<"deps", "fail_deps">>, <<"checkout", "fail_build">>, <<"install", "fail_build">>, <<"build", "fail_build">>, <<"start", "fail_ready">>, <<"readiness", "fail_ready">>}
 \* update.sh git_finalize, in order: the record writes, the Bun prune and the
 \* installed-updater refresh ("$UPDATER_PATH", an inline install).
-FINALIZE_ORDER == <<"record_deps_synced", "record_installed_release", "record_previous_release", "prune_bun", "$UPDATER_PATH">>
+FINALIZE_ORDER == <<"record_deps_synced", "record_installed_release", "record_previous_release", "prune_bun", "$UPDATER_PATH", "clear_update_journal">>
 \* update.sh repair_error: the phases whose failure does more than die, and
 \* what it does (on_error's deps arm; one more stop and svc start). Every
 \* other arm (readiness, finalize, *) is a plain die.
@@ -70,14 +70,12 @@ CONSTANTS
     MaxTerms,         \* stop signals (systemctl stop, Ctrl-C, a clean reboot)
     MaxReboots,       \* reboots while no updater runs (the boot after a TERM)
     \* One flag per finding: FALSE is the code as it is, TRUE the fix.
-    FixJournal,           \* F1: the update records the old commit and Bun before its first change
     FixSignalRollback,    \* F2: a stop signal runs the phase's recovery
     FixFinalizeOrder,     \* F3: deps-synced is the last record; the repair arm refreshes the updater
     FixInstallerTermTrap, \* F4: the installer restores caddy on a signal and after a power loss
     FixRepairMessage,     \* F5: a deps failure reads the service before it says it runs
     FixNoopCheck,         \* F6: the already-on-target exit checks the office and the records
     FixOutcomeKeep,       \* F7: the outcome note is written at each message and kept for its target
-    FixMixedCheckout,     \* F8: a retry finishes its own half checkout
     FixStopArm,           \* F9: a failed stop rolls back like a failed start
     FixFinalizeGuard      \* F10: no failure in finalize exits without a final status
 
@@ -85,9 +83,6 @@ ASSUME NewGood \in BOOLEAN /\ NewPinsNewBun \in BOOLEAN
 ASSUME OldRunsOnNewBun \in BOOLEAN /\ StateBackCompat \in BOOLEAN /\ Claimed \in BOOLEAN
 ASSUME InitShapes \subseteq {"fresh", "untagged", "unsynced"}
 ASSUME \A n \in {MaxRuns, MaxFaults, MaxKills, MaxTerms, MaxReboots} : n \in Nat
-\* The fix of F8 tells the updater's half checkout from an operator's edit
-\* by the journal of F1.
-ASSUME FixMixedCheckout => FixJournal
 
 \* The model's names for the firewall rules: the two web rules and the SSH
 \* rule configure_firewall opens and records.
@@ -145,7 +140,7 @@ VARIABLES
     \* caddy: active, enabled, masked; pSnap is the snapshot file of F4.
     cActive, cEnabled, cMasked, pSnap,
     \* The updater process (and its deps installer child).
-    pc, arm, oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart,
+    pc, arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart,
     rbKind, failPhase, iSnap, iMasked, iMsgs, sig,
     \* History and budgets.
     runs, faults, kills, terms, reboots, lastEnd, runClean, newFailed,
@@ -157,7 +152,7 @@ records == <<instRel, prevRel, depsSynced, updater, journal>>
 notes == <<status, outcome, shownNote>>
 fw == <<ufwOn, rules, fwRecord>>
 proxy == <<cActive, cEnabled, cMasked, pSnap>>
-proc == <<pc, arm, oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart,
+proc == <<pc, arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart,
           rbKind, failPhase, iSnap, iMasked, iMsgs, sig>>
 hist == <<runs, faults, kills, terms, reboots, lastEnd, runClean, newFailed,
           broken, restoredFor, init0>>
@@ -263,10 +258,11 @@ EndRunC(claim, clean) ==
 \* A clean run that ends clears "broken": Converges holds it to landing.
 EndRun(claim) == EndRunC(claim, runClean)
 
-\* The world the update started from: the old commit's code on the old Bun,
-\* running.
-OldWorldRuns == svcOn /\ loaded = [code |-> oldCommit, nm |-> oldCommit, bun |-> oldBun]
-OldWorldOnDisk == checkout = oldCommit /\ nm = oldCommit /\ ui = oldCommit /\ bun = oldBun
+\* The updater knows the box is the world it started from only when this
+\* run wrote the journal and the office runs: then the deps and build arms
+\* touch nothing but what this run changed. Otherwise (a journal from an
+\* earlier run, or the office down) they roll back in full.
+OldWorldKnown == ~inherited /\ svcOn
 
 \* on_error in update.sh: where a failure (or, with the fix of F2, a stop
 \* signal) at pc p goes. Returns the next pc; the effects are in Fail.
@@ -281,12 +277,10 @@ Handler(p) ==
        /\ p \notin HandlerPcs
     THEN "re_tag"
     ELSE IF p \in HandlerPcs THEN "recoveryFailed"
-    ELSE CASE ArmOf(ON_ERROR_ARMS, PhaseOf(p)) = "restore_bun" ->
-                \* F1's fix: a retry whose box is not the old world rolls back.
-                IF FixJournal /\ ~(OldWorldOnDisk /\ OldWorldRuns) THEN "rb_stop"
-                ELSE "d_bun"
+    ELSE CASE ArmOf(ON_ERROR_ARMS, PhaseOf(p)) = "fail_deps" ->
+                IF OldWorldKnown THEN "d_bun" ELSE "rb_stop"
            [] ArmOf(ON_ERROR_ARMS, PhaseOf(p)) = "fail_build" ->
-                IF FixJournal /\ ~OldWorldRuns THEN "rb_stop" ELSE "rb_bun"
+                IF OldWorldKnown THEN "rb_bun" ELSE "rb_stop"
            [] ArmOf(ON_ERROR_ARMS, PhaseOf(p)) = "fail_ready" -> "rb_stop"
            \* The plain dies.
            [] PhaseOf(p) = "stop" -> IF FixStopArm THEN "rb_stop" ELSE "stopFailed"
@@ -344,6 +338,7 @@ Init ==
       /\ fwRecord = IF fwShape = "unrecorded" THEN "none" ELSE "install"
       /\ cActive = ca /\ cEnabled = ca /\ cMasked = FALSE /\ pSnap = {}
       /\ pc = "idle" /\ arm = "none" /\ oldCommit = "none" /\ oldBun = "none"
+      /\ inherited = FALSE
       /\ hadTag = FALSE /\ needDeps = FALSE /\ needBun = FALSE /\ prevAtStart = "none"
       /\ rbKind = "none" /\ failPhase = "none" /\ iSnap = {} /\ iMasked = FALSE
       /\ iMsgs = {} /\ sig = FALSE
@@ -364,7 +359,7 @@ StartRun ==
     /\ iSnap' = {} /\ iMasked' = FALSE /\ iMsgs' = {} /\ rbKind' = "none"
     /\ failPhase' = "none" /\ arm' = "none"
     /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, proxy,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart,
                    faults, kills, terms, reboots, lastEnd, broken, restoredFor, init0>>
 
 (***************************************************************************)
@@ -373,12 +368,16 @@ StartRun ==
 \* code: scripts/update.sh git_validate
 Validate ==
     /\ pc = "validate"
-    /\ IF checkout = "Mixed" /\ ~(FixMixedCheckout /\ journal # {})
+    \* With a journal, a half checkout is the updater's own: the run finishes
+    \* or rolls it back (checkout --force, git clean) instead of refusing.
+    /\ IF checkout = "Mixed" /\ journal = {}
        THEN \* "checkout is dirty ... refusing to update over local changes"
-            EndRun("dirty") /\ UNCHANGED <<oldCommit, oldBun, prevAtStart>>
+            EndRun("dirty") /\ UNCHANGED <<oldCommit, oldBun, inherited, prevAtStart>>
        ELSE /\ pc' = "fetch"
-            /\ oldCommit' = IF FixJournal /\ journal # {} THEN Snap(journal).from ELSE checkout
-            /\ oldBun' = IF FixJournal /\ journal # {} THEN Snap(journal).bun ELSE bun
+            \* The journal of an earlier run names where the update came from.
+            /\ inherited' = (journal # {})
+            /\ oldCommit' = IF journal # {} THEN Snap(journal).from ELSE checkout
+            /\ oldBun' = IF journal # {} THEN Snap(journal).bun ELSE bun
             \* git_release_gate: PREV_RELEASE is the installed-release record.
             /\ prevAtStart' = instRel
             /\ UNCHANGED <<status, lastEnd, broken>>
@@ -391,7 +390,7 @@ Validate ==
 \* code: scripts/update.sh main
 Fetch ==
     /\ pc = "fetch" /\ pc' = "tagref"
-    /\ UNCHANGED <<disk, office, records, notes, fw, proxy, arm, oldCommit, oldBun,
+    /\ UNCHANGED <<disk, office, records, notes, fw, proxy, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, hist>>
 
@@ -401,7 +400,7 @@ Fetch ==
 TagRef ==
     /\ pc = "tagref"
     /\ hadTag' = tag /\ tag' = TRUE
-    /\ LET repair == oldCommit = "New" /\ ~(FixJournal /\ journal # {})
+    /\ LET repair == oldCommit = "New" /\ journal = {}
            nd == depsSynced # "New"
            nb == NewPinsNewBun /\ bun # "NewBun"
        IN IF repair
@@ -419,20 +418,20 @@ TagRef ==
                   ELSE /\ pc' = IF nb THEN "r_bun" ELSE IF nd THEN "i_snap" ELSE "r_stop"
                        /\ UNCHANGED <<status, lastEnd, broken>>
           ELSE /\ arm' = "move" /\ needDeps' = TRUE /\ needBun' = nb
-               /\ pc' = IF FixJournal THEN "journal" ELSE "bun"
+               /\ pc' = "journal"
                /\ UNCHANGED <<status, lastEnd, broken>>
     /\ UNCHANGED <<checkout, nm, ui, bun, bunDir, office, records, outcome, shownNote,
-                   fw, proxy, oldCommit, oldBun, prevAtStart, rbKind, failPhase,
+                   fw, proxy, oldCommit, oldBun, inherited, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms, reboots,
                    runClean, newFailed, restoredFor, init0>>
 
-\* F1's fix: record where the update came from, before the first change.
+\* Record where the update came from, before the first change (F1).
 \* code: scripts/update.sh git_prepare
 Journal ==
     /\ pc = "journal" /\ pc' = "bun"
     /\ journal' = IF journal = {} THEN {[from |-> oldCommit, bun |-> oldBun]} ELSE journal
     /\ UNCHANGED <<disk, office, instRel, prevRel, depsSynced, updater, notes, fw, proxy,
-                   arm, oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart,
+                   arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart,
                    rbKind, failPhase, iSnap, iMasked, iMsgs, sig, hist>>
 
 \* sync_bun: the target's installer in Bun mode switches $BUN.
@@ -444,7 +443,7 @@ SyncBun ==
        ELSE UNCHANGED <<bun, bunDir>>
     /\ pc' = IF pc = "bun" \/ needDeps THEN "i_snap" ELSE "r_stop"
     /\ UNCHANGED <<checkout, tag, nm, ui, office, records, notes, fw, proxy, arm,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, hist>>
 
 \* The target's install.sh with ISOMUX_DEPS_ONLY=1 (deps_only).
@@ -456,7 +455,7 @@ ISnap ==
        IN /\ iSnap' = s
           /\ pSnap' = IF FixInstallerTermTrap THEN s ELSE pSnap
     /\ UNCHANGED <<disk, office, records, notes, fw, cActive, cEnabled, cMasked,
-                   arm, oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart,
+                   arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart,
                    rbKind, failPhase, iMasked, iMsgs, sig, hist>>
 
 \* install_packages: when every package is present and Caddy is at its pin,
@@ -473,7 +472,7 @@ IMask ==
               /\ IF ~Claimed
                  THEN cActive' = FALSE /\ cEnabled' = FALSE /\ cMasked' = TRUE /\ iMasked' = TRUE
                  ELSE UNCHANGED <<cActive, cEnabled, cMasked, iMasked>>
-    /\ UNCHANGED <<disk, office, records, notes, fw, pSnap, arm, oldCommit, oldBun,
+    /\ UNCHANGED <<disk, office, records, notes, fw, pSnap, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase, iSnap,
                    iMsgs, sig, hist>>
 
@@ -483,7 +482,7 @@ IApt ==
     /\ pc = "i_apt" /\ pc' = "i_unmask"
     /\ IF ~cMasked THEN cActive' \in {cActive, TRUE} ELSE UNCHANGED cActive
     /\ UNCHANGED <<disk, office, records, notes, fw, cEnabled, cMasked, pSnap, arm,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, hist>>
 
 \* install_packages: unmask, stop and disable what it masked.
@@ -493,7 +492,7 @@ IUnmask ==
     /\ IF iMasked
        THEN cMasked' = FALSE /\ cActive' = FALSE /\ cEnabled' = FALSE /\ iMasked' = FALSE
        ELSE UNCHANGED <<cActive, cEnabled, cMasked, iMasked>>
-    /\ UNCHANGED <<disk, office, records, notes, fw, pSnap, arm, oldCommit, oldBun,
+    /\ UNCHANGED <<disk, office, records, notes, fw, pSnap, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase, iSnap,
                    iMsgs, sig, hist>>
 
@@ -505,7 +504,7 @@ IRestore ==
     /\ cActive' = Snap(iSnap).a /\ cEnabled' = Snap(iSnap).e
     /\ cMasked' = (cMasked /\ ~FixInstallerTermTrap)
     /\ pSnap' = {} /\ iSnap' = {}
-    /\ UNCHANGED <<disk, office, records, notes, fw, arm, oldCommit, oldBun, hadTag,
+    /\ UNCHANGED <<disk, office, records, notes, fw, arm, oldCommit, oldBun, inherited, hadTag,
                    needDeps, needBun, prevAtStart, rbKind, failPhase, iMasked, iMsgs,
                    sig, hist>>
 
@@ -517,7 +516,7 @@ IBackfill ==
     /\ fwRecord' = IF fwRecord = "none" /\ ufwOn /\ WEB_RULES \subseteq rules
                    THEN "backfill" ELSE fwRecord
     /\ UNCHANGED <<disk, office, records, notes, ufwOn, rules, proxy, arm, oldCommit,
-                   oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
+                   oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, hist>>
 
 \* restore_recorded_firewall_rules: one `ufw allow` per missing recorded
@@ -540,7 +539,7 @@ IFw ==
                         msgs |-> (IF outcome.target = "New" THEN outcome.msgs ELSE {}) \cup iMsgs']
        ELSE UNCHANGED outcome
     /\ UNCHANGED <<disk, office, records, status, shownNote, ufwOn, fwRecord, proxy, arm, oldCommit,
-                   oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
+                   oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, sig, runs, faults, kills, terms, reboots, lastEnd,
                    runClean, newFailed, broken, init0>>
 
@@ -551,7 +550,7 @@ IFw ==
 \* code: deploy/install.sh install_browser
 IRest ==
     /\ pc = "i_rest" /\ pc' = "i_out"
-    /\ UNCHANGED <<disk, office, records, notes, fw, proxy, arm, oldCommit, oldBun,
+    /\ UNCHANGED <<disk, office, records, notes, fw, proxy, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase, iSnap,
                    iMasked, iMsgs, sig, hist>>
 
@@ -565,7 +564,7 @@ IOut ==
                             THEN outcome.msgs \cup iMsgs ELSE iMsgs]
     /\ pc' = IF arm = "move" THEN "checkout1" ELSE "r_stop"
     /\ UNCHANGED <<disk, office, records, status, shownNote, fw, proxy, arm, oldCommit,
-                   oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
+                   oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, hist>>
 
 \* git checkout --detach: the working tree changes file by file.
@@ -574,7 +573,7 @@ Checkout ==
     /\ \/ pc = "checkout1" /\ pc' = "checkout2" /\ checkout' = IF checkout = "New" THEN "New" ELSE "Mixed"
        \/ pc = "checkout2" /\ pc' = "install1" /\ checkout' = "New"
     /\ UNCHANGED <<tag, nm, ui, bun, bunDir, office, records, notes, fw, proxy, arm,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, hist>>
 
 \* bun install --frozen-lockfile: node_modules changes package by package.
@@ -583,7 +582,7 @@ Install ==
     /\ \/ pc = "install1" /\ pc' = "install2" /\ nm' = IF nm = "New" THEN "New" ELSE "Dirty"
        \/ pc = "install2" /\ pc' = "build1" /\ nm' = "New"
     /\ UNCHANGED <<checkout, tag, ui, bun, bunDir, office, records, notes, fw, proxy, arm,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, hist>>
 
 \* bun run build:ui: scripts/publish-ui-dist.ts renames the entry files
@@ -593,7 +592,7 @@ Build ==
     /\ \/ pc = "build1" /\ pc' = "build2" /\ ui' = "New"
        \/ pc = "build2" /\ pc' = "stop" /\ UNCHANGED ui
     /\ UNCHANGED <<checkout, tag, nm, bun, bunDir, office, records, notes, fw, proxy, arm,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, hist>>
 
 \* svc stop + wait_inactive.
@@ -602,7 +601,7 @@ Stop ==
     /\ pc \in {"stop", "r_stop"}
     /\ StopSvc
     /\ pc' = IF pc = "stop" THEN "start" ELSE "r_start"
-    /\ UNCHANGED <<disk, records, notes, fw, proxy, arm, oldCommit, oldBun, hadTag,
+    /\ UNCHANGED <<disk, records, notes, fw, proxy, arm, oldCommit, oldBun, inherited, hadTag,
                    needDeps, needBun, prevAtStart, rbKind, failPhase, iSnap, iMasked,
                    iMsgs, sig, hist>>
 
@@ -611,7 +610,7 @@ Start ==
     /\ pc \in {"start", "r_start"}
     /\ StartSvc
     /\ pc' = IF pc = "start" THEN "ready" ELSE "r_ready"
-    /\ UNCHANGED <<disk, records, status, outcome, fw, proxy, arm, oldCommit, oldBun,
+    /\ UNCHANGED <<disk, records, status, outcome, fw, proxy, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase, iSnap,
                    iMasked, iMsgs, sig, hist>>
 
@@ -628,7 +627,7 @@ Ready ==
             /\ IF pc = "ready"
                THEN pc' = "rb_stop" /\ rbKind' = "ready"
                ELSE pc' = "re_tag" /\ UNCHANGED rbKind
-    /\ UNCHANGED <<disk, office, records, notes, fw, proxy, arm, oldCommit, oldBun,
+    /\ UNCHANGED <<disk, office, records, notes, fw, proxy, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, iSnap, iMasked, iMsgs, sig,
                    runs, faults, kills, terms, reboots, lastEnd, runClean, broken,
                    restoredFor, init0>>
@@ -649,7 +648,7 @@ Finalize ==
          [] pc = "fin_journal" -> journal' = {} /\ UNCHANGED <<depsSynced, instRel, prevRel, updater, bunDir>>
     /\ pc' = NextIn(MoveFin, pc)
     /\ UNCHANGED <<checkout, tag, nm, ui, bun, office, notes, fw, proxy, arm, oldCommit,
-                   oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
+                   oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, hist>>
 
 \* write_status ok "updated OLD -> NEW".
@@ -658,7 +657,7 @@ Done ==
     /\ pc = "done"
     /\ EndRun("updated")
     /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, proxy, arm, oldCommit,
-                   oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
+                   oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
                    iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms, reboots,
                    runClean, newFailed, restoredFor, init0>>
 
@@ -674,7 +673,7 @@ RepairFinalize ==
        THEN EndRun("repaired")
        ELSE pc' = NextIn(RepairFin, pc) /\ UNCHANGED <<status, lastEnd, broken>>
     /\ UNCHANGED <<disk, office, prevRel, journal, outcome, shownNote, fw, proxy, arm,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms,
                    reboots, runClean, newFailed, restoredFor, init0>>
 
@@ -684,9 +683,14 @@ RepairFinalize ==
 DepsFail ==
     /\ pc = "d_bun"
     /\ IF bun # oldBun /\ oldBun \in bunDir THEN bun' = oldBun ELSE UNCHANGED bun
+    \* The box is the old world again when restore_bun succeeds (it had
+    \* nothing to do, or put Bun back): the journal goes, so a stale one never
+    \* lets a later run take an operator's edit for its own.
+    /\ journal' = IF bun = oldBun \/ oldBun \in bunDir THEN {} ELSE journal
     /\ EndRun(IF FixRepairMessage /\ ~Up THEN "depsDown" ELSE "depsUnchanged")
-    /\ UNCHANGED <<checkout, tag, nm, ui, bunDir, office, records, outcome, shownNote,
-                   fw, proxy, arm, oldCommit, oldBun, hadTag, needDeps, needBun,
+    /\ UNCHANGED <<checkout, tag, nm, ui, bunDir, office, instRel, prevRel, depsSynced,
+                   updater, outcome, shownNote,
+                   fw, proxy, arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun,
                    prevAtStart, rbKind, failPhase, iSnap, iMasked, iMsgs, sig, runs,
                    faults, kills, terms, reboots, runClean, newFailed, restoredFor, init0>>
 
@@ -725,7 +729,7 @@ Rollback ==
                  ELSE EndRun("recoveryFailed") /\ UNCHANGED journal
               /\ UNCHANGED <<checkout, tag, nm, ui, bun, bunDir, office, shownNote>>
     /\ UNCHANGED <<instRel, prevRel, depsSynced, updater, outcome, fw, proxy, arm,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms,
                    reboots, runClean, newFailed, restoredFor, init0>>
 
@@ -755,7 +759,7 @@ RepairError ==
                  \/ ~svcReady' /\ EndRun("restartDown")
               /\ UNCHANGED tag
     /\ UNCHANGED <<checkout, nm, ui, bun, bunDir, records, outcome, fw, proxy, arm,
-                   oldCommit, oldBun, hadTag, needDeps, needBun, prevAtStart, rbKind,
+                   oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind,
                    failPhase, iSnap, iMasked, iMsgs, sig, runs, faults, kills, terms,
                    reboots, runClean, newFailed, restoredFor, init0>>
 
@@ -768,7 +772,7 @@ Fault ==
     \* A failed start or readiness check of the new release counts as one.
     /\ newFailed' = (newFailed \/ (pc \in {"ready", "r_ready", "start", "r_start"} /\ checkout = "New"))
     /\ GoHandler(pc)
-    /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, arm, oldCommit, oldBun,
+    /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, iSnap, iMasked, iMsgs, sig,
                    runs, kills, terms, reboots, restoredFor, init0>>
 
@@ -788,7 +792,7 @@ Term ==
             THEN UNCHANGED <<pc, status, lastEnd, broken, rbKind, failPhase, sig>>
             ELSE sig' = TRUE /\ GoHandler(pc)
        ELSE EndRunC("stopped", FALSE) /\ UNCHANGED <<rbKind, failPhase, sig>>
-    /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, arm, oldCommit, oldBun,
+    /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, iSnap, iMasked, iMsgs, runs,
                    faults, kills, reboots, newFailed, restoredFor, init0>>
 
@@ -813,7 +817,7 @@ Kill ==
           /\ UNCHANGED <<office, shownNote>>
        \/ \* a power loss, then the boot
           /\ Boot /\ UNCHANGED <<cEnabled, cMasked, pSnap>>
-    /\ UNCHANGED <<disk, records, status, outcome, fw, arm, oldCommit, oldBun, hadTag,
+    /\ UNCHANGED <<disk, records, status, outcome, fw, arm, oldCommit, oldBun, inherited, hadTag,
                    needDeps, needBun, prevAtStart, rbKind, failPhase, iSnap, iMasked, iMsgs,
                    sig, runs, faults, terms, reboots, newFailed, restoredFor, init0>>
 

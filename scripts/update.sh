@@ -59,6 +59,15 @@
 #   start, poll /readyz        [fail: stop; old code (reinstall+rebuild);
 #                               start]
 #
+# The journal ($STATUS_DIR/update-journal) names the commit and the Bun the box
+# ran before the update. It is written before the first change and removed
+# when the update lands or rolls back. A run that finds one (an earlier run
+# was killed, stopped or failed its recovery) takes the old release from it,
+# owns the changes in the checkout, and takes the full path with its
+# rollback. The deps and build failures above touch only what the run changed
+# when the run wrote the journal and the office runs; otherwise they roll
+# back in full, like a failed start.
+#
 # The office is down only between the stop and the readiness poll. There is
 # no state snapshot: a rollback restores the code and leaves the state root
 # as the new version left it. Releases keep state readable by older versions,
@@ -83,7 +92,7 @@
 #   SNAPSHOT_DIR   (accepted, unused) where older updaters put pre-update
 #                  state tarballs; they require it
 #   STATUS_DIR     lock, status.json, deps-synced, installed-release,
-#                  previous-release (outside STATE_ROOT)
+#                  previous-release, update-journal (outside STATE_ROOT)
 #   BUN            bun binary the service uses
 #   BASE_URL       loopback base for the readiness poll
 #   UPDATER_PATH   (optional) installed copy to refresh on success
@@ -108,7 +117,12 @@ PREV_RELEASE=""
 TARGET_BUN=""
 OLD_BUN_VERSION=""
 BUN_SWITCH_FAILED=""
+# Set when a journal from an earlier run names the old release (git_validate).
+JOURNALED=""
+# Set in the already-on-target arm, which has nothing to roll back.
+REPAIR_ARM=""
 CALVER_RE='^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]+)?$'
+BUN_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.+-]*)?$'
 DEPS_WARNING=""
 # System kind: the office service user can read this directory but not write
 # it. install.sh publishes outcome.json in the same directory.
@@ -318,6 +332,7 @@ load_config() {
   UPDATER_PATH=${UPDATER_PATH:-}
   TRUST_REPO=$STATUS_DIR/trust.git
   INSTALLED_RELEASE=$STATUS_DIR/installed-release
+  JOURNAL=$STATUS_DIR/update-journal
 }
 
 # git/bun act on the checkout as the service user in system mode (the repo is
@@ -544,7 +559,7 @@ prune_bun() {
   [[ -n $cur ]] || return 0
   for entry in "$dir"/*; do
     name=${entry##*/}
-    [[ -d $entry && ! -L $entry && $name =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.+-]*)?$ ]] || continue
+    [[ -d $entry && ! -L $entry && $name =~ $BUN_VERSION_RE ]] || continue
     [[ $name == "$cur" || $name == "$OLD_BUN_VERSION" ]] && continue
     rm -rf -- "$entry" || log "warning: could not remove the old bun $name from $dir"
   done
@@ -594,6 +609,49 @@ write_release_record() {
 }
 
 write_installed_release() { write_release_record "$1" "$INSTALLED_RELEASE"; }
+
+# The journal: the commit and the Bun the box ran before this update, written
+# before the first change. fsync before the rename, so a power loss leaves the
+# old journal or the whole new one, never an empty file.
+write_update_journal() {
+  local tmp
+  tmp=$(mktemp "$STATUS_DIR/.update-journal.XXXXXXXXXX" 2>/dev/null) || return 1
+  if { printf 'commit=%s\nbun=%s\n' "$OLD_COMMIT" "$OLD_BUN_VERSION" >"$tmp" &&
+    sync "$tmp" && mv -fT "$tmp" "$JOURNAL"; } 2>/dev/null; then
+    sync "$STATUS_DIR" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+# A journal from an earlier run sets JOURNALED, OLD_COMMIT and OLD_BUN_VERSION.
+# Only a whole journal counts: exactly a commit of this checkout and an empty
+# or well-formed Bun version (it becomes a path in restore_bun). Any other is
+# ignored, so the run acts as if there were none.
+read_update_journal() {
+  [[ -e $JOURNAL ]] || return 0
+  local -a lines=()
+  mapfile -t lines <"$JOURNAL" 2>/dev/null || lines=()
+  local commit=${lines[0]:-} bun=${lines[1]:-}
+  commit=${commit#commit=}
+  bun=${bun#bun=}
+  if [[ ${#lines[@]} -eq 2 && ${lines[0]} == commit=* && ${lines[1]} == bun=* ]] &&
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] && [[ -z $bun || $bun =~ $BUN_VERSION_RE ]] &&
+    as_repo_user git -C "$REPO_DIR" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    JOURNALED=1
+    OLD_COMMIT=$commit
+    OLD_BUN_VERSION=$bun
+  else
+    log "warning: ignoring $JOURNAL: it does not name a commit of this checkout and a Bun version"
+  fi
+}
+
+clear_update_journal() {
+  rm -f "$JOURNAL" 2>/dev/null && return 0
+  add_deps_warning "could not remove $JOURNAL; remove it before the next update"
+  log "warning: could not remove $JOURNAL; remove it before the next update"
+}
 
 record_installed_release() {
   write_installed_release "$TARGET_TAG" ||
@@ -683,38 +741,80 @@ check_public_front_door() {
 # Re-point the checkout at the old commit and rebuild its world. Used by every
 # recovery path; node_modules and ui/dist are dirty from the moment the target
 # install/build started, so recovery must redo both for the OLD commit.
+# --force and, after an earlier run, git clean (untracked files that are not
+# ignored; never node_modules or ui/dist): the run refused a dirty checkout,
+# or owns its changes by the journal, so every change in it is the updater's.
+# A half checkout writes new files without recording them in the index.
 restore_old_code() {
   restore_bun || true
-  as_repo_user git -C "$REPO_DIR" checkout --detach "$OLD_COMMIT" &&
+  as_repo_user git -C "$REPO_DIR" checkout -q --detach --force "$OLD_COMMIT" &&
+    { [[ -z $JOURNALED ]] || as_repo_user git -C "$REPO_DIR" clean -fdq; } &&
     as_repo_user bash -c "cd '$REPO_DIR' && '$BUN' install --frozen-lockfile" &&
     as_repo_user bash -c "cd '$REPO_DIR' && '$BUN' run build:ui"
 }
 
+# True when the box is the world this update started from: this run wrote the
+# journal (no earlier run left one) and the office runs. Then a deps or build
+# failure undoes only what this run changed; otherwise it rolls back in full.
+old_world_known() {
+  [[ -z $JOURNALED ]] && svc is-active --quiet "$SERVICE_NAME" 2>/dev/null
+}
+
+# What failed, for the final message.
+failed_step() {
+  case $PHASE in
+    deps) printf 'failed during the dependency sync' ;;
+    checkout | install | build) printf 'failed during install/build' ;;
+    *) printf 'failed readiness' ;;
+  esac
+}
+
 fail_build() {
   trap - ERR
+  old_world_known || fail_ready
   log "install/build of $TARGET_TAG failed; restoring $OLD_DESC (service was never touched)"
   if restore_old_code; then
+    clear_update_journal
     die "update to $TARGET_TAG failed during install/build; old version restored, service untouched"
   else
     enter_phase recovery-failed
-    die "update to $TARGET_TAG failed during install/build AND restoring $OLD_DESC failed; the checkout at $REPO_DIR needs manual attention"
+    die "update to $TARGET_TAG failed during install/build and restoring $OLD_DESC failed; run the update again to finish or roll back the update"
   fi
 }
 
 fail_ready() {
   trap - ERR
-  log "$TARGET_TAG did not become ready; rolling back the code"
+  local failed
+  failed=$(failed_step)
+  log "update to $TARGET_TAG $failed; rolling back the code"
   svc stop "$SERVICE_NAME" || true
   if ! wait_inactive; then
     enter_phase recovery-failed
-    die "rollback: service would not stop; NOT rebuilding the old version under a live process. Manual attention required."
+    die "update to $TARGET_TAG $failed, and the service would not stop for the rollback; stop the service, then run the update again to finish or roll back the update"
   fi
   if restore_old_code && svc start "$SERVICE_NAME" && ready_poll "$READY_TIMEOUT_S"; then
-    die "update to $TARGET_TAG failed readiness; rolled the code back to $OLD_DESC and it is running"
+    clear_update_journal
+    die "update to $TARGET_TAG $failed; rolled the code back to $OLD_DESC and it is running"
   else
     enter_phase recovery-failed
-    die "update to $TARGET_TAG failed readiness AND the rollback did not come up; manual attention required"
+    die "update to $TARGET_TAG $failed and the rollback did not come up; look at the service log, then run the update again to finish or roll back the update"
   fi
+}
+
+# The deps failure: put Bun back and die. Nothing else changed: the repair arm
+# has nothing to roll back, and the move arm comes here only on the box it
+# started from. When Bun is back (or never moved) the box is the old world,
+# so the journal goes: a stale one would let a later run take an operator's
+# edit for its own.
+fail_deps() {
+  trap - ERR
+  [[ -n $REPAIR_ARM ]] || old_world_known || fail_ready
+  if restore_bun; then
+    clear_update_journal
+  fi
+  [[ -z $BUN_SWITCH_FAILED ]] ||
+    die "could not switch to bun@$TARGET_BUN, which $TARGET_TAG pins; $BUN is bun $(bun_running), the checkout is unchanged and the service is still running $OLD_DESC"
+  die "could not install $TARGET_TAG's system dependencies; the checkout, its dependencies, the built UI and the office state are unchanged and the service is still running $OLD_DESC, but system package changes may be partial"
 }
 
 # A stopped updater says so instead of leaving a running attempt behind.
@@ -730,11 +830,7 @@ on_error() {
     die "container update failed during $failed_phase; check the updater and container service logs"
   fi
   case $failed_phase in
-    deps)
-      restore_bun || true
-      [[ -z $BUN_SWITCH_FAILED ]] ||
-        die "could not switch to bun@$TARGET_BUN, which $TARGET_TAG pins; $BUN is bun $(bun_running), the checkout is unchanged and the service is still running $OLD_DESC"
-      die "could not install $TARGET_TAG's system dependencies; the checkout, its dependencies, the built UI and the office state are unchanged and the service is still running $OLD_DESC, but system package changes may be partial" ;;
+    deps) fail_deps ;;
     checkout | install | build) fail_build ;;
     start | readiness) fail_ready ;;
     *) die "unexpected failure during $failed_phase" ;;
@@ -743,10 +839,24 @@ on_error() {
 
 git_validate() {
   [[ -d $REPO_DIR/.git ]] || die "not a git checkout: $REPO_DIR"
+  read_update_journal
+  if [[ -n $JOURNALED ]]; then
+    # A kill inside git checkout leaves its lock files, and every later
+    # checkout fails on them. This run holds the update lock, so they are the
+    # earlier run's.
+    local lock
+    for lock in index.lock HEAD.lock; do
+      [[ -e $REPO_DIR/.git/$lock ]] || continue
+      as_repo_user rm -f "$REPO_DIR/.git/$lock"
+      log "removed $REPO_DIR/.git/$lock, which the interrupted update left"
+    done
+  fi
   local changes line shown="" count=0
   # Unquoted non-ASCII names, so the message shows them as they are.
   changes=$(as_repo_user git -c core.quotePath=false -C "$REPO_DIR" status --porcelain) || changes=""
-  if [[ -n $changes ]]; then
+  if [[ -n $changes && -n $JOURNALED ]]; then
+    log "the checkout holds changes the interrupted update made; this run finishes or rolls back that update"
+  elif [[ -n $changes ]]; then
     # The first five paths ("XY path" lines), then how many more.
     while IFS= read -r line; do
       count=$((count + 1))
@@ -755,8 +865,9 @@ git_validate() {
     if ((count > 5)); then shown+=" and $((count - 5)) more"; fi
     die "checkout is dirty: $REPO_DIR (changed: $shown) - refusing to update over local changes; commit, stash or remove them, then update again"
   fi
-  OLD_COMMIT=$(as_repo_user git -C "$REPO_DIR" rev-parse HEAD)
-  OLD_DESC=$(as_repo_user git -C "$REPO_DIR" describe --tags --always --match 'v*')
+  [[ -n $JOURNALED ]] || OLD_COMMIT=$(as_repo_user git -C "$REPO_DIR" rev-parse HEAD)
+  OLD_DESC=$(as_repo_user git -C "$REPO_DIR" describe --tags --always --match 'v*' "$OLD_COMMIT")
+  [[ -z $JOURNALED ]] || log "an earlier update did not finish; it started from $OLD_DESC"
 
  }
 
@@ -767,7 +878,8 @@ git_prepare() {
   # $BUN back at on a rollback. Read BEFORE any mutation.
   TARGET_BUN=$(git -C "$TRUST_REPO" cat-file -p "$target_commit:package.json" 2>/dev/null |
     sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' | head -1) || TARGET_BUN=""
-  OLD_BUN_VERSION=$(bun_running)
+  # A journal already holds the Bun the update started from.
+  [[ -n $JOURNALED ]] || OLD_BUN_VERSION=$(bun_running)
   # Bring the objects into the service checkout from the same upstream
   # (bypassing its tamperable remote config) and hold it to the
   # trust-resolved commit.
@@ -788,7 +900,10 @@ git_prepare() {
   had_tag=$(as_repo_user git -C "$REPO_DIR" rev-parse -q --verify "refs/tags/$TARGET_TAG^{commit}") || had_tag=""
   as_repo_user git -C "$REPO_DIR" update-ref "refs/tags/$TARGET_TAG" "$target_commit"
 
-  if [[ $target_commit == "$OLD_COMMIT" ]]; then
+  # With a journal, the box may be anywhere between the old release and the
+  # target, so the full path below runs even when the target is the old commit.
+  if [[ $target_commit == "$OLD_COMMIT" && -z $JOURNALED ]]; then
+    REPAIR_ARM=1
     local need_deps="" need_bun=""
     deps_synced_for "$target_commit" || need_deps=1
     # A box an older updater moved to this release, or whose Bun a member
@@ -900,8 +1015,10 @@ git_prepare() {
     exit 0
   fi
   # A second, service-user-side check: it can only add a refusal, and it is
-  # the only one on a box with no root-side basis (git_release_gate).
-  if as_repo_user git -C "$REPO_DIR" merge-base --is-ancestor "$target_commit" "$OLD_COMMIT"; then
+  # the only one on a box with no root-side basis (git_release_gate). A retry
+  # whose target is the journal's own commit goes back, not down.
+  if [[ $target_commit != "$OLD_COMMIT" ]] &&
+    as_repo_user git -C "$REPO_DIR" merge-base --is-ancestor "$target_commit" "$OLD_COMMIT"; then
     [[ -n $ALLOW_DOWNGRADE ]] ||
       die "$TARGET_TAG is older than the current $OLD_DESC; pass --allow-downgrade to do this anyway"
     log "downgrading $OLD_DESC -> $TARGET_TAG (--allow-downgrade)"
@@ -910,11 +1027,21 @@ git_prepare() {
   # Bun first, so a dependency failure after it can point $BUN back. It
   # publishes as the deps phase: a running office knows no other name for it.
   phase deps
+  if [[ -z $JOURNALED ]]; then
+    write_update_journal ||
+      die "could not record the release this update replaces in $JOURNAL; nothing was changed"
+  fi
   sync_bun
   sync_system_deps "$target_commit"
 
   phase checkout
-  as_repo_user git -C "$REPO_DIR" checkout --detach "$target_commit"
+  if [[ -n $JOURNALED ]]; then
+    # Finish the interrupted update's checkout, whatever half it left.
+    as_repo_user git -C "$REPO_DIR" checkout -q --detach --force "$target_commit"
+    as_repo_user git -C "$REPO_DIR" clean -fdq
+  else
+    as_repo_user git -C "$REPO_DIR" checkout --detach "$target_commit"
+  fi
 
   phase install
   as_repo_user bash -c "cd '$REPO_DIR' && '$BUN' install --frozen-lockfile"
@@ -951,6 +1078,7 @@ git_finalize() {
     fi
     rm -f "$newupd"
   fi
+  clear_update_journal
  }
 
 # Container operations use only installer-owned paths and trusted release files.

@@ -449,6 +449,8 @@ describe("update.sh happy path", () => {
     expect(readFileSync(join(fx.base, "installed-updater"), "utf8")).toContain(
       "v-new",
     );
+    // A finished update leaves no record of an update in flight.
+    expect(readJournal()).toBeNull();
   });
 
   it("publishes each phase of one attempt to the progress file, ending ok", async () => {
@@ -1300,6 +1302,8 @@ describe("update.sh failure ladders", () => {
     expect(await head()).toBe(fx.oldCommit);
     expect(stubCalls().filter((l) => / (stop|start) /.test(l))).toEqual([]);
     expect(status().result).toBe("failed");
+    // The old code is back: no update is in flight.
+    expect(readJournal()).toBeNull();
     // The failed attempt ends, with every phase it entered.
     const last = progress();
     expect(last.result).toBe("failed");
@@ -1341,6 +1345,7 @@ describe("update.sh failure ladders", () => {
       "systemctl --user stop isomux",
       "systemctl --user start isomux",
     ]);
+    expect(readJournal()).toBeNull();
   });
 
   it("failed readiness with a rollback that never answers needs manual attention", async () => {
@@ -1353,6 +1358,8 @@ describe("update.sh failure ladders", () => {
     // The failed rollback is a phase of its own, after the one that failed.
     const names = progress().phases?.map(([p]) => p) ?? [];
     expect(names.slice(-2)).toEqual(["readiness", "recovery-failed"]);
+    // The box is not the old world: the record stays for the retry.
+    expect(readJournal()).toBe(`commit=${fx.oldCommit}\nbun=1.3.11\n`);
   });
 });
 
@@ -1567,6 +1574,7 @@ describe("update.sh side-by-side Bun", () => {
     expect(await head()).toBe(fx.oldCommit);
     expect(bunVersion()).toBe(OLD_BUN);
     expect(buildSteps()).toEqual([]);
+    expect(readJournal()).toBeNull();
   });
 
   it("never runs a target installer that only mentions the Bun mode", async () => {
@@ -1778,5 +1786,383 @@ describe("update.sh on a locked office", () => {
     // The condition: enabled, the same update lands.
     delete fx.env.STUB_DISABLED;
     expect((await runUpdate(["v2026.7.20"])).code).toBe(0);
+  });
+});
+
+// A retry after a crash, a kill or a stop mid-update (task a3a335f7). Before
+// its first change the update records the commit and Bun it came from in
+// $STATUS_DIR/update-journal (`commit=<40 hex>` and `bun=<version or empty>`).
+// A run that finds the record takes the full path with its rollback, and owns
+// a dirty checkout as its own half checkout. Findings F1 and F8 of the TLA+
+// model in formal/update.
+function journalPath(): string {
+  return join(fx.statusDir, "update-journal");
+}
+
+function readJournal(): string | null {
+  return existsSync(journalPath()) ? readFileSync(journalPath(), "utf8") : null;
+}
+
+function writeJournal(content: string): void {
+  mkdirSync(fx.statusDir, { recursive: true });
+  writeFileSync(journalPath(), content);
+}
+
+async function porcelain(): Promise<string> {
+  return await sh(fx.repo, "git status --porcelain");
+}
+
+function serviceOps(): string[] {
+  return stubCalls()
+    .filter((l) => / (stop|start) /.test(l))
+    .map((l) => (l.includes(" stop ") ? "stop" : "start"));
+}
+
+// Runs the update and kills it with SIGKILL (no trap runs, as for a crash or
+// a power loss) once `reached` holds, while a child waits on `gate`. The
+// orphaned child holds the inherited lock descriptor, so it is let go and the
+// lock is waited for.
+async function killAt(
+  tag: string,
+  reached: () => boolean,
+  gate: string,
+  env: Record<string, string> = {},
+): Promise<void> {
+  const proc = Bun.spawn(["bash", UPDATE_SH, tag], {
+    env: { ...fx.env, ...env },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const deadline = Date.now() + 20_000;
+  while (!reached()) {
+    if (Date.now() > deadline) {
+      proc.kill(9);
+      writeFileSync(gate, "");
+      throw new Error("the update never reached the kill point");
+    }
+    await Bun.sleep(20);
+  }
+  proc.kill(9);
+  await proc.exited;
+  writeFileSync(gate, "");
+  await sh(fx.base, `flock -w 10 ${join(fx.statusDir, "lock")} true`);
+}
+
+// The kill while the target's UI build runs: after the checkout and the
+// install.
+async function killDuringBuild(tag: string): Promise<void> {
+  const gate = join(fx.base, "build-gate");
+  await killAt(
+    tag,
+    () => stubCalls().some((l) => l.startsWith("bun run build:ui")),
+    gate,
+    { BUILD_GATE: gate },
+  );
+}
+
+// What a kill inside `git checkout --detach <target>` leaves: some files of
+// the target written (a changed tracked file, a new untracked one), the index
+// and HEAD still on the old commit, and the index.lock git held for the whole
+// write.
+function halfCheckout(): void {
+  writeFileSync(join(fx.repo, "app.txt"), "new\n");
+  writeFileSync(join(fx.repo, "added.txt"), "added\n");
+  writeFileSync(
+    join(fx.repo, ".git", "index.lock"),
+    readFileSync(join(fx.repo, ".git", "index")),
+  );
+}
+
+describe("update.sh retry after a crash", () => {
+  it("records the commit and Bun it came from before its first change, the Bun switch", async () => {
+    // The target's installer switches $BUN, then waits: the kill comes
+    // right after the first change.
+    fx = await buildFixture({
+      newFiles: pinnedRelease(
+        {},
+        bunModeInstaller().replace(
+          /exit 0\n$/,
+          'touch "@BASE@/bun-switched"\nuntil [[ -e "@BASE@/bun-gate" ]]; do sleep 0.05; done\nexit 0\n',
+        ),
+      ),
+    });
+    await killAt(
+      "v2026.7.20",
+      () => existsSync(join(fx.base, "bun-switched")),
+      join(fx.base, "bun-gate"),
+    );
+    expect(bunVersion()).toBe(PIN);
+    expect(await head()).toBe(fx.oldCommit);
+    expect(readJournal()).toBe(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
+  });
+
+  it("keeps the record while it runs", async () => {
+    fx = await buildFixture({ newFiles: pinnedRelease() });
+    await killDuringBuild("v2026.7.20");
+    expect(await head()).toBe(fx.newCommit);
+    expect(bunVersion()).toBe(PIN);
+    expect(readJournal()).toBe(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
+  });
+
+  it("a retry of a bad release killed after its checkout builds it and rolls back to the recorded commit and Bun", async () => {
+    // F1, new release bad: the retry must not take the already-on-target
+    // repair (start the new code on the old node_modules, no rollback).
+    fx = await buildFixture({ newFiles: pinnedRelease(), readyAfterStarts: 2 });
+    await killDuringBuild("v2026.7.20");
+    expect(await head()).toBe(fx.newCommit);
+    expect(bunVersion()).toBe(PIN);
+    const before = buildSteps().length;
+
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).not.toBe(0);
+    expect(await head()).toBe(fx.oldCommit);
+    expect(bunVersion()).toBe(OLD_BUN);
+    expect(buildSteps().slice(before)).toEqual([
+      `install ${PIN}`,
+      `build ${PIN}`,
+      "stop",
+      "start",
+      "stop",
+      `install ${OLD_BUN}`,
+      `build ${OLD_BUN}`,
+      "start",
+    ]);
+    expect(status().result).toBe("failed");
+    expect(status().phase).toBe("readiness");
+    expect(await porcelain()).toBe("");
+    // The box is the old world again: the record is gone.
+    expect(readJournal()).toBeNull();
+  });
+
+  it("a retry of a good release killed after its checkout installs and builds it, and reports where it came from", async () => {
+    // F1, new release good: the repair arm would report ok on a half install.
+    fx = await buildFixture({ newFiles: pinnedRelease() });
+    await killDuringBuild("v2026.7.20");
+    expect(await head()).toBe(fx.newCommit);
+    const before = buildSteps().length;
+
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(await head()).toBe(fx.newCommit);
+    expect(buildSteps().slice(before)).toEqual([
+      `install ${PIN}`,
+      `build ${PIN}`,
+      "stop",
+      "start",
+    ]);
+    expect(status().from).toBe(
+      await sh(
+        fx.repo,
+        `git describe --tags --always --match 'v*' ${fx.oldCommit}`,
+      ),
+    );
+    // The prune keeps the recorded Bun for the next rollback.
+    expect(readdirSync(bunDir())).toContain(OLD_BUN);
+    expect(readJournal()).toBeNull();
+  });
+
+  it("a retry finishes its own half checkout instead of refusing it as dirty", async () => {
+    // F8: a kill during `git checkout`.
+    fx = await buildFixture({ newFiles: { "added.txt": "added\n" } });
+    writeJournal(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
+    halfCheckout();
+
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(await head()).toBe(fx.newCommit);
+    expect(await porcelain()).toBe("");
+    expect(existsSync(join(fx.repo, ".git", "index.lock"))).toBe(false);
+    expect(buildSteps()).toEqual([
+      `install ${OLD_BUN}`,
+      `build ${OLD_BUN}`,
+      "stop",
+      "start",
+    ]);
+    expect(readJournal()).toBeNull();
+  });
+
+  it("a retry finishes a checkout killed after the index was written but before HEAD moved", async () => {
+    fx = await buildFixture({});
+    writeJournal(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
+    await sh(fx.repo, `git read-tree -m -u ${fx.oldCommit} ${fx.newCommit}`);
+    writeFileSync(join(fx.repo, ".git", "HEAD.lock"), `${fx.newCommit}\n`);
+    expect(await head()).toBe(fx.oldCommit);
+
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(await head()).toBe(fx.newCommit);
+    expect(await porcelain()).toBe("");
+    expect(existsSync(join(fx.repo, ".git", "HEAD.lock"))).toBe(false);
+    expect(readJournal()).toBeNull();
+  });
+
+  it("a retry finishes the update over a rollback checkout that was killed half way", async () => {
+    // A killed rollback checkout (new -> old) leaves the index on the target
+    // and files of the old commit in the tree, untracked when the target
+    // deleted them. Forcing the target alone would keep those files.
+    fx = await buildFixture({});
+    await killDuringBuild("v2026.7.20");
+    expect(await head()).toBe(fx.newCommit);
+    writeFileSync(join(fx.repo, "app.txt"), "old\n");
+    writeFileSync(join(fx.repo, "removed-by-target.txt"), "old only\n");
+    writeFileSync(
+      join(fx.repo, ".git", "index.lock"),
+      readFileSync(join(fx.repo, ".git", "index")),
+    );
+
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(await head()).toBe(fx.newCommit);
+    expect(readFileSync(join(fx.repo, "app.txt"), "utf8")).toBe("new\n");
+    expect(await porcelain()).toBe("");
+    expect(readJournal()).toBeNull();
+  });
+
+  it("a record with no Bun is a record", async () => {
+    // bun_running is empty when $BUN does not answer.
+    fx = await buildFixture({ newFiles: { "added.txt": "added\n" } });
+    writeJournal(`commit=${fx.oldCommit}\nbun=\n`);
+    halfCheckout();
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).toBe(0);
+    expect(await head()).toBe(fx.newCommit);
+    expect(await porcelain()).toBe("");
+  });
+
+  it("without a record, the same half checkout is the operator's and is refused untouched", async () => {
+    fx = await buildFixture({ newFiles: { "added.txt": "added\n" } });
+    halfCheckout();
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).not.toBe(0);
+    expect(status().phase).toBe("validate");
+    expect(status().result).toBe("failed");
+    expect(await head()).toBe(fx.oldCommit);
+    expect(readFileSync(join(fx.repo, "app.txt"), "utf8")).toBe("new\n");
+    expect(existsSync(join(fx.repo, "added.txt"))).toBe(true);
+    expect(existsSync(join(fx.repo, ".git", "index.lock"))).toBe(true);
+  });
+
+  // A record that is not well formed is no record: the run acts as if none
+  // existed, so a dirty checkout is still refused (never fail open).
+  const MALFORMED: Record<string, (old: string) => string> = {
+    "an empty file (a power cut before the data reached the disk)": () => "",
+    "a commit that is not 40 hex": (old) =>
+      `commit=${old.slice(0, 39)}g\nbun=${OLD_BUN}\n`,
+    "a commit given by a name, not a hash": () =>
+      `commit=HEAD\nbun=${OLD_BUN}\n`,
+    "a commit the checkout does not have": () =>
+      `commit=${"a".repeat(40)}\nbun=${OLD_BUN}\n`,
+    "a Bun that is not a version (it becomes a root path)": (old) =>
+      `commit=${old}\nbun=../../../tmp/x\n`,
+    "no Bun line": (old) => `commit=${old}\n`,
+  };
+  for (const [name, content] of Object.entries(MALFORMED)) {
+    it(`a record with ${name} is ignored and the half checkout is refused untouched`, async () => {
+      fx = await buildFixture({ newFiles: { "added.txt": "added\n" } });
+      writeJournal(content(fx.oldCommit));
+      halfCheckout();
+      const r = await runUpdate(["v2026.7.20"]);
+      expect(r.code).not.toBe(0);
+      expect(status().phase).toBe("validate");
+      expect(await head()).toBe(fx.oldCommit);
+      expect(readFileSync(join(fx.repo, "app.txt"), "utf8")).toBe("new\n");
+      expect(existsSync(join(fx.repo, "added.txt"))).toBe(true);
+      expect(existsSync(join(fx.repo, ".git", "index.lock"))).toBe(true);
+    });
+  }
+
+  it("a retry that fails before its own checkout rolls the half checkout back to the recorded commit, leaving a clean checkout", async () => {
+    // The record is inherited, so the box is not the old world: the deps
+    // failure takes the full rollback (stop, old code, start), and the half
+    // checkout's new file does not stay behind as an untracked file.
+    fx = await buildFixture({
+      newFiles: pinnedRelease(
+        { "added.txt": "added\n" },
+        bunModeInstaller({ failAfterSwitch: true }),
+      ),
+    });
+    writeJournal(`commit=${fx.oldCommit}\nbun=${OLD_BUN}\n`);
+    halfCheckout();
+
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).not.toBe(0);
+    expect(status().result).toBe("failed");
+    expect(status().phase).toBe("deps");
+    expect(status().message).not.toContain("readiness");
+    expect(await head()).toBe(fx.oldCommit);
+    expect(readFileSync(join(fx.repo, "app.txt"), "utf8")).toBe("old\n");
+    expect(await porcelain()).toBe("");
+    expect(bunVersion()).toBe(OLD_BUN);
+    expect(buildSteps()).toEqual([
+      "stop",
+      `install ${OLD_BUN}`,
+      `build ${OLD_BUN}`,
+      "start",
+    ]);
+    expect(readJournal()).toBeNull();
+
+    // The next run starts from the old world: it passes validation, and its
+    // own deps failure leaves the running service alone.
+    const again = await runUpdate(["v2026.7.20"]);
+    expect(again.code).not.toBe(0);
+    expect(status().phase).toBe("deps");
+    expect(serviceOps()).toEqual(["stop", "start"]);
+    expect(readJournal()).toBeNull();
+  });
+
+  it("an update back to the recorded commit is not refused as a downgrade", async () => {
+    // v2026.7.19 -> v2026.7.20 killed after the checkout; the operator goes
+    // back to the release the box ran.
+    fx = await buildFixture({});
+    await sh(fx.base, `git -C origin.git tag v2026.7.19 ${fx.oldCommit}`);
+    writeRecord("v2026.7.19\n");
+    await killDuringBuild("v2026.7.20");
+    expect(await head()).toBe(fx.newCommit);
+
+    const r = await runUpdate(["v2026.7.19"]);
+    expect(r.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(await head()).toBe(fx.oldCommit);
+    expect(await porcelain()).toBe("");
+    expect(serviceOps()).toEqual(["stop", "start"]);
+    expect(readJournal()).toBeNull();
+  });
+
+  it("a first run's Bun switch that fails before switching clears the record and leaves the service alone", async () => {
+    fx = await buildFixture({
+      newFiles: pinnedRelease(
+        {},
+        `#!/usr/bin/env bash
+ISOMUX_INSTALL_BUN_MODE_VERSION=1
+echo "no download" >&2
+exit 1
+`,
+      ),
+    });
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).not.toBe(0);
+    expect(status().phase).toBe("deps");
+    expect(bunVersion()).toBe(OLD_BUN);
+    expect(await head()).toBe(fx.oldCommit);
+    expect(serviceOps()).toEqual([]);
+    expect(readJournal()).toBeNull();
+  });
+
+  it("a first run's failed build on a stopped office rolls back and starts the old code", async () => {
+    // The service is not running, so the box is not the old world as it
+    // ran: the full rollback, not the rebuild that leaves the service alone.
+    fx = await buildFixture({ newFiles: { BREAK_BUILD: "1" } });
+    writeFileSync(join(fx.base, "service-state"), "inactive\n");
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).not.toBe(0);
+    expect(status().result).toBe("failed");
+    expect(status().phase).toBe("build");
+    expect(await head()).toBe(fx.oldCommit);
+    expect(serviceOps()).toEqual(["stop", "start"]);
+    expect(readJournal()).toBeNull();
   });
 });

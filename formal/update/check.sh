@@ -5,7 +5,7 @@
 #   formal/update/check.sh <label>...   only the checks with these labels
 #
 # Each check runs TLC on one base config (MCGood, MCBad, MCClaimed: every fix
-# on) with the overrides it names, for example FixJournal=FALSE. A "holds"
+# on) with the overrides it names, for example FixStopArm=FALSE. A "holds"
 # check lists every invariant and passes when TLC finds no error. A finding,
 # an assumption and a witness check one invariant and pass only when TLC
 # reports that invariant violated: a change that fixes a finding or hides
@@ -129,7 +129,7 @@ run() {
   failed=1
 }
 
-NOFIX="FixJournal=FALSE FixSignalRollback=FALSE FixFinalizeOrder=FALSE FixInstallerTermTrap=FALSE FixRepairMessage=FALSE FixNoopCheck=FALSE FixOutcomeKeep=FALSE FixMixedCheckout=FALSE FixStopArm=FALSE FixFinalizeGuard=FALSE"
+NOFIX="FixSignalRollback=FALSE FixFinalizeOrder=FALSE FixInstallerTermTrap=FALSE FixRepairMessage=FALSE FixNoopCheck=FALSE FixOutcomeKeep=FALSE FixStopArm=FALSE FixFinalizeGuard=FALSE"
 
 # <label> <base> <invariant> <want> <overrides>, one per line.
 checks="
@@ -138,17 +138,14 @@ fixed-bad MCBad ALL holds
 fixed-claimed MCClaimed ALL holds
 fixed-deep MCGood ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
 fixed-deep-bad MCBad ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
-f1-bad MCBad FailedStartRestoresOld violated FixJournal=FALSE FixMixedCheckout=FALSE
-f1-good MCGood StatusTruthful violated FixJournal=FALSE FixMixedCheckout=FALSE MaxTerms=0 MaxFaults=0
 f2-half MCGood NoHalfState violated FixSignalRollback=FALSE
 f2-down MCGood OfficeUp violated FixSignalRollback=FALSE
-f3 MCGood RecordsCatchUp violated FixJournal=FALSE FixMixedCheckout=FALSE FixFinalizeOrder=FALSE
+f3 MCGood RecordsCatchUp violated FixFinalizeOrder=FALSE
 f4 MCGood CaddyAsFound violated FixInstallerTermTrap=FALSE
 f4-kill MCGood Converges violated FixInstallerTermTrap=FALSE MaxTerms=0
 f5 MCGood StatusTruthful violated FixRepairMessage=FALSE InitShapes={\"unsynced\"} MaxTerms=0
 f6 MCGood StatusTruthful violated FixNoopCheck=FALSE InitShapes={\"untagged\"}
 f7 MCGood OutcomeNote violated FixOutcomeKeep=FALSE
-f8 MCGood Converges violated FixMixedCheckout=FALSE
 f9 MCGood NoHalfState violated FixStopArm=FALSE
 f10 MCGood StatusTruthful violated FixFinalizeGuard=FALSE
 assume-back-compat MCBad StateReadable violated StateBackCompat=FALSE
@@ -162,6 +159,8 @@ w-caddy-masked MCGood W_CaddyMasked violated $NOFIX
 w-landed-after-term MCGood W_LandedAfterTerm violated $NOFIX
 w-fixed-landed-after-kill MCGood W_LandedAfterKill violated
 w-fixed-rolled-back-after-kill MCBad W_RolledBackAfterKill violated
+w-fixed-full-rollback-deps MCGood W_FullRollbackFromDeps violated
+w-fixed-full-rollback-build MCGood W_FullRollbackFromBuild violated
 "
 
 want_labels=("$@")
