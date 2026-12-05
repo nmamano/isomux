@@ -29,6 +29,9 @@ export interface AccessDeps {
     externalAccess: boolean;
     publicOrigin: string;
     identity: Identity;
+    // The caller's cookie session: an enable mints a self link only while
+    // it is live (mintInvite).
+    callerSessionIdHash: string | null;
   }): Promise<SetAccessOutcome>;
 }
 
@@ -53,6 +56,7 @@ export function accessHandlers(deps: AccessDeps): Record<string, RouteHandler> {
         externalAccess: body.externalAccess,
         publicOrigin,
         identity: ctx.identity,
+        callerSessionIdHash: ctx.callerSessionIdHash ?? null,
       });
       return r.ok
         ? ok({ signInUrl: r.signInUrl, restartRequired: r.restartRequired })

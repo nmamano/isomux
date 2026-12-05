@@ -615,6 +615,7 @@ describe("unknown email: Create member mails a sign-in link", () => {
       createdBy: "Morgan",
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!plain.ok) throw new Error("mint");
     await setEmail(srv, owner, "Neo", "neo2@example.com");
@@ -632,6 +633,7 @@ describe("unknown email: Create member mails a sign-in link", () => {
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
       addressHash: addressHash(STRANGER),
+      callerSessionIdHash: null,
     });
     if (!live.ok) throw new Error("mint");
     const expired = await inThePast(INVITE_TTL_MS + 60_000, async () => {
@@ -641,6 +643,7 @@ describe("unknown email: Create member mails a sign-in link", () => {
         kind: "owner",
         ttlMs: INVITE_TTL_MS,
         addressHash: addressHash("ivy@unlisted.example"),
+        callerSessionIdHash: null,
       });
       if (!m.ok) throw new Error("mint");
       return m;

@@ -65,6 +65,8 @@ export async function runEmailSignInJob(
     createdBy: null,
     ttlMs: EMAIL_LINK_TTL_MS,
     addressHash: addressHash(email),
+    // The sign-in wall: nobody is signed in.
+    callerSessionIdHash: null,
   });
   if (!minted.ok || !stillCurrent()) return;
   onEmailLinkMinted();

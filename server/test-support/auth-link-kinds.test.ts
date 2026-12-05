@@ -78,6 +78,7 @@ async function mint(
     ...(kind === "confirm" || kind === "email"
       ? { addressHash: confirmableHash(userId) }
       : {}),
+    callerSessionIdHash: null,
   });
   if (!m.ok) throw new Error(`mint failed: ${m.code} ${m.error}`);
   return { rawToken: m.rawToken, prefix: m.invite.tokenPrefix };

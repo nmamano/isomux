@@ -407,6 +407,7 @@ async function bootTestServer(
         createdBy: null,
         kind: "owner",
         ttlMs: INVITE_TTL_MS,
+        callerSessionIdHash: null,
       });
       if (!mint.ok) throw new Error(`seedMember: mint failed: ${mint.error}`);
       const acc = await acceptInvite(mint.rawToken, { userAgent: "test" });

@@ -226,9 +226,13 @@ export class BrowserExtensionStore {
     );
     return browser.hash;
   }
-  // Revokes every browser of this member and its pending code.
-  revoke(member: string): void {
-    this.write(member, []);
+  // Revokes this member's pending code, then every browser of the member,
+  // and returns how many browsers went. A failed write throws and leaves the
+  // browsers; the code is gone either way.
+  revoke(member: string): number {
     this.codes.revoke(member);
+    const count = this.browsers(member).length;
+    this.write(member, []);
+    return count;
   }
 }

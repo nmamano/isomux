@@ -920,6 +920,7 @@ describe("apps of a member whose pack has no apps area", () => {
       createdBy: null,
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!invite.ok) throw new Error(invite.error);
     const accepted = await acceptInvite(invite.rawToken, { userAgent: "test" });

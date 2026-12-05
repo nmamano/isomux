@@ -271,6 +271,7 @@ async function danaSelfLink(): Promise<string> {
     createdBy: user.name,
     kind: "self",
     ttlMs: SELF_INVITE_TTL_MS,
+    callerSessionIdHash: null,
   });
   if (!minted.ok) throw new Error(`mint failed: ${minted.error}`);
   return minted.invite.tokenPrefix;
@@ -286,6 +287,7 @@ async function danaLinkMadeAgo(o: Office, ago: number) {
       createdBy: o.morganName,
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     }),
   );
   if (!minted.ok) throw new Error(`mint failed: ${minted.error}`);
@@ -695,6 +697,7 @@ async function danaSignedIn(o: Office) {
       createdBy: o.morganName,
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!mint.ok) throw new Error(`mint failed: ${mint.error}`);
     const acc = await acceptInvite(mint.rawToken, { userAgent: "test" });

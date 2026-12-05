@@ -188,9 +188,13 @@ export class ComputerStore {
     );
     return computer.hash;
   }
-  // Every computer of the member and its pending code.
-  revoke(member: string): void {
-    if (this.records[member]) this.write(member, []);
+  // The member's pending code, then every computer of the member; returns
+  // how many computers went. A failed write throws and leaves the computers;
+  // the code is gone either way.
+  revoke(member: string): number {
     this.codes.revoke(member);
+    const count = this.computers(member).length;
+    if (this.records[member]) this.write(member, []);
+    return count;
   }
 }

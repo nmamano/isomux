@@ -38,7 +38,7 @@ import type {
 // (the seam maps the auth MintErr code: a missing member → 404).
 type MintOutcome =
   | { ok: true; url: string; invite: InviteWire }
-  | { ok: false; status: HandlerErrorStatus; error: string };
+  | { ok: false; status: HandlerErrorStatus; error: string; code?: string };
 
 // Revoke outcome: the seam already applied the non-leak status policy (owner →
 // honest 404/409; member post-precondition → uniform 403 with the precondition's
@@ -57,10 +57,19 @@ export interface InvitesDeps {
   // EXISTING member, by stable userId (404 when missing). The seam derives
   // name/role from the record and fixes TTL/replacement; createdBy is
   // token-derived; on ok the seam fans out emitInvitesList().
-  mint(userId: string, identity: Identity): Promise<MintOutcome>;
+  // callerSessionIdHash: the caller's cookie session, or null; the mint
+  // refuses (401) when it ended while the request ran.
+  mint(
+    userId: string,
+    identity: Identity,
+    callerSessionIdHash: string | null,
+  ): Promise<MintOutcome>;
   // Self mint - binds to the caller's OWN record and replaces their prior
   // link; on ok the seam fans out emitInvitesList().
-  mintSelf(identity: Identity): Promise<MintOutcome>;
+  mintSelf(
+    identity: Identity,
+    callerSessionIdHash: string | null,
+  ): Promise<MintOutcome>;
   // Scoped list for the caller (record role): owner → all; member → own. Direct
   // reply only - NO fan-out (a pure read must never emit to other users).
   listScoped(identity: Identity): InviteWire[];
@@ -104,11 +113,15 @@ export function invitesHandlers(
           : "userId is required",
       );
     }
-    const r = await deps.mint(body.userId, ctx.identity);
+    const r = await deps.mint(
+      body.userId,
+      ctx.identity,
+      ctx.callerSessionIdHash ?? null,
+    );
     // Spec: 200 {url, invite} (not 201) - matches the explicit slice contract.
     return r.ok
       ? ok({ url: r.url, invite: r.invite })
-      : fail(r.status, "mint_failed", r.error);
+      : fail(r.status, r.code ?? "mint_failed", r.error);
   };
   return {
     "invites.mint": mint,
@@ -117,10 +130,13 @@ export function invitesHandlers(
     "invites.mintRecovery": mint,
 
     "invites.mintSelf": async (ctx) => {
-      const r = await deps.mintSelf(ctx.identity);
+      const r = await deps.mintSelf(
+        ctx.identity,
+        ctx.callerSessionIdHash ?? null,
+      );
       return r.ok
         ? ok({ url: r.url, invite: r.invite })
-        : fail(r.status, "mint_failed", r.error);
+        : fail(r.status, r.code ?? "mint_failed", r.error);
     },
 
     "invites.list": (ctx) => ok({ invites: deps.listScoped(ctx.identity) }),

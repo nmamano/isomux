@@ -1,6 +1,7 @@
 import { fail, ok, noContent, file, type RouteHandler } from "../executor";
 import type { CompanionBinary } from "../../companion-build";
 import type { ComputerService } from "../../computer-service";
+import { callerLive } from "../../auth";
 
 export function computerHandlers(
   service: ComputerService,
@@ -18,6 +19,9 @@ export function computerHandlers(
     // A pairing key is the office origin and a single-use code; the member
     // pastes it into the companion.
     "computer.pair": (ctx) => {
+      // Checked at the mint, as browser.pair.
+      if (!callerLive(ctx.identity.userId, ctx.callerSessionIdHash))
+        return fail(401, "unauthenticated", "unauthenticated");
       const { code, expiresAt } = service.store.pair(ctx.identity.userId!);
       return ok({ key: `${options.origin()}#${code}`, expiresAt });
     },

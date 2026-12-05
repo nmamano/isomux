@@ -243,6 +243,7 @@ async function signIn(username: string, userAgent = "test"): Promise<string> {
     createdBy: null,
     kind: "owner",
     ttlMs: INVITE_TTL_MS,
+    callerSessionIdHash: null,
   });
   if (!mint.ok) throw new Error(`mint failed: ${mint.error}`);
   const acc = await acceptInvite(mint.rawToken, { userAgent });
@@ -1288,6 +1289,7 @@ describe("the agent's edit of a sign-in-link step", () => {
       createdBy: null,
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     expect(mint.ok).toBe(true);
     await Bun.sleep(100);

@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { fail, ok, noContent, file, type RouteHandler } from "../executor";
 import type { BrowserExtensionService } from "../../browser-extension-service";
 import { BROWSER_NAME_MAX, browserName } from "../../browser-extension-store";
+import { callerLive } from "../../auth";
 
 export function browserExtensionHandlers(
   service: BrowserExtensionService,
@@ -40,6 +41,11 @@ export function browserExtensionHandlers(
           "invalid_request",
           `name must be at most ${BROWSER_NAME_MAX} characters`,
         );
+      // Checked at the mint, with no await before it: the request may end
+      // after an admin revoke or a member delete that started once its
+      // identity was resolved.
+      if (!callerLive(ctx.identity.userId, ctx.callerSessionIdHash))
+        return fail(401, "unauthenticated", "unauthenticated");
       return ok(service.store.pair(ctx.identity.userId!, name));
     },
     "browser.revoke": (ctx) => {

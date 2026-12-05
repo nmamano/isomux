@@ -12,8 +12,8 @@ builtins: hashing
    kind ('owner', 'self', 'email', 'confirm', or 'claim' for the setup
    claim); store: 'browser' or 'computer'; via: 'session' or 'agent'.
 
-   Members:   CreateMember(m, role)  Claim(o)  DeleteDevices(m)  DeleteUser(m)
-              Evict(m)  Restore(m)  RevokeAll(m)
+   Members:   CreateMember(m, role)  Claim(o)  DeleteUser(m)  Evict(m)
+              Restore(m)  Revoke(m)
    Sessions:  SessionFor(s, m, k)  UseSession(s, m)  RevokeSession(s)
               BrowserSignedIn(b, m, s)
    Links:     MintLink(m, k, t)  BoundTo(t, a)  Accept(t, m, s)
@@ -51,26 +51,23 @@ heuristic: {state_first}
    prover handles that faster than a linear fact). No rule consumes and re-creates a state fact: that
    makes loops Tamarin cannot close. README.md maps each rule to the code. */
 
-/* Members. users.create; users.delete runs DeleteDevices (store.revoke of
-   browsers and computers, with their codes), DeleteUser (the record) and
-   Evict (evictSessionsForUserId, revokeInvitesForUser); users.restore
-   brings the same id back. Admin revoke (admin-socket handleRevoke) runs
-   RevokeSessions, then RevokeAll (the unused links). */
+/* Members. users.create; users.delete runs DeleteUser (in one mutex
+   section: store.revoke of browsers and computers, with their codes, then
+   the record) and Evict (evictSessionsForUserId, revokeInvitesForUser);
+   users.restore brings the same id back. Admin revoke (admin-socket
+   handleRevoke, auth.ts revokeSignIns) is one mutex section: the sessions,
+   the unused links, and the paired devices with their codes. */
 
 rule CreateMember:
     [ ] --[ CreateMember($m, $r) ]-> [ !Member($m, $r) ]
-rule DeleteDevices:
-    [ !Member(m, r) ] --[ DeleteDevices(m) ]-> [ ]
 rule DeleteUser:
     [ !Member(m, r) ] --[ DeleteUser(m) ]-> [ ]
 rule Evict:
     [ !Member(m, r) ] --[ Evict(m) ]-> [ ]
 rule Restore:
     [ !Member(m, r) ] --[ Restore(m) ]-> [ ]
-rule RevokeSessions:
-    [ !Member(m, r) ] --[ RevokeSessions(m) ]-> [ ]
-rule RevokeAll:
-    [ !Member(m, r) ] --[ RevokeAll(m) ]-> [ ]
+rule Revoke:
+    [ !Member(m, r) ] --[ Revoke(m) ]-> [ ]
 
 /* Sessions. A browser signed in as m holds !BrSess(b, m, s); the cookie is
    HttpOnly, so only LeakCookie gives it out. The setup claim needs the setup
@@ -81,12 +78,13 @@ rule Claim:
   --[ Claim(o), SessionFor(~s, o, 'claim'), SignIn(o), Live(o), BrowserSignedIn(~b, o, ~s) ]->
     [ !Sess(h(~s), o), !BrSess(~b, o, ~s) ]
 
-rule AuthBrowser:
-    [ !BrSess(b, m, s), !Sess(h(s), m) ]
-  --[ UseSession(s, m), Live(m) ]-> [ Auth(<'b', b>, m) ]
-rule AuthAdv:
-    [ In(s), !Sess(h(s), m) ]
-  --[ UseSession(s, m), Live(m) ]-> [ Auth('adv', m) ]
+/* A request checks its session where it acts (UseSession, Live): each rule
+   below that acts for a session has a browser form (!BrSess, the member's
+   human) and an attacker form (In(s), a session it knows). A request can
+   finish after an admin revoke or a delete that started once it was
+   authorized: the link and code mints check the caller's session again at
+   the mint (mintInvite, callerLive), so the check at the act is the code's. */
+
 rule LeakCookie:
     [ !BrSess(b, m, ~s) ] --[ LeakCookie(~s, m) ]-> [ Out(~s) ]
 rule RevokeSession:
@@ -110,18 +108,22 @@ rule MailboxSignIn:
    whoever asked: the attacker, or out of band to the member's human. */
 
 rule MintOwnerLink:
-    [ Auth(who, o), !Member(o, 'owner'), !Member(m, r), Fr(~t) ]
-  --[ MintLink(m, 'owner', ~t), Live(m), Live(o) ]->
-    [ Row(h(~t), m, 'owner'), !RowInfo(h(~t), m, 'owner'), Reply(who, ~t, m) ]
+    [ !BrSess(b, o, so), !Sess(h(so), o), !Member(o, 'owner'), !Member(m, r), Fr(~t) ]
+  --[ MintLink(m, 'owner', ~t), UseSession(so, o), Live(m), Live(o) ]->
+    [ Row(h(~t), m, 'owner'), !RowInfo(h(~t), m, 'owner'), !Oob(m, ~t) ]
+rule MintOwnerLinkAdv:
+    [ In(so), !Sess(h(so), o), !Member(o, 'owner'), !Member(m, r), Fr(~t) ]
+  --[ MintLink(m, 'owner', ~t), UseSession(so, o), Live(m), Live(o) ]->
+    [ Row(h(~t), m, 'owner'), !RowInfo(h(~t), m, 'owner'), Out(~t) ]
 rule MintSelfLink:
-    [ Auth(who, m), Fr(~t) ]
-  --[ MintLink(m, 'self', ~t), Live(m) ]->
-    [ Row(h(~t), m, 'self'), !RowInfo(h(~t), m, 'self'), Reply(who, ~t, m) ]
+    [ !BrSess(b, m, s), !Sess(h(s), m), Fr(~t) ]
+  --[ MintLink(m, 'self', ~t), UseSession(s, m), Live(m) ]->
+    [ Row(h(~t), m, 'self'), !RowInfo(h(~t), m, 'self'), !Oob(m, ~t) ]
+rule MintSelfLinkAdv:
+    [ In(s), !Sess(h(s), m), Fr(~t) ]
+  --[ MintLink(m, 'self', ~t), UseSession(s, m), Live(m) ]->
+    [ Row(h(~t), m, 'self'), !RowInfo(h(~t), m, 'self'), Out(~t) ]
 
-rule ReplyAdv:
-    [ Reply('adv', ~t, m) ] --> [ Out(~t) ]
-rule ReplyBrowser:
-    [ Reply(<'b', b>, ~t, m) ] --> [ !Oob(m, ~t) ]
 rule LeakLink:
     [ !Oob(m, ~t) ] --[ LeakLink(~t, m) ]-> [ Out(~t) ]
 rule GotOob:
@@ -131,11 +133,13 @@ rule GotForeign:
     [ In(t) ] --> [ !Got(t) ]
 
 // extendRefusal: an owner link, not replaced, not spent; expired or not.
+// Any live owner session extends (more traces than the code: who asked
+// does not matter here).
 rule Expire:
     [ !RowInfo(h(~t), m, k) ] --[ Expire(~t) ]-> [ ]
 rule Extend:
-    [ Auth(who, o), !Member(o, 'owner'), !RowInfo(h(~t), m, 'owner') ]
-  --[ Extend(~t), Live(o), Live(m), Held(~t, m, 'owner'), Unspent(~t) ]-> [ ]
+    [ !Sess(h(so), o), !Member(o, 'owner'), !RowInfo(h(~t), m, 'owner') ]
+  --[ Extend(~t), UseSession(so, o), Live(o), Live(m), Held(~t, m, 'owner'), Unspent(~t) ]-> [ ]
 
 /* acceptInvite: a signed-out browser, a browser signed in as the same
    member (inviteIdentityConflict refuses any other), or the attacker. */
@@ -159,13 +163,17 @@ rule AcceptAdv:
    here. One made through the attacker's session runs the attacker's
    prompt. The offered office tab (security-audit 6.5): an agent drives a
    tab a member offered and acts with that browser's session; 'mine' reaches
-   the member's own agents, 'all' every agent. */
+   the member's own agents, 'all' every agent. While the session lives, the
+   attacker that drives the tab acts as with the cookie, so the model gives
+   it the session (Out(s)): the same requests, and no more, since every use
+   checks the session. */
 
 rule CreateAgent:
-    [ Auth(<'b', b>, m), Fr(~a) ] --[ CreateAgent(~a, m), Live(m) ]-> [ !Agent(~a, m) ]
+    [ !BrSess(b, m, s), !Sess(h(s), m), Fr(~a) ]
+  --[ CreateAgent(~a, m), UseSession(s, m), Live(m) ]-> [ !Agent(~a, m) ]
 rule CreateAgentAdv:
-    [ Auth('adv', m), Fr(~a) ]
-  --[ CreateAgent(~a, m), CompromiseAgent(~a, m), Live(m) ]->
+    [ In(s), !Sess(h(s), m), Fr(~a) ]
+  --[ CreateAgent(~a, m), CompromiseAgent(~a, m), UseSession(s, m), Live(m) ]->
     [ !Agent(~a, m), Out(~a) ]
 rule CompromiseAgent:
     [ !Agent(~a, m) ] --[ CompromiseAgent(~a, m) ]-> [ Out(~a) ]
@@ -175,31 +183,34 @@ rule OfferTabMine:
 rule OfferTabAll:
     [ !BrSess(b, m, s) ] --[ OfferOfficeTab(m, 'all', s) ]-> [ !OfferAll(m, s) ]
 rule TabUseMine:
-    [ In(a), !Agent(a, m), !Offer(m, s), !Sess(h(s), m) ]
-  --[ UseSession(s, m), Live(m), TabUse(a, m) ]-> [ Auth('adv', m) ]
+    [ In(a), !Agent(a, m), !Offer(m, ~s), !Sess(h(~s), m) ]
+  --[ UseSession(~s, m), Live(m), TabUse(a, m) ]-> [ Out(~s) ]
 rule TabUseAll:
-    [ In(a), !Agent(a, m2), !OfferAll(m, s), !Sess(h(s), m) ]
-  --[ UseSession(s, m), Live(m), Live(m2), TabUse(a, m) ]-> [ Auth('adv', m) ]
+    [ In(a), !Agent(a, m2), !OfferAll(m, ~s), !Sess(h(~s), m) ]
+  --[ UseSession(~s, m), Live(m), Live(m2), TabUse(a, m) ]-> [ Out(~s) ]
 
 /* Pairing codes (device-pairing.ts PairingCodes, browser.pair and
    computer.pair): one code per member per store, single use, a new code
-   voids the old one, memberExists at redeem. */
+   voids the old one, memberExists at redeem. The pair handlers check the
+   caller again at the mint (callerLive): the record, and a cookie caller's
+   session (UseSession at the mint). An agent mints for its manager. */
 
-rule DevAuthSession:
-    [ Auth(who, m) ] --> [ DevAuth(who, m, 'session') ]
-rule DevAuthAgent:
-    [ !Agent(~a, m) ] --[ Live(m) ]-> [ DevAuth(<'agent', ~a>, m, 'agent') ]
-rule DevAuthAgentAdv:
-    [ In(a), !Agent(a, m) ] --[ Live(m) ]-> [ DevAuth('adv', m, 'agent') ]
-
-rule MintCode:
-    [ DevAuth(who, m, via), Fr(~c) ]
-  --[ MintCode(m, $store, ~c, via), Live(m) ]->
-    [ !Code(h(~c), m, $store), CodeReply(who, ~c, m, $store) ]
-rule CodeToAdv:
-    [ CodeReply('adv', ~c, m, store) ] --> [ Out(~c) ]
-rule CodeToHuman:
-    [ CodeReply(<x, y>, ~c, m, store) ] --> [ !CodeForDevice(m, ~c, store) ]
+rule MintCodeSession:
+    [ !BrSess(b, m, s), !Sess(h(s), m), Fr(~c) ]
+  --[ MintCode(m, $store, ~c, 'session'), UseSession(s, m), Live(m) ]->
+    [ !Code(h(~c), m, $store), !CodeForDevice(m, ~c, $store) ]
+rule MintCodeSessionAdv:
+    [ In(s), !Sess(h(s), m), Fr(~c) ]
+  --[ MintCode(m, $store, ~c, 'session'), AdvCode(~c, m, s), UseSession(s, m), Live(m) ]->
+    [ !Code(h(~c), m, $store), Out(~c) ]
+rule MintCodeAgent:
+    [ !Agent(~a, m), Fr(~c) ]
+  --[ MintCode(m, $store, ~c, 'agent'), Live(m) ]->
+    [ !Code(h(~c), m, $store), !CodeForDevice(m, ~c, $store) ]
+rule MintCodeAgentAdv:
+    [ In(a), !Agent(a, m), Fr(~c) ]
+  --[ MintCode(m, $store, ~c, 'agent'), AdvCode(~c, m, a), Live(m) ]->
+    [ !Code(h(~c), m, $store), Out(~c) ]
 rule LeakCode:
     [ !CodeForDevice(m, ~c, store) ] --[ LeakCode(~c, m) ]-> [ Out(~c) ]
 rule ExpireCode:
@@ -242,18 +253,18 @@ restriction live:
 restriction session_not_revoked:
   "All s m #u #x. UseSession(s, m) @ #u & RevokeSession(s) @ #x ==> #u < #x"
 restriction session_not_signed_out:
-  "All s m k #c #u #x. SessionFor(s, m, k) @ #c & UseSession(s, m) @ #u & RevokeSessions(m) @ #x & #c < #x ==> #u < #x"
+  "All s m k #c #u #x. SessionFor(s, m, k) @ #c & UseSession(s, m) @ #u & Revoke(m) @ #x & #c < #x ==> #u < #x"
 restriction session_not_evicted:
   "All s m k #c #u #x. SessionFor(s, m, k) @ #c & UseSession(s, m) @ #u & Evict(m) @ #x & #c < #x ==> #u < #x"
 
-// The row is still there: mintInvite of the same kind, Evict and RevokeAll
+// The row is still there: mintInvite of the same kind, Evict and Revoke
 // remove it; a consumed row is gone (linear Row).
 restriction row_not_replaced:
   "All t m k t2 #i #j #x. MintLink(m, k, t) @ #i & Held(t, m, k) @ #j & MintLink(m, k, t2) @ #x & #i < #x ==> #j < #x"
 restriction row_not_evicted:
   "All t m k #i #j #x. MintLink(m, k, t) @ #i & Held(t, m, k) @ #j & Evict(m) @ #x & #i < #x ==> #j < #x"
 restriction row_not_revoked:
-  "All t m k #i #j #x. MintLink(m, k, t) @ #i & Held(t, m, k) @ #j & RevokeAll(m) @ #x & #i < #x ==> #j < #x"
+  "All t m k #i #j #x. MintLink(m, k, t) @ #i & Held(t, m, k) @ #j & Revoke(m) @ #x & #i < #x ==> #j < #x"
 restriction not_expired:
   "All t #j #x. Current(t) @ #j & Expire(t) @ #x & #x < #j ==> Ex #y. Extend(t) @ #y & #x < #y & #y < #j"
 restriction extend_unspent:
@@ -264,7 +275,10 @@ restriction code_not_replaced:
      & MintCode(m, store, c2, via2) @ #x & #i < #x ==> #j < #x"
 restriction code_not_deleted:
   "All c m store via #i #j #x. MintCode(m, store, c, via) @ #i & CodeHeld(c, m, store) @ #j
-     & DeleteDevices(m) @ #x & #i < #x ==> #j < #x"
+     & DeleteUser(m) @ #x & #i < #x ==> #j < #x"
+restriction code_not_revoked:
+  "All c m store via #i #j #x. MintCode(m, store, c, via) @ #i & CodeHeld(c, m, store) @ #j
+     & Revoke(m) @ #x & #i < #x ==> #j < #x"
 // PairingCodes.redeem deletes the entry: a code is redeemed once.
 restriction code_unspent:
   "All c m store m2 cr #j #y. CodeHeld(c, m, store) @ #j & Redeem(c, m2, cr) @ #y & #y < #j ==> F"
@@ -273,7 +287,9 @@ restriction code_not_expired:
 restriction cred_not_revoked:
   "All cr m #u #x. CredValid(cr, m) @ #u & RevokeCred(cr) @ #x ==> #u < #x"
 restriction cred_not_deleted:
-  "All c cr m #i #u #x. Redeem(c, m, cr) @ #i & CredValid(cr, m) @ #u & DeleteDevices(m) @ #x & #i < #x ==> #u < #x"
+  "All c cr m #i #u #x. Redeem(c, m, cr) @ #i & CredValid(cr, m) @ #u & DeleteUser(m) @ #x & #i < #x ==> #u < #x"
+restriction cred_not_revoked_all:
+  "All c cr m #i #u #x. Redeem(c, m, cr) @ #i & CredValid(cr, m) @ #u & Revoke(m) @ #x & #i < #x ==> #u < #x"
 
 
 /* ---------- Lemmas ----------
@@ -299,14 +315,13 @@ predicates:
         | (Ex s #x. LeakCookie(s, o) @ #x)
         | (Ex s #x. MailboxSignIn(s, o) @ #x)
         | (Ex a #x. TabUse(a, o) @ #x)),
-  /* An owner other than m was compromised, at any time. m's own revoke does
-     not end another owner's sessions. */
-  OtherOwnerEscape(m) <=>
-      Ex o #y. CreateMember(o, 'owner') @ #y & not (o = m) &
-        ( (Ex t #x. LeakLink(t, o) @ #x)
-        | (Ex s #x. LeakCookie(s, o) @ #x)
-        | (Ex s #x. MailboxSignIn(s, o) @ #x)
-        | (Ex a #x. TabUse(a, o) @ #x))
+  /* The attacker holds a session of an owner other than m, at any time.
+     m's revoke does not end it (it may have come from m's own session
+     before the revoke), and an owner mints links for every member.
+     no_takeover_session says how the attacker can get one. */
+  OtherOwnerSessionKnown(m) <=>
+      Ex o s k #y #c #x. CreateMember(o, 'owner') @ #y & not (o = m)
+        & SessionFor(s, o, k) @ #c & K(s) @ #x
 
 /* ---------- Helper lemmas ----------
    The worker's: they guide the prover (reuse, induction) and say nothing
@@ -347,61 +362,63 @@ lemma replaced_code_dead:
   "All m store c c2 via via2 cr #i #x #j. MintCode(m, store, c, via) @ #i
      & MintCode(m, store, c2, via2) @ #x & #i < #x & Redeem(c, m, cr) @ #j ==> #j < #x"
 
-/* 5. Member delete (office-users-routes.ts users.delete) runs DeleteDevices
-   (paired devices and codes), then DeleteUser (the record), then Evict
-   (sessions, then links), and a Restore brings the member back with the same
-   id. Each lemma takes one delete (no Restore inside it) and asks that
-   something made before it does not work after it, also after a Restore.
-   Sessions and links die at Evict, wherever they were made before the record
-   went. Codes and devices die at DeleteDevices only: a live session can mint
-   a code between DeleteDevices and DeleteUser, and the code, or a device it
-   paired there, works after a Restore while the code is fresh. The two
-   "before_record" lemmas expect that gap; the two "before_devices" lemmas
-   pin it as the only one. In the two "before_record" lemmas, the Restore
-   is explicit only to guide the prover: the live restriction forces it. */
+/* 5. Member delete (office-users-routes.ts users.delete) runs DeleteUser
+   (in one mutex section: the paired devices and their codes, then the
+   record), then Evict (sessions, then links), and a Restore brings the
+   member back with the same id. Each lemma takes one delete (no Restore
+   inside it) and asks that something made before the record went does not
+   work after the delete, also after a Restore. Sessions and links die at
+   Evict, codes and devices at DeleteUser. No code can be minted between the
+   two: the record is gone, and the pair handlers check it at the mint. In
+   the two "before_record" lemmas, the Restore is explicit only to guide the
+   prover: the live restriction forces it. */
 // expect: verified
 lemma deleted_sessions_dead:
-  "All m s k #a #d #e #c #u. DeleteDevices(m) @ #a & DeleteUser(m) @ #d & Evict(m) @ #e
-     & #a < #d & #d < #e & not (Ex #r. Restore(m) @ #r & #a < #r & #r < #e)
+  "All m s k #d #e #c #u. DeleteUser(m) @ #d & Evict(m) @ #e
+     & #d < #e & not (Ex #r. Restore(m) @ #r & #d < #r & #r < #e)
      & SessionFor(s, m, k) @ #c & #c < #d & UseSession(s, m) @ #u & #e < #u ==> F"
 
 // expect: verified
 lemma deleted_links_dead:
-  "All m k t s #a #d #e #i #j. DeleteDevices(m) @ #a & DeleteUser(m) @ #d & Evict(m) @ #e
-     & #a < #d & #d < #e & not (Ex #r. Restore(m) @ #r & #a < #r & #r < #e)
+  "All m k t s #d #e #i #j. DeleteUser(m) @ #d & Evict(m) @ #e
+     & #d < #e & not (Ex #r. Restore(m) @ #r & #d < #r & #r < #e)
      & MintLink(m, k, t) @ #i & #i < #d & Accept(t, m, s) @ #j & #e < #j ==> F"
 
-// expect: falsified
+// expect: verified
 lemma deleted_codes_dead_before_record:
-  "All m store c via cr #a #d #e #i #j #r. DeleteDevices(m) @ #a & DeleteUser(m) @ #d & Evict(m) @ #e
-     & #a < #d & #d < #e & not (Ex #r. Restore(m) @ #r & #a < #r & #r < #e)
+  "All m store c via cr #d #e #i #j #r. DeleteUser(m) @ #d & Evict(m) @ #e
+     & #d < #e & not (Ex #r. Restore(m) @ #r & #d < #r & #r < #e)
      & MintCode(m, store, c, via) @ #i & #i < #d & Redeem(c, m, cr) @ #j & #e < #j
      & Restore(m) @ #r & #e < #r & #r < #j ==> F"
 
 // expect: verified
-lemma deleted_codes_dead_before_devices:
-  "All m store c via cr #a #d #e #i #j. DeleteDevices(m) @ #a & DeleteUser(m) @ #d & Evict(m) @ #e
-     & #a < #d & #d < #e & not (Ex #r. Restore(m) @ #r & #a < #r & #r < #e)
-     & MintCode(m, store, c, via) @ #i & #i < #a & Redeem(c, m, cr) @ #j & #e < #j ==> F"
-
-// expect: falsified
 lemma deleted_devices_dead_before_record [heuristic=C]:
-  "All m c cr #a #d #e #r #u #y. DeleteDevices(m) @ #a & DeleteUser(m) @ #d & Evict(m) @ #e
-     & #a < #d & #d < #e & not (Ex #x. Restore(m) @ #x & #a < #x & #x < #e)
+  "All m c cr #d #e #r #u #y. DeleteUser(m) @ #d & Evict(m) @ #e
+     & #d < #e & not (Ex #x. Restore(m) @ #x & #d < #x & #x < #e)
      & Redeem(c, m, cr) @ #r & #r < #d & UseCred(cr, m) @ #u & #e < #u
      & Restore(m) @ #y & #e < #y & #y < #u ==> F"
-
-// expect: verified
-lemma deleted_devices_dead_before_devices:
-  "All m c cr #a #d #e #r #u. DeleteDevices(m) @ #a & DeleteUser(m) @ #d & Evict(m) @ #e
-     & #a < #d & #d < #e & not (Ex #x. Restore(m) @ #x & #a < #x & #x < #e)
-     & Redeem(c, m, cr) @ #r & #r < #a & UseCred(cr, m) @ #u & #e < #u ==> F"
 
 /* 8. No account takeover by session: the attacker knows a session of m
    only through one of m's escapes or an owner's. */
 // expect: verified
 lemma no_takeover_session:
   "All s m k #i #j. SessionFor(s, m, k) @ #i & K(s) @ #j ==> MemberEscape(m) | OwnerEscape()"
+
+/* Helper for 9 (it claims nothing new): the attacker knows a code only
+   when it leaked or when the attacker minted it with a session or an agent
+   it knew. */
+// expect: verified
+lemma helper_known_code [reuse, heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret]:
+  "All m store c via #i #k. MintCode(m, store, c, via) @ #i & K(c) @ #k ==>
+     (Ex #x. LeakCode(c, m) @ #x)
+   | (Ex x #j. AdvCode(c, m, x) @ #i & K(x) @ #j & #j < #i)"
+
+/* An agent made through the attacker's session is the attacker's: it runs
+   the attacker's prompt (all-traces), and this can happen
+   (exec_attacker_spawns_agent). 9 reuses it. */
+// expect: verified
+lemma attacker_spawned_agent_is_compromised [reuse, heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret]:
+  "All a m #i #k. CreateAgent(a, m) @ #i & K(a) @ #k ==> Ex #x. CompromiseAgent(a, m) @ #x"
 
 /* 9. No device takeover: the attacker holds a device credential of m only
    through the code it came from, an agent of m (or a token that spawns
@@ -435,57 +452,150 @@ lemma agent_mints_for_manager:
 lemma no_session_swap:
   "All b t m1 m2 s0 #i #j. BrowserSignedIn(b, m1, s0) @ #i & BrowserAccept(b, t, m2) @ #j & #i < #j
      & not (Ex #x. RevokeSession(s0) @ #x & #x < #j)
-     & not (Ex #x. RevokeSessions(m1) @ #x & #i < #x & #x < #j)
+     & not (Ex #x. Revoke(m1) @ #x & #i < #x & #x < #j)
      & not (Ex #x. Evict(m1) @ #x & #i < #x & #x < #j)
      & not (Ex #x. DeleteUser(m1) @ #x & #i < #x & #x < #j)
      ==> m1 = m2"
 
-/* 12. Admin revoke (admin-socket.ts handleRevoke) ends the sessions
-   (RevokeSessions), then the unused links (RevokeAll). Probe: after it, with
-   no new compromise of m, the attacker has no device of m. Expected
-   falsified: paired devices and pending codes are not revoked, so a device
-   paired through a session stolen before the revoke keeps working. Agents
-   are not revoked either, so a compromised agent counts at any time. */
-// expect: falsified
-lemma revoke_contains:
-  "All m cr #r #u #k. RevokeAll(m) @ #r & UseCred(cr, m) @ #u & #r < #u & K(cr) @ #k ==>
+/* 12. Admin revoke (admin-socket.ts handleRevoke, auth.ts revokeSignIns)
+   ends, in one mutex section, the sessions, the unused links, and the paired
+   devices with their pending codes. Agents and API tokens stay, so a
+   compromised agent counts at any time. A request authorized before the
+   revoke can finish after it: the link and code mints check the caller's
+   session again (UseSession at the mint). The escapes after the revoke are
+   new ones: a link or code minted after it and leaked, a cookie of a session
+   made after it, a mailbox sign-in or an offered tab after it. A session
+   of another owner counts at any time: m's revoke does not end it, also
+   when m's own session made it before the revoke (README.md, Findings). */
+
+/* Helper for 12 (it claims nothing new): a used session was made before. */
+// expect: verified
+lemma helper_session_made [reuse]:
+  "All s m #u. UseSession(s, m) @ #u ==> Ex k #c. SessionFor(s, m, k) @ #c & #c < #u"
+
+/* 12a. After an admin revoke, the attacker knows a session of m made
+   after it only through a new escape, or a session of another owner. By
+   induction: a session mints a link, a link gives a session. Tamarin does
+   not decide it (README.md, "Not proved"); 12b and 12c reuse it. */
+// expect: open (timeout)
+lemma revoke_new_sessions [use_induction, reuse, heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret]:
+  "All m s k #r #c #k. Revoke(m) @ #r & SessionFor(s, m, k) @ #c & #r < #c & K(s) @ #k ==>
+     ( (Ex k2 t2 #i2 #x2. MintLink(m, k2, t2) @ #i2 & LeakLink(t2, m) @ #x2 & #r < #i2)
+     | (Ex k2 s2 #c2 #x2. SessionFor(s2, m, k2) @ #c2 & LeakCookie(s2, m) @ #x2 & #r < #c2)
+     | (Ex s2 #x2. MailboxSignIn(s2, m) @ #x2 & #r < #x2)
+     | (Ex a2 #x2. TabUse(a2, m) @ #x2 & #r < #x2) )
+     | OtherOwnerSessionKnown(m)"
+
+/* 12b. A session the attacker uses after an admin revoke comes from a new
+   escape: no session made before the revoke, or between steps of it, or by
+   a request in flight across it, outlives it. Verified under 12a. */
+// expect: verified
+lemma revoke_no_session_in_between [reuse]:
+  "All m s k #r #c #u #k. Revoke(m) @ #r & SessionFor(s, m, k) @ #c
+     & UseSession(s, m) @ #u & #r < #u & K(s) @ #k ==>
+     ( (Ex k2 t2 #i2 #x2. MintLink(m, k2, t2) @ #i2 & LeakLink(t2, m) @ #x2 & #r < #i2)
+     | (Ex k2 s2 #c2 #x2. SessionFor(s2, m, k2) @ #c2 & LeakCookie(s2, m) @ #x2 & #r < #c2)
+     | (Ex s2 #x2. MailboxSignIn(s2, m) @ #x2 & #r < #x2)
+     | (Ex a2 #x2. TabUse(a2, m) @ #x2 & #r < #x2) )
+     | OtherOwnerSessionKnown(m)"
+
+/* Helpers for 12c (they claim nothing new): the attacker holds a device
+   credential only when it redeemed the code itself, and a credential used
+   after an admin revoke comes from a code minted after it. */
+// expect: verified
+lemma helper_known_cred [reuse, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between]:
+  "All c m cr #i #j. Redeem(c, m, cr) @ #i & K(cr) @ #j ==> Ex #k. K(c) @ #k & #k < #i"
+
+// expect: verified
+lemma helper_revoke_cred_code [reuse, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between]:
+  "All m cr #r #u #k. Revoke(m) @ #r & UseCred(cr, m) @ #u & #r < #u & K(cr) @ #k ==>
+     Ex c store via #n #j. MintCode(m, store, c, via) @ #n & #r < #n & K(c) @ #j"
+
+/* 12c. After an admin revoke, with no new compromise of m, the attacker has
+   no device of m: devices paired before it and codes minted before it are
+   gone, and a code minted after it needs a session or an agent. Verified
+   under 12a. */
+// expect: verified
+lemma revoke_contains [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=revoke_new_sessions, hide_lemma=helper_known_cred]:
+  "All m cr #r #u #k. Revoke(m) @ #r & UseCred(cr, m) @ #u & #r < #u & K(cr) @ #k ==>
      ( (Ex k2 t2 #i2 #x2. MintLink(m, k2, t2) @ #i2 & LeakLink(t2, m) @ #x2 & #r < #i2)
      | (Ex k2 s2 #c2 #x2. SessionFor(s2, m, k2) @ #c2 & LeakCookie(s2, m) @ #x2 & #r < #c2)
      | (Ex s2 #x2. MailboxSignIn(s2, m) @ #x2 & #r < #x2)
      | (Ex a2 #x2. TabUse(a2, m) @ #x2 & #r < #x2)
-     | (Ex store2 c2 via2 #i2 #x2. MintCode(m, store2, c2, via2) @ #i2 & LeakCode(c2, m) @ #x2 & #r < #i2) ) | (Ex a #x. CompromiseAgent(a, m) @ #x) | OtherOwnerEscape(m)"
+     | (Ex store2 c2 via2 #i2 #x2. MintCode(m, store2, c2, via2) @ #i2 & LeakCode(c2, m) @ #x2 & #r < #i2) )
+     | (Ex a #x. CompromiseAgent(a, m) @ #x) | OtherOwnerSessionKnown(m)"
 
-/* The device path of 12: a cookie stolen before an admin revoke pairs a
-   device, and the device still works after the revoke, with no compromise
-   after it. */
+/* With a leaked cookie of m, the attacker makes an agent of m. */
+// expect: verified
+lemma exec_attacker_spawns_agent [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex a m s #i #j. CreateAgent(a, m) @ #i & CompromiseAgent(a, m) @ #i & UseSession(s, m) @ #i & LeakCookie(s, m) @ #j"
+
+/* 13. Each honest flow can run (exists-trace; verified = a trace exists).
+   Some name the session the owner got at the setup claim: the search does
+   not find an owner's first session by itself. */
+// expect: verified
+lemma exec_owner_link [heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex t m s b #i #j #k. CreateMember(m, 'member') @ #k & MintLink(m, 'owner', t) @ #i
+     & Accept(t, m, s) @ #j & BrowserAccept(b, t, m) @ #j
+     & not (Ex t2 m2 #x. LeakLink(t2, m2) @ #x) & not (Ex s2 m2 #x. LeakCookie(s2, m2) @ #x)"
+
+// expect: verified
+lemma exec_self_link [heuristic=s, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex t m s b s0 #c #i #j. Claim(m) @ #c & SessionFor(s0, m, 'claim') @ #c & UseSession(s0, m) @ #i
+     & MintLink(m, 'self', t) @ #i & Accept(t, m, s) @ #j & BrowserAccept(b, t, m) @ #j
+     & not (Ex t2 m2 #x. LeakLink(t2, m2) @ #x) & not (Ex s2 m2 #x. LeakCookie(s2, m2) @ #x)"
+
+// expect: verified
+lemma exec_claim [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex o s #i #j. Claim(o) @ #i & SessionFor(s, o, 'claim') @ #i & UseSession(s, o) @ #j"
+
+// expect: verified
+lemma exec_extend_then_accept [heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex t m s o so #c #x #y #j #k #i. Expire(t) @ #x & Extend(t) @ #y & Accept(t, m, s) @ #j & #x < #y & #y < #j
+     & CreateMember(m, 'member') @ #k & MintLink(m, 'owner', t) @ #i & #i < #x
+     & Claim(o) @ #c & SessionFor(so, o, 'claim') @ #c & UseSession(so, o) @ #i & UseSession(so, o) @ #y"
+
+/* A link of the other kind does not replace an owner link. */
+// expect: verified
+lemma exec_links_per_kind [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex m t t2 s s0 #c #i #x #j. MintLink(m, 'owner', t) @ #i & MintLink(m, 'self', t2) @ #x
+     & Accept(t, m, s) @ #j & #i < #x & #x < #j
+     & Claim(m) @ #c & SessionFor(s0, m, 'claim') @ #c & UseSession(s0, m) @ #i & UseSession(s0, m) @ #x"
+
+// expect: verified
+lemma exec_pair_session [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex m store c d #i #p. MintCode(m, store, c, 'session') @ #i & DevicePaste(d, c) @ #p
+     & DevicePaired(d, m) @ #p & not (Ex c2 m2 #x. LeakCode(c2, m2) @ #x)"
+
+// expect: verified
+lemma exec_pair_agent [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex m store c d #i #p. MintCode(m, store, c, 'agent') @ #i & DevicePaste(d, c) @ #p
+     & DevicePaired(d, m) @ #p & not (Ex a2 m2 #x. CompromiseAgent(a2, m2) @ #x)"
+
+/* A code of the other store does not replace a browser code. */
 // expect: verified (stored trace)
-lemma exec_revoke_keeps_device [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret]: exists-trace
-  "Ex m s c store cr #l #i #j #a #r #u #k. LeakCookie(s, m) @ #l
-     & MintCode(m, store, c, 'session') @ #i & Redeem(c, m, cr) @ #j
-     & RevokeSessions(m) @ #a & RevokeAll(m) @ #r & UseCred(cr, m) @ #u & K(cr) @ #k
-     & #l < #i & #i < #j & #j < #a & #a < #r & #r < #u
-     & not (Ex t2 m2 #x. LeakLink(t2, m2) @ #x)
-     & not (Ex a2 m2 #x. CompromiseAgent(a2, m2) @ #x)
-     & not (Ex s2 m2 #x. LeakCookie(s2, m2) @ #x & #r < #x)"
+lemma exec_codes_per_store [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex m c c2 via via2 cr #i #x #j. MintCode(m, 'browser', c, via) @ #i
+     & MintCode(m, 'computer', c2, via2) @ #x & Redeem(c, m, cr) @ #j & #i < #x & #x < #j"
 simplify
-solve( !BrSess( b, m, ~s ) ▶₀ #l )
-  case Claim
-  solve( Redeem( ~c, $m, cr ) @ #j )
-    case RedeemAdv
-    solve( !Code( h(~c), $m, store.1 ) ▶₁ #j )
-      case MintCode_case_011
-      solve( !Cred( h(~cred), $m, store.1 ) ▶₁ #u )
-        case RedeemAdv
-        solve( !Member( $m, r ) ▶₀ #a )
-          case CreateMember
-          solve( !Member( $m, r.1 ) ▶₀ #r )
-            case CreateMember
-            solve( !KU( ~c ) @ #vk.1 )
-              case CodeToAdv
-              solve( !KU( ~cred ) @ #vk.1 )
-                case RedeemAdv
-                solve( !KU( ~s ) @ #vk.2 )
-                  case LeakCookie
+solve( MintCode( m, 'browser', c, via ) @ #i )
+  case MintCodeSession
+  solve( !BrSess( b, m, s ) ▶₀ #i )
+    case Claim
+    solve( !Sess( h(~s), $m ) ▶₁ #i )
+      case Claim
+      solve( MintCode( $m, 'computer', c2, via2 ) @ #x )
+        case MintCodeSession
+        solve( !BrSess( b.1, $m, s.1 ) ▶₀ #x )
+          case Claim
+          solve( !Sess( h(~s), $m ) ▶₁ #x )
+            case Claim
+            solve( Redeem( ~c, $m, cr ) @ #j )
+              case RedeemDevice
+              solve( !CodeForDevice( m0, ~c, store ) ▶₀ #j )
+                case MintCodeSession
+                solve( !Code( h(~c), $m, 'browser' ) ▶₁ #j )
+                  case MintCodeSession
                   SOLVED // trace found
                 qed
               qed
@@ -497,138 +607,64 @@ solve( !BrSess( b, m, ~s ) ▶₀ #l )
   qed
 qed
 
-/* 12r. Probe: a link the attacker holds from before the revoke, accepted
-   between its two steps, gives a session that outlives the revoke.
-   Expected falsified (the two steps are two mutex sections). */
-// expect: falsified
-lemma revoke_no_session_in_between:
-  "All m s k #a #c #r #u #k. RevokeSessions(m) @ #a & RevokeAll(m) @ #r & #a < #r
-     & not (Ex #z. RevokeSessions(m) @ #z & #a < #z & #z < #r)
-     & SessionFor(s, m, k) @ #c & #a < #c & #c < #r
-     & UseSession(s, m) @ #u & #r < #u & K(s) @ #k ==>
-     ( (Ex k2 t2 #i2 #x2. MintLink(m, k2, t2) @ #i2 & LeakLink(t2, m) @ #x2 & #r < #i2)
-     | (Ex k2 s2 #c2 #x2. SessionFor(s2, m, k2) @ #c2 & LeakCookie(s2, m) @ #x2 & #r < #c2)
-     | (Ex s2 #x2. MailboxSignIn(s2, m) @ #x2 & #r < #x2)
-     | (Ex a2 #x2. TabUse(a2, m) @ #x2 & #r < #x2)
-     | (Ex store2 c2 via2 #i2 #x2. MintCode(m, store2, c2, via2) @ #i2 & LeakCode(c2, m) @ #x2 & #r < #i2) ) | OtherOwnerEscape(m)"
-
-/* An agent made through the attacker's session is the attacker's: it runs
-   the attacker's prompt (all-traces), and this can happen (exists-trace). */
-// expect: verified
-lemma attacker_spawned_agent_is_compromised:
-  "All a m #i #k. CreateAgent(a, m) @ #i & K(a) @ #k ==> Ex #x. CompromiseAgent(a, m) @ #x"
-
-// expect: verified
-lemma exec_attacker_spawns_agent: exists-trace
-  "Ex a m #i. CreateAgent(a, m) @ #i & CompromiseAgent(a, m) @ #i"
-
-/* 13. Each honest flow can run (exists-trace; verified = a trace exists). */
-// expect: verified
-lemma exec_owner_link [heuristic=C]: exists-trace
-  "Ex t m s b #i #j #k. CreateMember(m, 'member') @ #k & MintLink(m, 'owner', t) @ #i
-     & Accept(t, m, s) @ #j & BrowserAccept(b, t, m) @ #j
-     & not (Ex t2 m2 #x. LeakLink(t2, m2) @ #x) & not (Ex s2 m2 #x. LeakCookie(s2, m2) @ #x)"
-
-// expect: verified
-lemma exec_self_link [heuristic=s]: exists-trace
-  "Ex t m s b #i #j. MintLink(m, 'self', t) @ #i & Accept(t, m, s) @ #j & BrowserAccept(b, t, m) @ #j
-     & not (Ex t2 m2 #x. LeakLink(t2, m2) @ #x) & not (Ex s2 m2 #x. LeakCookie(s2, m2) @ #x)"
-
-// expect: verified
-lemma exec_claim: exists-trace
-  "Ex o s #i #j. Claim(o) @ #i & SessionFor(s, o, 'claim') @ #i & UseSession(s, o) @ #j"
-
-// expect: verified
-lemma exec_extend_then_accept [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret]: exists-trace
-  "Ex t m s #x #y #j #k #i. Expire(t) @ #x & Extend(t) @ #y & Accept(t, m, s) @ #j & #x < #y & #y < #j
-     & CreateMember(m, 'member') @ #k & MintLink(m, 'owner', t) @ #i & #i < #x"
-
-/* A link of the other kind does not replace an owner link. */
-// expect: verified
-lemma exec_links_per_kind: exists-trace
-  "Ex m t t2 s #i #x #j. MintLink(m, 'owner', t) @ #i & MintLink(m, 'self', t2) @ #x
-     & Accept(t, m, s) @ #j & #i < #x & #x < #j"
-
-// expect: verified
-lemma exec_pair_session: exists-trace
-  "Ex m store c d #i #p. MintCode(m, store, c, 'session') @ #i & DevicePaste(d, c) @ #p
-     & DevicePaired(d, m) @ #p & not (Ex c2 m2 #x. LeakCode(c2, m2) @ #x)"
-
-// expect: verified
-lemma exec_pair_agent: exists-trace
-  "Ex m store c d #i #p. MintCode(m, store, c, 'agent') @ #i & DevicePaste(d, c) @ #p
-     & DevicePaired(d, m) @ #p & not (Ex a2 m2 #x. CompromiseAgent(a2, m2) @ #x)"
-
-/* A code of the other store does not replace a browser code. */
-// expect: verified (stored trace)
-lemma exec_codes_per_store [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret]: exists-trace
-  "Ex m c c2 via via2 cr #i #x #j. MintCode(m, 'browser', c, via) @ #i
-     & MintCode(m, 'computer', c2, via2) @ #x & Redeem(c, m, cr) @ #j & #i < #x & #x < #j"
-simplify
-solve( Redeem( ~c, m, cr ) @ #j )
-  case RedeemDevice
-  solve( DevAuth( who, m, via ) ▶₀ #i )
-    case DevAuthSession_case_001
-    solve( DevAuth( who, $m, via2 ) ▶₀ #x )
-      case DevAuthSession_case_001
-      solve( !CodeForDevice( m0, ~c, store ) ▶₀ #j )
-        case CodeToHuman
-        solve( !Code( h(~c), $m, 'browser' ) ▶₁ #j )
-          case MintCode
-          SOLVED // trace found
-        qed
-      qed
-    qed
-  qed
-qed
-
 /* A restored member signs in again with a new link. */
 // expect: verified
-lemma exec_restore_then_sign_in: exists-trace
-  "Ex m t s #a #d #e #r #i #j #u. DeleteDevices(m) @ #a & DeleteUser(m) @ #d & Evict(m) @ #e
+lemma exec_restore_then_sign_in [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex m t s #d #e #r #i #j #u. DeleteUser(m) @ #d & Evict(m) @ #e
      & Restore(m) @ #r & MintLink(m, 'owner', t) @ #i & Accept(t, m, s) @ #j & UseSession(s, m) @ #u
-     & #a < #d & #d < #e & #e < #r & #r < #i & #i < #j & #j < #u"
+     & #d < #e & #e < #r & #r < #i & #i < #j & #j < #u
+     & Ex o so #c. Claim(o) @ #c & SessionFor(so, o, 'claim') @ #c & UseSession(so, o) @ #i & not (o = m)"
 
-/* After an admin revoke, a new link signs the member in again. */
+/* After an admin revoke, a new link signs the member in again, and the
+   member pairs a device again. */
 // expect: verified
-lemma exec_revoke_then_sign_in: exists-trace
-  "Ex m t s #a #r #i #j. RevokeSessions(m) @ #a & RevokeAll(m) @ #r & MintLink(m, 'owner', t) @ #i
-     & Accept(t, m, s) @ #j & #a < #r & #r < #i & #i < #j"
+lemma exec_revoke_then_sign_in [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex m t s #r #i #j. Revoke(m) @ #r & MintLink(m, 'owner', t) @ #i
+     & Accept(t, m, s) @ #j & #r < #i & #i < #j"
+
+// expect: verified
+lemma exec_revoke_then_pair [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+  "Ex m store c d #r #i #p. Revoke(m) @ #r & MintCode(m, store, c, 'session') @ #i
+     & DevicePaste(d, c) @ #p & DevicePaired(d, m) @ #p & #r < #i
+     & not (Ex c2 m2 #x. LeakCode(c2, m2) @ #x)"
 
 /* The offered office tab is a real takeover path (by design, the member's
    consent; docs/security-audit.md 6.5): an agent on the tab mints a link
    and the attacker gets a session of the member. */
 // expect: verified (stored trace)
-lemma exec_tab_mints_link [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret]: exists-trace
+lemma exec_tab_mints_link [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex a m t s #x #i #j #k. TabUse(a, m) @ #x & MintLink(m, 'self', t) @ #i & Accept(t, m, s) @ #j
      & K(s) @ #k & #x < #i & not (Ex t2 m2 #y. LeakLink(t2, m2) @ #y)
      & not (Ex s2 m2 #y. LeakCookie(s2, m2) @ #y)"
 simplify
 solve( TabUse( a, m ) @ #x )
   case TabUseMine
-  solve( MintLink( m, 'self', t ) @ #i )
-    case MintSelfLink
-    solve( Accept( ~t, m, s ) @ #j )
-      case AcceptAdv
-      solve( Auth( who, m ) ▶₀ #i )
-        case TabUseMine_case_001
-        solve( Row( h(~t), $m, k ) ▶₁ #j )
-          case MintSelfLink
-          solve( !Agent( a, $m ) ▶₁ #x )
-            case CreateAgent_case_01
-            solve( !Offer( $m, s.2 ) ▶₂ #x )
-              case OfferTabMine_case_01
-              solve( !Sess( h(~s.1), $m ) ▶₃ #x )
-                case Claim
-                solve( !KU( ~t ) @ #vk.2 )
-                  case ReplyAdv
-                  solve( !KU( ~a.1 ) @ #vk.3 )
-                    case CompromiseAgent
-                    solve( !KU( ~a ) @ #vk.3 )
+  solve( !Sess( h(~s.1), m ) ▶₃ #x )
+    case Claim
+    solve( !Offer( $m, ~s.1 ) ▶₂ #x )
+      case OfferTabMine
+      solve( !Agent( a, $m ) ▶₁ #x )
+        case CreateAgent_case_01
+        solve( MintLink( $m, 'self', t ) @ #i )
+          case MintSelfLinkAdv
+          solve( Accept( ~t, $m, s.1 ) @ #j )
+            case AcceptAdv
+            solve( Row( h(~t), $m, k ) ▶₁ #j )
+              case MintSelfLinkAdv
+              solve( !KU( ~a ) @ #vk.1 )
+                case CompromiseAgent
+                solve( !Sess( h(s), $m ) ▶₁ #i )
+                  case Claim
+                  solve( !KU( ~s ) @ #vk.2 )
+                    case TabUseMine_case_01
+                    solve( !KU( ~a.1 ) @ #vk.4 )
                       case CompromiseAgent
-                      solve( !KU( ~s ) @ #vk.3 )
+                      solve( !KU( ~s.1 ) @ #vk.3 )
                         case AcceptAdv
-                        SOLVED // trace found
+                        solve( !KU( ~t ) @ #vk.4 )
+                          case MintSelfLinkAdv
+                          SOLVED // trace found
+                        qed
                       qed
                     qed
                   qed

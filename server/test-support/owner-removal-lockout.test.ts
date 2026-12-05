@@ -38,6 +38,7 @@ async function signIn(userId: string): Promise<string> {
     createdBy: null,
     kind: "owner",
     ttlMs: INVITE_TTL_MS,
+    callerSessionIdHash: null,
   });
   if (!mint.ok) throw new Error(mint.error);
   const acc = await acceptInvite(mint.rawToken, { userAgent: "test" });

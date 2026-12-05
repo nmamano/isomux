@@ -76,7 +76,7 @@ On Linux, an owner can run a member's agents, terminals, apps and scheduled runs
 
 ## Delete a member
 
-Deleting a member ends their sessions, sign-in links, API tokens and paired browsers at once. Their agents, schedules and webhooks pass to the oldest office owner. Their schedules and webhooks pass turned off, and their webhooks get a new secret. Read each schedule, then turn it back on. Give each webhook's sender the new secret, then turn the webhook on.
+Deleting a member ends their sessions, sign-in links, API tokens, and paired browsers and computers at once. Their agents, schedules and webhooks pass to the oldest office owner. Their schedules and webhooks pass turned off, and their webhooks get a new secret. Read each schedule, then turn it back on. Give each webhook's sender the new secret, then turn the webhook on.
 
 Their secret values, MCP sign-ins and own Claude and Codex sign-ins are deleted at once. This does not revoke a key, an OAuth grant or a sign-in at its provider: revoke it there.
 
@@ -128,6 +128,6 @@ The same socket answers three more commands, for an operator with root on the bo
 
 - `POST /admin/sign-in-link {"name":"<name>"}`: a one-time sign-in link for any member or owner. An owner's link is valid for 15 minutes, a member's for 3 days. It replaces that person's earlier unused link.
 - `POST /admin/message {"agent":"<agent id or name>","text":"<text>"}`: sends a message to an agent as from its manager. It never answers a question that waits for the manager.
-- `POST /admin/revoke {"name":"<name>"}`: signs that person out on every device and removes their unused sign-in links. Their API tokens keep working: the answer counts them, and the person or an owner revokes them in Settings.
+- `POST /admin/revoke {"name":"<name>"}`: signs that person out on every device and removes their unused sign-in links, paired browsers and computers, and pending pairing codes. Their agents and API tokens keep working: the answer counts the tokens, and the person or an owner revokes them in Settings. An owner's session can sign in as any other owner: when one is stolen, revoke every owner.
 
 How access works inside the server (cookies, state files, origin checks) is in the [security audit](security-audit.md#appendix-access-internals).

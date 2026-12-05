@@ -13,13 +13,27 @@ import { startTestServer, type TestServer } from "./harness.ts";
 import { FakeBackend } from "./fake-backend.ts";
 import {
   acceptInvite,
+  buildPublicOrigin,
   INVITE_TTL_MS,
   listInvites,
+  listInvitesForUser,
   mintInvite,
   peekInvite,
+  removeOwnerUnlessStranding,
+  sessionCookieName,
   validateSession,
 } from "../auth.ts";
 import { STATE_ROOT } from "../config.ts";
+import { handleRevoke } from "../admin-socket.ts";
+import { extensionService } from "../office-managers.ts";
+import { extensionSocket } from "./browser-extension-route-fixture.ts";
+import {
+  connect,
+  parsePairingKey,
+  socketUrl,
+  type OfficeAuth,
+  type OfficeConnection,
+} from "../../companion/office.ts";
 import { createMember, getUserByName, updateUserById } from "../users.ts";
 import { isRepliesOnlyDevice } from "../../shared/identity.ts";
 import type { MemberPack } from "../../shared/pack-fit.ts";
@@ -224,6 +238,7 @@ describe("POST /admin/sign-in-link", () => {
       createdBy: "Morgan",
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!earlier.ok) throw new Error("mint failed");
     const ws = await o.srv.connectWs(owner.rawSessionId);
@@ -462,6 +477,7 @@ describe("POST /admin/revoke", () => {
       createdBy: "(admin-cli)",
       kind: "owner",
       ttlMs: OWNER_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!second.ok) throw new Error("mint failed");
     const laptop = await acceptInvite(second.rawToken, { userAgent: "test" });
@@ -471,6 +487,7 @@ describe("POST /admin/revoke", () => {
       createdBy: "(admin-cli)",
       kind: "owner",
       ttlMs: OWNER_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!pending.ok) throw new Error("mint failed");
     const ws = await o.srv.connectWs(owner.rawSessionId);
@@ -519,6 +536,7 @@ describe("POST /admin/revoke", () => {
       createdBy: "Morgan",
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     expect(link.ok).toBe(true);
     const ws = await o.srv.connectWs(owner.rawSessionId);
@@ -561,6 +579,7 @@ describe("POST /admin/revoke", () => {
       createdBy: "Morgan",
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!link.ok) throw new Error("mint failed");
     const ws = await o.srv.connectWs(casey.rawSessionId);
@@ -597,6 +616,7 @@ describe("POST /admin/revoke", () => {
       createdBy: "Morgan",
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!link.ok) throw new Error("mint failed");
     const blocker = join(STATE_ROOT, "invites.json.tmp");
@@ -613,6 +633,344 @@ describe("POST /admin/revoke", () => {
     expect(res.body.ok).toBe(false);
     expect(validateSession(casey.rawSessionId)).toBeNull();
     expect("error" in peekInvite(link.rawToken)).toBe(false);
+  });
+});
+
+// Task 7dfadcb8: admin revoke and member delete end every way in, as one
+// step: sessions, sign-in links, paired browsers and computers, and pending
+// pairing codes. Agents stay.
+describe("admin revoke and member delete end every way in", () => {
+  const json = { "Content-Type": "application/json" };
+  const post = (o: Office, who: { rawSessionId: string }, path: string) =>
+    o.srv.http(path, {
+      method: "POST",
+      headers: json,
+      body: "{}",
+      rawSessionId: who.rawSessionId,
+    });
+  const browserCode = async (o: Office, who: { rawSessionId: string }) => {
+    const res = await post(o, who, "/api/me/browser/pair");
+    expect(res.status).toBe(200);
+    return String(((await res.json()) as { code: string }).code);
+  };
+  const computerKey = async (o: Office, who: { rawSessionId: string }) => {
+    const res = await post(o, who, "/api/me/computer/pair");
+    expect(res.status).toBe(200);
+    return parsePairingKey(
+      String(((await res.json()) as { key: string }).key),
+    )!;
+  };
+  const hello = (auth: { code: string } | { credential: unknown }) => ({
+    kind: "hello",
+    version: 4,
+    ...auth,
+  });
+  // A paired browser: its credential and its live socket.
+  async function pairBrowser(o: Office, who: { rawSessionId: string }) {
+    const socket = await extensionSocket(
+      o.srv,
+      hello({ code: await browserCode(o, who) }),
+    );
+    const paired = await socket.wait("paired");
+    await socket.wait("ready");
+    return { credential: String(paired.credential), socket };
+  }
+  // What the office answers a browser hello: "ready" or "refused".
+  async function browserAnswer(
+    o: Office,
+    auth: { code: string } | { credential: string },
+  ): Promise<string> {
+    const socket = await extensionSocket(o.srv, hello(auth));
+    for (let i = 0; i < 400; i++) {
+      const kind = socket.messages
+        .map((m) => String(m.kind))
+        .find((k) => k === "ready" || k === "refused");
+      if (kind) {
+        socket.ws.close();
+        return kind;
+      }
+      if (socket.closed()) return "closed";
+      await Bun.sleep(5);
+    }
+    socket.ws.close();
+    throw new Error("no answer to the browser hello");
+  }
+  const companions: OfficeConnection[] = [];
+  afterEach(() => {
+    for (const c of companions.splice(0)) c.close();
+  });
+  const companionOf = (key: { origin: string }, auth: OfficeAuth) => {
+    const events = { credential: "", refused: false };
+    const c = connect(
+      socketUrl(key.origin)!,
+      auth,
+      () => Promise.resolve({ ok: true, content: [] } as never),
+      { companion: "test", os: "linux", computerName: "Desk" },
+      {
+        paired: (cred) => (events.credential = cred),
+        refused: () => (events.refused = true),
+        reconnectMs: 50,
+      },
+    );
+    companions.push(c);
+    return { c, events };
+  };
+  async function pairComputer(o: Office, who: { rawSessionId: string }) {
+    const key = await computerKey(o, who);
+    const live = companionOf(key, { code: key.code });
+    await waitUntil(() => live.events.credential !== "", "computer paired");
+    return { key, credential: live.events.credential, live };
+  }
+  // What the office answers a companion hello: true when it refuses.
+  async function computerRefused(
+    key: { origin: string },
+    auth: OfficeAuth,
+  ): Promise<boolean> {
+    const probe = companionOf(key, auth);
+    const how = await Promise.race([
+      probe.c.done,
+      Bun.sleep(1_500).then(() => "still connected" as const),
+    ]);
+    probe.c.close();
+    return how === "refused";
+  }
+
+  it("admin revoke removes the member's paired browsers and computers and their pending codes, and nobody else's", async () => {
+    const o = await office();
+    const morgan = await o.srv.seedOwner("Morgan");
+    const casey = await o.srv.seedMember("Casey");
+    const dana = await o.srv.seedMember("Dana");
+    const agent = await ownedAgent(o, "Casey's agent", {
+      name: "Casey",
+      id: idOf("Casey"),
+    });
+    const browser = await pairBrowser(o, casey);
+    const pendingBrowser = await browserCode(o, casey);
+    const computer = await pairComputer(o, casey);
+    const pendingComputer = await computerKey(o, casey);
+    const danaBrowser = await pairBrowser(o, dana);
+    const danaPending = await browserCode(o, dana);
+
+    const res = await admin(o, "/admin/revoke", { name: "Casey" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, sessions: 1, devices: 2 });
+
+    // The live connections end, and neither device can come back.
+    expect(await browser.socket.waitClosed()).toBe(4003);
+    await waitUntil(() => computer.live.events.refused, "computer refused");
+    expect(await browserAnswer(o, { credential: browser.credential })).toBe(
+      "refused",
+    );
+    expect(
+      await computerRefused(computer.key, { credential: computer.credential }),
+    ).toBe(true);
+    // A code minted before the revoke does not pair after it.
+    expect(await browserAnswer(o, { code: pendingBrowser })).toBe("refused");
+    expect(
+      await computerRefused(pendingComputer, { code: pendingComputer.code }),
+    ).toBe(true);
+
+    // Another member keeps their browser and their pending code, and the
+    // member's agent stays (agents are not a sign-in).
+    expect(danaBrowser.socket.closed()).toBe(false);
+    expect(await browserAnswer(o, { code: danaPending })).toBe("ready");
+    expect(validateSession(dana.rawSessionId)).not.toBeNull();
+    expect(validateSession(morgan.rawSessionId)).not.toBeNull();
+    expect(
+      o.srv.agentManager.getAllAgents().some((a) => a.id === agent.id),
+    ).toBe(true);
+    browser.socket.ws.close();
+    danaBrowser.socket.ws.close();
+  });
+
+  it("a link accepted while the revoke runs gives no session that outlives it", async () => {
+    const o = await office();
+    await o.srv.seedOwner("Morgan");
+    const casey = await o.srv.seedMember("Casey");
+    const link = await admin(o, "/admin/sign-in-link", { name: "Casey" });
+    expect(link.status).toBe(200);
+    // Started in this order with no await between: today the accept lands
+    // between the sessions step and the links step.
+    const revoke = handleRevoke({ name: "Casey" }, undefined);
+    const accept = acceptInvite(tokenOf(link.body.url), { userAgent: "test" });
+    const [res, accepted] = await Promise.all([revoke, accept]);
+    expect(res.status).toBe(200);
+    expect(validateSession(casey.rawSessionId)).toBeNull();
+    // Either the link was gone, or its session ended with the others.
+    const live = accepted.ok ? validateSession(accepted.rawSessionId) : null;
+    expect(live).toBeNull();
+    expect("error" in peekInvite(tokenOf(link.body.url))).toBe(true);
+  });
+
+  // A POST as `who` that sends its headers now (the office resolves who is
+  // calling and waits for the body) and its body only on finish().
+  function held(
+    o: Office,
+    who: { rawSessionId: string },
+    path: string,
+    body: string,
+  ) {
+    let finish!: () => void;
+    const ready = new Promise<void>((r) => (finish = r));
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        await ready;
+        if (body) controller.enqueue(new TextEncoder().encode(body));
+        controller.close();
+      },
+    });
+    const res = fetch(`${o.srv.baseUrl}${path}`, {
+      method: "POST",
+      body: stream,
+      headers: {
+        ...json,
+        Origin: buildPublicOrigin().origin,
+        Connection: "close",
+        Cookie: `${sessionCookieName()}=${who.rawSessionId}`,
+      },
+    } as RequestInit);
+    return { res, finish };
+  }
+  // The code of a pair answer, or null when the office refused.
+  const codeOf = async (res: Response, field: "code" | "key") =>
+    res.status === 200
+      ? String(((await res.json()) as Record<string, string>)[field])
+      : null;
+
+  it("a pairing code or browser made while a member delete runs does not work after a restore", async () => {
+    const o = await office();
+    const morgan = await o.srv.seedOwner("Morgan");
+    const casey = await o.srv.seedMember("Casey");
+    const caseyId = idOf("Casey");
+    const store = extensionService!.store;
+    // A computer pair request already in flight when the delete starts (the
+    // computer's own code store, so the browser codes below do not void it).
+    const inFlight = held(o, casey, "/api/me/computer/pair", "{}");
+    await Bun.sleep(100);
+    // Hold the auth mutex from the moment the delete removes the member's
+    // devices: the delete then waits at its next auth step, and Casey's
+    // session acts in that window.
+    let release!: () => void;
+    const holding = new Promise<void>((r) => (release = r));
+    let gateQueued = false;
+    const revokeDevices = store.revoke.bind(store);
+    const revokeSpy = spyOn(store, "revoke").mockImplementation((member) => {
+      const count = revokeDevices(member);
+      if (member === caseyId && !gateQueued) {
+        gateQueued = true;
+        void removeOwnerUnlessStranding("no-such-user", () => holding);
+      }
+      return count;
+    });
+    let deleteDone = false;
+    try {
+      const deleting = o.srv
+        .http("/api/users/Casey", {
+          method: "DELETE",
+          rawSessionId: morgan.rawSessionId,
+        })
+        .then((r) => {
+          deleteDone = true;
+          return r;
+        });
+      await waitUntil(() => gateQueued, "the delete removes the devices");
+      await Bun.sleep(20);
+      // In the window: the in-flight request ends, a new request pairs a
+      // browser, and another mints a code.
+      inFlight.finish();
+      const inFlightRes = await inFlight.res;
+      const inFlightKey = await codeOf(inFlightRes, "key");
+      const first = await post(o, casey, "/api/me/browser/pair");
+      const firstCode = await codeOf(first, "code");
+      let windowCredential: string | null = null;
+      if (firstCode !== null) {
+        const socket = await extensionSocket(o.srv, hello({ code: firstCode }));
+        for (let i = 0; i < 200 && !socket.closed(); i++) {
+          const paired = socket.messages.find((m) => m.kind === "paired");
+          if (paired) {
+            windowCredential = String(paired.credential);
+            break;
+          }
+          if (socket.messages.some((m) => m.kind === "refused")) break;
+          await Bun.sleep(5);
+        }
+        socket.ws.close();
+      }
+      const second = await post(o, casey, "/api/me/browser/pair");
+      const windowCode = await codeOf(second, "code");
+      // The window was open for all three: the delete had not finished.
+      expect(deleteDone).toBe(false);
+      release();
+      expect((await deleting).ok).toBe(true);
+      expect(getUserByName("Casey")).toBeUndefined();
+
+      const restored = await o.srv.http(
+        `/api/removed-members/${caseyId}/restore`,
+        {
+          method: "POST",
+          headers: json,
+          body: "{}",
+          rawSessionId: morgan.rawSessionId,
+        },
+      );
+      expect(restored.status).toBe(200);
+      expect(idOf("Casey")).toBe(caseyId);
+      const works = async (auth: { code: string } | { credential: string }) =>
+        (await browserAnswer(o, auth)) === "ready";
+      expect({
+        statuses: [inFlightRes.status, first.status, second.status],
+        inFlightCodeWorks:
+          inFlightKey !== null &&
+          !(await computerRefused(parsePairingKey(inFlightKey)!, {
+            code: parsePairingKey(inFlightKey)!.code,
+          })),
+        windowBrowserWorks:
+          windowCredential !== null &&
+          (await works({ credential: windowCredential })),
+        windowCodeWorks:
+          windowCode !== null && (await works({ code: windowCode })),
+      }).toEqual({
+        statuses: [401, 401, 401],
+        inFlightCodeWorks: false,
+        windowBrowserWorks: false,
+        windowCodeWorks: false,
+      });
+    } finally {
+      release();
+      revokeSpy.mockRestore();
+    }
+  });
+
+  it("a pairing or link request whose body arrives after the revoke is refused and mints nothing", async () => {
+    const o = await office();
+    await o.srv.seedOwner("Morgan");
+    const casey = await o.srv.seedMember("Casey");
+    const browser = held(o, casey, "/api/me/browser/pair", "{}");
+    const computer = held(o, casey, "/api/me/computer/pair", "{}");
+    const selfLink = held(o, casey, "/api/invites/self", "");
+    // The control: a route that mints nothing does not check again, so its
+    // 2xx shows that the office took these requests as Casey's before the
+    // revoke (a request it read after the revoke would get 401 at the door).
+    const control = held(
+      o,
+      casey,
+      "/api/me/view/inbox-seen",
+      '{"keys":["k1"]}',
+    );
+    await Bun.sleep(100);
+    const res = await admin(o, "/admin/revoke", { name: "Casey" });
+    expect(res.status).toBe(200);
+    expect(validateSession(casey.rawSessionId)).toBeNull();
+    for (const r of [browser, computer, selfLink, control]) r.finish();
+    expect((await control.res).ok).toBe(true);
+    const answers = await Promise.all(
+      [browser, computer, selfLink].map(async (r) => (await r.res).status),
+    );
+    expect(answers).toEqual([401, 401, 401]);
+    // Nothing was minted: Casey has no unused link.
+    expect(
+      listInvitesForUser({ id: idOf("Casey"), name: "Casey" }).length,
+    ).toBe(0);
   });
 });
 

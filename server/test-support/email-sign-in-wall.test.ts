@@ -384,12 +384,14 @@ describe("email sign-in: the link", () => {
       kind: "self",
       createdBy: "Pia",
       ttlMs: SELF_INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     const ownerLink = await mintInvite({
       userId: pia.id,
       kind: "owner",
       createdBy: "Morgan",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!self.ok || !ownerLink.ok) throw new Error("mint");
 
@@ -593,6 +595,7 @@ describe("email sign-in: an expired or spent wall link", () => {
       kind: "owner",
       createdBy: "Morgan",
       ttlMs: -1000,
+      callerSessionIdHash: null,
     });
     if (!ownerLink.ok) throw new Error("mint");
     expect(peekInvite(ownerLink.rawToken)).toEqual({ error: "expired" });

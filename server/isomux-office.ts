@@ -1179,6 +1179,25 @@ function adminSocketDeps(): AdminSocketDeps {
           };
     },
     invitesChanged: () => emitInvitesList(),
+    // Synchronous: it runs inside the revoke's auth mutex section. Each store
+    // drops its pending code first, then its devices; the connections close
+    // after, also when a write failed (those devices reconnect).
+    revokeDevices: (userId) => {
+      let count = 0;
+      let saved = true;
+      for (const store of [extensionService?.store, computerService?.store]) {
+        if (!store) continue;
+        try {
+          count += store.revoke(userId);
+        } catch (err) {
+          saved = false;
+          console.error(`[admin-socket] revoke: a devices write failed:`, err);
+        }
+      }
+      extensionService?.disconnect(userId, true);
+      computerService?.disconnect(userId);
+      return { count, saved };
+    },
   };
 }
 
@@ -2598,6 +2617,7 @@ async function applyAccessSettings(
   publicOrigin: string,
   userId: string | null,
   installKind: InstallKind,
+  callerSessionIdHash: string | null,
 ): Promise<ApplyAccessResult> {
   const rawOrigin = publicOrigin.trim();
   const origin = rawOrigin ? normalizePublicOrigin(rawOrigin) : null;
@@ -2648,6 +2668,7 @@ async function applyAccessSettings(
         kind: "self",
         createdBy: me.name,
         ttlMs: SELF_INVITE_TTL_MS,
+        callerSessionIdHash,
       });
       if (minted.ok) {
         signInUrl = `${origin}/i/${minted.rawToken}`;
@@ -5393,12 +5414,18 @@ function buildExecutorDeps(
   register(
     accessHandlers({
       getAccess: () => computeAccessSettings(installKind),
-      setAccess: async ({ externalAccess, publicOrigin, identity }) => {
+      setAccess: async ({
+        externalAccess,
+        publicOrigin,
+        identity,
+        callerSessionIdHash,
+      }) => {
         const r = await applyAccessSettings(
           externalAccess,
           publicOrigin,
           identity.userId,
           installKind,
+          callerSessionIdHash,
         );
         if (r.ok) stepsChanged();
         return r.ok

@@ -135,6 +135,7 @@ describe("auth/sessions: revoke / logout / evict force-close sockets", () => {
       createdBy: "Alice",
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!m.ok) throw new Error("mint failed");
     const { acceptInvite } = await import("../auth.ts");
@@ -302,6 +303,7 @@ describe("auth/sessions: scoped revoke - lockout check runs AFTER the scope test
       createdBy: "Bob",
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!m.ok) throw new Error("mint failed");
     const bobPrefix = m.invite.tokenPrefix;
@@ -362,6 +364,7 @@ describe("auth/sessions: 8-char prefix collisions refuse rather than guess", () 
       createdBy: "Alice",
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!m.ok) throw new Error("mint failed");
     const invitePrefix = m.invite.tokenPrefix;

@@ -19,10 +19,9 @@ import { ADMIN_SOCKET_PATH } from "./config.ts";
 import {
   ADMIN_CLI_CREATED_BY,
   buildPublicOrigin,
-  evictSessionsForUserId,
   INVITE_TTL_MS,
   mintInvite,
-  revokeInvitesForUser,
+  revokeSignIns,
 } from "./auth.ts";
 import { listApiTokens } from "./api-tokens.ts";
 import { getUserByName, hasOwner } from "./users.ts";
@@ -66,6 +65,11 @@ export interface AdminSocketDeps {
   sendMessage(agent: string, text: string): Promise<AdminMessageResult>;
   // The invites list changed (a sign-in link minted, links revoked).
   invitesChanged(): void;
+  // Remove the member's paired browsers and computers with their pending
+  // pairing codes, and close their connections. Runs inside the revoke's
+  // auth mutex section, so it must stay synchronous. `saved: false`: a
+  // device write failed and those devices still work.
+  revokeDevices(userId: string): { count: number; saved: boolean };
 }
 
 export interface AdminSocketOptions {
@@ -350,6 +354,7 @@ async function handleAdmin(
     kind: "owner",
     createdBy: ADMIN_CLI_CREATED_BY,
     ttlMs: OWNER_LOGIN_TTL_MS,
+    callerSessionIdHash: null,
   });
   if (!minted.ok) {
     return jsonResponse(500, { ok: false, error: minted.error });
@@ -396,6 +401,7 @@ export async function handleSignInLink(
     kind: "owner",
     createdBy: ADMIN_CLI_CREATED_BY,
     ttlMs,
+    callerSessionIdHash: null,
   });
   if (!minted.ok) return jsonResponse(500, { ok: false, error: minted.error });
   deps?.invitesChanged();
@@ -448,9 +454,10 @@ export async function handleAdminMessage(
 }
 
 // POST /admin/revoke {name}: ends every browser session of the user (every
-// device, the last owner's too: root can mint a new link at once), then
-// removes their unused sign-in links. API tokens stay; the answer counts
-// the live ones.
+// device, the last owner's too: root can mint a new link at once), removes
+// their unused sign-in links, paired browsers and computers and pending
+// pairing codes, in one auth mutex section (revokeSignIns). Agents and API
+// tokens stay; the answer counts the live tokens.
 export async function handleRevoke(
   body: unknown,
   deps: AdminSocketDeps | undefined,
@@ -463,31 +470,26 @@ export async function handleRevoke(
   const apiTokens = listApiTokens(user.id).filter(
     (t) => t.expiresAt === null || t.expiresAt > now,
   ).length;
-  // Sessions first, fail closed: they end in memory even when the write
-  // fails, and come back at a restart.
-  const sessions = await evictSessionsForUserId(user.id);
+  // Fail closed: the sessions end in memory even when the write fails, and
+  // come back at a restart. A failed links write does not stop the devices.
+  const { sessions, links, linksSaved, inside } = await revokeSignIns(
+    user,
+    () => deps?.revokeDevices(user.id) ?? { count: 0, saved: true },
+  );
+  const devices = inside.count;
   recordAudit({
     actor: ADMIN_ACTOR,
     operation: "admin.revoke",
     targets: [user.id],
     fields: [],
   });
-  // Then the links, also when the sessions write failed: a live link would
-  // sign the person in again at once.
-  let links = 0;
-  let linksSaved = true;
-  try {
-    links = await revokeInvitesForUser(user);
-  } catch (err) {
-    linksSaved = false;
-    console.error(`[admin-socket] revoke: the invites write failed:`, err);
-  }
   if (links > 0) deps?.invitesChanged();
-  if (!sessions.saved || !linksSaved)
+  if (!sessions.saved || !linksSaved || !inside.saved)
     return jsonResponse(500, {
       ok: false,
       sessions: sessions.count,
       links,
+      devices,
       apiTokens,
       error: [
         sessions.saved
@@ -496,6 +498,9 @@ export async function handleRevoke(
         linksSaved
           ? "The sign-in links are removed."
           : "The invites file could not be written, so the sign-in links still work.",
+        inside.saved
+          ? "The paired devices are removed."
+          : "The paired devices could not be removed, so they still work.",
         "Run the command again.",
       ].join(" "),
     });
@@ -503,6 +508,7 @@ export async function handleRevoke(
     ok: true,
     sessions: sessions.count,
     links,
+    devices,
     apiTokens,
   });
 }

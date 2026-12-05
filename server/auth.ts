@@ -504,6 +504,12 @@ export interface MintOptions {
   // INVITE_TTL_MS for owner-issued links, SELF_INVITE_TTL_MS for self-invites,
   // 15min for the admin-socket owner-login.
   ttlMs: number;
+  // The cookie session of the person who asked, or null when no session
+  // asked (the admin socket, the email sign-in wall). Required, so every
+  // caller states it. A request can finish after an admin revoke or a member
+  // delete ended that session: the mint checks it again inside its mutex
+  // section and refuses (CALLER_SIGNED_OUT).
+  callerSessionIdHash: string | null;
 }
 
 export interface MintResult {
@@ -514,7 +520,7 @@ export interface MintResult {
 export interface MintErr {
   ok: false;
   error: string;
-  code: "USER_NOT_FOUND";
+  code: "USER_NOT_FOUND" | "CALLER_SIGNED_OUT";
 }
 
 // True when an invite row signs in as `user`. Every such row carries a
@@ -544,6 +550,15 @@ export async function mintInvite(
 ): Promise<MintResult | MintErr> {
   return mutate(() => {
     ensureLoaded();
+    if (
+      opts.callerSessionIdHash !== null &&
+      !isSessionHashLive(opts.callerSessionIdHash)
+    )
+      return {
+        ok: false,
+        error: "unauthenticated",
+        code: "CALLER_SIGNED_OUT",
+      };
     const user = getUserById(opts.userId);
     if (!user)
       return { ok: false, error: "User not found.", code: "USER_NOT_FOUND" };
@@ -582,23 +597,69 @@ export async function revokeInvitesForUser(user: {
   id: string;
   name: string;
 }): Promise<number> {
+  return mutate(() => removeInvitesOf(user));
+}
+
+// The body of revokeInvitesForUser. Caller holds the mutex. A persist
+// failure restores the rows and throws.
+function removeInvitesOf(user: { id: string }): number {
+  ensureLoaded();
+  const removed: [string, StoredInvite][] = [];
+  for (const [k, v] of invites!) {
+    if (v.consumed || !inviteBelongsTo(v, user)) continue;
+    removed.push([k, v]);
+  }
+  if (removed.length === 0) return 0;
+  for (const [k] of removed) invites!.delete(k);
+  try {
+    persistInvites();
+  } catch (err) {
+    for (const [k, v] of removed) invites!.set(k, v);
+    throw err;
+  }
+  return removed.length;
+}
+
+export interface RevokeSignInsResult<T> {
+  sessions: { count: number; saved: boolean };
+  links: number;
+  linksSaved: boolean;
+  inside: T;
+}
+
+// Admin revoke: the member's sessions, unused links and, through `alsoInside`
+// (the paired devices and their pending codes), in ONE mutex section, so no
+// accept, mint or pairing lands between the steps. It must stay synchronous:
+// the pairing stores are not under this mutex, and an await here would let a
+// pair request in between. A failed links write still runs `alsoInside`.
+export async function revokeSignIns<T>(
+  user: { id: string; name: string },
+  alsoInside: () => T,
+): Promise<RevokeSignInsResult<T>> {
   return mutate(() => {
-    ensureLoaded();
-    const removed: [string, StoredInvite][] = [];
-    for (const [k, v] of invites!) {
-      if (v.consumed || !inviteBelongsTo(v, user)) continue;
-      removed.push([k, v]);
-    }
-    if (removed.length === 0) return 0;
-    for (const [k] of removed) invites!.delete(k);
+    const sessions = evictSessionsOf(user.id);
+    let links = 0;
+    let linksSaved = true;
     try {
-      persistInvites();
+      links = removeInvitesOf(user);
     } catch (err) {
-      for (const [k, v] of removed) invites!.set(k, v);
-      throw err;
+      linksSaved = false;
+      console.error(`[auth] revokeSignIns: the invites write failed:`, err);
     }
-    return removed.length;
+    return { sessions, links, linksSaved, inside: alsoInside() };
   });
+}
+
+// Whether the caller of a request is still signed in when the request acts:
+// the member's record exists and, for a cookie caller, its session is live.
+// A request can finish after an admin revoke or a member delete that started
+// once its identity was resolved (the body arrives later).
+export function callerLive(
+  userId: string | null,
+  callerSessionIdHash: string | null | undefined,
+): boolean {
+  if (!userId || !getUserById(userId)) return false;
+  return !callerSessionIdHash || isSessionHashLive(callerSessionIdHash);
 }
 
 // Look up an invite without consuming it. Used by GET /i/<token> so link
@@ -1586,32 +1647,35 @@ export async function logoutBySessionHash(
 export async function evictSessionsForUserId(
   userId: string,
 ): Promise<{ count: number; saved: boolean }> {
-  return mutate(() => {
-    ensureLoaded();
-    const hashes: string[] = [];
-    for (const [hash, s] of sessions!) {
-      if (s.userId === userId) hashes.push(hash);
-    }
-    if (hashes.length === 0) return { count: 0, saved: true };
-    for (const hash of hashes) sessions!.delete(hash);
-    // Fail closed: memory and sockets end the sessions now even when the
-    // write fails; `saved: false` tells the caller they come back at a restart.
-    let saved = true;
-    try {
-      persistSessions();
-    } catch (err) {
-      saved = false;
-      console.error(
-        `[auth] evictSessionsForUserId persist failed (userId=${userId}, count=${hashes.length}):`,
-        err,
-      );
-    }
-    for (const hash of hashes) forceExpireSocketsForSession(hash);
-    // Fire once per batch - the broadcast replaces the whole list, so
-    // per-hash firing would just be redundant fanout.
-    fireSessionsChangedHook();
-    return { count: hashes.length, saved };
-  });
+  return mutate(() => evictSessionsOf(userId));
+}
+
+// The body of evictSessionsForUserId. Caller holds the mutex.
+function evictSessionsOf(userId: string): { count: number; saved: boolean } {
+  ensureLoaded();
+  const hashes: string[] = [];
+  for (const [hash, s] of sessions!) {
+    if (s.userId === userId) hashes.push(hash);
+  }
+  if (hashes.length === 0) return { count: 0, saved: true };
+  for (const hash of hashes) sessions!.delete(hash);
+  // Fail closed: memory and sockets end the sessions now even when the
+  // write fails; `saved: false` tells the caller they come back at a restart.
+  let saved = true;
+  try {
+    persistSessions();
+  } catch (err) {
+    saved = false;
+    console.error(
+      `[auth] evictSessionsForUserId persist failed (userId=${userId}, count=${hashes.length}):`,
+      err,
+    );
+  }
+  for (const hash of hashes) forceExpireSocketsForSession(hash);
+  // Fire once per batch - the broadcast replaces the whole list, so
+  // per-hash firing would just be redundant fanout.
+  fireSessionsChangedHook();
+  return { count: hashes.length, saved };
 }
 
 // Validation (per-request hot path: must be O(1), no IO).

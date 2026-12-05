@@ -512,6 +512,7 @@ describe("routes/sessions REST: an agent's read of a member's sessions (task 43b
       createdBy: null,
       kind: "owner",
       ttlMs: INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!mint.ok) throw new Error(`mint failed: ${mint.error}`);
     const acc = await acceptInvite(mint.rawToken, { userAgent });

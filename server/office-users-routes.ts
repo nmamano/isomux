@@ -1014,22 +1014,31 @@ export function createUsersRoutes(
           personalProviderHome(target.id, "claude"),
         );
         await revokeApiTokensOfUser(target.id);
-        // A paired browser would connect again after a restore.
-        extensionService?.store.revoke(target.id);
-        computerService?.store.revoke(target.id);
-        computerService?.disconnect(target.id);
       }
       // The lockout checks again, in one auth mutex link with the removal.
       // A refusal here leaves the member with the steps above done, like
       // a failed delete: their follow-ups still run, the removal's do not.
       // The member is live, so they leave Removed members at once.
+      // The paired browsers and computers and their pending codes go in the
+      // same synchronous block as the record: a pair request cannot land
+      // between them, and after it the pair handlers find no record. A
+      // device kept would connect again after a restore. A failed devices
+      // write throws here and leaves the member, like a failed delete.
       let refusal: typeof lastOwnerRecord | null = null;
       if (target) {
         const removed = await removeOwnerUnlessStranding(target.id, () => {
           if (wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord;
+          extensionService?.store.revoke(target.id);
+          computerService?.store.revoke(target.id);
           deleteUserById(target.id);
           return null;
         });
+        if (removed === null) {
+          // The extension also drops a gone member's sockets on its own
+          // (revalidate); close them now, as the computers'.
+          extensionService?.disconnect(target.id, true);
+          computerService?.disconnect(target.id);
+        }
         refusal =
           removed === "would_strand_office" ? lastOwnerSession : removed;
         if (refusal) dropRemovedMember(target.id);

@@ -51,10 +51,24 @@ export interface SessionsRoutesDeps {
 }
 
 // Map an auth MintErr code → the REST status for the invite mint routes.
-function mintErrStatus(code: MintErr["code"]): HandlerErrorStatus {
-  switch (code) {
+function mintErr(r: MintErr): {
+  ok: false;
+  status: HandlerErrorStatus;
+  error: string;
+  code?: string;
+} {
+  switch (r.code) {
     case "USER_NOT_FOUND":
-      return 404;
+      return { ok: false, status: 404, error: r.error };
+    // The caller's session ended while the request ran (an admin revoke, a
+    // member delete): the same answer as a request with no session.
+    case "CALLER_SIGNED_OUT":
+      return {
+        ok: false,
+        status: 401,
+        code: "unauthenticated",
+        error: "unauthenticated",
+      };
   }
 }
 
@@ -113,16 +127,17 @@ export function createInvitesRoutes(
     // alias invites.mintRecovery). userId resolves against the live record.
     // Policy: one outstanding owner link per member (the mint replaces the prior
     // one) and the standard 3-day owner send-and-wait delivery window.
-    mint: async (userId, identity) => {
+    mint: async (userId, identity, callerSessionIdHash) => {
       const { createdBy } = attributionFor(identity);
       const r = await mintInvite({
         userId,
         kind: "owner",
         createdBy,
         ttlMs: INVITE_TTL_MS,
+        callerSessionIdHash,
       });
       if (!r.ok) {
-        return { ok: false, status: mintErrStatus(r.code), error: r.error };
+        return mintErr(r);
       }
       emitInvitesList();
       return {
@@ -131,7 +146,7 @@ export function createInvitesRoutes(
         invite: toInviteWire(r.invite),
       };
     },
-    mintSelf: async (identity) => {
+    mintSelf: async (identity, callerSessionIdHash) => {
       const me = identity.userId ? getUserById(identity.userId) : undefined;
       if (!me) {
         return {
@@ -145,9 +160,10 @@ export function createInvitesRoutes(
         kind: "self",
         createdBy: me.name,
         ttlMs: SELF_INVITE_TTL_MS,
+        callerSessionIdHash,
       });
       if (!r.ok) {
-        return { ok: false, status: mintErrStatus(r.code), error: r.error };
+        return mintErr(r);
       }
       emitInvitesList();
       return {

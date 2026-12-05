@@ -83,6 +83,7 @@ async function mintOk(
     createdBy: "Morgan",
     kind: "owner",
     ttlMs,
+    callerSessionIdHash: null,
   });
   if (!m.ok) throw new Error(`mint failed: ${m.code} ${m.error}`);
   return {
@@ -591,6 +592,7 @@ describe("auth/invites: extending a link (task 1492af52)", () => {
         userId,
         createdBy: "Morgan",
         ttlMs: INVITE_TTL_MS,
+        callerSessionIdHash: null,
       }),
     );
     if (!short.ok) throw new Error("mint failed");
@@ -605,6 +607,7 @@ describe("auth/invites: extending a link (task 1492af52)", () => {
       createdBy: "Morgan",
       kind: "owner",
       ttlMs: 2 * INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!long.ok) throw new Error("mint failed");
     const r2 = await extendInvite(long.invite.tokenPrefix);
@@ -639,6 +642,7 @@ describe("auth/invites: extending a link (task 1492af52)", () => {
       createdBy: "Ben",
       kind: "self",
       ttlMs: SELF_INVITE_TTL_MS,
+      callerSessionIdHash: null,
     });
     if (!selfLive.ok) throw new Error("mint failed");
     await check("self live", selfLive.rawToken, selfLive.invite.tokenPrefix);

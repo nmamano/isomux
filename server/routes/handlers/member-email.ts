@@ -109,6 +109,14 @@ export function memberEmailHandlers(
       : null;
   }
 
+  // The caller's cookie session, for a mint that checks it is still live.
+  const callerSession = (ctx: Ctx): string | null =>
+    ctx.callerSessionIdHash ?? null;
+  // A mint refused because the caller's session ended while the request ran
+  // (an admin revoke, a member delete): the answer of a request with no
+  // session.
+  const signedOut = () => fail(401, "unauthenticated", "unauthenticated");
+
   // A confirm link to the member's current address, mailed. The mint
   // replaces the member's earlier confirm link. Nothing is minted or mailed
   // (mailed: false) when `email` is no longer the member's address: a later
@@ -118,7 +126,11 @@ export function memberEmailHandlers(
     member: UserRecord,
     email: string,
     createdBy: string | null,
-  ): Promise<{ ok: true; mailed: boolean } | { ok: false; error: string }> {
+    callerSessionIdHash: string | null,
+  ): Promise<
+    | { ok: true; mailed: boolean }
+    | { ok: false; error: string; signedOut?: true }
+  > {
     if (getMemberEmail(member.id)?.email !== email)
       return { ok: true, mailed: false };
     const minted = await mintInvite({
@@ -127,8 +139,12 @@ export function memberEmailHandlers(
       createdBy,
       ttlMs: INVITE_TTL_MS,
       addressHash: addressHash(email),
+      callerSessionIdHash,
     });
-    if (!minted.ok) return { ok: false, error: minted.error };
+    if (!minted.ok)
+      return minted.code === "CALLER_SIGNED_OUT"
+        ? { ok: false, error: minted.error, signedOut: true }
+        : { ok: false, error: minted.error };
     deps.invitesChanged();
     const sent = await sendMail("confirm", email, {
       memberName: member.name,
@@ -208,8 +224,16 @@ export function memberEmailHandlers(
           ...emailRes(saved.current),
           mailed: "none",
         } satisfies MemberEmailSetRes);
-      const sent = await mailConfirm(member, email, callerName(ctx));
-      if (!sent.ok) return fail(502, "mail_failed", sent.error);
+      const sent = await mailConfirm(
+        member,
+        email,
+        callerName(ctx),
+        callerSession(ctx),
+      );
+      if (!sent.ok)
+        return sent.signedOut
+          ? signedOut()
+          : fail(502, "mail_failed", sent.error);
       // A later save moved the address: answer with what is saved now.
       if (!sent.mailed)
         return ok({
@@ -247,8 +271,12 @@ export function memberEmailHandlers(
         createdBy: callerName(ctx),
         ttlMs: INVITE_TTL_MS,
         addressHash: addressHash(mine.email),
+        callerSessionIdHash: callerSession(ctx),
       });
-      if (!minted.ok) return fail(409, minted.error);
+      if (!minted.ok)
+        return minted.code === "CALLER_SIGNED_OUT"
+          ? signedOut()
+          : fail(409, minted.error);
       deps.invitesChanged();
       const sent = await sendMail("invite", mine.email, {
         memberName: member.name,
@@ -349,8 +377,16 @@ export function memberEmailHandlers(
       if (mine.confirmedAt === null) {
         const refusal = confirmRefusal();
         if (refusal) return refusal;
-        const sent = await mailConfirm(me, mine.email, me.name);
-        if (!sent.ok) return fail(502, "mail_failed", sent.error);
+        const sent = await mailConfirm(
+          me,
+          mine.email,
+          me.name,
+          callerSession(ctx),
+        );
+        if (!sent.ok)
+          return sent.signedOut
+            ? signedOut()
+            : fail(502, "mail_failed", sent.error);
         if (!sent.mailed)
           return fail(409, "email_changed", "Your email changed. Try again.");
         return ok({ sentTo: mine.email, confirm: true } satisfies MailTestRes);

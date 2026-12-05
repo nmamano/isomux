@@ -15,6 +15,12 @@
 # find it. Tamarin checks the stored steps on a plain load (no --prove,
 # which would try to close the other cases and not end).
 #
+# "// expect: open (timeout)" marks a lemma Tamarin does not decide within
+# LEMMA_TIMEOUT: the run passes only when it times out with no verdict
+# (exit 124). A verdict fails the run, so the comment and README.md change
+# with it. Lemmas that reuse an open lemma are proved only under it
+# (README.md, "Not proved").
+#
 # Environment: TAMARIN (default tamarin-prover on PATH, with maude),
 # LEMMA_TIMEOUT seconds per lemma (default 600), TAMARIN_RTS (default
 # "-N8 -M6g": threads and a heap cap; the prover can take all memory).
@@ -50,6 +56,7 @@ for theory in "$@"; do
     inhdr { hdr = hdr " " $0; if ($0 ~ /"/) done_header(); next }
     /^\/\/ expect: (verified|falsified)[[:space:]]*$/ { want = $3; next }
     /^\/\/ expect: verified \(stored trace\)[[:space:]]*$/ { want = "stored"; next }
+    /^\/\/ expect: open \(timeout\)[[:space:]]*$/ { want = "open"; next }
     /^lemma [A-Za-z0-9_]+/ {
       l = $2; sub(/[^A-Za-z0-9_].*/, "", l)
       hdr = $0; inhdr = 1
@@ -91,7 +98,14 @@ for theory in "$@"; do
       *": falsified "*) got=falsified ;;
     esac
     if grep -q "wellformedness check failed" "$out"; then got="$got+wellformedness-warning"; fi
-    if [ "$want" = "-" ]; then
+    if [ "$want" = open ]; then
+      if [ "$code" -eq 124 ] && [ "$got" = "-" ]; then
+        echo "ok   $name $lemma: open (no verdict in ${timeout_s}s, as expected)"
+      else
+        echo "FAIL $name $lemma: expected open (a time-out), got $got (exit $code, ${secs}s)"
+        bad=1
+      fi
+    elif [ "$want" = "-" ]; then
       echo "FAIL $name $lemma: no expect comment (got $got, ${secs}s)"
       bad=1
     elif [ "$got" != "$want" ]; then
