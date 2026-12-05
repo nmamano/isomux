@@ -454,12 +454,16 @@ when {
     context.agentRoomAccess))
 };
 
+// A stop is not a message: an agent stops only agents in its manager's
+// rooms (task 9d6ea9e9), though it messages any agent.
 @id("guard:agentAbort")
 permit (principal, action == Action::"route.guard", resource)
 when {
   resource.guard == "agentAbort" &&
   ((["user", "api"].contains(principal.scope) && context.agentRoomAccess) ||
-   (principal.scope == "agent" && principal.agentId != ""))
+   (principal.scope == "agent" &&
+    principal.agentId != "" &&
+    context.agentRoomAccess))
 };
 
 @id("guard:scheduledMessagesOwner")

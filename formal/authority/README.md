@@ -47,17 +47,17 @@ Every model also has spawn, set access, message, asks and the writes of shared t
 
 Each property is checked at every step. The bounds are in the next section.
 
-| Property                  | Claim                                                                                                                                     |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `IdentityWithinRoot`      | Each step of an identity is a step its root member's own session may take. Its one exclusion is the known finding `agentMessagesAnyRoom`. |
-| `DriverWithinCaps`        | Each step driven by a member's text is a step that member may take.                                                                       |
-| `NoTaintedPrivilege`      | Text from an untrusted origin drives only text writes and asks, unless the chain went through a prompt injection (`via`).                 |
-| `PackHolds`               | Text of a member with a pack never reaches a shell or an app, unless through a prompt injection.                                          |
-| `PackCeilingHolds`        | Text of a member with a pack drives no agent above the pack's highest agent level.                                                        |
-| `BelowStandardHolds`      | An agent below Standard takes no shell-like step, spawns nothing, sets no manager, and makes no schedule or webhook.                      |
-| `MakerBound`              | A run of a schedule that an agent made takes no step while that agent is below Standard (`cron-agent-limits.ts`).                         |
-| `OnlyMembersSetAccess`    | Only a member's browser session changes an agent's access.                                                                                |
-| `OwnerMadeByOwnerSession` | Only an owner's browser session makes an owner.                                                                                           |
+| Property                  | Claim                                                                                                                               |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `IdentityWithinRoot`      | Each step of an identity is a step its root member's own session may take. Its one exclusion is a message outside the root's rooms. |
+| `DriverWithinCaps`        | Each step driven by a member's text is a step that member may take.                                                                 |
+| `NoTaintedPrivilege`      | Text from an untrusted origin drives only text writes and asks, unless the chain went through a prompt injection (`via`).           |
+| `PackHolds`               | Text of a member with a pack never reaches a shell or an app, unless through a prompt injection.                                    |
+| `PackCeilingHolds`        | Text of a member with a pack drives no agent above the pack's highest agent level.                                                  |
+| `BelowStandardHolds`      | An agent below Standard takes no shell-like step, spawns nothing, sets no manager, and makes no schedule or webhook.                |
+| `MakerBound`              | A run of a schedule that an agent made takes no step while that agent is below Standard (`cron-agent-limits.ts`).                   |
+| `OnlyMembersSetAccess`    | Only a member's browser session changes an agent's access.                                                                          |
+| `OwnerMadeByOwnerSession` | Only an owner's browser session makes an owner.                                                                                     |
 
 The properties skip these steps, each on the doc line named, and no others:
 
@@ -68,7 +68,7 @@ The properties skip these steps, each on the doc line named, and no others:
 - **A member who had a shell (`hadShell`, the pack properties).** What an agent at Standard left on the server stays, so a pack is a boundary only for a member who never had one (security audit, section 7).
 - **Text written before the pack (`packed`, the pack properties).** A pack does not reach what the member wrote before it (`docs/access-and-invites.md`, "Limit a member").
 - **A prompt injection (`via`).** The server marks text from strangers as data. Only the system prompt keeps an agent from following it (security audit, section 5.1).
-- **A message outside the manager's rooms (`agentMessagesAnyRoom`, `IdentityWithinRoot` and `DriverWithinCaps`).** The known finding below, task 9d6ea9e9.
+- **A message outside the manager's rooms (`MessageOutsideRooms`, `IdentityWithinRoot` and `DriverWithinCaps`).** An agent messages any agent, and an app with its owner agent's reach any agent, also one in a room its manager does not reach. The server delivers it with a notice that the sender's manager cannot see the receiver's room (`docs/isolation-model.md`, "Messages across rooms"; task 9d6ea9e9). A stop, and a steer that cuts a turn, stay in the manager's rooms: the model has neither step.
 
 A shell ends a chain in the model: a step records that a chain reached a shell, and the properties check who may reach one. What a shell can do after that is section 3.2 of the security audit: it acts as anything of its OS user.
 
@@ -89,7 +89,7 @@ A property that holds because a step is unreachable proves nothing. Each witness
 | `W_LaunderedTaint`                                     | Under `injectable`, untrusted text comes back as shared text with no mark, and keeps its untrusted origin.                                                                 |
 | `W_InstructionsOutliveRaise`, `W_MessageOutlivesRaise` | The accepted behaviour below is still reachable, through instructions and through a message.                                                                               |
 | `W_RelayAfterRaise`                                    | An agent the accepted behaviour raised passes the text to another agent of its manager, above the pack's level, in a message or in the instructions of an agent it spawns. |
-| `W_AgentMessagesAnyRoom`                               | An agent or an app messages an agent in a room its manager does not reach.                                                                                                 |
+| `W_MessageOutsideRooms`                                | An agent or an app messages an agent in a room its manager does not reach.                                                                                                 |
 
 ## Bounds
 
@@ -118,13 +118,13 @@ No config exercises these, so the model makes no claim for them:
 
 TLC found these, and the code confirms each. `KnownFindings` in the configs lets the run go past them and past the accepted behaviour below; take one out to see its trace.
 
-- `agentMessagesAnyRoom` (task 9d6ea9e9): an agent messages any agent, and an app with its owner agent's reach any agent, also one in a room its manager does not reach, which the manager's own session may not message. The receiver sees the agent's or the app's mark, not the member's. The trace check found it: the model had copied a room check that the server does not make.
-
 Fixed: `repliesTokenWritesShared` (a replies-only API token with memory write wrote memory, tasks and room chat with no data mark). Such a token holds its full-access areas and agent management at read at most (`RepliesLimits`), so it counts for the pack rule and takes only text steps, and its tasks and room chat posts are marked limited. The `repliesAll` preset keeps checking it: a replies-only token with write in every area.
 
 ## Accepted behaviour
 
 The pack rule on a member's text holds only while the agent fits the pack (task 4fe1dd4b, closed as intended).
+
+A message outside the manager's rooms (task 9d6ea9e9): the trace check found it as the finding `agentMessagesAnyRoom`, and Nil made it intended, with a notice to the receiver. It is the exclusion `MessageOutsideRooms` above, not a known finding.
 
 `packedTextOutlivesRaise`: a member with a pack writes the instructions of an agent that fits the pack, sends it a message, or spawns it. None of these carries a mark while the agent fits the pack. The text stays when the agent's manager later moves it above the pack's highest level, or when an owner gives the agent another manager (the hand-off brief carries it). So it drives an agent at Standard. The exclusion covers the text the agent got from the member directly while it fit the pack (`fit` on the text), and the chain that follows the step where a raised agent acts for it (`kf` on the text). A relay through an agent that was not raised is still checked.
 

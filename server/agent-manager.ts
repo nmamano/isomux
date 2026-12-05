@@ -490,6 +490,8 @@ export interface ManagerDeps {
   // them no user reaches any room.
   canAccess?: (user: UserRecord, roomId: string) => boolean;
   isLobbyRoom?: (roomId: string) => boolean;
+  // The owner of the registered app `name` (server/app-registry.ts), or null.
+  appOwnerUserId?: (name: string) => string | null;
   claudeAuthCheckTimeoutMs?: number;
   // Wait before an MCP status read that saw "pending" reads again.
   connectorRereadMs?: number;
@@ -898,6 +900,17 @@ export function createAgentManager(deps: ManagerDeps) {
     for (const managed of agents.values()) managed.heardFrom?.delete(agentId);
   }
 
+  // An app sender's owner at delivery. A damaged registry answers no owner:
+  // the receiver then gets the notice that the sender's manager cannot see
+  // its room, the safe side.
+  function appOwnerUserId(name: string): string | null {
+    try {
+      return deps.appOwnerUserId?.(name) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   // The message queue (server/message-queue.ts). Built right after `agents`,
   // before the factories below that take its functions.
   const {
@@ -942,6 +955,15 @@ export function createAgentManager(deps: ManagerDeps) {
     memberPackOf: (userId) => memberPackOf(userId, getUserById),
     managerRoomsOf: (userId) =>
       managerRoomsOf(userId ? getUserById(userId) : null),
+    senderMemberReachesRoom: (sender, roomId) => {
+      const userId =
+        sender.kind === "agent"
+          ? (agents.get(sender.agentId)?.info.userId ??
+            killedAgentManagerUserId(sender.agentId))
+          : appOwnerUserId(sender.appName);
+      const user = userId ? getUserById(userId) : undefined;
+      return !!user && (deps.canAccess?.(user, roomId) ?? false);
+    },
     settleClock: () => deathClock,
   });
   // The office MCP servers of each agent and the chat affordances
@@ -11431,6 +11453,7 @@ export function createProductionAgentManager(overrides?: {
   onAccessChanged?: ManagerDeps["onAccessChanged"];
   canAccess?: ManagerDeps["canAccess"];
   isLobbyRoom?: ManagerDeps["isLobbyRoom"];
+  appOwnerUserId?: ManagerDeps["appOwnerUserId"];
 }): AgentManager {
   const initialOfficeConfig = loadOfficeConfig();
   const initialLoadedAgents = loadAgents();
@@ -11466,6 +11489,7 @@ export function createProductionAgentManager(overrides?: {
     onAccessChanged: overrides?.onAccessChanged,
     canAccess: overrides?.canAccess,
     isLobbyRoom: overrides?.isLobbyRoom,
+    appOwnerUserId: overrides?.appOwnerUserId,
     providerSkillSourceRoots: {
       // A getter, so an office env edit reaches discovery, linking and new
       // skills without a restart.

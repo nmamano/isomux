@@ -144,11 +144,15 @@ function expectFallbackMatchesChoices(
   }
 }
 
+// `manager`: the member who manages the agent. A sender whose manager cannot
+// reach the receiver's room (none at all, too) gets the outside-rooms notice
+// and no steer that cuts a turn (task 9d6ea9e9).
 async function spawnAgent(
   srv: TestServer,
   name: string,
   roomId: string,
   agentType: AgentInfo["agentType"] = "claude",
+  manager?: string,
 ): Promise<AgentInfo> {
   // Positional spawn(name, cwd, permissionMode, desk, customInstructions,
   // roomId, outfit, modelFamily, effort, username, agentType, ...).
@@ -162,7 +166,7 @@ async function spawnAgent(
     undefined,
     undefined,
     undefined,
-    undefined,
+    manager,
     agentType,
   );
   if (!info) throw new Error(`spawn ${name} returned null`);
@@ -862,7 +866,13 @@ describe("queue: coalescing (Phase 1.4a)", () => {
     const owner = await server.seedOwner("Morgan");
     const room = server.agentManager.getRooms()[0];
     const recv = await spawnAgent(server, "Receiver", room.id);
-    const sender = await spawnAgent(server, "Sender", room.id);
+    const sender = await spawnAgent(
+      server,
+      "Sender",
+      room.id,
+      "claude",
+      "Morgan",
+    );
     const sock = await server.connectWs(owner.rawSessionId);
     await sock.waitFor("full_state");
 
@@ -952,9 +962,16 @@ describe("queue: coalescing (Phase 1.4a)", () => {
 
   it("uses the singular busy note for a single queued message", async () => {
     server = await startTestServer({ fakeBackend: parkingBackend() });
+    await server.seedOwner("Morgan");
     const room = server.agentManager.getRooms()[0];
     const recv = await spawnAgent(server, "Receiver", room.id);
-    const sender = await spawnAgent(server, "Sender", room.id);
+    const sender = await spawnAgent(
+      server,
+      "Sender",
+      room.id,
+      "claude",
+      "Morgan",
+    );
 
     await postAgentMessage(server, recv.id, sender.id, "kickoff");
     await waitUntil(
@@ -1819,7 +1836,13 @@ describe("queue: steer flag on agent send (task 80b2bb08)", () => {
     // slow-path abort reinstalls a session, and Codex fresh-starts instead of
     // tripping Claude's resume preflight on the fake session id.
     const recv = await spawnAgent(server, "Receiver", room.id, "codex");
-    const sender = await spawnAgent(server, "Sender", room.id);
+    const sender = await spawnAgent(
+      server,
+      "Sender",
+      room.id,
+      "claude",
+      "Morgan",
+    );
     const sock = await server.connectWs(owner.rawSessionId);
     await sock.waitFor("full_state");
 
@@ -1954,9 +1977,16 @@ describe("queue: steer flag on agent send (task 80b2bb08)", () => {
   // background, and the jump happens between awaits.
   it("rate limit: the fourth steer inside the window queues instead, and the budget refills once the window passes", async () => {
     server = await startTestServer({ fakeBackend: parkingBackend() });
+    await server.seedOwner("Morgan");
     const room = server.agentManager.getRooms()[0];
     const recv = await spawnAgent(server, "Receiver", room.id, "codex");
-    const sender = await spawnAgent(server, "Sender", room.id);
+    const sender = await spawnAgent(
+      server,
+      "Sender",
+      room.id,
+      "claude",
+      "Morgan",
+    );
 
     await postAgentMessage(server, recv.id, sender.id, "kickoff");
     // Each steer hits a DISTINCT turn: the previous steer's message has
@@ -2019,9 +2049,16 @@ describe("queue: steer flag on agent send (task 80b2bb08)", () => {
         },
       }),
     });
+    await server.seedOwner("Morgan");
     const room = server.agentManager.getRooms()[0];
     const recv = await spawnAgent(server, "Receiver", room.id, "codex");
-    const sender = await spawnAgent(server, "Sender", room.id);
+    const sender = await spawnAgent(
+      server,
+      "Sender",
+      room.id,
+      "claude",
+      "Morgan",
+    );
     server.agentManager._testSetConsumerDrainTimeout(300);
 
     await postAgentMessage(server, recv.id, sender.id, "kickoff");
@@ -2104,7 +2141,13 @@ describe("queue: steer flag on agent send (task 80b2bb08)", () => {
     const owner = await server.seedOwner("Morgan");
     const room = server.agentManager.getRooms()[0];
     const recv = await spawnAgent(server, "Receiver", room.id, "codex");
-    const sender = await spawnAgent(server, "Sender", room.id);
+    const sender = await spawnAgent(
+      server,
+      "Sender",
+      room.id,
+      "claude",
+      "Morgan",
+    );
     const sock = await server.connectWs(owner.rawSessionId);
     await sock.waitFor("full_state");
 

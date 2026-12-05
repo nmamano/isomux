@@ -829,8 +829,8 @@ export type AbortResult =
   | { ok: true }
   | { ok: false; status: 404 | 409 | 429 | 500; code: string; message: string };
 
-// Why a requested steer did not interrupt the receiver. Both
-// reasons degrade to a plain queue rather than failing the send: the message is
+// Why a requested steer did not interrupt the receiver. Every
+// reason degrades to a plain queue rather than failing the send: the message is
 // always accepted, only the interruption is refused.
 //   multi_step_flow - the receiver is part-way through a permission / resume /
 //     model / effort pick, where the next message is read as the pick. Aborting
@@ -842,8 +842,14 @@ export type AbortResult =
 //     (auto-handoff-design.md section 8), is under way; the message waits
 //     for the fresh session.
 //   handoff - a member's /handoff is under way; the same.
+//   outside_rooms - the sender is an agent whose manager cannot reach the
+//     receiver's room: it may message that agent but not cut its turn.
 export type SteerDeclineReason =
-  "multi_step_flow" | "rate_limited" | "auto_handoff" | "handoff";
+  | "multi_step_flow"
+  | "rate_limited"
+  | "auto_handoff"
+  | "handoff"
+  | "outside_rooms";
 
 // Result of enqueueMessage. `status` is the HTTP status the WS/HTTP layer
 // should forward for the failure case. `steered` / `steerDeclined` are present

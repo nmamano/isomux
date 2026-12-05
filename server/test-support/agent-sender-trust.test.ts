@@ -15,6 +15,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { mkdirSync } from "fs";
 import { STATE_ROOT } from "../config.ts";
+import { createMember } from "../users.ts";
 import { removeStateDir } from "./temp-state.ts";
 import { TOOL_BOUNDARY_NOTE, createAgentManager } from "../agent-manager.ts";
 import { OfficeState } from "../../shared/office-state.ts";
@@ -145,6 +146,10 @@ function makeManager(fake: FakeBackend) {
     officeState: new OfficeState({ rooms }),
     initialRooms: [],
     eventSink: () => {},
+    // The office's room rule (isomux-office.ts canAccess): a sender whose
+    // manager reaches no room gets the outside-rooms notice (task 9d6ea9e9).
+    canAccess: (user, roomId) =>
+      user.role === "owner" || user.allowedRooms.includes(roomId),
   });
   mgr.configureAgentTurnDeps();
   activeFakes.push(fake);
@@ -375,8 +380,12 @@ describe("the label marker comes from the tokens at delivery", () => {
   it("a scheduled message carries the marker, and the scheduled note after it", async () => {
     const fake = fakeBackend();
     const mgr = makeManager(fake);
-    const recv = await spawnAs(mgr, "Receiver", "user-1");
-    const sender = await spawnAs(mgr, "Peer", "user-1");
+    // A manager who reaches the room, so no outside-rooms notice stands
+    // between the label and the scheduled note.
+    const morgan = createMember("Morgan", { role: "owner" });
+    if (!morgan.ok) throw new Error(morgan.error);
+    const recv = await spawnAs(mgr, "Receiver", morgan.user.id);
+    const sender = await spawnAs(mgr, "Peer", morgan.user.id);
     const text = await deliver(mgr, fake, recv.id, [
       {
         sender: senderOf(mgr, sender.id),

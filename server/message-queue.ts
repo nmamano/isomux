@@ -64,6 +64,11 @@ import type { MemberPack } from "../shared/pack-fit.ts";
 export const TOOL_BOUNDARY_NOTE =
   "[Isomux: delivered during your turn; nothing was interrupted.]";
 
+// After the sender label of an agent's or an app's message when the sender's
+// member cannot reach the receiver's room (task 9d6ea9e9).
+export const OUTSIDE_ROOMS_NOTICE =
+  "[Isomux: this sender's manager cannot see your room. Share with this sender only what you would share with its manager.]";
+
 export interface MessageQueueDeps {
   agents: Map<string, ManagedAgent>;
   getBackend: ManagerDeps["resolveBackend"];
@@ -111,6 +116,13 @@ export interface MessageQueueDeps {
   // An agent's message reached another agent: the receiver may reply to it
   // under the pack rule.
   recordHeardFrom: (receiverId: string, writerId: string) => void;
+  // Whether the member behind an agent or app sender (the agent's manager,
+  // also of a killed agent; the app's owner) reaches room `roomId` now.
+  // False when there is no such member.
+  senderMemberReachesRoom: (
+    sender: Extract<QueuedMessage["sender"], { kind: "agent" | "app" }>,
+    roomId: string,
+  ) => boolean;
   // The clock that bounds the engine's answer in reconcileUnsavedDelivery
   // (the restart-wake clock; tests inject it).
   settleClock: () => {
@@ -137,6 +149,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     recordHeardFrom,
     memberPackOf,
     managerRoomsOf,
+    senderMemberReachesRoom,
     settleClock,
   } = deps;
 
@@ -243,7 +256,34 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     ).allow;
   }
 
+  // An agent's or an app's message reaches an agent in any room. When the
+  // sender's member cannot reach the receiver's room, the receiver is told,
+  // read at delivery (and at enqueue for a steer). Not for an agent's message
+  // to itself. Room-mates are not exempt: after a move or a manager change a
+  // room-mate's member may not reach the room.
+  function outsideSenderRooms(
+    sender: QueuedMessage["sender"],
+    receiverAgentId: string,
+  ): boolean {
+    if (sender.kind !== "agent" && sender.kind !== "app") return false;
+    if (sender.kind === "agent" && sender.agentId === receiverAgentId)
+      return false;
+    const roomId = agents.get(receiverAgentId)?.info.roomId;
+    if (!roomId) return false;
+    return !senderMemberReachesRoom(sender, roomId);
+  }
+
   function senderPrefixText(
+    sender: QueuedMessage["sender"],
+    receiverAgentId: string,
+  ): string {
+    const label = senderLabelText(sender, receiverAgentId);
+    return outsideSenderRooms(sender, receiverAgentId)
+      ? `${label}${OUTSIDE_ROOMS_NOTICE} `
+      : label;
+  }
+
+  function senderLabelText(
     sender: QueuedMessage["sender"],
     receiverAgentId: string,
   ): string {
@@ -1336,6 +1376,18 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       if (boundarySteer) {
         pushBoundarySteer(agentId);
         return { ok: true, queued: false, messageId: id, steered: true };
+      }
+      // A stop stays in the sender's manager's rooms (agents.abort): from
+      // outside them, the steer waits for the turn end, before the notice
+      // could reach the receiver.
+      if (outsideSenderRooms(msg.sender, agentId)) {
+        return {
+          ok: true,
+          queued: true,
+          messageId: id,
+          steered: false,
+          steerDeclined: "outside_rooms",
+        };
       }
       if (steerRateLimited(managed)) {
         return {

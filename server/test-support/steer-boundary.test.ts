@@ -18,6 +18,7 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
+import { createMember } from "../users.ts";
 import { removeStateDir } from "./temp-state.ts";
 import {
   loadLog,
@@ -132,6 +133,10 @@ function makeManager(fake: FakeBackend) {
     officeState: new OfficeState({ rooms }),
     initialRooms: [],
     eventSink: sink,
+    // The office's room rule (isomux-office.ts canAccess): a steer from a
+    // sender whose manager reaches no room never cuts a turn (task 9d6ea9e9).
+    canAccess: (user, roomId) =>
+      user.role === "owner" || user.allowedRooms.includes(roomId),
   });
   mgr.configureAgentTurnDeps();
   activeFakes.push(fake);
@@ -829,8 +834,31 @@ describe("paths that still abort name the cause", () => {
     const fake = fakeBackend();
     const { mgr } = makeManager(fake);
     const info = await spawn(mgr, "codex");
+    // A live sender whose manager reaches the room: a steer from outside the
+    // manager's rooms never aborts (task 9d6ea9e9).
+    const morgan = createMember("Morgan", { role: "owner" });
+    if (!morgan.ok) throw new Error(morgan.error);
+    const peer = await mgr.spawn(
+      "Sender",
+      STATE_ROOT,
+      "default",
+      undefined,
+      undefined,
+      "room-a",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "claude",
+      undefined,
+      morgan.user.id,
+    );
+    if (!peer) throw new Error("spawn returned null");
+    const sender: QueuedMessage["sender"] = { ...SENDER, agentId: peer.id };
     const first = await startTurn(mgr, fake, info.id);
-    expect(steer(mgr, info.id, "urgent")).toMatchObject({ steered: true });
+    expect(steer(mgr, info.id, "urgent", { sender })).toMatchObject({
+      steered: true,
+    });
     await waitUntil(
       () => allSent(fake, info.id).some((t) => t.includes("urgent")),
       3000,

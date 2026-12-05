@@ -107,11 +107,15 @@ function deliveryCount(srv: TestServer, id: string, needle: string): number {
   );
 }
 
+// `manager`: the member who manages the agent. A sender whose manager cannot
+// reach the receiver's room (none at all, too) gets the outside-rooms notice
+// (task 9d6ea9e9).
 async function spawnAgent(
   srv: TestServer,
   name: string,
   roomId: string,
   agentType: AgentInfo["agentType"] = "claude",
+  manager?: string,
 ): Promise<AgentInfo> {
   const info = await srv.agentManager.spawn(
     name,
@@ -123,7 +127,7 @@ async function spawnAgent(
     undefined,
     agentType === "opencode" ? "gate/gate-model" : undefined,
     undefined,
-    undefined,
+    manager,
     agentType,
   );
   if (!info) throw new Error(`spawn ${name} returned null`);
@@ -1094,7 +1098,13 @@ describe("queue reliability: durable queues (9870b472)", () => {
     // Codex: the boot-replay wake starts a fresh session (no Claude resume
     // preflight against the fake session id).
     const recv = await spawnAgent(server, "Receiver", room.id, "codex");
-    const sender = await spawnAgent(server, "Sender", room.id);
+    const sender = await spawnAgent(
+      server,
+      "Sender",
+      room.id,
+      "claude",
+      "Morgan",
+    );
 
     // Busy via the HUMAN path (no queue-store involvement), then two queued
     // agent messages that would have been dropped by a restart pre-fix.

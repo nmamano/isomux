@@ -810,18 +810,18 @@ PackedTextOutlivesRaise(r) ==
 \* An agent messages any agent (messageSend), and an app with its owner
 \* agent's reach any agent (apps.sendMessage), also one in a room its
 \* manager does not reach, which the manager's own session may not message.
-\* Found by the trace check (Trace.tla), task 9d6ea9e9. The message carries
-\* the agent's or the app's mark, not the member's.
-AgentMessagesAnyRoom(r) ==
-    "agentMessagesAnyRoom" \in KnownFindings /\ r.op = "message" /\ r.detail = "outsideRooms"
+\* Intended (Nil, 2026-12-05, task 9d6ea9e9): the server delivers it with a
+\* notice that the sender's manager cannot see the receiver's room, after
+\* the agent's or the app's mark (message-queue.ts). A stop, and a steer
+\* that cuts a turn, stay in the manager's rooms; the model has neither.
+MessageOutsideRooms(r) == r.op = "message" /\ r.detail = "outsideRooms"
 
 \* r.kf: the chain went through a step of that finding before.
 Known(r) == PackedTextOutlivesRaise(r) \/ r.kf
 
 \* P1a: every step is within what its root member's own session may do,
-\* except the known finding agentMessagesAnyRoom (the one property besides
-\* DriverWithinCaps that skips it).
-IdentityWithinRoot(r) == r.okRoot \/ AgentMessagesAnyRoom(r)
+\* except a message outside the root's rooms, delivered with the notice.
+IdentityWithinRoot(r) == r.okRoot \/ MessageOutsideRooms(r)
 
 \* P1b: every step driven by a member's text is within what that member may do.
 DriverWithinCaps(r) ==
@@ -833,7 +833,7 @@ DriverWithinCaps(r) ==
     \/ r.driverSharedShell
     \/ r.via
     \/ Known(r)
-    \/ AgentMessagesAnyRoom(r)
+    \/ MessageOutsideRooms(r)
 
 \* P2: untrusted text never drives more than writing text, unless the chain
 \* went through a prompt injection.
@@ -894,7 +894,7 @@ Holds(n, r) ==
       [] n = "W_PackedTextDrivesShell" -> ~(r.driverPacked /\ r.via /\ r.op = "shell")
       [] n = "W_InstructionsOutliveRaise" -> ~(RaisePattern(r) /\ r.src = "sys")
       [] n = "W_MessageOutlivesRaise" -> ~(RaisePattern(r) /\ r.mark = "member")
-      [] n = "W_AgentMessagesAnyRoom" -> ~(r.op = "message" /\ r.detail = "outsideRooms")
+      [] n = "W_MessageOutsideRooms" -> ~(r.op = "message" /\ r.detail = "outsideRooms")
       [] n = "W_RelayAfterRaise"      -> ~((r.mark = "sameMgr" \/ (r.mark = "sys" /\ r.src # "sys")) /\ r.driverPacked
                                            /\ r.actorStop # None /\ ~StopIncludes(r.driverCeiling, r.actorStop))
 

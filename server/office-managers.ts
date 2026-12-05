@@ -514,6 +514,7 @@ export function createManagers(
     resolveBackend: startOpts.resolveBackend,
     canAccess,
     isLobbyRoom,
+    appOwnerUserId: (name) => appRegistry.get(name)?.userId ?? null,
     storageRoots: () => storageRoots(),
     listProviderAccounts: async (userId, options) => {
       const accounts = await providerAccountManager.list(

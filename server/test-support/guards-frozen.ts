@@ -984,8 +984,12 @@ export const agentAbort: Guard = (ctx) => {
     case "user":
     case "api":
       return messageSendUserGuard(ctx);
+    // Task 9d6ea9e9: an agent stops only agents in its manager's rooms.
     case "agent":
-      return agentTokenSender(ctx);
+      return and(
+        agentTokenSender,
+        requiresRoomAccess({ kind: "paramAgentId", name: "id" }),
+      )(ctx);
     case "cron-run":
     case "app":
       return FORBIDDEN;

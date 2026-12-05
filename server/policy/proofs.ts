@@ -144,6 +144,7 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
         "guard-agent-self.cedar",
         "an ordinary agent resets only itself and kills only what it spawned",
       ],
+      ["guard-agent-abort.cedar", "an agent stops an agent only with the room"],
       [
         "guard-run.cedar",
         "a cron run reaches no agent's controls and messages only for its job's creator",

@@ -211,15 +211,16 @@ describe("privileged agent: INTENDED room-scoped operator routes are reachable",
       }
     }
   });
-  // Task f4452169: abort left the operator set. Every agent, privileged or
-  // not, stops any agent it may message - message reach is not room-scoped.
-  it("lets every agent abort any agent, in a reachable room or not", () => {
+  // Task f4452169: abort left the operator set. Task 9d6ea9e9: every agent,
+  // privileged or not, stops an agent only in its manager's rooms, though
+  // it messages any agent.
+  it("lets every agent abort an agent in a reachable room only", () => {
     const noAccess = deps({ hasRoomAccess: () => false });
     for (const agent of [privilegedAgent, normalAgent]) {
       expect(can("agents.abort", agent, { id: "a-other" })).toBe(true);
       expect(
         can("agents.abort", agent, { id: "a-other" }, undefined, noAccess),
-      ).toBe(true);
+      ).toBe(false);
     }
     // A member keeps the operator reach: room access to the target.
     expect(can("agents.abort", member, AGENT_PARAMS)).toBe(true);

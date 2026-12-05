@@ -615,8 +615,8 @@ export const API_ROUTES: readonly RouteDef[] = [
     audit: { owner: "executor", targets: resourceTargets },
     method: "POST",
     path: "/api/agents/:id/abort",
-    // An operator stops any agent it can reach; every agent stops any agent it
-    // may message (see agentAbort).
+    // An operator stops any agent it can reach; an agent stops only agents in
+    // its manager's rooms, though it messages any agent (see agentAbort).
     auth: cap(["agent:manage", "agent:send-as-self"], "agentAbort"),
     tokenArea: { area: "agents", level: "write", reply: true },
     emits: [],

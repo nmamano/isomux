@@ -1,8 +1,12 @@
-// agents.abort from an agent token (task f4452169). Every agent may stop any
-// agent it may message; such a stop shares the steer window (3 per minute per
-// receiver) and leaves the receiver a one-time note on its next turn, so the
-// backend's "interrupted by user" text is not read as a member decision.
-// Members keep the operator path: no limit, no note.
+// agents.abort from an agent token (task f4452169). Every agent may stop an
+// agent in its manager's rooms (task 9d6ea9e9; the refusal outside them is
+// message-outside-rooms.test.ts); such a stop shares the steer window (3 per
+// minute per receiver) and leaves the receiver a one-time note on its next
+// turn, so the backend's "interrupted by user" text is not read as a member
+// decision. Members keep the operator path: no limit, no note.
+//
+// Morgan, an office owner, manages every agent here, so each agent reaches
+// every room.
 //
 // Zero LLM: parkingBackend parks each turn in "thinking" until it is stopped.
 
@@ -15,10 +19,17 @@ import type { AgentInfo } from "../../shared/types.ts";
 
 let server: TestServer | null = null;
 
+let ownerSeed: { rawSessionId: string } | null = null;
 afterEach(async () => {
   await server?.stop();
   server = null;
+  ownerSeed = null;
 });
+
+async function ensureOwner(srv: TestServer): Promise<{ rawSessionId: string }> {
+  ownerSeed ??= await srv.seedOwner("Morgan");
+  return ownerSeed;
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -58,6 +69,7 @@ async function spawnAgent(
   name: string,
   roomId: string,
 ): Promise<AgentInfo> {
+  await ensureOwner(srv);
   const info = await srv.agentManager.spawn(
     name,
     srv.workDir,
@@ -65,6 +77,10 @@ async function spawnAgent(
     undefined,
     undefined,
     roomId,
+    undefined,
+    undefined,
+    undefined,
+    "Morgan",
   );
   if (!info) throw new Error(`spawn ${name} returned null`);
   return info;
@@ -134,7 +150,7 @@ async function startTurn(
 }
 
 describe("agents.abort from an ordinary agent", () => {
-  it("stops a busy agent in another room", async () => {
+  it("from an owner's agent, stops a busy agent in another room", async () => {
     server = await startTestServer({ fakeBackend: parkingBackend() });
     const [r1] = server.agentManager.getRooms();
     const r2 = server.agentManager.createRoom("Elsewhere");
@@ -149,15 +165,6 @@ describe("agents.abort from an ordinary agent", () => {
       3000,
       "target stopped",
     );
-  });
-
-  it("gets 404 for an agent that does not exist, as a message send does", async () => {
-    server = await startTestServer({ fakeBackend: parkingBackend() });
-    const [r1] = server.agentManager.getRooms();
-    const stopper = await spawnAgent(server, "Stopper", r1.id);
-    const r = await abortAs(server, "no-such-agent", stopper.id);
-    expect(r.status).toBe(404);
-    expect(r.code).toBe("agent_not_found");
   });
 
   it("denies a permission prompt the target is parked on, as an operator's stop does", async () => {
@@ -272,7 +279,7 @@ describe("agents.abort rate limit for agent callers", () => {
 
   it("does not limit a member", async () => {
     server = await startTestServer({ fakeBackend: parkingBackend() });
-    const owner = await server.seedOwner("Morgan");
+    const owner = await ensureOwner(server);
     const [r1] = server.agentManager.getRooms();
     const target = await spawnAgent(server, "Target", r1.id);
     const sender = await spawnAgent(server, "Sender", r1.id);
@@ -305,7 +312,7 @@ describe("the stop notice", () => {
     expect((await abortAs(server, target.id, stopper.id)).status).toBe(204);
     // A member's stop arms nothing, so the third turn carries no notice even
     // though its predecessor was stopped.
-    const owner = await server.seedOwner("Morgan");
+    const owner = await ensureOwner(server);
     await waitUntil(
       () => agentOf(server!, target.id).state === "waiting_for_response",
     );
