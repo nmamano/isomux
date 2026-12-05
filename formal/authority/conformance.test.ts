@@ -10,6 +10,7 @@ import { AGENT_ACCESS_STOPS, grantAt } from "../../shared/agent-access.ts";
 import {
   API_TOKEN_AREAS,
   FULL_ACCESS_WRITE_AREAS,
+  REPLIES_ONLY_READ_AREAS,
 } from "../../shared/api-token-limits.ts";
 import {
   MEMBER_CEILING_STOPS,
@@ -62,6 +63,7 @@ const CHECKED = [
   "MEMBER_CEILING_STOPS",
   "API_TOKEN_AREAS",
   "FULL_ACCESS_WRITE_AREAS",
+  "REPLIES_ONLY_READ_AREAS",
   "OFFICE_GRANT_AREAS",
   "PACK_READ_ONLY_AREAS",
   "PACK_READ_ONLY_CEILING",
@@ -83,7 +85,7 @@ describe("Authority.tla conformance block", () => {
     expect(def("AGENT_ACCESS_STOPS").kind).toBe("seq");
   });
 
-  it("has the member ceilings, token areas and full-access write areas", () => {
+  it("has the member ceilings, token areas, full-access write areas and replies-only read areas", () => {
     expect(
       stringSet(def("MEMBER_CEILING_STOPS"), "MEMBER_CEILING_STOPS"),
     ).toEqual(sorted(MEMBER_CEILING_STOPS));
@@ -93,6 +95,9 @@ describe("Authority.tla conformance block", () => {
     expect(
       stringSet(def("FULL_ACCESS_WRITE_AREAS"), "FULL_ACCESS_WRITE_AREAS"),
     ).toEqual(sorted(FULL_ACCESS_WRITE_AREAS));
+    expect(
+      stringSet(def("REPLIES_ONLY_READ_AREAS"), "REPLIES_ONLY_READ_AREAS"),
+    ).toEqual(sorted(REPLIES_ONLY_READ_AREAS));
   });
 
   it("has the one fixed office grant of every stop that has a grant", () => {

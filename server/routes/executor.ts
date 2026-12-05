@@ -46,6 +46,7 @@ import {
 } from "../identity/guards.ts";
 import type { IdempotencyCache } from "../transport/idempotency.ts";
 import { readPlainTextForm } from "../../shared/plain-text-form.ts";
+import { REPLIES_ONLY_READ_AREAS } from "../../shared/api-token-limits.ts";
 
 // A typed union so resource handlers do not construct a Response; the executor
 // renders it (status, envelope, idempotency storage). `file` is for byte/stream
@@ -287,7 +288,8 @@ export function authorizeRoute(
   // what to grant; the route-to-area map is public. A replies-only token writes
   // to an agent only as a reply (a send, an abort or a queue cancel) and only
   // once that agent wrote to it: every other agent write is an order. It
-  // writes no memory either (server/policy/rules/route.cedar).
+  // writes in no full-access area and manages no agent either
+  // (server/policy/rules/route.cedar).
   const limits = decide(
     routeRequest(
       "route.call",
@@ -311,12 +313,21 @@ export function authorizeRoute(
       "This API token may only reply to an agent that wrote to it.",
       { area: "agents", level: "write", repliesOnly: true },
     );
-  if (!limits.allow && limits.rule === POLICY_IDS.repliesOnlyMemory)
+  // A replies-only token writes in no full-access area and manages no agent:
+  // its identity holds those areas at read at most (repliesOnlyLimits), and
+  // route.cedar forbids it too. The detail says why, not what to grant.
+  if (
+    !limits.allow &&
+    identity.apiTokenLimits?.repliesOnly === true &&
+    typeof route.tokenArea === "object" &&
+    route.tokenArea.level === "write" &&
+    REPLIES_ONLY_READ_AREAS.has(route.tokenArea.area)
+  )
     return fail(
       403,
       "forbidden",
-      "This API token may only reply, so it cannot write memory.",
-      { area: "memory", level: "write", repliesOnly: true },
+      "This API token may only reply, so it cannot write in this area.",
+      { area: route.tokenArea.area, level: "write", repliesOnly: true },
     );
   if (!limits.allow)
     return fail(

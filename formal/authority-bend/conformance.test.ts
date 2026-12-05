@@ -80,18 +80,16 @@ import {
   type TokenLimitsSpec,
 } from "../guard-calls.ts";
 
-// The token-area rule (server/policy/rules/route.cedar) for one route.
-// Core.area is the area rule alone: a guard that a replies-only token may
-// not pass (memory) adds its own conjunct, so the switch is left out here.
+// The token-area rule (server/policy/rules/route.cedar) for one route. A
+// replies-only identity holds its full-access areas at read at most
+// (repliesOnlyLimits), so route.cedar's replies-only-trusted-write never adds
+// a refusal here.
 function areaAllowed(
   limits: ApiTokenLimits | undefined,
   area: ApiTokenArea,
   needed: ApiTokenAccess,
 ): boolean {
-  const areasOnly = limits?.repliesOnly
-    ? { ...limits, repliesOnly: undefined }
-    : limits;
-  return decide(routeRequest("route.area", areasOnly, { area, level: needed }))
+  return decide(routeRequest("route.area", limits, { area, level: needed }))
     .allow;
 }
 

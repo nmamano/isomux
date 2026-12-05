@@ -32,6 +32,7 @@ import type { PlainMessageKey } from "../../shared/i18n/translate.ts";
 import {
   API_TOKEN_AREAS,
   API_TOKEN_PRESETS,
+  repliesOnlyLimits,
   type ApiTokenAccess,
   type ApiTokenArea,
   type ApiTokenAreaLevels,
@@ -76,8 +77,10 @@ function sameAreas(a: Areas, b: Areas): boolean {
 }
 
 // The choice a token's limits match: no limits is full access, a preset by its
-// name, anything else custom.
-function accessOf(limits: ApiTokenLimits | undefined): AccessChoice {
+// name, anything else custom. A replies-only token by the limits it can use
+// (repliesOnlyLimits): a stored write it cannot use is read.
+function accessOf(stored: ApiTokenLimits | undefined): AccessChoice {
+  const limits = stored && repliesOnlyLimits(stored);
   if (!limits?.areas) return limits?.repliesOnly ? "custom" : "full";
   const talk = sameAreas(limits.areas, API_TOKEN_PRESETS.talkToAgents.areas);
   if (limits.repliesOnly) return talk ? "repliesOnly" : "custom";
@@ -194,9 +197,15 @@ export function ApiTokensPane() {
     });
   }
 
+  // On lowers each write a replies-only token cannot use to read
+  // (repliesOnlyLimits). Off keeps the lowered levels.
   function toggleRepliesOnly(on: boolean) {
+    const next = on
+      ? repliesOnlyLimits({ areas, repliesOnly: true }).areas!
+      : areas;
     setRepliesOnly(on);
-    setAccess(accessOf({ areas, ...(on ? { repliesOnly: true } : {}) }));
+    setAreas(next);
+    setAccess(accessOf({ areas: next, ...(on ? { repliesOnly: true } : {}) }));
   }
 
   function revoke(id: string) {
@@ -337,7 +346,12 @@ curl -X POST ${window.location.origin}/api/agents/<id>/messages \\
           </select>
         </label>
         {access !== "full" && (
-          <AreaLevelsGrid areas={areas} onArea={setArea} disabled={frozen} />
+          <AreaLevelsGrid
+            areas={areas}
+            onArea={setArea}
+            disabled={frozen}
+            repliesOnly={repliesOnly}
+          />
         )}
         {access !== "full" && areas.agents === "write" && (
           <label
@@ -505,14 +519,15 @@ export function roomsSummary(
 }
 
 // What a token card says about its access: the preset name, or for custom
-// each area with its level.
+// each area with the level the token can use.
 export function accessSummary(
   t: ReturnType<typeof useI18n>["t"],
   language: string,
-  limits: ApiTokenLimits | undefined,
+  stored: ApiTokenLimits | undefined,
 ): string {
-  const choice = accessOf(limits);
-  if (choice !== "custom" || !limits) return t(ACCESS_LABEL[choice]);
+  const choice = accessOf(stored);
+  if (choice !== "custom" || !stored) return t(ACCESS_LABEL[choice]);
+  const limits = repliesOnlyLimits(stored);
   const areas = limits.areas;
   const granted = areas
     ? API_TOKEN_AREAS.filter((area) => areas[area]).map((area) =>

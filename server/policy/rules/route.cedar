@@ -60,15 +60,27 @@ when {
   !(resource.reply && context.heardFrom)
 };
 
-// A replies-only token writes no memory: agents read memory as their own
-// trusted notes, with no data mark. Also on route.area: no reply passes it.
-// Only once its areas let the call through, as above.
-@id("replies-only-memory")
+// A replies-only token writes in no area of REPLIES_ONLY_READ_AREAS
+// (shared/api-token-limits.ts): the full-access areas and agent management.
+// Agents read what it would write there (instructions, memory, skills, notes,
+// schedules, a spawn's brief) as trusted, or take it as an order. The server
+// already lowers those writes to read (repliesOnlyLimits), so this holds for
+// facts that skip it. Also on route.area: no reply passes it. Only once its
+// areas let the call through, as above.
+@id("replies-only-trusted-write")
 forbid (principal is Caller, action in [Action::"route.call", Action::"route.area"], resource is Route)
 when {
-  principal.repliesOnly &&
-  resource.area == "memory" && resource.level == 2 &&
-  (!principal.hasAreas || principal.lv.memory == 2)
+  principal.repliesOnly && resource.level == 2 &&
+  ((resource.area == "office" && (!principal.hasAreas || principal.lv.office == 2))
+    || (resource.area == "rooms" && (!principal.hasAreas || principal.lv.rooms == 2))
+    || (resource.area == "agentManagement" && (!principal.hasAreas || principal.lv.agentManagement == 2))
+    || (resource.area == "files" && (!principal.hasAreas || principal.lv.files == 2))
+    || (resource.area == "memory" && (!principal.hasAreas || principal.lv.memory == 2))
+    || (resource.area == "skills" && (!principal.hasAreas || principal.lv.skills == 2))
+    || (resource.area == "schedules" && (!principal.hasAreas || principal.lv.schedules == 2))
+    || (resource.area == "apps" && (!principal.hasAreas || principal.lv.apps == 2))
+    || (resource.area == "webhooks" && (!principal.hasAreas || principal.lv.webhooks == 2))
+    || (resource.area == "environment" && (!principal.hasAreas || principal.lv.environment == 2)))
 };
 
 // Facts no office holds: a bug in the loader, never a refusal.

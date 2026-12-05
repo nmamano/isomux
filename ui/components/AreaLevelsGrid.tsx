@@ -4,6 +4,7 @@
 
 import {
   API_TOKEN_AREAS,
+  REPLIES_ONLY_READ_AREAS,
   writesEqualFullAccess,
   type ApiTokenAccess,
   type ApiTokenArea,
@@ -45,12 +46,16 @@ export function AreaLevelsGrid({
   onArea,
   quiet = false,
   disabled = false,
+  repliesOnly = false,
 }: {
   areas: ApiTokenAreaLevels;
   onArea: (area: ApiTokenArea, level: ApiTokenAccess | "none") => void;
   // Muted names, for values a preset fills in; the selects stay controls.
   quiet?: boolean;
   disabled?: boolean;
+  // A replies-only token: no read and write option in the areas it holds at
+  // read at most (REPLIES_ONLY_READ_AREAS).
+  repliesOnly?: boolean;
 }) {
   return (
     <div
@@ -72,6 +77,7 @@ export function AreaLevelsGrid({
           onChange={(level) => onArea(area, level)}
           disabled={disabled}
           warn={!quiet}
+          noWrite={repliesOnly && REPLIES_ONLY_READ_AREAS.has(area)}
         />
       ))}
     </div>
@@ -86,6 +92,7 @@ function AreaRow({
   onChange,
   disabled,
   warn,
+  noWrite,
 }: {
   area: ApiTokenArea;
   level: ApiTokenAccess | "none";
@@ -93,6 +100,7 @@ function AreaRow({
   disabled: boolean;
   // The equals-full-access mark; a preset's own values carry none.
   warn: boolean;
+  noWrite: boolean;
 }) {
   const { t } = useI18n();
   const fullAccess = warn && level === "write" && writesEqualFullAccess(area);
@@ -121,7 +129,10 @@ function AreaRow({
           disabled ? { ...dialogInput, ...disabledFieldLook } : dialogInput
         }
       >
-        {(["none", "read", "write"] as const).map((option) => (
+        {(noWrite
+          ? (["none", "read"] as const)
+          : (["none", "read", "write"] as const)
+        ).map((option) => (
           <option key={option} value={option}>
             {t(LEVEL_LABEL[option])}
           </option>

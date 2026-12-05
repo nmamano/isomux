@@ -19,14 +19,6 @@ def P.target(+mgr: C.Member) -> C.Target:
 def P.target_room8(+mgr: C.Member) -> C.Target:
   C.Target{9n, C.SChat{}, 8n, mgr, None{}}
 
-# A replies-only token's limits that count for the messaging rule, with
-# agent management write and the office grant.
-def P.replies_spawner() -> C.Limits:
-  C.Limits{C.Areas{C.LNone{}, C.LNone{}, C.LWrite{}, C.LWrite{}, C.LNone{},
-    C.LNone{}, C.LWrite{}, C.LWrite{}, C.LWrite{}, C.LNone{}, C.LNone{},
-    C.LNone{}, C.LNone{}, C.LNone{}, C.LNone{}, C.LNone{}, C.LNone{},
-    C.LNone{}}, C.AnyRoom{}, True{}}
-
 def Laws.witness_token():
   (C.Token{Laws.Laws.packed_member(), C.Limits.full()},
    (C.Spawn{7n, C.SOffice{}}, {==}))
@@ -65,14 +57,3 @@ def Laws.needs_app_shell():
 def Laws.limited_text_marked_data():
   (C.Agent{P.plain(), 5n, C.SOffice{}, 7n}, (C.Task{C.SRoom{7n}}, {==}))
 
-def Laws.limited_text_marked_below():
-  (C.Token{P.plain(), P.replies_spawner()}, (C.Spawn{7n, C.SOffice{}}, {==}))
-
-def Laws.limited_text_acted_on():
-  (C.Token{P.plain(), P.replies_spawner()},
-   (C.Spawn{7n, C.SOffice{}},
-    (C.User{P.plain()}, (11n, (C.Task{C.SAll{}}, (False{}, {==}))))))
-
-def Laws.replies_token_text_finding():
-  (C.Token{P.plain(), C.Limits{C.Areas.all(C.LWrite{}), C.AnyRoom{}, True{}}},
-   (C.Agent{P.plain(), 1n, C.SStandard{}, 7n}, {==}))

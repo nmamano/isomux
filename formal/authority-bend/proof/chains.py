@@ -78,8 +78,7 @@ CHAINS = {
   "memory": (["sc"], lambda I: [
     cap(I, "CMemoryWrite"),
     area(I, "AMemory"),
-    f"C.Core.memory_scope({I}, sc)",
-    f"Bool.not(C.Ident.replies({I}))"]),
+    f"C.Core.memory_scope({I}, sc)"]),
   "task": (["sc"], lambda I: [
     cap(I, "CTaskWrite"),
     area(I, "ATasks"),

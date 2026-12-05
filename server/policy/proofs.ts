@@ -27,9 +27,9 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     expect: "holds",
   },
   {
-    name: "route.call: replies-only writes no memory",
+    name: "route.call: replies-only writes in no full-access area and manages no agent",
     action: "route.call",
-    property: "replies-no-memory-write.cedar",
+    property: "replies-no-trusted-write.cedar",
     expect: "holds",
   },
   // The pack rule's arms, for each action that shares its permits: a write

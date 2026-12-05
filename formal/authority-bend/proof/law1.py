@@ -364,7 +364,7 @@ STEPDEF = {
  "instr_office": lambda ci: [it(ci[0]), area_p("AOffice"), "P.oreach_r(i)"],
  "instr_room": lambda ci: [it(ci[0]), area_p("ARooms"), "P.reach_r(i, room)", rf(ci[3])],
  "notes": lambda ci: [it(ci[0]), area_p("AEnvironment"), "P.notes_r(i, sc)"],
- "memory": lambda ci: [it(ci[0]), area_p("AMemory"), "P.memscope_r(i, sc)", it(ci[3])],
+ "memory": lambda ci: [it(ci[0]), area_p("AMemory"), "P.memscope_r(i, sc)"],
  "task": lambda ci: [it(ci[0]), area_p("ATasks"), "P.taskscope_r(i, sc)"],
  "chat": lambda ci: [it(ci[0]), area_p("AMembersChat"), "P.reach_r(i, room)", it(ci[3])],
  "schedule": lambda ci: [it(ci[0]), it(ci[1]), area_p("ASchedules"), it(ci[3]), "P.schedtarget_r(i, x)"],

@@ -301,7 +301,7 @@ export const POLICY_IDS = {
   tokenAlways: "token-always",
   tokenArea: "token-area",
   repliesOnly: "replies-only",
-  repliesOnlyMemory: "replies-only-memory",
+  repliesOnlyTrustedWrite: "replies-only-trusted-write",
   routeFactsInvalid: "route-facts-invalid",
   fitSelf: "fit-self",
   fitNoPack: "fit-no-pack",

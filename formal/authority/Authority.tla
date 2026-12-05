@@ -25,6 +25,9 @@ API_TOKEN_AREAS ==
 FULL_ACCESS_WRITE_AREAS ==
     {"office", "rooms", "files", "memory", "skills", "schedules", "apps",
      "webhooks", "environment"}
+REPLIES_ONLY_READ_AREAS ==
+    {"office", "rooms", "agentManagement", "files", "memory", "skills",
+     "schedules", "apps", "webhooks", "environment"}
 OFFICE_GRANT_AREAS ==
     {<<"agents", "write">>, <<"tasks", "write">>, <<"asks", "write">>,
      <<"membersChat", "write">>}
@@ -175,20 +178,29 @@ FullLimits == [full |-> TRUE, areas |-> {}, roomLimit |-> FALSE, rooms |-> {}, r
 AreaLimits(areas) == [FullLimits EXCEPT !.full = FALSE, !.areas = areas]
 
 AllRead == {<<x, "read">> : x \in API_TOKEN_AREAS}
+AllWrite == {<<x, "write">> : x \in API_TOKEN_AREAS}
+
+\* repliesOnlyLimits (server/auth-middleware.ts): a replies-only token's write
+\* in a full-access area or agent management is read; no areas axis is every
+\* area at write.
+RepliesLimits(lim) ==
+    IF ~lim.replies THEN lim
+    ELSE [lim EXCEPT
+            !.full = FALSE,
+            !.areas = {<<p[1], IF p[2] = "write" /\ p[1] \in REPLIES_ONLY_READ_AREAS
+                               THEN "read" ELSE p[2]>> :
+                          p \in IF lim.full THEN AllWrite ELSE lim.areas}]
 \* API_TOKEN_PRESETS: readOnly leaves out the areas whose read shows secrets.
 ReadOnlyAreas == {<<x, "read">> : x \in API_TOKEN_AREAS \ {"logs", "files", "environment"}}
 TalkAreas == {p \in ReadOnlyAreas : p[1] # "agents"} \cup {<<"agents", "write">>}
-\* The token limits a member may mint. "repliesMemory" is a custom token:
-\* replies only, with memory and tasks write.
+\* The token limits a member may mint. "repliesAll" is a token minted through
+\* the API: replies only with no areas axis, so write in every area.
 TokenLimit(n) ==
     CASE n = "full"          -> FullLimits
       [] n = "readOnly"      -> AreaLimits(ReadOnlyAreas)
       [] n = "talk"          -> AreaLimits(TalkAreas)
       [] n = "replies"       -> [AreaLimits(TalkAreas) EXCEPT !.replies = TRUE]
-      [] n = "repliesMemory" ->
-            [AreaLimits({p \in TalkAreas : p[1] \notin {"memory", "tasks"}}
-                         \cup {<<"memory", "write">>, <<"tasks", "write">>})
-             EXCEPT !.replies = TRUE]
+      [] n = "repliesAll"    -> [FullLimits EXCEPT !.replies = TRUE]
       [] n = "repliesAgents" ->
             [AreaLimits({p \in TalkAreas : p[1] \notin {"tasks", "asks"}}
                          \cup {<<"tasks", "write">>, <<"asks", "write">>})
@@ -306,7 +318,7 @@ AgentLimits(a) ==
     ELSE FullLimits
 
 Limits(i) ==
-    CutByPack(CASE i.kind = "token" -> token[i.id].lim
+    CutByPack(CASE i.kind = "token" -> RepliesLimits(token[i.id].lim)
                 [] i.kind = "agent" -> AgentLimits(i.id)
                 [] OTHER -> FullLimits,
               Root(i))
@@ -640,13 +652,11 @@ MayNotes(i, sc) ==
        \/ /\ sc \in {AllScope} \cup {<<"member", m>> : m \in Members}
           /\ OwnerReach(i)
 
-\* A replies-only token writes no memory (route.cedar replies-only-memory).
 \* memory.ts memoryTarget: the office, a room in reach, the member's own, or
 \* any member's with an office owner's reach (writesMember).
 MayMemory(i, sc) ==
     /\ HasCap(i, "memory:write")
     /\ AreaOK(i, "memory", "write")
-    /\ ~(i.kind = "token" /\ token[i.id].lim.replies)
     /\ \/ sc = AllScope
        \/ sc \in {RoomScope(r) : r \in ReachRooms(i)}
        \/ sc = <<"member", Root(i)>>

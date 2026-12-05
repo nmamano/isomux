@@ -86,6 +86,13 @@ export const FULL_ACCESS_WRITE_AREAS: ReadonlySet<ApiTokenArea> =
     "environment",
   ]);
 
+// The areas a replies-only token holds at read at most: a write there puts
+// text agents read as trusted (instructions, memory, a spawn's brief) or acts
+// as an order (spawn, kill, revive). The full-access areas, and agent
+// management, which a pack sender may otherwise write on agents that fit.
+export const REPLIES_ONLY_READ_AREAS: ReadonlySet<ApiTokenArea> =
+  new Set<ApiTokenArea>([...FULL_ACCESS_WRITE_AREAS, "agentManagement"]);
+
 // Read access to these areas can show secret values.
 export const READ_SHOWS_SECRETS: ReadonlySet<ApiTokenArea> =
   new Set<ApiTokenArea>(["logs", "files", "environment"]);
@@ -116,6 +123,25 @@ export const API_TOKEN_PRESETS: {
 // (FULL_ACCESS_WRITE_AREAS).
 export function writesEqualFullAccess(area: ApiTokenArea): boolean {
   return FULL_ACCESS_WRITE_AREAS.has(area);
+}
+
+// The limits a replies-only token can use: a write in a REPLIES_ONLY_READ_AREAS
+// area is read, and no areas axis is every area at write except those, at
+// read. Other limits are returned as they are. Applied at use, so a stored
+// token keeps its limits and loses only those writes.
+export function repliesOnlyLimits(limits: ApiTokenLimits): ApiTokenLimits {
+  if (limits.repliesOnly !== true) return limits;
+  const stored: ApiTokenAreaLevels =
+    limits.areas ??
+    Object.fromEntries(API_TOKEN_AREAS.map((area) => [area, "write"]));
+  const areas: ApiTokenAreaLevels = {};
+  for (const [area, level] of Object.entries(stored) as [
+    ApiTokenArea,
+    ApiTokenAccess,
+  ][])
+    areas[area] =
+      level === "write" && REPLIES_ONLY_READ_AREAS.has(area) ? "read" : level;
+  return { ...limits, areas };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

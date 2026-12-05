@@ -44,15 +44,6 @@ def P.wt_false(+x: Bool, +d: Bool, +c: Bool) -> {C.Core.imp((x && False{}) && d,
     case True{}:
       {==}
 
-# A replies-only token: k is whether its areas count for the rule.
-def P.counted(+k: Bool, +d: Bool, +c: Bool) -> {C.Core.imp(k && d, c) == True{} : Bool} ->
-  {C.Core.imp((Bool.not(Bool.not(k)) && True{}) && d, c) == True{} : Bool}:
-  match k:
-    case True{}:
-      h => h
-    case False{}:
-      h => {==}
-
 def P.mp1(+k: Bool, +f: Bool) -> {C.Core.imp(k && C.Core.imp(k && True{}, f), f) == True{} : Bool}:
   match k:
     case False{}:
@@ -117,6 +108,113 @@ def P.counts_zero(+k: Bool, +w: Bool) -> ({k == True{} : Bool} -> {C.Core.imp(w,
     case True{}:
       h => h({==})
 ''')
+LAW2_LEMMAS = r'''
+# A replies-only token's areas count for the rule: auth-middleware.ts lowers
+# its full-access writes to read (repliesOnlyLimits), and a pack only lowers
+# them further.
+def P.not_from(+c: Bool) -> {C.Core.imp(c, False{}) == True{} : Bool} ->
+  {Bool.not(c) == True{} : Bool}:
+  match c:
+    case False{}:
+      h => {==}
+    case True{}:
+      h => h
+
+def P.or_false(+a: Bool, +b: Bool, +c: Bool) -> {C.Core.imp(a, c) == True{} : Bool} ->
+  {C.Core.imp(b, c) == True{} : Bool} -> {C.Core.imp(a || b, c) == True{} : Bool}:
+  match a:
+    case False{}:
+      h1 => h2 => h2
+    case True{}:
+      h1 => h2 => h1
+
+def P.iw_cap(+l: C.Level) ->
+  {C.Core.imp(C.Level.is_write(C.Level.cap_read(l)), False{}) == True{} : Bool}:
+  match l:
+    case C.LNone{}:
+      {==}
+    case C.LRead{}:
+      {==}
+    case C.LWrite{}:
+      {==}
+
+def P.iw_min_cap(+l: C.Level, +p: C.Level) ->
+  {C.Core.imp(C.Level.is_write(C.Level.min(C.Level.cap_read(l), p)), False{}) == True{} : Bool}:
+  match l p:
+    case C.LNone{} p:
+      {==}
+    case C.LRead{} C.LNone{}:
+      {==}
+    case C.LRead{} C.LRead{}:
+      {==}
+    case C.LRead{} C.LWrite{}:
+      {==}
+    case C.LWrite{} C.LNone{}:
+      {==}
+    case C.LWrite{} C.LRead{}:
+      {==}
+    case C.LWrite{} C.LWrite{}:
+      {==}
+
+# With the counts of a replies-only token known, its text steps follow from
+# the proof that assumed it.
+def P.use_k(+k: Bool, +d: Bool, +c: Bool) -> {k == True{} : Bool} ->
+  {C.Core.imp(k && d, c) == True{} : Bool} -> {C.Core.imp(d, c) == True{} : Bool}:
+  match k:
+    case True{}:
+      hk => h => h
+    case False{}:
+      hk => h => P.ex_falso({C.Core.imp(d, c) == True{} : Bool}, P.absurd(hk))
+'''
+
+iwv = lambda v: f"C.Level.is_write({v})"
+def nfw_chain(f):
+  # The or-chain of Areas.counts over FAI, and the proof that it is false.
+  t = iwv(f(FAI[0])); pr = None
+  terms = [t]
+  for k in FAI[1:]:
+    t = f"({t} || {iwv(f(k))})"; terms.append(t)
+  return terms
+FAI = [0,1,5,10,11,12,13,14,16]
+X18 = ", ".join(f"x{k}" for k in range(18)); P18 = ", ".join(f"p{k}" for k in range(18))
+def chain_false(terms, f, lem):
+  pr = lem(FAI[0])
+  for j in range(1, len(FAI)):
+    pr = f"P.or_false({terms[j-1]}, {iwv(f(FAI[j]))}, False{{}}, {pr}, {lem(FAI[j])})"
+  return pr
+def capx(k): return f"C.Level.cap_read(x{k})" if k in FAI or k == 3 else f"x{k}"
+t1 = nfw_chain(capx)
+pr1 = chain_false(t1, capx, lambda k: f"P.iw_cap(x{k})")
+minx = lambda k: f"C.Level.min({capx(k)}, p{k})"
+t2 = nfw_chain(minx)
+pr2 = chain_false(t2, minx, lambda k: f"P.iw_min_cap(x{k}, p{k})")
+out.append(LAW2_LEMMAS)
+out.append(f"""def P.counts_nfw(+x: C.Areas) ->
+  {{C.Areas.counts(C.Areas.replies_read(x)) == True{{}} : Bool}}:
+  match x:
+    case C.Areas{{{X18}}}:
+      P.not_from({t1[-1]}, {pr1})
+
+def P.counts_nfw_inter(+x: C.Areas, +p: C.Areas) ->
+  {{C.Areas.counts(C.Areas.inter(C.Areas.replies_read(x), p)) == True{{}} : Bool}}:
+  match x p:
+    case C.Areas{{{X18}}} C.Areas{{{P18}}}:
+      P.not_from({t2[-1]}, {pr2})
+
+def P.counts_replies(+x: C.Areas, +m: C.Member) ->
+  {{C.Areas.counts(C.Core.cut(C.Areas.replies_read(x), m)) == True{{}} : Bool}}:
+  match m:
+    case C.Member{{id, role, pack, rooms, os}}:
+      match role:
+        case C.ROwner{{}}:
+          P.counts_nfw(x)
+        case C.RMember{{}}:
+          match pack:
+            case C.NoPack{{}}:
+              P.counts_nfw(x)
+            case C.Pack{{pa, c}}:
+              P.counts_nfw_inter(x, pa)
+""")
 xs = ", ".join(names)
 for j, a in enumerate(FA):
   k = j + 1
@@ -189,36 +287,31 @@ def token_case():
     D = f"C.Core.decide({I}, {pat})"
     L.append(f"    case {pat}:")
     if ctor not in TEXTSTEPS:
-      L.append(f"      P.wt_false(Bool.not(Bool.not({K})), {D}, Bool.not(C.Mark.trusted(C.Core.mark({I}, {pat}))) || Laws.Laws.reader_below({pat}))")
+      L.append(f"      P.wt_false(True{{}}, {D}, Bool.not(C.Mark.trusted(C.Core.mark({I}, {pat}))) || Laws.Laws.reader_below({pat}))")
     elif ctor in ("Message","Answer"):
       L.append(f"      P.imp_true(Laws.Laws.limited_write({I}, {pat}))")
     elif ctor in ("Task","Chat"):
       # writesAsData marks every text of a replies-only token.
       L.append(f"      P.imp_true({D})")
-    elif ctor == "Memory":
-      # A replies-only token writes no memory: the last conjunct is false.
-      cs = CHAINS[ch][1](I)
-      z = zero(cs, len(cs) - 1, "{==}")
-      L.append(f"      P.from_false({D}, Bool.not(C.Mark.trusted(C.Core.mark({I}, {pat}))) || Laws.Laws.reader_below({pat}), {z})")
     elif ch in AREA_IDX:
       k, a = AREA_IDX[ch]
       cs = CHAINS[ch][1](I)
       ar = cs[k]
       ext = proj2(cs, k)
       h = f"P.imp_trans({K} && {D}, {K} && {ar}, False{{}}, P.and_mono({K}, {D}, {K}, {ar}, P.imp_refl({K}), {ext}), P.fa_zero.{a}(C.Core.areas({I})))"
-      L.append(f"      P.counted({K}, {D}, False{{}}, {h})")
+      L.append(f"      P.use_k({K}, {D}, False{{}}, P.counts_replies(la, m), {h})")
     elif ctor == "Spawn":
       cs = CHAINS["spawn"][1](I)
       last = cs[-1]
       F = f"C.Core.fits({I}, stop, room, C.Ident.member({I}))"
       h = f"P.imp_trans({K} && {D}, {K} && {last}, C.Core.below(stop), P.and_mono({K}, {D}, {K}, {last}, P.imp_refl({K}), {proj2(cs, len(cs)-1)}), P.imp_trans({K} && {last}, {F}, C.Core.below(stop), P.mp1({K}, {F}), P.fits_below({I}, stop, room, C.Ident.member({I}))))"
-      L.append(f"      P.counted({K}, {D}, C.Core.below(stop), {h})")
+      L.append(f"      P.use_k({K}, {D}, C.Core.below(stop), P.counts_replies(la, m), {h})")
     elif ctor == "InstrAgent":
       cs = CHAINS["instr_agent"][1](I)
       fa = cs[3]
       F = f"C.Core.fits({I}, C.Target.stop(t), C.Target.room(t), C.Target.mgr(t))"
       h = f"P.imp_trans({K} && {D}, {K} && {fa}, C.Core.below(C.Target.stop(t)), P.and_mono({K}, {D}, {K}, {fa}, P.imp_refl({K}), {proj2(cs, 3)}), P.imp_trans({K} && {fa}, {F}, C.Core.below(C.Target.stop(t)), P.mp2({K}, {F}), P.fits_below({I}, C.Target.stop(t), C.Target.room(t), C.Target.mgr(t))))"
-      L.append(f"      P.counted({K}, {D}, C.Core.below(C.Target.stop(t)), {h})")
+      L.append(f"      P.use_k({K}, {D}, C.Core.below(C.Target.stop(t)), P.counts_replies(la, m), {h})")
   return "\n".join(L) + "\n"
 out.append(token_case())
 out.append('''

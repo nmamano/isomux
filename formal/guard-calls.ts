@@ -15,9 +15,10 @@ import {
   stopIncludes,
   type AgentAccess,
 } from "../shared/agent-access.ts";
-import type {
-  ApiTokenAreaLevels,
-  ApiTokenLimits,
+import {
+  repliesOnlyLimits,
+  type ApiTokenAreaLevels,
+  type ApiTokenLimits,
 } from "../shared/api-token-limits.ts";
 import { managerRoomsOf, type MemberPack } from "../shared/pack-fit.ts";
 import { runsInFolder, type UserRecord } from "../shared/types.ts";
@@ -137,7 +138,8 @@ export const tsLimits = (
       };
 
 // The identity as server/auth-middleware.ts makes it: the token store's (or
-// the session's) identity, then withMemberPack.
+// the session's) identity, a replies-only token's limits lowered
+// (repliesOnlyLimits), then withMemberPack.
 export function tsIdentity(x: IdentSpec): Identity {
   const uid = userId(x.m.id);
   const role = x.m.owner ? "owner" : "member";
@@ -159,7 +161,7 @@ export function tsIdentity(x: IdentSpec): Identity {
         apiTokenId: "t1",
         role,
         capabilities: API_CAPABILITIES,
-        ...(limits ? { apiTokenLimits: limits } : {}),
+        ...(limits ? { apiTokenLimits: repliesOnlyLimits(limits) } : {}),
       };
       break;
     }

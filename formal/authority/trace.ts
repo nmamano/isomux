@@ -96,13 +96,8 @@ const TOKENS: Record<string, TokenLimitsSpec | null> = {
   readOnly: { areas: API_TOKEN_PRESETS.readOnly.areas },
   talk: { areas: TALK },
   replies: { areas: API_TOKEN_PRESETS.repliesOnly.areas, replies: true },
-  repliesMemory: {
-    areas: without(TALK, ["memory", "tasks"], {
-      memory: "write",
-      tasks: "write",
-    }),
-    replies: true,
-  },
+  // No areas axis: write in every area.
+  repliesAll: { replies: true },
   repliesAgents: {
     areas: without(TALK, ["tasks", "asks"], { tasks: "write", asks: "write" }),
     replies: true,

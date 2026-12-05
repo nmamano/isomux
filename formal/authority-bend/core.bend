@@ -279,6 +279,27 @@ def Areas.counts(+x: Areas) -> Bool:
     || Level.is_write(apps) || Level.is_write(webhooks)
     || Level.is_write(environment))
 
+# A write lowered to read.
+def Level.cap_read(+l: Level) -> Level:
+  match l:
+    case LWrite{}:
+      LRead{}
+    case _:
+      l
+
+# repliesOnlyLimits: a replies-only token's write in an area of
+# REPLIES_ONLY_READ_AREAS (the full-access areas and agent management) is
+# read.
+def Areas.replies_read(+x: Areas) -> Areas:
+  Areas{office, rooms, agents, agentManagement, logs, files, tasks, asks,
+    membersChat, directMessages, memory, skills, schedules, apps, webhooks,
+    pager, environment, voice} = x
+  Areas{Level.cap_read(office), Level.cap_read(rooms), agents,
+    Level.cap_read(agentManagement), logs, Level.cap_read(files), tasks, asks, membersChat,
+    directMessages, Level.cap_read(memory), Level.cap_read(skills),
+    Level.cap_read(schedules), Level.cap_read(apps), Level.cap_read(webhooks),
+    pager, Level.cap_read(environment), voice}
+
 # fitsInside's area check against the office grant: the sender has each
 # area of the grant at its level, and room chat at read (task 5b055cf3).
 def Areas.holds_grant(+x: Areas) -> Bool:
@@ -918,13 +939,14 @@ def Core.agent_areas(+s: Stop) -> Areas:
     case SPrivileged{}:
       Areas.all(LWrite{})
 
-# The areas of an identity before its member's pack: a token's limits, an
-# agent's grant, full for a session, an app and a run.
+# The areas of an identity before its member's pack: a token's limits (a
+# replies-only token's as auth-middleware.ts lowers them, repliesOnlyLimits),
+# an agent's grant, full for a session, an app and a run.
 def Core.base_areas(+i: Ident) -> Areas:
   match i:
     case Token{m, l}:
       Limits{a, r, p} = l
-      a
+      Bool.pick(Areas, p, Areas.replies_read(a), a)
     case Agent{m, id, s, r}:
       Core.agent_areas(s)
     case _:
@@ -1383,12 +1405,10 @@ def Core.memory_scope(+i: Ident, +sc: Scope) -> Bool:
 
 # memory.append, memory.replace (memory.ts memoryTarget): the office, a room
 # in reach, the member's own, or any member's with an office owner's reach.
-# A replies-only token writes no memory (route.cedar replies-only-memory).
 def Core.may_memory(+i: Ident, +sc: Scope) -> Bool:
   Core.cap(i, CMemoryWrite{})
     && Core.area(i, AMemory{}, LWrite{})
     && Core.memory_scope(i, sc)
-    && Bool.not(Ident.replies(i))
 
 def Core.task_scope(+i: Ident, +sc: Scope) -> Bool:
   match sc:

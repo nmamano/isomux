@@ -95,7 +95,7 @@ A property that holds because a step is unreachable proves nothing. Each witness
 
 Each model runs to `MaxSteps` steps from the start state, with 2 agent slots, 1 token, app, schedule and webhook where the model has them, and 2 items in an agent's context (`MaxCtx`). The agent slots are symmetric. A chain longer than `MaxSteps` is not checked. With one worker the bound is exact; with more workers TLC may reach a state first by a longer chain, and then some chains near `MaxSteps` are cut.
 
-Last full run, 2026-12-05, TLA+ 1.7.4, 8 workers. `MCFull` last ran on 2026-12-03, before tasks df0026db, 06452ac6 and 333ed613 changed the model: its numbers are from that run.
+Last full run, 2026-12-05, TLA+ 1.7.4, 8 workers. `MCFull` last ran on 2026-12-03, before tasks df0026db, 06452ac6 and 333ed613 changed the model: its numbers are from that run. `MCTaintPrompt` and the prompt witnesses ran again after task 1e0d0e5f, with 4 workers: 12.7M distinct states, 14 min.
 
 | Model                             | MaxSteps | Distinct states | Time   |
 | --------------------------------- | -------- | --------------- | ------ |
@@ -110,7 +110,7 @@ Last full run, 2026-12-05, TLA+ 1.7.4, 8 workers. `MCFull` last ran on 2026-12-0
 
 No config exercises these, so the model makes no claim for them:
 
-- The token presets `readOnly`, `talk` and `workRoom` (a token limited to rooms: the room-limit branches of `ReachRooms` and `OwnerReach`). The configs use `full`, `replies`, `repliesAgents` and `repliesMemory`.
+- The token presets `readOnly`, `talk` and `workRoom` (a token limited to rooms: the room-limit branches of `ReachRooms` and `OwnerReach`). The configs use `full`, `replies`, `repliesAgents` and `repliesAll`.
 - The packs Read only and Work with agents plus Web. The configs give Work with agents.
 - `APP_NEVER_INHERITED`: an app counts as a shell, so the capabilities it does not inherit change nothing the properties check.
 
@@ -120,7 +120,7 @@ TLC found these, and the code confirms each. `KnownFindings` in the configs lets
 
 - `agentMessagesAnyRoom` (task 9d6ea9e9): an agent messages any agent, and an app with its owner agent's reach any agent, also one in a room its manager does not reach, which the manager's own session may not message. The receiver sees the agent's or the app's mark, not the member's. The trace check found it: the model had copied a room check that the server does not make.
 
-Fixed: `repliesTokenWritesShared` (a replies-only API token with memory write wrote memory, tasks and room chat with no data mark). Such a token writes no memory, and its tasks and room chat posts are marked limited. The `repliesMemory` preset keeps checking it. No preset gives such a token write in another full-access area, which is still open (task 1e0d0e5f).
+Fixed: `repliesTokenWritesShared` (a replies-only API token with memory write wrote memory, tasks and room chat with no data mark). Such a token holds its full-access areas and agent management at read at most (`RepliesLimits`), so it counts for the pack rule and takes only text steps, and its tasks and room chat posts are marked limited. The `repliesAll` preset keeps checking it: a replies-only token with write in every area.
 
 ## Accepted behaviour
 

@@ -10,8 +10,10 @@ import {
   API_TOKEN_PRESETS,
   FULL_ACCESS_WRITE_AREAS,
   READ_SHOWS_SECRETS,
+  REPLIES_ONLY_READ_AREAS,
   intersectAreas,
   parseApiTokenLimits,
+  repliesOnlyLimits,
   type ApiTokenLimits,
 } from "./api-token-limits.ts";
 
@@ -174,5 +176,78 @@ describe("intersectAreas", () => {
     expect(intersectAreas(b, a)).toEqual(both);
     expect(intersectAreas(a, a)).toEqual(a);
     expect(intersectAreas(a, {})).toEqual({});
+  });
+});
+
+// Task 1e0d0e5f: a replies-only token writes nothing agents read as trusted.
+// The server applies this where a token becomes an identity, and the token
+// cards show it; stored limits stay as minted.
+describe("repliesOnlyLimits", () => {
+  it("lowers each full-access and agent management write of a replies-only token to read, and keeps every other limit", () => {
+    const stored: ApiTokenLimits = {
+      areas: {
+        agents: "write",
+        agentManagement: "write",
+        tasks: "write",
+        logs: "read",
+        office: "write",
+        memory: "read",
+        files: "write",
+        environment: "write",
+      },
+      rooms: ["room-a"],
+      repliesOnly: true,
+    };
+    const copy = structuredClone(stored);
+    expect(repliesOnlyLimits(stored)).toEqual({
+      areas: {
+        agents: "write",
+        // A spawn's brief and set instructions are trusted text too.
+        agentManagement: "read",
+        tasks: "write",
+        logs: "read",
+        office: "read",
+        memory: "read",
+        files: "read",
+        environment: "read",
+      },
+      rooms: ["room-a"],
+      repliesOnly: true,
+    });
+    // The stored value is not changed.
+    expect(stored).toEqual(copy);
+  });
+
+  it("gives a replies-only token with no areas axis every area, at read where it holds at read at most", () => {
+    expect<string[]>([...REPLIES_ONLY_READ_AREAS].sort()).toEqual(
+      [...FULL_ACCESS_WRITE_AREAS, "agentManagement"].sort(),
+    );
+    const expected = Object.fromEntries(
+      API_TOKEN_AREAS.map((area) => [
+        area,
+        REPLIES_ONLY_READ_AREAS.has(area) ? "read" : "write",
+      ]),
+    );
+    expect(repliesOnlyLimits({ repliesOnly: true })).toEqual({
+      areas: expected,
+      repliesOnly: true,
+    });
+    expect(repliesOnlyLimits({ repliesOnly: true, rooms: [] })).toEqual({
+      areas: expected,
+      rooms: [],
+      repliesOnly: true,
+    });
+  });
+
+  it("returns limits without the switch as they are", () => {
+    const write = Object.fromEntries(
+      API_TOKEN_AREAS.map((area) => [area, "write"]),
+    ) as ApiTokenLimits["areas"];
+    for (const limits of [
+      { areas: write },
+      { rooms: ["room-a"] },
+      API_TOKEN_PRESETS.talkToAgents,
+    ] as ApiTokenLimits[])
+      expect(repliesOnlyLimits(limits)).toEqual(limits);
   });
 });

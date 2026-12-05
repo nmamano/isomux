@@ -16,7 +16,10 @@ import {
   API_TOKEN_REPLIES_ONLY,
   DEFUSED_LABEL_LINE_PREFIX,
 } from "../../shared/identity.ts";
-import { API_TOKEN_PRESETS } from "../../shared/api-token-limits.ts";
+import {
+  API_TOKEN_PRESETS,
+  REPLIES_ONLY_READ_AREAS,
+} from "../../shared/api-token-limits.ts";
 import type { ApiTokenCreateRes } from "../../shared/contract-shapes.ts";
 
 let server: TestServer | null = null;
@@ -400,7 +403,7 @@ describe("replies-only API token: its messages are data", () => {
 // notes, with no data mark, so the token writes none; its task and room chat
 // text carries the limited mark, which a full-access area's write would
 // otherwise drop (writesAsData).
-describe("replies-only API token: no memory, and marked shared text", () => {
+describe("replies-only API token: no full-access write, and marked shared text", () => {
   const MEMORY_WRITE = {
     areas: {
       ...API_TOKEN_PRESETS.talkToAgents.areas,
@@ -516,6 +519,143 @@ describe("replies-only API token: no memory, and marked shared text", () => {
     }
     expect(await officeMemory()).toEqual(before);
     expect(await agentMemory()).toEqual(agentBefore);
+  });
+
+  // Task 1e0d0e5f: memory is one of the areas a replies-only token holds at
+  // read at most (REPLIES_ONLY_READ_AREAS: the areas whose write equals full
+  // access, and agent management); a token stored with a write there still
+  // loads and reads there.
+  it("refuses a write in every full-access area and in agent management with the replies only reason, still reads there, and the same areas without the switch write", async () => {
+    const { srv, owner, mint } = await office();
+    // At Chat: a replies-only token now counts for the pack rule, which lets
+    // it open only the files of an agent that fits it.
+    const agent = await spawn(srv, "Worker", getUserByName("Morgan")!.id);
+    const lowered = await call(
+      srv,
+      `/api/agents/${agent.id}/access`,
+      { rawSessionId: owner.rawSessionId },
+      { method: "PUT", body: { access: "chat" } },
+    );
+    expect(lowered.status).toBe(200);
+    const roomId = encodeURIComponent(srv.agentManager.getRooms()[0].id);
+    const fullWrite = {
+      ...API_TOKEN_PRESETS.talkToAgents.areas,
+      ...Object.fromEntries(
+        [...REPLIES_ONLY_READ_AREAS].map((area) => [area, "write"]),
+      ),
+    };
+    const custom = await mint({ areas: fullWrite, repliesOnly: true });
+    const noAreas = await mint({ repliesOnly: true });
+    const preset = await mint(API_TOKEN_PRESETS.repliesOnly);
+    const plain = await mint({ areas: fullWrite });
+    expect([custom, noAreas, preset, plain].map((t) => t.status)).toEqual([
+      201, 201, 201, 201,
+    ]);
+    // One write and one read route of each area. A plain write may stop at
+    // the handler (a bad body): anything but a 403 got past the area check.
+    const routes: Record<
+      string,
+      { write: [string, string, unknown]; read: string | [string, unknown] }
+    > = {
+      office: {
+        write: ["PUT", "/api/users/Morgan/instructions", { text: "office" }],
+        read: "/api/users/Morgan/instructions",
+      },
+      rooms: {
+        write: ["PUT", `/api/rooms/${roomId}/instructions`, { text: "room" }],
+        read: `/api/rooms/${roomId}/instructions`,
+      },
+      files: {
+        write: ["PUT", `/api/agents/${agent.id}/file`, {}],
+        read: `/api/agents/${agent.id}/file?path=missing.txt`,
+      },
+      memory: {
+        write: ["POST", "/api/memory", { scope: "office", text: "memory" }],
+        read: "/api/memory?scope=office",
+      },
+      skills: { write: ["POST", "/api/skills", {}], read: "/api/skills" },
+      schedules: {
+        write: ["POST", "/api/cronjobs", {}],
+        read: "/api/cronjobs",
+      },
+      apps: { write: ["POST", "/api/apps", {}], read: "/api/apps" },
+      webhooks: { write: ["POST", "/api/webhooks", {}], read: "/api/webhooks" },
+      environment: {
+        write: ["PUT", "/api/office/env/REPLIES_CONTROL", { value: "1" }],
+        read: "/api/office/env/names",
+      },
+      // Agent management's reads are POSTs.
+      agentManagement: {
+        write: [
+          "PUT",
+          `/api/agents/${agent.id}/instructions`,
+          { instructions: "brief" },
+        ],
+        read: ["/api/validate/cwd", { cwd: srv.workDir }],
+      },
+    };
+    expect(Object.keys(routes).sort()).toEqual(
+      [...REPLIES_ONLY_READ_AREAS].sort(),
+    );
+    // Every outcome first, then one comparison, so a red run names each area.
+    const REFUSED = {
+      status: 403,
+      code: "forbidden",
+      level: "write",
+      repliesOnly: true,
+    };
+    const got: Record<string, unknown> = {};
+    const want: Record<string, unknown> = {};
+    for (const [area, { write, read }] of Object.entries(routes)) {
+      const [method, path, body] = write;
+      const control = await call(
+        srv,
+        path,
+        { bearer: plain.bearer },
+        { method, body },
+      );
+      const outcome: Record<string, unknown> = {
+        control: control.status === 403 ? control.error : "passed",
+      };
+      const expected: Record<string, unknown> = { control: "passed" };
+      for (const [name, token] of [
+        ["custom", custom],
+        ["noAreas", noAreas],
+        ["preset", preset],
+      ] as const) {
+        const res = await call(
+          srv,
+          path,
+          { bearer: token.bearer },
+          { method, body },
+        );
+        outcome[name] = {
+          status: res.status,
+          code: res.error?.code,
+          area: res.error?.area,
+          level: res.error?.level,
+          repliesOnly: res.error?.repliesOnly,
+        };
+        expected[name] = { ...REFUSED, area };
+        // Lowered to read, not to none (the preset never had these).
+        if (name === "preset") continue;
+        const readRes =
+          typeof read === "string"
+            ? await call(srv, read, { bearer: token.bearer })
+            : await call(
+                srv,
+                read[0],
+                { bearer: token.bearer },
+                { method: "POST", body: read[1] },
+              );
+        outcome[`${name} read`] =
+          readRes.status === 403 ? readRes.error : "passed";
+        expected[`${name} read`] = "passed";
+      }
+      got[area] = outcome;
+      want[area] = expected;
+    }
+    expect(got).toEqual(want);
   });
 
   it("marks the tasks and room chat posts it writes limited, where the same areas without the switch write plain text", async () => {

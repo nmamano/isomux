@@ -768,6 +768,68 @@ describe("what a sender with a pack spawns or revives", () => {
     }
   });
 
+  // Task 1e0d0e5f: a replies-only token holds the full-access areas at read
+  // at most, so such a write in its stored areas no longer takes it outside
+  // the rule. Spawns and instructions it cannot write at all
+  // (routes-api-token-replies.test.ts).
+  it("a replies-only token stored with a full-access write opens files only of an agent that fits it, and still replies", async () => {
+    const o = await office();
+    const areas = {
+      ...API_TOKEN_PRESETS.talkToAgents.areas,
+      files: "read",
+      office: "write",
+    };
+    const tokens: Array<[string, { bearer: string; id: string }]> = [
+      ["custom", await mint(o, { areas, repliesOnly: true })],
+      ["noAreas", await mint(o, { repliesOnly: true })],
+    ];
+    // The enabling condition: the same areas without the switch are outside
+    // the rule, so they open a Standard agent's files.
+    const control = await mint(o, { areas });
+    const writer = await spawn(o, "Lead");
+    const chat = await spawn(o, "Helper");
+    await lower(o, chat, "chat");
+    const readFile = (bearer: string, agent: AgentInfo) =>
+      asBearer(
+        o,
+        bearer,
+        "GET",
+        `/api/agents/${agent.id}/file?path=missing.txt`,
+      );
+    expect({
+      refused: (await readFile(control.bearer, writer)).status === 403,
+    }).toEqual({ refused: false });
+
+    const got: Record<string, unknown> = {};
+    const want: Record<string, unknown> = {};
+    for (const [label, token] of tokens) {
+      // The writer wrote to the token first, so a send to it is a reply.
+      expect(
+        (
+          await asBearer(
+            o,
+            tokenOf(writer.id),
+            "POST",
+            `/api/api-token-inboxes/${token.id}/messages`,
+            { text: "result" },
+          )
+        ).status,
+      ).toBe(200);
+      const chatRead = await readFile(token.bearer, chat);
+      got[label] = {
+        standard: outcome(await readFile(token.bearer, writer)),
+        chat: chatRead.status === 403 ? outcome(chatRead) : "passed",
+        reply: outcome(await send(o, token.bearer, writer.id, "thanks")),
+      };
+      want[label] = {
+        standard: REFUSED,
+        chat: "passed",
+        reply: { status: 200, code: undefined },
+      };
+    }
+    expect(got).toEqual(want);
+  });
+
   // The fixed grant has no agentManagement: an agent below Standard spawns
   // nothing, an agent at Chat included.
   it("an agent below Standard spawns no agent", async () => {

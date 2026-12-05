@@ -61,6 +61,7 @@ import {
 import { resolveToken, revokedTokenHolder } from "./identity/tokens.ts";
 import { appIdentityFromToken } from "./app-tokens.ts";
 import { resolveApiToken } from "./api-tokens.ts";
+import { repliesOnlyLimits } from "../shared/api-token-limits.ts";
 import { API_CAPABILITIES } from "./identity/index.ts";
 import { withMemberPack } from "./identity/member-pack.ts";
 import { deriveAppHostDomain } from "./app-domain.ts";
@@ -476,7 +477,11 @@ function resolveBearerIdentityUncapped(
     capabilities: API_CAPABILITIES,
     apiTokenId: apiToken.id,
     apiTokenName: apiToken.name,
-    ...(apiToken.limits ? { apiTokenLimits: apiToken.limits } : {}),
+    // A replies-only token loses its full-access writes here, at use: the
+    // stored limits stay as minted.
+    ...(apiToken.limits
+      ? { apiTokenLimits: repliesOnlyLimits(apiToken.limits) }
+      : {}),
   };
   return { identity };
 }

@@ -1338,7 +1338,7 @@ Coses que pots fer per ell:
   "settings.apiTokens.access.talkToAgents": "Parlar amb agents",
   "settings.apiTokens.access.repliesOnly": "Només respostes",
   "settings.apiTokens.repliesOnlyHint":
-    "Només envia als agents que li han escrit primer. No escriu a la memòria",
+    "Només envia als agents que li han escrit primer. Sense gestió d'agents ni escriptura que equivalgui a accés complet",
   "settings.apiTokens.access.custom": "Personalitzat",
   "settings.memberPack.workWithAgents": "Treballar amb agents",
   "settings.memberPack.hint":

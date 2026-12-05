@@ -14,7 +14,7 @@ const { act, fireEvent, render } = await import("@testing-library/react");
 const { ApiTokensPane } = await import("./ApiTokensPane.tsx");
 const { setApiShim } = await import("../api.ts");
 const { createElement } = await import("react");
-const { API_TOKEN_AREAS, API_TOKEN_PRESETS } =
+const { API_TOKEN_AREAS, API_TOKEN_PRESETS, REPLIES_ONLY_READ_AREAS } =
   await import("../../shared/api-token-limits.ts");
 type ApiTokenWire = import("../../shared/contract-shapes.ts").ApiTokenWire;
 
@@ -434,12 +434,97 @@ describe("API token mint form: replies only", () => {
   });
 });
 
+// Task 1e0d0e5f: a replies-only token writes no area whose write equals full
+// access and manages no agent (REPLIES_ONLY_READ_AREAS), so the form does not
+// offer those writes while the switch is on.
+const levelsOffered = (view: View, area: string) =>
+  [...el<HTMLSelectElement>(view, `select[data-area="${area}"]`).options].map(
+    (option) => option.value,
+  );
+// Each area with whether its select offers a write.
+const writeOffered = (view: View) =>
+  Object.fromEntries(
+    API_TOKEN_AREAS.map((area) => [
+      area,
+      levelsOffered(view, area).includes("write"),
+    ]),
+  );
+const writeOfferedWithSwitch = (on: boolean) =>
+  Object.fromEntries(
+    API_TOKEN_AREAS.map((area) => [
+      area,
+      !(on && REPLIES_ONLY_READ_AREAS.has(area)),
+    ]),
+  );
+
+describe("API token mint form: replies only and full-access writes", () => {
+  it("the switch lowers each full-access and agent management write to read and takes the write option away until it is off", async () => {
+    const view = await mount();
+    await change(accessSelect(view), "readOnly");
+    for (const [area, level] of [
+      ["agents", "write"],
+      ["agentManagement", "write"],
+      ["tasks", "write"],
+      ["files", "write"],
+      ["memory", "write"],
+    ] as const)
+      await change(
+        el<HTMLSelectElement>(view, `select[data-area="${area}"]`),
+        level,
+      );
+    // The enabling condition: before the switch both writes are set, marked,
+    // and offered.
+    expect(fullAccessWarnings(view)).toEqual(["files", "memory"]);
+    expect(writeOffered(view)).toEqual(writeOfferedWithSwitch(false));
+    await tick(repliesBox(view)!);
+    expect(areaValues(view)).toMatchObject({
+      agents: "write",
+      agentManagement: "read",
+      tasks: "write",
+      files: "read",
+      memory: "read",
+    });
+    expect(fullAccessWarnings(view)).toEqual([]);
+    expect(writeOffered(view)).toEqual(writeOfferedWithSwitch(true));
+    // Off again: the write is offered, and the lowered level stays.
+    await tick(repliesBox(view)!);
+    expect(writeOffered(view)).toEqual(writeOfferedWithSwitch(false));
+    expect(areaValues(view)).toMatchObject({ files: "read", memory: "read" });
+    await tick(repliesBox(view)!);
+    expect((await mint(view)).limits).toEqual({
+      areas: {
+        ...API_TOKEN_PRESETS.readOnly.areas,
+        agents: "write",
+        tasks: "write",
+        files: "read",
+      },
+      repliesOnly: true,
+    });
+  });
+
+  it("the Replies only pack offers no full-access write", async () => {
+    const view = await mount();
+    await change(accessSelect(view), "repliesOnly");
+    expect(writeOffered(view)).toEqual(writeOfferedWithSwitch(true));
+  });
+});
+
 describe("API token cards: replies only", () => {
   it("names the Replies only pack, and keeps Talk to agents apart from it", async () => {
     listed = [
       token("replies", API_TOKEN_PRESETS.repliesOnly),
       token("talker", API_TOKEN_PRESETS.talkToAgents),
       token("roomsReplies", { repliesOnly: true, rooms: ["room-a"] }),
+      // Task 1e0d0e5f: a stored full-access write the token cannot use. What
+      // it can use is the pack.
+      token("storedWrite", {
+        areas: {
+          ...API_TOKEN_PRESETS.talkToAgents.areas,
+          office: "write",
+          memory: "write",
+        },
+        repliesOnly: true,
+      }),
     ];
     const view = await mount();
     const access = (id: string) =>
@@ -452,6 +537,7 @@ describe("API token cards: replies only", () => {
     }).toEqual({ replies: "repliesOnly", talker: "talkToAgents" });
     // Every area plus the switch is neither the pack nor full access.
     expect(access("roomsReplies")).toBe("custom");
+    expect(access("storedWrite")).toBe("repliesOnly");
   });
 });
 
