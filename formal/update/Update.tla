@@ -14,9 +14,9 @@ PHASES == <<"validate", "fetch", "deps", "checkout", "install", "build", "stop",
 \* git_prepare's already-on-target arm: its phases, in order.
 REPAIR_PHASES == <<"deps", "restart", "readiness", "finalize">>
 \* update.sh on_error: the phases whose failure runs a recovery, and the
-\* recovery it runs. Every other phase (validate, fetch, stop, finalize) is a
+\* recovery it runs. Every other phase (validate, fetch, finalize) is a
 \* plain die.
-ON_ERROR_ARMS == {<<"deps", "fail_deps">>, <<"checkout", "fail_build">>, <<"install", "fail_build">>, <<"build", "fail_build">>, <<"start", "fail_ready">>, <<"readiness", "fail_ready">>}
+ON_ERROR_ARMS == {<<"deps", "fail_deps">>, <<"checkout", "fail_build">>, <<"install", "fail_build">>, <<"build", "fail_build">>, <<"stop", "fail_ready">>, <<"start", "fail_ready">>, <<"readiness", "fail_ready">>}
 \* update.sh git_finalize, in order: the record writes, the Bun prune and the
 \* installed-updater refresh ("$UPDATER_PATH", an inline install).
 FINALIZE_ORDER == <<"record_deps_synced", "record_installed_release", "record_previous_release", "prune_bun", "$UPDATER_PATH", "clear_update_journal">>
@@ -35,12 +35,20 @@ DEPS_ONLY_ORDER == <<"snapshot_caddy_state", "install_packages", "restore_caddy_
 WEB_RULES == {"80/tcp", "443/tcp"}
 FIREWALL_RECORD_KINDS == {"kind=install", "kind=backfill"}
 \* The trap facts the environment rests on.
-\* update.sh: the signals main traps (to on_signal), and the recovery
-\* functions on_signal calls (none: it only dies).
+\* update.sh: the signals main traps (to on_signal), and the recoveries
+\* on_signal goes on to (repair_error in the repair arm, on_error
+\* elsewhere), so a stop signal runs the recovery a failure in the same
+\* phase runs.
 UPDATER_SIGNALS == {"TERM", "INT", "HUP"}
-ON_SIGNAL_RECOVERY == {}
-\* The recovery functions on_signal could call and does not.
-RECOVERY_FUNCTIONS == {"restore_old_code", "restore_bun", "restore_repair_tag"}
+ON_SIGNAL_RECOVERY == {"on_error", "repair_error"}
+\* The phase in which on_signal returns: the run goes on and finalize
+\* writes its records.
+ON_SIGNAL_RETURN_PHASE == "finalize"
+\* The recovery entry points. Each one first runs begin_recovery, which
+\* ignores these signals, as on_signal does first: a stop signal during a
+\* recovery does not end the updater.
+RECOVERY_FUNCTIONS == {"on_error", "fail_deps", "fail_build", "fail_ready", "repair_error"}
+SIGNALS_IGNORED_IN_RECOVERY == {"TERM", "INT", "HUP"}
 \* deploy/install.sh: the traps of the installer's top level (no TERM trap,
 \* so report_failure does not run on a stop signal).
 INSTALLER_TRAPS == {"ERR"}
@@ -70,13 +78,11 @@ CONSTANTS
     MaxTerms,         \* stop signals (systemctl stop, Ctrl-C, a clean reboot)
     MaxReboots,       \* reboots while no updater runs (the boot after a TERM)
     \* One flag per finding: FALSE is the code as it is, TRUE the fix.
-    FixSignalRollback,    \* F2: a stop signal runs the phase's recovery
     FixFinalizeOrder,     \* F3: deps-synced is the last record; the repair arm refreshes the updater
     FixInstallerTermTrap, \* F4: the installer restores caddy on a signal and after a power loss
     FixRepairMessage,     \* F5: a deps failure reads the service before it says it runs
     FixNoopCheck,         \* F6: the already-on-target exit checks the office and the records
     FixOutcomeKeep,       \* F7: the outcome note is written at each message and kept for its target
-    FixStopArm,           \* F9: a failed stop rolls back like a failed start
     FixFinalizeGuard      \* F10: no failure in finalize exits without a final status
 
 ASSUME NewGood \in BOOLEAN /\ NewPinsNewBun \in BOOLEAN
@@ -103,8 +109,11 @@ ModelPhases == {"validate", "fetch", "deps", "checkout", "install", "build",
 ASSUME {PHASES[i] : i \in 1..Len(PHASES)} = ModelPhases
 ASSUME {REPAIR_PHASES[i] : i \in 1..Len(REPAIR_PHASES)} = {"deps", "restart", "readiness", "finalize"}
 ASSUME REPAIR_ERROR_RESTORES = "restore_repair_tag"
-\* on_signal recovers nothing; the fix of F2 is the model's flag.
-ASSUME ON_SIGNAL_RECOVERY = {}
+\* A stop signal goes to the handler a failure takes (Term), returns in
+\* finalize, and is ignored in a recovery.
+ASSUME ON_SIGNAL_RECOVERY = {"on_error", "repair_error"}
+ASSUME ON_SIGNAL_RETURN_PHASE = "finalize"
+ASSUME SIGNALS_IGNORED_IN_RECOVERY = UPDATER_SIGNALS
 \* The installer has no TERM trap; the fix of F4 is the model's flag.
 ASSUME "TERM" \notin INSTALLER_TRAPS /\ "TERM" \in UPDATER_SIGNALS
 \* A stop of the update unit TERMs the whole control group, and a reboot
@@ -264,7 +273,7 @@ EndRun(claim) == EndRunC(claim, runClean)
 \* earlier run, or the office down) they roll back in full.
 OldWorldKnown == ~inherited /\ svcOn
 
-\* on_error in update.sh: where a failure (or, with the fix of F2, a stop
+\* on_error in update.sh: where a failure (or a stop
 \* signal) at pc p goes. Returns the next pc; the effects are in Fail.
 \* The recovery an arm of ON_ERROR_ARMS or REPAIR_ERROR_ARMS names for a
 \* phase, or "die" for a plain die.
@@ -283,7 +292,6 @@ Handler(p) ==
                 IF OldWorldKnown THEN "rb_bun" ELSE "rb_stop"
            [] ArmOf(ON_ERROR_ARMS, PhaseOf(p)) = "fail_ready" -> "rb_stop"
            \* The plain dies.
-           [] PhaseOf(p) = "stop" -> IF FixStopArm THEN "rb_stop" ELSE "stopFailed"
            \* finalize runs with the ERR trap off (ERR_TRAP_OFF_PHASE) under
            \* set -e: an unguarded failure exits with no final status.
            [] PhaseOf(p) = ERR_TRAP_OFF_PHASE -> IF FixFinalizeGuard THEN "continue" ELSE "unfinished"
@@ -293,7 +301,7 @@ Handler(p) ==
 GoHandler(p) ==
     LET h == Handler(p) IN
     /\ failPhase' = PhaseOf(p)
-    /\ CASE h \in {"recoveryFailed", "early", "stopFailed"} ->
+    /\ CASE h \in {"recoveryFailed", "early"} ->
               EndRunC(h, FALSE) /\ UNCHANGED rbKind
          [] h = "unfinished" ->
               \* set -e exits with no final status: status.json and
@@ -777,21 +785,21 @@ Fault ==
                    runs, kills, terms, reboots, restoredFor, init0>>
 
 \* A stop signal (systemctl stop of the unit, Ctrl-C, a clean reboot). The
-\* unit's control group gets TERM: the installer child has no TERM trap,
-\* and on_signal dies "the updater was stopped during PHASE". With the fix
-\* of F2 the updater runs the phase's recovery (and ignores a second TERM
-\* while it does); with the fix of F4 the installer runs report_failure.
+\* unit's control group gets TERM: the installer child has no TERM trap
+\* (with the fix of F4 it runs report_failure). on_signal runs the
+\* recovery a failure in the same phase runs (ON_SIGNAL_RECOVERY); in a
+\* recovery the updater ignores the signal (SIGNALS_IGNORED_IN_RECOVERY),
+\* and in finalize it goes on (ON_SIGNAL_RETURN_PHASE). A child of a
+\* recovery that a second signal kills fails its step: a Fault there.
 \* code: scripts/update.sh on_signal
 Term ==
     /\ pc # "idle" /\ terms < MaxTerms
     /\ terms' = terms + 1 /\ runClean' = FALSE
     /\ IF pc \in InstallerPcs /\ FixInstallerTermTrap
        THEN ReportFailure ELSE UNCHANGED <<cActive, cEnabled, cMasked, pSnap>>
-    /\ IF FixSignalRollback
-       THEN IF pc \in HandlerPcs \/ pc = "d_bun" \/ PhaseOf(pc) = "finalize"
-            THEN UNCHANGED <<pc, status, lastEnd, broken, rbKind, failPhase, sig>>
-            ELSE sig' = TRUE /\ GoHandler(pc)
-       ELSE EndRunC("stopped", FALSE) /\ UNCHANGED <<rbKind, failPhase, sig>>
+    /\ IF pc \in HandlerPcs \/ pc = "d_bun" \/ PhaseOf(pc) = ON_SIGNAL_RETURN_PHASE
+       THEN UNCHANGED <<pc, status, lastEnd, broken, rbKind, failPhase, sig>>
+       ELSE sig' = TRUE /\ GoHandler(pc)
     /\ UNCHANGED <<disk, office, records, outcome, shownNote, fw, arm, oldCommit, oldBun, inherited,
                    hadTag, needDeps, needBun, prevAtStart, iSnap, iMasked, iMsgs, runs,
                    faults, kills, reboots, newFailed, restoredFor, init0>>

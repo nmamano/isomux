@@ -170,6 +170,7 @@ async function buildFixture(opts: {
     `#!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_LOG"
 if [[ -f $PROGRESS_FILE ]]; then echo "systemctl $* $(cat "$PROGRESS_FILE")" >> "$PROGRESS_LOG"; fi
+if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "systemctl $*"; fi
 [[ $1 == --user ]] && shift
 case $1 in
   cat)
@@ -179,6 +180,9 @@ case $1 in
     [[ -n \${STOP_STAYS_ACTIVE:-} ]] || echo inactive > "$STUB_STATE"
     stops=$(grep -c "systemctl.* stop " "$STUB_LOG")
     if [[ -n \${FAIL_RECOVERY_STOP:-} ]] && ((stops >= 2)); then
+      exit 1
+    fi
+    if [[ -n \${FAIL_STOPS:-} ]] && ((stops <= FAIL_STOPS)); then
       exit 1
     fi
     ;;
@@ -225,6 +229,7 @@ exit 0
 V=1.3.11
 [[ -n \${STUB_LOG:-} ]] && echo "bun $* (cwd=$PWD) v=$V" >> "$STUB_LOG"
 if [[ -f \${PROGRESS_FILE:-} ]]; then echo "bun $* $(cat "$PROGRESS_FILE")" >> "$PROGRESS_LOG"; fi
+if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "bun $*"; fi
 case $1 in
   --version) echo "$V" ;;
   install) [[ -e BREAK_INSTALL ]] && { echo "install broken" >&2; exit 1; } ;;
@@ -240,6 +245,31 @@ exit 0
 `,
   );
   chmodSync(join(bin, "bun"), 0o755);
+  // Signals the updater from inside a stub call, so the signal lands in a
+  // known step: bash runs the trap when that call, its foreground child,
+  // ends. SIGNAL_AT holds one "SIG|nth|glob" line per signal: the nth call
+  // that matches the glob sends SIG to the pid in updater.pid. sent.log
+  // records each signal sent.
+  const signalDir = join(base, "signal");
+  mkdirSync(signalDir);
+  writeFileSync(
+    join(bin, "signal-point"),
+    `#!/usr/bin/env bash
+call=$1 i=0
+while IFS='|' read -r sig nth glob; do
+  i=$((i + 1))
+  [[ -n $glob && $call == $glob ]] || continue
+  n=$(($(cat "$SIGNAL_DIR/count-$i" 2>/dev/null || echo 0) + 1))
+  echo "$n" > "$SIGNAL_DIR/count-$i"
+  ((n == nth)) || continue
+  for _ in $(seq 200); do [[ -s $SIGNAL_DIR/updater.pid ]] && break; sleep 0.025; done
+  kill -"$sig" "$(cat "$SIGNAL_DIR/updater.pid")"
+  echo "$sig at $call" >> "$SIGNAL_DIR/sent.log"
+done <<<"$SIGNAL_AT"
+exit 0
+`,
+  );
+  chmodSync(join(bin, "signal-point"), 0o755);
 
   let late = opts.lateReadyPolls ?? 0;
   readyServer = Bun.serve({
@@ -280,6 +310,7 @@ READY_TIMEOUT_S=${opts.lateReadyPolls ? 3 : 0}
     STUB_STATE: stubState,
     READY_FLAG: readyFlag,
     TEST_STATE_ROOT: stateRoot,
+    SIGNAL_DIR: signalDir,
     READY_AFTER_STARTS: String(opts.readyAfterStarts ?? 1),
     FAIL_STARTS: String(opts.failStarts ?? 0),
     CADDY_ACTIVE: opts.caddyActive === false ? "0" : "1",
@@ -632,6 +663,16 @@ exec /usr/bin/mktemp "$@"
     expect(progress().result).toBe("failed");
     expect(status().result).toBe("failed");
     expect(status().message).toContain("stopped during build");
+    // The stop runs the build phase's recovery: the old code is back on
+    // disk, built, and the office that kept running it was never touched.
+    expect(await head()).toBe(fx.oldCommit);
+    expect(buildSteps()).toEqual([
+      "install 1.3.11",
+      "build 1.3.11",
+      "install 1.3.11",
+      "build 1.3.11",
+    ]);
+    expect(readJournal()).toBeNull();
     // A stopped attempt still ends, in the phase it stopped in.
     const last = progress();
     expect(last.phases?.at(-1)?.[0]).toBe("build");
@@ -2164,5 +2205,281 @@ exit 1
     expect(await head()).toBe(fx.oldCommit);
     expect(serviceOps()).toEqual(["stop", "start"]);
     expect(readJournal()).toBeNull();
+  });
+});
+
+// ---- Stop signals (systemctl stop, Ctrl-C, a clean reboot) ----
+
+// Runs the update with SIGNAL_AT set (see signal-point in buildFixture): each
+// "SIG|nth|glob" line signals the updater's shell from inside the nth stub
+// call that matches the glob.
+async function runSignaled(
+  at: string[],
+  updateSh = UPDATE_SH,
+): Promise<{
+  code: number;
+  signal: ReturnType<typeof Bun.spawn>["signalCode"];
+  out: string;
+  sent: string[];
+}> {
+  fx.env.SIGNAL_AT = at.join("\n");
+  const proc = Bun.spawn(["bash", updateSh, "v2026.7.20"], {
+    env: fx.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const pidFile = join(fx.base, "signal", "updater.pid");
+  writeFileSync(`${pidFile}.tmp`, String(proc.pid));
+  renameSync(`${pidFile}.tmp`, pidFile);
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  const sentLog = join(fx.base, "signal", "sent.log");
+  return {
+    code,
+    signal: proc.signalCode,
+    out: `${out}\n${err}`,
+    sent: existsSync(sentLog)
+      ? readFileSync(sentLog, "utf8").trim().split("\n")
+      : [],
+  };
+}
+
+// Puts a PATH stub in front of a real command: it passes the call to
+// signal-point, then runs the real command.
+function signalStub(name: string): void {
+  const real = Bun.which(name, { PATH: process.env.PATH ?? "" });
+  if (!real) throw new Error(`no ${name} on PATH`);
+  writeFileSync(
+    join(fx.base, "bin", name),
+    `#!/usr/bin/env bash
+if [[ -n \${SIGNAL_AT:-} ]]; then signal-point "${name} $*"; fi
+exec ${real} "$@"
+`,
+    { mode: 0o755 },
+  );
+}
+
+// The final message reports a stop, not a failure. Only for runs whose
+// recovery worked.
+function expectStopMessage(): void {
+  expect(status().result).toBe("failed");
+  expect(status().message).toMatch(/stopped/);
+  expect(status().message).not.toMatch(/fail/);
+}
+
+function serviceState(): string {
+  return readFileSync(join(fx.base, "service-state"), "utf8").trim();
+}
+
+describe("update.sh stop signal", () => {
+  it("a stop in deps after the Bun switch points $BUN back and touches nothing else", async () => {
+    // The target's installer switches Bun, then the stop lands: the
+    // installer is the updater's foreground child at that moment.
+    const signalAfterSwitch = bunModeInstaller().replace(
+      /\nexit 0\n$/,
+      `
+for _ in $(seq 200); do [[ -s @BASE@/signal/updater.pid ]] && break; sleep 0.025; done
+kill -TERM "$(cat @BASE@/signal/updater.pid)"
+echo "TERM at the Bun switch" >> @BASE@/signal/sent.log
+exit 0
+`,
+    );
+    expect(signalAfterSwitch).not.toBe(bunModeInstaller());
+    fx = await buildFixture({
+      newFiles: pinnedRelease({}, signalAfterSwitch),
+    });
+    const r = await runSignaled([]);
+    expect(r.sent).toEqual(["TERM at the Bun switch"]);
+    expect(r.code).not.toBe(0);
+    expect(progress().phases?.at(-1)?.[0]).toBe("deps");
+    expect(bunVersion()).toBe(OLD_BUN);
+    expect(await head()).toBe(fx.oldCommit);
+    expect(buildSteps()).toEqual([]);
+    expect(readJournal()).toBeNull();
+    expectStopMessage();
+  });
+
+  for (const [phase, at] of [
+    ["start", "TERM|1|systemctl --user start *"],
+    // ready_poll writes to /dev/null; lock_gate reads the body.
+    ["readiness", "TERM|1|curl -fsS -o /dev/null *readyz"],
+  ] as const) {
+    it(`a stop in ${phase} stops the new code, rolls the code back and starts it`, async () => {
+      fx = await buildFixture({ newFiles: pinnedRelease() });
+      signalStub("curl");
+      const r = await runSignaled([at]);
+      expect(r.sent).toHaveLength(1);
+      expect(r.code).not.toBe(0);
+      expect(progress().phases?.at(-1)?.[0]).toBe(phase);
+      expect(await head()).toBe(fx.oldCommit);
+      expect(bunVersion()).toBe(OLD_BUN);
+      expect(buildSteps()).toEqual([
+        `install ${PIN}`,
+        `build ${PIN}`,
+        "stop",
+        "start",
+        "stop",
+        `install ${OLD_BUN}`,
+        `build ${OLD_BUN}`,
+        "start",
+      ]);
+      expect(serviceState()).toBe("active");
+      expect(readJournal()).toBeNull();
+      expectStopMessage();
+    });
+  }
+
+  it("a failed stop after the build rolls the code back and starts it", async () => {
+    // systemctl stop gives up (TimeoutStopSec) while the office does stop.
+    fx = await buildFixture({});
+    fx.env.FAIL_STOPS = "1";
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).not.toBe(0);
+    expect(progress().phases?.at(-1)?.[0]).toBe("stop");
+    expect(await head()).toBe(fx.oldCommit);
+    expect(buildSteps()).toEqual([
+      "install 1.3.11",
+      "build 1.3.11",
+      "stop",
+      "stop",
+      "install 1.3.11",
+      "build 1.3.11",
+      "start",
+    ]);
+    expect(serviceState()).toBe("active");
+    expect(readJournal()).toBeNull();
+    expect(status().result).toBe("failed");
+    // The message names the step that failed, not a later one.
+    expect(status().message).not.toMatch(/readiness/);
+  });
+
+  // The second signal lands in the rollback's `bun install`: the updater's
+  // shell goes on, the rollback finishes and the run reports. The recovery
+  // started from a fault (a broken build) or from the first signal.
+  for (const [name, breakBuild, at] of [
+    ["TERM after a fault", true, ["TERM|2|bun install *"]],
+    ["INT after a fault", true, ["INT|2|bun install *"]],
+    ["HUP after a fault", true, ["HUP|2|bun install *"]],
+    [
+      "TERM after a TERM",
+      false,
+      ["TERM|1|bun run build:ui*", "TERM|2|bun install *"],
+    ],
+  ] as const) {
+    it(`a ${name} does not stop the rollback`, async () => {
+      fx = await buildFixture({
+        newFiles: breakBuild ? { BREAK_BUILD: "1" } : {},
+      });
+      const r = await runSignaled([...at]);
+      expect(r.sent).toHaveLength(at.length);
+      expect(r.sent.at(-1)).toMatch(/^[A-Z]+ at bun install /);
+      expect(r.signal).toBeNull();
+      expect(r.code).toBe(1);
+      expect(await head()).toBe(fx.oldCommit);
+      expect(buildSteps()).toEqual([
+        "install 1.3.11",
+        "build 1.3.11",
+        "install 1.3.11",
+        "build 1.3.11",
+      ]);
+      expect(serviceOps()).toEqual([]);
+      expect(readJournal()).toBeNull();
+      expect(status().result).toBe("failed");
+      expect(status().phase).toBe("build");
+    });
+  }
+
+  // git_ready calls fail_ready directly, not through the ERR trap.
+  it("a TERM does not stop the rollback after a failed readiness", async () => {
+    fx = await buildFixture({ readyAfterStarts: 2 });
+    const r = await runSignaled(["TERM|2|bun install *"]);
+    expect(r.sent).toHaveLength(1);
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(1);
+    expect(await head()).toBe(fx.oldCommit);
+    expect(buildSteps()).toEqual([
+      "install 1.3.11",
+      "build 1.3.11",
+      "stop",
+      "start",
+      "stop",
+      "install 1.3.11",
+      "build 1.3.11",
+      "start",
+    ]);
+    expect(serviceState()).toBe("active");
+    expect(readJournal()).toBeNull();
+    expect(progress().phases?.at(-1)?.[0]).toBe("readiness");
+  });
+
+  it("a TERM does not stop the repair arm's recovery start", async () => {
+    fx = await buildFixture({ failStarts: 1 });
+    await sh(fx.repo, `git checkout -q --detach ${fx.newCommit}`);
+    const r = await runSignaled(["TERM|2|systemctl --user start *"]);
+    expect(r.sent).toHaveLength(1);
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(1);
+    expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("");
+    expect(serviceOps()).toEqual(["stop", "start", "stop", "start"]);
+    expect(serviceState()).toBe("active");
+    // The repair's recovery ran once: a second run would find the tag
+    // already restored and report a failed restore.
+    expect(progress().phases?.at(-1)?.[0]).toBe("restart");
+  });
+
+  it("a stop in finalize lets the update finish", async () => {
+    fx = await buildFixture({});
+    signalStub("install");
+    const r = await runSignaled(["TERM|1|install -m 755 *"]);
+    expect(r.sent).toHaveLength(1);
+    expect(r.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(progress().result).toBe("ok");
+    expect(await head()).toBe(fx.newCommit);
+    expect(readFileSync(join(fx.base, "installed-updater"), "utf8")).toContain(
+      "v-new",
+    );
+    expect(readJournal()).toBeNull();
+  });
+
+  it("a stop in the repair arm's restart restores the tag and starts the office", async () => {
+    fx = await buildFixture({});
+    await sh(fx.repo, `git checkout -q --detach ${fx.newCommit}`);
+    const r = await runSignaled(["TERM|1|systemctl --user stop *"]);
+    expect(r.sent).toHaveLength(1);
+    expect(r.code).not.toBe(0);
+    expect(progress().phases?.at(-1)?.[0]).toBe("restart");
+    expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("");
+    expect(serviceOps().at(-1)).toBe("start");
+    expect(serviceState()).toBe("active");
+    expect(status().result).toBe("failed");
+    expect(status().message).toMatch(/stopped/);
+  });
+
+  it("a stop in the repair arm before its first phase restores the tag", async () => {
+    // No command runs between the repair arm's ERR trap and its first
+    // phase, so a probe call there carries the signal. The rest is the real
+    // updater.
+    fx = await buildFixture({});
+    await sh(fx.repo, `git checkout -q --detach ${fx.newCommit}`);
+    const trapLine = "    trap repair_error ERR\n";
+    const source = readFileSync(UPDATE_SH, "utf8");
+    expect(source.split(trapLine)).toHaveLength(2);
+    const probed = join(fx.base, "probed-updater");
+    writeFileSync(
+      probed,
+      source.replace(trapLine, `${trapLine}    signal-point probe\n`),
+      { mode: 0o700 },
+    );
+    const r = await runSignaled(["TERM|1|probe"], probed);
+    expect(r.sent).toHaveLength(1);
+    expect(r.code).not.toBe(0);
+    expect(progress().phases?.at(-1)?.[0]).toBe("fetch");
+    expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("");
+    expect(serviceOps()).toEqual([]);
+    expect(status().result).toBe("failed");
   });
 });

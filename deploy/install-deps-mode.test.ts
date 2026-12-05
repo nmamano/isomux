@@ -71,6 +71,24 @@ exit 0
   chmodSync(join(bin, "systemctl"), 0o755);
 }
 
+const UNIT_NAME = "isomux-update@.service";
+// The update unit as installers before the stop timeout wrote it.
+const OLD_UPDATE_UNIT = `[Unit]
+Description=Isomux update to release %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/isomux-update %i
+`;
+
+// TimeoutStopSec in seconds ("600", "600s", "10min"); NaN when absent or in
+// another form.
+function stopTimeoutSeconds(unit: string): number {
+  const m = /^TimeoutStopSec=(\d+)(s|min)?$/m.exec(unit);
+  if (!m) return NaN;
+  return Number(m[1]) * (m[2] === "min" ? 60 : 1);
+}
+
 interface Run {
   calls: string[];
   out: string;
@@ -156,6 +174,9 @@ function runDepsMode(opts: {
   claudeLink?: boolean;
   // The release's SSH hardening tool cannot be written.
   hardenFails?: boolean;
+  // isomux-update@.service: absent (the default), present, or present
+  // with its write failing.
+  updateUnit?: "present" | "unwritable";
 }): Run {
   const stubLog = join(base, "stub.log");
   const activeFile = join(base, "caddy-active");
@@ -164,6 +185,10 @@ function runDepsMode(opts: {
   const caddyfile = join(base, "Caddyfile");
   const claudeLink = join(base, "claude-link");
   rmSync(claudeLink, { force: true });
+  const unitDir = join(base, "units");
+  rmSync(unitDir, { recursive: true, force: true });
+  mkdirSync(unitDir);
+  if (opts.updateUnit) writeFileSync(join(unitDir, UNIT_NAME), OLD_UPDATE_UNIT);
   if (opts.claudeLink)
     symlinkSync(
       join(
@@ -197,11 +222,17 @@ eval "$(sed -n '/^snapshot_caddy_state()/,/^}/p' "$INSTALL_SH")"
 eval "$(sed -n '/^restore_caddy_state()/,/^}/p' "$INSTALL_SH")"
 eval "$(sed -n '/^deps_only()/,/^}/p' "$INSTALL_SH")"
 eval "$(sed -n '/^report_failure()/,/^}/p' "$INSTALL_SH")"
+eval "$(sed -n '/^write_update_unit()/,/^}/p' "$INSTALL_SH")"
+UPDATE_UNIT=${JSON.stringify(join(unitDir, UNIT_NAME))}
+UPDATER_PATH=/usr/local/sbin/isomux-update
 eval "$(sed -n '/^unlink_bundled_claude()/,/^}/p' "$INSTALL_SH" | sed "s#/usr/local/bin/claude#$CLAUDE_LINK#g")"
 # The stage name only after a write that worked; the status stays the write's
 # (deps_only runs it inside an if, where set -e does not stop it).
 eval "$(sed -n '/^install_rescue_command()/,/^ISOMUX_RESCUE_ROOT_SH$/p' "$INSTALL_SH"; echo 'rc=$?; ((rc)) || echo install_rescue_command; return $rc; }')"
-write_file() { install -d -m 755 "$(dirname "$1")"; install -m "$2" /dev/null "$1"; cat >"$1"; }
+write_file() {
+  ${opts.updateUnit === "unwritable" ? 'if [[ $1 == "$UPDATE_UNIT" ]]; then cat >/dev/null; return 1; fi' : ":"}
+  install -d -m 755 "$(dirname "$1")"; install -m "$2" /dev/null "$1"; cat >"$1"
+}
 RESCUE_PATH=${JSON.stringify(opts.rescueUnwritable ? "/proc/isomux-no-such-dir/isomux-rescue" : join(base, "sbin", "isomux-rescue"))}
 CADDY_PRIOR_ACTIVE=""
 CADDY_PRIOR_ENABLED=""
@@ -697,6 +728,52 @@ describe("install.sh GitHub CLI repository failure", () => {
     });
     expect(r.source).not.toBeNull();
     expect(r.out).toContain("APT_INSTALL: gh");
+  });
+});
+
+// A stop signal runs the update's rollback (scripts/update.sh on_signal), and
+// systemd SIGKILLs it at the unit's stop timeout. The longest rollback,
+// fail_ready, waits up to 60 s for the stop and 90 s for readiness, plus an
+// install and a UI build. The sync is what brings the timeout to a box
+// installed before it.
+describe("install.sh deps-only mode: the update unit's stop timeout", () => {
+  it("gives the update unit a stop timeout a rollback fits in, and reloads systemd", () => {
+    const r = runDepsMode({
+      active: true,
+      enabled: true,
+      updateUnit: "present",
+    });
+    expect(r.code).toBe(0);
+    const unit = readFileSync(join(base, "units", UNIT_NAME), "utf8");
+    expect(stopTimeoutSeconds(unit)).toBeGreaterThanOrEqual(300);
+    // Still the unit the in-UI trigger starts.
+    expect(/^Type=(\S+)$/m.exec(unit)?.[1]).toBe("oneshot");
+    expect(/^ExecStart=(.*)$/m.exec(unit)?.[1]).toBe(
+      "/usr/local/sbin/isomux-update %i",
+    );
+    expect(r.calls).toContain("systemctl daemon-reload");
+  });
+
+  it("does not add the update unit to a box that has none", () => {
+    const r = runDepsMode({ active: true, enabled: true });
+    expect(r.code).toBe(0);
+    expect(existsSync(join(base, "units", UNIT_NAME))).toBe(false);
+  });
+
+  it("warns and goes on when the update unit cannot be written", () => {
+    const r = runDepsMode({
+      active: true,
+      enabled: true,
+      updateUnit: "unwritable",
+    });
+    expect(r.code).toBe(0);
+    expect(r.stages.slice(-3)).toEqual([
+      "write_loopback_bind_if_proxied",
+      "write_update_outcome",
+      "STEP:report",
+    ]);
+    expect(r.out).toMatch(/^LOG: ISOMUX_UPDATE_WARNING=\S/m);
+    expect(r.out).toMatch(/^OUTCOME: \S/m);
   });
 });
 

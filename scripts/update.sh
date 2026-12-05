@@ -121,6 +121,9 @@ BUN_SWITCH_FAILED=""
 JOURNALED=""
 # Set in the already-on-target arm, which has nothing to roll back.
 REPAIR_ARM=""
+# Set when a stop signal started the recovery, so the final message names the
+# stop instead of a failure.
+SIGNALED=""
 CALVER_RE='^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]+)?$'
 BUN_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.+-]*)?$'
 DEPS_WARNING=""
@@ -760,30 +763,47 @@ old_world_known() {
   [[ -z $JOURNALED ]] && svc is-active --quiet "$SERVICE_NAME" 2>/dev/null
 }
 
-# What failed, for the final message.
+# The first command of every recovery (on_error, fail_build, fail_ready,
+# fail_deps, repair_error): no ERR trap inside it, and the updater shell
+# ignores further stop signals, so a recovery always ends with its final
+# status. A child that a second signal kills fails its step, and the run then
+# ends in recovery-failed.
+begin_recovery() {
+  trap - ERR
+  trap '' TERM INT HUP
+}
+
+# What failed, or that a stop signal came, for the final message.
 failed_step() {
+  if [[ -n $SIGNALED ]]; then
+    printf 'was stopped during %s' "$PHASE"
+    return 0
+  fi
   case $PHASE in
     deps) printf 'failed during the dependency sync' ;;
     checkout | install | build) printf 'failed during install/build' ;;
+    stop) printf 'failed to stop %s' "$SERVICE_NAME" ;;
     *) printf 'failed readiness' ;;
   esac
 }
 
 fail_build() {
-  trap - ERR
+  begin_recovery
   old_world_known || fail_ready
-  log "install/build of $TARGET_TAG failed; restoring $OLD_DESC (service was never touched)"
+  local failed
+  failed=$(failed_step)
+  log "update to $TARGET_TAG $failed; restoring $OLD_DESC (service was never touched)"
   if restore_old_code; then
     clear_update_journal
-    die "update to $TARGET_TAG failed during install/build; old version restored, service untouched"
+    die "update to $TARGET_TAG $failed; old version restored, service untouched"
   else
     enter_phase recovery-failed
-    die "update to $TARGET_TAG failed during install/build and restoring $OLD_DESC failed; run the update again to finish or roll back the update"
+    die "update to $TARGET_TAG $failed and restoring $OLD_DESC failed; run the update again to finish or roll back the update"
   fi
 }
 
 fail_ready() {
-  trap - ERR
+  begin_recovery
   local failed
   failed=$(failed_step)
   log "update to $TARGET_TAG $failed; rolling back the code"
@@ -807,32 +827,51 @@ fail_ready() {
 # so the journal goes: a stale one would let a later run take an operator's
 # edit for its own.
 fail_deps() {
-  trap - ERR
+  begin_recovery
   [[ -n $REPAIR_ARM ]] || old_world_known || fail_ready
   if restore_bun; then
     clear_update_journal
   fi
+  [[ -z $SIGNALED ]] ||
+    die "update to $TARGET_TAG was stopped during the dependency sync; $BUN is bun $(bun_running); the checkout, its dependencies, the built UI and the office state are unchanged, and the service is still running $OLD_DESC, but system package changes may be partial"
   [[ -z $BUN_SWITCH_FAILED ]] ||
     die "could not switch to bun@$TARGET_BUN, which $TARGET_TAG pins; $BUN is bun $(bun_running), the checkout is unchanged and the service is still running $OLD_DESC"
   die "could not install $TARGET_TAG's system dependencies; the checkout, its dependencies, the built UI and the office state are unchanged and the service is still running $OLD_DESC, but system package changes may be partial"
 }
 
-# A stopped updater says so instead of leaving a running attempt behind.
+# A stop signal (systemctl stop of the unit, Ctrl-C, a clean reboot) runs the
+# recovery a failure in the same phase runs, so the office is not left on a
+# mix of two releases or down. In finalize the update has landed: the run
+# goes on and writes its records and its final status.
 on_signal() {
-  trap - ERR TERM INT HUP
-  die "the updater was stopped during $PHASE"
+  trap '' TERM INT HUP
+  [[ $DEPLOYMENT_KIND != container ]] || die "the updater was stopped during $PHASE"
+  if [[ $PHASE == finalize ]]; then
+    log "a stop signal came during finalize; the update finishes first"
+    return 0
+  fi
+  SIGNALED=1
+  log "the updater was stopped during $PHASE; running the recovery of that phase"
+  # The repair arm's own recovery puts its provisional tag back first.
+  if [[ -n $REPAIR_ARM ]] && declare -F repair_error >/dev/null; then
+    repair_error
+  fi
+  case $PHASE in
+    init | validate | fetch) die "the updater was stopped during $PHASE" ;;
+  esac
+  on_error
 }
 
 on_error() {
   local failed_phase=$PHASE
-  trap - ERR
+  begin_recovery
   if [[ $DEPLOYMENT_KIND == container ]]; then
     die "container update failed during $failed_phase; check the updater and container service logs"
   fi
   case $failed_phase in
     deps) fail_deps ;;
     checkout | install | build) fail_build ;;
-    start | readiness) fail_ready ;;
+    stop | start | readiness) fail_ready ;;
     *) die "unexpected failure during $failed_phase" ;;
   esac
 }
@@ -949,10 +988,12 @@ git_prepare() {
     }
     repair_error() {
       local failed_phase=$PHASE
-      trap - ERR
+      begin_recovery
+      local ended="failed during $failed_phase"
+      [[ -z $SIGNALED ]] || ended="was stopped during $failed_phase"
       if ! restore_repair_tag; then
         enter_phase recovery-failed
-        die "the $TARGET_TAG repair failed during $failed_phase AND its provisional tag could not be restored; the checkout at $REPO_DIR needs manual attention"
+        die "the $TARGET_TAG repair $ended AND its provisional tag could not be restored; the checkout at $REPO_DIR needs manual attention"
       fi
       PHASE=$failed_phase
       case $failed_phase in
@@ -962,17 +1003,27 @@ git_prepare() {
           # process start, so the running process must see the same state as the
           # checkout. Every command is guarded because the ERR trap is gone but
           # `set -e` is still active, and the final message must always be told.
+          local first="$SERVICE_NAME did not come back up on the first attempt"
+          local down="$SERVICE_NAME could not be restarted"
+          if [[ -n $SIGNALED ]]; then
+            first="the updater was stopped during the restart"
+            down="$first and $SERVICE_NAME could not be started again"
+          fi
           log "the restart did not take; trying once to bring $SERVICE_NAME back up"
           svc stop "$SERVICE_NAME" || true
           if svc start "$SERVICE_NAME" && ready_poll "$READY_TIMEOUT_S"; then
-            die "$repaired, but $SERVICE_NAME did not come back up on the first attempt; $undone; a second start brought $SERVICE_NAME back up, so the office is serving$unrecorded - re-run the update to finish the repair"
+            die "$repaired, but $first; $undone; a second start brought $SERVICE_NAME back up, so the office is serving$unrecorded - re-run the update to finish the repair"
           else
-            die "$repaired, but $SERVICE_NAME could not be restarted; $undone, but the office is still down and needs manual attention"
+            die "$repaired, but $down; $undone, but the office is still down and needs manual attention"
           fi
           ;;
-        readiness) die "$repaired and restarted $SERVICE_NAME, but it did not answer within ${READY_TIMEOUT_S}s; $undone, so look at the service log" ;;
+        readiness)
+          [[ -z $SIGNALED ]] ||
+            die "$repaired and restarted $SERVICE_NAME, but the updater was stopped before $SERVICE_NAME answered; $undone; if the office does not answer, look at the service log"
+          die "$repaired and restarted $SERVICE_NAME, but it did not answer within ${READY_TIMEOUT_S}s; $undone, so look at the service log"
+          ;;
         finalize) die "repaired $TARGET_TAG, but could not record the successful result; $retry" ;;
-        *) die "the $TARGET_TAG repair failed during $failed_phase; $retry" ;;
+        *) die "the $TARGET_TAG repair $ended; $retry" ;;
       esac
     }
     trap repair_error ERR

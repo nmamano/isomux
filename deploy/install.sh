@@ -122,6 +122,8 @@ HARDEN_TOOL=/usr/local/sbin/isomux-harden-ssh
 VERIFY_HARDENING_TOOL=/usr/local/sbin/isomux-verify-hardening
 OOM_TOOL=/usr/local/sbin/isomux-oom-protect
 UPDATE_CONF=/etc/isomux/update.conf
+# The in-UI update trigger (install_updater, write_update_unit).
+UPDATE_UNIT=/etc/systemd/system/isomux-update@.service
 UPDATE_STATE_DIR=/var/lib/isomux-update
 FIREWALL_PORTS_FILE=$STATE_DIR/firewall-ports
 UPDATE_OUTCOME_FILE=/var/lib/isomux-update-public/outcome.json
@@ -6384,14 +6386,7 @@ EOF
   # sudoers matches arguments with globs where * also matches spaces: a tag
   # wildcard there would also authorize appending arbitrary extra unit names
   # to the same systemctl call.
-  write_file /etc/systemd/system/isomux-update@.service 644 <<EOF
-[Unit]
-Description=Isomux update to release %i
-
-[Service]
-Type=oneshot
-ExecStart=$UPDATER_PATH %i
-EOF
+  write_update_unit
   install -d -m 755 /etc/polkit-1/rules.d
   write_file /etc/polkit-1/rules.d/50-isomux-update.rules 644 <<EOF
 // Installed by the isomux installer. Lets the unprivileged service user start
@@ -6407,6 +6402,27 @@ polkit.addRule(function (action, subject) {
     return polkit.Result.YES;
   }
 });
+EOF
+  systemctl daemon-reload
+}
+
+# The update unit the in-UI trigger starts. A stop signal (systemctl stop of
+# the unit, a clean reboot) runs the updater's rollback, and systemd kills it
+# at TimeoutStopSec (90 s by default). The longest rollback waits up to 60 s
+# for the office to stop, reinstalls and rebuilds the old release, and waits
+# up to 90 s for it to answer: 600 s holds that with margin. deps_only writes
+# it too, so a box installed before the timeout gets it at its next update.
+# The write's status is returned on its own: deps_only runs this inside an
+# if, where set -e does not stop it.
+write_update_unit() {
+  write_file "$UPDATE_UNIT" 644 <<EOF || return 1
+[Unit]
+Description=Isomux update to release %i
+
+[Service]
+Type=oneshot
+ExecStart=$UPDATER_PATH %i
+TimeoutStopSec=600
 EOF
   systemctl daemon-reload
 }
@@ -9829,6 +9845,12 @@ deps_only() {
   configure_codex_sandbox
   configure_bwrap_apparmor
   configure_user_manager
+  # Only on a box that has the in-UI trigger: a sync does not add one.
+  if [[ -f $UPDATE_UNIT ]] && ! (set -Ee; write_update_unit); then
+    log "warning: could not write the stop timeout to $UPDATE_UNIT"
+    log "ISOMUX_UPDATE_WARNING=the update's stop timeout was not set; the next update tries again"
+    outcome_add "The update's stop timeout was not set. The next update tries again."
+  fi
   unlink_bundled_claude
   local renewal_rc=0
   set +e

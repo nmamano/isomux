@@ -58,6 +58,7 @@ log() { echo "LOG: $*"; }
 die() { echo "DIE: $*"; exit 1; }
 step() { :; }
 eval "$(sed -n '/^install_updater()/,/^}$/p' "$INSTALL_SH")"
+eval "$(sed -n '/^write_update_unit()/,/^}$/p' "$INSTALL_SH")"
 eval "$(sed -n '/^install_rescue_command()/,/^ISOMUX_RESCUE_ROOT_SH$/p' "$INSTALL_SH"; echo "}")"
 # The member OS user command has its own test; here it only must not stop
 # install_updater.
@@ -78,6 +79,7 @@ install() {
 systemctl() { :; }
 DRY_RUN=""
 UPDATE_CONF=$BASE/etc/isomux/update.conf
+UPDATE_UNIT=$BASE/root/etc/systemd/system/isomux-update@.service
 UPDATE_STATE_DIR=$BASE/update-state
 UPDATER_PATH=$BASE/sbin/isomux-update
 RESCUE_PATH=$BASE/sbin/isomux-rescue
@@ -123,6 +125,24 @@ describe("install.sh install_updater installed-release record", () => {
     writeFileSync(recordPath(), "v2026.7.20\n");
     runInstallUpdater("v2026.7.18");
     expect(readFileSync(recordPath(), "utf8").trim()).toBe("v2026.7.18");
+  });
+
+  // A stop signal runs the update's rollback (scripts/update.sh on_signal),
+  // and systemd SIGKILLs it at the unit's stop timeout. The longest
+  // rollback, fail_ready, waits up to 60 s for the stop and 90 s for
+  // readiness, plus an install and a UI build.
+  it("gives the update unit a stop timeout a rollback fits in", () => {
+    runInstallUpdater("v2026.7.18");
+    const unit = readFileSync(
+      join(base, "root/etc/systemd/system/isomux-update@.service"),
+      "utf8",
+    );
+    const m = /^TimeoutStopSec=(\d+)(s|min)?$/m.exec(unit);
+    const seconds = m ? Number(m[1]) * (m[2] === "min" ? 60 : 1) : NaN;
+    expect(seconds).toBeGreaterThanOrEqual(300);
+    expect(/^ExecStart=(.*)$/m.exec(unit)?.[1]).toBe(
+      `${join(base, "sbin", "isomux-update")} %i`,
+    );
   });
 
   it("a ref that is not a release leaves the record as it is", () => {

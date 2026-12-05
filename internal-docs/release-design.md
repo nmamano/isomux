@@ -386,6 +386,7 @@ or a commit and was never updated has no record and no release tag in
    recovery itself fails).
 4. Stop the service, wait until inactive. The office is down from here
    until the readiness poll passes, so nothing slow runs in this window.
+   A stop that fails rolls back as in step 7.
 5. (Removed.) Updaters before 2026-10 tarred the whole state root here,
    with the service stopped. On a large office that took over ten minutes of
    down time per update, and the state root now stays in place.
@@ -415,6 +416,14 @@ when the run wrote the journal and the office runs. Otherwise (a journal from
 an earlier run, or the office down) it rolls back in full, as in step 7, and
 the office is started again. A recovery that fails keeps the journal, so
 running the update again finishes or rolls back the update.
+
+**Stop signals.** A stop of the update unit, a Ctrl-C or a clean reboot
+runs the recovery that a failure in the same phase runs. The updater then
+ignores further stop signals and always writes its final status. A child
+that a second signal kills fails its step, and the run ends as a failed
+recovery. A stop during finalize lets the update finish. The update unit's
+`TimeoutStopSec` (600 s) holds the longest rollback; the installer writes
+it, and the dependency sync writes it to a box that has the unit.
 
 The code-only rollback rests on three things: releases keep state readable
 by the previous release, a migration copies the files it touches before it

@@ -154,14 +154,14 @@ describe("install.sh escalation: polkit rule", () => {
 
 describe("install.sh escalation: template unit + placement", () => {
   it("root-owned oneshot template running the installed updater on %i", () => {
-    const open =
-      "write_file /etc/systemd/system/isomux-update@.service 644 <<EOF\n";
-    const start = SRC.indexOf(open);
-    expect(start).toBeGreaterThan(-1);
-    const lines = SRC.slice(
-      start + open.length,
-      SRC.indexOf("\nEOF\n", start),
-    ).split("\n");
+    expect(SRC).toMatch(
+      /^UPDATE_UNIT=\/etc\/systemd\/system\/isomux-update@\.service$/m,
+    );
+    // write_update_unit writes it; install_updater and deps_only call it.
+    const open = /^ {2}write_file "\$UPDATE_UNIT" 644 <<EOF[^\n]*\n/m.exec(SRC);
+    if (!open) throw new Error("no write of $UPDATE_UNIT");
+    const start = open.index + open[0].length;
+    const lines = SRC.slice(start, SRC.indexOf("\nEOF\n", start)).split("\n");
     expect(lines).toContain("Type=oneshot");
     expect(lines).toContain("ExecStart=$UPDATER_PATH %i");
     // On-demand only: no [Install] section, nothing enables it at boot.
@@ -173,7 +173,8 @@ describe("install.sh escalation: template unit + placement", () => {
     const guard = SRC.indexOf("skipping updater installation");
     const updater = SRC.indexOf('install -m 755 "$tmp" "$UPDATER_PATH"');
     const unit = SRC.indexOf(
-      "write_file /etc/systemd/system/isomux-update@.service",
+      "\n  write_update_unit\n",
+      SRC.indexOf("\ninstall_updater() {"),
     );
     const rule = SRC.indexOf("50-isomux-update.rules");
     const reload = SRC.indexOf("systemctl daemon-reload", unit);

@@ -178,7 +178,9 @@ describe("Update.tla conformance block", () => {
         "FIREWALL_RECORD_KINDS",
         "UPDATER_SIGNALS",
         "ON_SIGNAL_RECOVERY",
+        "ON_SIGNAL_RETURN_PHASE",
         "RECOVERY_FUNCTIONS",
+        "SIGNALS_IGNORED_IN_RECOVERY",
         "INSTALLER_TRAPS",
         "UPDATE_UNIT_TYPE",
         "SERVICE_RESTART",
@@ -337,22 +339,72 @@ describe("Update.tla conformance block", () => {
     );
   });
 
-  // Every command on_signal runs, other than dropping its traps and die.
-  it("ON_SIGNAL_RECOVERY is what on_signal runs besides die", () => {
-    for (const f of setOf("RECOVERY_FUNCTIONS"))
-      expect(defined(UPDATE, f) ? f : `${f} (not defined)`).toBe(f);
-    const commands = body(UPDATE, "on_signal")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== "" && !line.startsWith("#"))
-      .map((line) => line.split(/\s+/)[0]!)
-      .filter((cmd) => cmd !== "trap" && cmd !== "die");
-    expect(sorted(new Set(commands))).toEqual(setOf("ON_SIGNAL_RECOVERY"));
-    expect(
-      setOf("ON_SIGNAL_RECOVERY").every((f) =>
-        setOf("RECOVERY_FUNCTIONS").includes(f),
+  // The recoveries on_signal goes on to; the rest of what it does is
+  // traps, a log line, die or return.
+  it("ON_SIGNAL_RECOVERY is the recoveries on_signal runs", () => {
+    const text = body(UPDATE, "on_signal");
+    const candidates = [
+      "on_error",
+      "repair_error",
+      "fail_build",
+      "fail_deps",
+      "fail_ready",
+      "restore_old_code",
+      "restore_bun",
+      "restore_repair_tag",
+    ];
+    const calls = candidates.filter((f) =>
+      new RegExp(`(^|[\\s;&|({])${escape(f)}(\\s|;|$)`, "m").test(text),
+    );
+    expect(sorted(calls)).toEqual(setOf("ON_SIGNAL_RECOVERY"));
+    for (const f of calls) expect(defined(UPDATE, f) ? f : `${f}?`).toBe(f);
+  });
+
+  // on_signal returns, and so lets the run go on, only in a branch that
+  // tests the phase.
+  it("ON_SIGNAL_RETURN_PHASE is the phase in which on_signal returns", () => {
+    const lines = body(UPDATE, "on_signal").split("\n");
+    const phases = new Set<string>();
+    lines.forEach((line, i) => {
+      if (!/(^|[\s;{])return(\s|;|$)/.test(line)) return;
+      const test = lines
+        .slice(0, i + 1)
+        .findLast((l) => /\$\{?PHASE\}?"? == /.test(l));
+      if (!test) throw new Error(`a return outside a phase test: ${line}`);
+      for (const m of test.matchAll(/\$\{?PHASE\}?"? == "?([a-z-]+)/g))
+        phases.add(m[1]!);
+    });
+    expect(sorted(phases)).toEqual([strOf("ON_SIGNAL_RETURN_PHASE")]);
+  });
+
+  // Every recovery ignores the stop signals before it does anything else, so
+  // a second signal does not cut it short. on_signal ignores them before it
+  // runs a recovery or returns.
+  it("SIGNALS_IGNORED_IN_RECOVERY: begin_recovery ignores them, and every recovery and on_signal ignore them first", () => {
+    const ignored = (text: string): string[] => {
+      const m = /^\s*(?:\S.*?\s)?trap '' ([A-Z ]+?)\s*(?:;|\}|$)/m.exec(text);
+      return m ? sorted(m[1]!.trim().split(/\s+/)) : [];
+    };
+    const signals = setOf("SIGNALS_IGNORED_IN_RECOVERY");
+    expect(signals).toEqual(setOf("UPDATER_SIGNALS"));
+    expect(ignored(body(UPDATE, "begin_recovery"))).toEqual(signals);
+    for (const f of setOf("RECOVERY_FUNCTIONS")) {
+      const first = body(UPDATE, f)
+        .split("\n")
+        .map((l) => l.trim())
+        .find((l) => l !== "" && !l.startsWith("#") && !l.startsWith("local "));
+      expect([f, first]).toEqual([f, "begin_recovery"]);
+    }
+    const onSignal = body(UPDATE, "on_signal");
+    expect(ignored(onSignal)).toEqual(signals);
+    const trapAt = onSignal.search(/trap '' /);
+    const after = [
+      ...setOf("ON_SIGNAL_RECOVERY").map((f) =>
+        onSignal.search(new RegExp(`(^|[\\s;&|({])${escape(f)}(\\s|;|$)`, "m")),
       ),
-    ).toBe(true);
+      onSignal.search(/(^|[\s;{])return(\s|;|$)/m),
+    ];
+    for (const at of after) expect(at).toBeGreaterThan(trapAt);
   });
 
   // The installer's own traps (heredoc bodies are other scripts). Only the
@@ -373,17 +425,16 @@ describe("Update.tla conformance block", () => {
     expect(anyStop.length > 0).toBe(stopInModel);
   });
 
-  // The system unit install_updater writes for the in-UI trigger.
+  // The system unit install_updater (and deps_only, on a box that has it)
+  // writes for the in-UI trigger.
   it("UPDATE_UNIT_TYPE matches isomux-update@.service, with the default kill mode", () => {
-    const text = body(INSTALL, "install_updater");
-    expect(text).toContain(
-      "write_file /etc/systemd/system/isomux-update@.service",
+    expect(script(INSTALL)).toMatch(
+      /^UPDATE_UNIT=\/etc\/systemd\/system\/isomux-update@\.service$/m,
     );
-    const unit = unitText(
-      raw(INSTALL),
-      "/etc/systemd/system/isomux-update@.service",
-      "install_updater",
+    expect(body(INSTALL, "install_updater")).toMatch(
+      /^\s*write_update_unit\b/m,
     );
+    const unit = unitText(raw(INSTALL), '"$UPDATE_UNIT"', "write_update_unit");
     expect(/^Type=(\S+)$/m.exec(unit)?.[1]).toBe(strOf("UPDATE_UNIT_TYPE"));
     expect(unit).not.toMatch(/^KillMode=/m);
     expect(unit).not.toMatch(/^KillSignal=/m);
