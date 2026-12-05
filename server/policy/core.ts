@@ -316,6 +316,32 @@ export const CALL_ACTIONS = [
 ] as const;
 export type CallAction = (typeof CALL_ACTIONS)[number];
 
+// secret.* (row 13, server/policy/secrets.ts): which connection swaps which
+// secret, and which app reads which vault secret as a raw value.
+// secret.swap: a proxy connection. member: it comes from a member OS user;
+// userIds: the members tied to that uid (empty for a connection that is not
+// a member's).
+export interface SecretClientFacts {
+  member: boolean;
+  userIds: string[];
+}
+
+// secret.appRead: an app. appKey: grantKey(name, createdAt) of the app;
+// appOwner: its owner's userId, "" for none.
+export interface SecretAppFacts {
+  appKey: string;
+  appOwner: string;
+}
+
+// The secret. scope: "office" or "user"; secretUser: the member of a member
+// secret, "" for an office secret; grants: grantKey of each app its grant
+// list names (secret.appRead only, empty on secret.swap).
+export interface SecretFacts {
+  scope: string;
+  secretUser: string;
+  grants: string[];
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -373,6 +399,18 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "secret.swap";
+      principal: SecretClientFacts;
+      resource: SecretFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "secret.appRead";
+      principal: SecretAppFacts;
+      resource: SecretFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: RecordAction;
       principal: RecordActorFacts;
       resource: RecordFacts;
@@ -402,6 +440,8 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "prompt.answer",
   ...RECORD_ACTIONS,
   ...CALL_ACTIONS,
+  "secret.swap",
+  "secret.appRead",
 ];
 
 // The principal and resource entity types of each action in
@@ -436,6 +476,8 @@ export const ACTION_TYPES: Readonly<
   "call.userFields": { principal: "CallActor", resource: "CallTarget" },
   "call.killedRoster": { principal: "CallActor", resource: "CallTarget" },
   "call.thumbnailPath": { principal: "CallActor", resource: "CallTarget" },
+  "secret.swap": { principal: "SecretClient", resource: "Secret" },
+  "secret.appRead": { principal: "SecretApp", resource: "Secret" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -474,6 +516,7 @@ export const POLICY_IDS = {
   reachFactsInvalid: "reach-facts-invalid",
   recordFactsInvalid: "record-facts-invalid",
   callFactsInvalid: "call-facts-invalid",
+  secretFactsInvalid: "secret-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -486,6 +529,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.reachFactsInvalid,
   POLICY_IDS.recordFactsInvalid,
   POLICY_IDS.callFactsInvalid,
+  POLICY_IDS.secretFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules
@@ -496,7 +540,7 @@ export const POLICY_FACTS_INVALID = "policy_facts_invalid";
 // or a rule errored. A bug, not a refusal.
 export const POLICY_ENGINE_ERROR = "policy_engine_error";
 
-// The answer of a handler decision (records.ts, calls.ts): true allowed,
+// The answer of a handler decision (records.ts, calls.ts, secrets.ts): true allowed,
 // false refused (the handler's 403), or a policy core failure, which a route
 // answers with a 500 and no message (decisionRefusal in executor.ts).
 export type DecisionAnswer =

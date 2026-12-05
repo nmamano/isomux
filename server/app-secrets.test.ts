@@ -35,6 +35,12 @@ import {
   type SecretScope,
 } from "./secret-store.ts";
 import { createFakeAppSupervisor } from "./test-support/fake-app-supervisor.ts";
+import {
+  restoreShippedCedarPolicies,
+  setCedarPoliciesForTest,
+  shippedPolicyText,
+} from "./policy/cedar.ts";
+import { takePolicyEvents } from "./policy/policy-events.ts";
 import type { AppRecord } from "../shared/types.ts";
 
 const PARSER = fileURLToPath(
@@ -213,6 +219,39 @@ describe("what an app's file holds", () => {
     expect(t.file("ownerless")).toBe(
       fileOf(ownerless, { OFFICE_KEY: "fake-office-0001" }),
     );
+  });
+
+  // Slice 13 of task 00d83732: Cedar decides each value (secret.appRead),
+  // and a failure of the policy core leaves the value out; the file is
+  // still written. MUTANT: envFor that keeps a value unless the answer is
+  // false (dies on the file).
+  it("leaves out every value when the policy core fails, and still writes the file", async () => {
+    const t = setup();
+    const bot = t.install(app("bot", 1));
+    add(t.store, OFFICE, "OFFICE_KEY", "fake-office-0001", [bot]);
+    add(t.store, ALICE, "ALICE_KEY", "fake-alice-0001", [bot]);
+    // Enabling condition: with the shipped rules both values reach the app.
+    await t.appSecrets.sync();
+    expect(t.file("bot")).toBe(
+      fileOf(bot, {
+        ALICE_KEY: "fake-alice-0001",
+        OFFICE_KEY: "fake-office-0001",
+      }),
+    );
+    const text = shippedPolicyText();
+    const at = text.indexOf('@id("secret-facts-invalid")');
+    const unless = text.indexOf("unless {", at);
+    expect([at > 0, unless > at]).toEqual([true, true]);
+    setCedarPoliciesForTest(
+      `${text.slice(0, unless)}unless { false &&${text.slice(unless + "unless {".length)}`,
+    );
+    try {
+      await t.appSecrets.sync();
+      expect(t.file("bot")).toBe(fileOf(bot));
+    } finally {
+      restoreShippedCedarPolicies();
+      takePolicyEvents();
+    }
   });
 
   it("drops both values of a name that two scopes give one app, and logs no value", async () => {

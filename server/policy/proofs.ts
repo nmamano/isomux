@@ -280,4 +280,17 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property,
     expect: "holds",
   })),
+  // The secrets (row 13, slice 13).
+  {
+    name: "secret.swap: a member connection never swaps another member's secret",
+    action: "secret.swap",
+    property: "secret-swap-own.cedar",
+    expect: "holds",
+  },
+  {
+    name: "secret.appRead: an app reads only a secret that grants it, and a member secret only of its owner",
+    action: "secret.appRead",
+    property: "secret-app-read.cedar",
+    expect: "holds",
+  },
 ];

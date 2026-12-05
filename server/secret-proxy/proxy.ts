@@ -105,6 +105,16 @@ export interface ProxySnapshot {
   // several members may share a uid). Absent or empty: no member has an OS
   // user.
   members?: { uid: number; userId: string }[];
+  // The placeholders each connection may swap, as the server decided them
+  // (server/policy/secrets.ts, swapSets): the child reads no rule.
+  swappable: SwapSets;
+}
+
+// `all`: a connection from a uid that no member is tied to. `byUid`: one
+// entry per member uid in `members`.
+export interface SwapSets {
+  all: string[];
+  byUid: { uid: number; placeholders: string[] }[];
 }
 
 // Seams for tests. The production child (main.ts) passes none.
@@ -178,32 +188,38 @@ interface State {
   patterns: string[];
   issuer: LeafIssuer;
   contexts: Map<string, SecureContext>;
-  // uid -> the members that run as that OS user (snapshot.members; task
-  // 12c796b2: several members may share one).
-  memberOf: Map<number, ReadonlySet<string>>;
+  // The member uids (snapshot.members; task 12c796b2: several members may
+  // share one).
+  memberUids: ReadonlySet<number>;
+  // The placeholders a connection that is not a member's swaps, and those of
+  // each member uid (snapshot.swappable).
+  swapAll: ReadonlySet<string>;
+  swapByUid: Map<number, ReadonlySet<string>>;
 }
 
-// The secrets one connection may swap: every secret, or, for a connection
-// from a member OS user, the office's and those of the members tied to that
-// uid. Set at the CONNECT, checked at every request in the tunnel.
-type ConnectionSet =
-  { kind: "all" } | { kind: "member"; userIds: ReadonlySet<string> };
+// Who a connection is: a member OS user's uid, or "all" (any other uid).
+// Set at the CONNECT. Its placeholders come from the current snapshot at
+// every request in the tunnel, so a secret added later is swapped, and a tie
+// removed later stops the swap. A uid whose last tie goes swaps nothing on
+// its old tunnels, not even the office's secrets; a new CONNECT is "all".
+type ConnectionSet = { kind: "all" } | { kind: "member"; uid: number };
 
 const ALL: ConnectionSet = { kind: "all" };
+const NONE: ReadonlySet<string> = new Set();
 
 // The set of a client with peer uid `uid`.
 function connectionSet(state: State, uid: number | null): ConnectionSet {
-  const userIds = uid === null ? undefined : state.memberOf.get(uid);
-  return userIds === undefined ? ALL : { kind: "member", userIds };
+  return uid !== null && state.memberUids.has(uid)
+    ? { kind: "member", uid }
+    : ALL;
 }
 
-function mayUse(set: ConnectionSet, secret: ProxySecret): boolean {
-  return (
-    set.kind === "all" ||
-    secret.scope === "office" ||
-    (secret.scope.startsWith("user:") &&
-      set.userIds.has(secret.scope.slice("user:".length)))
-  );
+// The placeholders `set` swaps in `state`. A member uid that the snapshot
+// lists no set for swaps nothing: it never falls back to `all`.
+function swappableOf(state: State, set: ConnectionSet): ReadonlySet<string> {
+  return set.kind === "all"
+    ? state.swapAll
+    : (state.swapByUid.get(set.uid) ?? NONE);
 }
 
 // The secret whose placeholder is `candidate`: undefined when none,
@@ -215,7 +231,7 @@ function secretOf(
 ): ProxySecret | "foreign" | undefined {
   const secret = state.byPlaceholder.get(candidate);
   if (!secret) return undefined;
-  return mayUse(set, secret) ? secret : "foreign";
+  return swappableOf(state, set).has(candidate) ? secret : "foreign";
 }
 
 // The 403 of a placeholder that the connection may not use. No secret name:
@@ -253,20 +269,15 @@ function deriveState(snapshot: ProxySnapshot, options: ProxyOptions): State {
       isTerminable,
     ),
     contexts: new Map(),
-    memberOf: membersByUid(snapshot.members ?? []),
+    memberUids: new Set((snapshot.members ?? []).map((m) => m.uid)),
+    swapAll: new Set(snapshot.swappable.all),
+    swapByUid: new Map(
+      snapshot.swappable.byUid.map(({ uid, placeholders }) => [
+        uid,
+        new Set(placeholders),
+      ]),
+    ),
   };
-}
-
-function membersByUid(
-  members: readonly { uid: number; userId: string }[],
-): Map<number, ReadonlySet<string>> {
-  const byUid = new Map<number, Set<string>>();
-  for (const { uid, userId } of members) {
-    const set = byUid.get(uid) ?? new Set<string>();
-    set.add(userId);
-    byUid.set(uid, set);
-  }
-  return byUid;
 }
 
 // The proxy ends TLS for this host on this port.
@@ -1220,7 +1231,7 @@ export function createSecretProxy(
     // 2d-ii). So while any member has one, every CONNECT asks for the peer
     // uid, and a lookup that fails gets the 407. Without the password, a
     // member's uid is served as the office's is (their headless Chrome).
-    const tying = state.memberOf.size > 0;
+    const tying = state.memberUids.size > 0;
     let uid: number | null = null;
     if (!withPassword || tying) {
       try {

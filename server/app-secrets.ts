@@ -27,6 +27,7 @@ import type { AppRecord } from "../shared/types.ts";
 import { APP_PROXY_SECRET_ENV } from "./app-proxy-secret.ts";
 import type { AppSupervisor } from "./app-supervisor.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
+import { appReadAllowed } from "./policy/secrets.ts";
 import {
   SecretStoreUnreadableError,
   type SecretScope,
@@ -117,10 +118,11 @@ export function createAppSecrets(deps: AppSecretsDeps) {
   }
 
   // The values `app` gets: the office secrets and its owner's secrets whose
-  // grant names this app and its creation time.
+  // grant names this app and its creation time (secret.appRead,
+  // server/policy/secrets.ts). Only these two scopes are read: no other
+  // member's values are read at all.
   function envFor(app: AppRecord): Record<string, string> {
     const scopes: SecretScope[] = [{ kind: "office" }];
-    // A member secret goes only to an app that member owns.
     if (app.userId) scopes.push({ kind: "user", userId: app.userId });
     const env: Record<string, string> = {};
     const clashed = new Set<string>();
@@ -128,11 +130,8 @@ export function createAppSecrets(deps: AppSecretsDeps) {
       const owned = ownedIn(scope);
       for (const secret of readScope(scope)) {
         if (owned(secret.name)) continue;
-        const granted = (secret.apps ?? []).some(
-          (grant) =>
-            grant.name === app.name && grant.createdAt === app.createdAt,
-        );
-        if (!granted) continue;
+        // A refusal or a policy failure leaves the secret out.
+        if (appReadAllowed(app, scope, secret.apps ?? []) !== true) continue;
         if (secret.name in env) clashed.add(secret.name);
         env[secret.name] = secret.value;
       }

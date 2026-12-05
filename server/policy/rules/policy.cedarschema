@@ -196,3 +196,24 @@ action "call.accountScope", "call.appContext", "call.userFields", "call.killedRo
   resource: CallTarget,
   context: {},
 };
+
+// secret.*: which proxy connection swaps which secret, and which app reads
+// which vault secret as a raw value (row 13, server/policy/secrets.ts).
+// SecretClient: member is true for a connection from a member OS user,
+// userIds the members tied to that uid. SecretApp: appKey is grantKey(name,
+// createdAt), appOwner the owner's userId or "". Secret: scope "office" or
+// "user", secretUser the member of a member secret or "", grants the
+// grantKey of each app the secret's grant list names (secret.appRead only).
+entity SecretClient = { member: Bool, userIds: Set<String> };
+entity SecretApp = { appKey: String, appOwner: String };
+entity Secret = { scope: String, secretUser: String, grants: Set<String> };
+action "secret.swap" appliesTo {
+  principal: SecretClient,
+  resource: Secret,
+  context: {},
+};
+action "secret.appRead" appliesTo {
+  principal: SecretApp,
+  resource: Secret,
+  context: {},
+};

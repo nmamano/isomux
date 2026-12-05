@@ -15,6 +15,7 @@ import {
   proxyBasic,
   startHttpsStub,
   TEST_CLIENT_TOKEN,
+  withSwapSets,
   tlsThrough,
 } from "../test-support/secret-proxy-stubs.ts";
 import { ByteReader } from "./http1.ts";
@@ -48,8 +49,10 @@ afterAll(async () => {
   await echo.close();
 });
 
-function snapshot(extra: Partial<ProxySnapshot> = {}): ProxySnapshot {
-  return {
+function snapshot(
+  extra: Partial<Omit<ProxySnapshot, "swappable">> = {},
+): ProxySnapshot {
+  return withSwapSets({
     secrets: [
       {
         scope: "office",
@@ -68,7 +71,7 @@ function snapshot(extra: Partial<ProxySnapshot> = {}): ProxySnapshot {
     upstreamProxy: null,
     clientToken: TEST_CLIENT_TOKEN,
     ...extra,
-  };
+  });
 }
 
 function supervise(
@@ -310,22 +313,23 @@ describe("the supervisor", () => {
       const BOB_VALUE = "fake-bob-FAKEbobFAKEbobFAKEbob0001";
       const BOB_PLACEHOLDER = "fake_PLACEHOLDER_bob_0001";
       const base = snapshot();
-      const withBob = (members: ProxySnapshot["members"]) => ({
-        ...base,
-        secrets: [
-          ...base.secrets,
-          {
-            scope: "user:bob",
-            ownerId: "bob",
-            name: "BOB_TOKEN",
-            value: BOB_VALUE,
-            hosts: ["api.stub.test"],
-            form: { kind: "authorization" as const },
-            placeholder: BOB_PLACEHOLDER,
-          },
-        ],
-        members,
-      });
+      const withBob = (members: ProxySnapshot["members"]) =>
+        withSwapSets({
+          ...base,
+          secrets: [
+            ...base.secrets,
+            {
+              scope: "user:bob",
+              ownerId: "bob",
+              name: "BOB_TOKEN",
+              value: BOB_VALUE,
+              hosts: ["api.stub.test"],
+              form: { kind: "authorization" as const },
+              placeholder: BOB_PLACEHOLDER,
+            },
+          ],
+          members,
+        });
       let current = withBob([]);
       const { supervisor } = supervise({
         snapshot: () => current,

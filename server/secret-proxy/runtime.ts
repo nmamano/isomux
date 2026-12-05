@@ -32,6 +32,7 @@ import {
 } from "./material.ts";
 import type { ProxySecret, ProxySnapshot, ProxyUse } from "./proxy.ts";
 import { createProxySupervisor, type ProxySupervisor } from "./supervisor.ts";
+import { swapSets } from "../policy/secrets.ts";
 
 // What env-loader merges for one member (or for an unowned context).
 export interface SecretEnvironment {
@@ -323,16 +324,24 @@ export function createSecretsRuntime(deps: SecretsRuntimeDeps) {
     );
   }
 
+  // The swap sets come from the same secrets and member ties that the
+  // snapshot carries, never from a cache, so the three always agree.
   function snapshot(): ProxySnapshot {
     const current = ensureMaterial();
+    const secrets = readAll().flatMap((entry) => [
+      ...entry.secrets,
+      ...entry.oauth,
+    ]);
+    const members = deps.memberUids?.() ?? [];
     return {
-      secrets: readAll().flatMap((entry) => [...entry.secrets, ...entry.oauth]),
+      secrets,
       caCertPem: current.ca.certPem,
       caKeyPem: current.ca.keyPem,
       rootsPem: systemRoots ?? "",
       upstreamProxy: companyProxy(deps.serverEnv),
       clientToken: proxyClientToken(current.placeholderKey),
-      members: deps.memberUids?.() ?? [],
+      members,
+      swappable: swapSets(secrets, members),
     };
   }
 

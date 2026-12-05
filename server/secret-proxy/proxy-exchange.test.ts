@@ -24,6 +24,7 @@ import {
   exchange,
   startEchoStub,
   TEST_CLIENT_TOKEN,
+  withSwapSets,
   tlsThrough,
   type SeenRequest,
 } from "../test-support/secret-proxy-stubs.ts";
@@ -315,15 +316,19 @@ const clock = { now: 1_000_000_000 };
 const uses: ProxyUse[] = [];
 const logs: string[] = [];
 
-function snapshot(secrets = SECRETS): ProxySnapshot {
-  return {
+function snapshot(
+  secrets = SECRETS,
+  members?: ProxySnapshot["members"],
+): ProxySnapshot {
+  return withSwapSets({
     secrets,
     caCertPem: officeCa.certPem,
     caKeyPem: officeCa.keyPem,
     rootsPem: createCertificateAuthority().certPem,
     upstreamProxy: null,
     clientToken: TEST_CLIENT_TOKEN,
-  };
+    ...(members ? { members } : {}),
+  });
 }
 
 beforeAll(async () => {
@@ -805,10 +810,7 @@ describe("a member's own OS user", () => {
 
   beforeAll(async () => {
     tiedProxy = createSecretProxy(
-      {
-        ...snapshot([...SECRETS, ALICE_QUERY]),
-        members: [{ uid: BOB_UID, userId: "bob" }],
-      },
+      snapshot([...SECRETS, ALICE_QUERY], [{ uid: BOB_UID, userId: "bob" }]),
       { use: () => {}, log: (code) => tiedLogs.push(code) },
       {
         standIns: Object.fromEntries(NAMES.map((n) => [`${n}:443`, stub.port])),

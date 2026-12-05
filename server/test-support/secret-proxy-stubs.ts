@@ -30,6 +30,19 @@ import {
   createLeafIssuer,
   type CertificateAuthority,
 } from "../secret-proxy/x509.ts";
+import type { ProxySnapshot } from "../secret-proxy/proxy.ts";
+import { swapSets } from "../policy/secrets.ts";
+
+// A test snapshot with the swap sets the server would give it: computed from
+// its own secrets and member ties, as runtime.ts snapshot() does.
+export function withSwapSets(
+  snapshot: Omit<ProxySnapshot, "swappable">,
+): ProxySnapshot {
+  return {
+    ...snapshot,
+    swappable: swapSets(snapshot.secrets, snapshot.members ?? []),
+  };
+}
 
 export interface SeenRequest {
   sni: string | null;

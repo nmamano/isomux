@@ -20,6 +20,7 @@ import {
   startEchoStub,
   startHttpsStub,
   TEST_CLIENT_TOKEN,
+  withSwapSets,
   tlsThrough,
 } from "../test-support/secret-proxy-stubs.ts";
 import { ByteReader } from "./http1.ts";
@@ -92,8 +93,10 @@ let port = 0;
 const uses: ProxyUse[] = [];
 const logs: string[] = [];
 
+// Swap sets from the merged secrets and members, unless `extra` gives them.
 function snapshot(extra: Partial<ProxySnapshot> = {}): ProxySnapshot {
-  return {
+  const { swappable, ...rest } = extra;
+  const made = withSwapSets({
     secrets: SECRETS,
     caCertPem: officeCa.certPem,
     caKeyPem: officeCa.keyPem,
@@ -102,8 +105,9 @@ function snapshot(extra: Partial<ProxySnapshot> = {}): ProxySnapshot {
     rootsPem: createCertificateAuthority().certPem,
     upstreamProxy: null,
     clientToken: TEST_CLIENT_TOKEN,
-    ...extra,
-  };
+    ...rest,
+  });
+  return swappable ? { ...made, swappable } : made;
 }
 
 beforeAll(async () => {
@@ -1475,6 +1479,101 @@ describe("a member's own OS user", () => {
     ]);
     expect(first?.status).toBe(200);
     expectForeign(second, 1);
+  });
+
+  // Slice 13 of task 00d83732: the server decides what each connection
+  // swaps (secret.swap) and ships it as sets; the child picks the set of
+  // the connection's uid from the CURRENT snapshot at each request.
+  // A request on an open tunnel, then an update, then another request.
+  async function acrossUpdate(
+    first: string,
+    next: ProxySnapshot,
+    second: string,
+  ): Promise<(Awaited<ReturnType<typeof exchange>> | null)[]> {
+    const socket = await tlsThrough(
+      memberPort,
+      "api.stub.test",
+      officeCa,
+      "api.stub.test",
+    );
+    const reader = new ByteReader(socket);
+    try {
+      const a = await exchange(socket, reader, first);
+      member.update(next);
+      const b = await exchange(socket, reader, second);
+      return [a, b];
+    } finally {
+      socket.destroy();
+    }
+  }
+
+  // MUTANT: the set captured at the CONNECT (dies on the second status).
+  test("swaps on an open tunnel a member secret added after its CONNECT", async () => {
+    const VALUE_NEW = "fake-alice-new-FAKEnnnnFAKEnnnn0006";
+    const PH_NEW = placeholderFor(KEY, ALICE, "NEW_TOKEN", 1, VALUE_NEW);
+    const added: ProxySecret = {
+      ...BOB_SECRET,
+      scope: "user:alice",
+      ownerId: "alice",
+      name: "NEW_TOKEN",
+      value: VALUE_NEW,
+      placeholder: PH_NEW,
+    };
+    const [first, second] = await acrossUpdate(
+      get("/a", [`Authorization: Bearer ${PH_A}`]),
+      snapshot({ secrets: [...SECRETS, BOB_SECRET, added], members: MEMBERS }),
+      get("/n", [`Authorization: Bearer ${PH_NEW}`]),
+    );
+    expect([first?.status, second?.status]).toEqual([200, 200]);
+    expect(header("authorization", https.seen[1])).toBe(`Bearer ${VALUE_NEW}`);
+    expect(answered).toEqual([ALICE_UID]);
+  });
+
+  // Stricter than before slice 13, by design: the ties of the current
+  // snapshot decide, not those of the CONNECT. MUTANT: the set captured at
+  // the CONNECT (dies on the second status).
+  test("stops swapping a member's secret on an open tunnel once her tie is removed", async () => {
+    const [first, second] = await acrossUpdate(
+      get("/a", [`Authorization: Bearer ${PH_A}`]),
+      tied([{ uid: BOB_UID, userId: "bob" }]),
+      get("/a", [`Authorization: Bearer ${PH_A}`]),
+    );
+    expect(first?.status).toBe(200);
+    expect(second?.status).toBe(403);
+    expect(https.seen).toHaveLength(1);
+    expect(memberLogs).toContain("request_refused_foreign");
+  });
+
+  // The child reads the server's sets, not a rule of its own. MUTANT: the
+  // child decides from the secret's scope (dies on the first status), or a
+  // member uid with no set falls back to every placeholder (dies on the
+  // second).
+  test("swaps only what the snapshot's set of the uid lists, and nothing for a member uid with no set", async () => {
+    member.update(
+      snapshot({
+        secrets: [...SECRETS, BOB_SECRET],
+        members: MEMBERS,
+        swappable: {
+          all: [PH_A, PH_B, PH_BOB],
+          byUid: [{ uid: ALICE_UID, placeholders: [PH_B] }],
+        },
+      }),
+    );
+    const [own] = await on("api.stub.test", [
+      get("/a", [`Authorization: Bearer ${PH_A}`]),
+    ]);
+    expect(own?.status).toBe(403);
+    // Enabling condition: the set itself swaps.
+    const [office] = await on("other.stub.test", [
+      get("/b", [`X-Api-Key: ${PH_B}`], "other.stub.test"),
+    ]);
+    expect(office?.status).toBe(200);
+    peer = BOB_UID;
+    const [bob] = await on("api.stub.test", [
+      get("/c", [`Authorization: Bearer ${PH_BOB}`]),
+    ]);
+    expect(bob?.status).toBe(403);
+    expect(answered).toEqual([ALICE_UID, ALICE_UID, BOB_UID]);
   });
 
   // Without the password nothing is swapped (only a browser gets a plain

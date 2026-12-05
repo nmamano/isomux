@@ -399,6 +399,10 @@ Close ==
         /\ UNCHANGED <<store, budget, tied, rights, snap, snapTied, cache,
                        flags>>
 
+\* The server decides it per snapshot (secret.swap, server/policy/secrets.ts),
+\* and the proxy reads the set of the connection's uid from the current
+\* snapshot at each request. The tie only grows (A6), so that is the set
+\* kept here at the Connect.
 MayUse(set, s) == set = "all" \/ Scope(s) \in {"office", "m2"}
 
 \* The places the proxy swaps for a secret (swapPlaceholders, formNames):

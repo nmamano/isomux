@@ -5,19 +5,20 @@
 import { createCertificateAuthority } from "../secret-proxy/x509.ts";
 import { createProxySupervisor } from "../secret-proxy/supervisor.ts";
 import { join } from "node:path";
-import { TEST_CLIENT_TOKEN } from "./secret-proxy-stubs.ts";
+import { TEST_CLIENT_TOKEN, withSwapSets } from "./secret-proxy-stubs.ts";
 
 const ca = createCertificateAuthority();
 const supervisor = createProxySupervisor({
   entry: join(import.meta.dir, "secret-proxy-test-child.ts"),
-  snapshot: () => ({
-    secrets: [],
-    caCertPem: ca.certPem,
-    caKeyPem: ca.keyPem,
-    rootsPem: "",
-    upstreamProxy: null,
-    clientToken: TEST_CLIENT_TOKEN,
-  }),
+  snapshot: () =>
+    withSwapSets({
+      secrets: [],
+      caCertPem: ca.certPem,
+      caKeyPem: ca.keyPem,
+      rootsPem: "",
+      upstreamProxy: null,
+      clientToken: TEST_CLIENT_TOKEN,
+    }),
   savedPort: null,
   onPort: () => {},
   onUse: () => {},
