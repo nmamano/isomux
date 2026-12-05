@@ -1343,7 +1343,8 @@ export class ClaudeSession implements BackendSession {
     // A permissions.ask rule in the member's or the project's settings is
     // their own request for a prompt, so bypass does not answer it. The CLI
     // marks a plain ask rule with decisionReasonType "rule", which SDK
-    // 0.3.322 passes at run time but leaves out of the CanUseTool type.
+    // 0.3.322 passes at run time and 0.3.332 still leaves out of the
+    // CanUseTool type.
     const askRule =
       callOpts.matchedAskRule !== undefined ||
       (callOpts as { decisionReasonType?: unknown }).decisionReasonType ===

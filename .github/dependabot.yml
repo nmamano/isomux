@@ -7,12 +7,16 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
-    # One weekly PR for all version updates; security updates stay separate
-    # (a group applies to version updates unless it says applies-to).
+    # One weekly PR for the version updates, except typescript: it comes in its
+    # own PR, because typescript-eslint supports only typescript below 6.1.
+    # Security updates stay separate (a group applies to version updates unless
+    # it says applies-to).
     groups:
       bun:
         patterns:
           - "*"
+        exclude-patterns:
+          - "typescript"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
