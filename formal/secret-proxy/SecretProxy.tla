@@ -53,7 +53,8 @@ CONSTANTS
     KeyHasValue,         \* the token cache key holds the value
     InjectNoInject,      \* mutant: inject on TRACE and OPTIONS too
     VouchBasicUser,      \* a member who set the authorization form vouches
-                         \* for the user name of Basic too
+                         \* for the user name of Basic too (the code, Nil
+                         \* 2026-12-05; FALSE in MCBasicUser)
     ReflectVouched,      \* encodings an honest host reflects a value in, at
                          \* the place the member set (A3: none)
     ReflectOther,        \* the same at any other place of the request

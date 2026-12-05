@@ -105,7 +105,7 @@ Not covered: values that a tool uses locally (AWS SigV4 and other request signin
 
 The proxy decides where the value goes. It cannot decide what a listed host does with it. The promise holds only if no operation on a listed host returns the credential to the caller in any form: an endpoint that reflects request headers in an encoding that the scrub does not know, a host that logs requests and lets the same token read the logs, or an operation that stores the credential where another operation reads it back.
 
-A method or path filter does not prove an operation safe. So a secret may go to any host that a member names (D5), and the member vouches, in the sentence next to the hosts field, that the host does not send the credential back. The vouch holds for the place the member chose: a host can log or show another header, or the web address. So only a caller with Show changes a saved secret's form (403 `secret_form_change_refused`, task 77565852). Presets cover common services.
+A method or path filter does not prove an operation safe. So a secret may go to any host that a member names (D5), and the member vouches, in the sentence next to the hosts field, that the host does not send the credential back. The vouch holds for the place the member chose: a host can log or show another header, or the web address. So only a caller with Show changes a saved secret's form (403 `secret_form_change_refused`, task 77565852). The authorization form covers the whole `Authorization` header, the Basic user name included: Stripe and `curl -u key:` send the key there (Nil, 2026-12-05). Presets cover common services.
 
 ### 2.6 Changes over time
 
