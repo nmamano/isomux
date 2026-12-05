@@ -4,10 +4,11 @@
 // each line's answer is the server's, and the TLA+ state of each line is the
 // office the server was asked about.
 
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { belowStandard } from "../../shared/agent-access.ts";
 import { MEMBER_PACK_PRESETS } from "../../shared/pack-fit.ts";
 import { cronOwnOnly } from "../../server/identity/index.ts";
+import { bootPolicy } from "../../server/policy/core.ts";
 import {
   agentId,
   roomId,
@@ -29,8 +30,11 @@ import {
 import {
   TRACE_CASES,
   TRACE_SEED,
+  answerLine,
+  planLines,
   tlaModule,
   traceLines,
+  type PlannedLine,
   type TraceLine,
 } from "./trace.ts";
 
@@ -73,7 +77,6 @@ const TARGET_STEPS: ReadonlySet<StepName> = new Set([
 // messages it, or a hook on it. The line then holds the agent's record and
 // names it as b.
 function actsOnTarget(line: TraceLine): boolean {
-  if (line.t === null) return false;
   if (TARGET_STEPS.has(line.step)) return true;
   if (line.call.step === "Schedule") return line.call.target;
   if (line.call.step === "Hook") return line.call.target === "agent";
@@ -345,7 +348,6 @@ function wrotePairs(line: TraceLine): string[] {
 // the identity's member, so the line always holds it (MayAnswer); heard is
 // not read.
 function heardMismatch(line: TraceLine): string | null {
-  if (line.t === null) return null;
   const pairs = wrotePairs(line);
   const target = agentId(line.t.id);
   if (line.step === "Answer")
@@ -419,23 +421,27 @@ function mismatches(line: TraceLine): string[] {
     argsMismatch(line),
     hookSchedMismatch(line),
   ];
-  if (line.t) {
-    // The server world holds the target's manager on every step.
-    out.push(memberMismatch(line, line.t.mgr));
-    if (actsOnTarget(line)) out.push(targetMismatch(line, line.t));
-    if (line.step === "Message" || line.step === "Answer")
-      out.push(heardMismatch(line));
-  }
+  // The server world holds the target's manager on every step.
+  out.push(memberMismatch(line, line.t.mgr));
+  if (actsOnTarget(line)) out.push(targetMismatch(line, line.t));
+  if (line.step === "Message" || line.step === "Answer")
+    out.push(heardMismatch(line));
   return out.filter((m): m is string => m !== null);
 }
 
 // A reader of TLA+ values written by printTla: strings, numbers, TRUE and
 // FALSE, sets, sequences and records. The test's own, so it does not share
 // a defect with the writer.
+const NUM = /\d+/y;
+const KEY = /[A-Za-z_][A-Za-z0-9_]*/y;
 function readTla(text: string, from: number): [TlaValue, number] {
   let i = from;
   const ws = () => {
-    while (i < text.length && /\s/.test(text[i]!)) i++;
+    for (;;) {
+      const c = text.charCodeAt(i);
+      if (c === 32 || c === 10 || c === 9 || c === 13) i++;
+      else return;
+    }
   };
   const value = (): TlaValue => {
     ws();
@@ -453,7 +459,8 @@ function readTla(text: string, from: number): [TlaValue, number] {
       i = end + 1;
       return { kind: "string", value: v };
     }
-    const num = /^\d+/.exec(text.slice(i, i + 20));
+    NUM.lastIndex = i;
+    const num = NUM.exec(text);
     if (num) {
       i += num[0].length;
       return { kind: "number", value: Number(num[0]) };
@@ -497,7 +504,8 @@ function readTla(text: string, from: number): [TlaValue, number] {
       }
       for (;;) {
         ws();
-        const key = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text.slice(i, i + 64));
+        KEY.lastIndex = i;
+        const key = KEY.exec(text);
         if (!key) throw new Error(`expected a field name at ${i}`);
         i += key[0].length;
         ws();
@@ -526,31 +534,53 @@ function readDef(text: string, name: string): TlaValue {
   return readTla(text, m.index + m[0].length)[0];
 }
 
-describe("the trace lines", () => {
-  // Built at the first test, so a throw fails each test, not the file.
-  let cached: TraceLine[] | undefined;
-  const all = () => (cached ??= traceLines(TRACE_SEED, TRACE_CASES));
+// The server loads the policy at boot, off the request path; this process
+// loads it here, so no test body pays the one-time load.
+beforeAll(() => {
+  expect(bootPolicy()).toBeNull();
+});
 
-  it("reach both answers on every traced step, and only traced steps", () => {
-    const seen: Record<string, { allowed: number; refused: number }> = {};
-    for (const step of TRACED) seen[step] = { allowed: 0, refused: 0 };
-    const untraced = new Set<string>();
-    for (const l of all()) {
-      const c = seen[l.step];
-      if (!c) {
-        untraced.add(l.step);
-        continue;
-      }
-      if (l.allowed) c.allowed++;
-      else c.refused++;
+describe("the trace lines", () => {
+  // Planned at the first test, so a throw fails each test, not the file.
+  let plan: PlannedLine[] | undefined;
+  const planned = () => (plan ??= planLines(TRACE_SEED, TRACE_CASES));
+  // The server answers each line once: a step's test answers its own lines,
+  // and the tests after it read them.
+  const answered = new WeakMap<PlannedLine, TraceLine>();
+  const answer = (p: PlannedLine): TraceLine => {
+    let l = answered.get(p);
+    if (!l) {
+      l = answerLine(p);
+      answered.set(p, l);
     }
-    const thin = Object.entries(seen).filter(
-      ([, n]) => n.allowed < 20 || n.refused < 20,
-    );
-    expect({ thin, untraced: [...untraced] }).toEqual({
-      thin: [],
-      untraced: [],
+    return l;
+  };
+  // Every line's step is a traced one, so the tests after the per-step
+  // tests read answers that are already made.
+  const all = () => planned().map(answer);
+
+  it.each(TRACED)("reach both answers on %s", (step) => {
+    let allowed = 0;
+    let refused = 0;
+    for (const p of planned())
+      if (p.step === step) {
+        if (answer(p).allowed) allowed++;
+        else refused++;
+      }
+    expect({ allowed: allowed >= 20, refused: refused >= 20 }).toEqual({
+      allowed: true,
+      refused: true,
     });
+  });
+
+  it("hold only traced steps", () => {
+    const traced = new Set<string>(TRACED);
+    const untraced = new Set(
+      planned()
+        .map((p) => p.step)
+        .filter((step) => !traced.has(step)),
+    );
+    expect([...untraced]).toEqual([]);
   });
 
   it("cover every identity kind, token preset and pack", () => {
@@ -561,9 +591,9 @@ describe("the trace lines", () => {
     let appNoReach = 0;
     let runTarget = 0;
     let runNone = 0;
-    for (const l of all()) {
+    for (const l of planned()) {
       kinds.add(l.x.kind);
-      for (const m of [l.x.m, l.t?.mgr]) if (m) packs.add(packName(m));
+      for (const m of [l.x.m, l.t.mgr]) if (m) packs.add(packName(m));
       // A preset by its areas and axes; workRoom's one room varies.
       if (l.x.kind === "token")
         tokens.add(
@@ -656,8 +686,8 @@ describe("the trace lines", () => {
   });
 
   it("carry the server's answer", () => {
-    // Every fifth line of each step: traceLines asked the server once
-    // already, and a second call of every line costs as much as the build.
+    // Every fifth line of each step: answerLine asked the server once
+    // already, and a second call of every line costs as much again.
     const nth: Record<string, number> = {};
     const sample = all().filter(
       (l) => (nth[l.step] = (nth[l.step] ?? -1) + 1) % 5 === 0,
@@ -683,10 +713,19 @@ describe("the trace lines", () => {
 
   it("are the same for a seed, and differ for another", () => {
     // The count is of cases, each a few lines.
-    const again = traceLines(TRACE_SEED, 200);
+    // The plan: the server's answer is a function of a planned line.
+    const again = planLines(TRACE_SEED, 200);
     expect(again.length).toBeGreaterThan(200);
-    expect(again).toEqual(all().slice(0, again.length));
-    expect(traceLines(TRACE_SEED + 1, 200)).not.toEqual(again);
+    expect(again).toEqual(planned().slice(0, again.length));
+    expect(planLines(TRACE_SEED + 1, 200)).not.toEqual(again);
+  });
+
+  it("are what traceLines gives check.sh", () => {
+    // A few cases: these tests answer the plan themselves, and traceLines
+    // must give the same lines.
+    const head = traceLines(TRACE_SEED, 20);
+    expect(head.length).toBeGreaterThan(20);
+    expect(head).toEqual(all().slice(0, head.length));
   });
 
   it("all go into TraceLines.tla, in order", () => {

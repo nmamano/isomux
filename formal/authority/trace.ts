@@ -35,13 +35,20 @@ import { printTla, type TlaValue } from "../tla-literal.ts";
 export const TRACE_SEED = 1;
 export const TRACE_CASES = 1000;
 
-export interface TraceLine {
+// A line before the server's answer: the call and the office it asks about.
+export interface PlannedLine {
   step: StepName;
   // The specs the server world and the TLA+ state are both built from.
   x: IdentSpec;
-  t: TargetSpec | null;
+  t: TargetSpec;
   call: StepCall;
   heard: boolean;
+  // The state alone (tlaState). The lines of a case that see the same office
+  // share one object, so tlaModule prints each office once.
+  state: TlaValue;
+}
+
+export interface TraceLine extends PlannedLine {
   // The server's answer.
   allowed: boolean;
   // The line as Trace.tla reads it: a record with fields step, actor, args,
@@ -317,6 +324,16 @@ const ownAgent = (x: IdentSpec, t: TargetSpec): boolean =>
   (x.kind === "agent" && x.id === t.id) ||
   (x.kind === "app" && x.ownerStop !== null && x.owner === t.id);
 
+// The world a line's server call reads, as tlaState takes it.
+interface StateOpts {
+  killed: boolean;
+  heard: boolean;
+  targetAgent: boolean;
+  asked: boolean;
+  // A hook on schedule s1: its owner, and the agent that made it.
+  hookSched?: { owner: number; maker: number | null };
+}
+
 // The model's state for the server world worldDeps(x, t, {killed, heard})
 // builds: the same agents, live or killed, the same members, the token, app
 // or schedule of the identity, and `wrote` for heard. Pinned (no world
@@ -325,14 +342,7 @@ const ownAgent = (x: IdentSpec, t: TargetSpec): boolean =>
 export function tlaState(
   x: IdentSpec,
   t: TargetSpec,
-  opts: {
-    killed: boolean;
-    heard: boolean;
-    targetAgent: boolean;
-    asked: boolean;
-    // A hook on schedule s1: its owner, and the agent that made it.
-    hookSched?: { owner: number; maker: number | null };
-  },
+  opts: StateOpts,
 ): TlaValue {
   const members: Record<string, TlaValue> = {};
   for (const id of [1, 2, 3]) members[memberName(id)] = restMember(id);
@@ -461,49 +471,54 @@ function tlaArgs(t: TargetSpec, call: StepCall): TlaValue {
   return rec(f);
 }
 
-function line(
+// The world each step's server call reads (serverAllows): Spawn has no
+// target agent, Revive a killed one that wrote nothing.
+const stateOpts = (
   x: IdentSpec,
-  t: TargetSpec,
   call: StepCall,
   heard: boolean,
-): TraceLine {
-  // The world each step's server call reads (serverAllows): Spawn has no
-  // target agent, Revive a killed one that wrote nothing.
-  const world = tlaState(x, t, {
-    killed: call.step === "Revive",
-    heard: call.step === "Revive" ? false : heard,
-    targetAgent: call.step !== "Spawn",
-    asked: call.step === "Answer",
-    ...(call.step === "Hook" && call.target === "sched"
-      ? {
-          hookSched: {
-            owner: call.schedOwner,
-            maker: call.schedMaker ? reachAgentOf(x) : null,
-          },
-        }
-      : {}),
-  });
+): StateOpts => ({
+  killed: call.step === "Revive",
+  heard: call.step === "Revive" ? false : heard,
+  targetAgent: call.step !== "Spawn",
+  asked: call.step === "Answer",
+  ...(call.step === "Hook" && call.target === "sched"
+    ? {
+        hookSched: {
+          owner: call.schedOwner,
+          maker: call.schedMaker ? reachAgentOf(x) : null,
+        },
+      }
+    : {}),
+});
+
+// The line with the server's answer. The server call is most of the cost
+// of a trace (a Cedar decision per distinct request), so a caller that needs
+// some steps only answers those.
+export function answerLine(p: PlannedLine): TraceLine {
+  const { x, t, call, heard, state } = p;
   const allowed = serverAllows(x, t, call, heard);
   return {
-    step: call.step,
-    x,
-    t,
-    call,
-    heard,
+    ...p,
     allowed,
     tla: rec({
       step: s(call.step),
       actor: actorOf(x),
       args: tlaArgs(t, call),
       allowed: b(allowed),
-      ...(world.kind === "record" ? world.fields : {}),
+      ...(state.kind === "record" ? state.fields : {}),
     }),
   };
 }
 
 export function traceLines(seed: number, cases: number): TraceLine[] {
+  return planLines(seed, cases).map(answerLine);
+}
+
+// The lines of a trace, without the server's answers.
+export function planLines(seed: number, cases: number): PlannedLine[] {
   const g = new Gen(seed);
-  const out: TraceLine[] = [];
+  const out: PlannedLine[] = [];
   for (let k = 0; k < cases; k++) {
     const ms = g.members();
     const x = g.ident(ms);
@@ -566,38 +581,52 @@ export function traceLines(seed: number, cases: number): TraceLine[] {
       },
       { step: "OwnerBrowser", other },
     ];
+    // One state per distinct opts of the case: x, t and heard are the
+    // case's, so equal opts are the same office.
+    const worlds = new Map<string, TlaValue>();
     for (const call of calls) {
       // An agent that is live cannot be revived: worldDeps would hold it
       // both live and killed, which is no state of the model.
       if (call.step === "Revive" && ownAgent(x, t)) continue;
-      out.push(line(x, t, call, heard));
+      const opts = stateOpts(x, call, heard);
+      const key = JSON.stringify(opts);
+      let state = worlds.get(key);
+      if (!state) {
+        state = tlaState(x, t, opts);
+        worlds.set(key, state);
+      }
+      out.push({ step: call.step, x, t, call, heard, state });
     }
   }
   return out;
 }
 
-// The fields of a line's record that are the office (tlaState).
-const STATE_FIELDS = ["member", "agent", "token", "app", "sched", "wrote"];
-
 // The module TraceLines.tla. Many lines share an office, so each office is
 // written once, in States, and a line names it by its index:
-// Lines == <<[step, actor, args, allowed, state |-> k], ..>>.
+// Lines == <<[step, actor, args, allowed, state |-> k], ..>>. A state object
+// is printed once (the lines of a case share it); equal text across cases is
+// one office too.
 export function tlaModule(lines: readonly TraceLine[]): string {
   const states: string[] = [];
   const index = new Map<string, number>();
+  const printed = new Map<TlaValue, number>();
   const rows = lines.map((l) => {
-    if (l.tla.kind !== "record") throw new Error("a line is a record");
-    const call: Record<string, TlaValue> = {};
-    const state: Record<string, TlaValue> = {};
-    for (const [k, v] of Object.entries(l.tla.fields))
-      (STATE_FIELDS.includes(k) ? state : call)[k] = v;
-    const text = printTla(rec(state));
-    let k = index.get(text);
+    if (l.tla.kind !== "record" || l.state.kind !== "record")
+      throw new Error("a line is a record");
+    let k = printed.get(l.state);
     if (k === undefined) {
-      states.push(text);
-      k = states.length;
-      index.set(text, k);
+      const text = printTla(l.state);
+      k = index.get(text);
+      if (k === undefined) {
+        states.push(text);
+        k = states.length;
+        index.set(text, k);
+      }
+      printed.set(l.state, k);
     }
+    const call: Record<string, TlaValue> = {};
+    for (const [f, v] of Object.entries(l.tla.fields))
+      if (!Object.hasOwn(l.state.fields, f)) call[f] = v;
     return printTla(rec({ ...call, state: { kind: "number", value: k } }));
   });
   return [
