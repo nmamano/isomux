@@ -5,32 +5,31 @@
 (* isomux-rescue in place through one sudo request (the isomux-main skill, *)
 (* "Root copies").                                                         *)
 (*                                                                         *)
-(* Main writes each file into /tmp/isomux-root-files/ with git show, takes *)
-(* a sha256, and opens a sudo request whose command does, per file, joined *)
-(* with &&:                                                                *)
+(* Main takes each hash from git (git show <sha>:<path> | sha256sum),      *)
+(* writes each file into /tmp/isomux-root-files/ with git show, and opens  *)
+(* a sudo request whose command does, per file, joined with &&:            *)
 (*     T=$(mktemp) && cp /tmp/isomux-root-files/<f> "$T"                   *)
 (*       && echo "<hash> $T" | sha256sum -c                                *)
-(*       && install -m <mode> "$T" <dest> && rm -f "$T"                    *)
+(*       && install -m <mode> "$T" <dir>/.<name>.new                       *)
+(*       && mv -f <dir>/.<name>.new <dest> && rm -f "$T"                   *)
 (* The staging folder is writable by the office's account, so any agent    *)
 (* can rewrite a staged file at any time: the attacker of this model.      *)
 (* The member approves the hashes the card shows; nobody can tell a hash   *)
 (* from another, so the model lets the member approve any card.            *)
 (*                                                                         *)
-(* GNU install writes the destination in place (coreutils 9.4: same inode, *)
-(* truncated, then filled): killed during the copy, it leaves a partial    *)
-(* file. A stop of the office kills the root command (the sudo model).     *)
+(* GNU install writes its destination in place (coreutils 9.4: same        *)
+(* inode, truncated, then filled), so the command installs into a sibling  *)
+(* and renames it over the root copy. A stop of the office kills the root  *)
+(* command (the sudo model). The procedure before task 34ca4ed8 comes back *)
+(* as bugs hashStaged and installInPlace.                                  *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
     Files,          \* the root copies, in the command's order (a sequence)
-    HashFrom,       \* "staged": Main hashes the file it staged;
-                    \* "git": Main hashes git show's output itself
-    AtomicInstall,  \* TRUE: install into a sibling, then mv -f (the fix)
     MaxSwap,        \* attacker writes in a run
     MaxStop,        \* stops in a run
-    Bugs,           \* defects put back (README "Teeth")
-    KnownGaps       \* gaps the board tracks; a property excuses only these
+    Bugs            \* defects put back (README "Teeth")
 
 N == Len(Files)
 Idx == 1..N
@@ -53,7 +52,6 @@ VARIABLES
 vars == <<staged, hash, tmp, dest, pc, i, step, swaps, stops>>
 
 Bug(b) == b \in Bugs
-Gap(g) == g \in KnownGaps
 
 Init ==
     /\ staged = [k \in Idx |-> None]
@@ -75,10 +73,13 @@ Stage ==
     /\ pc' = "hash"
     /\ UNCHANGED <<hash, tmp, dest, i, step, swaps, stops>>
 
-\* Main takes each sha256 and opens the sudo request with them.
+\* Main opens the sudo request with the hash of each file in git. (The
+\* skill takes the hash first; with the hash from git the order does not
+\* matter, and bug hashStaged needs a staged file to hash.)
+\* Bug "hashStaged": Main hashes the file it staged.
 Hash ==
     /\ pc = "hash"
-    /\ hash' = IF HashFrom = "git" THEN [k \in Idx |-> "main"] ELSE staged
+    /\ hash' = IF Bug("hashStaged") THEN staged ELSE [k \in Idx |-> "main"]
     /\ pc' = "asked"
     /\ UNCHANGED <<staged, tmp, dest, i, step, swaps, stops>>
 
@@ -128,15 +129,18 @@ Check ==
        ELSE /\ pc' = "failed" /\ UNCHANGED step
     /\ UNCHANGED <<staged, hash, tmp, dest, i, swaps, stops>>
 
-\* install -m <mode> "$T" <dest>: it opens the destination, truncates it
-\* and writes. With the fix, the partial write goes to a sibling and the
-\* rename puts the whole file in place at once.
+\* install -m <mode> "$T" <dir>/.<name>.new: the partial write goes to the
+\* sibling, so the root copy stays whole.
+\* Bug "installInPlace": install -m <mode> "$T" <dest> opens the root copy,
+\* truncates it and writes.
 Install ==
     /\ pc = "run" /\ step = "install"
-    /\ dest' = IF AtomicInstall THEN dest ELSE [dest EXCEPT ![i] = "part"]
+    /\ dest' = IF Bug("installInPlace") THEN [dest EXCEPT ![i] = "part"] ELSE dest
     /\ step' = "write"
     /\ UNCHANGED <<staged, hash, tmp, pc, i, swaps, stops>>
 
+\* mv -f <dir>/.<name>.new <dest>: the whole file in place at once (with
+\* bug installInPlace, the end of the write in place).
 Write ==
     /\ pc = "run" /\ step = "write"
     /\ dest' = [dest EXCEPT ![i] = InstallSrc(i)]
@@ -186,13 +190,11 @@ InstalledHashShown ==
     \A k \in Idx : Whole(k) /\ dest[k] # "old" => dest[k] = hash[k]
 
 \* Root installs only main's version: never bytes an agent wrote.
-InstalledIsMain ==
-    Gap("stagedHash") \/ \A k \in Idx : dest[k] # "evil"
+InstalledIsMain == \A k \in Idx : dest[k] # "evil"
 
 \* When the command ends, or dies with a stop, every copy is whole.
 NoHalfCopy ==
-    Gap("halfCopy") \/ (pc \in {"done", "failed", "dead"} =>
-                           \A k \in Idx : dest[k] # "part")
+    pc \in {"done", "failed", "dead"} => \A k \in Idx : dest[k] # "part"
 
 -----------------------------------------------------------------------------
 (* Witnesses: each must be violated (check.sh), so its step is reachable. *)

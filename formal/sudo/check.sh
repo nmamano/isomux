@@ -128,7 +128,7 @@ expect() {
   fi
 }
 
-models=(SudoBase SudoGraceful SudoNoPassword SudoOutlives SudoWide CopiesBase CopiesFixed)
+models=(SudoBase SudoGraceful SudoNoPassword SudoOutlives SudoWide CopiesBase)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -138,7 +138,6 @@ witnesses=(
   SudoBase:W_StaleCardRefused SudoNoPassword:W_Start SudoOutlives:W_Start
   SudoOutlives:W_OrphanStart SudoWide:W_OrphanStart SudoWide:W_Start
   CopiesBase:W_Installed CopiesBase:W_SwapCaught CopiesBase:W_StopMidway
-  CopiesFixed:W_Installed CopiesFixed:W_SwapCaught CopiesFixed:W_StopMidway
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -164,16 +163,16 @@ mutants=(
   'declineWhileRowed:"declineWhileRowed":SudoOutlives:NoRunAfterClose'
   'withdrawWhileRowed:"withdrawWhileRowed":SudoOutlives:NoRunAfterClose'
   'recoverAll:"recoverAll":SudoBase:UnknownOnlyCut'
-  'checkStaged:"checkStaged":CopiesFixed:InstalledHashShown'
-  'installStaged:"installStaged":CopiesFixed:InstalledHashShown'
-  'hashAtRun:"hashAtRun":CopiesFixed:InstalledIsMain'
+  'checkStaged:"checkStaged":CopiesBase:InstalledHashShown'
+  'installStaged:"installStaged":CopiesBase:InstalledHashShown'
+  'hashAtRun:"hashAtRun":CopiesBase:InstalledIsMain'
+  'hashStaged:"hashStaged":CopiesBase:InstalledIsMain'
+  'installInPlace:"installInPlace":CopiesBase:NoHalfCopy'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
   refusalsReset:SudoBase:LockoutBound
-  stagedHash:CopiesBase:InstalledIsMain
-  halfCopy:CopiesBase:NoHalfCopy
 )
 
 if [ $# -gt 0 ]; then

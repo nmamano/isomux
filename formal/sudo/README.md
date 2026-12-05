@@ -52,14 +52,11 @@ The routes `sudoRequests.run` and `sudoRequests.decline` admit browser sessions 
 
 ## What the root copy model holds
 
-Main writes each file into `/tmp/isomux-root-files/` with `git show`, takes a sha256 and opens the request. Root runs, per file, joined with `&&`: `cp` the staged file to a `mktemp` file, `sha256sum -c` that copy against the hash in the command, `install` it, `rm` it. The staging folder is writable by the office's account, so any agent can rewrite a staged file at any time. A hash means nothing to a person, so the member approves any card. A stop kills the command at any step.
+Main takes each sha256 from git (`git show <sha>:<path> | sha256sum`), writes each file into `/tmp/isomux-root-files/` with `git show` and opens the request. Root runs, per file, joined with `&&`: `cp` the staged file to a `mktemp` file, `sha256sum -c` that copy against the hash in the command, `install` it into a sibling in the destination's folder, `mv -f` the sibling over the destination, `rm` the copy. The staging folder is writable by the office's account, so any agent can rewrite a staged file at any time. A hash means nothing to a person, so the member approves any card. A stop kills the command at any step.
 
-GNU `install` writes the destination in place: on auntie-2 (coreutils 9.4, checked 2026-12-05), an `install` killed during the copy left the destination truncated, same inode, mode 0600. The model has `install` as two steps, the truncate and the write.
+GNU `install` writes its destination in place: on auntie-2 (coreutils 9.4, checked 2026-12-05), an `install` killed during the copy left the destination truncated, same inode, mode 0600. The model has the install as two steps, the write to the sibling and the rename; with mutant `installInPlace`, the truncate and the write.
 
-| Model         | What differs                                                                     |
-| ------------- | -------------------------------------------------------------------------------- |
-| `CopiesBase`  | the skill as written: the hash of the staged file, `install` in place            |
-| `CopiesFixed` | the fix: the hash of `git show`'s output, `install` into a sibling, then `mv -f` |
+The model `CopiesBase` is the skill as written.
 
 ## What it proves
 
@@ -80,18 +77,15 @@ GNU `install` writes the destination in place: on auntie-2 (coreutils 9.4, check
 
 ## Findings
 
-Each is a known gap of today's code (`KnownGaps`). A task on the board covers two of them. `check.sh` runs each gap with its name taken out, once per property it excuses, and the run must find the violation: when a fix lands and the gap is still declared, the check fails until the name is removed.
+One known gap of today's code is left (`KnownGaps`). `check.sh` runs each gap with its name taken out, once per property it excuses, and the run must find the violation: when a fix lands and the gap is still declared, the check fails until the name is removed.
 
-| Gap          | Property          | Path                                                                                                                                                                    | Task       |
-| ------------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `halfCopy`   | `NoHalfCopy`      | `install` writes the root copy in place; a stop during the copy leaves it truncated.                                                                                    | `34ca4ed8` |
-| `stagedHash` | `InstalledIsMain` | The skill takes the sha256 of the staged file. An agent that rewrites it before Main hashes it gets its bytes installed as root, with a card that looks like any other. | `34ca4ed8` |
+Task `5cb34bef` fixed two gaps. The start window: the command starts when sudo takes the password, and the row and the ask's close came only after the server read the start marker; a stop in between left the ask open after the boot with no row, so the agent heard nothing and the owner could run the same card again. The row is now written before sudo is spawned, holds its request until `recover`, and `recover` closes the ask (mutants `rowAfterStart`, `runWhileRowed`, `declineWhileRowed`, `withdrawWhileRowed`). The agent's removal: it closed the request as agent_removed while the owner's Run waited for sudo, and the command still ran. The removal now waits for sudo's answer, and after a boot for `recover` (mutant `removeNoWait`). `recover` handles only the rows a stop left, read before the listen (mutant `recoverAll`).
 
-Task `5cb34bef` fixed two more. The start window: the command starts when sudo takes the password, and the row and the ask's close came only after the server read the start marker; a stop in between left the ask open after the boot with no row, so the agent heard nothing and the owner could run the same card again. The row is now written before sudo is spawned, holds its request until `recover`, and `recover` closes the ask (mutants `rowAfterStart`, `runWhileRowed`, `declineWhileRowed`, `withdrawWhileRowed`). The agent's removal: it closed the request as agent_removed while the owner's Run waited for sudo, and the command still ran. The removal now waits for sudo's answer, and after a boot for `recover` (mutant `removeNoWait`). `recover` handles only the rows a stop left, read before the listen (mutant `recoverAll`).
+Task `34ca4ed8` fixed two in the root copies. Main took the sha256 of the staged file, so an agent that rewrote it first got its bytes installed as root; Main now takes the hash from git (mutant `hashStaged`). `install` wrote the root copy in place, so a stop during the copy left it truncated; it now writes a sibling and `mv -f` puts it in place (mutant `installInPlace`).
 
-One gap has no task: `refusalsReset` (`LockoutBound`). The refusal count lives in memory, so after a restart a request takes `SUDO_WRONG_PASSWORD_MAX` more wrong passwords. PAM's own limits on the box account still apply.
+The gap left has no task: `refusalsReset` (`LockoutBound`). The refusal count lives in memory, so after a restart a request takes `SUDO_WRONG_PASSWORD_MAX` more wrong passwords. PAM's own limits on the box account still apply.
 
-The root side of the copies is sound: it checks its private copy, so a rewrite after Main took the hash fails the check (witness `W_SwapCaught`).
+The root copies have no gap. The root side checks its private copy, so a rewrite of a staged file fails the check (witness `W_SwapCaught`).
 
 ## Teeth
 
@@ -118,6 +112,8 @@ Each mutant puts a defect back (`Bugs`). `check.sh` runs it and the named proper
 | `checkStaged`        | the check and the install read the staged file, not root's private copy                                   | `InstalledHashShown`                         |
 | `installStaged`      | the check reads the private copy, the install the staged file                                             | `InstalledHashShown`                         |
 | `hashAtRun`          | the command hashes the staged file when it runs, not the hash Main took                                   | `InstalledIsMain`                            |
+| `hashStaged`         | Main hashes the file it staged, not git's version (the skill before task 34ca4ed8)                        | `InstalledIsMain`                            |
+| `installInPlace`     | `install` writes the root copy in place, not into a sibling (the skill before task 34ca4ed8)              | `NoHalfCopy`                                 |
 
 `noBusy`, `withdrawWhileBusy` and `declineWhileBusy` also take the row check out, since it holds a request too. `check.sh` prints TLC's "Invariant ... is violated" line for each.
 
