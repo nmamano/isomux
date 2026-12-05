@@ -49,9 +49,9 @@ ON_SIGNAL_RETURN_PHASE == "finalize"
 \* recovery does not end the updater.
 RECOVERY_FUNCTIONS == {"on_error", "fail_deps", "fail_build", "fail_ready", "repair_error"}
 SIGNALS_IGNORED_IN_RECOVERY == {"TERM", "INT", "HUP"}
-\* deploy/install.sh: the traps of the installer's top level (no TERM trap,
-\* so report_failure does not run on a stop signal).
-INSTALLER_TRAPS == {"ERR"}
+\* deploy/install.sh: the traps of the installer's top level. Each stop
+\* signal runs report_failure (on_stop_signal), as ERR does.
+INSTALLER_TRAPS == {"ERR", "TERM", "INT", "HUP"}
 \* deploy/install.sh install_updater: isomux-update@.service runs the
 \* updater as a oneshot with no KillMode, so a stop or a reboot TERMs the
 \* whole control group (the deps installer too).
@@ -79,10 +79,8 @@ CONSTANTS
     MaxReboots,       \* reboots while no updater runs (the boot after a TERM)
     \* One flag per finding: FALSE is the code as it is, TRUE the fix.
     FixFinalizeOrder,     \* F3: deps-synced is the last record; the repair arm refreshes the updater
-    FixInstallerTermTrap, \* F4: the installer restores caddy on a signal and after a power loss
     FixRepairMessage,     \* F5: a deps failure reads the service before it says it runs
     FixNoopCheck,         \* F6: the already-on-target exit checks the office and the records
-    FixOutcomeKeep,       \* F7: the outcome note is written at each message and kept for its target
     FixFinalizeGuard      \* F10: no failure in finalize exits without a final status
 
 ASSUME NewGood \in BOOLEAN /\ NewPinsNewBun \in BOOLEAN
@@ -114,8 +112,8 @@ ASSUME REPAIR_ERROR_RESTORES = "restore_repair_tag"
 ASSUME ON_SIGNAL_RECOVERY = {"on_error", "repair_error"}
 ASSUME ON_SIGNAL_RETURN_PHASE = "finalize"
 ASSUME SIGNALS_IGNORED_IN_RECOVERY = UPDATER_SIGNALS
-\* The installer has no TERM trap; the fix of F4 is the model's flag.
-ASSUME "TERM" \notin INSTALLER_TRAPS /\ "TERM" \in UPDATER_SIGNALS
+\* The installer runs report_failure on a stop signal (F4, fixed in code).
+ASSUME "TERM" \in INSTALLER_TRAPS /\ "TERM" \in UPDATER_SIGNALS
 \* A stop of the update unit TERMs the whole control group, and a reboot
 \* starts the office from the disk (Kill, Term, Boot).
 ASSUME UPDATE_UNIT_TYPE = "oneshot" /\ SERVICE_RESTART = "always"
@@ -141,12 +139,14 @@ VARIABLES
     \* deps-synced, the installed updater copy, and the journal of F1.
     instRel, prevRel, depsSynced, updater, journal,
     \* status.json / progress.json: "none", "running", or the claim of the
-    \* last run's final message. The outcome.json note, and the note the
+    \* last run's final message. The outcome.json note (its messages and
+    \* the action notes it keeps for its target), and the note the
     \* running office read at its boot.
     status, outcome, shownNote,
     \* ufw: active, its allow rules, FIREWALL_PORTS_FILE's kind.
     ufwOn, rules, fwRecord,
-    \* caddy: active, enabled, masked; pSnap is the snapshot file of F4.
+    \* caddy: active, enabled, masked; pSnap is the snapshot file
+    \* (CADDY_SNAPSHOT_FILE, F4).
     cActive, cEnabled, cMasked, pSnap,
     \* The updater process (and its deps installer child).
     pc, arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart,
@@ -169,6 +169,16 @@ vars == <<disk, office, records, notes, fw, proxy, proc, hist>>
 
 \* A snapshot, the journal: a set with one record, or {} for none.
 Snap(set) == CHOOSE x \in set : TRUE
+
+\* The installer's messages that note an action (outcome_note); the others
+\* are conditions (outcome_add), which each sync checks again.
+ActionNotes == {"restored"}
+\* write_update_outcome with this sync's messages m: the notes an earlier
+\* sync kept for the same target stay (F7).
+OutcomeWrite(m) ==
+    LET kept == (IF outcome.target = "New" THEN outcome.kept ELSE {})
+                \cup (m \cap ActionNotes)
+    IN [target |-> "New", msgs |-> kept \cup m, kept |-> kept]
 
 NoWorld == [code |-> "none", nm |-> "none", bun |-> "none"]
 DiskWorld == [code |-> checkout, nm |-> nm, bun |-> bun]
@@ -337,7 +347,7 @@ Init ==
       /\ updater = r
       /\ journal = {}
       /\ status = "none"
-      /\ outcome = [target |-> "none", msgs |-> {}]
+      /\ outcome = [target |-> "none", msgs |-> {}, kept |-> {}]
       /\ shownNote = {}
       \* The firewall: as the installer left it, with a recorded rule the
       \* operator removed, with ufw off, or from before the record existed.
@@ -458,10 +468,11 @@ SyncBun ==
 \* code: deploy/install.sh snapshot_caddy_state
 ISnap ==
     /\ pc = "i_snap" /\ pc' = "i_mask"
-    /\ LET s == IF FixInstallerTermTrap /\ pSnap # {} THEN pSnap
+    \* A file an earlier sync left wins over the live state (F4).
+    /\ LET s == IF pSnap # {} THEN pSnap
                 ELSE {[a |-> cActive, e |-> cEnabled]}
        IN /\ iSnap' = s
-          /\ pSnap' = IF FixInstallerTermTrap THEN s ELSE pSnap
+          /\ pSnap' = s
     /\ UNCHANGED <<disk, office, records, notes, fw, cActive, cEnabled, cMasked,
                    arm, oldCommit, oldBun, inherited, hadTag, needDeps, needBun, prevAtStart,
                    rbKind, failPhase, iMasked, iMsgs, sig, hist>>
@@ -504,13 +515,14 @@ IUnmask ==
                    hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase, iSnap,
                    iMsgs, sig, hist>>
 
-\* restore_caddy_state: put caddy back as the snapshot found it. The fix of
-\* F4 also unmasks a caddy an earlier run left masked.
+\* restore_caddy_state: put caddy back as the snapshot found it, and unmask a
+\* caddy an earlier run left masked (F4). The code keeps a mask the snapshot
+\* found; the model's boxes start with none (Init).
 \* code: deploy/install.sh restore_caddy_state
 IRestore ==
     /\ pc = "i_restore" /\ pc' = "i_backfill"
     /\ cActive' = Snap(iSnap).a /\ cEnabled' = Snap(iSnap).e
-    /\ cMasked' = (cMasked /\ ~FixInstallerTermTrap)
+    /\ cMasked' = FALSE
     /\ pSnap' = {} /\ iSnap' = {}
     /\ UNCHANGED <<disk, office, records, notes, fw, arm, oldCommit, oldBun, inherited, hadTag,
                    needDeps, needBun, prevAtStart, rbKind, failPhase, iMasked, iMsgs,
@@ -540,11 +552,10 @@ IFw ==
             ELSE \E r \in RecRules(fwRecord) \ rules :
                    /\ rules' = rules \cup {r} /\ pc' = "i_fw"
                    /\ iMsgs' = iMsgs \cup {"restored"} /\ restoredFor' = TRUE
-    \* F7's fix: outcome_add writes the note at once, so a sync that stops
-    \* after it still tells.
-    /\ IF FixOutcomeKeep /\ iMsgs' # iMsgs
-       THEN outcome' = [target |-> "New",
-                        msgs |-> (IF outcome.target = "New" THEN outcome.msgs ELSE {}) \cup iMsgs']
+    \* F7: outcome_note writes the note of a restored rule at once, so a sync
+    \* that stops after it still tells.
+    /\ IF "restored" \in iMsgs' \ iMsgs
+       THEN outcome' = OutcomeWrite(iMsgs')
        ELSE UNCHANGED outcome
     /\ UNCHANGED <<disk, office, records, status, shownNote, ufwOn, fwRecord, proxy, arm, oldCommit,
                    oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
@@ -563,13 +574,11 @@ IRest ==
                    iMasked, iMsgs, sig, hist>>
 
 \* write_update_outcome: outcome.json names the target and this sync's
-\* messages (with the fix of F7, also the earlier ones for the same target).
+\* messages, with the action notes an earlier sync kept for the same target.
 \* code: deploy/install.sh write_update_outcome
 IOut ==
     /\ pc = "i_out"
-    /\ outcome' = [target |-> "New",
-                   msgs |-> IF FixOutcomeKeep /\ outcome.target = "New"
-                            THEN outcome.msgs \cup iMsgs ELSE iMsgs]
+    /\ outcome' = OutcomeWrite(iMsgs)
     /\ pc' = IF arm = "move" THEN "checkout1" ELSE "r_stop"
     /\ UNCHANGED <<disk, office, records, status, shownNote, fw, proxy, arm, oldCommit,
                    oldBun, inherited, hadTag, needDeps, needBun, prevAtStart, rbKind, failPhase,
@@ -785,8 +794,8 @@ Fault ==
                    runs, kills, terms, reboots, restoredFor, init0>>
 
 \* A stop signal (systemctl stop of the unit, Ctrl-C, a clean reboot). The
-\* unit's control group gets TERM: the installer child has no TERM trap
-\* (with the fix of F4 it runs report_failure). on_signal runs the
+\* unit's control group gets TERM: the installer child runs report_failure
+\* (F4). on_signal runs the
 \* recovery a failure in the same phase runs (ON_SIGNAL_RECOVERY); in a
 \* recovery the updater ignores the signal (SIGNALS_IGNORED_IN_RECOVERY),
 \* and in finalize it goes on (ON_SIGNAL_RETURN_PHASE). A child of a
@@ -795,7 +804,7 @@ Fault ==
 Term ==
     /\ pc # "idle" /\ terms < MaxTerms
     /\ terms' = terms + 1 /\ runClean' = FALSE
-    /\ IF pc \in InstallerPcs /\ FixInstallerTermTrap
+    /\ IF pc \in InstallerPcs
        THEN ReportFailure ELSE UNCHANGED <<cActive, cEnabled, cMasked, pSnap>>
     /\ IF pc \in HandlerPcs \/ pc = "d_bun" \/ PhaseOf(pc) = ON_SIGNAL_RETURN_PHASE
        THEN UNCHANGED <<pc, status, lastEnd, broken, rbKind, failPhase, sig>>
@@ -812,15 +821,15 @@ Boot ==
 
 \* SIGKILL of the updater (the OOM killer, systemd's kill after the stop
 \* timeout), with or without a power loss. systemd TERMs the rest of the
-\* control group: the installer child dies too, and with the fix of F4 runs
-\* report_failure unless the power is gone. status stays "running".
+\* control group: the installer child dies too, and runs report_failure
+\* (F4) unless the power is gone. status stays "running".
 \* code: scripts/update.sh main
 Kill ==
     /\ pc # "idle" /\ kills < MaxKills
     /\ kills' = kills + 1 /\ runClean' = FALSE
     /\ pc' = "idle" /\ lastEnd' = "kill" /\ broken' = TRUE
     /\ \/ \* the updater alone
-          /\ IF pc \in InstallerPcs /\ FixInstallerTermTrap
+          /\ IF pc \in InstallerPcs
              THEN ReportFailure ELSE UNCHANGED <<cActive, cEnabled, cMasked, pSnap>>
           /\ UNCHANGED <<office, shownNote>>
        \/ \* a power loss, then the boot

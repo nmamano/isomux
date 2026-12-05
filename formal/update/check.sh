@@ -5,7 +5,7 @@
 #   formal/update/check.sh <label>...   only the checks with these labels
 #
 # Each check runs TLC on one base config (MCGood, MCBad, MCClaimed: every fix
-# on) with the overrides it names, for example FixOutcomeKeep=FALSE. A "holds"
+# on) with the overrides it names, for example FixFinalizeGuard=FALSE. A "holds"
 # check lists every invariant and passes when TLC finds no error. A finding,
 # an assumption and a witness check one invariant and pass only when TLC
 # reports that invariant violated: a change that fixes a finding or hides
@@ -129,7 +129,7 @@ run() {
   failed=1
 }
 
-NOFIX="FixFinalizeOrder=FALSE FixInstallerTermTrap=FALSE FixRepairMessage=FALSE FixNoopCheck=FALSE FixOutcomeKeep=FALSE FixFinalizeGuard=FALSE"
+NOFIX="FixFinalizeOrder=FALSE FixRepairMessage=FALSE FixNoopCheck=FALSE FixFinalizeGuard=FALSE"
 
 # <label> <base> <invariant> <want> <overrides>, one per line.
 checks="
@@ -139,11 +139,8 @@ fixed-claimed MCClaimed ALL holds
 fixed-deep MCGood ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
 fixed-deep-bad MCBad ALL holds MaxRuns=4 MaxFaults=2 MaxKills=2
 f3 MCGood RecordsCatchUp violated FixFinalizeOrder=FALSE
-f4 MCGood CaddyAsFound violated FixInstallerTermTrap=FALSE
-f4-kill MCGood Converges violated FixInstallerTermTrap=FALSE MaxTerms=0
 f5 MCGood StatusTruthful violated FixRepairMessage=FALSE InitShapes={\"unsynced\"} MaxTerms=0
 f6 MCGood StatusTruthful violated FixNoopCheck=FALSE InitShapes={\"untagged\"}
-f7 MCGood OutcomeNote violated FixOutcomeKeep=FALSE
 f10 MCGood StatusTruthful violated FixFinalizeGuard=FALSE
 assume-back-compat MCBad StateReadable violated StateBackCompat=FALSE
 w-updated MCGood W_Updated violated $NOFIX
@@ -155,6 +152,8 @@ w-fw-restored MCGood W_FwRestored violated $NOFIX
 w-caddy-masked MCGood W_CaddyMasked violated $NOFIX
 w-landed-after-term MCGood W_LandedAfterTerm violated $NOFIX
 w-fixed-landed-after-kill MCGood W_LandedAfterKill violated
+w-fixed-snap-from-file MCGood W_SnapFromFile violated
+w-fixed-note-kept MCGood W_NoteKept violated
 w-fixed-rolled-back-after-kill MCBad W_RolledBackAfterKill violated
 w-fixed-full-rollback-deps MCGood W_FullRollbackFromDeps violated
 w-fixed-full-rollback-build MCGood W_FullRollbackFromBuild violated

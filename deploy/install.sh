@@ -127,6 +127,9 @@ UPDATE_UNIT=/etc/systemd/system/isomux-update@.service
 UPDATE_STATE_DIR=/var/lib/isomux-update
 FIREWALL_PORTS_FILE=$STATE_DIR/firewall-ports
 UPDATE_OUTCOME_FILE=/var/lib/isomux-update-public/outcome.json
+# Caddy's state as a dependency sync found it, kept until the sync restores it
+# (snapshot_caddy_state).
+CADDY_SNAPSHOT_FILE=$UPDATE_STATE_DIR/caddy-snapshot
 WEB_HTTP_RULE=80/tcp
 WEB_HTTPS_RULE=443/tcp
 INSTALL_KIND_FILE=/etc/isomux/install-kind
@@ -195,6 +198,8 @@ APT_LISTS_FRESH=""
 
 CURRENT_STEP=preflight
 UPDATE_OUTCOME_MESSAGES=()
+# The outcome lines about an action this sync took (outcome_note).
+UPDATE_OUTCOME_NOTES=()
 INVITE_URL=""
 # Set while caddy is temporarily masked around the package operation, so the
 # failure path can guarantee the unmask and a re-run starts clean.
@@ -252,10 +257,17 @@ FAILURE_SENTINEL=$(mktemp "${TMPDIR:-/tmp}/isomux-install-failure.XXXXXXXXXX") |
 # Restoring exactly what was there can only leave the box as exposed as it
 # already was, so it cannot reopen the unclaimed-office window the masking
 # closes. Callers own the message: this returns nonzero and says nothing.
+#
+# A dependency sync (snapshot_caddy_state persist) also keeps the snapshot in
+# CADDY_SNAPSHOT_FILE until its restore works. A sync that is killed, or whose
+# restore fails, leaves the file, and the next sync restores from it instead
+# of from the state the dead run left (Caddy masked, or stopped and disabled).
 CADDY_PRIOR_UNIT=""
 CADDY_PRIOR_ACTIVE=""
 CADDY_PRIOR_ENABLED=""
+CADDY_PRIOR_MASKED=""
 CADDY_SNAPSHOT_ARMED=""
+CADDY_SNAPSHOT_PERSIST=""
 
 caddy_unit_present() { systemctl cat caddy >/dev/null 2>&1; }
 
@@ -268,14 +280,91 @@ snapshot_caddy_state() {
   CADDY_PRIOR_UNIT=""
   CADDY_PRIOR_ACTIVE=""
   CADDY_PRIOR_ENABLED=""
+  CADDY_PRIOR_MASKED=""
   CADDY_SNAPSHOT_ARMED=""
+  CADDY_SNAPSHOT_PERSIST=""
   [[ -z $DRY_RUN ]] || return 0
+  if [[ ${1:-} == persist ]]; then
+    CADDY_SNAPSHOT_PERSIST=1
+    if load_caddy_snapshot; then
+      log "an earlier dependency sync did not finish; putting Caddy back as that sync found it ($CADDY_SNAPSHOT_FILE)"
+      CADDY_SNAPSHOT_ARMED=1
+      return 0
+    fi
+  fi
   if caddy_unit_present; then
     CADDY_PRIOR_UNIT=1
     if systemctl is-active -q caddy 2>/dev/null; then CADDY_PRIOR_ACTIVE=1; fi
     if systemctl is-enabled -q caddy 2>/dev/null; then CADDY_PRIOR_ENABLED=1; fi
+    local enabled_state
+    enabled_state=$(systemctl is-enabled caddy 2>/dev/null) || true
+    if [[ $enabled_state == masked || $enabled_state == masked-runtime ]]; then CADDY_PRIOR_MASKED=1; fi
   fi
   CADDY_SNAPSHOT_ARMED=1
+  if [[ -n $CADDY_SNAPSHOT_PERSIST ]] && ! save_caddy_snapshot; then
+    log "warning: could not save Caddy's state to $CADDY_SNAPSHOT_FILE"
+  fi
+}
+
+# Reads CADDY_SNAPSHOT_FILE into CADDY_PRIOR_*: the lines unit=, active=,
+# enabled= and masked=, each once, with the value 0 or 1, and nothing else.
+# Returns 1 when there is no file, and with a warning when the file is not in
+# that format (the caller then takes the live state and writes a new file).
+# The file is parsed, never sourced.
+load_caddy_snapshot() {
+  local file=$CADDY_SNAPSHOT_FILE line
+  [[ -e $file || -L $file ]] || return 1
+  local -A seen=()
+  if [[ -f $file && ! -L $file ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+      if [[ $line =~ ^(unit|active|enabled|masked)=([01])$ && -z ${seen[${BASH_REMATCH[1]}]:-} ]]; then
+        seen[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+      else
+        seen=()
+        seen[bad]=1
+        break
+      fi
+    done <"$file"
+  else
+    seen[bad]=1
+  fi
+  if [[ -n ${seen[bad]:-} || ${#seen[@]} -ne 4 ]]; then
+    log "warning: ignoring $file, which is not in the expected format; using Caddy's current state"
+    return 1
+  fi
+  CADDY_PRIOR_UNIT=""
+  CADDY_PRIOR_ACTIVE=""
+  CADDY_PRIOR_ENABLED=""
+  CADDY_PRIOR_MASKED=""
+  [[ ${seen[unit]} == 0 ]] || CADDY_PRIOR_UNIT=1
+  [[ ${seen[active]} == 0 ]] || CADDY_PRIOR_ACTIVE=1
+  [[ ${seen[enabled]} == 0 ]] || CADDY_PRIOR_ENABLED=1
+  [[ ${seen[masked]} == 0 ]] || CADDY_PRIOR_MASKED=1
+  return 0
+}
+
+# Writes CADDY_PRIOR_* to CADDY_SNAPSHOT_FILE (root only, by rename).
+save_caddy_snapshot() {
+  local dir tmp
+  dir=$(dirname "$CADDY_SNAPSHOT_FILE")
+  install -d -m 700 "$dir" || return 1
+  tmp=$(mktemp "$dir/.caddy-snapshot.XXXXXXXXXX") || return 1
+  if printf 'unit=%s\nactive=%s\nenabled=%s\nmasked=%s\n' \
+    "${CADDY_PRIOR_UNIT:-0}" "${CADDY_PRIOR_ACTIVE:-0}" \
+    "${CADDY_PRIOR_ENABLED:-0}" "${CADDY_PRIOR_MASKED:-0}" >"$tmp" &&
+    chmod 600 "$tmp" &&
+    mv -f "$tmp" "$CADDY_SNAPSHOT_FILE"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+# The restore worked: a later sync must take the live state again.
+drop_caddy_snapshot() {
+  [[ -n $CADDY_SNAPSHOT_PERSIST ]] || return 0
+  rm -f -- "$CADDY_SNAPSHOT_FILE" ||
+    log "warning: could not remove $CADDY_SNAPSHOT_FILE; remove it, or the next update puts Caddy back to the state it holds"
 }
 
 restore_caddy_state() {
@@ -286,23 +375,40 @@ restore_caddy_state() {
     # and is gone cannot be restored, and the caller has to hear about it.
     [[ -z $CADDY_PRIOR_UNIT ]] || return 1
     CADDY_SNAPSHOT_ARMED=""
+    drop_caddy_snapshot
     return 0
   fi
-  # A unit that only exists because this step installed it falls through to the
-  # transitions below with both booleans false, so it ends up stopped and
-  # disabled. The package stays: it is a declared dependency of the release.
-  if [[ -n $CADDY_PRIOR_ENABLED ]]; then
-    systemctl enable caddy >/dev/null 2>&1 || rc=1
+  if [[ -n $CADDY_PRIOR_MASKED ]]; then
+    # The operator's mask: put it back if install_packages dropped it. A
+    # masked unit cannot be started or enabled, so only a stop is left to do.
+    if [[ -z $CADDY_PRIOR_ACTIVE ]]; then
+      systemctl stop caddy >/dev/null 2>&1 || rc=1
+    fi
+    systemctl mask caddy >/dev/null 2>&1 || rc=1
   else
-    systemctl disable caddy >/dev/null 2>&1 || rc=1
+    # Also the mask a killed sync left behind (its file was loaded above).
+    systemctl unmask caddy >/dev/null 2>&1 || rc=1
+    # A unit that only exists because this step installed it falls through to
+    # the transitions below with both booleans false, so it ends up stopped
+    # and disabled. The package stays: it is a declared dependency of the
+    # release.
+    if [[ -n $CADDY_PRIOR_ENABLED ]]; then
+      systemctl enable caddy >/dev/null 2>&1 || rc=1
+    else
+      systemctl disable caddy >/dev/null 2>&1 || rc=1
+    fi
+    if [[ -n $CADDY_PRIOR_ACTIVE ]]; then
+      systemctl start caddy >/dev/null 2>&1 || rc=1
+    else
+      systemctl stop caddy >/dev/null 2>&1 || rc=1
+    fi
   fi
-  if [[ -n $CADDY_PRIOR_ACTIVE ]]; then
-    systemctl start caddy >/dev/null 2>&1 || rc=1
-  else
-    systemctl stop caddy >/dev/null 2>&1 || rc=1
+  # Disarm only on success, so the failure path gets one more attempt, and a
+  # sync that still fails leaves the file for the next one.
+  if ((rc == 0)); then
+    CADDY_SNAPSHOT_ARMED=""
+    drop_caddy_snapshot
   fi
-  # Disarm only on success, so the failure path gets one more attempt.
-  ((rc == 0)) && CADDY_SNAPSHOT_ARMED=""
   return "$rc"
 }
 
@@ -338,7 +444,20 @@ die() {
   exit 1
 }
 
+# A stop signal: `systemctl stop` of the update unit (which signals the whole
+# control group, this installer too), Ctrl-C, a clean reboot. Without it,
+# report_failure would not run and a sync stopped during apt would leave Caddy
+# masked. A second signal does not cut the restore short.
+on_stop_signal() {
+  trap '' TERM INT HUP
+  report_failure
+  exit "$1"
+}
+
 trap report_failure ERR
+trap 'on_stop_signal 143' TERM
+trap 'on_stop_signal 130' INT
+trap 'on_stop_signal 129' HUP
 
 # Run a state-changing command, or print it in dry-run mode.
 run() {
@@ -497,6 +616,17 @@ outcome_add() {
   UPDATE_OUTCOME_MESSAGES+=("$*")
 }
 
+# A line about an action the sync took, such as a firewall rule it restored.
+# A dependency sync writes it to outcome.json at once, so a sync that stops
+# later still tells, and later syncs for the same release keep it
+# (write_update_outcome). A condition (outcome_add) is checked again by each
+# sync and is written at the end.
+outcome_note() {
+  UPDATE_OUTCOME_NOTES+=("$*")
+  [[ ${ISOMUX_DEPS_ONLY:-} == 1 && -z $DRY_RUN ]] || return 0
+  write_update_outcome
+}
+
 # Refresh apt's package lists from every source, once per run: apt_install
 # calls this first when nothing has refreshed them yet.
 refresh_apt_lists() {
@@ -509,8 +639,14 @@ refresh_apt_lists() {
 # root-only status, so this producer can publish the identity without trusting
 # caller environment. The separate file is intentionally outside the root-only
 # update directory: the office service can traverse /var/lib and read mode 644.
+#
+# messages: the notes an earlier sync for the same target kept, then this
+# sync's notes and conditions, each once. kept: the notes alone, so a retry
+# keeps them and drops a condition it no longer finds. A file for another
+# target, or one that is not an outcome, starts over.
 write_update_outcome() {
-  local status=$UPDATE_STATE_DIR/status.json target tmp
+  local status=$UPDATE_STATE_DIR/status.json target tmp kept='[]'
+  local -a notes=(${UPDATE_OUTCOME_NOTES[@]+"${UPDATE_OUTCOME_NOTES[@]}"})
   target=$(jq -r '.target // empty' "$status" 2>/dev/null || true)
   [[ $target =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]+)?$ ]] || {
     log "warning: update outcome was not recorded because the target release could not be identified"
@@ -520,13 +656,24 @@ write_update_outcome() {
     log "warning: update outcome directory could not be prepared"
     return 0
   fi
+  if [[ -f $UPDATE_OUTCOME_FILE ]]; then
+    kept=$(jq -sc --arg target "$target" '
+      if length == 1 and (.[0] | type) == "object" and .[0].target == $target
+        and (.[0].kept | type) == "array"
+      then [.[0].kept[] | strings] else [] end' "$UPDATE_OUTCOME_FILE" 2>/dev/null) || kept='[]'
+    [[ -n $kept ]] || kept='[]'
+  fi
   tmp=$(mktemp "$(dirname "$UPDATE_OUTCOME_FILE")/.isomux-update-outcome.XXXXXXXXXX") || {
     log "warning: update outcome could not be staged"
     return 0
   }
   if jq -n --arg target "$target" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --args '{target: $target, at: $at, messages: $ARGS.positional}' \
-    "${UPDATE_OUTCOME_MESSAGES[@]}" >"$tmp" &&
+    --argjson kept "$kept" --argjson n "${#notes[@]}" \
+    --args 'def once: reduce .[] as $m ([]; if any(.[]; . == $m) then . else . + [$m] end);
+      ($kept + $ARGS.positional[:$n] | once) as $notes
+      | {target: $target, at: $at,
+         messages: ($notes + $ARGS.positional[$n:] | once), kept: $notes}' \
+    ${notes[@]+"${notes[@]}"} "${UPDATE_OUTCOME_MESSAGES[@]}" >"$tmp" &&
     chmod 644 "$tmp" &&
     mv -f "$tmp" "$UPDATE_OUTCOME_FILE"; then
     return 0
@@ -2982,7 +3129,7 @@ restore_recorded_firewall_rules() {
     ' <<<"$status"; then
       run ufw allow "$rule"
       log "restored installer-managed firewall rule: $rule"
-      outcome_add "Restored installer-managed firewall rule: $rule."
+      outcome_note "Restored installer-managed firewall rule: $rule."
       repaired=1
     fi
   done < <(tail -n +2 "$FIREWALL_PORTS_FILE")
@@ -7364,6 +7511,8 @@ migrate_managed_caddyfile() (
 
 report() {
   step report
+  # Done: a stop signal from here on is no failure to report.
+  trap - TERM INT HUP
   [[ -z $FAILURE_SENTINEL ]] || rm -f "$FAILURE_SENTINEL"
   log "=============================================================="
   log "Isomux is installed."
@@ -9775,7 +9924,7 @@ deps_only() {
   # here. It exists on every box the updater runs on (the installer created it).
   id -u "$SERVICE_USER" >/dev/null 2>&1 ||
     die "no $SERVICE_USER account on this box; it does not look like an Isomux install"
-  snapshot_caddy_state
+  snapshot_caddy_state persist
   install_packages
   # A sync that cannot put the proxy back has failed, whatever apt reported:
   # the office would be unreachable and the update would carry on regardless.
@@ -9880,6 +10029,8 @@ deps_only() {
   write_loopback_bind_if_proxied
   write_update_outcome
   step report
+  # Done: a stop signal from here on is no failure to report.
+  trap - TERM INT HUP
   [[ -z $FAILURE_SENTINEL ]] || rm -f "$FAILURE_SENTINEL"
   log "system dependencies are up to date"
 }
@@ -9922,6 +10073,9 @@ main() {
   fi
   preflight
   sync_install_kind
+  # configure_caddy brings Caddy up itself; a snapshot a killed dependency
+  # sync left would make the next update put back an older state.
+  [[ -n $DRY_RUN ]] || rm -f -- "$CADDY_SNAPSHOT_FILE"
   install_packages
   configure_firewall
   harden_ssh

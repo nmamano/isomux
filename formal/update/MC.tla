@@ -16,6 +16,13 @@ W_Repaired == ~(Ended /\ status = "repaired" /\ UpOn("New"))
 W_FwRestored == ~(UpOn("New") /\ "restored" \in shownNote)
 \* install_packages masks caddy on a box whose claim it cannot verify.
 W_CaddyMasked == ~cMasked
+\* A sync restores from the snapshot file an earlier sync left: the
+\* snapshot it holds is not the state Caddy is in (F4).
+W_SnapFromFile == ~(pc = "i_mask" /\ iSnap # {} /\
+                    (Snap(iSnap).a # cActive \/ Snap(iSnap).e # cEnabled))
+\* A retry for the same target keeps the note of a rule an earlier sync
+\* restored (F7).
+W_NoteKept == ~(pc = "i_out" /\ "restored" \in outcome.kept /\ "restored" \notin iMsgs)
 \* A clean run after a kill lands on the new release.
 W_LandedAfterKill == ~(Ended /\ runClean /\ kills > 0 /\ Landed /\ UpOn("New"))
 \* A clean run after a kill rolls a bad release back.

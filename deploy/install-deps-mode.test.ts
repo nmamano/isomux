@@ -183,6 +183,9 @@ function runDepsMode(opts: {
   const enabledFile = join(base, "caddy-enabled");
   const unitFile = join(base, "caddy-unit");
   const caddyfile = join(base, "Caddyfile");
+  // The dependency sync keeps its Caddy snapshot here until its restore works.
+  const snapshotFile = join(base, "caddy-snapshot");
+  rmSync(snapshotFile, { force: true });
   const claudeLink = join(base, "claude-link");
   rmSync(claudeLink, { force: true });
   const unitDir = join(base, "units");
@@ -220,6 +223,10 @@ function runDepsMode(opts: {
 eval "$(grep -m1 '^caddy_unit_present()' "$INSTALL_SH")"
 eval "$(sed -n '/^snapshot_caddy_state()/,/^}/p' "$INSTALL_SH")"
 eval "$(sed -n '/^restore_caddy_state()/,/^}/p' "$INSTALL_SH")"
+for f in load_caddy_snapshot save_caddy_snapshot drop_caddy_snapshot; do
+  eval "$(sed -n "/^$f()/,/^}/p" "$INSTALL_SH")"
+done
+CADDY_SNAPSHOT_FILE=${JSON.stringify(snapshotFile)}
 eval "$(sed -n '/^deps_only()/,/^}/p' "$INSTALL_SH")"
 eval "$(sed -n '/^report_failure()/,/^}/p' "$INSTALL_SH")"
 eval "$(sed -n '/^write_update_unit()/,/^}/p' "$INSTALL_SH")"

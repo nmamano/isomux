@@ -408,21 +408,34 @@ describe("Update.tla conformance block", () => {
   });
 
   // The installer's own traps (heredoc bodies are other scripts). Only the
-  // top level sets one that lasts; no trap anywhere in the installer's code
-  // catches a stop signal, so report_failure never runs on one.
-  it("INSTALLER_TRAPS are the installer's top-level traps, none for a stop signal", () => {
+  // top level sets one that lasts. Each stop signal has one there (F4), and
+  // it runs report_failure, which restores Caddy.
+  it("INSTALLER_TRAPS are the installer's top-level traps, one for each stop signal, each running report_failure", () => {
     const text = script(INSTALL);
-    const top = [
-      ...text.matchAll(/^trap (?!- )(?:'[^']*'|\S+) ([A-Z ]+)$/gm),
-    ].flatMap((m) => m[1]!.trim().split(/\s+/));
-    expect(sorted(new Set(top))).toEqual(setOf("INSTALLER_TRAPS"));
-    const anyStop = [
-      ...text.matchAll(/^\s*trap (?!- )(?:'[^']*'|"[^"]*"|\S+) ([A-Z ]+)$/gm),
-    ].filter((m) => /\b(TERM|INT|HUP)\b/.test(m[1]!));
-    const stopInModel = setOf("INSTALLER_TRAPS").some((s) =>
-      ["TERM", "INT", "HUP"].includes(s),
+    const traps = [
+      ...text.matchAll(/^trap (?!- )('[^']*'|\S+) ([A-Z ]+)$/gm),
+    ].flatMap((m) =>
+      m[2]!
+        .trim()
+        .split(/\s+/)
+        .map((signal) => ({ signal, action: m[1]!.replace(/^'|'$/g, "") })),
     );
-    expect(anyStop.length > 0).toBe(stopInModel);
+    expect(sorted(new Set(traps.map((t) => t.signal)))).toEqual(
+      setOf("INSTALLER_TRAPS"),
+    );
+    for (const stop of ["TERM", "INT", "HUP"]) {
+      expect(setOf("INSTALLER_TRAPS")).toContain(stop);
+      const actions = traps.filter((t) => t.signal === stop);
+      expect(actions.length).toBe(1);
+      // The action, or the installer function it calls first.
+      const fn = actions[0]!.action.split(/\s+/)[0]!;
+      const runs = defined(INSTALL, fn)
+        ? body(INSTALL, fn)
+        : actions[0]!.action;
+      expect(`${stop}: ${/\breport_failure\b/.test(runs)}`).toBe(
+        `${stop}: true`,
+      );
+    }
   });
 
   // The system unit install_updater (and deps_only, on a box that has it)

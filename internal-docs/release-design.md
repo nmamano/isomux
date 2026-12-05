@@ -295,8 +295,11 @@ or a commit and was never updated has no record and no release tag in
    final status file from the following update onward; nothing in the office UI
    reads that root-owned file. The target installer also writes
    `/var/lib/isomux-update-public/outcome.json` atomically with mode 0644. It
-   contains only the target tag, a UTC timestamp, and fixed outcome messages,
-   and survives the service restart. The restarted office reads it at boot
+   contains only the target tag, a UTC timestamp, fixed outcome messages and
+   the action notes among them, and survives the service restart. A note
+   about an action, such as a restored firewall rule, is written at once, and
+   a later sync for the same target keeps it; a condition is checked again by
+   each sync. The restarted office reads it at boot
    (`server/update-checker.ts`) and, when it names the running release and
    has messages, shows them to owners on the update screen and in the Update
    pane. A checkout-only updater
@@ -347,7 +350,10 @@ or a commit and was never updated has no record and no release tag in
    success and failure paths, and fails the sync if it cannot: on an
    unverifiable office `install_packages` stops and masks the proxy with no
    `configure_caddy` to follow, and on a verified one apt is free to upgrade
-   Caddy and start a proxy the operator had deliberately turned off.
+   Caddy and start a proxy the operator had deliberately turned off. A stop
+   signal runs the failure path too. The snapshot (with the operator's mask)
+   stays in a root-only file until the restore works, so the next sync after
+   a kill restores what the killed sync found.
 
    When deps mode adds access logging to an exact installer-owned Caddyfile,
    it creates or repairs both configured log files for the account declared by
