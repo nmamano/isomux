@@ -97,6 +97,16 @@ import type { AgentAccess } from "../../../shared/agent-access.ts";
 
 const FIXTURE_THREAD_ID = "thread-fixture-1";
 
+// The codexErrorInfo kinds that take the usage-limit path. Codex 0.172
+// reports API spend limits by scope (codex PR #62329); 0.170 sent the
+// project and organization ones as usageLimitExceeded.
+const CODEX_LIMIT_KINDS = [
+  "usageLimitExceeded",
+  "apiKeySpendLimitExceeded",
+  "projectSpendLimitExceeded",
+  "organizationSpendLimitExceeded",
+];
+
 // ---------------------------------------------------------------------------
 // FakeCodexTransport - curated-event driver for the real adapter.
 //
@@ -2028,8 +2038,13 @@ describe("Codex one-shot prompt", () => {
           (e: unknown) => e,
         );
       };
-      const limited = await rejection("usageLimitExceeded");
-      expect(limited instanceof OneShotUsageLimitError).toBe(true);
+      const limited: Record<string, boolean> = {};
+      for (const kind of CODEX_LIMIT_KINDS)
+        limited[kind] =
+          (await rejection(kind)) instanceof OneShotUsageLimitError;
+      expect(limited).toEqual(
+        Object.fromEntries(CODEX_LIMIT_KINDS.map((kind) => [kind, true])),
+      );
       // The same words with another error kind: a plain failure.
       const other = await rejection("internalServerError");
       expect(other instanceof Error).toBe(true);
@@ -6012,48 +6027,51 @@ describe("Codex usage-limit stop", () => {
   // The stop replaces Codex's sentence, which names the server's time zone
   // (task 9845e1da): no error event carries it. The first event after the
   // stop's notifications is the stop itself.
-  it("reports the reset from the pushed limits, in place of the error, before the turn's end", async () => {
-    const { session, fake, it } = await bootstrapped();
-    fake.fireNotification("account/rateLimits/updated", {
-      rateLimits: limits(),
+  for (const kind of CODEX_LIMIT_KINDS)
+    it(`${kind}: reports the reset from the pushed limits, in place of the error, before the turn's end`, async () => {
+      const { session, fake, it } = await bootstrapped();
+      fake.fireNotification("account/rateLimits/updated", {
+        rateLimits: limits(),
+      });
+      await session.send("work");
+      fireStop(fake, kind);
+      expect(await nextEvent(it, "stop")).toEqual({
+        kind: "usage_limit_stop",
+        resetsAtMs: FIVE_HOUR_RESET * 1000,
+      });
+      expect(
+        expectKind(await nextEvent(it, "turn end"), "turn_completed").status,
+      ).toBe("failed");
+      expect(reads(fake)).toBe(0);
     });
-    await session.send("work");
-    fireStop(fake);
-    expect(await nextEvent(it, "stop")).toEqual({
-      kind: "usage_limit_stop",
-      resetsAtMs: FIVE_HOUR_RESET * 1000,
-    });
-    expect(
-      expectKind(await nextEvent(it, "turn end"), "turn_completed").status,
-    ).toBe("failed");
-    expect(reads(fake)).toBe(0);
-  });
 
-  it("the turn watchdog ends a silent usage-limited turn with the reset", async () => {
-    const watchdog = retryClock("watchdog");
-    const { session, fake, it } = await bootstrapped(undefined, {
-      scheduleTurnWatchdog: (delayMs, run) =>
-        watchdog.scheduleRetry(delayMs, run),
+  // No turn/completed: the watchdog ends the turn on the notification's error.
+  for (const kind of CODEX_LIMIT_KINDS)
+    it(`${kind}: the turn watchdog ends a silent usage-limited turn with the reset`, async () => {
+      const watchdog = retryClock("watchdog");
+      const { session, fake, it } = await bootstrapped(undefined, {
+        scheduleTurnWatchdog: (delayMs, run) =>
+          watchdog.scheduleRetry(delayMs, run),
+      });
+      fake.fireNotification("account/rateLimits/updated", {
+        rateLimits: limits(),
+      });
+      await session.send("work");
+      fake.fireNotification("error", {
+        error: { message: LIMIT_TEXT, codexErrorInfo: kind },
+        willRetry: false,
+        threadId: FIXTURE_THREAD_ID,
+        turnId: "turn-1",
+      });
+      await watchdog.runNext();
+      expect(await nextEvent(it, "stop")).toEqual({
+        kind: "usage_limit_stop",
+        resetsAtMs: FIVE_HOUR_RESET * 1000,
+      });
+      expect(
+        expectKind(await nextEvent(it, "turn end"), "turn_completed").status,
+      ).toBe("failed");
     });
-    fake.fireNotification("account/rateLimits/updated", {
-      rateLimits: limits(),
-    });
-    await session.send("work");
-    fake.fireNotification("error", {
-      error: { message: LIMIT_TEXT, codexErrorInfo: "usageLimitExceeded" },
-      willRetry: false,
-      threadId: FIXTURE_THREAD_ID,
-      turnId: "turn-1",
-    });
-    await watchdog.runNext();
-    expect(await nextEvent(it, "stop")).toEqual({
-      kind: "usage_limit_stop",
-      resetsAtMs: FIVE_HOUR_RESET * 1000,
-    });
-    expect(
-      expectKind(await nextEvent(it, "turn end"), "turn_completed").status,
-    ).toBe("failed");
-  });
 
   it("reads the limits once when the push does not show the stop, and ends the turn after the read", async () => {
     const fake = new FakeCodexTransport();
@@ -6168,22 +6186,52 @@ describe("Codex usage-limit stop", () => {
     expect(reads(fake)).toBe(0);
   });
 
-  it("the turn's own error alone marks the stop", async () => {
-    const { session, fake, it } = await bootstrapped();
-    fake.fireNotification("account/rateLimits/updated", {
-      rateLimits: limits(),
+  // The error notification names the limit and the turn/completed after it
+  // does not: the notification alone marks the stop.
+  for (const kind of CODEX_LIMIT_KINDS)
+    it(`${kind}: the error notification marks the stop when the turn's error names no kind`, async () => {
+      const { session, fake, it } = await bootstrapped();
+      fake.fireNotification("account/rateLimits/updated", {
+        rateLimits: limits(),
+      });
+      await session.send("work");
+      fake.fireNotification("error", {
+        error: { message: LIMIT_TEXT, codexErrorInfo: kind },
+        willRetry: false,
+        threadId: FIXTURE_THREAD_ID,
+        turnId: "turn-1",
+      });
+      fake.fireNotification("turn/completed", {
+        threadId: FIXTURE_THREAD_ID,
+        turn: {
+          id: "turn-1",
+          status: "failed",
+          error: { message: LIMIT_TEXT, codexErrorInfo: null },
+        },
+      });
+      expect(await nextEvent(it, "stop")).toEqual({
+        kind: "usage_limit_stop",
+        resetsAtMs: FIVE_HOUR_RESET * 1000,
+      });
     });
-    await session.send("work");
-    fake.fireNotification("turn/completed", {
-      threadId: FIXTURE_THREAD_ID,
-      turn: {
-        id: "turn-1",
-        status: "failed",
-        error: { message: LIMIT_TEXT, codexErrorInfo: "usageLimitExceeded" },
-      },
+
+  for (const kind of CODEX_LIMIT_KINDS)
+    it(`${kind}: the turn's own error alone marks the stop`, async () => {
+      const { session, fake, it } = await bootstrapped();
+      fake.fireNotification("account/rateLimits/updated", {
+        rateLimits: limits(),
+      });
+      await session.send("work");
+      fake.fireNotification("turn/completed", {
+        threadId: FIXTURE_THREAD_ID,
+        turn: {
+          id: "turn-1",
+          status: "failed",
+          error: { message: LIMIT_TEXT, codexErrorInfo: kind },
+        },
+      });
+      expect((await nextEvent(it, "stop")).kind).toBe("usage_limit_stop");
     });
-    expect((await nextEvent(it, "stop")).kind).toBe("usage_limit_stop");
-  });
 
   describe("codexUsageLimitResetMs", () => {
     it("takes the window at the limit, in epoch ms", () => {

@@ -20,8 +20,9 @@ import { performance } from "perf_hooks";
 import { JsonRpcLiteClient, PASS } from "./client.ts";
 import { closeAndReap, waitForGroupExit } from "./live-client-reap.ts";
 import { runAtServerStop } from "../../server-stop.ts";
+import type { OfficeAuth } from "../../office-login-sync.ts";
+import { prepareLiveCodexSignIn } from "../../test-support/live-codex-signin.ts";
 import {
-  copyScratchAuth,
   readHookPayloads,
   trustHook,
   type HookBehavior,
@@ -60,6 +61,9 @@ interface Reading {
 
 const enabled = process.env.ISOMUX_TEST_CODEX_HOOK_LIVE === "1";
 const authHome = process.env.ISOMUX_TEST_CODEX_AUTH_HOME;
+// The sign-in of the scratch home prepareTrust set up last, for each client
+// on that home.
+let scratchSignIn: { officeAuth?: OfficeAuth } = {};
 const model = process.env.ISOMUX_TEST_CODEX_MODEL ?? "gpt-5.6-sol";
 const runCount = Number(process.env.ISOMUX_TEST_CODEX_HOOK_RUNS ?? "1");
 const outerDeadlineMs = Number(
@@ -375,11 +379,12 @@ async function prepareTrust(
   timeoutSec?: number,
 ) {
   const fixture = writeHookFixture(home, behavior, timeoutSec);
-  copyScratchAuth(authHome!, home);
+  scratchSignIn = await prepareLiveCodexSignIn(home);
   const discovery = new JsonRpcLiteClient({
     cwd,
     env: { ...process.env, CODEX_HOME: home },
     skipSafetyPreflightForTestProbe: true,
+    ...scratchSignIn,
   });
   try {
     await startClient(discovery);
@@ -400,7 +405,14 @@ async function prepareTrust(
   }
 }
 
-function managedClient(cwd: string, home: string, managedEtc: string) {
+// The client cannot log a bwrap-wrapped app-server in with officeAuth (its
+// args do not start with app-server): runManagedReading logs it in.
+function managedClient(
+  cwd: string,
+  home: string,
+  managedEtc: string,
+  officeAuth: boolean,
+) {
   const native = join(
     import.meta.dir,
     "../../../node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
@@ -449,6 +461,7 @@ function managedClient(cwd: string, home: string, managedEtc: string) {
       "app-server",
       "--listen",
       "stdio://",
+      ...(officeAuth ? ["-c", 'cli_auth_credentials_store="ephemeral"'] : []),
     ],
   });
 }
@@ -461,7 +474,6 @@ function prepareManaged(
   const user = writeHookFixture(home, "deny");
   const managedHome = join(root, "managed-hook");
   const managed = writeHookFixture(managedHome, behavior);
-  copyScratchAuth(authHome!, home);
   const managedEtc = join(root, "managed-etc");
   mkdirSync(managedEtc, { recursive: true });
   writeFileSync(
@@ -540,6 +552,7 @@ async function runReading(
       cwd,
       env: { ...process.env, CODEX_HOME: home },
       skipSafetyPreflightForTestProbe: true,
+      ...scratchSignIn,
     });
     const events: Json[] = [];
     client.onServerRequest(async (request) => {
@@ -676,10 +689,16 @@ async function runManagedReading(behavior: "allow" | "deny"): Promise<Reading> {
   let client: JsonRpcLiteClient | null = null;
   try {
     const fixture = prepareManaged(root, home, behavior);
-    client = managedClient(cwd, home, fixture.managedEtc);
+    const { officeAuth } = await prepareLiveCodexSignIn(home);
+    client = managedClient(cwd, home, fixture.managedEtc, !!officeAuth);
     const events: Json[] = [];
     await startClient(client);
     await initializeClient(client);
+    if (officeAuth)
+      await client.request("account/login/start", {
+        type: "chatgptAuthTokens",
+        ...(await officeAuth.tokens()),
+      });
     const hookListing = await listHook(client, cwd);
     const thread = await client.request<{ thread: { id: string } }>(
       "thread/start",
@@ -763,6 +782,7 @@ async function runOneShotReading(
       cwd,
       env: { ...process.env, CODEX_HOME: home },
       skipSafetyPreflightForTestProbe: true,
+      ...scratchSignIn,
     });
     const events: Json[] = [];
     await startClient(client);
@@ -881,6 +901,7 @@ async function runMidSessionReload(
       cwd,
       env: { ...process.env, CODEX_HOME: home },
       skipSafetyPreflightForTestProbe: true,
+      ...scratchSignIn,
     });
     await startClient(client);
     await initializeClient(client);
@@ -1101,7 +1122,7 @@ async function runLiveProbeWithCleanup(): Promise<Json> {
       measuredCodexVersions.size === 1 ? [...measuredCodexVersions][0] : null,
     settings: { approvalPolicy: "never", sandbox: "danger-full-access", model },
     consecutiveRunCount: runCount,
-    authMaterialCopied: { file: "auth.json", from: authHome },
+    signInFrom: authHome,
     summary: summarize(readings),
     validationErrors,
     readings,

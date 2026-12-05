@@ -12,14 +12,15 @@ export const LIVE: boolean = !!process.env.ISOMUX_TEST_LIVE;
 
 // The env of a live test that starts a real engine with the box's sign-in.
 // The preload gives every run empty Claude and Codex homes and keeps the
-// inherited ones in ISOMUX_TEST_INHERITED_*; this puts them back, and leaves
-// the variable unset when the process that ran the tests had none.
+// inherited ones in ISOMUX_TEST_INHERITED_*. This puts the Claude one back,
+// and leaves CLAUDE_CONFIG_DIR unset when the process that ran the tests had
+// none. CODEX_HOME stays unset, so Codex runs in the temp state root's
+// codex-home: its sign-in comes from live-codex-signin.ts.
 export function liveEngineEnv(): { [key: string]: string | undefined } {
   const env = { ...process.env };
-  for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) {
-    const inherited = process.env[`ISOMUX_TEST_INHERITED_${name}`];
-    if (inherited === undefined) delete env[name];
-    else env[name] = inherited;
-  }
+  const inherited = process.env.ISOMUX_TEST_INHERITED_CLAUDE_CONFIG_DIR;
+  if (inherited === undefined) delete env.CLAUDE_CONFIG_DIR;
+  else env.CLAUDE_CONFIG_DIR = inherited;
+  delete env.CODEX_HOME;
   return env;
 }

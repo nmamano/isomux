@@ -36,6 +36,7 @@ import { runClaudeAuthStatus } from "./backends/claude-install-check.ts";
 import {
   JsonRpcLiteClient,
   OFFICE_ACCOUNT_CHANGED,
+  type JsonRpcLiteClientOptions,
 } from "./backends/codex/client.ts";
 import { STATE_ROOT } from "./config.ts";
 import { buildOfficeEnv } from "./env-loader.ts";
@@ -268,11 +269,15 @@ function officeDir(provider: OfficeLoginProvider): string {
   return effectiveProviderDirectory(provider, buildOfficeEnv());
 }
 
-function officeEnv(provider: OfficeLoginProvider): Record<string, string> {
+// The office's env, with `provider`'s folder set to `dir`.
+function officeEnv(
+  provider: OfficeLoginProvider,
+  dir: string = officeDir(provider),
+): Record<string, string> {
   const env = buildOfficeEnv();
   const name = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
   return Object.fromEntries(
-    Object.entries({ ...env, [name]: officeDir(provider) }).filter(
+    Object.entries({ ...env, [name]: dir }).filter(
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   );
@@ -314,12 +319,17 @@ function jwtClaims(token: unknown): Json | null {
 
 // The office auth.json's access token, account and plan; never its refresh
 // token. Null when it holds no ChatGPT sign-in.
-async function defaultReadOfficeCodex(): Promise<OfficeCodexTokens | null> {
+function defaultReadOfficeCodex(): Promise<OfficeCodexTokens | null> {
+  return readCodexHomeTokens(officeDir("codex"));
+}
+
+// The auth.json of Codex home `home`, read as the office one is.
+export async function readCodexHomeTokens(
+  home: string,
+): Promise<OfficeCodexTokens | null> {
   let file: Json | null;
   try {
-    file = parseObject(
-      readFileSync(join(officeDir("codex"), "auth.json"), "utf8"),
-    );
+    file = parseObject(readFileSync(join(home, "auth.json"), "utf8"));
   } catch {
     return null;
   }
@@ -347,9 +357,22 @@ async function defaultReadOfficeCodex(): Promise<OfficeCodexTokens | null> {
 
 // The office's own Codex renews its sign-in (the managed refresh, which
 // re-reads auth.json first and writes it in place).
-async function defaultRenewOfficeCodex(): Promise<void> {
+function defaultRenewOfficeCodex(): Promise<void> {
+  return renewCodexHome(officeDir("codex"));
+}
+
+// Codex renews the sign-in of home `home` in place. `clientOpts` go to
+// its client.
+export async function renewCodexHome(
+  home: string,
+  clientOpts: Pick<
+    JsonRpcLiteClientOptions,
+    "skipSafetyPreflightForTestProbe"
+  > = {},
+): Promise<void> {
   const client = new JsonRpcLiteClient({
-    env: officeEnv("codex"),
+    ...clientOpts,
+    env: officeEnv("codex", home),
     envApiKeyLogin: false,
   });
   const timer = setTimeout(

@@ -218,8 +218,8 @@ const CODEX_REFUSAL_KINDS = new Set([
   // Codex does not retry it and keeps the provider's words.
   "inferenceHookDenied",
   "cyberPolicy",
-  // Codex 0.160 (codex-rs/protocol/src/error.rs); not in the generated
-  // CodexErrorInfo yet.
+  // Codex 0.160 (codex-rs/protocol/src/error.rs); in the generated
+  // CodexErrorInfo from 0.172.
   "bioPolicy",
   "invalidPrompt",
   "misalignmentPolicyViolation",
@@ -230,6 +230,17 @@ const CODEX_REFUSAL_KINDS = new Set([
 const CODEX_CAPACITY_KINDS: ReadonlySet<unknown> = new Set([
   "serverOverloaded",
   "policyCapacityUnavailable",
+]);
+
+// Usage-limit errors end the turn and take the usage-limit path (a reset
+// time when the sign-in has one). Codex 0.172 reports API spend limits by
+// scope; 0.170 sent the project and organization ones as
+// usageLimitExceeded (codex PR #62329).
+export const CODEX_USAGE_LIMIT_KINDS: ReadonlySet<unknown> = new Set([
+  "usageLimitExceeded",
+  "apiKeySpendLimitExceeded",
+  "projectSpendLimitExceeded",
+  "organizationSpendLimitExceeded",
 ]);
 
 // The variants that carry the provider's HTTP status.
@@ -1315,7 +1326,7 @@ export class CodexSession implements BackendSession {
   private abandonedTurn: { id: string | null } | null = null;
   // The provider Codex reports for the thread (thread/start, thread/resume).
   private modelProvider = "openai";
-  // A usage limit ended this turn (codexErrorInfo "usageLimitExceeded").
+  // A usage limit ended this turn (a kind in CODEX_USAGE_LIMIT_KINDS).
   private usageLimitThisTurn = false;
   // Codex's limit error, held until the turn's end shows whether a reset time
   // replaces it: its sentence names the server's time zone, and agent-manager
@@ -2965,7 +2976,7 @@ export class CodexSession implements BackendSession {
     for (const ev of signalled) this.enqueue(ev);
     const usageLimited =
       this.usageLimitThisTurn ||
-      turnError?.codexErrorInfo === "usageLimitExceeded";
+      CODEX_USAGE_LIMIT_KINDS.has(turnError?.codexErrorInfo);
     this.usageLimitThisTurn = false;
     if (usageLimited) this.endUsageLimitedTurn(turnCompleted);
     else {
@@ -3294,7 +3305,7 @@ export class CodexSession implements BackendSession {
         // the reset time (endUsageLimitedTurn).
         if (
           notification?.willRetry === false &&
-          notification.error.codexErrorInfo === "usageLimitExceeded"
+          CODEX_USAGE_LIMIT_KINDS.has(notification.error.codexErrorInfo)
         )
           this.usageLimitThisTurn = true;
         if (
@@ -3324,7 +3335,9 @@ export class CodexSession implements BackendSession {
           // auth gate; a terminal one is a single event.
           if (notification?.willRetry === true)
             this.enqueueAuthAwareSystemText(inertMarkdown(shown));
-          else if (notification?.error.codexErrorInfo === "usageLimitExceeded")
+          else if (
+            CODEX_USAGE_LIMIT_KINDS.has(notification?.error.codexErrorInfo)
+          )
             this.heldLimitEvents.push(
               ...authSignal(
                 { kind: "error", message: shown },
@@ -4791,7 +4804,7 @@ export const codexBackend: Backend = {
       // We keep awaiting the same `done` to collect any final state, but throw
       // after archive so the caller sees the real failure.
       let failure: Error | null = null;
-      // A usage limit (codexErrorInfo "usageLimitExceeded", as the streaming
+      // A usage limit (a kind in CODEX_USAGE_LIMIT_KINDS, as the streaming
       // turn reads it) fails with OneShotUsageLimitError. The app-server may
       // report one failure twice (error, then turn/completed): a later
       // report does not hide a usage limit.
@@ -4800,10 +4813,9 @@ export const codexBackend: Backend = {
         error: { codexErrorInfo?: unknown } | null | undefined,
       ) => {
         if (failure instanceof OneShotUsageLimitError) return;
-        failure =
-          error?.codexErrorInfo === "usageLimitExceeded"
-            ? new OneShotUsageLimitError(message)
-            : new Error(message);
+        failure = CODEX_USAGE_LIMIT_KINDS.has(error?.codexErrorInfo)
+          ? new OneShotUsageLimitError(message)
+          : new Error(message);
       };
       const done = new Promise<void>((resolve) => {
         client.onNotification((n) => {

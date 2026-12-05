@@ -33,7 +33,9 @@ import { resolveCodexLauncherPath } from "../../engine-binaries.ts";
 
 // Agent space: in split mode these stay at the old state root (design
 // section 3.1.2), so the paths the wrapper and sessions hold do not change.
-export const ISOMUX_CODEX_HOME = join(AGENT_ROOT, "codex-home");
+// The office Codex home's folder name under the agent root.
+export const ISOMUX_CODEX_HOME_NAME = "codex-home";
+export const ISOMUX_CODEX_HOME = join(AGENT_ROOT, ISOMUX_CODEX_HOME_NAME);
 const ISOMUX_BIN_DIR = join(AGENT_ROOT, "bin");
 const ISOMUX_CODEX_WRAPPER_PATH = join(ISOMUX_BIN_DIR, "codex");
 

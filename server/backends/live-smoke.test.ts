@@ -20,13 +20,15 @@
 // preload, so provider auth must come from the ambient env, not ~/.isomux):
 //   - Claude: a logged-in `claude` (~/.claude/.credentials.json) or
 //     ANTHROPIC_API_KEY in the shell env.
-//   - Codex: OPENAI_API_KEY in the shell env (the app-server client signs in
-//     with it; a codex auth.json would resolve under the temp home).
+//   - Codex: a signed-in Codex home (server/test-support/live-codex-signin.ts:
+//     ISOMUX_TEST_CODEX_AUTH_HOME, else the inherited CODEX_HOME, else the
+//     office's codex-home), or OPENAI_API_KEY in the shell env. Codex runs in
+//     the temp home and takes only the sign-in.
 // Run, e.g.:
-//   OPENAI_API_KEY=sk-... ISOMUX_TEST_LIVE=1 bun test server/backends/live-smoke.test.ts
+//   ISOMUX_TEST_LIVE=1 bun test server/backends/live-smoke.test.ts
 import { afterAll, describe, expect, it } from "bun:test";
 import { randomBytes } from "crypto";
-import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -34,9 +36,11 @@ import { claudeProjectDir, findCodexRolloutPath } from "../cwd-utils.ts";
 import { renderLogText, type LogText } from "../../shared/i18n/log-message.ts";
 import { translatorFor } from "../../shared/i18n/translate.ts";
 import { LIVE, liveEngineEnv } from "../test-support/live-gate.ts";
+import { prepareLiveCodexSignIn } from "../test-support/live-codex-signin.ts";
 
 import { claudeBackend } from "./claude.ts";
 import { codexBackend } from "./codex/adapter.ts";
+import { ISOMUX_CODEX_HOME } from "./codex/native-bin.ts";
 import { prepareCodexSafetyHookArtifact } from "./codex/safety-hook-install.ts";
 import type {
   Backend,
@@ -162,6 +166,7 @@ function openSession(
     permissionMode: cfg.permissionMode,
     sandbox: cfg.sandbox,
     env: ENGINE_ENV,
+    ...(cfg.backend === codexBackend ? codexSignIn : {}),
   };
   return resumeId
     ? cfg.backend.resumeSession(resumeId, opts)
@@ -296,10 +301,17 @@ function texts(messages: NormalizedMessage[], role?: string): string[] {
     .map((m) => m.text.toLowerCase());
 }
 
+// Codex's sign-in (prepare), for every Codex session the tests open.
+let codexSignIn: Awaited<ReturnType<typeof prepareLiveCodexSignIn>> = {};
+
 // A fresh state root has no golden copy of the Codex safety hook, and a
-// process that did not prepare one refuses to start Codex.
+// process that did not prepare one refuses to start Codex. Codex runs in
+// the temp state root's codex-home (ENGINE_ENV has no CODEX_HOME).
 async function prepare(cfg: ProviderConfig): Promise<void> {
-  if (cfg.backend === codexBackend) await prepareCodexSafetyHookArtifact();
+  if (cfg.backend !== codexBackend) return;
+  await prepareCodexSafetyHookArtifact();
+  mkdirSync(ISOMUX_CODEX_HOME, { recursive: true, mode: 0o700 });
+  codexSignIn = await prepareLiveCodexSignIn(ISOMUX_CODEX_HOME);
 }
 
 for (const cfg of PROVIDERS) {

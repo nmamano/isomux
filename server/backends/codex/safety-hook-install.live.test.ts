@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
   appendFileSync,
-  chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,6 +19,7 @@ import {
   ensureCodexSafetyHook,
   prepareCodexSafetyHookArtifact,
 } from "./safety-hook-install.ts";
+import { prepareLiveCodexSignIn } from "../../test-support/live-codex-signin.ts";
 import { removeStateDir } from "../../test-support/temp-state.ts";
 
 const enabled = process.env.ISOMUX_TEST_LIVE === "1";
@@ -95,8 +94,7 @@ describe.skipIf(!enabled || !authHome)(
       mkdirSync(cwd, { recursive: true });
       let client: JsonRpcLiteClient | null = null;
       try {
-        copyFileSync(join(authHome!, "auth.json"), join(home, "auth.json"));
-        chmodSync(join(home, "auth.json"), 0o600);
+        const signIn = await prepareLiveCodexSignIn(home);
         const userCommand = join(home, "user-hook.sh");
         const secondUserCommand = join(home, "second-user-hook.sh");
         writeFileSync(userCommand, "#!/bin/sh\nprintf '{}\\n'\n", {
@@ -134,6 +132,7 @@ describe.skipIf(!enabled || !authHome)(
           cwd,
           env: { ...process.env, CODEX_HOME: home },
           skipSafetyPreflightForTestProbe: true,
+          ...signIn,
         });
         await client.start();
         await client.initialize(initializeParams());
@@ -182,7 +181,7 @@ describe.skipIf(!enabled || !authHome)(
         expect(isomux?.currentHash).toBe(installerHash);
         expect(isomux?.trustStatus).toBe("trusted");
       } finally {
-        // The home holds an auth.json copy; remove it only after the App
+        // The home can hold an auth.json copy; remove it only after the App
         // Server's group is gone, or the stopping server writes it back.
         if (client) await closeAndReap(client);
         removeStateDir(home);
@@ -217,14 +216,14 @@ describe.skipIf(!paidEnabled || !authHome)(
         let client: JsonRpcLiteClient | null = null;
         const allEvents: JsonRpcNotification[] = [];
         try {
-          copyFileSync(join(authHome!, "auth.json"), join(home, "auth.json"));
-          chmodSync(join(home, "auth.json"), 0o600);
+          const signIn = await prepareLiveCodexSignIn(home);
           await prepareCodexSafetyHookArtifact();
           expect((await ensureCodexSafetyHook(home)).refusal).toBeUndefined();
 
           client = new JsonRpcLiteClient({
             cwd,
             env: { ...process.env, CODEX_HOME: home },
+            ...signIn,
           });
           const start = await client.start();
           expect(start).toEqual({
@@ -309,7 +308,7 @@ describe.skipIf(!paidEnabled || !authHome)(
             JSON.stringify({ evidence: output, cells: evidence.cells }),
           );
         } finally {
-          // The home holds an auth.json copy; remove it only after the App
+          // The home can hold an auth.json copy; remove it only after the App
           // Server's group is gone, or the stopping server writes it back.
           if (client) await closeAndReap(client);
           removeStateDir(home);

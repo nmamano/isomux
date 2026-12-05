@@ -754,13 +754,15 @@ describe("Codex safety hook installation", () => {
     );
   });
 
-  // Only the boot trust probe and the opt-in live probe may skip the
-  // preflight, by name: a suffix rule would also exempt any future probe.
+  // Only the boot trust probe, the opt-in live probe and the live tests'
+  // sign-in renew (no turn runs on it) may skip the preflight, by name: a
+  // suffix rule would also exempt any future probe.
   it("keeps the test/probe preflight escape hatch out of production callers", () => {
     const root = resolve(import.meta.dir, "../..");
     const allowed = [
       "backends/codex/safety-hook-trust-probe.ts",
       "backends/codex/hook-live-probe.ts",
+      "test-support/live-codex-signin.ts",
     ];
     const productionFiles = readdirSync(root, { recursive: true })
       .map(String)

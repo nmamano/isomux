@@ -44,7 +44,7 @@ Default `bun test` makes zero LLM calls.
 | T2 adapter contract | none (replay) | real Claude, Codex, and OpenCode adapters translate recorded/curated event streams correctly | always; refresh on dependency bumps |
 | T3 live smoke | yes, a few | real-subscription end-to-end; assert invariants only (turn completes, a tool runs, session history lists the turns, resume and fork keep a planted fact, a fork before a message drops that message), never exact text | opt-in only (`test:live`) |
 
-T3 is gated behind the `ISOMUX_TEST_LIVE` env flag plus the separate `test:live` script, run manually or nightly, serial, on cheap models. Never in CI or pre-commit.
+T3 is gated behind the `ISOMUX_TEST_LIVE` env flag plus the separate `test:live` script, run manually or nightly, serial, on cheap models. Never in CI or pre-commit. Codex runs in a temp home and takes only the sign-in of a real one (`server/test-support/live-codex-signin.ts`): the office's ChatGPT access token, an API-key `auth.json`, or `OPENAI_API_KEY`.
 
 Codex's sandbox needs user namespaces, which a shell in an agent session with process isolation does not have. From such a shell, run `server/backends/codex-access.live.test.ts` through `systemd-run --user --wait --pipe --quiet --collect --same-dir -E PATH -E ISOMUX_TEST_LIVE=1 bun test <file>`; run in the session, its folder write test fails and names the cause.
 

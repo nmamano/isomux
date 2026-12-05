@@ -51,7 +51,7 @@
     "@codemirror/view": "^6.44.0",
     "@lezer/highlight": "^1.2.5",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@openai/codex": "0.170.0",
+    "@openai/codex": "0.172.0",
     "@opencode/cli": "2.4.4",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",

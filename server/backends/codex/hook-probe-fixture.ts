@@ -1,14 +1,8 @@
 // Test-only fixtures for the live Codex PreToolUse probe. These helpers do
 // not install hooks for Isomux agents. They only write isolated CODEX_HOME
 // replicas selected by the caller.
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "fs";
-import { basename, join } from "path";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
 import { createHash } from "crypto";
 
 export type HookBehavior =
@@ -89,17 +83,6 @@ export function trustHook(fixture: HookFixture, currentHash: string): void {
       "",
     ].join("\n"),
   );
-}
-
-export function copyScratchAuth(
-  sourceHome: string,
-  targetHome: string,
-): string {
-  const source = join(sourceHome, "auth.json");
-  const target = join(targetHome, "auth.json");
-  copyFileSync(source, target, 0);
-  chmodSync(target, 0o600);
-  return basename(source);
 }
 
 export function readHookPayloads(path: string): unknown[] {
