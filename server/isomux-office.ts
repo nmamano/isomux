@@ -203,10 +203,10 @@ import {
 import {
   hasOfficeOwnerReach,
   sharesRoomWithMember,
-  logSearchAccess,
-  queueCancelAny,
+  mayCancelAnyQueued,
   type GuardDeps,
 } from "./identity/guards.ts";
+import { guardAllows } from "./policy/route-guard.ts";
 import {
   hasOwner,
   listUsers,
@@ -4462,11 +4462,13 @@ function buildExecutorDeps(
         agentManager.recordMemberHeardFrom(userId, agentId),
       isOfficeOwner: askAudience.isOfficeOwner,
       canReadAgentLogs: (identity, agentId) =>
-        logSearchAccess({
+        guardAllows(
+          "logSearchAccess",
           identity,
-          params: { id: agentId },
-          deps: buildLiveGuardDeps(),
-        }).ok,
+          { id: agentId },
+          undefined,
+          buildLiveGuardDeps(),
+        ),
       affordances: {
         checkCommand: checkTerminalCommand,
         // Paths are checked and read as the host of the agent's manager.
@@ -6319,11 +6321,7 @@ function buildExecutorDeps(
         }
       },
       mayCancelAnyQueued: (identity, agentId) =>
-        queueCancelAny({
-          identity,
-          params: { id: agentId },
-          deps: buildLiveGuardDeps(),
-        }).ok,
+        mayCancelAnyQueued(identity, agentId, buildLiveGuardDeps()),
       readQueue: (agentId) => agentManager.readQueue(agentId),
       // AWAITED, unlike the fire-and-forget it used to be: the refusal is the
       // point. sendNow resolves as soon as it has decided whether it can flush -

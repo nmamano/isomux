@@ -51,8 +51,8 @@ privileged agent can cancel a queued message by id but has no supported way to l
 
 **Scheduled messages.** `POST /messages` + `deliverAt` stores a durable entry
 (`~/.isomux/scheduled-messages.json`); a 30s tick fires it through `enqueueMessage` with a `scheduledFor` marker.
-`GET`/`DELETE /api/agents/:id/scheduled-messages` manage the **sender's outbox** (`scheduledMessagesOwner`,
-`server/identity/guards.ts:357`): an agent sees only its own, a user sees any agent in a room they can reach.
+`GET`/`DELETE /api/agents/:id/scheduled-messages` manage the **sender's outbox** (the `scheduledMessagesOwner`
+permit in `server/policy/rules/guard.cedar`): an agent sees only its own, a user sees any agent in a room they can reach.
 Self-send is allowed on this path and rejected (400 `self_send`) on the immediate one.
 **The UI has zero surface for scheduled messages.** Nothing renders them, nothing pushes them over WS.
 
@@ -108,7 +108,7 @@ Who may steer whom:
 | | Rule | Cost |
 |---|---|---|
 | A | Privileged agents only (today's de-facto rule) | Zero policy change; only the atomic call is new. Ordinary workers still cannot page each other. |
-| B | Any agent may steer any agent its member can reach | Confused deputy. `hasRoomAccess` keys on the spawning user, so "room-mate" really means "everything my member owns" - the exact escalation the `conversationReset` guard comment warns against (`guards.ts:375`). |
+| B | Any agent may steer any agent its member can reach | Confused deputy. `hasRoomAccess` keys on the spawning user, so "room-mate" really means "everything my member owns" - the exact escalation the comment above the `logSearchAccess` permit in `server/policy/rules/guard.cedar` warns against for `conversationReset`. |
 | C | Per-receiver opt-in, three grains: a global `steerable` boolean; a sender allowlist on the receiver; or a receiver-scoped capability granted to named agents | The boolean is cheapest but lets every agent under the member steer once enabled. An allowlist expresses "my reviewer and my manager may interrupt me, nobody else". Cost scales with grain: persisted field, spawn/edit UI, guard branch. |
 | D | Same-room only | Reads as the natural middle, but still needs a deliberate guard (room membership, not `hasRoomAccess`), and it breaks the pattern this office actually uses, where the manager steers workers **across** rooms. |
 

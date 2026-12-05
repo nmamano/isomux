@@ -68,8 +68,9 @@ export function agentDirectoryHandlers<T extends ManifestLike>(
         }
         const page = parseKilledPageQuery(query);
         if (!page.ok) return fail(400, "invalid_request", page.error);
-        // Scoped like the killed-agent log rule (killedAgentLogAccess in
-        // identity/guards.ts), NOT like the live roster: the agent's own
+        // Scoped like the killed-agent log rule (the killed arm of the
+        // logSearchAccess permit in policy/rules/guard.cedar), NOT like the
+        // live roster: the agent's own
         // member plus office owners, never a cron run. Room grants move after
         // a kill, so a room projection would hand out ids the log route then
         // refuses. A cron run carries its creator's userId, so without this

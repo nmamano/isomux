@@ -533,7 +533,7 @@ A same-host reverse proxy or tunnel configured **before** an owner claims forwar
 
 - Authentication: `server/auth.ts`, `server/auth-middleware.ts`, `server/users.ts`, `server/identity/`
 - API tokens: `server/api-tokens.ts`, `server/routes/handlers/api-tokens.ts`
-- Route table and guards: `server/routes/table.ts`, `server/identity/guards.ts`, `server/isomux-office.ts`
+- Route table and guards: `server/routes/table.ts`, `server/policy/rules/guard.cedar`, `server/policy/route-guard.ts`, `server/isomux-office.ts`
 - Agents and safety: `server/agent-manager.ts`, `server/identity/tokens.ts`, `server/safety-policy.ts`, `server/safety-hooks.ts`, `server/backends/`
 - Recovery: `server/admin-socket.ts`
 - Apps: `server/app-auth.ts`, `server/app-hosts.ts`, `server/app-proxy.ts`, `server/app-tokens.ts`
@@ -546,7 +546,7 @@ A same-host reverse proxy or tunnel configured **before** an owner claims forwar
 
 ## Appendix: sources for the webhook, pager, connection test, floor and enterprise seat statements
 
-Paths are under `server/`, except those that start with `shared/`.
+Paths are under `server/`, except those that start with `shared/`. A guard is a permit of `policy/rules/guard.cedar`, by its id.
 
 - Section 2 (Agent, App rows) and section 8.5 (who raises): `AGENT_CAPABILITIES` and `APP_CAPABILITIES` in `identity/index.ts`; the `pager.*` and `webhooks.*` routes in `routes/table.ts`.
 - Section 3.2 and section 8.1: `createWebhookRegistry` in `webhooks/registry.ts`; `createPagerSettingsFilePersistence` in `pager-settings.ts`.
@@ -556,11 +556,11 @@ Paths are under `server/`, except those that start with `shared/`.
 - Section 4.7, replays, and finding 11: `claim` and `WEBHOOK_DEDUP_WINDOW_MS` in `webhooks/deliveries.ts`; `WEBHOOK_DELIVERY_LOG_MAX` in `webhooks/registry.ts`; `handle`, `dispatch` and `parsePayload` in `webhooks/ingress.ts`.
 - Section 4.7, what reaches the target: `planWebhookDelivery` in `webhooks/ingress.ts`; `buildWebhookBlock` and `escapeArgsJson` in `webhooks/block.ts`; `renderArgs` in `webhooks/match.ts`; `formatWebhookSenderPrefix` in `shared/identity.ts`; the webhook branch of the run system prompt in `cronjob-manager.ts`.
 - Section 4.7, prompt injection, and finding 10: as above, and `runCronjobFromWebhook` in `cronjob-manager.ts`.
-- Section 4.7, targets: `webhookTargetPrecondition` in `routes/handlers/webhooks.ts`; `webhookAgentReachable` and `webhookCronjobRunnable` in `isomux-office.ts`, which call `ownerReachesAgent` and `ownerMayRunCronjob` in `identity/target-reach.ts`; `cronjobOwnerOrOfficeOwner` in `identity/guards.ts`; `dispatch` in `webhooks/ingress.ts`; `runCronjobFromWebhook` in `cronjob-manager.ts`.
-- Section 4.7, who sees a hook: `webhookVisibleTo` and `webhookViewerForIdentity` in `webhook-visibility.ts`; `webhookDeltaFor` in `events/webhook-delta.ts`; `webhookOwnerOrOfficeOwner` in `identity/guards.ts`; `webhooks.list` in `routes/handlers/webhooks.ts`.
-- Section 4.7, the secret: the `webhooks.create`, `webhooks.readSecret` and `webhooks.rotateSecret` routes in `routes/table.ts` and `routes/handlers/webhooks.ts`; `userScope` and `webhookMakerAgent` in `identity/guards.ts`; `transferAgentManager` in `isomux-office.ts`; `SENSITIVE_EXACT` and `SENSITIVE_PATTERNS` in `safety-policy.ts`.
-- Section 5.1: `API_CAPABILITIES` in `identity/index.ts`; `selfUserOrApi`, `selfOrEnvOwner` and `webhookOwnerOrOfficeOwner` in `identity/guards.ts`; `toPagerSettingsRes` in `pager-settings.ts`.
-- Section 7, integrations: `selfOrEnvOwner`, `officeEnvReader` and `officeEnvOwner` in `identity/guards.ts`; `secret:show` in `identity/index.ts`; the `secrets.*`, `officeSecrets.*`, `userEnv.*`, `officeEnv.names`, `mcpServers.*` and `officeMcpServers.list` routes in `routes/table.ts`; `memberSubject` in `routes/handlers/member-subject.ts`; `officeSecretSummary` in `routes/handlers/secrets.ts`; `officeServerSummary` in `routes/handlers/mcp-servers.ts`.
+- Section 4.7, targets: `webhookTargetPrecondition` in `routes/handlers/webhooks.ts`; `webhookAgentReachable` and `webhookCronjobRunnable` in `isomux-office.ts`, which call `ownerReachesAgent` and `ownerMayRunCronjob` in `identity/target-reach.ts`; the `cronjobOwnerOrOfficeOwner(id)` guard; `dispatch` in `webhooks/ingress.ts`; `runCronjobFromWebhook` in `cronjob-manager.ts`.
+- Section 4.7, who sees a hook: `webhookVisibleTo` and `webhookViewerForIdentity` in `webhook-visibility.ts`; `webhookDeltaFor` in `events/webhook-delta.ts`; the `webhookOwnerOrOfficeOwner(id)` guard; `webhooks.list` in `routes/handlers/webhooks.ts`.
+- Section 4.7, the secret: the `webhooks.create`, `webhooks.readSecret` and `webhooks.rotateSecret` routes in `routes/table.ts` and `routes/handlers/webhooks.ts`; the `and(or(userScope,webhookMakerAgent(id)),webhookOwnerOrOfficeOwner(id))` guard; `transferAgentManager` in `isomux-office.ts`; `SENSITIVE_EXACT` and `SENSITIVE_PATTERNS` in `safety-policy.ts`.
+- Section 5.1: `API_CAPABILITIES` in `identity/index.ts`; the `selfUserOrApi`, `selfOrEnvOwner` and `webhookOwnerOrOfficeOwner(id)` guards; `toPagerSettingsRes` in `pager-settings.ts`.
+- Section 7, integrations: the `selfOrEnvOwner`, `integrationOfficeReader` and `officeEnvOwner` guards; `secret:show` in `identity/index.ts`; the `secrets.*`, `officeSecrets.*`, `userEnv.*`, `officeEnv.names`, `mcpServers.*` and `officeMcpServers.list` routes in `routes/table.ts`; `memberSubject` in `routes/handlers/member-subject.ts`; `officeSecretSummary` in `routes/handlers/secrets.ts`; `officeServerSummary` in `routes/handlers/mcp-servers.ts`.
 - Section 8.2: `BACKUP_EXCLUSIONS` in `backup-exclusions.ts`.
 - Section 8.5, raise: `pager.raise` and `pager.appRaise` in `routes/handlers/pager.ts`; `parseRaiseFields` in `pager-store.ts`.
 - Section 8.5, who sees a page: `pagerEntryVisible` in `pager-store.ts`; `pager.ack` and `pager.resolve` in `routes/handlers/pager.ts`; `onTransitioned` in `pager-delivery.ts`.

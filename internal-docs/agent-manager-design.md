@@ -29,7 +29,7 @@ The code reads the manager for these behaviors:
   (`server/identity/tokens.ts`). Room guards resolve an agent's access through
   that `userId` (`server/identity/guard-deps.ts`). A privileged agent operates
   only on cronjobs owned by its manager, and an app has its creator agent's
-  reach only while the agent's manager owns the app (`server/identity/guards.ts`;
+  reach only while the agent's manager owns the app (`server/policy/rules/guard.cedar`;
   `appIdentityFromToken` in `server/app-tokens.ts`).
 - **Who may change privilege.** The manager or an office owner, by cookie
   session (`agents.setPrivileged` in `server/routes/table.ts`).

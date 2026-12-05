@@ -4,7 +4,7 @@ import {
   notedAuditMember,
   withAuditContext,
 } from "../audit-context.ts";
-import { shadowRouteAuthorize } from "../policy/route-guard.ts";
+import { authorizeGuard } from "../policy/route-guard.ts";
 import type { ExecutorAudit } from "./audit.ts";
 // HTTP executor. The single pipeline that consumes the typed route
 // table for the migrated /api surface. Given a matched route + a resolved
@@ -30,7 +30,6 @@ import type { ExecutorAudit } from "./audit.ts";
 import type { RouteAuth, RoutePrecondition } from "./table.ts";
 import type { RouteMatch } from "./match.ts";
 import type { Identity } from "../identity/index.ts";
-import { passesRouteStageOne, authorize } from "../identity/dispatch.ts";
 import { agentWriteRefusal } from "../identity/agent-fit.ts";
 import { memberReachRefusal } from "../identity/member-reach.ts";
 import {
@@ -42,7 +41,6 @@ import {
 import { routeRequest } from "../policy/facts.ts";
 import {
   ALLOW,
-  FORBIDDEN,
   type AuthzOutcome,
   type GuardDeps,
 } from "../identity/guards.ts";
@@ -247,10 +245,9 @@ export function errorResponse(
   return render(fail(status, code, message));
 }
 
-// Map a route's declared auth to an AuthzOutcome. `capability` runs the full
-// two-stage authorize(); `authenticated` skips stage 1 (no capability gate) and
-// runs only the resource guard against the already-non-null identity; `public`
-// is unreachable here (served around the dispatcher) but kept total.
+// Map a route's declared auth to an AuthzOutcome: the Cedar rules decide stage
+// 1 and the route's guard (server/policy/route-guard.ts); `public` is
+// unreachable here (served around the dispatcher) but kept total.
 //
 // Exported for the route-table contract tests, which walk EVERY route with a
 // given identity and would otherwise have to restate this mapping - and a test
@@ -262,34 +259,8 @@ export function runAuthorize(
   body: unknown,
   guardDeps: GuardDeps,
 ): AuthzOutcome {
-  const outcome = tsAuthorize(auth, identity, params, body, guardDeps);
-  // Row 2 in shadow (server/policy/route-guard.ts): TS decides.
-  shadowRouteAuthorize(auth, identity, params, body, guardDeps, outcome);
-  return outcome;
-}
-
-function tsAuthorize(
-  auth: RouteAuth,
-  identity: Identity,
-  params: Record<string, string>,
-  body: unknown,
-  guardDeps: GuardDeps,
-): AuthzOutcome {
-  switch (auth.kind) {
-    case "public":
-      return ALLOW;
-    case "authenticated":
-      if (!passesRouteStageOne(auth, identity)) return FORBIDDEN;
-      return auth.resourceGuard({ identity, params, body, deps: guardDeps });
-    case "capability":
-      return authorize(
-        {
-          requiredCapability: auth.requiredCapability,
-          resourceGuard: auth.resourceGuard,
-        },
-        { identity, params, body, deps: guardDeps },
-      );
-  }
+  if (auth.kind === "public") return ALLOW;
+  return authorizeGuard(auth, identity, params, body, guardDeps);
 }
 
 // The message of a refusal for `identity`'s limits: a member's pack, or an

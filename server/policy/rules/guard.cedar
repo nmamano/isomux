@@ -1,7 +1,8 @@
-// The route guards (row 2): server/identity/dispatch.ts stage 1 and the
-// resource guards of server/identity/guards.ts, by guard id. In shadow
-// (server/policy/route-guard.ts): the TS guards decide. One permit per guard
-// id of GUARD_FACTS; a composition is written out in its own permit.
+// The route guards (row 2): stage 1 and the route's guard, by guard id
+// (server/policy/route-guard.ts). One permit per guard id of GUARD_FACTS; a
+// composition is written out in its own permit. The TS guards these replace
+// (task 00d83732 slice 6), with the reasons for their shapes, are frozen in
+// server/test-support/guards-frozen.ts.
 // Shared clauses, as written in each permit:
 //   owner identity   scope "user" and role "owner" (isOfficeOwnerIdentity)
 //   owner reach      an owner identity, or no room limit and an agent, an app
@@ -517,6 +518,11 @@ when {
     context.agentRoomAccess))
 };
 
+// The live arm is a bare room check, though conversationReset refuses that
+// shape: a reset is a MUTATION, and a room check there would let an agent
+// reset every agent its member owns (hasRoomAccess keys on the spawning
+// user). Reading logs is a READ of what the member can already read in the
+// UI, so "every agent in its member's rooms" is the chosen scope.
 // The killed arm: an office owner, or the killed agent's own member (with its
 // last room, for a room-limited token).
 @id("guard:logSearchAccess")

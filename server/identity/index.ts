@@ -318,7 +318,7 @@ export const AGENT_CAPABILITIES: readonly Capability[] = [
 // (resume / listSessions / sendNow / newConversation / cancelQueued / lifecycle
 // / editor / uploads), fully manage cron over its OWN jobs (cron:read +
 // cron:manage; the cronjobOwnerOrOfficeOwner guard additionally owner-matches a
-// privileged agent - see guards.ts), and manage rooms it can access (room:manage:
+// privileged agent - see its permit in server/policy/rules/guard.cedar), and manage rooms it can access (room:manage:
 // create / rename / settings / close; create is office-wide, the rest are
 // room-access-scoped on its spawning user's id).
 //

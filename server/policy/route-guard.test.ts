@@ -1,8 +1,10 @@
-// Row 2 of the policy core in shadow (task 00d83732, slices 4 and 5): the
-// Cedar rules for the route guards (rules/guard.cedar) beside the TS guards.
+// Row 2 of the policy core (task 00d83732): the Cedar rules for the route
+// guards (rules/guard.cedar) decide stage 1 and the route's guard, since
+// slice 6.
 //
-// The oracle is the TS path itself: stage 1 (passesRouteStageOne) and the
-// route's resourceGuard, as runAuthorize runs them. The grid runs every route
+// The oracle is the TS path as it decided before the switch, frozen in
+// server/test-support/guards-frozen.ts: stage 1 and the guard of the route's
+// guard id. The grid runs every route
 // of the table on a domain of identities shaped as their mint sites make them
 // (identityFromSession and withMemberPack, resolveToken, the API-token
 // middleware, appIdentityFromToken), and on an office (a fake GuardDeps) and
@@ -21,13 +23,7 @@ import {
 } from "../../shared/api-token-limits.ts";
 import type { UserRecord } from "../../shared/types.ts";
 import { passesRouteStageOne } from "../identity/dispatch.ts";
-import {
-  ALLOW,
-  FORBIDDEN,
-  guardId,
-  type AuthzOutcome,
-  type GuardDeps,
-} from "../identity/guards.ts";
+import { ALLOW, FORBIDDEN, type GuardDeps } from "../identity/guards.ts";
 import {
   agentCapabilities,
   API_CAPABILITIES,
@@ -42,6 +38,12 @@ import { withMemberPack } from "../identity/member-pack.ts";
 import { runAuthorize } from "../routes/executor.ts";
 import { ALL_ROUTES, type RouteAuth } from "../routes/table.ts";
 import {
+  FROZEN_GUARDS,
+  frozenAuthorize,
+  frozenStageOne,
+  guardId as frozenGuardId,
+} from "../test-support/guards-frozen.ts";
+import {
   loadCedarPolicies,
   restoreShippedCedarPolicies,
   setCedarPoliciesForTest,
@@ -51,6 +53,7 @@ import {
 import {
   decide,
   onDecision,
+  POLICY_ENGINE_ERROR,
   POLICY_FACTS_INVALID,
   type Decision,
   type PolicyRequest,
@@ -58,8 +61,9 @@ import {
 import { takePolicyEvents } from "./policy-events.ts";
 import {
   GUARD_FACTS,
+  guardAllows,
   guardRequest,
-  shadowRouteAuthorize,
+  type GuardId,
 } from "./route-guard.ts";
 
 beforeAll(() => {
@@ -659,8 +663,9 @@ const ROLE: Group = [
 ];
 
 // The lookups and body fields each guard that reads more than the caller, a
-// user lookup or a param depends on (guards.ts), as groups of choices; the
-// grid takes their product. Written from the TS guards, not from GUARD_FACTS.
+// user lookup or a param depends on (guards-frozen.ts), as groups of choices;
+// the grid takes their product. Written from the TS guards, not from
+// GUARD_FACTS.
 const DOMAINS: Readonly<Record<string, readonly Group[]>> = {
   agentAbort: [AGENT],
   "agentParam(id)": [AGENT],
@@ -740,17 +745,11 @@ function casesOf(id: string): Case[] {
 
 // ------------------------------------------------------------ the routes
 
-const GUARDED: { opId: string; auth: GuardedAuth; id: string }[] =
+const GUARDED: { opId: string; auth: GuardedAuth; id: GuardId }[] =
   ALL_ROUTES.flatMap((route) =>
     route.auth.kind === "public"
       ? []
-      : [
-          {
-            opId: route.opId,
-            auth: route.auth,
-            id: guardId(route.auth.resourceGuard) ?? "",
-          },
-        ],
+      : [{ opId: route.opId, auth: route.auth, id: route.auth.guard }],
   );
 
 function stage1Key(auth: GuardedAuth): string {
@@ -808,22 +807,25 @@ function recorded<T>(
 // ------------------------------------------------------------ the table
 
 describe("guard ids", () => {
-  test("every guarded route's guard has a GUARD_FACTS row, no row is unused, and every guard with a domain here is a route's", () => {
-    const missing = GUARDED.filter((r) => r.id === "").map((r) => r.opId);
-    expect(missing).toEqual([]);
-    const unlisted = GUARDED.filter(
-      (r) => !Object.hasOwn(GUARD_FACTS, r.id),
-    ).map((r) => `${r.opId} ${r.id}`);
-    expect(unlisted).toEqual([]);
-    const used = new Set(GUARDED.map((r) => r.id));
+  test("no GUARD_FACTS row is unused, every guard with a domain here is a route's, and each frozen guard carries the id it is filed under", () => {
+    const used = new Set<string>(GUARDED.map((r) => r.id));
     expect(Object.keys(GUARD_FACTS).filter((id) => !used.has(id))).toEqual([]);
     expect(Object.keys(DOMAINS).filter((id) => !used.has(id))).toEqual([]);
+    // The oracle's guard of an id is the expression that id names (the
+    // frozen combinators compose the ids of their parts).
+    const misfiled = Object.entries(FROZEN_GUARDS)
+      .filter(([id, guard]) => frozenGuardId(guard) !== id)
+      .map(([id, guard]) => `${id} -> ${frozenGuardId(guard)}`);
+    expect(misfiled).toEqual([]);
+    expect(Object.keys(FROZEN_GUARDS).sort()).toEqual(
+      Object.keys(GUARD_FACTS).sort(),
+    );
   });
 });
 
 // ------------------------------------------------------------ the grid
 
-describe("route.guard: Cedar gives the TS answer on every route", () => {
+describe("route.guard: Cedar gives the frozen TS answer on every route", () => {
   const ids = identities();
   test.each(Object.keys(GUARD_FACTS).map((id) => [id]))(
     "%s",
@@ -844,16 +846,14 @@ describe("route.guard: Cedar gives the TS answer on every route", () => {
         for (const c of some) {
           const deps = depsOf(c.world, new Set([OWNER]));
           for (const [who, identity] of ids) {
-            const ts =
-              passesRouteStageOne(route.auth, identity) &&
-              recorded(tsLookups, () =>
-                route.auth.resourceGuard({
-                  identity,
-                  params: c.params,
-                  body: c.body,
-                  deps,
-                }),
-              ).value.ok;
+            const ts = recorded(tsLookups, () =>
+              frozenAuthorize(route.auth, {
+                identity,
+                params: c.params,
+                body: c.body,
+                deps,
+              }),
+            ).value.ok;
             if (ts) allowed += 1;
             else denied += 1;
             const { value: req, counts } = recorded(loaderLookups, () =>
@@ -905,7 +905,7 @@ describe("route.guard: Cedar gives the TS answer on every route", () => {
     };
     const deps = depsOf(world, new Set([OWNER]));
     const ghost = { username: "ghost" };
-    const cases: [string, Identity[], Record<string, string>[]][] = [
+    const cases: [GuardId, Identity[], Record<string, string>[]][] = [
       [
         "integrationSelfOrOwner",
         [agent(null, true, false), cronRun(null), app(null)],
@@ -983,7 +983,11 @@ describe("route.guard: Cedar gives the TS answer on every route", () => {
             // Enabling condition: the TS guard refuses this caller.
             expect([
               id,
-              route.auth.resourceGuard({ identity: boosted, params: p, deps }),
+              FROZEN_GUARDS[route.auth.guard]({
+                identity: boosted,
+                params: p,
+                deps,
+              }),
             ]).toEqual([id, FORBIDDEN]);
             const req = guardRequest(route.auth, boosted, p, undefined, deps);
             expect((req.principal as { userId: string }).userId).toBe("");
@@ -1012,6 +1016,25 @@ describe("route.guard: Cedar gives the TS answer on every route", () => {
       },
     } as PolicyRequest;
     expect(decide(without)).toMatchObject({ allow: false, code: "forbidden" });
+  });
+
+  test("passesRouteStageOne, which the OpenCode broker asks with no request, is the frozen stage 1 on every route", () => {
+    const wrong: string[] = [];
+    let passed = 0;
+    let refused = 0;
+    for (const route of GUARDED)
+      for (const [who, identity] of identities())
+        for (const caller of [identity, withRouteCaps(identity, route.auth)]) {
+          const want = frozenStageOne(route.auth, caller);
+          if (want) passed += 1;
+          else refused += 1;
+          if (passesRouteStageOne(route.auth, caller) !== want)
+            wrong.push(`${route.opId} ${who}`);
+        }
+    // Enabling condition: both answers occur.
+    expect(passed).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(0);
+    expect(wrong.slice(0, 10)).toEqual([]);
   });
 });
 
@@ -1155,10 +1178,10 @@ describe("facts-invalid: guard facts no identity or office has", () => {
   );
 });
 
-// ------------------------------------------------------------ the shadow
+// ------------------------------------------------------------ runAuthorize
 
-// A fresh user id per case, so no answer the shadow kept from another case
-// applies.
+// A fresh user id per case, so no line logged once for another case hides
+// this one's.
 let fresh = 0;
 function freshOwner(world: World = EMPTY): {
   identity: Identity;
@@ -1170,7 +1193,7 @@ function freshOwner(world: World = EMPTY): {
     deps: depsOf(world, new Set([userId])),
   };
 }
-function routeWith(id: string, kind?: "capability"): GuardedAuth {
+function routeWith(id: GuardId, kind?: "capability"): GuardedAuth {
   const route = GUARDED.find(
     (r) => r.id === id && (kind === undefined || r.auth.kind === kind),
   );
@@ -1207,47 +1230,63 @@ const A2_REACHED: World = {
   agentRoom: { a2: "rA" },
 };
 
-describe("the shadow in runAuthorize", () => {
-  test("every guarded route runs route.guard on its guard with the guard's facts loaded; a public route runs nothing", () => {
+// Plants `extra` beside the shipped rules for this test.
+function plant(extra: string): void {
+  planted = true;
+  setCedarPoliciesForTest(`${shippedPolicyText()}\n${extra}\n`);
+}
+
+describe("runAuthorize: Cedar decides stage 1 and the route's guard", () => {
+  test("every guarded route makes one route.guard decision on its guard with the guard's facts loaded; a public route makes none and is allowed", () => {
     const { identity, deps } = freshOwner(A2_REACHED);
     const officeOwner = decisions(() =>
-      runAuthorize(routeWith("officeOwner"), identity, {}, undefined, deps),
+      expect(
+        runAuthorize(routeWith("officeOwner"), identity, {}, undefined, deps),
+      ).toEqual(ALLOW),
     );
     expect(officeOwner.map((r) => r.action)).toEqual(["route.guard"]);
     expect((officeOwner[0]!.resource as { guard: string }).guard).toBe(
       "officeOwner",
     );
-    const auth = routeWith("messageSend");
-    // Enabling condition: TS allows the owner to message a2.
-    expect(runAuthorize(auth, identity, { id: "a2" }, undefined, deps)).toEqual(
-      ALLOW,
-    );
     const send = decisions(() =>
-      runAuthorize(auth, identity, { id: "a2" }, undefined, deps),
+      expect(
+        runAuthorize(
+          routeWith("messageSend"),
+          identity,
+          { id: "a2" },
+          undefined,
+          deps,
+        ),
+      ).toEqual(ALLOW),
     );
     expect(send.map((r) => r.action)).toEqual(["route.guard"]);
     expect(send[0]!.resource).toMatchObject({ guard: "messageSend" });
     expect(send[0]!.context).toMatchObject({ agentRoomAccess: true });
     const pub = ALL_ROUTES.find((r) => r.auth.kind === "public")!;
-    expect(
-      decisions(() => runAuthorize(pub.auth, identity, {}, undefined, deps)),
-    ).toEqual([]);
+    const none = decisions(() =>
+      expect(runAuthorize(pub.auth, identity, {}, undefined, deps)).toEqual(
+        ALLOW,
+      ),
+    );
+    expect(none).toEqual([]);
     expect(takePolicyEvents()).toEqual([]);
   });
 
-  test("the shadow reads the body: an agent's sender field reaches route.guard", () => {
+  test("the body reaches the decision: an agent's sender field that is not its own is refused", () => {
     const deps = depsOf(A2_REACHED, new Set([OWNER]));
     const auth = routeWith("messageSend");
     const caller = agent(MEMBER, false, false);
-    const body = { senderAgentId: "a2" };
-    // Enabling condition: TS refuses a sender field that is not the caller,
-    // after stage 1.
+    // Enabling condition: stage 1 passes, and the same call with no sender
+    // field is allowed.
     expect(passesRouteStageOne(auth, caller)).toBe(true);
-    expect(runAuthorize(auth, caller, { id: "a2" }, body, deps)).toEqual(
-      FORBIDDEN,
+    expect(runAuthorize(auth, caller, { id: "a2" }, undefined, deps)).toEqual(
+      ALLOW,
     );
+    const body = { senderAgentId: "a2" };
     const seen = decisions(() =>
-      runAuthorize(auth, caller, { id: "a2" }, body, deps),
+      expect(runAuthorize(auth, caller, { id: "a2" }, body, deps)).toEqual(
+        FORBIDDEN,
+      ),
     );
     expect(seen.map((r) => r.context)).toMatchObject([
       { bodySenderSet: true, bodySenderAgentId: "a2" },
@@ -1255,96 +1294,98 @@ describe("the shadow in runAuthorize", () => {
     expect(takePolicyEvents()).toEqual([]);
   });
 
-  test("a TS answer Cedar does not give is recorded as a mismatch naming the guard; the same answer records nothing", () => {
+  test("a Cedar deny refuses with the one 403 where the frozen guard allows", () => {
     const { identity, deps } = freshOwner(A2_REACHED);
-    for (const [id, params] of [
+    const calls = [
       ["officeOwner", {}],
       ["messageSend", { id: "a2" }],
-    ] as const) {
+    ] as const;
+    // Enabling condition: the frozen path and the shipped rules allow this
+    // owner.
+    for (const [id, params] of calls) {
       const auth = routeWith(id);
-      // Enabling condition: TS and Cedar allow this owner.
+      expect(frozenAuthorize(auth, { identity, params, deps }).ok).toBe(true);
       expect(runAuthorize(auth, identity, params, undefined, deps)).toEqual(
         ALLOW,
       );
-      expect(takePolicyEvents()).toEqual([]);
-      errorCalls(() =>
-        shadowRouteAuthorize(
-          auth,
-          identity,
-          params,
-          undefined,
-          deps,
-          FORBIDDEN,
-        ),
-      );
-      const events = takePolicyEvents();
-      expect(events.map((e) => [String(e.kind), e.action])).toEqual([
-        ["mismatch", "route.guard"],
-      ]);
-      expect(events[0]!.detail).toContain(id);
     }
-  });
-
-  test("a mismatch is recorded each time and logged once", () => {
-    const { identity, deps } = freshOwner();
-    // A guard no other case of this file reports, so its key is new here.
-    const auth = routeWith("memberScope");
-    // Enabling condition: TS allows a member's session.
-    expect(runAuthorize(auth, identity, {}, undefined, deps)).toEqual(ALLOW);
-    expect(takePolicyEvents()).toEqual([]);
-    const lines = errorCalls(() => {
-      shadowRouteAuthorize(auth, identity, {}, undefined, deps, FORBIDDEN);
-      shadowRouteAuthorize(auth, identity, {}, undefined, deps, FORBIDDEN);
-    });
-    expect(lines).toBe(1);
-    expect(takePolicyEvents().map((e) => String(e.kind))).toEqual([
-      "mismatch",
-      "mismatch",
-    ]);
-  });
-
-  test("TS decides: a rule set that denies every route keeps the TS allow, and records the mismatch", () => {
-    const { identity, deps } = freshOwner(A2_REACHED);
-    planted = true;
-    setCedarPoliciesForTest(
-      `${shippedPolicyText()}\n@id("planted-deny-all")\nforbid (principal, action, resource);\n`,
+    plant(
+      `@id("planted-deny-all")\nforbid (principal, action == Action::"route.guard", resource);`,
     );
-    for (const [id, params] of [
-      ["officeOwner", {}],
-      ["messageSend", { id: "a2" }],
-    ] as const) {
-      let outcome: AuthzOutcome | undefined;
-      errorCalls(() => {
-        outcome = runAuthorize(
-          routeWith(id),
-          identity,
-          params,
-          undefined,
-          deps,
-        );
-      });
-      expect(outcome).toEqual(ALLOW);
-      expect(takePolicyEvents().map((e) => [String(e.kind), e.action])).toEqual(
-        [["mismatch", "route.guard"]],
-      );
-    }
+    for (const [id, params] of calls)
+      expect([
+        id,
+        runAuthorize(routeWith(id), identity, params, undefined, deps),
+      ]).toEqual([id, FORBIDDEN]);
+    expect(takePolicyEvents()).toEqual([]);
   });
 
-  test("TS decides: with no rule set loaded the request still gets the TS answer, and the engine error is recorded", () => {
+  test("a Cedar permit allows where the frozen guard refuses", () => {
+    const deps = depsOf(EMPTY, new Set([OWNER]));
+    const member = user("member");
+    const auth = routeWith("officeOwner", "capability");
+    // Enabling condition: stage 1 passes, and the frozen path and the
+    // shipped rules refuse a member.
+    expect(passesRouteStageOne(auth, member)).toBe(true);
+    expect(
+      frozenAuthorize(auth, { identity: member, params: {}, deps }),
+    ).toEqual(FORBIDDEN);
+    expect(runAuthorize(auth, member, {}, undefined, deps)).toEqual(FORBIDDEN);
+    plant(
+      `@id("planted-permit-member")\npermit (principal, action == Action::"route.guard", resource)\nwhen { principal.userId == "${MEMBER}" && resource.guard == "officeOwner" };`,
+    );
+    expect(runAuthorize(auth, member, {}, undefined, deps)).toEqual(ALLOW);
+    expect(takePolicyEvents()).toEqual([]);
+  });
+
+  test("with no rule set loaded the request is a 500 policy_engine_error, and the engine error is recorded", () => {
     const { identity, deps } = freshOwner();
     const auth = routeWith("officeOwner");
+    // Enabling condition: the owner passes with the rules loaded.
+    expect(runAuthorize(auth, identity, {}, undefined, deps)).toEqual(ALLOW);
     planted = true;
     unloadCedarPoliciesForTest();
-    let outcome: AuthzOutcome | undefined;
+    let outcome: unknown;
     errorCalls(() => {
       outcome = runAuthorize(auth, identity, {}, undefined, deps);
     });
-    expect(outcome).toEqual(ALLOW);
+    expect(outcome).toEqual({
+      ok: false,
+      status: 500,
+      code: POLICY_ENGINE_ERROR,
+    });
     const kinds = takePolicyEvents().map((e) => String(e.kind));
-    expect(kinds).toContain("engine-error");
+    expect(kinds.length).toBeGreaterThan(0);
+    expect(kinds.every((kind) => kind === "engine-error")).toBe(true);
   });
 
-  test("TS decides: a lookup that throws in the loader keeps the TS answer, and is recorded as an engine error", () => {
+  test("facts no identity holds are a 500 policy_facts_invalid, recorded as their own kind", () => {
+    const deps = depsOf(A2_REACHED, new Set([OWNER]));
+    const auth = routeWith("messageSend");
+    // An agent minted with role owner: tokens.ts gives every non-user
+    // identity role member.
+    const forged: Identity = { ...agent(OWNER, true, false), role: "owner" };
+    // Enabling condition: stage 1 passes and the frozen path allows it.
+    expect(passesRouteStageOne(auth, forged)).toBe(true);
+    expect(
+      frozenAuthorize(auth, { identity: forged, params: { id: "a2" }, deps })
+        .ok,
+    ).toBe(true);
+    let outcome: unknown;
+    errorCalls(() => {
+      outcome = runAuthorize(auth, forged, { id: "a2" }, undefined, deps);
+    });
+    expect(outcome).toEqual({
+      ok: false,
+      status: 500,
+      code: POLICY_FACTS_INVALID,
+    });
+    expect(takePolicyEvents().map((e) => [String(e.kind), e.action])).toEqual([
+      ["facts-invalid", "route.guard"],
+    ]);
+  });
+
+  test("a lookup that throws in the loader propagates, also for an office owner the frozen guard allowed before the lookup, and records no policy event", () => {
     const { identity, deps } = freshOwner();
     const auth = routeWith("appOwnerOrOfficeOwner(name)");
     const damaged: GuardDeps = {
@@ -1353,25 +1394,102 @@ describe("the shadow in runAuthorize", () => {
         throw new Error("the app registry is damaged");
       },
     };
-    // Enabling condition: TS allows the owner by owner reach, before it
-    // looks up the app.
-    expect(passesRouteStageOne(auth, identity)).toBe(true);
+    // Enabling condition: the frozen path allows the owner by owner reach
+    // without the lookup, and the same request on a sound registry is
+    // allowed.
     expect(
-      auth.resourceGuard({ identity, params: { name: "app1" }, deps: damaged }),
-    ).toEqual(ALLOW);
-    let outcome: AuthzOutcome | undefined;
-    errorCalls(() => {
-      outcome = runAuthorize(
-        auth,
+      frozenAuthorize(auth, {
         identity,
-        { name: "app1" },
+        params: { name: "app1" },
+        deps: damaged,
+      }),
+    ).toEqual(ALLOW);
+    expect(
+      runAuthorize(auth, identity, { name: "app1" }, undefined, deps),
+    ).toEqual(ALLOW);
+    let thrown: unknown;
+    errorCalls(() => {
+      try {
+        runAuthorize(auth, identity, { name: "app1" }, undefined, damaged);
+      } catch (error) {
+        thrown = error;
+      }
+    });
+    expect(String(thrown)).toContain("the app registry is damaged");
+    expect(takePolicyEvents()).toEqual([]);
+  });
+});
+
+// ------------------------------------------------------------ guardAllows
+
+// The handler checks that ask a route guard's question outside a route
+// (isomux-office.ts: who reads an agent's logs, who manages a schedule).
+const HANDLER_GUARDS = [
+  "logSearchAccess",
+  "cronjobOwnerOrOfficeOwner(id)",
+] as const satisfies readonly GuardId[];
+
+describe("guardAllows: the guard alone, with no stage 1", () => {
+  test.each(HANDLER_GUARDS.map((id) => [id]))(
+    "%s: the frozen guard's answer for every identity, also one with no capability",
+    (id) => {
+      const wrong: string[] = [];
+      let allowed = 0;
+      let denied = 0;
+      let allowedWithoutCaps = 0;
+      for (const c of casesOf(id)) {
+        const deps = depsOf(c.world, new Set([OWNER]));
+        for (const [who, identity] of identities())
+          for (const caller of [identity, { ...identity, capabilities: [] }]) {
+            const want = FROZEN_GUARDS[id]({
+              identity: caller,
+              params: c.params,
+              body: c.body,
+              deps,
+            }).ok;
+            const got = guardAllows(id, caller, c.params, c.body, deps);
+            if (got) allowed += 1;
+            else denied += 1;
+            if (got && caller.capabilities.length === 0)
+              allowedWithoutCaps += 1;
+            if (got !== want)
+              wrong.push(
+                `want ${want} ${who} caps=${caller.capabilities.length}${c.label}`,
+              );
+          }
+      }
+      // Enabling condition: both answers occur, and a caller with no
+      // capability at all is allowed (no route's stage 1 applies).
+      expect(allowed).toBeGreaterThan(0);
+      expect(denied).toBeGreaterThan(0);
+      expect(allowedWithoutCaps).toBeGreaterThan(0);
+      expect(wrong.slice(0, 20)).toEqual([]);
+      expect(takePolicyEvents()).toEqual([]);
+    },
+    60_000,
+  );
+
+  test("an engine error is false, and is recorded", () => {
+    const { identity, deps } = freshOwner(A2_REACHED);
+    // Enabling condition: the owner passes with the rules loaded.
+    expect(
+      guardAllows("logSearchAccess", identity, { id: "a2" }, undefined, deps),
+    ).toBe(true);
+    planted = true;
+    unloadCedarPoliciesForTest();
+    let got: boolean | undefined;
+    errorCalls(() => {
+      got = guardAllows(
+        "logSearchAccess",
+        identity,
+        { id: "a2" },
         undefined,
-        damaged,
+        deps,
       );
     });
-    expect(outcome).toEqual(ALLOW);
-    expect(takePolicyEvents().map((e) => [String(e.kind), e.action])).toEqual([
-      ["engine-error", "route.guard"],
-    ]);
+    expect(got).toBe(false);
+    expect(takePolicyEvents().map((e) => String(e.kind))).toContain(
+      "engine-error",
+    );
   });
 });

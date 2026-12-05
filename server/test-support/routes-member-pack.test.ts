@@ -9,6 +9,7 @@ import { passesRouteStageOne } from "../identity/dispatch.ts";
 import { USER_CAPABILITIES, type Identity } from "../identity/index.ts";
 import type { GuardDeps } from "../identity/guards.ts";
 import { FILE_FIT } from "../identity/agent-fit.ts";
+import { FROZEN_GUARDS } from "./guards-frozen.ts";
 
 // Whether a member may reach `route`: stage 1, and a stage 2 guard that does
 // not refuse the member before it reads any office state (as officeOwner
@@ -28,7 +29,9 @@ function memberMayReach(
     },
   );
   try {
-    return route.auth.resourceGuard({
+    // The frozen TS guard (guards-frozen.ts) answers "refuses before any
+    // state", a question the Cedar rules do not answer.
+    return FROZEN_GUARDS[route.auth.guard]({
       identity,
       params: needsState as Record<string, string>,
       body: {},

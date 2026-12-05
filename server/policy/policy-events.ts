@@ -7,10 +7,7 @@ export type PolicyEventKind =
   | "facts-invalid"
   // The WASM or the rules failed to load, Cedar threw on a request, or a
   // rule errored (code policy_engine_error).
-  | "engine-error"
-  // A family in shadow: the Cedar answer differs from the TS rule's
-  // (server/policy/route-guard.ts).
-  | "mismatch";
+  | "engine-error";
 
 export interface PolicyEvent {
   kind: PolicyEventKind;

@@ -7,8 +7,8 @@
 //            the target agent's room, or the target cronjob's room.
 //
 // Managing a hook (edit, delete, the secret) is not decided here: those routes
-// keep webhookOwnerOrOfficeOwner (server/identity/guards.ts), and the secret
-// routes also keep userScope.
+// keep the webhookOwnerOrOfficeOwner(id) guard (its permit in
+// server/policy/rules/guard.cedar), and the secret routes also need userScope.
 //
 // LEAF over types: the full truth table is unit-testable without a server.
 

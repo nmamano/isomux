@@ -43,10 +43,8 @@ import {
   scheduleAccessRefusal,
   type ScheduleLimitAgent,
 } from "../../cron-agent-limits.ts";
-import {
-  cronjobOwnerOrOfficeOwner,
-  type GuardDeps,
-} from "../../identity/guards.ts";
+import type { GuardDeps } from "../../identity/guards.ts";
+import { guardAllows } from "../../policy/route-guard.ts";
 import type {
   WebhookRecord,
   WebhookTarget,
@@ -214,7 +212,7 @@ export function resolveWebhookFields(
 }
 
 // Whether a webhook may target the schedule: it exists, the caller manages it
-// (cronjobOwnerOrOfficeOwner), an ordinary agent's caller still has its agent
+// (the cronjobOwnerOrOfficeOwner(id) guard), an ordinary agent's caller still has its agent
 // and that agent is not below Standard, and the hook owner may run it. The
 // precondition then checks the mode and folder of an ordinary agent's job
 // (async).
@@ -228,11 +226,13 @@ export function webhookCronjobTargetAllowed(
   >,
 ): boolean {
   if (!deps.cronjobExists(cronjobId)) return false;
-  const manages = cronjobOwnerOrOfficeOwner("id")({
+  const manages = guardAllows(
+    "cronjobOwnerOrOfficeOwner(id)",
     identity,
-    params: { id: cronjobId },
-    deps: deps.guardDeps(),
-  }).ok;
+    { id: cronjobId },
+    undefined,
+    deps.guardDeps(),
+  );
   if (!manages) return false;
   if (cronOwnOnly(identity)) {
     const limits = deps.ownScheduleLimits(identity);

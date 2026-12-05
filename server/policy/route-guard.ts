@@ -1,11 +1,11 @@
-// The route guards (row 2 of internal-docs/policy-core-design.md) in shadow:
-// dispatch.ts stage 1 and the route's resourceGuard decide, and the Cedar
-// rules (rules/guard.cedar) run beside them on the same request, as
-// route.guard on every guarded route (task 00d83732, slices 4 and 5). Slice 6
-// switches row 2 and deletes the TS.
+// The route guards (row 2 of internal-docs/policy-core-design.md): the Cedar
+// rules (rules/guard.cedar) decide stage 1 and the route's guard together, as
+// route.guard on every guarded route (task 00d83732: in shadow in slices 4
+// and 5, deciding since slice 6).
 
 import {
-  guardId,
+  ALLOW,
+  FORBIDDEN,
   resolveRoomId,
   type AuthzOutcome,
   type GuardDeps,
@@ -18,17 +18,11 @@ import {
   type Identity,
 } from "../identity/index.ts";
 import type { RouteAuth } from "../routes/table.ts";
-import {
-  decide,
-  shadowLoadError,
-  shadowMismatch,
-  type GuardContextFacts,
-  type PolicyRequest,
-} from "./core.ts";
+import { decide, type GuardContextFacts, type PolicyRequest } from "./core.ts";
 
 // The context facts each guard's permit reads (rules/guard.cedar), by guard
-// id (guards.ts guardId), besides the four that every request carries
-// (ownerUser, paramUserId, paramId, paramRunId). The loader computes only
+// id (a route names its guard by id: routes/table.ts), besides the four that
+// every request carries (ownerUser, paramUserId, paramId, paramRunId). The loader computes only
 // these, so a route makes no lookup its guard does not need: some read a
 // file (a killed agent), some throw on a damaged registry (apps, webhooks).
 export type GuardFact = Exclude<
@@ -36,7 +30,7 @@ export type GuardFact = Exclude<
   "ownerUser" | "paramUserId" | "paramId" | "paramRunId"
 >;
 
-export const GUARD_FACTS: Readonly<Record<string, readonly GuardFact[]>> = {
+export const GUARD_FACTS = {
   agentAbort: ["agentRoomAccess"],
   agentDirectoryReader: [],
   agentManagerOwner: [],
@@ -132,7 +126,11 @@ export const GUARD_FACTS: Readonly<Record<string, readonly GuardFact[]>> = {
   userOrApi: [],
   userScope: [],
   "webhookOwnerOrOfficeOwner(id)": ["webhookOwnerUserId", "webhookRoomAccess"],
-};
+} as const satisfies Readonly<Record<string, readonly GuardFact[]>>;
+
+// A guard id: the name of one permit of rules/guard.cedar. A route names its
+// guard by id (routes/table.ts).
+export type GuardId = keyof typeof GUARD_FACTS;
 
 // The facts of GUARD_FACTS[guard] for this request; the others keep the
 // defaults ("" and false). Each is one lookup, or the room answer
@@ -150,7 +148,7 @@ export function loadGuardFacts(
     const roomId = resolveRoomId(ref, params, body, deps);
     return roomId !== null && deps.hasRoomAccess(identity, roomId);
   };
-  // A resource's live room (guards.ts ownArmInTokenRooms): none when the
+  // A resource's live room (the own arm of a room-limited token): none when the
   // lookup is absent. Read only for a room-limited identity, as the TS does;
   // false for any other (the rules read it only with a room limit).
   const resourceAccess = (
@@ -316,8 +314,8 @@ export function guardRequest(
       : typeof auth.requiredCapability === "string"
         ? [auth.requiredCapability]
         : [...auth.requiredCapability];
-  const guard = guardId(auth.resourceGuard) ?? "";
-  const facts = GUARD_FACTS[guard] ?? [];
+  const guard = auth.guard;
+  const facts: readonly GuardFact[] = GUARD_FACTS[guard];
   return {
     action: "route.guard",
     principal: {
@@ -352,32 +350,42 @@ export function guardRequest(
   };
 }
 
-// Runs the Cedar shadow of `ts`, the TS answer for this request: route.guard
-// on the route's guard. A difference is recorded and logged once per key
-// (core.ts shadowMismatch); decide() records a facts-invalid deny or an engine
-// error itself, and a lookup that throws in the loader is recorded as an
-// engine error. TS's answer stands.
-export function shadowRouteAuthorize(
-  auth: RouteAuth,
+// The answer for a guarded route: route.guard decides stage 1 and the route's
+// guard. A deny is FORBIDDEN, the same value for a hidden and a missing
+// resource; a facts-invalid deny or an engine error is a 500 with the core's
+// code (decide() records it). A lookup that throws in the loader (a damaged
+// app or webhook registry) propagates: the front door answers 500.
+export function authorizeGuard(
+  auth: Exclude<RouteAuth, { kind: "public" }>,
   identity: Identity,
   params: Readonly<Record<string, string | undefined>>,
   body: unknown,
   deps: GuardDeps,
-  ts: AuthzOutcome,
-): void {
-  if (auth.kind === "public") return;
-  // A guard with no id has no rule (a test's own guard): every route of the
-  // table has one (route-guard.test.ts).
-  const id = guardId(auth.resourceGuard);
-  if (id === undefined || !Object.hasOwn(GUARD_FACTS, id)) return;
-  let req: PolicyRequest;
-  try {
-    req = guardRequest(auth, identity, params, body, deps);
-  } catch (error) {
-    shadowLoadError("route.guard", id, error);
-    return;
-  }
-  const cedar = decide(req);
-  if (!cedar.allow && cedar.code !== "forbidden") return;
-  if (cedar.allow !== ts.ok) shadowMismatch(req, ts.ok, cedar);
+): AuthzOutcome {
+  const decision = decide(guardRequest(auth, identity, params, body, deps));
+  if (decision.allow) return ALLOW;
+  if (decision.code === "forbidden") return FORBIDDEN;
+  return { ok: false, status: 500, code: decision.code };
+}
+
+// Whether `identity` passes guard `guard` alone, with no stage 1: for a
+// handler that asks a route guard's question outside a route
+// (isomux-office.ts: who reads an agent's logs, who manages a schedule). A
+// facts-invalid deny or an engine error is false, and decide() records it.
+export function guardAllows(
+  guard: GuardId,
+  identity: Identity,
+  params: Readonly<Record<string, string | undefined>>,
+  body: unknown,
+  deps: GuardDeps,
+): boolean {
+  return decide(
+    guardRequest(
+      { kind: "authenticated", guard },
+      identity,
+      params,
+      body,
+      deps,
+    ),
+  ).allow;
 }

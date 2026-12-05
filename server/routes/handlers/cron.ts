@@ -14,7 +14,7 @@
 // [behavior-change] cron.update/delete/runNow tighten to cronjobOwnerOrOfficeOwner
 // and the schedule instructions to officeOwner (the legacy WS arms had no role
 // check). The
-// REST routes are now the SOLE path and enforce via authorize(); the WS command
+// REST routes are now the SOLE path and enforce via runAuthorize(); the WS command
 // arms (and their wsCanMutateCronjob / wsIsOfficeOwner shims) were retired in 3d.4.
 //
 // LEAF over the executor, shared types and the schedule limits

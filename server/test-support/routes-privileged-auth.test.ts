@@ -2,7 +2,7 @@
 //
 // The CRUX of the audit, pinned against the REAL route table. For a privileged
 // agent (scope STILL "agent", carrying PRIVILEGED_AGENT_CAPABILITIES) we run the
-// table's own two-stage authorize() and assert, route by route:
+// table's own runAuthorize() and assert, route by route:
 //
 //   INTENDED-REACHABLE  the room-scoped operator routes open up (resume,
 //                       listSessions, converse, lifecycle, full cron over OWN jobs)
@@ -13,12 +13,12 @@
 //   TOGGLE DOUBLE-GATE  agents.setPrivileged is unreachable by ANY agent; a USER
 //                       with room access reaches it
 //
-// Pure T0: no server/FS/LLM. authorize() is the same primitive the executor runs
+// Pure T0: no server/FS/LLM. runAuthorize() is the same primitive the executor runs
 // (server/routes/executor.ts runAuthorize), fed the table's real auth slice.
 
 import { describe, it, expect } from "bun:test";
-import { API_ROUTES } from "../routes/table.ts";
-import { authorize, type RouteAuthz } from "../identity/dispatch.ts";
+import { API_ROUTES, type RouteAuth } from "../routes/table.ts";
+import { runAuthorize } from "../routes/executor.ts";
 import type { GuardDeps } from "../identity/guards.ts";
 import {
   USER_CAPABILITIES,
@@ -86,17 +86,14 @@ function deps(over: Partial<GuardDeps> = {}): GuardDeps {
   };
 }
 
-// Pull a capability route's authz slice straight from the live table.
-function authz(opId: string): RouteAuthz {
+// A capability route of the live table.
+function authz(opId: string): RouteAuth {
   const r = API_ROUTES.find((r) => r.opId === opId);
   if (!r) throw new Error(`no route ${opId}`);
   if (r.auth.kind !== "capability") {
     throw new Error(`${opId} is auth.kind=${r.auth.kind}, not capability`);
   }
-  return {
-    requiredCapability: r.auth.requiredCapability,
-    resourceGuard: r.auth.resourceGuard,
-  };
+  return r.auth;
 }
 
 function can(
@@ -106,7 +103,7 @@ function can(
   body: unknown = undefined,
   d: GuardDeps = deps(),
 ): boolean {
-  return authorize(authz(opId), { identity, params, body, deps: d }).ok;
+  return runAuthorize(authz(opId), identity, params, body, d).ok;
 }
 
 const AGENT_PARAMS = { id: "a-1" };
@@ -592,7 +589,9 @@ describe("agents.setManager: an office owner's reach", () => {
       // lost the owner role takes the reach with them.
       [
         "privileged agent whose manager is no longer an owner",
-        agentOf(OWNER, PRIVILEGED_AGENT_CAPABILITIES, "owner"),
+        // An agent's role is always "member" (tokens.ts); an "owner" one is
+        // facts-invalid.
+        agentOf(OWNER, PRIVILEGED_AGENT_CAPABILITIES),
         managedBy(OWNER, []),
       ],
       [

@@ -1,5 +1,5 @@
 // Terminal read surface - GET /api/agents/:id/terminal (opId agents.terminal).
-// AUTH is `log:read` + liveAgentReadAccess (server/identity/guards.ts): an
+// AUTH is `log:read` + liveAgentReadAccess (server/policy/rules/guard.cedar): an
 // agent reads its own terminal and the terminal of any agent in a room its
 // member can access. Read-only, so the route emits nothing.
 //

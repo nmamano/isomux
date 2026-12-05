@@ -3,8 +3,9 @@
 //
 // AUTH is `log:read` + the logSearchAccess guard: a human reaches any agent in
 // a room they can access, and an AGENT token reaches ITSELF plus any agent in a
-// room its member can access. See server/identity/guards.ts for why a bare room
-// check is the right shape for this READ, unlike the mutating routes next to it.
+// room its member can access (the logSearchAccess permit in
+// server/policy/rules/guard.cedar). A bare room check is the right shape for
+// this READ, unlike the mutating routes next to it.
 //
 // The target need not be ALIVE. A killed agent keeps its transcripts, and the
 // whole read path below is disk-backed (nothing here consults the roster), so

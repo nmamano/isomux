@@ -14,7 +14,8 @@ Use exactly `cap("self:affordance", agentParamMustEqualTokenAgent)`, as the
 context route does in `server/routes/table.ts:560`.
 The agent sends its own bearer token. The guard requires agent scope, a
 nonempty token agent id, and an exact match with `:id`
-(`server/identity/guards.ts:268`). A different agent gets 403, including a
+(the `agentParamMustEqualTokenAgent` permit in
+`server/policy/rules/guard.cedar`). A different agent gets 403, including a
 privileged agent. Browser users, remote user API tokens, cron runs and apps
 cannot pass this guard. An unauthenticated request gets 401. Do not add an
 owner override. Existing context HTTP tests pin own-token 200, cross-agent

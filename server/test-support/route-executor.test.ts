@@ -19,13 +19,9 @@ import type {
   RoutePrecondition,
 } from "../routes/table.ts";
 import type { RouteMatch } from "../routes/match.ts";
-import {
-  ALLOW,
-  authenticated,
-  officeOwner,
-  type Guard,
-  type GuardDeps,
-} from "../identity/guards.ts";
+import type { GuardDeps } from "../identity/guards.ts";
+import type { GuardId } from "../policy/route-guard.ts";
+import { onDecision } from "../policy/core.ts";
 import type {
   ApiTokenLimits,
   RouteTokenArea,
@@ -88,8 +84,8 @@ function route(
   return { opId, method, path, auth, emits: [], preconditions };
 }
 
-function capAuth(cap: Capability, guard = authenticated): RouteAuth {
-  return { kind: "capability", requiredCapability: cap, resourceGuard: guard };
+function capAuth(cap: Capability, guard: GuardId = "authenticated"): RouteAuth {
+  return { kind: "capability", requiredCapability: cap, guard };
 }
 
 // `auditRows` holds what the executor handed the audit store.
@@ -143,7 +139,7 @@ describe("executor: authorization", () => {
     // member who holds office:admin (stage 2).
     const cases: [RouteAuth, Identity][] = [
       [capAuth("agent:manage"), agentIdentity()],
-      [capAuth("office:admin", officeOwner), userIdentity("member")],
+      [capAuth("office:admin", "officeOwner"), userIdentity("member")],
     ];
     for (const [auth, identity] of cases) {
       let ran = false;
@@ -194,7 +190,7 @@ describe("executor: result rendering", () => {
         "app.upload",
         "PUT",
         "/api/u",
-        capAuth("app:write", officeOwner),
+        capAuth("app:write", "officeOwner"),
       ),
       body: "binary",
     };
@@ -564,16 +560,15 @@ describe("executor: API token limits", () => {
     tokenArea: RouteTokenArea | undefined,
   ) {
     const runs = { guard: 0, handler: 0 };
-    const guard: Guard = () => {
-      runs.guard++;
-      return ALLOW;
-    };
     const r: RouteDef = {
       ...route(
         "t.op",
         method,
         "/api/t",
-        capAuth(method === "GET" ? "task:read" : "task:write", guard),
+        capAuth(
+          method === "GET" ? "task:read" : "task:write",
+          "operationalAuthenticated",
+        ),
       ),
       ...(tokenArea ? { tokenArea } : {}),
     };
@@ -583,13 +578,22 @@ describe("executor: API token limits", () => {
         return ok({ done: true });
       },
     });
-    const call = (identity: Identity) =>
-      executeRoute(
-        match(r),
-        req(method, "/api/t", method === "GET" ? undefined : {}),
-        identity,
-        deps,
-      );
+    // The guard's runs: its route.guard decisions.
+    const call = async (identity: Identity) => {
+      const stop = onDecision((request) => {
+        if (request.action === "route.guard") runs.guard++;
+      });
+      try {
+        return await executeRoute(
+          match(r),
+          req(method, "/api/t", method === "GET" ? undefined : {}),
+          identity,
+          deps,
+        );
+      } finally {
+        stop();
+      }
+    };
     return { runs, call };
   }
 

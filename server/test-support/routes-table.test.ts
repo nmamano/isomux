@@ -3,8 +3,7 @@
 // Structural invariants over the typed route table (the skeleton that REPLACES
 // the dispatchCommand switch in Phase 3): unique opIds + method/path, every
 // `emits` resolves to a registry event, every capability route has a valid
-// capability + guard, and - the carried-forward 2.2 caution - a `public` route
-// can NEVER be fed to authorize() (it carries no RouteAuthz by type).
+// capability + guard id, and a `public` route carries neither.
 //
 // T0: the table is data exercised directly, with no LLM. One test boots the
 // harness server: the dispatcher answers a row only when it has a registered
@@ -20,7 +19,8 @@ import {
   type RoutePrecondition,
 } from "../routes/table.ts";
 import { isEventId, type EventId } from "../events/registry.ts";
-import { authorize, passesRouteStageOne } from "../identity/dispatch.ts";
+import { passesRouteStageOne } from "../identity/dispatch.ts";
+import { GUARD_FACTS } from "../policy/route-guard.ts";
 import { runAuthorize } from "../routes/executor.ts";
 import {
   USER_CAPABILITIES,
@@ -421,7 +421,7 @@ describe("route table: capability routes are well-formed", () => {
       const caps = capsOf(r.auth);
       expect(caps.length).toBeGreaterThan(0);
       for (const c of caps) expect(ALL_CAPS.has(c)).toBe(true);
-      expect(typeof r.auth.resourceGuard).toBe("function");
+      expect(Object.hasOwn(GUARD_FACTS, r.auth.guard)).toBe(true);
     }
   });
   it("authenticated routes carry a guard but no capability (e.g. sessions.logout)", () => {
@@ -432,62 +432,25 @@ describe("route table: capability routes are well-formed", () => {
     for (const r of authnRoutes) {
       // kind "authenticated" → no requiredCapability field, has a guard.
       expect("requiredCapability" in r.auth).toBe(false);
-      expect(typeof (r.auth as { resourceGuard: unknown }).resourceGuard).toBe(
-        "function",
-      );
+      if (r.auth.kind !== "authenticated") throw new Error(r.opId);
+      expect(Object.hasOwn(GUARD_FACTS, r.auth.guard)).toBe(true);
     }
   });
 });
 
-describe("route table: public routes are routed AROUND authorize()", () => {
+describe("route table: public routes carry no guard", () => {
   it("every API route is authenticated/capability - none public", () => {
     for (const r of API_ROUTES) {
       expect(r.auth.kind).not.toBe("public");
     }
   });
-  it("every public route carries NO capability and NO guard (can't form a RouteAuthz)", () => {
+  it("every public route carries NO capability and NO guard", () => {
     expect(PUBLIC_ROUTES.length).toBeGreaterThan(0);
     for (const r of PUBLIC_ROUTES) {
       expect(r.auth.kind).toBe("public");
       expect("requiredCapability" in r.auth).toBe(false);
-      expect("resourceGuard" in r.auth).toBe(false);
+      expect("guard" in r.auth).toBe(false);
     }
-  });
-  it("a capability route's authz slice IS dispatchable through authorize()", () => {
-    // Positive control: a capability route forms a valid RouteAuthz the
-    // dispatcher accepts (here, a null identity → 401, proving the wiring), so
-    // the public-route exclusion is meaningful rather than vacuous.
-    const deps: GuardDeps = {
-      hasRoomAccess: () => true,
-      roomIdForAgent: () => "r1",
-      userIdForUsername: () => null,
-      cronjobCreatorUserId: () => null,
-      cronjobCreatorAgentId: () => null,
-      agentSpawnerAgentId: () => null,
-      appOwnerUserId: () => null,
-      webhookOwnerUserId: () => null,
-      webhookCreatorAgentId: () => null,
-      isOfficeOwnerUserId: () => false,
-      agentManagerUserId: () => null,
-      killedAgentManagerUserId: () => null,
-      killedAgentLastRoomId: () => null,
-      roomExists: () => false,
-      cronRunVisibleTo: () => false,
-      apiTokenHeardFrom: () => false,
-    };
-    const cap = API_ROUTES.find((r) => r.auth.kind === "capability");
-    if (!cap || cap.auth.kind !== "capability") throw new Error("no cap route");
-    const outcome = authorize(cap.auth, {
-      identity: null,
-      params: {},
-      body: undefined,
-      deps,
-    });
-    expect(outcome).toEqual({
-      ok: false,
-      status: 401,
-      code: "unauthenticated",
-    });
   });
 });
 
@@ -2173,7 +2136,7 @@ describe("route table: per-route capability + emits match the spec exactly", () 
 });
 
 // The live-state semantic preconditions each route's Phase-3 handler must
-// enforce (kept out of the pure resourceGuard). Pinned as typed data so the
+// enforce (kept out of the pure route guard). Pinned as typed data so the
 // audit surface is machine-readable and Phase 3 cannot silently drop a check.
 // Routes not listed must carry NO preconditions.
 const SPEC_PRECONDITIONS: Record<string, RoutePrecondition[]> = {
