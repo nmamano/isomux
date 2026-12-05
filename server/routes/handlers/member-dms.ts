@@ -22,7 +22,7 @@ import {
   created,
   noContent,
   fail,
-  recordRefusal,
+  decisionRefusal,
   file,
   type HandlerResult,
   type RouteHandler,
@@ -207,7 +207,7 @@ export function memberDmHandlers(
       const store = existing(p);
       const target = store?.get(ctx.params.id);
       if (!store || !target) return fail(404, "not_found");
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         dmChangeAllowed(ctx.identity, target),
         "forbidden",
       );
@@ -252,7 +252,7 @@ export function memberDmHandlers(
       const store = existing(p);
       const target = store?.get(ctx.params.id);
       if (!store || !target) return fail(404, "not_found");
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         dmChangeAllowed(ctx.identity, target),
         "forbidden",
       );

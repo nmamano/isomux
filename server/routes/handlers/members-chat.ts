@@ -30,7 +30,7 @@ import {
   created,
   noContent,
   fail,
-  recordRefusal,
+  decisionRefusal,
   file,
   type HandlerResult,
   type RouteHandler,
@@ -389,7 +389,7 @@ export function roomChatHandlers(
       if (!isOpen(r)) return r;
       const existing = r.store.get(ctx.params.id);
       if (!existing) return fail(404, "not_found");
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         chatEditAllowed(ctx.identity, existing),
         "forbidden",
       );
@@ -445,7 +445,7 @@ export function roomChatHandlers(
       if (!isOpen(r)) return r;
       const existing = r.store.get(ctx.params.id);
       if (!existing) return fail(404, "not_found");
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         chatDeleteAllowed(ctx.identity, existing, (i) => deps.isOwner(i)),
         "forbidden",
       );
@@ -459,7 +459,7 @@ export function roomChatHandlers(
       const r = open(ctx, roomOf(ctx));
       if (!isOpen(r)) return r;
       const userId = ctx.identity.userId;
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         chatMarkReadAllowed(ctx.identity),
         "forbidden",
       );

@@ -184,3 +184,15 @@ action "record.task.change", "record.chat.edit", "record.chat.delete", "record.c
   resource: Record,
   context: {},
 };
+
+// call.*: a handler's decision on who sends a request, with what in it
+// (row 8, server/policy/calls.ts). Scope as above; role "owner" or
+// "member"; "" for an id the identity does not carry. accountScope is
+// "personal" or "office" for call.accountScope, "" for the others.
+entity CallActor = { scope: String, role: String, agentId: String };
+entity CallTarget = { accountScope: String, otherKeys: Bool };
+action "call.accountScope", "call.appContext", "call.userFields", "call.killedRoster", "call.thumbnailPath" appliesTo {
+  principal: CallActor,
+  resource: CallTarget,
+  context: {},
+};

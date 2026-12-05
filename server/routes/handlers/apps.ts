@@ -41,13 +41,14 @@
 // manager/auth imports - only the injected AppsDeps surface.
 
 import {
-  ok,
   bytes,
   created,
-  noContent,
+  decisionRefusal,
   fail,
-  type RouteHandler,
   type HandlerErrorStatus,
+  noContent,
+  ok,
+  type RouteHandler,
 } from "../executor.ts";
 import type { AgentHost } from "../../agent-host.ts";
 import { AppRegistryError } from "../../app-registry.ts";
@@ -85,6 +86,7 @@ import type {
   AppRegisterReq,
   AppWire,
 } from "../../../shared/contract-shapes.ts";
+import { thumbnailPathAllowed } from "../../policy/calls.ts";
 
 // App log lines with every vault value removed (task c7007f8b): an app that
 // prints a secret it reads must not put the value into an agent's context.
@@ -403,9 +405,13 @@ async function thumbnailFromPath(
   deps: AppsDeps,
   ctx: Parameters<RouteHandler>[0],
 ): Promise<ThumbnailBytes> {
-  const agentId =
-    ctx.identity.scope === "agent" ? ctx.identity.agentId : undefined;
-  if (!agentId) return { ok: false, refusal: fail(403, "forbidden") };
+  const refusal = decisionRefusal(
+    thumbnailPathAllowed(ctx.identity),
+    "forbidden",
+  );
+  if (refusal) return { ok: false, refusal };
+  // thumbnailPathAllowed admits only an agent with an id.
+  const agentId = ctx.identity.agentId ?? "";
   const raw = await readCappedBody(ctx.req, MAX_THUMBNAIL_PATH_BODY_BYTES);
   if (!raw.ok) {
     return {

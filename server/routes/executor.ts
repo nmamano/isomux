@@ -49,7 +49,7 @@ import {
 import type { IdempotencyCache } from "../transport/idempotency.ts";
 import { readPlainTextForm } from "../../shared/plain-text-form.ts";
 import { REPLIES_ONLY_READ_AREAS } from "../../shared/api-token-limits.ts";
-import type { RecordAnswer } from "../policy/records.ts";
+import type { DecisionAnswer } from "../policy/core.ts";
 
 // A typed union so resource handlers do not construct a Response; the executor
 // renders it (status, envelope, idempotency storage). `file` is for byte/stream
@@ -132,11 +132,11 @@ export const fail = (
   detail?: Record<string, unknown>,
 ): HandlerResult => ({ kind: "error", status, code, message, detail });
 
-// The answer of a record check (server/policy/records.ts) as a handler
-// result: null when allowed, the handler's 403 when refused, and a 500 with
+// The answer of a handler decision (server/policy/records.ts, calls.ts) as
+// a handler result: null when allowed, the handler's 403 when refused, and a 500 with
 // the code and no message on a policy core failure.
-export const recordRefusal = (
-  answer: RecordAnswer,
+export const decisionRefusal = (
+  answer: DecisionAnswer,
   code: string,
   message?: string,
 ): HandlerResult | null =>

@@ -28,11 +28,12 @@
 
 import { ATTACHMENT_NOT_ALLOWED } from "../../../shared/agent-access.ts";
 import {
-  ok,
-  noContent,
+  decisionRefusal,
   fail,
-  limitsRefusalMessage,
   type HandlerErrorStatus,
+  limitsRefusalMessage,
+  noContent,
+  ok,
   type RouteHandler,
 } from "../executor.ts";
 import type { ApiTokenLimits } from "../../../shared/api-token-limits.ts";
@@ -69,6 +70,7 @@ import {
   memberReplyDevice,
 } from "../../../shared/identity.ts";
 import { formatAppViewLabel } from "../../app-view-label.ts";
+import { appContextAllowed } from "../../policy/calls.ts";
 
 // The AGENT (inter-agent) send outcome. The failure carries the status + stable
 // code directly (self-send/unknown-sender from the dep's checks; otherwise
@@ -436,8 +438,11 @@ export function conversationHandlers(
       }
       let appLabel: string | undefined;
       if (b.appContext !== undefined) {
-        if (ctx.identity.scope !== "user" && ctx.identity.scope !== "api")
-          return fail(403, "forbidden");
+        const refused = decisionRefusal(
+          appContextAllowed(ctx.identity),
+          "forbidden",
+        );
+        if (refused) return refused;
         const context = b.appContext;
         if (
           !context ||

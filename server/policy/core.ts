@@ -288,6 +288,34 @@ export const RECORD_ACTIONS = [
 ] as const;
 export type RecordAction = (typeof RECORD_ACTIONS)[number];
 
+// call.* (row 8, server/policy/calls.ts): a handler's decision on who sends
+// a request, with what in it. "" for an id the identity does not carry.
+export interface CallActorFacts {
+  // Identity scope: "user", "api", "agent", "cron-run" or "app".
+  scope: string;
+  // identity.role: "owner" or "member".
+  role: string;
+  // identity.agentId, "" for none.
+  agentId: string;
+}
+
+// What the request asks for. "" and false for what an action does not read.
+export interface CallTargetFacts {
+  // call.accountScope: the provider account scope, "personal" or "office".
+  accountScope: string;
+  // call.userFields: the body has a key other than "name".
+  otherKeys: boolean;
+}
+
+export const CALL_ACTIONS = [
+  "call.accountScope",
+  "call.appContext",
+  "call.userFields",
+  "call.killedRoster",
+  "call.thumbnailPath",
+] as const;
+export type CallAction = (typeof CALL_ACTIONS)[number];
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -339,6 +367,12 @@ export type PolicyRequest =
       context: ReachContextFacts;
     }
   | {
+      action: CallAction;
+      principal: CallActorFacts;
+      resource: CallTargetFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: RecordAction;
       principal: RecordActorFacts;
       resource: RecordFacts;
@@ -367,6 +401,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "reach.call",
   "prompt.answer",
   ...RECORD_ACTIONS,
+  ...CALL_ACTIONS,
 ];
 
 // The principal and resource entity types of each action in
@@ -396,6 +431,11 @@ export const ACTION_TYPES: Readonly<
   "record.chat.delete": { principal: "RecordActor", resource: "Record" },
   "record.chat.markRead": { principal: "RecordActor", resource: "Record" },
   "record.dm.change": { principal: "RecordActor", resource: "Record" },
+  "call.accountScope": { principal: "CallActor", resource: "CallTarget" },
+  "call.appContext": { principal: "CallActor", resource: "CallTarget" },
+  "call.userFields": { principal: "CallActor", resource: "CallTarget" },
+  "call.killedRoster": { principal: "CallActor", resource: "CallTarget" },
+  "call.thumbnailPath": { principal: "CallActor", resource: "CallTarget" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -433,6 +473,7 @@ export const POLICY_IDS = {
   guardFactsInvalid: "guard-facts-invalid",
   reachFactsInvalid: "reach-facts-invalid",
   recordFactsInvalid: "record-facts-invalid",
+  callFactsInvalid: "call-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -444,6 +485,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.guardFactsInvalid,
   POLICY_IDS.reachFactsInvalid,
   POLICY_IDS.recordFactsInvalid,
+  POLICY_IDS.callFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules
@@ -453,6 +495,12 @@ export const POLICY_FACTS_INVALID = "policy_facts_invalid";
 // The code of a deny because the engine failed: no rules loaded, Cedar threw,
 // or a rule errored. A bug, not a refusal.
 export const POLICY_ENGINE_ERROR = "policy_engine_error";
+
+// The answer of a handler decision (records.ts, calls.ts): true allowed,
+// false refused (the handler's 403), or a policy core failure, which a route
+// answers with a 500 and no message (decisionRefusal in executor.ts).
+export type DecisionAnswer =
+  boolean | typeof POLICY_FACTS_INVALID | typeof POLICY_ENGINE_ERROR;
 
 // allow: the policies that permit, sorted. deny: code "forbidden" with the
 // forbid that decided (the first in sorted order), or null for no permit

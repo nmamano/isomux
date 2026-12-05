@@ -6,7 +6,7 @@
 // /agents. Access is the route's guard (agentDirectoryReader); the handler
 // only shapes the answer.
 
-import { ok, fail, type RouteHandler } from "../executor.ts";
+import { decisionRefusal, fail, ok, type RouteHandler } from "../executor.ts";
 import {
   actsForAgent,
   tokenRooms,
@@ -19,6 +19,7 @@ import {
 } from "../../discovery-back-room.ts";
 import { parseKilledPageQuery, pageKilledAgents } from "../../killed-roster.ts";
 import { buildKilledManifest } from "../../persistence.ts";
+import { killedRosterAllowed } from "../../policy/calls.ts";
 
 export interface AgentDirectoryDeps<T extends ManifestLike = ManifestLike> {
   // The request's Origin is this office's own (auth-middleware checkOrigin).
@@ -75,7 +76,11 @@ export function agentDirectoryHandlers<T extends ManifestLike>(
         // a kill, so a room projection would hand out ids the log route then
         // refuses. A cron run carries its creator's userId, so without this
         // branch it would out-reach that log route.
-        if (identity.scope === "cron-run") return fail(403, "forbidden");
+        const refused = decisionRefusal(
+          killedRosterAllowed(identity),
+          "forbidden",
+        );
+        if (refused) return refused;
         const all =
           identity.scope === "user" && identity.role === "owner"
             ? deps.killedAgents()

@@ -25,7 +25,7 @@ import {
   created,
   noContent,
   fail,
-  recordRefusal,
+  decisionRefusal,
   type RouteHandler,
 } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
@@ -387,7 +387,7 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
       // task the caller can't see is the same 404 as an unknown id).
       const current = visibleTask(ctx.params.id, ctx.identity);
       if (!current) return fail(404, "not_found");
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         taskChangeAllowed(ctx.identity, current),
         "forbidden",
         NOT_YOUR_TASK,
@@ -445,7 +445,7 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
       const body = (ctx.body ?? {}) as TaskClaimReq;
       const current = visibleTask(ctx.params.id, ctx.identity);
       if (!current) return fail(404, "not_found");
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         taskChangeAllowed(ctx.identity, current),
         "forbidden",
         NOT_YOUR_TASK,
@@ -494,7 +494,7 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
     "tasks.done": (ctx) => {
       const current = visibleTask(ctx.params.id, ctx.identity);
       if (!current) return fail(404, "not_found");
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         taskChangeAllowed(ctx.identity, current),
         "forbidden",
         NOT_YOUR_TASK,
@@ -507,7 +507,7 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
     "tasks.delete": (ctx) => {
       const current = visibleTask(ctx.params.id, ctx.identity);
       if (!current) return fail(404, "not_found");
-      const refused = recordRefusal(
+      const refused = decisionRefusal(
         taskChangeAllowed(ctx.identity, current),
         "forbidden",
         NOT_YOUR_TASK,

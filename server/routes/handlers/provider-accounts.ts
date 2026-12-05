@@ -1,20 +1,19 @@
 import {
+  decisionRefusal,
   fail,
-  ok,
   type HandlerErrorStatus,
-  type RouteHandler,
   memberIdOf,
+  ok,
+  type RouteHandler,
 } from "../executor.ts";
-import {
-  isOfficeOwnerIdentity,
-  type GuardDeps,
-} from "../../identity/guards.ts";
+import type { GuardDeps } from "../../identity/guards.ts";
 import { memberSubject } from "./member-subject.ts";
 import type {
   ProviderAccountProvider,
   ProviderAccountScope,
   ProviderAccountWire,
 } from "../../../shared/types.ts";
+import { accountScopeAllowed } from "../../policy/calls.ts";
 
 type Result =
   | { ok: true; value: unknown }
@@ -86,11 +85,6 @@ function answer(result: Result) {
 export function providerAccountsHandlers(
   deps: ProviderAccountsDeps,
 ): Record<string, RouteHandler> {
-  // Only an owner signs the office account in or out (Nil, 2026-10-14).
-  const officeDenied = (
-    ctx: Parameters<RouteHandler>[0],
-    selected: ProviderAccountScope,
-  ): boolean => selected === "office" && !isOfficeOwnerIdentity(ctx.identity);
   return {
     "providerAccounts.list": async (ctx) => {
       const id = memberIdOf(ctx);
@@ -103,7 +97,11 @@ export function providerAccountsHandlers(
       const body = (ctx.body ?? {}) as { method?: unknown; scope?: unknown };
       const selectedScope = scope(body.scope);
       if (!selectedScope) return fail(422, "invalid_scope");
-      if (officeDenied(ctx, selectedScope)) return fail(403, "forbidden");
+      const refused = decisionRefusal(
+        accountScopeAllowed(ctx.identity, selectedScope),
+        "forbidden",
+      );
+      if (refused) return refused;
       if (
         body.method !== undefined &&
         body.method !== "browser" &&
@@ -128,7 +126,11 @@ export function providerAccountsHandlers(
       const selectedScope = scope(body.scope);
       if (!selectedScope || typeof body.code !== "string" || !body.code.trim())
         return fail(422, "invalid_callback");
-      if (officeDenied(ctx, selectedScope)) return fail(403, "forbidden");
+      const refused = decisionRefusal(
+        accountScopeAllowed(ctx.identity, selectedScope),
+        "forbidden",
+      );
+      if (refused) return refused;
       const result = await deps.callback(
         id,
         selectedProvider,
@@ -168,7 +170,11 @@ export function providerAccountsHandlers(
         (ctx.body as { scope?: unknown } | undefined)?.scope,
       );
       if (!selectedScope) return fail(422, "invalid_scope");
-      if (officeDenied(ctx, selectedScope)) return fail(403, "forbidden");
+      const refused = decisionRefusal(
+        accountScopeAllowed(ctx.identity, selectedScope),
+        "forbidden",
+      );
+      if (refused) return refused;
       const result = await deps.disconnect(id, selectedProvider, selectedScope);
       return result.ok
         ? ok(result.value)

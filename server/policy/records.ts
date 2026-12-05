@@ -15,9 +15,9 @@
 
 import { agentAccessOf } from "../../shared/agent-access.ts";
 import type { Identity } from "../identity/index.ts";
-import type { PolicyFailureCode } from "../identity/member-reach.ts";
 import {
   decide,
+  type DecisionAnswer,
   POLICY_ENGINE_ERROR,
   POLICY_FACTS_INVALID,
   type PolicyRequest,
@@ -26,11 +26,6 @@ import {
 import { stopRank } from "./facts.ts";
 
 export type RecordRequest = Extract<PolicyRequest, { action: RecordAction }>;
-
-// true: allowed. false: refused (the handler's 403). A failure code: a bug
-// in the loader or the engine, not a refusal; a route answers it with a 500
-// and no message, as authorizeRoute does.
-export type RecordAnswer = boolean | PolicyFailureCode;
 
 // The record fields the rules read; absent is "".
 export interface RecordFields {
@@ -95,7 +90,7 @@ function allowed(
   identity: Identity,
   record: RecordFields,
   isOwner?: (identity: Identity) => boolean,
-): RecordAnswer {
+): DecisionAnswer {
   const decision = decide(loadRecordFacts(action, identity, record, isOwner));
   if (decision.allow) return true;
   if (
@@ -111,7 +106,7 @@ function allowed(
 export function taskChangeAllowed(
   identity: Identity,
   task: { createdByAgentId?: string },
-): RecordAnswer {
+): DecisionAnswer {
   return allowed("record.task.change", identity, {
     createdByAgentId: task.createdByAgentId,
   });
@@ -121,7 +116,7 @@ export function taskChangeAllowed(
 export function chatEditAllowed(
   identity: Identity,
   post: { userId: string; agentId?: string },
-): RecordAnswer {
+): DecisionAnswer {
   return allowed("record.chat.edit", identity, {
     userId: post.userId,
     agentId: post.agentId,
@@ -134,7 +129,7 @@ export function chatDeleteAllowed(
   identity: Identity,
   post: { userId: string; agentId?: string },
   isOwner: (identity: Identity) => boolean,
-): RecordAnswer {
+): DecisionAnswer {
   return allowed(
     "record.chat.delete",
     identity,
@@ -144,7 +139,7 @@ export function chatDeleteAllowed(
 }
 
 // A room chat read pointer: a room-bound agent would move its manager's.
-export function chatMarkReadAllowed(identity: Identity): RecordAnswer {
+export function chatMarkReadAllowed(identity: Identity): DecisionAnswer {
   return allowed("record.chat.markRead", identity, {});
 }
 
@@ -152,6 +147,6 @@ export function chatMarkReadAllowed(identity: Identity): RecordAnswer {
 export function dmChangeAllowed(
   identity: Identity,
   message: { userId: string },
-): RecordAnswer {
+): DecisionAnswer {
   return allowed("record.dm.change", identity, { userId: message.userId });
 }

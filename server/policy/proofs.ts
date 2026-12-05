@@ -245,4 +245,39 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "record-dm-own.cedar",
     expect: "holds",
   },
+  // The request decisions inside handlers (row 8, slice 12).
+  ...(
+    [
+      [
+        "call.accountScope",
+        "call-account.cedar",
+        "only an owner's session signs the office account in or out",
+      ],
+      [
+        "call.appContext",
+        "call-app-context.cedar",
+        "an app context only from a session or an API token",
+      ],
+      [
+        "call.userFields",
+        "call-user-fields.cedar",
+        "a caller that is not a session changes only a name",
+      ],
+      [
+        "call.killedRoster",
+        "call-killed-roster.cedar",
+        "a cron run never lists the killed roster",
+      ],
+      [
+        "call.thumbnailPath",
+        "call-thumbnail-path.cedar",
+        "only an agent with an id gives a thumbnail path",
+      ],
+    ] as const
+  ).map(([action, property, what]): PropertyCheck => ({
+    name: `${action}: ${what}`,
+    action,
+    property,
+    expect: "holds",
+  })),
 ];
