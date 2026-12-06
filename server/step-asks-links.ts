@@ -8,6 +8,7 @@ import type { SecretScope } from "./secret-store.ts";
 import type { StepAskDeps, StepFailure } from "./step-asks.ts";
 import {
   invalid,
+  nameRefusal,
   notAllowed,
   type CompleteInput,
   type FamilyStep,
@@ -76,20 +77,30 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
     kind: S["kind"],
     input: CompleteInput,
   ): { ok: true; step: AskStep } | StepFailure {
-    const { memberUserId, managerUserId, scope, owner } = input;
+    const { memberUserId, managerUserId, scope } = input;
+    const isOfficeOwner = () => deps.isOfficeOwner(memberUserId);
     switch (kind) {
       case "provider-sign-in": {
         const provider = body.provider;
         if (provider !== "claude" && provider !== "codex")
           return invalid("step.provider is claude or codex");
-        if (scope === "personal") {
-          // The agent runs on its manager's own sign-in.
-          if (memberUserId !== managerUserId)
-            return invalid(
-              "a personal sign-in is the manager's own: ask your manager",
-            );
-        } else if (!owner)
-          return notAllowed("only an office owner can sign in the office");
+        // A personal sign-in is the manager's own: the agent runs on it.
+        const refused = nameRefusal(
+          {
+            kind,
+            scope: scope === "personal" ? "personal" : "office",
+            memberUserId,
+            managerUserId,
+            isOfficeOwner,
+          },
+          () =>
+            scope === "personal"
+              ? invalid(
+                  "a personal sign-in is the manager's own: ask your manager",
+                )
+              : notAllowed("only an office owner can sign in the office"),
+        );
+        if (refused) return refused;
         return {
           ok: true,
           step: { kind, provider, scope: scope as "personal" | "office" },
@@ -99,10 +110,14 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
         if (typeof body.name !== "string" || body.name === "")
           return invalid("step.name is an MCP server name");
         if (scope === "office") {
-          if (!owner)
-            return notAllowed(
-              "only an office owner can sign in to an office MCP server",
-            );
+          const refused = nameRefusal(
+            { kind, scope: "office", memberUserId, isOfficeOwner },
+            () =>
+              notAllowed(
+                "only an office owner can sign in to an office MCP server",
+              ),
+          );
+          if (refused) return refused;
           return {
             ok: true,
             step: { kind, name: body.name, scope: "office" },
@@ -116,10 +131,20 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
             message:
               "this agent has no manager, so it has no personal MCP servers",
           };
-        if (memberUserId !== managerUserId && !owner)
-          return notAllowed(
-            "only the manager or an office owner can sign in to the manager's MCP server",
-          );
+        const refused = nameRefusal(
+          {
+            kind,
+            scope: "personal",
+            memberUserId,
+            managerUserId,
+            isOfficeOwner,
+          },
+          () =>
+            notAllowed(
+              "only the manager or an office owner can sign in to the manager's MCP server",
+            ),
+        );
+        if (refused) return refused;
         return {
           ok: true,
           step: {
@@ -130,15 +155,22 @@ export function createLinkSteps(deps: StepAskDeps): StepFamily<S> {
           },
         };
       }
-      case "browser-pairing":
+      case "browser-pairing": {
         // The agent uses its manager's paired Chrome.
-        if (memberUserId !== managerUserId)
-          return invalid("the browser is the manager's: ask your manager");
+        const refused = nameRefusal(
+          { kind, memberUserId, managerUserId, isOfficeOwner },
+          () => invalid("the browser is the manager's: ask your manager"),
+        );
+        if (refused) return refused;
         return { ok: true, step: { kind } };
-      case "github-link":
-        if (!owner)
-          return notAllowed("only an office owner can link a room to GitHub");
+      }
+      case "github-link": {
+        const refused = nameRefusal({ kind, memberUserId, isOfficeOwner }, () =>
+          notAllowed("only an office owner can link a room to GitHub"),
+        );
+        if (refused) return refused;
         return { ok: true, step: { kind, roomId: input.roomId } };
+      }
     }
   }
 

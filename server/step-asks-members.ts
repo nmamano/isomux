@@ -42,6 +42,7 @@ import {
   firstRoute,
   invalid,
   isObject,
+  nameRefusal,
   notAllowed,
   ownerHasAllRooms,
   ownerHasNoPack,
@@ -789,11 +790,19 @@ export function createMemberSteps(deps: StepAskDeps): StepFamily<S> {
       case "member-role": {
         // The page lets a member edit their own record, and its handler
         // refuses the role: only an owner changes one.
-        if (
-          !deps.isOfficeOwner(memberUserId) ||
-          runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
-        )
-          return notAllowed("only an office owner can change a member's role");
+        const deny = () =>
+          notAllowed("only an office owner can change a member's role");
+        const refused = nameRefusal(
+          {
+            kind: step.kind,
+            memberUserId,
+            isOfficeOwner: () => deps.isOfficeOwner(memberUserId),
+          },
+          deny,
+        );
+        if (refused) return refused;
+        if (runs.authorizeAs(memberUserId, runRoute(step, memberUserId)))
+          return deny();
         return step.role === "member" && runs.lastOwner(step.userId)
           ? {
               ok: false,

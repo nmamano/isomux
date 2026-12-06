@@ -497,4 +497,34 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "ask-answer.cedar",
     expect: "holds",
   },
+  {
+    name: "step.name: browser-pairing and a personal provider sign-in name only the agent's manager",
+    action: "step.name",
+    property: "step-name-manager.cedar",
+    expect: "holds",
+  },
+  {
+    name: "step.name: a link extension, a member email, an office sign-in, a GitHub link and a role change name only an office owner",
+    action: "step.name",
+    property: "step-name-owner.cedar",
+    expect: "holds",
+  },
+  {
+    name: "step.name: a personal MCP sign-in names the manager or an office owner",
+    action: "step.name",
+    property: "step-name-mcp-personal.cedar",
+    expect: "holds",
+  },
+  {
+    name: "step.name: a sign-out and a links, session or token revoke name the member they change or an office owner",
+    action: "step.name",
+    property: "step-name-self.cedar",
+    expect: "holds",
+  },
+  {
+    name: "step.name: a member who is not an office owner, the manager or the target is refused for every kind",
+    action: "step.name",
+    property: "step-name-stranger.cedar",
+    expect: "holds",
+  },
 ];

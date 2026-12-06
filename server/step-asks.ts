@@ -469,14 +469,12 @@ export function createStepAsks(deps: StepAskDeps) {
     )
       if (scope !== "personal" && scope !== "office")
         return invalid("step.scope is personal or office");
-    const owner = deps.isOfficeOwner(memberUserId);
     return family(kind).complete(body, kind, {
       agentId: input.agentId,
       roomId: input.roomId,
       managerUserId,
       memberUserId,
       scope,
-      owner,
     });
   }
 

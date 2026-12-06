@@ -593,6 +593,26 @@ export interface AskValueFacts {
   isScopeUser: boolean;
 }
 
+// step.name (row 18, server/policy/step-asks.ts): which member a step ask
+// may name, per step kind. kind: one of the 11 step kinds with a naming
+// rule; scope: "personal" or "office" for provider-sign-in and
+// mcp-sign-in, "" for every other kind. managerId: the agent's manager,
+// only for browser-pairing and a personal provider or MCP sign-in;
+// targetId: the member the step changes, only for member-sessions,
+// sign-in-links-revoke, session-revoke and api-token-revoke ("" when not
+// read). isOfficeOwner is not read for browser-pairing and a personal
+// provider sign-in (false).
+export interface StepMemberFacts {
+  userId: string;
+  isOfficeOwner: boolean;
+}
+export interface StepNomineeFacts {
+  kind: string;
+  scope: string;
+  managerId: string;
+  targetId: string;
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -734,6 +754,12 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "step.name";
+      principal: StepMemberFacts;
+      resource: StepNomineeFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "secret.swap";
       principal: SecretClientFacts;
       resource: SecretFacts;
@@ -790,6 +816,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "ask.ownerView",
   "ask.name",
   "ask.answer",
+  "step.name",
 ];
 
 // The principal and resource entity types of each action in
@@ -844,6 +871,7 @@ export const ACTION_TYPES: Readonly<
   "ask.ownerView": { principal: "AskViewer", resource: "AskItem" },
   "ask.name": { principal: "AskOpener", resource: "AskNominee" },
   "ask.answer": { principal: "AskAnswerer", resource: "AskValue" },
+  "step.name": { principal: "StepMember", resource: "StepNominee" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -895,6 +923,7 @@ export const POLICY_IDS = {
   askFactsInvalid: "ask-facts-invalid",
   nameFactsInvalid: "name-facts-invalid",
   answerFactsInvalid: "answer-facts-invalid",
+  stepFactsInvalid: "step-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -920,6 +949,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.askFactsInvalid,
   POLICY_IDS.nameFactsInvalid,
   POLICY_IDS.answerFactsInvalid,
+  POLICY_IDS.stepFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

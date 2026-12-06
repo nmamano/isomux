@@ -16,6 +16,7 @@ import type {
 import {
   firstRoute,
   invalid,
+  nameRefusal,
   notAllowed,
   unknownMember,
   unknownSession,
@@ -135,7 +136,8 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
     kind: S["kind"],
     input: CompleteInput,
   ): { ok: true; step: AskStep } | StepFailure {
-    const { memberUserId, owner } = input;
+    const { memberUserId } = input;
+    const isOfficeOwner = () => deps.isOfficeOwner(memberUserId);
     switch (kind) {
       // The member's one link an owner can extend, stored with its expiry
       // now. Only an office owner applies it: that refusal comes before any
@@ -146,8 +148,10 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
         if (!deps.runs) return invalid("this office runs no action steps");
         const userId = deps.runs.memberIdByName(body.username);
         if (!userId) return unknownMember();
-        if (!owner)
-          return notAllowed("only an office owner can extend a sign-in link");
+        const refused = nameRefusal({ kind, memberUserId, isOfficeOwner }, () =>
+          notAllowed("only an office owner can extend a sign-in link"),
+        );
+        if (refused) return refused;
         const link = deps.runs.memberInvites(userId).find((i) => i.extendable);
         if (!link)
           return {
@@ -214,10 +218,10 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
         if (!deps.runs) return invalid("this office runs no action steps");
         const userId = deps.runs.memberIdByName(body.username);
         if (!userId) return unknownMember();
-        if (!owner)
-          return notAllowed(
-            "only an office owner can set a member's sign-in email",
-          );
+        const refused = nameRefusal({ kind, memberUserId, isOfficeOwner }, () =>
+          notAllowed("only an office owner can set a member's sign-in email"),
+        );
+        if (refused) return refused;
         let email: string | null = null;
         if (body.email !== null) {
           email =
@@ -405,15 +409,24 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
           step.kind === "member-sessions"
             ? "/api/sessions/-"
             : "/api/invites/-";
-        if (
-          (step.userId !== memberUserId && !deps.isOfficeOwner(memberUserId)) ||
-          runs.authorizeAs(memberUserId, { method: "DELETE", path })
-        )
-          return notAllowed(
+        const deny = () =>
+          notAllowed(
             step.kind === "member-sessions"
               ? "only an office owner can sign out another member"
               : "only an office owner can take back another member's links",
           );
+        const refused = nameRefusal(
+          {
+            kind: step.kind,
+            memberUserId,
+            targetUserId: step.userId,
+            isOfficeOwner: () => deps.isOfficeOwner(memberUserId),
+          },
+          deny,
+        );
+        if (refused) return refused;
+        if (runs.authorizeAs(memberUserId, { method: "DELETE", path }))
+          return deny();
         return step.kind === "member-sessions" &&
           runs.signOutStrandsOffice(step.userId)
           ? {
@@ -436,15 +449,26 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
           : null;
       // As a sign-out: an owner for anyone, a member for themself, and never
       // the office's last owner session.
-      case "session-revoke":
+      case "session-revoke": {
+        const deny = () =>
+          notAllowed("only an office owner can sign out another member");
+        const refused = nameRefusal(
+          {
+            kind: step.kind,
+            memberUserId,
+            targetUserId: step.userId,
+            isOfficeOwner: () => deps.isOfficeOwner(memberUserId),
+          },
+          deny,
+        );
+        if (refused) return refused;
         if (
-          (step.userId !== memberUserId && !deps.isOfficeOwner(memberUserId)) ||
           runs.authorizeAs(memberUserId, {
             method: "DELETE",
             path: "/api/sessions/-",
           })
         )
-          return notAllowed("only an office owner can sign out another member");
+          return deny();
         return runs.sessionRevokeStrandsOffice(step.userId, step.sessionPrefix)
           ? {
               ok: false,
@@ -453,14 +477,21 @@ export function createCredentialSteps(deps: StepAskDeps): StepFamily<S> {
               message: "this is the office's last owner session",
             }
           : null;
+      }
       // A token the member may not revoke answers as a missing one.
       case "api-token-revoke": {
         const token = runs.apiToken(step.tokenId);
-        if (
-          !token ||
-          (token.userId !== memberUserId && !deps.isOfficeOwner(memberUserId))
-        )
-          return unknownToken();
+        if (!token) return unknownToken();
+        const refused = nameRefusal(
+          {
+            kind: step.kind,
+            memberUserId,
+            targetUserId: token.userId,
+            isOfficeOwner: () => deps.isOfficeOwner(memberUserId),
+          },
+          unknownToken,
+        );
+        if (refused) return refused;
         return runs.authorizeAs(memberUserId, runRoute(step, memberUserId))
           ? unknownToken()
           : null;

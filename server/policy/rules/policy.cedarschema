@@ -445,3 +445,20 @@ action "ask.answer" appliesTo {
   resource: AskValue,
   context: {},
 };
+
+// step.name: which member a step ask may name (row 18,
+// server/policy/step-asks.ts). kind: one of the 11 step kinds with a naming
+// rule. scope: "personal" or "office" for provider-sign-in and
+// mcp-sign-in, else "". managerId and targetId: "" when not read.
+entity StepMember = { userId: String, isOfficeOwner: Bool };
+entity StepNominee = {
+  kind: String,
+  scope: String,
+  managerId: String,
+  targetId: String,
+};
+action "step.name" appliesTo {
+  principal: StepMember,
+  resource: StepNominee,
+  context: {},
+};

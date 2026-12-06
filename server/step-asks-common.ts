@@ -5,6 +5,8 @@
 
 import type { ActionStepRequest, AskStep } from "../shared/types.ts";
 import type { LogMessage } from "../shared/i18n/log-message.ts";
+import type { PolicyFailure } from "./policy/core.ts";
+import { stepNameAllowed, type StepNameInput } from "./policy/step-asks.ts";
 import type {
   StepFailure,
   StepRoute,
@@ -25,6 +27,27 @@ export const notAllowed = (message: string): StepFailure => ({
   code: "member_not_allowed",
   message,
 });
+
+// The answer of a site when step.name made no choice (a bug, never a
+// refusal).
+export const uncheckedMember = (problem: PolicyFailure): StepFailure => ({
+  ok: false,
+  status: 500,
+  code: problem.failure,
+  message: "Isomux could not check the member",
+});
+
+// step.name at a site (server/policy/step-asks.ts): null when the member
+// may be named, else that site's old answer (`deny`) or the 500 of a
+// failure.
+export function nameRefusal(
+  input: StepNameInput,
+  deny: () => StepFailure,
+): StepFailure | null {
+  const named = stepNameAllowed(input);
+  if (named === true) return null;
+  return named === false ? deny() : uncheckedMember(named);
+}
 
 export const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -155,8 +178,6 @@ export interface CompleteInput {
   memberUserId: string;
   // `step.scope`, personal when absent.
   scope: unknown;
-  // Whether the member the ask is for is an office owner.
-  owner: boolean;
 }
 
 // One family's part of each step-ask operation (server/step-asks.ts says
