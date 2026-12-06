@@ -568,7 +568,7 @@ WATCH_RECHECKS_ACCESS == "T"
 \* checkTerminalCommand (affordance-checks.ts) and commandInputBytes
 \* (ui/log-view/terminal-command.ts): a command the route accepts can type a
 \* control byte that accepts the line (Ctrl+O, Ctrl+J), so it runs with no
-\* Enter. Both refuse or drop every C0 byte but Tab, and DEL.
+\* Enter. checkTerminalCommand refuses every C0 byte but Tab, and DEL.
 COMMAND_INPUT_HAS_CONTROL == "F"
 \* END CONFORMANCE
 

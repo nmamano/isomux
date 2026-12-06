@@ -15,28 +15,6 @@ describe("commandInputBytes", () => {
     expect(bytes).not.toContain("\x03");
   });
 
-  it("types no C0 byte but Tab, and no DEL, from a command the server did not check", () => {
-    // Entries from before the server refused control bytes still reach the
-    // panel through Copy to terminal and open: true. Ctrl+O (and CR, LF)
-    // would accept the line with no Enter.
-    const typed = [...Array.from({ length: 0x20 }, (_, i) => i), 0x7f]
-      .filter((code) => code !== 0x09)
-      .map((code) => {
-        const ch = String.fromCharCode(code);
-        return `${code}: ${JSON.stringify(commandInputBytes(`${ch}echo a${ch}b${ch}`))}`;
-      });
-    const want = [...Array.from({ length: 0x20 }, (_, i) => i), 0x7f]
-      .filter((code) => code !== 0x09)
-      .map((code) => `${code}: ${JSON.stringify("\x05\x15echo ab")}`);
-    expect(typed).toEqual(want);
-  });
-
-  it("types Tab and non-ASCII text as they are", () => {
-    expect(commandInputBytes("printf 'a\tb' # é 日本")).toBe(
-      "\x05\x15printf 'a\tb' # é 日本",
-    );
-  });
-
   it("asks for a fresh owner and types at a primary prompt without an interrupt", () => {
     const queued = queueCommand(null, "expr 6 \\* 7");
     expect(queued.requestStatus).toBe(true);

@@ -117,8 +117,7 @@
     {
       "path": "ui/log-view/terminal-command.ts",
       "symbols": {
-        "CONTROL_BYTES": "806deb5c6a89b8bc55f1da7354c000357b2046835cf5123d40f57781ff80d8f4",
-        "commandInputBytes": "1474c9fb5ff339031d7c6fde7d831acf176c7a53ef49f14db440b048a8cf3ee1"
+        "commandInputBytes": "c3155b7902b1f63ff32c3d1151a1d355309a5c1324c67f657aa862ddf3643f5b"
       }
     },
     {
