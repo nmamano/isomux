@@ -1,0 +1,99 @@
+{
+  "sources": [
+    {
+      "path": "server/api-tokens.ts",
+      "symbols": {
+        "mutate": "bd77d330eefd92da753d931a18daef2d36dc83e0c09bdbc4b6b6bf8ee2dd7d56",
+        "mintApiToken": "f3cb95a4ae4929c747b3f66608639cca69f99402f3cb8b61c15c52a7c255db2b",
+        "isLive": "9f7d2962a4b6e259aeac95d542f64dc7f2aa838485cceb5e1ccac42528a78db3",
+        "isLiveApiTokenOwnedBy": "7d4b0e230d39fa3e1d9fac30c2668e70c55cf6d1fe6b587e443a988fde154c9c",
+        "apiTokenRoomsById": "c8efe30eba97c36a957c005286c2cc73897aa167755c39665c059fa9808a81f0",
+        "apiTokenHeardFrom": "06d97ef0c41d01560b1f6a0b66a8149c87648cd09a8220bcce8884bae0953d84",
+        "enqueueApiTokenInboxMessage": "749fad35a9b5df6f6cbad26aec9ef4c2b26d8da7501c4a221ccc7a312a682d78",
+        "sendApiTokenMessage": "74ee8e2318e33a6f24f2ff2b0ad9561a6389922e479abfe313a782341e691e90",
+        "drainApiTokenInbox": "87a7ee4c9845cfa58863532aa8169ae1c508805c45ec3469f21d1dcdb2dfff1f",
+        "revokeApiToken": "d287e04d14c2e3901ea0bb22ef76dbc2b98b8df1337dc580134dc03c4f6f7148",
+        "revokeApiTokensOfUser": "95b4bf4c35cfd1ac38bb4c1af929f4e00dee67ee7a20ffaa19939fc1483fed4f",
+        "resolveApiToken": "cfaebd359e5b13c2217e2f5fd56d6f535af84d5c4334b77b913f22321005d303"
+      }
+    },
+    {
+      "path": "shared/api-token-limits.ts",
+      "symbols": {
+        "API_TOKEN_PRESETS": "b12a7d66417c89d0cf3371f94710a6c99d3908b14533152dcb68818f1083bccc",
+        "FULL_ACCESS_WRITE_AREAS": "52611be57ff707d90ebb0c60d3ace4c60a3251470325c5a3abca2a64deb5930d",
+        "REPLIES_ONLY_READ_AREAS": "60c0f11955e72d59e2f5578d742afeecc5cbfd117fee747bec8bad2344d00b52",
+        "intersectAreas": "bbd22aec6f6c093ab5ea3d4dc8c557ee15f1190a6606864ab9b7d40436c72b3c",
+        "repliesOnlyLimits": "d9a50d43cbd92a79db23b62a94704684d2b5138c643ece9016c2ffdfed32558a"
+      }
+    },
+    {
+      "path": "shared/pack-fit.ts",
+      "symbols": {
+        "packCountsForRule": "5c6a9b2cba85879ba74f6bb92e816db0e4cf801dc37fe89f1d934b97f6c6bd7b",
+        "MEMBER_PACK_PRESETS": "58d02c1cb7b9f8ffac0fbeb91234b8d6ae5d7fffccca58fdb4a80bc247a4e980"
+      }
+    },
+    {
+      "path": "server/auth-middleware.ts",
+      "symbols": {
+        "resolveBearerIdentityUncapped": "0677257d5246fe8be09328c424d4b46c10910d495960efabf66e041e8411ccb0"
+      }
+    },
+    {
+      "path": "server/identity/member-pack.ts",
+      "symbols": {
+        "memberPackLimits": "98dadadd4f90632585df4fdd833b74a4487f8779cd62b2b7cb7505ff277f3e9d",
+        "memberPackOf": "da3f5973477d829d92200fd888a3d5267614ae2d050ab07f6fc5c65c87a7832f",
+        "withMemberPack": "f5160771224c661cc8ec974283fcd73a7e3b50c8117dc5f19f319ecc99e713ea"
+      }
+    },
+    {
+      "path": "server/identity/agent-fit.ts",
+      "symbols": {
+        "packSenderOf": "c1da47fc8c5799567d15fbdcdb7d60fd1fcbdc4c6a08c50a00def37ba3473460",
+        "textIsPlain": "7206d1cc89ac2bec92fad397f6e37ed7b89946a5ab4c235c9dfe4e0f887d77e4"
+      }
+    },
+    {
+      "path": "server/routes/executor.ts",
+      "symbols": {
+        "authorizeRoute": "f43d26882603c534d2dbbfdea417816d5a260b18b3ae46141abcab5a1178ca58",
+        "executeRoute": "5c05666d22cbdf225a66107b19e34fd421924944f574b21645fc114357b64732"
+      }
+    },
+    {
+      "path": "server/routes/handlers/api-tokens.ts",
+      "symbols": {
+        "apiTokenHandlers": "82c318d50f96f30928269497eb8b620d265a1059ad8ae54922764e41016dd86a"
+      }
+    },
+    {
+      "path": "server/routes/handlers/conversation.ts",
+      "symbols": {
+        "conversationHandlers": "dda693fa4ff139992e9fa3df6f8c4d52e5414a65710672a8dc37cf80c6096570"
+      }
+    },
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.sendMessage": "c3f2603400e3931973acb55a41f4929610036a1ed4891fddfac9236e29541e61",
+        "createAgentManager.sendMessageInner": "e6ff0f0010d16dbbb24ba0f7dbb15636566a901cf960a86e9300e6d46d8234bb"
+      }
+    },
+    {
+      "path": "server/isomux-office.ts",
+      "symbols": {
+        "liveTokenSocket": "3f9da2dcf42266680b2d119a4f3711564ec8e784f45ecb6bbddefa3ecd50a52c"
+      }
+    },
+    {
+      "path": "server/policy/rules/route.cedar",
+      "file": "53fb436101f843495c7681a9e091ba4500fae2ff044288c297badc2db3e7a001"
+    },
+    {
+      "path": "server/policy/rules/fit.cedar",
+      "file": "fdca61f4c522078bd335befa977d72a6b12461a244b6ff20243aa374727d62cf"
+    }
+  ]
+}

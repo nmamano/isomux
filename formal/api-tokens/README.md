@@ -1,0 +1,98 @@
+# The API tokens model in TLA+
+
+`ApiTokens.tla` is a model of personal API tokens over time: a member's browser mints a token with limits, the token expires or is revoked (by the member, an office owner, or the member's delete), the member's role, rooms and pack change, and the token sends to agents, does an owner-only write, drains its inbox and keeps a socket open while agents write to that inbox. TLC checks that an expired or revoked token makes no call and receives no new message, that a token never goes past its member's current reach or its own limits, that a replies-only token writes only replies to agents that wrote to it, marked as such, and that the inbox delivers an agent's message only to the token it addresses.
+
+The `authority` model checks the same token limits in one step (what each preset may reach); this model checks what changes between the steps of one request and while a request waits.
+
+The model copies `resolveBearerIdentityUncapped` (`server/auth-middleware.ts`) with `resolveApiToken` and `withMemberPack` (the identity is stamped at resolve), the body read and `authorizeRoute` of `server/routes/executor.ts`, the token send of `conversationHandlers` (`server/routes/handlers/conversation.ts`: the mark comes from `textIsPlain` before the lock) and `sendMessage` of `server/agent-manager.ts` (acceptance before its first await), `sendApiTokenMessage`, `enqueueApiTokenInboxMessage`, `drainApiTokenInbox`, `revokeApiToken`, `revokeApiTokensOfUser`, `mintApiToken` and the `mutate` lock of `server/api-tokens.ts`, the precondition `apiTokenInboxTargetAvailable` and `liveTokenSocket` (`server/isomux-office.ts`), the member delete of `server/office-users-routes.ts`, and the token rules of `server/policy/rules/route.cedar` and `fit.cedar` as the decision tables of the conformance block.
+
+## Run it
+
+```
+formal/api-tokens/check.sh                  # every model, witness, mutant, gap and holds run
+formal/api-tokens/check.sh ApiTokensLife    # one model (a .cfg name)
+```
+
+It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap; `TLC_DISK_MB` stops a run whose state files grow past it. The whole run (60 TLC runs) takes about 8 minutes with 3 workers. CI does not run it. `conformance.test.ts` runs in the normal test suite.
+
+## What the model holds
+
+- **The office:** office owner mO (the heir of a deleted member) and member mA, with grants on rooms r1 and r2 and maybe the `workWithAgents` pack. Agent a1 (mA's) at chat in r1, agent a2 (mO's) at standard in r2. Token t1 of mA and token t2 of mO or mA, each of one limits kind: `full` (no limits), `talkToAgents`, `repliesOnly`, `roomR1` (talkToAgents limited to r1) or `repliesAll` (`{repliesOnly: true}` with no areas axis).
+- **A token request:** Resolve (the token is live, its member is there; the identity stamps the limits after the replies-only cut and the member's pack), the body read (an await the sender controls: Bun's idle timeout is 120 s per byte), Authorize (the stamped limits, the live room access, agent fit and reply right), then the step of its route: a send to an agent, `office.setInstructions`, or a drain.
+- **The token store's lock:** one FIFO of jobs (mint, revoke, the delete's revoke, inbox writes, sends and drains); the head holds it. A send checks `isLive` and delivers in one step, because `sendMessage` reaches its acceptance before its first await; the log entry and its socket push come after the await.
+- **The inbox:** an agent's post passes the precondition (live, owned by the agent's manager, the agent in the token's rooms) and waits for the lock; the write checks the record, its owner and `isLive`, adds the entry and, for a token with limits, the agent's reply right. Each entry goes to the token's open socket through `liveTokenSocket`.
+- **Office changes**, in families a model turns on: grants and agent moves (`rooms`), the pack (`pack`), mO made a member (`roles`), agent levels (`level`), agent managers (`manager`), kills (`kill`), expiry and revoke (`tokens`), a mint (`mint`), mA's delete and restore (`delete`).
+
+| Model                | Families                   | Kinds (t1, t2)                              | Requests | Inbox | Distinct states | Time |
+| -------------------- | -------------------------- | ------------------------------------------- | -------- | ----- | --------------- | ---- |
+| `ApiTokensReach`     | rooms, level, manager      | roomR1, full (mO)                           | 1        | 1     | 53,260          | 2 s  |
+| `ApiTokensPack`      | pack, level                | full, talkToAgents (mO)                     | 1        | 0     | 1,652           | 0 s  |
+| `ApiTokensLife`      | tokens, roles              | talkToAgents, full (mO)                     | 2        | 1     | 3,052,852       | 34 s |
+| `ApiTokensReplies`   | level, kill, tokens        | repliesOnly, repliesAll (mO)                | 1        | 1     | 58,219          | 1 s  |
+| `ApiTokensInbox`     | tokens                     | talkToAgents, full (mO)                     | 1        | 2     | 316,423         | 3 s  |
+| `ApiTokensDelete`    | delete, mint               | talkToAgents, talkToAgents (mA, not minted) | 1        | 0     | 1,341           | 0 s  |
+| `ApiTokensWriteFail` | none; an inbox write fails | repliesOnly, full (mO)                      | 1        | 1     | 1,182           | 0 s  |
+
+Times: 3 TLC workers on Nil's desktop through desktop-run, 2026-12-06. `MaxSteps` bounds the office changes of a behaviour (3 in Delete, 0 in WriteFail, 2 in the others); each request and inbox message runs once.
+
+## What it proves
+
+| Property             | Claim                                                                                                                                                                                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NoDeadCall`         | A send's delivery, an owner op and a drain answer happen only while the token is live.                                                                                                         |
+| `NoDeadInbox`        | No inbox entry, socket push or drain answer reaches a token that is not live.                                                                                                                  |
+| `WithinReach`        | At a send's delivery or an owner op, the member's live role, rooms and pack and the token's own limits allow it.                                                                               |
+| `MarkedText`         | Text reaches an agent with no data mark only when the agent fits the token's live pack and the token is not replies-only.                                                                      |
+| `RepliesOnlyReplies` | A replies-only token never does an owner op, and writes to an agent only after that agent wrote to it, always marked.                                                                          |
+| `HeardHonest`        | An agent gets a reply right on a token only from an entry it wrote (a failed write grants none).                                                                                               |
+| `InboxToAddressee`   | An agent's message lands only in the log of the token it addressed, while that token is live, belongs to the agent's manager and has the agent's room; a socket gets only its token's entries. |
+| `InboxWithinReach`   | At the write, the token's member can access the agent's room.                                                                                                                                  |
+| `NoRemovedToken`     | No token minted before its member's removal acts after the removal or after a restore.                                                                                                         |
+
+**Exemptions.** A known gap excuses only an effect whose own facts show that gap's window: the code's rule allowed it when the window opened and not when it closed (`liveR` and `liveA`, `freshR` and `freshA`, `addrPre`). The fresh answers are computed without the bugs, so a mutant cannot hide behind a gap. Each gap run takes the flag out and must go red on its property.
+
+**Snapshot and live.** `FACT_SOURCES` lists what `authorizeRoute` reads from the identity's stamp and what it reads live. The stamped role decides nothing on the modeled routes: the owner route reads `ownerUser` (live), so a token whose member stops being an owner during the body read is refused the owner op, and room reach reads the live record. The stamped limits and pack decide. The pack's rooms are stamped too, but they decide only for agents at office, folder or web, and the model's agents sit at chat or standard.
+
+Witnesses (each must be reachable): a plain send and a marked send, an owner op, a drain, an inbox entry and its push, an expiry and a revoke, a revoke that waits behind a send, a send and a drain refused as dead, a socket closed by its check, an inbox write refused, a reply by a replies-only token, mA removed and restored, a mint that runs in the delete's gap and one that runs after the record went, a failed write.
+
+Mutants (each must break its property):
+
+| Mutant               | Defect put back                                                                             | Breaks                      |
+| -------------------- | ------------------------------------------------------------------------------------------- | --------------------------- |
+| `noResolveExpiry`    | resolve takes an expired token                                                              | `NoDeadCall`                |
+| `noSendLiveCheck`    | the send does not check `isLive` in the lock                                                | `NoDeadCall`                |
+| `noEnqueueLiveCheck` | the inbox write does not check `isLive`                                                     | `NoDeadInbox`               |
+| `noSocketLiveCheck`  | a push skips `liveTokenSocket`                                                              | `NoDeadInbox`               |
+| `noDrainLiveCheck`   | the drain does not check `isLive`                                                           | `NoDeadInbox`               |
+| `pushAll`            | an entry goes to every open token socket                                                    | `InboxToAddressee`          |
+| `noRepliesOnlyCut`   | a `repliesAll` token keeps its full-access writes (no `repliesOnlyLimits`, no Cedar forbid) | `RepliesOnlyReplies`        |
+| `noHeardCheck`       | the reply right is not checked                                                              | `RepliesOnlyReplies`        |
+| `heardOnFailedWrite` | a failed inbox write keeps the reply right                                                  | `HeardHonest`               |
+| `noRoomPrecondition` | the inbox precondition skips the token's rooms                                              | `InboxToAddressee`          |
+| `noInboxOwnerCheck`  | neither the precondition nor the write checks the token's owner                             | `InboxToAddressee`          |
+| `tokenRoomsNotCut`   | a room-limited token's rooms are not cut by the member's live rooms                         | `WithinReach`               |
+| `packAtMint`         | the pack is stamped at mint, not read at each resolve                                       | `WithinReach`, `MarkedText` |
+| `keepTokensOnDelete` | the delete does not revoke the member's tokens                                              | `NoRemovedToken`            |
+
+## Findings
+
+- **The body read** (gap `bodyAfterEnd`, task 6998dc65; `NoDeadCall`, `WithinReach`, `MarkedText`). The identity is resolved before the body read and not again after it, and the sender sets how long the body takes. A token revoked or expired during a slow upload still acts, with its stamped limits; a pack added in that window does not cut it. Every identity has this shape, not only tokens.
+- **The send's lock wait** (gap `sendQueueStale`, task 475ddf3e; `WithinReach`, `MarkedText`). Room access, fit and the mark are decided before the lock; only `isLive` is checked in it.
+- **The inbox's lock wait** (gap `inboxQueueStale`, task 61c3af30; `InboxToAddressee`). The token's rooms and the agent's manager are checked before the lock, not at the write.
+- **The inbox outside the member's rooms** (gap `inboxOutsideReach`, task 0bf6aaf4; `InboxWithinReach`). Nothing checks that the member can access the writing agent's room; asks do check it.
+- **A mint during a member delete** (gap `mintDuringDelete`, task 1c27b906; `NoRemovedToken`). A mint asked by the member's session before the record goes, and run after the delete's token revoke (in the gap, or after the record went: `mintApiToken` does not look at the member), leaves a token that works again after a restore. A mint job carries the membership that asked it.
+
+## Runs that must hold
+
+With no gap declared, on properties no gap reaches in that model:
+
+- **The lock is not needed for these properties** (`noTokenLock`, in Life and Replies): a send's check and delivery are one step, and the inbox write checks `isLive` in the same step as its write, so the lock orders the jobs but no property depends on it.
+- **The precondition's owner check** (`noPreOwnerCheck`, in Inbox): the write compares the record's owner with the manager the handler read, so the precondition's check only saves the wait.
+
+## What the tests pin
+
+`conformance.test.ts` checks the conformance block against the code, each table as a set in both directions: `SEND_DECISION` and `OWNER_DECISION` against `authorizeRoute` over the real routes and the production guard deps (the send's outcome as `textIsPlain` gives it), `INBOX_DECISION` against the `agentTokenSender` guard and a copy of the precondition over real tokens in the store, `EFFECTIVE` and `PRESET_AREAS` against `withMemberPack`, `repliesOnlyLimits` and `API_TOKEN_PRESETS`, `TOKEN_REFUSED` against `API_CAPABILITIES`, and each row of `FACT_SOURCES` by moving the stamp alone or the office alone (a row marked `unread` must decide nothing).
+
+## What it leaves out
+
+The log file (sequences, recovery, the legacy inbox migration), last-used times, the idempotency cache (it runs after auth), chat-command areas, attachments, the MCP endpoint (the same executor path), an expiry during the drain's file read (the answer is recorded at its `isLive` check), an agent's own body read before an inbox post, the refused member delete (mA is no owner, so the delete never strands the office), and the static capability table (`authority`). The member delete has no manifest symbol: its steps sit in a route handler inside `createUsersRoutes`.
