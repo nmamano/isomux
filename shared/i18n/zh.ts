@@ -1195,8 +1195,7 @@ export const zh: Catalog = {
   "settings.apiTokens.access.readOnly": "只读",
   "settings.apiTokens.access.talkToAgents": "与智能体对话",
   "settings.apiTokens.access.repliesOnly": "仅回复",
-  "settings.apiTokens.repliesOnlyHint":
-    "仅向先给它发消息的智能体发送。不能管理智能体，也没有等同于完全访问的写入权限",
+  "settings.apiTokens.repliesOnlyHint": "仅向先给它发消息的智能体发送",
   "settings.apiTokens.access.custom": "自定义",
   "settings.memberPack.workWithAgents": "与智能体协作",
   "settings.memberPack.hint":

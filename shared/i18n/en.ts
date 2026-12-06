@@ -1315,7 +1315,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.apiTokens.access.talkToAgents": "Talk to agents",
   "settings.apiTokens.access.repliesOnly": "Replies only",
   "settings.apiTokens.repliesOnlyHint":
-    "Sends only to agents that wrote to it first. No agent management, and no write that equals full access",
+    "Sends only to agents that wrote to it first",
   "settings.apiTokens.access.custom": "Custom",
   "settings.memberPack.workWithAgents": "Work with agents",
   "settings.memberPack.hint":
