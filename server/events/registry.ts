@@ -152,6 +152,7 @@ export interface EventPayloads {
     process: string;
     shell: boolean;
     envStale?: true;
+    recorded?: true;
   };
   terminal_exit: { agentId: string; exitCode: number };
   room_created: { room: RoomWire };

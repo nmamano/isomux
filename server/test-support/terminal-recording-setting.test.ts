@@ -110,13 +110,18 @@ async function spawnAgent(srv: TestServer): Promise<AgentInfo> {
 }
 
 // A terminal sidecar that never runs: openTerminal only needs the process.
-function fakeSidecars() {
+// Each fake prints the given JSONL lines on stdout, as the real sidecar does.
+function fakeSidecars(lines: unknown[] = []) {
   sidecars = spyOn(Bun, "spawn").mockImplementation(
     () =>
       ({
         stdin: { write: () => 1 },
         stdout: new ReadableStream({
           start(controller) {
+            for (const line of lines)
+              controller.enqueue(
+                new TextEncoder().encode(JSON.stringify(line) + "\n"),
+              );
             controller.close();
           },
         }),
@@ -213,6 +218,53 @@ describe("the Record terminals switch", () => {
     expect(manager.openTerminal(agent.id, actor)).toBe(true);
     manager.closeTerminal(agent.id, actor);
     expect(listTerminalRecordings({ agentId: agent.id })).toHaveLength(1);
+  });
+
+  // docs/security-audit.md section 8.10: a recorded terminal tells every
+  // member who opens it. The panel reads the mark off the status frame its
+  // socket receives, so the test reads the same frame.
+  it("marks the status frame of a recorded terminal on the member's socket, and only that one", async () => {
+    const o = await office();
+    const agent = await spawnAgent(o.srv);
+    fakeSidecars([{ type: "status", process: "bash", shell: true }]);
+    const actor = { kind: "member" as const, id: o.morganId, name: "Morgan" };
+    const manager = o.srv.agentManager;
+    const sock = await o.srv.connectWs(o.morgan.rawSessionId);
+    await sock.waitFor("presence_list");
+    const statuses = () =>
+      sock.messages.filter(
+        (m) =>
+          (m as { type?: string; agentId?: string }).type ===
+            "terminal_status" &&
+          (m as { agentId?: string }).agentId === agent.id,
+      ) as Record<string, unknown>[];
+    const nextStatus = async (count: number) => {
+      const deadline = Date.now() + 2000;
+      while (statuses().length < count) {
+        if (Date.now() > deadline) throw new Error(`no status frame ${count}`);
+        await Bun.sleep(5);
+      }
+      return statuses()[count - 1];
+    };
+
+    expect(manager.openTerminal(agent.id, actor)).toBe(true);
+    const plain = await nextStatus(1);
+    manager.closeTerminal(agent.id, actor);
+    expect(await o.put({ recordTerminals: true })).toBe(204);
+    expect(manager.openTerminal(agent.id, actor)).toBe(true);
+    const recorded = await nextStatus(2);
+    manager.closeTerminal(agent.id, actor);
+    sock.close();
+
+    // The second session is the recorded one: the precondition of the mark.
+    expect(listTerminalRecordings({ agentId: agent.id })).toHaveLength(1);
+    expect(plain).toMatchObject({ process: "bash", shell: true });
+    expect(plain).not.toHaveProperty("recorded");
+    expect(recorded).toMatchObject({
+      process: "bash",
+      shell: true,
+      recorded: true,
+    });
   });
 });
 

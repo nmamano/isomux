@@ -189,6 +189,7 @@ export function createEventFanout(deps: EventFanoutDeps) {
           process: event.process,
           shell: event.shell,
           ...(event.envStale ? { envStale: true as const } : {}),
+          ...(event.recorded ? { recorded: true as const } : {}),
         });
         break;
       case "terminal_exit":

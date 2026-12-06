@@ -558,8 +558,9 @@ ROUTE_DECISIONS == {
 \* test red, and the spec must follow: the gap run then fails until the gap
 \* leaves KnownGaps.
 \* office-event-fanout.ts emitAgentEvent: a terminal_status keeps the
-\* session's recorded mark.
-FANOUT_CARRIES_RECORDED == "F"
+\* session's recorded mark (task 7ce1c3fe fixed gap noRecordedNotice; mutant
+\* fanoutDropsRecorded).
+FANOUT_CARRIES_RECORDED == "T"
 \* office-editor-routes.ts openFile: a watch push checks that the member
 \* still may open the file.
 WATCH_RECHECKS_ACCESS == "F"
@@ -938,7 +939,7 @@ TermOpen(m, a) ==
           /\ told' = LET base == IF fresh THEN [n \in Members |-> told[n] \ {a}] ELSE told
                      IN [n \in Members |->
                            IF sock[n] /\ FanoutGate(n, a) /\ rec
-                              /\ Flag(FANOUT_CARRIES_RECORDED)
+                              /\ Flag(FANOUT_CARRIES_RECORDED) /\ ~Bug("fanoutDropsRecorded")
                            THEN base[n] \cup {a} ELSE base[n]]
           /\ panel' = [panel EXCEPT ![m] = panel[m] \cup {a}]
           /\ bad' = bad \cup Flag2(~MayType(m, a), "replay")
@@ -953,7 +954,10 @@ TermFrame(m, a, k) ==
     /\ TermGate(m, a) \/ (Bug("noFrameRecheck") /\ a \in panel[m])
     /\ term[a].open
     /\ LET forbidden == Flag2(~MayType(m, a), "frame")
-           untold == Flag2(k \in {"type", "enter"} /\ term[a].rec /\ a \notin told[m],
+           \* The notice is the panel's: only a panel that opened the terminal
+           \* shows it (a raw frame from a socket with no panel shows nothing).
+           untold == Flag2(k \in {"type", "enter"} /\ a \in panel[m] /\ term[a].rec
+                              /\ a \notin told[m],
                            "untold")
        IN bad' = bad \cup forbidden \cup untold
     /\ CASE k = "type" ->
@@ -972,7 +976,7 @@ TermFrame(m, a, k) ==
               /\ recorded' = (recorded \/ recSetting)
               /\ told' = [n \in Members |->
                             IF sock[n] /\ FanoutGate(n, a) /\ recSetting
-                               /\ Flag(FANOUT_CARRIES_RECORDED)
+                               /\ Flag(FANOUT_CARRIES_RECORDED) /\ ~Bug("fanoutDropsRecorded")
                             THEN told[n] \cup {a} ELSE told[n] \ {a}]
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
@@ -1035,7 +1039,8 @@ Propose(c, a) ==
 \* m's socket and the frame gate, with no Enter (commandInputBytes). ctrl:
 \* the agent put a control byte that accepts the line into the command; the
 \* route lets it through when COMMAND_INPUT_HAS_CONTROL holds, and the
-\* command runs at once.
+\* command runs at once. A click opens the panel, which waits for a fresh
+\* status before it types, so the notice is checked as in TermFrame.
 TypeProposal(m, a, ctrl) ==
     /\ a \in proposal[m] /\ FrameIn(m) /\ TermGate(m, a) /\ term[a].open
     /\ ctrl => Flag(COMMAND_INPUT_HAS_CONTROL)
@@ -1046,7 +1051,8 @@ TypeProposal(m, a, ctrl) ==
                         \cup Flag2(ctrl, "noEnter")
                         \cup Flag2(Bug("panelEnter"), "panelEnter")
                         \cup Flag2(~MayType(m, a), "frame")
-                        \cup Flag2(term[a].rec /\ a \notin told[m], "untold")
+                        \cup Flag2(a \in panel[m] /\ term[a].rec /\ a \notin told[m],
+                                  "untold")
     /\ proposal' = [proposal EXCEPT ![m] = proposal[m] \ {a}]
     /\ Step
     /\ UNCHANGED <<role, live, rooms, pack, sess, sock, roomOpen, agentRoom,
@@ -1212,8 +1218,9 @@ TermOutputOnlyRoom == "output" \notin bad
 \* identity whose member reaches the room now and may read logs.
 TermReadOnlyAllowed == "read" \notin bad
 RecordingOnlyAuditReaders == "recording" \notin bad
-\* A member who types into a recorded terminal was told it is recorded.
-RecordedNotice == "untold" \notin bad \/ Gap("noRecordedNotice")
+\* A member who types into a recorded terminal through its panel was told it
+\* is recorded.
+RecordedNotice == "untold" \notin bad
 \* A removed member has no session, socket, panel or watch; a terminal runs
 \* only on the host of the agent's manager.
 RemovedNoTerminal ==
@@ -1252,6 +1259,9 @@ W_SeeNotType == ~\E m \in Members, a \in Agents :
 W_Typed == ~\E m \in Members, a \in Agents :
     term[a].open /\ FrameIn(m) /\ TermGate(m, a)
 W_RecordedOpen == ~\E a \in Agents : term[a].open /\ term[a].rec
+\* A member typed into a recorded terminal after the notice reached them.
+W_Told == ~\E m \in Members, a \in Agents :
+    term[a].open /\ term[a].rec /\ a \in told[m] /\ FrameIn(m) /\ TermGate(m, a)
 W_Recording == ~\E c \in Callers : recorded /\ CallerLive(c) /\ RouteAllows(c, A, "recordingGet")
 W_PrivAgentRecording == ~\E x \in Agents :
     LET c == [scope |-> "agent", mem |-> O, ag |-> x] IN

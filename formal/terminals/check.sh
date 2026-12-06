@@ -130,7 +130,7 @@ models=(TermBase FilesBase EditorBase)
 # <base cfg>:<witness>
 witnesses=(
   TermBase:W_TermOpen TermBase:W_SeeNotType TermBase:W_Typed
-  TermBase:W_RecordedOpen TermBase:W_Recording TermBase:W_PrivAgentRecording
+  TermBase:W_RecordedOpen TermBase:W_Told TermBase:W_Recording TermBase:W_PrivAgentRecording
   TermBase:W_ReadTermApi TermBase:W_ReadTermPacked TermBase:W_ReadTermSelf
   TermBase:W_Proposal TermBase:W_ControlByte TermBase:W_AppRecording
   TermBase:W_HostMoveCloses TermBase:W_SameHostKeeps
@@ -167,11 +167,11 @@ mutants=(
   'editorNoReach:"editorNoReach":EditorBase:EditorOnlyAccess'
   'showAnyAgent:"affordanceAnyAgent":FilesBase:ShowFileNoCredential'
   'proposeAnyAgent:"affordanceAnyAgent":TermBase:ProposalOwnPty'
+  'fanoutDropsRecorded:"fanoutDropsRecorded":TermBase:RecordedNotice'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  noRecordedNotice:TermBase:RecordedNotice
   watchOutlivesAccess:EditorBase:EditorOnlyAccess
   commandControlByte:TermBase:ProposalOwnPty
 )

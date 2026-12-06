@@ -614,6 +614,7 @@ export type AgentEvent =
   | {
       type: "terminal_status";
       envStale?: true;
+      recorded?: true;
       agentId: string;
       process: string;
       shell: boolean;

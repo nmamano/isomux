@@ -32,7 +32,7 @@
     {
       "path": "server/office-event-fanout.ts",
       "symbols": {
-        "createEventFanout.emitAgentEvent": "67a8c9b67656a3ec415c5d62a21fa400f011433d0b56247a6045da04ad15c0b4"
+        "createEventFanout.emitAgentEvent": "c654bab7d675a8eb79dc5aacbb0a13ccf48932383bc6b7a76b515a1803a174cc"
       }
     },
     {
