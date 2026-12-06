@@ -725,8 +725,17 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   // accepted (or the user explicitly cleared), so stale disk merely widens
   // at-least-once replay. emitQueueUpdate stays free of disk I/O on purpose;
   // each mutation site calls the persist helper explicitly.
+  //
+  // Each manager writes the whole file from its own cache, so a stopped
+  // manager's late write would drop the records of the office booted after it
+  // in the same process. stopQueuePersisting ends every write of this module:
+  // an acceptance then fails, and the other writes do nothing.
 
   let queueStoreCache: Record<string, unknown> | null = null;
+  let queuePersistingStopped = false;
+  function stopQueuePersisting(): void {
+    queuePersistingStopped = true;
+  }
   function queueStore(): Record<string, unknown> {
     if (!queueStoreCache) queueStoreCache = loadMessageQueuesRaw();
     return queueStoreCache;
@@ -833,6 +842,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
   // 500 would come back from the dead on the following restart. The cache must
   // always mirror the last successfully-persisted disk state.
   function persistQueueStateThrow(agentId: string, managed: ManagedAgent) {
+    if (queuePersistingStopped) throw new Error("message queue stopped");
     const next = { ...queueStore() };
     const rec = buildQueueRecord(managed);
     if (rec === null) delete next[agentId];
@@ -843,6 +853,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
 
   // Best-effort - every post-accept mutation site.
   function persistQueueState(agentId: string, managed: ManagedAgent) {
+    if (queuePersistingStopped) return;
     try {
       persistQueueStateThrow(agentId, managed);
     } catch (err) {
@@ -855,6 +866,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
 
   // Best-effort removal - kill(). Copy-on-success, same rationale as above.
   function removeQueueRecord(agentId: string) {
+    if (queuePersistingStopped) return;
     try {
       if (!(agentId in queueStore())) return;
       const next = { ...queueStore() };
@@ -1412,9 +1424,24 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     return { ok: true, queued: true, messageId: id };
   }
 
-  // Restore's prune of stale records writes the cache after its own save.
-  function setQueueStoreCache(next: Record<string, unknown>): void {
-    queueStoreCache = next;
+  // Restore's hygiene: drop the records of agents that no longer exist (e.g.
+  // killed while the store write failed, or removed from agents.json by hand).
+  // Copy-on-success like every store write.
+  function pruneQueueRecords(keep: (agentId: string) => boolean): void {
+    if (queuePersistingStopped) return;
+    const stale = Object.keys(queueStore()).filter((k) => !keep(k));
+    if (stale.length === 0) return;
+    const next = { ...queueStore() };
+    for (const key of stale) delete next[key];
+    try {
+      saveMessageQueues(next);
+      queueStoreCache = next;
+    } catch (err) {
+      console.error(
+        "Failed to prune stale message-queue records:",
+        errMessage(err),
+      );
+    }
   }
 
   return {
@@ -1429,8 +1456,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     onSteerDelivered,
     drainBoundaryClaim,
     emitQueueUpdate,
-    queueStore,
-    setQueueStoreCache,
+    pruneQueueRecords,
+    stopQueuePersisting,
     persistQueueStateThrow,
     persistQueueState,
     removeQueueRecord,

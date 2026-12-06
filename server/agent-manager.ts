@@ -939,8 +939,8 @@ export function createAgentManager(deps: ManagerDeps) {
     onSteerDelivered,
     drainBoundaryClaim,
     emitQueueUpdate,
-    queueStore,
-    setQueueStoreCache,
+    pruneQueueRecords,
+    stopQueuePersisting,
     persistQueueStateThrow,
     persistQueueState,
     removeQueueRecord,
@@ -1349,8 +1349,7 @@ export function createAgentManager(deps: ManagerDeps) {
     summarizeEndedSession,
     readPersistedQueueRecord,
     requeueUnsavedDelivery,
-    queueStore,
-    setQueueStoreCache,
+    pruneQueueRecords,
     restoreLimitResume,
     restoreRestartWakes,
     persistAll,
@@ -11297,12 +11296,13 @@ export function createAgentManager(deps: ManagerDeps) {
 
   // For a server stopped in a process that boots another (the test harness,
   // the next test): this manager's late events must not write over the next
-  // office's state. It ends persistAll, every transcript write and the death
-  // lines it holds. It closes no session, and the session-map writers
-  // (topic, usage, cwd and the others) still write.
+  // office's state. It ends persistAll, the message queue's writes, every
+  // transcript write and the death lines it holds. It closes no session, and
+  // the session-map writers (topic, usage, cwd and the others) still write.
   function stop(): void {
     managerStopped = true;
     stopPersisting();
+    stopQueuePersisting();
     for (const { timer } of heldDeathLines.values())
       deathClock.clearTimeout(timer);
     heldDeathLines.clear();

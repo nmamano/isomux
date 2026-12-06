@@ -7748,7 +7748,7 @@ function resetServerModuleState(): void {
 async function stopServer(server: Server<WsData>): Promise<void> {
   // First, before any await: this manager's sessions stay open (below), and a
   // late event from one must not write this office over the next boot's files
-  // (stop() ends persistAll, transcripts and held death lines).
+  // (stop() ends persistAll, queue writes, transcripts and held death lines).
   agentManager.stop();
   // Before any await too: a pending email sign-in job must not mint or send
   // against the next boot's state.

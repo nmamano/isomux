@@ -73,7 +73,6 @@ import {
   loadLogWithAncestors,
   loadPreSessionLog,
   prepareLogEntry,
-  saveMessageQueues,
   type PersistedAgent,
   type Room,
 } from "./persistence.ts";
@@ -143,8 +142,7 @@ export interface AgentRestoreDeps {
   summarizeEndedSession: (agentId: string, sessionId: string | null) => void;
   readPersistedQueueRecord: MessageQueue["readPersistedQueueRecord"];
   requeueUnsavedDelivery: MessageQueue["requeueUnsavedDelivery"];
-  queueStore: MessageQueue["queueStore"];
-  setQueueStoreCache: MessageQueue["setQueueStoreCache"];
+  pruneQueueRecords: MessageQueue["pruneQueueRecords"];
   restoreLimitResume: HandoffAndWake["restoreLimitResume"];
   restoreRestartWakes: HandoffAndWake["restoreRestartWakes"];
   persistAll: ReturnType<typeof createOfficePersistence>["persistAll"];
@@ -195,8 +193,7 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     summarizeEndedSession,
     readPersistedQueueRecord,
     requeueUnsavedDelivery,
-    queueStore,
-    setQueueStoreCache,
+    pruneQueueRecords,
     restoreLimitResume,
     restoreRestartWakes,
     persistAll,
@@ -838,26 +835,8 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
       officeState.setTasksDirect([]);
     }
     enableOfficeStatePersistence();
-    // Durable-queue hygiene: drop records for agents that no
-    // longer exist (e.g. killed while the store write failed, or removed from
-    // agents.json by hand). Copy-on-success like every store write: the cache
-    // only advances to the pruned view once it is actually on disk.
-    {
-      const stale = Object.keys(queueStore()).filter((k) => !agents.has(k));
-      if (stale.length > 0) {
-        const next = { ...queueStore() };
-        for (const key of stale) delete next[key];
-        try {
-          saveMessageQueues(next);
-          setQueueStoreCache(next);
-        } catch (err) {
-          console.error(
-            "Failed to prune stale message-queue records:",
-            errMessage(err),
-          );
-        }
-      }
-    }
+    // Durable-queue hygiene: drop records for agents that no longer exist.
+    pruneQueueRecords((agentId) => agents.has(agentId));
     // Every chat and queue is loaded and nothing has moved yet.
     try {
       opts?.beforeReplay?.();
