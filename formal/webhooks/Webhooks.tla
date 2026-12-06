@@ -497,15 +497,17 @@ ClaimAppend(i) ==
   /\ UNCHANGED <<epoch, excused, cuts>>
   /\ NoWorld
 
-\* After prepareAgent: the current hook is on, still names the agent, and
-\* its current owner reaches it (Bug "noRecheck": none of this); the queue
-\* may still refuse (stopped, full).
+\* After prepareAgent: the current hook is on, still names the agent, still
+\* has the secret the request was signed with, and its current owner reaches
+\* it (Bug "noRecheck": none of this; Bug "noSecretRecheck": not the
+\* secret); the queue may still refuse (stopped, full).
 Enqueue(i) ==
   /\ proc[i].pc = "prepare"
   /\ LET a == proc[i].agent
          r == proc[i].req
          ok == hook.exists /\ hook.enabled /\ hook.target = <<"agent", a>>
                /\ OwnerReaches(hook.owner, a)
+               /\ (r.gen = hook.gen \/ Bug("noSecretRecheck"))
      IN \/ /\ ok \/ Bug("noRecheck")
            /\ Alive(a)
            /\ msgs' = msgs \cup {Stamp(r, proc[i].current, proc[i].retry,
@@ -623,15 +625,8 @@ NoFormerHolder ==
     \/ Gap("officeReadKept") /\ m.how = "officeRead"
 
 \* At the enqueue or the run start, the signer still holds rights, or the
-\* secret it signed with is still current. Gap "prepareRotate": the secret
-\* was current at the signature check and changed during prepareAgent (no
-\* new look at the secret after it). The excuse is exact: a run start has no
-\* await after the signature check, so only an agent dispatch can see the
-\* secret change, and only during prepareAgent.
-NoFormerHolderStrict ==
-  \A m \in msgs :
-    \/ m.strict
-    \/ Gap("prepareRotate") /\ m.kind = "agent" /\ m.current
+\* secret it signed with is still current.
+NoFormerHolderStrict == \A m \in msgs : m.strict
 
 \* In one window a body dispatches at most once, plus once for each of its
 \* dispatches in that window that a restart cut before its row write.

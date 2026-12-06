@@ -310,6 +310,27 @@ describe("webhook ingress: prepareEnqueue is an await", () => {
     expect(existsSync(join(dir, r.hook.id))).toBe(false);
   });
 
+  // The request was signed with the secret the rotation retired, for example
+  // by the manager an agent move took the hook from.
+  it("a secret rotated during prepareEnqueue does not enqueue", async () => {
+    const r = rig();
+    const gate = deferred();
+    const entered = deferred();
+    r.onPrepare.fn = async () => {
+      entered.resolve();
+      await gate.promise;
+    };
+    const answer = deliver(r, 1);
+    await entered.promise;
+    const rotated = r.registry.rotateSecret(r.hook.id);
+    expect(rotated).not.toBeNull();
+    expect(rotated).not.toBe(r.secret);
+    gate.resolve();
+    expect((await answer).status).toBe(503);
+    expect(r.enqueued).toEqual([]);
+    expect(rows(r)[0].outcome).toBe("target_unavailable");
+  });
+
   it("the control: a held prepareEnqueue with no change dispatches", async () => {
     const r = rig();
     const gate = deferred();

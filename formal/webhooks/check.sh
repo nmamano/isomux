@@ -150,13 +150,13 @@ mutants=(
   'rearmAfterCut:"rearmAfterCut":WebhooksCrash:ReplayOnce'
   'noRotateOnMove:"noRotateOnMove":WebhooksOwners:NoFormerHolder'
   'noRotateAtPass:"noRotateAtPass":WebhooksDelete:NoFormerHolder'
+  'noSecretRecheck:"noSecretRecheck":WebhooksOwners:NoFormerHolderStrict'
   'markOwner:"markOwner":WebhooksReach:MarkedOutside'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
   officeReadKept:WebhooksOwners:NoFormerHolder
-  prepareRotate:WebhooksOwners:NoFormerHolderStrict
 )
 
 # <label>:<limits>:<base cfg>:<property>

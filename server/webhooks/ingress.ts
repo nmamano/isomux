@@ -306,7 +306,8 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
 
   // Stages 8 to 13 for a claimed row. Returns the answer and the row outcome.
   // `retrying` holds the row before a retry claim, so a retry whose body no
-  // longer parses can put it back (PM ruling, 2026-10-05).
+  // longer parses can put it back (PM ruling, 2026-10-05). `secret` is the
+  // one the signature was verified with.
   const dispatch = async (
     req: Request,
     record: WebhookRecord,
@@ -316,6 +317,7 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
     event: string,
     deliveryId: string,
     retrying: SettlePatch | null,
+    secret: string,
   ): Promise<Response> => {
     const settled = (
       patch: SettlePatch,
@@ -451,15 +453,18 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
       let sent: { ok: true } | { ok: false; code: string };
       try {
         await deps.prepareAgent(target.agentId);
-        // The await above can outlast a change to the hook or to the owner's
-        // rooms. Everything from here to the enqueue is synchronous, so the
-        // send goes only where the CURRENT hook and owner allow.
+        // The await above can outlast a change to the hook, its secret or
+        // the owner's rooms. Everything from here to the enqueue is
+        // synchronous, so the send goes only where the CURRENT hook and owner
+        // allow, and only while the secret it was signed with is current (a
+        // manager change rotates it).
         const current = registry.get(record.id);
         if (
           !current ||
           !current.enabled ||
           current.target.kind !== "agent" ||
-          current.target.agentId !== target.agentId
+          current.target.agentId !== target.agentId ||
+          registry.readSecret(record.id) !== secret
         ) {
           return unavailable("webhook deleted or changed during delivery");
         }
@@ -635,6 +640,7 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
           row.event,
           row.deliveryId,
           retrying,
+          secret,
         );
       } catch (err) {
         // A bug, not a bad delivery. The row must not stay `pending`.

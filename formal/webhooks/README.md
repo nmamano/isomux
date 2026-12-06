@@ -22,8 +22,8 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 | Model            | Families                                                       | In flight | Bodies | Distinct states | Time    |
 | ---------------- | -------------------------------------------------------------- | --------- | ------ | --------------- | ------- |
-| `WebhooksOwners` | edit, secret, roles, manager, delete                           | 1         | 1      | 2,336,385       | 1.5 min |
-| `WebhooksDelete` | edit, delete (5 changes: the heir turns a passed hook back on) | 1         | 1      | 60,360          | 2 s     |
+| `WebhooksOwners` | edit, secret, roles, manager, delete                           | 1         | 1      | 2,331,305       | 1.5 min |
+| `WebhooksDelete` | edit, delete (5 changes: the heir turns a passed hook back on) | 1         | 1      | 60,248          | 2 s     |
 | `WebhooksReach`  | edit, rooms, access                                            | 1         | 1      | 156,194         | 5 s     |
 | `WebhooksDedup`  | edit                                                           | 2         | 2      | 124,333         | 5 s     |
 | `WebhooksClaim`  | none; one signed body sent twice at once                       | 2         | 1      | 703             | 0 s     |
@@ -63,12 +63,12 @@ Mutants (each must break its property):
 | `rearmAfterCut`       | the boot also turns the dispatched row of a body cut before retryable                                         | `ReplayOnce` (one cut excuses one run)         |
 | `noRotateOnMove`      | a hook that moves with its maker agent keeps its secret                                                       | `NoFormerHolder`                               |
 | `noRotateAtPass`      | a deleted member's hook passes to the heir with its secret                                                    | `NoFormerHolder`                               |
+| `noSecretRecheck`     | no new look at the secret after `prepareAgent`, where a manager change can give a new one                     | `NoFormerHolderStrict`                         |
 | `markOwner`           | the enqueue carries the owner's mark                                                                          | `MarkedOutside`                                |
 
 ## Findings
 
 - **An office owner keeps the secrets they read** (gap `officeReadKept`, `NoFormerHolder`; task 4bc29cfa, open since task 438900d2). An office owner may read the secret of every member's hook. When that owner is made a member or deleted, nothing gives those hooks a new secret, so deliveries they sign later still run on the member's target.
-- **A new secret during `prepareAgent`** (gap `prepareRotate`, `NoFormerHolderStrict`; task 7356a66c). After `prepareAgent` the code looks again at the hook, its target and the owner's reach, but not at the secret. A delivery the old manager signed, verified before the await, is enqueued when a manager change gives the hook a new secret and a new owner during the await. A member delete does not have this: it turns the hook off first.
 
 ## Runs that must hold
 
