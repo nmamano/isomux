@@ -1,5 +1,4 @@
 {
-  "recordedAt": "c337e41a5919ace9956d192360cb3f60fb50f072",
   "sources": [
     {
       "path": "server/app-auth.ts",
@@ -21,7 +20,7 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "appsMayRunFor": "b638785251a83c0a928eb2e290464dd740131e30f670b845edad32006822cad2",
+        "appsMayRunFor": "b93a579316d291192ed0cfad2d56dca765f9b85fdd92b6af53fdc295254d8314",
         "transferAgentManager": "8d92598dbe483f901083de1a6081e30f2f694d7f02c3db80441680c6243876f0",
         "stopAppsThatMayNotRun": "6ab565f08573de6bcddbd4fe49d00d914243c1cc11568fd6a35b5d04fcd407ef",
         "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705"
@@ -35,9 +34,15 @@
       }
     },
     {
+      "path": "server/agent-host-move.ts",
+      "symbols": {
+        "moveAgentHost": "5851a3dcff72ef36c8c29086566af336ad29c423deff7f41f2a38c36253183d3"
+      }
+    },
+    {
       "path": "server/app-owner-move.ts",
       "symbols": {
-        "moveAgentApps": "0fddb22bdca01f7e3ebecd0836744aee13205fc1e39115652761e0115befa0fa"
+        "moveAgentApps": "5b9ed0c9c071343005ce77a97cc2ae471a100510a70467f4f130097180d7a99a"
       }
     },
     {
@@ -50,7 +55,8 @@
       "path": "server/office-users-routes.ts",
       "symbols": {
         "heirOwnerFor": "5148944b339d563d496290ede0af4da82549bc143e20f57472f92b74cde7b372",
-        "passMemberRecordsToHeir": "3c678985586754e672384444d78ae620620b1cc0f2d09f25e0a7c7863716601d"
+        "passMemberRecordsToHeir": "3c678985586754e672384444d78ae620620b1cc0f2d09f25e0a7c7863716601d",
+        "createUsersRoutes.passMemberAppsToHeir": "53d429cedb0ee3eeca239125d5c40d78f1337299a04b509bd6c1597817ebecb4"
       }
     },
     {

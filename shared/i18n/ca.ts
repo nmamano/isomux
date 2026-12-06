@@ -695,7 +695,7 @@ Coses que pots fer per ell:
   "settings.removedMembers.removedOn":
     "Eliminat el {date} per {name}. Isomux l'esborra el {expires}.",
   "settings.removedMembers.moveBack":
-    "Tornar-li els agents, les programacions i els webhooks des de {heir} (les programacions i els webhooks continuen desactivats)",
+    "Tornar-li els agents, les apps, les programacions i els webhooks des de {heir} (les programacions i els webhooks continuen desactivats)",
   "settings.removedMembers.restore": "Restaurar",
   "settings.removedMembers.deleteNow": "Esborrar ara",
   "settings.removedMembers.restoreFailed": "No s'ha pogut restaurar",
@@ -2714,11 +2714,11 @@ Coses que pots fer per ell:
     "S'aplica quan reiniciïs Isomux. Aplicar no el reinicia.",
   "asks.action.removed": "Eliminat",
   "asks.action.removePasses":
-    "Els seus agents, programacions i webhooks passen al propietari de l'oficina més antic.",
+    "Els seus agents, apps, programacions i webhooks passen al propietari de l'oficina més antic.",
   "asks.action.removesYou": "Això t'elimina i tanca la teva sessió.",
   "asks.action.restored": "Restaurat",
   "asks.action.restoreKeepsAgents":
-    "Els seus agents, programacions i webhooks es queden amb {heir}.",
+    "Els seus agents, apps, programacions i webhooks es queden amb {heir}.",
   "asks.action.purged": "Esborrat per sempre",
   "asks.action.notRemoved": "Aquest membre ja no és a Membres eliminats.",
   "asks.action.olderThanDays.one": "De més de {count} dia",

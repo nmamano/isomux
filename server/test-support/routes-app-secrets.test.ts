@@ -426,7 +426,7 @@ describe("app delete", () => {
 });
 
 describe("member removal", () => {
-  it("takes the member's secrets out of their apps' files; office secrets stay", async () => {
+  it("takes the member's secrets out of their apps' files and stops the app, so no process keeps the value; office secrets stay", async () => {
     const o = await office();
     const saved = [
       await call(o.srv, "POST", o.memberBase, {
@@ -449,7 +449,13 @@ describe("member removal", () => {
     );
     expect(removed.status).toBeLessThan(300);
     expect(appEnv("bot")).toEqual({ OFFICE_KEY: VALUE });
-    expect(restarts(o)).toEqual(["restart:bot"]);
+    // The member's browser app passes to the heir stopped (task cfcb76f8):
+    // it reads the new file at its next start, and nothing restarts it now.
+    expect(o.srv.appSupervisor.calls).toContain("stop:bot");
+    expect(restarts(o)).toEqual([]);
+    expect(o.srv.appSupervisor.states(["bot"]).get("bot")?.state).toBe(
+      "stopped",
+    );
   });
 });
 

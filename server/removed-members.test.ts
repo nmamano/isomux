@@ -240,7 +240,7 @@ describe("retention", () => {
       removedBy: "Morgan",
       heirName: "Morgan",
       // Live and killed agents both passed to the heir.
-      passed: { agents: 3, schedules: 1, webhooks: 0 },
+      passed: { agents: 3, apps: 0, schedules: 1, webhooks: 0 },
     });
   });
 });

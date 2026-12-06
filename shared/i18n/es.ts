@@ -697,7 +697,7 @@ Cosas que puedes hacer por él:
   "settings.removedMembers.removedOn":
     "Eliminado el {date} por {name}. Isomux lo borra el {expires}.",
   "settings.removedMembers.moveBack":
-    "Devolverle sus agentes, programaciones y webhooks desde {heir} (las programaciones y los webhooks siguen desactivados)",
+    "Devolverle sus agentes, apps, programaciones y webhooks desde {heir} (las programaciones y los webhooks siguen desactivados)",
   "settings.removedMembers.restore": "Restaurar",
   "settings.removedMembers.deleteNow": "Borrar ahora",
   "settings.removedMembers.restoreFailed": "No se pudo restaurar",
@@ -2710,11 +2710,11 @@ Cosas que puedes hacer por él:
     "Se aplica cuando reinicies Isomux. Aplicar no lo reinicia.",
   "asks.action.removed": "Eliminado",
   "asks.action.removePasses":
-    "Sus agentes, programaciones y webhooks pasan al propietario de la oficina más antiguo.",
+    "Sus agentes, apps, programaciones y webhooks pasan al propietario de la oficina más antiguo.",
   "asks.action.removesYou": "Esto te elimina y cierra tu sesión.",
   "asks.action.restored": "Restaurado",
   "asks.action.restoreKeepsAgents":
-    "Sus agentes, programaciones y webhooks se quedan con {heir}.",
+    "Sus agentes, apps, programaciones y webhooks se quedan con {heir}.",
   "asks.action.purged": "Borrado para siempre",
   "asks.action.notRemoved": "Este miembro ya no está en Miembros eliminados.",
   "asks.action.olderThanDays.one": "Con más de {count} día",

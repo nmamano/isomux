@@ -42,7 +42,8 @@ export interface RemovedMember {
   removedAt: number;
   // The display name of who removed them.
   removedBy: string;
-  // The owner who got their agents, schedules and webhooks; null when none did.
+  // The owner who got their agents, apps, schedules and webhooks; null when
+  // none did.
   heirId: string | null;
   heirName: string | null;
   // What passed to the heir at the removal. A restore moves back only what the
@@ -50,6 +51,10 @@ export interface RemovedMember {
   passed: {
     agentIds: string[];
     killedAgentIds: string[];
+    // The apps that passed with no live agent of the member (task cfcb76f8),
+    // by name and registration: a name can be taken again after a delete.
+    // Absent in an entry written before.
+    apps?: { name: string; createdAt: number }[];
     cronjobIds: string[];
     webhookIds: string[];
   };
@@ -202,6 +207,7 @@ export function removedMemberWire(member: RemovedMember): RemovedMemberWire {
     passed: {
       agents:
         member.passed.agentIds.length + member.passed.killedAgentIds.length,
+      apps: member.passed.apps?.length ?? 0,
       schedules: member.passed.cronjobIds.length,
       webhooks: member.passed.webhookIds.length,
     },

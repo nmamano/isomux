@@ -203,3 +203,12 @@ days (server/removed-members.ts). The removal records what passed to the heir;
 a restore moves back, as it is now, each agent, schedule and webhook that the
 heir still owns. What the heir passed on or deleted stays where it is. The
 schedules and webhooks come back turned off.
+
+Task cfcb76f8: a deleted member's apps that no live agent of theirs made (an
+app of an agent killed before, an app registered in the browser) pass to the
+heir too, stopped, with the heir's name; the removal records them by name and
+createdAt. A restore moves back those the heir still owns, as they are now,
+releases the heir's secret grants on them, and stops them when the restored
+member's pack has no apps write. An app whose pass throws stays with the
+removed id and stops when the record goes: appsMayRunFor refuses an owner id
+with no record (409 owner_gone at a start), unless users.json did not read.

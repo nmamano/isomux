@@ -28,7 +28,7 @@ function removed(
     expiresAt: 1_760_000_000_000 + 30 * DAY,
     removedBy: "Morgan",
     heirName: "Morgan",
-    passed: { agents: 1, schedules: 0, webhooks: 0 },
+    passed: { agents: 1, apps: 0, schedules: 0, webhooks: 0 },
     ...over,
   };
 }
@@ -97,8 +97,12 @@ it("offers the box only when an heir got something", () => {
   const { part } = mount([
     removed("a1"),
     removed("b2", { heirName: null }),
-    removed("c3", { passed: { agents: 0, schedules: 0, webhooks: 0 } }),
-    removed("d4", { passed: { agents: 0, schedules: 0, webhooks: 2 } }),
+    removed("c3", {
+      passed: { agents: 0, apps: 0, schedules: 0, webhooks: 0 },
+    }),
+    removed("d4", {
+      passed: { agents: 0, apps: 0, schedules: 0, webhooks: 2 },
+    }),
   ]);
   expect(
     ["a1", "b2", "c3", "d4"].map((id) => part(id, "move-back") !== null),

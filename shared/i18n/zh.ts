@@ -634,7 +634,7 @@ export const zh: Catalog = {
   "settings.removedMembers.removedOn":
     "{date} 由 {name} 移除。Isomux 将于 {expires} 删除。",
   "settings.removedMembers.moveBack":
-    "把其智能体、计划和 Webhook 从 {heir} 处移回（计划和 Webhook 保持关闭）",
+    "把其智能体、应用、计划和 Webhook 从 {heir} 处移回（计划和 Webhook 保持关闭）",
   "settings.removedMembers.restore": "恢复",
   "settings.removedMembers.deleteNow": "立即删除",
   "settings.removedMembers.restoreFailed": "恢复失败",
@@ -2405,11 +2405,11 @@ export const zh: Catalog = {
   "asks.action.accessRestart": "重启 Isomux 后生效。点击应用不会重启它。",
   "asks.action.removed": "已移除",
   "asks.action.removePasses":
-    "其智能体、计划任务和 Webhook 将转给最早的办公室所有者。",
+    "其智能体、应用、计划任务和 Webhook 将转给最早的办公室所有者。",
   "asks.action.removesYou": "这会移除你并让你退出登录。",
   "asks.action.restored": "已恢复",
   "asks.action.restoreKeepsAgents":
-    "其智能体、计划任务和 Webhook 仍归 {heir} 所有。",
+    "其智能体、应用、计划任务和 Webhook 仍归 {heir} 所有。",
   "asks.action.purged": "永久删除",
   "asks.action.notRemoved": "这位成员已不在已移除成员中。",
   "asks.action.olderThanDays.one": "超过 {count} 天",

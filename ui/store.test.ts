@@ -2854,7 +2854,7 @@ describe("removed members", () => {
       expiresAt: 2,
       removedBy: "Nil",
       heirName: null,
-      passed: { agents: 0, schedules: 0, webhooks: 0 },
+      passed: { agents: 0, apps: 0, schedules: 0, webhooks: 0 },
     } as unknown as AppState["removedMembers"][number];
     const loaded = reducer(initialState, {
       type: "removed_members",

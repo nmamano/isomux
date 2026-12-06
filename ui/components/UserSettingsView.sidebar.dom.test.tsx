@@ -404,7 +404,7 @@ describe("Removed members (task 321e7b8e)", () => {
     expiresAt: 1_762_592_000_000,
     removedBy: "Tester",
     heirName: "Tester",
-    passed: { agents: 1, schedules: 0, webhooks: 0 },
+    passed: { agents: 1, apps: 0, schedules: 0, webhooks: 0 },
   };
   const removedRow = (view: View) =>
     view.container.querySelector<HTMLElement>("[data-removed-members-row]");

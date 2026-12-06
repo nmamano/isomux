@@ -57,6 +57,8 @@ const USERS_FILE = join(STATE_ROOT, "users.json");
 // preserved on the record; the key is opaque.
 let users: Record<string, UserRecord> = {};
 let loaded = false;
+// False after users.json failed to read: the map is empty, not the office.
+let fileReadable = true;
 
 // Test-only: drop the in-memory user cache so the next access reloads from the
 // (maybe wiped) STATE_ROOT. The test preload runs it before and after each test
@@ -66,6 +68,7 @@ let loaded = false;
 export function _testResetUsers(): void {
   users = {};
   loaded = false;
+  fileReadable = true;
 }
 registerStateCacheReset(_testResetUsers);
 
@@ -338,6 +341,7 @@ function load(): Record<string, UserRecord> {
   } catch (err) {
     console.error("Failed to load users.json:", err);
     users = {};
+    fileReadable = false;
     return users;
   }
   if (migratedAny) {
@@ -377,6 +381,13 @@ function persist() {
 export function listUsers(): UserRecord[] {
   load();
   return Object.values(users).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// False when users.json did not read, so an id with no record may be a live
+// member's (task cfcb76f8: an app owner with no record does not run).
+export function usersFileReadable(): boolean {
+  load();
+  return fileReadable;
 }
 
 // Resolve by stable identity id. Hot path: session validation, env

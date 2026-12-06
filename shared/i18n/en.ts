@@ -698,7 +698,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "settings.removedMembers.removedOn":
     "Removed {date} by {name}. Isomux deletes them on {expires}.",
   "settings.removedMembers.moveBack":
-    "Move their agents, schedules and webhooks back from {heir} (schedules and webhooks stay off)",
+    "Move their agents, apps, schedules and webhooks back from {heir} (schedules and webhooks stay off)",
   "settings.removedMembers.restore": "Restore",
   "settings.removedMembers.deleteNow": "Delete now",
   "settings.removedMembers.restoreFailed": "Restore failed",
@@ -2642,11 +2642,11 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Takes effect after you restart Isomux. Apply does not restart it.",
   "asks.action.removed": "Removed",
   "asks.action.removePasses":
-    "Their agents, schedules and webhooks pass to the oldest office owner.",
+    "Their agents, apps, schedules and webhooks pass to the oldest office owner.",
   "asks.action.removesYou": "This removes you and signs you out.",
   "asks.action.restored": "Restored",
   "asks.action.restoreKeepsAgents":
-    "Their agents, schedules and webhooks stay with {heir}.",
+    "Their agents, apps, schedules and webhooks stay with {heir}.",
   "asks.action.purged": "Deleted for good",
   "asks.action.notRemoved": "This member is no longer in Removed members.",
   "asks.action.olderThanDays.one": "Older than {count} day",

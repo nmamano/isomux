@@ -67,7 +67,8 @@ function RemovedMemberCard({
 }) {
   const { t, rich, language } = useI18n();
   const { user, heirName, passed } = member;
-  const passedAny = passed.agents + passed.schedules + passed.webhooks > 0;
+  const passedAny =
+    passed.agents + passed.apps + passed.schedules + passed.webhooks > 0;
   const [moveBack, setMoveBack] = useState(true);
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [pending, setPending] = useState(false);

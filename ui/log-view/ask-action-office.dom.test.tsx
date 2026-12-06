@@ -394,7 +394,7 @@ it("a restore card shows who removed the member and the heir as data", async () 
               ...entry,
               heirId: "u2",
               heirName: "Casey",
-              passed: { agents: 1, schedules: 0, webhooks: 0 },
+              passed: { agents: 1, apps: 0, schedules: 0, webhooks: 0 },
             },
           ],
         }
@@ -735,7 +735,7 @@ it("a restore card shows who removed the member and the heir as values", async (
               ...REMOVED.members[0],
               removedBy: "Avery Remover",
               heirName: "Harper Heir",
-              passed: { agents: 1, schedules: 0, webhooks: 0 },
+              passed: { agents: 1, apps: 0, schedules: 0, webhooks: 0 },
             },
           ],
         }

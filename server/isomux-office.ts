@@ -65,6 +65,7 @@ import { noteAuditTarget, notePromptContent } from "./audit-context.ts";
 import {
   managerMoveNote,
   moveAgentApps,
+  moveApps,
   type AppOwnerMove,
 } from "./app-owner-move.ts";
 import { type ExtensionWsData } from "./browser-extension-service";
@@ -218,6 +219,7 @@ import {
   listUsers,
   getUser,
   getUserById,
+  usersFileReadable,
   getUserByName,
   pruneStaleRoomRefs,
   updateUserById,
@@ -1569,13 +1571,21 @@ const memberCeiling = createMemberCeiling({
   setAccess: (agentId, grant) => agentManager.setAccess(agentId, grant),
 });
 
-// Whether the apps of member `userId` may run: no pack, or a pack with apps
-// write (an app runs code as the office's user).
+// Whether the apps of member `userId` may run: a live owner, a member with
+// no pack or a pack with apps write (an app runs code as the office's user),
+// or no owner. An owner id with no record (a member removed before their apps
+// passed to the heir, task cfcb76f8) may not, unless users.json did not read:
+// then every id looks gone.
 function appsMayRunFor(userId: string | null | undefined): boolean {
+  if (appOwnerGone(userId)) return false;
   const user = userId ? getUserById(userId) : undefined;
   return (
     user?.role !== "member" || !user.pack || user.pack.areas.apps === "write"
   );
+}
+
+function appOwnerGone(userId: string | null | undefined): boolean {
+  return !!userId && !getUserById(userId) && usersFileReadable();
 }
 
 // Whether app `app` may run: its owner's pack allows apps, and its folder is
@@ -1597,6 +1607,11 @@ function appMayRun(app: {
 function refuseAppThatMayNotRun(name: string): void {
   const app = appRegistry.get(name);
   if (!app) return;
+  if (appOwnerGone(app.userId))
+    throw new AppSupervisorError(
+      "owner_gone",
+      "This app's owner is no longer a member, so the app cannot run.",
+    );
   if (!appsMayRunFor(app.userId))
     throw new AppSupervisorError(
       "owner_pack_no_apps",
@@ -3888,6 +3903,27 @@ function wireAgentHostMove(): void {
   });
 }
 
+// Moves `apps` (by name and registration) that `from` owns now to `to`, and
+// releases the grants of `from`'s secrets on each (app-owner-move.ts). Each
+// moved app is a target of the request's audit row.
+function moveAppsBetween(
+  apps: readonly { name: string; createdAt: number }[],
+  from: string,
+  to: { id: string; name: string },
+): AppOwnerMove {
+  return moveApps(
+    {
+      listApps: () => appRegistry.list(),
+      updateOwner: (name, owner) => {
+        appRegistry.update(name, { owner });
+      },
+      releaseApp: (userId, grant) => secretStore.releaseApp(userId, grant),
+      noteTarget: noteAuditTarget,
+    },
+    { apps, from, to },
+  );
+}
+
 // The apps, schedules and webhooks the agent made that its old manager
 // `from` still owns: a record the agent made that a third member owns now
 // is that member's and stays. Snapshot before the manager change, transfer
@@ -5837,6 +5873,8 @@ function buildExecutorDeps(
       snapshotAppVisibility,
       snapshotWebhookAudience,
       transferAgentManager,
+      moveApps: moveAppsBetween,
+      stopAppsThatMayNotRun,
       agentsThatCannotMoveDown: memberCeiling.agentsThatCannotMoveDown,
       afterMemberPackSaved,
       memberOsUserRun,

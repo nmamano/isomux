@@ -11,11 +11,21 @@ import {
 } from "./member-os-user-view.ts";
 import type { MemberOsUserRun } from "./member-os-user-run.ts";
 import { memberUsersSupport, takenOsUserNames } from "./member-user-admin.ts";
-import type { MemberRestoreRes } from "../shared/contract-shapes.ts";
-import type { AgentInfo, UserRecord, WebhookRecord } from "../shared/types.ts";
+import type {
+  MemberRestoreMoved,
+  MemberRestoreRes,
+} from "../shared/contract-shapes.ts";
+import type {
+  AgentInfo,
+  AppRecord,
+  UserRecord,
+  WebhookRecord,
+} from "../shared/types.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
 import { revokeApiTokensOfUser } from "./api-tokens.ts";
+import type { AppOwnerMove } from "./app-owner-move.ts";
 import type { AppVisibilityFacts } from "./app-visibility.ts";
+import { appRegistry } from "./app-registry.ts";
 import { noteAuditTarget, notePromptContent } from "./audit-context.ts";
 import {
   evictSessionsForUserId,
@@ -30,6 +40,7 @@ import { versionOf } from "./memory-store.ts";
 import type { createAccessPolicy } from "./office-access-policy.ts";
 import {
   agentManager,
+  appSupervisor,
   cronjobManager,
   extensionService,
   computerService,
@@ -120,6 +131,15 @@ export interface UsersRoutesDeps
     toUserId: string,
     changedBy: string,
   ) => Promise<ManagerTransferResult>;
+  // Moves `apps` (by name and registration) that `from` owns now to `to`,
+  // and releases `from`'s grants on them (app-owner-move.ts moveApps).
+  moveApps: (
+    apps: readonly { name: string; createdAt: number }[],
+    from: string,
+    to: { id: string; name: string },
+  ) => AppOwnerMove;
+  // Stops each app among `which` whose owner may not run apps now.
+  stopAppsThatMayNotRun: (which: (app: AppRecord) => boolean) => void;
   // The member permission pack's agent ceiling (server/member-ceiling.ts):
   // the agents a pack would leave above it with an engine that cannot run at
   // it, and the moves and app stops after a save.
@@ -287,10 +307,45 @@ export function createUsersRoutes(
     snapshotAppVisibility,
     snapshotWebhookAudience,
     transferAgentManager,
+    moveApps,
+    stopAppsThatMayNotRun,
     agentsThatCannotMoveDown,
     afterMemberPackSaved,
     memberOsUserRun,
   } = deps;
+  // After the agent transfers, a deleted member's apps that did not move with
+  // a live agent (an app of an agent killed before, one registered in the
+  // browser) pass to the heir too, stopped (task cfcb76f8), as schedules and
+  // webhooks pass off. Stop, then the new owner, in one try per app: a throw
+  // leaves the app with the member, and the stop after the record goes ends
+  // it. The apps that passed, for the restore.
+  function passMemberAppsToHeir(
+    memberId: string,
+    heir: UserRecord,
+  ): { name: string; createdAt: number }[] {
+    const passed: { name: string; createdAt: number }[] = [];
+    let apps: AppRecord[];
+    try {
+      apps = appRegistry.list();
+    } catch (err) {
+      console.error("[users] the apps could not be read to pass:", err);
+      return passed;
+    }
+    for (const app of apps) {
+      if (app.userId !== memberId) continue;
+      try {
+        if (!appSupervisor.provablyNotRunning(app.name))
+          appSupervisor.stop(app.name);
+        const { moved } = moveApps([app], memberId, heir);
+        for (const m of moved)
+          passed.push({ name: m.name, createdAt: m.createdAt });
+      } catch (err) {
+        console.error(`[users] app ${app.name} did not pass to the heir:`, err);
+      }
+    }
+    return passed;
+  }
+
   // Restore (task 321e7b8e): what passed to the heir at the removal and the
   // heir still owns comes back to the member, as it is now; the rest stays
   // where it is. Schedules and webhooks come back turned off, as they passed.
@@ -301,19 +356,23 @@ export function createUsersRoutes(
   ): Promise<Pick<MemberRestoreRes, "movedBack" | "stayed">> {
     const { passed, heirId } = member;
     const userId = member.user.id;
-    const movedBack = {
-      agentIds: [] as string[],
-      cronjobIds: [] as string[],
-      webhookIds: [] as string[],
+    const movedBack: MemberRestoreMoved = {
+      agentIds: [],
+      appNames: [],
+      cronjobIds: [],
+      webhookIds: [],
     };
-    const stayed = {
-      agentIds: [] as string[],
-      cronjobIds: [] as string[],
-      webhookIds: [] as string[],
+    const stayed: MemberRestoreMoved = {
+      agentIds: [],
+      appNames: [],
+      cronjobIds: [],
+      webhookIds: [],
     };
     const all = [...passed.agentIds, ...passed.killedAgentIds];
+    const passedApps = passed.apps ?? [];
     if (!moveBack || !heirId) {
       stayed.agentIds.push(...all);
+      stayed.appNames.push(...passedApps.map((app) => app.name));
       stayed.cronjobIds.push(...passed.cronjobIds);
       stayed.webhookIds.push(...passed.webhookIds);
       return { movedBack, stayed };
@@ -377,6 +436,31 @@ export function createUsersRoutes(
       } else stayed.webhookIds.push(id);
     }
     announceWebhookAudienceChanges(hookAudienceBefore);
+    // The apps that passed without an agent, as they are now: the heir's
+    // grants on them go, and the member's pack applies to those that came
+    // back. An app the heir deleted, gave away or registered again under the
+    // name stays.
+    const isPassedApp = (app: { name: string; createdAt: number }) =>
+      passedApps.some(
+        (p) => p.name === app.name && p.createdAt === app.createdAt,
+      );
+    const appAudienceBefore = snapshotAppVisibility(isPassedApp);
+    const back = new Set<string>();
+    try {
+      for (const app of appRegistry.list())
+        if (isPassedApp(app) && app.userId === userId) back.add(app.name);
+      for (const app of moveApps(passedApps, heirId, {
+        id: userId,
+        name: member.user.name,
+      }).moved)
+        back.add(app.name);
+    } catch (err) {
+      console.error(`[users] the apps did not come back:`, err);
+    }
+    for (const app of passedApps)
+      (back.has(app.name) ? movedBack : stayed).appNames.push(app.name);
+    stopAppsThatMayNotRun((app) => isPassedApp(app) && app.userId === userId);
+    announceAppAudienceChanges(appAudienceBefore);
     return { movedBack, stayed };
   }
 
@@ -969,6 +1053,7 @@ export function createUsersRoutes(
           manager: heir.name,
         });
         passMemberRecordsToHeir(target.id, hookIds, heir);
+        passed.apps = passMemberAppsToHeir(target.id, heir);
         announceWebhookAudienceChanges(hookAudienceBefore);
       }
       // The member goes to Removed members for 30 days (task 321e7b8e).
@@ -1041,6 +1126,9 @@ export function createUsersRoutes(
         }
         refusal =
           removed === "would_strand_office" ? lastOwnerSession : removed;
+        // An app whose pass threw is still the member's: with no record its
+        // owner may not run apps, so it stops now, not at the next boot.
+        if (!refusal) stopAppsThatMayNotRun((app) => app.userId === target.id);
         if (refusal) dropRemovedMember(target.id);
       } else {
         // Idempotent: deleteUser is a no-op for an unknown username; the

@@ -187,10 +187,11 @@ export interface RemovedMemberWire {
   expiresAt: number;
   // The display name of who removed them.
   removedBy: string;
-  // The owner who got their agents, schedules and webhooks; null when none did.
+  // The owner who got their agents, apps, schedules and webhooks; null when
+  // none did.
   heirName: string | null;
   // What passed to the heir at removal.
-  passed: { agents: number; schedules: number; webhooks: number };
+  passed: { agents: number; apps: number; schedules: number; webhooks: number };
 }
 export interface RemovedMemberListRes {
   members: RemovedMemberWire[];
@@ -202,10 +203,16 @@ export interface MemberRestoreReq {
 }
 export interface MemberRestoreRes {
   user: UserAdminWire;
-  // The agents, schedules and webhooks that came back to the member, and those
-  // that stayed where they are now (the heir passed or deleted them).
-  movedBack: { agentIds: string[]; cronjobIds: string[]; webhookIds: string[] };
-  stayed: { agentIds: string[]; cronjobIds: string[]; webhookIds: string[] };
+  // The agents, apps, schedules and webhooks that came back to the member, and
+  // those that stayed where they are now (the heir passed or deleted them).
+  movedBack: MemberRestoreMoved;
+  stayed: MemberRestoreMoved;
+}
+export interface MemberRestoreMoved {
+  agentIds: string[];
+  appNames: string[];
+  cronjobIds: string[];
+  webhookIds: string[];
 }
 
 // The office.getAccess response.
@@ -2328,6 +2335,9 @@ export type AppErrorCode =
   // The app's owner is a member whose permission pack has no apps write: the
   // app does not run.
   | "owner_pack_no_apps"
+  // The app's owner has no member record (a member removed before their apps
+  // passed to the heir): the app does not run.
+  | "owner_gone"
   // The app's folder is inside the office state: the app does not run.
   | "folder_not_allowed"
   | "no_port_available"

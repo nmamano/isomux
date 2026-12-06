@@ -556,13 +556,13 @@ VARIABLES
     \* Counters and ghost.
     n, restarts, rollbacks,
     last,      \* the last request's facts, for the properties
-    orphaned   \* the app stayed with a member at their removal because no
-               \* live agent of theirs made it (a ghost, cleared by Delete)
+    passThrew  \* at a removal, the pass of the app to the heir threw and
+               \* left it with the member (a ghost, cleared by Delete)
 
 vars == <<role, memLive, pack, grant, live, room, mgr, stop, ex, reg, lg,
           owner, creator, running, tok, cmdBy, cache, rows, olive, osid,
           booted, old, downPending, patch, codes, socks, recheck, n,
-          restarts, rollbacks, last, orphaned>>
+          restarts, rollbacks, last, passThrew>>
 
 NoEvent == [kind |-> "none"]
 NoPatch == [who |-> None, priv |-> FALSE, agent |-> None, ownerAtSet |-> None,
@@ -589,7 +589,7 @@ Init ==
     /\ patch = NoPatch /\ codes = {} /\ socks = {} /\ recheck = FALSE
     /\ n = 0 /\ restarts = 0 /\ rollbacks = 0
     /\ last = NoEvent
-    /\ orphaned = FALSE
+    /\ passThrew = FALSE
 
 -----------------------------------------------------------------------------
 (* Live facts *)
@@ -601,10 +601,13 @@ PackOf(u) == IF u = M /\ role = "member" /\ memLive[M] THEN pack ELSE "none"
 RoomReach(u, r) == memLive[u] /\ (RoleOf(u) = "owner" \/ r \in grant[u])
 Priv(x) == x \in Agents /\ stop[x] = "privileged"
 
-\* isomux-office.ts appsMayRunFor: an unknown user's app may run.
+\* isomux-office.ts appsMayRunFor: the app of a removed member (an owner id
+\* with no record) may not run (task cfcb76f8).
+GoneMayRun == Bug("unknownMayRun")
 MayRunFor(u) ==
-    ~memLive[u] \/ RoleOf(u) # "member" \/ PackOf(u) = "none"
-    \/ PackLevel(PackOf(u), "apps") = 2
+    IF ~memLive[u] THEN GoneMayRun
+    ELSE RoleOf(u) # "member" \/ PackOf(u) = "none"
+         \/ PackLevel(PackOf(u), "apps") = 2
 
 \* office-access-policy.ts canUserAccessApp + app-visibility.ts.
 CanAccess(u) ==
@@ -695,7 +698,7 @@ Register(by) ==
                  ownerPrivAtSet |-> by = A /\ Priv(A)]
     /\ cache' = [stop |-> stop[A], reach |-> by = A]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, rows,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, rows,
                    olive, osid, booted, old, downPending, patch, codes, socks,
                    recheck, restarts, rollbacks>>
 
@@ -710,7 +713,7 @@ Delete ==
     /\ socks' = IF Bug("noPurge") THEN socks ELSE {s \in socks : s.lg # lg}
     /\ patch' = NoPatch
     /\ last' = NoEvent /\ Bump
-    /\ orphaned' = FALSE
+    /\ passThrew' = FALSE
     /\ UNCHANGED <<role, memLive, pack, grant, live, room, mgr, stop, reg, lg,
                    owner, creator, cmdBy, cache, olive, osid, booted, old,
                    downPending, recheck, restarts, rollbacks>>
@@ -719,14 +722,14 @@ Delete ==
 StartApp ==
     /\ Step /\ ex /\ ~running /\ MayRunFor(owner)
     /\ running' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
 StopApp ==
     /\ Step /\ ex /\ running
     /\ running' = FALSE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -740,7 +743,7 @@ PatchCreator(by, to) ==
     /\ PrivGuardOk(CallerAgent(by), "creator", to)
     /\ creator' = to /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, running, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, restarts,
                    rollbacks>>
@@ -754,7 +757,7 @@ PatchCommand(by) ==
                  race |-> FALSE, ownerAtSet |-> creator,
                  ownerPrivAtSet |-> Priv(creator)]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cache, rows, olive, osid,
                    booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -769,7 +772,7 @@ PatchCwdGuard(by) ==
                  agent |-> CallerAgent(by), ownerAtSet |-> creator,
                  ownerPrivAtSet |-> Priv(creator)]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -790,7 +793,7 @@ PatchCwdWrite ==
           ELSE /\ cmdBy' = cmdBy
                /\ last' = [kind |-> "cwdRefused"]
     /\ patch' = NoPatch /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cache, rows, olive, osid,
                    booted, old, downPending, codes, socks, recheck, restarts,
                    rollbacks>>
@@ -805,7 +808,7 @@ SetAccess(x, s) ==
     /\ PackOf(mgr[x]) # "none" => s \in {"chat", "office"}
     /\ stop' = [stop EXCEPT ![x] = s]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    recheck, restarts, rollbacks>>
@@ -817,7 +820,7 @@ Kill(x) ==
     /\ live' = [live EXCEPT ![x] = FALSE]
     /\ recheck' = ~Bug("noRecheckOnKill")
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, room, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
@@ -826,7 +829,7 @@ Revive(x) ==
     /\ Step /\ x \in {A, P} /\ ~live[x] /\ memLive[mgr[x]]
     /\ live' = [live EXCEPT ![x] = TRUE] /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, room, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
@@ -835,21 +838,24 @@ MoveRoom(x, r) ==
     /\ Step /\ x \in {A, P} /\ live[x] /\ room[x] # r
     /\ room' = [room EXCEPT ![x] = r] /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
 
 \* setManager + transferAgentManager: the apps the agent made that its old
 \* manager owns move with it (moveAgentApps), then stopAppsThatMayNotRun.
+\* `keep`: a host move whose new host cannot use the app's folder keeps the
+\* app with the old manager (keepApps, agent-host-move.ts).
 SetManager(x, to) ==
     /\ Step /\ x = A /\ live[x] /\ to \in {O, V} /\ to # mgr[x] /\ memLive[to]
     /\ mgr' = [mgr EXCEPT ![x] = to]
-    /\ LET moves == ex /\ creator = x /\ owner = mgr[x]
+    /\ \E keep \in BOOLEAN :
+       LET moves == ex /\ creator = x /\ owner = mgr[x] /\ ~keep
        IN /\ owner' = IF moves THEN to ELSE owner
           /\ running' = IF moves /\ ~MayRunFor(to) THEN FALSE ELSE running
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, stop, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, stop, ex, reg, lg,
                    creator, tok, cmdBy, cache, rows, olive, osid, booted, old,
                    downPending, patch, codes, socks, restarts, rollbacks>>
 
@@ -865,7 +871,7 @@ Pack(p) ==
     /\ running' = IF owner = M /\ p # "none" /\ PackLevel(p, "apps") = 0
                   THEN FALSE ELSE running
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, grant, live, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, role, memLive, grant, live, room, mgr, stop, ex, reg, lg,
                    owner, creator, tok, cmdBy, cache, rows, olive, osid,
                    booted, old, patch, codes, socks, restarts, rollbacks>>
 
@@ -880,7 +886,7 @@ MoveDown ==
     /\ last' = [kind |-> "moveDown", moved |-> \E x \in {A, P} :
                    mgr[x] = M /\ PackOf(M) # "none" /\ stop[x] \notin {"chat", "office"}]
     /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, patch, codes, socks, recheck, restarts,
                    rollbacks>>
@@ -889,7 +895,7 @@ MoveDown ==
 Demote ==
     /\ Step /\ role = "owner" /\ memLive[M]
     /\ role' = "member" /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, memLive, pack, grant, live, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, memLive, pack, grant, live, room, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
@@ -898,27 +904,36 @@ SetRooms(u, rs) ==
     /\ Step /\ u \in {M, V} /\ memLive[u] /\ rs # grant[u]
     /\ grant' = [grant EXCEPT ![u] = rs] /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, live, room, mgr, stop, ex, reg, lg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, live, room, mgr, stop, ex, reg, lg,
                    owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks,
                    restarts, rollbacks>>
 
 \* users delete (office-users-routes.ts): live agents pass to the heir O
 \* with the apps they made (transferAgentManager), killed agents pass too
-\* (reassignKilledAgents) without their apps; the record goes; the
-\* member's office sessions end (evictSessionsForUserId, bug noEvict).
+\* (reassignKilledAgents); an app no live agent of the member made passes
+\* stopped (passMemberAppsToHeir: stop, then the owner; a throw leaves it
+\* with the member); the record goes, and an app still the member's stops
+\* (stopAppsThatMayNotRun); the member's office sessions end
+\* (evictSessionsForUserId, bug noEvict).
 RemoveMember(u) ==
     /\ Step /\ u \in {M, V} /\ memLive[u]
     /\ mgr' = [x \in Agents |-> IF mgr[x] = u THEN O ELSE mgr[x]]
-    /\ LET madeByLive == creator # None /\ live[creator] /\ mgr[creator] = u
-       IN /\ owner' = IF ex /\ owner = u /\ madeByLive /\ ~Bug("noMoveApps")
-                      THEN O ELSE owner
-          /\ orphaned' = (orphaned \/ (ex /\ owner = u /\ ~madeByLive))
+    /\ \E throws \in BOOLEAN :
+       LET madeByLive == creator # None /\ live[creator] /\ mgr[creator] = u
+           mine == ex /\ owner = u
+           passStops == mine /\ ~madeByLive /\ ~throws /\ ~Bug("noPassApps")
+           passes == \/ mine /\ madeByLive /\ ~Bug("noMoveApps")
+                     \/ passStops
+           backstop == mine /\ ~passes /\ ~Bug("noBackstop") /\ ~GoneMayRun
+       IN /\ owner' = IF passes THEN O ELSE owner
+          /\ running' = IF passStops \/ backstop THEN FALSE ELSE running
+          /\ passThrew' = (passThrew \/ (mine /\ ~madeByLive /\ throws))
     /\ memLive' = [memLive EXCEPT ![u] = FALSE]
     /\ olive' = IF Bug("noEvict") THEN olive ELSE [olive EXCEPT ![u] = FALSE]
     /\ recheck' = TRUE /\ last' = NoEvent /\ Bump
     /\ UNCHANGED <<role, pack, grant, live, room, stop, ex, reg, lg, creator,
-                   running, tok, cmdBy, cache, rows, osid, booted, old,
+                   tok, cmdBy, cache, rows, osid, booted, old,
                    downPending, patch, codes, socks, restarts, rollbacks>>
 
 -----------------------------------------------------------------------------
@@ -928,7 +943,7 @@ SignIn(u) ==
     /\ Step /\ memLive[u] /\ ~olive[u]
     /\ olive' = [olive EXCEPT ![u] = TRUE] /\ osid' = [osid EXCEPT ![u] = @ + 1]
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, booted,
                    old, downPending, patch, codes, socks, recheck, restarts,
                    rollbacks>>
@@ -938,7 +953,7 @@ SignOut(u) ==
     /\ Step /\ olive[u]
     /\ olive' = [olive EXCEPT ![u] = FALSE] /\ recheck' = TRUE
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, osid,
                    booted, old, downPending, patch, codes, socks, restarts,
                    rollbacks>>
@@ -950,7 +965,7 @@ Expire(u) ==
     /\ olive' = [olive EXCEPT ![u] = FALSE]
     /\ socks' = {IF s.u = u THEN [s EXCEPT !.stale = TRUE] ELSE s : s \in socks}
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, osid,
                    booted, old, downPending, patch, codes, recheck, restarts,
                    rollbacks>>
@@ -960,7 +975,7 @@ Mint(u) ==
     /\ Step /\ ~old /\ ex /\ olive[u] /\ CanAccess(u)
     /\ codes' = codes \cup {[u |-> u, os |-> osid[u], lg |-> lg, reg |-> reg]}
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, socks, recheck,
                    restarts, rollbacks>>
@@ -979,7 +994,7 @@ Redeem(c) ==
             /\ last' = [kind |-> "redeem", sessionLive |-> olive[c.u] /\ osid[c.u] = c.os]
        ELSE rows' = rows /\ last' = NoEvent
     /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, olive, osid,
                    booted, old, downPending, patch, socks, recheck, restarts,
                    rollbacks>>
@@ -991,7 +1006,7 @@ Http(s) ==
                 access |-> AccessNow(s),
                 stale |-> FALSE]
     /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -1002,7 +1017,7 @@ OpenWs(s) ==
     /\ socks' = socks \cup {[u |-> s.u, os |-> s.os, lg |-> s.lg, reg |-> s.reg,
                              mintReg |-> s.mintReg, stale |-> FALSE]}
     /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, recheck,
                    restarts, rollbacks>>
@@ -1014,7 +1029,7 @@ Frame(s) ==
                 access |-> AccessNow(s),
                 stale |-> s.stale]
     /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -1027,7 +1042,7 @@ Recheck ==
     /\ recheck' = FALSE
     /\ last' = [kind |-> "recheck", closed |-> \E s \in socks : ~SessionOk(s)]
     /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, restarts,
                    rollbacks>>
@@ -1044,10 +1059,9 @@ AppCall(op) ==
                 race |-> cmdBy.race,
                 promoted |-> ~cmdBy.ownerPrivAtSet \/ cmdBy.ownerAtSet # creator,
                 cut |-> /\ ReachNow /\ op \in AgentOps /\ StopUsed \in Below
-                        /\ AgentLogic("standard", AppPack, RoomReach(owner, room[B]), op),
-                orphaned |-> orphaned]
+                        /\ AgentLogic("standard", AppPack, RoomReach(owner, room[B]), op)]
     /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, booted, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -1066,7 +1080,7 @@ Restart ==
        \/ ~old /\ old' = FALSE /\ rollbacks' = rollbacks
        \/ ~old /\ rollbacks < MaxRollback /\ old' = TRUE /\ rollbacks' = rollbacks + 1
     /\ restarts' = restarts + 1 /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, downPending>>
 
@@ -1074,7 +1088,7 @@ Restart ==
 Boot ==
     /\ Step /\ ~booted
     /\ booted' = TRUE /\ last' = NoEvent /\ Bump
-    /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
+    /\ UNCHANGED <<passThrew, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
                    lg, owner, creator, running, tok, cmdBy, cache, rows, olive,
                    osid, old, downPending, patch, codes, socks, recheck,
                    restarts, rollbacks>>
@@ -1120,9 +1134,7 @@ TypeOK ==
 \* An allowed app call is one of the app's own (cut by its live owner's
 \* pack), or one its owner agent may make now with its own token.
 AppWithinOwner ==
-    last.kind = "call" /\ last.ok =>
-        \/ last.within
-        \/ Gap("orphanApps") /\ last.orphaned /\ last.op \in BaseOps
+    last.kind = "call" /\ last.ok => last.within
 
 \* An app call with privileged reach runs a command and cwd set by a human,
 \* a privileged agent, or the owner agent itself. laterPromotion excuses
@@ -1155,7 +1167,12 @@ KilledOrRemovedEnds ==
     ~recheck => \A u \in {M, V} : ~memLive[u] =>
         /\ ~olive[u]
         /\ \A s \in socks : s.u # u
-        /\ ~(ex /\ running /\ owner = u) \/ (Gap("orphanApps") /\ orphaned)
+        /\ ~(ex /\ running /\ owner = u)
+
+\* A removed member owns no app: each passed to the heir, unless its pass
+\* threw (then KilledOrRemovedEnds: it is stopped).
+RemovedOwnsNothing ==
+    \A u \in {M, V} : ~memLive[u] => ~(ex /\ owner = u) \/ passThrew
 
 \* Before Boot no app call has owner reach; after it, the reach is the live
 \* owner agent's (registry, agents, members), nothing cached.
@@ -1189,9 +1206,12 @@ W_MovedDown == ~(last.kind = "moveDown" /\ last.moved)
 W_SliderCut == ~(last.kind = "call" /\ ~last.ok /\ last.cut)
 \* Each excuse of AppWithinOwner, PrivReachHumanCode and
 \* KilledOrRemovedEnds is reached.
-W_OrphanCallExcused == ~(last.kind = "call" /\ last.ok /\ ~last.within
-                         /\ last.orphaned /\ last.op \in BaseOps)
-W_OrphanApp == ~(ex /\ running /\ ~memLive[owner] /\ orphaned)
+\* An app no live agent made passed to the heir stopped; a pass that threw
+\* left the app with the removed member, stopped.
+W_PassedStopped == ~(ex /\ owner = O /\ creator = None /\ ~running)
+W_PassThrew == ~(ex /\ passThrew /\ ~memLive[owner] /\ ~running)
+\* A host move kept the app with the old manager, and it runs on.
+W_KeptApp == ~(ex /\ running /\ creator # None /\ mgr[creator] # owner)
 W_LaterPromotion == ~(last.kind = "call" /\ last.ok /\ last.privReach
                       /\ ~last.codeOk /\ ~last.race /\ last.promoted)
 \* The second guard of a PATCH cwd refuses.

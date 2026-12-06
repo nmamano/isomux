@@ -128,8 +128,8 @@ witnesses=(
   AppsBase:W_Redeem AppsBase:W_Relay AppsBase:W_Frame AppsBase:W_StaleFrame
   AppsBase:W_RecheckCloses AppsBase:W_RolledBack AppsBase:W_HeirApp
   AppsBase:W_PreBootCall AppsBase:W_MovedDown AppsBase:W_SliderCut
-  AppsBase:W_OrphanCallExcused AppsBase:W_OrphanApp AppsBase:W_LaterPromotion
-  AppsBase:W_CwdRefused
+  AppsBase:W_PassedStopped AppsBase:W_PassThrew AppsBase:W_KeptApp
+  AppsBase:W_LaterPromotion AppsBase:W_CwdRefused
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>.
@@ -145,7 +145,10 @@ mutants=(
   'noRecheckOnKill:"noRecheckOnKill":AppsBase:RelayOnlyWithAccess'
   'noEvict:"noEvict":AppsBase:KilledOrRemovedEnds'
   'noLiveCheck:"noLiveCheck":AppsBase:SessionRowsLive'
-  'noMoveApps:"noMoveApps":AppsBase:KilledOrRemovedEnds'
+  'noMoveApps:"noMoveApps":AppsBase:RemovedOwnsNothing'
+  'noPassApps:"noPassApps":AppsBase:RemovedOwnsNothing'
+  'noBackstop:"noBackstop":AppsBase:KilledOrRemovedEnds'
+  'unknownMayRun:"unknownMayRun":AppsBase:KilledOrRemovedEnds'
   'noPackBelow:"noPackBelow":AppsBase:AppWithinOwner'
   'noCwdRecheck:"noCwdRecheck":AppsBase:PrivReachHumanCode'
   'noSliderLimits:"noSliderLimits":AppsBase:AppWithinOwner'
@@ -153,8 +156,6 @@ mutants=(
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  orphanApps:AppsBase:AppWithinOwner
-  orphanApps:AppsBase:KilledOrRemovedEnds
   laterPromotion:AppsBase:PrivReachHumanCode
 )
 
