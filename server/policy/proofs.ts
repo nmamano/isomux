@@ -344,4 +344,53 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "schedule-maker.cedar",
     expect: "holds",
   },
+  // The app host rules (row 15, slice 15).
+  {
+    name: "app.open: a member whose pack has no apps area opens no app, nor does any viewer acting for one",
+    action: "app.open",
+    property: "app-open-pack.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.open: an agent of a member whose pack has no apps area never opens an app",
+    action: "app.open",
+    property: "app-open-agent-pack.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.open: a viewer with no user, an unknown member or a dead agent opens none",
+    action: "app.open",
+    property: "app-open-known.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.open: a room-limited token opens an app only with the room answer",
+    action: "app.open",
+    property: "app-open-token-room.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.open: only an office owner opens an app whose maker is gone, except its owner when not a token",
+    action: "app.open",
+    property: "app-open-gone-creator.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.request: a state-changing request from another site never reaches an app",
+    action: "app.request",
+    property: "app-request-cross-site.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.request: an upgrade with an Origin other than the app's never passes",
+    action: "app.request",
+    property: "app-request-upgrade-origin.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.request: a handshake starts only on a GET",
+    action: "app.request",
+    property: "app-request-handshake-get.cedar",
+    expect: "holds",
+  },
 ];

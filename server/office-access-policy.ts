@@ -39,6 +39,7 @@ import {
   moveShareAnswer,
   roomChangeAnswer,
 } from "./policy/folders.ts";
+import { appOpenAllowed, loadAppOpenFacts } from "./policy/apps.ts";
 import type { SpawnAccessRefusal } from "./agent-manager.ts";
 import { resolveAgentEngineSettings } from "./agent-validators.ts";
 import {
@@ -55,7 +56,6 @@ import { type AppRuntime, UNKNOWN_RUNTIME } from "./app-supervisor.ts";
 import {
   type AppViewerFacts,
   type AppVisibilityFacts,
-  appVisibleTo,
   viewerUserId,
 } from "./app-visibility.ts";
 import { recheckOpenAppSockets } from "./app-ws-relay.ts";
@@ -792,49 +792,85 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       record,
     );
 
-  // The app routes' answer for this agent (projectForList), asked live, and only
-  // while the agent is alive. Screenshot grants revalidate with it on every
-  // request.
+  // A member whose permission pack has no apps area opens no app; the pack
+  // binds every identity of the member, its agents included.
+  function packHasNoApps(user: UserRecord | null | undefined): boolean {
+    return !!user?.pack && user.role === "member" && !user.pack.areas.apps;
+  }
+
+  // Whether this agent may open the app on its host (the preview capture's
+  // grant, asked again on every request the capture makes): only while it is
+  // alive, and not when its manager's pack has no apps area (app.open,
+  // server/policy/apps.ts).
   function agentMayOpenApp(
     identity: Identity,
     agentId: string,
     app: AppRecord,
   ): boolean {
-    if (!agentManager.getAgent(agentId)) return false;
+    const alive = agentManager.getAgent(agentId) !== undefined;
+    const userId = viewerUserId(identity);
+    const manager = alive && userId ? getUserById(userId) : null;
     const visibility = appVisibilityFacts(app);
-    return appVisibleTo(visibility, appViewerFacts(identity, visibility));
+    return (
+      appOpenAllowed(
+        loadAppOpenFacts(
+          {
+            kind: "agent",
+            known: alive,
+            packNoApps: packHasNoApps(manager),
+            isOfficeOwner:
+              alive && identityUserIsOfficeOwner(identity, manager),
+            userId,
+          },
+          visibility,
+          () =>
+            userId !== null &&
+            visibility.creatorRoomId !== undefined &&
+            buildLiveGuardDeps().hasRoomAccess(
+              { ...identity, userId },
+              visibility.creatorRoomId,
+            ),
+        ),
+      ) === true
+    );
   }
 
   // `identity`: the caller, when a route asks. A room-limited API token sees an
-  // app by its own rooms (appViewerFacts), not its member's.
+  // app by its own rooms, not its member's (app.open, server/policy/apps.ts).
   function canUserAccessApp(
     app: AppRecord,
     userId: string,
     identity?: Identity,
   ): boolean {
     const user = getUserById(userId);
-    if (!user) return false;
-    // A member whose permission pack has no apps area opens no app.
-    if (user.pack && user.role === "member" && !user.pack.areas.apps)
-      return false;
+    const token = identity !== undefined && tokenRooms(identity) !== null;
+    const viewerId = token ? viewerUserId(identity) : userId;
     const visibility = appVisibilityFacts(app);
-    if (identity && tokenRooms(identity) !== null)
-      return appVisibleTo(visibility, appViewerFacts(identity, visibility));
-    return appVisibleTo(visibility, {
-      userId,
-      isOfficeOwner: user.role === "owner",
-      hasCreatorRoomAccess:
-        visibility.creatorRoomId !== undefined &&
-        buildLiveGuardDeps().hasRoomAccess(
+    return (
+      appOpenAllowed(
+        loadAppOpenFacts(
           {
-            scope: "user",
-            userId,
-            role: user.role,
-            capabilities: [],
+            kind: token ? "token" : "member",
+            known: user !== undefined,
+            packNoApps: packHasNoApps(user),
+            isOfficeOwner: token
+              ? identityUserIsOfficeOwner(identity, user)
+              : user?.role === "owner",
+            userId: viewerId,
           },
-          visibility.creatorRoomId,
+          visibility,
+          () =>
+            viewerId !== null &&
+            visibility.creatorRoomId !== undefined &&
+            buildLiveGuardDeps().hasRoomAccess(
+              token
+                ? { ...identity, userId: viewerId }
+                : { scope: "user", userId, role: user!.role, capabilities: [] },
+              visibility.creatorRoomId,
+            ),
         ),
-    });
+      ) === true
+    );
   }
 
   function viewerAppWire(app: AppWire): AppListWire | null {

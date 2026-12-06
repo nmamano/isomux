@@ -293,3 +293,40 @@ action "schedule.limit", "schedule.maker" appliesTo {
   resource: ScheduleJob,
   context: {},
 };
+
+// app.open: who opens an app on its host (row 15, server/policy/apps.ts).
+// kind: "member", "token" or "agent".
+entity AppViewer = {
+  kind: String,
+  known: Bool,
+  packNoApps: Bool,
+  isOfficeOwner: Bool,
+  hasUser: Bool,
+};
+entity AppPlace = {
+  ownApp: Bool,
+  hasCreator: Bool,
+  creatorLive: Bool,
+  creatorRoomAccess: Bool,
+};
+action "app.open" appliesTo {
+  principal: AppViewer,
+  resource: AppPlace,
+  context: {},
+};
+
+// app.request: the app host's request rules on the classified headers.
+entity AppRequester = {};
+entity AppHostRequest = {
+  use: String,
+  method: String,
+  site: String,
+  origin: String,
+  fetchMeta: Bool,
+  navigateDocument: Bool,
+};
+action "app.request" appliesTo {
+  principal: AppRequester,
+  resource: AppHostRequest,
+  context: {},
+};

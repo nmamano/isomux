@@ -432,6 +432,49 @@ export type ShareAction = (typeof SHARE_ACTIONS)[number];
 export const SCHEDULE_ACTIONS = ["schedule.limit", "schedule.maker"] as const;
 export type ScheduleAction = (typeof SCHEDULE_ACTIONS)[number];
 
+// app.open (row 15, server/policy/apps.ts): who opens an app on its host
+// (canUserAccessApp, agentMayOpenApp). kind: "member" (a member's user id),
+// "token" (a room-limited API token: its own apps count only with the room
+// answer), "agent" (an agent's identity, by its manager). known: the
+// member's record exists, or the agent is alive. packNoApps: the member, or
+// the agent's manager, is a member whose pack has no apps area. hasUser:
+// the viewer has a user id. ownApp: that user owns the app. hasCreator,
+// creatorLive: the app's maker agent exists and is in a live room;
+// creatorRoomAccess: hasRoomAccess on that room (row 9's answer, a fact).
+export interface AppViewerFacts {
+  kind: string;
+  known: boolean;
+  packNoApps: boolean;
+  isOfficeOwner: boolean;
+  hasUser: boolean;
+}
+export interface AppPlaceFacts {
+  ownApp: boolean;
+  hasCreator: boolean;
+  creatorLive: boolean;
+  creatorRoomAccess: boolean;
+}
+
+// app.request (row 15): the app host's request rules on the raw headers,
+// each classified with exact compares. use: "http" (appHttpRequestAllowed),
+// "upgrade" (originAllowed on a WebSocket upgrade), "handshake"
+// (mayInitiateHandshake). method: "get", "safe" (HEAD, OPTIONS), "other".
+// site (Sec-Fetch-Site): "absent", "same-origin", "none", "other". origin:
+// "absent", "null", "own" (the app's exact origin), "other". fetchMeta: any
+// of the 4 Sec-Fetch headers is present; navigateDocument: mode navigate
+// and dest document.
+export interface AppHostRequestFacts {
+  use: string;
+  method: string;
+  site: string;
+  origin: string;
+  fetchMeta: boolean;
+  navigateDocument: boolean;
+}
+
+export const APP_ACTIONS = ["app.open", "app.request"] as const;
+export type AppAction = (typeof APP_ACTIONS)[number];
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -513,6 +556,18 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "app.open";
+      principal: AppViewerFacts;
+      resource: AppPlaceFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "app.request";
+      principal: Record<string, never>;
+      resource: AppHostRequestFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "secret.swap";
       principal: SecretClientFacts;
       resource: SecretFacts;
@@ -560,6 +615,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   ...SHARE_ACTIONS,
   "folder.packSet",
   ...SCHEDULE_ACTIONS,
+  ...APP_ACTIONS,
 ];
 
 // The principal and resource entity types of each action in
@@ -604,6 +660,8 @@ export const ACTION_TYPES: Readonly<
   "folder.packSet": { principal: "PackActor", resource: "PackFolder" },
   "schedule.limit": { principal: "ScheduleMaker", resource: "ScheduleJob" },
   "schedule.maker": { principal: "ScheduleMaker", resource: "ScheduleJob" },
+  "app.open": { principal: "AppViewer", resource: "AppPlace" },
+  "app.request": { principal: "AppRequester", resource: "AppHostRequest" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -647,6 +705,8 @@ export const POLICY_IDS = {
   shareFactsInvalid: "share-facts-invalid",
   packFactsInvalid: "pack-facts-invalid",
   scheduleFactsInvalid: "schedule-facts-invalid",
+  appFactsInvalid: "app-facts-invalid",
+  requestFactsInvalid: "request-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -664,6 +724,8 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.shareFactsInvalid,
   POLICY_IDS.packFactsInvalid,
   POLICY_IDS.scheduleFactsInvalid,
+  POLICY_IDS.appFactsInvalid,
+  POLICY_IDS.requestFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

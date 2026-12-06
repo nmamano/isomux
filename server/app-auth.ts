@@ -47,6 +47,12 @@ import type { AppMember } from "./app-proxy.ts";
 import { STATE_ROOT } from "./config.ts";
 import { atomicWriteFileSync } from "./persistence.ts";
 import {
+  appRequestAllowed,
+  loadHandshakeFacts,
+  loadHttpRequestFacts,
+  loadUpgradeFacts,
+} from "./policy/apps.ts";
+import {
   AUTH_REQUIRED_BODY,
   BAD_REQUEST_BODY,
   MINT_LIMITED_BODY,
@@ -426,20 +432,16 @@ export function validateReturnPath(raw: string | null): string | null {
 //      that user may already open), while refusing would mean a client that
 //      never sends the headers cannot sign in to an app AT ALL. Strictness
 //      where evidence exists; permissiveness only where evidence cannot.
+//
+// Any Sec-Fetch header at all means this client speaks Fetch Metadata, so the
+// exact pair is required. All four are checked rather than the two we read: a
+// request carrying only `Sec-Fetch-Site` is a client whose silence about mode
+// and dest is meaningful. Decided by app.request, use "handshake"
+// (server/policy/apps.ts); a policy failure is a refusal.
 export function mayInitiateHandshake(req: Request): boolean {
-  if (req.method !== "GET") return false;
-  const mode = req.headers.get("sec-fetch-mode");
-  const dest = req.headers.get("sec-fetch-dest");
-  const site = req.headers.get("sec-fetch-site");
-  const user = req.headers.get("sec-fetch-user");
-  // Any Sec-Fetch header at all means this client speaks Fetch Metadata, so
-  // the exact pair is required. All four are checked rather than the two we
-  // read: a request carrying only `Sec-Fetch-Site` is a client whose silence
-  // about mode and dest is meaningful.
-  if (mode === null && dest === null && site === null && user === null) {
-    return true;
-  }
-  return mode === "navigate" && dest === "document";
+  return (
+    appRequestAllowed(loadHandshakeFacts(req.method, req.headers)) === true
+  );
 }
 
 // Attributes in the same order auth.ts writes the office cookie. `Secure` is
@@ -828,8 +830,6 @@ export function handleAppMintRequest(
   );
 }
 
-const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-
 // A browser always sends `Origin` on an upgrade, so ABSENT means a client that
 // is not a browser - and a client that is not a browser has no ambient cookies
 // to be abused. That is the whole argument for allowing it, and it is worth
@@ -840,12 +840,14 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // Present, on the other hand, has to be exactly this app's own origin. The app
 // host is https by construction (the arm does not exist otherwise), so this is a
 // string comparison against a value the office derived, never a header echo.
+//
+// Decided by app.request, use "upgrade" (server/policy/apps.ts); a policy
+// failure is a refusal.
 export function originAllowed(
   originHeader: string | null,
   appHost: string,
 ): boolean {
-  if (originHeader === null) return true;
-  return originHeader === `https://${appHost}`;
+  return appRequestAllowed(loadUpgradeFacts(originHeader, appHost)) === true;
 }
 
 // The HTTP relay's rule for a request that can change state. SameSite=Lax does
@@ -867,13 +869,14 @@ export function originAllowed(
 //   - Origin and Sec-Fetch-Site both absent -> passes: a client that is not a
 //     browser, the same argument as originAllowed.
 // originAllowed itself keeps no `null` exception: an upgrade never sends it.
+// Decided by app.request, use "http" (server/policy/apps.ts); a policy
+// failure is a refusal.
 export function appHttpRequestAllowed(req: Request, appHost: string): boolean {
-  if (SAFE_METHODS.has(req.method)) return true;
-  const site = req.headers.get("sec-fetch-site");
-  if (site !== null && site !== "same-origin" && site !== "none") return false;
-  const origin = req.headers.get("origin");
-  if (origin === "null") return site === "same-origin";
-  return originAllowed(origin, appHost);
+  return (
+    appRequestAllowed(
+      loadHttpRequestFacts(req.method, req.headers, appHost),
+    ) === true
+  );
 }
 
 export interface AppHostContext {

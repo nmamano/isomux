@@ -60,6 +60,18 @@ import { SIGN_IN_FAILED_BODY } from "../app-host-responses.ts";
 import { appRegistry } from "../app-registry.ts";
 import { appHostDomain } from "../app-domain.ts";
 import { previewAppGrant } from "../app-preview-grant.ts";
+import type { MemberPack } from "../../shared/pack-fit.ts";
+
+// A member's packs with and without the apps area. Files write is the
+// preview-url route's area, so the agent can still ask for a capture.
+const PACK_WITH_APPS: MemberPack = {
+  areas: { files: "write", apps: "read" },
+  agentCeiling: "web",
+};
+const PACK_NO_APPS: MemberPack = {
+  areas: { files: "write" },
+  agentCeiling: "web",
+};
 
 let server: TestServer | null = null;
 let handoffDir: string;
@@ -338,6 +350,42 @@ describe("preview-url screenshot grants", () => {
         "after the room grant is removed",
       );
     });
+  });
+
+  // A pack binds every identity of its member, its agents included (task
+  // 00d83732 slice 15, Isomux PM 2026-12-06): an agent of a member whose
+  // pack has no apps area opens no app, and a grant it holds stops at its
+  // next request when the pack loses the area. MUTANT: agentMayOpenApp with
+  // no pack term (dies here and on the plain-URL case below).
+  it("ends a grant at its next request when the manager's pack loses its apps area", async () => {
+    const { srv, label, agent } = await officeWithMemberAgent(true);
+    const member = getUserByName("Member")!;
+    expect(updateUserById(member.id, { pack: PACK_WITH_APPS }).ok).toBe(true);
+    const host = appHost(label);
+    await capture(srv, agent, `https://${host}/`, async (nav) => {
+      // The enabling condition: with the apps area the agent has a grant.
+      expect(new URL(nav).pathname).toBe("/__isomux/preview");
+      const cookie = cookieValue(await present(nav));
+      expectPlaceholder(
+        await getWithCookie(host, "/", cookie),
+        RELAY_UNREACHABLE,
+        "with the apps area",
+      );
+      expect(updateUserById(member.id, { pack: PACK_NO_APPS }).ok).toBe(true);
+      expectBounce(
+        await getWithCookie(host, "/", cookie),
+        { label, path: "/" },
+        "after the pack loses its apps area",
+      );
+    });
+  });
+
+  it("gives an agent whose manager's pack has no apps area the plain URL", async () => {
+    const { srv, label, agent } = await officeWithMemberAgent(true);
+    const member = getUserByName("Member")!;
+    expect(updateUserById(member.id, { pack: PACK_NO_APPS }).ok).toBe(true);
+    const url = `https://${appHost(label)}/`;
+    expect(await capture(srv, agent, url)).toBe(url);
   });
 
   it("ends the session when the agent is gone", async () => {
