@@ -685,6 +685,9 @@ test("a powered-off office reads as powered off, with nothing that needs the box
   expect(running).toContain('data-testid="handoff"');
   expect(running).toContain('data-testid="restart-button"');
   expect(running).not.toMatch(/data-testid="restart-button"[^>]*disabled/);
+  const restartHeading = `<h2>${english.t("office.restartHeading")}</h2>`;
+  expect(running).toContain(restartHeading);
+  expect(running).toContain('data-testid="restart-caveat"');
 
   for (const [name, view] of cases) {
     const html = render(view);
@@ -703,17 +706,22 @@ test("a powered-off office reads as powered off, with nothing that needs the box
       name,
       html.includes('href="https://test-office.example.test"'),
     ]).toEqual([name, false]);
-    for (const section of ["steps", "liveness", "handoff"]) {
+    // Sign-off of task bcbb8d31 (Nil, 2026-12-06): no Restart card at all;
+    // a powered-off office comes back with Reinstate.
+    for (const section of [
+      "steps",
+      "liveness",
+      "handoff",
+      "restart-button",
+      "restart-caveat",
+    ]) {
       expect([
         name,
         section,
         html.includes(`data-testid="${section}"`),
       ]).toEqual([name, section, false]);
     }
-    expect([
-      name,
-      /data-testid="restart-button"[^>]*disabled=""/.test(html),
-    ]).toEqual([name, true]);
+    expect([name, html.includes(restartHeading)]).toEqual([name, false]);
     // What powered it off stays in view.
     expect([name, html.includes('data-testid="other-operations"')]).toEqual([
       name,

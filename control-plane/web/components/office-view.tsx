@@ -1171,42 +1171,44 @@ export function OfficeView({
                   </p>
                 </section>
               )}
-              <section className="card">
-                <h2>{i18n.t("office.restartHeading")}</h2>
-                <p className="note" data-testid="restart-caveat">
-                  {i18n.t("office.restartCaveat")}
-                </p>
-                <p className="action">
-                  <button
-                    data-testid="restart-button"
-                    onClick={() =>
-                      void act(
-                        "/api/restart",
-                        i18n.t("office.action.restartServer"),
-                      )
-                    }
-                    disabled={
-                      !view.subscription ||
-                      !view.ready ||
-                      poweredOff ||
-                      view.restart.active ||
-                      !!(view.lifecycle && view.lifecycle.phase !== "grace")
-                    }
-                  >
-                    {view.restart.active
-                      ? i18n.t("office.restarting")
-                      : i18n.t("office.restart")}
-                  </button>
-                </p>
-                {action && (
-                  <p
-                    className="callout callout-danger"
-                    data-testid="action-problem"
-                  >
-                    {action}
+              {/* A powered-off office comes back with Reinstate, not Restart. */}
+              {!poweredOff && (
+                <section className="card">
+                  <h2>{i18n.t("office.restartHeading")}</h2>
+                  <p className="note" data-testid="restart-caveat">
+                    {i18n.t("office.restartCaveat")}
                   </p>
-                )}
-              </section>
+                  <p className="action">
+                    <button
+                      data-testid="restart-button"
+                      onClick={() =>
+                        void act(
+                          "/api/restart",
+                          i18n.t("office.action.restartServer"),
+                        )
+                      }
+                      disabled={
+                        !view.subscription ||
+                        !view.ready ||
+                        view.restart.active ||
+                        !!(view.lifecycle && view.lifecycle.phase !== "grace")
+                      }
+                    >
+                      {view.restart.active
+                        ? i18n.t("office.restarting")
+                        : i18n.t("office.restart")}
+                    </button>
+                  </p>
+                  {action && (
+                    <p
+                      className="callout callout-danger"
+                      data-testid="action-problem"
+                    >
+                      {action}
+                    </p>
+                  )}
+                </section>
+              )}
               {view.ready && (
                 <MailRelayPanel i18n={i18n} instanceId={instanceId} />
               )}
