@@ -21,7 +21,7 @@
 // code lacked would only add behaviour, never hide one.
 //
 // Not here: the edit and reply refusals of secret and sudo requests
-// (server/routes/handlers/asks.test.ts and the request cores' own tests).
+// (server/test-support/asks.test.ts and server/test-support/sudo-requests.test.ts).
 
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";

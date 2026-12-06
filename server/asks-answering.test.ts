@@ -33,7 +33,7 @@ function fileIn(): { dir: string; path: string } {
 // keeps the ask busy; the agent's acceptance settles it (the step it names
 // runs), a refusal drops it, and a boot settles or drops each mark from the
 // agent's chat and queue (`reached`). The handler side is in
-// server/routes/handlers/asks.test.ts; the office's boot wiring in
+// server/routes/handlers/asks-answer-versions.test.ts; the office's boot wiring in
 // server/test-support/asks.test.ts.
 describe("an answer on its way to the agent (task 3d7c839e)", () => {
   const databases: { close(): void }[] = [];

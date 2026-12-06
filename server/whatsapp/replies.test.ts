@@ -3,7 +3,7 @@
 // Send time. A real temp STATE_ROOT, real rows, a real ask store and the real
 // sent ring; the bridge is a fake send whose answers the test picks (the
 // supervisor's own send is pinned in supervisor.test.ts). Who may answer the
-// ask is pinned in server/routes/handlers/asks.test.ts.
+// ask is pinned in server/routes/handlers/asks-messaging-drafts.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
