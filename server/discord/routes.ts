@@ -106,8 +106,13 @@ export interface DiscordRoutes {
   // of any member to it is checked, so a route that stops fitting is dead at
   // once and a revive does not bring it back.
   checkAgent(agentId: string): void;
-  // Checks each route of the member (after they lose the office owner role).
+  // Checks each route of the member (after they lose the office owner role
+  // or a room grant).
   checkMember(userId: string): void;
+  // Checks every route of every member with a routes file, one member at a
+  // time (a member whose file fails is logged and skipped): the boot sweep,
+  // after the agents and rooms are restored.
+  checkAll(): void;
   // The bot was removed: its routes go.
   removeBot(userId: string, botId: string): void;
 }
@@ -422,6 +427,16 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
 
     checkMember(userId) {
       for (const route of read(userId)) routes.check(userId, route);
+    },
+
+    checkAll() {
+      for (const userId of listDiscordMembers(deps.stateRoot)) {
+        try {
+          routes.checkMember(userId);
+        } catch (err) {
+          console.error(`[discord] routes of ${userId} not checked:`, err);
+        }
+      }
     },
 
     removeBot(userId, botId) {

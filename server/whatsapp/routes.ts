@@ -88,8 +88,13 @@ export interface WhatsAppRoutes {
   // any member to it is checked, so a row that stops fitting is dead at once
   // and a revive does not bring it back.
   checkAgent(agentId: string): void;
-  // Checks each row of the member (after they lose the office owner role).
+  // Checks each row of the member (after they lose the office owner role or
+  // a room grant).
   checkMember(userId: string): void;
+  // Checks every row of every member with a rows file, one member at a time
+  // (a member whose file fails is logged and skipped): the boot sweep, after
+  // the agents and rooms are restored.
+  checkAll(): void;
   // A link was accepted: rows made for another phone are dropped.
   onLinked(userId: string, phone: string): void;
 }
@@ -365,6 +370,16 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
 
     checkMember(userId) {
       for (const route of read(userId).routes) routes.check(userId, route);
+    },
+
+    checkAll() {
+      for (const { userId } of listMemberDirs(deps.stateRoot)) {
+        try {
+          routes.checkMember(userId);
+        } catch (err) {
+          console.error(`[whatsapp] rows of ${userId} not checked:`, err);
+        }
+      }
     },
 
     onLinked(userId, phone) {

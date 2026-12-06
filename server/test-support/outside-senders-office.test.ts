@@ -14,6 +14,7 @@ import {
   describe,
   expect,
   it,
+  spyOn,
   test,
 } from "bun:test";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -614,5 +615,68 @@ describe("row 16 at the office's sites", () => {
     );
     expect(queued()).toBe(before);
     takeFailures(/^target\.reach$/);
+  });
+
+  // D6b: the second read, after prepareEnqueue, fails alone: the run is
+  // still skipped with agentUnchecked. MUTANT: drop the failure check on
+  // the second read (dies on the reason: agentUnreachable).
+  it("a failure of the target check after prepareEnqueue only: the run is skipped with its own reason", async () => {
+    const o = await office();
+    const made = await api(o.srv, "POST", "/api/cronjobs", o.alice, {
+      name: "Ping",
+      schedule: { type: "interval", minutes: 60 },
+      prompt: "ping",
+      target: { kind: "agent", agentId: o.inA.id },
+    });
+    expect(made.status).toBe(201);
+    const job = made.body as Cronjob;
+    const queued = () => o.srv.agentManager.getAgentLogs(o.inA.id).length;
+    const before = queued();
+    // The first read passes; the rules break inside prepareEnqueue, so only
+    // the read after it fails.
+    const reads: boolean[] = [];
+    const off = onDecision((req, decision) => {
+      if (req.action === "target.reach") reads.push(decision.allow);
+    });
+    const prepare = o.srv.agentManager.prepareEnqueue;
+    const spy = spyOn(o.srv.agentManager, "prepareEnqueue").mockImplementation(
+      async (agentId: string) => {
+        plant("target-facts-invalid");
+        return prepare(agentId);
+      },
+    );
+    try {
+      const seenRuns = new Set(
+        o.srv.cronjobManager.getRunsForCronjob(job.id).map((r) => r.id),
+      );
+      expect(
+        (await api(o.srv, "POST", `/api/cronjobs/${job.id}/runs`, o.owner, {}))
+          .status,
+      ).toBeLessThan(300);
+      const fresh = () =>
+        o.srv.cronjobManager
+          .getRunsForCronjob(job.id)
+          .find((r) => !seenRuns.has(r.id));
+      await waitUntil(
+        () => fresh() !== undefined && fresh()!.status !== "running",
+        "the run ended",
+      );
+      const run = fresh()!;
+      // The enabling state: one passing read before prepareEnqueue, one
+      // failing read after it.
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(reads).toEqual([true, false]);
+      expect(run.status).toBe("failed");
+      expectWordedText(
+        run.errorReason ?? undefined,
+        run.errorReasonMessage,
+        "systemEntries.scheduleRun.agentUnchecked",
+      );
+      expect(queued()).toBe(before);
+      takeFailures(/^target\.reach$/);
+    } finally {
+      spy.mockRestore();
+      off();
+    }
   });
 });

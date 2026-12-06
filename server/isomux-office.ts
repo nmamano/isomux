@@ -1310,9 +1310,14 @@ function registerBootHooks(): void {
     try {
       onUserAccessChanged(userId, changed);
     } finally {
-      // A former owner's routes to agents they do not manage are dead at
-      // once (task d6e8b37e).
-      if (changed.role && changed.previous.role === "owner")
+      // A former owner's routes to agents they do not manage, and a member's
+      // routes to their agents in a room they no longer reach, are dead at
+      // once (tasks d6e8b37e and 00d83732 slice 17). A grant added marks
+      // nothing: a check never clears a mark.
+      if (
+        changed.allowedRooms ||
+        (changed.role && changed.previous.role === "owner")
+      )
         for (const routes of [whatsappRoutes, discordRoutes]) {
           try {
             routes.checkMember(userId);
@@ -7388,6 +7393,18 @@ function runBackgroundBoot(
         }
       },
     });
+    // The boot sweep (task 00d83732 slice 17): a route whose agent stopped
+    // fitting while the server was down, or before the eager marks existed,
+    // is dead before it can deliver. Marks are sticky, so it runs only now:
+    // the rooms are seeded at construction and restoreAgents put every
+    // persisted agent back. Each module skips a member whose file fails.
+    for (const routes of [whatsappRoutes, discordRoutes]) {
+      try {
+        routes.checkAll();
+      } catch (err) {
+        console.error("[routes] boot sweep failed", err);
+      }
+    }
     // The automatic log cleanup waits for this (the pruner's keep-newest
     // floor and active sessions need the live agents); ask for a check now.
     // A tick still running (a due backup) ignores it, and the next check,

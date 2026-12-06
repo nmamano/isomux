@@ -496,8 +496,8 @@ export interface ManagerDeps {
   // An access stop or pack changed, by any path: an action ask may be done.
   // Never throws (the office's listener catches).
   onAccessChanged?: () => void;
-  // An agent was killed, or its manager or access stop changed, by any path:
-  // a messaging route to it may stop fitting. Runs after the change, so
+  // An agent was killed, or its manager, access stop or room changed, by any
+  // path: a messaging route to it may stop fitting. Runs after the change, so
   // getAgent shows the new state. A throw is caught.
   onAgentFitChanged?: (agentId: string) => void;
   // The office's room access rule and lobby test (isomux-office.ts). Without
@@ -1492,12 +1492,14 @@ export function createAgentManager(deps: ManagerDeps) {
       return;
     }
     if (event.type === "tasks_changed") return;
-    // A kill, another manager or another access stop: a messaging route to
-    // the agent may stop fitting. Persistence off does not skip it.
+    // A kill, another manager, access stop or room: a messaging route to the
+    // agent may stop fitting. Persistence off does not skip it.
     if (
       event.type === "agent_removed" ||
       (event.type === "agent_updated" &&
-        ("userId" in event.changes || "access" in event.changes))
+        ("userId" in event.changes ||
+          "access" in event.changes ||
+          "roomId" in event.changes))
     ) {
       try {
         deps.onAgentFitChanged?.(event.agentId);
