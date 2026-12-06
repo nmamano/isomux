@@ -244,7 +244,7 @@ Isomux shows the raw token one time. It stores the SHA-256 hash, the name, the d
 
 ### 5.4 Remote inbox
 
-An agent can send a reply to a token holder (`POST /api/api-token-inboxes/<token-id>/messages`). The token must belong to the member who manages that agent, and that member must have access to the agent's room. A token limited to rooms takes replies only from agents in those rooms. Isomux checks this again when it writes the message, and checks a token's message to an agent again when it sends it.
+An agent can send a reply to a token holder (`POST /api/api-token-inboxes/<token-id>/messages`). The token must belong to the member who manages that agent, and that member must have access to the agent's room. A token limited to rooms takes replies only from agents in those rooms.
 
 The token holder reads replies over HTTP (`POST /api/me/api-token-inbox/drain`) or over a WebSocket that only receives. The messages to and from a token are stored in `token-logs/<token-id>.jsonl`, with secrets masked as in agent logs (section 8.3). Entries that older versions wrote stay as plain text. Revocation does not delete the log.
 
