@@ -254,9 +254,10 @@ or a commit and was never updated has no record and no release tag in
    restores the provisional tag first and then tries one guarded start. The
    order makes the new process agree with the checkout. Readiness decides
    whether the office recovered. A failed second start or readiness poll reports
-   that the office is down and needs manual attention. A readiness failure after
-   a successful first start only restores the tag; a retry enters this repair
-   arm again and makes the tag and process agree.
+   that the office is down and tells the member to look at the service log and
+   run the update again. A readiness failure after a successful first start
+   only restores the tag; a retry enters this repair arm again and makes the tag
+   and process agree.
 
    The tag does not show that step 2b ever ran: an older updater can move a
    box to the target and record the tag without syncing the target's system

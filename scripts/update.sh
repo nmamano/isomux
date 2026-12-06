@@ -1107,7 +1107,7 @@ git_prepare() {
           if svc start "$SERVICE_NAME" && ready_poll "$READY_TIMEOUT_S"; then
             die "$repaired, but $first; $undone; a second start brought $SERVICE_NAME back up, so the office is serving$unrecorded - re-run the update to finish the repair"
           else
-            die "$repaired, but $down; $undone, but the office is still down and needs manual attention"
+            die "$repaired, but $down; $undone, but the office is still down; look at the service log, then run the update again"
           fi
           ;;
         readiness)

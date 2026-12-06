@@ -883,7 +883,7 @@ exec /usr/bin/mktemp "$@"
     expect(status().result).toBe("failed");
   });
 
-  it("reports manual attention when the recovery start also fails", async () => {
+  it("reports the office down when the recovery start also fails", async () => {
     fx.env.FAIL_STARTS = "2";
     await sh(fx.repo, `git checkout -q --detach ${fx.newCommit}`);
 
@@ -893,7 +893,6 @@ exec /usr/bin/mktemp "$@"
     expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("");
     expect(stubCalls().filter((line) => / start /.test(line))).toHaveLength(2);
     expect(r.out).toContain("the office is still down");
-    expect(r.out).toContain("needs manual attention");
     expect(status().result).toBe("failed");
   });
 
@@ -908,7 +907,6 @@ exec /usr/bin/mktemp "$@"
     expect(await sh(fx.repo, "git tag --points-at HEAD")).toBe("");
     expect(stubCalls().filter((line) => / start /.test(line))).toHaveLength(2);
     expect(r.out).toContain("the office is still down");
-    expect(r.out).toContain("needs manual attention");
     expect(r.out).not.toContain("a second start brought isomux back up");
     expect(status().result).toBe("failed");
   });
@@ -1394,7 +1392,7 @@ describe("update.sh failure ladders", () => {
     expect(readJournal()).toBeNull();
   });
 
-  it("failed readiness with a rollback that never answers needs manual attention", async () => {
+  it("failed readiness with a rollback that never answers ends in recovery-failed", async () => {
     fx = await buildFixture({ readyAfterStarts: 99 });
     const r = await runUpdate(["v2026.7.20"]);
     expect(r.code).not.toBe(0);
