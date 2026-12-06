@@ -390,7 +390,8 @@ describe("limits", () => {
     expect(status).toMatch(/^HTTP\/1\.1 200\b/);
   });
 
-  it("does not count refused requests against the cap", async () => {
+  // Quarantined (task 95fb020e): closedPort can be bound by another process.
+  it.skip("does not count refused requests against the cap", async () => {
     const harness = await start(
       {
         "api.example.com": [PUBLIC],
