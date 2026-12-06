@@ -56,6 +56,7 @@ export function eslintCommand(
   fix: boolean,
   concurrency = "off",
   target: LintTarget = "repo",
+  quiet = false,
 ): string[] {
   return [
     "bun",
@@ -64,6 +65,10 @@ export function eslintCommand(
     ...TARGET_ARGS[target],
     `--concurrency=${concurrency}`,
     ...(fix ? ["--fix"] : []),
+    // Errors only: ESLint then does not run the rules set to warn, the React
+    // Compiler rules among them. A lint of the whole tree with no threads took
+    // 19% less time (2026-12-06, task 7c0af08b).
+    ...(quiet ? ["--quiet"] : []),
   ];
 }
 
@@ -131,9 +136,10 @@ function spawnEslint(
   fix: boolean,
   selfReport?: string,
   target: LintTarget = "repo",
+  quiet = false,
 ): EslintRun {
   return async (concurrency) => {
-    const child = Bun.spawn(eslintCommand(fix, concurrency, target), {
+    const child = Bun.spawn(eslintCommand(fix, concurrency, target, quiet), {
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",
@@ -174,14 +180,18 @@ function heapVerdict(code: number, text: string, self: boolean): number {
 export async function runLint(
   fix: boolean,
   run: EslintRun = spawnEslint(fix),
-  available: number | undefined = availableMemory(),
+  // No default: undefined is a value here, the memory this machine could not
+  // tell, and runs with no threads.
+  available: number | undefined,
   report?: LintReport,
   target: LintTarget = "repo",
 ): Promise<number> {
   // Markers go in only between ESLint runs, so no write races a heap's.
   let runStart = 0;
   const marked: EslintRun = async (threads) => {
-    report?.append(runMarker(threads));
+    report?.append(
+      runMarker(threads, available, LINT_RESERVE_BYTES + 2 * LINT_THREAD_BYTES),
+    );
     runStart = report?.read().length ?? 0;
     return run(threads);
   };
@@ -219,6 +229,19 @@ export async function runLint(
   return verdict(second.code);
 }
 
+/** What `bun run lint` was asked for on its command line. */
+export function parseLintArgs(argv: string[]): {
+  fix: boolean;
+  target: LintTarget;
+  quiet: boolean;
+} {
+  return {
+    fix: argv.includes("--fix"),
+    target: argv.includes("--web") ? "web" : "repo",
+    quiet: argv.includes("--quiet"),
+  };
+}
+
 /** The heap report at `path`; `self` when lint.ts asked for it. */
 function fileReport(path: string, self: boolean): LintReport {
   return {
@@ -235,8 +258,7 @@ function fileReport(path: string, self: boolean): LintReport {
 }
 
 if (import.meta.main) {
-  const fix = process.argv.includes("--fix");
-  const target: LintTarget = process.argv.includes("--web") ? "web" : "repo";
+  const { fix, target, quiet } = parseLintArgs(process.argv);
   // CI (scripts/ci.ts) sets the report and loads the preload; otherwise, as
   // on GitHub, lint.ts loads it itself into a report of its own.
   const given = process.env.ISOMUX_HEAP_REPORT;
@@ -245,7 +267,7 @@ if (import.meta.main) {
   try {
     process.exitCode = await runLint(
       fix,
-      spawnEslint(fix, given ? undefined : path, target),
+      spawnEslint(fix, given ? undefined : path, target, quiet),
       availableMemory(),
       fileReport(path, !given),
       target,

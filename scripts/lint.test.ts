@@ -9,7 +9,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { crashMarker, heapEnv, readHeapReport, runMarker } from "./heap-report";
+import { stages } from "./ci";
+import { crashMarker, heapEnv, heapLines, readHeapReport } from "./heap-report";
 import {
   type EslintRun,
   type LintReport,
@@ -260,7 +261,12 @@ describe("the heap check", () => {
    * Runs ESLint as a script of endings, each with the report lines its heaps
    * write; `self` as when lint.ts loaded the preload itself.
    */
-  async function lintReported(script: Script[], self = false) {
+  async function lintReported(
+    script: Script[],
+    self = false,
+    // null: the available memory is unknown (a default would hide undefined).
+    available: number | null = THREE_THREADS,
+  ) {
     const lines: string[] = [];
     const keep = (...args: unknown[]) => {
       lines.push(args.join(" "));
@@ -279,14 +285,31 @@ describe("the heap check", () => {
     const marked: boolean[] = [];
     const run: EslintRun = async (concurrency) => {
       threads.push(concurrency);
-      marked.push(text.endsWith(runMarker(concurrency)));
+      marked.push(lastMarker(text)?.threads === concurrency);
       const step = script[threads.length - 1];
       if (!step) throw new Error(`unexpected ESLint run ${threads.length}`);
       for (const line of step.heaps) text += `${line}\n`;
       return { code: step.code, signal: step.signal };
     };
-    const code = await runLint(false, run, THREE_THREADS, report);
+    const code = await runLint(false, run, available ?? undefined, report);
     return { code, threads, lines, marked, text };
+  }
+
+  type Marker = { run?: boolean; threads?: string };
+
+  /** The report line after `line`, parsed. */
+  function after(text: string, line: string): Marker | undefined {
+    const lines = text.split("\n");
+    const next = lines[lines.indexOf(line.trimEnd()) + 1];
+    return next ? (JSON.parse(next) as Marker) : undefined;
+  }
+
+  /** The last line of the report when it is a run marker. */
+  function lastMarker(text: string): Marker | undefined {
+    const last = text.trimEnd().split("\n").at(-1);
+    if (!last) return undefined;
+    const entry = JSON.parse(last) as Marker;
+    return entry.run === true ? entry : undefined;
   }
 
   it("passes a run whose heaps all reported, and marks the run first", async () => {
@@ -336,9 +359,13 @@ describe("the heap check", () => {
     expect(lint.code).toBe(0);
     expect(lint.threads).toEqual(["3", "off"]);
     expect(lint.marked).toEqual([true, true]);
-    expect(lint.text).toContain(
-      end(1, 0) + "\n" + crashMarker("exit 2") + runMarker("off"),
+    expect(after(lint.text, end(1, 0))).toEqual(
+      JSON.parse(crashMarker("exit 2")),
     );
+    expect(after(lint.text, crashMarker("exit 2"))).toMatchObject({
+      run: true,
+      threads: "off",
+    });
     expect(readHeapReport(lint.text)).toMatchObject({
       lost: 0,
       crashes: ["exit 2"],
@@ -354,9 +381,13 @@ describe("the heap check", () => {
     expect(lint.code).toBe(0);
     expect(lint.threads).toEqual(["3", "off"]);
     expect(lint.marked).toEqual([true, true]);
-    expect(lint.text).toContain(
-      start(1, 0) + "\n" + crashMarker("exit 133, SIGTRAP") + runMarker("off"),
+    expect(after(lint.text, start(1, 0))).toEqual(
+      JSON.parse(crashMarker("exit 133, SIGTRAP")),
     );
+    expect(after(lint.text, crashMarker("exit 133, SIGTRAP"))).toMatchObject({
+      run: true,
+      threads: "off",
+    });
     expect(readHeapReport(lint.text)).toMatchObject({
       lost: 0,
       crashes: ["exit 133, SIGTRAP"],
@@ -394,6 +425,85 @@ describe("the heap check", () => {
       true,
     );
     expect(lost.code).toBe(1);
+  });
+
+  // The CI summary warns when the first ESLint run had no threads, so a slow
+  // lint shows why (task 7c0af08b). The marker lint.ts writes is the channel.
+  describe("the threads warning in the CI summary", () => {
+    const GIB = 1024 ** 3;
+    /** The available memory threads need: the reserve and two threads. */
+    const NEED = LINT_RESERVE_BYTES + 2 * LINT_THREAD_BYTES;
+    const clean: Script = {
+      code: 0,
+      signal: null,
+      heaps: [start(1, 0), end(1, 0)],
+    };
+
+    /** The summary lines of a lint that saw `available`, and the extra ones. */
+    async function summaryFor(
+      available: number | null,
+      script: Script[] = [clean],
+    ) {
+      const base = heapLines(
+        "lint",
+        readHeapReport((await lintReported([clean])).text),
+      );
+      const lint = await lintReported(script, false, available);
+      const lines = heapLines("lint", readHeapReport(lint.text));
+      return {
+        threads: lint.threads,
+        lines,
+        extra: lines.filter((line) => !base.includes(line)),
+      };
+    }
+
+    it("warns once, with the available and the needed memory, when the first run had no threads", async () => {
+      const available = 9.3 * GIB;
+      const off = await summaryFor(available);
+      // The condition the warning rests on: the first run had no threads.
+      expect(off.threads).toEqual(["off"]);
+      expect(off.extra).toHaveLength(1);
+      expect(off.extra[0]).toContain((available / GIB).toFixed(1));
+      expect(off.extra[0]).toContain((NEED / GIB).toFixed(1));
+      // Just below what two threads need still warns.
+      const below = await summaryFor(NEED - 1);
+      expect(below.threads).toEqual(["off"]);
+      expect(below.extra).toHaveLength(1);
+    });
+
+    it("warns when the available memory is unknown, and invents no amount", async () => {
+      const unknown = await summaryFor(null);
+      expect(unknown.threads).toEqual(["off"]);
+      expect(unknown.extra).toHaveLength(1);
+      expect(unknown.extra[0]).toContain((NEED / GIB).toFixed(1));
+      expect(unknown.extra[0]).not.toMatch(/NaN|undefined/);
+    });
+
+    it("does not warn when the first run had threads, also when the crash retry ran without them", async () => {
+      const two = await summaryFor(NEED);
+      expect(two.threads).toEqual(["2"]);
+      expect(two.extra).toEqual([]);
+      const retried = await summaryFor(THREE_THREADS, [
+        { code: 133, signal: "SIGTRAP", heaps: [start(1, 0)] },
+        { code: 0, signal: null, heaps: [start(2, 0), end(2, 0)] },
+      ]);
+      expect(retried.threads).toEqual(["3", "off"]);
+      // The crash line is the only extra line: no threads warning.
+      expect(retried.extra).toHaveLength(1);
+      expect(retried.extra[0]).toContain("SIGTRAP");
+    });
+
+    it("warns once, not per run, when a run with no threads crashed and ran again", async () => {
+      const crashed: Script[] = [
+        { code: 133, signal: "SIGTRAP", heaps: [start(1, 0)] },
+        { code: 0, signal: null, heaps: [start(2, 0), end(2, 0)] },
+      ];
+      const withThreads = await summaryFor(THREE_THREADS, crashed);
+      const off = await summaryFor(9.3 * GIB, crashed);
+      expect(off.threads).toEqual(["off", "off"]);
+      // The crash line, and one threads line.
+      expect(off.extra).toHaveLength(withThreads.extra.length + 1);
+    });
   });
 });
 
@@ -454,6 +564,56 @@ describe("the ESLint environment in a real Node run", () => {
 
 // `bun run lint:web` as ci:web runs it (task 3a48aba3): the package script,
 // through lint.ts, with ESLint replaced by a `bun x` that ends as told.
+/**
+ * Runs `command` in the repository through sh, with a fake `bun x` on PATH:
+ * each `bun x` call exits the next of `codes` and is recorded in `calls`.
+ */
+async function lintShell(command: string, codes: number[]) {
+  const repoRoot = join(import.meta.dirname, "..");
+  const dir = mkdtempSync(join(tmpdir(), "lint-shell-test-"));
+  roots.push(dir);
+  writeFileSync(join(dir, "codes"), codes.join("\n") + "\n");
+  writeFileSync(join(dir, "calls"), "");
+  const fake = join(dir, "bin");
+  mkdirSync(fake);
+  writeFileSync(
+    join(fake, "bun"),
+    [
+      "#!/bin/sh",
+      'if [ "$1" = x ]; then',
+      '  echo "$*" >> "$LINT_FAKE/calls"',
+      '  n=$(wc -l < "$LINT_FAKE/calls")',
+      '  exit "$(sed -n "${n}p" "$LINT_FAKE/codes")"',
+      "fi",
+      'exec "$LINT_REAL_BUN" "$@"',
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(fake, "bun"), 0o755);
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined && key !== "ISOMUX_HEAP_REPORT") env[key] = value;
+  // No ESLint on this PATH: only the fake can answer.
+  env.PATH = `${fake}:/usr/bin:/bin`;
+  env.LINT_FAKE = dir;
+  env.LINT_REAL_BUN = process.execPath;
+  const child = Bun.spawn(["sh", "-c", command], {
+    cwd: repoRoot,
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [, , code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  const calls = readFileSync(join(dir, "calls"), "utf8")
+    .split("\n")
+    .filter(Boolean);
+  return { code, calls };
+}
+
 describe("lint:web", () => {
   const repoRoot = join(import.meta.dirname, "..");
   const script = (
@@ -463,50 +623,8 @@ describe("lint:web", () => {
   ).scripts["lint:web"];
 
   /** Runs the lint:web script with `args`; each `bun x` exits the next code. */
-  async function lintWeb(codes: number[], args = "") {
-    const dir = mkdtempSync(join(tmpdir(), "lint-web-test-"));
-    roots.push(dir);
-    writeFileSync(join(dir, "codes"), codes.join("\n") + "\n");
-    writeFileSync(join(dir, "calls"), "");
-    const fake = join(dir, "bin");
-    mkdirSync(fake);
-    writeFileSync(
-      join(fake, "bun"),
-      [
-        "#!/bin/sh",
-        'if [ "$1" = x ]; then',
-        '  echo "$*" >> "$LINT_FAKE/calls"',
-        '  n=$(wc -l < "$LINT_FAKE/calls")',
-        '  exit "$(sed -n "${n}p" "$LINT_FAKE/codes")"',
-        "fi",
-        'exec "$LINT_REAL_BUN" "$@"',
-        "",
-      ].join("\n"),
-    );
-    chmodSync(join(fake, "bun"), 0o755);
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env))
-      if (value !== undefined && key !== "ISOMUX_HEAP_REPORT") env[key] = value;
-    // No ESLint on this PATH: only the fake can answer.
-    env.PATH = `${fake}:/usr/bin:/bin`;
-    env.LINT_FAKE = dir;
-    env.LINT_REAL_BUN = process.execPath;
-    const child = Bun.spawn(["sh", "-c", `${script} ${args}`], {
-      cwd: repoRoot,
-      env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [, , code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    const calls = readFileSync(join(dir, "calls"), "utf8")
-      .split("\n")
-      .filter(Boolean);
-    return { code, calls };
-  }
+  const lintWeb = (codes: number[], args = "") =>
+    lintShell(`${script} ${args}`, codes);
 
   const web =
     "x eslint --config control-plane/web/eslint.config.mjs control-plane/web";
@@ -536,5 +654,28 @@ describe("lint:web", () => {
     const fix = await lintWeb([0], "--fix");
     expect(fix.calls).toEqual([`${web} --concurrency=off --fix`]);
     expect(fix.code).toBe(0);
+  });
+});
+
+// CI runs lint with --quiet: ESLint then does not run the warn rules at all
+// (the React Compiler rules are most of them), which cuts the stage by about a
+// fifth. By hand, lint still runs and shows them (task 7c0af08b).
+describe("the CI lint stage", () => {
+  const lint = stages.find((stage) => stage.name === "lint")!;
+  const quiet = (call: string) => call.split(" ").includes("--quiet");
+
+  it("runs ESLint with --quiet, on the crash retry too", async () => {
+    const run = await lintShell(lint.command.join(" "), [134, 0]);
+    // The condition the check rests on: both ESLint runs reached the fake.
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls.map(quiet)).toEqual([true, true]);
+    expect(run.code).toBe(0);
+  });
+
+  it("leaves --quiet off a lint by hand", async () => {
+    const run = await lintShell("bun run lint", [0]);
+    expect(run.calls).toHaveLength(1);
+    expect(run.calls.map(quiet)).toEqual([false]);
+    expect(run.code).toBe(0);
   });
 });

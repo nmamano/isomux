@@ -143,7 +143,7 @@ function stubRun(opts: { slowLint?: string } = {}) {
   scripts/test-shards.ts)
     printf '%s\\n' '(fail) a > b [1.00ms]' '${CI_RECORD_PREFIX}${JSON.stringify(fake)}'
     exit 1 ;;
-  "run lint")
+  "run lint"*)
     if [[ -n $SLOW_LINT ]]; then : > "$SLOW_LINT"; exec sleep 30; fi
     exit 0 ;;
   *) exit 0 ;;

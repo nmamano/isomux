@@ -15,6 +15,12 @@ export type HeapUse = {
   lost: number;
   /** How each crashed ESLint run before the last one ended, from its crash marker. */
   crashes: string[];
+  /** The ESLint threads of the first run, from its run marker. */
+  threads?: string;
+  /** The available memory in bytes when the first run started; absent when unknown. */
+  available?: number;
+  /** The available memory in bytes that ESLint threads need. */
+  need?: number;
 };
 
 const PRELOAD = join(import.meta.dir, "heap-preload.cjs");
@@ -28,6 +34,9 @@ type Line = {
   peak?: number;
   limit?: number;
   run?: boolean;
+  threads?: string;
+  available?: number;
+  need?: number;
   crashed?: string;
 };
 
@@ -43,8 +52,12 @@ function parse(line: string): Line | undefined {
 }
 
 /** The report line lint.ts writes before each ESLint run. */
-export function runMarker(threads: string): string {
-  return `${JSON.stringify({ run: true, threads })}\n`;
+export function runMarker(
+  threads: string,
+  available?: number,
+  need?: number,
+): string {
+  return `${JSON.stringify({ run: true, threads, available, need })}\n`;
 }
 
 /** The report line lint.ts writes after an ESLint run that crashed. */
@@ -64,10 +77,17 @@ export function readHeapReport(text: string): HeapUse | undefined {
   let heaps = 0;
   const crashes: string[] = [];
   let worst: { peak: number; limit: number } | undefined;
+  let first: Pick<HeapUse, "threads" | "available" | "need"> | undefined;
   for (const line of text.split("\n")) {
     const entry = parse(line);
     if (!entry) continue;
     if (entry.run === true) {
+      // A marker carries only the fields lint.ts knew.
+      first ??= Object.fromEntries(
+        (["threads", "available", "need"] as const)
+          .filter((key) => entry[key] !== undefined)
+          .map((key) => [key, entry[key]]),
+      );
       heaps += ended.size;
       started = new Set();
       ended = new Set();
@@ -100,10 +120,27 @@ export function readHeapReport(text: string): HeapUse | undefined {
     heaps,
     lost,
     crashes,
+    ...first,
   };
 }
 
 const gib = (bytes: number) => `${(bytes / GIB).toFixed(2)} GiB`;
+
+/**
+ * The warning for an ESLint run with no threads: CI lint took twice as long
+ * with none as with three (68 s against 135 s, 2026-12, task 7c0af08b).
+ */
+function noThreadsLine(stage: string, use: HeapUse): string {
+  const have =
+    use.available === undefined
+      ? "available memory unknown"
+      : `${(use.available / GIB).toFixed(1)} GiB available`;
+  const need =
+    use.need === undefined
+      ? ""
+      : `; threads need ${(use.need / GIB).toFixed(1)} GiB`;
+  return `⚠ ${stage}: ESLint ran with no threads, so it was slower (${have}${need})`;
+}
 
 /** The summary line for one stage, and a warning line when one is due. */
 export function heapLines(stage: string, use: HeapUse | undefined): string[] {
@@ -112,11 +149,15 @@ export function heapLines(stage: string, use: HeapUse | undefined): string[] {
   const crashes = (use?.crashes ?? []).map(
     (ending) => `⚠ ${stage}: ESLint crashed (${ending}) and ran again`,
   );
+  // The retry after a crash always runs with no threads: only the first
+  // run's threads tell whether the machine had the memory for them.
+  const notes =
+    use?.threads === "off" ? [...crashes, noThreadsLine(stage, use)] : crashes;
   if (!use || use.heaps === 0)
     return [
       `${name} no report`,
       `⚠ ${stage} heap: no heap reported; a heap may have hit its V8 limit`,
-      ...crashes,
+      ...notes,
     ];
   const share = use.peakBytes / use.limitBytes;
   const lines = [
@@ -131,7 +172,7 @@ export function heapLines(stage: string, use: HeapUse | undefined): string[] {
     lines.push(
       `⚠ ${stage} heap: ${use.lost} ${use.lost === 1 ? "heap" : "heaps"} of the last run did not report; a heap may have hit its V8 limit`,
     );
-  return [...lines, ...crashes];
+  return [...lines, ...notes];
 }
 
 /** The summary line for a stage's peak RSS, and a warning line when one is due. */

@@ -59,8 +59,9 @@ type Stage = {
 export const stages: Stage[] = [
   { name: "format:check", command: ["bun", "run", "format:check"] },
   // scripts/lint.ts sets ESLint's heap cap, and fails a lint whose last ESLint
-  // run has a heap that did not report.
-  { name: "lint", command: ["bun", "run", "lint"], heap: true },
+  // run has a heap that did not report. --quiet: errors only, and the rules
+  // set to warn do not run, which saves time.
+  { name: "lint", command: ["bun", "run", "lint", "--quiet"], heap: true },
   {
     name: "tsc",
     // The native compiler (TS 7): no Node heap, so the summary reports the

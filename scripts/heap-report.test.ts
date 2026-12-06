@@ -165,6 +165,8 @@ describe("readHeapReport", () => {
       heaps: 1,
       lost: 0,
       crashes: ["exit 133, SIGTRAP"],
+      // The first run's threads: the retry after a crash always runs with none.
+      threads: "3",
     });
   });
 
@@ -187,6 +189,7 @@ describe("readHeapReport", () => {
       heaps: 2,
       lost: 1,
       crashes: ["exit 134, SIGABRT"],
+      threads: "3",
     });
   });
 
