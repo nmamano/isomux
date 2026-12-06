@@ -217,7 +217,9 @@ describe("an answer with automate (task 33891b5b)", () => {
     expect(r.status).toBe(204);
     await waitUntil(() => w.sent().length === 1, "delivered");
     const ref = { id: created.id, prompt: created.prompt, simplify: true };
-    expect(w.loggedRefs()).toEqual([{ ...ref, automate: RULE }]);
+    expect(w.loggedRefs()).toEqual([
+      { ...ref, automate: RULE, answerId: expect.any(String) },
+    ]);
     expect(w.sent()[0]).toBe(
       `[${w.owner.username}] ${askReplyNote({ ...ref, automate: RULE })}Use a picture`,
     );

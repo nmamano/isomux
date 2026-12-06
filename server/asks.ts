@@ -32,10 +32,12 @@ import {
 import type { AskHistory } from "./ask-history.ts";
 import {
   ASK_EDITABLE_KEYS,
+  ASK_OUTCOMES,
   generateAskId,
   generatePagerId,
   isValidPriority,
   type AskAutomateAnswer,
+  type AskAnswerStep,
   type AskCloseInput,
   type AskCommandRun,
   type AskEditableKey,
@@ -307,6 +309,75 @@ function isAutomateRequest(v: unknown): boolean {
   );
 }
 
+const isOptString = (v: unknown) => v === undefined || typeof v === "string";
+
+// An answer's close as the mark keeps it (AskCloseInput).
+function isAskCloseInput(v: unknown): boolean {
+  return (
+    isObject(v) &&
+    (ASK_OUTCOMES as readonly unknown[]).includes(v.outcome) &&
+    isOptString(v.byUserId) &&
+    isOptString(v.answer) &&
+    isOptString(v.app) &&
+    isOptString(v.automate) &&
+    isOptString(v.rule)
+  );
+}
+
+// An answer's mark (task 3d7c839e). A step whose kind this release does not
+// know loads, so a file a later release wrote is not moved aside on a
+// downgrade; its boot drops it. A known kind must be whole.
+function isAskAnswering(v: unknown): boolean {
+  if (
+    !isObject(v) ||
+    typeof v.id !== "string" ||
+    v.id === "" ||
+    typeof v.at !== "number" ||
+    !isObject(v.then) ||
+    typeof v.then.kind !== "string"
+  )
+    return false;
+  const then = v.then;
+  switch (then.kind) {
+    case "close":
+      return isAskCloseInput(then.how);
+    case "automate":
+      return (
+        isOptString(then.byUserId) &&
+        typeof then.words === "string" &&
+        (then.answer === undefined ||
+          (isObject(then.answer) &&
+            (then.answer.outcome === "replied" ||
+              then.answer.outcome === "dismissed" ||
+              then.answer.outcome === "postponed") &&
+            isOptString(then.answer.text)))
+      );
+    case "simplify":
+      return (
+        isOptString(then.byUserId) &&
+        isOptString(then.words) &&
+        isOptString(then.automate)
+      );
+    case "simplifyUndo":
+      return isOptString(then.byUserId);
+    default:
+      return true;
+  }
+}
+
+const KNOWN_ANSWER_STEPS: ReadonlySet<string> = new Set([
+  "close",
+  "automate",
+  "simplify",
+  "simplifyUndo",
+]);
+
+// The entry without its answer's mark: what a close records and a reopen
+// brings back, and the entry once its answer is settled or dropped.
+function withoutMark({ answering: _mark, ...entry }: AskEntry): AskEntry {
+  return entry;
+}
+
 function isAskEntry(v: unknown): v is AskEntry {
   if (typeof v !== "object" || v === null) return false;
   const r = v as Record<string, unknown>;
@@ -440,6 +511,7 @@ function isAskEntry(v: unknown): v is AskEntry {
   if (r.runs !== undefined && !isListOf(r.runs, isAskCommandRun)) return false;
   if (r.automateRequest !== undefined && !isAutomateRequest(r.automateRequest))
     return false;
+  if (r.answering !== undefined && !isAskAnswering(r.answering)) return false;
   if (
     (r.simplifyRequestedAt !== undefined &&
       typeof r.simplifyRequestedAt !== "number") ||
@@ -910,7 +982,28 @@ export interface AskStore {
   // closes the text it answered. beginAnswer is false when one already is.
   beginAnswer(id: string): boolean;
   endAnswer(id: string): void;
+  // True while beginAnswer holds the ask, and while its entry carries an
+  // `answering` mark (task 3d7c839e): one that waits for its boot settle,
+  // or whose settle could not be written.
   answering(id: string): boolean;
+  // The answer is about to be delivered (task 3d7c839e): writes the
+  // entry's `answering` mark with `then`, and returns its answer id for the
+  // message's AskRef. Null, with nothing written, when the entry is gone.
+  // Throws when the write fails: nothing may be sent then.
+  sendingAnswer(id: string, then: AskAnswerStep): string | null;
+  // The agent has the answer: applies the mark's `then` and drops the mark,
+  // in one write, as the close, markAutomate, requestSimplify or
+  // cancelSimplify do it. Null when the entry is gone or carries another
+  // answer's mark. Throws when the write fails; the mark then stays.
+  settleAnswer(id: string, answerId: string): AskEntry | null;
+  // The delivery was refused: the mark goes and the ask is as it was.
+  // Throws when the write fails; the mark then stays.
+  dropAnswer(id: string, answerId: string): void;
+  // At boot, before any message is delivered: each mark is settled when
+  // `reached` finds its answer in the agent's chat or queue, and dropped
+  // otherwise. One write. Returns the entries it settled or dropped, as
+  // they are now (a closed one as it was closed).
+  settleAtBoot(reached: (entry: AskEntry) => boolean): AskEntry[];
   // Every entry of a removed agent, each recorded as agent_removed, except
   // an app's paged ask: it stays open with no agent. Returns how many went.
   removeAgent(agentId: string): number;
@@ -1032,7 +1125,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     for (const entry of closed) {
       try {
         deps.history.record(
-          entry,
+          withoutMark(entry),
           { ...askClosureFor(entry, close), at },
           deps.audienceIds?.(entry),
         );
@@ -1139,14 +1232,114 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     }
   }
 
-  // The store's cancelSimplify, also a rewrite request's take-back.
-  function cancelSimplify(
-    id: string,
+  // A change of one entry, worked out before its commit: the entry after
+  // it (null when it closes) and what runs once it is written (events, the
+  // history row, the page engines). An answer's settle runs its change and
+  // drops the mark in one commit (task 3d7c839e).
+  interface Planned {
+    entry: AskEntry | null;
+    byUserId?: string;
+    after(): void;
+  }
+  const unchanged = (entry: AskEntry): Planned => ({ entry, after() {} });
+
+  function planClose(prev: AskEntry, close: AskCloseInput): Planned {
+    return {
+      entry: null,
+      ...(close.byUserId ? { byUserId: close.byUserId } : {}),
+      after() {
+        recordClosed([prev], close);
+        if (prev.page) tellPage(prev, "closed");
+      },
+    };
+  }
+
+  function planRequestSimplify(
+    prev: AskEntry,
     byUserId: string | undefined,
-  ): AskEntry | null {
-    check();
-    const prev = entries.find((e) => e.id === id);
-    if (!prev || prev.simplifyRequestedAt === undefined) return null;
+    text: string | undefined,
+    automate: string | undefined,
+  ): Planned {
+    const at = now();
+    const entry: AskEntry = {
+      ...prev,
+      simplifyRequestedAt: at,
+      updatedAt: nextVersion(prev, at),
+    };
+    return {
+      entry,
+      after: () =>
+        recordEvent(entry, {
+          kind: "simplify_requested",
+          at,
+          ...(byUserId !== undefined ? { byUserId } : {}),
+          ...(text !== undefined ? { text } : {}),
+          ...(automate !== undefined ? { automate } : {}),
+        }),
+    };
+  }
+
+  function planMarkAutomate(
+    prev: AskEntry,
+    byUserId: string | undefined,
+    words: string,
+    answer: Omit<AskAutomateAnswer, "at"> | undefined,
+  ): Planned & { entry: AskEntry } {
+    const at = now();
+    // The answer stops a ringing page's alarm, as an ack would.
+    const acks =
+      answer !== undefined &&
+      byUserId !== undefined &&
+      prev.page?.state === "ringing" &&
+      !ringsNobody(prev);
+    const entry: AskEntry = {
+      ...prev,
+      ...(acks && prev.page
+        ? {
+            page: {
+              ...prev.page,
+              state: "acked" as const,
+              ackedByUserId: byUserId,
+              ackedAt: at,
+            },
+          }
+        : {}),
+      automateRequest: {
+        at,
+        ...(byUserId !== undefined ? { byUserId } : {}),
+        words,
+        ...(answer ? { answer: { ...answer, at } } : {}),
+      },
+      updatedAt: nextVersion(prev, at),
+    };
+    return {
+      entry,
+      after() {
+        if (answer) {
+          recordEvent(entry, {
+            kind: "answered",
+            at,
+            ...(byUserId !== undefined ? { byUserId } : {}),
+            outcome: answer.outcome,
+            ...(answer.text !== undefined ? { answer: answer.text } : {}),
+            automate: words,
+          });
+        }
+        if (acks && byUserId !== undefined) {
+          recordEvent(entry, { kind: "acked", at, byUserId });
+          tellPage(entry, "acked");
+        }
+      },
+    };
+  }
+
+  // Null when the entry has no simplify mark (the agent's rewrite cleared
+  // it first).
+  function planCancelSimplify(
+    prev: AskEntry,
+    byUserId: string | undefined,
+  ): Planned | null {
+    if (prev.simplifyRequestedAt === undefined) return null;
     const at = now();
     const entry: AskEntry = { ...prev, updatedAt: nextVersion(prev, at) };
     delete entry.simplifyRequestedAt;
@@ -1154,19 +1347,152 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     // its automate request too (task 1b4dfa91); an answered one stays.
     if (entry.automateRequest && entry.automateRequest.answer === undefined)
       delete entry.automateRequest;
-    commit(
-      entries.map((e) => (e.id === id ? entry : e)),
-      [{ kind: "upserted", entry }],
-    );
-    recordEvent(entry, {
-      kind: "simplify_withdrawn",
-      at,
-      ...(byUserId !== undefined ? { byUserId } : {}),
-    });
-    return { ...entry };
+    return {
+      entry,
+      after: () =>
+        recordEvent(entry, {
+          kind: "simplify_withdrawn",
+          at,
+          ...(byUserId !== undefined ? { byUserId } : {}),
+        }),
+    };
   }
 
+  // What an answer the agent has does to its ask (AskAnswerStep), on the
+  // entry without its mark. A step this release does not know changes
+  // nothing.
+  function planStep(prev: AskEntry, then: AskAnswerStep): Planned {
+    switch (then.kind) {
+      case "close":
+        return planClose(prev, then.how);
+      case "automate":
+        return planMarkAutomate(prev, then.byUserId, then.words, then.answer);
+      case "simplify": {
+        const marked = planRequestSimplify(
+          prev,
+          then.byUserId,
+          then.words,
+          then.automate,
+        );
+        // "Rewrite and automate": the words wait for the member's answer.
+        if (then.automate === undefined || marked.entry === null) return marked;
+        const kept = planMarkAutomate(
+          marked.entry,
+          then.byUserId,
+          then.automate,
+          undefined,
+        );
+        return {
+          entry: kept.entry,
+          after() {
+            marked.after();
+            kept.after();
+          },
+        };
+      }
+      case "simplifyUndo":
+        return planCancelSimplify(prev, then.byUserId) ?? unchanged(prev);
+      default:
+        return unchanged(prev);
+    }
+  }
+
+  // Commits the planned changes of several entries in one write, then runs
+  // what each runs after it. `prev` is the entry as a close records it.
+  function commitPlanned(items: { prev: AskEntry; planned: Planned }[]): void {
+    const byId = new Map(items.map((item) => [item.prev.id, item]));
+    const next = entries.flatMap((e) => {
+      const item = byId.get(e.id);
+      if (!item) return [e];
+      return item.planned.entry === null ? [] : [item.planned.entry];
+    });
+    commit(
+      next,
+      items.map(({ prev, planned }) =>
+        planned.entry === null
+          ? {
+              kind: "removed" as const,
+              entry: prev,
+              ...(planned.byUserId ? { byUserId: planned.byUserId } : {}),
+            }
+          : { kind: "upserted" as const, entry: planned.entry },
+      ),
+    );
+    for (const { planned } of items) planned.after();
+  }
+
+  // The store's cancelSimplify, also a rewrite request's take-back.
+  function cancelSimplify(
+    id: string,
+    byUserId: string | undefined,
+  ): AskEntry | null {
+    check();
+    const prev = entries.find((e) => e.id === id);
+    if (!prev) return null;
+    const planned = planCancelSimplify(prev, byUserId);
+    if (!planned?.entry) return null;
+    commitPlanned([{ prev, planned }]);
+    return { ...planned.entry };
+  }
+
+  // The open entry with this answer's mark, or null.
+  const markedBy = (id: string, answerId: string) =>
+    entries.find((e) => e.id === id && e.answering?.id === answerId) ?? null;
+
   return {
+    // The mark is the server's: no client sees it, so no change goes out,
+    // and the ask's version stays (a refused answer is sent again as the
+    // card showed it).
+    sendingAnswer(id, then) {
+      check();
+      const prev = entries.find((e) => e.id === id);
+      if (!prev) return null;
+      const answerId = crypto.randomUUID();
+      const entry: AskEntry = {
+        ...prev,
+        answering: { id: answerId, at: now(), then },
+      };
+      commit(
+        entries.map((e) => (e.id === id ? entry : e)),
+        [],
+      );
+      return answerId;
+    },
+    settleAnswer(id, answerId) {
+      check();
+      const marked = markedBy(id, answerId);
+      if (!marked?.answering) return null;
+      const prev = withoutMark(marked);
+      const planned = planStep(prev, marked.answering.then);
+      commitPlanned([{ prev, planned }]);
+      return { ...(planned.entry ?? prev) };
+    },
+    dropAnswer(id, answerId) {
+      check();
+      const marked = markedBy(id, answerId);
+      if (!marked) return;
+      const entry = withoutMark(marked);
+      commit(
+        entries.map((e) => (e.id === id ? entry : e)),
+        [],
+      );
+    },
+    settleAtBoot(reached) {
+      check();
+      const items = entries.flatMap((marked) => {
+        if (!marked.answering) return [];
+        const prev = withoutMark(marked);
+        const { then } = marked.answering;
+        const planned =
+          KNOWN_ANSWER_STEPS.has(then.kind) && reached({ ...marked })
+            ? planStep(prev, then)
+            : unchanged(prev);
+        return [{ prev, planned }];
+      });
+      if (items.length === 0) return [];
+      commitPlanned(items);
+      return items.map(({ prev, planned }) => ({ ...(planned.entry ?? prev) }));
+    },
     beginAnswer(id) {
       if (inFlight.has(id)) return false;
       inFlight.add(id);
@@ -1176,7 +1502,10 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       inFlight.delete(id);
     },
     answering(id) {
-      return inFlight.has(id);
+      return (
+        inFlight.has(id) ||
+        entries.some((e) => e.id === id && e.answering !== undefined)
+      );
     },
     get(id) {
       check();
@@ -1404,75 +1733,17 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       check();
       const prev = entries.find((e) => e.id === id);
       if (!prev) return null;
-      const at = now();
-      const entry: AskEntry = {
-        ...prev,
-        simplifyRequestedAt: at,
-        updatedAt: nextVersion(prev, at),
-      };
-      commit(
-        entries.map((e) => (e.id === id ? entry : e)),
-        [{ kind: "upserted", entry }],
-      );
-      recordEvent(entry, {
-        kind: "simplify_requested",
-        at,
-        ...(byUserId !== undefined ? { byUserId } : {}),
-        ...(text !== undefined ? { text } : {}),
-        ...(automate !== undefined ? { automate } : {}),
-      });
-      return { ...entry };
+      const planned = planRequestSimplify(prev, byUserId, text, automate);
+      commitPlanned([{ prev, planned }]);
+      return { ...planned.entry! };
     },
     markAutomate(id, byUserId, words, answer) {
       check();
       const prev = entries.find((e) => e.id === id);
       if (!prev) return null;
-      const at = now();
-      // The answer stops a ringing page's alarm, as an ack would.
-      const acks =
-        answer !== undefined &&
-        byUserId !== undefined &&
-        prev.page?.state === "ringing" &&
-        !ringsNobody(prev);
-      const entry: AskEntry = {
-        ...prev,
-        ...(acks && prev.page
-          ? {
-              page: {
-                ...prev.page,
-                state: "acked" as const,
-                ackedByUserId: byUserId,
-                ackedAt: at,
-              },
-            }
-          : {}),
-        automateRequest: {
-          at,
-          ...(byUserId !== undefined ? { byUserId } : {}),
-          words,
-          ...(answer ? { answer: { ...answer, at } } : {}),
-        },
-        updatedAt: nextVersion(prev, at),
-      };
-      commit(
-        entries.map((e) => (e.id === id ? entry : e)),
-        [{ kind: "upserted", entry }],
-      );
-      if (answer) {
-        recordEvent(entry, {
-          kind: "answered",
-          at,
-          ...(byUserId !== undefined ? { byUserId } : {}),
-          outcome: answer.outcome,
-          ...(answer.text !== undefined ? { answer: answer.text } : {}),
-          automate: words,
-        });
-      }
-      if (acks && byUserId !== undefined) {
-        recordEvent(entry, { kind: "acked", at, byUserId });
-        tellPage(entry, "acked");
-      }
-      return { ...entry };
+      const planned = planMarkAutomate(prev, byUserId, words, answer);
+      commitPlanned([{ prev, planned }]);
+      return { ...planned.entry };
     },
     cancelSimplify(id, byUserId) {
       return cancelSimplify(id, byUserId);
@@ -1578,7 +1849,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       // agent withdrew, or a step that is done, stays closed although an
       // answer to it was queued.
       if (!ANSWER_CLOSES.has(closed.closure.outcome)) return null;
-      const prev = closed.entry;
+      const prev = withoutMark(closed.entry);
       const entry: AskEntry = { ...prev, updatedAt: nextVersion(prev, at) };
       // The close told the page engines it was resolved: it never rings
       // again, acked by who took it back, else by who answered.
@@ -1607,20 +1878,12 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     },
     remove(id, close) {
       check();
-      const prev = entries.find((e) => e.id === id);
-      if (!prev) return null;
-      commit(
-        entries.filter((e) => e.id !== id),
-        [
-          {
-            kind: "removed",
-            entry: prev,
-            ...(close.byUserId ? { byUserId: close.byUserId } : {}),
-          },
-        ],
-      );
-      recordClosed([prev], close);
-      if (prev.page) tellPage(prev, "closed");
+      const found = entries.find((e) => e.id === id);
+      if (!found) return null;
+      // A closed ask keeps no mark (task 3d7c839e): a take-back reopens it
+      // free.
+      const prev = withoutMark(found);
+      commitPlanned([{ prev, planned: planClose(prev, close) }]);
       return { ...prev };
     },
 
@@ -1764,7 +2027,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       const kept = new Map<string, AskEntry>();
       for (const entry of theirs) {
         if (!entry.app || !entry.page) continue;
-        const { sessionId: _session, ...rest } = entry;
+        const { sessionId: _session, answering: _mark, ...rest } = entry;
         const orphan: AskEntry = { ...rest, agentId: "" };
         if (isAskEntry(orphan)) kept.set(entry.id, orphan);
       }
@@ -1791,7 +2054,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
 // The entry without its opening session, which is for the reply note only,
 // with everyone it is for now by name (task 9461c464).
 export function askMemberWire(
-  { sessionId: _session, page, ...entry }: AskEntry,
+  { sessionId: _session, answering: _mark, page, ...entry }: AskEntry,
   memberName: (userId: string) => string | null,
   audience: AskAudienceDeps,
 ): AskMemberWire {

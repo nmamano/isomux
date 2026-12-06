@@ -1631,6 +1631,34 @@ export function createAgentManager(deps: ManagerDeps) {
   }
 
   // Get cached logs for an agent (used when browser connects after restore)
+  // Whether the answer `answerId` to ask `askId` reached the agent (task
+  // 3d7c839e): a member message in its chat, its queue, or a delivery the
+  // engine took and did not save, carries that AskRef.
+  function askAnswerReached(
+    agentId: string,
+    askId: string,
+    answerId: string,
+  ): boolean {
+    const isIt = (ask: unknown) =>
+      typeof ask === "object" &&
+      ask !== null &&
+      (ask as Partial<AskRef>).id === askId &&
+      (ask as Partial<AskRef>).answerId === answerId;
+    if (
+      (logCache.get(agentId) ?? []).some(
+        (e) => e.kind === "user_message" && isIt(e.metadata?.ask),
+      )
+    )
+      return true;
+    const managed = agents.get(agentId);
+    if (!managed) return false;
+    return [
+      managed.messageQueue,
+      ...(managed.unsavedDelivery?.groups.map((g) => g.items) ?? []),
+      managed.freeModelResend ?? [],
+    ].some((items) => items.some((item) => isIt(item.ask)));
+  }
+
   function getAgentLogs(agentId: string): LogEntry[] {
     return logCache.get(agentId) ?? [];
   }
@@ -11328,6 +11356,7 @@ export function createAgentManager(deps: ManagerDeps) {
     validateEnvPath,
     onEvent,
     getAgentLogs,
+    askAnswerReached,
     getAgentCommands,
     listSessions,
     getCurrentSessionId,

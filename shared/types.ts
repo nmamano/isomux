@@ -1740,7 +1740,38 @@ export interface AskEntry {
   // The office feature that opened the ask, on an ask with no agent: a page
   // about the member's own WhatsApp or Discord link. For that member only.
   office?: AskOfficeSource;
+  // An answer on its way to the agent (task 3d7c839e), written before the
+  // delivery: what the store does once the agent has it. A server stop
+  // before that is settled at boot from the agent's chat and queue. Set by
+  // the server only, never sent to a client.
+  answering?: AskAnswering;
 }
+
+// The answer an ask waits on. `id` is the answer's id, on its message's
+// AskRef (`answerId`); `then` the store change it makes once the agent has
+// it.
+export interface AskAnswering {
+  id: string;
+  at: number;
+  then: AskAnswerStep;
+}
+
+// What an answer the agent has does to its ask. `close`: a reply, dismiss
+// or postpone (also a messaging draft's answer and a run's answer).
+// `automate`: "... and automate" keeps the ask open (markAutomate).
+// `simplify`: a rewrite request marks it (requestSimplify), and with
+// `automate` also keeps its rule (markAutomate, no answer). `simplifyUndo`:
+// the rewrite request is withdrawn (cancelSimplify).
+export type AskAnswerStep =
+  | { kind: "close"; how: AskCloseInput }
+  | {
+      kind: "automate";
+      byUserId?: string;
+      words: string;
+      answer?: Omit<AskAutomateAnswer, "at">;
+    }
+  | { kind: "simplify"; byUserId?: string; words?: string; automate?: string }
+  | { kind: "simplifyUndo"; byUserId?: string };
 
 // An ask's automate request (task 1b4dfa91). `words`: the member's words
 // for the rule, "" when the agent proposes it. `answer`: the member's answer,
@@ -2039,6 +2070,9 @@ export interface AskRef {
   // of the proposed rule, this line; a dismiss says the rule is not wanted.
   ruleChange?: string;
   ruleDeclined?: boolean;
+  // The answer's id (task 3d7c839e): the ask's `answering.id` while the
+  // store waits on it, so a boot finds this message in the chat or queue.
+  answerId?: string;
 }
 
 export function generateAskId(existing?: string[]): string {

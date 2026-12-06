@@ -888,6 +888,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       automate?: string;
       ruleChange?: string;
       ruleDeclined?: boolean;
+      answerId?: string;
     },
   ): Promise<UserSendAcceptance> {
     const username = attributionFor(identity).username;
@@ -909,6 +910,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       ...(opts.automate !== undefined ? { automate: opts.automate } : {}),
       ...(opts.ruleChange !== undefined ? { ruleChange: opts.ruleChange } : {}),
       ...(opts.ruleDeclined ? { ruleDeclined: true } : {}),
+      ...(opts.answerId !== undefined ? { answerId: opts.answerId } : {}),
     };
     const send = (device: string | undefined) =>
       sendMemberMessage(entry.agentId, text, username, device, undefined, {

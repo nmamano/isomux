@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 # Model-check the asks model (formal/asks/README.md).
 #
-#   formal/asks/check.sh             every model, witness, mutant, gap and limit
+#   formal/asks/check.sh             every model, witness and mutant
 #   formal/asks/check.sh AsksMember  one model (a .cfg name in this folder)
 #
-# A model passes when TLC finds no violation. A witness, a mutant, a gap and
-# a limit pass when TLC reports the one property they name as violated:
+# A model passes when TLC finds no violation. A witness and a mutant pass
+# when TLC reports the one property they name as violated:
 #   - witness: a step that must be reachable (a property that holds proves
 #     nothing if its step never happens);
-#   - mutant: a defect put back (Bugs); the property must catch it;
-#   - gap: a model of the code where a gap can happen (README "Gaps"); the
-#     property must see it, so the run flips red when a fix lands in the code
-#     and the model is not brought in step;
-#   - limit: a documented limit switched on (Limits); the property shows it.
+#   - mutant: a defect put back (Bugs); the property must catch it.
+# A model with a documented limit switched on (Limits) holds every property.
 #
 # Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 2g),
@@ -116,9 +113,11 @@ expect() {
 
 # The models that hold every property (README "Models").
 models=(AsksMember AsksSeveral AsksRoom AsksValues AsksValuesNamed AsksRace
-  AsksRaceRewrite)
+  AsksRaceRewrite AsksStop AsksWriteFail)
 
-# <base cfg>:<witness>
+# <base cfg>:<witness>[:<bugs put back>]. A branch the fix leaves no way to
+# reach has its witness with the bug that reaches it: no queued answer of a
+# withdrawn ask is left once the mark is durable (noDurableMark).
 witnesses=(
   AsksMember:W_Reply AsksMember:W_Dismiss AsksMember:W_Postpone
   AsksMember:W_RewriteEdit AsksMember:W_RuleDecline AsksMember:W_OwnerOther
@@ -131,7 +130,8 @@ witnesses=(
   AsksValuesNamed:W_Save AsksValuesNamed:W_MoveSave
   AsksRace:W_Reply AsksRace:W_Delete AsksRace:W_TakeBack
   AsksRace:W_VersionRefused AsksRace:W_EditBusy AsksRace:W_DeleteBusy
-  AsksRaceRewrite:W_EditBusy AsksStop:W_TakeBackKept
+  AsksRaceRewrite:W_EditBusy 'AsksStop:W_TakeBackKept:"noDurableMark"'
+  AsksStop:W_BootSettled AsksStop:W_BootDropped AsksWriteFail:W_MarkBusy
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -159,30 +159,10 @@ mutants=(
   'editInFlightRewrite:"editInFlight":AsksRaceRewrite:NoCloseNewer'
   'deleteInFlight:"deleteInFlight":AsksRace:DeletedTakesNone'
   'deleteTakeBack:"deleteInFlight","takeBackWithdrawn":AsksRace:NoWithdrawnReopen'
-  'stopTakeBack:"takeBackWithdrawn":AsksStop:NoWithdrawnReopen'
-  'stopDeleted:"takeBackWithdrawn":AsksStop:DeletedTakesNone'
-)
-
-# <gap>:<cfg>:<property>, one run per property the gap breaks.
-gaps=(
-  stopAnswerTwice:AsksStop:AnswerOnce
-)
-
-# <label>:<cfg>:<property>
-limits=(
-  writeFail:AsksWriteFail:AnswerOnce
-)
-
-# Every property, one by one (NoOldTextAnswer is NoStaleQuote, NoCloseNewer
-# and RuleOnAnswered).
-props=(OnlyNamed AnswerOnce NoStaleQuote NoCloseNewer RuleOnAnswered
-  ValueOnlyItsRequest DeletedTakesNone NoWithdrawnReopen)
-
-# <cfg>:<the properties its gap and limit runs break>: the cfg must hold
-# every other property.
-rest=(
-  'AsksStop:AnswerOnce'
-  'AsksWriteFail:AnswerOnce'
+  'noDurableMark:"noDurableMark":AsksStop:AnswerOnce'
+  'writeFailNoMark:"noDurableMark":AsksWriteFail:AnswerOnce'
+  'stopTakeBack:"noDurableMark","takeBackWithdrawn":AsksStop:NoWithdrawnReopen'
+  'stopDeleted:"noDurableMark","takeBackWithdrawn":AsksStop:DeletedTakesNone'
 )
 
 if [ $# -gt 0 ]; then
@@ -192,41 +172,13 @@ fi
 
 for name in "${models[@]}"; do check_model "$name"; done
 for entry in "${witnesses[@]}"; do
-  base=${entry%%:*} w=${entry#*:}
-  derive "$base" "$work/$base-$w.cfg" "$w" ""
+  IFS=: read -r base w bugs <<<"$entry"
+  derive "$base" "$work/$base-$w.cfg" "$w" "${bugs:-}"
   expect "$base-$w" "$work/$base-$w.cfg" "$w"
 done
 for entry in "${mutants[@]}"; do
   IFS=: read -r label bugs base prop <<<"$entry"
   derive "$base" "$work/$base-$label.cfg" "$prop" "$bugs"
   expect "$base-$label" "$work/$base-$label.cfg" "$prop"
-done
-for entry in "${gaps[@]}"; do
-  IFS=: read -r gap base prop <<<"$entry"
-  derive "$base" "$work/$base-gap-$gap.cfg" "$prop" ""
-  expect "$base-gap-$gap" "$work/$base-gap-$gap.cfg" "$prop"
-done
-for entry in "${limits[@]}"; do
-  IFS=: read -r label base prop <<<"$entry"
-  derive "$base" "$work/$base-limit-$label.cfg" "$prop" ""
-  expect "$base-limit-$label" "$work/$base-limit-$label.cfg" "$prop"
-done
-for entry in "${rest[@]}"; do
-  base=${entry%%:*} broken=" ${entry#*:} "
-  out="$work/$base-rest.cfg" log="$work/$base-rest.log"
-  sed -e '/^INVARIANT/d' "$here/$base.cfg" >"$out"
-  printf 'INVARIANT TypeOK\n' >>"$out"
-  for prop in "${props[@]}"; do
-    case "$broken" in *" $prop "*) ;; *) printf 'INVARIANT %s\n' "$prop" >>"$out" ;; esac
-  done
-  code=$(tlc "$out" "$log")
-  if [ "$code" = 0 ] && grep -q "No error has been found" "$log"; then
-    echo "ok    $base-rest: holds every property but$broken"
-  else
-    cp "$log" "$logs/asks-$base-rest.log"
-    echo "FAIL  $base-rest (TLC exit $code); trace in $logs/asks-$base-rest.log"
-    grep -m1 "^Error:" "$log" || true
-    failed=1
-  fi
 done
 exit $failed

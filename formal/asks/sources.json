@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "server/routes/handlers/asks.ts",
-      "file": "5cde6dd86799e220997301e98210e878fd4eb6741efd276556ee8eabbefa0354"
+      "file": "1c9ec6aa99d7e17d4ad4960fce043b32d3016b24575990f369f78bb46577d106"
     },
     {
       "path": "server/asks.ts",
@@ -12,7 +12,7 @@
         "askRoomAudience": "f19e653902b7b704e258de77a5001f172d1794035da84258cae03649e394bb11",
         "askVisibleTo": "f27d7926a682a1c40b58ade52f86455ae1d00b4a93d2c276ead7546c79a82bae",
         "askShownToOwnerAsOther": "0410225bafe1fc90bdda8cb7a8adbac380f2991ec3330bd4586a99681f579396",
-        "createAskStore": "4381b03735619beda3992e21e405de1bcca3da7f4c60e6da196e3cd93f439cc6"
+        "createAskStore": "9260a2039a3decb04fa702303c4cb59de2b5635ba1916308cc42aa4eb30f68a4"
       }
     },
     {
@@ -38,7 +38,7 @@
     {
       "path": "server/office-session-projection.ts",
       "symbols": {
-        "createSessionProjection.deliverAskAnswer": "7b2632168544a1eb9082ab492453614c407547cf13ebb793b948e87712b672ec"
+        "createSessionProjection.deliverAskAnswer": "3fa305d9527fc16656da4999a62f9e7249d78192e2aaa270cafa65a38a61e98d"
       }
     },
     {
@@ -46,6 +46,18 @@
       "symbols": {
         "ReplyAskCard.commit": "b9e6471abaf45f5bee48cb7bdba975f53250c301a66fbd21b24d0cbb8338a87d",
         "ReplyAskCard.flush": "d054e47687f851e972afd807adc5497a3953e7c317d65064a48aca84a48953f5"
+      }
+    },
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.askAnswerReached": "fd722343443e18de95e62835ac9dea71b08da61adc8ee364867f1f8d8be46ba2"
+      }
+    },
+    {
+      "path": "server/agent-restore.ts",
+      "symbols": {
+        "createAgentRestore.restoreAgents": "b396bd1b502ed928d8761ae87472420e997c01812ec51f46acbf00f8815da832"
       }
     }
   ]

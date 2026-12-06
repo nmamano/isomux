@@ -4604,6 +4604,8 @@ function buildExecutorDeps(
       contentTypeFor: (filename) => httpContentTypeForFilename(filename),
       untrustedFileHeaders,
       deliver: deliverAskAnswer,
+      askAnswerReached: (agentId, askId, answerId) =>
+        agentManager.askAnswerReached(agentId, askId, answerId),
       messaging: messagingReplies,
     }),
   );
@@ -7365,7 +7367,27 @@ function runBackgroundBoot(
 
   agentsRestored = false;
   const restorePromise = (async () => {
-    const restored = await agentManager.restoreAgents();
+    const restored = await agentManager.restoreAgents({
+      // An answer on its way when the server stopped (task 3d7c839e): its
+      // ask closes when the agent's chat or queue has it, and is free again
+      // when not. Before any message moves.
+      beforeReplay: () => {
+        try {
+          askStore?.settleAtBoot((entry) =>
+            agentManager.askAnswerReached(
+              entry.agentId,
+              entry.id,
+              entry.answering?.id ?? "",
+            ),
+          );
+        } catch (err) {
+          console.warn(
+            "[bootstrap] the asks' answers could not be settled:",
+            err,
+          );
+        }
+      },
+    });
     // The automatic log cleanup waits for this (the pruner's keep-newest
     // floor and active sessions need the live agents); ask for a check now.
     // A tick still running (a due backup) ignores it, and the next check,

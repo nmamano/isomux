@@ -151,7 +151,8 @@ NoCard == <<>>
 Closing == {"reply", "dismiss", "postpone", "replyAuto"}
 
 VARIABLES
-    p,          \* the plain ask in the store: [st, ver, rule, mark, ansVer]
+    p,          \* the plain ask in the store: [st, ver, rule, mark, ansVer,
+                \* pend: the n of the answer its mark waits on, 0 for none]
     hist,       \* its history record: how it closed, and the entry as it was
     card,       \* the version each member's browser shows, -1 for none
     held,       \* each member's answer between the tap and the post
@@ -191,6 +192,10 @@ AgentMayCall(route, c) ==
 \* The member whose userId an agent caller's token carries.
 AgentMember(c) == IF c = "ownerAgentPrivileged" THEN "own" ELSE manager
 On(fam) == fam \in Families
+\* An answer is on its way: in memory (the in-flight set), or as the
+\* entry's mark on disk (task 3d7c839e), which outlives a stop and a
+\* failed write of the close until the boot settles it.
+Busy == delivering \/ p.pend # 0
 
 \* ---------------------------------------------------------------------------
 \* Who may answer, as the code decides it: MAY_ANSWER read with the live
@@ -251,7 +256,8 @@ SpecMay(m, ask) ==
           /\ (ask \in SecretIds => reqs[ask].target = manager)
 
 \* ---------------------------------------------------------------------------
-PInit == [st |-> None, ver |-> 0, rule |-> FALSE, mark |-> FALSE, ansVer |-> -1]
+PInit == [st |-> None, ver |-> 0, rule |-> FALSE, mark |-> FALSE, ansVer |-> -1,
+          pend |-> 0]
 
 Init ==
   /\ p = PInit
@@ -321,7 +327,7 @@ RuleOk(k) ==
 ChecksBeforeVersion(m, h) ==
   /\ p.st = "open" \/ (Bug("answerClosed") /\ p.st = "withdrawn")
   /\ PlainVisible(m)
-  /\ ~delivering \/ Bug("noBusy")
+  /\ ~Busy \/ Bug("noBusy")
   /\ RuleOk(h.kind)
 \* The post names the version its card showed, and a changed ask answers 409
 \* ask_changed (task 41d23a98). Bug noAnswerVersion drops the check.
@@ -329,6 +335,10 @@ Answerable(m, h) ==
   /\ ChecksBeforeVersion(m, h)
   /\ h.ver = p.ver \/ Bug("noAnswerVersion")
 SentKind(k) == IF p.rule /\ k = "dismiss" THEN "ruleDecline" ELSE k
+
+\* The mark the store writes before the delivery (sendingAnswer, task
+\* 3d7c839e). Bug noDurableMark writes none: the busy set is memory only.
+Marked(n) == IF Bug("noDurableMark") THEN p ELSE [p EXCEPT !.pend = n]
 
 \* The held answer posts (flush). A browser that saw the ask close drops it
 \* (closedHere); everything else posts the body as it was tapped.
@@ -338,19 +348,23 @@ Flush(m) ==
   /\ held' = [held EXCEPT ![m] = NoHeld]
   /\ IF card[m] >= 0 /\ Answerable(m, h)
      THEN /\ delivering' = TRUE
+          /\ p' = Marked(h.n)
           /\ fly' = fly \cup {[by |-> m, seen |-> h.ver, quoted |-> p.ver,
                                kind |-> SentKind(h.kind), n |-> h.n,
                                stage |-> "posted"]}
           /\ wrongAnswerer' = (wrongAnswerer \/ ~SpecMay(m, "P"))
           /\ lateAnswer' = (lateAnswer \/ deleted)
           /\ UNCHANGED events
-     ELSE /\ UNCHANGED <<delivering, fly, wrongAnswerer, lateAnswer>>
+     ELSE /\ UNCHANGED <<p, delivering, fly, wrongAnswerer, lateAnswer>>
           /\ events' = events \cup
-               (IF card[m] >= 0 /\ delivering /\ p.st = "open"
+               (IF card[m] >= 0 /\ Busy /\ p.st = "open"
                 THEN {"busy"} ELSE {}) \cup
+               (IF card[m] >= 0 /\ ~delivering /\ p.pend # 0
+                   /\ p.st = "open"
+                THEN {"markBusy"} ELSE {}) \cup
                (IF card[m] >= 0 /\ ChecksBeforeVersion(m, h)
                 THEN {"versionRefused"} ELSE {})
-  /\ UNCHANGED <<p, hist, card, queue, read, deleted, reqs, vcard, store,
+  /\ UNCHANGED <<hist, card, queue, read, deleted, reqs, vcard, store,
                  runner, vcount, owners, reach, manager, env, taps, stops,
                  fails, staleQuote, closeNewer, reopenWithdrawn>>
 
@@ -361,13 +375,17 @@ AgentPost == \E c \in AgentCallers :
   /\ AgentMayCall("asks.reply", c) /\ taps < MaxTaps
   /\ Answerable(AgentMember(c), [ver |-> p.ver, kind |-> "reply"])
   /\ delivering' = TRUE
+  /\ p' = Marked(taps + 1)
   /\ fly' = fly \cup {[by |-> Agent, seen |-> p.ver, quoted |-> p.ver,
                        kind |-> "reply", n |-> taps + 1, stage |-> "posted"]}
   /\ taps' = taps + 1
   /\ wrongAnswerer' = (wrongAnswerer \/ ~SpecMay(Agent, "P"))
-  /\ UNCHANGED <<p, hist, card, held, queue, read, deleted, reqs, vcard,
+  /\ UNCHANGED <<hist, card, held, queue, read, deleted, reqs, vcard,
                  store, runner, vcount, owners, reach, manager, env, stops,
                  fails, lateAnswer, staleQuote, closeNewer, reopenWithdrawn, events>>
+
+\* Every message the agent has or will read.
+Got == read \cup {queue[i] : i \in 1..Len(queue)}
 
 Msg(f) == [ask |-> "P", by |-> f.by, kind |-> f.kind, seen |-> f.seen,
            quoted |-> f.quoted, n |-> f.n, val |-> FALSE]
@@ -385,41 +403,50 @@ Accept(f) ==
                  stops, fails, wrongAnswerer, closeNewer, reopenWithdrawn,
                  events>>
 
-\* ...or it is refused: the ask stays as it was.
+\* ...or it is refused: the mark goes (dropAnswer) and the ask stays as it
+\* was.
 Refuse(f) ==
   /\ f \in fly /\ f.stage = "posted"
   /\ fly' = fly \ {f}
   /\ delivering' = (fly' # {})
+  /\ p' = IF p.pend = f.n THEN [p EXCEPT !.pend = 0] ELSE p
   /\ events' = events \cup {"deliverRefused"}
-  /\ UNCHANGED <<p, hist, card, held, queue, read, deleted, reqs, vcard,
+  /\ UNCHANGED <<hist, card, held, queue, read, deleted, reqs, vcard,
                  store, runner, vcount, owners, reach, manager, env, taps,
                  stops, fails, wrongAnswerer, lateAnswer, staleQuote,
                  closeNewer, reopenWithdrawn>>
 
-\* After the await: store.remove, markAutomate or requestSimplify on the
-\* ask's id, whatever the entry holds now; then delivering.delete.
+\* The change an answer the agent has makes, on the entry without its mark:
+\* the close (store.remove), the rule stage (markAutomate) or the rewrite
+\* mark (requestSimplify). One write with the mark's drop.
+Settle(kind, quoted, seen) ==
+  LET base == [p EXCEPT !.pend = 0] IN
+  /\ closeNewer' = (closeNewer \/ p.ver # quoted)
+  /\ IF kind = "rewrite"
+     THEN /\ p' = [base EXCEPT !.mark = TRUE]
+          /\ hist' = hist
+     ELSE IF kind = "replyAuto"
+     THEN /\ p' = [base EXCEPT !.rule = TRUE, !.ansVer = seen]
+          /\ hist' = hist
+     ELSE /\ p' = [base EXCEPT !.st = "closed", !.rule = FALSE]
+          /\ hist' = [kind |-> "answered", entry |-> base]
+
+\* After the await: settleAnswer runs the change of the answer whose mark
+\* the entry carries; then delivering.delete. Bug noDurableMark has no mark:
+\* the change runs on the ask's id, whatever the entry holds now.
 Close(f) ==
   /\ f \in fly /\ f.stage = "accepted"
   /\ fly' = fly \ {f}
   /\ delivering' = (fly' # {})
-  /\ IF p.st # "open" THEN UNCHANGED <<p, hist, closeNewer>>
-     ELSE IF f.kind = "rewrite"
-     THEN /\ p' = [p EXCEPT !.mark = TRUE]
-          /\ hist' = hist
-          /\ closeNewer' = (closeNewer \/ p.ver # f.quoted)
-     ELSE IF f.kind = "replyAuto"
-     THEN /\ p' = [p EXCEPT !.rule = TRUE, !.ansVer = f.seen]
-          /\ hist' = hist
-          /\ closeNewer' = (closeNewer \/ p.ver # f.quoted)
-     ELSE /\ p' = [p EXCEPT !.st = "closed", !.rule = FALSE]
-          /\ hist' = [kind |-> "answered", entry |-> p]
-          /\ closeNewer' = (closeNewer \/ p.ver # f.quoted)
+  /\ IF p.st # "open" \/ (~Bug("noDurableMark") /\ p.pend # f.n)
+     THEN UNCHANGED <<p, hist, closeNewer>>
+     ELSE Settle(f.kind, f.quoted, f.seen)
   /\ UNCHANGED <<card, held, queue, read, deleted, reqs, vcard, store, runner,
                  vcount, owners, reach, manager, env, taps, stops, fails,
                  wrongAnswerer, lateAnswer, staleQuote, reopenWithdrawn, events>>
 
-\* Limit writeFail: the write after the await fails; close logs it and the
-\* entry stays open as it was.
+\* Limit writeFail: the write after the await fails; sendAnswer logs it and
+\* the entry stays open with its mark, so it stays busy until the boot.
 CloseFails(f) ==
   /\ "writeFail" \in Limits /\ fails < 1
   /\ f \in fly /\ f.stage = "accepted"
@@ -441,7 +468,7 @@ EditOk ==
        (~delivering /\ \A m \in Members : held[m] = NoHeld)
 Edit ==
   /\ EditOk
-  /\ ~delivering \/ Bug("editInFlight")
+  /\ ~Busy \/ Bug("editInFlight")
   /\ p' = [p EXCEPT !.ver = p.ver + 1, !.mark = FALSE]
   /\ UNCHANGED <<hist, card, held, delivering, fly, queue, read, deleted,
                  reqs, vcard, store, runner, vcount, owners, reach, manager,
@@ -449,7 +476,7 @@ Edit ==
 
 \* The refused edit: an answer is being sent (409 ask_busy).
 EditBusy ==
-  /\ EditOk /\ delivering /\ ~Bug("editInFlight")
+  /\ EditOk /\ Busy /\ ~Bug("editInFlight")
   /\ "editBusy" \notin events
   /\ events' = events \cup {"editBusy"}
   /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
@@ -464,9 +491,9 @@ DeleteOk ==
   /\ DeleteTiming = "quiet" => ~delivering
 Delete ==
   /\ DeleteOk
-  /\ ~delivering \/ Bug("deleteInFlight")
-  /\ p' = [p EXCEPT !.st = "withdrawn"]
-  /\ hist' = [kind |-> "withdrawn", entry |-> p]
+  /\ ~Busy \/ Bug("deleteInFlight")
+  /\ p' = [p EXCEPT !.st = "withdrawn", !.pend = 0]
+  /\ hist' = [kind |-> "withdrawn", entry |-> [p EXCEPT !.pend = 0]]
   /\ deleted' = TRUE
   /\ UNCHANGED <<card, held, delivering, fly, queue, read, reqs, vcard, store,
                  runner, vcount, owners, reach, manager, env, taps, stops,
@@ -474,7 +501,7 @@ Delete ==
 
 \* The refused delete: an answer is being sent (409 ask_busy).
 DeleteBusy ==
-  /\ DeleteOk /\ delivering /\ ~Bug("deleteInFlight")
+  /\ DeleteOk /\ Busy /\ ~Bug("deleteInFlight")
   /\ "deleteBusy" \notin events
   /\ events' = events \cup {"deleteBusy"}
   /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
@@ -524,15 +551,27 @@ Read ==
                  store, runner, vcount, owners, reach, manager, env, taps,
                  stops, fails, ghosts>>
 
-\* A server stop: memory goes (the busy set, the answers in flight); the
-\* store, the queue and the browsers stay.
+\* A server stop and the boot: memory goes (the busy set, the answers in
+\* flight); the store, the queue and the browsers stay. The boot settles
+\* the ask's mark before anything else runs (settleAtBoot in
+\* restoreAgents' beforeReplay): a mark whose answer the agent's queue or
+\* chat holds is settled as the live close does; any other mark goes.
 Stop ==
   /\ On("stop") /\ stops < 1
   /\ stops' = stops + 1
   /\ fly' = {} /\ delivering' = FALSE
-  /\ UNCHANGED <<p, hist, card, held, queue, read, deleted, reqs, vcard,
-                 store, runner, vcount, owners, reach, manager, env, taps,
-                 fails, ghosts>>
+  /\ IF p.pend = 0 \/ p.st # "open"
+     THEN UNCHANGED <<p, hist, closeNewer, events>>
+     ELSE IF \E msg \in Got : msg.ask = "P" /\ msg.n = p.pend
+     THEN LET msg == CHOOSE msg \in Got : msg.ask = "P" /\ msg.n = p.pend IN
+          /\ Settle(msg.kind, msg.quoted, msg.seen)
+          /\ events' = events \cup {"bootSettled"}
+     ELSE /\ p' = [p EXCEPT !.pend = 0]
+          /\ UNCHANGED <<hist, closeNewer>>
+          /\ events' = events \cup {"bootDropped"}
+  /\ UNCHANGED <<card, held, queue, read, deleted, reqs, vcard, store,
+                 runner, vcount, owners, reach, manager, env, taps, fails,
+                 wrongAnswerer, lateAnswer, staleQuote, reopenWithdrawn>>
 
 \* --- Value requests ---------------------------------------------------------
 
@@ -731,8 +770,6 @@ Spec == Init /\ [][Next]_vars
 \* ask, an office owner; never from an agent.
 OnlyNamed == ~wrongAnswerer
 
-\* Every message the agent has or will read.
-Got == read \cup {queue[i] : i \in 1..Len(queue)}
 \* At most one answer of the plain ask reaches the agent (a rule decline
 \* after an answer with automate is not a second answer), and a value
 \* request takes one save, decline or run.
@@ -769,6 +806,7 @@ TypeOK ==
   /\ p.st \in {None, "open", "closed", "withdrawn"}
   /\ p.ver \in 0..MaxEdits
   /\ delivering \in BOOLEAN
+  /\ p.pend \in 0..MaxTaps
 
 \* ---------------------------------------------------------------------------
 \* Witnesses: each must be violated in its model (check.sh).
@@ -794,6 +832,13 @@ W_EditBusy == "editBusy" \notin events
 W_DeleteBusy == "deleteBusy" \notin events
 \* A take-back of an answer to a withdrawn ask leaves it closed.
 W_TakeBackKept == "takeBackKept" \notin events
+\* The boot closes an ask whose answer the agent has, and frees one whose
+\* answer never went (task 3d7c839e).
+W_BootSettled == "bootSettled" \notin events
+W_BootDropped == "bootDropped" \notin events
+\* An answer refused while the ask's mark waits, after the close's write
+\* failed.
+W_MarkBusy == "markBusy" \notin events
 W_TakeBack == ~(p.st = "open" /\ hist.kind = "answered" /\ taps >= 1
                 /\ \A msg \in Got : msg.ask # "P")
 W_Delete == ~(p.st = "withdrawn")

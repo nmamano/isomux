@@ -788,7 +788,10 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
     }
   }
 
-  async function restoreAgents() {
+  // `beforeReplay` runs once every agent's chat and queue are loaded and
+  // before any wake or boot replay takes a message: the asks' boot settle
+  // (task 3d7c839e) reads them at rest.
+  async function restoreAgents(opts?: { beforeReplay?: () => void }) {
     // Clean up the pre-0.2.116 per-agent launcher scripts. Isomux now passes the
     // native Claude binary directly, so these are orphaned.
     try {
@@ -854,6 +857,12 @@ export function createAgentRestore(deps: AgentRestoreDeps) {
           );
         }
       }
+    }
+    // Every chat and queue is loaded and nothing has moved yet.
+    try {
+      opts?.beforeReplay?.();
+    } catch (err) {
+      console.error("[restore] the step before the replay failed:", err);
     }
     // Wakes after the restart, before the replay kick so a wake for an agent
     // with queued messages joins that replay.

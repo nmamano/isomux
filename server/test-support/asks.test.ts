@@ -27,6 +27,7 @@ import {
   ASK_SIMPLIFY_UNDO_TEXT,
   type AskEntry,
   type AskMemberWire,
+  type AskRef,
   type AgentInfo,
 } from "../../shared/types.ts";
 import { ASK_LINK_PREFIX } from "../../shared/office-links.ts";
@@ -1506,9 +1507,11 @@ describe("the member's answer", () => {
       .find(
         (e) => e.kind === "user_message" && e.content === "yes, per agent",
       )!;
+    // answerId (task 3d7c839e): the answer's id, which a boot looks for.
     expect(entry.metadata?.ask).toEqual({
       id: created.id,
       prompt: "Pull the spend breakdown?",
+      answerId: expect.any(String),
     });
     expect(entry.metadata?.username).toBe(w.owner.username);
     const after = await call(
@@ -1562,7 +1565,9 @@ describe("the member's answer", () => {
       recommended: "Tomorrow",
     };
     const queued = agentOf(w.srv, w.asker.id).queue ?? [];
-    expect(queued.map((m) => m.ask)).toEqual([ask]);
+    expect(queued.map((m) => m.ask)).toEqual([
+      { ...ask, answerId: expect.any(String) },
+    ]);
 
     w.srv.fakeBackend.sessionForAgent(w.asker.id)!.completeTurn({ text: "ok" });
     await waitUntil(
@@ -1575,7 +1580,10 @@ describe("the member's answer", () => {
     const entry = w.srv.agentManager
       .getAgentLogs(w.asker.id)
       .find((e) => e.kind === "user_message" && e.content === "Tomorrow")!;
-    expect(entry.metadata?.ask).toEqual(ask);
+    expect(entry.metadata?.ask).toEqual({
+      ...ask,
+      answerId: expect.any(String),
+    });
   });
 
   it("sends the text the member typed with a dismiss, still marked as dismissed", async () => {
@@ -1609,6 +1617,7 @@ describe("the member's answer", () => {
       id: created.id,
       prompt: "Book the room?",
       dismissed: true,
+      answerId: expect.any(String),
     });
   });
 
@@ -2080,6 +2089,7 @@ describe("a simplify request (task 30915188)", () => {
       id: created.id,
       prompt: "Merge t-1 after the CI on f00d?",
       simplify: true,
+      answerId: expect.any(String),
     });
 
     // Still open: the agent and the member read the request.
@@ -2244,6 +2254,7 @@ describe("a simplify request withdrawn (task fc2021b7)", () => {
       id: created.id,
       prompt: "Merge t-1 after the CI on f00d?",
       simplifyUndone: true,
+      answerId: expect.any(String),
     });
 
     // Open and unmarked, for the agent and the member, and pushed.
@@ -2405,6 +2416,102 @@ describe("live and durable", () => {
     await server.agentManager.kill(w.asker.id);
     const gone = await call(server, "GET", "/api/asks", owner);
     expect(gone.body).toEqual([]);
+  });
+});
+
+// Task 3d7c839e (gap 5 of formal/asks): a server stop after the agent got
+// an answer and before its ask closed leaves the ask's mark in asks.json.
+// The boot settles each mark from the agent's chat and queue. The file a
+// stop leaves is written here from a real answer: its message's answer id
+// (on the chat entry), and the mark the store writes before the delivery
+// (AskEntry.answering), on the asks as they were before the answer.
+describe("a server stop with an answer on its way", () => {
+  // MUTANTS: no boot settle (dies on A's close: the ask stays busy); a
+  // settle that drops a reached mark (dies on A's second reply, which goes).
+  it("the boot closes an ask whose answer the agent has, and frees one whose answer never went", async () => {
+    const w = await world();
+    const a = await open(w, "Ship it?");
+    const b = await open(w, "Who locks up?");
+    const owner = { rawSessionId: w.owner.rawSessionId };
+    const file = join(w.srv.stateRoot, "asks.json");
+    const beforeAnswer = JSON.parse(readFileSync(file, "utf8")) as AskEntry[];
+    expect(beforeAnswer.map((e) => e.id).sort()).toEqual([a.id, b.id].sort());
+    const r = await call(w.srv, "POST", `/api/asks/${a.id}/reply`, owner, {
+      json: { text: "yes, ship" },
+    });
+    expect(r.status).toBe(204);
+    const answered = () =>
+      w.srv.agentManager
+        .getAgentLogs(w.asker.id)
+        .filter((e) => e.kind === "user_message" && e.content === "yes, ship");
+    await waitUntil(() => answered().length === 1, "the reply is in the chat");
+    const answerId = (answered()[0].metadata?.ask as AskRef | undefined)
+      ?.answerId;
+    expect(typeof answerId).toBe("string");
+    const mark = (id: string, answer: string) => ({
+      id,
+      at: Date.now(),
+      then: {
+        kind: "close",
+        how: { outcome: "replied", byUserId: w.ownerId, answer },
+      },
+    });
+    writeFileSync(
+      file,
+      JSON.stringify(
+        beforeAnswer.map((e) =>
+          e.id === a.id
+            ? { ...e, answering: mark(answerId!, "yes, ship") }
+            : { ...e, answering: mark("never-sent", "Kevin") },
+        ),
+      ),
+    );
+    server = await w.srv.restart();
+    const srv = server;
+    const agentRead = (id: string) =>
+      call(
+        srv,
+        "GET",
+        `/api/agents/${w.asker.id}/asks/${id}`,
+        w.as(w.asker.id),
+      );
+    // Inside the test's 5 s, so a boot that never settles fails on the
+    // close below, not on the timeout.
+    const deadline = Date.now() + 2000;
+    let readA = await agentRead(a.id);
+    while (
+      (readA.body as AskClosedWire | null)?.closed === undefined &&
+      Date.now() < deadline
+    ) {
+      await sleep(20);
+      readA = await agentRead(a.id);
+    }
+    expect([
+      readA.status,
+      (readA.body as AskClosedWire).closed?.outcome,
+    ]).toEqual([200, "replied"]);
+    const again = await call(srv, "POST", `/api/asks/${a.id}/reply`, owner, {
+      json: { text: "yes, ship" },
+    });
+    const replyB = await call(srv, "POST", `/api/asks/${b.id}/reply`, owner, {
+      json: { text: "Kevin" },
+    });
+    expect({ again: again.status, replyB: replyB.status }).toEqual({
+      again: 404,
+      replyB: 204,
+    });
+    await waitUntil(
+      () =>
+        srv.agentManager
+          .getAgentLogs(w.asker.id)
+          .some((e) => e.kind === "user_message" && e.content === "Kevin"),
+      "B's reply is in the chat",
+    );
+    expect(
+      srv.agentManager
+        .getAgentLogs(w.asker.id)
+        .filter((e) => e.kind === "user_message" && e.content === "yes, ship"),
+    ).toHaveLength(1);
   });
 });
 

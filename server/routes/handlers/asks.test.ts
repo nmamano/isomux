@@ -13,8 +13,13 @@ import {
 } from "bun:test";
 
 import { askHandlers, type AsksDeps } from "./asks.ts";
-import { createAskStore } from "../../asks.ts";
-import type { RouteHandlerContext } from "../executor.ts";
+import {
+  createAskStore,
+  type AskPersistence,
+  type AskStoreDeps,
+} from "../../asks.ts";
+import type { AskHistory } from "../../ask-history.ts";
+import type { RouteHandler, RouteHandlerContext } from "../executor.ts";
 import type { Identity } from "../../identity/index.ts";
 import {
   AGENT_CAPABILITIES,
@@ -28,6 +33,7 @@ import type { AskRunResult } from "../../ask-command-runner.ts";
 import {
   ASK_SIMPLIFY_TEXT,
   ASK_SIMPLIFY_UNDO_TEXT,
+  type AskClosure,
   type AskEntry,
 } from "../../../shared/types.ts";
 
@@ -38,13 +44,19 @@ const member: Identity = {
   capabilities: USER_CAPABILITIES,
 };
 
-function rig(over: Partial<AsksDeps> = {}) {
+// `storeDeps`: the store's file and history, for a test that boots a
+// second store from what the first wrote (task 3d7c839e).
+function rig(
+  over: Partial<AsksDeps> = {},
+  storeDeps: Partial<AskStoreDeps> = {},
+) {
   const store = createAskStore({
     persistence: {
       load: () => ({ kind: "missing" }),
       save: () => {},
       quarantine: () => true,
     },
+    ...storeDeps,
   });
   const held: Array<{
     resolve: (result: UserSendAcceptance) => void;
@@ -137,6 +149,7 @@ function rig(over: Partial<AsksDeps> = {}) {
     return r.kind === "json" ? `json ${r.status ?? 200}` : r.kind;
   };
   return {
+    deps,
     store,
     entry,
     handlers,
@@ -334,7 +347,8 @@ describe("a simplify request (task 30915188)", () => {
     const logged: unknown[][] = [];
     const error = console.error;
     console.error = (...args: unknown[]) => void logged.push(args);
-    store.requestSimplify = () => {
+    // The agent's acceptance settles the mark (task 3d7c839e).
+    store.settleAnswer = () => {
       throw new Error("disk full");
     };
     try {
@@ -436,7 +450,10 @@ describe("a simplify request withdrawn (task fc2021b7)", () => {
     await new Promise((r) => setTimeout(r, 5));
     held[0].resolve({ ok: true });
     expect(await undo).toBe("noContent");
-    expect(store.get(entry.id)).toEqual(rewritten);
+    // The rewrite as it was written, without the withdrawal's mark (task
+    // 3d7c839e), which its settle drops.
+    const { answering: _mark, ...asRewritten } = rewritten!;
+    expect(store.get(entry.id)).toEqual(asRewritten);
     expect(rewritten?.originalPrompt).toBe("Who gives the toast?");
   });
 
@@ -457,7 +474,8 @@ describe("a simplify request withdrawn (task fc2021b7)", () => {
     const logged: unknown[][] = [];
     const error = console.error;
     console.error = (...args: unknown[]) => void logged.push(args);
-    store.cancelSimplify = () => {
+    // The agent's acceptance settles the mark (task 3d7c839e).
+    store.settleAnswer = () => {
       throw new Error("disk full");
     };
     try {
@@ -706,22 +724,35 @@ describe("a WhatsApp reply draft", () => {
     // Whether each draft the module got carried the may-have-gone-out mark
     // (task 6f8bf5b4).
     const marks: boolean[] = [];
-    const t = rig({
-      isOfficeOwner: (userId) => userId === "u-owner",
-      messaging: {
-        answer: async (entry, input) => {
-          calls.push({ askId: entry.id, ...input });
-          marks.push(entry.messaging?.mayHaveGoneOut === true);
-          return (
-            results.shift() ?? {
-              kind: "deliver",
-              text: "SENT NOTICE",
-              outcome: "replied",
-            }
-          );
+    // Each close's outcome, as the store's history got it.
+    const closes: string[] = [];
+    const history = {
+      record: (entry: AskEntry, closure: AskClosure) =>
+        closes.push(`${entry.id} ${closure.outcome}`),
+      recordEvent: () => {},
+      reopen: () => {},
+      has: () => false,
+      getById: () => null,
+    } as unknown as AskHistory;
+    const t = rig(
+      {
+        isOfficeOwner: (userId) => userId === "u-owner",
+        messaging: {
+          answer: async (entry, input) => {
+            calls.push({ askId: entry.id, ...input });
+            marks.push(entry.messaging?.mayHaveGoneOut === true);
+            return (
+              results.shift() ?? {
+                kind: "deliver",
+                text: "SENT NOTICE",
+                outcome: "replied",
+              }
+            );
+          },
         },
       },
-    });
+      { history },
+    );
     const made = t.store.create({
       agentId: "a1",
       memberUserId: "u1",
@@ -730,13 +761,6 @@ describe("a WhatsApp reply draft", () => {
       messaging: DRAFT,
     });
     if (!made.ok) throw new Error(made.code);
-    // Each close's outcome, as the store got it.
-    const closes: string[] = [];
-    const remove = t.store.remove.bind(t.store);
-    t.store.remove = (id, how) => {
-      closes.push(`${id} ${how.outcome}`);
-      return remove(id, how);
-    };
     return { ...t, draft: made.entry, calls, results, closes, marks };
   }
 
@@ -2055,5 +2079,580 @@ describe("an answer and the ask's version (task 41d23a98)", () => {
       "Who gives the toast?",
       "number",
     ]);
+  });
+});
+
+// Gap 5 of the asks model (formal/asks, task 3d7c839e). The store writes the
+// answer's mark before the delivery, and the agent's acceptance settles it.
+// A server stop between the acceptance and the close leaves the mark on
+// disk: the ask is busy after the restart, and the boot settles the mark
+// from the agent's chat and queue (store.settleAtBoot; the office's
+// `reached` is in server/test-support/asks.test.ts). A stop here is a
+// second store and handler set booted from what the first wrote while the
+// delivery was held: the agent has the message, the close never ran.
+describe("an answer and a server stop (task 3d7c839e)", () => {
+  afterEach(() => {
+    setSystemTime();
+  });
+  const agentIdentity: Identity = {
+    scope: "agent",
+    userId: "u1",
+    agentId: "a1",
+    role: "member",
+    capabilities: AGENT_CAPABILITIES,
+  };
+  const DRAFT = { app: "whatsapp", routeId: "r1", text: "see you at 5" };
+
+  function stopRig(over: Partial<AsksDeps> = {}) {
+    setSystemTime(new Date(1_000_000));
+    const disk = { entries: null as AskEntry[] | null, failing: false };
+    const fileOf = (d: typeof disk): AskPersistence => ({
+      load: () =>
+        d.entries === null
+          ? { kind: "missing" }
+          : { kind: "data", value: structuredClone(d.entries) },
+      save: (entries) => {
+        if (d.failing) throw new Error("disk full");
+        d.entries = structuredClone(entries);
+      },
+      quarantine: () => true,
+    });
+    // Each close as the history got it.
+    const closures: string[] = [];
+    const history = {
+      record: (entry: AskEntry, closure: AskClosure) =>
+        closures.push(
+          `${entry.id} ${closure.outcome} ${closure.answer ?? "-"} ${closure.byUserId ?? "-"}`,
+        ),
+      recordEvent: () => {},
+      reopen: () => {},
+      has: () => false,
+      getById: () => null,
+    } as unknown as AskHistory;
+    // Each delivery: its text, the answer id on its ref, and the mark the
+    // file held when it went.
+    const sent: Array<{
+      askId: string;
+      text: string;
+      answerId: string | undefined;
+      markOnDisk: string | undefined;
+    }> = [];
+    const held: Array<{
+      resolve: (result: UserSendAcceptance) => void;
+      reject: (err: Error) => void;
+    }> = [];
+    // Off: the agent takes each delivery at once, so a second answer that
+    // today's code lets through ends on its assertion, not on a delivery
+    // held forever.
+    const hold = { on: true };
+    const t = rig(
+      {
+        deliver: (_identity, entry, text, opts) => {
+          sent.push({
+            askId: entry.id,
+            text,
+            answerId: opts.answerId,
+            markOnDisk: disk.entries?.find((e) => e.id === entry.id)?.answering
+              ?.id,
+          });
+          if (!hold.on) return Promise.resolve({ ok: true });
+          return new Promise((resolve, reject) =>
+            held.push({ resolve, reject }),
+          );
+        },
+        messaging: {
+          answer: async (_entry, input) => ({
+            kind: "deliver",
+            text: `SENT ${input.text ?? ""}`,
+            outcome: "replied",
+          }),
+        },
+        ...over,
+      },
+      { persistence: fileOf(disk), history },
+    );
+    // The file as a stop now leaves it.
+    const atStop = () => structuredClone(disk.entries);
+    // A boot from `entries`: a new store and handler set on its own file.
+    const bootFrom = (entries: AskEntry[] | null) => {
+      const store = createAskStore({
+        persistence: fileOf({ entries, failing: false }),
+        history,
+      });
+      return { store, handlers: askHandlers({ ...t.deps, store }) };
+    };
+    const call = (
+      handlers: Record<string, RouteHandler>,
+      opId: string,
+      body: Record<string, unknown> = {},
+      opts: { identity?: Identity; params?: Record<string, string> } = {},
+    ) =>
+      t.outcome(
+        handlers[opId]({
+          identity: opts.identity ?? member,
+          params: opts.params ?? { askId: t.entry.id },
+          body,
+          rawBody: "",
+          query: new URLSearchParams(),
+          req: new Request("http://localhost/"),
+        }),
+      );
+    const agentDelete = (
+      handlers: Record<string, RouteHandler>,
+      askId = t.entry.id,
+    ) =>
+      call(
+        handlers,
+        "agents.deleteAsk",
+        {},
+        {
+          identity: agentIdentity,
+          params: { id: "a1", askId },
+        },
+      );
+    return {
+      ...t,
+      disk,
+      closures,
+      sent,
+      held,
+      hold,
+      atStop,
+      bootFrom,
+      call,
+      agentDelete,
+    };
+  }
+  async function until(pred: () => boolean, label: string) {
+    const deadline = Date.now() + 2000;
+    while (!pred()) {
+      if (Date.now() > deadline) throw new Error(`timed out: ${label}`);
+      await new Promise((r) => setTimeout(r, 1));
+    }
+  }
+  // A handler that throws reads as "threw".
+  const settled = (p: Promise<string>) => p.catch(() => "threw");
+
+  // The incident of the model (AsksStop stopAnswerTwice). MUTANTS: the
+  // mark written after the delivery (dies on markOnDisk); answering() that
+  // ignores the mark (dies on the busy refusals); settleAtBoot that drops a
+  // reached mark (dies on the close).
+  it("after a stop between the agent's acceptance and the close, the ask is busy until the boot closes it, and a second answer never goes", async () => {
+    const t = stopRig();
+    const first = settled(t.call(t.handlers, "asks.reply", { text: "Dwight" }));
+    await until(() => t.sent.length === 1, "the reply went");
+    const answerId = t.sent[0].answerId;
+    expect(typeof answerId).toBe("string");
+    // The mark was on disk before the reply went, with the reply's id.
+    expect(t.sent[0].markOnDisk).toBe(answerId);
+    const after = t.bootFrom(t.atStop());
+    t.hold.on = false;
+    expect({
+      reply: await t.call(after.handlers, "asks.reply", {
+        text: "Jim",
+        updatedAt: t.entry.updatedAt,
+      }),
+      dismiss: await t.call(after.handlers, "asks.dismiss", {}),
+      postpone: await t.call(after.handlers, "asks.postpone", {}),
+      agentDelete: await t.agentDelete(after.handlers),
+    }).toEqual({
+      reply: "409 ask_busy",
+      dismiss: "409 ask_busy",
+      postpone: "409 ask_busy",
+      agentDelete: "409 ask_busy",
+    });
+    const boot = after.store.settleAtBoot(
+      (entry) => entry.answering?.id === answerId,
+    );
+    expect(boot.map((e) => e.id)).toEqual([t.entry.id]);
+    expect({
+      open: after.store.get(t.entry.id),
+      closures: t.closures,
+      again: await t.call(after.handlers, "asks.reply", { text: "Jim" }),
+      sent: t.sent.map((s) => s.text),
+    }).toEqual({
+      open: null,
+      closures: [`${t.entry.id} replied Dwight u1`],
+      again: "404 not_found",
+      sent: ["Dwight"],
+    });
+    t.held[0].resolve({ ok: true });
+    await first;
+  });
+
+  // A stop before the agent took it: the boot drops the mark, and the
+  // member answers again with the version their card shows. MUTANTS:
+  // settleAtBoot that settles an unreached mark (dies on the open ask); a
+  // mark that changes updatedAt (dies on ask_changed).
+  it("after a stop before the agent took the answer, the boot drops the mark and the member's next answer goes", async () => {
+    const t = stopRig();
+    void settled(t.call(t.handlers, "asks.reply", { text: "Dwight" }));
+    await until(() => t.sent.length === 1, "the reply went");
+    const after = t.bootFrom(t.atStop());
+    after.store.settleAtBoot(() => false);
+    expect({
+      mark: after.store.get(t.entry.id)?.answering,
+      closures: t.closures,
+    }).toEqual({ mark: undefined, closures: [] });
+    const again = settled(
+      t.call(after.handlers, "asks.reply", {
+        text: "Jim",
+        updatedAt: t.entry.updatedAt,
+      }),
+    );
+    await until(() => t.sent.length === 2, "the second reply went");
+    expect(t.sent.map((s) => s.text)).toEqual(["Dwight", "Jim"]);
+    t.held[1].resolve({ ok: true });
+    expect(await again).toBe("noContent");
+    t.held[0].resolve({ ok: true });
+  });
+
+  // Each answer route marks the ask with the step its close runs today, and
+  // the boot runs that step: the ask after a stop and boot is the ask after
+  // a live acceptance. MUTANT: a route's mark with the wrong step (dies on
+  // its row's boot state).
+  type Row = {
+    label: string;
+    op: string;
+    body: Record<string, unknown>;
+    // The ask the row answers, made ready on the rig's store.
+    prep?: (t: ReturnType<typeof stopRig>) => string;
+    // The ask after the answer: "closed <outcome> <answer> <by>" or
+    // "open" with its automate request and rewrite mark.
+    want: string;
+  };
+  const ROWS: Row[] = [
+    {
+      label: "reply",
+      op: "asks.reply",
+      body: { text: "Dwight" },
+      want: "closed replied Dwight u1",
+    },
+    {
+      label: "reply and automate",
+      op: "asks.reply",
+      body: { text: "Dwight", automate: "Pick yourself" },
+      want: "open automate=Pick yourself answer=replied:Dwight",
+    },
+    {
+      label: "dismiss",
+      op: "asks.dismiss",
+      body: { text: "Not needed" },
+      want: "closed dismissed Not needed u1",
+    },
+    {
+      label: "postpone",
+      op: "asks.postpone",
+      body: { text: "Monday" },
+      want: "closed postponed Monday u1",
+    },
+    {
+      label: "postpone and automate",
+      op: "asks.postpone",
+      body: { text: "Monday", automate: "" },
+      want: "open automate= answer=postponed:Monday",
+    },
+    {
+      label: "dismiss at the rule stage",
+      op: "asks.dismiss",
+      body: {},
+      prep: (t) => {
+        t.store.markAutomate(t.entry.id, "u1", "Pick yourself", {
+          outcome: "replied",
+          text: "Dwight",
+        });
+        return t.entry.id;
+      },
+      // The close of an ask at its rule stage records the answer that
+      // reached the rule stage (askClosureFor).
+      want: "closed replied Dwight u1",
+    },
+    {
+      label: "rewrite",
+      op: "asks.rewrite",
+      body: { text: "Say who" },
+      want: "open rewrite",
+    },
+    {
+      label: "rewrite and automate",
+      op: "asks.rewrite",
+      body: { text: "Say who", automate: "Pick yourself" },
+      want: "open automate=Pick yourself rewrite",
+    },
+    { label: "simplify", op: "asks.simplify", body: {}, want: "open rewrite" },
+    {
+      label: "rewrite withdrawn",
+      op: "asks.simplifyUndo",
+      body: {},
+      prep: (t) => {
+        t.store.requestSimplify(t.entry.id, "u1");
+        return t.entry.id;
+      },
+      want: "open",
+    },
+    {
+      label: "messaging draft",
+      op: "asks.reply",
+      body: { text: "Dwight" },
+      prep: (t) => {
+        const made = t.store.create({
+          agentId: "a1",
+          memberUserId: "u1",
+          prompt: "Send this reply?",
+          messaging: DRAFT,
+        });
+        if (!made.ok) throw new Error(made.code);
+        return made.entry.id;
+      },
+      want: "closed replied Dwight u1",
+    },
+  ];
+  const stateOf = (
+    store: ReturnType<typeof createAskStore>,
+    closures: string[],
+    id: string,
+  ) => {
+    const e = store.get(id);
+    if (!e)
+      return (closures.find((c) => c.startsWith(`${id} `)) ?? "gone").replace(
+        `${id} `,
+        "closed ",
+      );
+    const a = e.automateRequest;
+    return [
+      "open",
+      ...(a
+        ? [
+            `automate=${a.words}`,
+            ...(a.answer
+              ? [`answer=${a.answer.outcome}:${a.answer.text ?? "-"}`]
+              : []),
+          ]
+        : []),
+      ...(e.simplifyRequestedAt !== undefined ? ["rewrite"] : []),
+      ...(e.answering ? ["MARKED"] : []),
+    ].join(" ");
+  };
+  async function answerRow(row: Row, mode: "live" | "boot") {
+    const t = stopRig();
+    const id = row.prep ? row.prep(t) : t.entry.id;
+    const pending = settled(
+      t.call(t.handlers, row.op, row.body, { params: { askId: id } }),
+    );
+    await until(() => t.sent.length === 1, `${row.label} went`);
+    // The enabling state: the mark on disk carries the delivery's id.
+    const marked =
+      t.sent[0].answerId !== undefined &&
+      t.sent[0].markOnDisk === t.sent[0].answerId;
+    if (mode === "live") {
+      t.held[0].resolve({ ok: true });
+      const result = await pending;
+      return { marked, result, state: stateOf(t.store, t.closures, id) };
+    }
+    const after = t.bootFrom(t.atStop());
+    after.store.settleAtBoot(
+      (entry) => entry.answering?.id === t.sent[0].answerId,
+    );
+    const state = stateOf(after.store, t.closures, id);
+    t.held[0].resolve({ ok: true });
+    await pending;
+    return { marked, result: "noContent", state };
+  }
+  it("each answer route marks the ask with the step its close runs, and a boot runs it as the live close does", async () => {
+    for (const row of ROWS) {
+      for (const mode of ["live", "boot"] as const)
+        expect({
+          label: row.label,
+          mode,
+          ...(await answerRow(row, mode)),
+        }).toEqual({
+          label: row.label,
+          mode,
+          marked: true,
+          result: "noContent",
+          state: row.want,
+        });
+    }
+  });
+
+  // MUTANT: a refusal that leaves the mark (dies on busy, and on the next
+  // reply).
+  it("a refused delivery leaves no mark: the member answers again with the version their card shows", async () => {
+    const t = stopRig();
+    const first = settled(t.call(t.handlers, "asks.reply", { text: "Dwight" }));
+    await until(() => t.sent.length === 1, "the reply went");
+    t.held[0].resolve({
+      ok: false,
+      status: 409,
+      code: "agent_busy",
+      message: "busy",
+    } as UserSendAcceptance);
+    expect(await first).toBe("409 agent_busy");
+    expect({
+      mark: t.store.get(t.entry.id)?.answering,
+      onDisk: t.disk.entries?.find((e) => e.id === t.entry.id)?.answering,
+      busy: t.store.answering(t.entry.id),
+    }).toEqual({ mark: undefined, onDisk: undefined, busy: false });
+    const again = settled(
+      t.call(t.handlers, "asks.reply", {
+        text: "Jim",
+        updatedAt: t.entry.updatedAt,
+      }),
+    );
+    await until(() => t.sent.length === 2, "the second reply went");
+    t.held[1].resolve({ ok: true });
+    expect(await again).toBe("noContent");
+  });
+
+  // The writeFail limit of the model: the agent has the answer, the close
+  // cannot be written. MUTANT: the in-flight guard alone (dies on the
+  // second reply, which today goes).
+  it("when the close cannot be written, the ask stays busy, never answered twice, and the next boot closes it", async () => {
+    const t = stopRig();
+    const first = settled(t.call(t.handlers, "asks.reply", { text: "Dwight" }));
+    await until(() => t.sent.length === 1, "the reply went");
+    const answerId = t.sent[0].answerId;
+    t.disk.failing = true;
+    t.hold.on = false;
+    t.held[0].resolve({ ok: true });
+    // The agent has it: the member's reply is done, the close is logged.
+    expect(await first).toBe("noContent");
+    // The disk works again; the close was not written.
+    t.disk.failing = false;
+    expect({
+      reply: await t.call(t.handlers, "asks.reply", { text: "Jim" }),
+      agentDelete: await t.agentDelete(t.handlers),
+      sent: t.sent.map((s) => s.text),
+    }).toEqual({
+      reply: "409 ask_busy",
+      agentDelete: "409 ask_busy",
+      sent: ["Dwight"],
+    });
+    const after = t.bootFrom(t.disk.entries);
+    after.store.settleAtBoot((entry) => entry.answering?.id === answerId);
+    expect({
+      open: after.store.get(t.entry.id),
+      closures: t.closures,
+    }).toEqual({ open: null, closures: [`${t.entry.id} replied Dwight u1`] });
+  });
+
+  // MUTANT: the delivery sent although the mark could not be written (dies
+  // on sent).
+  it("when the mark cannot be written, nothing is sent and the member can answer again", async () => {
+    const t = stopRig();
+    t.disk.failing = true;
+    t.hold.on = false;
+    const first = await settled(
+      t.call(t.handlers, "asks.reply", { text: "Dwight" }),
+    );
+    // A 500, or a throw the route turns into one.
+    expect(first === "threw" || first.startsWith("500 ") ? "500" : first).toBe(
+      "500",
+    );
+    expect({
+      sent: t.sent.length,
+      busy: t.store.answering(t.entry.id),
+    }).toEqual({ sent: 0, busy: false });
+    t.disk.failing = false;
+    expect(await t.call(t.handlers, "asks.reply", { text: "Jim" })).toBe(
+      "noContent",
+    );
+    expect(t.sent.map((s) => s.text)).toEqual(["Jim"]);
+  });
+
+  // A delivery that throws: the handler reads the agent's chat and queue
+  // now (askAnswerReached) and settles or drops the mark, so the ask is
+  // not busy until the next restart. MUTANT: a throw that leaves the mark
+  // (dies on busy in both rows).
+  it("a delivery that throws settles the mark from the agent's chat and queue now", async () => {
+    for (const reached of [true, false]) {
+      const asked: string[] = [];
+      const t = stopRig({
+        askAnswerReached: (agentId, askId, answerId) => {
+          asked.push(`${agentId} ${askId} ${answerId}`);
+          return reached;
+        },
+      });
+      const first = settled(
+        t.call(t.handlers, "asks.reply", { text: "Dwight" }),
+      );
+      await until(() => t.sent.length === 1, "the reply went");
+      t.held[0].reject(new Error("socket closed"));
+      await first;
+      expect({
+        reached,
+        asked,
+        open: t.store.get(t.entry.id)?.id ?? null,
+        mark: t.store.get(t.entry.id)?.answering,
+        busy: t.store.answering(t.entry.id),
+        closures: t.closures,
+      }).toEqual({
+        reached,
+        asked: [`a1 ${t.entry.id} ${t.sent[0].answerId}`],
+        open: reached ? null : t.entry.id,
+        mark: undefined,
+        busy: false,
+        closures: reached ? [`${t.entry.id} replied Dwight u1`] : [],
+      });
+    }
+  });
+
+  // The answer a run gives when every command of the ask succeeded (task
+  // c3b91695) is an answer too. MUTANT: finishRun without the mark (dies
+  // on markOnDisk, and on the busy refusal after the stop).
+  it("a run's answer is marked too: after a stop the ask is busy", async () => {
+    const runs: Array<(r: AskRunResult) => void> = [];
+    const t = stopRig({
+      commandRuns: {
+        refusal: () => null,
+        start: async () => ({
+          done: new Promise<AskRunResult>((resolve) => runs.push(resolve)),
+        }),
+        notify: () => {},
+        now: () => 1000,
+      },
+    });
+    const made = t.store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Run the checks?",
+      affordances: { commands: ["bun test"] },
+    });
+    if (!made.ok) throw new Error(made.code);
+    const id = made.entry.id;
+    expect(
+      await t.call(
+        t.handlers,
+        "asks.runCommand",
+        { command: "bun test" },
+        {
+          params: { askId: id },
+        },
+      ),
+    ).toBe("json 202");
+    await until(() => runs.length === 1, "the run started");
+    runs[0]({
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      durationMs: 5,
+      output: "ok\n",
+    });
+    await until(() => t.sent.length === 1, "the run's answer went");
+    expect(t.sent[0].markOnDisk).toBe(t.sent[0].answerId);
+    expect(t.sent[0].answerId).toBeDefined();
+    const after = t.bootFrom(t.atStop());
+    t.hold.on = false;
+    expect(
+      await t.call(
+        after.handlers,
+        "asks.reply",
+        { text: "Jim" },
+        {
+          params: { askId: id },
+        },
+      ),
+    ).toBe("409 ask_busy");
+    t.held[0].resolve({ ok: true });
   });
 });

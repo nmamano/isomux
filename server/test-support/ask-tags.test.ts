@@ -181,7 +181,10 @@ describe("a rewrite request (task 1466ea8b)", () => {
     // The ref a queued message keeps is a simplify ref and nothing else: an
     // older server frames it as a rewrite request, not as a reply.
     expect(w.logged()).toEqual([
-      { content: "Answer this: why not today?", ask: ref },
+      {
+        content: "Answer this: why not today?",
+        ask: { ...ref, answerId: expect.any(String) },
+      },
     ]);
     const open = await w.read(created.id);
     expect([
@@ -215,7 +218,7 @@ describe("a rewrite request (task 1466ea8b)", () => {
       expect(w.sent()[2 + i * 2]).toBe(`${note}${ASK_SIMPLIFY_TEXT}`);
       expect(w.logged()[2 + i * 2]).toEqual({
         content: ASK_SIMPLIFY_TEXT,
-        ask: ref,
+        ask: { ...ref, answerId: expect.any(String) },
       });
       expect((await w.answer(created.id, "simplify/undo")).status).toBe(204);
       await waitUntil(() => w.sent().length === 4 + i * 2, "withdrawn");
@@ -329,7 +332,12 @@ describe("a postpone (task 1466ea8b)", () => {
       >;
       expect({ content: got.content, ask: ref }).toEqual({
         content: c.words,
-        ask: { id: created.id, prompt: created.prompt, postponed: true },
+        ask: {
+          id: created.id,
+          prompt: created.prompt,
+          postponed: true,
+          answerId: expect.any(String),
+        },
       });
       const closed = (await w.read(created.id)).closed;
       expect([closed?.outcome, closed?.by, closed?.answer]).toEqual([

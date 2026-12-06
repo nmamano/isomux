@@ -75,6 +75,7 @@ import {
   type AskCloseInput,
   type AskClosure,
   type AskCommandRun,
+  type AskAnswerStep,
   type AskEntry,
   type AskEvent,
   type AskReadFile,
@@ -278,8 +279,15 @@ export interface AsksDeps {
       // this proposed line, or a dismiss that does not want the rule.
       ruleChange?: string;
       ruleDeclined?: boolean;
+      // The ask's answering mark (task 3d7c839e): rides on the AskRef.
+      answerId?: string;
     },
   ): Promise<UserSendAcceptance>;
+  // Whether the answer `answerId` to the ask reached the agent: its chat or
+  // queue carries it (agentManager.askAnswerReached, task 3d7c839e). Read
+  // when a delivery throws. Stub signature from the reviewer; the worker
+  // owns the wiring.
+  askAnswerReached?(agentId: string, askId: string, answerId: string): boolean;
   // Messaging reply drafts (WhatsApp, task d03a61d8; Discord, task
   // 7fd44c30): only the route's member, signed in, answers one, and a Send
   // answer sends it before the agent is told. Absent in leaf tests.
@@ -547,28 +555,31 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     sent ?? entry.automateRequest?.words;
   // After the agent has the answer: the ask stays open for its rule. A
   // failed write is logged, as in close: a retry would send it twice.
-  const keepForRule = (
-    entry: AskEntry,
-    identity: Identity,
-    words: string,
-    answer?: { outcome: "replied" | "dismissed" | "postponed"; text?: string },
-  ) => {
-    try {
-      store.markAutomate(entry.id, identity.userId ?? undefined, words, answer);
-    } catch (err) {
-      console.error(
-        `[asks] ${entry.id} was answered but its rule could not be kept:`,
-        err,
-      );
-    }
-  };
-
   // Who answered and their words, for the closed ask's record. A bare
   // dismiss or postpone has no words.
   const answeredBy = (identity: Identity, text: string | undefined) => ({
     ...(identity.userId ? { byUserId: identity.userId } : {}),
     ...(text !== undefined ? { answer: text } : {}),
   });
+  const byUser = (identity: Identity) =>
+    identity.userId ? { byUserId: identity.userId } : {};
+
+  // A reply, dismiss or postpone closes the ask once the agent has it; with
+  // "... and automate" (`words`) the ask stays open at its rule stage.
+  const answerStep = (
+    identity: Identity,
+    outcome: "replied" | "dismissed" | "postponed",
+    text: string | undefined,
+    words: string | undefined,
+  ): AskAnswerStep =>
+    words !== undefined
+      ? {
+          kind: "automate",
+          ...byUser(identity),
+          words,
+          answer: { outcome, ...(text !== undefined ? { text } : {}) },
+        }
+      : { kind: "close", how: { outcome, ...answeredBy(identity, text) } };
 
   const notFound = () => fail(404, "not_found", "No such open ask.");
   const invalidLink = () =>
@@ -1011,9 +1022,8 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     identity.userId !== null &&
     identity.userId === entry.memberUserId;
 
-  // Close an answered ask. The agent has the message; a retry would send it
-  // twice, so a failed write is logged and the entry stays open until the
-  // store can write again.
+  // Close an answered ask with no agent: no message goes, so there is no
+  // mark (sendAnswer). A failed write is logged and the entry stays open.
   const close = (entry: AskEntry, how: AskCloseInput) => {
     try {
       store.remove(entry.id, how);
@@ -1023,6 +1033,76 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         err,
       );
     }
+  };
+
+  // Deliver an answer with its mark (task 3d7c839e). The store writes the
+  // mark before the delivery, with `then`, the change the answer makes once
+  // the agent has it; a server stop in between leaves the mark for the
+  // boot to settle from the agent's chat and queue. Accepted: the store
+  // runs `then`. Refused: the mark goes. A failed write of the mark sends
+  // nothing; a failed write after the delivery is logged and the ask stays
+  // busy until the boot (a retry would send the answer twice). A delivery
+  // that throws is settled from what the agent has now.
+  const sendAnswer = async (
+    identity: Identity,
+    entry: AskEntry,
+    text: string,
+    opts: Omit<Parameters<AsksDeps["deliver"]>[3], "answerId">,
+    then: AskAnswerStep,
+  ): Promise<UserSendAcceptance> => {
+    let answerId: string | null;
+    try {
+      answerId = store.sendingAnswer(entry.id, then);
+    } catch (err) {
+      console.error(
+        `[asks] ${entry.id}: the answer was not sent, its mark could not be written:`,
+        err,
+      );
+      return {
+        ok: false,
+        status: 500,
+        code: "asks_unavailable",
+        message: new AsksUnavailableError().message,
+      };
+    }
+    if (answerId === null)
+      return {
+        ok: false,
+        status: 404,
+        code: "not_found",
+        message: "No such open ask.",
+      };
+    const settle = (reached: boolean) => {
+      try {
+        if (reached) store.settleAnswer(entry.id, answerId);
+        else store.dropAnswer(entry.id, answerId);
+      } catch (err) {
+        console.error(
+          reached
+            ? `[asks] ${entry.id} was answered but could not be closed:`
+            : `[asks] ${entry.id}: a refused answer's mark could not be cleared:`,
+          err,
+        );
+      }
+    };
+    let result: UserSendAcceptance;
+    try {
+      result = await deps.deliver(identity, entry, text, {
+        ...opts,
+        answerId,
+      });
+    } catch (err) {
+      // Without a way to look, the mark waits for the boot.
+      const reached = deps.askAnswerReached?.(
+        entry.agentId,
+        entry.id,
+        answerId,
+      );
+      if (reached !== undefined) settle(reached);
+      throw err;
+    }
+    settle(result.ok);
+    return result;
   };
 
   // An edit or delete while a member's answer is being sent (task
@@ -1065,16 +1145,24 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           }
         return fail(res.status, res.code, res.error);
       }
-      const result = await deps.deliver(ctx.identity, entry, res.text, {
-        dismissed: res.outcome === "dismissed",
-        ...(res.outcome === "postponed" ? { postponed: true } : {}),
-        device,
-      });
+      const result = await sendAnswer(
+        ctx.identity,
+        entry,
+        res.text,
+        {
+          dismissed: res.outcome === "dismissed",
+          ...(res.outcome === "postponed" ? { postponed: true } : {}),
+          device,
+        },
+        {
+          kind: "close",
+          how: {
+            outcome: res.outcome,
+            ...answeredBy(ctx.identity, input.text),
+          },
+        },
+      );
       if (!result.ok) return fail(result.status, result.code, result.message);
-      close(entry, {
-        outcome: res.outcome,
-        ...answeredBy(ctx.identity, input.text),
-      });
       return res.refusal
         ? fail(res.refusal.status, res.refusal.code, res.refusal.error)
         : noContent();
@@ -1116,25 +1204,22 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       const words = ruleStage
         ? undefined
         : automateFor(entry, checked.automate);
+      const outcome = dismissed ? "dismissed" : "replied";
       delivering.add(entry.id);
       try {
-        const result = await deps.deliver(ctx.identity, entry, text, {
-          dismissed,
-          device,
-          ...automateOf(words),
-          ...(ruleStage ? { ruleDeclined: true } : {}),
-        });
+        const result = await sendAnswer(
+          ctx.identity,
+          entry,
+          text,
+          {
+            dismissed,
+            device,
+            ...automateOf(words),
+            ...(ruleStage ? { ruleDeclined: true } : {}),
+          },
+          answerStep(ctx.identity, outcome, checked.text, words),
+        );
         if (!result.ok) return fail(result.status, result.code, result.message);
-        if (words !== undefined)
-          keepForRule(entry, ctx.identity, words, {
-            outcome: dismissed ? "dismissed" : "replied",
-            ...(checked.text !== undefined ? { text: checked.text } : {}),
-          });
-        else
-          close(entry, {
-            outcome: dismissed ? "dismissed" : "replied",
-            ...answeredBy(ctx.identity, checked.text),
-          });
         return noContent();
       } finally {
         delivering.delete(entry.id);
@@ -1199,7 +1284,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       );
     delivering.add(entry.id);
     try {
-      const result = await deps.deliver(
+      // Once the agent has it, the ask is marked for a rewrite, and with
+      // "Rewrite and automate" the words wait for the member's answer.
+      const result = await sendAnswer(
         ctx.identity,
         entry,
         words ?? ASK_SIMPLIFY_TEXT,
@@ -1210,26 +1297,16 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           ...automateOf(checked.automate),
           ...(ruleChange !== undefined ? { ruleChange } : {}),
         },
+        {
+          kind: "simplify",
+          ...byUser(ctx.identity),
+          ...(words !== undefined ? { words } : {}),
+          ...(checked.automate !== undefined
+            ? { automate: checked.automate }
+            : {}),
+        },
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
-      // The agent has the message; a retry would send it twice, so a failed
-      // write is logged, as in close. An ask withdrawn meanwhile stays gone.
-      try {
-        store.requestSimplify(
-          entry.id,
-          ctx.identity.userId ?? undefined,
-          words,
-          checked.automate,
-        );
-      } catch (err) {
-        console.error(
-          `[asks] ${entry.id} was sent for a rewrite but could not be marked:`,
-          err,
-        );
-      }
-      // "Rewrite and automate": the words wait for the member's answer.
-      if (checked.automate !== undefined)
-        keepForRule(entry, ctx.identity, checked.automate);
       return noContent();
     } finally {
       delivering.delete(entry.id);
@@ -1256,7 +1333,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const words = automateFor(entry, checked.automate);
     delivering.add(entry.id);
     try {
-      const result = await deps.deliver(
+      const result = await sendAnswer(
         ctx.identity,
         entry,
         note ?? ASK_POSTPONED_TEXT,
@@ -1266,18 +1343,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           device,
           ...automateOf(words),
         },
+        answerStep(ctx.identity, "postponed", note, words),
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
-      if (words !== undefined)
-        keepForRule(entry, ctx.identity, words, {
-          outcome: "postponed",
-          ...(note !== undefined ? { text: note } : {}),
-        });
-      else
-        close(entry, {
-          outcome: "postponed",
-          ...answeredBy(ctx.identity, note),
-        });
       return noContent();
     } finally {
       delivering.delete(entry.id);
@@ -1301,23 +1369,14 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       );
     delivering.add(entry.id);
     try {
-      const result = await deps.deliver(
+      const result = await sendAnswer(
         ctx.identity,
         entry,
         ASK_SIMPLIFY_UNDO_TEXT,
         { dismissed: false, simplifyUndone: true, device },
+        { kind: "simplifyUndo", ...byUser(ctx.identity) },
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
-      // The agent has the message; a retry would send it twice, so a failed
-      // write is logged, as in simplify.
-      try {
-        store.cancelSimplify(entry.id, ctx.identity.userId ?? undefined);
-      } catch (err) {
-        console.error(
-          `[asks] ${entry.id} had its rewrite withdrawn but the mark could not be cleared:`,
-          err,
-        );
-      }
       return noContent();
     } finally {
       delivering.delete(entry.id);
@@ -1960,17 +2019,22 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const text = askRunReply(written);
     delivering.add(askId);
     try {
-      const accepted = await deps.deliver(identity, written, text, {
-        dismissed: false,
-        device: undefined,
-      });
+      const accepted = await sendAnswer(
+        identity,
+        written,
+        text,
+        { dismissed: false, device: undefined },
+        {
+          kind: "close",
+          how: { outcome: "replied", ...answeredBy(identity, text) },
+        },
+      );
       if (!accepted.ok) {
         console.warn(
           `[asks] ${askId}: the run's answer was refused (${accepted.code}); the ask stays open`,
         );
         return;
       }
-      close(written, { outcome: "replied", ...answeredBy(identity, text) });
     } finally {
       delivering.delete(askId);
     }
