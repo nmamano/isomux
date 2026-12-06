@@ -1,0 +1,143 @@
+{
+  "sources": [
+    {
+      "path": "server/terminal-access.ts",
+      "symbols": {
+        "terminalAllowed": "ffc938f088a1c905988c6b33cdb17f7c27a3ddecf421007e267009a3e2c7c641"
+      }
+    },
+    {
+      "path": "server/isomux-office.ts",
+      "symbols": {
+        "terminalAllowed": "8561f7b672edf7a7a1fd599d4b85daede8e85f55c31de1aed258e44870f4a2de"
+      }
+    },
+    {
+      "path": "server/terminal.ts",
+      "symbols": {
+        "openTerminal": "00bf80d36336539337231a8ce952ca33eb4e204dec13713a4d2d78839c7af9d1",
+        "terminalInput": "987e0814a4d551cca5227d7f86866285a9c1192224b773116fac31a590010ca9",
+        "readTerminal": "0c2c338629b3f7d7dc107ad8adb6991f4fbf88f9af9bd07bf8aefb26db160726",
+        "closeTerminal": "1e01a1ebe926066ab80979406d07d2d0f18a8f1293235053b01639447e66e573",
+        "restartTerminal": "99961d338c99d1d0f049b7ba7bc2e144f43911b21c561f3fbd72430ea867fa4c",
+        "killSidecar": "737c52f69bda7d96f987f8148e7ee5403da91fa94b29105e2464b4c297b457cd"
+      }
+    },
+    {
+      "path": "server/routes/handlers/terminal.ts",
+      "symbols": {
+        "terminalReadHandlers": "81a0d5bc801bbbe10733ee1c7d960a4a2c32767dc420d791ed85f8a22d305ac2"
+      }
+    },
+    {
+      "path": "server/office-event-fanout.ts",
+      "symbols": {
+        "createEventFanout.emitAgentEvent": "67a8c9b67656a3ec415c5d62a21fa400f011433d0b56247a6045da04ad15c0b4"
+      }
+    },
+    {
+      "path": "server/events/registry.ts",
+      "symbols": {
+        "EVENT_REGISTRY": "0a7bb012f5999dfe5f9b704f065684dcd1370f824b13740e97ec018dcd9c4eda"
+      }
+    },
+    {
+      "path": "server/ws-push-area.ts",
+      "symbols": {
+        "WS_PUSH_AREA": "5fcf42afdf55719199e72bd736ac90690b5be8ec3dff8e1a3aa6a37352eacbcd",
+        "pushAllowedForPack": "845145a77ec8d73d7beb6a33eedafc76dad98436c3f3c4344bb8669b6678a7d4"
+      }
+    },
+    {
+      "path": "server/identity/member-reach.ts",
+      "symbols": {
+        "WS_REACH": "304d4df3727df99e4daebaf1f32be361bb5fe270484e0afe002982becb26f66c",
+        "agentReachRefusal": "4af112cc793507807cbae89dc6a19065c227d31cf5d5fba7f95c49ea673199b8"
+      }
+    },
+    {
+      "path": "server/terminal-recorder.ts",
+      "symbols": {
+        "startTerminalRecording": "c87dd8260ae100cd416c977970cc18808f65edbf55d111e634b9480e406aec94"
+      }
+    },
+    {
+      "path": "server/routes/handlers/terminal-recordings.ts",
+      "symbols": {
+        "terminalRecordingHandlers": "fbd0e3b52ef154ebf2a8a58cd5e493e5cd7e131c507d20921425177439a6bb56"
+      }
+    },
+    {
+      "path": "server/routes/handlers/uploads.ts",
+      "symbols": {
+        "uploadsHandlers": "761819216838af5d9b85028b83c482425e4176be20555d359f661047da5a3cd9"
+      }
+    },
+    {
+      "path": "server/persistence.ts",
+      "symbols": {
+        "saveFile": "132a3aac31c6f48a708160b3284e9326d957578c21cf6f8115c48312e56fa493"
+      }
+    },
+    {
+      "path": "server/attachment-prompt.ts",
+      "symbols": {
+        "resolveAttachmentNotices": "b5533db4fd2de78f94642ee8458af03ca9c3937d09b3a43e7c2877fe5f603b81",
+        "prepareMemberCopies": "9ba61db454b70fb19106bb9fc1b17048bc17b9042aa4b03fb4bc353e3de32c16"
+      }
+    },
+    {
+      "path": "server/member-share-files.ts",
+      "symbols": {
+        "copyToMemberShare": "588d639ba1a3729933e4bcaf6281b5e7351aba5da1f3412161163f0b3b1f2b3a",
+        "removeMemberShareFiles": "5036f5cbccc69a289e2abadefb24cf61089467d59f7c163160da55701605e3dd",
+        "removeMemberShareFilesOf": "1ba278d6a5895232953ed569a54eea490c1bd652c8dd3761318deddbeb77fe47"
+      }
+    },
+    {
+      "path": "server/agent-host-move.ts",
+      "symbols": {
+        "moveAgentHost": "5851a3dcff72ef36c8c29086566af336ad29c423deff7f41f2a38c36253183d3"
+      }
+    },
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.endAgentForMove": "f216f2801f5c2173b1738907d5ca2501e1fde26a65beaea2baa088149b97e962",
+        "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382"
+      }
+    },
+    {
+      "path": "server/affordance-checks.ts",
+      "symbols": {
+        "checkTerminalCommand": "f607d94b5bbd22b48d315d3eb56f25f5ecfd879f17baf0eb4755fb855336e529"
+      }
+    },
+    {
+      "path": "ui/log-view/terminal-command.ts",
+      "symbols": {
+        "commandInputBytes": "c3155b7902b1f63ff32c3d1151a1d355309a5c1324c67f657aa862ddf3643f5b"
+      }
+    },
+    {
+      "path": "server/office-editor-routes.ts",
+      "symbols": {
+        "createEditorRoutes": "828e45baf907e670bec2a906ed213aa647309e6413403c38e10895c8340aca3a"
+      }
+    },
+    {
+      "path": "server/routes/handlers/editor.ts",
+      "symbols": {
+        "editorHandlers": "ef11f29a8889c134803bf43ea772535990d5a2a73dc09728c48de51e22e1feb0"
+      }
+    },
+    {
+      "path": "server/auth.ts",
+      "symbols": {
+        "forceExpireSocketsForSession": "0aee2c087f90c693e46720c08dcab830fb58041359ac131b9cf74e6c7d4e0d83",
+        "validateByHash": "d26a5f7fe86947c7182c2d949a23d1ea2cc0c04dee809fa9896ce017a4cf6c19",
+        "evictSessionsForUserId": "6884705f5b7ebb147905f2982529746eb8b1953d612a47fed230bb47f21acac5"
+      }
+    }
+  ]
+}

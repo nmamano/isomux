@@ -2,6 +2,7 @@ import {
   createWidgetMetadataCache,
   type WidgetMetadata,
 } from "./app-widget-metadata.ts";
+import { terminalAllowed as terminalAllowedFor } from "./terminal-access.ts";
 import { setMemberAppMoveDeps } from "./member-app-move.ts";
 import type { AppSupervisorRouterDeps } from "./app-supervisor-router.ts";
 import {
@@ -1110,16 +1111,10 @@ export function mayUseExtension(member: string, agentId: string): boolean {
 // (server/identity/member-reach.ts WS_REACH): a terminal runs as the agent's
 // user.
 function terminalAllowed(session: SessionLookup, agentId: string): boolean {
-  const user = getUserById(session.userId);
-  if (user?.pack) return false;
-  if (!agentVisibleForSession(session, agentId)) return false;
-  const identity: Identity = {
-    scope: "user",
-    userId: session.userId,
-    role: user?.role ?? "member",
-    capabilities: [],
-  };
-  return agentReachRefusal(identity, agentId, buildLiveGuardDeps()) === null;
+  return terminalAllowedFor(session.userId, agentId, {
+    guard: buildLiveGuardDeps(),
+    getUser: getUserById,
+  });
 }
 
 export function mayReachExtension(member: string, agentId: string): boolean {
