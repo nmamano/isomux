@@ -5121,6 +5121,8 @@ export async function demoApi(
       emitEvents(
         state.editAgent(id, {
           ...changes,
+          // The demo has no engine defaults; a null clear is a no-op here.
+          effort: changes.effort ?? undefined,
           customInstructions: instructions ?? undefined,
         }),
       );

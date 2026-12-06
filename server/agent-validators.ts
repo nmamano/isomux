@@ -19,6 +19,7 @@ import {
   NEW_AGENT_PERMISSION_MODE,
   OPENCODE_TRACER_MODEL,
   claudeFamilySupportsMaxEffort,
+  effortLevelsFor,
   isClaudeFamily,
   type AgentBackendType,
   type AgentInfo,
@@ -241,7 +242,7 @@ export function resolveAgentEngineSettings(
   agentType: AgentBackendType,
   raw: {
     modelFamily?: string;
-    effort?: EffortLevel;
+    effort?: EffortLevel | null;
     permissionMode?: AgentPermissionMode;
     codexSandbox?: CodexSandboxMode;
   },
@@ -267,7 +268,7 @@ export function resolveAgentEngineSettings(
 export function validateEffort(
   agentType: AgentBackendType,
   modelFamily: string,
-  raw: EffortLevel | undefined,
+  raw: EffortLevel | null | undefined,
   limited: readonly string[] = [],
 ): EffortLevel {
   if (agentType === "codex") {
@@ -291,6 +292,39 @@ export function validateEffort(
   if (raw === "max" && !claudeFamilySupportsMaxEffort(modelFamily, limited))
     return DEFAULT_EFFORT;
   return raw;
+}
+
+// Write-time check for an explicitly requested (model, effort) pair.
+// validateEffort above stays the lenient normaliser for stored values (boot
+// restore, a model-only edit): an old pair must load, not fail the office. A
+// request is different - the caller can still choose - so the API refuses a
+// pair the model does not offer rather than storing one that cannot run.
+//
+// `supported` is the model's effort list from the same backend listing the
+// picker is drawn from; null means it could not be read, and the runtime's
+// own normalisation stands. Claude's levels are static, so its callers pass
+// null and the family rules above answer.
+export function effortPairRefusal(
+  agentType: AgentBackendType,
+  modelFamily: string,
+  effort: string,
+  supported: readonly string[] | null,
+  limited: readonly string[] = [],
+): string | null {
+  if (supported !== null) {
+    if (supported.includes(effort)) return null;
+    return supported.length > 0
+      ? `"${effort}" is not an effort "${modelFamily}" offers (supported: ${supported.join(", ")}).`
+      : `"${effort}" is not an effort "${modelFamily}" offers (it offers none).`;
+  }
+  if (agentType !== "claude") return null;
+  const levels = effortLevelsFor("claude", modelFamily, limited).map(
+    ({ level }) => level,
+  );
+  if (levels.includes(effort as EffortLevel)) return null;
+  return levels.length > 0
+    ? `"${effort}" is not an effort "${modelFamily}" supports (supported: ${levels.join(", ")}).`
+    : `"${effort}" is not an effort "${modelFamily}" supports (it supports none).`;
 }
 
 // Cron-specific permission narrowing. The full agent permission set includes

@@ -268,6 +268,7 @@ import {
   type ProviderFallback,
 } from "./provider-fallback.ts";
 import {
+  officeAuthFor as officeAuthForUser,
   officeLoginSync as sharedOfficeLoginSync,
   type OfficeLoginSync,
 } from "./office-login-sync.ts";
@@ -1668,6 +1669,70 @@ export function createAgentManager(deps: ManagerDeps) {
     openCodeModelLister = lister;
   }
 
+  // The write-time (model, effort) check bounds its model listing here. A
+  // dialog that just opened has already loaded the same kept catalog, so the
+  // normal path is fast; a cold or wedged backend must not hold a PATCH.
+  const MODEL_EFFORT_CHECK_LIMIT_MS = 5_000;
+  // The backend's model list for one folder, through the injected resolver
+  // (production: getBackend; tests: the fake). The agents routes read only the
+  // id and supportedEfforts off it, for the (model, effort) pair check (issue
+  // #94). null when it could not be read: a backend that is down must not
+  // block a write the runtime can normalise.
+  async function listModelsForValidation(input: {
+    agentType: AgentBackendType;
+    cwd: string;
+    userId: string | null;
+  }): Promise<
+    | readonly {
+        id: string;
+        supportedEfforts: readonly { level: string }[];
+      }[]
+    | null
+  > {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), MODEL_EFFORT_CHECK_LIMIT_MS);
+    });
+    try {
+      const env =
+        input.agentType === "opencode"
+          ? buildOpenCodeLaunchEnvironmentForUserId(input.userId)
+          : buildEnvForUserId(input.userId);
+      const models = await Promise.race([
+        getBackend(input.agentType).listModels({
+          cwd: input.cwd,
+          env,
+          officeAuth: officeAuthForUser(
+            deps.officeLoginSync ?? sharedOfficeLoginSync(),
+            input.userId,
+            input.agentType,
+            env,
+          ),
+          environmentKey: environmentSourceKeyForUserId(input.userId),
+          environmentRevision:
+            input.agentType === "opencode"
+              ? openCodeEnvironmentRevisionForUserId(input.userId)
+              : environmentSourceRevisionForUserId(input.userId),
+          ...(input.agentType === "opencode"
+            ? { skillPaths: openCodeSkillPathsForUserId(input.userId) }
+            : {}),
+          includeHidden: true,
+        }),
+        timedOut,
+      ]);
+      return (
+        models?.map((model) => ({
+          id: model.id,
+          supportedEfforts: model.supportedEfforts,
+        })) ?? null
+      );
+    } catch {
+      return null;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
   // An OpenCode agent with no model set gets the OpenCode default before a
   // session starts (task eecaaedc), and one chat line says which. False when
   // no model could be set: an error line is written and the agent is in
@@ -1954,7 +2019,7 @@ export function createAgentManager(deps: ManagerDeps) {
       outfit?: AgentInfo["outfit"];
       customInstructions?: string;
       modelFamily?: string;
-      effort?: EffortLevel;
+      effort?: EffortLevel | null;
       permissionMode?: AgentInfo["permissionMode"];
       codexSandbox?: AgentInfo["codexSandbox"];
       agentType?: AgentInfo["agentType"];
@@ -2083,15 +2148,16 @@ export function createAgentManager(deps: ManagerDeps) {
       const valid = validateCodexSandbox(changes.codexSandbox);
       if (valid) validated.codexSandbox = valid;
     }
-    if (changes.effort) {
+    if (changes.effort !== undefined) {
       // Validate against the post-update modelFamily so a paired model+effort
-      // change is consistent.
+      // change is consistent. An explicit null is a clear, not a no-op: it
+      // takes the engine's default (the stored field is never null).
       const targetModelFamily =
         validated.modelFamily ?? managed.info.modelFamily;
       validated.effort = validateEffort(
         managed.info.agentType,
         targetModelFamily,
-        changes.effort,
+        changes.effort ?? undefined,
         limited,
       );
     }
@@ -9286,7 +9352,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // to that engine's default. Ignored when no engine change happens.
     engineOverrides?: {
       modelFamily?: string;
-      effort?: EffortLevel;
+      effort?: EffortLevel | null;
       permissionMode?: AgentInfo["permissionMode"];
       codexSandbox?: AgentInfo["codexSandbox"];
     },
@@ -11028,6 +11094,7 @@ export function createAgentManager(deps: ManagerDeps) {
     setOfficeFreeModel,
     setRefusedFreeModelReplacer,
     setOpenCodeModelLister,
+    listModelsForValidation,
     cancelFreeModelSearches,
     openCodeFreeLimit,
     oneShotForUser,

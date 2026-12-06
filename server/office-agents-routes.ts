@@ -10,7 +10,11 @@ import {
 import { BACK_ROOM_FULL_MESSAGE, hasBackRoom } from "../shared/desks.ts";
 import { errMessage } from "../shared/errors.ts";
 import { RECEPTIONIST_PROFILE_KEY } from "../shared/receptionist-profile.ts";
-import type { AgentInfo } from "../shared/types.ts";
+import {
+  DEFAULT_EFFORT,
+  type AgentBackendType,
+  type AgentInfo,
+} from "../shared/types.ts";
 import {
   folderOverlapRefusal,
   stateFolderRefusal,
@@ -21,7 +25,9 @@ import { buildAgentSystemPrompt, managerOf } from "./agent-system-prompt.ts";
 import { hidesManagerData } from "./system-prompt.ts";
 import type { Identity } from "./identity/index.ts";
 import {
+  effortPairRefusal,
   resolveInteractiveModelSelection,
+  validateModelFamily,
   validatePermissionMode,
 } from "./agent-validators.ts";
 import { notePromptContent } from "./audit-context.ts";
@@ -97,6 +103,90 @@ export function createAgentsRoutes(
     sharesRoomWithMember,
     webhookTargetsAgent,
   } = deps;
+  // The write-time (model, effort) check (issue #94). A request that names an
+  // effort is refused when the model does not offer it; a model-only change
+  // whose carried effort the new model does not offer is normalised instead
+  // (the member did not ask for that effort in this write). Claude answers
+  // from its static family table; Codex and OpenCode from their own model
+  // list, the same one the picker reads. An unreadable list is not a refusal:
+  // the runtime's own normalisation stands.
+  const modelEffortCheck = async (
+    agentType: AgentBackendType,
+    modelFamily: string,
+    requested: string | null,
+    carried: string | null,
+    cwd: string,
+    userId: string | null,
+  ): Promise<{
+    refusal: string | null;
+    reason?: "invalid_effort" | "invalid_model_family";
+    effort?: string;
+  }> => {
+    if (!modelFamily) return { refusal: null };
+    if (agentType === "claude") {
+      return {
+        refusal: requested
+          ? effortPairRefusal(agentType, modelFamily, requested, null)
+          : null,
+        reason: "invalid_effort",
+      };
+    }
+    // Codex and OpenCode: the model list answers both the pair check and the
+    // default (a spawn without an effort must not store one the model lacks).
+    // An unreadable list is not a refusal.
+    const models = await agentManager.listModelsForValidation({
+      agentType,
+      cwd,
+      userId,
+    });
+    if (models === null) return { refusal: null };
+    const model = models.find((candidate) => candidate.id === modelFamily);
+    if (!model) {
+      // OpenCode's list is authoritative for the models of a provider it
+      // lists, so a missing id there is retired. A provider with no rows at
+      // all is not connected here and says nothing about the id.
+      const slash = modelFamily.indexOf("/");
+      const providerListed =
+        agentType === "opencode" &&
+        slash > 0 &&
+        models.some((candidate) =>
+          candidate.id.startsWith(modelFamily.slice(0, slash + 1)),
+        );
+      return {
+        refusal: providerListed
+          ? `OpenCode no longer lists model "${modelFamily}".`
+          : null,
+        reason: "invalid_model_family",
+      };
+    }
+    const supported = model.supportedEfforts.map(({ level }) => level);
+    if (requested !== null) {
+      return {
+        refusal: effortPairRefusal(
+          agentType,
+          modelFamily,
+          requested,
+          supported,
+        ),
+        reason: "invalid_effort",
+      };
+    }
+    // No explicit effort in this write: the core would store its default
+    // (DEFAULT_EFFORT) or carry the old value across a model change. Snap it
+    // to one the model offers, so an omitted effort cannot store an invalid
+    // pair either.
+    const wanted = carried ?? DEFAULT_EFFORT;
+    if (!supported.includes(wanted)) {
+      const effort =
+        supported.length === 0
+          ? DEFAULT_EFFORT
+          : supported.includes(DEFAULT_EFFORT)
+            ? DEFAULT_EFFORT
+            : supported[0];
+      return { refusal: null, effort };
+    }
+    return { refusal: null };
+  };
   // A manager's private parts of a prompt, for this caller (hidesManagerData).
   // agent.userId first: the prompt keys member memory on it.
   const hidesManagerFrom = (
@@ -296,6 +386,27 @@ export function createAgentsRoutes(
       let modelFamily = modelSelection.modelFamily;
       if (input.agentType === "codex" && !modelFamily && input.userId)
         modelFamily = await resolveCodexDefaultModel(input.userId, input.cwd);
+      {
+        const checked = await modelEffortCheck(
+          input.agentType ?? "claude",
+          modelFamily ?? "",
+          input.effort ?? null,
+          null,
+          input.cwd,
+          input.userId ?? null,
+        );
+        if (checked.refusal)
+          return {
+            ok: false,
+            reason: checked.reason ?? "invalid_effort",
+            message: checked.refusal,
+          };
+        if (checked.effort !== undefined)
+          input = {
+            ...input,
+            effort: checked.effort as AgentInfo["effort"],
+          };
+      }
       if (input.spawner) {
         const refusal = await spawnRefusal(input, input.spawner, modelFamily);
         if (refusal) return refusal;
@@ -534,6 +645,54 @@ export function createAgentsRoutes(
             current.userId,
             changes.cwd ?? current.cwd,
           );
+      }
+      // Write-time (model, effort) check (issue #94). An explicit effort the
+      // target model does not offer is a 422 with the offered levels named; a
+      // model-only change whose carried effort the new model does not offer is
+      // normalised instead, because the member did not ask for that effort in
+      // this write. Explicit null is not a pair to check: the core maps it to
+      // the engine default (a clear, never a no-op).
+      {
+        const current = agentManager.getAgent(agentId);
+        const touchesModel =
+          changes.modelFamily !== undefined ||
+          changes.model !== undefined ||
+          changes.effort !== undefined ||
+          switchesEngine;
+        if (current && touchesModel) {
+          const targetType =
+            changes.agentType === "claude" ||
+            changes.agentType === "codex" ||
+            changes.agentType === "opencode"
+              ? changes.agentType
+              : current.agentType;
+          const targetFamily = switchesEngine
+            ? validateModelFamily(targetType, resolvedModelFamily)
+            : (resolvedModelFamily ?? current.modelFamily);
+          const modelChanged =
+            !switchesEngine &&
+            resolvedModelFamily !== undefined &&
+            resolvedModelFamily !== current.modelFamily;
+          const checked = await modelEffortCheck(
+            targetType,
+            targetFamily,
+            changes.effort ?? null,
+            modelChanged ? current.effort : null,
+            changes.cwd ?? current.cwd,
+            current.userId ?? null,
+          );
+          if (checked.refusal)
+            return {
+              ok: false,
+              reason: checked.reason ?? "invalid_effort",
+              message: checked.refusal,
+            };
+          if (checked.effort !== undefined)
+            changes = {
+              ...changes,
+              effort: checked.effort as AgentInfo["effort"],
+            };
+        }
       }
       // An agent below Standard stays on an engine and model that confine
       // its stop. A Codex switch with no model was judged on the login

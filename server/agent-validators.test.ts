@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  effortPairRefusal,
   modelFamilyMismatchError,
   resolveInteractiveModelSelection,
   resolveAgentEngineSettings,
@@ -213,6 +214,47 @@ describe("OpenCode effort validation", () => {
         "thinking" as Parameters<typeof validateEffort>[2],
       ),
     ).toBe("high");
+  });
+});
+
+describe("effortPairRefusal (issue #94)", () => {
+  it("refuses an effort the backend's model list does not offer", () => {
+    expect(
+      effortPairRefusal("opencode", "opencode-go/glm-5.3-flash", "max", [
+        "low",
+        "high",
+      ]),
+    ).toContain("offers (supported: low, high)");
+    expect(
+      effortPairRefusal("opencode", "opencode-go/glm-5.3-flash", "high", [
+        "low",
+        "high",
+      ]),
+    ).toBeNull();
+  });
+
+  it("refuses every effort on a model that offers none", () => {
+    expect(
+      effortPairRefusal("opencode", "provider/no-variants", "high", []),
+    ).toContain("offers none");
+  });
+
+  it("falls back to Claude's static family rules when no list is read", () => {
+    expect(effortPairRefusal("claude", "opus", "max", null)).toBeNull();
+    expect(effortPairRefusal("claude", "opus", "ultra", null)).toContain(
+      "supports",
+    );
+    expect(
+      effortPairRefusal("claude", "haiku", "max", null, ["haiku"]),
+    ).toContain("supports");
+  });
+
+  it("defers when the model list could not be read", () => {
+    // Not a refusal: the runtime's normalisation still stands.
+    expect(effortPairRefusal("codex", "gpt-5.5", "ultra", null)).toBeNull();
+    expect(
+      effortPairRefusal("opencode", "provider/model", "max", null),
+    ).toBeNull();
   });
 });
 

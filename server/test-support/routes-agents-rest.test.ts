@@ -32,7 +32,11 @@ import {
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { getUserByName, updateUserById } from "../users.ts";
 import { DESK_COUNT, isBackSeat } from "../../shared/desks.ts";
-import { CODEX_MODELS, FAMILY_TO_MODEL } from "../../shared/types.ts";
+import {
+  CODEX_MODELS,
+  DEFAULT_EFFORT,
+  FAMILY_TO_MODEL,
+} from "../../shared/types.ts";
 import type {
   AgentPermissionMode,
   BackendModelWire,
@@ -1142,6 +1146,109 @@ describe("agents.update REST (Phase 3d slice 7b)", () => {
     expect(after?.agentType).toBe("codex");
     expect(after?.permissionMode).toBe("on-request");
     expect(after?.codexSandbox).toBe("workspace-write");
+  });
+
+  // Issue #94: an accepted write must not be silently discarded, and a pair
+  // the model cannot run must be refused at write time with a typed error.
+  it("PATCH effort:null clears to the engine default instead of no-op", async () => {
+    const srv = await startTestServer();
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const r1 = srv.agentManager.getRooms()[0].id;
+    const x = await srv.agentManager.spawn(
+      "X",
+      srv.workDir,
+      "default",
+      0,
+      undefined,
+      r1,
+      undefined,
+      "sonnet",
+      "low",
+    );
+    if (!x) throw new Error("spawn failed");
+    expect(srv.agentManager.getAgent(x.id)?.effort).toBe("low");
+    const res = await req(srv, "PATCH", `/api/agents/${x.id}`, {
+      body: { effort: null },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(res.status).toBe(200);
+    expect(srv.agentManager.getAgent(x.id)?.effort).toBe(DEFAULT_EFFORT);
+  });
+
+  it("PATCH an effort the model does not offer -> 422 invalid_effort", async () => {
+    const srv = await startTestServer({
+      fakeBackend: new FakeBackend({
+        models: [
+          {
+            id: "provider/model",
+            label: "Provider Model",
+            isDefault: true,
+            supportedEfforts: [{ level: "low" }, { level: "high" }],
+          },
+          {
+            id: "provider/low-only",
+            label: "Provider Low Only",
+            supportedEfforts: [{ level: "low" }],
+          },
+        ],
+      }),
+    });
+    server = srv;
+    const owner = await srv.seedOwner("Morgan");
+    const r1 = srv.agentManager.getRooms()[0].id;
+    const spawned = await req(srv, "POST", "/api/agents", {
+      body: {
+        name: "Oc",
+        cwd: srv.workDir,
+        roomId: r1,
+        desk: 0,
+        agentType: "opencode",
+        modelFamily: "provider/model",
+        effort: "low",
+      },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(spawned.status).toBe(201);
+    const id = (spawned.body as { agent: { id: string } }).agent.id;
+    const res = await req(srv, "PATCH", `/api/agents/${id}`, {
+      body: { effort: "max" },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(res.status).toBe(422);
+    expect(errCode(res.body)).toBe("invalid_effort");
+    expect(srv.agentManager.getAgent(id)?.effort).toBe("low");
+    // The same list is the availability source: an id the provider no longer
+    // lists is refused at spawn, not stored for a failed turn.
+    const gone = await req(srv, "POST", "/api/agents", {
+      body: {
+        name: "Gone",
+        cwd: srv.workDir,
+        roomId: r1,
+        desk: 1,
+        agentType: "opencode",
+        modelFamily: "provider/retired",
+      },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(gone.status).toBe(422);
+    expect(errCode(gone.body)).toBe("invalid_model_family");
+    // A spawn that names no effort takes the model's default instead of the
+    // engine default when the model does not offer it.
+    const snapped = await req(srv, "POST", "/api/agents", {
+      body: {
+        name: "Snapped",
+        cwd: srv.workDir,
+        roomId: r1,
+        desk: 2,
+        agentType: "opencode",
+        modelFamily: "provider/low-only",
+      },
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(snapped.status).toBe(201);
+    const snappedId = (snapped.body as { agent: { id: string } }).agent.id;
+    expect(srv.agentManager.getAgent(snappedId)?.effort).toBe("low");
   });
 
   // Task f49289bd: an agent switched to Claude with no mode gets the mode a
