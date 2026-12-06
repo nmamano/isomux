@@ -159,11 +159,12 @@ describe("target.reach and target.job on a real office", () => {
   const deps = (): TargetReachDeps => ({
     userById: (id) => getUserById(id) ?? null,
     agentRoomId: (id) => srv.agentManager.getAgent(id)?.roomId ?? null,
-    accessibleRoomIdsFor,
+    inAccessibleRooms: (user, roomId) => accessibleRoomIdsFor(user).has(roomId),
     guardDeps: () => srv.guardDeps,
   });
   const frozenDeps = (): FrozenTargetReachDeps => ({
     ...deps(),
+    accessibleRoomIdsFor,
     isSafeScopeId,
     tokenRooms,
     ownerFits: (owner, agentId) =>

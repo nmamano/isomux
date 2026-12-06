@@ -613,6 +613,24 @@ export interface StepNomineeFacts {
   targetId: string;
 }
 
+// room.access (row 9, server/policy/rooms.ts): room access. use "room":
+// the lobby, an office owner or a granted room; "all": an office owner or
+// a member granted every live room but the lobby; "guard": within a
+// room-limited token's rooms, then "all" or "room". A fact the answer does
+// not need is not read (false).
+export interface RoomUserFacts {
+  hasUser: boolean;
+  owner: boolean;
+  granted: boolean;
+  grantedAll: boolean;
+  tokenLimited: boolean;
+  inTokenRooms: boolean;
+}
+export interface RoomTargetFacts {
+  use: string;
+  lobby: boolean;
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -760,6 +778,12 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "room.access";
+      principal: RoomUserFacts;
+      resource: RoomTargetFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "secret.swap";
       principal: SecretClientFacts;
       resource: SecretFacts;
@@ -817,6 +841,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "ask.name",
   "ask.answer",
   "step.name",
+  "room.access",
 ];
 
 // The principal and resource entity types of each action in
@@ -872,6 +897,7 @@ export const ACTION_TYPES: Readonly<
   "ask.name": { principal: "AskOpener", resource: "AskNominee" },
   "ask.answer": { principal: "AskAnswerer", resource: "AskValue" },
   "step.name": { principal: "StepMember", resource: "StepNominee" },
+  "room.access": { principal: "RoomUser", resource: "RoomTarget" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -924,6 +950,7 @@ export const POLICY_IDS = {
   nameFactsInvalid: "name-facts-invalid",
   answerFactsInvalid: "answer-facts-invalid",
   stepFactsInvalid: "step-facts-invalid",
+  roomFactsInvalid: "room-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -950,6 +977,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.nameFactsInvalid,
   POLICY_IDS.answerFactsInvalid,
   POLICY_IDS.stepFactsInvalid,
+  POLICY_IDS.roomFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

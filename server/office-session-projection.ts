@@ -65,6 +65,7 @@ import { getUserById, updateUserById, type UserAccessChange } from "./users.ts";
 import { type WsFrame, type WsPushKind } from "./ws-push-area.ts";
 import { ACCESS_CHANGED_CLOSE_CODE } from "../shared/pack-fit.ts";
 import type { ApiTokenArea } from "../shared/api-token-limits.ts";
+import { roomAccess } from "./policy/rooms.ts";
 
 type AccessPolicy = ReturnType<typeof createAccessPolicy>;
 
@@ -1028,7 +1029,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
 
   // The room chats a user record reaches: none for a member whose pack has
   // no membersChat area; else the lobby and every live room it can access
-  // (canAccess: an owner reaches every room).
+  // (room.access use "room": an owner reaches every room).
   function roomChatIdsOfRecord(
     record: Pick<UserRecord, "role" | "allowedRooms" | "pack">,
   ): Set<string> {
@@ -1042,7 +1043,14 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     ids.add(LOBBY_ROOM_ID);
     for (const room of agentManager.getRooms()) {
       if (isLobbyRoomId(room.id)) continue;
-      if (record.role === "owner" || record.allowedRooms.includes(room.id))
+      if (
+        roomAccess({
+          use: "room",
+          user: record,
+          roomId: room.id,
+          isLobby: isLobbyRoomId,
+        })
+      )
         ids.add(room.id);
     }
     return ids;

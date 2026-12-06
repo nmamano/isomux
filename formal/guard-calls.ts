@@ -297,11 +297,16 @@ export function worldDeps(
   const isKilled = (id: string) => !!t && opts.killed && id === agentId(t.id);
   const heardFrom = (id: string) => !!t && opts.heard && id === agentId(t.id);
   return buildProductionGuardDeps({
-    hasRoomAccessForUser: (uid, r) => {
+    roomUser: (uid) => {
       const u = users.get(uid);
-      if (!u || !ROOMS.map(roomId).includes(r)) return false;
-      return u.owner || u.rooms.map(roomId).includes(r);
+      return u
+        ? {
+            role: u.owner ? "owner" : "member",
+            allowedRooms: u.rooms.map(roomId),
+          }
+        : null;
     },
+    isLobbyRoom: () => false,
     getAllAgents: () => agents,
     getRooms: () => ROOMS.map((n) => ({ id: roomId(n) })),
     killedAgentManagerUserId: (id) => (isKilled(id) ? userId(t!.mgr.id) : null),
@@ -388,7 +393,7 @@ function reachDeps(
       return u ? userRecord(u) : null;
     },
     agentRoomId: (id) => agents.find((a) => a.id === id)?.roomId ?? null,
-    accessibleRoomIdsFor,
+    inAccessibleRooms: (user, roomId) => accessibleRoomIdsFor(user).has(roomId),
     guardDeps: () => deps,
   };
 }

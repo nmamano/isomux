@@ -462,3 +462,20 @@ action "step.name" appliesTo {
   resource: StepNominee,
   context: {},
 };
+
+// room.access: room access (row 9, server/policy/rooms.ts). use: "room",
+// "all" or "guard". A fact the answer does not need is false.
+entity RoomUser = {
+  hasUser: Bool,
+  owner: Bool,
+  granted: Bool,
+  grantedAll: Bool,
+  tokenLimited: Bool,
+  inTokenRooms: Bool,
+};
+entity RoomTarget = { use: String, lobby: Bool };
+action "room.access" appliesTo {
+  principal: RoomUser,
+  resource: RoomTarget,
+  context: {},
+};

@@ -527,4 +527,34 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "step-name-stranger.cedar",
     expect: "holds",
   },
+  {
+    name: "room.access: no user, no room",
+    action: "room.access",
+    property: "room-access-user.cedar",
+    expect: "holds",
+  },
+  {
+    name: "room.access: a room-limited token never reaches a room outside its rooms, an office owner's too",
+    action: "room.access",
+    property: "room-access-token.cedar",
+    expect: "holds",
+  },
+  {
+    name: "room.access: a member reaches only the lobby and their granted rooms",
+    action: "room.access",
+    property: "room-access-member.cedar",
+    expect: "holds",
+  },
+  {
+    name: "room.access: full access only for an office owner or a member granted every live room",
+    action: "room.access",
+    property: "room-access-all.cedar",
+    expect: "holds",
+  },
+  {
+    name: "room.access: full access never for a room-limited token",
+    action: "room.access",
+    property: "room-access-all-token.cedar",
+    expect: "holds",
+  },
 ];

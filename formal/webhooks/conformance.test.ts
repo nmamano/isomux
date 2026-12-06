@@ -114,11 +114,16 @@ function officeFor(x: IdentSpec): GuardDeps {
   }));
   const member = (uid: string) => MEMBERS.find((m) => userId(m.id) === uid);
   return buildProductionGuardDeps({
-    hasRoomAccessForUser: (uid, r) => {
+    roomUser: (uid) => {
       const m = member(uid);
-      if (!m || !ROOMS.map(roomId).includes(r)) return false;
-      return m.owner || m.rooms.map(roomId).includes(r);
+      return m
+        ? {
+            role: m.owner ? "owner" : "member",
+            allowedRooms: m.rooms.map(roomId),
+          }
+        : null;
     },
+    isLobbyRoom: () => false,
     getAllAgents: () => agents,
     getRooms: () => ROOMS.map((n) => ({ id: roomId(n) })),
     killedAgentManagerUserId: () => null,

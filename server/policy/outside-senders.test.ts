@@ -490,7 +490,7 @@ describe("sender.* and target.*: a failure of the policy core", () => {
   const reachDeps: TargetReachDeps = {
     userById: (id) => (id === owner.id ? owner : null),
     agentRoomId: () => "room-1",
-    accessibleRoomIdsFor: () => new Set(["room-1"]),
+    inAccessibleRooms: (_user, roomId) => roomId === "room-1",
     guardDeps: () =>
       ({ agentFitTarget: () => null }) as unknown as ReturnType<
         TargetReachDeps["guardDeps"]

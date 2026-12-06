@@ -20,9 +20,10 @@ export interface TargetReachDeps {
   userById(userId: string): UserRecord | null;
   // A live agent's room, or null.
   agentRoomId(agentId: string): string | null;
-  // The rooms a member reaches: every live ordinary room for an owner, the
-  // grants for a member.
-  accessibleRoomIdsFor(user: UserRecord): Set<string>;
+  // Whether the room is one the member reaches (accessibleRoomIdsFor: every
+  // live ordinary room for an owner, the grants for a member), with one
+  // room.access decision.
+  inAccessibleRooms(user: UserRecord, roomId: string): boolean;
   guardDeps(): GuardDeps;
 }
 
@@ -56,7 +57,7 @@ function reachLookups(
     roomAccess: () =>
       owner !== null &&
       roomId !== null &&
-      deps.accessibleRoomIdsFor(owner).has(roomId),
+      deps.inAccessibleRooms(owner, roomId),
     fits: () =>
       owner !== null &&
       identityFitsAgent(

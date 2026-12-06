@@ -16,8 +16,9 @@ function userIdentity(userId: string | null): Identity {
 
 describe("guard-deps (unit): roomIdForAgent resolves the GLOBAL room id", () => {
   const readers: GuardDepsLiveReaders = {
-    hasRoomAccessForUser: (userId, roomId) =>
-      userId === "u1" && roomId === "r1",
+    roomUser: (userId) =>
+      userId === "u1" ? { role: "member", allowedRooms: ["r1"] } : null,
+    isLobbyRoom: () => false,
     getAllAgents: () => [
       { id: "a1", roomId: "r1", userId: "u1" },
       { id: "a2", roomId: "r2", userId: "u2" },

@@ -216,6 +216,11 @@ import {
 } from "./identity/guards.ts";
 import { guardAllows } from "./policy/route-guard.ts";
 import {
+  accessibleRoomSet,
+  roomAccess,
+  roomInAccessibleSet,
+} from "./policy/rooms.ts";
+import {
   hasOwner,
   listUsers,
   getUser,
@@ -1082,13 +1087,13 @@ const askAudience: AskAudienceDeps = {
   agentRoomId: (agentId) => agentManager.getAgent(agentId)?.roomId ?? null,
   canSeeRoom: (userId, roomId) => {
     const user = getUserById(userId);
-    return !!user && accessibleRoomIdsFor(user).has(roomId);
+    return !!user && inAccessibleRooms(user, roomId);
   },
   roomHidden: (userId, roomId) =>
     getUserById(userId)?.hidden.includes(roomId) ?? false,
   roomMemberIds: (roomId) =>
     listUsers()
-      .filter((user) => accessibleRoomIdsFor(user).has(roomId))
+      .filter((user) => inAccessibleRooms(user, roomId))
       .map((user) => user.id),
   agentManagerId: (agentId) => {
     const agent = agentManager.getAgent(agentId);
@@ -2249,7 +2254,7 @@ function currentWebhookIngress(): WebhookIngress {
 const targetReachDeps: TargetReachDeps = {
   userById: (userId) => getUserById(userId) ?? null,
   agentRoomId: (agentId) => agentManager.getAgent(agentId)?.roomId ?? null,
-  accessibleRoomIdsFor: (user) => accessibleRoomIdsFor(user),
+  inAccessibleRooms: (user, roomId) => inAccessibleRooms(user, roomId),
   guardDeps: () => buildLiveGuardDeps(),
 };
 
@@ -3160,29 +3165,42 @@ function isLobbyRoom(roomId: string): boolean {
 // gate. View preference (hidden/order) is a separate, ADDITIVE filter applied
 // ON TOP by the projection - never here - so a future re-show path can never
 // turn `hidden` into a security gate.
-function canAccess(user: UserRecord, roomId: string): boolean {
-  // Lobby access is universal; task scopes and room memory use ordinary rooms.
-  if (isLobbyRoom(roomId)) return true;
-  return user.role === "owner" || user.allowedRooms.includes(roomId);
+// room.access use "room" (server/policy/rooms.ts). Lobby access is
+// universal; task scopes and room memory use ordinary rooms.
+function canAccess(
+  user: UserRecord | null | undefined,
+  roomId: string,
+  grants?: readonly string[],
+): boolean {
+  return roomAccess({
+    use: "room",
+    user,
+    roomId,
+    grants,
+    isLobby: isLobbyRoom,
+  });
 }
 
+// Every live room as its id, the lobby included: the "all" and "guard"
+// uses read it for a member's grants.
+const liveRoomIds = (): string[] => agentManager.getRooms().map((r) => r.id);
+
+// room.access use "all": an owner by rule, or a member granted every live
+// room but the lobby.
 function sessionHasFullRoomAccess(session: SessionLookup): boolean {
-  const user = getUserById(session.userId);
-  if (!user) return false;
-  if (user.role === "owner") return true; // rule: owners can access every room
-  for (const r of agentManager.getRooms()) {
-    if (!canAccess(user, r.id)) return false;
-  }
-  return true;
+  return roomAccess({
+    use: "all",
+    user: getUserById(session.userId),
+    isLobby: isLobbyRoom,
+    liveRoomIds,
+  });
 }
 
 function roomAllowedForSession(
   session: SessionLookup,
   roomId: string,
 ): boolean {
-  const user = getUserById(session.userId);
-  if (!user) return false;
-  return canAccess(user, roomId);
+  return canAccess(getUserById(session.userId), roomId);
 }
 
 // The concrete set of room ids a user can access right now - owner: every
@@ -3197,10 +3215,26 @@ function accessibleRoomIdsFor(
   user: UserRecord,
   allowedRoomsOverride?: readonly string[],
 ): Set<string> {
-  if (user.role === "owner") {
-    return new Set(agentManager.getOrdinaryRooms().map((r) => r.id));
-  }
-  return new Set(allowedRoomsOverride ?? user.allowedRooms);
+  return accessibleRoomSet({
+    user,
+    grants: allowedRoomsOverride,
+    ordinaryRoomIds: () => agentManager.getOrdinaryRooms().map((r) => r.id),
+    isLobby: isLobbyRoom,
+  });
+}
+
+// Whether roomId is in accessibleRoomIdsFor(user), with one room.access
+// decision (roomInAccessibleSet in server/policy/rooms.ts).
+function inAccessibleRooms(user: UserRecord, roomId: string): boolean {
+  return roomInAccessibleSet({
+    user,
+    roomId,
+    isOrdinaryRoom: (id) => {
+      const room = agentManager.roomById(id);
+      return room !== undefined && room.type !== "lobby";
+    },
+    isLobby: isLobbyRoom,
+  });
 }
 
 // The rooms a member may limit an API token to: the live rooms they reach,
@@ -3426,17 +3460,9 @@ function reconcileAppUrlsAtBoot(
 // server/identity/guard-deps.ts.
 function buildLiveGuardDeps(): GuardDeps {
   const readers: GuardDepsLiveReaders = {
-    // sessionHasFullRoomAccess / roomAllowedForSession only read session.userId,
-    // so a minimal { userId } stands in for the full SessionLookup. The cast is
-    // contained here at the seam; this materialized predicate can be swapped for
-    // rule-based access by changing this body, never the adapter's shape.
-    hasRoomAccessForUser: (userId, roomId) => {
-      const session = { userId } as unknown as SessionLookup;
-      return (
-        sessionHasFullRoomAccess(session) ||
-        roomAllowedForSession(session, roomId)
-      );
-    },
+    // The lookups of room.access use "guard" (guard-deps hasRoomAccess).
+    roomUser: (userId) => getUserById(userId) ?? null,
+    isLobbyRoom,
     getAllAgents: () => agentManager.getAllAgents(),
     getRooms: () => agentManager.getRooms(),
     killedAgentManagerUserId: (agentId) =>
@@ -4760,9 +4786,7 @@ function buildExecutorDeps(
           !buildLiveGuardDeps().hasRoomAccess(identity, target.roomId)
         )
           return "unavailable";
-        return accessibleRoomIdsFor(owner).has(target.roomId)
-          ? "ok"
-          : "unavailable";
+        return inAccessibleRooms(owner, target.roomId) ? "ok" : "unavailable";
       },
       isPrivilegedAgent: (agentId) =>
         agentManager.getAgent(agentId)?.privileged === true,
@@ -4774,7 +4798,7 @@ function buildExecutorDeps(
         if (
           !owner ||
           !target ||
-          !accessibleRoomIdsFor(owner).has(target.roomId) ||
+          !inAccessibleRooms(owner, target.roomId) ||
           !buildLiveGuardDeps().hasRoomAccess(identity, target.roomId)
         )
           return "unavailable";

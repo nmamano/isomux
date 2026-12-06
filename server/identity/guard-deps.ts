@@ -10,7 +10,8 @@
 // username/cronjob lookups) is exercised with tiny fakes, and an integration T1
 // proves it agrees with the live rule-based ACL.
 //
-import { withinTokenRooms, type Identity } from "./index.ts";
+import type { Identity } from "./index.ts";
+import { roomAccess } from "../policy/rooms.ts";
 import type { CeilingManager, GuardDeps } from "./guards.ts";
 import { accessGrantOf, type AgentAccess } from "../../shared/agent-access.ts";
 import { managerRoomsOf, type FitTarget } from "../../shared/pack-fit.ts";
@@ -19,11 +20,14 @@ import { managerRoomsOf, type FitTarget } from "../../shared/pack-fit.ts";
 // production managers' richer return types (AgentInfo / RoomWire / UserRecord /
 // Cronjob) satisfy them and tests can pass trivial fakes.
 export interface GuardDepsLiveReaders {
-  // The live RULE-BASED access predicate for a user, keyed by userId:
-  // sessionHasFullRoomAccess(session) || roomAllowedForSession(session, roomId)
-  // (both now route through canAccess: owners by rule, members by grants), with
-  // session reduced to { userId }. The isomux-office.ts seam supplies this closure.
-  hasRoomAccessForUser(userId: string, roomId: string): boolean;
+  // The lookups of room access (room.access use "guard", decided in
+  // hasRoomAccess below): the live record of a user (its role and grants),
+  // or null; and whether a room id is the lobby (isLobbyRoomId reads the
+  // room's type).
+  roomUser(
+    userId: string,
+  ): { role: "owner" | "member"; allowedRooms: readonly string[] } | null;
+  isLobbyRoom(roomId: string): boolean;
   // The live agent roster. Guards read each agent's authoritative
   // roomId - the dense AgentInfo.room index has been removed from the wire.
   // `userId` is the agent's MANAGER (its spawning user) - used by the
@@ -106,9 +110,16 @@ export function buildProductionGuardDeps(
     hasRoomAccess(identity: Identity, roomId: string): boolean {
       // A null userId (an identity with no owning user) has access to nothing.
       if (!identity.userId) return false;
-      // A room-limited API token reaches a room only while its member does too.
-      if (!withinTokenRooms(identity, roomId)) return false;
-      return live.hasRoomAccessForUser(identity.userId, roomId);
+      // room.access use "guard": a room-limited API token reaches a room
+      // only while its member does too, in one decision.
+      return roomAccess({
+        use: "guard",
+        user: live.roomUser(identity.userId),
+        roomId,
+        isLobby: (id) => live.isLobbyRoom(id),
+        liveRoomIds: () => live.getRooms().map((r) => r.id),
+        tokenRooms: identity.apiTokenLimits?.rooms ?? null,
+      });
     },
 
     resourceRoomId(kind, id) {

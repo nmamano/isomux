@@ -174,11 +174,8 @@ function world(row: Row): GuardDeps {
     (row.target === "killed" || row.target === "gone") && id === T;
   const rooms = row.target === "gone" ? [{ id: R2 }] : [{ id: R1 }, { id: R2 }];
   return buildProductionGuardDeps({
-    hasRoomAccessForUser: (uid, room) => {
-      const u = us.get(uid);
-      if (!u || !rooms.some((r) => r.id === room)) return false;
-      return u.role === "owner" || u.allowedRooms.includes(room);
-    },
+    roomUser: (uid) => us.get(uid) ?? null,
+    isLobbyRoom: () => false,
     getAllAgents: () => agents,
     getRooms: () => rooms,
     killedAgentManagerUserId: (id) => (killedT(id) ? tManager : null),
