@@ -146,6 +146,7 @@ holds=(
   live-ended:MCLive:EndedStops
   crash-orphan-charge:MCLiveCrash:NoOrphanCharge
   crash-orphan-box:MCLiveCrash:NoOrphanBox
+  reject-crash-orphan-charge:MCRejectCrash:NoOrphanCharge
   drops-paid-box:MCLiveDrops:PaidGetsBox
   drops-orphan-charge:MCLiveDrops:NoOrphanCharge
   faulty-ended:MCLiveFaulty:EndedStops
@@ -172,10 +173,9 @@ witnesses=(
   MCSafe:W_SecondGeneration
 )
 
-# <label>:<base cfg>:<property>: known gaps (README "Findings").
+# <label>:<base cfg>:<property>: known gaps (README "Known gaps by design").
 gaps=(
   gap-crash-before-call:MCLiveCrash:PaidGetsBox
-  gap-reject-crash:MCRejectCrash:NoOrphanCharge
 )
 
 # <label>:<mutants>:<base cfg>:<property> (README "Mutants").
@@ -190,6 +190,7 @@ mutants=(
   'M11:"M11":MCIsolation:KeysOnlyToOwnBox'
   'M12:"M12":MCSafe:OneChargePerOffice'
   'M14:"M14":MCDropEnd:EndedStops'
+  'M16:"M16":MCRejectCrash:NoOrphanCharge'
   'M14M15-poll:"M14", "M15":MCPollRace:EndedStops'
   'M14M15-procs:"M14", "M15":MCTwoProcs:EndedStops'
 )

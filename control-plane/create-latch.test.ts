@@ -745,3 +745,151 @@ describe("one call site", () => {
     expect(hits).toEqual(["create-coordinator.ts"]);
   });
 });
+
+describe("a rejected create raises its operator in the settle transaction", () => {
+  // A rejection reason that every redaction step changes: the office name, an
+  // email, a long token, and a length past the one-line cut. If the settle
+  // and the tick's finish build the reason in two different ways, the
+  // attention rows stop matching and the operator sees two rows.
+  const OFFICE = "cp1.test.isomux.app";
+  const EMAIL = "owner@example.com";
+  const TOKEN = "Zk9" + "a1B2c3D4e5".repeat(5);
+  const REJECTION =
+    `order refused for ${OFFICE} (contact ${EMAIL}, ref ${TOKEN}) ` +
+    "detail ".repeat(100);
+
+  function rejectingTicker(
+    b: Bed,
+    adapter: ProviderAdapter,
+    store: Store = b.store,
+  ): Ticker {
+    return new Ticker({
+      store,
+      handlers: [
+        createInstanceHandler({
+          exec: { run: () => Promise.reject(new Error("no ssh here")) },
+          reporter: new Reporter({ out: () => {}, err: () => {} }),
+          runsDir: b.dir,
+          keysDir: b.dir,
+          coordinator: new CreateCoordinator(
+            adapter,
+            new CreateLatch(store),
+            store,
+          ),
+          createRequest: async () => REQ,
+        }),
+      ],
+      holder: "creator",
+    });
+  }
+
+  async function unlease(b: Bed): Promise<void> {
+    await b.store.casOperation(b.fence, {
+      lease_until: null,
+      lease_holder: null,
+    });
+  }
+
+  async function opReasons(b: Bed) {
+    return (await b.store.openReasons(b.instanceId)).filter(
+      (r) => r.source_op_id === b.opId,
+    );
+  }
+
+  test("a crash after the settle and before the finish still leaves one critical row", async () => {
+    const b = await bed();
+    await unlease(b);
+    let rejected = false;
+    let finishCrashed = 0;
+    const adapter = fakeAdapter({
+      async create(): Promise<CreateOutcome> {
+        rejected = true;
+        return { outcome: "rejected", reason: REJECTION };
+      },
+    });
+    // The tick's finish is the only write after the provider answers that
+    // clears the lease. Fail it, as a crash or a lost lease between the two
+    // transactions would: the settle has committed, the finish never does.
+    const realCas = b.store.casOperation.bind(b.store);
+    b.store.casOperation = (async (fence, patch) => {
+      if (rejected && "lease_holder" in patch) {
+        finishCrashed++;
+        throw new Error("crash between settle and finish");
+      }
+      return realCas(fence, patch);
+    }) as Store["casOperation"];
+
+    await rejectingTicker(b, adapter).once();
+
+    // The condition the test is about: the settle committed a terminal
+    // operation, and the finish wrote nothing.
+    expect(finishCrashed).toBe(1);
+    const op = (await b.store.getOperation(b.opId))!;
+    expect(op.status).toBe("failed");
+    expect(op.lease_holder).toBe("creator");
+    expect((await b.store.getIntent(REQ.intentId))?.state).toBe("rejected");
+
+    const rows = await opReasons(b);
+    expect(
+      rows.map((r) => ({ cls: r.reason_class, severity: r.severity })),
+    ).toEqual([{ cls: "operation_condition", severity: "critical" }]);
+    for (const secret of [OFFICE, EMAIL, TOKEN]) {
+      expect(rows[0].reason).not.toContain(secret);
+    }
+    expect((await b.store.getInstance(b.instanceId))?.attention_state).toBe(
+      "needs_operator",
+    );
+  });
+
+  test("with no crash, the settle and the finish leave exactly one row", async () => {
+    const b = await bed();
+    await unlease(b);
+    const adapter = fakeAdapter({
+      create: () =>
+        Promise.resolve({ outcome: "rejected", reason: REJECTION } as const),
+    });
+
+    await rejectingTicker(b, adapter).once();
+
+    // The finish committed: the lease is gone and the operation is terminal.
+    const op = (await b.store.getOperation(b.opId))!;
+    expect(op.status).toBe("failed");
+    expect(op.lease_holder).toBeNull();
+    expect(
+      (await opReasons(b)).map((r) => ({
+        cls: r.reason_class,
+        severity: r.severity,
+      })),
+    ).toEqual([{ cls: "operation_condition", severity: "critical" }]);
+  });
+
+  test("a settle that loses its fence leaves no row and the op armed", async () => {
+    const b = await bed();
+    await unlease(b);
+    const store = b.store;
+    let stolen = false;
+    const adapter = fakeAdapter({
+      async create(): Promise<CreateOutcome> {
+        // While we are at the remote seam, another holder adopts the lease.
+        const op = (await store.getOperation(b.opId))!;
+        stolen = !!(await store.tryLease(
+          op.id,
+          op.version,
+          "holder-b",
+          store.now() + 60_000,
+          store.now() + 999_999,
+        ));
+        return { outcome: "rejected", reason: REJECTION };
+      },
+    });
+
+    await rejectingTicker(b, adapter).once();
+
+    expect(stolen).toBe(true);
+    expect((await store.getIntent(REQ.intentId))?.state).toBe("intended");
+    const op = (await store.getOperation(b.opId))!;
+    expect(op.lease_holder).toBe("holder-b");
+    expect(JSON.parse(op.evidence).phase).toBe(CREATE_ARMED_PHASE);
+    expect(await opReasons(b)).toEqual([]);
+  });
+});

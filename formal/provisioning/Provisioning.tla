@@ -81,7 +81,8 @@ NoBox == 0
 Requested == CUSTOMER_CANCELLATION_REASON
 
 \* The places that raise attention, each one named in the README with its
-\* line: create_ambiguous and create_fatal (tick.ts:815), deadline
+\* line: create_ambiguous and create_fatal (tick.ts finish; create_fatal also
+\* in the settle of a rejected create, handlers.ts createInstanceHandler), deadline
 \* (tick.ts:956), adopt_refused (handlers.ts:1541), dunning_ended and
 \* ended_stripe (dunning.ts decide), prior_data (reconcile.ts:121), stall
 \* (provisioning-stall.ts:46), poweroff_fatal (the tick's finish of a fatal
@@ -211,7 +212,8 @@ Leased(o) ==
 
 \* The two points where a lost process changes the outcome: the arm has
 \* committed and the call has not gone out; the settle has written a
-\* rejected create as failed and the finish has not raised it.
+\* rejected create as failed and the finish has not run (since task
+\* 7bf37e76 the settle raises too, so only M16 makes this one matter).
 AtPoint(o, pt) ==
   \E w \in Workers :
     IF pt = "before_call" THEN pm[o][w].st = "create_call_armed"
@@ -722,9 +724,10 @@ Call(o, w) ==
        fin, crashes, steals, drops, adoptedVia, fired, rf>>
 
 \* create-coordinator.ts settleOutcome (:177-238), one transaction, fenced:
-\* the intent CAS, the operation CAS, and handlers.ts adoptAssetIn for a
-\* created box. A lost fence rolls all of it back (FenceLostError) and the
-\* worker's result is lost with it.
+\* the intent CAS, the operation CAS, and the handler's settle callback:
+\* handlers.ts adoptAssetIn for a created box, the critical raise for a
+\* rejected one (M16 leaves the raise to the finish). A lost fence rolls all
+\* of it back (FenceLostError) and the worker's result is lost with it.
 \* code: control-plane/create-coordinator.ts settleOutcome
 Settle(o, w) ==
   /\ pm[o][w].st = "called"
@@ -753,11 +756,14 @@ Settle(o, w) ==
             IF adopts THEN "done"
             ELSE IF out = "created" /\ heldElsewhere THEN "refused"
             ELSE IF out = "rejected" THEN "fatal" ELSE "ambiguous"]
+       /\ attn' = IF out = "rejected" /\ "M16" \notin Mutants
+                  THEN [attn EXCEPT ![o] = @ \cup {"create_fatal"}]
+                  ELSE attn
        /\ fired' = IF stale THEN fired \cup {"M6"} ELSE fired
-     ELSE UNCHANGED <<intent, op, asset, adoptedVia, fin, fired>>
+     ELSE UNCHANGED <<intent, op, asset, adoptedVia, fin, attn, fired>>
   /\ pm' = [pm EXCEPT ![o][w] = IdlePm]
   /\ UNCHANGED <<sess, url, sub, paid, events, dropped, stripeSteps, res, svc,
-       lsub, claimed, lc, attn, epoch, web, adv, wh, poll, fm, boxes, crashes,
+       lsub, claimed, lc, epoch, web, adv, wh, poll, fm, boxes, crashes,
        steals, drops, rf>>
 
 \* tick.ts finish (:690-830): the handler's result, written in its own

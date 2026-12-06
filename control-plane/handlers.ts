@@ -65,7 +65,11 @@ import {
   type Exec,
   type SshTarget,
 } from "./ssh.ts";
-import { auditOutcomeOf } from "./tick.ts";
+import {
+  auditOutcomeOf,
+  operationConditionReason,
+  reasonLine,
+} from "./tick.ts";
 import type { HandlerContext, Handler, HandlerResult } from "./tick.ts";
 import type { CreateRequest, InstanceView } from "./provider.ts";
 import type { InstanceRow } from "./store.ts";
@@ -1354,6 +1358,21 @@ export function createInstanceHandler(deps: HandlerDeps): Handler {
           req,
           ctx.fence,
           async (settled, op) => {
+            if (settled.outcome === "rejected") {
+              // In the settle's transaction: the op is terminal from here, so a
+              // crash before the tick's finish would leave no other raise. The
+              // finish raises the same reason and dedupes to this row.
+              await raiseAttentionIn(ctx.store, {
+                instanceId: op.instance_id,
+                sourceOpId: op.id,
+                reasonClass: "operation_condition",
+                reason: operationConditionReason(
+                  op.kind,
+                  reasonLine(rejectedReason(settled.reason), ctx.instance),
+                ),
+                severity: "critical",
+              });
+            }
             if (settled.outcome === "created") {
               adoption.refusal = await adoptAssetIn(
                 ctx,
@@ -1373,10 +1392,7 @@ export function createInstanceHandler(deps: HandlerDeps): Handler {
         }
         if (outcome.outcome === "created") return { kind: "done" };
         if (outcome.outcome === "rejected") {
-          return {
-            kind: "fatal",
-            reason: `provider rejected: ${outcome.reason}`,
-          };
+          return { kind: "fatal", reason: rejectedReason(outcome.reason) };
         }
         return {
           kind: "ambiguous",
@@ -1393,6 +1409,10 @@ export function createInstanceHandler(deps: HandlerDeps): Handler {
       }
     },
   };
+}
+
+function rejectedReason(reason: string): string {
+  return `provider rejected: ${reason}`;
 }
 
 /** Bounded quarantine: find, and only find. There is deliberately no path from

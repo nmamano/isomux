@@ -817,7 +817,7 @@ export class Ticker {
             instanceId: op.instance_id,
             sourceOpId: op.id,
             reasonClass: "operation_condition",
-            reason: `${op.kind}: ${result.reason}`,
+            reason: operationConditionReason(op.kind, result.reason),
             severity: result.kind === "fatal" ? "critical" : "warning",
           });
         }
@@ -1038,8 +1038,24 @@ function redactReason(
   instance: InstanceRow,
 ): HandlerResult {
   if (!("reason" in result)) return result;
+  return { ...result, reason: reasonLine(result.reason, instance) };
+}
+
+/** The redaction redactReason applies to a result reason. Both raises of one
+ * condition pass the same input through it exactly once, so their reasons
+ * match byte for byte and dedupe. */
+export function reasonLine(reason: string, instance: InstanceRow): string {
   const known = [instance.name, instance.customer_ssh_key].filter(
     (v): v is string => !!v,
   );
-  return { ...result, reason: diagnosticLine(result.reason, known) };
+  return diagnosticLine(reason, known);
+}
+
+/**
+ * The attention reason finish raises for a fatal or ambiguous result, from a
+ * line reasonLine already redacted. A raise of the same condition elsewhere
+ * uses it too, so the two raises dedupe to one row.
+ */
+export function operationConditionReason(kind: string, line: string): string {
+  return `${kind}: ${line}`;
 }
