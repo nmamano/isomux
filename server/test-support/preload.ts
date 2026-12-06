@@ -31,6 +31,7 @@ import {
 } from "../agent-manager-stops.ts";
 import { _testResetStateCaches } from "../state-cache-resets.ts";
 import { takePolicyEvents } from "../policy/policy-events.ts";
+import { _testStateProbes } from "../test-state-probes.ts";
 
 // Next builds its request store once, at load, from globalThis.AsyncLocalStorage,
 // and falls back to a fake whose exit() throws. A Next server sets the global
@@ -155,6 +156,17 @@ function assertSafeTestHome(home: string): void {
   }
 }
 
+// The end-of-run half of the process state guard (stateChanges, below) reads
+// the probes before the afterAll hooks that remove the state home, as they run
+// in this order, and fails the run in the last one: a throw would skip them.
+let leftAtEnd: string[] = [];
+afterAll(() => {
+  leftAtEnd = stateChanges(
+    (name) => _testStateProbes().get(name)!.baseline,
+    false,
+  );
+});
+
 const preset = process.env.ISOMUX_HOME?.trim();
 if (preset) {
   // Honor an explicit override (e.g. a dedicated temp home for `test:live`),
@@ -254,5 +266,55 @@ afterEach(() => {
         .slice(0, 5)
         .map((e) => `${e.kind} ${e.action}: ${e.detail}`)
         .join("\n")}`,
+    );
+});
+
+// The office host, the member OS user record and the member hosts are one
+// per process (server/test-state-probes.ts): a test that leaves one changed
+// fails here, after its file's own afterEach (task 49f72b72). The office host
+// is put back first, so one leak gives one red test, not red runs in every
+// later file. A file that changes one in beforeAll and never puts it back
+// fails the run at its end (the last afterAll); bun names no file there.
+let stateBefore = new Map<string, unknown>();
+function stateChanges(
+  before: (name: string) => unknown,
+  restoring: boolean,
+): string[] {
+  const changes: string[] = [];
+  for (const [name, probe] of _testStateProbes()) {
+    const was = before(name);
+    const now = probe.read();
+    if (Object.is(was, now)) continue;
+    changes.push(
+      `${name}: ${probe.show(was)} before, ${probe.show(now)} after${restoring && probe.restore ? " (put back)" : ""}`,
+    );
+  }
+  return changes;
+}
+beforeEach(() => {
+  stateBefore = new Map(
+    [..._testStateProbes()].map(([name, probe]) => [name, probe.read()]),
+  );
+});
+afterEach(() => {
+  // A probe that registered during the test (its module loaded then) has
+  // its baseline as the value before.
+  const before = (name: string) =>
+    stateBefore.has(name)
+      ? stateBefore.get(name)
+      : _testStateProbes().get(name)!.baseline;
+  const changes = stateChanges(before, true);
+  if (changes.length === 0) return;
+  for (const [name, probe] of _testStateProbes())
+    if (probe.restore && !Object.is(before(name), probe.read()))
+      probe.restore(before(name));
+  throw new Error(
+    `the test left process state changed:\n${changes.join("\n")}`,
+  );
+});
+afterAll(() => {
+  if (leftAtEnd.length > 0)
+    throw new Error(
+      `the run ended with process state changed (for example a beforeAll with no afterAll):\n${leftAtEnd.join("\n")}`,
     );
 });

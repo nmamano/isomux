@@ -35,6 +35,7 @@ import {
   type IsomuxDiffRequest,
   type IsomuxDiffRunResult,
 } from "./isomux-diff.ts";
+import { registerTestStateProbe } from "./test-state-probes.ts";
 
 // The env tag (internal-docs/member-os-user-design.md, slice 1a). An env
 // built for an isolated member carries MEMBER_ENV = that member's user id, as
@@ -525,3 +526,15 @@ export function officeAgentHost(): AgentHost {
 export function setOfficeAgentHost(host: AgentHost): void {
   current = host;
 }
+
+registerTestStateProbe("office host", {
+  read: () => current,
+  baseline: localAgentHost,
+  show: (host) =>
+    host === localAgentHost
+      ? "the local host"
+      : `another host (kind ${(host as AgentHost).kind})`,
+  restore: (host) => {
+    current = host as AgentHost;
+  },
+});

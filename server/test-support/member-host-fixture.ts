@@ -19,6 +19,7 @@ import {
 } from "../agent-host.ts";
 import {
   connectMemberHost,
+  forgetMemberHost,
   resetMemberHosts,
   setMemberHostDeps,
 } from "../member-hosts.ts";
@@ -178,24 +179,61 @@ export interface IsolatedMember {
 }
 
 // bun test runs every file in one process with one STATE_ROOT, so the
-// fixture leaves the member OS user record as it found it (task 25ea8a81):
-// the first live fixture notes which record files exist, and the last one
-// disposed removes the files that were not there then. A count, not a flag
-// per fixture: members disposed in any order leave the record as found.
+// fixture leaves the member OS user record, the office host and the member
+// hosts as it found them (tasks 25ea8a81, 49f72b72). A count, not a flag per
+// fixture: the first live fixture notes the record files and the office host
+// and installs the member host deps; the last one disposed puts them back.
+// Members disposed in any order leave everything as found: a fixture that put
+// back the office host it saw at its isolate once left a recorder in place
+// for the rest of the process, and every later command run exited 1.
 let liveFixtures = 0;
 let recordFilesBefore = { users: false, ties: false };
+let officeBefore: AgentHost = localAgentHost;
+// The recording runner of each live member, for the shared connectRunner.
+const liveMembers = new Map<string, RecordingHost>();
 const tiesPath = () => join(STATE_ROOT, MEMBER_OS_UID_TIES_FILE);
 
 function holdRecord(): void {
-  if (liveFixtures++ === 0)
-    recordFilesBefore = {
-      users: existsSync(memberOsUsersPath()),
-      ties: existsSync(tiesPath()),
-    };
+  if (liveFixtures++ > 0) return;
+  recordFilesBefore = {
+    users: existsSync(memberOsUsersPath()),
+    ties: existsSync(tiesPath()),
+  };
+  officeBefore = officeAgentHost();
+  const uid = process.getuid!();
+  setMemberHostDeps({
+    readPeerUid: () => uid,
+    lookupUser: () => ({ uid, gid: 4242, groups: [4242] }),
+    primaryGroup: async (name: string) => ({ name, others: [] }),
+    checks: () => [],
+    checkShare: () => ({ ok: true }),
+    runtime: {
+      hash: async () => FIXTURE_RUNTIME_HASH,
+      install: async () => {},
+      prune: async () => {},
+    },
+    // A member's own recorder; a member a test recorded by hand on the
+    // fixture's OS user gets the last isolated member's, as one runner per
+    // OS user answers every member who runs as it.
+    connectRunner: async (_socket: string, opts: { userId: string }) => {
+      const member =
+        liveMembers.get(opts.userId) ?? [...liveMembers.values()].at(-1);
+      if (!member) throw new Error(`no live fixture for ${opts.userId}`);
+      return {
+        host: member.host,
+        runtimeHash: FIXTURE_RUNTIME_HASH,
+        exit: async () => {},
+      };
+    },
+    retryMs: 60_000,
+  } as Parameters<typeof setMemberHostDeps>[0]);
 }
 
 function releaseRecord(): void {
   if (--liveFixtures > 0) return;
+  resetMemberHosts();
+  setMemberHostDeps(null);
+  setOfficeAgentHost(officeBefore);
   reloadMemberOsUsers();
   if (!recordFilesBefore.users && !anyMemberOsUser())
     rmSync(memberOsUsersPath(), { force: true });
@@ -209,18 +247,22 @@ function releaseRecord(): void {
 // what a runner reports: no value of this process's env but PATH.
 export async function isolateMember(userId: string): Promise<IsolatedMember> {
   const home = mkdtempSync(join(tmpdir(), "member-home-"));
-  const previousOffice = officeAgentHost();
   let disposed = false;
+  let office: RecordingHost | null = null;
+  let previousOffice: AgentHost | null = null;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    resetMemberHosts();
-    setMemberHostDeps(null);
     try {
+      forgetMemberHost(userId);
       forgetMemberOsUser(userId);
     } finally {
+      liveMembers.delete(userId);
+      // An inner fixture's recorder stays until its own dispose; the last
+      // dispose puts back the host from before the first isolate.
+      if (office && officeAgentHost() === office.host)
+        setOfficeAgentHost(previousOffice!);
       releaseRecord();
-      setOfficeAgentHost(previousOffice);
       rmSync(home, { recursive: true, force: true });
     }
   };
@@ -228,7 +270,8 @@ export async function isolateMember(userId: string): Promise<IsolatedMember> {
   // would stop every later dispose from cleaning the record files.
   holdRecord();
   try {
-    const office = recording(previousOffice, { kind: previousOffice.kind });
+    previousOffice = officeAgentHost();
+    office = recording(previousOffice, { kind: previousOffice.kind });
     setOfficeAgentHost(office.host);
     const member = recording(localAgentHost, {
       kind: "runner",
@@ -243,26 +286,11 @@ export async function isolateMember(userId: string): Promise<IsolatedMember> {
       username: FIXTURE_OS_USER,
       runtimeDir: FIXTURE_RUNTIME_DIR,
     });
-    const uid = process.getuid!();
-    recordMemberOsUser(userId, { name: FIXTURE_OS_USER, uid });
-    setMemberHostDeps({
-      readPeerUid: () => uid,
-      lookupUser: () => ({ uid, gid: 4242, groups: [4242] }),
-      primaryGroup: async (name: string) => ({ name, others: [] }),
-      checks: () => [],
-      checkShare: () => ({ ok: true }),
-      runtime: {
-        hash: async () => FIXTURE_RUNTIME_HASH,
-        install: async () => {},
-        prune: async () => {},
-      },
-      connectRunner: async () => ({
-        host: member.host,
-        runtimeHash: FIXTURE_RUNTIME_HASH,
-        exit: async () => {},
-      }),
-      retryMs: 60_000,
-    } as Parameters<typeof setMemberHostDeps>[0]);
+    liveMembers.set(userId, member);
+    recordMemberOsUser(userId, {
+      name: FIXTURE_OS_USER,
+      uid: process.getuid!(),
+    });
     if (!(await connectMemberHost(userId)))
       throw new Error("the recording member host did not connect");
     return { userId, home, member, office, dispose };

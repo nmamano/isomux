@@ -50,6 +50,7 @@ import {
   type FsProbe,
 } from "./split/trusted-checks.ts";
 import { readPeerCredentials } from "./unix-socket-server.ts";
+import { registerTestStateProbe } from "./test-state-probes.ts";
 
 export const MEMBER_HOST_NOT_READY = "MEMBER_HOST_NOT_READY";
 // What home() and bunPath() of a not-ready host return: a path that does not
@@ -77,6 +78,11 @@ interface Connected {
 }
 
 const connected = new Map<string, Connected>();
+registerTestStateProbe("connected member hosts", {
+  read: () => [...connected.keys()].sort().join(", "),
+  baseline: "",
+  show: (ids) => (ids === "" ? "none" : String(ids)),
+});
 const refusals = new Map<string, string>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
 // Members whose files move into their agent space (go-on,

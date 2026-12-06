@@ -13,6 +13,7 @@ import { readFileSync, renameSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "./config.ts";
 import { OS_USER_NAME_PATTERN } from "../shared/contract-shapes.ts";
+import { registerTestStateProbe } from "./test-state-probes.ts";
 
 export const MEMBER_OS_USERS_FILE = "member-os-users.json";
 
@@ -437,6 +438,22 @@ export function sameMemberOsUser(
 export function reloadMemberOsUsers(): void {
   cache = null;
 }
+
+// The record as the cache holds it (a test that writes the file by hand
+// reloads it, as the office does), else as the file holds it. The probe
+// never fills the cache: that would change what the test reads.
+registerTestStateProbe("member OS users", {
+  read: () => {
+    const loaded = cache ?? readRecord(memberOsUsersPath());
+    return loaded.kind === "ok"
+      ? Object.keys(loaded.entries).sort().join(", ")
+      : loaded.kind === "broken"
+        ? "a broken record"
+        : "";
+  },
+  baseline: "",
+  show: (ids) => (ids === "" ? "none" : String(ids)),
+});
 
 // The members with their own OS user, for an office move's preflight and
 // lock (task 78733adf, slice 3), read from `stateRoot` now, with no cache.

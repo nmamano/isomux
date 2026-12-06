@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
-import { officeAgentHost } from "../agent-host.ts";
+import { officeAgentHost, type AgentHost } from "../agent-host.ts";
 import { STATE_ROOT } from "../config.ts";
 import {
   MEMBER_OS_UID_TIES_FILE,
@@ -16,6 +16,12 @@ import {
   memberOsUsersPath,
   reloadMemberOsUsers,
 } from "../member-os-users.ts";
+import {
+  connectMemberHost,
+  forgetMemberHost,
+  hostFor,
+  memberHostConnected,
+} from "../member-hosts.ts";
 import { createMember, deleteUserById } from "../users.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 
@@ -24,6 +30,9 @@ const usersFile = () => existsSync(memberOsUsersPath());
 const tiesFile = () => existsSync(tiesPath());
 const entries = () =>
   Object.keys(JSON.parse(readFileSync(memberOsUsersPath(), "utf8")));
+
+// Identity as a boolean: a failing toBe on two hosts prints both.
+const same = (a: AgentHost, b: AgentHost) => a === b;
 
 const created: string[] = [];
 const live: IsolatedMember[] = [];
@@ -79,31 +88,64 @@ describe("the isolated-member fixture and the member OS user record", () => {
     expect([usersFile(), tiesFile()]).toEqual([false, false]);
     const alice = member("Alice");
     const bob = member("Bob");
+    const officeBefore = officeAgentHost();
     const isoAlice = await isolate(alice);
     const isoBob = await isolate(bob);
     expect(entries().sort()).toEqual([alice, bob].sort());
     dispose(isoBob);
     expect(entries()).toEqual([alice]);
     expect(tiesFile()).toBe(true);
+    // Alice's fixture is whole: her runner and her office recorder.
+    expect(same(hostFor(alice), isoAlice.member.host)).toBe(true);
+    expect(same(officeAgentHost(), isoAlice.office.host)).toBe(true);
     dispose(isoAlice);
     expect([usersFile(), tiesFile()]).toEqual([false, false]);
+    expect(same(officeAgentHost(), officeBefore)).toBe(true);
   });
 
+  // The hosts follow the same count as the files (task 49f72b72): each
+  // fixture once put back the office host it saw at its isolate, so Bob,
+  // disposed last, put back Alice's recorder for the rest of the process, and
+  // every later command run exited 1 with no output.
   // MUTANT: each fixture notes on its own whether the files were there
   // (dies on the users file check: Bob saw Alice's file).
+  // MUTANT: each dispose puts back the office host it saw (dies on the last
+  // office host check). MUTANT: each dispose resets every member host (dies
+  // on hostFor(bob)). A dispose that leaves its member connected is
+  // caught in test-state-guard.test.ts.
   it("removes them after the last of two members, disposed first in first out", async () => {
     expect([usersFile(), tiesFile()]).toEqual([false, false]);
     const alice = member("Alice");
     const bob = member("Bob");
+    const officeBefore = officeAgentHost();
     const isoAlice = await isolate(alice);
     const isoBob = await isolate(bob);
     expect(entries().sort()).toEqual([alice, bob].sort());
     dispose(isoAlice);
     expect(entries()).toEqual([bob]);
     expect(tiesFile()).toBe(true);
+    // Bob's fixture is whole: his runner and his office recorder.
+    expect(same(hostFor(bob), isoBob.member.host)).toBe(true);
+    expect(same(officeAgentHost(), isoBob.office.host)).toBe(true);
     dispose(isoBob);
     expect([usersFile(), tiesFile()]).toEqual([false, false]);
     expect(memberOsUserState(bob).kind).toBe("none");
+    expect(same(officeAgentHost(), officeBefore)).toBe(true);
+  });
+
+  // A runner that connects again (after an exit) is the member's own, not the
+  // last isolated member's. MUTANT: one connectRunner per isolate that
+  // answers its own member's host (dies on hostFor(alice)).
+  it("connects each member again to their own runner while two are live", async () => {
+    const alice = member("Alice");
+    const bob = member("Bob");
+    const isoAlice = await isolate(alice);
+    const isoBob = await isolate(bob);
+    forgetMemberHost(alice);
+    expect(memberHostConnected(alice)).toBe(false);
+    expect(await connectMemberHost(alice)).toBe(true);
+    expect(same(hostFor(alice), isoAlice.member.host)).toBe(true);
+    expect(same(hostFor(bob), isoBob.member.host)).toBe(true);
   });
 
   // MUTANT: remove the users file whenever it holds no entry (dies on the
