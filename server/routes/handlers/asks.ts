@@ -307,6 +307,7 @@ const COMMAND_REFUSALS: Record<
   empty: "a command must not be empty",
   too_long: `a command must be at most ${TERMINAL_COMMAND_MAX_LEN} characters`,
   multi_line: "a command must be one line; join steps with && or ;",
+  control_byte: "a command must not contain control characters other than Tab",
 };
 
 // A video or audio file in an ask is referenced where it is, not copied, and

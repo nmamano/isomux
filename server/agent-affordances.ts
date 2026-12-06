@@ -71,6 +71,7 @@ const TERMINAL_COMMAND_ERRORS: Record<
   empty: "empty command",
   too_long: `command too long (max ${TERMINAL_COMMAND_MAX_LEN} chars)`,
   multi_line: "command must be single-line; join steps with && or ;",
+  control_byte: "command must not contain control characters other than Tab",
 };
 
 export type AskReadFileCopy =

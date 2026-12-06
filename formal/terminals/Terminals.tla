@@ -567,8 +567,8 @@ WATCH_RECHECKS_ACCESS == "F"
 \* checkTerminalCommand (affordance-checks.ts) and commandInputBytes
 \* (ui/log-view/terminal-command.ts): a command the route accepts can type a
 \* control byte that accepts the line (Ctrl+O, Ctrl+J), so it runs with no
-\* Enter.
-COMMAND_INPUT_HAS_CONTROL == "T"
+\* Enter. Both refuse or drop every C0 byte but Tab, and DEL.
+COMMAND_INPUT_HAS_CONTROL == "F"
 \* END CONFORMANCE
 
 Agents == {A, B}
@@ -1043,7 +1043,7 @@ Propose(c, a) ==
 \* status before it types, so the notice is checked as in TermFrame.
 TypeProposal(m, a, ctrl) ==
     /\ a \in proposal[m] /\ FrameIn(m) /\ TermGate(m, a) /\ term[a].open
-    /\ ctrl => Flag(COMMAND_INPUT_HAS_CONTROL)
+    /\ ctrl => Flag(COMMAND_INPUT_HAS_CONTROL) \/ Bug("acceptsControl")
     /\ LET target == IF Bug("proposalOtherPty") THEN CHOOSE x \in Agents : x # a ELSE a
            runs == ctrl \/ Bug("panelEnter")
        IN /\ line' = IF runs THEN line ELSE [line EXCEPT ![target] = a]
@@ -1248,7 +1248,7 @@ EditorOnlyAccess ==
 \* at a member's Enter.
 ProposalOwnPty ==
     /\ "proposal" \notin bad /\ "proposeNotSelf" \notin bad /\ "panelEnter" \notin bad
-    /\ "noEnter" \notin bad \/ Gap("commandControlByte")
+    /\ "noEnter" \notin bad
 
 (* ---- Witnesses: each must be violated (its step is reachable) ---- *)
 
@@ -1276,9 +1276,6 @@ W_ReadTermSelf == ~\E x \in Agents :
     LET c == [scope |-> "agent", mem |-> O, ag |-> x] IN
     term[x].open /\ CallerLive(c) /\ RouteAllows(c, x, "termRead")
 W_Proposal == ~\E a \in Agents : line[a] # "none"
-W_ControlByte == ~\E m \in Members, a \in Agents :
-    a \in proposal[m] /\ FrameIn(m) /\ TermGate(m, a) /\ term[a].open
-    /\ Flag(COMMAND_INPUT_HAS_CONTROL)
 W_HostMoveCloses == ~\E a \in Agents : alive[a] /\ term[a].open /\ manager[a] \in Iso
 W_SameHostKeeps == ~\E a \in Agents : term[a].open /\ manager[a] = O
 \* A demoted owner's next frame on a panel it opened is refused.

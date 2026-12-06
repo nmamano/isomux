@@ -2,8 +2,15 @@
 // the end, so this clears the whole current line in bash, zsh, and fish before
 // typing the proposed command. There is deliberately no Enter or Ctrl+C: the
 // command stays unexecuted, and a visible secondary prompt remains open.
+// Every C0 byte but Tab, and DEL, is dropped from the command: each is a key
+// the shell binds (Ctrl+O accepts the line), so it could run the command with
+// no Enter. The server refuses them (checkTerminalCommand); this covers cards
+// it did not check, such as entries logged before that check.
+// eslint-disable-next-line no-control-regex
+const CONTROL_BYTES = /[\x00-\x08\x0a-\x1f\x7f]/gu;
+
 export function commandInputBytes(command: string): string {
-  return `\x05\x15${command}`;
+  return `\x05\x15${command.replace(CONTROL_BYTES, "")}`;
 }
 
 export const INTERRUPT_INPUT_BYTES = "\x03";

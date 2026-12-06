@@ -23,7 +23,7 @@ export const MAX_READ_FILE_BYTES = 20 * 1024 * 1024;
 
 export type CommandCheck =
   | { ok: true; command: string }
-  | { ok: false; kind: "empty" | "too_long" | "multi_line" };
+  | { ok: false; kind: "empty" | "too_long" | "multi_line" | "control_byte" };
 
 export type PathRefusal = {
   ok: false;
@@ -47,12 +47,21 @@ export type EditFileCheck = { ok: true; file: FilePayload } | PathRefusal;
 export type ReadFileCheck =
   { ok: true; path: string; size: number } | PathRefusal;
 
+// The panel types the command with no Enter, so the member's Enter runs it.
+// A control byte is a key the shell binds (Ctrl+O accepts the line in bash
+// and zsh), so every C0 byte but Tab, and DEL, is refused. CR and LF are in
+// the set but refused first as multi_line.
+// eslint-disable-next-line no-control-regex
+const TERMINAL_CONTROL_BYTES = /[\x00-\x08\x0a-\x1f\x7f]/u;
+
 export function checkTerminalCommand(raw: string): CommandCheck {
   const command = raw.replace(/\s+$/u, "");
   if (!command) return { ok: false, kind: "empty" };
   if (command.length > TERMINAL_COMMAND_MAX_LEN)
     return { ok: false, kind: "too_long" };
   if (/[\r\n]/u.test(command)) return { ok: false, kind: "multi_line" };
+  if (TERMINAL_CONTROL_BYTES.test(command))
+    return { ok: false, kind: "control_byte" };
   return { ok: true, command };
 }
 
