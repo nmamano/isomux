@@ -1112,8 +1112,8 @@ git_prepare() {
           ;;
         readiness)
           [[ -z $SIGNALED ]] ||
-            die "$repaired and restarted $SERVICE_NAME, but the updater was stopped before $SERVICE_NAME answered; $undone; if the office does not answer, look at the service log"
-          die "$repaired and restarted $SERVICE_NAME, but it did not answer within ${READY_TIMEOUT_S}s; $undone, so look at the service log"
+            die "$repaired and restarted $SERVICE_NAME, but the updater was stopped before $SERVICE_NAME answered; $undone; if the office does not answer, look at the service log, then run the update again"
+          die "$repaired and restarted $SERVICE_NAME, but it did not answer within ${READY_TIMEOUT_S}s; $undone; look at the service log, then run the update again"
           ;;
         finalize) die "repaired $TARGET_TAG, but could not record the successful result; $retry" ;;
         *) die "the $TARGET_TAG repair $ended; $retry" ;;

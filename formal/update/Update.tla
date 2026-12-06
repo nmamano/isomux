@@ -772,7 +772,7 @@ RepairError ==
                         pc' = "re_stop" /\ UNCHANGED <<status, lastEnd, broken>>
                    \* The plain dies.
                    [] failPhase = "readiness" ->
-                        \* "... did not answer within Ns; ... look at the service log"
+                        \* "... did not answer within Ns; ... look at the service log, then run the update again"
                         EndRun("notReady")
                    [] OTHER -> EndRun("early")
               /\ UNCHANGED <<office, shownNote>>
