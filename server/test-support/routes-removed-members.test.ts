@@ -3,7 +3,7 @@
 // the removal; secret values and sign-in tokens are deleted then, and their
 // names come back after a restore as needing a value or a sign-in. The
 // archive's own rules are in server/removed-members.test.ts.
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -16,9 +16,18 @@ import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { mintMemberLink } from "./member-link.ts";
 import { acceptInvite, peekInvite, validateSession } from "../auth.ts";
-import { getUserByName } from "../users.ts";
+import { getUserById, getUserByName, setUserRoleById } from "../users.ts";
 import { managedUserEnvNotesPath, managedUserEnvPath } from "../user-env.ts";
-import { mintApiToken, resolveApiToken } from "../api-tokens.ts";
+import * as apiTokens from "../api-tokens.ts";
+import {
+  ApiTokenOwnerGoneError,
+  _testResetApiTokens,
+  listApiTokens,
+  mintApiToken,
+  resolveApiToken,
+} from "../api-tokens.ts";
+import * as users from "../users.ts";
+import { STATE_ROOT } from "../config.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
 import { createSecretStore } from "../secret-store.ts";
 import {
@@ -1069,4 +1078,170 @@ describe("provider homes at boot", () => {
       expect(existsSync(homesOf(again, EXPIRED))).toBe(!purges);
     });
   }
+});
+
+// Task 1c27b906: the delete revokes the member's tokens, and the record goes
+// after more awaits. The member's browser session still works in between, so
+// the revoke also closes the member for mints until the removal settles.
+describe("API tokens while a member is being removed", () => {
+  const realClose = apiTokens.closeApiTokensOfUser;
+
+  // Runs `step` right after the delete's real close of the member's tokens.
+  function afterClose(step: (userId: string) => Promise<void> | void) {
+    const spy = spyOn(apiTokens, "closeApiTokensOfUser").mockImplementation(
+      async (userId) => {
+        const n = await realClose(userId);
+        await step(userId);
+        return n;
+      },
+    );
+    restores.push(() => spy.mockRestore());
+  }
+
+  // A mint with the member's browser session, as on their settings page.
+  function mintWithSession(srv: TestServer, rawSessionId: string) {
+    return api(srv, "/api/me/api-tokens", {
+      method: "POST",
+      rawSessionId,
+      body: { name: "Laptop", expiresInDays: null },
+    });
+  }
+
+  // The status of a request with the token: 200 while it works.
+  async function tokenStatus(srv: TestServer, raw: string) {
+    return (await api(srv, "/api/tasks?status=all", { bearer: raw })).status;
+  }
+
+  it("a mint after the token revoke, with the record still there, is refused", async () => {
+    const srv = (server = await startTestServer());
+    const owner = await srv.seedOwner("Morgan");
+    const mia = await srv.seedMember("Mia");
+    const miaId = idOf("Mia");
+    let gap: Res | null = null;
+    afterClose(async (userId) => {
+      if (userId !== miaId) return;
+      expect(getUserById(miaId)).toBeDefined();
+      gap = await mintWithSession(srv, mia.rawSessionId);
+    });
+
+    await removeMember(srv, "Mia", owner.rawSessionId);
+    expect(gap).not.toBeNull();
+    expect(gap!.status).toBe(401);
+    expect(errCode(gap!)).toBe("unauthenticated");
+    expect(listApiTokens(miaId)).toEqual([]);
+  });
+
+  it("a refused delete leaves the member able to mint", async () => {
+    const srv = (server = await startTestServer());
+    const owner = await srv.seedOwner("Morgan");
+    const mia = await srv.seedMember("Mia");
+    const miaId = idOf("Mia");
+    expect(setUserRoleById(miaId, "owner")).toBe(true);
+    // Morgan stops being an owner after the early checks: the removal's own
+    // check refuses, as when a sign-out lands during the delete.
+    afterClose((userId) => {
+      if (userId === miaId) setUserRoleById(idOf("Morgan"), "member");
+    });
+
+    const refused = await api(srv, "/api/users/Mia", {
+      method: "DELETE",
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(refused.status).toBe(409);
+    expect(errCode(refused)).toBe("would_strand_office");
+    expect(getUserById(miaId)).toBeDefined();
+
+    const minted = await mintWithSession(srv, mia.rawSessionId);
+    expect(minted.status).toBe(201);
+    expect(listApiTokens(miaId)).toHaveLength(1);
+  });
+
+  it("a delete whose removal throws leaves the member able to mint", async () => {
+    const srv = (server = await startTestServer());
+    const owner = await srv.seedOwner("Morgan");
+    const mia = await srv.seedMember("Mia");
+    const miaId = idOf("Mia");
+    let thrown = 0;
+    const spy = spyOn(users, "deleteUserById").mockImplementation(() => {
+      thrown++;
+      throw new Error("simulated write failure");
+    });
+    restores.push(() => spy.mockRestore());
+
+    const failed = await api(srv, "/api/users/Mia", {
+      method: "DELETE",
+      rawSessionId: owner.rawSessionId,
+    });
+    expect(thrown).toBe(1);
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    spy.mockRestore();
+    expect(getUserById(miaId)).toBeDefined();
+
+    const minted = await mintWithSession(srv, mia.rawSessionId);
+    expect(minted.status).toBe(201);
+    expect(listApiTokens(miaId)).toHaveLength(1);
+  });
+
+  it("a token an older version left for a removed member is gone after the restore; a failed revoke there leaves the member removed", async () => {
+    const srv = (server = await startTestServer());
+    const owner = await srv.seedOwner("Morgan");
+    await srv.seedMember("Mia");
+    const miaId = idOf("Mia");
+    const left = await mintApiToken({
+      userId: miaId,
+      name: "Gap",
+      expiresInDays: null,
+    });
+    const file = join(STATE_ROOT, "api-tokens.json");
+    const stored = readFileSync(file, "utf8");
+    await removeMember(srv, "Mia", owner.rawSessionId);
+    // The store as a release with the gap could leave it.
+    writeFileSync(file, stored);
+    _testResetApiTokens();
+    expect(listApiTokens(miaId)).toHaveLength(1);
+    expect(await tokenStatus(srv, left.token)).toBe(401);
+
+    let failures = 0;
+    const realRevoke = apiTokens.revokeApiTokensOfUser;
+    const spy = spyOn(apiTokens, "revokeApiTokensOfUser").mockImplementation(
+      async (userId) => {
+        if (userId === miaId && failures === 0) {
+          failures++;
+          throw new Error("simulated write failure");
+        }
+        return realRevoke(userId);
+      },
+    );
+    restores.push(() => spy.mockRestore());
+    const failed = await api(srv, `/api/removed-members/${miaId}/restore`, {
+      method: "POST",
+      rawSessionId: owner.rawSessionId,
+      body: {},
+    });
+    expect(failures).toBe(1);
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    expect(getUserById(miaId)).toBeUndefined();
+    expect(
+      (await listRemoved(srv, owner.rawSessionId)).map((m) => m.user.id),
+    ).toEqual([miaId]);
+
+    await restore(srv, miaId, owner.rawSessionId);
+    expect(getUserById(miaId)).toBeDefined();
+    expect(await tokenStatus(srv, left.token)).toBe(401);
+    expect(listApiTokens(miaId)).toEqual([]);
+  });
+
+  it("a mint refused because the member is gone is answered as signed out", async () => {
+    const srv = (server = await startTestServer());
+    await srv.seedOwner("Morgan");
+    const mia = await srv.seedMember("Mia");
+    const spy = spyOn(apiTokens, "mintApiToken").mockRejectedValue(
+      new ApiTokenOwnerGoneError(),
+    );
+    restores.push(() => spy.mockRestore());
+    const r = await mintWithSession(srv, mia.rawSessionId);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(r.status).toBe(401);
+    expect(errCode(r)).toBe("unauthenticated");
+  });
 });

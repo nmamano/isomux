@@ -4,7 +4,7 @@
       "path": "server/api-tokens.ts",
       "symbols": {
         "mutate": "bd77d330eefd92da753d931a18daef2d36dc83e0c09bdbc4b6b6bf8ee2dd7d56",
-        "mintApiToken": "f3cb95a4ae4929c747b3f66608639cca69f99402f3cb8b61c15c52a7c255db2b",
+        "mintApiToken": "5cd81578b6993dd7f8e3bb24cd62d8ce255789532c1f335030e4165c12ab32d1",
         "isLive": "9f7d2962a4b6e259aeac95d542f64dc7f2aa838485cceb5e1ccac42528a78db3",
         "isLiveApiTokenOwnedBy": "7d4b0e230d39fa3e1d9fac30c2668e70c55cf6d1fe6b587e443a988fde154c9c",
         "apiTokenRoomsById": "c8efe30eba97c36a957c005286c2cc73897aa167755c39665c059fa9808a81f0",
@@ -13,7 +13,10 @@
         "sendApiTokenMessage": "74ee8e2318e33a6f24f2ff2b0ad9561a6389922e479abfe313a782341e691e90",
         "drainApiTokenInbox": "87a7ee4c9845cfa58863532aa8169ae1c508805c45ec3469f21d1dcdb2dfff1f",
         "revokeApiToken": "d287e04d14c2e3901ea0bb22ef76dbc2b98b8df1337dc580134dc03c4f6f7148",
-        "revokeApiTokensOfUser": "95b4bf4c35cfd1ac38bb4c1af929f4e00dee67ee7a20ffaa19939fc1483fed4f",
+        "revokeApiTokensOfUser": "756ef260c66640f49901ee3f99e69247f83ea06b039095bd1afe823f6afeb3f0",
+        "closeApiTokensOfUser": "41dc338685624ea892c6daa3addf7005cbe91eec86a9ae978df1cb64072b7723",
+        "reopenApiTokensOfUser": "40e2e8245d4f28ad63c421af6ef5e1cbd98d6757863a56bbb284e431acd52d08",
+        "revokeAllOf": "e0c4267814b6df7f7394fe3a0783af924b0d9320a9a934d68de6b42c89fd9f79",
         "resolveApiToken": "cfaebd359e5b13c2217e2f5fd56d6f535af84d5c4334b77b913f22321005d303"
       }
     },
@@ -66,7 +69,7 @@
     {
       "path": "server/routes/handlers/api-tokens.ts",
       "symbols": {
-        "apiTokenHandlers": "82c318d50f96f30928269497eb8b620d265a1059ad8ae54922764e41016dd86a"
+        "apiTokenHandlers": "7331c41b935fbe1f6d277533460ca7d04cc7348059282fc0128bcf4515cb1402"
       }
     },
     {

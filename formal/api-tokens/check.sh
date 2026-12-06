@@ -135,6 +135,7 @@ witnesses=(
   ApiTokensReplies:W_AuthRefused
   ApiTokensDelete:W_Removed ApiTokensDelete:W_Restored ApiTokensDelete:W_Minted
   ApiTokensDelete:W_MintInGap ApiTokensDelete:W_MintAfterRemoval
+  ApiTokensDelete:W_MintRefused ApiTokensDelete:W_MintBodyRefused
   ApiTokensInbox:W_Entry ApiTokensInbox:W_Push ApiTokensInbox:W_InboxRefused
   ApiTokensWriteFail:W_WriteFailed ApiTokensWriteFail:W_Entry
 )
@@ -145,6 +146,7 @@ mutants=(
   'noResolveAfterBody:"noResolveAfterBody":ApiTokensLife:NoDeadCall'
   'noResolveAfterBodyReach:"noResolveAfterBody":ApiTokensPack:WithinReach'
   'noResolveAfterBodyMark:"noResolveAfterBody":ApiTokensPack:MarkedText'
+  'noResolveAfterBodyMint:"noResolveAfterBody":ApiTokensDelete:NoRemovedToken'
   'noSendLiveCheck:"noSendLiveCheck":ApiTokensLife:NoDeadCall'
   'noEnqueueLiveCheck:"noEnqueueLiveCheck":ApiTokensLife:NoDeadInbox'
   'noSocketLiveCheck:"noSocketLiveCheck":ApiTokensLife:NoDeadInbox'
@@ -159,6 +161,9 @@ mutants=(
   'packAtMint:"packAtMint":ApiTokensPack:WithinReach'
   'packAtMintMark:"packAtMint":ApiTokensPack:MarkedText'
   'keepTokensOnDelete:"keepTokensOnDelete":ApiTokensDelete:NoRemovedToken'
+  'mintIgnoresClose:"mintIgnoresClose":ApiTokensDelete:NoRemovedToken'
+  'mintIgnoresMember:"mintIgnoresMember":ApiTokensDelete:NoTokenOfRemoved'
+  'noRevokeAtRestore:"noRevokeAtRestore":ApiTokensDelete:NoRemovedToken'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
@@ -167,7 +172,6 @@ gaps=(
   sendQueueStale:ApiTokensPack:MarkedText
   inboxQueueStale:ApiTokensReach:InboxToAddressee
   inboxOutsideReach:ApiTokensReach:InboxWithinReach
-  mintDuringDelete:ApiTokensDelete:NoRemovedToken
 )
 
 # <label>:<bugs put back>:<base cfg>:<properties, comma separated>: runs

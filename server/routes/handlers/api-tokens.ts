@@ -16,7 +16,10 @@ import type {
   ApiTokenListRes,
   ApiTokenWire,
 } from "../../../shared/contract-shapes.ts";
-import { API_TOKEN_EXPIRY_DAYS } from "../../api-tokens.ts";
+import {
+  API_TOKEN_EXPIRY_DAYS,
+  ApiTokenOwnerGoneError,
+} from "../../api-tokens.ts";
 import {
   parseApiTokenLimits,
   type ApiTokenLimits,
@@ -150,7 +153,14 @@ export function apiTokenHandlers(
         deps.limitableRoomIds(userId),
       );
       if (!parsed.ok) return fail(422, parsed.code, parsed.message);
-      return created(await deps.mint({ userId, ...parsed.req }));
+      try {
+        return created(await deps.mint({ userId, ...parsed.req }));
+      } catch (err) {
+        // The member's delete started while the request ran.
+        if (err instanceof ApiTokenOwnerGoneError)
+          return fail(401, "unauthenticated", "unauthenticated");
+        throw err;
+      }
     },
     "apiTokens.revoke": async (ctx) => {
       const userId = memberIdOf(ctx);

@@ -34,6 +34,7 @@ import {
   type MemberPack,
 } from "../../shared/pack-fit.ts";
 import { STATE_ROOT } from "../../server/config.ts";
+import { seedUserRecord } from "../../server/test-support/user-record.ts";
 import {
   _testResetApiTokens,
   apiTokenRoomsById,
@@ -379,8 +380,16 @@ function clearTokenStore(): void {
 }
 
 describe("ApiTokens.tla INBOX_DECISION", () => {
-  beforeEach(clearTokenStore);
-  afterEach(clearTokenStore);
+  // A token is minted only for a member with a record (task 1c27b906).
+  let unseed: () => void = () => {};
+  beforeEach(() => {
+    clearTokenStore();
+    unseed = seedUserRecord(userId(2));
+  });
+  afterEach(() => {
+    unseed();
+    clearTokenStore();
+  });
 
   it("equals the guard and the precondition of apiTokenInbox.send, in both directions", async () => {
     // The token's member and another member, each with both rooms.

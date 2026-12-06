@@ -22,7 +22,11 @@ import type {
   WebhookRecord,
 } from "../shared/types.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
-import { revokeApiTokensOfUser } from "./api-tokens.ts";
+import {
+  closeApiTokensOfUser,
+  reopenApiTokensOfUser,
+  revokeApiTokensOfUser,
+} from "./api-tokens.ts";
 import type { AppOwnerMove } from "./app-owner-move.ts";
 import type { AppVisibilityFacts } from "./app-visibility.ts";
 import { appRegistry } from "./app-registry.ts";
@@ -1098,7 +1102,9 @@ export function createUsersRoutes(
         agentManager.releaseClaudeRoot(
           personalProviderHome(target.id, "claude"),
         );
-        await revokeApiTokensOfUser(target.id);
+        // No mint lands for the member from here (task 1c27b906); the
+        // removal below reopens, in every outcome.
+        await closeApiTokensOfUser(target.id);
       }
       // The lockout checks again, in one auth mutex link with the removal.
       // A refusal here leaves the member with the steps above done, like
@@ -1111,13 +1117,20 @@ export function createUsersRoutes(
       // write throws here and leaves the member, like a failed delete.
       let refusal: typeof lastOwnerRecord | null = null;
       if (target) {
-        const removed = await removeOwnerUnlessStranding(target.id, () => {
-          if (wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord;
-          extensionService?.store.revoke(target.id);
-          computerService?.store.revoke(target.id);
-          deleteUserById(target.id);
-          return null;
-        });
+        let removed: typeof lastOwnerRecord | null | "would_strand_office";
+        try {
+          removed = await removeOwnerUnlessStranding(target.id, () => {
+            if (wouldDeleteLeaveNoOwner(target.id)) return lastOwnerRecord;
+            extensionService?.store.revoke(target.id);
+            computerService?.store.revoke(target.id);
+            deleteUserById(target.id);
+            return null;
+          });
+        } finally {
+          // Removed: mintApiToken finds no record. Refused or failed: the
+          // member stays and may mint again.
+          reopenApiTokensOfUser(target.id);
+        }
         if (removed === null) {
           // The extension also drops a gone member's sockets on its own
           // (revalidate); close them now, as the computers'.
@@ -1184,6 +1197,11 @@ export function createUsersRoutes(
           code: "name_taken",
           error: `User "${member.user.name}" already exists`,
         };
+      // A token stored for this id by a version before task 1c27b906 (a
+      // mint between the delete's revoke and the record) does not come back.
+      // No mint lands before the record returns: mintApiToken refuses a
+      // member with none.
+      await revokeApiTokensOfUser(id);
       // Files first, then the record, then the archive goes: the live
       // record wins at boot, so a crash part way loses nothing. A refused
       // seat moves nothing.

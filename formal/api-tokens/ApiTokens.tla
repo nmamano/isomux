@@ -687,9 +687,12 @@ VARIABLES
     pack,      \* member -> holds the workWithAgents pack
     grants,    \* member -> rooms a member (not an owner) reaches
     epoch,     \* member -> how often the member was removed
-    delPh,     \* mA's delete: "none" | "revoking" | "revoked"
+    delPh,     \* mA's delete: "none" | "revoking" | "revoked" (closed:
+               \* no mint for mA until the removal)
     agent,     \* agent -> [room, level, mgr, alive]
-    tok,       \* token -> [st, heard, ep, gapMint]
+    tok,       \* token -> [st, heard, ep]; st "asking" (a mint
+               \* request reads its body) and "queued" (its job waits in the
+               \* lock) carry in ep the membership that asked
     mintPack,  \* token -> its member's pack at mint (Bug "packAtMint" reads it)
     sock,      \* token -> it has an open socket (/ws with the bearer)
     q,         \* the token store's lock (api-tokens.ts mutate): the jobs in
@@ -726,7 +729,7 @@ IdleIn == [st |-> "idle", a |-> "a1", t |-> "t1", uid |-> "mA",
 
 \* Every effect record has these fields (defaults below).
 Ev0 == [kind |-> "none", t |-> "t1", a |-> "a1", sockT |-> "t1",
-        live |-> TRUE, minted |-> TRUE, gapMint |-> FALSE,
+        live |-> TRUE, minted |-> TRUE,
         ok |-> TRUE, markOk |-> TRUE, plain |-> FALSE, ro |-> FALSE,
         heard |-> FALSE, liveA |-> TRUE,
         queueStale |-> FALSE, queueMark |-> FALSE,
@@ -742,8 +745,7 @@ Init ==
        IF a = "a1" THEN [room |-> "r1", level |-> "chat", mgr |-> "mA", alive |-> TRUE]
        ELSE [room |-> "r2", level |-> "standard", mgr |-> "mO", alive |-> TRUE]]
   /\ tok = [t \in Tokens |->
-       [st |-> IF t = "t1" THEN Init1 ELSE Init2, heard |-> {}, ep |-> 0,
-        gapMint |-> FALSE]]
+       [st |-> IF t = "t1" THEN Init1 ELSE Init2, heard |-> {}, ep |-> 0]]
   /\ mintPack = [t \in Tokens |-> FALSE]
   /\ sock = [t \in Tokens |-> FALSE]
   /\ q = <<>>
@@ -848,20 +850,37 @@ RevokeAsk(t) ==
                  req, inb, evs>>
 
 \* A browser session of the member mints (apiTokens.mint, a cookie route).
-\* The job carries the membership (epoch) whose session asked: mintApiToken
-\* does not look at the member again, so the job may run after the record
-\* went.
-MintAsked(t) == \E n \in 1..Len(q) : q[n][1] = "mint" /\ q[n][2] = t
+\* The session is resolved before the body read, and the call to
+\* mintApiToken (MintCall) comes at a later step. The executor resolves the
+\* session again after the body: the delete ended the member's sessions, so
+\* a session of an ended membership is refused (Bug "noResolveAfterBody":
+\* not). The job carries the membership (epoch) whose session asked.
 MintAsk(t) ==
   /\ Fam("mint") /\ Office /\ tok[t].st = "none" /\ Present(TokOwner(t))
-  /\ ~MintAsked(t)
-  /\ q' = Append(q, <<"mint", t, epoch[TokOwner(t)]>>)
-  /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, tok, mintPack, sock,
+  /\ tok' = [tok EXCEPT ![t] = [@ EXCEPT !.st = "asking",
+                                          !.ep = epoch[TokOwner(t)]]]
+  /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, mintPack, sock, q,
                  req, inb, evs, seen>>
 
+MintCall(t) ==
+  LET o == TokOwner(t)
+      dead == ~Bug("noResolveAfterBody")
+              /\ (tok[t].ep # epoch[o] \/ ~Present(o))
+  IN /\ tok[t].st = "asking"
+     /\ IF dead
+        THEN /\ tok' = [tok EXCEPT ![t].st = "none"]
+             /\ seen' = seen \cup {"mintBodyRefused"}
+             /\ UNCHANGED q
+        ELSE /\ q' = Append(q, <<"mint", t, tok[t].ep>>)
+             /\ tok' = [tok EXCEPT ![t].st = "queued"]
+             /\ UNCHANGED seen
+     /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, mintPack, sock,
+                    req, inb, evs, steps>>
+
 \* mA's delete (office-users-routes.ts): the agents pass to the heir, then
-\* revokeApiTokensOfUser (a lock job), then an await, then the record goes
-\* (removeOwnerUnlessStranding). mA is no owner, so it never strands.
+\* closeApiTokensOfUser (a lock job: the tokens go and mA is closed for
+\* mints), then an await, then the record goes (removeOwnerUnlessStranding)
+\* and reopenApiTokensOfUser. mA is no owner, so it never strands.
 DelStart ==
   /\ Fam("delete") /\ Office /\ role["mA"] = "member" /\ delPh = "none"
   /\ IsOwner(Heir)
@@ -882,12 +901,22 @@ DelFinish ==
   /\ delPh' = "none"
   /\ UNCHANGED <<agent, tok, mintPack, sock, steps>> /\ Quiet
 
-\* An owner restores mA from Removed members: same id, a grant on r1.
+\* An owner restores mA from Removed members: same id, a grant on r1. The
+\* restore first revokes mA's tokens (revokeApiTokensOfUser, a lock job),
+\* then the record returns (RunRestore). A mint job queued before it runs
+\* first and finds no record. Bug "noRevokeAtRestore": the record returns
+\* at once, with no lock job.
 Restore ==
   /\ Fam("delete") /\ Office /\ role["mA"] = "gone"
-  /\ role' = [role EXCEPT !["mA"] = "member"]
-  /\ grants' = [grants EXCEPT !["mA"] = {"r1"}]
-  /\ UNCHANGED <<pack, epoch, delPh, agent, tok, mintPack, sock>> /\ Quiet
+  /\ ~Busy(<<"restore", "mA">>)
+  /\ IF Bug("noRevokeAtRestore")
+     THEN /\ role' = [role EXCEPT !["mA"] = "member"]
+          /\ grants' = [grants EXCEPT !["mA"] = {"r1"}]
+          /\ UNCHANGED q
+     ELSE /\ q' = Append(q, <<"restore", "mA">>)
+          /\ UNCHANGED <<role, grants>>
+  /\ UNCHANGED <<pack, epoch, delPh, agent, tok, mintPack, sock, req, inb,
+                 evs, seen>>
 
 \* The bearer upgrade of /ws: it resolves the token like a request.
 SockOpen(t) ==
@@ -908,18 +937,25 @@ RunRevoke(t) ==
   /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, mintPack, req, inb,
                  evs, seen, steps>>
 
-\* The token belongs to the membership that asked. gapMint: it ran after the
-\* delete's token revoke, in the gap or after the record went.
+\* mintApiToken refuses, in the lock, a closed member (their delete
+\* started) or one with no record (task 1c27b906). Else the token belongs to
+\* the membership that asked.
 RunMint(t) ==
   /\ Len(q) > 0 /\ q[1][1] = "mint" /\ q[1][2] = t /\ Pop
-  /\ LET late == q[1][3] # epoch[TokOwner(t)]
-     IN /\ tok' = [tok EXCEPT ![t] = [st |-> "live", heard |-> {},
-                                      ep |-> q[1][3],
-                                      gapMint |-> delPh = "revoked" \/ late]]
-        /\ seen' = seen \cup {"minted"}
-                   \cup (IF delPh = "revoked" THEN {"mintInGap"} ELSE {})
-                   \cup (IF late THEN {"mintAfterRemoval"} ELSE {})
-  /\ mintPack' = [mintPack EXCEPT ![t] = PackOn(TokOwner(t))]
+  /\ LET o == TokOwner(t)
+         closed == o = "mA" /\ delPh = "revoked"
+         late == q[1][3] # epoch[o]
+         tags == (IF closed THEN {"mintInGap"} ELSE {})
+                 \cup (IF late THEN {"mintAfterRemoval"} ELSE {})
+     IN IF (closed /\ ~Bug("mintIgnoresClose"))
+           \/ (~Present(o) /\ ~Bug("mintIgnoresMember"))
+        THEN /\ tok' = [tok EXCEPT ![t].st = "none"]
+             /\ seen' = seen \cup tags \cup {"mintRefused"}
+             /\ UNCHANGED mintPack
+        ELSE /\ tok' = [tok EXCEPT ![t] = [st |-> "live", heard |-> {},
+                                           ep |-> q[1][3]]]
+             /\ seen' = seen \cup tags \cup {"minted"}
+             /\ mintPack' = [mintPack EXCEPT ![t] = PackOn(o)]
   /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, sock, req, inb, evs,
                  steps>>
 
@@ -934,6 +970,17 @@ RunDel ==
   /\ delPh' = "revoked"
   /\ UNCHANGED <<role, pack, grants, epoch, agent, mintPack, req, inb, evs,
                  seen, steps>>
+
+RunRestore ==
+  /\ Len(q) > 0 /\ q[1] = <<"restore", "mA">> /\ Pop
+  /\ tok' = [t \in Tokens |->
+              IF TokOwner(t) = "mA" /\ Stored(t)
+              THEN [tok[t] EXCEPT !.st = "revoked"] ELSE tok[t]]
+  /\ sock' = [t \in Tokens |-> IF TokOwner(t) = "mA" THEN FALSE ELSE sock[t]]
+  /\ role' = [role EXCEPT !["mA"] = "member"]
+  /\ grants' = [grants EXCEPT !["mA"] = {"r1"}]
+  /\ UNCHANGED <<pack, epoch, delPh, agent, mintPack, req, inb, evs, seen,
+                 steps>>
 
 \* ---------------------------------------------------------------------------
 \* A token request. Resolve (auth-middleware.ts bearer branch,
@@ -964,7 +1011,7 @@ ReqEv(r, kind, ans, mark) ==
       now == Fresh(t, r.op, r.a)
       markOkAt(x) == mark # "plain" \/ x = "plain"
   IN [Ev0 EXCEPT !.kind = kind, !.t = t, !.a = r.a,
-        !.live = Live(t), !.minted = Minted(t), !.gapMint = tok[t].gapMint,
+        !.live = Live(t), !.minted = Minted(t),
         !.ok = Allows(IF kind = "drain" THEN "allowed"
                       ELSE IF kind = "send" THEN SendAns(t, r.a, PackOn(TokOwner(t)), FALSE)
                       ELSE OwnerAns(t, PackOn(TokOwner(t)), FALSE)),
@@ -1028,8 +1075,7 @@ SendRun(k) ==
 \* liveTokenSocket, which closes a dead one. Bug "pushAll": to every socket.
 PushEvs(t, a) ==
   {[Ev0 EXCEPT !.kind = "push", !.t = t, !.a = a, !.sockT = s,
-               !.live = LiveSock(s), !.minted = Minted(s),
-               !.gapMint = tok[s].gapMint] :
+               !.live = LiveSock(s), !.minted = Minted(s)] :
      s \in {s \in Tokens : sock[s] /\ (s = t \/ Bug("pushAll"))
                          /\ (LiveSock(s) \/ Bug("noSocketLiveCheck"))}}
 SockAfter(t) ==
@@ -1091,7 +1137,7 @@ InboxPost(i, a, t) ==
 
 EntryEv(m, ok) ==
   [Ev0 EXCEPT !.kind = "entry", !.t = m.t, !.a = m.a,
-     !.live = Live(m.t), !.minted = Minted(m.t), !.gapMint = tok[m.t].gapMint,
+     !.live = Live(m.t), !.minted = Minted(m.t),
      !.addr = AddrOk(m.t, m.a), !.addrPre = m.addrPre,
      !.reach = agent[m.a].room \in LiveRooms(TokOwner(m.t))]
 
@@ -1137,8 +1183,8 @@ Next ==
   \/ \E a \in Agents, m \in Members : SetManager(a, m)
   \/ \E a \in Agents : Kill(a)
   \/ \E t \in Tokens : Expire(t) \/ RevokeAsk(t) \/ MintAsk(t) \/ SockOpen(t)
-       \/ RunRevoke(t) \/ RunMint(t)
-  \/ DelStart \/ RunDel \/ DelFinish \/ Restore
+       \/ MintCall(t) \/ RunRevoke(t) \/ RunMint(t)
+  \/ DelStart \/ RunDel \/ DelFinish \/ Restore \/ RunRestore
   \/ \E k \in Slots, t \in Tokens, op \in Ops, a \in Agents : Resolve(k, t, op, a)
   \/ \E k \in Slots : Authorize(k) \/ SendRun(k) \/ SendCommit(k) \/ DrainRun(k)
   \/ \E i \in InSlots, a \in Agents, t \in Tokens : InboxPost(i, a, t)
@@ -1153,7 +1199,8 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ role \in [Members -> {"owner", "member", "gone"}]
-  /\ \A t \in Tokens : tok[t].st \in {"none", "live", "expired", "revoked"}
+  /\ \A t \in Tokens :
+       tok[t].st \in {"none", "asking", "queued", "live", "expired", "revoked"}
   /\ \A k \in Slots : req[k].st \in {"idle", "body", "queued", "held", "done"}
 
 \* An expired or revoked token makes no call: a delivery, an owner op and a
@@ -1213,13 +1260,14 @@ InboxWithinReach ==
   \A e \in evs : e.kind = "entry" => e.reach \/ Gap("inboxOutsideReach")
 
 \* No token minted before its member's removal acts after the removal or
-\* after a restore. Gap "mintDuringDelete" (task 1c27b906): asked before
-\* the record removal and run after the delete's token revoke (in the gap,
-\* or after the record went).
+\* after a restore.
 NoRemovedToken ==
   \A e \in evs :
-    e.kind \in {"send", "owner", "drain", "entry", "push"} =>
-      e.minted \/ (Gap("mintDuringDelete") /\ e.gapMint)
+    e.kind \in {"send", "owner", "drain", "entry", "push"} => e.minted
+
+\* While mA is removed, the store keeps no token of mA.
+NoTokenOfRemoved ==
+  role["mA"] = "gone" => \A t \in Tokens : TokOwner(t) = "mA" => ~Stored(t)
 
 \* Witnesses: each must be reachable (check.sh expects each violated).
 W_SendPlain == ~\E e \in evs : e.kind = "send" /\ e.plain
@@ -1245,5 +1293,7 @@ W_SockClosed == W_Seen("sockClosed")
 W_WriteFailed == W_Seen("writeFailed")
 W_MintInGap == W_Seen("mintInGap")
 W_MintAfterRemoval == W_Seen("mintAfterRemoval")
+W_MintRefused == W_Seen("mintRefused")
+W_MintBodyRefused == W_Seen("mintBodyRefused")
 
 =============================================================================
