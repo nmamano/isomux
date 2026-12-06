@@ -3,7 +3,7 @@
 // step a test can hold, so the double-send guard is proven here, where the
 // second request can land while the first is still in flight.
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 
 import { askHandlers, type AsksDeps } from "./asks.ts";
 import { createAskStore } from "../../asks.ts";
@@ -1719,5 +1719,243 @@ describe("an answer with automate on an ask that cannot be automated", () => {
         },
       ].map((e) => automateOffered(e as Parameters<typeof automateOffered>[0])),
     ).toEqual([true, false, false, false, false, false, false]);
+  });
+});
+
+// Gaps 1-4 of the asks model (formal/asks, task 41d23a98). The Inbox holds an
+// answer for its Undo time before it posts it, and the agent can edit the ask
+// meanwhile: the answer names the version its card showed (updatedAt), and an
+// answer to an older version is refused before anything is sent. An edit or
+// a delete while an answer is on its way is refused too, so the answer never
+// closes a text it did not answer, and a withdrawn ask is never answered.
+describe("an answer and the ask's version (task 41d23a98)", () => {
+  afterEach(() => {
+    setSystemTime();
+  });
+  const agentIdentity: Identity = {
+    scope: "agent",
+    userId: "u1",
+    agentId: "a1",
+    role: "member",
+    capabilities: AGENT_CAPABILITIES,
+  };
+  const appIdentity: Identity = {
+    scope: "app",
+    userId: "u1",
+    role: "member",
+    appName: "one",
+    capabilities: APP_CAPABILITIES,
+  };
+  const call = (
+    identity: Identity,
+    params: Record<string, string>,
+    body: unknown,
+  ) => ({
+    identity,
+    params,
+    body,
+    rawBody: "",
+    query: new URLSearchParams(),
+    req: new Request("http://localhost/"),
+  });
+  // The rig with a delivery that also records the prompt the agent reads
+  // (deliverAskAnswer quotes entry.prompt). `accept`: the agent takes each
+  // message at once, so a refusal test that today's code lets through ends
+  // on its assertion, not on a delivery held forever.
+  function versionRig(accept = false) {
+    const prompts: string[] = [];
+    const held: Array<(result: UserSendAcceptance) => void> = [];
+    const t = rig({
+      deliver: (_identity, entry) => {
+        prompts.push(entry.prompt);
+        if (accept) return Promise.resolve({ ok: true });
+        return new Promise((resolve) => held.push(resolve));
+      },
+    });
+    const answer = (
+      opId: string,
+      body: Record<string, unknown>,
+      askId = t.entry.id,
+    ) => t.outcome(t.handlers[opId](call(member, { askId }, body)));
+    const agentEdit = (body: Record<string, unknown>, askId = t.entry.id) =>
+      t.outcome(
+        t.handlers["agents.editAsk"](
+          call(agentIdentity, { id: "a1", askId }, body),
+        ),
+      );
+    const agentDelete = (askId = t.entry.id) =>
+      t.outcome(
+        t.handlers["agents.deleteAsk"](
+          call(agentIdentity, { id: "a1", askId }, {}),
+        ),
+      );
+    return { ...t, prompts, held, answer, agentEdit, agentDelete };
+  }
+
+  // One row per answer route; reply with automate is gap 1 at the rule stage
+  // (the new text would go to its rule stage on the old one's answer).
+  const ROUTES: Array<[string, string, Record<string, unknown>]> = [
+    ["reply", "asks.reply", { text: "Dwight" }],
+    ["reply and automate", "asks.reply", { text: "Dwight", automate: "" }],
+    ["dismiss", "asks.dismiss", {}],
+    ["postpone", "asks.postpone", { text: "Monday" }],
+    ["rewrite", "asks.rewrite", { text: "Say who" }],
+  ];
+
+  it("an answer to the version before the agent's edit is 409 ask_changed on every answer route: nothing sent, the ask open with the new text, unmarked", async () => {
+    for (const [label, opId, body] of ROUTES) {
+      const t = versionRig(true);
+      const shown = t.entry.updatedAt;
+      // A later millisecond, so the edit's version differs on any clock.
+      setSystemTime(new Date(Date.now() + 5));
+      expect(await t.agentEdit({ text: "Who gives the toast tonight?" })).toBe(
+        "json 200",
+      );
+      setSystemTime();
+      const now = t.store.get(t.entry.id)!;
+      // The enabling state: the ask changed, and its version with it.
+      expect(now.prompt).toBe("Who gives the toast tonight?");
+      expect(now.updatedAt).not.toBe(shown);
+      const got = await t.answer(opId, { ...body, updatedAt: shown });
+      const after = t.store.get(t.entry.id);
+      expect({
+        label,
+        got,
+        prompts: t.prompts,
+        prompt: after?.prompt,
+        marked: after?.simplifyRequestedAt !== undefined,
+        automate: after?.automateRequest !== undefined,
+      }).toEqual({
+        label,
+        got: "409 ask_changed",
+        prompts: [],
+        prompt: "Who gives the toast tonight?",
+        marked: false,
+        automate: false,
+      });
+    }
+  });
+
+  it("an answer to the version the ask has goes, and the agent reads that text; with no version it goes as before", async () => {
+    for (const withVersion of [true, false]) {
+      const t = versionRig();
+      setSystemTime(new Date(Date.now() + 5));
+      expect(await t.agentEdit({ text: "Who gives the toast tonight?" })).toBe(
+        "json 200",
+      );
+      setSystemTime();
+      const current = t.store.get(t.entry.id)!.updatedAt;
+      const sent = t.answer("asks.reply", {
+        text: "Dwight",
+        ...(withVersion ? { updatedAt: current } : {}),
+      });
+      await Promise.resolve();
+      expect({ withVersion, prompts: t.prompts }).toEqual({
+        withVersion,
+        prompts: ["Who gives the toast tonight?"],
+      });
+      t.held[0]({ ok: true });
+      expect(await sent).toBe("noContent");
+      expect(t.store.get(t.entry.id)).toBeNull();
+    }
+  });
+
+  it("a version that is not a number is 400 invalid_updated_at, with nothing sent", async () => {
+    const t = versionRig(true);
+    for (const updatedAt of [String(t.entry.updatedAt), true, {}])
+      expect(
+        `${JSON.stringify(updatedAt)} ${await t.answer("asks.reply", { text: "Dwight", updatedAt })}`,
+      ).toBe(`${JSON.stringify(updatedAt)} 400 invalid_updated_at`);
+    expect(t.prompts).toEqual([]);
+    expect(t.store.get(t.entry.id)?.prompt).toBe("Who gives the toast?");
+  });
+
+  it("the agent's edit and delete while a reply is on its way: 409 ask_busy, the ask as the member answered it; the reply then closes it", async () => {
+    const t = versionRig();
+    const reply = t.answer("asks.reply", {
+      text: "Dwight",
+      updatedAt: t.entry.updatedAt,
+    });
+    await Promise.resolve();
+    expect(t.prompts).toEqual(["Who gives the toast?"]);
+    expect(await t.agentEdit({ text: "Who gives the toast tonight?" })).toBe(
+      "409 ask_busy",
+    );
+    expect(await t.agentDelete()).toBe("409 ask_busy");
+    // Still open, as the member read it: the delete did not withdraw it.
+    expect(t.store.get(t.entry.id)?.prompt).toBe("Who gives the toast?");
+    t.held[0]({ ok: true });
+    expect(await reply).toBe("noContent");
+    expect(t.store.get(t.entry.id)).toBeNull();
+  });
+
+  it("an app's edit and delete of its ask while a reply is on its way: 409 ask_busy, the ask unchanged", async () => {
+    const t = versionRig();
+    const made = t.store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Merge the queue?",
+      app: { name: "one", createdAt: 1 },
+    });
+    if (!made.ok) throw new Error(made.code);
+    const id = made.entry.id;
+    const reply = t.answer("asks.reply", { text: "Yes" }, id);
+    await Promise.resolve();
+    expect(t.prompts).toEqual(["Merge the queue?"]);
+    expect(
+      await t.outcome(
+        t.handlers["asks.appEdit"](
+          call(appIdentity, { askId: id }, { text: "Merge it now?" }),
+        ),
+      ),
+    ).toBe("409 ask_busy");
+    expect(
+      await t.outcome(
+        t.handlers["asks.appDelete"](call(appIdentity, { askId: id }, {})),
+      ),
+    ).toBe("409 ask_busy");
+    expect(t.store.get(id)?.prompt).toBe("Merge the queue?");
+    t.held[0]({ ok: true });
+    expect(await reply).toBe("noContent");
+    expect(t.store.get(id)).toBeNull();
+  });
+
+  it("an edit that started before the reply and lands while it is on its way: 409 ask_busy, the ask as the member answered it", async () => {
+    const t = versionRig();
+    // The edit runs to its first await (the affordances), then the reply
+    // starts its delivery before the edit writes.
+    const edit = t.agentEdit({ text: "Who gives the toast tonight?" });
+    const reply = t.answer("asks.reply", {
+      text: "Dwight",
+      updatedAt: t.entry.updatedAt,
+    });
+    await Promise.resolve();
+    // The enabling state: the reply is on its way while the edit waits.
+    expect(t.prompts).toEqual(["Who gives the toast?"]);
+    expect(await edit).toBe("409 ask_busy");
+    expect(t.store.get(t.entry.id)?.prompt).toBe("Who gives the toast?");
+    t.held[0]({ ok: true });
+    expect(await reply).toBe("noContent");
+    expect(t.store.get(t.entry.id)).toBeNull();
+  });
+
+  it("the agent's edit while a rewrite request is on its way: 409 ask_busy; the mark then goes on the text the member asked about", async () => {
+    const t = versionRig();
+    const rewrite = t.answer("asks.rewrite", {
+      text: "Say who",
+      updatedAt: t.entry.updatedAt,
+    });
+    await Promise.resolve();
+    expect(t.prompts).toEqual(["Who gives the toast?"]);
+    expect(await t.agentEdit({ text: "Who gives the toast tonight?" })).toBe(
+      "409 ask_busy",
+    );
+    t.held[0]({ ok: true });
+    expect(await rewrite).toBe("noContent");
+    const after = t.store.get(t.entry.id);
+    expect([after?.prompt, typeof after?.simplifyRequestedAt]).toEqual([
+      "Who gives the toast?",
+      "number",
+    ]);
   });
 });

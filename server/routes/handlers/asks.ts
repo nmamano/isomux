@@ -374,11 +374,33 @@ function guarded(handler: RouteHandler): RouteHandler {
   };
 }
 
+// Who reads an ask_busy refusal of a change to an ask (task 41d23a98).
+export type AnswerOnItsWayReader = "agent" | "app" | "member";
+
+// A change to an ask (an edit, a delete, a page's resolve) while a member's
+// answer is on its way: the answer reaches the agent and closes the ask.
+export function askBusyRefusal(reader: AnswerOnItsWayReader): HandlerResult {
+  return fail(
+    409,
+    "ask_busy",
+    reader === "agent"
+      ? "A member's answer to this ask is on its way to you. Read it before you change the ask."
+      : reader === "app"
+        ? "A member's answer to this ask is being sent to its agent."
+        : "An answer to this ask is being sent.",
+  );
+}
+
 export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   const { store } = deps;
-  // Reply and dismiss in flight, so a second click (or a second browser)
-  // cannot send the message twice.
-  const delivering = new Set<string>();
+  // Answers in flight, so a second click (or a second browser) cannot send
+  // the message twice. The store keeps the set: the pager's raise and
+  // resolve read it too (task 41d23a98).
+  const delivering = {
+    has: (id: string) => store.answering(id),
+    add: (id: string) => void store.beginAnswer(id),
+    delete: (id: string) => store.endAnswer(id),
+  };
   // Asks with a command run in flight (task c3b91695): one at a time.
   const commandRunning = new Set<string>();
 
@@ -856,6 +878,10 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const body = (ctx.body ?? {}) as Record<string, unknown>;
     if (body.device !== undefined && typeof body.device !== "string")
       return refuse(fail(422, "invalid_request", "device must be a string"));
+    if (body.updatedAt !== undefined && typeof body.updatedAt !== "number")
+      return refuse(
+        fail(400, "invalid_updated_at", "updatedAt must be a number"),
+      );
     if (body.device !== undefined && ctx.identity.scope !== "user")
       return refuse(
         fail(
@@ -955,6 +981,17 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           "No agent reads answers to this ask. Ack or dismiss it.",
         ),
       );
+    // The version the member's card showed (task 41d23a98): an answer to an
+    // older text never goes with the new one. The Inbox holds an answer
+    // before it posts it, and its Undo line hides the card meanwhile.
+    if (body.updatedAt !== undefined && body.updatedAt !== entry.updatedAt)
+      return refuse(
+        fail(
+          409,
+          "ask_changed",
+          "This ask changed before your answer was sent. Read it again.",
+        ),
+      );
     if (delivering.has(entry.id))
       return refuse(
         fail(409, "ask_busy", "An answer to this ask is being sent."),
@@ -987,6 +1024,11 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       );
     }
   };
+
+  // An edit or delete while a member's answer is being sent (task
+  // 41d23a98): the answer reaches the agent, and closes the ask.
+  const answerOnItsWay = (reader: AnswerOnItsWayReader = "agent") =>
+    askBusyRefusal(reader);
 
   const messagingDraft = (message = "Answer Send or Don't send.") =>
     fail(409, "messaging_draft", message);
@@ -1676,6 +1718,9 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     // runs the step as it was.
     if (step && running.has(askId))
       return fail(409, "action_in_flight", "This action is running.");
+    // An answer on its way closes the ask by its id: an edit now would take
+    // the answer to the text before it (task 41d23a98).
+    if (delivering.has(askId)) return answerOnItsWay(actor ? "app" : "agent");
     const entry = store.edit(
       askId,
       prompt ?? prev.prompt,
@@ -2001,6 +2046,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     "agents.deleteAsk": guarded((ctx) => {
       const entry = own(ctx.params.id, ctx.params.askId);
       if (!entry) return notFound();
+      if (delivering.has(entry.id)) return answerOnItsWay();
       if (
         entry.sudo &&
         deps.sudoRunInProgress?.(entry.agentId, entry.sudo.requestId)
@@ -2175,6 +2221,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       const app = callerApp(ctx.identity);
       if (!app) return appGone();
       if (!appOwn(app, ctx.params.askId)) return notFound();
+      if (delivering.has(ctx.params.askId)) return answerOnItsWay("app");
       return store.remove(ctx.params.askId, {
         outcome: "withdrawn",
         app: app.appName,

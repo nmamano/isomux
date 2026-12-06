@@ -1245,13 +1245,17 @@ function ReplyAskCard({
     // The field goes with a tag as it is; blank is no words.
     const reason = kind === "reply" || text.trim() === "" ? null : text;
     const withAutomate = automate !== undefined ? { automate } : {};
+    // The version the card shows: the server refuses the answer if the ask
+    // changed before the held answer posts (task 41d23a98).
+    const updatedAt = entry.updatedAt;
     const body: AnswerBody =
       kind === "reply"
-        ? { text, ...(device ? { device } : {}), ...withAutomate }
+        ? { text, ...(device ? { device } : {}), ...withAutomate, updatedAt }
         : {
             ...(reason !== null ? { text: reason } : {}),
             ...(device ? { device } : {}),
             ...withAutomate,
+            updatedAt,
           };
     // To the rule stage the card goes straight to its frozen look and stays
     // in place; the banner is scrolled into view as it mounts.
@@ -1300,6 +1304,7 @@ function ReplyAskCard({
       ...(text.trim() !== "" ? { text } : {}),
       ...(device ? { device } : {}),
       ...(automate !== undefined ? { automate } : {}),
+      updatedAt: entry.updatedAt,
     };
     try {
       await apiFetch("POST", `/api/asks/${entry.id}/rewrite`, body);

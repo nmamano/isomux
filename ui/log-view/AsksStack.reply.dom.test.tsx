@@ -19,6 +19,9 @@ const { en } = await import("../../shared/i18n/en.ts");
 const { composerMaxHeight } = await import("../composer-height.ts");
 const { ENTRIES, NOW, cards, mount, seeded, tree } =
   await import("../test-support/asks-stack-fixture.tsx");
+// The version of a fixture ask, as its card posts it with an answer (task
+// 41d23a98).
+const versionOf = (id: string) => ENTRIES.find((e) => e.id === id)!.updatedAt;
 // No socket: the store's provider would open one.
 setShim(() => {});
 afterAll(() => {
@@ -136,7 +139,10 @@ it("draws a button per option above the reply field: a tap fills the field, and 
     fireEvent.click(optionButtons(card)[0]);
   });
   expect(posts).toEqual([
-    { path: "/api/asks/ffff0006/reply", body: { text: "Jim" } },
+    {
+      path: "/api/asks/ffff0006/reply",
+      body: { text: "Jim", updatedAt: versionOf("ffff0006") },
+    },
   ]);
   // Every option waits while the answer is in flight; another tap sends
   // nothing more.
@@ -169,7 +175,10 @@ it("sends a one-option ask's option as the reply on a tap, and closes the card o
     fireEvent.click(optionButtons(card)[0]);
   });
   expect(posts).toEqual([
-    { path: "/api/asks/uuuu0021/reply", body: { text: "Done" } },
+    {
+      path: "/api/asks/uuuu0021/reply",
+      body: { text: "Done", updatedAt: versionOf("uuuu0021") },
+    },
   ]);
   // A second tap while the answer is in flight sends nothing more.
   expect(optionButtons(card)[0].disabled).toBe(true);
@@ -257,7 +266,10 @@ it("starts the field with the recommended option, marks that option only, and on
     fireEvent.submit(card.querySelector("form")!);
   });
   expect(posts).toEqual([
-    { path: "/api/asks/mmmm0013/reply", body: { text: "No" } },
+    {
+      path: "/api/asks/mmmm0013/reply",
+      body: { text: "No", updatedAt: versionOf("mmmm0013") },
+    },
   ]);
   view.unmount();
 });
@@ -288,7 +300,12 @@ it("starts an ask with options and no recommendation empty, and Reply waits for 
       fireEvent.click(card.querySelector<HTMLButtonElement>(selector)!);
       await new Promise((r) => setTimeout(r, 0));
     });
-  expect(posts).toEqual([{ path: "/api/asks/ffff0006/dismiss", body: {} }]);
+  expect(posts).toEqual([
+    {
+      path: "/api/asks/ffff0006/dismiss",
+      body: { updatedAt: versionOf("ffff0006") },
+    },
+  ]);
   view.unmount();
 });
 
@@ -340,7 +357,12 @@ it("sends no dismiss reason after the tag tap emptied the field, whatever it hel
     });
     expect([label, posts]).toEqual([
       label,
-      [{ path: "/api/asks/mmmm0013/dismiss", body }],
+      [
+        {
+          path: "/api/asks/mmmm0013/dismiss",
+          body: { ...body, updatedAt: versionOf("mmmm0013") },
+        },
+      ],
     ]);
     view.unmount();
   }
@@ -389,7 +411,10 @@ it("sends one answer when two submits land before the card draws again", async (
     fireEvent.submit(card.querySelector("form")!);
   });
   expect(posts).toEqual([
-    { path: "/api/asks/ffff0006/reply", body: { text: "Jim" } },
+    {
+      path: "/api/asks/ffff0006/reply",
+      body: { text: "Jim", updatedAt: versionOf("ffff0006") },
+    },
   ]);
   view.unmount();
 });
@@ -432,8 +457,14 @@ it("keeps the field and leaves the card live after a refused reply, so the next 
     await new Promise((r) => setTimeout(r, 0));
   });
   expect(posts).toEqual([
-    { path: "/api/asks/ffff0006/reply", body: { text: "Jim" } },
-    { path: "/api/asks/ffff0006/reply", body: { text: "Dwight" } },
+    {
+      path: "/api/asks/ffff0006/reply",
+      body: { text: "Jim", updatedAt: versionOf("ffff0006") },
+    },
+    {
+      path: "/api/asks/ffff0006/reply",
+      body: { text: "Dwight", updatedAt: versionOf("ffff0006") },
+    },
   ]);
   expect(cards(view.container)).toEqual([]);
   view.unmount();
@@ -545,7 +576,10 @@ it("sends the reply on Enter with a mouse, and not on a modified Enter, an IME's
     fireEvent.change(input, { target: { value: "ship it" } });
     expect(await pressEnter(input)).toBe(false);
     expect(posts).toEqual([
-      { path: "/api/asks/aaaa0001/reply", body: { text: "ship it" } },
+      {
+        path: "/api/asks/aaaa0001/reply",
+        body: { text: "ship it", updatedAt: versionOf("aaaa0001") },
+      },
     ]);
     view.unmount();
   });
@@ -568,7 +602,10 @@ it("keeps Enter as a new line on a touch screen, where Reply sends", async () =>
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(posts).toEqual([
-      { path: "/api/asks/aaaa0001/reply", body: { text: "ship it" } },
+      {
+        path: "/api/asks/aaaa0001/reply",
+        body: { text: "ship it", updatedAt: versionOf("aaaa0001") },
+      },
     ]);
     view.unmount();
   });

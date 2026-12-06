@@ -2,7 +2,7 @@
   "sources": [
     {
       "path": "server/routes/handlers/asks.ts",
-      "file": "06b98e70edd2ecd5f4e88d70d77fe9e89facf004ba53bd230fc2ca29ad5cb5d3"
+      "file": "5cde6dd86799e220997301e98210e878fd4eb6741efd276556ee8eabbefa0354"
     },
     {
       "path": "server/asks.ts",
@@ -12,7 +12,19 @@
         "askRoomAudience": "f19e653902b7b704e258de77a5001f172d1794035da84258cae03649e394bb11",
         "askVisibleTo": "f27d7926a682a1c40b58ade52f86455ae1d00b4a93d2c276ead7546c79a82bae",
         "askShownToOwnerAsOther": "0410225bafe1fc90bdda8cb7a8adbac380f2991ec3330bd4586a99681f579396",
-        "createAskStore": "7d6ce0b56fa768910cb9cf0b02bfe89e9382f4568c41fd363d65a1cd6524f03c"
+        "createAskStore": "4381b03735619beda3992e21e405de1bcca3da7f4c60e6da196e3cd93f439cc6"
+      }
+    },
+    {
+      "path": "server/pager-compat.ts",
+      "symbols": {
+        "raisePage": "110011fac38e214f2767d1469d9c769db3fb2fa3dd881ef49692af919fc9ffd5"
+      }
+    },
+    {
+      "path": "server/routes/handlers/pager.ts",
+      "symbols": {
+        "pagerHandlers": "50556f5e9bcd273770ca7042347839ff4f25f8e80e6106279ea8cf7a27370b74"
       }
     },
     {
@@ -32,7 +44,7 @@
     {
       "path": "ui/log-view/AskCard.tsx",
       "symbols": {
-        "ReplyAskCard.commit": "5178249d344b88491dc6018790b1f0d43271fde6d72cafda60d77201f4a6e8eb",
+        "ReplyAskCard.commit": "b9e6471abaf45f5bee48cb7bdba975f53250c301a66fbd21b24d0cbb8338a87d",
         "ReplyAskCard.flush": "d054e47687f851e972afd807adc5497a3953e7c317d65064a48aca84a48953f5"
       }
     }

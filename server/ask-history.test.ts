@@ -925,6 +925,9 @@ describe("a taken-back answer", () => {
   it("reopens a closed reply, dismiss or postpone as it closed: pushed as an upsert, its history row and members gone, its log reads closed then reopened; the next close writes one row", () => {
     const { history } = open();
     const s = storeWith(history);
+    // Each round starts later than the last ended: the clock moves forward,
+    // so the reopen's version is the take-back's time.
+    let base = 0;
     for (const [close, extra] of [
       [{ outcome: "replied", byUserId: "u1", answer: "Yes" }, {}],
       [{ outcome: "dismissed", byUserId: "u1" }, { dismissed: true }],
@@ -933,19 +936,21 @@ describe("a taken-back answer", () => {
         { postponed: true },
       ],
     ] as const) {
+      base += 1_000;
+      s.at(base + 100);
       const a = s.ask("a1", "u1", `Ship ${close.outcome}?`);
-      s.at(200);
+      s.at(base + 200);
       s.store.remove(a.id, close);
       expect(closedIds(history)).toContain(a.id);
       const pushed = s.changes.length;
-      s.at(300);
+      s.at(base + 300);
       const back = s.store.takeBackAnswer(a.id, ref(a, extra), "u1");
       expect({ outcome: close.outcome, id: back?.id }).toEqual({
         outcome: close.outcome,
         id: a.id,
       });
       // Open again as it was when it closed; only updatedAt moves.
-      expect(s.store.get(a.id)).toEqual({ ...a, updatedAt: 300 });
+      expect(s.store.get(a.id)).toEqual({ ...a, updatedAt: base + 300 });
       expect(s.changes.length).toBe(pushed + 1);
       expect([s.changes.at(-1)!.kind, s.changes.at(-1)!.entry.id]).toEqual([
         "upserted",
@@ -963,17 +968,17 @@ describe("a taken-back answer", () => {
       ]);
       expect(log[0].event).toEqual({
         kind: "reopened",
-        at: 300,
+        at: base + 300,
         byUserId: "u1",
       });
       // An id still names one ask: closed again, it has one row.
-      s.at(400);
+      s.at(base + 400);
       s.store.remove(a.id, { outcome: "dismissed", byUserId: "u1" });
       expect(closedIds(history).filter((id) => id === a.id)).toEqual([a.id]);
       expect(history.get("a1", a.id)!.closure).toEqual({
         outcome: "dismissed",
         byUserId: "u1",
-        at: 400,
+        at: base + 400,
       });
     }
   });
@@ -1092,6 +1097,23 @@ describe("a taken-back answer", () => {
     const draft = made.entry;
     s.store.remove(draft.id, { outcome: "replied", byUserId: "u1" });
     expect(history.getById(draft.id)?.entry.messaging?.text).toBe("On my way");
+    // Closed by no answer (task 41d23a98): an answer queued while the
+    // agent withdrew the ask (a delete during the delivery, or a stop then a
+    // delete), a step done, an app's withdraw, an old filed record. The
+    // queued answer's take-back must not bring any of them back.
+    const notByAnAnswer = (
+      [
+        ["withdrawn", {}],
+        ["withdrawn", { app: "board" }],
+        ["done", {}],
+        ["filed", { byUserId: "u1" }],
+      ] as const
+    ).map(([outcome, extra]) => {
+      const e = s.ask("a1", "u1", `Closed ${outcome}?`);
+      s.store.remove(e.id, { outcome, ...extra });
+      expect(history.getById(e.id)?.closure.outcome).toBe(outcome);
+      return e;
+    });
     const pushed = s.changes.length;
     const before = [openAsk, ruleClosed].map((e) => kinds(history, e.id));
     const cases: [string, AskRef][] = [
@@ -1111,6 +1133,10 @@ describe("a taken-back answer", () => {
         ref(ruleClosed, { automate: "Pick yourself" }),
       ],
       ["a reply to a messaging draft", ref(draft)],
+      ...notByAnAnswer.map((e, i): [string, AskRef] => [
+        `a reply to a closure ${i} by no answer`,
+        ref(e),
+      ]),
     ];
     for (const [label, r] of cases)
       expect({ label, got: s.store.takeBackAnswer(r.id, r, "u1") }).toEqual({
@@ -1122,6 +1148,10 @@ describe("a taken-back answer", () => {
     expect(s.store.get(draft.id)).toBeNull();
     expect(s.store.get(ruleClosed.id)).toBeNull();
     expect(closedIds(history)).toContain(ruleClosed.id);
+    for (const e of notByAnAnswer) {
+      expect(s.store.get(e.id)).toBeNull();
+      expect(closedIds(history)).toContain(e.id);
+    }
     expect([openAsk, ruleClosed].map((e) => kinds(history, e.id))).toEqual(
       before,
     );

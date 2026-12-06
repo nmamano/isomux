@@ -183,9 +183,11 @@ function pageSource(entry: AskEntry, deps: PagerCompatDeps): PagerSource {
 
 // A raise through a compat route or the office's own code: into the open
 // page of this source with this key (an agent's: only the one for this
-// member), else a new P1 paged ask.
+// member), else a new P1 paged ask. A page whose answer is on its way is not
+// raised again: that answer closes it with the text it answered (task
+// 41d23a98), so the raise opens a new page.
 export function raisePage(
-  store: Pick<AskStore, "openPaged" | "reraise" | "create">,
+  store: Pick<AskStore, "openPaged" | "reraise" | "create" | "answering">,
   input: {
     source: AskPageSource;
     // "" for an app page whose message target is gone.
@@ -206,13 +208,18 @@ export function raisePage(
       fields.key,
       source.kind === "agent" ? input.memberUserId : undefined,
     );
-    const raised = open
-      ? store.reraise(
-          open.id,
-          prompt,
-          input.app ? { app: input.app.name } : undefined,
-        )
-      : null;
+    // If that answer is then refused, the old page stays open next to the
+    // new one with the same key, and openPaged finds the old one first: later
+    // raises and resolves by key reach it, and the new page rings until it is
+    // acked, answered or resolved by id. Rare, and nothing is lost; intended.
+    const raised =
+      open && !store.answering(open.id)
+        ? store.reraise(
+            open.id,
+            prompt,
+            input.app ? { app: input.app.name } : undefined,
+          )
+        : null;
     if (raised) return { outcome: "updated", entry: raised.entry };
   }
   const made = store.create({

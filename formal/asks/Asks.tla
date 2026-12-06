@@ -115,7 +115,6 @@ ASSUME \A r \in MAY_ANSWER :
 CONSTANTS
     Bugs,         \* defects put back (README "Mutants")
     Limits,       \* documented limits switched on: "writeFail"
-    Fixes,        \* proposed fixes switched on: "answerVersion"
     Families,     \* step families a model runs (README "Models")
     PlainKind,    \* "member" or "room": who the plain ask is for
     Named,        \* the members a "member" ask names
@@ -191,7 +190,6 @@ AgentMayCall(route, c) ==
      /\ route = "sudoRequests.run"
 \* The member whose userId an agent caller's token carries.
 AgentMember(c) == IF c = "ownerAgentPrivileged" THEN "own" ELSE manager
-Fix(f) == f \in Fixes
 On(fam) == fam \in Families
 
 \* ---------------------------------------------------------------------------
@@ -325,11 +323,11 @@ ChecksBeforeVersion(m, h) ==
   /\ PlainVisible(m)
   /\ ~delivering \/ Bug("noBusy")
   /\ RuleOk(h.kind)
-\* Fix answerVersion: the post names the version its card showed, and a
-\* changed ask answers 409.
+\* The post names the version its card showed, and a changed ask answers 409
+\* ask_changed (task 41d23a98). Bug noAnswerVersion drops the check.
 Answerable(m, h) ==
   /\ ChecksBeforeVersion(m, h)
-  /\ Fix("answerVersion") => h.ver = p.ver
+  /\ h.ver = p.ver \/ Bug("noAnswerVersion")
 SentKind(k) == IF p.rule /\ k = "dismiss" THEN "ruleDecline" ELSE k
 
 \* The held answer posts (flush). A browser that saw the ask close drops it
@@ -433,24 +431,40 @@ CloseFails(f) ==
                  stops, ghosts>>
 
 \* agents.editAsk (or an app's edit in the agent's name). The rule stage
-\* takes only the rule step (409 answered); a rewrite mark goes. Quiet edit
-\* timing: no answer held or in flight.
-Edit ==
+\* takes only the rule step (409 answered); a rewrite mark goes. While an
+\* answer is sent, 409 ask_busy (EditBusy); bug editInFlight drops that.
+\* Quiet edit timing: no answer held or in flight.
+EditOk ==
   /\ On("plain") /\ p.st = "open" /\ p.ver < MaxEdits
   /\ ~p.rule \/ Bug("editAtRuleStage")
   /\ EditTiming = "quiet" =>
        (~delivering /\ \A m \in Members : held[m] = NoHeld)
-  /\ Fix("answerVersion") => ~delivering
+Edit ==
+  /\ EditOk
+  /\ ~delivering \/ Bug("editInFlight")
   /\ p' = [p EXCEPT !.ver = p.ver + 1, !.mark = FALSE]
   /\ UNCHANGED <<hist, card, held, delivering, fly, queue, read, deleted,
                  reqs, vcard, store, runner, vcount, owners, reach, manager,
                  env, taps, stops, fails, ghosts>>
 
-\* agents.deleteAsk: the entry goes, its history says withdrawn.
-Delete ==
+\* The refused edit: an answer is being sent (409 ask_busy).
+EditBusy ==
+  /\ EditOk /\ delivering /\ ~Bug("editInFlight")
+  /\ "editBusy" \notin events
+  /\ events' = events \cup {"editBusy"}
+  /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
+                 reqs, vcard, store, runner, vcount, owners, reach, manager,
+                 env, taps, stops, fails, wrongAnswerer, lateAnswer,
+                 staleQuote, closeNewer, reopenWithdrawn>>
+
+\* agents.deleteAsk: the entry goes, its history says withdrawn. While an
+\* answer is sent, 409 ask_busy (DeleteBusy); bug deleteInFlight drops that.
+DeleteOk ==
   /\ On("plain") /\ p.st = "open"
   /\ DeleteTiming = "quiet" => ~delivering
-  /\ Fix("answerVersion") => ~delivering
+Delete ==
+  /\ DeleteOk
+  /\ ~delivering \/ Bug("deleteInFlight")
   /\ p' = [p EXCEPT !.st = "withdrawn"]
   /\ hist' = [kind |-> "withdrawn", entry |-> p]
   /\ deleted' = TRUE
@@ -458,11 +472,23 @@ Delete ==
                  runner, vcount, owners, reach, manager, env, taps, stops,
                  fails, ghosts>>
 
+\* The refused delete: an answer is being sent (409 ask_busy).
+DeleteBusy ==
+  /\ DeleteOk /\ delivering /\ ~Bug("deleteInFlight")
+  /\ "deleteBusy" \notin events
+  /\ events' = events \cup {"deleteBusy"}
+  /\ UNCHANGED <<p, hist, card, held, delivering, fly, queue, read, deleted,
+                 reqs, vcard, store, runner, vcount, owners, reach, manager,
+                 env, taps, stops, fails, wrongAnswerer, lateAnswer,
+                 staleQuote, closeNewer, reopenWithdrawn>>
+
 \* DELETE /api/agents/:id/queue/:messageId by the member who answered, then
 \* takeBackAnswer: a rewrite's mark goes; an answer with automate takes the
 \* open ask back to its question; any other answer reopens the closed ask
-\* from its history record, whatever closed it, as the entry was then (an
-\* answer at the rule stage comes back at the rule stage).
+\* from its history record, as the entry was then (an answer at the rule
+\* stage comes back at the rule stage), only when an answer closed it: a
+\* withdrawn ask stays closed (task 41d23a98). Bug takeBackWithdrawn reopens
+\* it whatever closed it.
 TakeBack(i) ==
   LET msg == queue[i] IN
   /\ On("takeBack")
@@ -470,19 +496,24 @@ TakeBack(i) ==
   /\ queue' = SubSeq(queue, 1, i - 1) \o SubSeq(queue, i + 1, Len(queue))
   /\ IF msg.kind = "rewrite"
      THEN /\ p' = IF p.st = "open" THEN [p EXCEPT !.mark = FALSE] ELSE p
-          /\ UNCHANGED reopenWithdrawn
+          /\ UNCHANGED <<reopenWithdrawn, events>>
      ELSE IF msg.kind = "replyAuto"
      THEN /\ p' = IF p.st = "open" /\ p.rule
                   THEN [p EXCEPT !.rule = FALSE, !.ansVer = -1] ELSE p
-          /\ UNCHANGED reopenWithdrawn
+          /\ UNCHANGED <<reopenWithdrawn, events>>
      ELSE IF p.st # "open" /\ hist.kind # None
-     THEN /\ p' = [hist.entry EXCEPT !.st = "open"]
-          /\ reopenWithdrawn' = (reopenWithdrawn \/ hist.kind = "withdrawn")
-     ELSE UNCHANGED <<p, reopenWithdrawn>>
+     THEN IF hist.kind = "answered" \/ Bug("takeBackWithdrawn")
+          THEN /\ p' = [hist.entry EXCEPT !.st = "open"]
+               /\ reopenWithdrawn' =
+                    (reopenWithdrawn \/ hist.kind = "withdrawn")
+               /\ UNCHANGED events
+          ELSE /\ UNCHANGED <<p, reopenWithdrawn>>
+               /\ events' = events \cup {"takeBackKept"}
+     ELSE UNCHANGED <<p, reopenWithdrawn, events>>
   /\ UNCHANGED <<hist, card, held, delivering, fly, read, deleted, reqs,
                  vcard, store, runner, vcount, owners, reach, manager, env,
                  taps, stops, fails, wrongAnswerer, lateAnswer, staleQuote,
-                 closeNewer, events>>
+                 closeNewer>>
 
 \* The agent reads its next message; it can no longer be taken back.
 Read ==
@@ -677,7 +708,8 @@ Demote ==
                  stops, fails, ghosts>>
 
 Next ==
-  \/ OpenP \/ Edit \/ Delete \/ Read \/ Stop \/ AgentPost
+  \/ OpenP \/ Edit \/ Delete \/ EditBusy \/ DeleteBusy \/ Read \/ Stop
+  \/ AgentPost
   \/ \E m \in Answerers : Refresh(m) \/ Flush(m)
   \/ \E m \in Answerers, k \in Kinds : Tap(m, k)
   \/ \E f \in fly : Accept(f) \/ Refuse(f) \/ Close(f) \/ CloseFails(f)
@@ -755,8 +787,13 @@ W_Busy == "busy" \notin events
 W_RefusedAgain == ~("deliverRefused" \in events /\
                     \E msg \in Got : msg.ask = "P" /\ msg.kind \in Closing)
 W_ValueRefused == "valueRefused" \notin events
-\* The proposed fix refuses an answer to an older text.
+\* An answer to an older text is refused (409 ask_changed).
 W_VersionRefused == "versionRefused" \notin events
+\* An edit and a delete while an answer is sent are refused (409 ask_busy).
+W_EditBusy == "editBusy" \notin events
+W_DeleteBusy == "deleteBusy" \notin events
+\* A take-back of an answer to a withdrawn ask leaves it closed.
+W_TakeBackKept == "takeBackKept" \notin events
 W_TakeBack == ~(p.st = "open" /\ hist.kind = "answered" /\ taps >= 1
                 /\ \A msg \in Got : msg.ask # "P")
 W_Delete == ~(p.st = "withdrawn")

@@ -260,7 +260,9 @@ describe("another member's ask", () => {
     expect(posts).toEqual([]);
     await advance(1);
     expect(posts).toEqual(["/api/asks/pat1/reply"]);
-    expect(bodies).toEqual([{ text: "Ship it" }]);
+    expect(bodies).toEqual([
+      { text: "Ship it", updatedAt: OTHERS[0].updatedAt },
+    ]);
     // In flight: the ask is still in the slice, and the page shows nothing
     // of it.
     expect(latest.state.othersAsks.map((e) => e.id)).toContain("pat1");

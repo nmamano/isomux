@@ -121,7 +121,9 @@ for (const [kind, text] of [
     await act(async () => fireEvent.click(send!));
     await act(async () => {});
     expect(posts).toEqual([`/api/asks/now/${kind}`]);
-    expect(bodies).toEqual([{ text }]);
+    expect(bodies).toEqual([
+      { text, updatedAt: ask("now", "a1", 30).updatedAt },
+    ]);
     expect(cardEl(view, "now")).toBeNull();
     expect(host.childElementCount).toBe(0);
     expect(pageOrder(view)).toEqual(["a2:next"]);
@@ -154,7 +156,9 @@ it("sends a held answer at once from the × on the pinned ask's line, and only o
   await act(async () => fireEvent.click(send!));
   await act(async () => {});
   expect(posts).toEqual(["/api/asks/pin/reply"]);
-  expect(bodies).toEqual([{ text: "From the pin" }]);
+  expect(bodies).toEqual([
+    { text: "From the pin", updatedAt: ask("pin", "a1", 30).updatedAt },
+  ]);
   expect(view.container.querySelector("[data-ask-pending]")).toBeNull();
   expect(view.container.querySelector("[data-ask-undo]")).toBeNull();
   await advance(ASK_UNDO_MS * 2);
@@ -219,7 +223,10 @@ for (const [label, fire, text, keepalive] of [
       expect(calls.map((c) => c.url)).toEqual(["/api/asks/gone/reply"]);
       expect(calls[0].init.method).toBe("POST");
       expect(calls[0].init.keepalive ?? false).toBe(keepalive);
-      expect(JSON.parse(calls[0].init.body as string)).toEqual({ text });
+      expect(JSON.parse(calls[0].init.body as string)).toEqual({
+        text,
+        updatedAt: ask("gone", "a1", 5).updatedAt,
+      });
       await advance(ASK_UNDO_MS * 2);
       expect(calls).toHaveLength(1);
       view.unmount();

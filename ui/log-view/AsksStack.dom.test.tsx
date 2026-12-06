@@ -26,8 +26,11 @@ const { sendFailureText, ENTERPRISE_HELP_EMAIL } =
   await import("../send-failure.ts");
 const { expectValueAsData } = await import("../test-support/data-values.ts");
 const { translatorFor } = await import("../../shared/i18n/translate.ts");
-const { Seed, cards, entry, mount } =
+const { ENTRIES, Seed, cards, entry, mount } =
   await import("../test-support/asks-stack-fixture.tsx");
+// The version of a fixture ask, as its card posts it with an answer (task
+// 41d23a98).
+const versionOf = (id: string) => ENTRIES.find((e) => e.id === id)!.updatedAt;
 type AskEntry = import("../../shared/types.ts").AskEntry;
 type OfficeLink = import("../../shared/office-links.ts").OfficeLink;
 
@@ -116,7 +119,10 @@ it("replies with the field's text and closes the card once the server took it", 
     fireEvent.submit(card.querySelector("form")!);
   });
   expect(posts).toEqual([
-    { path: "/api/asks/aaaa0001/reply", body: { text: prefilled } },
+    {
+      path: "/api/asks/aaaa0001/reply",
+      body: { text: prefilled, updatedAt: versionOf("aaaa0001") },
+    },
   ]);
   // Still there while the request is open.
   expect(cards(view.container)).toEqual(["bbbb0002", "aaaa0001"]);
@@ -415,7 +421,12 @@ it("sends a typed note with a dismiss or a postpone, and nothing for a blank fie
     expect([verb, typed, posts]).toEqual([
       verb,
       typed,
-      [{ path: `/api/asks/aaaa0001/${verb}`, body }],
+      [
+        {
+          path: `/api/asks/aaaa0001/${verb}`,
+          body: { ...body, updatedAt: versionOf("aaaa0001") },
+        },
+      ],
     ]);
     expect([verb, cards(view.container)]).toEqual([verb, ["bbbb0002"]]);
     view.unmount();

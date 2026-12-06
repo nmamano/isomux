@@ -46,6 +46,7 @@ import {
   ringsNobody,
 } from "../../asks.ts";
 import type { AskHistory, AskHistoryRecord } from "../../ask-history.ts";
+import { askBusyRefusal } from "./asks.ts";
 import {
   pagerEntryFromAsk,
   parseRaiseFields,
@@ -333,6 +334,8 @@ export function pagerHandlers(deps: PagerDeps): Record<string, RouteHandler> {
             .find((e) => e.page && e.page.key === body.key && own(e)) ?? null;
       }
       if (!open || !own(open)) return notFound();
+      // A member's answer on its way closes the page (task 41d23a98).
+      if (asks.answering(open.id)) return askBusyRefusal("app");
       const close = { outcome: "withdrawn" as const, app: app.appName };
       const removed = asks.remove(open.id, close);
       return removed ? ok(closedEntry(removed, close)) : notFound();
@@ -456,6 +459,9 @@ export function pagerHandlers(deps: PagerDeps): Record<string, RouteHandler> {
           : notFound();
       const entry = found?.open;
       if (!entry || !sees(entry, ctx.identity)) return notFound();
+      // A member's answer on its way closes the page (task 41d23a98).
+      if (asks.answering(entry.id))
+        return askBusyRefusal(viewer.kind === "member" ? "member" : "agent");
       const close =
         viewer.kind === "member"
           ? { outcome: "dismissed" as const, byUserId: viewer.userId }

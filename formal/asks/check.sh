@@ -115,7 +115,8 @@ expect() {
 }
 
 # The models that hold every property (README "Models").
-models=(AsksMember AsksSeveral AsksRoom AsksValues AsksValuesNamed AsksRaceFixed)
+models=(AsksMember AsksSeveral AsksRoom AsksValues AsksValuesNamed AsksRace
+  AsksRaceRewrite)
 
 # <base cfg>:<witness>
 witnesses=(
@@ -128,8 +129,9 @@ witnesses=(
   AsksValues:W_Save AsksValues:W_MoveSave AsksValues:W_Run
   AsksValues:W_Decline AsksValues:W_ValueRefused
   AsksValuesNamed:W_Save AsksValuesNamed:W_MoveSave
-  AsksRaceFixed:W_Reply AsksRaceFixed:W_Delete AsksRaceFixed:W_TakeBack
-  AsksRaceFixed:W_VersionRefused
+  AsksRace:W_Reply AsksRace:W_Delete AsksRace:W_TakeBack
+  AsksRace:W_VersionRefused AsksRace:W_EditBusy AsksRace:W_DeleteBusy
+  AsksRaceRewrite:W_EditBusy AsksStop:W_TakeBackKept
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -151,18 +153,19 @@ mutants=(
   'editSudoAsk:"editSudoAsk":AsksValues:ValueOnlyItsRequest'
   'editAtRuleStage:"editAtRuleStage":AsksMember:NoOldTextAnswer'
   'answerClosed:"answerClosed":AsksMember:DeletedTakesNone'
+  'noAnswerVersion:"noAnswerVersion":AsksRace:NoStaleQuote'
+  'noAnswerVersionRule:"noAnswerVersion":AsksRace:RuleOnAnswered'
+  'editInFlight:"editInFlight":AsksRace:NoCloseNewer'
+  'editInFlightRewrite:"editInFlight":AsksRaceRewrite:NoCloseNewer'
+  'deleteInFlight:"deleteInFlight":AsksRace:DeletedTakesNone'
+  'deleteTakeBack:"deleteInFlight","takeBackWithdrawn":AsksRace:NoWithdrawnReopen'
+  'stopTakeBack:"takeBackWithdrawn":AsksStop:NoWithdrawnReopen'
+  'stopDeleted:"takeBackWithdrawn":AsksStop:DeletedTakesNone'
 )
 
 # <gap>:<cfg>:<property>, one run per property the gap breaks.
 gaps=(
-  staleCard:AsksRace:NoStaleQuote
-  staleCardRule:AsksRace:RuleOnAnswered
-  editInFlight:AsksRace:NoCloseNewer
-  deleteInFlight:AsksRace:DeletedTakesNone
-  takeBackWithdrawn:AsksRace:NoWithdrawnReopen
   stopAnswerTwice:AsksStop:AnswerOnce
-  stopTakeBack:AsksStop:NoWithdrawnReopen
-  stopDeleted:AsksStop:DeletedTakesNone
 )
 
 # <label>:<cfg>:<property>
@@ -178,8 +181,7 @@ props=(OnlyNamed AnswerOnce NoStaleQuote NoCloseNewer RuleOnAnswered
 # <cfg>:<the properties its gap and limit runs break>: the cfg must hold
 # every other property.
 rest=(
-  'AsksRace:NoStaleQuote NoCloseNewer RuleOnAnswered DeletedTakesNone NoWithdrawnReopen'
-  'AsksStop:AnswerOnce DeletedTakesNone NoWithdrawnReopen'
+  'AsksStop:AnswerOnce'
   'AsksWriteFail:AnswerOnce'
 )
 

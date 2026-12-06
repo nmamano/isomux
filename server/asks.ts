@@ -42,6 +42,7 @@ import {
   type AskEntry,
   type AskEvent,
   type AskMemberWire,
+  type AskOutcome,
   type AskRef,
   type AskReadFile,
   type FilePayload,
@@ -210,6 +211,14 @@ const isAttachment = (v: unknown) =>
   typeof v.size === "number";
 // A copy, or a reference: the route serves whatever `path` names, so only an
 // absolute path loads.
+// The closes a member's answer makes: a reply (also a command run's), a
+// dismiss (also a rule declined) and a postpone. Only these are taken back.
+const ANSWER_CLOSES: ReadonlySet<AskOutcome> = new Set<AskOutcome>([
+  "replied",
+  "dismissed",
+  "postponed",
+]);
+
 const RUN_STATES: readonly string[] = ["running", "done", "lost"];
 const isAskCommandRun = (v: unknown) =>
   isObject(v) &&
@@ -889,6 +898,13 @@ export interface AskStore {
   // clears its mark. Null, with nothing written, when the ask is not in the
   // state the ref left it in.
   takeBackAnswer(id: string, ref: AskRef, byUserId?: string): AskEntry | null;
+  // The asks whose answer is on its way to the agent (task 41d23a98), in
+  // memory only: every writer that changes or closes an ask (an edit, a
+  // delete, a page's raise or resolve) looks here first, so the answer
+  // closes the text it answered. beginAnswer is false when one already is.
+  beginAnswer(id: string): boolean;
+  endAnswer(id: string): void;
+  answering(id: string): boolean;
   // Every entry of a removed agent, each recorded as agent_removed, except
   // an app's paged ask: it stays open with no agent. Returns how many went.
   removeAgent(agentId: string): number;
@@ -978,6 +994,7 @@ export function askClosureFor(
 export function createAskStore(deps: AskStoreDeps): AskStore {
   const now = deps.now ?? Date.now;
   let entries: AskEntry[] = [];
+  const inFlight = new Set<string>();
   let available = true;
 
   const loaded = deps.persistence.load();
@@ -1098,6 +1115,12 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     }
   }
 
+  // An ask's updatedAt is its version (task 41d23a98): an answer names the
+  // one its card showed. Each change makes it larger, also two changes in
+  // one millisecond or after the clock stepped back.
+  const nextVersion = (prev: AskEntry, at: number): number =>
+    Math.max(at, prev.updatedAt + 1);
+
   function commit(next: AskEntry[], changes: AskChange[]): void {
     deps.persistence.save(next);
     entries = next;
@@ -1119,7 +1142,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
     const prev = entries.find((e) => e.id === id);
     if (!prev || prev.simplifyRequestedAt === undefined) return null;
     const at = now();
-    const entry: AskEntry = { ...prev, updatedAt: at };
+    const entry: AskEntry = { ...prev, updatedAt: nextVersion(prev, at) };
     delete entry.simplifyRequestedAt;
     // A "Rewrite and automate" withdrawn before the rewrite takes back
     // its automate request too (task 1b4dfa91); an answered one stays.
@@ -1138,6 +1161,17 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
   }
 
   return {
+    beginAnswer(id) {
+      if (inFlight.has(id)) return false;
+      inFlight.add(id);
+      return true;
+    },
+    endAnswer(id) {
+      inFlight.delete(id);
+    },
+    answering(id) {
+      return inFlight.has(id);
+    },
     get(id) {
       check();
       const entry = entries.find((e) => e.id === id);
@@ -1283,7 +1317,11 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       check();
       const prev = entries.find((e) => e.id === id);
       if (!prev) return null;
-      const entry: AskEntry = { ...prev, prompt, updatedAt: now() };
+      const entry: AskEntry = {
+        ...prev,
+        prompt,
+        updatedAt: nextVersion(prev, now()),
+      };
       if (link === null) delete entry.link;
       else if (link !== undefined) entry.link = link;
       if (options === null) delete entry.options;
@@ -1364,7 +1402,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       const entry: AskEntry = {
         ...prev,
         simplifyRequestedAt: at,
-        updatedAt: at,
+        updatedAt: nextVersion(prev, at),
       };
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
@@ -1408,7 +1446,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
           words,
           ...(answer ? { answer: { ...answer, at } } : {}),
         },
-        updatedAt: at,
+        updatedAt: nextVersion(prev, at),
       };
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
@@ -1499,7 +1537,7 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         // stage, and goes back to its question.
         const prev = entries.find((e) => e.id === id);
         if (!prev?.automateRequest?.answer) return null;
-        const entry: AskEntry = { ...prev, updatedAt: at };
+        const entry: AskEntry = { ...prev, updatedAt: nextVersion(prev, at) };
         delete entry.automateRequest;
         commit(
           entries.map((e) => (e.id === id ? entry : e)),
@@ -1515,8 +1553,12 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
       // replies module acted on the answer, and a Send may have reached the
       // contact.
       if (!closed || closed.entry.messaging) return null;
+      // Only an answer's close is taken back (task 41d23a98): an ask the
+      // agent withdrew, or a step that is done, stays closed although an
+      // answer to it was queued.
+      if (!ANSWER_CLOSES.has(closed.closure.outcome)) return null;
       const prev = closed.entry;
-      const entry: AskEntry = { ...prev, updatedAt: at };
+      const entry: AskEntry = { ...prev, updatedAt: nextVersion(prev, at) };
       // The close told the page engines it was resolved: it never rings
       // again, acked by who took it back, else by who answered.
       if (prev.page && !ringsNobody(prev)) {
@@ -1629,7 +1671,12 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         entries = next;
         return { outcome: "unchanged", entry: { ...entry } };
       }
-      const entry: AskEntry = { ...prev, prompt, updatedAt: at, page };
+      const entry: AskEntry = {
+        ...prev,
+        prompt,
+        updatedAt: nextVersion(prev, at),
+        page,
+      };
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
         [{ kind: "upserted", entry }],

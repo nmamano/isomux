@@ -2645,3 +2645,114 @@ describe("an edit of a step ask's step", () => {
     expect([reloaded?.step, stepAtOf(reloaded)]).toEqual([WITH_PHONE, 3_000]);
   });
 });
+
+// An answer names the version of the ask its card showed, the entry's
+// updatedAt (task 41d23a98), and the answer routes refuse it when the ask
+// changed since. So every write that changes the ask gives it a new version,
+// also two writes in one millisecond and a write after the clock stepped back
+// (the CI desktop's clock can step back by up to ~3 s).
+describe("an ask's version (task 41d23a98)", () => {
+  const databases: { close(): void }[] = [];
+  afterEach(() => {
+    for (const db of databases.splice(0)) db.close();
+  });
+
+  it("every change of the ask gives a larger updatedAt, with the clock stuck or stepped back", () => {
+    const { dir } = fileIn();
+    const db = openOfficeDatabase(join(dir, "office.sqlite"));
+    databases.push(db);
+    let clock = 1_000;
+    const store = createAskStore({
+      persistence: {
+        load: () => ({ kind: "missing" }),
+        save: () => {},
+        quarantine: () => true,
+      },
+      history: createAskHistory(db),
+      now: () => clock,
+    });
+    const make = (input: Parameters<typeof store.create>[0]) => {
+      const made = store.create(input);
+      if (!made.ok) throw new Error(made.code);
+      return made.entry;
+    };
+    const a = make({ agentId: "a1", memberUserId: "u1", prompt: "Ship it?" });
+    const paged = make({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Disk full",
+      page: { recipients: ["u1"] },
+    });
+    const closed = make({ agentId: "a1", memberUserId: "u1", prompt: "Go?" });
+    // The enabling state: every ask starts at the stuck clock.
+    expect([a, paged, closed].map((e) => e.updatedAt)).toEqual([
+      1_000, 1_000, 1_000,
+    ]);
+    const versions: Array<[string, number | undefined]> = [];
+    const step = (label: string, id: string, write: () => unknown) => {
+      const before = store.get(id)?.updatedAt;
+      write();
+      const after = store.get(id)?.updatedAt;
+      versions.push([
+        label,
+        before !== undefined && after !== undefined && after > before
+          ? 1
+          : undefined,
+      ]);
+    };
+    // The clock does not move: every write is in the same millisecond.
+    step("edit", a.id, () => store.edit(a.id, "Ship it today?"));
+    step("rewrite request", a.id, () => store.requestSimplify(a.id, "u1"));
+    step("rewrite request withdrawn", a.id, () =>
+      store.cancelSimplify(a.id, "u1"),
+    );
+    // The clock steps back.
+    clock = 900;
+    step("rewrite and automate", a.id, () =>
+      store.markAutomate(a.id, "u1", "Pick yourself"),
+    );
+    step("answer with automate", a.id, () =>
+      store.markAutomate(a.id, "u1", "Pick yourself", {
+        outcome: "replied",
+        text: "Yes",
+      }),
+    );
+    step("automate answer taken back", a.id, () =>
+      store.takeBackAnswer(
+        a.id,
+        { id: a.id, prompt: "Ship it today?", automate: "Pick yourself" },
+        "u1",
+      ),
+    );
+    step("re-raise with new text", paged.id, () =>
+      store.reraise(paged.id, "Disk full again", { office: "whatsapp" }),
+    );
+    clock = 1_000;
+    store.remove(closed.id, {
+      outcome: "replied",
+      byUserId: "u1",
+      answer: "Yes",
+    });
+    clock = 900;
+    const reopened = store.takeBackAnswer(
+      closed.id,
+      { id: closed.id, prompt: "Go?" },
+      "u1",
+    );
+    expect(reopened?.id).toBe(closed.id);
+    versions.push([
+      "reply taken back",
+      (reopened?.updatedAt ?? 0) > closed.updatedAt ? 1 : undefined,
+    ]);
+    expect(versions).toEqual([
+      ["edit", 1],
+      ["rewrite request", 1],
+      ["rewrite request withdrawn", 1],
+      ["rewrite and automate", 1],
+      ["answer with automate", 1],
+      ["automate answer taken back", 1],
+      ["re-raise with new text", 1],
+      ["reply taken back", 1],
+    ]);
+  });
+});

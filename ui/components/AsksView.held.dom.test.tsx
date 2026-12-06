@@ -101,7 +101,9 @@ for (const [kind, text] of [
     expect(posts).toEqual([]);
     await advance(1);
     expect(posts).toEqual([`/api/asks/held/${kind}`]);
-    expect(bodies).toEqual([{ text }]);
+    expect(bodies).toEqual([
+      { text, updatedAt: ask("held", "a1", 5).updatedAt },
+    ]);
     expect(cardEl(view, "held")).toBeNull();
     await advance(ASK_UNDO_MS * 2);
     expect(posts).toEqual([`/api/asks/held/${kind}`]);
@@ -193,7 +195,9 @@ it("brings the card back on Undo, with the draft, its height and focus in its fi
   expect(pendingOf(view, "undone")).toBe("reply");
   await advance(half);
   expect(posts).toEqual(["/api/asks/undone/reply"]);
-  expect(bodies).toEqual([{ text: "half a thought" }]);
+  expect(bodies).toEqual([
+    { text: "half a thought", updatedAt: ask("undone", "a1", 5).updatedAt },
+  ]);
   await advance(ASK_UNDO_MS * 2);
   expect(posts).toHaveLength(1);
 });
@@ -216,7 +220,10 @@ it("keeps a timer per card: two quick answers send at their own time, and an Und
   expect(pendingOf(view, "second")).toBe("dismiss");
   await advance(half);
   expect(posts).toEqual(["/api/asks/first/reply", "/api/asks/second/dismiss"]);
-  expect(bodies).toEqual([{ text: "one" }, { text: "two" }]);
+  expect(bodies).toEqual([
+    { text: "one", updatedAt: ask("first", "a1", 30).updatedAt },
+    { text: "two", updatedAt: ask("second", "a1", 20).updatedAt },
+  ]);
   // The undone card is back and was never sent.
   expect(pendingOf(view, "third")).toBeNull();
   expect(fieldOf(view, "third").value).toBe("three");
@@ -409,4 +416,95 @@ it("keeps a held answer held under the age sort while other cards leave and runs
   } finally {
     localStorage.clear();
   }
+});
+
+// The version the card showed (task 41d23a98): every answer posts the ask's
+// updatedAt as it was when the member tapped, so the server can refuse an
+// answer to a text the agent has since edited. The Undo line hides the card,
+// so an edit pushed during the hold must not move the version the held body
+// carries.
+it("posts the ask's version as the card showed it at the tap, also when an edit is pushed during the Undo hold", async () => {
+  jest.useFakeTimers();
+  const shown = ask("versioned", "a1", 5);
+  const { view, latest } = mount([shown]);
+  await answerAsk(view, "versioned", "reply", "Ship it");
+  expect(pendingOf(view, "versioned")).toBe("reply");
+  await act(async () =>
+    latest.dispatch({
+      type: "ask_upserted",
+      entry: {
+        ...shown,
+        prompt: "Ship it today?",
+        updatedAt: shown.updatedAt + 1_000,
+      },
+    }),
+  );
+  // The enabling state: the store holds the edited ask while the answer is
+  // held.
+  expect(latest.state.asks.find((e) => e.id === "versioned")?.updatedAt).toBe(
+    shown.updatedAt + 1_000,
+  );
+  await advance(ASK_UNDO_MS);
+  expect(posts).toEqual(["/api/asks/versioned/reply"]);
+  expect(bodies).toEqual([{ text: "Ship it", updatedAt: shown.updatedAt }]);
+});
+
+it("posts the ask's version with a rewrite request", async () => {
+  const shown = ask("rewritten", "a1", 5);
+  const { view } = mount([shown]);
+  const card = cardEl(view, "rewritten")!;
+  await act(async () =>
+    fireEvent.click(card.querySelector('[data-ask-tag="rewrite"]')!),
+  );
+  fireEvent.change(fieldOf(view, "rewritten"), {
+    target: { value: "Say which branch" },
+  });
+  await act(async () =>
+    fireEvent.click(card.querySelector('[data-ask-send="rewrite"]')!),
+  );
+  expect(posts).toEqual(["/api/asks/rewritten/rewrite"]);
+  expect(bodies).toEqual([
+    { text: "Say which branch", updatedAt: shown.updatedAt },
+  ]);
+});
+
+// The server refuses the held answer as 409 ask_changed: the card comes back
+// with the agent's new text, the member's words in its field and the
+// server's message, and the next answer names the new version, so it goes.
+it("brings the card back with the new text, the words and the error when the ask changed during the hold; the next answer names the new version", async () => {
+  jest.useFakeTimers();
+  const changedMessage = "server says the ask changed";
+  let refuse = true;
+  answer = async () => {
+    if (refuse) throw new ApiError(409, "ask_changed", changedMessage);
+    return undefined;
+  };
+  const shown = ask("changed", "a1", 5);
+  const { view, latest } = mount([shown]);
+  await answerAsk(view, "changed", "reply", "go");
+  const edited = {
+    ...shown,
+    prompt: "Go after the release?",
+    updatedAt: shown.updatedAt + 1_000,
+  };
+  await act(async () =>
+    latest.dispatch({ type: "ask_upserted", entry: edited }),
+  );
+  await advance(ASK_UNDO_MS);
+  expect(posts).toEqual(["/api/asks/changed/reply"]);
+  expect(pendingOf(view, "changed")).toBeNull();
+  const card = cardEl(view, "changed")!;
+  expect(card.textContent).toContain("Go after the release?");
+  expect(card.querySelector("[role=alert]")?.textContent).toContain(
+    changedMessage,
+  );
+  expect(fieldOf(view, "changed").value).toBe("go");
+  expect(fieldOf(view, "changed").disabled).toBe(false);
+  refuse = false;
+  await answerAsk(view, "changed", "reply");
+  await advance(ASK_UNDO_MS);
+  expect(bodies).toEqual([
+    { text: "go", updatedAt: shown.updatedAt },
+    { text: "go", updatedAt: edited.updatedAt },
+  ]);
 });

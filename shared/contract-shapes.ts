@@ -1215,6 +1215,9 @@ export interface AskReplyReq {
   automate?: string;
   // The member's device label, as on a chat message (user sessions only).
   device?: string;
+  // The ask's updatedAt as the member read it (task 41d23a98): 409
+  // ask_changed when the ask changed since. Absent: not checked.
+  updatedAt?: number;
 }
 // The member's Run of an ask's command (task c3b91695): the command as the
 // card shows it, byte for byte.
@@ -1235,9 +1238,15 @@ export interface AskDismissReq {
   // "" asks the agent to propose it. Absent: no automate.
   automate?: string;
   device?: string;
+  // The ask's updatedAt as the member read it (task 41d23a98): 409
+  // ask_changed when the ask changed since. Absent: not checked.
+  updatedAt?: number;
 }
 export interface AskSimplifyReq {
   device?: string;
+  // The ask's updatedAt as the member read it (task 41d23a98): 409
+  // ask_changed when the ask changed since. Absent: not checked.
+  updatedAt?: number;
 }
 // A rewrite request (task 1466ea8b): what the member wants changed, as
 // typed. Blank or absent: the agent reads ASK_SIMPLIFY_TEXT.
@@ -1247,6 +1256,9 @@ export interface AskRewriteReq {
   // "" asks the agent to propose it. Absent: no automate.
   automate?: string;
   device?: string;
+  // The ask's updatedAt as the member read it (task 41d23a98): 409
+  // ask_changed when the ask changed since. Absent: not checked.
+  updatedAt?: number;
 }
 // A postpone (task 1466ea8b): the member's note, for example when to ask
 // again. Blank or absent: the agent reads ASK_POSTPONED_TEXT.
@@ -1256,6 +1268,9 @@ export interface AskPostponeReq {
   // "" asks the agent to propose it. Absent: no automate.
   automate?: string;
   device?: string;
+  // The ask's updatedAt as the member read it (task 41d23a98): 409
+  // ask_changed when the ask changed since. Absent: not checked.
+  updatedAt?: number;
 }
 // What an agent reads back: the member wire plus the target's username.
 // member is null for an office secret request, which is for every owner.

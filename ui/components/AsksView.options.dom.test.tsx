@@ -85,7 +85,9 @@ it("holds a one-option tap as a reply with that option, and Undo brings the card
   expect(posts).toEqual([]);
   await advance(1);
   expect(posts).toEqual(["/api/asks/step/reply"]);
-  expect(bodies).toEqual([{ text: "Done" }]);
+  expect(bodies).toEqual([
+    { text: "Done", updatedAt: ask("step", "a1", 10).updatedAt },
+  ]);
 });
 
 it("a typed note turns the only option into a fill: a tap puts the option back and sends nothing, the next tap sends", async () => {
@@ -105,7 +107,9 @@ it("a typed note turns the only option into a fill: a tap puts the option back a
   expect(pendingOf(view, "note")).toBe("reply");
   await advance(ASK_UNDO_MS);
   expect(posts).toEqual(["/api/asks/note/reply"]);
-  expect(bodies).toEqual([{ text: "Done" }]);
+  expect(bodies).toEqual([
+    { text: "Done", updatedAt: ask("note", "a1", 5).updatedAt },
+  ]);
 });
 
 it("two options: the first tap fills, the second tap on the same option is held as the reply", async () => {
@@ -125,7 +129,9 @@ it("two options: the first tap fills, the second tap on the same option is held 
   expect(pendingOf(view, "pick")).toBe("reply");
   await advance(ASK_UNDO_MS);
   expect(posts).toEqual(["/api/asks/pick/reply"]);
-  expect(bodies).toEqual([{ text: "Dwight" }]);
+  expect(bodies).toEqual([
+    { text: "Dwight", updatedAt: ask("pick", "a2", 5).updatedAt },
+  ]);
 });
 
 it("sends the recommended option with one tap, and another option with two; the recommended mark stays", async () => {
@@ -150,7 +156,9 @@ it("sends the recommended option with one tap, and another option with two; the 
   expect(pendingOf(view, "rec")).toBe("reply");
   await advance(ASK_UNDO_MS);
   expect(posts).toEqual(["/api/asks/rec/reply"]);
-  expect(bodies).toEqual([{ text: "No" }]);
+  expect(bodies).toEqual([
+    { text: "No", updatedAt: ask("rec", "a1", 5).updatedAt },
+  ]);
 
   await act(async () => fireEvent.click(optionOf(view, "other", 0)));
   expect(pendingOf(view, "other")).toBeNull();
@@ -159,7 +167,10 @@ it("sends the recommended option with one tap, and another option with two; the 
   await act(async () => fireEvent.click(optionOf(view, "other", 0)));
   expect(pendingOf(view, "other")).toBe("reply");
   await advance(ASK_UNDO_MS);
-  expect(bodies).toEqual([{ text: "No" }, { text: "Yes" }]);
+  expect(bodies).toEqual([
+    { text: "No", updatedAt: ask("rec", "a1", 5).updatedAt },
+    { text: "Yes", updatedAt: ask("other", "a2", 4).updatedAt },
+  ]);
 });
 
 // The primary pointer while `run` mounts and taps: coarse is a touch screen.
