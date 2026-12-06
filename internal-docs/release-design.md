@@ -257,7 +257,8 @@ or a commit and was never updated has no record and no release tag in
    that the office is down and tells the member to look at the service log and
    run the update again. A readiness failure after a successful first start
    only restores the tag; a retry enters this repair arm again and makes the tag
-   and process agree.
+   and process agree. If the tag cannot be restored, the message names the git
+   command that restores it, then says to run the update again.
 
    The tag does not show that step 2b ever ran: an older updater can move a
    box to the target and record the tag without syncing the target's system

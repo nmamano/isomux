@@ -910,6 +910,86 @@ exec /usr/bin/mktemp "$@"
     expect(r.out).not.toContain("a second start brought isomux back up");
     expect(status().result).toBe("failed");
   });
+
+  // The repair's restart fails and its provisional tag cannot be put back:
+  // a git shim refuses the restore's update-ref (the only one that names the
+  // provisional commit as the old value, or deletes). The final message must
+  // name a command that puts the tag back, and with that command run, the
+  // next update must finish the repair. `oldTag` is the commit the checkout's
+  // tag pointed at before the run, or null for no tag.
+  async function unrestorableTagRepair(oldTag: string | null): Promise<void> {
+    const tagRef = "refs/tags/v2026.7.20";
+    const tagCommit = async () =>
+      (await sh(
+        fx.repo,
+        `git rev-parse -q --verify '${tagRef}^{commit}' || true`,
+      )) || null;
+    if (oldTag) await sh(fx.repo, `git tag -f v2026.7.20 ${oldTag}`);
+    await sh(fx.repo, `git checkout -q --detach ${fx.newCommit}`);
+    expect(await tagCommit()).toBe(oldTag);
+
+    const realGit = Bun.which("git");
+    expect(realGit).not.toBeNull();
+    writeFileSync(
+      join(fx.base, "bin", "git"),
+      `#!/usr/bin/env bash
+if [[ -n \${BREAK_TAG_RESTORE:-} ]]; then
+  for ((i = 1; i <= $#; i++)); do
+    [[ \${!i} == update-ref ]] || continue
+    rest=("\${@:i+1}")
+    if [[ \${rest[0]} == -d || \${#rest[@]} -ge 3 ]]; then
+      echo "fatal: cannot lock ref" >&2
+      exit 128
+    fi
+  done
+fi
+exec "$REAL_GIT" "$@"
+`,
+      { mode: 0o755 },
+    );
+    fx.env.REAL_GIT = realGit!;
+    fx.env.BREAK_TAG_RESTORE = "1";
+    fx.env.FAIL_STARTS = "1";
+
+    const r = await runUpdate(["v2026.7.20"]);
+    expect(r.code).not.toBe(0);
+    expect(status().phase).toBe("recovery-failed");
+    expect(
+      progress()
+        .phases?.map(([p]) => p)
+        .slice(-2),
+    ).toEqual(["restart", "recovery-failed"]);
+    // The condition: the restore failed, so the provisional tag is left.
+    expect(await tagCommit()).toBe(fx.newCommit);
+
+    // The member runs the one command the message quotes, with the cause of
+    // the failed restore gone (no shim on the member's PATH).
+    const named = [...status().message.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(named).toHaveLength(1);
+    await sh(fx.base, named[0]);
+    expect(await tagCommit()).toBe(oldTag);
+
+    // Then the update again: the repair arm runs and lands.
+    delete fx.env.BREAK_TAG_RESTORE;
+    fx.env.FAIL_STARTS = "0";
+    const retry = await runUpdate(["v2026.7.20"]);
+    expect(retry.code).toBe(0);
+    expect(status().result).toBe("ok");
+    expect(loggedPhases(retry.out)).toContain("restart");
+    expect(await head()).toBe(fx.newCommit);
+    expect(await tagCommit()).toBe(fx.newCommit);
+    expect(readFileSync(join(fx.base, "service-state"), "utf8").trim()).toBe(
+      "active",
+    );
+  }
+
+  it("a repair whose tag cannot be restored names the command that deletes the tag it created", async () => {
+    await unrestorableTagRepair(null);
+  });
+
+  it("a repair whose tag cannot be restored names the command that puts the old tag back", async () => {
+    await unrestorableTagRepair(fx.oldCommit);
+  });
 });
 
 describe("update.sh validation", () => {

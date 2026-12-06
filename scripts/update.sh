@@ -1086,7 +1086,16 @@ git_prepare() {
       [[ -z $SIGNALED ]] || ended="was stopped during $failed_phase"
       if ! restore_repair_tag; then
         enter_phase recovery-failed
-        die "the $TARGET_TAG repair $ended AND its provisional tag could not be restored; the checkout at $REPO_DIR needs manual attention"
+        # Name the command that puts the tag back to its state before this run:
+        # a retry with the provisional tag left behind can skip the repair.
+        local fix
+        if [[ -n $had_tag ]]; then
+          printf -v fix 'git -C %q tag -f %q %q' "$REPO_DIR" "$TARGET_TAG" "$had_tag"
+        else
+          printf -v fix 'git -C %q tag -d %q' "$REPO_DIR" "$TARGET_TAG"
+        fi
+        [[ $SERVICE_KIND != system ]] || printf -v fix 'sudo -u %q %s' "$SERVICE_USER" "$fix"
+        die "the $TARGET_TAG repair $ended AND its provisional tag could not be restored; run '$fix', then run the update again"
       fi
       PHASE=$failed_phase
       case $failed_phase in
