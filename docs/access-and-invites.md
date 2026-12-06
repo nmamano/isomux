@@ -77,7 +77,7 @@ On Linux, an owner can run a member's agents, terminals, apps and scheduled runs
 
 ## Delete a member
 
-Deleting a member ends their sessions, sign-in links, API tokens, and paired browsers and computers at once. Their agents, apps, schedules and webhooks pass to the oldest office owner. Their schedules and webhooks pass turned off, and their webhooks get a new secret. An app that no live agent of theirs made passes stopped. Read each schedule, then turn it back on. Give each webhook's sender the new secret, then turn the webhook on.
+Deleting a member ends their sessions, sign-in links, API tokens, and paired browsers and computers at once. Their agents, apps, schedules and webhooks pass to the oldest office owner. Their schedules and webhooks pass turned off, and their webhooks get a new secret. Apps they made in the browser, or that a deleted agent of theirs made, pass stopped. Read each schedule, then turn it back on. Give each webhook's sender the new secret, then turn the webhook on.
 
 Their secret values, MCP sign-ins and own Claude and Codex sign-ins are deleted at once. This does not revoke a key, an OAuth grant or a sign-in at its provider: revoke it there.
 
