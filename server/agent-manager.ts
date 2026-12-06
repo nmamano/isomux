@@ -173,6 +173,7 @@ import {
   type CwdProblem,
   claudeSessionFileExistsOnHost,
   claudeSessionInterruptedByShutdown,
+  claudeSessionRestoredCostUSD,
   moveClaudeSessionFileOnHost,
   diagnoseProcessExit,
 } from "./cwd-utils.ts";
@@ -6099,10 +6100,16 @@ export function createAgentManager(deps: ManagerDeps) {
       hasMemberOsUser(managed.info.userId),
     );
     if (resumeSessionId) {
-      // The SDK reports cost cumulative-per-process, so a resumed session's
-      // counter starts from zero. Roll the current-run usage into the
-      // prior-runs accumulator so lifetime cost survives the reset.
-      rollSessionUsageOnResume(managed.info.id, resumeSessionId);
+      // Roll the current-run usage into the prior-runs accumulator. A resumed
+      // Claude process reports cost counting on from the session's last
+      // cost-state, not from zero: record that base so it isn't counted twice.
+      rollSessionUsageOnResume(
+        managed.info.id,
+        resumeSessionId,
+        managed.info.agentType === "claude"
+          ? claudeSessionRestoredCostUSD(managed.info.cwd, resumeSessionId, env)
+          : null,
+      );
     }
     const opts: CreateSessionOptions = {
       isolation,

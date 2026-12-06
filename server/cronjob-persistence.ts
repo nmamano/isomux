@@ -22,6 +22,7 @@ import type { Cronjob, CronjobRun, LogEntry } from "../shared/types.ts";
 import {
   prepareLogEntry,
   atomicWriteFileSync,
+  setResumeCostBase,
   type PersistedUsage,
 } from "./persistence.ts";
 
@@ -260,6 +261,7 @@ type RunSessionsMap = Record<
     forkMessageId?: string;
     usage?: PersistedUsage;
     priorRunsUsage?: PersistedUsage;
+    resumeCostBaseUSD?: number;
     forkBaseUsage?: PersistedUsage;
     usageSnapshots?: UsageSnapshot[];
     lastAccountedUsageId?: string;
@@ -382,18 +384,23 @@ export function findUsageAtForkRun(
   };
 }
 
-// Mirror of rollSessionUsageOnResume (agent side). The SDK reports cost
-// cumulative-per-process, so a resumed session's counter starts from zero.
-// Roll the current-run usage into the prior-runs accumulator before the
-// resume call so lifetime cost survives the reset.
+// Mirror of rollSessionUsageOnResume (agent side): roll the current-run usage
+// into the prior-runs accumulator before the resume call, and record the cost
+// a resumed Claude process counts on from (`restoredCostUSD`).
 export function rollRunSessionUsageOnResume(
   jobId: string,
   runId: string,
   sessionId: string,
+  restoredCostUSD: number | null = null,
 ) {
   const map = loadRunSessionsMap(jobId, runId);
   const existing = map[sessionId];
-  if (!existing?.usage) return;
+  if (!existing) return;
+  const baseChanged = setResumeCostBase(existing, restoredCostUSD);
+  if (!existing.usage) {
+    if (baseChanged) saveRunSessionsMap(jobId, runId, map);
+    return;
+  }
   const u = existing.usage;
   if (
     u.costUSD === 0 &&
@@ -401,8 +408,10 @@ export function rollRunSessionUsageOnResume(
     u.outputTokens === 0 &&
     u.cacheReadInputTokens === 0 &&
     u.cacheCreationInputTokens === 0
-  )
+  ) {
+    if (baseChanged) saveRunSessionsMap(jobId, runId, map);
     return;
+  }
   const prior = existing.priorRunsUsage;
   const rolled: PersistedUsage = {
     inputTokens: (prior?.inputTokens ?? 0) + u.inputTokens,
@@ -457,10 +466,24 @@ export function accumulateRunSessionUsage(
     cacheCreationInputTokens:
       (prev?.cacheCreationInputTokens ?? 0) +
       turnTokens.cacheCreationInputTokens,
-    costUSD: isTurnCost ? (prev?.costUSD ?? 0) + runCostUSD : runCostUSD,
+    costUSD: 0,
   };
+  let resumeCostBaseUSD = existing.resumeCostBaseUSD;
+  if (isTurnCost) next.costUSD = (prev?.costUSD ?? 0) + runCostUSD;
+  else {
+    // As accumulateSessionUsage: with a resume base, re-anchor instead of
+    // going down; without one, cumulative cost overwrites.
+    const counted = prev?.costUSD ?? 0;
+    if (
+      resumeCostBaseUSD !== undefined &&
+      runCostUSD - resumeCostBaseUSD < counted
+    )
+      resumeCostBaseUSD = runCostUSD - counted;
+    next.costUSD = runCostUSD - (resumeCostBaseUSD ?? 0);
+  }
   map[sessionId] = {
     ...existing,
+    ...(resumeCostBaseUSD !== undefined ? { resumeCostBaseUSD } : {}),
     usage: next,
     lastModified: Date.now(),
     ...(isTurnCost && accounting.usageId

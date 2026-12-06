@@ -309,9 +309,12 @@ export function loadLogWithAncestors(
 // Per-session metadata storage: ~/.isomux/logs/<agentId>/sessions.json.
 // - `usage` holds current-run accumulated usage. Token fields are summed as
 //   each SDK `result` arrives (SDK reports tokens per-turn). `costUSD` is
-//   overwritten (SDK reports cost cumulative-per-process). On resume, the
-//   SDK's per-process counters restart, so this struct is rolled into
-//   `priorRunsUsage` and reset to zero.
+//   overwritten (SDK reports cost cumulative). On resume this struct is rolled
+//   into `priorRunsUsage` and reset to zero.
+// - `resumeCostBaseUSD` is the cumulative cost the Claude CLI restores when it
+//   resumes (its last `cost-state`): a resumed Claude process reports
+//   `total_cost_usd` counting on from it, so cumulative-cost turns subtract it.
+//   Absent: the backend's counter restarts at zero.
 // - `priorRunsUsage` accumulates completed process-runs' final values.
 //   Session lifetime = priorRunsUsage + usage.
 // - `usageSnapshots` records cumulative usage after each turn, anchored to the
@@ -354,6 +357,7 @@ type SessionsMap = Record<
     forkMessageId?: string;
     usage?: PersistedUsage;
     priorRunsUsage?: PersistedUsage;
+    resumeCostBaseUSD?: number;
     forkBaseUsage?: PersistedUsage;
     usageSnapshots?: UsageSnapshot[];
     lastAccountedUsageId?: string;
@@ -767,10 +771,26 @@ export function accumulateSessionUsage(
     cacheCreationInputTokens:
       (prev?.cacheCreationInputTokens ?? 0) +
       turnTokens.cacheCreationInputTokens,
-    costUSD: isTurnCost ? (prev?.costUSD ?? 0) + runCostUSD : runCostUSD,
+    costUSD: 0,
   };
+  let resumeCostBaseUSD = existing.resumeCostBaseUSD;
+  if (isTurnCost) next.costUSD = (prev?.costUSD ?? 0) + runCostUSD;
+  else {
+    // After a resume with a known base, a cumulative cost never goes down
+    // within the run. A report below what the run already counted means the
+    // backend counted on from a lower base than recorded: re-anchor so only
+    // later growth counts. Without a base, cumulative cost overwrites.
+    const counted = prev?.costUSD ?? 0;
+    if (
+      resumeCostBaseUSD !== undefined &&
+      runCostUSD - resumeCostBaseUSD < counted
+    )
+      resumeCostBaseUSD = runCostUSD - counted;
+    next.costUSD = runCostUSD - (resumeCostBaseUSD ?? 0);
+  }
   map[sessionId] = {
     ...existing,
+    ...(resumeCostBaseUSD !== undefined ? { resumeCostBaseUSD } : {}),
     usage: next,
     lastModified: Date.now(),
     ...(isTurnCost && accounting.usageId
@@ -782,12 +802,24 @@ export function accumulateSessionUsage(
 }
 
 // Called at resume time to roll the current-run usage into the prior-runs
-// accumulator so the SDK can reset its per-process counter without losing
-// the cost already spent. No-op if nothing has been spent yet.
-export function rollSessionUsageOnResume(agentId: string, sessionId: string) {
+// accumulator, so the next run's usage starts from zero without losing the
+// cost already spent. `restoredCostUSD` is what the resumed backend's
+// cumulative cost counts on from (claudeSessionRestoredCostUSD): it becomes
+// `resumeCostBaseUSD`, which the next run's cumulative costs subtract. null
+// or absent: the backend restarts at zero (or it is unknown).
+export function rollSessionUsageOnResume(
+  agentId: string,
+  sessionId: string,
+  restoredCostUSD: number | null = null,
+) {
   const map = loadSessionsMap(agentId);
   const existing = map[sessionId];
-  if (!existing?.usage) return;
+  if (!existing) return;
+  const baseChanged = setResumeCostBase(existing, restoredCostUSD);
+  if (!existing.usage) {
+    if (baseChanged) saveSessionsMap(agentId, map);
+    return;
+  }
   const u = existing.usage;
   if (
     u.costUSD === 0 &&
@@ -795,8 +827,10 @@ export function rollSessionUsageOnResume(agentId: string, sessionId: string) {
     u.outputTokens === 0 &&
     u.cacheReadInputTokens === 0 &&
     u.cacheCreationInputTokens === 0
-  )
+  ) {
+    if (baseChanged) saveSessionsMap(agentId, map);
     return;
+  }
   const prior = existing.priorRunsUsage;
   const rolled: PersistedUsage = {
     inputTokens: (prior?.inputTokens ?? 0) + u.inputTokens,
@@ -814,6 +848,19 @@ export function rollSessionUsageOnResume(agentId: string, sessionId: string) {
     lastModified: Date.now(),
   };
   saveSessionsMap(agentId, map);
+}
+
+// Record (or clear) the cost a resumed backend counts on from. Shared with
+// the cron-run mirror (server/cronjob-persistence.ts).
+// Returns whether the entry changed.
+export function setResumeCostBase(
+  entry: { resumeCostBaseUSD?: number },
+  restoredCostUSD: number | null,
+): boolean {
+  if (entry.resumeCostBaseUSD === (restoredCostUSD ?? undefined)) return false;
+  if (restoredCostUSD === null) delete entry.resumeCostBaseUSD;
+  else entry.resumeCostBaseUSD = restoredCostUSD;
+  return true;
 }
 
 export function appendSessionUsageSnapshot(

@@ -97,7 +97,12 @@ import {
   type AgentFireDeps,
   type RunCommand,
 } from "./cron-agent-fire.ts";
-import { cwdProblem, resolveCwd, type CwdProblem } from "./cwd-utils.ts";
+import {
+  claudeSessionRestoredCostUSD,
+  cwdProblem,
+  resolveCwd,
+  type CwdProblem,
+} from "./cwd-utils.ts";
 import { defuseFileMentions, formatPrefix } from "../shared/identity.ts";
 import { errMessage } from "../shared/errors.ts";
 import {
@@ -2204,9 +2209,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   }
 
   // Build CreateSessionOptions for a resumed cronjob run. The current run's
-  // usage is rolled into priorRunsUsage before each resume - backends report
-  // cost cumulative-per-process, so the counter resets to zero on resume and
-  // the prior segment would otherwise vanish from lifetime accounting.
+  // usage is rolled into priorRunsUsage before each resume, with the cost a
+  // resumed Claude process counts on from (see rollRunSessionUsageOnResume).
   //
   // systemPrompt: re-built from the live cronjob config when still present so
   // resumed runs pick up office/cronjobs prompt edits. Claude and Codex keep
@@ -2225,7 +2229,6 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     if (run.agentTypeSnapshot === "opencode" && !job) {
       throw openCodeDeletedJobError();
     }
-    rollRunSessionUsageOnResume(run.cronjobId, run.id, resumeSessionId);
     // One decision for the spawn and the prompt line (task 8db21c8b), from
     // the run's snapshots, as the session options below.
     const isolation = sessionIsolationForm({
@@ -2249,6 +2252,20 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       job?.userId ?? null,
     );
     environment.env = pinRunEnvironment(run, resumeSessionId, environment.env);
+    // Roll after the env resolves: a resumed Claude process reports cost
+    // counting on from the session's last cost-state, found with this env.
+    rollRunSessionUsageOnResume(
+      run.cronjobId,
+      run.id,
+      resumeSessionId,
+      run.agentTypeSnapshot === "claude"
+        ? claudeSessionRestoredCostUSD(
+            run.cwdSnapshot,
+            resumeSessionId,
+            environment.env,
+          )
+        : null,
+    );
     if (run.agentTypeSnapshot !== "opencode") {
       const runToken = mintRunToken(run.cronjobId, run.id, job?.userId ?? null);
       environment.env = {

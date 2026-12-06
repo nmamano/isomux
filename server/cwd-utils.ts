@@ -127,6 +127,76 @@ export function claudeSessionInterruptedByShutdown(
   return false;
 }
 
+// How far back from the end of a Claude session .jsonl the restored-cost
+// read below looks, and the size of each backward read.
+const CLAUDE_COST_STATE_SCAN_BYTES = 64 * 1024 * 1024;
+const CLAUDE_COST_STATE_CHUNK_BYTES = 1024 * 1024;
+
+// The cumulative cost the Claude CLI restores when it resumes this session:
+// `totalCostUSD` of the transcript's last `cost-state` line. The CLI writes
+// that line when a process ends, and a resumed process reports
+// `total_cost_usd` counting on from it, not from zero.
+//
+// 0 when the whole transcript holds no such line (the CLI starts at zero).
+// null when unknown: an isolated member's env, a missing or unreadable file,
+// or no such line in the last CLAUDE_COST_STATE_SCAN_BYTES. The caller then
+// keeps the old assumption that the counter restarts at zero.
+export function claudeSessionRestoredCostUSD(
+  cwd: string,
+  sessionId: string,
+  env?: { [key: string]: string | undefined },
+): number | null {
+  if (isMemberEnv(env)) return null;
+  const path = join(claudeProjectDir(cwd, env), `${sessionId}.jsonl`);
+  let fd: number;
+  let size: number;
+  try {
+    size = statSync(path).size;
+    fd = openSync(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const floor = Math.max(0, size - CLAUDE_COST_STATE_SCAN_BYTES);
+    let end = size;
+    // The start of the chunk read before, up to its first newline: the end
+    // of the last line of the chunk read next.
+    let carry = "";
+    while (end > floor) {
+      const start = Math.max(floor, end - CLAUDE_COST_STATE_CHUNK_BYTES);
+      const buf = Buffer.alloc(end - start);
+      const n = readSync(fd, buf, 0, end - start, start);
+      const lines = (buf.subarray(0, n).toString("utf8") + carry).split("\n");
+      carry = start > 0 ? (lines.shift() ?? "") : "";
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes('"cost-state"')) continue;
+        try {
+          const parsed = JSON.parse(lines[i]) as {
+            type?: unknown;
+            totalCostUSD?: unknown;
+          };
+          const total = parsed?.totalCostUSD;
+          if (
+            parsed?.type === "cost-state" &&
+            typeof total === "number" &&
+            Number.isFinite(total) &&
+            total >= 0
+          )
+            return total;
+        } catch {
+          // A line that only mentions cost-state, or a cut one.
+        }
+      }
+      end = start;
+    }
+    return floor === 0 ? 0 : null;
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // The largest Claude session .jsonl the classification below reads. A file
 // that size holds more than the bookkeeping lines of a session start.
 const CLAUDE_SESSION_EMPTY_MAX_BYTES = 64 * 1024;

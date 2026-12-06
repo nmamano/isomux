@@ -229,6 +229,73 @@ describe("B1 rollSessionUsageOnResume (Phase 1.4a)", () => {
     rollSessionUsageOnResume(A, "missing");
     expect(loadSessionsMap(A)["missing"]).toBeUndefined();
   });
+
+  // A resumed Claude process reports total_cost_usd counting on from the
+  // session's last cost-state, not from zero.
+  const tok = {
+    inputTokens: 1,
+    outputTokens: 1,
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+  };
+  const lifetimeCost = (sid: string) => {
+    const m = loadSessionsMap(A)[sid];
+    return (m.priorRunsUsage?.costUSD ?? 0) + (m.usage?.costUSD ?? 0);
+  };
+
+  it("does not count the restored cost of a resumed Claude session twice", () => {
+    accumulateSessionUsage(A, "r", tok, 4);
+    accumulateSessionUsage(A, "r", tok, 10); // run 1 ends at 10
+    rollSessionUsageOnResume(A, "r", 10); // the CLI restores 10
+    expect(loadSessionsMap(A)["r"].resumeCostBaseUSD).toBe(10);
+    accumulateSessionUsage(A, "r", tok, 12); // run 2 reports 10 + 2
+    expect(loadSessionsMap(A)["r"].usage?.costUSD).toBe(2);
+    expect(lifetimeCost("r")).toBe(12);
+    rollSessionUsageOnResume(A, "r", 12);
+    accumulateSessionUsage(A, "r", tok, 15);
+    expect(lifetimeCost("r")).toBe(15);
+  });
+
+  it("keeps cost a killed run reported past its last cost-state", () => {
+    accumulateSessionUsage(A, "k", tok, 33); // killed: last cost-state was 27
+    rollSessionUsageOnResume(A, "k", 27);
+    accumulateSessionUsage(A, "k", tok, 30); // run 2 reports 27 + 3
+    expect(lifetimeCost("k")).toBe(36);
+  });
+
+  it("re-anchors when a resumed run reports below its recorded base", () => {
+    accumulateSessionUsage(A, "a", tok, 31);
+    rollSessionUsageOnResume(A, "a", 31);
+    accumulateSessionUsage(A, "a", tok, 8); // the CLI counted on from 7.5
+    expect(loadSessionsMap(A)["a"].usage?.costUSD).toBe(0);
+    accumulateSessionUsage(A, "a", tok, 9);
+    expect(loadSessionsMap(A)["a"].usage?.costUSD).toBe(1);
+    expect(lifetimeCost("a")).toBe(32);
+  });
+
+  it("records the base even when the resumed run had no turns yet", () => {
+    accumulateSessionUsage(A, "n", tok, 3);
+    rollSessionUsageOnResume(A, "n", 3);
+    rollSessionUsageOnResume(A, "n", 3); // resumed again before any turn
+    accumulateSessionUsage(A, "n", tok, 4);
+    expect(lifetimeCost("n")).toBe(4);
+  });
+
+  it("keeps restart-at-zero accounting without a restored cost", () => {
+    accumulateSessionUsage(A, "z", tok, 5);
+    rollSessionUsageOnResume(A, "z", 5);
+    rollSessionUsageOnResume(A, "z", null); // e.g. a non-Claude resume
+    expect(loadSessionsMap(A)["z"].resumeCostBaseUSD).toBeUndefined();
+    accumulateSessionUsage(A, "z", tok, 1);
+    expect(lifetimeCost("z")).toBe(6);
+  });
+
+  it("leaves turn-mode cost untouched by a base", () => {
+    accumulateSessionUsage(A, "t", tok, 2, { costMode: "turn", usageId: "1" });
+    rollSessionUsageOnResume(A, "t", 2);
+    accumulateSessionUsage(A, "t", tok, 3, { costMode: "turn", usageId: "2" });
+    expect(lifetimeCost("t")).toBe(5);
+  });
 });
 
 describe("B1 appendSessionUsageSnapshot (Phase 1.4a)", () => {
@@ -628,6 +695,72 @@ describe("B2 resume -> roll usage + replay ancestors (Phase 1.4a)", () => {
     );
     expect(clearIdx).toBeGreaterThanOrEqual(0);
     expect(logIdx).toBeGreaterThan(clearIdx);
+  });
+});
+
+describe("B2 resume reads the Claude cost-state", () => {
+  it("records the transcript's last cost-state as the resume base", async () => {
+    wireClaudeConfigDir();
+    const costs = [1.5, 2.25];
+    const fake = new FakeBackend({
+      session: {
+        onSend: (_t, _a, s) =>
+          s.completeTurn({
+            text: "reply",
+            usage: turnUsage(1, 1),
+            cost: costs.shift() ?? 0,
+          }),
+      },
+    });
+    const { sink } = capture();
+    const mgr = makeManager(fake, sink);
+    const info = (await mgr.spawn(
+      "C",
+      STATE_ROOT,
+      "default",
+      undefined,
+      undefined,
+      "room-a",
+    ))!;
+    await mgr.sendMessage(info.id, "hi");
+    const sid = fake.sessionForAgent(info.id)!.sessionId;
+    await waitUntil(
+      () => loadSessionsMap(info.id)[sid]?.usage?.costUSD === 1.5,
+      2000,
+      "run 1 usage",
+    );
+    seedClaudeSession(info.cwd, sid);
+    const file = join(
+      claudeProjectDir(info.cwd, { CLAUDE_CONFIG_DIR: claudeHome() }),
+      `${sid}.jsonl`,
+    );
+    writeFileSync(
+      file,
+      [
+        { type: "user", uuid: "u1", message: { content: '"cost-state"' } },
+        { type: "cost-state", sessionId: sid, totalCostUSD: 0.5 },
+        { type: "assistant", uuid: "u2" },
+        { type: "cost-state", sessionId: sid, totalCostUSD: 1.5 },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join("\n") + "\n",
+    );
+    await mgr.resume(info.id, sid);
+    await waitUntil(
+      () => loadSessionsMap(info.id)[sid]?.usage === undefined,
+      2000,
+      "usage rolled",
+    );
+    expect(loadSessionsMap(info.id)[sid].resumeCostBaseUSD).toBe(1.5);
+    await mgr.sendMessage(info.id, "again"); // reports 1.5 + 0.75
+    await waitUntil(
+      () => loadSessionsMap(info.id)[sid]?.usage !== undefined,
+      2000,
+      "run 2 usage",
+    );
+    const m = loadSessionsMap(info.id)[sid];
+    expect(m.priorRunsUsage?.costUSD).toBe(1.5);
+    expect(m.usage?.costUSD).toBe(0.75);
   });
 });
 

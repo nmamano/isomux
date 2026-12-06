@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "os";
 import { join } from "path";
 import {
   claudeProjectDir,
+  claudeSessionRestoredCostUSD,
   claudeStoredSessionState,
   cwdProblem,
   diagnoseProcessExit,
@@ -133,6 +134,60 @@ describe("claudeStoredSessionState", () => {
     expect(state(root)).toBe("empty");
     // The same id under another config dir is not proven empty.
     expect(state(configDir())).toBe("durable");
+  });
+});
+
+describe("claudeSessionRestoredCostUSD", () => {
+  const SESSION = "00000000-aaaa-4bbb-8ccc-000000000002";
+  const CWD = "/work/project";
+  const line = (o: object) => JSON.stringify(o) + "\n";
+  const costState = (total: number) =>
+    line({ type: "cost-state", sessionId: SESSION, totalCostUSD: total });
+
+  function configDir(contents?: string): string {
+    const root = mkdtempSync(join(tmpdir(), "isomux-claude-cost-"));
+    roots.push(root);
+    if (contents !== undefined) {
+      const dir = claudeProjectDir(CWD, { CLAUDE_CONFIG_DIR: root });
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, `${SESSION}.jsonl`), contents);
+    }
+    return root;
+  }
+  const restored = (root: string) =>
+    claudeSessionRestoredCostUSD(CWD, SESSION, { CLAUDE_CONFIG_DIR: root });
+
+  it("is the last cost-state's total", () => {
+    const root = configDir(
+      costState(1.25) +
+        line({ type: "user", uuid: "a", text: 'a "cost-state" mention' }) +
+        costState(3.5) +
+        line({ type: "assistant", uuid: "b" }),
+    );
+    expect(restored(root)).toBe(3.5);
+  });
+
+  it("is 0 for a transcript with no cost-state", () => {
+    expect(restored(configDir(line({ type: "user", uuid: "a" })))).toBe(0);
+  });
+
+  it("is null for a missing transcript", () => {
+    expect(restored(configDir())).toBeNull();
+  });
+
+  it("finds a cost-state more than one read back, across a read boundary", () => {
+    // 1 MiB reads from the end: put the boundary inside the cost-state line.
+    const filler = "x".repeat(99) + "\n";
+    const tail = filler.repeat(Math.floor((1024 * 1024 - 20) / 100));
+    const pad = "y".repeat(1024 * 1024 - 20 - tail.length - 1) + "\n";
+    const root = configDir(
+      line({ type: "user", uuid: "a" }) +
+        filler.repeat(30000) +
+        costState(7.75) +
+        pad +
+        tail,
+    );
+    expect(restored(root)).toBe(7.75);
   });
 });
 
