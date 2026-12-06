@@ -3,7 +3,14 @@
 // step a test can hold, so the double-send guard is proven here, where the
 // second request can land while the first is still in flight.
 
-import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
+import {
+  afterEach,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+  spyOn,
+} from "bun:test";
 
 import { askHandlers, type AsksDeps } from "./asks.ts";
 import { createAskStore } from "../../asks.ts";
@@ -696,11 +703,15 @@ describe("a WhatsApp reply draft", () => {
     const results: Array<
       MessagingAnswerResult | Promise<MessagingAnswerResult>
     > = [];
+    // Whether each draft the module got carried the may-have-gone-out mark
+    // (task 6f8bf5b4).
+    const marks: boolean[] = [];
     const t = rig({
       isOfficeOwner: (userId) => userId === "u-owner",
       messaging: {
         answer: async (entry, input) => {
           calls.push({ askId: entry.id, ...input });
+          marks.push(entry.messaging?.mayHaveGoneOut === true);
           return (
             results.shift() ?? {
               kind: "deliver",
@@ -726,7 +737,7 @@ describe("a WhatsApp reply draft", () => {
       closes.push(`${id} ${how.outcome}`);
       return remove(id, how);
     };
-    return { ...t, draft: made.entry, calls, results, closes };
+    return { ...t, draft: made.entry, calls, results, closes, marks };
   }
 
   it("an owner, the member's API token and an agent get 404 for Send, Don't send, a dismiss, a postpone and a rewrite: nothing sent, nobody told; the member's Send goes", async () => {
@@ -826,6 +837,93 @@ describe("a WhatsApp reply draft", () => {
     t.held[0].resolve({ ok: true });
     expect(await again).toBe("noContent");
     expect(t.calls).toHaveLength(2);
+  });
+
+  // Task 6f8bf5b4: a Send with no answer in time may have gone out. The
+  // draft keeps a mark, so the module words a later answer that way.
+  const sendUnknown: MessagingAnswerResult = {
+    kind: "fail",
+    status: 504,
+    code: "messaging_send_unknown",
+    error: "no answer in time",
+  };
+
+  it("a Send with no answer in time marks the open draft as may have gone out; the next answer reaches the module with the mark", async () => {
+    const t = draftRig();
+    t.results.push(sendUnknown);
+    expect(
+      await quick(
+        t.outcome(t.handlers["asks.reply"](as(member, t, t.draft.id, "Send"))),
+      ),
+    ).toBe("504 messaging_send_unknown");
+    expect(t.delivered).toEqual([]);
+    expect(t.store.get(t.draft.id)?.messaging).toEqual({
+      ...DRAFT,
+      mayHaveGoneOut: true,
+    });
+    // Twice in a row: still one mark, still open.
+    t.results.push(sendUnknown);
+    expect(
+      await quick(
+        t.outcome(t.handlers["asks.reply"](as(member, t, t.draft.id, "Send"))),
+      ),
+    ).toBe("504 messaging_send_unknown");
+    t.results.push({ kind: "deliver", text: "TOLD", outcome: "replied" });
+    const next = t.outcome(
+      t.handlers["asks.reply"](as(member, t, t.draft.id, "Don't send")),
+    );
+    await settle();
+    expect(t.marks).toEqual([false, true, true]);
+    expect(t.delivered).toEqual(["TOLD"]);
+    t.held[0].resolve({ ok: true });
+    expect(await next).toBe("noContent");
+    expect(t.store.get(t.draft.id)).toBeNull();
+  });
+
+  it("any other failed answer leaves the draft unmarked: a refused send, no link, another 504, an app this release does not know", async () => {
+    for (const res of [
+      { status: 502, code: "messaging_send_failed" },
+      { status: 502, code: "messaging_not_linked" },
+      { status: 504, code: "whatsapp_unknown" },
+      { status: 409, code: "messaging_app_unknown" },
+    ] as const) {
+      const t = draftRig();
+      t.results.push({ kind: "fail", ...res, error: "no" });
+      expect(
+        await quick(
+          t.outcome(
+            t.handlers["asks.reply"](as(member, t, t.draft.id, "Send")),
+          ),
+        ),
+      ).toBe(`${res.status} ${res.code}`);
+      expect([res.code, t.store.get(t.draft.id)?.messaging]).toEqual([
+        res.code,
+        DRAFT,
+      ]);
+    }
+  });
+
+  it("a mark the store cannot write is logged; the member still gets the 504 and the ask stays open", async () => {
+    const t = draftRig();
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      t.store.markSendUnknown = () => {
+        throw new Error("EROFS");
+      };
+      t.results.push(sendUnknown);
+      expect(
+        await quick(
+          t.outcome(
+            t.handlers["asks.reply"](as(member, t, t.draft.id, "Send")),
+          ),
+        ),
+      ).toBe("504 messaging_send_unknown");
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+    expect(t.delivered).toEqual([]);
+    expect(t.store.get(t.draft.id)).not.toBeNull();
   });
 
   it("a row gone at Send time: the agent gets the notice, the ask closes and the member gets the 409", async () => {

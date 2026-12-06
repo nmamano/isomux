@@ -1724,13 +1724,16 @@ export interface AskEntry {
   // out through `app` when the row's member answers Send. Fixed after
   // create: the agent cannot edit or simplify the ask, only withdraw it.
   // Discord's draft also keeps where it goes (channelId) and what it
-  // answers (replyTo).
+  // answers (replyTo). mayHaveGoneOut: a Send got no answer from the app
+  // in time (messaging_send_unknown), so the reply may have gone out. Set
+  // by the server only (task 6f8bf5b4).
   messaging?: {
     app: string;
     routeId: string;
     text: string;
     channelId?: string;
     replyTo?: string;
+    mayHaveGoneOut?: true;
   };
   // A paged ask (task 74e8fc07): an ask with an alarm. Fixed at create.
   page?: AskPage;

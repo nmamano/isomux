@@ -1050,7 +1050,21 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     delivering.add(entry.id);
     try {
       const res = await deps.messaging.answer(entry, input);
-      if (res.kind === "fail") return fail(res.status, res.code, res.error);
+      if (res.kind === "fail") {
+        // The reply may have gone out: a later answer must not tell the
+        // agent "Not sent" (task 6f8bf5b4). The member gets the 504 even
+        // when the mark cannot be written.
+        if (res.code === "messaging_send_unknown")
+          try {
+            store.markSendUnknown(entry.id);
+          } catch (err) {
+            console.error(
+              `[asks] ${entry.id} may have gone out, but the mark could not be saved:`,
+              err,
+            );
+          }
+        return fail(res.status, res.code, res.error);
+      }
       const result = await deps.deliver(ctx.identity, entry, res.text, {
         dismissed: res.outcome === "dismissed",
         ...(res.outcome === "postponed" ? { postponed: true } : {}),

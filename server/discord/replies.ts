@@ -24,7 +24,11 @@ import type { AskEntry } from "../../shared/types.ts";
 import type { AskStore } from "../asks.ts";
 import type { IdRing } from "../whatsapp/routes-store.ts";
 import {
+  mayHaveGoneOutOpening,
+  notSentAnswer,
   quoteDraft,
+  refusalText,
+  refusedSendAnswer,
   taggedDraftAnswer,
   type MessagingAnswerInput,
   type MessagingAnswerResult,
@@ -312,19 +316,20 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       if (!draft || !userId) throw new Error("not a messaging reply draft");
       const route = deps.routes.get(userId, draft.routeId);
       const label = JSON.stringify(route?.name ?? "the route");
-      const words = input.text?.trim() ?? "";
+      // An earlier Send got no answer in time (task 6f8bf5b4).
+      const maybeOut = draft.mayHaveGoneOut === true;
 
-      const tagged = taggedDraftAnswer("Discord", label, draft.routeId, input);
+      const tagged = taggedDraftAnswer(
+        "Discord",
+        label,
+        draft.routeId,
+        input,
+        maybeOut,
+      );
       if (tagged) return tagged;
 
       if (input.dismissed || !isSendAnswer(input.text ?? ""))
-        return {
-          kind: "deliver",
-          outcome: input.dismissed ? "dismissed" : "replied",
-          text:
-            `Not sent: the member did not send your Discord reply to ${label}.` +
-            (words ? ` Their words: ${words}` : ""),
-        };
+        return notSentAnswer("Discord", label, input, maybeOut);
 
       const note = noteAfterFirstLine(input.text ?? "");
       const sentText =
@@ -335,17 +340,18 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       if (ring.has(sentAskKey(entry.id)))
         return { kind: "deliver", outcome: "replied", text: sentText };
 
-      const gone = (why: string): MessagingAnswerResult => ({
-        kind: "deliver",
-        outcome: "replied",
-        text: `Not sent: your Discord reply to ${label} cannot go out, because ${why}.`,
-        refusal: {
-          status: 409,
-          code: "messaging_route_gone",
-          error:
-            "Not sent: this channel no longer goes to the agent that wrote the reply.",
-        },
-      });
+      const gone = (why: string): MessagingAnswerResult =>
+        refusedSendAnswer(
+          "Discord",
+          label,
+          why,
+          {
+            code: "messaging_route_gone",
+            reason:
+              "this channel no longer goes to the agent that wrote the reply.",
+          },
+          maybeOut,
+        );
       // The route, the agent and the channel as they are now decide.
       const problem =
         route && !route.dead ? deps.routes.check(userId, route) : null;
@@ -372,11 +378,16 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         return {
           kind: "deliver",
           outcome: "replied",
-          text: `Not sent: with the route's prefix, your Discord reply to ${label} is over ${DISCORD_REPLY_MAX_CHARS} characters.`,
+          text: maybeOut
+            ? `${mayHaveGoneOutOpening("Discord", label)} It cannot go out again, because with the route's prefix it is now over ${DISCORD_REPLY_MAX_CHARS} characters.`
+            : `Not sent: with the route's prefix, your Discord reply to ${label} is over ${DISCORD_REPLY_MAX_CHARS} characters.`,
           refusal: {
             status: 409,
             code: "messaging_text_too_long",
-            error: `Not sent: with the route's prefix, the reply is over ${DISCORD_REPLY_MAX_CHARS} characters.`,
+            error: refusalText(
+              `with the route's prefix, the reply is over ${DISCORD_REPLY_MAX_CHARS} characters.`,
+              maybeOut,
+            ),
           },
         };
 

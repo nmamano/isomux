@@ -75,6 +75,22 @@ export function quoteDraft(text: string): string {
     .join("\n");
 }
 
+// A draft whose earlier Send got no answer from the app in time
+// (messaging.mayHaveGoneOut, task 6f8bf5b4): the reply may have gone out, so
+// an answer that closes the draft without a send must not tell the agent
+// "Not sent". The agent's text opens with this instead.
+export function mayHaveGoneOutOpening(appName: string, label: string): string {
+  return `May have gone out: an earlier Send of your ${appName} reply to ${label} got no answer from ${appName} in time.`;
+}
+
+// What the member reads when a Send is refused: `reason` after "Not sent",
+// and on a draft whose earlier Send may have gone out, that too.
+export function refusalText(reason: string, mayHaveGoneOut: boolean): string {
+  return mayHaveGoneOut
+    ? `Not sent again: ${reason} The earlier Send may have gone out.`
+    : `Not sent: ${reason}`;
+}
+
 // A Postpone or a Rewrite of a draft, the same in every app: the draft
 // closes and nothing is sent, whatever the route, the app or the words (a
 // first line "Send" too). A rewrite asks for a new draft on the route, as
@@ -84,24 +100,72 @@ export function taggedDraftAnswer(
   label: string,
   routeId: string,
   input: MessagingAnswerInput,
+  mayHaveGoneOut: boolean,
 ): MessagingAnswerResult | null {
   if (input.dismissed || input.tag === undefined) return null;
   const words = input.text?.trim() ?? "";
+  const opening = mayHaveGoneOutOpening(appName, label);
   if (input.tag === "postpone")
     return {
       kind: "deliver",
       outcome: "postponed",
       text:
-        `Not sent: the member postponed your ${appName} reply to ${label}.` +
+        (mayHaveGoneOut
+          ? `${opening} The member then postponed it.`
+          : `Not sent: the member postponed your ${appName} reply to ${label}.`) +
         (words ? ` Their words: ${words}` : ""),
     };
   return {
     kind: "deliver",
     outcome: "replied",
     text:
-      `Not sent: the member asked you to rewrite your ${appName} reply to ${label}` +
+      (mayHaveGoneOut
+        ? `${opening} The member then asked you to rewrite it`
+        : `Not sent: the member asked you to rewrite your ${appName} reply to ${label}`) +
       (words ? `: ${words}` : " in plain words") +
       `. Draft it again on route ${routeId}.`,
+  };
+}
+
+// Don't send, a dismiss, or words that are not Send: nothing goes out.
+export function notSentAnswer(
+  appName: string,
+  label: string,
+  input: MessagingAnswerInput,
+  mayHaveGoneOut: boolean,
+): MessagingAnswerResult {
+  const words = input.text?.trim() ?? "";
+  return {
+    kind: "deliver",
+    outcome: input.dismissed ? "dismissed" : "replied",
+    text:
+      (mayHaveGoneOut
+        ? `${mayHaveGoneOutOpening(appName, label)} The member then did not send it again. Do not draft the same reply again.`
+        : `Not sent: the member did not send your ${appName} reply to ${label}.`) +
+      (words ? ` Their words: ${words}` : ""),
+  };
+}
+
+// A Send the route refuses: nothing goes out now. `why` ends the agent's
+// sentence ("because ..."); `reason` is the member's.
+export function refusedSendAnswer(
+  appName: string,
+  label: string,
+  why: string,
+  refusal: { code: string; reason: string },
+  mayHaveGoneOut: boolean,
+): MessagingAnswerResult {
+  return {
+    kind: "deliver",
+    outcome: "replied",
+    text: mayHaveGoneOut
+      ? `${mayHaveGoneOutOpening(appName, label)} It cannot go out again, because ${why}.`
+      : `Not sent: your ${appName} reply to ${label} cannot go out, because ${why}.`,
+    refusal: {
+      status: 409,
+      code: refusal.code,
+      error: refusalText(refusal.reason, mayHaveGoneOut),
+    },
   };
 }
 

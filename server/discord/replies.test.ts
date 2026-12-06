@@ -18,6 +18,8 @@ import type {
   DiscordRouteCreateReq,
 } from "../../shared/discord.ts";
 import { createAskStore } from "../asks.ts";
+import type { MessagingAnswerInput } from "../messaging/replies.ts";
+import type { AskEntry } from "../../shared/types.ts";
 import { splitAskPrompt } from "../../ui/log-view/ask-prompt-diff.ts";
 import type { DiscordBotView } from "./inbound.ts";
 import {
@@ -838,6 +840,179 @@ describe("discord replies: the member's answer", () => {
       ]).toEqual([label, 409]);
       expect(result.kind === "deliver" && result.text.length > 0).toBe(true);
     }
+  });
+});
+
+// Task 6f8bf5b4: a Send that got no answer in time (504
+// messaging_send_unknown) may have gone out, and the asks handler marks the
+// draft (messaging.mayHaveGoneOut). Every later answer that closes the draft
+// without a post must not tell the agent "Not sent", the claim the task
+// fixes: the agent could draft the same reply again and the channel get it
+// twice. Each case compares the marked draft with the same draft unmarked.
+const markedDraft = (entry: AskEntry): AskEntry => ({
+  ...entry,
+  messaging: { ...entry.messaging!, mayHaveGoneOut: true },
+});
+
+// The longest opening that every text shares.
+const commonOpening = (texts: string[]) =>
+  texts.reduce((a, b) => {
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    return a.slice(0, i);
+  });
+
+describe("discord replies: a draft whose Send may have gone out", () => {
+  it("Don't send, other words, a dismiss, Postpone, Rewrite and a refused Send tell the agent it may have gone out, never Not sent; the outcome, the member's words, the route id and the refusal's status and code stay", async () => {
+    const cases: [
+      string,
+      MessagingAnswerInput,
+      ((t: Harness, route: DiscordRoute) => void) | null,
+      string?,
+    ][] = [
+      [
+        "Don't send",
+        { dismissed: false, text: DISCORD_DONT_SEND_OPTION },
+        null,
+      ],
+      ["other words", { dismissed: false, text: "say it nicer please" }, null],
+      ["dismiss with a note", { dismissed: true, text: "not now" }, null],
+      ["bare dismiss", { dismissed: true, text: undefined }, null],
+      [
+        "postpone with words",
+        { dismissed: false, text: "Not before Monday", tag: "postpone" },
+        null,
+      ],
+      [
+        "bare postpone",
+        { dismissed: false, text: undefined, tag: "postpone" },
+        null,
+      ],
+      [
+        "rewrite with words",
+        { dismissed: false, text: "Shorter", tag: "rewrite" },
+        null,
+      ],
+      [
+        "bare rewrite",
+        { dismissed: false, text: undefined, tag: "rewrite" },
+        null,
+      ],
+      [
+        "Send, route re-pointed",
+        sendAnswer,
+        (t, r) => void t.h.routes.update(U, r.id, { agentId: "agent-b" }),
+      ],
+      [
+        "Send, agent gone",
+        sendAnswer,
+        (t) => void t.h.agents.delete("agent-a"),
+      ],
+      [
+        "Send, the channel got its own route",
+        sendAnswer,
+        (t) => void t.add({ targetId: SIDE, name: "side", agentId: "agent-b" }),
+      ],
+      [
+        "Send, over the cap with the prefix as it is now",
+        sendAnswer,
+        (t, r) => void t.h.routes.update(U, r.id, { prefix: "[Helper]" }),
+        "x".repeat(DISCORD_REPLY_MAX_CHARS),
+      ],
+      [
+        "Send, route deleted",
+        sendAnswer,
+        (t, r) => void t.h.routes.remove(U, r.id),
+      ],
+    ];
+    // The marked texts to the route, and every unmarked one.
+    const toRoute: string[] = [];
+    const plainTexts: string[] = [];
+    const plainCodes: (string | null)[] = [];
+    for (const [label, input, change, text] of cases) {
+      const t = harness();
+      const route = t.add({
+        scope: "category",
+        targetId: CAT,
+        name: "talk",
+        replyMode: "ask",
+      });
+      const entry = await drafted(t, route, {
+        text: text ?? "hi",
+        channelId: SIDE,
+      });
+      change?.(t, route);
+      const plain = await t.replies.answer(entry, input);
+      const marked = await t.replies.answer(markedDraft(entry), input);
+      expect([label, t.h.posts.length]).toEqual([label, 0]);
+      if (plain.kind !== "deliver" || marked.kind !== "deliver")
+        throw new Error(`${label}: not delivered`);
+      // Without the mark: today's claim.
+      expect([label, plain.text.startsWith("Not sent")]).toEqual([label, true]);
+      expect([label, marked.text.includes("Not sent")]).toEqual([label, false]);
+      expect([label, marked.text === plain.text]).toEqual([label, false]);
+      expect([
+        label,
+        marked.outcome,
+        marked.refusal?.status,
+        marked.refusal?.code,
+      ]).toEqual([
+        label,
+        plain.outcome,
+        plain.refusal?.status,
+        plain.refusal?.code,
+      ]);
+      // The member's refusal also stops saying only "Not sent".
+      if (plain.refusal)
+        expect([label, marked.refusal?.error === plain.refusal.error]).toEqual([
+          label,
+          false,
+        ]);
+      const words = input.text?.trim();
+      if (words && plain.text.includes(words))
+        expect([label, marked.text.includes(words)]).toEqual([label, true]);
+      if (plain.text.includes(route.id))
+        expect([label, marked.text.includes(route.id)]).toEqual([label, true]);
+      plainTexts.push(plain.text);
+      plainCodes.push(plain.refusal?.code ?? null);
+      if (label !== "Send, route deleted") {
+        expect([label, marked.text.includes('"talk"')]).toEqual([label, true]);
+        toRoute.push(marked.text);
+      }
+    }
+    // Each refused Send hit the refusal it names.
+    expect(plainCodes).toEqual([
+      ...Array(8).fill(null),
+      "messaging_route_gone",
+      "messaging_route_gone",
+      "messaging_route_gone",
+      "messaging_text_too_long",
+      "messaging_route_gone",
+    ]);
+    // One opening says it, the same for every answer, and names the route;
+    // no unmarked text opens that way.
+    const opening = commonOpening(toRoute);
+    expect(opening).toContain('"talk"');
+    expect(plainTexts.filter((x) => x.startsWith(opening))).toEqual([]);
+  });
+
+  it("a Send that goes out after the mark tells the agent Sent as an unmarked one does, and so does a Send after it", async () => {
+    const t = harness();
+    const route = t.add({ replyMode: "ask" });
+    const first = await drafted(t, route, { text: "hi" });
+    const second = await drafted(t, route, { text: "hi" });
+    const marked = await t.replies.answer(markedDraft(first), sendAnswer);
+    const plain = await t.replies.answer(second, sendAnswer);
+    const again = await t.replies.answer(markedDraft(first), sendAnswer);
+    expect(t.h.posts.map((p) => p.req.nonce)).toEqual([
+      nonceForAsk(first.id),
+      nonceForAsk(second.id),
+    ]);
+    for (const r of [marked, plain, again])
+      expect(r).toMatchObject({ kind: "deliver", outcome: "replied" });
+    const text = (r: typeof plain) => (r.kind === "deliver" ? r.text : null);
+    expect(text(marked)).toBe(text(plain));
+    expect(text(again)).toBe(text(plain));
   });
 });
 

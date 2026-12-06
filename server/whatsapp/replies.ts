@@ -12,7 +12,9 @@ import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
 import { randomUUID } from "crypto";
 import type { AskStore } from "../asks.ts";
 import {
+  notSentAnswer,
   quoteDraft,
+  refusedSendAnswer,
   taggedDraftAnswer,
   type MessagingAnswerInput,
 } from "../messaging/replies.ts";
@@ -366,19 +368,20 @@ export function createWhatsAppReplies(
       const known = draft.app === WHATSAPP_APP;
       const route = known ? deps.routes.get(userId, draft.routeId) : null;
       const label = JSON.stringify(route?.name ?? "the contact");
-      const words = input.text?.trim() ?? "";
+      // An earlier Send got no answer in time (task 6f8bf5b4).
+      const maybeOut = draft.mayHaveGoneOut === true;
 
-      const tagged = taggedDraftAnswer("WhatsApp", label, draft.routeId, input);
+      const tagged = taggedDraftAnswer(
+        "WhatsApp",
+        label,
+        draft.routeId,
+        input,
+        maybeOut,
+      );
       if (tagged) return tagged;
 
       if (input.dismissed || !isWhatsAppSendAnswer(input.text ?? ""))
-        return {
-          kind: "deliver",
-          outcome: input.dismissed ? "dismissed" : "replied",
-          text:
-            `Not sent: the member did not send your WhatsApp reply to ${label}.` +
-            (words ? ` Their words: ${words}` : ""),
-        };
+        return notSentAnswer("WhatsApp", label, input, maybeOut);
 
       if (!known)
         return {
@@ -412,17 +415,17 @@ export function createWhatsAppReplies(
         problem ||
         !agent
       )
-        return {
-          kind: "deliver",
-          outcome: "replied",
-          text: `Not sent: your WhatsApp reply to ${label} cannot go out, because that row no longer reaches you.`,
-          refusal: {
-            status: 409,
+        return refusedSendAnswer(
+          "WhatsApp",
+          label,
+          "that row no longer reaches you",
+          {
             code: "messaging_route_gone",
-            error:
-              "Not sent: this chat no longer goes to the agent that wrote the reply.",
+            reason:
+              "this chat no longer goes to the agent that wrote the reply.",
           },
-        };
+          maybeOut,
+        );
 
       // A4: the ask id is the request id, so the bridge sends a retry once.
       const outgoing = whatsappOutgoingText(draft.text, route.prefix);

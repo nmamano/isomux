@@ -33,6 +33,8 @@ import { WHATSAPP_CHAT_LOG_MAX, openChatLog } from "./chat-log.ts";
 import { memberDir } from "./store.ts";
 import type { WhatsAppSendResult } from "./supervisor.ts";
 import { createAskStore } from "../asks.ts";
+import type { MessagingAnswerInput } from "../messaging/replies.ts";
+import type { AskEntry } from "../../shared/types.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import { splitAskPrompt } from "../../ui/log-view/ask-prompt-diff.ts";
 
@@ -548,6 +550,146 @@ describe("whatsapp replies: the member's answer", () => {
 
 // The Send step is optional per row (task 70fae82c): on a row with
 // sendDirect the reply goes out at once, with no ask.
+// Task 6f8bf5b4: a Send that got no answer in time (504
+// messaging_send_unknown) may have gone out, and the asks handler marks the
+// draft (messaging.mayHaveGoneOut). Every later answer that closes the draft
+// without a send must not tell the agent "Not sent", the claim the task
+// fixes: the agent could draft the same reply again and the contact get it
+// twice. Each case compares the marked draft with the same draft unmarked.
+const markedDraft = (entry: AskEntry): AskEntry => ({
+  ...entry,
+  messaging: { ...entry.messaging!, mayHaveGoneOut: true },
+});
+
+// The longest opening that every text shares.
+const commonOpening = (texts: string[]) =>
+  texts.reduce((a, b) => {
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    return a.slice(0, i);
+  });
+
+describe("whatsapp replies: a draft whose Send may have gone out", () => {
+  it("Don't send, other words, a dismiss, Postpone, Rewrite and a refused Send tell the agent it may have gone out, never Not sent; the outcome, the member's words, the route id and the refusal's status and code stay", async () => {
+    const cases: [
+      string,
+      MessagingAnswerInput,
+      ((h: Harness) => void) | null,
+    ][] = [
+      [
+        "Don't send",
+        { dismissed: false, text: WHATSAPP_DONT_SEND_OPTION },
+        null,
+      ],
+      ["other words", { dismissed: false, text: "Send it after lunch" }, null],
+      ["dismiss with a note", { dismissed: true, text: "not now" }, null],
+      ["bare dismiss", { dismissed: true, text: undefined }, null],
+      [
+        "postpone with words",
+        { dismissed: false, text: "after dinner", tag: "postpone" },
+        null,
+      ],
+      [
+        "bare postpone",
+        { dismissed: false, text: undefined, tag: "postpone" },
+        null,
+      ],
+      [
+        "rewrite with words",
+        { dismissed: false, text: "Shorter", tag: "rewrite" },
+        null,
+      ],
+      [
+        "bare rewrite",
+        { dismissed: false, text: undefined, tag: "rewrite" },
+        null,
+      ],
+      [
+        "Send, row re-pointed",
+        sendAnswer,
+        (h) => void h.routes.update(U, h.momId, { agentId: "agent-std" }),
+      ],
+      ["Send, agent gone", sendAnswer, (h) => void h.agents.delete("agent-a")],
+      [
+        "Send, row deleted",
+        sendAnswer,
+        (h) => void h.routes.remove(U, h.momId),
+      ],
+    ];
+    // The marked texts to Mom, and every unmarked one.
+    const toMom: string[] = [];
+    const plainTexts: string[] = [];
+    const plainCodes: (string | null)[] = [];
+    for (const [label, input, change] of cases) {
+      const h = harness();
+      const entry = await drafted(h);
+      change?.(h);
+      const plain = await h.replies.answer(entry, input);
+      const marked = await h.replies.answer(markedDraft(entry), input);
+      expect([label, h.sends.length]).toEqual([label, 0]);
+      if (plain.kind !== "deliver" || marked.kind !== "deliver")
+        throw new Error(`${label}: not delivered`);
+      // Without the mark: today's claim.
+      expect([label, plain.text.startsWith("Not sent")]).toEqual([label, true]);
+      expect([label, marked.text.includes("Not sent")]).toEqual([label, false]);
+      expect([label, marked.text === plain.text]).toEqual([label, false]);
+      expect([
+        label,
+        marked.outcome,
+        marked.refusal?.status,
+        marked.refusal?.code,
+      ]).toEqual([
+        label,
+        plain.outcome,
+        plain.refusal?.status,
+        plain.refusal?.code,
+      ]);
+      // The member's refusal also stops saying only "Not sent".
+      if (plain.refusal)
+        expect([label, marked.refusal?.error === plain.refusal.error]).toEqual([
+          label,
+          false,
+        ]);
+      const words = input.text?.trim();
+      if (words && plain.text.includes(words))
+        expect([label, marked.text.includes(words)]).toEqual([label, true]);
+      if (plain.text.includes(h.momId))
+        expect([label, marked.text.includes(h.momId)]).toEqual([label, true]);
+      plainTexts.push(plain.text);
+      plainCodes.push(plain.refusal?.code ?? null);
+      if (label !== "Send, row deleted") {
+        expect([label, marked.text.includes('"Mom"')]).toEqual([label, true]);
+        toMom.push(marked.text);
+      }
+    }
+    // Each refused Send hit the refusal it names.
+    expect(plainCodes).toEqual([
+      ...Array(8).fill(null),
+      ...Array(3).fill("messaging_route_gone"),
+    ]);
+    // One opening says it, the same for every answer, and names the contact;
+    // no unmarked text opens that way.
+    const opening = commonOpening(toMom);
+    expect(opening).toContain('"Mom"');
+    expect(plainTexts.filter((t) => t.startsWith(opening))).toEqual([]);
+  });
+
+  it("a Send that goes out after the mark tells the agent Sent as an unmarked one does, and so does a Send after it", async () => {
+    const h = harness();
+    const first = await drafted(h);
+    const second = await drafted(h);
+    const marked = await h.replies.answer(markedDraft(first), sendAnswer);
+    const plain = await h.replies.answer(second, sendAnswer);
+    const again = await h.replies.answer(markedDraft(first), sendAnswer);
+    expect(h.sends.map((s) => s.requestId)).toEqual([first.id, second.id]);
+    for (const r of [marked, plain, again])
+      expect(r).toMatchObject({ kind: "deliver", outcome: "replied" });
+    const text = (r: typeof plain) => (r.kind === "deliver" ? r.text : null);
+    expect(text(marked)).toBe(text(plain));
+    expect(text(again)).toBe(text(plain));
+  });
+});
+
 describe("whatsapp replies: a row that sends at once", () => {
   function direct(h: Harness, routeId = h.momId, prefix?: string) {
     const r = h.routes.update(U, routeId, {
