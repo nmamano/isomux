@@ -158,7 +158,8 @@ mutants=(
   'uploadOtherStore:"uploadOtherStore":FilesBase:UploadOnlyAgentStore'
   'noCredentialCheck:"noCredentialCheck":FilesBase:ShowFileNoCredential'
   'moveKeepsShare:"moveKeepsShare":FilesBase:ShareOnlyManager'
-  'watchNoPackCut:"watchNoPackCut":EditorBase:EditorOnlyAccess'
+  'watchNoPackCut:"watchNoPackCut","watchNoRecheck":EditorBase:WatchOnlyFilesPack'
+  'watchNoRecheck:"watchNoRecheck":EditorBase:EditorOnlyAccess'
   'replayNoReach:"replayNoReach":TermBase:ReplayOnlyAllowed'
   'readNoPack:"readNoPack":TermBase:TermReadOnlyAllowed'
   'recordingAnyMember:"recordingAnyMember":TermBase:RecordingOnlyAuditReaders'
@@ -173,7 +174,6 @@ mutants=(
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  watchOutlivesAccess:EditorBase:EditorOnlyAccess
 )
 
 # <exemption>:<base cfg>:<property>: the property with the exemption taken

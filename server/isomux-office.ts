@@ -273,6 +273,7 @@ import {
   setPublicOriginFallback,
   setLoopbackOriginPort,
   setRoomsSnapshotProvider,
+  isSessionHashLive,
   type SessionLookup,
 } from "./auth.ts";
 import {
@@ -303,8 +304,9 @@ import { type McpEndpointDeps } from "./mcp-endpoint.ts";
 import { type FolderMcpDeps } from "./folder-mcp-endpoint.ts";
 import { runFolderFiles } from "./folder-files-host.ts";
 import { hostFileResponse } from "./agent-file-read.ts";
-import { type RoutePrecondition } from "./routes/table.ts";
+import { API_ROUTES, type RoutePrecondition } from "./routes/table.ts";
 import {
+  authorizeRoute,
   fail,
   file,
   type ExecutorDeps,
@@ -812,6 +814,7 @@ import {
   probeReadFile,
 } from "./affordance-checks.ts";
 import {
+  identityFromSession,
   limitToTokenRooms,
   tokenRooms,
   withinTokenRooms,
@@ -6659,7 +6662,37 @@ function buildExecutorDeps(
       ? null
       : fail(404, "api_token_unavailable", "API token unavailable."),
   );
-  register(createEditorRoutes({ browsers, editorWatchers, liveEmit }));
+  const openFileRoute = API_ROUTES.find((r) => r.opId === "agents.openFile");
+  if (!openFileRoute)
+    throw new Error("agents.openFile is missing from API_ROUTES");
+  register(
+    createEditorRoutes({
+      browsers,
+      editorWatchers,
+      liveEmit,
+      // The member of the session, read live, as the cookie path builds them
+      // (auth-middleware.ts), passes every check of agents.openFile. The
+      // session check is a read only: a push must not roll the session.
+      mayOpenFile: (session, agentId) => {
+        if (!isSessionHashLive(session.sessionIdHash)) return false;
+        const user = getUserById(session.userId);
+        if (!user) return false;
+        const identity = withMemberPack(
+          identityFromSession({ userId: user.id, role: user.role }),
+          getUserById,
+        );
+        return (
+          authorizeRoute(
+            openFileRoute,
+            identity,
+            { id: agentId },
+            undefined,
+            buildLiveGuardDeps(),
+          ) === null
+        );
+      },
+    }),
+  );
   // REST view.* is the SOLE per-user view-preference surface.
   // The WS update_user notif/default arm is retired, and notif/default are
   // self-only.

@@ -78,7 +78,7 @@ The flags `FANOUT_CARRIES_RECORDED`, `WATCH_RECHECKS_ACCESS` and `COMMAND_INPUT_
 | `ShareOnlyManager`          | A share copy of an agent sits only in the share of its current manager.                                                                                                                                                                                                                                   |
 | `UploadOnlyAgentStore`      | An upload lands only in the target agent's store, from an identity that reaches its room.                                                                                                                                                                                                                 |
 | `ShowFileNoCredential`      | read-file never stores a credential store path, and only the agent itself shows a file in its chat.                                                                                                                                                                                                       |
-| `EditorOnlyAccess`          | The editor opens and saves only within the reach rule and the files area, and a watch never pushes to a member whose pack lacks files.                                                                                                                                                                    |
+| `EditorOnlyAccess`          | The editor opens and saves only within the reach rule and the files area, and a watch pushes only while its member may still open the file. `WatchOnlyFilesPack`: the pack cut alone keeps a watch from pushing to a member whose pack lacks files.                                                       |
 
 ### The window
 
@@ -86,17 +86,17 @@ A session that passes its limit keeps its socket until the socket's next frame (
 
 ## Findings
 
-| Gap                   | What a member sees                                                                                                                                                                                                    |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `watchOutlivesAccess` | An editor watch ends only at a close or when the socket closes. After a room change, a move or a kill, the socket still gets the file's path and the times it changes (no content). A pack without files does cut it. |
+The model finds no open gap.
 
 Task 7ce1c3fe fixed `noRecordedNotice`: the fanout dropped the recorded mark from a terminal's status, so the panel never showed that a terminal is recorded. It is the mutant `fanoutDropsRecorded` now.
 
 Task 57aa0366 fixed `commandControlByte`: a proposed command could hold a control byte that accepts the line (Ctrl+O), so the panel typed it and it ran with no Enter. It is the mutant `acceptsControl` now.
 
+Task ebfd3053 fixed `watchOutlivesAccess`: an editor watch ended only at a close or when the socket closed, so after a room change, a move or a kill the socket still got the file's path and the times it changed. It is the mutant `watchNoRecheck` now.
+
 ## Mutants, ablations and witnesses
 
-Each mutant puts a defect back (`Bugs`) and must break the property it names in `check.sh`: no reach rule, no per-frame recheck, no session recheck, a fanout without the pack cut, a revoke or a removal that keeps the socket, a host move or a kill that keeps the PTY, a proposal typed into another PTY, with an Enter from the panel or with a control byte that accepts the line, an upload into another store, read-file without the credential check, a host move that keeps the share copies, a fanout that drops the recorded mark, and a watch push without the pack cut. Others widen one route answer and leave the policy as it is: the replay without the reach rule, the terminal read without the pack, a recording for any member, the chat door open to API tokens, an upload without the room, the editor without the reach rule, and an affordance for another agent.
+Each mutant puts a defect back (`Bugs`) and must break the property it names in `check.sh`: no reach rule, no per-frame recheck, no session recheck, a fanout without the pack cut, a revoke or a removal that keeps the socket, a host move or a kill that keeps the PTY, a proposal typed into another PTY, with an Enter from the panel or with a control byte that accepts the line, an upload into another store, read-file without the credential check, a host move that keeps the share copies, a fanout that drops the recorded mark, a watch push without the pack cut (and without the access recheck, which reads the pack too), and a watch push without the access recheck. Others widen one route answer and leave the policy as it is: the replay without the reach rule, the terminal read without the pack, a recording for any member, the chat door open to API tokens, an upload without the room, the editor without the reach rule, and an affordance for another agent.
 
 Each ablation takes one exemption out of `AttachmentOnlyRoom` (`killed`, `gone`, `managerShare`), and the property must then fail, so each exemption is one the model uses. Each witness is a state where a step can happen next, so that a property that holds cannot hold only because its step never runs.
 

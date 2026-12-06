@@ -2,6 +2,7 @@
 // the watch that pushes an external change to the editor that opened it. Moved
 // out of buildExecutorDeps in server/isomux-office.ts, which registers them.
 import type { ServerWebSocket } from "bun";
+import type { SessionLookup } from "./auth.ts";
 import { CREDENTIAL_PATH_MESSAGE } from "./credential-store-paths.ts";
 import type { EmitContext } from "./events/emit.ts";
 import type { EventId, EventPayloads } from "./events/registry.ts";
@@ -20,6 +21,10 @@ export interface EditorRoutesDeps {
     payload: EventPayloads[K],
     ctx?: EmitContext,
   ) => void;
+  // Whether the member of this session may still open the agent's files
+  // (every check of agents.openFile, read live). A watch asks it before each
+  // push, so a member who lost access gets no path or change time.
+  mayOpenFile: (session: SessionLookup, agentId: string) => boolean;
 }
 
 function editorKey(agentId: string, absPath: string): string {
@@ -29,7 +34,7 @@ function editorKey(agentId: string, absPath: string): string {
 export function createEditorRoutes(
   deps: EditorRoutesDeps,
 ): Record<string, RouteHandler> {
-  const { browsers, editorWatchers, liveEmit } = deps;
+  const { browsers, editorWatchers, liveEmit, mayOpenFile } = deps;
   // Editor (open/save/close). EMIT/CALL-IN-DEP closures own the stateful
   // watch lifecycle (the seam has `browsers` + the editorWatchers registry +
   // liveEmit in scope). openFile arms a watch bound to the caller's connectionId
@@ -111,7 +116,8 @@ export function createEditorRoutes(
         };
       // r.kind === "ok": install (or replace) the watch for this connection; the
       // callback pushes editor_external_change (or editor_file_deleted, on a
-      // confirmed deletion) to the connection's socket.
+      // confirmed deletion) to the connection's socket while its member may
+      // still open the file.
       const map =
         editorWatchers.get(connectionId) ?? new Map<string, FileWatcher>();
       editorWatchers.set(connectionId, map);
@@ -121,15 +127,41 @@ export function createEditorRoutes(
       // watchFile always installs (mtime poll - no fs.watch handle that
       // could fail on a vanished file; a vanished file just emits on the
       // poll that sees it back).
+      const drop = () => {
+        if (map.get(key) === watcher) map.delete(key);
+        if (map.size === 0 && editorWatchers.get(connectionId) === map)
+          editorWatchers.delete(connectionId);
+      };
+      // Read at each push, not at the open: a room change, a move of the
+      // agent or a kill since the open ends the watch. It runs in the
+      // watch's timer, where an uncaught throw ends the office: a check that
+      // throws counts as a refusal.
+      const mayPush = (): boolean => {
+        for (const ws of browsers) {
+          if (ws.data.connectionId !== connectionId) continue;
+          try {
+            return mayOpenFile(ws.data.session, agentId);
+          } catch (e) {
+            console.error(
+              `[editor] watch access check failed for agent ${agentId}: ${e instanceof Error ? e.message : String(e)}`,
+            );
+            return false;
+          }
+        }
+        return false;
+      };
       const watcher = watchFile(
         r.path,
         (ev) => {
           if (ev.kind === "failed") {
             // A runner host that stopped answering: the watch has ended.
             // The open editor keeps its text; a save reports the error.
-            if (map.get(key) === watcher) map.delete(key);
-            if (map.size === 0 && editorWatchers.get(connectionId) === map)
-              editorWatchers.delete(connectionId);
+            drop();
+          } else if (!mayPush()) {
+            // The member lost access: end the watch and push nothing. The
+            // open editor keeps its text; a save gets the route's refusal.
+            stopWatch(watcher);
+            drop();
           } else if (ev.kind === "deleted") {
             liveEmit(
               "editor_file_deleted",

@@ -562,8 +562,9 @@ ROUTE_DECISIONS == {
 \* fanoutDropsRecorded).
 FANOUT_CARRIES_RECORDED == "T"
 \* office-editor-routes.ts openFile: a watch push checks that the member
-\* still may open the file.
-WATCH_RECHECKS_ACCESS == "F"
+\* still may open the file (task ebfd3053 fixed gap watchOutlivesAccess;
+\* mutant watchNoRecheck).
+WATCH_RECHECKS_ACCESS == "T"
 \* checkTerminalCommand (affordance-checks.ts) and commandInputBytes
 \* (ui/log-view/terminal-command.ts): a command the route accepts can type a
 \* control byte that accepts the line (Ctrl+O, Ctrl+J), so it runs with no
@@ -1145,7 +1146,7 @@ EditorClose(m, a) ==
 WatchPush(m, a) ==
     /\ a \in watch[m] /\ sock[m]
     /\ PushAllowed(PackOf(m), "editor_external_change") \/ Bug("watchNoPackCut")
-    /\ Flag(WATCH_RECHECKS_ACCESS) => MayWatch(m, a)
+    /\ MayWatch(m, a) \/ ~Flag(WATCH_RECHECKS_ACCESS) \/ Bug("watchNoRecheck")
     /\ bad' = bad \cup Flag2(~MayWatch(m, a), "watch")
                   \cup Flag2(~PushAllowed(PackOf(m), "editor_external_change"), "watchPack")
     /\ Step
@@ -1243,7 +1244,10 @@ ShowFileNoCredential == "credential" \notin bad /\ "showNotSelf" \notin bad
 \* area; a watch pushes only while its member may still open the file.
 EditorOnlyAccess ==
     /\ "editor" \notin bad /\ "watchPack" \notin bad
-    /\ "watch" \notin bad \/ Gap("watchOutlivesAccess")
+    /\ "watch" \notin bad
+\* The pack cut of officeSend on its own: the watch's recheck reads the pack
+\* too, so the watchNoPackCut mutant turns the recheck off as well.
+WatchOnlyFilesPack == "watchPack" \notin bad
 \* A proposed command is typed only at its own agent's prompt, and runs only
 \* at a member's Enter.
 ProposalOwnPty ==
