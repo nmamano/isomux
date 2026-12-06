@@ -20,6 +20,7 @@ import {
 } from "../../shared/whatsapp.ts";
 import { WHATSAPP_CHAT_RE, removeChatLog } from "./chat-log.ts";
 import { readRoutes, writeRoutes, type RoutesFile } from "./routes-store.ts";
+import { listMemberDirs } from "./store.ts";
 
 export interface WhatsAppRoutesDeps {
   stateRoot: string;
@@ -69,6 +70,12 @@ export interface WhatsAppRoutes {
   allowlist(userId: string): string[];
   // Re-reads the row's agent; marks the row dead and returns the reason.
   check(userId: string, route: WhatsAppRoute): WhatsAppRouteDead | null;
+  // The agent was killed or got another manager or access stop: every row of
+  // any member to it is checked, so a row that stops fitting is dead at once
+  // and a revive does not bring it back.
+  checkAgent(agentId: string): void;
+  // Checks each row of the member (after they lose the office owner role).
+  checkMember(userId: string): void;
   // A link was accepted: rows made for another phone are dropped.
   onLinked(userId: string, phone: string): void;
 }
@@ -154,7 +161,7 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
   const routes: WhatsAppRoutes = {
     // Each row's agent is checked again, so a dead row shows as dead.
     list(userId) {
-      for (const route of read(userId).routes) routes.check(userId, route);
+      routes.checkMember(userId);
       return read(userId).routes;
     },
 
@@ -316,6 +323,23 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
         deps.onChange(userId);
       }
       return problem;
+    },
+
+    // Every member with a rows file, linked or not: a link to the same
+    // phone again keeps the rows.
+    checkAgent(agentId) {
+      for (const { userId } of listMemberDirs(deps.stateRoot)) {
+        try {
+          for (const route of read(userId).routes)
+            if (route.agentId === agentId) routes.check(userId, route);
+        } catch (err) {
+          console.error(`[whatsapp] rows of ${userId} not checked:`, err);
+        }
+      }
+    },
+
+    checkMember(userId) {
+      for (const route of read(userId).routes) routes.check(userId, route);
     },
 
     onLinked(userId, phone) {

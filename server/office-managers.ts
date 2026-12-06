@@ -490,6 +490,9 @@ export function createManagers(
       ],
     }),
   );
+  // The messaging routes of this start, added once each module exists: a fit
+  // change before that has no route to mark.
+  const fitRoutes: { name: string; checkAgent(agentId: string): void }[] = [];
   agentManager = createProductionAgentManager({
     runBrowserAction: (agent, body) => extensionSessions!.run(agent, body),
     // The browser's rule (mayUseExtension): the manager still reaches the
@@ -511,6 +514,19 @@ export function createManagers(
         stepsChanged();
       } catch (err) {
         console.error("[step-asks] access change reconcile threw", err);
+      }
+    },
+    // A route whose agent stops fitting is dead at once (task d6e8b37e).
+    onAgentFitChanged: (agentId) => {
+      for (const routes of fitRoutes) {
+        try {
+          routes.checkAgent(agentId);
+        } catch (err) {
+          console.error(
+            `[${routes.name}] routes of ${agentId} not checked`,
+            err,
+          );
+        }
       }
     },
     resolveBackend: startOpts.resolveBackend,
@@ -865,6 +881,10 @@ export function createManagers(
     },
   });
   const routes = whatsappRoutes;
+  fitRoutes.push({
+    name: "whatsapp",
+    checkAgent: (agentId) => routes.checkAgent(agentId),
+  });
   const whatsappInbound = createWhatsAppInbound({
     clock: {
       now: () => Date.now(),
@@ -966,6 +986,10 @@ export function createManagers(
     // A route made or changed may do a discord-route or messaging-route
     // step.
     onChange: () => stepsChanged(),
+  });
+  fitRoutes.push({
+    name: "discord",
+    checkAgent: (agentId) => discordRoutes.checkAgent(agentId),
   });
   const discordInbound = createDiscordInbound({
     clock: discordClock,

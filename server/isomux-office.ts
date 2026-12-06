@@ -1310,6 +1310,16 @@ function registerBootHooks(): void {
     try {
       onUserAccessChanged(userId, changed);
     } finally {
+      // A former owner's routes to agents they do not manage are dead at
+      // once (task d6e8b37e).
+      if (changed.role && changed.previous.role === "owner")
+        for (const routes of [whatsappRoutes, discordRoutes]) {
+          try {
+            routes.checkMember(userId);
+          } catch (err) {
+            console.error(`[users] routes of ${userId} not checked`, err);
+          }
+        }
       stepsChanged();
     }
   });

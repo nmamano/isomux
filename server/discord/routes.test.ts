@@ -511,3 +511,128 @@ describe("discord routes: an agent's own", () => {
     expect(h.routes.routesOf("agent-a")).toEqual([]);
   });
 });
+
+// Task d6e8b37e: a route is marked dead as soon as its agent stops fitting
+// (the office calls checkAgent on a kill, a manager change and an access
+// change, and checkMember when a member stops being an office owner), so
+// whether a revived agent gets its routes back does not depend on whether a
+// check ran in between. Only update() clears the mark.
+describe("discord routes: marked at once when the agent stops fitting", () => {
+  const W = "u-carol";
+  const loose = place({ channelId: LOOSE, categoryId: null });
+  const restore = (h: ReturnType<typeof harness>) =>
+    h.agents.set("agent-a", { userId: U, access: "office", name: "Helper" });
+
+  for (const [change, mine, owners] of [
+    ["gone", "agent_gone", "agent_gone"],
+    // An owner may route a place to any agent: the owner's route still fits.
+    ["manager", "agent_not_yours", undefined],
+    ["chat", "agent_chat_only", "agent_chat_only"],
+  ] as const) {
+    it(`agent ${change}: every member's routes to that agent, an owner's too, and no other route; the agent back does not bring them back`, () => {
+      const h = harness();
+      h.owners.add(V);
+      const own = h.routes.create(U, general);
+      const other = h.routes.create(U, {
+        ...general,
+        targetId: LOOSE,
+        name: "random",
+        agentId: "agent-std",
+      });
+      const owner = h.routes.create(V, { ...general, botId: BOB_BOT });
+      const ownerOther = h.routes.create(V, {
+        ...general,
+        botId: BOB_BOT,
+        targetId: LOOSE,
+        name: "random",
+        agentId: "agent-bob",
+      });
+      if (!own.ok || !other.ok || !owner.ok || !ownerOther.ok)
+        throw new Error("routes not made");
+      if (change === "gone") h.agents.delete("agent-a");
+      if (change === "manager")
+        h.agents.set("agent-a", { userId: W, access: "office", name: "H" });
+      if (change === "chat")
+        h.agents.set("agent-a", { userId: U, access: "chat", name: "H" });
+
+      h.routes.checkAgent("agent-a");
+
+      const dead = () => ({
+        own: h.routes.get(U, own.route.id)?.dead,
+        other: h.routes.get(U, other.route.id)?.dead,
+        owner: h.routes.get(V, owner.route.id)?.dead,
+        ownerOther: h.routes.get(V, ownerOther.route.id)?.dead,
+      });
+      const expected = {
+        own: mine,
+        other: undefined,
+        owner: owners,
+        ownerOther: undefined,
+      };
+      expect(dead()).toEqual(expected);
+
+      // The agent is back as it was (a revive, a move back, a stop up): the
+      // reads that deliver still see the marks, and a second check does not
+      // clear them.
+      restore(h);
+      h.routes.checkAgent("agent-a");
+      expect(dead()).toEqual(expected);
+      expect(h.routes.forPlace(U, place())).toBeNull();
+      expect(h.routes.forPlace(U, loose)?.id).toBe(other.route.id);
+      expect(h.routes.forBot(U, BOT).map((r) => r.id)).toEqual([
+        other.route.id,
+      ]);
+      expect(h.routes.routesOf("agent-a")).toEqual(
+        owners === undefined ? [{ id: owner.route.id, name: "general" }] : [],
+      );
+      // The member saves the route again: live again.
+      expect(h.routes.update(U, own.route.id, { name: "general" }).ok).toBe(
+        true,
+      );
+      expect(h.routes.forPlace(U, place())?.id).toBe(own.route.id);
+    });
+  }
+
+  it("a member with no stored bot now keeps routes on disk: they are marked too", () => {
+    const h = harness();
+    const own = h.routes.create(U, general);
+    if (!own.ok) throw new Error("route not made");
+    h.bots.delete(U);
+    h.agents.delete("agent-a");
+
+    h.routes.checkAgent("agent-a");
+
+    expect(h.routes.get(U, own.route.id)?.dead).toBe("agent_gone");
+    restore(h);
+    h.bots.set(U, [BOT, BOT2]);
+    expect(h.routes.forPlace(U, place())).toBeNull();
+  });
+
+  it("checkMember: an owner who loses the role has the routes to agents they do not manage marked at once, and keeps them dead when made owner again", () => {
+    const h = harness();
+    h.owners.add(V);
+    const toAlice = h.routes.create(V, { ...general, botId: BOB_BOT });
+    const own = h.routes.create(V, {
+      ...general,
+      botId: BOB_BOT,
+      targetId: LOOSE,
+      name: "random",
+      agentId: "agent-bob",
+    });
+    if (!toAlice.ok || !own.ok) throw new Error("routes not made");
+    h.owners.delete(V);
+
+    h.routes.checkMember(V);
+
+    expect({
+      toAlice: h.routes.get(V, toAlice.route.id)?.dead,
+      own: h.routes.get(V, own.route.id)?.dead,
+    }).toEqual({ toAlice: "agent_not_yours", own: undefined });
+    h.owners.add(V);
+    h.routes.checkMember(V);
+    expect(h.routes.forPlace(V, place({ botId: BOB_BOT }))).toBeNull();
+    expect(h.routes.forBot(V, BOB_BOT).map((r) => r.id)).toEqual([
+      own.route.id,
+    ]);
+  });
+});

@@ -1,0 +1,144 @@
+// Task d6e8b37e: the agent manager's onAgentFitChanged hook. The office marks
+// a messaging route dead from it at once when its agent stops fitting (a
+// kill, another manager, a move to Chat stop), so a revive never gives a
+// route back silently. The hook must fire on every such change, after the
+// change (getAgent already shows the new state, since the routes module
+// re-reads the agent), and on nothing else.
+//
+// Seam: createAgentManager with a FakeBackend and no restoreAgents.
+
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FakeBackend } from "./fake-backend.ts";
+import { OfficeState } from "../../shared/office-state.ts";
+import { agentAccessOf } from "../../shared/agent-access.ts";
+import { createAgentManager } from "../agent-manager.ts";
+import { createMember, deleteUserById } from "../users.ts";
+
+const users: string[] = [];
+const folders: string[] = [];
+afterEach(() => {
+  for (const id of users.splice(0)) deleteUserById(id);
+  for (const dir of folders.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+function member(name: string): string {
+  const made = createMember(name, { role: "member" });
+  if (!made.ok) throw new Error(made.error);
+  users.push(made.user.id);
+  return made.user.id;
+}
+
+// What the hook saw: the id, and the agent as getAgent showed it then.
+interface Seen {
+  agentId: string;
+  agent: { userId: string | null; access: string } | null;
+}
+
+async function setup(opts: { throws?: boolean } = {}) {
+  const room = `room-fit-${Math.random().toString(36).slice(2)}`;
+  const alice = member(`FitAlice${room.slice(-6)}`);
+  const bob = member(`FitBob${room.slice(-6)}`);
+  const seen: Seen[] = [];
+  const mgr = createAgentManager({
+    resolveBackend: () =>
+      new FakeBackend({
+        session: { onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }) },
+      }),
+    officeState: new OfficeState({
+      rooms: [{ id: room, name: room, prompt: null }],
+    }),
+    initialRooms: [],
+    onAgentFitChanged: (agentId) => {
+      const info = mgr.getAgent(agentId);
+      seen.push({
+        agentId,
+        agent: info
+          ? { userId: info.userId, access: agentAccessOf(info) }
+          : null,
+      });
+      if (opts.throws) throw new Error("hook failed");
+    },
+  });
+  mgr.configureAgentTurnDeps();
+  const cwd = mkdtempSync(join(tmpdir(), "t-d6e8b37e-fit-"));
+  folders.push(cwd);
+  const info = await mgr.spawn(
+    "Fit agent",
+    cwd,
+    "default",
+    undefined,
+    undefined,
+    room,
+    undefined,
+    undefined,
+    undefined,
+    "Alice",
+    "claude",
+    undefined,
+    alice,
+  );
+  if (!info) throw new Error("spawn failed");
+  // The enabling condition: the agent is Alice's and above Chat stop.
+  expect(mgr.getAgent(info.id)?.userId).toBe(alice);
+  expect(agentAccessOf(mgr.getAgent(info.id)!)).not.toBe("chat");
+  return { mgr, seen, id: info.id, alice, bob, room };
+}
+
+describe("onAgentFitChanged", () => {
+  it("fires on a kill, after the agent left: getAgent shows it gone", async () => {
+    const { mgr, seen, id } = await setup();
+    seen.length = 0;
+    await mgr.kill(id);
+    expect(seen).toEqual([{ agentId: id, agent: null }]);
+  });
+
+  it("fires on a manager change, with the new manager in place", async () => {
+    const { mgr, seen, id, bob } = await setup();
+    seen.length = 0;
+    const moved = await mgr.setManager(id, bob, "Bob", "Owner");
+    expect(moved && typeof moved === "object" ? moved.userId : moved).toBe(bob);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((s) => s.agentId === id)).toBe(true);
+    // The first call already sees the new manager.
+    expect(seen[0].agent?.userId).toBe(bob);
+  });
+
+  it("fires on a move to Chat stop, with the new stop in place", async () => {
+    const { mgr, seen, id } = await setup();
+    seen.length = 0;
+    const lowered = await mgr.setAccess(id, { access: "chat" });
+    expect(lowered && typeof lowered === "object").toBe(true);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((s) => s.agentId === id)).toBe(true);
+    expect(seen[0].agent?.access).toBe("chat");
+  });
+
+  it("does not fire on a turn's state updates; the same agent's access change then does", async () => {
+    const { mgr, seen, id } = await setup();
+    seen.length = 0;
+    await mgr.sendMessage(id, "hello", "Alice");
+    // The enabling condition: the turn ran and is over.
+    expect(mgr.getAgentLogs(id).some((e) => e.kind === "text")).toBe(true);
+    expect(seen).toEqual([]);
+    // The positive control: the hook is wired in this manager.
+    await mgr.setAccess(id, { access: "chat" });
+    expect(seen.length).toBeGreaterThan(0);
+  });
+
+  it("a hook that throws does not stop a manager change or a kill", async () => {
+    const { mgr, seen, id, bob } = await setup({ throws: true });
+    seen.length = 0;
+    await mgr.setManager(id, bob, "Bob", "Owner");
+    expect(mgr.getAgent(id)?.userId).toBe(bob);
+    await mgr.kill(id);
+    expect(mgr.getAgent(id)).toBeFalsy();
+    expect(mgr.getKilledAgentSummaries().some((a) => a.id === id)).toBe(true);
+    // The hook ran (and threw) on both.
+    expect(seen.some((s) => s.agent?.userId === bob)).toBe(true);
+    expect(seen.some((s) => s.agent === null)).toBe(true);
+  });
+});

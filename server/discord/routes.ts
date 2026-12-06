@@ -20,7 +20,11 @@ import {
   type DiscordRouteUpdateReq,
 } from "../../shared/discord.ts";
 import { WHATSAPP_PREFIX_MAX } from "../../shared/whatsapp.ts";
-import { readDiscordRoutes, writeDiscordRoutes } from "./store.ts";
+import {
+  listDiscordMembers,
+  readDiscordRoutes,
+  writeDiscordRoutes,
+} from "./store.ts";
 
 export interface DiscordRoutesDeps {
   stateRoot: string;
@@ -84,6 +88,12 @@ export interface DiscordRoutes {
   forBot(userId: string, botId: string): DiscordRoute[];
   // Re-reads the route's agent; marks the route dead and returns the reason.
   check(userId: string, route: DiscordRoute): DiscordRouteDead | null;
+  // The agent was killed or got another manager or access stop: every route
+  // of any member to it is checked, so a route that stops fitting is dead at
+  // once and a revive does not bring it back.
+  checkAgent(agentId: string): void;
+  // Checks each route of the member (after they lose the office owner role).
+  checkMember(userId: string): void;
   // The bot was removed: its routes go.
   removeBot(userId: string, botId: string): void;
 }
@@ -210,7 +220,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
   const routes: DiscordRoutes = {
     // Each route's agent is checked again, so a dead route shows as dead.
     list(userId) {
-      for (const route of read(userId)) routes.check(userId, route);
+      routes.checkMember(userId);
       return read(userId);
     },
 
@@ -371,6 +381,22 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
         write(userId, file);
       }
       return problem;
+    },
+
+    // Every member with a routes file, with bots or not.
+    checkAgent(agentId) {
+      for (const userId of listDiscordMembers(deps.stateRoot)) {
+        try {
+          for (const route of read(userId))
+            if (route.agentId === agentId) routes.check(userId, route);
+        } catch (err) {
+          console.error(`[discord] routes of ${userId} not checked:`, err);
+        }
+      }
+    },
+
+    checkMember(userId) {
+      for (const route of read(userId)) routes.check(userId, route);
     },
 
     removeBot(userId, botId) {

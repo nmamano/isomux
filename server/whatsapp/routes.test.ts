@@ -633,3 +633,128 @@ describe("whatsapp rows: an agent's own", () => {
     ]);
   });
 });
+
+// Task d6e8b37e: a row is marked dead as soon as its agent stops fitting
+// (the office calls checkAgent on a kill, a manager change and an access
+// change, and checkMember when a member stops being an office owner), so
+// whether a revived agent gets its rows back does not depend on whether a
+// check ran in between. Only update() clears the mark.
+describe("whatsapp rows: marked at once when the agent stops fitting", () => {
+  const W = "u-carol";
+  const restore = (h: ReturnType<typeof harness>) =>
+    h.agents.set("agent-a", { userId: U, access: "office", name: "Helper" });
+
+  for (const [change, mine, owners] of [
+    ["gone", "agent_gone", "agent_gone"],
+    // An owner may route a chat to any agent: the owner's row still fits.
+    ["manager", "agent_not_yours", undefined],
+    ["chat", "agent_chat_only", "agent_chat_only"],
+  ] as const) {
+    it(`agent ${change}: every member's rows to that agent, an owner's too, and no other row; the agent back does not bring them back`, () => {
+      const h = harness();
+      h.owners.add(V);
+      const own = h.routes.create(U, mom);
+      const other = h.routes.create(U, {
+        chat: FAMILY,
+        name: "Family",
+        agentId: "agent-std",
+      });
+      const owner = h.routes.create(V, mom);
+      const ownerOther = h.routes.create(V, {
+        chat: FAMILY,
+        name: "Family",
+        agentId: "agent-bob",
+      });
+      if (!own.ok || !other.ok || !owner.ok || !ownerOther.ok)
+        throw new Error("rows not made");
+      if (change === "gone") h.agents.delete("agent-a");
+      if (change === "manager")
+        h.agents.set("agent-a", {
+          userId: W,
+          access: "office",
+          name: "Helper",
+        });
+      if (change === "chat")
+        h.agents.set("agent-a", { userId: U, access: "chat", name: "Helper" });
+      h.changes.length = 0;
+
+      h.routes.checkAgent("agent-a");
+
+      const dead = () => ({
+        own: h.routes.get(U, own.route.id)?.dead,
+        other: h.routes.get(U, other.route.id)?.dead,
+        owner: h.routes.get(V, owner.route.id)?.dead,
+        ownerOther: h.routes.get(V, ownerOther.route.id)?.dead,
+      });
+      const expected = {
+        own: mine,
+        other: undefined,
+        owner: owners,
+        ownerOther: undefined,
+      };
+      expect(dead()).toEqual(expected);
+      // The bridge got the new allowlist of each member whose rows changed.
+      expect(new Set(h.changes)).toEqual(
+        new Set(owners === undefined ? [U] : [U, V]),
+      );
+      expect(h.routes.allowlist(U)).toEqual([FAMILY]);
+
+      // The agent is back as it was (a revive, a move back, a stop up): the
+      // reads that deliver still see the marks, and a second check does not
+      // clear them.
+      restore(h);
+      h.routes.checkAgent("agent-a");
+      expect(dead()).toEqual(expected);
+      expect(h.routes.forChat(U, MOM)).toBeNull();
+      expect(h.routes.allowlist(U)).toEqual([FAMILY]);
+      expect(h.routes.routesOf("agent-a")).toEqual(
+        owners === undefined ? [{ id: owner.route.id, name: "Mom" }] : [],
+      );
+      // The member saves the row again: live again.
+      expect(h.routes.update(U, own.route.id, { name: "Mom" }).ok).toBe(true);
+      expect(h.routes.forChat(U, MOM)?.id).toBe(own.route.id);
+    });
+  }
+
+  it("a member with no link now keeps rows on disk: they are marked too, so a new link with the same phone does not bring them back", () => {
+    const h = harness();
+    const own = h.routes.create(U, mom);
+    if (!own.ok) throw new Error("row not made");
+    removeSession(h.root, U);
+    h.phones.delete(U);
+    h.agents.delete("agent-a");
+
+    h.routes.checkAgent("agent-a");
+
+    expect(h.routes.get(U, own.route.id)?.dead).toBe("agent_gone");
+    restore(h);
+    h.routes.onLinked(U, PHONE);
+    expect(h.routes.forChat(U, MOM)).toBeNull();
+  });
+
+  it("checkMember: an owner who loses the role has the rows to agents they do not manage marked at once, and keeps them dead when made owner again", () => {
+    const h = harness();
+    h.owners.add(V);
+    const toAlice = h.routes.create(V, mom);
+    const own = h.routes.create(V, {
+      chat: FAMILY,
+      name: "Family",
+      agentId: "agent-bob",
+    });
+    if (!toAlice.ok || !own.ok) throw new Error("rows not made");
+    h.owners.delete(V);
+    h.changes.length = 0;
+
+    h.routes.checkMember(V);
+
+    expect({
+      toAlice: h.routes.get(V, toAlice.route.id)?.dead,
+      own: h.routes.get(V, own.route.id)?.dead,
+    }).toEqual({ toAlice: "agent_not_yours", own: undefined });
+    expect(h.changes).toEqual([V]);
+    h.owners.add(V);
+    h.routes.checkMember(V);
+    expect(h.routes.forChat(V, MOM)).toBeNull();
+    expect(h.routes.allowlist(V)).toEqual([FAMILY]);
+  });
+});
