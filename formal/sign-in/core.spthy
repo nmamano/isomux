@@ -26,6 +26,9 @@ builtins: hashing
               RevokeCred(cr)  ExpireCode(c)  DevicePaste(d, c)  DevicePaired(d, m)
    Attacker:  LeakLink(t, m)  LeakCookie(s, m)  LeakCode(c, m)
               CompromiseMailbox(a)  CompromiseAgent(a, m)  DiskRead()
+              AdvLink(t, s, o): the attacker minted link t with a session s
+              of o; AdvCode(c, m, x): it minted code c of m with a session or
+              agent x
 
    In core.spthy, email sign-in is abstract: EmailSignIn(s, m) for the
    mailbox holder's session, and MailboxSignIn(s, m) when the attacker holds
@@ -113,7 +116,7 @@ rule MintOwnerLink:
     [ Row(h(~t), m, 'owner'), !RowInfo(h(~t), m, 'owner'), !Oob(m, ~t) ]
 rule MintOwnerLinkAdv:
     [ In(so), !Sess(h(so), o), !Member(o, 'owner'), !Member(m, r), Fr(~t) ]
-  --[ MintLink(m, 'owner', ~t), UseSession(so, o), Live(m), Live(o) ]->
+  --[ MintLink(m, 'owner', ~t), AdvLink(~t, so, o), UseSession(so, o), Live(m), Live(o) ]->
     [ Row(h(~t), m, 'owner'), !RowInfo(h(~t), m, 'owner'), Out(~t) ]
 rule MintSelfLink:
     [ !BrSess(b, m, s), !Sess(h(s), m), Fr(~t) ]
@@ -121,7 +124,7 @@ rule MintSelfLink:
     [ Row(h(~t), m, 'self'), !RowInfo(h(~t), m, 'self'), !Oob(m, ~t) ]
 rule MintSelfLinkAdv:
     [ In(s), !Sess(h(s), m), Fr(~t) ]
-  --[ MintLink(m, 'self', ~t), UseSession(s, m), Live(m) ]->
+  --[ MintLink(m, 'self', ~t), AdvLink(~t, s, m), UseSession(s, m), Live(m) ]->
     [ Row(h(~t), m, 'self'), !RowInfo(h(~t), m, 'self'), Out(~t) ]
 
 rule LeakLink:
@@ -473,12 +476,29 @@ lemma no_session_swap:
 lemma helper_session_made [reuse]:
   "All s m #u. UseSession(s, m) @ #u ==> Ex k #c. SessionFor(s, m, k) @ #c & #c < #u"
 
+/* Helpers for 12a (they claim nothing new): how the attacker comes to know
+   a link, and a link minted after an admin revoke of m. */
+// expect: verified
+lemma helper_known_link [reuse, heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised]:
+  "All m k t #i #j. MintLink(m, k, t) @ #i & K(t) @ #j ==>
+     (Ex #x. LeakLink(t, m) @ #x & #i < #x)
+   | (Ex so o #y. AdvLink(t, so, o) @ #i & UseSession(so, o) @ #i & K(so) @ #y & #y < #i)"
+
+// expect: verified
+lemma helper_revoke_link [reuse, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised]:
+  "All m k t #r #i #j. Revoke(m) @ #r & MintLink(m, k, t) @ #i & #r < #i & K(t) @ #j ==>
+     (Ex #x. LeakLink(t, m) @ #x)
+   | OtherOwnerSessionKnown(m)
+   | (Ex so k2 #c2 #y. SessionFor(so, m, k2) @ #c2 & #r < #c2 & K(so) @ #y & #y < #i)"
+
 /* 12a. After an admin revoke, the attacker knows a session of m made
    after it only through a new escape, or a session of another owner. By
-   induction: a session mints a link, a link gives a session. Tamarin does
-   not decide it (README.md, "Not proved"); 12b and 12c reuse it. */
-// expect: open (timeout)
-lemma revoke_new_sessions [use_induction, reuse, heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret]:
+   induction: the session came from a link, the link was minted after the
+   revoke (helper_revoke_link), so it leaked, or a session of another owner
+   or an earlier one of m made after the revoke minted it. 12b and 12c reuse
+   it. */
+// expect: verified
+lemma revoke_new_sessions [use_induction, reuse, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_known_link, hide_lemma=helper_session_made]:
   "All m s k #r #c #k. Revoke(m) @ #r & SessionFor(s, m, k) @ #c & #r < #c & K(s) @ #k ==>
      ( (Ex k2 t2 #i2 #x2. MintLink(m, k2, t2) @ #i2 & LeakLink(t2, m) @ #x2 & #r < #i2)
      | (Ex k2 s2 #c2 #x2. SessionFor(s2, m, k2) @ #c2 & LeakCookie(s2, m) @ #x2 & #r < #c2)
@@ -488,9 +508,9 @@ lemma revoke_new_sessions [use_induction, reuse, heuristic=C, hide_lemma=helper_
 
 /* 12b. A session the attacker uses after an admin revoke comes from a new
    escape: no session made before the revoke, or between steps of it, or by
-   a request in flight across it, outlives it. Verified under 12a. */
+   a request in flight across it, outlives it. */
 // expect: verified
-lemma revoke_no_session_in_between [reuse]:
+lemma revoke_no_session_in_between [reuse, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link]:
   "All m s k #r #c #u #k. Revoke(m) @ #r & SessionFor(s, m, k) @ #c
      & UseSession(s, m) @ #u & #r < #u & K(s) @ #k ==>
      ( (Ex k2 t2 #i2 #x2. MintLink(m, k2, t2) @ #i2 & LeakLink(t2, m) @ #x2 & #r < #i2)
@@ -503,20 +523,19 @@ lemma revoke_no_session_in_between [reuse]:
    credential only when it redeemed the code itself, and a credential used
    after an admin revoke comes from a code minted after it. */
 // expect: verified
-lemma helper_known_cred [reuse, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between]:
+lemma helper_known_cred [reuse, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between]:
   "All c m cr #i #j. Redeem(c, m, cr) @ #i & K(cr) @ #j ==> Ex #k. K(c) @ #k & #k < #i"
 
 // expect: verified
-lemma helper_revoke_cred_code [reuse, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between]:
+lemma helper_revoke_cred_code [reuse, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between]:
   "All m cr #r #u #k. Revoke(m) @ #r & UseCred(cr, m) @ #u & #r < #u & K(cr) @ #k ==>
      Ex c store via #n #j. MintCode(m, store, c, via) @ #n & #r < #n & K(c) @ #j"
 
 /* 12c. After an admin revoke, with no new compromise of m, the attacker has
    no device of m: devices paired before it and codes minted before it are
-   gone, and a code minted after it needs a session or an agent. Verified
-   under 12a. */
+   gone, and a code minted after it needs a session or an agent. */
 // expect: verified
-lemma revoke_contains [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=revoke_new_sessions, hide_lemma=helper_known_cred]:
+lemma revoke_contains [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=helper_known_cred]:
   "All m cr #r #u #k. Revoke(m) @ #r & UseCred(cr, m) @ #u & #r < #u & K(cr) @ #k ==>
      ( (Ex k2 t2 #i2 #x2. MintLink(m, k2, t2) @ #i2 & LeakLink(t2, m) @ #x2 & #r < #i2)
      | (Ex k2 s2 #c2 #x2. SessionFor(s2, m, k2) @ #c2 & LeakCookie(s2, m) @ #x2 & #r < #c2)
@@ -527,54 +546,54 @@ lemma revoke_contains [hide_lemma=helper_browser_one_member, hide_lemma=helper_c
 
 /* With a leaked cookie of m, the attacker makes an agent of m. */
 // expect: verified
-lemma exec_attacker_spawns_agent [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_attacker_spawns_agent [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex a m s #i #j. CreateAgent(a, m) @ #i & CompromiseAgent(a, m) @ #i & UseSession(s, m) @ #i & LeakCookie(s, m) @ #j"
 
 /* 13. Each honest flow can run (exists-trace; verified = a trace exists).
    Some name the session the owner got at the setup claim: the search does
    not find an owner's first session by itself. */
 // expect: verified
-lemma exec_owner_link [heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_owner_link [heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex t m s b #i #j #k. CreateMember(m, 'member') @ #k & MintLink(m, 'owner', t) @ #i
      & Accept(t, m, s) @ #j & BrowserAccept(b, t, m) @ #j
      & not (Ex t2 m2 #x. LeakLink(t2, m2) @ #x) & not (Ex s2 m2 #x. LeakCookie(s2, m2) @ #x)"
 
 // expect: verified
-lemma exec_self_link [heuristic=s, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_self_link [heuristic=s, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex t m s b s0 #c #i #j. Claim(m) @ #c & SessionFor(s0, m, 'claim') @ #c & UseSession(s0, m) @ #i
      & MintLink(m, 'self', t) @ #i & Accept(t, m, s) @ #j & BrowserAccept(b, t, m) @ #j
      & not (Ex t2 m2 #x. LeakLink(t2, m2) @ #x) & not (Ex s2 m2 #x. LeakCookie(s2, m2) @ #x)"
 
 // expect: verified
-lemma exec_claim [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_claim [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex o s #i #j. Claim(o) @ #i & SessionFor(s, o, 'claim') @ #i & UseSession(s, o) @ #j"
 
 // expect: verified
-lemma exec_extend_then_accept [heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_extend_then_accept [heuristic=C, hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex t m s o so #c #x #y #j #k #i. Expire(t) @ #x & Extend(t) @ #y & Accept(t, m, s) @ #j & #x < #y & #y < #j
      & CreateMember(m, 'member') @ #k & MintLink(m, 'owner', t) @ #i & #i < #x
      & Claim(o) @ #c & SessionFor(so, o, 'claim') @ #c & UseSession(so, o) @ #i & UseSession(so, o) @ #y"
 
 /* A link of the other kind does not replace an owner link. */
 // expect: verified
-lemma exec_links_per_kind [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_links_per_kind [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex m t t2 s s0 #c #i #x #j. MintLink(m, 'owner', t) @ #i & MintLink(m, 'self', t2) @ #x
      & Accept(t, m, s) @ #j & #i < #x & #x < #j
      & Claim(m) @ #c & SessionFor(s0, m, 'claim') @ #c & UseSession(s0, m) @ #i & UseSession(s0, m) @ #x"
 
 // expect: verified
-lemma exec_pair_session [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_pair_session [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex m store c d #i #p. MintCode(m, store, c, 'session') @ #i & DevicePaste(d, c) @ #p
      & DevicePaired(d, m) @ #p & not (Ex c2 m2 #x. LeakCode(c2, m2) @ #x)"
 
 // expect: verified
-lemma exec_pair_agent [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_pair_agent [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex m store c d #i #p. MintCode(m, store, c, 'agent') @ #i & DevicePaste(d, c) @ #p
      & DevicePaired(d, m) @ #p & not (Ex a2 m2 #x. CompromiseAgent(a2, m2) @ #x)"
 
 /* A code of the other store does not replace a browser code. */
 // expect: verified (stored trace)
-lemma exec_codes_per_store [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_codes_per_store [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex m c c2 via via2 cr #i #x #j. MintCode(m, 'browser', c, via) @ #i
      & MintCode(m, 'computer', c2, via2) @ #x & Redeem(c, m, cr) @ #j & #i < #x & #x < #j"
 simplify
@@ -609,7 +628,7 @@ qed
 
 /* A restored member signs in again with a new link. */
 // expect: verified
-lemma exec_restore_then_sign_in [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_restore_then_sign_in [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex m t s #d #e #r #i #j #u. DeleteUser(m) @ #d & Evict(m) @ #e
      & Restore(m) @ #r & MintLink(m, 'owner', t) @ #i & Accept(t, m, s) @ #j & UseSession(s, m) @ #u
      & #d < #e & #e < #r & #r < #i & #i < #j & #j < #u
@@ -618,12 +637,12 @@ lemma exec_restore_then_sign_in [hide_lemma=helper_browser_one_member, hide_lemm
 /* After an admin revoke, a new link signs the member in again, and the
    member pairs a device again. */
 // expect: verified
-lemma exec_revoke_then_sign_in [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_revoke_then_sign_in [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex m t s #r #i #j. Revoke(m) @ #r & MintLink(m, 'owner', t) @ #i
      & Accept(t, m, s) @ #j & #r < #i & #i < #j"
 
 // expect: verified
-lemma exec_revoke_then_pair [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_revoke_then_pair [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex m store c d #r #i #p. Revoke(m) @ #r & MintCode(m, store, c, 'session') @ #i
      & DevicePaste(d, c) @ #p & DevicePaired(d, m) @ #p & #r < #i
      & not (Ex c2 m2 #x. LeakCode(c2, m2) @ #x)"
@@ -632,7 +651,7 @@ lemma exec_revoke_then_pair [hide_lemma=helper_browser_one_member, hide_lemma=he
    consent; docs/security-audit.md 6.5): an agent on the tab mints a link
    and the attacker gets a session of the member. */
 // expect: verified (stored trace)
-lemma exec_tab_mints_link [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
+lemma exec_tab_mints_link [hide_lemma=helper_browser_one_member, hide_lemma=helper_code_minted, hide_lemma=helper_session_secret, hide_lemma=helper_known_code, hide_lemma=attacker_spawned_agent_is_compromised, hide_lemma=helper_session_made, hide_lemma=helper_known_link, hide_lemma=helper_revoke_link, hide_lemma=revoke_new_sessions, hide_lemma=revoke_no_session_in_between, hide_lemma=helper_known_cred, hide_lemma=helper_revoke_cred_code]: exists-trace
   "Ex a m t s #x #i #j #k. TabUse(a, m) @ #x & MintLink(m, 'self', t) @ #i & Accept(t, m, s) @ #j
      & K(s) @ #k & #x < #i & not (Ex t2 m2 #y. LeakLink(t2, m2) @ #y)
      & not (Ex s2 m2 #y. LeakCookie(s2, m2) @ #y)"

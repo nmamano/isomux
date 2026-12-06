@@ -9,7 +9,7 @@ formal/sign-in/check.sh                 # both theories
 formal/sign-in/check.sh core.spthy      # one theory
 ```
 
-It needs Tamarin 1.12 and Maude 3.5 on the PATH (on Linux x86-64 without them, `check.sh` fetches both once, pinned by sha256), and about 8 GB of memory. `check.sh` proves each lemma alone and compares the verdict with the `// expect:` comment above the lemma (a lemma with a stored trace: see "Stored traces"). A time-out, a Tamarin error or a wellformedness warning fails the run. `LEMMA_TIMEOUT` sets the seconds per lemma (default 600). `TAMARIN_RTS` sets the threads and the heap (default `-N8 -M6g`): without a heap cap the prover can take all memory. Last full run: core.spthy about 40 minutes (8 threads), email.spthy about 15 minutes (6 threads). There is no conformance test: the rules copy checks, not values (a lifetime is an `Expire` step, not a number). The manifest (`sources.json`) lists the functions the rules copy; CI fails when one is renamed or removed, and the nightly files a task when one changes.
+It needs Tamarin 1.12 and Maude 3.5 on the PATH (on Linux x86-64 without them, `check.sh` fetches both once, pinned by sha256), and about 8 GB of memory. `check.sh` proves each lemma alone and compares the verdict with the `// expect:` comment above the lemma (a lemma with a stored trace: see "Stored traces"). A time-out, a Tamarin error or a wellformedness warning fails the run. `LEMMA_TIMEOUT` sets the seconds per lemma (default 1500: on a busy machine some lemmas take more than 10 minutes). `TAMARIN_RTS` sets the threads and the heap (default `-N8 -M6g`): without a heap cap the prover can take all memory. Last full run: core.spthy about 95 minutes (4 threads, busy machine), email.spthy about 15 minutes (6 threads). There is no conformance test: the rules copy checks, not values (a lifetime is an `Expire` step, not a number). The manifest (`sources.json`) lists the functions the rules copy; CI fails when one is renamed or removed, and the nightly files a task when one changes.
 
 ## The two theories
 
@@ -63,7 +63,7 @@ The numbers are the lemma numbers in the theories. Lemmas 1-4 and 10 restate a g
 | 9 `no_takeover_device`                                           | core   | The attacker holds a device of a member only through the code, an agent of the member, or one of the escapes of 8.                                                                                         |
 | 10 `pairing_binds_minter`, `honest_device_paired_to_minter`      | core   | A pairing binds a device only to the member the code was minted for.                                                                                                                                       |
 | 11 `no_session_swap`                                             | both   | A browser signed in as one member never accepts another member's link while its session lives.                                                                                                             |
-| 12 `revoke_*`                                                    | core   | After an admin revoke of m, the attacker holds a session or a device of m only through a new escape after the revoke, an agent of m, or a session of another owner. Verified under one open helper, below. |
+| 12 `revoke_*`                                                    | core   | After an admin revoke of m, the attacker holds a session or a device of m only through a new escape after the revoke, an agent of m, or a session of another owner.                                        |
 | 13 `exec_*`                                                      | both   | Each honest flow can run.                                                                                                                                                                                  |
 
 Smaller lemmas: `mailed_link_secret` (a mailed link reaches the attacker only through its mailbox), `confirm_in_signed_in_browser_only_confirms`, `agent_mints_for_manager`, and `attacker_spawned_agent_is_compromised`.
@@ -74,27 +74,21 @@ Task 7dfadcb8 closed the gaps the model found in admin revoke and member delete:
 
 Admin revoke of an owner does not end what that owner's session did before it: a session of another owner that it signed in keeps working, and can sign m in again. The revoke lemmas count a session of another owner as an escape. To end such a takeover, revoke every owner the attacker could reach.
 
-### Not proved
-
-Tamarin does not decide `revoke_new_sessions` (`// expect: open (timeout)`): after an admin revoke of m, the attacker knows a session of m made after it only through a new escape or a session of another owner. It stayed open under the default tactic, heuristics C and s and three custom tactics, also with helpers that split it by how the attacker comes to know the link or the session (they verify, and did not close it). `revoke_no_session_in_between` reuses it, and `revoke_contains` reuses `revoke_no_session_in_between`, so both are verified only under it. `check.sh` passes the lemma only when it times out with no verdict.
-
-Two revoke cases rest on this lemma alone: a session from a link accepted between two steps of a revoke, and a link minted after the revoke by a request authorized before it. A model edit that brings either back still passes `check.sh`. The server tests in `server/test-support/admin-socket-operator.test.ts` guard them.
-
 ## Helper lemmas and prover settings
 
 The `helper_*` lemmas guide the prover and claim nothing new. Each one is proved before the prover uses it (`reuse`).
 
-- core: `helper_browser_one_member` (a browser holds sessions of one member), `helper_code_minted` (a redeemed code was minted for that member), `helper_session_secret` (lemma 8, by induction), `helper_session_made` (a used session was made before), `helper_known_code` (the attacker knows a code only when it leaked or the attacker minted it), `helper_known_cred` and `helper_revoke_cred_code` (the attacker holds a device credential only through a code it knew, and after an admin revoke only through a code minted after it), and `revoke_new_sessions` (open, above). Two main lemmas are `reuse` too: `attacker_spawned_agent_is_compromised` and `revoke_no_session_in_between`.
+- core: `helper_browser_one_member` (a browser holds sessions of one member), `helper_code_minted` (a redeemed code was minted for that member), `helper_session_secret` (lemma 8, by induction), `helper_session_made` (a used session was made before), `helper_known_code` (the attacker knows a code only when it leaked or the attacker minted it), `helper_known_link` (the attacker knows a link only when it leaked or the attacker minted it), `helper_revoke_link` (the attacker knows a link minted after an admin revoke of m only when it leaked, through a session of another owner, or through a session of m made after the revoke that it knew before the mint), and `helper_known_cred` and `helper_revoke_cred_code` (the attacker holds a device credential only through a code it knew, and after an admin revoke only through a code minted after it). Three main lemmas are `reuse` too: `attacker_spawned_agent_is_compromised`, `revoke_new_sessions` (by induction on top of `helper_revoke_link`) and `revoke_no_session_in_between`.
 - email: `helper_version_unique`, `helper_version_set`, `helper_set_version`, `helper_holds_version`, `helper_bound_version` and `helper_confirmed_holds` (how address versions, bound links and confirmations relate), and `helper_session_secret` (lemma 8, by induction).
 
 Each theory sets its own tactic as the heuristic: `state_first` in core.spthy, `email_first` in email.spthy. The comment above each tactic says the order. Without it, several lemmas do not finish. Some lemmas finish only with other settings in their attributes:
 
-- `heuristic=C`: core `helper_browser_one_member`, `helper_known_code`, `attacker_spawned_agent_is_compromised`, `revoke_new_sessions`, `deleted_devices_dead_before_record`, `exec_owner_link`, `exec_extend_then_accept`; email `helper_bound_version`, `address_bound`, `mailed_link_secret`, `no_session_swap`, `exec_wall_first_sign_in`.
+- `heuristic=C`: core `helper_browser_one_member`, `helper_known_code`, `helper_known_link`, `attacker_spawned_agent_is_compromised`, `deleted_devices_dead_before_record`, `exec_owner_link`, `exec_extend_then_accept`; email `helper_bound_version`, `address_bound`, `mailed_link_secret`, `no_session_swap`, `exec_wall_first_sign_in`.
 - `heuristic=c`: email `helper_session_secret`, `replaced_link_dead`, `address_change_kills_links`.
 - `heuristic=s`: core `exec_self_link`.
 - Every `reuse` lemma hidden (`hide_lemma`): every core `exec_*` lemma; email `exec_owner_mailed_link`, `exec_address_back_and_forth`, `exec_wall_confirmed`, `exec_confirm_signed_out`, `exec_confirm_only`.
 
-In email.spthy, a model edit that breaks the confirm-only or confirmed-address path shows as a `check.sh` time-out, not as a counterexample: the same search limit as the stored traces. In core.spthy, a model edit that breaks the device side of admin revoke or the session restriction can also show as a time-out.
+In email.spthy, a model edit that breaks the confirm-only or confirmed-address path shows as a `check.sh` time-out, not as a counterexample: the same search limit as the stored traces. In core.spthy, a model edit that breaks the device side of admin revoke, the session restriction or the session check at a link mint can also show as a time-out.
 
 ### Stored traces
 
