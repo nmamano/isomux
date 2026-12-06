@@ -130,18 +130,30 @@ describe("messaging replies: the dispatch", () => {
   it("a draft's answer goes to its own app; a draft of an app this release does not know never reaches Discord", async () => {
     const { calls, replies } = harness();
     expect(
-      await replies.answer(entry("discord"), {
-        dismissed: false,
-        text: "Send",
-      }),
+      await replies.answer(
+        entry("discord"),
+        {
+          dismissed: false,
+          text: "Send",
+        },
+        () => {},
+      ),
     ).toMatchObject({ text: "discord" });
     expect(
-      await replies.answer(entry("whatsapp"), {
-        dismissed: false,
-        text: "Send",
-      }),
+      await replies.answer(
+        entry("whatsapp"),
+        {
+          dismissed: false,
+          text: "Send",
+        },
+        () => {},
+      ),
     ).toMatchObject({ text: "whatsapp" });
-    await replies.answer(entry("telegram"), { dismissed: false, text: "Send" });
+    await replies.answer(
+      entry("telegram"),
+      { dismissed: false, text: "Send" },
+      () => {},
+    );
     expect(calls.filter((c) => c.includes(".answer"))).toEqual([
       "discord.answer ask-discord",
       "whatsapp.answer ask-whatsapp",

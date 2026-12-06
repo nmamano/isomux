@@ -923,10 +923,15 @@ export interface AskStore {
     command: string,
     run: AskCommandRun | null,
   ): AskEntry | null;
-  // A Send of the messaging draft got no answer in time (task 6f8bf5b4):
-  // sets messaging.mayHaveGoneOut on the open entry. Null, with nothing
+  // A Send of the messaging draft is about to leave, or got no answer in
+  // time (tasks 6f8bf5b4, 9bc398c2): sets messaging.mayHaveGoneOut on the
+  // open entry, so a restart mid-send keeps it. Null, with nothing
   // written, when the entry is gone or is not a messaging draft.
   markSendUnknown(id: string): AskEntry | null;
+  // A Send this answer marked failed for a known reason, so nothing went out
+  // (task 9bc398c2): clears messaging.mayHaveGoneOut. updatedAt stays. Null,
+  // with nothing written, when the entry is gone or is not a messaging draft.
+  unmarkSendUnknown(id: string): AskEntry | null;
   // At boot: every run still "running" becomes "lost" (the server's restart
   // ended it). Returns each entry it changed, with the run.
   markLostRuns(): { entry: AskEntry; run: AskCommandRun }[];
@@ -1773,6 +1778,19 @@ export function createAskStore(deps: AskStoreDeps): AskStore {
         ...prev,
         messaging: { ...prev.messaging, mayHaveGoneOut: true },
       };
+      commit(
+        entries.map((e) => (e.id === id ? entry : e)),
+        [{ kind: "upserted", entry }],
+      );
+      return { ...entry };
+    },
+    unmarkSendUnknown(id) {
+      check();
+      const prev = entries.find((e) => e.id === id);
+      if (!prev?.messaging) return null;
+      if (!prev.messaging.mayHaveGoneOut) return { ...prev };
+      const { mayHaveGoneOut: _, ...messaging } = prev.messaging;
+      const entry: AskEntry = { ...prev, messaging };
       commit(
         entries.map((e) => (e.id === id ? entry : e)),
         [{ kind: "upserted", entry }],

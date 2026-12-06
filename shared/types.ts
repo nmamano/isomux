@@ -1724,9 +1724,10 @@ export interface AskEntry {
   // out through `app` when the row's member answers Send. Fixed after
   // create: the agent cannot edit or simplify the ask, only withdraw it.
   // Discord's draft also keeps where it goes (channelId) and what it
-  // answers (replyTo). mayHaveGoneOut: a Send got no answer from the app
-  // in time (messaging_send_unknown), so the reply may have gone out. Set
-  // by the server only (task 6f8bf5b4).
+  // answers (replyTo). mayHaveGoneOut: a Send started and did not end in
+  // a known failure (no answer in time, a restart during the send, or a
+  // send that went out before the agent was told), so the reply may have
+  // gone out. Set by the server only (tasks 6f8bf5b4, 9bc398c2).
   messaging?: {
     app: string;
     routeId: string;

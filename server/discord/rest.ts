@@ -292,9 +292,11 @@ export function createDiscordRest(deps: DiscordRestDeps): DiscordRest {
         },
       );
       if (!res.ok) return res;
+      // A 2xx means Discord posted it: without the id, whether it went out
+      // as asked is not known (task 9bc398c2).
       if (!isObj(res.body) || typeof res.body.id !== "string")
         return writeFailure(
-          "failed",
+          "unknown",
           "Discord answered an unknown message shape",
         );
       return { ok: true, id: res.body.id };

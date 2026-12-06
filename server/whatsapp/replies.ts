@@ -101,9 +101,13 @@ export interface WhatsAppReplies {
   // default WHATSAPP_READ_DEFAULT), oldest first. Marks nothing.
   read(agentId: string, routeId: string, limit: unknown): WhatsAppReadResult;
   // The row's member answered the draft `entry` (entry.messaging is set).
+  // beforeSend runs right before the reply leaves for the app, after every
+  // check that can refuse; never for an answer that sends nothing. A throw
+  // stops the send (task 9bc398c2).
   answer(
     entry: AskEntry,
     input: MessagingAnswerInput,
+    beforeSend: () => void,
   ): Promise<WhatsAppAnswerResult>;
 }
 
@@ -359,7 +363,7 @@ export function createWhatsAppReplies(
       return { ok: true, askId: made.entry.id };
     },
 
-    async answer(entry, input) {
+    async answer(entry, input, beforeSend) {
       const draft = entry.messaging;
       const userId = entry.memberUserId;
       if (!draft || !userId) throw new Error("not a messaging reply draft");
@@ -368,7 +372,7 @@ export function createWhatsAppReplies(
       const known = draft.app === WHATSAPP_APP;
       const route = known ? deps.routes.get(userId, draft.routeId) : null;
       const label = JSON.stringify(route?.name ?? "the contact");
-      // An earlier Send got no answer in time (task 6f8bf5b4).
+      // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
       const maybeOut = draft.mayHaveGoneOut === true;
 
       const tagged = taggedDraftAnswer(
@@ -429,6 +433,7 @@ export function createWhatsAppReplies(
 
       // A4: the ask id is the request id, so the bridge sends a retry once.
       const outgoing = whatsappOutgoingText(draft.text, route.prefix);
+      beforeSend();
       const result = await deps.supervisor.send(userId, {
         requestId: entry.id,
         chat: route.chat,

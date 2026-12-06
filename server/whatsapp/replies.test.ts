@@ -321,10 +321,14 @@ describe("whatsapp replies: the member's answer", () => {
   it("Send: one bridge send to the row's chat under the ask id, the text as drafted with nothing before it (task a6127f22); the id goes in the sent ring on disk; the agent is told", async () => {
     const h = harness();
     const entry = await drafted(h, "see *you* at 5\nbring the cake");
-    const result = await h.replies.answer(entry, {
-      dismissed: false,
-      text: "send\nthanks",
-    });
+    const result = await h.replies.answer(
+      entry,
+      {
+        dismissed: false,
+        text: "send\nthanks",
+      },
+      () => {},
+    );
     expect(h.sends).toEqual([
       {
         userId: U,
@@ -354,7 +358,7 @@ describe("whatsapp replies: the member's answer", () => {
     ] as const;
     for (const [input, outcome, words] of cases) {
       const entry = await drafted(h);
-      const result = await h.replies.answer(entry, input);
+      const result = await h.replies.answer(entry, input, () => {});
       expect([input.text, result.kind === "deliver" && result.outcome]).toEqual(
         [input.text, outcome],
       );
@@ -373,11 +377,15 @@ describe("whatsapp replies: the member's answer", () => {
       undefined,
     ]) {
       const entry = await drafted(h);
-      const result = await h.replies.answer(entry, {
-        dismissed: false,
-        text,
-        tag: "postpone",
-      });
+      const result = await h.replies.answer(
+        entry,
+        {
+          dismissed: false,
+          text,
+          tag: "postpone",
+        },
+        () => {},
+      );
       expect([text, result.kind === "deliver" && result.outcome]).toEqual([
         text,
         "postponed",
@@ -394,11 +402,15 @@ describe("whatsapp replies: the member's answer", () => {
     const h = harness();
     for (const text of ["Shorter, and no emoji", "Send", undefined]) {
       const entry = await drafted(h);
-      const result = await h.replies.answer(entry, {
-        dismissed: false,
-        text,
-        tag: "rewrite",
-      });
+      const result = await h.replies.answer(
+        entry,
+        {
+          dismissed: false,
+          text,
+          tag: "rewrite",
+        },
+        () => {},
+      );
       expect([text, result.kind === "deliver" && result.outcome]).toEqual([
         text,
         "replied",
@@ -423,16 +435,18 @@ describe("whatsapp replies: the member's answer", () => {
     for (const [answer, status] of cases) {
       const entry = await drafted(h);
       h.answers.push(answer);
-      const result = await h.replies.answer(entry, sendAnswer);
+      const result = await h.replies.answer(entry, sendAnswer, () => {});
       expect([answer.reason, result.kind === "fail" && result.status]).toEqual([
         answer.reason,
         status,
       ]);
       // A failure is not a send: the next Send goes to the bridge.
       const before = h.sends.length;
-      expect(await h.replies.answer(entry, sendAnswer)).toMatchObject({
-        kind: "deliver",
-      });
+      expect(await h.replies.answer(entry, sendAnswer, () => {})).toMatchObject(
+        {
+          kind: "deliver",
+        },
+      );
       expect([answer.reason, h.sends.length]).toEqual([
         answer.reason,
         before + 1,
@@ -444,8 +458,8 @@ describe("whatsapp replies: the member's answer", () => {
     const h = harness();
     const entry = await drafted(h);
     h.answers.push({ ok: false, reason: "unknown" });
-    await h.replies.answer(entry, sendAnswer);
-    const again = await h.replies.answer(entry, sendAnswer);
+    await h.replies.answer(entry, sendAnswer, () => {});
+    const again = await h.replies.answer(entry, sendAnswer, () => {});
     expect(again).toMatchObject({ kind: "deliver", outcome: "replied" });
     expect(h.sends.map((s) => s.requestId)).toEqual([entry.id, entry.id]);
   });
@@ -455,10 +469,10 @@ describe("whatsapp replies: the member's answer", () => {
     const entry = await drafted(h);
     // The first went out; say the agent's notice was then refused and the
     // ask stayed open.
-    await h.replies.answer(entry, sendAnswer);
+    await h.replies.answer(entry, sendAnswer, () => {});
     expect(h.sends).toHaveLength(1);
-    const again = await h.replies.answer(entry, sendAnswer);
-    const restarted = await h.make().answer(entry, sendAnswer);
+    const again = await h.replies.answer(entry, sendAnswer, () => {});
+    const restarted = await h.make().answer(entry, sendAnswer, () => {});
     expect(h.sends).toHaveLength(1);
     for (const r of [again, restarted])
       expect(r).toMatchObject({ kind: "deliver", outcome: "replied" });
@@ -495,7 +509,7 @@ describe("whatsapp replies: the member's answer", () => {
       const h = harness();
       const entry = await drafted(h);
       change(h);
-      const result = await h.replies.answer(entry, sendAnswer);
+      const result = await h.replies.answer(entry, sendAnswer, () => {});
       expect([label, h.sends.length]).toEqual([label, 0]);
       expect([
         label,
@@ -516,16 +530,20 @@ describe("whatsapp replies: the member's answer", () => {
       messaging: { app: "telegram", routeId: h.momId, text: "hi" },
     });
     if (!made.ok) throw new Error(made.code);
-    const send = await h.replies.answer(made.entry, sendAnswer);
+    const send = await h.replies.answer(made.entry, sendAnswer, () => {});
     expect(send.kind === "fail" && [send.status, send.code]).toEqual([
       409,
       "messaging_app_unknown",
     ]);
     expect(h.sends).toEqual([]);
-    const no = await h.replies.answer(made.entry, {
-      dismissed: false,
-      text: "Don't send",
-    });
+    const no = await h.replies.answer(
+      made.entry,
+      {
+        dismissed: false,
+        text: "Don't send",
+      },
+      () => {},
+    );
     expect(no).toMatchObject({ kind: "deliver", outcome: "replied" });
     // Postpone and Rewrite send nothing, so this release takes them too.
     for (const [tag, outcome] of [
@@ -533,11 +551,15 @@ describe("whatsapp replies: the member's answer", () => {
       ["rewrite", "replied"],
     ] as const)
       expect(
-        await h.replies.answer(made.entry, {
-          dismissed: false,
-          text: "Send",
-          tag,
-        }),
+        await h.replies.answer(
+          made.entry,
+          {
+            dismissed: false,
+            text: "Send",
+            tag,
+          },
+          () => {},
+        ),
       ).toMatchObject({ kind: "deliver", outcome });
     expect(h.sends).toEqual([]);
     // Its drafts take no place in the WhatsApp row's cap.
@@ -624,8 +646,12 @@ describe("whatsapp replies: a draft whose Send may have gone out", () => {
       const h = harness();
       const entry = await drafted(h);
       change?.(h);
-      const plain = await h.replies.answer(entry, input);
-      const marked = await h.replies.answer(markedDraft(entry), input);
+      const plain = await h.replies.answer(entry, input, () => {});
+      const marked = await h.replies.answer(
+        markedDraft(entry),
+        input,
+        () => {},
+      );
       expect([label, h.sends.length]).toEqual([label, 0]);
       if (plain.kind !== "deliver" || marked.kind !== "deliver")
         throw new Error(`${label}: not delivered`);
@@ -678,9 +704,17 @@ describe("whatsapp replies: a draft whose Send may have gone out", () => {
     const h = harness();
     const first = await drafted(h);
     const second = await drafted(h);
-    const marked = await h.replies.answer(markedDraft(first), sendAnswer);
-    const plain = await h.replies.answer(second, sendAnswer);
-    const again = await h.replies.answer(markedDraft(first), sendAnswer);
+    const marked = await h.replies.answer(
+      markedDraft(first),
+      sendAnswer,
+      () => {},
+    );
+    const plain = await h.replies.answer(second, sendAnswer, () => {});
+    const again = await h.replies.answer(
+      markedDraft(first),
+      sendAnswer,
+      () => {},
+    );
     expect(h.sends.map((s) => s.requestId)).toEqual([first.id, second.id]);
     for (const r of [marked, plain, again])
       expect(r).toMatchObject({ kind: "deliver", outcome: "replied" });
@@ -735,7 +769,7 @@ describe("whatsapp replies: a row that sends at once", () => {
     // The Send path: a draft made before the prefix goes out with it.
     const entry = await drafted(h, "on my way");
     h.routes.update(U, h.momId, { prefix: "[Agent]:" });
-    await h.replies.answer(entry, sendAnswer);
+    await h.replies.answer(entry, sendAnswer, () => {});
     expect(h.sends.map((s) => s.text)).toEqual(["[Agent]: on my way"]);
 
     direct(h, h.dadId, "Bot:");
@@ -749,7 +783,7 @@ describe("whatsapp replies: a row that sends at once", () => {
     // the text, on both paths (task a6127f22).
     const late = await drafted(h, "home at 8");
     h.routes.update(U, h.momId, { prefix: "  " });
-    await h.replies.answer(late, sendAnswer);
+    await h.replies.answer(late, sendAnswer, () => {});
     h.routes.update(U, h.dadId, { prefix: "" });
     await h.replies.reply("agent-a", h.dadId, "bye dad");
     expect(h.sends.slice(2).map((s) => [s.chat, s.text])).toEqual([
@@ -914,10 +948,14 @@ describe("whatsapp replies: the chat log of a send", () => {
   it("a draft the member sends is logged as the agent's once it went out; Don't send logs nothing", async () => {
     const h = harness();
     const kept = await drafted(h, "not this one");
-    await h.replies.answer(kept, { dismissed: false, text: "Don't send" });
+    await h.replies.answer(
+      kept,
+      { dismissed: false, text: "Don't send" },
+      () => {},
+    );
     expect(logged(h)).toEqual([]);
     const entry = await drafted(h, "see you at 5");
-    await h.replies.answer(entry, sendAnswer);
+    await h.replies.answer(entry, sendAnswer, () => {});
     expect(logged(h)).toEqual([
       { id: "3EB01", text: "see you at 5", agent: true },
     ]);
@@ -929,7 +967,7 @@ describe("whatsapp replies: the chat log of a send", () => {
     const h = harness();
     h.flags.logThrows = true;
     const entry = await drafted(h, "see you at 5");
-    expect(await h.replies.answer(entry, sendAnswer)).toMatchObject({
+    expect(await h.replies.answer(entry, sendAnswer, () => {})).toMatchObject({
       kind: "deliver",
       outcome: "replied",
     });
@@ -1127,7 +1165,7 @@ describe("whatsapp replies: a failure of the policy core on the row's agent", ()
       500,
       "policy_facts_invalid",
     ]);
-    const send = await h.replies.answer(entry, sendAnswer);
+    const send = await h.replies.answer(entry, sendAnswer, () => {});
     expect(send.kind === "fail" && [send.status, send.code]).toEqual([
       500,
       "policy_facts_invalid",
@@ -1137,5 +1175,174 @@ describe("whatsapp replies: a failure of the policy core on the row's agent", ()
       readRoutes(h.root, U).routes.map(() => null),
     );
     expect(h.asks.get(entry.id)).toBeDefined();
+  });
+});
+
+// Task 9bc398c2: the asks handler marks the draft "may have gone out" in
+// beforeSend, so a Send the office's restart cuts leaves the mark. The module
+// calls it once, right before the bridge send and after every check that can
+// refuse; an answer that sends nothing never calls it, and a throw stops the
+// send.
+describe("whatsapp replies: beforeSend", () => {
+  // Each call, with how many sends the bridge had then.
+  function counted(h: Harness) {
+    const calls: number[] = [];
+    return { calls, beforeSend: () => void calls.push(h.sends.length) };
+  }
+
+  // MUTANT: beforeSend after the bridge send (dies on [0]), or not called
+  // when the bridge answers a failure (dies on the failed and unknown cases).
+  it("a Send calls it once, before the bridge send, whatever the bridge answers", async () => {
+    for (const answer of [
+      null,
+      { ok: false, reason: "failed" },
+      { ok: false, reason: "unknown" },
+      { ok: false, reason: "not_linked" },
+    ] as const) {
+      const h = harness();
+      const entry = await drafted(h);
+      if (answer) h.answers.push(answer);
+      const c = counted(h);
+      await h.replies.answer(entry, sendAnswer, c.beforeSend);
+      expect([answer?.reason ?? "sent", c.calls, h.sends.length]).toEqual([
+        answer?.reason ?? "sent",
+        [0],
+        1,
+      ]);
+    }
+  });
+
+  // MUTANT: beforeSend at the top of answer, or before the row check (dies
+  // on the case that names it).
+  it("an answer that sends nothing never calls it: Don't send, other words, a dismiss, Postpone, Rewrite, a refused Send, an unknown app, a Send after one that went out, a failure of the policy core", async () => {
+    const cases: [
+      string,
+      (h: Harness) => Promise<{ entry: AskEntry; input: MessagingAnswerInput }>,
+    ][] = [
+      [
+        "don't send",
+        async (h) => ({
+          entry: await drafted(h),
+          input: { dismissed: false, text: "Don't send" },
+        }),
+      ],
+      [
+        "other words",
+        async (h) => ({
+          entry: await drafted(h),
+          input: { dismissed: false, text: "not yet" },
+        }),
+      ],
+      [
+        "dismiss",
+        async (h) => ({
+          entry: await drafted(h),
+          input: { dismissed: true, text: undefined },
+        }),
+      ],
+      [
+        "postpone",
+        async (h) => ({
+          entry: await drafted(h),
+          input: { dismissed: false, text: "Send", tag: "postpone" },
+        }),
+      ],
+      [
+        "rewrite",
+        async (h) => ({
+          entry: await drafted(h),
+          input: { dismissed: false, text: "Send", tag: "rewrite" },
+        }),
+      ],
+      [
+        "row gone",
+        async (h) => {
+          const entry = await drafted(h);
+          h.routes.remove(U, h.momId);
+          return { entry, input: sendAnswer };
+        },
+      ],
+      [
+        "unknown app",
+        async (h) => {
+          const made = h.asks.create({
+            agentId: "agent-a",
+            memberUserId: U,
+            prompt: "Send to Mom?",
+            options: [WHATSAPP_SEND_OPTION, WHATSAPP_DONT_SEND_OPTION],
+            messaging: { app: "telegram", routeId: h.momId, text: "hi" },
+          });
+          if (!made.ok) throw new Error(made.code);
+          return { entry: made.entry, input: sendAnswer };
+        },
+      ],
+      [
+        "sent before",
+        async (h) => {
+          const entry = await drafted(h);
+          await h.replies.answer(entry, sendAnswer, () => {});
+          expect(h.sends).toHaveLength(1);
+          return { entry, input: sendAnswer };
+        },
+      ],
+      [
+        "policy failure",
+        async (h) => {
+          const entry = await drafted(h);
+          plantSenderFailure();
+          return { entry, input: sendAnswer };
+        },
+      ],
+    ];
+    // Each case's own path: the outcome, the refusal or the failure code.
+    const paths: Record<string, string> = {
+      "don't send": "replied",
+      "other words": "replied",
+      dismiss: "dismissed",
+      postpone: "postponed",
+      rewrite: "replied",
+      "row gone": "messaging_route_gone",
+      "unknown app": "messaging_app_unknown",
+      "sent before": "replied",
+      "policy failure": "policy_facts_invalid",
+    };
+    for (const [label, make] of cases) {
+      const h = harness();
+      const { entry, input } = await make(h);
+      const before = h.sends.length;
+      const c = counted(h);
+      const result = await h.replies.answer(entry, input, c.beforeSend);
+      if (senderPlanted) restoreShippedCedarPolicies();
+      senderPlanted = false;
+      // The enabling condition: each case took its own path.
+      const path =
+        result.kind === "fail"
+          ? result.code
+          : (result.refusal?.code ?? result.outcome);
+      expect([label, c.calls, h.sends.length - before, path]).toEqual([
+        label,
+        [],
+        0,
+        paths[label],
+      ]);
+    }
+  });
+
+  // MUTANT: a try/catch around beforeSend that sends anyway (dies on sends).
+  it("a beforeSend that throws stops the send, and the throw reaches the caller", async () => {
+    const h = harness();
+    const entry = await drafted(h);
+    let threw = false;
+    try {
+      await h.replies.answer(entry, sendAnswer, () => {
+        throw new Error("EROFS");
+      });
+    } catch {
+      threw = true;
+    }
+    expect([threw, h.sends.length]).toEqual([true, 0]);
+    // Nothing went out, so the next Send still goes.
+    await h.replies.answer(entry, sendAnswer, () => {});
+    expect(h.sends).toHaveLength(1);
   });
 });

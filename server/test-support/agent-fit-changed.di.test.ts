@@ -35,7 +35,7 @@ function member(name: string): string {
 // What the hook saw: the id, and the agent as getAgent showed it then.
 interface Seen {
   agentId: string;
-  agent: { userId: string | null; access: string } | null;
+  agent: { userId: string | null; access: string; roomId: string } | null;
 }
 
 async function setup(opts: { throws?: boolean } = {}) {
@@ -49,7 +49,10 @@ async function setup(opts: { throws?: boolean } = {}) {
         session: { onSend: (_t, _a, s) => s.completeTurn({ text: "ok" }) },
       }),
     officeState: new OfficeState({
-      rooms: [{ id: room, name: room, prompt: null }],
+      rooms: [
+        { id: room, name: room, prompt: null },
+        { id: `${room}-b`, name: `${room}-b`, prompt: null },
+      ],
     }),
     initialRooms: [],
     onAgentFitChanged: (agentId) => {
@@ -57,7 +60,11 @@ async function setup(opts: { throws?: boolean } = {}) {
       seen.push({
         agentId,
         agent: info
-          ? { userId: info.userId, access: agentAccessOf(info) }
+          ? {
+              userId: info.userId,
+              access: agentAccessOf(info),
+              roomId: info.roomId,
+            }
           : null,
       });
       if (opts.throws) throw new Error("hook failed");
@@ -127,6 +134,38 @@ describe("onAgentFitChanged", () => {
     // The positive control: the hook is wired in this manager.
     await mgr.setAccess(id, { access: "chat" });
     expect(seen.length).toBeGreaterThan(0);
+  });
+
+  // Task 9bc398c2: a route to an agent in a room its member cannot access is
+  // dead (agent_out_of_rooms), so a move to another room is a fit change. A
+  // move within the room changes the desk only.
+  // MUTANT: the onAgentFitChanged filter without "roomId" (dies on the move);
+  // one that fires on any agent_updated with a desk (dies on the desk move).
+  it("fires on a move to another room, with the new room in place; a desk move in the same room does not fire", async () => {
+    const { mgr, seen, id, room } = await setup();
+    const roomB = `${room}-b`;
+    seen.length = 0;
+    const moved = mgr.placeAgent(id, roomB);
+    expect(moved.ok).toBe(true);
+    expect(mgr.getAgent(id)?.roomId).toBe(roomB);
+    // The hook ran after the move: getAgent shows the new room.
+    expect(seen.map((s) => [s.agentId, s.agent?.roomId])).toEqual([
+      [id, roomB],
+    ]);
+    seen.length = 0;
+    const desk = mgr.getAgent(id)!.desk;
+    const other = desk === 0 ? 1 : 0;
+    const shifted = mgr.placeAgent(id, roomB, other);
+    // The enabling condition: the desk changed, the room did not.
+    expect([
+      shifted.ok,
+      mgr.getAgent(id)?.desk,
+      mgr.getAgent(id)?.roomId,
+    ]).toEqual([true, other, roomB]);
+    expect(seen).toEqual([]);
+    // And back to the first room: it fires again.
+    expect(mgr.placeAgent(id, room).ok).toBe(true);
+    expect(seen.map((s) => [s.agentId, s.agent?.roomId])).toEqual([[id, room]]);
   });
 
   it("a hook that throws does not stop a manager change or a kill", async () => {

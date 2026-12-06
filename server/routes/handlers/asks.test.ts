@@ -2656,3 +2656,271 @@ describe("an answer and a server stop (task 3d7c839e)", () => {
     t.held[0].resolve({ ok: true });
   });
 });
+
+// Task 9bc398c2: the draft is marked "may have gone out" before its Send
+// leaves (the module calls beforeSend right before the network call), so a
+// Send the office's restart cuts leaves the mark in the asks file. The mark
+// is cleared only when the Send failed for a known reason and this answer set
+// it. The module is a fake that calls beforeSend as the real ones do; what
+// each real module does is server/whatsapp/replies.test.ts and
+// server/discord/replies.test.ts.
+describe("a reply draft's Send and the may-have-gone-out mark", () => {
+  const DRAFT = { app: "whatsapp", routeId: "r1", text: "see you at 5" };
+  const settle = () => new Promise((r) => setImmediate(r));
+
+  // A store whose file is a variable: `saved` is what a restart reads.
+  function sendRig(over: Partial<AsksDeps> = {}) {
+    let saved: AskEntry[] = [];
+    const persistence = {
+      load: () =>
+        saved.length > 0
+          ? ({ kind: "data", value: structuredClone(saved) } as const)
+          : ({ kind: "missing" } as const),
+      save: (entries: AskEntry[]) => void (saved = structuredClone(entries)),
+      quarantine: () => true,
+    };
+    const store = createAskStore({ persistence });
+    const made = store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send to Mom?",
+      options: ["Send", "Don't send"],
+      messaging: DRAFT,
+    });
+    if (!made.ok) throw new Error(made.code);
+    const id = made.entry.id;
+    // What the fake module does for the next answer: "send" calls
+    // beforeSend and then answers `result` (a promise that never settles is a
+    // Send the restart cut); "quiet" answers without a send.
+    const script: Array<{
+      send: boolean;
+      result: MessagingAnswerResult | Promise<MessagingAnswerResult>;
+    }> = [];
+    // Per answer: the mark the module got, the mark in the store and in the
+    // file right after beforeSend returned (null with no send), and whether
+    // the send went.
+    const seen: {
+      markIn: boolean;
+      markAtSend: { store: boolean; file: boolean } | null;
+    }[] = [];
+    let sends = 0;
+    const markOf = (e: AskEntry | null | undefined) =>
+      e?.messaging?.mayHaveGoneOut === true;
+    const t = rig({
+      store,
+      messaging: {
+        answer: async (entry, _input, beforeSend) => {
+          const step = script.shift() ?? {
+            send: false,
+            result: { kind: "deliver", text: "TOLD", outcome: "replied" },
+          };
+          const rec: (typeof seen)[number] = {
+            markIn: markOf(entry),
+            markAtSend: null,
+          };
+          seen.push(rec);
+          if (step.send) {
+            beforeSend();
+            rec.markAtSend = {
+              store: markOf(store.get(id)),
+              file: markOf(saved.find((e) => e.id === id)),
+            };
+            sends++;
+          }
+          return step.result;
+        },
+      },
+      ...over,
+    });
+    const reply = (text: string) =>
+      t
+        .outcome(
+          t.handlers["asks.reply"]({
+            ...t.ctx(text),
+            params: { askId: id },
+          }),
+        )
+        .catch(() => "threw");
+    const restart = () => createAskStore({ persistence });
+    return {
+      ...t,
+      store,
+      id,
+      script,
+      seen,
+      sends: () => sends,
+      reply,
+      restart,
+      markOf,
+      saved: () => saved,
+    };
+  }
+
+  // MUTANT: answerDraft keeps passing () => {} (dies on markAtSend), or marks
+  // only in memory (dies on the restarted store).
+  it("a Send the restart cuts: the draft is marked in the store and in the file before the send, and the next store reads the mark", async () => {
+    const t = sendRig();
+    t.script.push({ send: true, result: new Promise(() => {}) });
+    void t.reply("Send");
+    await settle();
+    expect(t.sends()).toBe(1);
+    expect(t.seen).toEqual([
+      { markIn: false, markAtSend: { store: true, file: true } },
+    ]);
+    // The office restarts here: the HTTP answer never comes.
+    const after = t.restart();
+    expect(t.markOf(after.get(t.id))).toBe(true);
+    // The draft as it was, with the mark only.
+    expect(after.get(t.id)?.messaging).toEqual({
+      ...DRAFT,
+      mayHaveGoneOut: true,
+    });
+  });
+
+  // MUTANT: no unmark on a known failure (dies on the store), or an unmark
+  // only in memory (dies on the file).
+  it("a Send that fails for a known reason clears the mark it set, in the store and in the file", async () => {
+    for (const res of [
+      { status: 502, code: "messaging_send_failed" },
+      { status: 502, code: "messaging_not_linked" },
+    ] as const) {
+      const t = sendRig();
+      t.script.push({
+        send: true,
+        result: { kind: "fail", ...res, error: "no" },
+      });
+      expect(await t.reply("Send")).toBe(`${res.status} ${res.code}`);
+      // The enabling condition: the mark was set while the send ran.
+      expect([res.code, t.seen[0].markAtSend]).toEqual([
+        res.code,
+        { store: true, file: true },
+      ]);
+      expect([res.code, t.store.get(t.id)?.messaging]).toEqual([
+        res.code,
+        DRAFT,
+      ]);
+      expect([res.code, t.restart().get(t.id)?.messaging]).toEqual([
+        res.code,
+        DRAFT,
+      ]);
+    }
+  });
+
+  // MUTANT: unmark whatever the earlier state (dies on the second Send's
+  // mark).
+  it("a known failure on a draft an earlier Send marked keeps the mark", async () => {
+    const t = sendRig();
+    t.script.push({
+      send: true,
+      result: {
+        kind: "fail",
+        status: 504,
+        code: "messaging_send_unknown",
+        error: "no answer in time",
+      },
+    });
+    expect(await t.reply("Send")).toBe("504 messaging_send_unknown");
+    expect(t.markOf(t.store.get(t.id))).toBe(true);
+    t.script.push({
+      send: true,
+      result: {
+        kind: "fail",
+        status: 502,
+        code: "messaging_send_failed",
+        error: "no",
+      },
+    });
+    expect(await t.reply("Send")).toBe("502 messaging_send_failed");
+    expect(t.seen.map((s) => s.markIn)).toEqual([false, true]);
+    expect(t.markOf(t.store.get(t.id))).toBe(true);
+    expect(t.markOf(t.restart().get(t.id))).toBe(true);
+  });
+
+  // MUTANT: answerDraft catches a throw of the mark and sends anyway (dies
+  // on sends).
+  it("a mark the store cannot write stops the send: nothing goes out, nobody is told, the ask stays open and unmarked", async () => {
+    const told: string[] = [];
+    const t = sendRig({
+      deliver: async (_identity, _entry, text) => {
+        told.push(text);
+        return { ok: true };
+      },
+    });
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    t.store.markSendUnknown = () => {
+      throw new Error("EROFS");
+    };
+    t.script.push({
+      send: true,
+      result: { kind: "deliver", text: "SENT", outcome: "replied" },
+    });
+    let res: string;
+    try {
+      res = await t.reply("Send");
+    } finally {
+      logged.mockRestore();
+    }
+    // The enabling condition: the module got to the send.
+    expect(t.seen).toHaveLength(1);
+    expect(t.sends()).toBe(0);
+    expect(told).toEqual([]);
+    // A 500 of some code, or a throw the executor answers 500.
+    expect([res, /^(500 |threw$)/.test(res)]).toEqual([res, true]);
+    expect(t.store.get(t.id)?.messaging).toEqual(DRAFT);
+  });
+
+  // The reply went out but the agent was not told: a later Don't send must
+  // not tell the agent "Not sent".
+  // MUTANT: unmark on a deliver failure, or unmark before the deliver (dies
+  // on the Don't send's mark).
+  it("a Send that went out and then failed to reach the agent leaves the draft open and marked; the next answer reaches the module with the mark", async () => {
+    let failDeliver = true;
+    const delivered: string[] = [];
+    const t = sendRig({
+      deliver: async (_identity, _entry, text) => {
+        delivered.push(text);
+        if (failDeliver) {
+          failDeliver = false;
+          return {
+            ok: false,
+            status: 409,
+            code: "agent_busy",
+            message: "busy",
+          };
+        }
+        return { ok: true };
+      },
+    });
+    t.script.push({
+      send: true,
+      result: { kind: "deliver", text: "SENT", outcome: "replied" },
+    });
+    expect(await t.reply("Send")).toBe("409 agent_busy");
+    expect(t.sends()).toBe(1);
+    expect(delivered).toEqual(["SENT"]);
+    expect(t.markOf(t.store.get(t.id))).toBe(true);
+    expect(await t.reply("Don't send")).toBe("noContent");
+    expect(t.seen.map((s) => s.markIn)).toEqual([false, true]);
+    expect(delivered).toEqual(["SENT", "TOLD"]);
+    expect(t.store.get(t.id)).toBeNull();
+  });
+
+  // MUTANT: answerDraft marks before it calls the module (dies on the store
+  // and the file).
+  it("an answer that sends nothing marks nothing", async () => {
+    const t = sendRig();
+    const before = t.saved().find((e) => e.id === t.id);
+    t.script.push({
+      send: false,
+      result: {
+        kind: "fail",
+        status: 409,
+        code: "messaging_app_unknown",
+        error: "no",
+      },
+    });
+    expect(await t.reply("Send")).toBe("409 messaging_app_unknown");
+    expect(t.store.get(t.id)?.messaging).toEqual(DRAFT);
+    expect(t.saved().find((e) => e.id === t.id)).toEqual(before);
+  });
+});

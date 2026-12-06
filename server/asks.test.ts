@@ -956,6 +956,86 @@ describe("the three shapes", () => {
     expect(store.get(plain.entry.id)).toEqual(plain.entry);
   });
 
+  // Task 9bc398c2: the asks handler marks a draft before its Send leaves and
+  // clears the mark when the Send failed for a known reason. The clear keeps
+  // the version (updatedAt) and the draft as it was, and the next store reads
+  // the draft unmarked.
+  // MUTANT: unmark that bumps updatedAt (dies on the version), drops
+  // channelId/replyTo (dies on the draft), or only clears memory (dies on the
+  // second store).
+  it("unmarks a marked draft, keeps its version and draft, and the next store reads it unmarked; an unmarked draft is returned as it is", () => {
+    const { path } = fileIn();
+    const first = createAskStore({
+      persistence: createAskFilePersistence(path),
+    });
+    const draft = { ...DRAFT, channelId: "c1", replyTo: "m1" };
+    const made = first.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send this?",
+      options: ["Send", "Don't send"],
+      messaging: draft,
+    });
+    if (!made.ok) throw new Error("create failed");
+    expect(first.markSendUnknown(made.entry.id)?.messaging).toEqual({
+      ...draft,
+      mayHaveGoneOut: true,
+    });
+    const version = first.get(made.entry.id)?.updatedAt;
+    expect(first.unmarkSendUnknown(made.entry.id)).toEqual(made.entry);
+    expect(first.get(made.entry.id)).toEqual(made.entry);
+    expect(first.get(made.entry.id)?.updatedAt).toBe(version);
+    // A second unmark: the draft as it is.
+    expect(first.unmarkSendUnknown(made.entry.id)).toEqual(made.entry);
+    const second = createAskStore({
+      persistence: createAskFilePersistence(path),
+    });
+    expect(second.get(made.entry.id)).toEqual(made.entry);
+  });
+
+  it("unmarks nothing and writes nothing for an ask that is gone, closed, or not a draft, or a draft with no mark", () => {
+    const saves: AskEntry[][] = [];
+    const store = createAskStore({
+      persistence: {
+        load: () => ({ kind: "missing" }),
+        save: (entries) => void saves.push(structuredClone(entries)),
+        quarantine: () => true,
+      },
+    });
+    const plain = store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Go?",
+    });
+    const closed = store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send this?",
+      options: ["Send", "Don't send"],
+      messaging: DRAFT,
+    });
+    const open = store.create({
+      agentId: "a1",
+      memberUserId: "u1",
+      prompt: "Send that?",
+      options: ["Send", "Don't send"],
+      messaging: DRAFT,
+    });
+    if (!plain.ok || !closed.ok || !open.ok) throw new Error("create failed");
+    store.markSendUnknown(closed.entry.id);
+    store.remove(closed.entry.id, { outcome: "dismissed" });
+    const before = saves.length;
+    for (const [label, id] of [
+      ["plain", plain.entry.id],
+      ["closed draft", closed.entry.id],
+      ["no such ask", "nope"],
+    ] as const)
+      expect([label, store.unmarkSendUnknown(id)]).toEqual([label, null]);
+    expect(store.unmarkSendUnknown(open.entry.id)).toEqual(open.entry);
+    expect(saves.length).toBe(before);
+    expect(store.get(plain.entry.id)).toEqual(plain.entry);
+  });
+
   it("keeps a shared ask's members and room mark through a write and a load (task 9461c464)", () => {
     const { path } = fileIn();
     const first = createAskStore({

@@ -75,12 +75,13 @@ export function quoteDraft(text: string): string {
     .join("\n");
 }
 
-// A draft whose earlier Send got no answer from the app in time
-// (messaging.mayHaveGoneOut, task 6f8bf5b4): the reply may have gone out, so
-// an answer that closes the draft without a send must not tell the agent
-// "Not sent". The agent's text opens with this instead.
+// A draft whose earlier Send did not end in a known failure
+// (messaging.mayHaveGoneOut, tasks 6f8bf5b4 and 9bc398c2): the reply may have
+// gone out, so an answer that closes the draft without a send must not tell
+// the agent "Not sent". The agent's text opens with this instead. It names
+// no cause: no answer in time, a restart and a failed tell read the same.
 export function mayHaveGoneOutOpening(appName: string, label: string): string {
-  return `May have gone out: an earlier Send of your ${appName} reply to ${label} got no answer from ${appName} in time.`;
+  return `May have gone out: the member pressed Send on your ${appName} reply to ${label} earlier.`;
 }
 
 // What the member reads when a Send is refused: `reason` after "Not sent",
@@ -183,9 +184,13 @@ export interface MessagingAppReplies {
     routeId: string,
     body: MessagingReplyBody,
   ): Promise<MessagingReplyResult>;
+  // beforeSend runs right before the reply leaves for the app, after every
+  // check that can refuse; never for an answer that sends nothing. A throw
+  // stops the send (task 9bc398c2).
   answer(
     entry: AskEntry,
     input: MessagingAnswerInput,
+    beforeSend: () => void,
   ): Promise<MessagingAnswerResult>;
 }
 
@@ -272,9 +277,9 @@ export function createMessagingReplies(
 
     // A draft of an app this release does not know goes to WhatsApp, which
     // answers it messaging_app_unknown.
-    answer: (entry, input) =>
+    answer: (entry, input, beforeSend) =>
       entry.messaging?.app === DISCORD_APP
-        ? deps.discord.answer(entry, input)
-        : deps.whatsapp.answer(entry, input),
+        ? deps.discord.answer(entry, input, beforeSend)
+        : deps.whatsapp.answer(entry, input, beforeSend),
   };
 }

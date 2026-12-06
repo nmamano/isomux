@@ -1128,8 +1128,30 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         "Replies to messaging contacts are not available in this office.",
       );
     delivering.add(entry.id);
+    // The mark goes on before the reply leaves, so a restart mid-send leaves
+    // the draft marked (task 9bc398c2). A failed write stops the send.
+    const markedBefore = entry.messaging?.mayHaveGoneOut === true;
+    let markedNow = false;
     try {
-      const res = await deps.messaging.answer(entry, input);
+      const res = await deps.messaging.answer(entry, input, () => {
+        if (markedBefore) return;
+        store.markSendUnknown(entry.id);
+        markedNow = true;
+      });
+      // A known failure: nothing went out, so this answer's mark goes.
+      if (
+        res.kind === "fail" &&
+        res.code !== "messaging_send_unknown" &&
+        markedNow
+      )
+        try {
+          store.unmarkSendUnknown(entry.id);
+        } catch (err) {
+          console.error(
+            `[asks] ${entry.id} did not go out, but the mark could not be cleared:`,
+            err,
+          );
+        }
       if (res.kind === "fail") {
         // The reply may have gone out: a later answer must not tell the
         // agent "Not sent" (task 6f8bf5b4). The member gets the 504 even

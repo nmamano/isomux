@@ -81,9 +81,13 @@ export interface DiscordReplies extends MessagingAppReplies {
     routeId: string,
     body: MessagingReplyBody,
   ): Promise<MessagingReplyResult>;
+  // beforeSend runs right before the reply leaves for the app, after every
+  // check that can refuse; never for an answer that sends nothing. A throw
+  // stops the send (task 9bc398c2).
   answer(
     entry: AskEntry,
     input: MessagingAnswerInput,
+    beforeSend: () => void,
   ): Promise<MessagingAnswerResult>;
 }
 
@@ -310,13 +314,13 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       return { ok: true, sent: true, messageId: result.id };
     },
 
-    async answer(entry, input) {
+    async answer(entry, input, beforeSend) {
       const draft = entry.messaging;
       const userId = entry.memberUserId;
       if (!draft || !userId) throw new Error("not a messaging reply draft");
       const route = deps.routes.get(userId, draft.routeId);
       const label = JSON.stringify(route?.name ?? "the route");
-      // An earlier Send got no answer in time (task 6f8bf5b4).
+      // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
       const maybeOut = draft.mayHaveGoneOut === true;
 
       const tagged = taggedDraftAnswer(
@@ -392,6 +396,7 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         };
 
       // The nonce comes from the ask id, so a retry posts once.
+      beforeSend();
       const result = await deps.rest.postMessage(view.token, where.channelId, {
         content,
         ...(typeof draft.replyTo === "string"

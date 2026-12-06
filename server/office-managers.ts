@@ -1068,7 +1068,8 @@ export function createManagers(
     whatsapp: {
       reply: (agentId, routeId, body) =>
         whatsappReplies.reply(agentId, routeId, body.text),
-      answer: (entry, input) => whatsappReplies.answer(entry, input),
+      answer: (entry, input, beforeSend) =>
+        whatsappReplies.answer(entry, input, beforeSend),
       read: (agentId, routeId, limit) =>
         whatsappReplies.read(agentId, routeId, limit),
     },

@@ -666,10 +666,14 @@ describe("discord replies: the member's answer", () => {
       replyTo: MSG,
     });
     t.h.routes.update(U, route.id, { prefix: "[Helper]" });
-    const result = await t.replies.answer(entry, {
-      dismissed: false,
-      text: "send\nthanks",
-    });
+    const result = await t.replies.answer(
+      entry,
+      {
+        dismissed: false,
+        text: "send\nthanks",
+      },
+      () => {},
+    );
     expect(t.h.posts).toEqual([
       {
         token: "fake-token",
@@ -692,7 +696,7 @@ describe("discord replies: the member's answer", () => {
     const t = harness();
     const route = t.add({ replyMode: "ask" });
     const entry = await drafted(t, route, { text: "hi" });
-    await t.replies.answer(entry, sendAnswer);
+    await t.replies.answer(entry, sendAnswer, () => {});
     expect(t.h.posts.map((p) => [p.channelId, p.req.replyTo])).toEqual([
       [GENERAL, undefined],
     ]);
@@ -707,7 +711,7 @@ describe("discord replies: the member's answer", () => {
       { dismissed: true, text: undefined },
     ]) {
       const entry = await drafted(t, route, { text: "hi" });
-      const result = await t.replies.answer(entry, input);
+      const result = await t.replies.answer(entry, input, () => {});
       expect({ input, kind: result.kind }).toEqual({ input, kind: "deliver" });
       if (input.text === "say it nicer please")
         expect(result.kind === "deliver" && result.text).toContain(input.text);
@@ -727,11 +731,15 @@ describe("discord replies: the member's answer", () => {
     ] as const)
       for (const text of ["Not before Monday", "Send", undefined]) {
         const entry = await drafted(t, route, { text: "hi" });
-        const result = await t.replies.answer(entry, {
-          dismissed: false,
-          text,
-          tag,
-        });
+        const result = await t.replies.answer(
+          entry,
+          {
+            dismissed: false,
+            text,
+            tag,
+          },
+          () => {},
+        );
         // The handler closes it; the route's open-draft cap counts it until then.
         t.h.asks.remove(entry.id, { outcome });
         expect([
@@ -756,16 +764,16 @@ describe("discord replies: the member's answer", () => {
       { ok: false, reason: "unknown", error: "timeout" },
       { ok: false, reason: "unauthorized", error: "401" },
     );
-    const first = await t.replies.answer(entry, sendAnswer);
+    const first = await t.replies.answer(entry, sendAnswer, () => {});
     expect(first.kind === "fail" && `${first.status} ${first.code}`).toBe(
       "504 messaging_send_unknown",
     );
-    const second = await t.replies.answer(entry, sendAnswer);
+    const second = await t.replies.answer(entry, sendAnswer, () => {});
     expect(second.kind === "fail" && `${second.status} ${second.code}`).toBe(
       "502 messaging_send_failed",
     );
     expect(t.h.refused).toEqual([`${U}:${BOT}`]);
-    const third = await t.replies.answer(entry, sendAnswer);
+    const third = await t.replies.answer(entry, sendAnswer, () => {});
     expect(third.kind).toBe("deliver");
     expect(t.h.posts.map((p) => p.req.nonce)).toEqual([
       nonceForAsk(entry.id),
@@ -779,7 +787,7 @@ describe("discord replies: the member's answer", () => {
     const route = t.add({ replyMode: "ask" });
     const entry = await drafted(t, route, { text: "hi" });
     t.h.connected = false;
-    const result = await t.replies.answer(entry, sendAnswer);
+    const result = await t.replies.answer(entry, sendAnswer, () => {});
     expect(result.kind === "fail" && `${result.status} ${result.code}`).toBe(
       "502 messaging_not_linked",
     );
@@ -790,12 +798,14 @@ describe("discord replies: the member's answer", () => {
     const t = harness();
     const route = t.add({ replyMode: "ask" });
     const entry = await drafted(t, route, { text: "hi" });
-    expect((await t.replies.answer(entry, sendAnswer)).kind).toBe("deliver");
-    const again = await t.replies.answer(entry, sendAnswer);
+    expect((await t.replies.answer(entry, sendAnswer, () => {})).kind).toBe(
+      "deliver",
+    );
+    const again = await t.replies.answer(entry, sendAnswer, () => {});
     expect(again).toMatchObject({ kind: "deliver", outcome: "replied" });
     // A restart: a new instance over the same STATE_ROOT reads the ring on
     // disk.
-    const restarted = await t.make().answer(entry, sendAnswer);
+    const restarted = await t.make().answer(entry, sendAnswer, () => {});
     expect(restarted).toMatchObject({ kind: "deliver", outcome: "replied" });
     expect(t.h.posts).toHaveLength(1);
   });
@@ -832,7 +842,7 @@ describe("discord replies: the member's answer", () => {
       });
       const entry = await drafted(t, route, { text: "hi", channelId: SIDE });
       change(t, route);
-      const result = await t.replies.answer(entry, sendAnswer);
+      const result = await t.replies.answer(entry, sendAnswer, () => {});
       expect([label, t.h.posts.length]).toEqual([label, 0]);
       expect([
         label,
@@ -942,8 +952,12 @@ describe("discord replies: a draft whose Send may have gone out", () => {
         channelId: SIDE,
       });
       change?.(t, route);
-      const plain = await t.replies.answer(entry, input);
-      const marked = await t.replies.answer(markedDraft(entry), input);
+      const plain = await t.replies.answer(entry, input, () => {});
+      const marked = await t.replies.answer(
+        markedDraft(entry),
+        input,
+        () => {},
+      );
       expect([label, t.h.posts.length]).toEqual([label, 0]);
       if (plain.kind !== "deliver" || marked.kind !== "deliver")
         throw new Error(`${label}: not delivered`);
@@ -1001,9 +1015,17 @@ describe("discord replies: a draft whose Send may have gone out", () => {
     const route = t.add({ replyMode: "ask" });
     const first = await drafted(t, route, { text: "hi" });
     const second = await drafted(t, route, { text: "hi" });
-    const marked = await t.replies.answer(markedDraft(first), sendAnswer);
-    const plain = await t.replies.answer(second, sendAnswer);
-    const again = await t.replies.answer(markedDraft(first), sendAnswer);
+    const marked = await t.replies.answer(
+      markedDraft(first),
+      sendAnswer,
+      () => {},
+    );
+    const plain = await t.replies.answer(second, sendAnswer, () => {});
+    const again = await t.replies.answer(
+      markedDraft(first),
+      sendAnswer,
+      () => {},
+    );
     expect(t.h.posts.map((p) => p.req.nonce)).toEqual([
       nonceForAsk(first.id),
       nonceForAsk(second.id),
@@ -1071,7 +1093,7 @@ describe("discord replies: a failure of the policy core on the route's agent", (
     expect(
       outcome(await t.replies.reply("agent-a", route.id, { text: "hi" })),
     ).toBe("500 policy_facts_invalid");
-    const send = await t.replies.answer(entry, sendAnswer);
+    const send = await t.replies.answer(entry, sendAnswer, () => {});
     expect(send.kind === "fail" && [send.status, send.code]).toEqual([
       500,
       "policy_facts_invalid",
@@ -1079,5 +1101,150 @@ describe("discord replies: a failure of the policy core on the route's agent", (
     expect(t.h.posts).toEqual([]);
     expect(t.h.routes.rows(U).map((r) => r.dead ?? null)).toEqual([null]);
     expect(t.h.asks.get(entry.id)).toBeDefined();
+  });
+});
+
+// Task 9bc398c2: the asks handler marks the draft "may have gone out" in
+// beforeSend, so a Send the office's restart cuts leaves the mark. The module
+// calls it once, right before the post and after every check that can
+// refuse; an answer that posts nothing never calls it, and a throw stops the
+// post.
+describe("discord replies: beforeSend", () => {
+  // Each call, with how many posts Discord had then.
+  function counted(t: Harness) {
+    const calls: number[] = [];
+    return { calls, beforeSend: () => void calls.push(t.h.posts.length) };
+  }
+
+  // MUTANT: beforeSend after the post (dies on [0]), or not called when
+  // Discord answers a failure (dies on the failed and unknown cases).
+  it("a Send calls it once, before the post, whatever Discord answers", async () => {
+    for (const answer of [
+      null,
+      { ok: false, reason: "failed", error: "500" },
+      { ok: false, reason: "unknown", error: "timeout" },
+      { ok: false, reason: "unauthorized", error: "401" },
+    ] as const) {
+      const t = harness();
+      const route = t.add({ replyMode: "ask" });
+      const entry = await drafted(t, route, { text: "hi" });
+      if (answer) t.h.answers.push(answer);
+      const c = counted(t);
+      await t.replies.answer(entry, sendAnswer, c.beforeSend);
+      expect([answer?.reason ?? "posted", c.calls, t.h.posts.length]).toEqual([
+        answer?.reason ?? "posted",
+        [0],
+        1,
+      ]);
+    }
+  });
+
+  // MUTANT: beforeSend at the top of answer, or before the route, bot or
+  // cap check (dies on the case that names it).
+  it("an answer that posts nothing never calls it: Don't send, a dismiss, Postpone, Rewrite, a refused Send, over the cap, a bot not connected, a Send after one that went out, a failure of the policy core", async () => {
+    const cases: [
+      string,
+      MessagingAnswerInput,
+      (t: Harness, route: DiscordRoute) => Promise<void> | void,
+      string,
+      string?,
+    ][] = [
+      [
+        "don't send",
+        { dismissed: false, text: "Don't send" },
+        () => {},
+        "replied",
+      ],
+      ["dismiss", { dismissed: true, text: undefined }, () => {}, "dismissed"],
+      [
+        "postpone",
+        { dismissed: false, text: "Send", tag: "postpone" },
+        () => {},
+        "postponed",
+      ],
+      [
+        "rewrite",
+        { dismissed: false, text: "Send", tag: "rewrite" },
+        () => {},
+        "replied",
+      ],
+      [
+        "route gone",
+        sendAnswer,
+        (t, r) => void t.h.routes.remove(U, r.id),
+        "messaging_route_gone",
+      ],
+      [
+        "over the cap",
+        sendAnswer,
+        (t, r) => void t.h.routes.update(U, r.id, { prefix: "[Helper]" }),
+        "messaging_text_too_long",
+        "x".repeat(DISCORD_REPLY_MAX_CHARS),
+      ],
+      [
+        "bot not connected",
+        sendAnswer,
+        (t) => void (t.h.connected = false),
+        "messaging_not_linked",
+      ],
+      [
+        "sent before",
+        sendAnswer,
+        async (t, r) => {
+          const entry = t.h.asks
+            .listAll()
+            .find((e) => e.messaging?.routeId === r.id)!;
+          await t.replies.answer(entry, sendAnswer, () => {});
+          expect(t.h.posts).toHaveLength(1);
+        },
+        "replied",
+      ],
+      [
+        "policy failure",
+        sendAnswer,
+        () => plantSenderFailure(),
+        "policy_facts_invalid",
+      ],
+    ];
+    for (const [label, input, change, path, text] of cases) {
+      const t = harness();
+      const route = t.add({ replyMode: "ask" });
+      const entry = await drafted(t, route, { text: text ?? "hi" });
+      await change(t, route);
+      const before = t.h.posts.length;
+      const c = counted(t);
+      const result = await t.replies.answer(entry, input, c.beforeSend);
+      if (senderPlanted) restoreShippedCedarPolicies();
+      senderPlanted = false;
+      // The enabling condition: each case took its own path.
+      const took =
+        result.kind === "fail"
+          ? result.code
+          : (result.refusal?.code ?? result.outcome);
+      expect([label, c.calls, t.h.posts.length - before, took]).toEqual([
+        label,
+        [],
+        0,
+        path,
+      ]);
+    }
+  });
+
+  // MUTANT: a try/catch around beforeSend that posts anyway (dies on posts).
+  it("a beforeSend that throws stops the post, and the throw reaches the caller", async () => {
+    const t = harness();
+    const route = t.add({ replyMode: "ask" });
+    const entry = await drafted(t, route, { text: "hi" });
+    let threw = false;
+    try {
+      await t.replies.answer(entry, sendAnswer, () => {
+        throw new Error("EROFS");
+      });
+    } catch {
+      threw = true;
+    }
+    expect([threw, t.h.posts.length]).toEqual([true, 0]);
+    await t.replies.answer(entry, sendAnswer, () => {});
+    expect(t.h.posts).toHaveLength(1);
   });
 });

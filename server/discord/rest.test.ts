@@ -337,7 +337,7 @@ describe("discord rest: a post as the bot", () => {
     expect(body.allowed_mentions).toEqual({ parse: [], replied_user: false });
   });
 
-  it("each answer has its reason: 401, 403, 404, another 4xx, 5xx or a bad body, a network error, a timeout; no error text carries the token", async () => {
+  it("each answer has its reason: 401, 403, 404, another 4xx, a 5xx, a 2xx with no message id, a network error, a timeout; no error text carries the token", async () => {
     const cases: [() => Response, string][] = [
       [() => json(401, { message: "401: Unauthorized" }), "unauthorized"],
       [
@@ -354,8 +354,12 @@ describe("discord rest: a post as the bot", () => {
         "rejected",
       ],
       [() => json(502, { message: `bad gateway ${TOKEN}` }), "failed"],
-      [() => new Response("<html>", { status: 200 }), "failed"],
-      [() => json(200, { channel_id: CHANNEL }), "failed"],
+      // A 2xx is a post Discord took, whatever its body: it may be in the
+      // channel (task 9bc398c2).
+      // MUTANT: rest.ts maps a 2xx with no message id to "failed" (dies on
+      // both).
+      [() => new Response("<html>", { status: 200 }), "unknown"],
+      [() => json(200, { channel_id: CHANNEL }), "unknown"],
       [throwing(`socket hang up for Bot ${TOKEN}`, "TypeError"), "unknown"],
       [throwing("The operation timed out.", "TimeoutError"), "unknown"],
     ];
