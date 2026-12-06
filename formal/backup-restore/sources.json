@@ -1,0 +1,76 @@
+{
+  "sources": [
+    {
+      "path": "server/backup-exclusions.ts",
+      "symbols": {
+        "BACKUP_EXCLUSIONS": "301f0618844099de438842e13c529f906bc817c059b799f310959b847cd02763"
+      }
+    },
+    {
+      "path": "server/lockdown.ts",
+      "symbols": {
+        "QUARANTINED_FILES": "8af263cec1a89db933eeef79f9dbc23a6c93871c8d46b3ae54328fe733f5e45f",
+        "quarantineCredentials": "05d29129ce20f2dcaa7bb8689024b4189c661377bfd988ce649ecb5791eef889"
+      }
+    },
+    {
+      "path": "server/locked-office.ts",
+      "file": "c4108af59987d94c057648a9bc552feb96636918788c9f810a7605f0a5506f2d"
+    },
+    {
+      "path": "internal-docs/backup-restore.md",
+      "file": "3dd4ee9190b5349d3dc89f23ed3799a644acd9ab95035639f4c0512049694e86"
+    },
+    {
+      "path": "server/office-users-routes.ts",
+      "symbols": {
+        "archivedConnectionsOf": "6f6676039bfd97ca6489877cd808868603cb825a5a2c210c8db31da20ea99d96",
+        "createUsersRoutes": "198a7510d6aff0a815abc4d00e820238dfe95433f9d7844ae00c0b1ffd1241f3"
+      }
+    },
+    {
+      "path": "server/removed-members.ts",
+      "symbols": {
+        "archiveRemovedMember": "3138c3f0d39675117d7ec36a3497ae3b4a327a1f7bb78dcccf7bc4bfc35140fb",
+        "readArchivedConnections": "d08918245edc9f5e1ff40add89c0f2efd3d4509c4ca246ab654b2df7792956c6",
+        "restoreArchivedFiles": "83e6e43b04612c4be6e5a639f940106d1aae3da2375b8b5cfaa2d163aacd14d8",
+        "dropRemovedMember": "8f97a797638c282131fe7f2f80bcb3f9b27a33c63d841f8e26ace37d28986bee",
+        "purgeExpiredRemovedMembers": "142b900e954c90a284db7c100520b89357d78d21b98e130633cc46636dd9b313",
+        "reconcileRemovedMembers": "8e39fcb974f5c7711f10ccbd0cb50dbc54b9a8d41b2fbce74e73708066b4abc8"
+      }
+    },
+    {
+      "path": "server/identity/tokens.ts",
+      "file": "3c63380781c8382a4cafe5312614f2da2e0d3c19e14bdc8f1c82ace57a928d9b"
+    },
+    {
+      "path": "server/device-pairing.ts",
+      "file": "8eebe0e4bc38bee2a5502a560cad27d7842c5d2037f25265440a659ad89ae4fb"
+    },
+    {
+      "path": "server/auth.ts",
+      "symbols": {
+        "revokeSignIns": "e49266b7e11fe467b046bc9af468e42f9c24dde8c94c1681b7c76ad810a49dec"
+      }
+    },
+    {
+      "path": "server/api-tokens.ts",
+      "symbols": {
+        "revokeApiTokensOfUser": "95b4bf4c35cfd1ac38bb4c1af929f4e00dee67ee7a20ffaa19939fc1483fed4f"
+      }
+    },
+    {
+      "path": "server/app-auth.ts",
+      "symbols": {
+        "startAppSession": "34661cc04be41c8ebf2e1ef9b7c4195a9f0f80567ef9c9609f0ba84156876d82",
+        "validateAppSession": "3a442c8dc4b93dc3944df0006577e1b895d3f277939fa9dc74bc4a8c9c06172c"
+      }
+    },
+    {
+      "path": "server/member-os-users.ts",
+      "symbols": {
+        "memberOsUserState": "26cd0fbbe03eef1b5acf05429777bbeb69f389c6a9777d15f36e8a90abb014a4"
+      }
+    }
+  ]
+}

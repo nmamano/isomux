@@ -562,6 +562,10 @@ signed in until that session would have expired anyway.
 - **Restore the omitted user credentials.** Managed
   environment variables, provider logins and agent browser logins cannot be
   re-minted by Isomux.
+- **A restore brings back what was ended after the copy.** Sessions,
+  links, API tokens, sign-in emails, paired browsers and computers, deleted
+  members, roles, kills and lower agent levels: `formal/backup-restore`
+  (task 1c450da4).
 - **A restore undoes a lockdown's revocations.** A backup taken before
   `rescue lockdown` still holds the sign-ins, API tokens, invites,
   browser extension pairings and computer pairings the lock moved aside,
