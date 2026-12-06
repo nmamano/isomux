@@ -857,9 +857,15 @@ export function setResumeCostBase(
   entry: { resumeCostBaseUSD?: number },
   restoredCostUSD: number | null,
 ): boolean {
-  if (entry.resumeCostBaseUSD === (restoredCostUSD ?? undefined)) return false;
-  if (restoredCostUSD === null) delete entry.resumeCostBaseUSD;
-  else entry.resumeCostBaseUSD = restoredCostUSD;
+  // 0 (no cost-state yet) counts on from zero: the same as no base, and
+  // without a base a cumulative cost overwrites as before.
+  const base =
+    restoredCostUSD !== null && restoredCostUSD > 0
+      ? restoredCostUSD
+      : undefined;
+  if (entry.resumeCostBaseUSD === base) return false;
+  if (base === undefined) delete entry.resumeCostBaseUSD;
+  else entry.resumeCostBaseUSD = base;
   return true;
 }
 

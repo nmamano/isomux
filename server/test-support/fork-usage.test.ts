@@ -290,6 +290,15 @@ describe("B1 rollSessionUsageOnResume (Phase 1.4a)", () => {
     expect(lifetimeCost("z")).toBe(6);
   });
 
+  it("treats a restored cost of 0 as no base: cumulative cost overwrites", () => {
+    accumulateSessionUsage(A, "o", tok, 2);
+    rollSessionUsageOnResume(A, "o", 0); // the transcript has no cost-state
+    expect(loadSessionsMap(A)["o"].resumeCostBaseUSD).toBeUndefined();
+    accumulateSessionUsage(A, "o", tok, 5);
+    accumulateSessionUsage(A, "o", tok, 4); // legacy overwrite, no re-anchor
+    expect(loadSessionsMap(A)["o"].usage?.costUSD).toBe(4);
+  });
+
   it("leaves turn-mode cost untouched by a base", () => {
     accumulateSessionUsage(A, "t", tok, 2, { costMode: "turn", usageId: "1" });
     rollSessionUsageOnResume(A, "t", 2);
