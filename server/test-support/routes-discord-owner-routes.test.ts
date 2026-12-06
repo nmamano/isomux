@@ -262,7 +262,10 @@ describe("a Discord route's agent", () => {
     expect(await deadOf(o, o.casey.rawSessionId)).toEqual([]);
   });
 
-  it("an owner's route to another member's agent goes dead when the owner becomes a member; the route to their own agent stays live", async () => {
+  // A route acts with its member's reach (Isomux PM, 2026-12-06): a demoted
+  // owner keeps the route to their own agent only in a room they still reach.
+  // A dead mark stays until the member saves the route (task d6e8b37e).
+  it("an owner's route to another member's agent goes dead when the owner becomes a member; the route to their own agent is live only while they reach its room, and a dead mark stays until a save", async () => {
     const o = await office();
     const pm = await o.spawn("PM", "casey");
     const helper = await o.spawn("Helper", "morgan");
@@ -281,9 +284,44 @@ describe("a Discord route's agent", () => {
       { method: "PATCH", body: { role: "member" } },
     );
     expect(demoted.status).toBe(200);
+    const access = async (allowedRooms: string[]) =>
+      (
+        await api(
+          o.srv,
+          `/api/users/${o.morgan.username}/access`,
+          o.dana.rawSessionId,
+          { method: "PUT", body: { allowedRooms } },
+        )
+      ).status;
+    // A demoted owner has no room: the route to their own agent is dead.
+    expect(await deadOf(o, o.morgan.rawSessionId)).toEqual([
+      ["d_1", "agent_not_yours"],
+      ["d_2", "agent_out_of_rooms"],
+    ]);
+    // The room comes back: the mark stays until the member saves the route.
+    expect(await access([o.srv.agentManager.getRooms()[0].id])).toBe(200);
+    expect(await deadOf(o, o.morgan.rawSessionId)).toEqual([
+      ["d_1", "agent_not_yours"],
+      ["d_2", "agent_out_of_rooms"],
+    ]);
+    const saved = await api(
+      o.srv,
+      "/api/discord/routes/d_2",
+      o.morgan.rawSessionId,
+      {
+        method: "PATCH",
+        body: {},
+      },
+    );
+    expect(saved.status).toBe(200);
     expect(await deadOf(o, o.morgan.rawSessionId)).toEqual([
       ["d_1", "agent_not_yours"],
       ["d_2", null],
+    ]);
+    expect(await access([])).toBe(200);
+    expect(await deadOf(o, o.morgan.rawSessionId)).toEqual([
+      ["d_1", "agent_not_yours"],
+      ["d_2", "agent_out_of_rooms"],
     ]);
   });
 });

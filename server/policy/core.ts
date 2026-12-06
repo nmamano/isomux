@@ -475,6 +475,61 @@ export interface AppHostRequestFacts {
 export const APP_ACTIONS = ["app.open", "app.request"] as const;
 export type AppAction = (typeof APP_ACTIONS)[number];
 
+// sender.route (row 16, server/policy/senders.ts): which agent a member's
+// Discord or WhatsApp route may feed (agentProblem). exists: the agent
+// exists; own: its manager is the route's member; chatOnly: it is at Chat;
+// roomAccess: the member reaches the agent's room as a direct message
+// from the member would (row 2's room answer, a fact); isOfficeOwner: the
+// member is an office owner.
+export interface RouteMemberFacts {
+  isOfficeOwner: boolean;
+}
+export interface RouteAgentFacts {
+  exists: boolean;
+  own: boolean;
+  chatOnly: boolean;
+  roomAccess: boolean;
+}
+
+// sender.author (row 16): a Discord message from a bot or a webhook
+// (automated) reaches the agent only on a route with includeBots.
+export interface DiscordAuthorFacts {
+  automated: boolean;
+  includeBots: boolean;
+}
+
+// target.reach (row 16, server/policy/targets.ts): the owner of a webhook
+// or a schedule reaches its target agent (ownerReachesAgent); use "write"
+// adds the caller at a create or an update (agentTargetReachable). known:
+// the owner's record exists; validId: a safe agent id; placed: the agent
+// is in a live room; roomAccess: the owner has access to that room (row 9);
+// fits: the owner, capped by its pack, fits the agent (row 4's agent.fit);
+// callerLimited: the caller is a room-limited token; callerRoomAccess: it
+// has access to the agent's room.
+export interface TargetOwnerFacts {
+  known: boolean;
+  callerLimited: boolean;
+}
+export interface TargetAgentFacts {
+  use: string;
+  validId: boolean;
+  placed: boolean;
+  roomAccess: boolean;
+  fits: boolean;
+  callerRoomAccess: boolean;
+}
+
+// target.job (row 16): the owner of a webhook runs its schedule target
+// (ownerMayRunCronjob). ownsJob: the job's maker is the owner.
+export interface JobOwnerFacts {
+  known: boolean;
+  isOfficeOwner: boolean;
+}
+export interface TargetJobFacts {
+  jobExists: boolean;
+  ownsJob: boolean;
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -568,6 +623,30 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "sender.route";
+      principal: RouteMemberFacts;
+      resource: RouteAgentFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "sender.author";
+      principal: Record<string, never>;
+      resource: DiscordAuthorFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "target.reach";
+      principal: TargetOwnerFacts;
+      resource: TargetAgentFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "target.job";
+      principal: JobOwnerFacts;
+      resource: TargetJobFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "secret.swap";
       principal: SecretClientFacts;
       resource: SecretFacts;
@@ -616,6 +695,10 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "folder.packSet",
   ...SCHEDULE_ACTIONS,
   ...APP_ACTIONS,
+  "sender.route",
+  "sender.author",
+  "target.reach",
+  "target.job",
 ];
 
 // The principal and resource entity types of each action in
@@ -662,6 +745,10 @@ export const ACTION_TYPES: Readonly<
   "schedule.maker": { principal: "ScheduleMaker", resource: "ScheduleJob" },
   "app.open": { principal: "AppViewer", resource: "AppPlace" },
   "app.request": { principal: "AppRequester", resource: "AppHostRequest" },
+  "sender.route": { principal: "RouteMember", resource: "RouteAgent" },
+  "sender.author": { principal: "AuthorSource", resource: "DiscordAuthor" },
+  "target.reach": { principal: "TargetOwner", resource: "TargetAgent" },
+  "target.job": { principal: "JobOwner", resource: "TargetJob" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -707,6 +794,9 @@ export const POLICY_IDS = {
   scheduleFactsInvalid: "schedule-facts-invalid",
   appFactsInvalid: "app-facts-invalid",
   requestFactsInvalid: "request-facts-invalid",
+  senderFactsInvalid: "sender-facts-invalid",
+  targetFactsInvalid: "target-facts-invalid",
+  jobFactsInvalid: "job-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -726,6 +816,9 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.scheduleFactsInvalid,
   POLICY_IDS.appFactsInvalid,
   POLICY_IDS.requestFactsInvalid,
+  POLICY_IDS.senderFactsInvalid,
+  POLICY_IDS.targetFactsInvalid,
+  POLICY_IDS.jobFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

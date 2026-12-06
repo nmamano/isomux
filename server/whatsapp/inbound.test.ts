@@ -119,7 +119,7 @@ function harness(from?: { root: string; seen: Ring; sent: Ring; t: number }) {
     sent,
     root: stateRoot,
     routes: { ...ROUTES } as Record<string, WhatsAppRoute>,
-    dead: null as WhatsAppRouteDead | null,
+    dead: null as WhatsAppRouteDead | null | { failure: string },
     linkedAt: LINKED_AT as number | null,
     deliverThrows: false,
     deliveries: [] as {
@@ -140,7 +140,7 @@ function harness(from?: { root: string; seen: Ring; sent: Ring; t: number }) {
     chatLog: (userId, chat) => openChatLog(stateRoot, userId, chat),
     check: () => {
       h.checks++;
-      return h.dead;
+      return h.dead as WhatsAppRouteDead | null;
     },
     memberName: () => "Morgan",
     deliver: (userId, route, text) => {
@@ -494,6 +494,26 @@ describe("whatsapp inbound: the row and the office", () => {
     h.clock.advance(WHATSAPP_BURST_MAX_MS);
     expect(h.checks).toBeGreaterThan(0);
     expect(h.deliveries).toEqual([]);
+  });
+
+  // A failure of the policy core on the check (task 00d83732 slice 16):
+  // nothing is delivered, and the lines stay undelivered in the chat log, so
+  // they go with the next delivery. MUTANT: a flush that reads a failure as
+  // live (dies on the first list), or marks the lines delivered (dies on the
+  // second).
+  it("a failure of the check delivers nothing, and its lines go with the next delivery", () => {
+    const { h, inbound, msg } = harness();
+    h.dead = { failure: "policy_facts_invalid" };
+    inbound.onMessage(U, msg({ text: "held" }));
+    h.clock.advance(WHATSAPP_BURST_MAX_MS);
+    expect(h.checks).toBeGreaterThan(0);
+    expect(h.deliveries).toEqual([]);
+    h.dead = null;
+    inbound.onMessage(U, msg({ text: "next" }));
+    h.clock.advance(WHATSAPP_BURST_MAX_MS);
+    expect(h.deliveries.map((d) => d.lines.map((l) => l.text))).toEqual([
+      ["held", "next"],
+    ]);
   });
 
   it("the office stopping delivers every pending burst at once; a gone link drops them", () => {

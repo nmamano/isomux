@@ -1661,6 +1661,8 @@ Coses que pots fer per ell:
   "integrations.whatsapp.rows.dead.agentGone": "Agent eliminat",
   "integrations.whatsapp.rows.dead.agentNotYours": "Ja no és el teu agent",
   "integrations.whatsapp.rows.dead.agentChatOnly": "L’agent té accés Xat",
+  "integrations.whatsapp.rows.dead.agentOutOfRooms":
+    "Agent fora de les teves sales. Demana a un propietari de l’oficina que el mogui a una de les teves sales o que et doni accés, i després Edita i Desa",
   "integrations.whatsapp.rows.error.taken":
     "Aquest xat ja és a la llista, o la llista és plena.",
   "integrations.discord.token": "Token del bot",
@@ -4923,6 +4925,8 @@ Coses que pots fer per ell:
     "No es pot iniciar l'ordre: {error}",
   "systemEntries.scheduleRun.agentUnreachable":
     "L'agent ja no existeix, o el propietari de la programació no té accés a la seva sala.",
+  "systemEntries.scheduleRun.agentUnchecked":
+    "Aquesta programació no s'ha executat: Isomux no ha pogut comprovar que el seu propietari arribi a l'agent. Avisa el propietari de l'oficina.",
   "systemEntries.scheduleRun.agentStopped":
     "L'agent està aturat o en estat d'error, així que no ha rebut el missatge.",
   "systemEntries.scheduleRun.agentQueueFull":

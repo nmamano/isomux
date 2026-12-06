@@ -330,3 +330,53 @@ action "app.request" appliesTo {
   resource: AppHostRequest,
   context: {},
 };
+
+// sender.route: which agent a member's messaging route may feed (row 16,
+// server/policy/senders.ts).
+entity RouteMember = { isOfficeOwner: Bool };
+entity RouteAgent = {
+  exists: Bool,
+  own: Bool,
+  chatOnly: Bool,
+  roomAccess: Bool,
+};
+action "sender.route" appliesTo {
+  principal: RouteMember,
+  resource: RouteAgent,
+  context: {},
+};
+
+// sender.author: a Discord bot or webhook message on a route.
+entity AuthorSource = {};
+entity DiscordAuthor = { automated: Bool, includeBots: Bool };
+action "sender.author" appliesTo {
+  principal: AuthorSource,
+  resource: DiscordAuthor,
+  context: {},
+};
+
+// target.reach: the owner of a webhook or a schedule reaches its target
+// agent (row 16, server/policy/targets.ts). use: "dispatch" or "write".
+entity TargetOwner = { known: Bool, callerLimited: Bool };
+entity TargetAgent = {
+  use: String,
+  validId: Bool,
+  placed: Bool,
+  roomAccess: Bool,
+  fits: Bool,
+  callerRoomAccess: Bool,
+};
+action "target.reach" appliesTo {
+  principal: TargetOwner,
+  resource: TargetAgent,
+  context: {},
+};
+
+// target.job: the owner of a webhook runs its schedule target.
+entity JobOwner = { known: Bool, isOfficeOwner: Bool };
+entity TargetJob = { jobExists: Bool, ownsJob: Bool };
+action "target.job" appliesTo {
+  principal: JobOwner,
+  resource: TargetJob,
+  context: {},
+};

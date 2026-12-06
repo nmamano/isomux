@@ -63,7 +63,8 @@ function isRoute(v: unknown): v is WhatsAppRoute {
     (r.dead === undefined ||
       r.dead === "agent_gone" ||
       r.dead === "agent_not_yours" ||
-      r.dead === "agent_chat_only")
+      r.dead === "agent_chat_only" ||
+      r.dead === "agent_out_of_rooms")
   );
 }
 

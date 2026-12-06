@@ -368,6 +368,7 @@ const DEAD: Record<WhatsAppRouteDead, PlainMessageKey> = {
   agent_gone: "integrations.whatsapp.rows.dead.agentGone",
   agent_not_yours: "integrations.whatsapp.rows.dead.agentNotYours",
   agent_chat_only: "integrations.whatsapp.rows.dead.agentChatOnly",
+  agent_out_of_rooms: "integrations.whatsapp.rows.dead.agentOutOfRooms",
 };
 
 const TRIGGER: Record<WhatsAppRouteTrigger, PlainMessageKey> = {

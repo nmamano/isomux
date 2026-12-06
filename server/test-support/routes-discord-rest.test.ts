@@ -14,7 +14,7 @@ import type { DiscordRoute } from "../../shared/discord.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import { readDiscordRoutes, writeDiscordRoutes } from "../discord/store.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
-import { getUserByName } from "../users.ts";
+import { getUserByName, updateUserById } from "../users.ts";
 import { startTestServer, type TestServer } from "./harness.ts";
 
 let server: TestServer | null = null;
@@ -160,6 +160,9 @@ describe("discord routes: the member's privileged agent", () => {
       if (!agent) throw new Error("spawn returned null");
       return agent;
     };
+    // Mia reaches the room of her agents: a route acts with its member's
+    // reach (Isomux PM, 2026-12-06).
+    expect(updateUserById(ids.mia, { allowedRooms: [roomId] }).ok).toBe(true);
     const helper = await spawn("Helper", mia.username, ids.mia);
     const plain = await spawn("Plain", mia.username, ids.mia);
     const nedBot = await spawn("NedBot", ned.username, ids.ned);

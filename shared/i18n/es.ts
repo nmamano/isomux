@@ -1662,6 +1662,8 @@ Cosas que puedes hacer por él:
   "integrations.whatsapp.rows.dead.agentNotYours": "Ya no es tu agente",
   "integrations.whatsapp.rows.dead.agentChatOnly":
     "El agente tiene acceso Chat",
+  "integrations.whatsapp.rows.dead.agentOutOfRooms":
+    "Agente fuera de tus salas. Pide a un propietario de la oficina que lo mueva a una de tus salas o que te dé acceso, y luego Editar y Guardar",
   "integrations.whatsapp.rows.error.taken":
     "Este chat ya está en la lista, o la lista está llena.",
   "integrations.discord.token": "Token del bot",
@@ -4919,6 +4921,8 @@ Cosas que puedes hacer por él:
     "No se puede iniciar el comando: {error}",
   "systemEntries.scheduleRun.agentUnreachable":
     "El agente ya no existe, o el propietario de la programación no tiene acceso a su sala.",
+  "systemEntries.scheduleRun.agentUnchecked":
+    "Esta programación no se ejecutó: Isomux no pudo comprobar que su propietario llega al agente. Avisa al propietario de la oficina.",
   "systemEntries.scheduleRun.agentStopped":
     "El agente está detenido o en estado de error, así que no recibió el mensaje.",
   "systemEntries.scheduleRun.agentQueueFull":

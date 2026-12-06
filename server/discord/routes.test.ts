@@ -86,6 +86,7 @@ function harness(stateRoot?: string) {
     botIds: (userId) => h.bots.get(userId) ?? [],
     guilds: (botId) => h.guilds.get(botId) ?? null,
     isOfficeOwner: (userId) => h.owners.has(userId),
+    memberReachesAgentRoom: () => true,
     membersWithBots: () => [...h.bots.keys()],
     onChange: () => {},
   });

@@ -22,6 +22,12 @@ import {
   type WhatsAppReplies,
 } from "./replies.ts";
 import { createWhatsAppRoutes } from "./routes.ts";
+import {
+  restoreShippedCedarPolicies,
+  setCedarPoliciesForTest,
+  shippedPolicyText,
+} from "../policy/cedar.ts";
+import { takePolicyEvents } from "../policy/policy-events.ts";
 import { openIdRing, readRoutes } from "./routes-store.ts";
 import { WHATSAPP_CHAT_LOG_MAX, openChatLog } from "./chat-log.ts";
 import { memberDir } from "./store.ts";
@@ -63,6 +69,7 @@ function harness() {
     agent: (id) => agents.get(id) ?? null,
     linkedPhone: (userId) => (userId === U ? "447700900111" : null),
     isOfficeOwner: () => false,
+    memberReachesAgentRoom: () => true,
     linkedMembers: () => [U],
     onChange: () => {},
   });
@@ -936,5 +943,57 @@ describe("whatsapp replies: read", () => {
       409,
       "messaging_route_dead",
     ]);
+  });
+});
+
+// A failure of the policy core on the route check (task 00d83732 slice 16,
+// D1): every sender.route decision is policy_facts_invalid until restored.
+let senderPlanted = false;
+function plantSenderFailure(): void {
+  const text = shippedPolicyText();
+  const at = text.indexOf('@id("sender-facts-invalid")');
+  const unless = text.indexOf("unless {", at);
+  const end = text.indexOf("};", unless);
+  expect([at > 0, unless > at, end > unless]).toEqual([true, true, true]);
+  senderPlanted = true;
+  setCedarPoliciesForTest(
+    `${text.slice(0, unless)}unless { false && (${text.slice(unless + "unless {".length, end)}) ${text.slice(end)}`,
+  );
+}
+afterEach(() => {
+  if (senderPlanted) restoreShippedCedarPolicies();
+  senderPlanted = false;
+  takePolicyEvents();
+});
+
+describe("whatsapp replies: a failure of the policy core on the row's agent", () => {
+  // MUTANT: a read, a reply or a draft's Send that reads a failure as a
+  // dead row (409, "no longer reaches you") or as a live one (dies here).
+  it("the read, the reply and a draft's Send answer 500 with the code; nothing goes out, nothing is marked dead, the draft stays open", async () => {
+    const h = harness();
+    const entry = await drafted(h);
+    // The enabling condition: with the rules, the read passes.
+    expect(h.replies.read("agent-a", h.momId, "5").ok).toBe(true);
+    plantSenderFailure();
+    const read = h.replies.read("agent-a", h.momId, "5");
+    expect(read.ok === false && [read.status, read.code]).toEqual([
+      500,
+      "policy_facts_invalid",
+    ]);
+    const reply = await h.replies.reply("agent-a", h.momId, "hi");
+    expect(reply.ok === false && [reply.status, reply.code]).toEqual([
+      500,
+      "policy_facts_invalid",
+    ]);
+    const send = await h.replies.answer(entry, sendAnswer);
+    expect(send.kind === "fail" && [send.status, send.code]).toEqual([
+      500,
+      "policy_facts_invalid",
+    ]);
+    expect(h.sends).toEqual([]);
+    expect(readRoutes(h.root, U).routes.map((r) => r.dead ?? null)).toEqual(
+      readRoutes(h.root, U).routes.map(() => null),
+    );
+    expect(h.asks.get(entry.id)).toBeDefined();
   });
 });

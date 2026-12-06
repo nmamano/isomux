@@ -5,6 +5,7 @@
 // route (d_...) of the agent's member. A route that is not the caller's, in
 // either app, is the same 404, and every field check comes after that one.
 
+import type { PolicyFailure } from "../policy/core.ts";
 import { DISCORD_APP } from "../../shared/discord.ts";
 import type {
   MessagingReadResult,
@@ -14,7 +15,7 @@ import type { AskEntry } from "../../shared/types.ts";
 
 export type MessagingReplyFailure = {
   ok: false;
-  status: 400 | 404 | 409 | 429 | 502 | 504;
+  status: 400 | 404 | 409 | 429 | 500 | 502 | 504;
   code: string;
   error: string;
 };
@@ -38,7 +39,23 @@ export type MessagingAnswerResult =
       outcome: "replied" | "dismissed" | "postponed";
       refusal?: { status: 409; code: string; error: string };
     }
-  | { kind: "fail"; status: 409 | 502 | 504; code: string; error: string };
+  | {
+      kind: "fail";
+      status: 409 | 500 | 502 | 504;
+      code: string;
+      error: string;
+    };
+
+// A failure of the policy core on a route's agent (task 00d83732 slice 16):
+// the reply does not go out, and the answer names the code.
+export function uncheckedAnswer(problem: PolicyFailure): MessagingAnswerResult {
+  return {
+    kind: "fail",
+    status: 500,
+    code: problem.failure,
+    error: "Isomux could not check the route",
+  };
+}
 
 // A member's answer to a draft: Send or other words, a dismiss, or a tag
 // (Postpone or Rewrite, task 0962b9d2) with the member's words, if any.

@@ -1479,6 +1479,8 @@ export const zh: Catalog = {
   "integrations.whatsapp.rows.dead.agentGone": "智能体已删除",
   "integrations.whatsapp.rows.dead.agentNotYours": "已不是你的智能体",
   "integrations.whatsapp.rows.dead.agentChatOnly": "智能体只有“聊天”权限",
+  "integrations.whatsapp.rows.dead.agentOutOfRooms":
+    "智能体不在你的房间中。请办公室所有者把它移到你的房间或授予你访问权限，然后点“编辑”并“保存”",
   "integrations.whatsapp.rows.error.taken": "这个聊天已在列表中，或列表已满。",
   "integrations.discord.token": "机器人令牌",
   "integrations.discord.connect": "连接机器人",
@@ -4378,6 +4380,8 @@ export const zh: Catalog = {
   "systemEntries.scheduleRun.commandStartFailed": "无法启动命令：{error}",
   "systemEntries.scheduleRun.agentUnreachable":
     "该智能体已不存在，或定时任务的所有者无权访问其房间。",
+  "systemEntries.scheduleRun.agentUnchecked":
+    "此定时任务未运行：Isomux 无法确认其所有者能访问该智能体。请告知办公室所有者。",
   "systemEntries.scheduleRun.agentStopped":
     "该智能体已停止或处于错误状态，因此没有收到消息。",
   "systemEntries.scheduleRun.agentQueueFull":

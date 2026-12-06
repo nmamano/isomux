@@ -33,6 +33,12 @@ import {
 } from "./replies.ts";
 import type { DiscordPostReq, DiscordPostResult } from "./rest.ts";
 import { createDiscordRoutes } from "./routes.ts";
+import {
+  restoreShippedCedarPolicies,
+  setCedarPoliciesForTest,
+  shippedPolicyText,
+} from "../policy/cedar.ts";
+import { takePolicyEvents } from "../policy/policy-events.ts";
 import { openDiscordSentRing } from "./store.ts";
 
 const U = "u-alice";
@@ -139,6 +145,7 @@ function harness() {
     botIds: (userId) => (userId === U ? [BOT] : []),
     guilds: () => GUILDS,
     isOfficeOwner: () => false,
+    memberReachesAgentRoom: () => true,
     membersWithBots: () => [],
     onChange: () => {},
   });
@@ -855,5 +862,47 @@ describe("discord replies: the nonce of a Send", () => {
       expect(nonce.length).toBeGreaterThan(0);
       expect(nonce.length).toBeLessThanOrEqual(DISCORD_NONCE_MAX);
     }
+  });
+});
+
+// A failure of the policy core on the route check (task 00d83732 slice 16,
+// D1): every sender.route decision is policy_facts_invalid until restored.
+let senderPlanted = false;
+function plantSenderFailure(): void {
+  const text = shippedPolicyText();
+  const at = text.indexOf('@id("sender-facts-invalid")');
+  const unless = text.indexOf("unless {", at);
+  const end = text.indexOf("};", unless);
+  expect([at > 0, unless > at, end > unless]).toEqual([true, true, true]);
+  senderPlanted = true;
+  setCedarPoliciesForTest(
+    `${text.slice(0, unless)}unless { false && (${text.slice(unless + "unless {".length, end)}) ${text.slice(end)}`,
+  );
+}
+afterEach(() => {
+  if (senderPlanted) restoreShippedCedarPolicies();
+  senderPlanted = false;
+  takePolicyEvents();
+});
+
+describe("discord replies: a failure of the policy core on the route's agent", () => {
+  // MUTANT: a reply or a draft's Send that reads a failure as a dead route
+  // (409, "no longer reaches you") or as a live one (dies here).
+  it("the reply and a draft's Send answer 500 with the code; nothing goes out, nothing is marked dead, the draft stays open", async () => {
+    const t = harness();
+    const route = t.add({ replyMode: "ask" });
+    const entry = await drafted(t, route, { text: "hi" });
+    plantSenderFailure();
+    expect(
+      outcome(await t.replies.reply("agent-a", route.id, { text: "hi" })),
+    ).toBe("500 policy_facts_invalid");
+    const send = await t.replies.answer(entry, sendAnswer);
+    expect(send.kind === "fail" && [send.status, send.code]).toEqual([
+      500,
+      "policy_facts_invalid",
+    ]);
+    expect(t.h.posts).toEqual([]);
+    expect(t.h.routes.rows(U).map((r) => r.dead ?? null)).toEqual([null]);
+    expect(t.h.asks.get(entry.id)).toBeDefined();
   });
 });

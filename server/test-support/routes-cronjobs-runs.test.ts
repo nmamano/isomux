@@ -767,7 +767,7 @@ describe("routes/cron run-messages: messageId threading (handler boundary)", () 
       visibleTo: () => true,
       assignableRoomIds: () => new Set(),
       defaultCreateRoomId: () => undefined,
-      agentTargetReachable: () => false,
+      agentTargetReachable: () => "unavailable",
       buildCronjobSystemPrompt: () => "system prompt",
       createCronjob: async () => {
         throw new Error("unused");

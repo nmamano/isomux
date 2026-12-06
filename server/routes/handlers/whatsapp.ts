@@ -87,9 +87,10 @@ const ROUTE_ERROR_CODES = {
 } as const;
 
 function routeResult(res: WhatsAppRouteResult) {
-  return res.ok
-    ? ok(res.route)
-    : fail(res.status, ROUTE_ERROR_CODES[res.status], res.error);
+  if (res.ok) return ok(res.route);
+  // A failure of the policy core: a 500 with its code (res.error).
+  if (res.status === 500) return fail(500, res.error);
+  return fail(res.status, ROUTE_ERROR_CODES[res.status], res.error);
 }
 
 export function whatsappHandlers(

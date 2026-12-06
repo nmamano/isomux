@@ -3,6 +3,7 @@
 // server/step-asks.ts (STEP_FAMILY in server/step-asks-common.ts).
 
 import type { ActionStepRequest, AskStep } from "../shared/types.ts";
+import type { PolicyFailure } from "./policy/core.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import {
   WHATSAPP_PREFIX_MAX,
@@ -280,6 +281,27 @@ function doneLine(step: S, target: string): LogMessage {
   }
 }
 
+// The member's own agent is in a room the member cannot access: a route
+// acts with the member's reach (task 00d83732 slice 16).
+const OUT_OF_ROOMS: StepFailure = {
+  ok: false,
+  status: 422,
+  code: "agent_out_of_rooms",
+  message:
+    "the agent is in a room this member cannot access; an office owner must move it to one of their rooms or give them access to its room",
+};
+
+// A failure of the policy core on the route's agent: the rules made no
+// choice, so the step does not run.
+function uncheckedAgent(problem: PolicyFailure): StepFailure {
+  return {
+    ok: false,
+    status: 500,
+    code: problem.failure,
+    message: "Isomux could not check the agent",
+  };
+}
+
 export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
   // The run of a whatsapp-route step on the picked chat: a chat that matches
   // the step's name or number, seen by the bridge or already a row, or the
@@ -513,8 +535,12 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
           code: "agent_chat_only",
           message: "an agent at Chat stop cannot reply",
         };
-      default:
+      case "agent_out_of_rooms":
+        return OUT_OF_ROOMS;
+      case null:
         return null;
+      default:
+        return uncheckedAgent(problem);
     }
   }
 
@@ -763,7 +789,8 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             message:
               "this member has not connected a Discord bot: they connect one in Integrations, Messaging",
           };
-        switch (runs.discord.agentProblem(memberUserId, step.agentId)) {
+        const problem = runs.discord.agentProblem(memberUserId, step.agentId);
+        switch (problem) {
           case "agent_gone":
             return unknownAgent;
           case "agent_not_yours":
@@ -777,8 +804,12 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
               code: "agent_chat_only",
               message: "an agent at Chat stop cannot reply",
             };
-          default:
+          case "agent_out_of_rooms":
+            return OUT_OF_ROOMS;
+          case null:
             return null;
+          default:
+            return uncheckedAgent(problem);
         }
       }
       // The chat is picked on the card, so the create judges the member on
@@ -811,7 +842,8 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
             message:
               "this member has not linked WhatsApp: they link it in Integrations, Messaging",
           };
-        switch (runs.whatsapp.agentProblem(memberUserId, step.agentId)) {
+        const problem = runs.whatsapp.agentProblem(memberUserId, step.agentId);
+        switch (problem) {
           case "agent_gone":
             return unknownAgent;
           case "agent_not_yours":
@@ -825,8 +857,12 @@ export function createMessagingSteps(deps: StepAskDeps): StepFamily<S> {
               code: "agent_chat_only",
               message: "an agent at Chat stop cannot reply",
             };
-          default:
+          case "agent_out_of_rooms":
+            return OUT_OF_ROOMS;
+          case null:
             return null;
+          default:
+            return uncheckedAgent(problem);
         }
       }
       case "messaging-route":

@@ -21,6 +21,8 @@ import { formatWebhookSenderPrefix } from "../../shared/identity.ts";
 import { buildWebhookBlock, reduceHeaderValue } from "./block.ts";
 import { findMatchingRule, renderArgs } from "./match.ts";
 import { verifyWebhookSignature } from "./verify.ts";
+import type { PolicyFailure } from "../policy/core.ts";
+import { isPolicyFailure } from "../policy/schedules.ts";
 import {
   createWebhookDeliveryStore,
   type SettlePatch,
@@ -114,10 +116,11 @@ export interface WebhookIngressDeps {
   writeFile?: (path: string, data: string) => void;
   // The hook owner (not a caller) reaches the agent's room: the rule the
   // webhookTargetAllowed precondition applies, checked again per dispatch.
+  // A PolicyFailure: the rules made no choice.
   agentReachableByUser(
     userId: string | null,
     agentId: string,
-  ): "ok" | "invalid_id" | "unavailable";
+  ): "ok" | "invalid_id" | "unavailable" | PolicyFailure;
   // prepareEnqueue: the usage-cap reading the enqueue answers from. It can
   // await, so ingress checks the hook and its target again after it.
   prepareAgent(agentId: string): Promise<void>;
@@ -133,7 +136,7 @@ export interface WebhookIngressDeps {
   cronjobRunnableByUser(
     userId: string,
     cronjobId: string,
-  ): "ok" | "missing" | "forbidden";
+  ): "ok" | "missing" | "forbidden" | PolicyFailure;
   // runCronjobFromWebhook. Synchronous: it returns the run row and the run
   // continues on its own. null when the cronjob is gone.
   startCronjobRun(
@@ -256,6 +259,10 @@ const CRONJOB_DETAIL = {
   missing: "schedule deleted",
   forbidden: "the hook owner no longer owns the schedule",
 } as const;
+
+// A policy core failure on a target check: the rules made no choice, so
+// the delivery log says so instead of naming a cause.
+const UNCHECKED_DETAIL = "Isomux could not check the target";
 
 export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
   const { registry } = deps;
@@ -396,6 +403,7 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
         record.userId,
         target.cronjobId,
       );
+      if (isPolicyFailure(runnable)) return unavailable(UNCHECKED_DETAIL);
       if (runnable !== "ok") return unavailable(CRONJOB_DETAIL[runnable]);
       // A hold of its own, even with no await: commitDaily settles a hold
       // when there is one, so without it this commit would spend the hold of
@@ -444,9 +452,9 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
       );
     }
     const unreachable = "agent deleted or outside the hook owner's rooms";
-    if (deps.agentReachableByUser(record.userId, target.agentId) !== "ok") {
-      return unavailable(unreachable);
-    }
+    const reach = deps.agentReachableByUser(record.userId, target.agentId);
+    if (isPolicyFailure(reach)) return unavailable(UNCHECKED_DETAIL);
+    if (reach !== "ok") return unavailable(unreachable);
     limiter.holdDaily(record.id);
     let committed = false;
     try {
@@ -468,11 +476,12 @@ export function createWebhookIngress(deps: WebhookIngressDeps): WebhookIngress {
         ) {
           return unavailable("webhook deleted or changed during delivery");
         }
-        if (
-          deps.agentReachableByUser(current.userId, target.agentId) !== "ok"
-        ) {
-          return unavailable(unreachable);
-        }
+        const reachNow = deps.agentReachableByUser(
+          current.userId,
+          target.agentId,
+        );
+        if (isPolicyFailure(reachNow)) return unavailable(UNCHECKED_DETAIL);
+        if (reachNow !== "ok") return unavailable(unreachable);
         sent = deps.enqueueToAgent(
           target.agentId,
           { kind: "webhook", webhookId: record.id, webhookName: record.name },

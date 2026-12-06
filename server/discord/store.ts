@@ -90,7 +90,12 @@ function isBot(v: unknown): v is StoredBot {
 const SCOPES = new Set(["channel", "category", "server"]);
 const TRIGGERS = new Set(["all", "mention"]);
 const REPLY_MODES = new Set(["bot", "read", "ask"]);
-const DEAD = new Set(["agent_gone", "agent_not_yours", "agent_chat_only"]);
+const DEAD = new Set([
+  "agent_gone",
+  "agent_not_yours",
+  "agent_chat_only",
+  "agent_out_of_rooms",
+]);
 
 function isRoute(v: unknown): v is DiscordRoute {
   return (

@@ -22,6 +22,7 @@
 // step-asks-messaging.ts. This module checks the shape, dispatches by
 // kind, and runs the create and reconcile.
 
+import type { PolicyFailure } from "./policy/core.ts";
 import type { AgentAccessGrant } from "../shared/agent-access.ts";
 import {
   isActionStep,
@@ -221,7 +222,10 @@ export interface StepRunDeps {
     linked(userId: string): boolean;
     chatsSeen(userId: string): WhatsAppChatSeen[];
     rows(userId: string): WhatsAppRoute[];
-    agentProblem(userId: string, agentId: string): WhatsAppRouteDead | null;
+    agentProblem(
+      userId: string,
+      agentId: string,
+    ): WhatsAppRouteDead | null | PolicyFailure;
   };
   // The member's Discord (task 386ec4d6): their stored bots, the servers a
   // bot is in now (null when it has not connected yet), their routes as
@@ -231,7 +235,10 @@ export interface StepRunDeps {
     bots(userId: string): { id: string; name: string }[];
     guilds(userId: string, botId: string): DiscordGuildSeen[] | null;
     routes(userId: string): DiscordRoute[];
-    agentProblem(userId: string, agentId: string): DiscordRouteDead | null;
+    agentProblem(
+      userId: string,
+      agentId: string,
+    ): DiscordRouteDead | null | PolicyFailure;
   };
   // Task 4088f164. The member's OS user as the owner's Members page reads it
   // (memberOsUserView, without the candidates), or null when the member is
@@ -274,7 +281,8 @@ export interface MemberSettings {
 // A step refused at create or at run.
 export interface StepFailure {
   ok: false;
-  status: 400 | 403 | 404 | 409 | 422;
+  // 500: a failure of the policy core (the rules made no choice).
+  status: 400 | 403 | 404 | 409 | 422 | 500;
   code: string;
   message: string;
 }

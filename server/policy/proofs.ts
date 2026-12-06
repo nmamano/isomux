@@ -393,4 +393,41 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "app-request-handshake-get.cedar",
     expect: "holds",
   },
+  // The outside senders and the targets (row 16, slice 16).
+  {
+    name: "sender.route: no route feeds an agent at Chat",
+    action: "sender.route",
+    property: "sender-route-chat.cedar",
+    expect: "holds",
+  },
+  {
+    name: "sender.route: a member who is not an office owner feeds only its own agent, in a room it reaches",
+    action: "sender.route",
+    property: "sender-route-member.cedar",
+    expect: "holds",
+  },
+  {
+    name: "sender.author: a bot or webhook message gets through only with includeBots",
+    action: "sender.author",
+    property: "sender-author-bots.cedar",
+    expect: "holds",
+  },
+  {
+    name: "target.reach: an owner reaches only an agent in a room it has access to and that it fits; an unsafe id or an unknown owner reaches none",
+    action: "target.reach",
+    property: "target-reach-owner.cedar",
+    expect: "holds",
+  },
+  {
+    name: "target.reach: at a write, a room-limited caller sets only an agent in its rooms",
+    action: "target.reach",
+    property: "target-reach-write-caller.cedar",
+    expect: "holds",
+  },
+  {
+    name: "target.job: only the schedule's owner or an office owner runs it from a webhook",
+    action: "target.job",
+    property: "target-job-owner.cedar",
+    expect: "holds",
+  },
 ];

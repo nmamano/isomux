@@ -1622,6 +1622,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "integrations.whatsapp.rows.dead.agentGone": "Agent deleted",
   "integrations.whatsapp.rows.dead.agentNotYours": "No longer your agent",
   "integrations.whatsapp.rows.dead.agentChatOnly": "Agent has Chat access",
+  "integrations.whatsapp.rows.dead.agentOutOfRooms":
+    "Agent outside your rooms. Ask an office owner to move it to one of yours or give you access, then Edit and Save",
   "integrations.whatsapp.rows.error.taken":
     "This chat is already on the list, or the list is full.",
   "integrations.discord.token": "Bot token",
@@ -4804,6 +4806,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Cannot start the command: {error}",
   "systemEntries.scheduleRun.agentUnreachable":
     "The agent no longer exists, or the schedule's owner has no access to its room.",
+  "systemEntries.scheduleRun.agentUnchecked":
+    "This schedule did not run: Isomux could not check that its owner reaches the agent. Tell the office owner.",
   "systemEntries.scheduleRun.agentStopped":
     "The agent is stopped or in an error state, so it did not get the message.",
   "systemEntries.scheduleRun.agentQueueFull":

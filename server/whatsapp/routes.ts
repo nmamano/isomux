@@ -5,6 +5,9 @@
 // manager), and not at Chat stop (it could not reply). The chat cannot
 // change: delete the row and add another.
 
+import type { PolicyFailure } from "../policy/core.ts";
+import { isPolicyFailure } from "../policy/schedules.ts";
+import { routeAgentProblem } from "../policy/senders.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import {
   WHATSAPP_PREFIX_MAX,
@@ -32,6 +35,9 @@ export interface WhatsAppRoutesDeps {
   // The linked phone, or null when the member is not linked.
   linkedPhone(userId: string): string | null;
   isOfficeOwner(userId: string): boolean;
+  // The member reaches the agent's room as its direct message to the agent
+  // would (row 2's room check): a route acts with the member's reach.
+  memberReachesAgentRoom(userId: string, agentId: string): boolean;
   // Every member with a linked WhatsApp.
   linkedMembers(): string[];
   // The rows changed: the bridge gets the new allowlist.
@@ -40,7 +46,7 @@ export interface WhatsAppRoutesDeps {
 
 export type WhatsAppRouteResult =
   | { ok: true; route: WhatsAppRoute }
-  | { ok: false; status: 400 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 404 | 409 | 500; error: string };
 
 export interface WhatsAppRoutes {
   list(userId: string): WhatsAppRoute[];
@@ -63,13 +69,21 @@ export interface WhatsAppRoutes {
   // never writes, for the step-ask predicate.
   rows(userId: string): WhatsAppRoute[];
   // Why this agent cannot be a row's agent for this member now, or null.
-  agentProblem(userId: string, agentId: string): WhatsAppRouteDead | null;
+  // A PolicyFailure: the rules made no choice; each caller answers it on
+  // purpose and nothing is marked dead.
+  agentProblem(
+    userId: string,
+    agentId: string,
+  ): WhatsAppRouteDead | null | PolicyFailure;
   // The live row for a chat (a dead row delivers nothing).
   forChat(userId: string, chat: string): WhatsAppRoute | null;
   // The chats of the live rows: the bridge's allowlist.
   allowlist(userId: string): string[];
   // Re-reads the row's agent; marks the row dead and returns the reason.
-  check(userId: string, route: WhatsAppRoute): WhatsAppRouteDead | null;
+  check(
+    userId: string,
+    route: WhatsAppRoute,
+  ): WhatsAppRouteDead | null | PolicyFailure;
   // The agent was killed or got another manager or access stop: every row of
   // any member to it is checked, so a row that stops fitting is dead at once
   // and a revive does not bring it back.
@@ -83,9 +97,9 @@ export interface WhatsAppRoutes {
 const isTrigger = (v: unknown): v is WhatsAppRouteTrigger =>
   v === "mention" || v === "all";
 
-type Refusal = { ok: false; status: 400 | 404 | 409; error: string };
+type Refusal = { ok: false; status: 400 | 404 | 409 | 500; error: string };
 
-const refuse = (status: 400 | 404 | 409, error: string): Refusal => ({
+const refuse = (status: 400 | 404 | 409 | 500, error: string): Refusal => ({
   ok: false,
   status,
   error,
@@ -139,16 +153,21 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
     writeRoutes(deps.stateRoot, userId, file);
 
   // Why this agent cannot be a row's agent for this member, or null.
+  // sender.route (server/policy/senders.ts): the agent exists, is the
+  // member's own or the member is an office owner, is not at Chat, and is in
+  // a room the member reaches (Isomux PM, 2026-12-06).
   function agentProblem(
     userId: string,
     agentId: string,
-  ): WhatsAppRouteDead | null {
-    const agent = deps.agent(agentId);
-    if (!agent) return "agent_gone";
-    if (agent.userId !== userId && !deps.isOfficeOwner(userId))
-      return "agent_not_yours";
-    if (agent.access === "chat") return "agent_chat_only";
-    return null;
+  ): WhatsAppRouteDead | null | PolicyFailure {
+    const agent = typeof agentId === "string" ? deps.agent(agentId) : null;
+    return routeAgentProblem(userId, {
+      agent,
+      isOfficeOwner: () => deps.isOfficeOwner(userId),
+      roomAccess: () =>
+        typeof agentId === "string" &&
+        deps.memberReachesAgentRoom(userId, agentId),
+    });
   }
 
   const AGENT_ERRORS: Record<WhatsAppRouteDead, string> = {
@@ -156,6 +175,8 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
     agent_not_yours:
       "the agent must be one you manage; an office owner may pick any agent",
     agent_chat_only: "an agent at Chat stop cannot reply",
+    agent_out_of_rooms:
+      "the agent is in a room you cannot access; ask an office owner to move it to one of your rooms or to give you access to its room",
   };
 
   const routes: WhatsAppRoutes = {
@@ -198,6 +219,7 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
       const settings = replySettings(req);
       if (!settings.ok) return settings;
       const problem = agentProblem(userId, req.agentId);
+      if (isPolicyFailure(problem)) return refuse(500, problem.failure);
       if (problem) return refuse(400, AGENT_ERRORS[problem]);
       const file = read(userId);
       if (file.routes.some((r) => r.chat === chat))
@@ -248,6 +270,7 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
       Object.assign(next, settings.set);
       for (const key of settings.clear) delete next[key];
       const problem = agentProblem(userId, next.agentId);
+      if (isPolicyFailure(problem)) return refuse(500, problem.failure);
       if (problem) return refuse(400, AGENT_ERRORS[problem]);
       // A row that passes the checks again is live again.
       delete next.dead;
@@ -315,6 +338,8 @@ export function createWhatsAppRoutes(deps: WhatsAppRoutesDeps): WhatsAppRoutes {
     check(userId, route) {
       const problem = agentProblem(userId, route.agentId);
       if (!problem) return null;
+      // A failure marks nothing dead: the caller answers it.
+      if (isPolicyFailure(problem)) return problem;
       const file = read(userId);
       const stored = file.routes.find((r) => r.id === route.id);
       if (stored && stored.dead !== problem) {

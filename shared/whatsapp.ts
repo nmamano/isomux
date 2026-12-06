@@ -54,8 +54,10 @@ export type WhatsAppRouteTrigger = "mention" | "all";
 //   agent_not_yours  - the agent's manager is not the member, and the member
 //                      is not an office owner
 //   agent_chat_only  - the agent is at Chat stop, so it cannot reply
+//   agent_out_of_rooms - the agent is the member's own, in a room the member
+//                      cannot access (a route acts with the member's reach)
 export type WhatsAppRouteDead =
-  "agent_gone" | "agent_not_yours" | "agent_chat_only";
+  "agent_gone" | "agent_not_yours" | "agent_chat_only" | "agent_out_of_rooms";
 
 export interface WhatsAppRoute {
   id: string;

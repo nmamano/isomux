@@ -218,6 +218,9 @@ export interface ManagersDeps {
   secretStore: SecretStore;
   broadcast: (msg: ServerMessage) => void;
   canAccess: (user: UserRecord, roomId: string) => boolean;
+  // The member reaches the agent's room as its direct message to the agent
+  // would (row 2's room check): a messaging route acts with that reach.
+  memberReachesAgentRoom: (userId: string, agentId: string) => boolean;
   isLobbyRoom: (roomId: string) => boolean;
   UI_DIST: string;
 }
@@ -869,6 +872,8 @@ export function createManagers(
     },
     linkedPhone: (userId) => readLink(STATE_ROOT, userId)?.phone ?? null,
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
+    memberReachesAgentRoom: (userId, agentId) =>
+      deps.memberReachesAgentRoom(userId, agentId),
     linkedMembers: () =>
       listMemberDirs(STATE_ROOT)
         .filter((d) => d.hasLink)
@@ -979,6 +984,8 @@ export function createManagers(
     // A bot is one member's: connect refuses it to a second.
     guilds: (botId) => discordSupervisor.guildsOfBot(botId),
     isOfficeOwner: (userId) => getUserById(userId)?.role === "owner",
+    memberReachesAgentRoom: (userId, agentId) =>
+      deps.memberReachesAgentRoom(userId, agentId),
     membersWithBots: () =>
       listDiscordMembers(STATE_ROOT).filter(
         (userId) => readBots(STATE_ROOT, userId).length > 0,

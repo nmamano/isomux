@@ -12,6 +12,8 @@
 // messaging_channel_required). The text with the prefix is at most
 // DISCORD_REPLY_MAX_CHARS UTF-16 units.
 
+import { isPolicyFailure } from "../policy/schedules.ts";
+import { uncheckedAnswer } from "../messaging/replies.ts";
 import { createHash } from "crypto";
 import {
   DISCORD_APP,
@@ -207,7 +209,11 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       const route = userId ? deps.routes.get(userId, routeId) : null;
       if (!agent || !userId || !route || route.agentId !== agentId)
         return notFound;
-      if (route.dead || deps.routes.check(userId, route))
+      const problem = route.dead ?? deps.routes.check(userId, route);
+      // A failure of the policy core is a 500 with its code, never "dead".
+      if (isPolicyFailure(problem))
+        return fail(500, problem.failure, "Isomux could not check the route");
+      if (problem)
         return fail(
           409,
           "messaging_route_dead",
@@ -341,11 +347,16 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         },
       });
       // The route, the agent and the channel as they are now decide.
+      const problem =
+        route && !route.dead ? deps.routes.check(userId, route) : null;
+      // A failure of the policy core: a refusal with its code, never "that
+      // route no longer reaches you".
+      if (isPolicyFailure(problem)) return uncheckedAnswer(problem);
       if (
         !route ||
         route.agentId !== entry.agentId ||
         route.dead ||
-        deps.routes.check(userId, route) ||
+        problem ||
         route.replyMode === "read" ||
         !deps.agent(entry.agentId)
       )

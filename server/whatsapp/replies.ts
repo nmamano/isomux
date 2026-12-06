@@ -3,6 +3,9 @@
 // the member's Send answer sends it. On a row where the member turned the Send
 // step off (sendDirect, task 70fae82c), the reply goes out at once.
 
+import type { PolicyFailure } from "../policy/core.ts";
+import { isPolicyFailure } from "../policy/schedules.ts";
+import { uncheckedAnswer } from "../messaging/replies.ts";
 import type { MessagingReadResult } from "../../shared/messaging.ts";
 import type { AskEntry } from "../../shared/types.ts";
 import { WHATSAPP_APP } from "../../shared/whatsapp.ts";
@@ -48,7 +51,7 @@ export const WHATSAPP_READ_DEFAULT = 50;
 
 export type WhatsAppReadResult =
   | ({ ok: true } & MessagingReadResult)
-  | { ok: false; status: 400 | 404 | 409; code: string; error: string };
+  | { ok: false; status: 400 | 404 | 409 | 500; code: string; error: string };
 
 // A draft that waits for the member (askId), or a direct send that went out.
 export type WhatsAppReplyResult =
@@ -56,7 +59,7 @@ export type WhatsAppReplyResult =
   | { ok: true; sent: true }
   | {
       ok: false;
-      status: 400 | 404 | 409 | 429 | 502 | 504;
+      status: 400 | 404 | 409 | 429 | 500 | 502 | 504;
       code: string;
       error: string;
     };
@@ -74,7 +77,12 @@ export type WhatsAppAnswerResult =
       outcome: "replied" | "dismissed" | "postponed";
       refusal?: { status: 409; code: string; error: string };
     }
-  | { kind: "fail"; status: 409 | 502 | 504; code: string; error: string };
+  | {
+      kind: "fail";
+      status: 409 | 500 | 502 | 504;
+      code: string;
+      error: string;
+    };
 
 export interface WhatsAppReplies {
   // POST /api/messaging/routes/:routeId/messages by agent `agentId`. The
@@ -176,6 +184,14 @@ export function createWhatsAppReplies(
     error:
       "this row no longer delivers; the member must fix it on the Integrations page",
   };
+  // A failure of the policy core on the row's agent: the rules made no
+  // choice, so the answer names the code instead of calling the row dead.
+  const uncheckedRoute = (problem: PolicyFailure) => ({
+    ok: false as const,
+    status: 500 as const,
+    code: problem.failure,
+    error: "Isomux could not check the row",
+  });
   // The times of each row's recent direct sends, by member and row id.
   const directSends = new Map<string, number[]>();
 
@@ -234,8 +250,10 @@ export function createWhatsAppReplies(
           };
         count = n;
       }
-      if (route.dead || deps.routes.check(userId, route))
-        return { ok: false, ...routeDead };
+      const problem = route.dead ?? deps.routes.check(userId, route);
+      // A failure of the policy core is a 500 with its code, never "dead".
+      if (isPolicyFailure(problem)) return uncheckedRoute(problem);
+      if (problem) return { ok: false, ...routeDead };
       const sent = deps.sent(userId);
       const messages = deps
         .chatLog(userId, route.chat)
@@ -269,8 +287,10 @@ export function createWhatsAppReplies(
           code: "invalid_text",
           error: `text must be 1 to ${WHATSAPP_REPLY_MAX_CHARS} characters`,
         };
-      if (route.dead || deps.routes.check(userId, route))
-        return { ok: false, ...routeDead };
+      const problem = route.dead ?? deps.routes.check(userId, route);
+      // A failure of the policy core is a 500 with its code, never "dead".
+      if (isPolicyFailure(problem)) return uncheckedRoute(problem);
+      if (problem) return { ok: false, ...routeDead };
       if (route.sendDirect === true) {
         const key = `${userId}\n${routeId}`;
         const now = deps.now();
@@ -380,11 +400,16 @@ export function createWhatsAppReplies(
 
       // A5: the row as it is now decides.
       const agent = deps.agent(entry.agentId);
+      const problem =
+        route && !route.dead ? deps.routes.check(userId, route) : null;
+      // A failure of the policy core: a refusal with its code, never "that
+      // row no longer reaches you".
+      if (isPolicyFailure(problem)) return uncheckedAnswer(problem);
       if (
         !route ||
         route.agentId !== entry.agentId ||
         route.dead ||
-        deps.routes.check(userId, route) ||
+        problem ||
         !agent
       )
         return {

@@ -191,7 +191,7 @@ import {
   buildProductionGuardDeps,
   type GuardDepsLiveReaders,
 } from "./identity/guard-deps.ts";
-import { bootPolicy } from "./policy/core.ts";
+import { bootPolicy, type PolicyFailure } from "./policy/core.ts";
 import {
   identityFitsAgent,
   textIsPlain,
@@ -2260,7 +2260,7 @@ const targetReachDeps: TargetReachDeps = {
 function webhookAgentReachable(
   userId: string | null,
   agentId: string,
-): "ok" | "invalid_id" | "unavailable" {
+): "ok" | "invalid_id" | "unavailable" | PolicyFailure {
   return ownerReachesAgent(userId, agentId, targetReachDeps);
 }
 
@@ -2279,18 +2279,25 @@ async function deliverCronjobToAgent(
     ok: false as const,
     reason: msg("systemEntries.scheduleRun.agentUnreachable"),
   };
-  if (webhookAgentReachable(job.userId, agentId) !== "ok") return unreachable;
+  // A policy core failure: the run is skipped with its own reason, never as
+  // unreachable.
+  const unchecked = {
+    ok: false as const,
+    reason: msg("systemEntries.scheduleRun.agentUnchecked"),
+  };
+  const reach = webhookAgentReachable(job.userId, agentId);
+  if (isPolicyFailure(reach)) return unchecked;
+  if (reach !== "ok") return unreachable;
   await agentManager.prepareEnqueue(agentId);
   // The await above can outlast a change to the job or to the owner's rooms.
   // Everything from here to the enqueue is synchronous.
   const current = cronjobManager.listCronjobs().find((c) => c.id === job.id);
   if (!current)
     return { ok: false, reason: msg("systemEntries.scheduleRun.jobDeleted") };
-  if (
-    current.target?.agentId !== agentId ||
-    webhookAgentReachable(current.userId, agentId) !== "ok"
-  )
-    return unreachable;
+  if (current.target?.agentId !== agentId) return unreachable;
+  const reachNow = webhookAgentReachable(current.userId, agentId);
+  if (isPolicyFailure(reachNow)) return unchecked;
+  if (reachNow !== "ok") return unreachable;
   const result = agentManager.enqueueMessage(agentId, {
     sender: {
       kind: "cronjob",
@@ -2329,7 +2336,7 @@ async function deliverCronjobToAgent(
 function webhookCronjobRunnable(
   userId: string | null,
   cronjobId: string,
-): "ok" | "missing" | "forbidden" {
+): "ok" | "missing" | "forbidden" | PolicyFailure {
   return ownerMayRunCronjob(userId, cronjobId, {
     userById: (id) => getUserById(id) ?? null,
     listCronjobs: () => cronjobManager.listCronjobs(),
@@ -4957,8 +4964,12 @@ function buildExecutorDeps(
         if (isPolicyFailure(reason)) return reason.failure;
         return reason === null;
       },
-      userMayRunCronjob: (userId, cronjobId) =>
-        webhookCronjobRunnable(userId, cronjobId) === "ok",
+      userMayRunCronjob: (userId, cronjobId) => {
+        const runnable = webhookCronjobRunnable(userId, cronjobId);
+        // A policy core failure: the precondition answers a 500.
+        if (isPolicyFailure(runnable)) return runnable.failure;
+        return runnable === "ok";
+      },
     }),
   );
 
@@ -7868,6 +7879,20 @@ export async function startServer(
     secretStore,
     broadcast,
     canAccess,
+    memberReachesAgentRoom: (userId, agentId) => {
+      const user = getUserById(userId);
+      if (!user) return false;
+      const guardDeps = buildLiveGuardDeps();
+      const roomId = guardDeps.roomIdForAgent(agentId);
+      if (roomId === null) return false;
+      return guardDeps.hasRoomAccess(
+        withMemberPack(
+          { scope: "user", userId, role: user.role, capabilities: [] },
+          (id) => getUserById(id),
+        ),
+        roomId,
+      );
+    },
     isLobbyRoom,
     UI_DIST,
   });

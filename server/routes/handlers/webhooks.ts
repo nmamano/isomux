@@ -46,7 +46,7 @@ import {
 } from "../../cron-agent-limits.ts";
 import type { GuardDeps } from "../../identity/guards.ts";
 import { guardAllows } from "../../policy/route-guard.ts";
-import type { DecisionAnswer } from "../../policy/core.ts";
+import type { DecisionAnswer, PolicyFailure } from "../../policy/core.ts";
 import { isPolicyFailure } from "../../policy/schedules.ts";
 import type {
   WebhookRecord,
@@ -86,17 +86,18 @@ export interface WebhooksDeps {
 export interface WebhookTargetDeps {
   get(id: string): WebhookRecord | null;
   // The hook owner (not the calling agent) reaches the agent's room.
+  // A PolicyFailure: the rules made no choice (a 500).
   agentReachableByUser(
     userId: string | null,
     agentId: string,
-  ): "ok" | "invalid_id" | "unavailable";
+  ): "ok" | "invalid_id" | "unavailable" | PolicyFailure;
   // The hook owner reaches the agent, and so does the caller (a room-limited
   // API token reaches only its rooms): target-reach.ts agentTargetReachable.
   agentTargetReachable(
     identity: Identity,
     ownerUserId: string | null,
     agentId: string,
-  ): boolean;
+  ): "ok" | "invalid_id" | "unavailable" | PolicyFailure;
   cronjobExists(cronjobId: string): boolean;
   guardDeps(): GuardDeps;
   // The settings of the agent whose reach an ordinary agent's caller has, or
@@ -112,8 +113,8 @@ export interface WebhookTargetDeps {
     cronjobId: string,
   ): Promise<DecisionAnswer>;
   // The hook owner created the cronjob or is an office owner: the rule each
-  // dispatch checks again.
-  userMayRunCronjob(userId: string | null, cronjobId: string): boolean;
+  // dispatch checks again. true, false, or a policy core failure code.
+  userMayRunCronjob(userId: string | null, cronjobId: string): DecisionAnswer;
 }
 
 const STATUS_BY_CODE: Record<WebhookErrorCode, HandlerErrorStatus> = {
@@ -271,11 +272,17 @@ export function webhookTargetPrecondition(
     const ownerUserId = before === null ? ctx.identity.userId : before.userId;
     if (target.kind === "agent") {
       const reach = deps.agentReachableByUser(ownerUserId, target.agentId);
+      // A policy core failure on either check is a 500 with the code.
+      if (isPolicyFailure(reach)) return fail(500, reach.failure);
       if (reach === "invalid_id") {
         return fail(400, "invalid_target", "target.agentId is not an agent id");
       }
-      return reach === "ok" &&
-        deps.agentTargetReachable(ctx.identity, ownerUserId, target.agentId)
+      const written =
+        reach === "ok"
+          ? deps.agentTargetReachable(ctx.identity, ownerUserId, target.agentId)
+          : reach;
+      if (isPolicyFailure(written)) return fail(500, written.failure);
+      return written === "ok"
         ? null
         : fail(
             403,

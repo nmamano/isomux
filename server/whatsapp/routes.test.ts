@@ -69,6 +69,7 @@ function harness(stateRoot?: string) {
     agent: (id) => h.agents.get(id) ?? null,
     linkedPhone: (userId) => h.phones.get(userId) ?? null,
     isOfficeOwner: (userId) => h.owners.has(userId),
+    memberReachesAgentRoom: () => true,
     linkedMembers: () => [...h.phones.keys()],
     onChange: (userId) => void h.changes.push(userId),
   });

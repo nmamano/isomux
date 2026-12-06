@@ -17,6 +17,7 @@
 // with the next delivery. A delivered line is marked in the log and in the
 // seen ring.
 
+import type { PolicyFailure } from "../policy/core.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
 import {
   WHATSAPP_APP,
@@ -45,7 +46,12 @@ export interface WhatsAppInboundDeps {
   chatLog(userId: string, chat: string): ChatLog;
   // Re-reads the row's agent; a reason marks the row dead and delivers
   // nothing.
-  check(userId: string, route: WhatsAppRoute): WhatsAppRouteDead | null;
+  // Not null (dead, or a failure of the policy core): the delivery is
+  // skipped, and the lines stay undelivered in the chat log.
+  check(
+    userId: string,
+    route: WhatsAppRoute,
+  ): WhatsAppRouteDead | null | PolicyFailure;
   memberName(userId: string): string;
   // Queues the text to the row's agent; false when the agent refused it.
   deliver(userId: string, route: WhatsAppRoute, text: string): boolean;

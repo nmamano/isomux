@@ -5,6 +5,9 @@
 // row. A route is added only for a server the bot is
 // in now, and its target must be a channel of the right kind there.
 
+import type { PolicyFailure } from "../policy/core.ts";
+import { isPolicyFailure } from "../policy/schedules.ts";
+import { routeAgentProblem } from "../policy/senders.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import {
   DISCORD_ROUTES_MAX,
@@ -38,6 +41,9 @@ export interface DiscordRoutesDeps {
   // The servers the bot is in now; null when it has not connected yet.
   guilds(botId: string): DiscordGuildSeen[] | null;
   isOfficeOwner(userId: string): boolean;
+  // The member reaches the agent's room as its direct message to the agent
+  // would (row 2's room check): a route acts with the member's reach.
+  memberReachesAgentRoom(userId: string, agentId: string): boolean;
   // Every member with a stored bot (from disk, so a reconnecting bot counts).
   membersWithBots(): string[];
   // The routes changed: a discord-route step may be done (task 386ec4d6).
@@ -46,7 +52,7 @@ export interface DiscordRoutesDeps {
 
 export type DiscordRouteResult =
   | { ok: true; route: DiscordRoute }
-  | { ok: false; status: 400 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 404 | 409 | 500; error: string };
 
 // Where a message was posted. channelId is the channel itself for a thread
 // or a forum post (the caller resolves the thread to its parent);
@@ -80,14 +86,22 @@ export interface DiscordRoutes {
   // that never writes, for the step-ask predicate.
   rows(userId: string): DiscordRoute[];
   // Why this agent cannot be a route's agent for this member now, or null.
-  agentProblem(userId: string, agentId: string): DiscordRouteDead | null;
+  // A PolicyFailure: the rules made no choice; each caller answers it on
+  // purpose and nothing is marked dead.
+  agentProblem(
+    userId: string,
+    agentId: string,
+  ): DiscordRouteDead | null | PolicyFailure;
   // The live route of the same bot for a message: the channel route, else
   // the category route, else the server route. Null when none.
   forPlace(userId: string, place: DiscordMessagePlace): DiscordRoute | null;
   // The live routes of one bot.
   forBot(userId: string, botId: string): DiscordRoute[];
   // Re-reads the route's agent; marks the route dead and returns the reason.
-  check(userId: string, route: DiscordRoute): DiscordRouteDead | null;
+  check(
+    userId: string,
+    route: DiscordRoute,
+  ): DiscordRouteDead | null | PolicyFailure;
   // The agent was killed or got another manager or access stop: every route
   // of any member to it is checked, so a route that stops fitting is dead at
   // once and a revive does not bring it back.
@@ -98,9 +112,9 @@ export interface DiscordRoutes {
   removeBot(userId: string, botId: string): void;
 }
 
-type Refusal = { ok: false; status: 400 | 404 | 409; error: string };
+type Refusal = { ok: false; status: 400 | 404 | 409 | 500; error: string };
 
-const refuse = (status: 400 | 404 | 409, error: string): Refusal => ({
+const refuse = (status: 400 | 404 | 409 | 500, error: string): Refusal => ({
   ok: false,
   status,
   error,
@@ -196,16 +210,21 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
     deps.onChange(userId);
   };
 
+  // sender.route (server/policy/senders.ts): the agent exists, is the
+  // member's own or the member is an office owner, is not at Chat, and is in
+  // a room the member reaches (Isomux PM, 2026-12-06).
   function agentProblem(
     userId: string,
     agentId: unknown,
-  ): DiscordRouteDead | null {
+  ): DiscordRouteDead | null | PolicyFailure {
     const agent = typeof agentId === "string" ? deps.agent(agentId) : null;
-    if (!agent) return "agent_gone";
-    if (agent.userId !== userId && !deps.isOfficeOwner(userId))
-      return "agent_not_yours";
-    if (agent.access === "chat") return "agent_chat_only";
-    return null;
+    return routeAgentProblem(userId, {
+      agent,
+      isOfficeOwner: () => deps.isOfficeOwner(userId),
+      roomAccess: () =>
+        typeof agentId === "string" &&
+        deps.memberReachesAgentRoom(userId, agentId),
+    });
   }
 
   const AGENT_ERRORS: Record<DiscordRouteDead, string> = {
@@ -213,6 +232,8 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
     agent_not_yours:
       "the agent must be one you manage; an office owner may pick any agent",
     agent_chat_only: "an agent at Chat stop cannot reply",
+    agent_out_of_rooms:
+      "the agent is in a room you cannot access; ask an office owner to move it to one of your rooms or to give you access to its room",
   };
 
   const live = (userId: string) => read(userId).filter((r) => !r.dead);
@@ -236,6 +257,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
       const settings = discordRouteSettings(req);
       if (!settings.ok) return settings;
       const problem = agentProblem(userId, req.agentId);
+      if (isPolicyFailure(problem)) return refuse(500, problem.failure);
       if (problem) return refuse(400, AGENT_ERRORS[problem]);
       if (
         typeof req.botId !== "string" ||
@@ -297,6 +319,7 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
       Object.assign(next, settings.set);
       for (const key of settings.clear) delete next[key];
       const problem = agentProblem(userId, next.agentId);
+      if (isPolicyFailure(problem)) return refuse(500, problem.failure);
       if (problem) return refuse(400, AGENT_ERRORS[problem]);
       // A route that passes the checks again is live again.
       delete next.dead;
@@ -374,6 +397,8 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
     check(userId, route) {
       const problem = agentProblem(userId, route.agentId);
       if (!problem) return null;
+      // A failure marks nothing dead: the caller answers it.
+      if (isPolicyFailure(problem)) return problem;
       const file = read(userId);
       const stored = file.find((r) => r.id === route.id);
       if (stored && stored.dead !== problem) {

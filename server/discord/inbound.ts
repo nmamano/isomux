@@ -30,6 +30,8 @@
 // the newest DISCORD_REACTIONS_MAX lines that counted, one at a time; a
 // failure stops them with one log line and never touches the delivery.
 
+import type { PolicyFailure } from "../policy/core.ts";
+import { authorAllowed } from "../policy/senders.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
 import {
   DISCORD_APP,
@@ -85,7 +87,12 @@ export interface DiscordInboundDeps {
   bot(userId: string, botId: string): DiscordBotView | null;
   forPlace(userId: string, place: DiscordMessagePlace): DiscordRoute | null;
   forBot(userId: string, botId: string): DiscordRoute[];
-  check(userId: string, route: DiscordRoute): DiscordRouteDead | null;
+  // Not null (dead, or a failure of the policy core): the delivery is
+  // skipped, and the pending burst, already taken, is dropped.
+  check(
+    userId: string,
+    route: DiscordRoute,
+  ): DiscordRouteDead | null | PolicyFailure;
   // Each bot's own cursors, by channel or thread id.
   readCursors(userId: string, botId: string): Record<string, string>;
   writeCursors(
@@ -244,7 +251,14 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
     const { channelName, ...place } = where;
     const route = deps.forPlace(userId, { ...place, botId });
     if (!route) return;
-    if ((msg.author.bot || msg.webhook) && route.includeBots !== true) return;
+    // sender.author: a bot or a webhook only on a route with includeBots.
+    if (
+      !authorAllowed(
+        msg.author.bot || !!msg.webhook,
+        route.includeBots === true,
+      )
+    )
+      return;
     if (
       compareSnowflakes(
         msg.id,

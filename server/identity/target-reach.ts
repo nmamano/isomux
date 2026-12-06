@@ -4,6 +4,12 @@
 // these, each with its own readers of the office.
 
 import type { UserRecord } from "../../shared/types.ts";
+import type { PolicyFailure } from "../policy/core.ts";
+import {
+  targetJob,
+  targetReach,
+  type TargetReachLookups,
+} from "../policy/targets.ts";
 import { isSafeScopeId } from "../memory-store.ts";
 import { identityFitsAgent } from "./agent-fit.ts";
 import { tokenRooms, type Identity } from "./index.ts";
@@ -21,49 +27,73 @@ export interface TargetReachDeps {
 }
 
 // The owner (not the caller) reaches the agent's room and, with a permission
-// pack, fits the agent (the messaging rule).
+// pack, fits the agent (the messaging rule). Decided by target.reach, use
+// "dispatch" (server/policy/targets.ts); a failure is the rules making no
+// choice, and each caller answers it on purpose.
 export function ownerReachesAgent(
   ownerUserId: string | null,
   agentId: string,
   deps: TargetReachDeps,
-): "ok" | "invalid_id" | "unavailable" {
-  if (!isSafeScopeId(agentId)) return "invalid_id";
-  const owner = ownerUserId ? deps.userById(ownerUserId) : null;
-  const roomId = deps.agentRoomId(agentId);
-  if (!owner || roomId === null) return "unavailable";
-  if (!deps.accessibleRoomIdsFor(owner).has(roomId)) return "unavailable";
-  const identity = withMemberPack(
-    { scope: "user", userId: owner.id, role: owner.role, capabilities: [] },
-    (id) => deps.userById(id) ?? undefined,
-  );
-  return identityFitsAgent(identity, agentId, deps.guardDeps())
-    ? "ok"
-    : "unavailable";
+): "ok" | "invalid_id" | "unavailable" | PolicyFailure {
+  return targetReach(reachLookups("dispatch", ownerUserId, agentId, deps));
 }
 
-// A room-limited token reaches only the agents in its rooms; every other
-// caller reaches any agent.
-export function callerReachesAgent(
-  identity: Identity,
+function reachLookups(
+  use: "dispatch" | "write",
+  ownerUserId: string | null,
   agentId: string,
   deps: TargetReachDeps,
-): boolean {
-  if (tokenRooms(identity) === null) return true;
-  const roomId = deps.agentRoomId(agentId);
-  return roomId !== null && deps.guardDeps().hasRoomAccess(identity, roomId);
+  identity?: Identity,
+): TargetReachLookups {
+  const validId = isSafeScopeId(agentId);
+  const owner = validId && ownerUserId ? deps.userById(ownerUserId) : null;
+  const roomId = validId ? deps.agentRoomId(agentId) : null;
+  return {
+    use,
+    validId,
+    known: owner !== null,
+    placed: roomId !== null,
+    roomAccess: () =>
+      owner !== null &&
+      roomId !== null &&
+      deps.accessibleRoomIdsFor(owner).has(roomId),
+    fits: () =>
+      owner !== null &&
+      identityFitsAgent(
+        withMemberPack(
+          {
+            scope: "user",
+            userId: owner.id,
+            role: owner.role,
+            capabilities: [],
+          },
+          (id) => deps.userById(id) ?? undefined,
+        ),
+        agentId,
+        deps.guardDeps(),
+      ),
+    callerLimited: () =>
+      identity !== undefined && tokenRooms(identity) !== null,
+    callerRoomAccess: () =>
+      identity !== undefined &&
+      roomId !== null &&
+      deps.guardDeps().hasRoomAccess(identity, roomId),
+  };
 }
 
 // The target agent of a schedule or a webhook owned by ownerUserId and
-// written by identity: the owner reaches it, and so does the caller.
+// written by identity: the owner reaches it, and so does the caller (a
+// room-limited token reaches only the agents in its rooms). Decided by
+// target.reach, use "write". Any answer but "ok" refuses; a failure is
+// answered on purpose by each caller.
 export function agentTargetReachable(
   identity: Identity,
   ownerUserId: string | null,
   agentId: string,
   deps: TargetReachDeps,
-): boolean {
-  return (
-    ownerReachesAgent(ownerUserId, agentId, deps) === "ok" &&
-    callerReachesAgent(identity, agentId, deps)
+): "ok" | "invalid_id" | "unavailable" | PolicyFailure {
+  return targetReach(
+    reachLookups("write", ownerUserId, agentId, deps, identity),
   );
 }
 
@@ -73,19 +103,24 @@ export interface CronjobRunDeps {
 }
 
 // Whether a hook owned by userId may run the schedule: an office owner, or
-// the member who created it.
+// the member who created it. Decided by target.job.
 export function ownerMayRunCronjob(
   userId: string | null,
   cronjobId: string,
   deps: CronjobRunDeps,
-): "ok" | "missing" | "forbidden" {
+): "ok" | "missing" | "forbidden" | PolicyFailure {
   const job = deps
     .listCronjobs()
     .find((candidate) => candidate.id === cronjobId);
-  if (!job) return "missing";
-  if (userId === null) return "forbidden";
-  const owner = deps.userById(userId);
-  if (!owner) return "forbidden";
-  if (owner.role === "owner") return "ok";
-  return job.userId === userId ? "ok" : "forbidden";
+  const owner = userId === null ? null : () => deps.userById(userId);
+  let record: UserRecord | null = null;
+  return targetJob({
+    jobExists: job !== undefined,
+    known: () => {
+      record = owner ? owner() : null;
+      return record !== null;
+    },
+    isOfficeOwner: () => record?.role === "owner",
+    ownsJob: () => job?.userId === userId,
+  });
 }

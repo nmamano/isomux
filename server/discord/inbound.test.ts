@@ -162,7 +162,7 @@ function harness() {
     // The second bot's routes and cursors.
     routes2: {} as Record<string, DiscordRoute>,
     cursors2: {} as Record<string, string>,
-    dead: null as DiscordRouteDead | null,
+    dead: null as DiscordRouteDead | null | { failure: string },
     connected: true,
     cursors: { [GENERAL]: OLD_18 } as Record<string, string>,
     cursorWrites: 0,
@@ -253,7 +253,7 @@ function harness() {
           : botId === BOT2
             ? [...new Set(Object.values(h.routes2))]
             : [],
-    check: () => h.dead,
+    check: () => h.dead as DiscordRouteDead | null,
     readCursors: (_u, botId) => ({
       ...(botId === BOT2 ? h.cursors2 : botId === BOT ? h.cursors : {}),
     }),
@@ -532,6 +532,24 @@ describe("discord inbound: failures", () => {
     h.dead = "agent_gone";
     h.clock.advance(DISCORD_BURST_MAX_MS);
     expect(h.deliveries).toEqual([]);
+  });
+
+  // A failure of the policy core on the check (task 00d83732 slice 16):
+  // nothing is delivered, and the burst, taken before the check, is dropped
+  // as on a dead route. MUTANT: a flush that reads a failure as live (dies
+  // on the first list).
+  it("a failure of the check delivers nothing, and its burst is dropped", () => {
+    const { h, inbound, msg } = harness();
+    inbound.onMessage(U, BOT, msg({ content: "held" }));
+    h.dead = { failure: "policy_facts_invalid" };
+    h.clock.advance(DISCORD_BURST_MAX_MS);
+    expect(h.deliveries).toEqual([]);
+    h.dead = null;
+    inbound.onMessage(U, BOT, msg({ content: "next" }));
+    h.clock.advance(DISCORD_BURST_MAX_MS);
+    expect(h.deliveries.map((d) => d.lines.map((l) => l.text))).toEqual([
+      ["next"],
+    ]);
   });
 
   it("a delivery that throws never escapes the timer", () => {

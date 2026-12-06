@@ -54,7 +54,7 @@ interface Rig {
   secret: string;
   enqueued: string[];
   // Test switches.
-  reach: { value: "ok" | "unavailable" };
+  reach: { value: "ok" | "unavailable" | { failure: "policy_facts_invalid" } };
   refuse: { code: string | null };
   // Called inside prepareAgent; a test may hold it.
   onPrepare: { fn: () => Promise<void> };
@@ -62,7 +62,9 @@ interface Rig {
   // Called inside enqueueToAgent, after the message is accepted.
   onEnqueue: { fn: () => void };
   // The cronjob target: the dispatch-time check, and each run started.
-  runnable: { value: "ok" | "missing" | "forbidden" };
+  runnable: {
+    value: "ok" | "missing" | "forbidden" | { failure: "policy_facts_invalid" };
+  };
   started: { cronjobId: string; deliveryRowId: string; block: string }[];
   // Replaces startCronjobRun's answer when set.
   onStart: { fn: (() => { runId: string } | null) | null };
@@ -511,6 +513,77 @@ describe("webhook ingress: the cronjob target", () => {
     t += SPACING_MS;
     expect((await deliver(r, 2)).status).toBe(503);
     expect(rows(r)[0].outcome).toBe("target_unavailable");
+  });
+});
+
+// A failure of the policy core on a target check (task 00d83732 slice 16,
+// D6): a 503 target_unavailable row whose detail names neither a cause nor
+// the unreachable text; nothing is enqueued or started, and the row retries.
+// MUTANT: an ingress that reads a failure as "ok" (dies on the enqueue or
+// the start), or as the cause's detail (dies on the detail).
+describe("webhook ingress: a failure of the target check", () => {
+  const FAILURE = { failure: "policy_facts_invalid" } as const;
+
+  it("an agent target, before and after prepareEnqueue", async () => {
+    const r = rig();
+    r.reach.value = "unavailable";
+    expect((await deliver(r, 1)).status).toBe(503);
+    const causeDetail = rows(r)[0].detail;
+
+    r.reach.value = FAILURE;
+    t += SPACING_MS;
+    expect((await deliver(r, 2)).status).toBe(503);
+    expect(r.enqueued).toEqual([]);
+    expect(rows(r)).toHaveLength(2);
+    expect(rows(r)[0].outcome).toBe("target_unavailable");
+    const detail = rows(r)[0].detail;
+    expect([typeof detail, detail === causeDetail]).toEqual(["string", false]);
+
+    r.reach.value = "ok";
+    const entered = deferred();
+    const gate = deferred();
+    r.onPrepare.fn = async () => {
+      entered.resolve();
+      await gate.promise;
+    };
+    t += SPACING_MS;
+    const answer = deliver(r, 3);
+    await entered.promise;
+    r.reach.value = FAILURE;
+    gate.resolve();
+    expect((await answer).status).toBe(503);
+    expect(r.enqueued).toEqual([]);
+    expect(rows(r)[0].detail).toBe(detail);
+    // The rules come back: the same body retries on the same row.
+    r.onPrepare.fn = async () => {};
+    r.reach.value = "ok";
+    t += SPACING_MS;
+    expect((await deliver(r, 3)).status).toBe(202);
+    expect(r.enqueued).toHaveLength(1);
+    expect(rows(r)).toHaveLength(3);
+  });
+
+  it("a cronjob target", async () => {
+    const r = rig("cronjob");
+    const details: unknown[] = [];
+    let n = 0;
+    for (const value of ["missing", "forbidden"] as const) {
+      r.runnable.value = value;
+      t += SPACING_MS;
+      expect((await deliver(r, ++n)).status).toBe(503);
+      details.push(rows(r)[0].detail);
+    }
+    r.runnable.value = FAILURE;
+    t += SPACING_MS;
+    expect((await deliver(r, ++n)).status).toBe(503);
+    expect(r.started).toEqual([]);
+    expect(rows(r)).toHaveLength(3);
+    expect(rows(r)[0].outcome).toBe("target_unavailable");
+    const detail = rows(r)[0].detail;
+    expect([typeof detail, details.includes(detail)]).toEqual([
+      "string",
+      false,
+    ]);
   });
 });
 

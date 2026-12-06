@@ -49,6 +49,7 @@ import {
   type ScheduleLimitAgent,
   type ScheduleLimitJob,
 } from "../../cron-agent-limits.ts";
+import type { PolicyFailure } from "../../policy/core.ts";
 import { isPolicyFailure } from "../../policy/schedules.ts";
 import type { RunSendResult } from "../../internal-types.ts";
 import {
@@ -105,11 +106,13 @@ export interface CronDeps {
   // May a job owned by ownerUserId, written by this caller, message the
   // agent? The owner must reach the agent's room, and a room-limited token
   // must reach it too.
+  // Any answer but "ok" refuses; a PolicyFailure (the rules made no choice)
+  // is a 500 with the code.
   agentTargetReachable(
     identity: Identity,
     ownerUserId: string | null,
     agentId: string,
-  ): boolean;
+  ): "ok" | "invalid_id" | "unavailable" | PolicyFailure;
   // The live settings of the agent whose reach the caller has (the agent, or
   // an app's owner agent), for the limits on its own schedules. Null when that
   // agent is gone or the caller acts for no agent.
@@ -301,10 +304,14 @@ export function scheduleTargetRefusal(
   target: CronjobTarget | undefined,
   deps: Pick<CronDeps, "agentTargetReachable">,
 ): ReturnType<typeof fail> | null {
-  return target &&
-    !deps.agentTargetReachable(identity, identity.userId, target.agentId)
-    ? fail(404, "not_found")
-    : null;
+  if (!target) return null;
+  const reach = deps.agentTargetReachable(
+    identity,
+    identity.userId,
+    target.agentId,
+  );
+  if (isPolicyFailure(reach)) return fail(500, reach.failure);
+  return reach === "ok" ? null : fail(404, "not_found");
 }
 
 // The maker check of a job an ordinary agent makes (cron:own only), before
@@ -630,15 +637,14 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         if (ceiling) return ceiling;
       }
       // The reach is the job OWNER's, whoever writes.
-      if (
-        target &&
-        !deps.agentTargetReachable(
+      if (target) {
+        const reach = deps.agentTargetReachable(
           ctx.identity,
           existing!.userId,
           target.agentId,
-        )
-      ) {
-        return fail(404, "not_found");
+        );
+        if (isPolicyFailure(reach)) return fail(500, reach.failure);
+        if (reach !== "ok") return fail(404, "not_found");
       }
       // Back to a session job, or a job that only messaged an agent taking a
       // command: the job as it will be runs in its folder, so it is checked,

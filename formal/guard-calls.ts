@@ -761,12 +761,13 @@ export function serverAllows(
             { name: "h", target: { kind: "agent", agentId: a } },
             deps,
           ) &&
+          // A policy core failure is not an allow.
           agentTargetReachable(
             identity,
             identity.userId,
             a,
             reachDeps(x, t, deps),
-          )
+          ) === "ok"
         );
       }
       const maker = call.schedMaker ? reachAgentOf(x) : null;
