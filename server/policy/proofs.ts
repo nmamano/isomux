@@ -312,4 +312,36 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "folder-state.cedar",
     expect: "holds",
   },
+  // The room-folder sharers, the pack folder and the schedule limits (row
+  // 14, slice 14b).
+  {
+    name: "folder.moveShare: a sharer never leaves while it or another sharer of its room is at a folder stop",
+    action: "folder.moveShare",
+    property: "folder-move-share.cedar",
+    expect: "holds",
+  },
+  {
+    name: "folder.roomChange: a shared room folder never changes while a sharer at a folder stop has no pack",
+    action: "folder.roomChange",
+    property: "folder-room-change.cedar",
+    expect: "holds",
+  },
+  {
+    name: "folder.packSet: a member with a pack sets only the folder the agent has",
+    action: "folder.packSet",
+    property: "folder-pack-set.cedar",
+    expect: "holds",
+  },
+  {
+    name: "schedule.limit: a below-Standard maker runs none; a job in a folder reaches no more than its maker, on its host, inside its folder",
+    action: "schedule.limit",
+    property: "schedule-limit.cedar",
+    expect: "holds",
+  },
+  {
+    name: "schedule.maker: a below-Standard agent makes none; an agent makes one only in its own room",
+    action: "schedule.maker",
+    property: "schedule-maker.cedar",
+    expect: "holds",
+  },
 ];

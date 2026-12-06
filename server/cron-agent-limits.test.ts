@@ -139,8 +139,9 @@ const JOBS: Array<[string, Omit<ScheduleLimitJob, "cwd">, Rank]> = [
   ["codex read-only job", { agentType: "codex", codexSandbox: "read-only" }, 1],
 ];
 
-const refused = (reason: string | null) =>
-  typeof reason === "string" && reason.length > 0;
+// A policy core failure ({failure}) is never an allow.
+const refused = (reason: string | null | { failure: string }) =>
+  reason !== null && (typeof reason !== "string" || reason.length > 0);
 
 describe("scheduleExceedsAgent: permission mode", () => {
   // Every agent against every job, in the agent's own folder: refused exactly

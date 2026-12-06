@@ -54,6 +54,7 @@ import {
   stateFolderRefusal,
 } from "./agent-folder-rules.ts";
 import { FolderRulesFailedError } from "./policy/folders.ts";
+import { isPolicyFailure } from "./policy/schedules.ts";
 import { createMemberCeiling } from "./member-ceiling.ts";
 import { AppSupervisorError } from "./app-supervisor.ts";
 import { type GithubSync } from "./github-sync.ts";
@@ -4899,16 +4900,16 @@ function buildExecutorDeps(
           .listCronjobs()
           .find((c) => c.id === cronjobId);
         const limits = ownScheduleLimitsFor(identity);
-        return (
-          !!job &&
-          !!limits &&
-          (await scheduleExceedsAgentFor(
-            job,
-            limits,
-            job.userId,
-            limits.userId,
-          )) === null
+        if (!job || !limits) return false;
+        const reason = await scheduleExceedsAgentFor(
+          job,
+          limits,
+          job.userId,
+          limits.userId,
         );
+        // A policy core failure: the precondition answers a 500.
+        if (isPolicyFailure(reason)) return reason.failure;
+        return reason === null;
       },
       userMayRunCronjob: (userId, cronjobId) =>
         webhookCronjobRunnable(userId, cronjobId) === "ok",

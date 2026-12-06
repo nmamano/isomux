@@ -157,3 +157,69 @@ export function frozenStateFolderRefusal(
     ? "This folder is inside the office state, where no agent, schedule or app may work."
     : null;
 }
+
+// ---- Slice 14b: the room-folder sharers and the pack folder, copied from
+// main 900be11c (server/office-access-policy.ts moveShareRefusal and
+// roomCwdChangeRefusal past its state arm, and the two pack checks of
+// server/routes/handlers/agents.ts). The office's lookups come in as
+// arguments: the room's sharers (roomFolderSharers, at their rule stops),
+// the room's old folder and resolveCwd's answer for the new one, and the
+// pack answer (roomFolderOnlyFor). ----
+
+export interface FrozenSharer {
+  id: string;
+  name: string;
+  access: AgentAccess;
+  userId?: string | null;
+}
+
+export function frozenMoveShareRefusal(
+  agent: { id: string; name: string },
+  sharers: readonly FrozenSharer[],
+): string | null {
+  if (!sharers.some((a) => a.id === agent.id) || sharers.length < 2)
+    return null;
+  if (!sharers.some((a) => stopHasFolder(a.access))) return null;
+  const other = sharers.find((a) => a.id !== agent.id)!;
+  return `${agent.name} shares its room's folder with ${other.name}, so it cannot move to another room.`;
+}
+
+// `old`: state.roomCwd(roomId); `next`: cwd === null ? null : resolveCwd(cwd).
+export function frozenRoomCwdChangeRefusal(
+  old: string | null,
+  next: string | null,
+  sharers: readonly FrozenSharer[],
+  roomFolderOnlyFor: (userId: string | null | undefined) => boolean,
+): string | null {
+  if (old === next) return null;
+  if (sharers.length < 2) return null;
+  const kept = sharers.find(
+    (a) => stopHasFolder(a.access) && !roomFolderOnlyFor(a.userId),
+  );
+  return kept
+    ? `${kept.name} shares this room's folder with other agents. Give it another folder first.`
+    : null;
+}
+
+// agents.spawn: true when refused (403 pack_sets_no_folder).
+export function frozenSpawnPackFolderRefused(
+  memberPack: boolean,
+  cwd: unknown,
+  sameAgentFolder: (cwd: string) => boolean,
+): boolean {
+  return memberPack && cwd !== undefined && !sameAgentFolder(cwd as string);
+}
+
+// agents.update: true when refused (403 pack_sets_no_folder). `current`:
+// the agent, or undefined when it is gone.
+export function frozenUpdatePackFolderRefused(
+  memberPack: boolean,
+  cwd: unknown,
+  current: object | undefined,
+  sameAgentFolder: (cwd: string) => boolean,
+): boolean {
+  if (memberPack && typeof cwd === "string") {
+    if (current && !sameAgentFolder(cwd)) return true;
+  }
+  return false;
+}

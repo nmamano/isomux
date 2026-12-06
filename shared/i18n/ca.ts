@@ -4996,6 +4996,8 @@ Coses que pots fer per ell:
     "Aquesta programació no s'executa mentre {agent}, l'agent que l'ha creada, sigui per sota d'Estàndard. Torna a posar {agent} a Estàndard, o elimina la programació i torna-la a crear tu.",
   "systemEntries.scheduleRun.limit.folder":
     "Aquesta programació s'executa fora de la carpeta de treball de {agent}, l'agent que l'ha creada. Canvia la carpeta de la programació o de l'agent.",
+  "systemEntries.scheduleRun.limit.unchecked":
+    "Aquesta programació no s'ha executat: Isomux no l'ha pogut comprovar amb la configuració de {agent}, l'agent que l'ha creada. Avisa el propietari de l'oficina.",
   "systemEntries.claudeAuth.connected":
     "Aquesta conversa pot continuar fent servir les credencials amb què es va iniciar. Inicia una conversa nova (`/clear`) per fer servir la connexió actual de Claude.",
   "systemEntries.claudeAuth.incomplete":

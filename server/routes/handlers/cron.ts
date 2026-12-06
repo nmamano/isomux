@@ -43,11 +43,13 @@ import {
 import {
   SCHEDULE_EXCEEDS_AGENT,
   SCHEDULE_ROOM_REFUSAL,
-  scheduleAccessRefusal,
+  scheduleAccessText,
   scheduleExceedsAgentFor,
+  scheduleMakerAnswer,
   type ScheduleLimitAgent,
   type ScheduleLimitJob,
 } from "../../cron-agent-limits.ts";
+import { isPolicyFailure } from "../../policy/schedules.ts";
 import type { RunSendResult } from "../../internal-types.ts";
 import {
   COMMAND_NEEDS_TARGET,
@@ -286,7 +288,10 @@ async function ownScheduleRefusal(
     jobUserId,
     limits.userId,
   );
-  return reason === null ? null : fail(403, SCHEDULE_EXCEEDS_AGENT, reason);
+  if (reason === null) return null;
+  // The limits made no choice: a 500 with the code.
+  if (isPolicyFailure(reason)) return fail(500, reason.failure);
+  return fail(403, SCHEDULE_EXCEEDS_AGENT, reason);
 }
 
 // cron.create's target check: the job's owner and the caller reach the
@@ -325,14 +330,17 @@ function ownScheduleMaker(
   if (!cronOwnOnly(identity)) return { refusal: null, limits: null };
   const limits = deps.ownScheduleLimits(identity);
   if (!limits) return { refusal: fail(404, "not_found"), limits };
-  if (roomId !== undefined && roomId !== "" && roomId !== limits.roomId)
-    return {
-      refusal: fail(403, SCHEDULE_EXCEEDS_AGENT, SCHEDULE_ROOM_REFUSAL),
-      limits,
-    };
-  const access = scheduleAccessRefusal(limits);
+  // Cedar decides the room and access arms (schedule.maker).
+  const maker = scheduleMakerAnswer(limits, roomId);
+  if (maker === null) return { refusal: null, limits };
+  if (isPolicyFailure(maker))
+    return { refusal: fail(500, maker.failure), limits };
   return {
-    refusal: access === null ? null : fail(403, SCHEDULE_EXCEEDS_AGENT, access),
+    refusal: fail(
+      403,
+      SCHEDULE_EXCEEDS_AGENT,
+      maker === "room" ? SCHEDULE_ROOM_REFUSAL : scheduleAccessText(),
+    ),
     limits,
   };
 }

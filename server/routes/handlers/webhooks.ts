@@ -46,6 +46,8 @@ import {
 } from "../../cron-agent-limits.ts";
 import type { GuardDeps } from "../../identity/guards.ts";
 import { guardAllows } from "../../policy/route-guard.ts";
+import type { DecisionAnswer } from "../../policy/core.ts";
+import { isPolicyFailure } from "../../policy/schedules.ts";
 import type {
   WebhookRecord,
   WebhookTarget,
@@ -104,7 +106,11 @@ export interface WebhookTargetDeps {
   ): Pick<ScheduleLimitAgent, "access"> | null;
   // An ordinary agent's own job is still within its limits, as for its Run
   // now: its mode and folder (async).
-  ownJobWithinLimits(identity: Identity, cronjobId: string): Promise<boolean>;
+  // true within, false over, or a policy core failure code (a 500).
+  ownJobWithinLimits(
+    identity: Identity,
+    cronjobId: string,
+  ): Promise<DecisionAnswer>;
   // The hook owner created the cronjob or is an office owner: the rule each
   // dispatch checks again.
   userMayRunCronjob(userId: string | null, cronjobId: string): boolean;
@@ -225,7 +231,7 @@ export function webhookCronjobTargetAllowed(
     WebhookTargetDeps,
     "cronjobExists" | "guardDeps" | "userMayRunCronjob" | "ownScheduleLimits"
   >,
-): boolean {
+): DecisionAnswer {
   if (!deps.cronjobExists(cronjobId)) return false;
   const manages = guardAllows(
     "cronjobOwnerOrOfficeOwner(id)",
@@ -237,7 +243,10 @@ export function webhookCronjobTargetAllowed(
   if (!manages) return false;
   if (cronOwnOnly(identity)) {
     const limits = deps.ownScheduleLimits(identity);
-    if (!limits || scheduleAccessRefusal(limits) !== null) return false;
+    if (!limits) return false;
+    const access = scheduleAccessRefusal(limits);
+    if (isPolicyFailure(access)) return access.failure;
+    if (access !== null) return false;
   }
   return deps.userMayRunCronjob(ownerUserId, cronjobId);
 }
@@ -274,15 +283,16 @@ export function webhookTargetPrecondition(
             "target.agentId must name a live agent in a room the hook owner can access",
           );
     }
-    const allowed =
-      webhookCronjobTargetAllowed(
-        ctx.identity,
-        ownerUserId,
-        target.cronjobId,
-        deps,
-      ) &&
-      (!cronOwnOnly(ctx.identity) ||
-        (await deps.ownJobWithinLimits(ctx.identity, target.cronjobId)));
+    // A policy core failure on either check is a 500 with the code.
+    let allowed = webhookCronjobTargetAllowed(
+      ctx.identity,
+      ownerUserId,
+      target.cronjobId,
+      deps,
+    );
+    if (allowed === true && cronOwnOnly(ctx.identity))
+      allowed = await deps.ownJobWithinLimits(ctx.identity, target.cronjobId);
+    if (allowed !== true && allowed !== false) return fail(500, allowed);
     return allowed
       ? null
       : fail(

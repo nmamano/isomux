@@ -8,6 +8,7 @@ import {
 } from "../../../shared/agent-access.ts";
 import {
   isFolderFailureCode,
+  packSetAllowed,
   type FolderFailure,
 } from "../../policy/folders.ts";
 // Agent-lifecycle resource handlers. The agent
@@ -46,6 +47,7 @@ import {
   created,
   noContent,
   fail,
+  decisionRefusal,
   type RouteHandler,
 } from "../executor.ts";
 import {
@@ -244,7 +246,9 @@ export interface AgentsDeps {
           | "back_room_full"
           | "desk_taken"
           | "room_not_found"
-          | "agent_not_found";
+          | "agent_not_found"
+          // The folder rules made no choice: a 500.
+          | FolderFailure["failure"];
       }
     // The agent shares its room's folder with an agent at the folder or web
     // stop (server/agent-folder-rules.ts).
@@ -553,6 +557,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
       }
       if (r.reason === FOLDER_NOT_ALLOWED)
         return fail(422, FOLDER_NOT_ALLOWED, r.message);
+      if (isFolderFailureCode(r.reason)) return fail(500, r.reason);
       return fail(404, "agent_not_found", "Agent not found");
     },
 
@@ -631,12 +636,15 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
       // A member with a permission pack sets no folder: the agent works in
       // the room's folder, as stored (task 329974fe). The room folder itself,
       // as written, passes.
-      if (
-        ctx.identity.memberPack &&
-        b.cwd !== undefined &&
-        !sameAgentFolder(b.cwd, roomFolder, ctx.identity.userId)
-      )
-        return fail(403, PACK_SETS_NO_FOLDER, NO_FOLDER_MESSAGE);
+      // Cedar decides (folder.packSet, server/policy/folders.ts).
+      const packFolder = decisionRefusal(
+        packSetAllowed(!!ctx.identity.memberPack, b.cwd !== undefined, () =>
+          sameAgentFolder(b.cwd as string, roomFolder, ctx.identity.userId),
+        ),
+        PACK_SETS_NO_FOLDER,
+        NO_FOLDER_MESSAGE,
+      );
+      if (packFolder) return packFolder;
       const cwd = ctx.identity.memberPack ? roomFolder : (b.cwd ?? roomFolder);
       const spawnDesk = deskField(b.desk, spawnRoom);
       if (!spawnDesk.ok) return deskFieldFailure(spawnRoom);
@@ -827,14 +835,25 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
         if (moving) return moving;
       }
       // A member with a permission pack changes no agent's folder.
-      if (ctx.identity.memberPack && typeof changes.cwd === "string") {
-        const current = deps.getAgent(ctx.params.id);
-        if (
-          current &&
-          !sameAgentFolder(changes.cwd, current.cwd, current.userId)
-        )
-          return fail(403, PACK_SETS_NO_FOLDER, NO_FOLDER_MESSAGE);
-      }
+      // Cedar decides (folder.packSet); an agent that is gone is not
+      // compared, as before.
+      const cwdChange = changes.cwd;
+      const packFolder = decisionRefusal(
+        packSetAllowed(
+          !!ctx.identity.memberPack,
+          typeof cwdChange === "string",
+          () => {
+            const current = deps.getAgent(ctx.params.id);
+            return (
+              !current ||
+              sameAgentFolder(cwdChange as string, current.cwd, current.userId)
+            );
+          },
+        ),
+        PACK_SETS_NO_FOLDER,
+        NO_FOLDER_MESSAGE,
+      );
+      if (packFolder) return packFolder;
       if (instructions !== undefined) {
         changes.customInstructions = instructions;
         changes.customInstructionsVersion = instructionsVersion;

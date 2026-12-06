@@ -247,3 +247,49 @@ action "folder.keep", "folder.overlap", "folder.state" appliesTo {
   resource: FolderPlace,
   context: {},
 };
+
+// folder.moveShare, folder.roomChange: the sharers of a room's folder (row
+// 14, server/policy/folders.ts). Classes: "" or "folder" (otherSharers),
+// the sorted "+" joins of "folder" and "pack" (sharers).
+entity ShareActor = {};
+entity RoomShare = {
+  selfSharer: Bool,
+  selfFolderStop: Bool,
+  otherSharers: Set<String>,
+  changes: Bool,
+  shared: Bool,
+  sharers: Set<String>,
+};
+action "folder.moveShare", "folder.roomChange" appliesTo {
+  principal: ShareActor,
+  resource: RoomShare,
+  context: {},
+};
+
+// folder.packSet: a member with a pack sets only the folder an agent has.
+entity PackActor = { memberPack: Bool };
+entity PackFolder = { setsFolder: Bool, sameFolder: Bool };
+action "folder.packSet" appliesTo {
+  principal: PackActor,
+  resource: PackFolder,
+  context: {},
+};
+
+// schedule.limit, schedule.maker: the limits on a schedule an ordinary
+// agent made (row 14, server/policy/schedules.ts). A reach is 0 to 3
+// (cron-agent-limits.ts agentReach and jobReach).
+entity ScheduleMaker = { belowStandard: Bool, agentReach: Long };
+entity ScheduleJob = {
+  runsInFolder: Bool,
+  isCommand: Bool,
+  jobReach: Long,
+  sameHost: Bool,
+  folderInside: Bool,
+  roomGiven: Bool,
+  sameRoom: Bool,
+};
+action "schedule.limit", "schedule.maker" appliesTo {
+  principal: ScheduleMaker,
+  resource: ScheduleJob,
+  context: {},
+};

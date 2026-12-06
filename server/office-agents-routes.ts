@@ -207,6 +207,8 @@ export function createAgentsRoutes(
       const otherRoom = targetRoomId !== current.roomId;
       if (otherRoom) {
         const refusal = moveShareRefusal(current);
+        if (isFolderFailure(refusal))
+          return { ok: false, reason: refusal.failure };
         if (refusal)
           return { ok: false, reason: FOLDER_NOT_ALLOWED, message: refusal };
       }

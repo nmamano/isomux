@@ -35,6 +35,7 @@ import {
   type FolderAction,
   type FolderActorFacts,
   type FolderPlaceFacts,
+  type PolicyFailure,
   type PolicyRequest,
 } from "./core.ts";
 
@@ -43,9 +44,7 @@ export type FolderRequest = Extract<PolicyRequest, { action: FolderAction }>;
 // A policy core failure: the folder rules made no choice. No caller reads it
 // as allowed; a route answers it with a 500, any other caller refuses what
 // it would start and skips any write that comes from the folder answer.
-export interface FolderFailure {
-  failure: typeof POLICY_FACTS_INVALID | typeof POLICY_ENGINE_ERROR;
-}
+export type FolderFailure = PolicyFailure;
 
 // null: allowed. A string: the refusal text. A FolderFailure: no choice.
 export type FolderAnswer = string | null | FolderFailure;
@@ -273,7 +272,9 @@ export function loadStateFacts(
 }
 
 // The answer of rules/folder.cedar.
-function allowed(req: FolderRequest): DecisionAnswer {
+function allowed(
+  req: FolderRequest | ShareRequest | PackRequest,
+): DecisionAnswer {
   const decision = decide(req);
   if (decision.allow) return true;
   if (
@@ -355,4 +356,155 @@ export function stateAnswer(
     failureOf(answer) ??
     "This folder is inside the office state, where no agent, schedule or app may work."
   );
+}
+
+// ---- Room-folder sharers and the pack folder (slice 14b) ----
+
+export type ShareRequest = Extract<
+  PolicyRequest,
+  { action: "folder.moveShare" | "folder.roomChange" }
+>;
+export type PackRequest = Extract<PolicyRequest, { action: "folder.packSet" }>;
+
+const NO_SHARE = {
+  selfSharer: false,
+  selfFolderStop: false,
+  otherSharers: [] as string[],
+  changes: false,
+  shared: false,
+  sharers: [] as string[],
+};
+
+// A sharer: an agent of roomFolderSharers, at the stop the folder rules
+// count it at.
+export interface ShareAgent {
+  id: string;
+  name: string;
+  access: AgentAccess;
+}
+
+// The facts of folder.moveShare for `agentId` among its room's `sharers`,
+// with the name its refusal text needs: the first other sharer. A
+// non-sharer reads nothing more.
+export function loadMoveShareFacts(
+  agentId: string,
+  sharers: readonly ShareAgent[],
+): { request: ShareRequest; firstOther: string | null } {
+  const self = sharers.find((a) => a.id === agentId);
+  const others = self ? sharers.filter((a) => a.id !== agentId) : [];
+  return {
+    request: {
+      action: "folder.moveShare",
+      principal: {},
+      resource: {
+        ...NO_SHARE,
+        selfSharer: self !== undefined,
+        selfFolderStop: self !== undefined && stopHasFolder(self.access),
+        otherSharers: [
+          ...new Set(
+            others.map((a) => (stopHasFolder(a.access) ? "folder" : "")),
+          ),
+        ].sort(),
+      },
+      context: {},
+    },
+    firstOther: others[0]?.name ?? null,
+  };
+}
+
+// The class of a sharer of a room whose folder changes: "folder" (at the
+// folder or web stop) and "pack" (its manager is a member with a pack).
+export function sharerClass(atoms: { folder: boolean; pack: boolean }): string {
+  return [atoms.folder ? "folder" : "", atoms.pack ? "pack" : ""]
+    .filter((atom) => atom !== "")
+    .join("+");
+}
+
+// The facts of folder.roomChange: `changes` (the old folder is not the new
+// one, as written), and the room's sharers with their pack answer, with the
+// name its refusal text needs: the first sharer at a folder stop whose
+// manager has no pack. An unchanged folder reads no sharers.
+export function loadRoomChangeFacts(
+  changes: boolean,
+  sharers: readonly (ShareAgent & { pack: boolean })[],
+): { request: ShareRequest; firstKept: string | null } {
+  const read = changes ? sharers : [];
+  const kept = read.find((a) => stopHasFolder(a.access) && !a.pack);
+  return {
+    request: {
+      action: "folder.roomChange",
+      principal: {},
+      resource: {
+        ...NO_SHARE,
+        changes,
+        shared: read.length >= 2,
+        sharers: [
+          ...new Set(
+            read.map((a) =>
+              sharerClass({ folder: stopHasFolder(a.access), pack: a.pack }),
+            ),
+          ),
+        ].sort(),
+      },
+      context: {},
+    },
+    firstKept: kept?.name ?? null,
+  };
+}
+
+// The facts of folder.packSet. `sameFolder` is asked only for a member
+// with a pack whose request sets a folder, as before.
+export function loadPackSetFacts(
+  memberPack: boolean,
+  setsFolder: boolean,
+  sameFolder: () => boolean,
+): PackRequest {
+  return {
+    action: "folder.packSet",
+    principal: { memberPack },
+    resource: {
+      setsFolder,
+      sameFolder: memberPack && setsFolder && sameFolder(),
+    },
+    context: {},
+  };
+}
+
+// moveShareRefusal's answer.
+export function moveShareAnswer(
+  agent: { id: string; name: string },
+  sharers: readonly ShareAgent[],
+): FolderAnswer {
+  const facts = loadMoveShareFacts(agent.id, sharers);
+  const answer = allowed(facts.request);
+  if (answer === true) return null;
+  const failure = failureOf(answer);
+  if (failure) return failure;
+  return facts.firstOther !== null
+    ? `${agent.name} shares its room's folder with ${facts.firstOther}, so it cannot move to another room.`
+    : `${agent.name} shares its room's folder, so it cannot move to another room.`;
+}
+
+// roomCwdChangeRefusal's answer past its state check.
+export function roomChangeAnswer(
+  changes: boolean,
+  sharers: readonly (ShareAgent & { pack: boolean })[],
+): FolderAnswer {
+  const facts = loadRoomChangeFacts(changes, sharers);
+  const answer = allowed(facts.request);
+  if (answer === true) return null;
+  const failure = failureOf(answer);
+  if (failure) return failure;
+  return facts.firstKept !== null
+    ? `${facts.firstKept} shares this room's folder with other agents. Give it another folder first.`
+    : "An agent shares this room's folder with other agents. Give it another folder first.";
+}
+
+// The pack folder check of agents.spawn and agents.update.
+export function packSetAllowed(
+  memberPack: boolean,
+  setsFolder: boolean,
+  sameFolder: () => boolean,
+): DecisionAnswer {
+  return allowed(loadPackSetFacts(memberPack, setsFolder, sameFolder));
 }

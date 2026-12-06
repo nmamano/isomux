@@ -793,6 +793,7 @@ export function serverAllows(
           { name: "h", target: { kind: "cronjob", cronjobId: "c1" } },
           deps,
         ) &&
+        // A policy core failure code is not an allow.
         webhookCronjobTargetAllowed(identity, identity.userId, "c1", {
           cronjobExists: (id) => id === "c1",
           guardDeps: () => deps,
@@ -805,7 +806,7 @@ export function serverAllows(
               listCronjobs: () => [jobRecord(x, job)],
             }) === "ok",
           ownScheduleLimits: ownScheduleLimits(x, t),
-        })
+        }) === true
       );
     }
     case "RegisterApp":

@@ -34,7 +34,11 @@ import {
   type FolderRuleState,
   providerHomesOf,
 } from "./agent-folder-rules.ts";
-import { folderRefusalOf } from "./policy/folders.ts";
+import {
+  folderRefusalOf,
+  moveShareAnswer,
+  roomChangeAnswer,
+} from "./policy/folders.ts";
 import type { SpawnAccessRefusal } from "./agent-manager.ts";
 import { resolveAgentEngineSettings } from "./agent-validators.ts";
 import {
@@ -461,13 +465,12 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
   // The refusal for `agent` to leave its room when it shares the room's
   // folder with an agent at the folder or web stop: it would stay in that
   // folder from another room, and the agents it leaves would get no session.
-  function moveShareRefusal(agent: AgentInfo): string | null {
-    const sharers = roomFolderSharers(agent.roomId, folderRuleState());
-    if (!sharers.some((a) => a.id === agent.id) || sharers.length < 2)
-      return null;
-    if (!sharers.some((a) => stopHasFolder(a.access))) return null;
-    const other = sharers.find((a) => a.id !== agent.id)!;
-    return `${agent.name} shares its room's folder with ${other.name}, so it cannot move to another room.`;
+  // Cedar decides (folder.moveShare, server/policy/folders.ts).
+  function moveShareRefusal(agent: AgentInfo): FolderAnswer {
+    return moveShareAnswer(
+      agent,
+      roomFolderSharers(agent.roomId, folderRuleState()),
+    );
   }
 
   // The refusal for room `roomId` to take folder `cwd` (null: none): a folder
@@ -482,17 +485,20 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       const inState = stateFolderRefusal(resolveCwd(cwd), STATE_ROOT);
       if (inState) return inState;
     }
+    // Cedar decides the rest (folder.roomChange, server/policy/folders.ts).
+    // The change is judged as written, as before.
     const state = folderRuleState();
     const old = state.roomCwd(roomId);
-    if (old === (cwd === null ? null : resolveCwd(cwd))) return null;
-    const sharers = roomFolderSharers(roomId, state);
-    if (sharers.length < 2) return null;
-    const kept = sharers.find(
-      (a) => stopHasFolder(a.access) && !roomFolderOnlyFor(a.userId),
+    const changes = old !== (cwd === null ? null : resolveCwd(cwd));
+    return roomChangeAnswer(
+      changes,
+      changes
+        ? roomFolderSharers(roomId, state).map((a) => ({
+            ...a,
+            pack: roomFolderOnlyFor(a.userId),
+          }))
+        : [],
     );
-    return kept
-      ? `${kept.name} shares this room's folder with other agents. Give it another folder first.`
-      : null;
   }
 
   function ordinaryScheduleMaker(agentId: string): AgentInfo | null {

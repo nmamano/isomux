@@ -381,6 +381,57 @@ export const FOLDER_ACTIONS = [
 ] as const;
 export type FolderAction = (typeof FOLDER_ACTIONS)[number];
 
+// folder.moveShare and folder.roomChange (row 14, server/policy/folders.ts):
+// the sharers of a room's folder (roomFolderSharers). folder.moveShare reads
+// selfSharer, selfFolderStop and otherSharers (one class per other sharer:
+// "" or "folder", at the folder or web stop); folder.roomChange reads
+// changes, shared (2 or more sharers) and sharers (one class per sharer
+// from "folder" and "pack", its manager is a member with a pack, joined
+// sorted with "+"). The principal carries nothing.
+export interface RoomShareFacts {
+  selfSharer: boolean;
+  selfFolderStop: boolean;
+  otherSharers: string[];
+  changes: boolean;
+  shared: boolean;
+  sharers: string[];
+}
+
+// folder.packSet (row 14): a member with a pack sets an agent's folder only
+// to the folder it already has (spawn: the room's). setsFolder: the request
+// sets one; sameFolder: it is that folder (sameAgentFolder).
+export interface PackActorFacts {
+  memberPack: boolean;
+}
+export interface PackFolderFacts {
+  setsFolder: boolean;
+  sameFolder: boolean;
+}
+
+// schedule.limit and schedule.maker (row 14, server/policy/schedules.ts):
+// the limits on a schedule an ordinary agent made. The reaches are
+// cron-agent-limits.ts agentReach and jobReach (0 asks, 1 reads, 2 writes
+// in its folder, 3 full). schedule.limit reads all but roomGiven and
+// sameRoom; schedule.maker reads belowStandard, roomGiven and sameRoom.
+export interface ScheduleMakerFacts {
+  belowStandard: boolean;
+  agentReach: number;
+}
+export interface ScheduleJobFacts {
+  runsInFolder: boolean;
+  isCommand: boolean;
+  jobReach: number;
+  sameHost: boolean;
+  folderInside: boolean;
+  roomGiven: boolean;
+  sameRoom: boolean;
+}
+
+export const SHARE_ACTIONS = ["folder.moveShare", "folder.roomChange"] as const;
+export type ShareAction = (typeof SHARE_ACTIONS)[number];
+export const SCHEDULE_ACTIONS = ["schedule.limit", "schedule.maker"] as const;
+export type ScheduleAction = (typeof SCHEDULE_ACTIONS)[number];
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -444,6 +495,24 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: ShareAction;
+      principal: Record<string, never>;
+      resource: RoomShareFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "folder.packSet";
+      principal: PackActorFacts;
+      resource: PackFolderFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: ScheduleAction;
+      principal: ScheduleMakerFacts;
+      resource: ScheduleJobFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "secret.swap";
       principal: SecretClientFacts;
       resource: SecretFacts;
@@ -488,6 +557,9 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "secret.swap",
   "secret.appRead",
   ...FOLDER_ACTIONS,
+  ...SHARE_ACTIONS,
+  "folder.packSet",
+  ...SCHEDULE_ACTIONS,
 ];
 
 // The principal and resource entity types of each action in
@@ -527,6 +599,11 @@ export const ACTION_TYPES: Readonly<
   "folder.keep": { principal: "FolderActor", resource: "FolderPlace" },
   "folder.overlap": { principal: "FolderActor", resource: "FolderPlace" },
   "folder.state": { principal: "FolderActor", resource: "FolderPlace" },
+  "folder.moveShare": { principal: "ShareActor", resource: "RoomShare" },
+  "folder.roomChange": { principal: "ShareActor", resource: "RoomShare" },
+  "folder.packSet": { principal: "PackActor", resource: "PackFolder" },
+  "schedule.limit": { principal: "ScheduleMaker", resource: "ScheduleJob" },
+  "schedule.maker": { principal: "ScheduleMaker", resource: "ScheduleJob" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -567,6 +644,9 @@ export const POLICY_IDS = {
   callFactsInvalid: "call-facts-invalid",
   secretFactsInvalid: "secret-facts-invalid",
   folderFactsInvalid: "folder-facts-invalid",
+  shareFactsInvalid: "share-facts-invalid",
+  packFactsInvalid: "pack-facts-invalid",
+  scheduleFactsInvalid: "schedule-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -581,6 +661,9 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.callFactsInvalid,
   POLICY_IDS.secretFactsInvalid,
   POLICY_IDS.folderFactsInvalid,
+  POLICY_IDS.shareFactsInvalid,
+  POLICY_IDS.packFactsInvalid,
+  POLICY_IDS.scheduleFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules
@@ -596,6 +679,12 @@ export const POLICY_ENGINE_ERROR = "policy_engine_error";
 // answers with a 500 and no message (decisionRefusal in executor.ts).
 export type DecisionAnswer =
   boolean | typeof POLICY_FACTS_INVALID | typeof POLICY_ENGINE_ERROR;
+
+// A policy core failure carried in an answer that is not a DecisionAnswer
+// (a refusal text, a breach kind): the rules made no choice.
+export interface PolicyFailure {
+  failure: typeof POLICY_FACTS_INVALID | typeof POLICY_ENGINE_ERROR;
+}
 
 // allow: the policies that permit, sorted. deny: code "forbidden" with the
 // forbid that decided (the first in sorted order), or null for no permit

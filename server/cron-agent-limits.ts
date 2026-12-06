@@ -18,6 +18,14 @@ import { memberFolderHost, resolveAgentCwd } from "./agent-folder.ts";
 import { sameAgentHost } from "./member-os-users.ts";
 import { belowStandard } from "../shared/agent-access.ts";
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
+import type { PolicyFailure } from "./policy/core.ts";
+import {
+  isPolicyFailure,
+  scheduleAllowed,
+  scheduleFailureOf,
+  scheduleLimitRequest,
+  scheduleMakerRequest,
+} from "./policy/schedules.ts";
 
 export type ScheduleLimitJob = Pick<
   Cronjob,
@@ -84,20 +92,56 @@ export function agentMakesSchedules(
 
 export type ScheduleLimitBreach = "access" | "mode" | "folder";
 
-// The breach found before the folder, or "check folder" when only the folder
-// is left to compare.
-function breachBeforeFolder(
+// A breach, null when the job is within its maker's limits, or a policy
+// core failure: the limits made no choice, which no caller reads as allowed.
+export type ScheduleLimitAnswer = ScheduleLimitBreach | null | PolicyFailure;
+
+// What schedule.limit reads before the folder: whether the maker is below
+// Standard, both reaches, and whether the job runs in a folder.
+function limitHead(job: ScheduleLimitJob, agent: ScheduleLimitAgent) {
+  const below = !!agent.access && belowStandard(agent.access);
+  const runs = runsInFolder(job);
+  const head = {
+    below,
+    runs,
+    agentReach: agentReach(agent),
+    jobReach: jobReach(job),
+  };
+  // The folder and the host are read only when they can decide, as before:
+  // not for a maker below Standard, a job that runs in no folder, or a job
+  // that reaches more than its maker.
+  return {
+    ...head,
+    readFolder: !below && runs && head.jobReach <= head.agentReach,
+  };
+}
+
+// Cedar's answer on the facts (schedule.limit), and the breach the old
+// order names for a deny: access, mode, then folder.
+function limitAnswer(
+  head: ReturnType<typeof limitHead>,
   job: ScheduleLimitJob,
-  agent: ScheduleLimitAgent,
-): ScheduleLimitBreach | null | "check folder" {
-  // A job runs as its own run, with a shell: an agent below Standard reaches
-  // less than any job.
-  if (agent.access && belowStandard(agent.access)) return "access";
-  // A job that only messages an agent runs nothing: its mode and folder are
-  // never used.
-  if (!runsInFolder(job)) return null;
-  if (jobReach(job) > agentReach(agent)) return "mode";
-  return "check folder";
+  sameHost: boolean,
+  folderInside: boolean,
+): ScheduleLimitAnswer {
+  const answer = scheduleAllowed(
+    scheduleLimitRequest(
+      { belowStandard: head.below, agentReach: head.agentReach },
+      {
+        runsInFolder: head.runs,
+        isCommand: job.command !== undefined,
+        jobReach: head.jobReach,
+        sameHost,
+        folderInside,
+      },
+    ),
+  );
+  if (answer === true) return null;
+  const failure = scheduleFailureOf(answer);
+  if (failure) return failure;
+  if (head.below) return "access";
+  if (head.runs && head.jobReach > head.agentReach) return "mode";
+  return "folder";
 }
 
 // Where the job reaches more than the agent, else null. For an agent that
@@ -106,10 +150,14 @@ export function scheduleLimitBreach(
   job: ScheduleLimitJob,
   agent: ScheduleLimitAgent,
   realpath: (path: string) => string = realpathSync,
-): ScheduleLimitBreach | null {
-  const before = breachBeforeFolder(job, agent);
-  if (before !== "check folder") return before;
-  return folderInside(job.cwd, agent.cwd, realpath) ? null : "folder";
+): ScheduleLimitAnswer {
+  const head = limitHead(job, agent);
+  return limitAnswer(
+    head,
+    job,
+    head.readFolder,
+    head.readFolder && folderInside(job.cwd, agent.cwd, realpath),
+  );
 }
 
 // scheduleLimitBreach on the host of the agent's manager (`agentUserId`):
@@ -121,18 +169,19 @@ export async function scheduleLimitBreachFor(
   agent: ScheduleLimitAgent,
   jobUserId: string | null,
   agentUserId: string | null,
-): Promise<ScheduleLimitBreach | null> {
-  const before = breachBeforeFolder(job, agent);
-  if (before !== "check folder") return before;
-  if (!sameAgentHost(jobUserId, agentUserId)) {
+): Promise<ScheduleLimitAnswer> {
+  const head = limitHead(job, agent);
+  const sameHost = head.readFolder && sameAgentHost(jobUserId, agentUserId);
+  if (head.readFolder && !sameHost)
     console.error(
       `[schedule-limits] a job of ${jobUserId ?? "no member"} and an agent of ${agentUserId ?? "no member"} run as different OS users; refused`,
     );
-    return "folder";
-  }
-  return (await folderInsideFor(job.cwd, agent.cwd, agentUserId))
-    ? null
-    : "folder";
+  return limitAnswer(
+    head,
+    job,
+    sameHost,
+    sameHost && (await folderInsideFor(job.cwd, agent.cwd, agentUserId)),
+  );
 }
 
 // Whether `dir` is `agentDir` or inside it; both already resolved.
@@ -182,14 +231,33 @@ export async function folderInsideFor(
   }
 }
 
+// The maker check of an ordinary agent's schedule (schedule.maker): "room"
+// when `roomId` names a room that is not the agent's, "access" when the
+// agent is below Standard (the old order), null when it may, or a failure.
+export function scheduleMakerAnswer(
+  agent: Pick<ScheduleLimitAgent, "access"> & { roomId?: string },
+  roomId?: string,
+): "room" | "access" | null | PolicyFailure {
+  const below = !!agent.access && belowStandard(agent.access);
+  const roomGiven = roomId !== undefined && roomId !== "";
+  const sameRoom = roomGiven && roomId === agent.roomId;
+  const answer = scheduleAllowed(
+    scheduleMakerRequest(below, roomGiven, sameRoom),
+  );
+  if (answer === true) return null;
+  const failure = scheduleFailureOf(answer);
+  if (failure) return failure;
+  return roomGiven && !sameRoom ? "room" : "access";
+}
+
 // The refusal reason of an agent below Standard, which makes no schedule
-// whatever the job, else null: the sync head of scheduleExceedsAgentFor.
+// whatever the job, else null, or a failure: the sync head of
+// scheduleExceedsAgentFor.
 export function scheduleAccessRefusal(
   agent: Pick<ScheduleLimitAgent, "access">,
-): string | null {
-  return agent.access && belowStandard(agent.access)
-    ? accessRefusalText()
-    : null;
+): string | null | PolicyFailure {
+  const answer = scheduleMakerAnswer(agent);
+  return answer === "access" ? accessRefusalText() : answer;
 }
 
 // The refusal reason for the agent that asks, else null.
@@ -197,7 +265,7 @@ export function scheduleExceedsAgent(
   job: ScheduleLimitJob,
   agent: ScheduleLimitAgent,
   realpath: (path: string) => string = realpathSync,
-): string | null {
+): string | null | PolicyFailure {
   return scheduleExceedsText(scheduleLimitBreach(job, agent, realpath), job);
 }
 
@@ -208,11 +276,16 @@ export async function scheduleExceedsAgentFor(
   agent: ScheduleLimitAgent,
   jobUserId: string | null,
   agentUserId: string | null,
-): Promise<string | null> {
+): Promise<string | null | PolicyFailure> {
   return scheduleExceedsText(
     await scheduleLimitBreachFor(job, agent, jobUserId, agentUserId),
     job,
   );
+}
+
+// The refusal text of an agent below Standard.
+export function scheduleAccessText(): string {
+  return accessRefusalText();
 }
 
 function accessRefusalText(): string {
@@ -220,9 +293,10 @@ function accessRefusalText(): string {
 }
 
 function scheduleExceedsText(
-  breach: ScheduleLimitBreach | null,
+  breach: ScheduleLimitAnswer,
   job: ScheduleLimitJob,
-): string | null {
+): string | null | PolicyFailure {
+  if (isPolicyFailure(breach)) return breach;
   if (breach === "access") return accessRefusalText();
   if (breach === "mode")
     return job.agentType === "codex"

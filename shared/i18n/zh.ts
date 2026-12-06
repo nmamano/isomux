@@ -4445,6 +4445,8 @@ export const zh: Catalog = {
     "创建此定时任务的智能体 {agent} 低于标准级别，因此它不会运行。请将 {agent} 调回标准级别，或删除此定时任务后自行重新创建。",
   "systemEntries.scheduleRun.limit.folder":
     "此定时任务在智能体 {agent}（创建它的智能体）的工作文件夹之外运行。请修改定时任务或智能体的文件夹。",
+  "systemEntries.scheduleRun.limit.unchecked":
+    "此定时任务未运行：Isomux 无法根据智能体 {agent}（创建它的智能体）的设置检查它。请告知办公室所有者。",
   "systemEntries.claudeAuth.connected":
     "此对话可能仍在使用开始时的凭据。请开始新对话（`/clear`）以使用当前 Claude 登录。",
   "systemEntries.claudeAuth.incomplete":

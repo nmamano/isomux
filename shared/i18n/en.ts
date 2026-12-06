@@ -4874,6 +4874,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "This schedule does not run while {agent}, the agent that made it, is below Standard. Move {agent} back to Standard, or delete the schedule and create it again yourself.",
   "systemEntries.scheduleRun.limit.folder":
     "This schedule runs outside the working folder of {agent}, the agent that made it. Change the folder of the schedule or of the agent.",
+  "systemEntries.scheduleRun.limit.unchecked":
+    "This schedule did not run: Isomux could not check it against the settings of {agent}, the agent that made it. Tell the office owner.",
   "systemEntries.claudeAuth.connected":
     "This conversation may still use the credentials it started with. Start a new conversation (`/clear`) to use the current Claude sign-in.",
   "systemEntries.claudeAuth.incomplete":

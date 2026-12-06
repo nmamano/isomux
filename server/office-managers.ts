@@ -126,7 +126,9 @@ import {
   scheduleLimitBreach,
   scheduleLimitBreachFor,
   scheduleRunRefusal,
+  type ScheduleLimitAnswer,
 } from "./cron-agent-limits.ts";
+import { isPolicyFailure } from "./policy/schedules.ts";
 import type { SecretStore } from "./secret-store.ts";
 import { renderSVG } from "uqr";
 import {
@@ -586,6 +588,15 @@ export function createManagers(
       });
     return null;
   };
+  // The run entry of a breach; a failure of the limits skips the run too.
+  const limitRunRefusal = (
+    breach: NonNullable<ScheduleLimitAnswer>,
+    maker: AgentInfo,
+    job: Cronjob,
+  ) =>
+    isPolicyFailure(breach)
+      ? msg("systemEntries.scheduleRun.limit.unchecked", { agent: maker.name })
+      : scheduleRunRefusal(breach, maker, job);
   const limitRefusalBeforeMaker = (job: Cronjob, dir: string) => {
     // No schedule works inside the office state (agent-folder-rules.ts).
     // A failure of the folder rules skips the run too, with no path.
@@ -618,7 +629,7 @@ export function createManagers(
         ? ordinaryScheduleMaker(job.createdByAgentId)
         : null;
       const breach = maker ? scheduleLimitBreach(job, maker) : null;
-      return maker && breach ? scheduleRunRefusal(breach, maker, job) : null;
+      return maker && breach ? limitRunRefusal(breach, maker, job) : null;
     },
     resumeRefusal: packRefusal,
     // An isolated member's job: the same checks, with its folder and the
@@ -635,7 +646,7 @@ export function createManagers(
       const breach = maker
         ? await scheduleLimitBreachFor(job, maker, job.userId, maker.userId)
         : null;
-      return maker && breach ? scheduleRunRefusal(breach, maker, job) : null;
+      return maker && breach ? limitRunRefusal(breach, maker, job) : null;
     },
     prepareSkillFolder: (agentType, userId) =>
       agentManager.prepareRunSkillFolder(agentType, userId),
