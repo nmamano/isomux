@@ -6,7 +6,7 @@
 // can start. Every process call is recorded with its argv and env, and the
 // office host is wrapped the same way, so a test can assert both where a call
 // went and what it carried.
-import { mkdtempSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -22,7 +22,15 @@ import {
   resetMemberHosts,
   setMemberHostDeps,
 } from "../member-hosts.ts";
-import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
+import { STATE_ROOT } from "../config.ts";
+import {
+  anyMemberOsUser,
+  forgetMemberOsUser,
+  MEMBER_OS_UID_TIES_FILE,
+  memberOsUsersPath,
+  recordMemberOsUser,
+  reloadMemberOsUsers,
+} from "../member-os-users.ts";
 import { memberRuntimePaths, memberSharePath } from "../member-runtime.ts";
 
 // The runtime hash the recording member runner reports and the fixture's
@@ -169,62 +177,105 @@ export interface IsolatedMember {
   dispose(): void;
 }
 
+// bun test runs every file in one process with one STATE_ROOT, so the
+// fixture leaves the member OS user record as it found it (task 25ea8a81):
+// the first live fixture notes which record files exist, and the last one
+// disposed removes the files that were not there then. A count, not a flag
+// per fixture: members disposed in any order leave the record as found.
+let liveFixtures = 0;
+let recordFilesBefore = { users: false, ties: false };
+const tiesPath = () => join(STATE_ROOT, MEMBER_OS_UID_TIES_FILE);
+
+function holdRecord(): void {
+  if (liveFixtures++ === 0)
+    recordFilesBefore = {
+      users: existsSync(memberOsUsersPath()),
+      ties: existsSync(tiesPath()),
+    };
+}
+
+function releaseRecord(): void {
+  if (--liveFixtures > 0) return;
+  reloadMemberOsUsers();
+  if (!recordFilesBefore.users && !anyMemberOsUser())
+    rmSync(memberOsUsersPath(), { force: true });
+  if (!recordFilesBefore.ties && !existsSync(memberOsUsersPath()))
+    rmSync(tiesPath(), { force: true });
+  reloadMemberOsUsers();
+}
+
 // Makes `userId` an isolated member whose runner is the recording stand-in,
 // and wraps the office host in a recorder. The member's base env holds only
 // what a runner reports: no value of this process's env but PATH.
 export async function isolateMember(userId: string): Promise<IsolatedMember> {
   const home = mkdtempSync(join(tmpdir(), "member-home-"));
   const previousOffice = officeAgentHost();
-  const office = recording(previousOffice, { kind: previousOffice.kind });
-  setOfficeAgentHost(office.host);
-  const member = recording(localAgentHost, {
-    kind: "runner",
-    member: userId,
-    baseEnv: {
-      PATH: process.env.PATH,
-      HOME: home,
-      USER: "isomux-test-member",
-      SHELL: "/bin/sh",
-    },
-    home,
-    username: FIXTURE_OS_USER,
-    runtimeDir: FIXTURE_RUNTIME_DIR,
-  });
-  const uid = process.getuid!();
-  recordMemberOsUser(userId, { name: FIXTURE_OS_USER, uid });
-  setMemberHostDeps({
-    readPeerUid: () => uid,
-    lookupUser: () => ({ uid, gid: 4242, groups: [4242] }),
-    primaryGroup: async (name: string) => ({ name, others: [] }),
-    checks: () => [],
-    checkShare: () => ({ ok: true }),
-    runtime: {
-      hash: async () => FIXTURE_RUNTIME_HASH,
-      install: async () => {},
-      prune: async () => {},
-    },
-    connectRunner: async () => ({
-      host: member.host,
-      runtimeHash: FIXTURE_RUNTIME_HASH,
-      exit: async () => {},
-    }),
-    retryMs: 60_000,
-  } as Parameters<typeof setMemberHostDeps>[0]);
-  if (!(await connectMemberHost(userId)))
-    throw new Error("the recording member host did not connect");
-  return {
-    userId,
-    home,
-    member,
-    office,
-    dispose() {
-      resetMemberHosts();
-      setMemberHostDeps(null);
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    resetMemberHosts();
+    setMemberHostDeps(null);
+    try {
       forgetMemberOsUser(userId);
+    } finally {
+      releaseRecord();
       setOfficeAgentHost(previousOffice);
       rmSync(home, { recursive: true, force: true });
-    },
+    }
   };
+  // Everything from here is undone by dispose when it fails: a count left up
+  // would stop every later dispose from cleaning the record files.
+  holdRecord();
+  try {
+    const office = recording(previousOffice, { kind: previousOffice.kind });
+    setOfficeAgentHost(office.host);
+    const member = recording(localAgentHost, {
+      kind: "runner",
+      member: userId,
+      baseEnv: {
+        PATH: process.env.PATH,
+        HOME: home,
+        USER: "isomux-test-member",
+        SHELL: "/bin/sh",
+      },
+      home,
+      username: FIXTURE_OS_USER,
+      runtimeDir: FIXTURE_RUNTIME_DIR,
+    });
+    const uid = process.getuid!();
+    recordMemberOsUser(userId, { name: FIXTURE_OS_USER, uid });
+    setMemberHostDeps({
+      readPeerUid: () => uid,
+      lookupUser: () => ({ uid, gid: 4242, groups: [4242] }),
+      primaryGroup: async (name: string) => ({ name, others: [] }),
+      checks: () => [],
+      checkShare: () => ({ ok: true }),
+      runtime: {
+        hash: async () => FIXTURE_RUNTIME_HASH,
+        install: async () => {},
+        prune: async () => {},
+      },
+      connectRunner: async () => ({
+        host: member.host,
+        runtimeHash: FIXTURE_RUNTIME_HASH,
+        exit: async () => {},
+      }),
+      retryMs: 60_000,
+    } as Parameters<typeof setMemberHostDeps>[0]);
+    if (!(await connectMemberHost(userId)))
+      throw new Error("the recording member host did not connect");
+    return { userId, home, member, office, dispose };
+  } catch (error) {
+    // The first error is the one to see: a dispose that fails on the same
+    // broken record would hide it.
+    try {
+      dispose();
+    } catch {
+      // dispose put back the count, the office host and the home in its finally
+    }
+    throw error;
+  }
 }
 
 // Every string a call carried: argv, env values and stdin, for a canary scan.
