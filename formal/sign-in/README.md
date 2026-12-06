@@ -9,7 +9,7 @@ formal/sign-in/check.sh                 # both theories
 formal/sign-in/check.sh core.spthy      # one theory
 ```
 
-It needs Tamarin 1.12 and Maude 3.5 on the PATH, and about 8 GB of memory. `check.sh` proves each lemma alone and compares the verdict with the `// expect:` comment above the lemma (a lemma with a stored trace: see "Stored traces"). A time-out, a Tamarin error or a wellformedness warning fails the run. `LEMMA_TIMEOUT` sets the seconds per lemma (default 600). `TAMARIN_RTS` sets the threads and the heap (default `-N8 -M6g`): without a heap cap the prover can take all memory. Last full run: core.spthy about 40 minutes (8 threads), email.spthy about 15 minutes (6 threads).
+It needs Tamarin 1.12 and Maude 3.5 on the PATH (on Linux x86-64 without them, `check.sh` fetches both once, pinned by sha256), and about 8 GB of memory. `check.sh` proves each lemma alone and compares the verdict with the `// expect:` comment above the lemma (a lemma with a stored trace: see "Stored traces"). A time-out, a Tamarin error or a wellformedness warning fails the run. `LEMMA_TIMEOUT` sets the seconds per lemma (default 600). `TAMARIN_RTS` sets the threads and the heap (default `-N8 -M6g`): without a heap cap the prover can take all memory. Last full run: core.spthy about 40 minutes (8 threads), email.spthy about 15 minutes (6 threads). There is no conformance test: the rules copy checks, not values (a lifetime is an `Expire` step, not a number). The manifest (`sources.json`) lists the functions the rules copy; CI fails when one is renamed or removed, and the nightly files a task when one changes.
 
 ## The two theories
 

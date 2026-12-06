@@ -9,7 +9,7 @@ formal/turns/check.sh            # every model, witness, mutant and gap
 formal/turns/check.sh MCCrash    # one model (a .cfg name)
 ```
 
-It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. The whole run takes about 20 minutes with 4 workers and a 3 GB heap, most of it in the two liveness models. CI does not run it.
+It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS` and `TLC_HEAP` set the threads and the heap. The whole run takes about 20 minutes with 4 workers and a 3 GB heap, most of it in the two liveness models. CI does not run it. There is no conformance test: the model copies functions and the order of their steps, not values (its strings are its own names). The manifest (`sources.json`) lists each function in the table below; CI fails when one is renamed or removed, and the nightly files a task when one changes.
 
 ## What the model holds
 

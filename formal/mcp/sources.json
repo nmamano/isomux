@@ -1,0 +1,37 @@
+{
+  "recordedAt": "3e457f26144f6f48ec88ee4211df47d7282cc188",
+  "sources": [
+    {
+      "path": "server/mcp-servers.ts",
+      "symbols": {
+        "registrationsFor": "54038821eb696ac5b1a529f0a6734d5d22ec9562b49a8df00f30906f4ec6323a",
+        "mcpServerSecret": "d61a7a3bd6163eef9ba78e6455654e2fb0c896eebafc8333885b38cebb37889a",
+        "credentialFor": "0ae060f31965254d61deb0ca962887bb11ff811a665ea515bccb8c47ce59abc5",
+        "headersFor": "e5ee8bb46042c4d2091b71d7a07f7f933ec6bfb622f0f9cd3f3f3dc58ad99e8a",
+        "mcpServersForUserId": "ef561ada64aeced35799ac8fcd0250ab0acf8bdd348d00c31d072f445663c0c1"
+      }
+    },
+    {
+      "path": "server/mcp-oauth-tokens.ts",
+      "file": "77bcacd38ddc14a78f2e12407a09dfff684912689ca3a8d93dc0db2a97e9a537"
+    },
+    {
+      "path": "server/mcp-oauth.ts",
+      "symbols": {
+        "createMcpOAuth.update": "24cba3bc7546cdea0e70b011c005ad9724f5f46b20d5750fc501ac78fb79b91e",
+        "createMcpOAuth.startSignIn": "1a588a6cee94f92852ab4d93999ea0d8990e86a77d767d066a9fa90297a9cabf"
+      }
+    },
+    {
+      "path": "server/connection-tests.ts",
+      "file": "a73191f80dac32d034b1ea5637c906abd64359a468b994bf0ac4779360c01ab4"
+    },
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.setAccess": "46314721fecf39b007ca6948ded18c36030d862525e24573491901c6417ba970",
+        "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382"
+      }
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "recordedAt": "0ba7d0c4a40e85905b8c8ceffee1e669cb484fac",
+  "sources": [
+    {
+      "path": "deploy/isomux-member-user.sh",
+      "symbols": {
+        "root_only_dir": "c75f28808e146709c7e1fb160a9731ad66fdc911bb477f3535b9ee88551a9734",
+        "can_become_root": "6e51a65b8e81281967aae8f90ad08d9ad276878d0bd25093c0eec23513d6037a",
+        "kill_all_of": "80e29f420bb07c89fa31969caf7fc4c009164cbd6cd172f113754fe9f60b4c1d",
+        "wait_until_gone": "fe0dff523e11b6713a0f61f83721cd65209c295a42af2edd71840b3920f59071",
+        "close_reopened": "2bf71accebb90551723090ba2111339cb49f0c5355d0b75063346dfb813fdec3",
+        "check_existing_user": "97a9d8798fb16a311de40d078c5810af98435b67c26fbe3c75aec2ec106d53e7",
+        "enable_existing": "f6ac664ff860c1b27cbdd590e25ab2f5cd6ae4302d5cac7b7fb3564573893ae9",
+        "enable": "0e884c158a65a2ad1dc42896ed3b042c2ab28100ef040a95924ee2130d3f6421",
+        "resume": "cfa259fd126fd4562b865c3345039418232077d8dee176fa484dc2fc0cc9ed2d",
+        "reopen": "b2059f4920101ff42cec4b930cdc9c8edea50a992b0d0eb2c29a50ff028d5c6f",
+        "prepare": "6477e6b3e17491cc664e36be846e611950bc94a9c8c17990c756550b22bc3330",
+        "go_on": "4e1f14a49b378dba9ec18dca37aa863e97b24a789ce72c143425970f7cd13cae",
+        "make_share": "c53723c3f25e4592c57e760c76641641636cc604c9fb3c4cd2fd7d97332245d3",
+        "enable_systemd": "59a53af2f4b12c45f1c5c7943ceeae05b0b84baf8902d5a86805c1265a52ebb4",
+        "disable": "7e36133058c75d9f69e33a225cf0cdc3888efea732fd7943cad0288a9acf01f2",
+        "made_by_command": "d00d7df2336875bc89065a13b84679564928f5b982c0b6070121aaf8e1aaf1b9",
+        "ran_on": "2cedb9288d100d5484f475425c60efa5cf73ef22851586b461cc7c7fef2ef8a0",
+        "ran_add": "a75851ab0cbbcf9b85120be827a2d677e2b1276d4306b68e39fad88847200a88",
+        "disable_adopted": "88c0f5750a8576a2a07782a52541fe1470ffd2a33cef6e36b52222c66480f1b0",
+        "disable_unmarked": "c40146cc20bb6ae7ab5d37c3ec30168aa900bad41659d5bcec7c8f9dede879d7",
+        "disable_systemd": "69b5cefedd515201b17acdda3786e7a662cb3000603530b9558fb85eedf4a161"
+      }
+    },
+    {
+      "path": "scripts/rescue-root.sh",
+      "symbols": {
+        "kill_leftovers": "52da4ca5156aed73e07a29f2158c289458ad5ccfe498bed5807fbedd6a577bc2",
+        "stop_member_managers": "2da60f44f1b0ecc4b6bdfde67852d78338f4d79b08550e602883014ae1066340",
+        "start_member_managers": "20aef87987e5756f6e417a85d5139310c5b780d1cfbda90d87555542810a5b0c",
+        "cmd_lockdown": "db4cf56fc2b5c1b08a109e3d1fde938f669c9826782f6cd3549f280811d425c1",
+        "cmd_unlock": "a3548fcf5771fbe25bd5c2c767bbd19dd59d5625490dee4bd546765a5a22d6eb",
+        "cmd_restart": "a6a0ebf60e9e6def5874ca47a1643812cded199ead67c26ebcff0de257b81039"
+      }
+    },
+    {
+      "path": "deploy/container/member-users.py",
+      "file": "4183fbb5d896d720a21a263bbf09e22fab4e078f6bee9ff4f3bf0c8e7ddd8e42"
+    },
+    {
+      "path": "server/member-hosts.ts",
+      "symbols": {
+        "hostFor": "081e78b467830376507d5e43ed6799f363d7930e67edd53ad450e18513a2fc23",
+        "memberTrustedChecks": "fcb9c7d3e9157c602060854d035404dc0a8e22341355aee8ca747e2407cac346",
+        "connectNow": "29042e4d2b8905d893ed09cc026414138bd813f6c0f79120f10f286ca9eabd70",
+        "reinstallMemberRuntime": "e53e115ad2bb4e936f9c891858d3cb3610cacf74a5ccd2241105c3e06e6a5c80",
+        "hostForEnv": "e6e6f71fa8ca977926a888f485b720b1d8f442d1b97d18abb9b773c5d6ea44df",
+        "refuseMemberEnv": "44d159609ea237d2e55da578b12f491a794d0fdb92e19b5c24766ac31300e2a1",
+        "forgetMemberHost": "79dbaf08322a859190f4a9d78463045831a78d8548fe03ac47f71d524451a3e2"
+      }
+    },
+    {
+      "path": "server/split/trusted-checks.ts",
+      "file": "5c840396d613eb88131a47ccf530ce5cd01564fc499bb41a33b820ee1640faf7"
+    },
+    {
+      "path": "server/split/start.ts",
+      "file": "a54449b2a8cadde431111439f96840f750748649947fbf27a36833193c337e55"
+    },
+    {
+      "path": "server/member-share-check.ts",
+      "file": "58019ce3e9b8fde9b50e19a739cee7a3eb205b59270e435cb8051a0cf52cd6fd"
+    },
+    {
+      "path": "server/agent-host-move.ts",
+      "file": "c294d927778f87a050a92784bdcfa30eb89c47ad44f123c5b2d8802bed02c3ef"
+    },
+    {
+      "path": "server/member-move-out.ts",
+      "file": "1e5aed10d5010c0befe6207fd95df7cb022b577e72d38c7ee613082b93e7f364"
+    },
+    {
+      "path": "server/identity/member-reach.ts",
+      "symbols": {
+        "MEMBER_REACH": "950320f55b61ca9ac5844623e9823d5ec33364a0dac9a1182f0d4f78352364d7",
+        "REACH_TABLE": "8ae825c3783b07c7dd57c63eb3b530a06b298bb641a3fc4c1bf20099ec082278",
+        "reachRuleRefusal": "1e17db5fb4a68fc886fe993b045419061153c31498f3816eca902c6c749c1179",
+        "memberReachRefusal": "3e56773842c7661dfd36d22e401343a0a5892078a1d5b415f7b28197a37c333d",
+        "agentReachRefusal": "93bf6856ba7599e89582c696f30c918e93e58b234ce831d5bbba65162d87cf6b"
+      }
+    },
+    {
+      "path": "server/agent-runner/runner.ts",
+      "symbols": {
+        "startRunner": "f2e743d3104aa950e22a55bb09600f1960801e2f4ad1d5575558275ce9376526"
+      }
+    },
+    {
+      "path": "server/member-runtime.ts",
+      "symbols": {
+        "installMemberRuntime": "7f545b722e253932fec7c3fea86d85df3908eb35e2a55ec9ecd215c69dcf3fd3"
+      }
+    },
+    {
+      "path": "server/agent-runner/client.ts",
+      "symbols": {
+        "clientSocketFd": "90b44818c47d4c64b6cae8bfd5cbee22eb44958540f3814a31bed49cfceb83ac",
+        "RunnerAgentHost.connect": "8002762ff174c9e968cd4aca1bb6158a22448d191abd10247bf1ef1bdf8467dc",
+        "RunnerAgentHost.connectMember": "00c38d89f647d68b47ed6c96a5009968e905b753229898ca1f280c84613206f4"
+      }
+    },
+    {
+      "path": "server/backends/opencode/authority-broker.ts",
+      "symbols": {
+        "OpenCodeAuthorityBroker.readPeer": "bf2ff3c4139f4d50e4de5e703f923a782ef6e3b8dd4e9fa801e89512ca0f47d2"
+      }
+    }
+  ]
+}

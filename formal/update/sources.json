@@ -1,0 +1,23 @@
+{
+  "recordedAt": "13296c26f926e7d1183eb8e704c3c0a53e83a2fc",
+  "sources": [
+    {
+      "path": "scripts/update.sh",
+      "file": "459d128c526f8d965d88970e114c6e1c31491eda3a010a2ba69b109a38d7f054"
+    },
+    {
+      "path": "deploy/install.sh",
+      "symbols": {
+        "report_failure": "767dfb9e1cad6588384855000e2f695d72173b3d8a7c7f41d9a0fa76466a1425",
+        "write_update_outcome": "6bf20372702f03ff064a0df39cc8025975e2804ccb03f41a3fcc72d30f352e64",
+        "install_packages": "7d3916d6d06e24bd8428a6e990f2f1313013765e3c3edc0196d3dce990c2efeb",
+        "converge_bun": "1ea5bbc36dc868671967b61bcc9e4c2707dcdee59df346f45461e5c284a0cf04",
+        "deps_only": "1fc8fdc0a17770a99e3d8407752743c86b887776cff0b4813f5d716a745b008b",
+        "apt_install": "921f5327310d4cea658a48a612bb8129246b4851befd39a9cffae9ae1682b6b6",
+        "refresh_apt_lists": "8cf5db5de080d37feb8346c1d0b50492b49cb5cba78459bfd5c13b81729d751c",
+        "snapshot_caddy_state": "7bfebc464f042a3f880dcb027358cf3e09fa45510b40a3a7cd8e06eec8077468",
+        "restore_caddy_state": "1a07c09054aafee0596a40dd66f64a8426e2bb9a9c402267413205bf35106096"
+      }
+    }
+  ]
+}

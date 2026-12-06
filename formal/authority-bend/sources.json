@@ -1,0 +1,121 @@
+{
+  "recordedAt": "d55f2f0c8cbc1df326aa59894014c8dfc8f8dcd1",
+  "sources": [
+    {
+      "path": "shared/agent-access.ts",
+      "file": "15bab6011fee358a9336cf5d3f14bdbf41f5a398182ceb47ec0d7abb628c3ccd"
+    },
+    {
+      "path": "shared/api-token-limits.ts",
+      "file": "adabd976d4241a2be36128aabf86c3f769a822fbc88e794ff94b835aef00fbee"
+    },
+    {
+      "path": "shared/pack-fit.ts",
+      "file": "ff4f4885e851a6363b88957d8902a8ac3b455e3671ad02fb41f4f23ec0a66bb1"
+    },
+    {
+      "path": "server/identity/index.ts",
+      "symbols": {
+        "AGENT_CAPABILITIES": "ae08a2c69d8c7d64d40e5a7382b3774981339887407183c18040740c285a339c",
+        "API_CAPABILITIES": "859717fec3ed9181816779516de85c49cbb280722e546e0de5cc423db83a7ebe",
+        "APP_CAPABILITIES": "b5d19e8531978ac885f00fb090438c254ac8eed1117291f14b248619aa01b196",
+        "APP_NEVER_INHERITED": "b664e46bb2e73acbaf71a391677508a3eac44656a0a06c62c616597a5822a757",
+        "PRIVILEGED_AGENT_CAPABILITIES": "3e884a0c1912f80b657cf511bd7368b18a002575b13ca4e39b96c87651f2516a",
+        "RUN_CAPABILITIES": "dcc19baa56db0329836fe38dbdcd716191c184137d47f3bdddf5ffbbd1bd016e",
+        "USER_CAPABILITIES": "305e3dcb3fa9d9097366ab99365a33ef4884ed4a39467a149590dcd6d3134bbb",
+        "agentCapabilities": "a79e3270526f6159990d770f8c2cea321431d11c5d1e1191fdf44d8f94bb8448",
+        "appCapabilities": "c8b7e6cf2ce8bb9be4346a991df1c0fa5103a29308d25eda86cc874192227a74",
+        "identityHasCapability": "64343d5fb3ee4501eb00b61d48f4548d32409493e6f5e7a8ce4ad0f707959480"
+      }
+    },
+    {
+      "path": "server/identity/agent-fit.ts",
+      "symbols": {
+        "AGENT_WRITE_FIT_TABLE": "808ff6ddb087e842512e214e53b173827d0768cdc41a7254632294c96e884b1e",
+        "FILE_FIT": "c31f591a4f45ff50052acb6c581ab43d563cdd9700897efd741e37beb74b85e7",
+        "writesAsData": "5e9529ef0a963feec320089141e9776bc8ba5867d4c94839b29f33592eac0b65",
+        "runMessageIsData": "126f859dcbc5440ed352c059bcca3b4c837e4aa1d3585c4eba11fcaedb680441",
+        "writerOf": "1e9584bfaac0021c31d67af0635e8bc0045068d7994b33a8b2479eb327c7b45c",
+        "packSenderOf": "f0068f76bb7db7b9616a1a35c5633fc5116f2bd03e800ecb3d10d814153656ec",
+        "bothRooms": "90cf4c51bc5897b158151f6715b207df5ca5a98b46fd656a3ed4621033f2999d",
+        "agentPackSender": "d0b363ce83eefc0eb2a6350252bb620cd9ec23d5a171b17538452f10f8ca1ba4",
+        "fitFacts": "b9215629e31904628bf8baa22e078442ee6a58a4fa62e4d2f046c4fc42a22b69",
+        "identityFitsAgent": "27934fdbebfa458718e8c4c2e60d6251f933a1dab19bace95e80c5f17b8914b9",
+        "textIsPlain": "7206d1cc89ac2bec92fad397f6e37ed7b89946a5ab4c235c9dfe4e0f887d77e4",
+        "heardFrom": "d411654def56f4a82467a4ce3b18fc57326dc2195dda37d27fad432e70938b7d",
+        "resultTarget": "87c69009cf689463d8abe41e0a075bd55583c12ecc1e73eabfcff7612f8d5d01",
+        "withManagerRooms": "75bf60638d9006385161f5583d2197a37160ca3a6082980b35b88dab5725752c",
+        "agentStopRefusal": "e6fffc6caac1ffd5960718553fca4308146262d7223d32b35fe2bef7c78a9dd6",
+        "ceilingRefusal": "1c43e676d4dcd3f5086337542071adfd4e40a008fad63ffc33103759ee440fce",
+        "agentWriteRefusal": "3c3c8ed375ed4ba7e874153296de323fe52a8efbaadf422ed5042a3c3e24e77d"
+      }
+    },
+    {
+      "path": "server/identity/guards.ts",
+      "symbols": {
+        "hasOfficeOwnerReach": "778d1d6f343e7989b426f38f61342c665f47f4e310adc3265e7549703a1fef6f"
+      }
+    },
+    {
+      "path": "server/identity/member-pack.ts",
+      "symbols": {
+        "memberPackLimits": "98dadadd4f90632585df4fdd833b74a4487f8779cd62b2b7cb7505ff277f3e9d",
+        "memberPackOf": "da3f5973477d829d92200fd888a3d5267614ae2d050ab07f6fc5c65c87a7832f"
+      }
+    },
+    {
+      "path": "server/member-ceiling.ts",
+      "symbols": {
+        "createMemberCeiling.clampedGrant": "de5eca747f9b9e4b0f1cc6318202e5c970d6031ac3d152125ed7c6514c789af7"
+      }
+    },
+    {
+      "path": "server/isomux-office.ts",
+      "symbols": {
+        "afterMemberPackSaved": "4d16a6540d86de893e9c5ee27e5433cb8f33f2a69767bc8445e97d8202b36705",
+        "appsMayRunFor": "b638785251a83c0a928eb2e290464dd740131e30f670b845edad32006822cad2",
+        "stopAppsThatMayNotRun": "1eb44c1b5c9f65b0ed50af37f3c2b8cd8998a5271fbda6ea4ef4a8bc2497fa37",
+        "webhookAgentReachable": "d34ff8509ea0bf004bbb9a63b2f92e664583fca249e2b9e11bd17eb2da37a391"
+      }
+    },
+    {
+      "path": "server/app-tokens.ts",
+      "symbols": {
+        "appIdentityFromToken": "2d776c12324420c6c9e3521a21c9b0cbd20b3077c0b336f738f16949337ae5c9"
+      }
+    },
+    {
+      "path": "server/routes/executor.ts",
+      "symbols": {
+        "authorizeRoute": "2e4b2dbeaae561f547249e7a18b00817b3e404be47358db877b38c232f52c6e1"
+      }
+    },
+    {
+      "path": "server/office-persistence.ts",
+      "symbols": {
+        "createOfficePersistence.killedAgentGrant": "81b85cc08d94b3c100a15b0e078e909a000e477d3374419f8e0cdc70aca6df01"
+      }
+    },
+    {
+      "path": "server/routes/handlers/memory.ts",
+      "symbols": {
+        "memoryTarget": "9ac7ebcc44d40e66b293369f5c6f2b679e5497a88eb3e7db2147611a716481c8"
+      }
+    },
+    {
+      "path": "server/routes/handlers/webhooks.ts",
+      "symbols": {
+        "webhookCronjobTargetAllowed": "41ab31ddd6ad633fe1f5895649d120473f478f8675732441536ca3f1fddf984a"
+      }
+    },
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.sendMessage": "c3f2603400e3931973acb55a41f4929610036a1ed4891fddfac9236e29541e61",
+        "createAgentManager.setAccess": "46314721fecf39b007ca6948ded18c36030d862525e24573491901c6417ba970",
+        "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382",
+        "createAgentManager.setPrivileged": "aa126b8010cf7c0d1a905fc379ba1308031870c972ca4ac6b3a2ff58043c7da5"
+      }
+    }
+  ]
+}

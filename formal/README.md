@@ -1,8 +1,18 @@
 # Formal models
 
-Models of parts of Isomux that a tool checks. Run them on a machine with free cores. CI runs only the authority model's trace check and `MCPack` (`.github/workflows/formal-authority.yml`).
+Models of parts of Isomux that a tool checks. Run them on a machine with free cores. CI runs only the authority model's trace check and `MCPack` (`.github/workflows/formal-authority.yml`); the nightly re-runs every model (below).
 
 A conformance test compares the constants a spec copies with the code. A new one reads its spec's conformance block with `formal/tla-literal.ts`.
+
+## How a model stays in step with the code
+
+TLC and Tamarin check the spec, not the code. When the code a model copies changes and the spec does not, a re-run gives the same verdict: a green re-run does not show that the model is in step with the code. Three checks do:
+
+- **Conformance tests and trace checks** (CI). A conformance test fails when a constant the spec copies changes in the code. The authority models also call the server's guards (`authority` Trace, `authority-bend` Part B). Where a model can call the real code, prefer that to a copied constant.
+- **The manifest** (CI). `formal/<model>/sources.json` lists what the model copies: symbols of a file (a TypeScript declaration, a class member as `Class.member`, a declaration directly inside a top-level function as `outer.inner`, or a shell function), or a whole file. `formal/sources.test.ts` fails when a listed path or symbol no longer resolves to exactly one declaration.
+- **The drift check** (nightly). Each symbol and file in the manifest carries a fingerprint of its text (TypeScript without comments and line breaks). The nightly (`formal/nightly.ts`) compares them with main and files a task per model whose copied code changed. To close it, read the change against the model, bring the model in step, run its `check.sh`, then record the fingerprints with `bun formal/sources.ts record <model>`. Record only after that read: a record says the model matches the code. `bun formal/sources.ts drift` lists what moved.
+
+The nightly also re-runs each model whose folder, `formal/tla-literal.ts` or copied files changed since its last green run, on Nil's desktop (`formal/nightly-run.sh`, through `desktop-run`, one job of 4 to 8 threads), and files a task when a check is red, or gives no verdict on two nights in a row. A new model adds its `sources.json` in the same change.
 
 The allow/deny rules of the policy core are checked apart from these models: their Cedar properties (`server/policy/proofs.ts`) run in CI (`internal-docs/policy-core-design.md`).
 

@@ -1,0 +1,24 @@
+{
+  "recordedAt": "b41ea0c7a78213763d6e213fbcc52bbd21eb05d7",
+  "sources": [
+    {
+      "path": "server/backends/opencode/transport.ts",
+      "symbols": {
+        "RUN_START_FRAMES": "2f68a5f60a624727c098e55d91c7f50f50a2c0bdb065efa6e8c0585572113164",
+        "OpenCodeTransport.abortRequested": "a5bd3df5df2d829b0041f859370e9869f6be4722e282e230af351a96282fde4c",
+        "OpenCodeTransport.cancelPendingInput": "426cffd1ed20b62f3b0f4b6b0842c41fc9d0a8d9b753ccc25798d0b14f29df83",
+        "OpenCodeTransport.clearLostInput": "a6b3f661cc3b5889d274be05c96610c18c87a8d0983225d19d58fa56e13e6ced",
+        "OpenCodeTransport.consumeEvents": "a4c50ae4f68fe79704343d453a09dda34607c36ce5e442fe03226a1e072de4fa",
+        "OpenCodeTransport.serverLoss": "88960cc56f9a4ed23610e1b531e998968c7e1c14c1110a3c7dc6dd1a52c3cacb",
+        "OpenCodeTransport.turnEffect": "0ae2333c174a50dc13f764ebc73bfdd0f0a24f5c73bde123fa0ae594808c9870",
+        "OpenCodeTransport.turnEmitter": "55e2c1dd52d88f6a2d16ba6fa0a186cf67c7e824a5f21f589ba43afcce97dd45"
+      }
+    },
+    {
+      "path": "server/backends/opencode/supervisor.ts",
+      "symbols": {
+        "OpenCodeSupervisor.validateServerForTurn": "ce5301b29e3293cfae3b4fb704c85702b1ccec1cfd3e5995ed7205d2e32900c9"
+      }
+    }
+  ]
+}

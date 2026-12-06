@@ -24,11 +24,46 @@
 # Environment: TAMARIN (default tamarin-prover on PATH, with maude),
 # LEMMA_TIMEOUT seconds per lemma (default 600), TAMARIN_RTS (default
 # "-N8 -M6g": threads and a heap cap; the prover can take all memory).
+# On Linux x86-64 with no TAMARIN and no tamarin-prover on PATH, it fetches
+# the pinned Tamarin and Maude releases once into TAMARIN_CACHE (default
+# ~/.cache/isomux-tamarin) and checks their sha256.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-tamarin=${TAMARIN:-tamarin-prover}
 timeout_s=${LEMMA_TIMEOUT:-600}
 rts=${TAMARIN_RTS:--N8 -M6g}
+
+TAMARIN_VERSION=1.12.0
+TAMARIN_SHA256=201be06f469e47cff554df6ca93db8366fc2c69d70c61fcbd1370a1074b469c6
+MAUDE_VERSION=3.5
+MAUDE_SHA256=e74cb8cf91b2d8b45440b54ef037180b581279358facf49f656e5b126eb7d1d3
+
+# fetch_tamarin: puts tamarin-prover and maude into the cache folder.
+fetch_tamarin() {
+  local dir=$1 part="$1.part"
+  rm -rf "$part" && mkdir -p "$part" || return 1
+  curl -sSfL -o "$part/tamarin.tar.gz" \
+    "https://github.com/tamarin-prover/tamarin-prover/releases/download/$TAMARIN_VERSION/tamarin-prover-$TAMARIN_VERSION-linux64-ubuntu.tar.gz" &&
+    curl -sSfL -o "$part/maude.zip" \
+      "https://github.com/maude-lang/Maude/releases/download/Maude$MAUDE_VERSION/Maude-$MAUDE_VERSION-linux-x86_64.zip" &&
+    echo "$TAMARIN_SHA256  $part/tamarin.tar.gz" | sha256sum -c --status &&
+    echo "$MAUDE_SHA256  $part/maude.zip" | sha256sum -c --status &&
+    tar -xzf "$part/tamarin.tar.gz" -C "$part" tamarin-prover &&
+    unzip -q -o "$part/maude.zip" -d "$part" &&
+    chmod +x "$part/tamarin-prover" "$part/maude" &&
+    rm "$part/tamarin.tar.gz" "$part/maude.zip" &&
+    mv "$part" "$dir"
+}
+
+tamarin=${TAMARIN:-tamarin-prover}
+if [ -z "${TAMARIN:-}" ] && ! command -v tamarin-prover >/dev/null &&
+  [ "$(uname -sm)" = "Linux x86_64" ]; then
+  dir=${TAMARIN_CACHE:-$HOME/.cache/isomux-tamarin}/tamarin-$TAMARIN_VERSION-maude-$MAUDE_VERSION
+  if [ ! -x "$dir/tamarin-prover" ] && ! fetch_tamarin "$dir"; then
+    echo "check.sh: could not fetch Tamarin $TAMARIN_VERSION and Maude $MAUDE_VERSION (or a sha256 did not match); put both on the PATH, or set TAMARIN" >&2
+    exit 2
+  fi
+  PATH=$dir:$PATH
+fi
 
 if ! command -v "$tamarin" >/dev/null; then
   echo "check.sh: $tamarin not found (Tamarin 1.12 or later, with Maude 3.5)" >&2

@@ -1,0 +1,48 @@
+{
+  "repo": "isomux-loop",
+  "recordedAt": "ce5b83eadcc94510e3b165768440bd577bbc6282",
+  "sources": [
+    {
+      "path": "src/signoff.ts",
+      "symbols": {
+        "SignoffStore.put": "631dea125b968f30dc6209fa34b356d2c59df80443538f7cffba0724cbb41426",
+        "SignoffStore.merged": "fe41581ad16bcb2dbd66d769d2381c417f9c7ef938df13a9eb595aaaaa77c098",
+        "SignoffStore.record": "06cab0e5343074e6b794dc673527a4c1afc8f1ac8d6ca61297c9279824bba640",
+        "SignoffStore.partsOf": "ed97bd8925d3b12c721654c2e2d839b247521ba05b0a82e4fe86c55fd245d0cd",
+        "SignoffStore.approve": "146ab9f14c156ae07742c8e5a31be0076b1ec70564c120ba569efaa855ed8d85",
+        "SignoffStore.recordReject": "e0423c69012dd2c9e7e3dcbed4fac83edda92e65d4adeff9a76b31f640c8d2c0",
+        "SignoffStore.checkUndo": "7fd5f45d52a4f74df9e4b06d0782aa9725a861a8aaabb912042407ad2058dca1",
+        "SignoffStore.undo": "f26d6f9275572abc5a6894a4758d6d15f4590b50138f2d487e129f6999c41e67",
+        "SignoffStore.revertText": "876bab419d3eee66bbb3bdd08f1aa8cbe789ea60672a491b05582911411251d7",
+        "SignoffStore.reverted": "eba43f3b1c7bd5417e489ff6a72bac66f1095c361bb2288687a8ce8ce9dd9078",
+        "SignoffStore.pushCheck": "dc32baf489d0b058afad246503a7d977501c3f65ff702fbd3558672bb4f17247",
+        "SignoffStore.pushStart": "0d07f05ab14a47e4c8d825de33d9df1b6668a539373d371b5b69653e3bd8aecb",
+        "SignoffStore.pushed": "40bfbaa4243255906a87581795d77c6ddfbac3b107381579b433dfb2b22eb0ba",
+        "SignoffStore.pushEnd": "fb6116f4a757fb4306c9cb4310407ae17dbf2edaf42b5f895351de9c79e0320f",
+        "SignoffStore.recordPushGo": "3479bce4f5dadcd13e8a3574805188bdf690204a0249f49d527044c960af7a85",
+        "SignoffStore.holdBacks": "22b87b4119b8b8699527d2905fe0d86fb6f425ce86d99122cdd1ac9ccc5bb5da",
+        "SignoffStore.pushable": "67724d4f5a9750328b6ecaa74117c1b8b73a376701e47375ad063feaf2cacd8a",
+        "undoDecision": "9ce7355cd466f3a25b708ff9a692cb6401a029657b91c5f164790fb716abc9d6",
+        "sendDueReverts": "62c509fc2315f0f4afe94b51c55581d8fa982c0bfa8f61a98c96ef7bb594216f",
+        "holdsOf": "3d2aceaa1b576835686af0e4f024d05a41553d8a2494164354218ad4069d7bd7"
+      }
+    },
+    {
+      "path": "src/loop.ts",
+      "symbols": {
+        "pushToWake": "78282d61e7a8177ec22446655f763d946bdc932f3eb1da6316157b512400f88e",
+        "tick": "efd2a80602f61795f4eb96556575b2648598fe40df4cf254dd5521ed550749b8"
+      }
+    },
+    {
+      "path": "src/config.ts",
+      "symbols": {
+        "PUSH_LOCK_MS": "79e631a5b7ce11d7e52f28032241281396020d13ea087dd8f06afa320a639df7"
+      }
+    },
+    {
+      "path": "scripts/push.sh",
+      "file": "c0d3873dffe5b8222e4ea2d565b39d8084276c512a8527ca27fccd10cd1371ac"
+    }
+  ]
+}

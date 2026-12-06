@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The desktop side of the formal nightly (formal/nightly.ts): runs each named
+# model's check.sh, its default set, one after the other, and writes
+# results/<model>.exit (the exit code; 124 when the model ran over its time
+# limit) and results/<model>.log in the current folder (the desktop-run job
+# folder).
+#
+#   formal/nightly-run.sh <model>...
+#
+# The job has 4 to 8 threads (desktop-run sets OMP_NUM_THREADS to them) and
+# 8 GB: each check gets the threads less 2 as TLC workers and a 5 GB heap,
+# and Tamarin half the threads under a 7 GB heap cap.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+
+threads=${OMP_NUM_THREADS:-8}
+export TLC_WORKERS=$((threads > 4 ? threads - 2 : 2)) TLC_HEAP=5g TLC_JOBS=1 TLC_DISK_MB=20000
+export TAMARIN_RTS="-N$((threads / 2)) -M7g"
+
+# Seconds per model; the default is 1 hour. sign-in on 4 threads (Tamarin
+# -N2) proved 56 lemmas in 2 hours and did not end (2026-12-06).
+declare -A limit=(
+  [provisioning]=14400 [companion]=7200 [authority]=7200 [turns]=5400
+  [sign-in]=14400 [secret-proxy]=5400 [os-users]=5400
+)
+
+mkdir -p results
+for model in "$@"; do
+  if [ ! -x "$here/$model/check.sh" ] && [ ! -f "$here/$model/check.sh" ]; then
+    echo "nightly-run: no formal/$model/check.sh" >"results/$model.log"
+    echo 2 >"results/$model.exit"
+    continue
+  fi
+  # authority's Trace calls the server's code, which needs the dependencies.
+  if [ "$model" = authority ] && [ ! -d "$root/node_modules" ]; then
+    (cd "$root" && bun install --frozen-lockfile) >"results/bun-install.log" 2>&1
+  fi
+  start=$(date +%s)
+  timeout --kill-after=60 "${limit[$model]:-3600}" bash "$here/$model/check.sh" \
+    >"results/$model.log" 2>&1
+  code=$?
+  # timeout(1) exits 137 when it had to kill the check after its TERM.
+  if [ "$code" = 137 ] && (($(date +%s) - start >= ${limit[$model]:-3600})); then code=124; fi
+  echo "nightly-run: exit=$code seconds=$(($(date +%s) - start))" >>"results/$model.log"
+  echo "$code" >"results/$model.exit"
+done

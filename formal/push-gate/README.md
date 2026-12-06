@@ -2,7 +2,7 @@
 
 `PushGate.tla` is a model of the push gate of the continuous loop (internal-docs/continuous-loop-design.md): Isomux Main merges tasks into main and reports each merge to the loop app, workers post sign-off items, Nil approves, rejects or undoes, the app asks Main for a revert, and Main pushes the app's push point to origin/main. TLC checks that a push takes only merges Nil approved, never a merge he rejected without its revert, and that signed-off merges reach origin/main in the end.
 
-This models our own loop, not the product. The loop app is the isomux-loop repository; the model copies it at commit ce5b83e, with the isomux-main skill of that day. No conformance test ties them: CI here does not check out that repository, so a later change to the loop app is not checked against the model.
+This models our own loop, not the product. The loop app is the isomux-loop repository; the model copies it at commit ce5b83e, with the isomux-main skill of that day. No conformance test ties them: CI here does not check out that repository. The manifest (`sources.json`, recorded at ce5b83e) is the tie: the nightly reads the loop app's main and files a task when a function the model copies changes (formal/README.md, "How a model stays in step with the code").
 
 ## Run it
 

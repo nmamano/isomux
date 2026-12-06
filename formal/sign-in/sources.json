@@ -1,0 +1,47 @@
+{
+  "recordedAt": "a7751dcad0ee0e729b0bd9fc6ddadcfe6862a1b5",
+  "sources": [
+    {
+      "path": "server/auth.ts",
+      "symbols": {
+        "acceptInvite": "58bddb155f9585a53b01aaf496b95e11a98a96c1415e06f4c7fd9a6dc890bffe",
+        "addressStillHeld": "84cc1c76e9c581168df3fc7ad8f5d3044a8391cdbe4bef0cc77fae976a8c37d4",
+        "callerLive": "a355977f0e6a7d3f569fe8aa3b9a396b6c70dd9f3d63d478163164f6ad1031db",
+        "confirmAddressOf": "5e52e295d3d987a64ff6b32f4f527498303c39b3f81b8bbd2a56f03f5e8cc617",
+        "confirmEmailInvite": "30942f7909ad509872ace91a67e7b5ff89753df23491808f3db9683eec4ab646",
+        "emailLinkUsable": "125f934d6f1196b5909aa32abc2970e0f0cf27c17e9aec45641dec2249e8b1f1",
+        "evictSessionsForUserId": "6884705f5b7ebb147905f2982529746eb8b1953d612a47fed230bb47f21acac5",
+        "extendRefusal": "159f7fa3a5ff27a8902b4af48ecaabe56d43e3a1f6ba2f93bd32fca6f0568b4d",
+        "mintInvite": "a18dda9ded2c54c3ea7a38176ec95b819ca53a7ec6079a33fbd648f54aac4def",
+        "peekInvite": "0ae80e1b738b12d24917d090740a27609f2a1ecb7d1754eefb3d833b9d6b22d7",
+        "revokeAddressBoundInvites": "21d76d43c1f938cee60e5d022912c02b91d1cddd8aa00414fa1fbb1c7a22ac2e",
+        "revokeInvitesForUser": "8c38146e6d0ffe0b34799b4566e28aac8b3a48e151d7295a348886327a5ffbf5",
+        "revokeSignIns": "e49266b7e11fe467b046bc9af468e42f9c24dde8c94c1681b7c76ad810a49dec",
+        "validateByHash": "d26a5f7fe86947c7182c2d949a23d1ea2cc0c04dee809fa9896ce017a4cf6c19"
+      }
+    },
+    {
+      "path": "server/auth-middleware.ts",
+      "symbols": {
+        "handleAccept": "e4556540f587dc22fe64ac386b2a405468f33daa726edd98954a07d693ad48e6",
+        "inviteIdentityConflict": "fd7709d9986bdd501d067c88234744f34362121862e60c000cc68ec11fb3a7c3"
+      }
+    },
+    {
+      "path": "server/admin-socket.ts",
+      "symbols": {
+        "handleRevoke": "59b574eb33694bcfc99fb20ce89260db4452361b68cca9d584016a54d2a76040"
+      }
+    },
+    {
+      "path": "server/mail/member-emails.ts",
+      "symbols": {
+        "setMemberEmail": "8433b4994552ded6d6f94e7b0da6f80d05bdef5c469ac254a240046838575f11"
+      }
+    },
+    {
+      "path": "server/device-pairing.ts",
+      "file": "8eebe0e4bc38bee2a5502a560cad27d7842c5d2037f25265440a659ad89ae4fb"
+    }
+  ]
+}

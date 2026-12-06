@@ -1,0 +1,147 @@
+{
+  "recordedAt": "a8a3106066d90760213a98af0b32a32b2e582b61",
+  "sources": [
+    {
+      "path": "control-plane/lifecycle.ts",
+      "symbols": {
+        "CUSTOMER_CANCELLATION_REASON": "aa319b73e0f654c1240b0c4fe42f566bb1aec1a4c7142b755acfdd6c4e58f34f",
+        "GONE_STATES": "f9b981e5a270c2bd4d11ca34ac8fb18bc4f9a4ebd8777f64bd35e6c50c69d18c",
+        "decideLifecycle": "4d3c5a53a83f2b1166a5a215780b2407c879cca82d45eba1fe2b8f78212cdf5c",
+        "decidePaymentLifecycle": "d11eb903df96cfa2a3e60a0cfd6841408e454ec0b2e78ac678d41da441259f9b"
+      }
+    },
+    {
+      "path": "control-plane/create-latch.ts",
+      "file": "d784eb502fd539b8de03134c2b2e270389875d59ede8cc71150615192e503c87"
+    },
+    {
+      "path": "control-plane/stripe/webhook.ts",
+      "symbols": {
+        "HANDLED_EVENT_TYPES": "a7001812edb00d9808240e244a36989e1120b65e24c00bdc8bd85ddb72a4df3c",
+        "WebhookProcessor.fetchAndApply": "b42b3a22b33d219c04a1963a5282d1585ad732c74f71af1802c95c619271bbaf"
+      }
+    },
+    {
+      "path": "control-plane/contabo/adapter.ts",
+      "symbols": {
+        "INTENT_STAMP_PREFIX": "b492bb1a05959fd964610ce3f2c1378acd8b50d647717b47d12fc22dedd2bbc0",
+        "intentStamp": "898ecc54fdf194d30798ef4b65195e7baa553f38c7d7463e2faee9783e0a92e1"
+      }
+    },
+    {
+      "path": "control-plane/provisioning-start.ts",
+      "file": "ab658b7d03dfc8b2b228c37b68249dc4d8a1162ec7d765e842fac3ad445bb84c"
+    },
+    {
+      "path": "control-plane/reservation-hold.ts",
+      "file": "db1974606598b159d782493bc4f2fd4de38767d939c20a34a0f38701b5263ea3"
+    },
+    {
+      "path": "control-plane/handlers.ts",
+      "symbols": {
+        "adoptAsset": "e48b41eded2afcb3cc22363561d254a4265cbb80121ebb7cf0f61e9a82bc9ae4",
+        "adoptAssetIn": "0ffae1cef2ce9c5c799dcb750a486c8f18836df87487e7a3101d57cad3abe52b",
+        "createInstanceHandler": "7e89ceeea43b21b19a04546b4103f68654f1faadeae85d9535a5cf47cbff1205",
+        "installCustomerKeyHandler": "03f5208794ac10104c3872a85a345392634865959bbb0b996aac68dbd0df33cd",
+        "persistAdoptionRefusal": "f9be3c80d9cb16d06a4a1309d72aa4829bef912eecaab42b944a0c3043c207b2",
+        "quarantineFind": "0e352c4efc79b0c9960675f980fe069f911bced11dad086d828e2f24a8622354"
+      }
+    },
+    {
+      "path": "control-plane/signup.ts",
+      "symbols": {
+        "advanceExpiredOrdinaryCheckout": "ae6b030c0c79aded76e3ae3c801e4c63d46cf38d181060a1ac97b69e72eae95e",
+        "dueOrdinaryCheckouts": "74a9f5ba2212bc8da4089c4e5f177fbf9bc71bb14fd66517819fb05b0951c4f8",
+        "recordOrdinaryCheckoutSession": "4afb3399a3e88495ebb2e5218e2091e26fe5250b717b132a186f118d3b17be43",
+        "recordTerminalOrdinarySession": "165cd4dbf24e2d52c1c6a63b39cce8223734107fa4657557c17c27c0fbe77b10",
+        "releaseOffice": "5f147c46d40696c0029f2728c5c48d914b83e85a483bd8163316219f0e7664a3",
+        "takeOverReservation": "31a9fb18ed8524f6dccd76b12b56dcf5779eaf451a9a8e7f71d7587e4605a5fd"
+      }
+    },
+    {
+      "path": "control-plane/stripe/billing-attention.ts",
+      "symbols": {
+        "applyBillingAttention": "3e00548cb1979ccb8fc523dc24e166df39a7aa7ca24f09bbcf807fe84dc2fba9"
+      }
+    },
+    {
+      "path": "control-plane/stripe/reconcile.ts",
+      "symbols": {
+        "applyEvent": "a8ee5701f8e9275ecddaf0eabcd6de89c4fe722deeec151c311f4d1431de71cb",
+        "applyFetchedStripeTruth": "aabe2e13d2600f6c1c362626c94f474acad7c61b7ae7af4fa998f79e33c842f7",
+        "applyPolledCheckout": "090357e8074b2e1239e75f9057fd5bc3d1765fc4ae26a28afe4c84a3fac36e99",
+        "linkageFrom": "1fd254816300e5e5db20c0428e620340c6027d66bd281f0ff0654f2ba3a836fd",
+        "officeGone": "ab649ba0c78fb287f9ef28caec6cd2b840ae44748f7756f13c69d64e66a7c5ee"
+      }
+    },
+    {
+      "path": "control-plane/create-coordinator.ts",
+      "symbols": {
+        "CreateCoordinator.armAndCreate": "43acd5e41e97b94b8f165ad310772cff9fb868d81b2064f90268eb5d8be60e9d",
+        "CreateCoordinator.settleOutcome": "a7be21d5ee3db5ff47724f6beecfeb5989d922e4fc75cd33a8b462c3a8038bf9"
+      }
+    },
+    {
+      "path": "control-plane/deprovision.ts",
+      "symbols": {
+        "cancelAssetHandler": "0f0518bb068dbb3f3a2fd71a33ac1e56c20c12460f004620ef716573ff1594dd"
+      }
+    },
+    {
+      "path": "control-plane/stripe/billing-store.ts",
+      "symbols": {
+        "casEpisodeBookkeeping": "48f71a1ebc208a823116d1e5d6d2b5a6dcb330ea78dd453593741d8a87e0932c",
+        "casStripeOwnedSubscription": "644f79e7b87cd3c9cc7f08a02724a6ee66d82405520f03e02d5f4a285669f52d"
+      }
+    },
+    {
+      "path": "control-plane/abandoned-office.ts",
+      "symbols": {
+        "endOffice": "7c6b469d2d2fc8dda164306268938a750e31fba1df12587fdb2a1f642847fcea"
+      }
+    },
+    {
+      "path": "control-plane/tick.ts",
+      "symbols": {
+        "Ticker.evaluateDeadlines": "18325f51b8cdbcc1df9282529ec3a18f37069f3f58a452bd39df6ff9567c497b"
+      }
+    },
+    {
+      "path": "control-plane/stripe/checkout.ts",
+      "symbols": {
+        "openCheckout": "b3745c9ef46d4c7c20cda4c1ce916a2d594705e95b361b4c2c3bc173fa13397f"
+      }
+    },
+    {
+      "path": "control-plane/web/lib/services.server.ts",
+      "symbols": {
+        "openReservedCheckout": "4af5654bf3e7487c068ce4cb8b90ef72f2c5c53b8de67d99b06b2ccba3bfebf4"
+      }
+    },
+    {
+      "path": "control-plane/stripe/checkout-poll.ts",
+      "symbols": {
+        "pollPendingCheckouts": "b1d52a8f1e954bc467068552b49c1427e248a0a0e326c5c09c3bbdb312c17994"
+      }
+    },
+    {
+      "path": "control-plane/stripe/suspension.ts",
+      "symbols": {
+        "powerOffHandler": "ab9c9fda378156407240672350b8f8dcc9ad38b68f9eb3ace5ae79ae5494a91e",
+        "requestSuspension": "dfe6a4078d9b44175b4ffbf16a10fd7e2ed1118e59f07708f0c7caca778d3bd9"
+      }
+    },
+    {
+      "path": "control-plane/run-preparation.ts",
+      "symbols": {
+        "prepareCreateRun": "2138b8d1f653c4448d3635528d9e7c7eff8bb12d6865b0f592f82dfe729921c6"
+      }
+    },
+    {
+      "path": "control-plane/provisioning-stall.ts",
+      "symbols": {
+        "sweepProvisioningStalls": "673a121ab2bdfc63f15795247fc9550a7aa4ec627fd8b38afd726a645cf3cd82"
+      }
+    }
+  ]
+}
