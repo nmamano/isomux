@@ -18,7 +18,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { policiesForAction } from "../server/policy/cedar.ts";
 import {
@@ -42,6 +42,64 @@ const PROPERTY_DIR = join(ROOT, "server/policy/properties");
 // One check takes well under a second (internal-docs/evidence/policy-core);
 // the limit only stops a solver that hangs.
 const CHECK_TIMEOUT_MS = 300_000;
+
+// The symcc calls at once: each is one cedar and one cvc5 process, most of
+// its time process start and schema load, and the stage runs beside bun test
+// (8 workers on the 28-thread CI desktop).
+export const MAX_PROOF_WORKERS = 4;
+export function proofWorkers(threads = availableParallelism()): number {
+  return Math.max(1, Math.min(MAX_PROOF_WORKERS, Math.floor(threads / 6)));
+}
+
+// Runs `run` on each job, at most `workers` at once (at least 1): one promise
+// per job, in job order, each with a handler attached so a rejection the
+// caller has not awaited yet does not end the process. After a rejection no
+// new job starts, and the jobs not started reject with the same error.
+// `settled` resolves when every started job has settled.
+function pool<J, R>(
+  jobs: readonly J[],
+  workers: number,
+  run: (job: J) => Promise<R>,
+): { results: Promise<R>[]; settled: Promise<void> } {
+  const deferred = jobs.map(() => Promise.withResolvers<R>());
+  const results = deferred.map(({ promise }) => {
+    promise.catch(() => {});
+    return promise;
+  });
+  let next = 0;
+  let failure: { error: unknown } | null = null;
+  const lane = async () => {
+    while (failure === null && next < jobs.length) {
+      const i = next++;
+      try {
+        deferred[i]!.resolve(await run(jobs[i]!));
+      } catch (error) {
+        failure ??= { error };
+        deferred[i]!.reject(error);
+      }
+    }
+  };
+  const lanes = Math.min(Math.max(1, Math.floor(workers)), jobs.length);
+  const settled = Promise.all(Array.from({ length: lanes }, lane)).then(() => {
+    if (failure !== null)
+      for (let i = next; i < jobs.length; i++)
+        deferred[i]!.reject(failure.error);
+  });
+  return { results, settled };
+}
+
+// Each result in job order, as soon as its turn comes; a rejection is thrown
+// only after every started job has settled.
+async function inOrder<R>(
+  { results, settled }: { results: Promise<R>[]; settled: Promise<void> },
+  each: (result: R) => void,
+): Promise<void> {
+  try {
+    for (const result of results) each(await result);
+  } finally {
+    await settled;
+  }
+}
 
 // The verdict line of symcc: "✓ <what>: VERIFIED" or "✗ <what>: DOES NOT
 // HOLD". Words in a counterexample are not a verdict.
@@ -132,8 +190,17 @@ function tail(output: string): string {
     .join("\n");
 }
 
-// Runs every check; the exit code: 0 when each outcome is the expected one,
-// 1 otherwise (an unparseable output too).
+type Job = {
+  label: string;
+  want: SymccOutcome;
+  why: string;
+  action: PolicyAction;
+  args: string[];
+};
+
+// Runs every check, up to `workers` symcc calls at once, and logs each line
+// in job order with the time of its own call; the exit code: 0 when each
+// outcome is the expected one, 1 otherwise (an unparseable output too).
 export async function runProofs(opts: {
   tools: ProofTools;
   checks: readonly PropertyCheck[];
@@ -141,6 +208,8 @@ export async function runProofs(opts: {
   ruleDir: string;
   propertyDir: string;
   log: (line: string) => void;
+  /** The symcc calls at once; default proofWorkers(). */
+  workers?: number;
 }): Promise<number> {
   const { tools, log } = opts;
   const invalid = validateChecks(opts.checks, opts.propertyDir);
@@ -148,27 +217,30 @@ export async function runProofs(opts: {
   if (invalid.length > 0) return 1;
   const schema = join(opts.ruleDir, "policy.cedarschema");
   const rulesText = shippedRules(opts.ruleDir);
+  const workers = opts.workers ?? proofWorkers();
+  const started = performance.now();
   const dir = mkdtempSync(join(tmpdir(), "policy-proofs-"));
   let failed = 0;
   // A check whose expected outcome is a failure says so when it passes.
   const known = (want: SymccOutcome) =>
     want === "fails" ? " (does not hold, as expected)" : "";
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
+  const time = (ms: number) => `(${seconds(ms)})`;
   const report = (
-    label: string,
-    want: SymccOutcome,
-    got: { outcome: SymccOutcome | null; output: string },
-    why: string,
+    job: Job,
+    got: { outcome: SymccOutcome | null; output: string; ms: number },
   ) => {
-    if (got.outcome === want) {
-      log(`✓ ${label}${known(want)}`);
+    if (got.outcome === job.want) {
+      log(`✓ ${job.label}${known(job.want)} ${time(got.ms)}`);
       return;
     }
     failed += 1;
     log(
-      `✗ ${label}: ${got.outcome === null ? "no verdict" : `${got.outcome}, expected ${want}`} (${why})`,
+      `✗ ${job.label}: ${got.outcome === null ? "no verdict" : `${got.outcome}, expected ${job.want}`} (${job.why}) ${time(got.ms)}`,
     );
     log(tail(got.output));
   };
+  const jobs: Job[] = [];
   try {
     const rules = join(dir, "rules.cedar");
     writeFileSync(rules, rulesText);
@@ -178,44 +250,55 @@ export async function runProofs(opts: {
       for (const [id, policy] of policies) {
         const file = join(dir, `${action} ${id}.cedar`);
         writeFileSync(file, policy);
-        report(
-          `${action}: ${id} never errors`,
-          "holds",
-          await symcc(tools, schema, action, ["never-errors", "-p", file]),
-          "a rule that can error",
-        );
+        jobs.push({
+          label: `${action}: ${id} never errors`,
+          want: "holds",
+          why: "a rule that can error",
+          action,
+          args: ["never-errors", "-p", file],
+        });
       }
-      report(
-        `${action}: always-denies`,
-        "fails",
-        await symcc(tools, schema, action, ["always-denies", "-p", rules]),
-        "rules that deny every request make every property hold with no meaning",
-      );
+      jobs.push({
+        label: `${action}: always-denies`,
+        want: "fails",
+        why: "rules that deny every request make every property hold with no meaning",
+        action,
+        args: ["always-denies", "-p", rules],
+      });
     }
-    for (const check of opts.checks) {
-      const got = await symcc(tools, schema, check.action, [
-        "implies",
-        "--policies1",
-        rules,
-        "--policies2",
-        join(opts.propertyDir, check.property),
-      ]);
-      report(
-        `${check.name}${check.task ? ` (known failure, task ${check.task})` : ""}`,
-        check.expect,
-        got,
-        check.expect === "fails"
-          ? `a known failure, task ${check.task}: when it holds, update server/policy/proofs.ts`
-          : `rules/*.cedar do not imply properties/${check.property}`,
-      );
-    }
+    for (const check of opts.checks)
+      jobs.push({
+        label: `${check.name}${check.task ? ` (known failure, task ${check.task})` : ""}`,
+        want: check.expect,
+        why:
+          check.expect === "fails"
+            ? `a known failure, task ${check.task}: when it holds, update server/policy/proofs.ts`
+            : `rules/*.cedar do not imply properties/${check.property}`,
+        action: check.action,
+        args: [
+          "implies",
+          "--policies1",
+          rules,
+          "--policies2",
+          join(opts.propertyDir, check.property),
+        ],
+      });
+    await inOrder(
+      pool(jobs, workers, async (job) => {
+        const start = performance.now();
+        const got = await symcc(tools, schema, job.action, job.args);
+        return { job, got: { ...got, ms: performance.now() - start } };
+      }),
+      ({ job, got }) => report(job, got),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  const summary = `${jobs.length} checks, ${seconds(performance.now() - started)}`;
   log(
     failed === 0
-      ? "policy proofs: all as expected"
-      : `policy proofs: ${failed} unexpected`,
+      ? `policy proofs: all as expected (${summary})`
+      : `policy proofs: ${failed} unexpected (${summary})`,
   );
   return failed === 0 ? 0 : 1;
 }
@@ -253,27 +336,34 @@ async function diffRules(
     writeFileSync(before, old);
     writeFileSync(after, shippedRules(RULE_DIR));
     const schema = join(RULE_DIR, "policy.cedarschema");
-    for (const action of POLICY_ACTIONS) {
-      for (const [from, to, what] of [
-        [after, before, "opens"],
-        [before, after, "closes"],
-      ] as const) {
-        const got = await symcc(tools, schema, action, [
+    const jobs = POLICY_ACTIONS.flatMap((action) =>
+      (
+        [
+          [after, before, "opens"],
+          [before, after, "closes"],
+        ] as const
+      ).map(([from, to, what]) => ({ action, from, to, what })),
+    );
+    await inOrder(
+      pool(jobs, proofWorkers(), async (job) => ({
+        job,
+        got: await symcc(tools, schema, job.action, [
           "implies",
           "--policies1",
-          from,
+          job.from,
           "--policies2",
-          to,
-        ]);
+          job.to,
+        ]),
+      })),
+      ({ job: { action, what }, got }) =>
         log(
           got.outcome === "holds"
             ? `= ${action}: the change ${what} no request`
             : got.outcome === "fails"
               ? `! ${action}: the change ${what} a request:\n${tail(got.output)}`
               : `? ${action}: no verdict:\n${tail(got.output)}`,
-        );
-      }
-    }
+        ),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
