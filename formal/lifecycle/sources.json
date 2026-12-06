@@ -1,0 +1,110 @@
+{
+  "sources": [
+    {
+      "path": "server/agent-manager.ts",
+      "symbols": {
+        "createAgentManager.kill": "7d327d35c5fd57f9c16f7f3a25ca77d3a37c23da3666a070610ef115a52d89d8",
+        "createAgentManager.revive": "7b41b657db96a83726735f9027d2f04206afdaf884f3127189dfa93cf85dfbe8",
+        "createAgentManager.setManager": "f6f81af486126998bf7a21608f44d6e44b88be4f24f46546bc74611d3afbf382",
+        "createAgentManager.reassignKilledAgents": "817ac3f9a4887a4fef33b3534eaffe7fdea96671a7af450d0ef1140cca83fed1",
+        "createAgentManager.setAccess": "46314721fecf39b007ca6948ded18c36030d862525e24573491901c6417ba970"
+      }
+    },
+    {
+      "path": "server/agent-restore.ts",
+      "symbols": {
+        "createAgentRestore.clampedToCeiling": "37911b9226f721453a1d3e57768dd3b1f243caa1d655c0567208640089e91be7"
+      }
+    },
+    {
+      "path": "server/member-ceiling.ts",
+      "symbols": {
+        "createMemberCeiling.clampFor": "e7cad9478ec8cdf9311742b629bce88c7036c8859cb676a66bd1374b76d1bccc",
+        "createMemberCeiling.moveMemberAgentsDown": "263ee20497f96137611428df88d88d80058b2a63f8a781b110800e63f141debb",
+        "createMemberCeiling.moveAgentsDown": "de0df878c6286620bca71c0eb597080e64935e24fb2ffdd599b7acf9678ecbc6"
+      }
+    },
+    {
+      "path": "server/spawn-agent-limits.ts",
+      "symbols": {
+        "spawnExceedsAgent": "30692fdd26fecbc943537b4345a522493f72d433b7cf78f47151ff95eacbb235",
+        "refusalBeforeFolder": "47d5be34f48f8636f3940344c0c0fbe174000459bf944e834fe667ce6f9ee87a",
+        "modeWithin": "2d74072aa168f8e088ed22ae2769db1f9dfc10b4f136ff42ceefa5245bec4ff5",
+        "hasFullReach": "05fa38564d7ba95b097e005758d1d08eb3abe490ba4c4805699fccbf684fbabe",
+        "childSpawnTree": "714837db29384188b8a2c7639409db111fbc6e259cdd8aefa6b59fd0d381e4c6"
+      }
+    },
+    {
+      "path": "server/office-access-policy.ts",
+      "symbols": {
+        "createAccessPolicy.ordinaryScheduleMaker": "699d9b9950d0ae746e7cd18f5bf70a05b436b9289cf2f1e0e13b1ae86925e249",
+        "createAccessPolicy.spawnRefusal": "d9e7434e602588793117785d85a3bd79cc834f1ca52accfdba1c7762326be3a6"
+      }
+    },
+    {
+      "path": "server/office-managers.ts",
+      "symbols": {
+        "createManagers.packRefusal": "5bd9092e4b8d6e234d9958323d9e891dfae2420267d37f1256fbd9a48211e2ff",
+        "createManagers.limitRefusalBeforeMaker": "debd67904860f1ee6bffc1f8fa59c2576cfc318e6bb37d55e4c7a3afb6ea4a9e"
+      }
+    },
+    {
+      "path": "server/cron-agent-limits.ts",
+      "symbols": {
+        "scheduleLimitBreach": "621bfb7d75af756476016633ee7cf28f683c9b293bc3f89a00ad5490421a3615",
+        "limitHead": "1d6470411ddde9d806e895e8a0febb208d9ef78b00dcef5abc630bbeb991a344",
+        "limitAnswer": "a7cf88775f2cc82fe3b96cf9736cdc22c86eff4f6782b68b4145eb9bbac01944",
+        "agentReach": "1683b308e8aee2132d6cf09940665f4503a6e61d39621caed370a41a29782a3f",
+        "jobReach": "cc2c9c4c620416e306f307d0abb91ba70bc8e3bc64533e8bf213642603cd3376"
+      }
+    },
+    {
+      "path": "server/policy/senders.ts",
+      "symbols": {
+        "routeAgentProblem": "e0dc48082c9a93366434f6304b35b3db13dfe7184dae62f75793914597d774a9"
+      }
+    },
+    {
+      "path": "server/whatsapp/routes.ts",
+      "symbols": {
+        "createWhatsAppRoutes.agentProblem": "98cb2ca9a35477d6b6940288b3e28bcba5c7a26d41c59a27385ed02d2c18c9fd"
+      }
+    },
+    {
+      "path": "server/discord/routes.ts",
+      "symbols": {
+        "createDiscordRoutes.agentProblem": "96537a3987a3e280a86ba629d67a1b41595a118a26b8e9047a53558ee796a2f1"
+      }
+    },
+    {
+      "path": "shared/office-state.ts",
+      "symbols": {
+        "OfficeState.updateTask": "d8d48697791ed89d44ea9012123863be1fa5cbfa08f767fef0c2779d2528585a",
+        "OfficeState.syncAssigneeName": "b7cae3eb04eb2ba377e25550d0ff6a667c64ccd5438c478382744b594c1e1b41",
+        "OfficeState.editAgent": "883b9e7f30e7cc0adfc356c7fc5200fd7fe68c3b25ec5942a5c61e0a9f156c0e"
+      }
+    },
+    {
+      "path": "shared/task-board.ts",
+      "symbols": {
+        "agentIdForName": "b2ff93a5395024a36e0649aab41d33cf247d3dd6411de172132924912dc4b5b6"
+      }
+    },
+    {
+      "path": "server/routes/handlers/tasks.ts",
+      "file": "dbb768a20d96e133f692bc30920baf67509c2bb36372cd61d3b5085eeb6481ba"
+    },
+    {
+      "path": "server/isomux-office.ts",
+      "symbols": {
+        "transferAgentManager": "8d92598dbe483f901083de1a6081e30f2f694d7f02c3db80441680c6243876f0",
+        "madeRecordsMove": "b65220e08ba261a4837d52b53bf864a8655acea22931efb5a1a9cb46c0292324",
+        "registerBootHooks": "e5513e4d80e863390c2f05d96f896128ec8b677e6ada4d21b100907aeaafa98b"
+      }
+    },
+    {
+      "path": "server/policy/rules/guard.cedar",
+      "file": "f46de612613bbe809d20fc989e83ecdbf4e0feb0472643f11d18055c221fb407"
+    }
+  ]
+}
