@@ -5,10 +5,13 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "child_process";
 import { join, posix } from "path";
+import { readFileSync } from "fs";
 import {
   HUB_IMPORTERS,
+  NOT_WHOLE_TREE,
   WHOLE_TREE_TESTS,
   selectGateTests,
+  treeWalkers,
   type GateTests,
 } from "./gate-tests.ts";
 
@@ -612,6 +615,166 @@ describe("selectGateTests, whole-tree tests", () => {
     expect([...result.tests, ...result.controlPlaneTests].sort()).toEqual(
       Object.keys(WHOLE_TREE_TESTS).sort(),
     );
+  });
+});
+
+// The tracked files at HEAD and their text, for the checks of the real table.
+function headTree(): { files: string[]; read: (path: string) => string } {
+  const root = join(import.meta.dir, "..");
+  const ls = spawnSync("git", ["ls-files", "-z"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  expect(ls.status, ls.stderr).toBe(0);
+  return {
+    files: ls.stdout.split("\0").filter(Boolean),
+    read: (path) => {
+      try {
+        return readFileSync(join(root, path), "utf8");
+      } catch {
+        return "";
+      }
+    },
+  };
+}
+
+describe("selectGateTests, whole-tree table at HEAD", () => {
+  // A diff that touches what a tree-walking test reads selects that test.
+  // Task 6d35d677 changed formal/sign-in/check.sh and the gate did not run
+  // scripts/shell-pipe-grep.test.ts. No file is read: only the table selects.
+  const { files } = headTree();
+  it.each([
+    [
+      "a tracked shell script",
+      "formal/sign-in/check.sh",
+      "scripts/shell-pipe-grep.test.ts",
+    ],
+    [
+      "a new script with no suffix",
+      "scripts/new-tool",
+      "scripts/shell-pipe-grep.test.ts",
+    ],
+    [
+      "a workflow",
+      ".github/workflows/build.yml",
+      "scripts/workflow-pins.test.ts",
+    ],
+    [
+      "a composite action",
+      "tools/setup/action.yml",
+      "scripts/workflow-pins.test.ts",
+    ],
+    [
+      "a control-plane module",
+      "control-plane/new-module.ts",
+      "formal/provisioning/conformance.test.ts",
+    ],
+    [
+      "a TypeScript file",
+      "server/new-module.ts",
+      "scripts/eslint-config.test.ts",
+    ],
+    ["an .mjs file", "scripts/new-tool.mjs", "scripts/eslint-config.test.ts"],
+    ["a TypeScript file", "server/new-module.ts", "scripts/gate-tests.test.ts"],
+    ["an .mjs file", "scripts/new-tool.mjs", "scripts/gate-tests.test.ts"],
+  ])("a change to %s (%s) selects %s", (_, changed, test) => {
+    const result = selectGateTests({
+      files,
+      read: () => "",
+      changed: [changed],
+      wholeTree: WHOLE_TREE_TESTS,
+    });
+    expect([...result.tests, ...result.controlPlaneTests]).toContain(test);
+  });
+});
+
+describe("treeWalkers", () => {
+  const tree: Tree = {
+    // Listed last in the tree, first in the result: the result is sorted.
+    "ui/z-own.test.ts":
+      'const files = Bun.spawnSync(["git", "ls-files", "-z"]);\n',
+    "scripts/ls-tree.test.ts":
+      'spawnSync("git", ["ls-tree", "--name-only", "HEAD"]);\n',
+    "scripts/git-grep-array.test.ts":
+      'Bun.spawnSync(["git", "grep", "-lF", URL], { cwd: ROOT });\n',
+    "scripts/git-grep-args.test.ts":
+      'spawnSync("git", ["grep", "-n", pattern], { cwd: ROOT });\n',
+    "scripts/git-grep-shell.test.ts": "$`git grep -l ${pattern}`;\n",
+    "scripts/glob.test.ts":
+      'new Bun.Glob("control-plane/**/*.ts").scanSync(ROOT);\n',
+    "scripts/glob-import.test.ts":
+      'import { Glob } from "bun";\nnew Glob("**").scanSync(ROOT);\n',
+    "scripts/readdir-root.test.ts":
+      'const slugs = readdirSync(join(ROOT, "docs"));\n',
+    "site/readdir-repo.test.ts": "for (const e of readdirSync(REPO)) {}\n",
+    "scripts/readdir-repo-root.test.ts":
+      "readdirSync(resolve(REPO_ROOT, 'site'));\n",
+    "ui/view.dom.test.tsx": 'spawnSync("git", ["ls-files"]);\n',
+    // One hop: a non-test helper that walks, by a relative path and by the
+    // @shared/ alias.
+    "scripts/walk.ts":
+      'export const all = () => execFileSync("git", ["ls-files", "-z"]);\n',
+    "scripts/helper.test.ts": 'import { all } from "./walk.ts";\n',
+    "shared/walk.ts":
+      'export const all = () => new Glob("**").scanSync(".");\n',
+    "ui/alias.test.ts": 'import { all } from "@shared/walk";\n',
+    // Two hops: not seen.
+    "scripts/mid.ts": 'export { all } from "./walk.ts";\n',
+    "scripts/two-hops.test.ts": 'import { all } from "./mid";\n',
+    // A test file it imports does not count: that test is listed itself.
+    "scripts/imports-test.test.ts": 'import "./glob.test.ts";\n',
+    // Not a walk of the repository.
+    "scripts/readdir-temp.test.ts":
+      "readdirSync(dir);\nreaddirSync(root, { recursive: true });\n",
+    "scripts/plain-grep.test.ts": 'spawnSync("grep", ["-qx", p, FILE]);\n',
+    "scripts/plain.test.ts": 'import { x } from "./plain.ts";\n',
+    "scripts/plain.ts": "export const x = 1;\n",
+    "scripts/unread.test.ts": undefined,
+  };
+
+  it("lists the tests that walk the tree, directly or through one helper", () => {
+    expect(treeWalkers(Object.keys(tree), (path) => tree[path])).toEqual([
+      "scripts/git-grep-args.test.ts",
+      "scripts/git-grep-array.test.ts",
+      "scripts/git-grep-shell.test.ts",
+      "scripts/glob-import.test.ts",
+      "scripts/glob.test.ts",
+      "scripts/helper.test.ts",
+      "scripts/ls-tree.test.ts",
+      "scripts/readdir-repo-root.test.ts",
+      "scripts/readdir-root.test.ts",
+      "site/readdir-repo.test.ts",
+      "ui/alias.test.ts",
+      "ui/view.dom.test.tsx",
+      "ui/z-own.test.ts",
+    ]);
+  });
+
+  // The guard: a test that walks the tree and is in no table fails the gate,
+  // so a new walker cannot hide from the selector (task 99ceabb6).
+  it("finds every tree walker at HEAD in one of the two tables", () => {
+    const { files, read } = headTree();
+    const walkers = treeWalkers(files, read);
+    // The scan sees a walker through a helper (shell-pipe-grep.ts) and a
+    // direct one.
+    expect(walkers).toContain("scripts/shell-pipe-grep.test.ts");
+    expect(walkers).toContain("scripts/workflow-pins.test.ts");
+    const unlisted = walkers.filter(
+      (test) => !(test in WHOLE_TREE_TESTS) && !(test in NOT_WHOLE_TREE),
+    );
+    expect(unlisted).toEqual([]);
+    // An exemption for a test that no longer matches, or that is gone, is
+    // stale.
+    const stale = Object.keys(NOT_WHOLE_TREE).filter(
+      (test) => !walkers.includes(test),
+    );
+    expect(stale).toEqual([]);
+    const both = Object.keys(NOT_WHOLE_TREE).filter(
+      (test) => test in WHOLE_TREE_TESTS,
+    );
+    expect(both).toEqual([]);
+    for (const [test, why] of Object.entries(NOT_WHOLE_TREE))
+      expect(why.trim(), test).not.toBe("");
   });
 });
 

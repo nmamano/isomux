@@ -59,7 +59,9 @@ export const HUB_IMPORTERS = 20;
  * Tests that read the tree by walking it, not by importing it: test path ->
  * globs of the files it reads. A test that calls Bun.Glob, `git ls-files` or
  * readdirSync over the repository, or walks an import graph from an entry
- * file, belongs here.
+ * file, belongs here, also when a helper module it imports does the walk.
+ * treeWalkers finds most of them, and gate-tests.test.ts fails on one in
+ * neither this table nor NOT_WHOLE_TREE.
  */
 export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "api/_site-agent-readiness.test.ts": ["site/**/*.html"],
@@ -75,11 +77,21 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
     "control-plane/web/**/*.{ts,tsx}",
   ],
   "deploy/install-docs.test.ts": ["**/*.md"],
+  "formal/provisioning/conformance.test.ts": ["control-plane/**/*.ts"],
   "scripts/bun-pins.test.ts": ["**/*Dockerfile"],
+  "scripts/eslint-config.test.ts": ["**/*.{ts,tsx,js,mjs,cjs}"],
+  // treeWalkers reads every test and each source file a test imports.
+  "scripts/gate-tests.test.ts": ["**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}"],
   "scripts/hosting-docs.test.ts": ["docs/**/*.md"],
   "scripts/indexnow.test.ts": ["docs/**/*.md"],
+  // runProofs lists the rule files of server/policy/rules.
+  "scripts/policy-proofs.test.ts": ["server/policy/rules/*.cedar"],
+  // A shell script is *.sh or any file with a sh or bash shebang.
+  "scripts/shell-pipe-grep.test.ts": ["**"],
   "scripts/site-i18n-check.test.ts": ["docs/**/*.md"],
   "scripts/test-shards.test.ts": ["**/*.test.{ts,tsx}"],
+  // Every workflow, and a composite action (action.yml) wherever it lives.
+  "scripts/workflow-pins.test.ts": ["**/*.{yml,yaml}"],
   "scripts/use-cases-docs.test.ts": [
     "site/**/*.html",
     "docs/**/*.md",
@@ -109,6 +121,76 @@ export const WHOLE_TREE_TESTS: Record<string, string[]> = {
   "site-host/server.test.ts": ["site/**", "docs/**/*.md"],
   "ui/audit-operations.test.ts": ["server/**/*.ts"],
 };
+
+// What treeWalkers takes for a walk of the repository: git ls-files, git
+// ls-tree, git grep (argv or shell), a Bun Glob, and readdirSync on an
+// uppercase repository constant (ROOT, REPO, REPO_ROOT), bare or in join() or
+// resolve(). It misses readdirSync on a lowercase name (most are temp dirs)
+// and a walk more than one import away from the test.
+const WALK = [
+  /\bls-(?:files|tree)\b/,
+  /\bgit["'`]?\s*,\s*\[?\s*["'`]grep\b|\bgit grep\b/,
+  /\bGlob\s*\(/,
+  /\breaddirSync\(\s*(?:(?:join|resolve)\(\s*)?(?:ROOT|REPO|REPO_ROOT)\b/,
+];
+
+/**
+ * Tests that treeWalkers flags but that do not walk the repository: test
+ * path -> why.
+ */
+export const NOT_WHOLE_TREE: Record<string, string> = {
+  "scripts/prompt-headroom.test.ts":
+    "prompt-headroom.ts lists a commit with ls-tree; the test runs it in a temp repo",
+  "scripts/update-deps-sync.test.ts":
+    'a list of tool names that holds "git" then "grep"',
+  "server/agent-runner/runner.test.ts":
+    "isomux-diff.ts runs ls-files in an agent's folder",
+  "server/backends/codex/confine-env.test.ts":
+    "folder-files.ts globs in an agent's folder",
+  "server/backends/opencode/transport-failure.test.ts":
+    "globs the logs of a temp state root",
+  "server/folder-files.test.ts": "folder-files.ts globs in a temp folder",
+  "server/test-support/agent-manager.di.test.ts":
+    "globs the logs of a temp state root",
+  "server/test-support/agent-manager.opencode.live.test.ts":
+    "globs the logs of a temp state root",
+  "server/test-support/live-unit-cleanup.test.ts":
+    "matches unit names against a Glob",
+};
+
+/**
+ * The tracked tests that look like they walk the tree, sorted: a test whose
+ * own text, or the text of a non-test module it imports directly, holds a
+ * walk signature.
+ */
+export function treeWalkers(
+  files: string[],
+  read: (path: string) => string | undefined,
+): string[] {
+  const resolve = resolver(new Set(files));
+  const walks = (text: string) => WALK.some((form) => form.test(text));
+  // Many tests import the same module: read and test it once.
+  const helpers = new Map<string, boolean>();
+  const helperWalks = (module: string): boolean => {
+    let found = helpers.get(module);
+    if (found === undefined) {
+      const text = read(module);
+      helpers.set(module, (found = text !== undefined && walks(text)));
+    }
+    return found;
+  };
+  return files
+    .filter((test) => {
+      if (!isTest(test) || !SOURCE.test(test)) return false;
+      const text = read(test);
+      if (text === undefined) return false;
+      if (walks(text)) return true;
+      return runtimeImports(test, text, resolve).some(
+        (module) => !isTest(module) && helperWalks(module),
+      );
+    })
+    .sort();
+}
 
 // The root tsconfig.json's `paths`.
 const ALIASES: [string, string][] = [["@shared/", "shared/"]];
@@ -218,6 +300,35 @@ function resolver(files: Set<string>) {
   };
 }
 
+const transpilers = new Map<string, Bun.Transpiler>();
+
+/**
+ * The tracked files `file` imports at run time: type-only imports change
+ * nothing, and a file that does not parse imports nothing (tsc reports it).
+ */
+function runtimeImports(
+  file: string,
+  text: string,
+  resolve: ReturnType<typeof resolver>,
+): string[] {
+  const loader = /x$/.test(file) ? "tsx" : /ts$/.test(file) ? "ts" : "js";
+  let transpiler = transpilers.get(loader);
+  if (!transpiler)
+    transpilers.set(loader, (transpiler = new Bun.Transpiler({ loader })));
+  let imports: { path: string }[];
+  try {
+    imports = transpiler.scanImports(text);
+  } catch {
+    return [];
+  }
+  const targets: string[] = [];
+  for (const { path } of imports) {
+    const target = resolve(file, path);
+    if (target !== undefined && target !== file) targets.push(target);
+  }
+  return targets;
+}
+
 export function selectGateTests(input: GateTestsInput): GateTests {
   const files = new Set(input.files);
   const changed = new Set(input.changed);
@@ -255,7 +366,6 @@ export function selectGateTests(input: GateTestsInput): GateTests {
       if (list) list.push(file);
       else byName.set(name, [file]);
     }
-  const transpilers = new Map<string, Bun.Transpiler>();
   for (const file of input.files) {
     if (!SOURCE.test(file)) continue;
     const text = input.read(file);
@@ -276,22 +386,8 @@ export function selectGateTests(input: GateTestsInput): GateTests {
               loads.set(target, (loads.get(target) ?? 0) + 1);
             }
     }
-    const loader = /x$/.test(file) ? "tsx" : /ts$/.test(file) ? "ts" : "js";
-    let transpiler = transpilers.get(loader);
-    if (!transpiler)
-      transpilers.set(loader, (transpiler = new Bun.Transpiler({ loader })));
-    let imports: { path: string }[];
-    try {
-      // Drops type-only imports: they change nothing at run time.
-      imports = transpiler.scanImports(text);
-    } catch {
-      continue; // tsc reports a file that does not parse.
-    }
-    for (const { path } of imports) {
-      const target = resolve(file, path);
-      if (target === undefined || target === file) continue;
+    for (const target of runtimeImports(file, text, resolve))
       addImporter(target, file);
-    }
   }
 
   // More than HUB_IMPORTERS test files behind a module: the distinct tests
