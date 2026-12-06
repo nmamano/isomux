@@ -31,6 +31,7 @@ import {
   refusedSendAnswer,
   taggedDraftAnswer,
   type MessagingAnswerInput,
+  type SentEarlier,
   type MessagingAnswerResult,
   type MessagingReplyFailure,
   type MessagingAppReplies,
@@ -322,27 +323,38 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
       const label = JSON.stringify(route?.name ?? "the route");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
       const maybeOut = draft.mayHaveGoneOut === true;
+      // In the sent ring, it went out for sure (task 8f46c893).
+      const ring = deps.sent(userId);
+      const earlier: SentEarlier = ring.has(sentAskKey(entry.id))
+        ? "out"
+        : maybeOut
+          ? "maybe"
+          : "no";
 
       const tagged = taggedDraftAnswer(
         "Discord",
         label,
         draft.routeId,
         input,
-        maybeOut,
+        earlier,
       );
       if (tagged) return tagged;
 
       if (input.dismissed || !isSendAnswer(input.text ?? ""))
-        return notSentAnswer("Discord", label, input, maybeOut);
+        return notSentAnswer("Discord", label, input, earlier);
 
       const note = noteAfterFirstLine(input.text ?? "");
       const sentText =
         `Sent: your Discord reply to ${label} went out.` +
         (note ? ` The member added: ${note}` : "");
-      const ring = deps.sent(userId);
       // A reply that went out already: say so again.
       if (ring.has(sentAskKey(entry.id)))
-        return { kind: "deliver", outcome: "replied", text: sentText };
+        return {
+          kind: "deliver",
+          outcome: "replied",
+          text: sentText,
+          sent: true,
+        };
 
       const gone = (why: string): MessagingAnswerResult =>
         refusedSendAnswer(
@@ -410,7 +422,12 @@ export function createDiscordReplies(deps: DiscordRepliesDeps): DiscordReplies {
         return { kind: "fail", ...postError(result.reason, "reply") };
       }
       ring.add(sentAskKey(entry.id));
-      return { kind: "deliver", outcome: "replied", text: sentText };
+      return {
+        kind: "deliver",
+        outcome: "replied",
+        text: sentText,
+        sent: true,
+      };
     },
   };
 }

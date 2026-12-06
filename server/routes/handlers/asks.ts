@@ -1125,6 +1125,37 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   const messagingDraft = (message = "Answer Send or Don't send.") =>
     fail(409, "messaging_draft", message);
 
+  // A Send whose reply went out, but whose agent could not be told (task
+  // 8f46c893): the member hears that the reply went out. The ask as it is
+  // now decides the rest: gone means the agent has the answer; open with no
+  // answering mark takes a second Send, which tells the agent and sends
+  // nothing more; a mark left behind (or a store that cannot be read) waits
+  // for the boot, so the member is not told to Send again.
+  const sentNotTold = (
+    id: string,
+    status: HandlerErrorStatus,
+    reason?: string,
+  ): HandlerResult => {
+    let resend = false;
+    try {
+      const now = store.get(id);
+      if (!now) return noContent();
+      resend = now.answering === undefined;
+    } catch (err) {
+      console.error(`[asks] ${id}: the ask could not be read again:`, err);
+    }
+    const why = reason?.trim().replace(/([^.!?])$/, "$1.");
+    return fail(
+      status,
+      "messaging_sent_not_told",
+      "Your reply went out, but the agent was not told." +
+        (why ? ` ${why}` : "") +
+        (resend
+          ? " Press Send again to tell the agent. The reply will not go out twice."
+          : ""),
+    );
+  };
+
   // A messaging reply draft: the replies module sends it (or not) first, and
   // the agent then gets its words. A failed send tells nobody and leaves the
   // ask open for another Send. Every answer to a draft comes here, a
@@ -1179,24 +1210,37 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           }
         return fail(res.status, res.code, res.error);
       }
-      const result = await sendAnswer(
-        ctx.identity,
-        entry,
-        res.text,
-        {
-          dismissed: res.outcome === "dismissed",
-          ...(res.outcome === "postponed" ? { postponed: true } : {}),
-          device,
-        },
-        {
-          kind: "close",
-          how: {
-            outcome: res.outcome,
-            ...answeredBy(ctx.identity, input.text),
+      let result: UserSendAcceptance;
+      try {
+        result = await sendAnswer(
+          ctx.identity,
+          entry,
+          res.text,
+          {
+            dismissed: res.outcome === "dismissed",
+            ...(res.outcome === "postponed" ? { postponed: true } : {}),
+            device,
           },
-        },
-      );
-      if (!result.ok) return fail(result.status, result.code, result.message);
+          {
+            kind: "close",
+            how: {
+              outcome: res.outcome,
+              ...answeredBy(ctx.identity, input.text),
+            },
+          },
+        );
+      } catch (err) {
+        if (!res.sent) throw err;
+        console.error(
+          `[asks] ${entry.id}: the reply went out, but the agent could not be told:`,
+          err,
+        );
+        return sentNotTold(entry.id, 500);
+      }
+      if (!result.ok)
+        return res.sent
+          ? sentNotTold(entry.id, result.status, result.message)
+          : fail(result.status, result.code, result.message);
       return res.refusal
         ? fail(res.refusal.status, res.refusal.code, res.refusal.error)
         : noContent();

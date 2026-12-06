@@ -17,6 +17,7 @@ import {
   refusedSendAnswer,
   taggedDraftAnswer,
   type MessagingAnswerInput,
+  type SentEarlier,
 } from "../messaging/replies.ts";
 import { WHATSAPP_CHAT_LOG_MAX, type ChatLog } from "./chat-log.ts";
 import type { IdRing } from "./routes-store.ts";
@@ -374,18 +375,25 @@ export function createWhatsAppReplies(
       const label = JSON.stringify(route?.name ?? "the contact");
       // An earlier Send may have gone out (tasks 6f8bf5b4, 9bc398c2).
       const maybeOut = draft.mayHaveGoneOut === true;
+      // In the sent ring, it went out for sure (task 8f46c893).
+      const ring = deps.sent(userId);
+      const earlier: SentEarlier = ring.has(sentAskKey(entry.id))
+        ? "out"
+        : maybeOut
+          ? "maybe"
+          : "no";
 
       const tagged = taggedDraftAnswer(
         "WhatsApp",
         label,
         draft.routeId,
         input,
-        maybeOut,
+        earlier,
       );
       if (tagged) return tagged;
 
       if (input.dismissed || !isWhatsAppSendAnswer(input.text ?? ""))
-        return notSentAnswer("WhatsApp", label, input, maybeOut);
+        return notSentAnswer("WhatsApp", label, input, earlier);
 
       if (!known)
         return {
@@ -400,10 +408,14 @@ export function createWhatsAppReplies(
       const sentText =
         `Sent: your WhatsApp reply to ${label} went out.` +
         (note ? ` The member added: ${note}` : "");
-      const ring = deps.sent(userId);
       // A5 does not apply to a reply that went out already: say so again.
       if (ring.has(sentAskKey(entry.id)))
-        return { kind: "deliver", outcome: "replied", text: sentText };
+        return {
+          kind: "deliver",
+          outcome: "replied",
+          text: sentText,
+          sent: true,
+        };
 
       // A5: the row as it is now decides.
       const agent = deps.agent(entry.agentId);
@@ -446,7 +458,12 @@ export function createWhatsAppReplies(
       ring.add(sentAskKey(entry.id));
       ring.add(result.id);
       logSend(userId, route.chat, result.id, outgoing);
-      return { kind: "deliver", outcome: "replied", text: sentText };
+      return {
+        kind: "deliver",
+        outcome: "replied",
+        text: sentText,
+        sent: true,
+      };
     },
   };
 }

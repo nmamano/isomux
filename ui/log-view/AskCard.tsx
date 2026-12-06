@@ -1199,6 +1199,7 @@ function ReplyAskCard({
         type: "ask_answer_failed",
         id: entry.id,
         error: err instanceof ApiError ? sendFailureText(t, err) : String(err),
+        ...(err instanceof ApiError && err.code ? { code: err.code } : {}),
       });
     }
   }
@@ -1454,8 +1455,10 @@ function ReplyAskCard({
     fontWeight: 600,
     cursor: "pointer",
   } as const;
-  // An answer's refusal, else a rewrite request's, else an ack's.
-  const failure = error ?? simplifyError ?? ackError;
+  // An answer's refusal, else a rewrite request's, else an ack's. A Send that
+  // went out while its agent could not be told shows the server's words
+  // alone: the "Not sent" frame would contradict them (task 8f46c893).
+  const failure = error?.text ?? simplifyError ?? ackError;
   const cardBox = {
     padding: isMobile ? "9px 10px 10px 11px" : "8px 10px 9px 11px",
     borderRadius: 8,
@@ -2581,7 +2584,9 @@ function ReplyAskCard({
             fontSize: isMobile ? 12 : 11,
           }}
         >
-          {rich("asks.answerFailed", { error: sendFailureNode(failure) })}
+          {error?.code === "messaging_sent_not_told"
+            ? failure
+            : rich("asks.answerFailed", { error: sendFailureNode(failure) })}
         </div>
       )}
     </div>

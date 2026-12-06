@@ -18,7 +18,12 @@ import type {
   DiscordRouteCreateReq,
 } from "../../shared/discord.ts";
 import { createAskStore } from "../asks.ts";
-import type { MessagingAnswerInput } from "../messaging/replies.ts";
+import {
+  mayHaveGoneOutOpening,
+  wentOutOpening,
+  type MessagingAnswerInput,
+  type MessagingAnswerResult,
+} from "../messaging/replies.ts";
 import type { AskEntry } from "../../shared/types.ts";
 import { splitAskPrompt } from "../../ui/log-view/ask-prompt-diff.ts";
 import type { DiscordBotView } from "./inbound.ts";
@@ -1246,5 +1251,204 @@ describe("discord replies: beforeSend", () => {
     expect([threw, t.h.posts.length]).toEqual([true, 0]);
     await t.replies.answer(entry, sendAnswer, () => {});
     expect(t.h.posts).toHaveLength(1);
+  });
+});
+
+// Task 8f46c893: a Send whose reply is out says so to the asks handler
+// (`sent`), so the member hears it went out when the agent cannot be told;
+// and with the ask's key in the sent ring, an answer that sends nothing
+// tells the agent the reply went out, not that it may have.
+describe("discord replies: a draft whose Send went out", () => {
+  const noSend: [string, MessagingAnswerInput][] = [
+    ["Don't send", { dismissed: false, text: DISCORD_DONT_SEND_OPTION }],
+    ["other words", { dismissed: false, text: "say it nicer please" }],
+    ["dismiss with a note", { dismissed: true, text: "not now" }],
+    ["bare dismiss", { dismissed: true, text: undefined }],
+    [
+      "postpone with words",
+      { dismissed: false, text: "Not before Monday", tag: "postpone" },
+    ],
+    ["bare postpone", { dismissed: false, text: undefined, tag: "postpone" }],
+    [
+      "rewrite with words",
+      { dismissed: false, text: "Shorter", tag: "rewrite" },
+    ],
+    ["bare rewrite", { dismissed: false, text: undefined, tag: "rewrite" }],
+  ];
+  const sentOf = (r: MessagingAnswerResult) =>
+    r.kind === "deliver" ? r.sent : "fail";
+  const talk = (t: Harness) =>
+    t.add({ scope: "category", targetId: CAT, name: "talk", replyMode: "ask" });
+
+  it("a Send that posts and every Send after it carry sent, after a failed post, a restart and on a marked draft too; nothing else does", async () => {
+    const t = harness();
+    const route = talk(t);
+    const entry = await drafted(t, route, { text: "hi", channelId: SIDE });
+    // A post that fails first: the Send after it posts.
+    t.h.answers.push({ ok: false, reason: "unknown", error: "timeout" });
+    expect((await t.replies.answer(entry, sendAnswer, () => {})).kind).toBe(
+      "fail",
+    );
+    const first = await t.replies.answer(entry, sendAnswer, () => {});
+    const again = await t.replies.answer(entry, sendAnswer, () => {});
+    const restarted = await t
+      .make()
+      .answer(markedDraft(entry), sendAnswer, () => {});
+    expect(t.h.posts).toHaveLength(2);
+    for (const r of [first, again, restarted])
+      expect(r).toMatchObject({ kind: "deliver", outcome: "replied" });
+    expect([first, again, restarted].map(sentOf)).toEqual([true, true, true]);
+
+    const second = await drafted(t, route, { text: "hi", channelId: SIDE });
+    const markedSend = await t.replies.answer(
+      markedDraft(second),
+      sendAnswer,
+      () => {},
+    );
+    expect(t.h.posts).toHaveLength(3);
+    expect(sentOf(markedSend)).toBe(true);
+
+    // No other answer, marked or not, with nothing in the ring: the refused
+    // Sends and the one over the cap with the prefix included.
+    const refused: [string, (t: Harness, r: DiscordRoute) => void, string?][] =
+      [
+        [
+          "Send, route re-pointed",
+          (t, r) => void t.h.routes.update(U, r.id, { agentId: "agent-b" }),
+        ],
+        ["Send, agent gone", (t) => void t.h.agents.delete("agent-a")],
+        [
+          "Send, the channel got its own route",
+          (t) =>
+            void t.add({ targetId: SIDE, name: "side", agentId: "agent-b" }),
+        ],
+        [
+          "Send, over the cap with the prefix as it is now",
+          (t, r) => void t.h.routes.update(U, r.id, { prefix: "[Helper]" }),
+          "x".repeat(DISCORD_REPLY_MAX_CHARS),
+        ],
+        ["Send, route deleted", (t, r) => void t.h.routes.remove(U, r.id)],
+      ];
+    const cases: [
+      string,
+      MessagingAnswerInput,
+      ((t: Harness, r: DiscordRoute) => void)?,
+      string?,
+    ][] = [
+      ...noSend,
+      ...refused.map(
+        ([label, change, text]) =>
+          [label, sendAnswer, change, text] as [
+            string,
+            MessagingAnswerInput,
+            (t: Harness, r: DiscordRoute) => void,
+            string?,
+          ],
+      ),
+    ];
+    for (const [label, input, change, text] of cases) {
+      const u = harness();
+      const r = talk(u);
+      const draft = await drafted(u, r, {
+        text: text ?? "hi",
+        channelId: SIDE,
+      });
+      change?.(u, r);
+      const plain = await u.replies.answer(draft, input, () => {});
+      const marked = await u.replies.answer(
+        markedDraft(draft),
+        input,
+        () => {},
+      );
+      expect([label, u.h.posts.length]).toEqual([label, 0]);
+      expect([label, plain.kind, marked.kind]).toEqual([
+        label,
+        "deliver",
+        "deliver",
+      ]);
+      expect([label, sentOf(plain), sentOf(marked)]).toEqual([
+        label,
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+
+  it("after a Send that went out, Don't send, other words, a dismiss, Postpone and Rewrite tell the agent it went out, mark or not; with only the mark, that it may have", async () => {
+    const wentOut = wentOutOpening("Discord", '"talk"');
+    const mayHave = mayHaveGoneOutOpening("Discord", '"talk"');
+    expect(wentOut).toContain('"talk"');
+    expect(wentOut.startsWith(mayHave) || mayHave.startsWith(wentOut)).toBe(
+      false,
+    );
+    for (const [label, input] of noSend) {
+      const t = harness();
+      const route = talk(t);
+      const entry = await drafted(t, route, { text: "hi", channelId: SIDE });
+      const fresh = await t.replies.answer(entry, input, () => {});
+      const markOnly = await t.replies.answer(
+        markedDraft(entry),
+        input,
+        () => {},
+      );
+      // The Send posts; say the agent was not told and the ask stayed open.
+      await t.replies.answer(markedDraft(entry), sendAnswer, () => {});
+      expect([label, t.h.posts.length]).toEqual([label, 1]);
+      const ringOnly = await t.replies.answer(entry, input, () => {});
+      const both = await t.replies.answer(markedDraft(entry), input, () => {});
+      const restarted = await t.make().answer(entry, input, () => {});
+      expect([label, t.h.posts.length]).toEqual([label, 1]);
+      const text = (r: MessagingAnswerResult) =>
+        r.kind === "deliver" ? r.text : `fail ${r.code}`;
+      expect([label, text(markOnly).startsWith(mayHave)]).toEqual([
+        label,
+        true,
+      ]);
+      expect([label, text(markOnly).startsWith(wentOut)]).toEqual([
+        label,
+        false,
+      ]);
+      expect([label, text(fresh).startsWith(wentOut)]).toEqual([label, false]);
+      for (const [which, r] of [
+        ["ring", ringOnly],
+        ["ring and mark", both],
+        ["restarted", restarted],
+      ] as const) {
+        expect([label, which, text(r).startsWith(wentOut)]).toEqual([
+          label,
+          which,
+          true,
+        ]);
+        expect([
+          label,
+          which,
+          r.kind === "deliver" ? r.outcome : null,
+          sentOf(r),
+        ]).toEqual([
+          label,
+          which,
+          markOnly.kind === "deliver" ? markOnly.outcome : null,
+          undefined,
+        ]);
+        const words = input.text?.trim();
+        if (words && text(markOnly).includes(words))
+          expect([label, which, text(r).includes(words)]).toEqual([
+            label,
+            which,
+            true,
+          ]);
+        if (text(markOnly).includes(route.id))
+          expect([label, which, text(r).includes(route.id)]).toEqual([
+            label,
+            which,
+            true,
+          ]);
+      }
+      if (input.tag === "rewrite")
+        expect([label, text(ringOnly).includes(route.id)]).toEqual([
+          label,
+          true,
+        ]);
+    }
   });
 });

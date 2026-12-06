@@ -196,6 +196,13 @@ function commandRunResult(entry: AskMemberWire | undefined): AskResult | null {
     : null;
 }
 
+// A failed answer as the card draws it: the server's message and, from an
+// ApiError, its code (task 8f46c893).
+export interface AskAnswerError {
+  text: string;
+  code?: string;
+}
+
 export interface AppState {
   agents: AgentInfo[];
   logs: Map<string, LogEntry[]>; // streamId → entries (streamId = agentId or cronrun-<runId>)
@@ -366,9 +373,10 @@ export interface AppState {
   // The asks this tab is answering, from the first tap to the answer's end
   // (sent, failed or undone), so a close by another member can be told.
   answeringAsks: Set<string>;
-  // askId → the raw message of the last answer that failed to send. The card
-  // draws it (translated at render), so it outlives the card that sent it.
-  askErrors: Map<string, string>;
+  // askId → the raw message of the last answer that failed to send, with the
+  // server's code. The card draws it (translated at render), so it outlives
+  // the card that sent it.
+  askErrors: Map<string, AskAnswerError>;
   // askId → a sign-in link or API token an action ask's Apply made (task
   // e3d1bc63, part 4). The result card draws it where the ask was until the
   // member closes it: the ask closes as the link is made, often before the
@@ -746,7 +754,7 @@ export type Action =
   | { type: "ask_result_closed"; askId: string }
   // A send failed: the ask is open again, with the raw error. No-op for an ask
   // not in the slice.
-  | { type: "ask_answer_failed"; id: string; error: string }
+  | { type: "ask_answer_failed"; id: string; error: string; code?: string }
   // CLIENT-LOCAL (not a ServerMessage): the webhook list fetch. Refused, like
   // apps_loaded, when a delta landed while it was in flight.
   | { type: "webhooks_loaded"; webhooks: WebhookWire[]; revision: number }
@@ -2076,7 +2084,10 @@ function reduceAction(state: AppState, action: Action): AppState {
     case "ask_answer_failed": {
       if (!isOpenAsk(state, action.id)) return state;
       const askErrors = new Map(state.askErrors);
-      askErrors.set(action.id, action.error);
+      askErrors.set(action.id, {
+        text: action.error,
+        ...(action.code !== undefined ? { code: action.code } : {}),
+      });
       return {
         ...state,
         answeredAsks: without(state.answeredAsks, action.id),

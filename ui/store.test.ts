@@ -2359,9 +2359,16 @@ describe("reducer: Inbox answers and send errors", () => {
     s = reducer(s, { type: "ask_undone", id: "k2" });
     s = reducer(s, { type: "ask_answered", id: "k1", phase: "sending" });
     expect([...s.answeredAsks]).toEqual([["k1", "sending"]]);
-    s = reducer(s, { type: "ask_answer_failed", id: "k1", error: "ask_busy" });
+    s = reducer(s, {
+      type: "ask_answer_failed",
+      id: "k1",
+      error: "busy",
+      code: "ask_busy",
+    });
     expect([...s.answeredAsks]).toEqual([]);
-    expect([...s.askErrors]).toEqual([["k1", "ask_busy"]]);
+    expect([...s.askErrors]).toEqual([
+      ["k1", { text: "busy", code: "ask_busy" }],
+    ]);
     // The ask itself never left the slice.
     expect(s.asks.map((e) => e.id)).toEqual(["k1", "k2", "k3"]);
   });
@@ -2370,20 +2377,20 @@ describe("reducer: Inbox answers and send errors", () => {
     const failed = (): AppState => ({
       ...open(),
       askErrors: new Map([
-        ["k1", "ask_busy"],
-        ["k2", "offline"],
+        ["k1", { text: "ask_busy" }],
+        ["k2", { text: "offline" }],
       ]),
     });
     // The chat stack sends at once and does not hide the ask.
     const started = reducer(failed(), { type: "ask_answer_started", id: "k1" });
-    expect([...started.askErrors]).toEqual([["k2", "offline"]]);
+    expect([...started.askErrors]).toEqual([["k2", { text: "offline" }]]);
     expect([...started.answeredAsks]).toEqual([]);
     const held = reducer(failed(), {
       type: "ask_answered",
       id: "k1",
       phase: "undo",
     });
-    expect([...held.askErrors]).toEqual([["k2", "offline"]]);
+    expect([...held.askErrors]).toEqual([["k2", { text: "offline" }]]);
     expect([...held.answeredAsks]).toEqual([["k1", "undo"]]);
   });
 
@@ -2395,13 +2402,13 @@ describe("reducer: Inbox answers and send errors", () => {
         ["k2", "undo"],
       ]),
       askErrors: new Map([
-        ["k1", "ask_busy"],
-        ["k3", "offline"],
+        ["k1", { text: "ask_busy" }],
+        ["k3", { text: "offline" }],
       ]),
     });
     const closed = reducer(busy(), { type: "ask_removed", id: "k1" });
     expect([...closed.answeredAsks]).toEqual([["k2", "undo"]]);
-    expect([...closed.askErrors]).toEqual([["k3", "offline"]]);
+    expect([...closed.askErrors]).toEqual([["k3", { text: "offline" }]]);
     const base = busy();
     const fresh = reducer(base, {
       type: "asks_loaded",
@@ -2435,7 +2442,7 @@ describe("reducer: Inbox answers and send errors", () => {
       error: "offline",
     });
     expect([...late.answeredAsks]).toEqual([]);
-    expect([...late.askErrors]).toEqual([["k2", "offline"]]);
+    expect([...late.askErrors]).toEqual([["k2", { text: "offline" }]]);
   });
 
   // An answer with automate (task 2b814eda): the Inbox keeps the card in
@@ -2758,7 +2765,7 @@ describe("reducer: other members' asks", () => {
     s = reducer(s, { type: "ask_answered", id: "o1", phase: "sending" });
     s = reducer(s, { type: "ask_answer_failed", id: "o1", error: "offline" });
     expect([...s.answeredAsks]).toEqual([]);
-    expect([...s.askErrors]).toEqual([["o1", "offline"]]);
+    expect([...s.askErrors]).toEqual([["o1", { text: "offline" }]]);
     s = reducer(s, { type: "set_ask_draft", askId: "o2", text: "later" });
     s = reducer(s, { type: "ask_answered", id: "o2", phase: "undo" });
     // The close of another member's ask, as the push brings it.
@@ -2785,8 +2792,8 @@ describe("reducer: other members' asks", () => {
         ["o1", "undo"],
       ]),
       askErrors: new Map([
-        ["own", "offline"],
-        ["o1", "offline"],
+        ["own", { text: "offline" }],
+        ["o1", { text: "offline" }],
       ]),
     };
     const marks = (s: AppState) =>

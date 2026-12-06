@@ -37,6 +37,8 @@ export type MessagingAnswerResult =
       kind: "deliver";
       text: string;
       outcome: "replied" | "dismissed" | "postponed";
+      // A Send whose reply is out, now or by an earlier Send (task 8f46c893).
+      sent?: true;
       refusal?: { status: 409; code: string; error: string };
     }
   | {
@@ -84,6 +86,29 @@ export function mayHaveGoneOutOpening(appName: string, label: string): string {
   return `May have gone out: the member pressed Send on your ${appName} reply to ${label} earlier.`;
 }
 
+// What an earlier Send of a draft left (task 8f46c893): nothing, a reply
+// that may have gone out (messaging.mayHaveGoneOut), or a reply in the sent
+// ring, which went out.
+export type SentEarlier = "no" | "maybe" | "out";
+
+// A draft whose earlier Send went out (its ask key is in the sent ring): an
+// answer that closes the draft without a send opens the agent's text with
+// this (task 8f46c893).
+export function wentOutOpening(appName: string, label: string): string {
+  return `Went out: the member pressed Send on your ${appName} reply to ${label} earlier.`;
+}
+
+// The agent's opening for a draft an earlier Send left out or maybe out.
+function earlierOpening(
+  appName: string,
+  label: string,
+  earlier: SentEarlier,
+): string {
+  return earlier === "out"
+    ? wentOutOpening(appName, label)
+    : mayHaveGoneOutOpening(appName, label);
+}
+
 // What the member reads when a Send is refused: `reason` after "Not sent",
 // and on a draft whose earlier Send may have gone out, that too.
 export function refusalText(reason: string, mayHaveGoneOut: boolean): string {
@@ -101,11 +126,12 @@ export function taggedDraftAnswer(
   label: string,
   routeId: string,
   input: MessagingAnswerInput,
-  mayHaveGoneOut: boolean,
+  earlier: SentEarlier,
 ): MessagingAnswerResult | null {
   if (input.dismissed || input.tag === undefined) return null;
+  const mayHaveGoneOut = earlier !== "no";
   const words = input.text?.trim() ?? "";
-  const opening = mayHaveGoneOutOpening(appName, label);
+  const opening = earlierOpening(appName, label, earlier);
   if (input.tag === "postpone")
     return {
       kind: "deliver",
@@ -133,15 +159,16 @@ export function notSentAnswer(
   appName: string,
   label: string,
   input: MessagingAnswerInput,
-  mayHaveGoneOut: boolean,
+  earlier: SentEarlier,
 ): MessagingAnswerResult {
+  const mayHaveGoneOut = earlier !== "no";
   const words = input.text?.trim() ?? "";
   return {
     kind: "deliver",
     outcome: input.dismissed ? "dismissed" : "replied",
     text:
       (mayHaveGoneOut
-        ? `${mayHaveGoneOutOpening(appName, label)} The member then did not send it again. Do not draft the same reply again.`
+        ? `${earlierOpening(appName, label, earlier)} The member then did not send it again. Do not draft the same reply again.`
         : `Not sent: the member did not send your ${appName} reply to ${label}.`) +
       (words ? ` Their words: ${words}` : ""),
   };

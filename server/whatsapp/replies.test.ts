@@ -33,7 +33,12 @@ import { WHATSAPP_CHAT_LOG_MAX, openChatLog } from "./chat-log.ts";
 import { memberDir } from "./store.ts";
 import type { WhatsAppSendResult } from "./supervisor.ts";
 import { createAskStore } from "../asks.ts";
-import type { MessagingAnswerInput } from "../messaging/replies.ts";
+import {
+  mayHaveGoneOutOpening,
+  wentOutOpening,
+  type MessagingAnswerInput,
+  type MessagingAnswerResult,
+} from "../messaging/replies.ts";
 import type { AskEntry } from "../../shared/types.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import { splitAskPrompt } from "../../ui/log-view/ask-prompt-diff.ts";
@@ -1344,5 +1349,181 @@ describe("whatsapp replies: beforeSend", () => {
     // Nothing went out, so the next Send still goes.
     await h.replies.answer(entry, sendAnswer, () => {});
     expect(h.sends).toHaveLength(1);
+  });
+});
+
+// Task 8f46c893: a Send whose reply is out says so to the asks handler
+// (`sent`), so the member hears it went out when the agent cannot be told;
+// and with the ask's key in the sent ring, an answer that sends nothing
+// tells the agent the reply went out, not that it may have.
+describe("whatsapp replies: a draft whose Send went out", () => {
+  const noSend: [string, MessagingAnswerInput][] = [
+    ["Don't send", { dismissed: false, text: WHATSAPP_DONT_SEND_OPTION }],
+    ["other words", { dismissed: false, text: "Send it after lunch" }],
+    ["dismiss with a note", { dismissed: true, text: "not now" }],
+    ["bare dismiss", { dismissed: true, text: undefined }],
+    [
+      "postpone with words",
+      { dismissed: false, text: "after dinner", tag: "postpone" },
+    ],
+    ["bare postpone", { dismissed: false, text: undefined, tag: "postpone" }],
+    [
+      "rewrite with words",
+      { dismissed: false, text: "Shorter", tag: "rewrite" },
+    ],
+    ["bare rewrite", { dismissed: false, text: undefined, tag: "rewrite" }],
+  ];
+  const sentOf = (r: MessagingAnswerResult) =>
+    r.kind === "deliver" ? r.sent : "fail";
+
+  it("a Send that goes out and every Send after it carry sent, after a restart and on a marked draft too; nothing else does", async () => {
+    const h = harness();
+    const entry = await drafted(h);
+    const first = await h.replies.answer(entry, sendAnswer, () => {});
+    const again = await h.replies.answer(entry, sendAnswer, () => {});
+    const restarted = await h
+      .make()
+      .answer(markedDraft(entry), sendAnswer, () => {});
+    expect(h.sends).toHaveLength(1);
+    for (const r of [first, again, restarted])
+      expect(r).toMatchObject({ kind: "deliver", outcome: "replied" });
+    expect([first, again, restarted].map(sentOf)).toEqual([true, true, true]);
+
+    // A marked draft whose Send goes out now.
+    const second = await drafted(h);
+    const markedSend = await h.replies.answer(
+      markedDraft(second),
+      sendAnswer,
+      () => {},
+    );
+    expect(h.sends).toHaveLength(2);
+    expect(sentOf(markedSend)).toBe(true);
+
+    // No other answer, marked or not, with nothing in the ring.
+    const refused: [string, (h: Harness) => void][] = [
+      [
+        "Send, row re-pointed",
+        (h) => void h.routes.update(U, h.momId, { agentId: "agent-std" }),
+      ],
+      ["Send, agent gone", (h) => void h.agents.delete("agent-a")],
+      ["Send, row deleted", (h) => void h.routes.remove(U, h.momId)],
+    ];
+    const cases: [string, MessagingAnswerInput, ((h: Harness) => void)?][] = [
+      ...noSend,
+      ...refused.map(
+        ([label, change]) =>
+          [label, sendAnswer, change] as [
+            string,
+            MessagingAnswerInput,
+            (h: Harness) => void,
+          ],
+      ),
+    ];
+    for (const [label, input, change] of cases) {
+      const t = harness();
+      const draft = await drafted(t);
+      change?.(t);
+      const plain = await t.replies.answer(draft, input, () => {});
+      const marked = await t.replies.answer(
+        markedDraft(draft),
+        input,
+        () => {},
+      );
+      expect([label, t.sends.length]).toEqual([label, 0]);
+      expect([label, plain.kind, marked.kind]).toEqual([
+        label,
+        "deliver",
+        "deliver",
+      ]);
+      expect([label, sentOf(plain), sentOf(marked)]).toEqual([
+        label,
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+
+  it("after a Send that went out, Don't send, other words, a dismiss, Postpone and Rewrite tell the agent it went out, mark or not; with only the mark, that it may have", async () => {
+    const wentOut = wentOutOpening("WhatsApp", '"Mom"');
+    const mayHave = mayHaveGoneOutOpening("WhatsApp", '"Mom"');
+    // The two openings tell two things apart: neither starts the other.
+    expect(wentOut).toContain('"Mom"');
+    expect(wentOut.startsWith(mayHave) || mayHave.startsWith(wentOut)).toBe(
+      false,
+    );
+    for (const [label, input] of noSend) {
+      const h = harness();
+      const entry = await drafted(h);
+      // Before the Send: nothing in the ring.
+      const fresh = await h.replies.answer(entry, input, () => {});
+      const markOnly = await h.replies.answer(
+        markedDraft(entry),
+        input,
+        () => {},
+      );
+      // The Send goes out; say the agent was not told and the ask stayed
+      // open.
+      await h.replies.answer(markedDraft(entry), sendAnswer, () => {});
+      expect([label, h.sends.length]).toEqual([label, 1]);
+      const ringOnly = await h.replies.answer(entry, input, () => {});
+      const both = await h.replies.answer(markedDraft(entry), input, () => {});
+      // Restarted: the ring is read from disk.
+      const restarted = await h.make().answer(entry, input, () => {});
+      expect([label, h.sends.length]).toEqual([label, 1]);
+      const text = (r: MessagingAnswerResult) =>
+        r.kind === "deliver" ? r.text : `fail ${r.code}`;
+      expect([label, text(markOnly).startsWith(mayHave)]).toEqual([
+        label,
+        true,
+      ]);
+      expect([label, text(markOnly).startsWith(wentOut)]).toEqual([
+        label,
+        false,
+      ]);
+      expect([label, text(fresh).startsWith(wentOut)]).toEqual([label, false]);
+      for (const [which, r] of [
+        ["ring", ringOnly],
+        ["ring and mark", both],
+        ["restarted", restarted],
+      ] as const) {
+        expect([label, which, text(r).startsWith(wentOut)]).toEqual([
+          label,
+          which,
+          true,
+        ]);
+        // The outcome stays, and nothing went out by this answer.
+        expect([
+          label,
+          which,
+          r.kind === "deliver" ? r.outcome : null,
+          sentOf(r),
+        ]).toEqual([
+          label,
+          which,
+          markOnly.kind === "deliver" ? markOnly.outcome : null,
+          undefined,
+        ]);
+        // The member's words and the route id stay where the mark had them.
+        const words = input.text?.trim();
+        if (words && text(markOnly).includes(words))
+          expect([label, which, text(r).includes(words)]).toEqual([
+            label,
+            which,
+            true,
+          ]);
+        if (text(markOnly).includes(h.momId))
+          expect([label, which, text(r).includes(h.momId)]).toEqual([
+            label,
+            which,
+            true,
+          ]);
+      }
+      // Rewrite asks for a new draft on the route, whatever the opening.
+      if (input.tag === "rewrite")
+        expect([label, text(ringOnly).includes(h.momId)]).toEqual([
+          label,
+          true,
+        ]);
+    }
   });
 });

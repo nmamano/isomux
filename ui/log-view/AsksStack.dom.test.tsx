@@ -187,6 +187,43 @@ it("keeps the card with the Enterprise Contract lock in the member's words", asy
   view.unmount();
 });
 
+// Task 8f46c893: a draft's Send went out but its agent was not told. The
+// failure frame of every other refusal says the answer was not sent, which
+// is false here, so the card shows the server's words bare. Any other code
+// keeps the frame (the flip case).
+it("shows a Send that went out without the not-sent frame, and keeps the frame for any other code", async () => {
+  const serverText = "SERVER WORDS: went out, agent not told.";
+  const alertAfter = async (code: string) => {
+    answer = async () => {
+      throw new ApiError(429, code, serverText);
+    };
+    const view = mount(false);
+    await waitFor(() => expect(cards(view.container).length).toBe(2));
+    const card = view.container.querySelector<HTMLElement>(
+      '[data-ask="aaaa0001"]',
+    )!;
+    await act(async () => {
+      fireEvent.submit(card.querySelector("form")!);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    // The answer was posted, and the card stayed for another Send.
+    expect(posts.map((p) => p.path)).toEqual(["/api/asks/aaaa0001/reply"]);
+    expect(cards(view.container)).toEqual(["bbbb0002", "aaaa0001"]);
+    const text = card.querySelector("[role=alert]")?.textContent ?? null;
+    view.unmount();
+    posts = [];
+    return text;
+  };
+  const framed = translatorFor("en").t("asks.answerFailed", {
+    error: serverText,
+  });
+  // The frame adds words around the message: otherwise this case proves
+  // nothing.
+  expect(framed).not.toBe(serverText);
+  expect(await alertAfter("messaging_sent_not_told")).toBe(serverText);
+  expect(await alertAfter("usage_cap")).toBe(framed);
+});
+
 const linkButtons = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>("[data-ask-office-link]")].map((b) => [
     b.closest<HTMLElement>("[data-ask]")?.dataset.ask,
