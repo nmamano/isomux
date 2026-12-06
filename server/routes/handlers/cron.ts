@@ -21,6 +21,7 @@
 // (cron-agent-limits.ts). Only the injected CronDeps surface.
 
 import { FOLDER_NOT_ALLOWED } from "../../../shared/agent-access.ts";
+import { isFolderFailure, type FolderAnswer } from "../../policy/folders.ts";
 import {
   ok,
   created,
@@ -189,10 +190,11 @@ export interface CronDeps {
   validateCwd(cwd: string, ownerUserId: string | null): Promise<string | null>;
   // The overlap of `cwd` (of a job of `ownerUserId`) with the folder of an
   // agent at the folder or web stop (server/agent-folder-rules.ts), else null.
+  // A policy core failure is a 500.
   folderRefusal?(
     cwd: string,
     ownerUserId: string | null,
-  ): Promise<string | null>;
+  ): Promise<FolderAnswer>;
   saveRecentCwd(cwd: string): void;
   modelFamilyError(
     agentType: Cronjob["agentType"],
@@ -489,6 +491,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
           body.cwd,
           ctx.identity.userId,
         );
+        if (isFolderFailure(folderErr)) return fail(500, folderErr.failure);
         if (folderErr) return fail(422, FOLDER_NOT_ALLOWED, folderErr);
       }
       if (body.modelFamily !== undefined) {
@@ -645,6 +648,7 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
         const cwdErr = await deps.validateCwd(cwdToCheck, owner);
         if (cwdErr) return fail(400, "invalid_cwd", cwdErr);
         const folderErr = await deps.folderRefusal?.(cwdToCheck, owner);
+        if (isFolderFailure(folderErr)) return fail(500, folderErr.failure);
         if (folderErr) return fail(422, FOLDER_NOT_ALLOWED, folderErr);
       }
       if (

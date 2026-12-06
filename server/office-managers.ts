@@ -18,7 +18,7 @@ import {
   type UserRecord,
 } from "../shared/types.ts";
 import { STATE_ROOT } from "./config.ts";
-import { stateFolderRefusal } from "./agent-folder-rules.ts";
+import { isFolderFailure, stateFolderRefusal } from "./agent-folder-rules.ts";
 import { folderForRules } from "./agent-folder.ts";
 import { resolveCwd } from "./cwd-utils.ts";
 import {
@@ -588,7 +588,13 @@ export function createManagers(
   };
   const limitRefusalBeforeMaker = (job: Cronjob, dir: string) => {
     // No schedule works inside the office state (agent-folder-rules.ts).
-    if (runsInFolder(job) && stateFolderRefusal(dir, STATE_ROOT) !== null)
+    // A failure of the folder rules skips the run too, with no path.
+    const inState = runsInFolder(job)
+      ? stateFolderRefusal(dir, STATE_ROOT)
+      : null;
+    if (isFolderFailure(inState))
+      return msg("systemEntries.scheduleRun.startCwd.folderRulesUnchecked");
+    if (inState !== null)
       return msg("systemEntries.scheduleRun.startCwd.insideState", {
         path: job.cwd,
       });

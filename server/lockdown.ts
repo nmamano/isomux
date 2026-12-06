@@ -316,14 +316,15 @@ export function stopAppsForLockWithFailures(
  *  enable stays in its record for the next boot), then starts each app in
  *  LOCKDOWN_APPS_FILE and LOCKDOWN_WAITING_APPS_FILE that is still
  *  registered and `mayRun` allows, and removes LOCKDOWN_APPS_FILE. An app
- *  whose owner's host is not `reachable` yet keeps its name in
+ *  whose owner's host is not `reachable` yet, or that `mayRun` cannot judge
+ *  ("unknown": the folder rules made no choice), keeps its name in
  *  LOCKDOWN_WAITING_APPS_FILE for a later call (an isolated member's runner
- *  connect); that file goes when no name is left. Returns the names it
+ *  connect, or the next boot); that file goes when no name is left. Returns the names it
  *  started. */
 export function restartAppsAfterLock(
   stateRoot: string,
   apps: LockdownApps,
-  mayRun: (name: string) => boolean,
+  mayRun: (name: string) => boolean | "unknown",
   reachable: (name: string) => boolean = () => true,
 ): string[] {
   // The enabled bit first, with or without a record of stopped apps (the
@@ -367,7 +368,12 @@ export function restartAppsAfterLock(
       kept.push(name);
       continue;
     }
-    if (!mayRun(name)) continue;
+    const may = mayRun(name);
+    if (may === "unknown") {
+      kept.push(name);
+      continue;
+    }
+    if (!may) continue;
     try {
       apps.start(name);
       started.push(name);

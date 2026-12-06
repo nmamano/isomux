@@ -411,6 +411,13 @@ import {
   hasMemberOsUser,
   sameAgentHost,
 } from "./member-os-users.ts";
+import {
+  FOLDER_RULES_UNCHECKED,
+  folderText,
+  isFolderFailure,
+  type FolderAnswer,
+  type FolderFailure,
+} from "./policy/folders.ts";
 import { serverStopping } from "./server-stop.ts";
 import {
   bindUnsavedSessionId,
@@ -454,8 +461,11 @@ export interface SpawnAccess {
   refusal(name: string, resolvedCwd: string): SpawnAccessRefusal | null;
 }
 
+// A policy core failure of the folder rules (server/policy/folders.ts) is
+// its code with FOLDER_RULES_UNCHECKED; a route answers it with a 500.
 export interface SpawnAccessRefusal {
-  refused: "engine_below_standard" | "folder_not_allowed";
+  refused:
+    "engine_below_standard" | "folder_not_allowed" | FolderFailure["failure"];
   message: string;
 }
 
@@ -1293,7 +1303,8 @@ export function createAgentManager(deps: ManagerDeps) {
   // The folder rules' refusal for an agent to start a session in folder
   // `cwd`, its own by default (server/agent-folder-rules.ts), or null; the
   // office sets it before the boot restore.
-  type SessionFolderRefusal = (agent: AgentInfo, cwd?: string) => string | null;
+  // A FolderFailure refuses too, with FOLDER_RULES_UNCHECKED.
+  type SessionFolderRefusal = (agent: AgentInfo, cwd?: string) => FolderAnswer;
   let sessionFolderRefusal: SessionFolderRefusal = () => null;
   function setSessionFolderRefusal(refusal: SessionFolderRefusal): void {
     sessionFolderRefusal = refusal;
@@ -1306,7 +1317,7 @@ export function createAgentManager(deps: ManagerDeps) {
       access: AgentAccess;
     },
     cwd: string,
-  ) => string | null;
+  ) => FolderAnswer;
   let placementFolderRefusal: PlacementFolderRefusal = () => null;
   function setPlacementFolderRefusal(refusal: PlacementFolderRefusal): void {
     placementFolderRefusal = refusal;
@@ -6320,7 +6331,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // No session in a folder the folder rules refuse: inside the office
     // state, or at the folder and web stops a folder the agent may not keep
     // (task 329974fe). Covers boot, revive, resume, handoff and clear.
-    const folderRefusal = sessionFolderRefusal(managed.info);
+    const folderRefusal = folderText(sessionFolderRefusal(managed.info));
     if (folderRefusal)
       throw new LocalizedError(
         msg("systemEntries.folderNotAllowed", { reason: folderRefusal }),
@@ -9354,7 +9365,10 @@ export function createAgentManager(deps: ManagerDeps) {
           // Its engine cannot run at its manager's agent ceiling.
           | "ceiling"
           // The folder rules refuse its folder in the target room.
-          | "folder";
+          | "folder"
+          // The folder rules made no choice (a policy core failure): the
+          // route answers a 500.
+          | FolderFailure["failure"];
       }
   > {
     // 1. Must be currently killed (not in live map).
@@ -9571,6 +9585,12 @@ export function createAgentManager(deps: ManagerDeps) {
       },
       resolvedCwd,
     );
+    if (isFolderFailure(folderRefusal))
+      return {
+        ok: false,
+        error: FOLDER_RULES_UNCHECKED,
+        field: folderRefusal.failure,
+      };
     if (folderRefusal) {
       return { ok: false, error: folderRefusal, field: "folder" };
     }
@@ -10111,7 +10131,9 @@ export function createAgentManager(deps: ManagerDeps) {
     // A folder the folder rules refuse fails the resume, unlike a missing
     // one above, which resumes in the current folder: the conversation ran
     // there, and the agent may no longer work there (task 329974fe).
-    const refusal = sessionFolderRefusal(managed.info, resolvedStored);
+    const refusal = folderText(
+      sessionFolderRefusal(managed.info, resolvedStored),
+    );
     if (refusal)
       throw new LocalizedError(
         msg("systemEntries.resumeFolderNotAllowed", {

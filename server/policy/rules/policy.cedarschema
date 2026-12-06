@@ -217,3 +217,32 @@ action "secret.appRead" appliesTo {
   resource: Secret,
   context: {},
 };
+
+// folder.*: the folder rules of the folder and web stops (row 14,
+// server/policy/folders.ts). The loader does the path geometry and gives
+// only its answers. Each action reads only its own facts. overlappers: one
+// class per other agent whose folder overlaps, from the atoms "below" (that
+// agent is below Standard), "room" (it is in the actor's room) and "same"
+// (the folder is the actor's room folder and that agent works right there),
+// joined sorted with "+".
+entity FolderActor = {
+  isAgent: Bool,
+  belowStandard: Bool,
+  roomFolderOnly: Bool,
+  roomHasFolder: Bool,
+};
+entity FolderPlace = {
+  isHome: Bool,
+  insideState: Bool,
+  overlapsState: Bool,
+  overlapsProviderHome: Bool,
+  isRoomFolder: Bool,
+  overlappers: Set<String>,
+  overlapsSchedule: Bool,
+  overlapsApp: Bool,
+};
+action "folder.keep", "folder.overlap", "folder.state" appliesTo {
+  principal: FolderActor,
+  resource: FolderPlace,
+  context: {},
+};

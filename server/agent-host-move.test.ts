@@ -404,6 +404,25 @@ describe("a refusal changes nothing and holds nothing", () => {
     expect([...w.busy]).toEqual([]);
   });
 
+  // Q3 3c (task 00d83732 slice 14): a ceiling the folder rules could not
+  // judge refuses with the failure, before anything is held. MUTANT:
+  // "unknown" read as "keep" (dies: the move runs).
+  it("refuses with the failure when the folder rules could not judge the ceiling, before it holds anything", async () => {
+    const w = world({
+      from: () => zoe,
+      to: () => alice,
+      clamp: { kind: "unknown", failure: "policy_facts_invalid" },
+    });
+    const r = await w.move();
+    expect(notOk(r)).toEqual({
+      ok: false,
+      status: 500,
+      code: "policy_facts_invalid",
+    });
+    expect(effects(w.events)).toEqual([]);
+    expect([...w.busy]).toEqual([]);
+  });
+
   it("answers agent_not_found for an agent it does not know", async () => {
     const w = world({ from: () => zoe, to: () => alice });
     const r = await moveAgentHost("agent-not-there", alice, "Owner");

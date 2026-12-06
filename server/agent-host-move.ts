@@ -48,6 +48,10 @@ import {
   type AgentAccessGrant,
 } from "../shared/agent-access.ts";
 import type { AgentInfo, AppRecord } from "../shared/types.ts";
+import {
+  FOLDER_RULES_UNCHECKED,
+  type FolderFailure,
+} from "./policy/folders.ts";
 
 // What the setManager write of a host move does around the fields: pins
 // before them (to the office) or after them (to a member), so a stop in
@@ -161,7 +165,9 @@ export type AgentHostMoveResult =
         | "cannot_move_down"
         | "member_os_user"
         | "move_in_progress"
-        | "host_move_failed";
+        | "host_move_failed"
+        // The folder rules made no choice for the ceiling (status 500).
+        | FolderFailure["failure"];
       reason: string;
     };
 
@@ -307,6 +313,13 @@ export async function moveAgentHost(
   const from = agent.userId ?? null;
   // Pure, before anything is held; applied after the files moved.
   const clamp = w.clampFor(agent, toUserId);
+  if (clamp.kind === "unknown")
+    return {
+      ok: false,
+      status: 500,
+      code: clamp.failure,
+      reason: FOLDER_RULES_UNCHECKED,
+    };
   if (clamp.kind === "cannot")
     return refused(
       409,

@@ -12,8 +12,11 @@ import { errMessage } from "../shared/errors.ts";
 import { RECEPTIONIST_PROFILE_KEY } from "../shared/receptionist-profile.ts";
 import type { AgentInfo } from "../shared/types.ts";
 import {
+  FOLDER_RULES_UNCHECKED,
   folderOverlapRefusal,
+  isFolderFailure,
   stateFolderRefusal,
+  type FolderAnswer,
 } from "./agent-folder-rules.ts";
 import { STATE_ROOT } from "./config.ts";
 import { SpawnAccessRefusedError } from "./agent-manager.ts";
@@ -259,6 +262,12 @@ export function createAgentsRoutes(
         };
       }
       const inState = stateFolderRefusal(resolvedCwd, STATE_ROOT);
+      if (isFolderFailure(inState))
+        return {
+          ok: false,
+          reason: inState.failure,
+          message: FOLDER_RULES_UNCHECKED,
+        };
       if (inState)
         return { ok: false, reason: FOLDER_NOT_ALLOWED, message: inState };
       // A member with a pack spawns in the room's folder; a room with none
@@ -280,6 +289,12 @@ export function createAgentsRoutes(
         },
         folderRuleState(),
       );
+      if (isFolderFailure(overlap))
+        return {
+          ok: false,
+          reason: overlap.failure,
+          message: FOLDER_RULES_UNCHECKED,
+        };
       if (overlap)
         return { ok: false, reason: FOLDER_NOT_ALLOWED, message: overlap };
       // Strict front-door check: a modelFamily that cannot belong to the
@@ -467,7 +482,7 @@ export function createAgentsRoutes(
       // A folder change keeps the folder rules (agent-folder-rules.ts).
       if (changes.cwd) {
         const current = agentManager.getAgent(agentId);
-        let refusal: string | null = null;
+        let refusal: FolderAnswer = null;
         if (current) {
           // The edited agent's manager's folder, never the caller's.
           let resolved: string;
@@ -482,6 +497,12 @@ export function createAgentsRoutes(
           }
           refusal = cwdFolderRefusal(current, resolved);
         }
+        if (isFolderFailure(refusal))
+          return {
+            ok: false,
+            reason: refusal.failure,
+            message: FOLDER_RULES_UNCHECKED,
+          };
         if (refusal)
           return {
             ok: false,

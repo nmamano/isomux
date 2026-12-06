@@ -55,6 +55,11 @@ import type { AgentHost } from "../../agent-host.ts";
 import { AppRegistryError } from "../../app-registry.ts";
 import { FOLDER_NOT_ALLOWED } from "../../../shared/agent-access.ts";
 import {
+  FolderRulesFailedError,
+  isFolderFailure,
+  type FolderAnswer,
+} from "../../policy/folders.ts";
+import {
   APP_LOG_LINES_DEFAULT,
   AppSupervisorError,
   UNKNOWN_RUNTIME,
@@ -206,11 +211,12 @@ export interface AppsDeps {
     ownerUserId: string | null,
   ): CwdCheck | Promise<CwdCheck>;
   // Why an app of `ownerUserId` may not work in this resolved folder (it
-  // overlaps the folder of an agent below Standard), or null.
+  // overlaps the folder of an agent below Standard), or null; a policy core
+  // failure is a 500.
   folderRefusal?(
     cwd: string,
     ownerUserId: string | null,
-  ): string | null | Promise<string | null>;
+  ): FolderAnswer | Promise<FolderAnswer>;
   // Asked at register, before any write (app-supervisor-router.ts).
   ownerAppsRefusal?(ownerUserId: string | null): AppOwnerRefusal;
   projectForList(
@@ -638,6 +644,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         cwd.resolved,
         ctx.identity.userId,
       );
+      if (isFolderFailure(folderErr)) return fail(500, folderErr.failure);
       if (folderErr) return fail(422, FOLDER_NOT_ALLOWED, folderErr);
 
       const { createdBy, username } = deps.attributionFor(ctx.identity);
@@ -895,6 +902,7 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
             resolved.resolved,
             before.userId,
           );
+          if (isFolderFailure(folderErr)) return fail(500, folderErr.failure);
           if (folderErr) return fail(422, FOLDER_NOT_ALLOWED, folderErr);
           cwd = resolved.resolved;
         }
@@ -1319,5 +1327,8 @@ function renderRegistryError(err: unknown) {
   if (err instanceof AppRegistryError || err instanceof AppSupervisorError) {
     return fail(STATUS_BY_CODE[err.code], err.code, err.message);
   }
+  // The folder rules made no choice: a 500 with the code, as every route
+  // answers a policy core failure.
+  if (err instanceof FolderRulesFailedError) return fail(500, err.failure);
   throw err;
 }

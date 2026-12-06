@@ -4860,6 +4860,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Cannot start: {path} is not a folder.",
   "systemEntries.scheduleRun.startCwd.insideState":
     "Cannot start: the folder {path} is inside the office state.",
+  "systemEntries.scheduleRun.startCwd.folderRulesUnchecked":
+    "Cannot start: Isomux could not check the folder.",
   "systemEntries.scheduleRun.startCwd.inaccessible":
     "Cannot start: no access to the folder {path} ({message}).",
   "systemEntries.scheduleRun.limit.modeBypass":

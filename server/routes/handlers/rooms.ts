@@ -34,6 +34,7 @@ import {
 } from "../executor.ts";
 import type { RoomWire } from "../../../shared/types.ts";
 import { FOLDER_NOT_ALLOWED } from "../../../shared/agent-access.ts";
+import { isFolderFailure, type FolderAnswer } from "../../policy/folders.ts";
 import {
   PACK_CREATES_NO_ROOM,
   PACK_SETS_NO_FOLDER,
@@ -106,7 +107,7 @@ export interface RoomsDeps {
   // The folder rules' refusal for room `roomId` to take folder `cwd` (null:
   // none): a folder inside the office state, or a change that would leave
   // agents sharing the old folder (server/agent-folder-rules.ts); else null.
-  cwdChangeRefusal(roomId: string, cwd: string | null): string | null;
+  cwdChangeRefusal(roomId: string, cwd: string | null): FolderAnswer;
   // Reads a room's prompt (null means none set) plus the prompt's
   // optimistic-concurrency version, and the room's look so an agent can read
   // it before changing it. The version covers the prompt only. Returns null if
@@ -277,6 +278,7 @@ export function roomsHandlers(deps: RoomsDeps): Record<string, RouteHandler> {
           if (problem) return fail(400, "invalid_cwd", problem);
         }
         const refusal = deps.cwdChangeRefusal(ctx.params.roomId, cwd);
+        if (isFolderFailure(refusal)) return fail(500, refusal.failure);
         if (refusal) return fail(422, FOLDER_NOT_ALLOWED, refusal);
       }
       // One 404 for the whole request: every write hits the same room, so the

@@ -342,6 +342,42 @@ export interface SecretFacts {
   grants: string[];
 }
 
+// folder.* (row 14, server/policy/folders.ts): the folder rules of the
+// folder and web stops. The loader does the path geometry
+// (server/folder-geometry.ts); Cedar reads only its answers. Each action
+// reads only its own facts; the others are false or empty.
+// folder.overlap: isAgent (an agent, not a schedule or an app) and
+// belowStandard (that agent's stop). folder.keep: roomFolderOnly (its
+// manager is a member with a pack) and roomHasFolder (its room has one).
+export interface FolderActorFacts {
+  isAgent: boolean;
+  belowStandard: boolean;
+  roomFolderOnly: boolean;
+  roomHasFolder: boolean;
+}
+
+// The folder. folder.keep reads every field but insideState; folder.overlap
+// reads overlappers; folder.state reads insideState. overlappers: one class
+// per other agent whose folder overlaps it ("below", "room", "same" joined
+// sorted with "+", "" for none).
+export interface FolderPlaceFacts {
+  isHome: boolean;
+  insideState: boolean;
+  overlapsState: boolean;
+  overlapsProviderHome: boolean;
+  isRoomFolder: boolean;
+  overlappers: string[];
+  overlapsSchedule: boolean;
+  overlapsApp: boolean;
+}
+
+export const FOLDER_ACTIONS = [
+  "folder.keep",
+  "folder.overlap",
+  "folder.state",
+] as const;
+export type FolderAction = (typeof FOLDER_ACTIONS)[number];
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -399,6 +435,12 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: FolderAction;
+      principal: FolderActorFacts;
+      resource: FolderPlaceFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "secret.swap";
       principal: SecretClientFacts;
       resource: SecretFacts;
@@ -442,6 +484,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   ...CALL_ACTIONS,
   "secret.swap",
   "secret.appRead",
+  ...FOLDER_ACTIONS,
 ];
 
 // The principal and resource entity types of each action in
@@ -478,6 +521,9 @@ export const ACTION_TYPES: Readonly<
   "call.thumbnailPath": { principal: "CallActor", resource: "CallTarget" },
   "secret.swap": { principal: "SecretClient", resource: "Secret" },
   "secret.appRead": { principal: "SecretApp", resource: "Secret" },
+  "folder.keep": { principal: "FolderActor", resource: "FolderPlace" },
+  "folder.overlap": { principal: "FolderActor", resource: "FolderPlace" },
+  "folder.state": { principal: "FolderActor", resource: "FolderPlace" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -517,6 +563,7 @@ export const POLICY_IDS = {
   recordFactsInvalid: "record-facts-invalid",
   callFactsInvalid: "call-facts-invalid",
   secretFactsInvalid: "secret-facts-invalid",
+  folderFactsInvalid: "folder-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -530,6 +577,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.recordFactsInvalid,
   POLICY_IDS.callFactsInvalid,
   POLICY_IDS.secretFactsInvalid,
+  POLICY_IDS.folderFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

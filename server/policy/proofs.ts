@@ -293,4 +293,23 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "secret-app-read.cedar",
     expect: "holds",
   },
+  // The folder rules (row 14, slice 14).
+  {
+    name: "folder.keep: no home, state, provider home, schedule, app or other agent but a sharer; under a pack only the room folder",
+    action: "folder.keep",
+    property: "folder-keep.cedar",
+    expect: "holds",
+  },
+  {
+    name: "folder.overlap: a schedule or an app never overlaps a folder-stop agent; only an agent below Standard shares, with a sharer",
+    action: "folder.overlap",
+    property: "folder-overlap.cedar",
+    expect: "holds",
+  },
+  {
+    name: "folder.state: nothing works inside the office state",
+    action: "folder.state",
+    property: "folder-state.cedar",
+    expect: "holds",
+  },
 ];

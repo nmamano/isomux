@@ -30,9 +30,11 @@ import {
   folderOverlapRefusal,
   roomFolderSharers,
   stateFolderRefusal,
+  type FolderAnswer,
   type FolderRuleState,
   providerHomesOf,
 } from "./agent-folder-rules.ts";
+import { folderRefusalOf } from "./policy/folders.ts";
 import type { SpawnAccessRefusal } from "./agent-manager.ts";
 import { resolveAgentEngineSettings } from "./agent-validators.ts";
 import {
@@ -365,7 +367,9 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
           roomFolderOnly: roomFolderOnlyFor(userId),
         })
       : folderOverlapRefusal(cwd, { id: "", roomId, access }, state);
-    return message ? { refused: FOLDER_NOT_ALLOWED, message } : null;
+    return message
+      ? (folderRefusalOf(message, FOLDER_NOT_ALLOWED) as SpawnAccessRefusal)
+      : null;
   }
 
   // The refusal agents.setAccess gives past its guards for moving `agent` to
@@ -382,7 +386,11 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
         folderRuleState(),
         { roomFolderOnly: roomFolderOnlyFor(agent.userId) },
       );
-      if (message) return { refused: FOLDER_NOT_ALLOWED, message };
+      if (message)
+        return folderRefusalOf(
+          message,
+          FOLDER_NOT_ALLOWED,
+        ) as SpawnAccessRefusal;
     } else if (!belowStandard(access)) {
       // A full agent may not work where agents below Standard share their
       // room's folder.
@@ -391,7 +399,11 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
         { id: agent.id, roomId: agent.roomId, access },
         folderRuleState(),
       );
-      if (message) return { refused: FOLDER_NOT_ALLOWED, message };
+      if (message)
+        return folderRefusalOf(
+          message,
+          FOLDER_NOT_ALLOWED,
+        ) as SpawnAccessRefusal;
     }
     return engineRunsAccessHere(
       agent.agentType,
@@ -414,7 +426,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       privileged?: boolean;
     },
     cwd: string,
-  ): string | null {
+  ): FolderAnswer {
     const inState = stateFolderRefusal(cwd, STATE_ROOT);
     if (inState) return inState;
     const state = folderRuleState();
@@ -437,7 +449,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
   function sessionFolderRefusal(
     agent: AgentInfo,
     cwd: string = agent.cwd,
-  ): string | null {
+  ): FolderAnswer {
     const inState = stateFolderRefusal(cwd, STATE_ROOT);
     if (inState) return inState;
     if (!stopHasFolder(agentAccessOf(agent))) return null;
@@ -465,7 +477,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
   function roomCwdChangeRefusal(
     roomId: string,
     cwd: string | null,
-  ): string | null {
+  ): FolderAnswer {
     if (cwd !== null) {
       const inState = stateFolderRefusal(resolveCwd(cwd), STATE_ROOT);
       if (inState) return inState;

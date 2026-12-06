@@ -6,6 +6,10 @@ import {
   parseAgentAccessGrant,
   type AgentAccessGrant,
 } from "../../../shared/agent-access.ts";
+import {
+  isFolderFailureCode,
+  type FolderFailure,
+} from "../../policy/folders.ts";
 // Agent-lifecycle resource handlers. The agent
 // spawn/kill/revive/abort/edit + move/swap-desks/topic mutation surface on the
 // unified REST surface (every op caps `agent:manage`; spawn and kill also take
@@ -138,8 +142,13 @@ import {
 // compound logic (validateCwd / saveRecentCwd / spawn null-disambiguation) and
 // return a `reason` the handler maps to a status + stable error code. spawn/edit
 // codes drive the EditAgentDialog field routing (name_taken -> name field).
+// A policy core failure of the folder rules carries its code
+// (server/policy/folders.ts): the route answers a 500 with no message.
 export interface AccessRefusal {
-  refused: "engine_below_standard" | typeof FOLDER_NOT_ALLOWED;
+  refused:
+    | "engine_below_standard"
+    | typeof FOLDER_NOT_ALLOWED
+    | FolderFailure["failure"];
   message: string;
 }
 
@@ -157,6 +166,7 @@ export type SpawnResult =
         | typeof SPAWN_EXCEEDS_AGENT
         | typeof SPAWN_LIMIT
         | typeof FOLDER_NOT_ALLOWED
+        | FolderFailure["failure"]
         | "engine_below_standard"
         | "spawn_failed";
       message: string;
@@ -173,6 +183,7 @@ export type EditResult =
         | "invalid_model_family"
         | "engine_below_standard"
         | typeof FOLDER_NOT_ALLOWED
+        | FolderFailure["failure"]
         | "edit_failed";
       message: string;
     }
@@ -193,7 +204,8 @@ export type ReviveResult =
         | "back_room"
         | "room_full"
         | "ceiling"
-        | "folder";
+        | "folder"
+        | FolderFailure["failure"];
     };
 
 export type KillResult = { ok: true };
@@ -706,6 +718,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
           : {}),
       });
       if (r.ok) return created({ agent: r.agent });
+      if (isFolderFailureCode(r.reason)) return fail(500, r.reason);
       const status =
         r.reason === SPAWN_EXCEEDS_AGENT
           ? 403
@@ -748,6 +761,8 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
       if (!reviveDesk.ok) return deskFieldFailure(reviveRoom);
       const r = await deps.revive(ctx.params.id, b.roomId, reviveDesk.desk);
       if (r.ok) return ok({ agent: r.agent });
+      if (r.field !== undefined && isFolderFailureCode(r.field))
+        return fail(500, r.field);
       // The revive dialog surfaces e.message; the code mirrors the field hint.
       const code =
         r.field === "name"
@@ -838,6 +853,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
             { version: r.version },
           );
         }
+        if (isFolderFailureCode(r.reason)) return fail(500, r.reason);
         const status =
           r.reason === "invalid_cwd"
             ? 400
@@ -916,7 +932,10 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
         );
       const agent = await deps.setAccess(ctx.params.id, grant);
       if (!agent) return fail(404, "agent_not_found", "Agent not found");
-      if ("refused" in agent) return fail(422, agent.refused, agent.message);
+      if ("refused" in agent)
+        return isFolderFailureCode(agent.refused)
+          ? fail(500, agent.refused)
+          : fail(422, agent.refused, agent.message);
       return ok({ agent });
     },
   };

@@ -4978,6 +4978,8 @@ Cosas que puedes hacer por él:
     "No se puede iniciar: {path} no es una carpeta.",
   "systemEntries.scheduleRun.startCwd.insideState":
     "No se puede iniciar: la carpeta {path} está dentro del estado de la oficina.",
+  "systemEntries.scheduleRun.startCwd.folderRulesUnchecked":
+    "No se puede iniciar: Isomux no pudo comprobar la carpeta.",
   "systemEntries.scheduleRun.startCwd.inaccessible":
     "No se puede iniciar: sin acceso a la carpeta {path} ({message}).",
   "systemEntries.scheduleRun.limit.modeBypass":

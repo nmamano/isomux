@@ -48,9 +48,12 @@ import {
 } from "../shared/agent-access.ts";
 import {
   confinedFolderRefusal,
+  FOLDER_RULES_UNCHECKED,
   folderOverlapRefusal,
+  isFolderFailure,
   stateFolderRefusal,
 } from "./agent-folder-rules.ts";
+import { FolderRulesFailedError } from "./policy/folders.ts";
 import { createMemberCeiling } from "./member-ceiling.ts";
 import { AppSupervisorError } from "./app-supervisor.ts";
 import { type GithubSync } from "./github-sync.ts";
@@ -1577,12 +1580,17 @@ function appsMayRunFor(userId: string | null | undefined): boolean {
 }
 
 // Whether app `app` may run: its owner's pack allows apps, and its folder is
-// not inside the office state (agent-folder-rules.ts).
-function appMayRun(app: { userId?: string | null; cwd: string }): boolean {
-  return (
-    appsMayRunFor(app.userId) &&
-    stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT) === null
-  );
+// not inside the office state (agent-folder-rules.ts). "unknown": the pack
+// allows it and the folder rules made no choice (a policy core failure):
+// nothing starts it, and nothing stops it for that.
+function appMayRun(app: {
+  userId?: string | null;
+  cwd: string;
+}): boolean | "unknown" {
+  if (!appsMayRunFor(app.userId)) return false;
+  const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
+  if (isFolderFailure(inState)) return "unknown";
+  return inState === null;
 }
 
 // Refuses to run app `name` when its owner's pack has no apps write, or when
@@ -1596,6 +1604,9 @@ function refuseAppThatMayNotRun(name: string): void {
       "This app's owner has no apps write in their permission pack, so the app cannot run.",
     );
   const inState = stateFolderRefusal(resolveCwd(app.cwd), STATE_ROOT);
+  // The apps routes answer it with a 500 and the failure code.
+  if (isFolderFailure(inState))
+    throw new FolderRulesFailedError(inState.failure);
   if (inState) throw new AppSupervisorError("folder_not_allowed", inState);
 }
 
@@ -1650,7 +1661,8 @@ function stopAppsThatMayNotRun(which: (app: AppRecord) => boolean): void {
     return;
   }
   for (const app of apps) {
-    if (!which(app) || appMayRun(app)) continue;
+    // A failure of the folder rules stops nothing (appMayRun "unknown").
+    if (!which(app) || appMayRun(app) !== false) continue;
     try {
       appSupervisor.stop(app.name);
     } catch (err) {
@@ -3403,7 +3415,9 @@ function buildLiveGuardDeps(): GuardDeps {
     killedAgentGrant: (agentId) => {
       const record = agentManager.killedAgentCeilingRecord(agentId);
       const clamp = record ? memberCeiling.clampedGrant(record) : null;
-      return clamp && clamp.kind !== "keep"
+      // "unknown" gives the last grant: the revive's placement check then
+      // answers the failure.
+      return clamp && (clamp.kind === "move" || clamp.kind === "cannot")
         ? clamp.grant
         : agentManager.killedAgentGrant(agentId);
     },
@@ -3787,6 +3801,14 @@ async function transferAgentManager(
     before,
     to.role === "member" ? to.pack : undefined,
   );
+  // The folder rules made no choice: no manager change lands on it.
+  if (clamp.kind === "unknown")
+    return {
+      ok: false,
+      status: 500,
+      code: clamp.failure,
+      reason: FOLDER_RULES_UNCHECKED,
+    };
   if (clamp.kind === "cannot") return "cannot_move_down";
   if (clamp.kind === "move") {
     const moved = await agentManager.setAccess(agentId, clamp.grant);

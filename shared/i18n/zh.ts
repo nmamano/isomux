@@ -4431,6 +4431,8 @@ export const zh: Catalog = {
     "无法启动：{path} 不是文件夹。",
   "systemEntries.scheduleRun.startCwd.insideState":
     "无法启动：文件夹 {path} 位于办公室状态目录内。",
+  "systemEntries.scheduleRun.startCwd.folderRulesUnchecked":
+    "无法启动：Isomux 无法检查该文件夹。",
   "systemEntries.scheduleRun.startCwd.inaccessible":
     "无法启动：无权访问文件夹 {path}（{message}）。",
   "systemEntries.scheduleRun.limit.modeBypass":

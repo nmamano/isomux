@@ -7,14 +7,23 @@
 // a member's permission pack, a folder agent's folder is its room's folder.
 // No agent, schedule or app at any stop works inside the office state.
 
-import { realpathSync } from "fs";
-import { homedir } from "os";
-import { join, resolve, sep } from "path";
+import { belowStandard, type AgentAccess } from "../shared/agent-access.ts";
+import { liveFolderGeometry } from "./folder-geometry.ts";
 import {
-  belowStandard,
-  stopHasFolder,
-  type AgentAccess,
-} from "../shared/agent-access.ts";
+  keepAnswer,
+  overlapAnswer,
+  stateAnswer,
+  type FolderAnswer,
+} from "./policy/folders.ts";
+
+export { providerHomesOf } from "./folder-geometry.ts";
+export {
+  FOLDER_RULES_UNCHECKED,
+  folderText,
+  isFolderFailure,
+  type FolderAnswer,
+  type FolderFailure,
+} from "./policy/folders.ts";
 
 export interface FolderRuleAgent {
   id: string;
@@ -42,57 +51,7 @@ export interface FolderRuleState {
   apps: FolderRuleWorkload[];
 }
 
-// The provider homes of an environment: the Claude config dir, the Codex
-// home and the OpenCode config and data dirs.
-export function providerHomesOf(
-  env: Record<string, string | undefined> = process.env,
-  home: string = homedir(),
-): string[] {
-  return [
-    env.CLAUDE_CONFIG_DIR || join(home, ".claude"),
-    env.CODEX_HOME || join(home, ".codex"),
-    join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"),
-    join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode"),
-  ];
-}
-
-// The real path, so a symlink is judged by where it points. A path that does
-// not exist yet is judged as written.
-function real(path: string): string {
-  try {
-    return realpathSync(resolve(path));
-  } catch {
-    return resolve(path);
-  }
-}
-
-function inside(child: string, parent: string): boolean {
-  return (
-    child === parent ||
-    child.startsWith(parent.endsWith(sep) ? parent : parent + sep)
-  );
-}
-
-function overlaps(a: string, b: string): boolean {
-  return inside(a, b) || inside(b, a);
-}
-
-// Whether two agents below Standard of room `roomId` may share `dir`: it is
-// that room's folder, and `other` works there in the same room. A session
-// below Standard loads nothing from its folder (no settings, instructions,
-// skills or MCP servers on any engine), so what one plants there does not
-// reach the other.
-function sharesRoomFolder(
-  dir: string,
-  roomId: string,
-  other: FolderRuleAgent,
-  state: Pick<FolderRuleState, "roomCwd">,
-): boolean {
-  if (other.roomId !== roomId || !belowStandard(other.access ?? "standard"))
-    return false;
-  const room = state.roomCwd(roomId);
-  return room !== null && dir === real(room) && real(other.cwd) === dir;
-}
+const { real } = liveFolderGeometry;
 
 // The agents below Standard of room `roomId` that work at its folder: the
 // ones that share it.
@@ -111,47 +70,23 @@ export function roomFolderSharers<A extends FolderRuleAgent>(
   );
 }
 
+// The answer of each helper: null when allowed, the refusal text, or a
+// policy core failure (FolderFailure), which no caller may read as allowed.
+// Cedar decides (rules/folder.cedar, server/policy/folders.ts); the TS rules
+// it replaced are frozen in server/test-support/folders-frozen.ts.
+
 // The refusal for agent `agent` to keep `folder` at the folder or web stop,
 // else null. With `roomFolderOnly` (its manager is a member with a
 // permission pack), the folder is its room's folder itself, by the path as
-// written and by where it points.
+// written and by where it points. Agents below Standard of one room share
+// its folder (task 329974fe).
 export function confinedFolderRefusal(
   agent: Pick<FolderRuleAgent, "id" | "name" | "roomId">,
   folder: string,
   state: FolderRuleState,
   opts: { roomFolderOnly: boolean } = { roomFolderOnly: false },
-): string | null {
-  const dir = real(folder);
-  // The home folder first: it usually holds the office state too, and the
-  // home folder is what the member picked.
-  if (dir === real(state.home))
-    return `The folder of ${agent.name} may not be the home folder.`;
-  if (overlaps(dir, real(state.stateRoot)))
-    return `The folder of ${agent.name} may not hold the office state or sit inside it.`;
-  if (state.providerHomes.some((home) => overlaps(dir, real(home))))
-    return `The folder of ${agent.name} may not hold a Claude, Codex or OpenCode home or sit inside one.`;
-  if (opts.roomFolderOnly) {
-    const room = state.roomCwd(agent.roomId);
-    if (room === null)
-      return `The room of ${agent.name} has no folder, so it cannot work at Folder or Web.`;
-    if (resolve(folder) !== resolve(room) || dir !== real(room))
-      return `The folder of ${agent.name} must be the folder of its room.`;
-  }
-  const other = state.agents.find(
-    (a) =>
-      a.id !== agent.id &&
-      overlaps(dir, real(a.cwd)) &&
-      !sharesRoomFolder(dir, agent.roomId, a, state),
-  );
-  if (other)
-    return `The folder of ${agent.name} may not overlap the folder of ${other.name}.`;
-  const schedule = state.schedules.find((s) => overlaps(dir, real(s.cwd)));
-  if (schedule)
-    return `The folder of ${agent.name} may not overlap the folder of the schedule ${schedule.name}.`;
-  const app = state.apps.find((a) => overlaps(dir, real(a.cwd)));
-  if (app)
-    return `The folder of ${agent.name} may not overlap the folder of the app ${app.name}.`;
-  return null;
+): FolderAnswer {
+  return keepAnswer(agent, folder, state, opts);
 }
 
 // The refusal for an agent (`self`, at its stop), a schedule or an app (null)
@@ -163,23 +98,8 @@ export function folderOverlapRefusal(
   self:
     (Pick<FolderRuleAgent, "id" | "roomId"> & { access: AgentAccess }) | null,
   state: Pick<FolderRuleState, "agents" | "roomCwd">,
-): string | null {
-  const dir = real(cwd);
-  const owner = state.agents.find(
-    (a) =>
-      a.id !== self?.id &&
-      a.access !== undefined &&
-      stopHasFolder(a.access) &&
-      overlaps(dir, real(a.cwd)) &&
-      !(
-        self &&
-        belowStandard(self.access) &&
-        sharesRoomFolder(dir, self.roomId, a, state)
-      ),
-  );
-  return owner
-    ? `This folder overlaps the folder of ${owner.name}, an agent below Standard that keeps its files there.`
-    : null;
+): FolderAnswer {
+  return overlapAnswer(cwd, self, state);
 }
 
 // The refusal for an agent, a schedule or an app to work in `cwd` when it
@@ -188,8 +108,6 @@ export function folderOverlapRefusal(
 export function stateFolderRefusal(
   cwd: string,
   stateRoot: string,
-): string | null {
-  return inside(real(cwd), real(stateRoot))
-    ? "This folder is inside the office state, where no agent, schedule or app may work."
-    : null;
+): FolderAnswer {
+  return stateAnswer(cwd, stateRoot);
 }

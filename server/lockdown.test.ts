@@ -359,6 +359,34 @@ describe("the apps a lock stopped whose owner is not reachable yet", () => {
     ]);
   });
 
+  // Q3 4a (task 00d83732 slice 14): a failure of the folder rules is no
+  // refusal. MUTANT: "unknown" dropped like a refusal, or started (dies on
+  // the waiting file or the calls).
+  test("an app the folder rules cannot judge waits for the next call; one they refuse is dropped", () => {
+    const { stateRoot } = bed();
+    stopAppsForLock(
+      stateRoot,
+      fakeApps(["board", "hers", "bad"], ["board", "hers", "bad"]).apps,
+    );
+    const boot = fakeApps(["board", "hers", "bad"], []);
+    expect(
+      restartAppsAfterLock(stateRoot, boot.apps, (n) =>
+        n === "hers" ? "unknown" : n !== "bad",
+      ),
+    ).toEqual(["board"]);
+    expect([
+      boot.calls,
+      existsSync(join(stateRoot, LOCKDOWN_APPS_FILE)),
+      waitingOf(stateRoot),
+    ]).toEqual([["start board"], false, ["hers"]]);
+    // The next call, with the rules back: it starts.
+    const next = fakeApps(["board", "hers", "bad"], ["board"]);
+    expect(restartAppsAfterLock(stateRoot, next.apps, () => true)).toEqual([
+      "hers",
+    ]);
+    expect([next.calls, waitingOf(stateRoot)]).toEqual([["start hers"], null]);
+  });
+
   // MUTANT: a locked boot adds its stops to an existing record (dies on
   // "board", which did not run at the second lock).
   test("a second lock and a reboot while locked do not start an app that did not run at that lock", () => {

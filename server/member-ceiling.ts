@@ -14,6 +14,11 @@ import {
 } from "../shared/agent-access.ts";
 import type { MemberPack } from "../shared/pack-fit.ts";
 import type { AgentInfo, UserRecord } from "../shared/types.ts";
+import {
+  isFolderFailure,
+  type FolderAnswer,
+  type FolderFailure,
+} from "./policy/folders.ts";
 
 // What the ceiling reads of an agent, live or killed.
 export type CeilingAgent = Pick<
@@ -25,21 +30,28 @@ export type CeilingAgent = Pick<
   privileged?: boolean;
 };
 
-// What a manager's ceiling does to an agent: nothing, a move to `grant`, or
-// nothing it can do (the engine cannot run at `grant`, the move it needs).
+// What a manager's ceiling does to an agent: nothing, a move to `grant`,
+// nothing it can do (the engine cannot run at `grant`, the move it needs),
+// or "unknown": the agent is at or below the ceiling at a folder stop and
+// the folder rules made no choice (a policy core failure). "unknown" writes
+// nothing: the agent stays where it is, its session gate refuses, a route
+// that would land a write answers the failure, and a pack save is not
+// blocked by it.
 export type CeilingClamp =
   | { kind: "keep" }
   | { kind: "move"; grant: AgentAccessGrant }
-  | { kind: "cannot"; grant: AgentAccessGrant };
+  | { kind: "cannot"; grant: AgentAccessGrant }
+  | { kind: "unknown"; failure: FolderFailure["failure"] };
 
 export interface MemberCeilingDeps {
   getUserById: (id: string) => UserRecord | undefined;
   getAllAgents: () => AgentInfo[];
   // Whether the agent's engine and model run `access` on this server.
   engineRuns: (agent: CeilingAgent, access: AgentAccess) => boolean;
-  // The folder rules' refusal for the agent at a folder stop under its
-  // manager's pack (in its room's folder only), or null.
-  folderRefusal: (agent: CeilingAgent) => string | null;
+  // The folder rules' answer for the agent at a folder stop under its
+  // manager's pack (in its room's folder only): null, a refusal, or a
+  // policy core failure.
+  folderRefusal: (agent: CeilingAgent) => FolderAnswer;
   setAccess: (agentId: string, grant: AgentAccessGrant) => Promise<unknown>;
 }
 
@@ -60,16 +72,19 @@ export function createMemberCeiling(deps: MemberCeilingDeps) {
     const access = agentAccessOf(agent);
     if (!pack) return { kind: "keep" };
     const atOrBelow = stopIncludes(pack.agentCeiling, access);
-    if (
-      atOrBelow &&
-      (!stopHasFolder(access) || deps.folderRefusal(agent) === null)
-    )
-      return { kind: "keep" };
+    if (atOrBelow && stopHasFolder(access)) {
+      const answer = deps.folderRefusal(agent);
+      if (answer === null) return { kind: "keep" };
+      if (isFolderFailure(answer))
+        return { kind: "unknown", failure: answer.failure };
+    } else if (atOrBelow) return { kind: "keep" };
     const target = atOrBelow ? access : pack.agentCeiling;
+    // Above the ceiling, the move is the ceiling's: a failure of the folder
+    // rules moves the agent to the ceiling stop, as an allow does, never to
+    // Office, and its session gate at that stop refuses.
+    const answer = stopHasFolder(target) ? deps.folderRefusal(agent) : null;
     const stop =
-      stopHasFolder(target) && deps.folderRefusal(agent) !== null
-        ? "office"
-        : target;
+      answer !== null && !isFolderFailure(answer) ? "office" : target;
     const kind = deps.engineRuns(agent, stop) ? "move" : "cannot";
     return { kind, grant: grantAt(stop) };
   }
@@ -123,6 +138,12 @@ export function createMemberCeiling(deps: MemberCeilingDeps) {
     await Promise.all(
       clamps.map(async ({ agent, clamp }) => {
         if (clamp.kind === "keep") return;
+        if (clamp.kind === "unknown") {
+          console.error(
+            `[ceiling] ${agent.name} (${agent.id}) stays where it is: the folder rules could not be checked (${clamp.failure})`,
+          );
+          return;
+        }
         if (clamp.kind === "cannot") {
           console.error(
             `[ceiling] ${agent.name} (${agent.id}) cannot run at the agent ceiling of its manager; it gets no session`,
