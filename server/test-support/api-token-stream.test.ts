@@ -34,11 +34,9 @@ async function setup() {
   const append = (tokenId = first.apiToken.id, now?: number) =>
     enqueueApiTokenInboxMessage({
       tokenId,
-      userId,
       text: "Ready",
       senderAgentId: "agent-1",
-      senderAgentName: "Worker",
-      senderRoomName: "Room",
+      sender: () => ({ userId, name: "Worker", roomName: "Room" }),
       now,
     });
   return { srv, owner, userId, first, second, connect, append };

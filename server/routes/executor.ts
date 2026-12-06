@@ -183,6 +183,11 @@ export interface RouteHandlerContext {
   // The calling agent itself, on a route with `agent: true` (RouteAuth): the
   // executor sets it after authorization. Read it with agentIdOf.
   agentId?: string;
+  // The request's credential read again now and every check authorizeRoute
+  // ran before the handler run again on it, with the live office: for a
+  // handler that waits (a lock, a queue) before its effect. The identity as it
+  // is now, or the refusal. The executor sets it.
+  authorizeAgain?: () => { identity: Identity } | { refusal: HandlerResult };
 }
 
 // The member a `member: true` route acts for. Its guard admits only an
@@ -540,6 +545,18 @@ export async function executeRoute(
     via: opts.via,
     askId: opts.askId,
     ...(textForm ? { form: "text" as const } : {}),
+    authorizeAgain: () => {
+      const again = opts.resolveAgain();
+      if (!again) return { refusal: credentialRefusal() };
+      const refusal = authorizeRoute(
+        route,
+        again,
+        params,
+        body,
+        deps.guardDeps,
+      );
+      return refusal ? { refusal } : { identity: again };
+    },
   };
 
   const refused = authorizeRoute(route, identity, params, body, deps.guardDeps);

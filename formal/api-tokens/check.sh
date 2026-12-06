@@ -126,7 +126,9 @@ models=(ApiTokensReach ApiTokensPack ApiTokensLife ApiTokensReplies ApiTokensInb
 # <base cfg>:<witness>
 witnesses=(
   ApiTokensReach:W_SendPlain ApiTokensReach:W_SendData ApiTokensReach:W_Entry
-  ApiTokensReach:W_AuthRefused ApiTokensPack:W_SendPlain
+  ApiTokensReach:W_AuthRefused ApiTokensReach:W_SendRefusedInLock
+  ApiTokensReach:W_InboxSenderRefused ApiTokensPack:W_SendPlain
+  ApiTokensPack:W_SendRefusedInLock
   ApiTokensLife:W_Owner ApiTokensLife:W_Drain ApiTokensLife:W_Push
   ApiTokensLife:W_Revoked ApiTokensLife:W_Expired ApiTokensLife:W_RevokeWaits
   ApiTokensLife:W_SendDead ApiTokensLife:W_DrainDead ApiTokensLife:W_SockClosed
@@ -155,7 +157,7 @@ mutants=(
   'noRepliesOnlyCut:"noRepliesOnlyCut":ApiTokensReplies:RepliesOnlyReplies'
   'noHeardCheck:"noHeardCheck":ApiTokensReplies:RepliesOnlyReplies'
   'heardOnFailedWrite:"heardOnFailedWrite":ApiTokensWriteFail:HeardHonest'
-  'noRoomPrecondition:"noRoomPrecondition":ApiTokensReach:InboxToAddressee'
+  'noInboxRoomCheck:"noInboxRoomCheck":ApiTokensReach:InboxToAddressee'
   'noInboxOwnerCheck:"noInboxOwnerCheck":ApiTokensInbox:InboxToAddressee'
   'tokenRoomsNotCut:"tokenRoomsNotCut":ApiTokensReach:WithinReach'
   'packAtMint:"packAtMint":ApiTokensPack:WithinReach'
@@ -164,14 +166,15 @@ mutants=(
   'mintIgnoresClose:"mintIgnoresClose":ApiTokensDelete:NoRemovedToken'
   'mintIgnoresMember:"mintIgnoresMember":ApiTokensDelete:NoTokenOfRemoved'
   'noRevokeAtRestore:"noRevokeAtRestore":ApiTokensDelete:NoRemovedToken'
+  'sendCheckBeforeLock:"sendCheckBeforeLock":ApiTokensReach:WithinReach'
+  'sendCheckBeforeLockMark:"sendCheckBeforeLock":ApiTokensPack:MarkedText'
+  'inboxCheckBeforeLock:"inboxCheckBeforeLock":ApiTokensReach:InboxToAddressee'
+  'noInboxMemberReach:"noInboxMemberReach":ApiTokensReach:InboxWithinReach'
 )
 
-# <gap>:<base cfg>:<property>, one run per property the gap excuses.
+# <gap>:<base cfg>:<property>, one run per property the gap excuses (none is
+# open now).
 gaps=(
-  sendQueueStale:ApiTokensReach:WithinReach
-  sendQueueStale:ApiTokensPack:MarkedText
-  inboxQueueStale:ApiTokensReach:InboxToAddressee
-  inboxOutsideReach:ApiTokensReach:InboxWithinReach
 )
 
 # <label>:<bugs put back>:<base cfg>:<properties, comma separated>: runs

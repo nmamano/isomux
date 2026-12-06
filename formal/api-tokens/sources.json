@@ -9,15 +9,16 @@
         "isLiveApiTokenOwnedBy": "7d4b0e230d39fa3e1d9fac30c2668e70c55cf6d1fe6b587e443a988fde154c9c",
         "apiTokenRoomsById": "c8efe30eba97c36a957c005286c2cc73897aa167755c39665c059fa9808a81f0",
         "apiTokenHeardFrom": "06d97ef0c41d01560b1f6a0b66a8149c87648cd09a8220bcce8884bae0953d84",
-        "enqueueApiTokenInboxMessage": "749fad35a9b5df6f6cbad26aec9ef4c2b26d8da7501c4a221ccc7a312a682d78",
-        "sendApiTokenMessage": "74ee8e2318e33a6f24f2ff2b0ad9561a6389922e479abfe313a782341e691e90",
+        "enqueueApiTokenInboxMessage": "7e27bb467dddd3fd7877327389307403dfb12d5bbaaabead6b73635fd1a51fa6",
+        "sendApiTokenMessage": "1030adc24c7ecdcb9065f058b75e6d46b3572e2013ccfa233065bea83dbb319f",
         "drainApiTokenInbox": "87a7ee4c9845cfa58863532aa8169ae1c508805c45ec3469f21d1dcdb2dfff1f",
         "revokeApiToken": "d287e04d14c2e3901ea0bb22ef76dbc2b98b8df1337dc580134dc03c4f6f7148",
         "revokeApiTokensOfUser": "756ef260c66640f49901ee3f99e69247f83ea06b039095bd1afe823f6afeb3f0",
         "closeApiTokensOfUser": "41dc338685624ea892c6daa3addf7005cbe91eec86a9ae978df1cb64072b7723",
         "reopenApiTokensOfUser": "40e2e8245d4f28ad63c421af6ef5e1cbd98d6757863a56bbb284e431acd52d08",
         "revokeAllOf": "e0c4267814b6df7f7394fe3a0783af924b0d9320a9a934d68de6b42c89fd9f79",
-        "resolveApiToken": "cfaebd359e5b13c2217e2f5fd56d6f535af84d5c4334b77b913f22321005d303"
+        "resolveApiToken": "cfaebd359e5b13c2217e2f5fd56d6f535af84d5c4334b77b913f22321005d303",
+        "apiTokenInboxSenderOf": "ff929283108b8e6594a1f2fe80bbc137e99e1e08a4e1a34547c1cb21b951700d"
       }
     },
     {
@@ -63,19 +64,19 @@
       "path": "server/routes/executor.ts",
       "symbols": {
         "authorizeRoute": "f43d26882603c534d2dbbfdea417816d5a260b18b3ae46141abcab5a1178ca58",
-        "executeRoute": "0db85e1920d0b0bda675ff2c9ef87255a69d8c46ea395c67149dbc68fe9e48df"
+        "executeRoute": "6a9cc19eee34c1e5d92997222cdead059a45384bfda48063eac9f8fa6fc17b57"
       }
     },
     {
       "path": "server/routes/handlers/api-tokens.ts",
       "symbols": {
-        "apiTokenHandlers": "7331c41b935fbe1f6d277533460ca7d04cc7348059282fc0128bcf4515cb1402"
+        "apiTokenHandlers": "cac63f2441283ef8774fe0edd30ed9daec644941ea010907b309d4aeda4fb665"
       }
     },
     {
       "path": "server/routes/handlers/conversation.ts",
       "symbols": {
-        "conversationHandlers": "dda693fa4ff139992e9fa3df6f8c4d52e5414a65710672a8dc37cf80c6096570"
+        "conversationHandlers": "da33e3c0034ba9356a8f5fb6ec58b4fec65ab519106f1e7cf17f10caf4502128"
       }
     },
     {
@@ -88,7 +89,9 @@
     {
       "path": "server/isomux-office.ts",
       "symbols": {
-        "liveTokenSocket": "3f9da2dcf42266680b2d119a4f3711564ec8e784f45ecb6bbddefa3ecd50a52c"
+        "liveTokenSocket": "3f9da2dcf42266680b2d119a4f3711564ec8e784f45ecb6bbddefa3ecd50a52c",
+        "apiTokenInboxSender": "15c657d2dc39198b6042df8934d7e755fa5fb30f78a091bdf9ca651c4d3faebe",
+        "memberHasRoomAccess": "fc11031945b6d70656d75ed87d0d1eed27481bdf502a2ff80e4cbd2bb8d01431"
       }
     },
     {

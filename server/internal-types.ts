@@ -880,7 +880,7 @@ export type UserSendAcceptance =
   | { ok: true }
   | {
       ok: false;
-      status: 403 | 404 | 409 | 429 | 500;
+      status: 401 | 403 | 404 | 409 | 429 | 500;
       code: string;
       message: string;
       // 403 forbidden: the {area, level} the sender's limits lack.

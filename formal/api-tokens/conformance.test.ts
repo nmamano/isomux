@@ -12,9 +12,9 @@
 // A row passes when moving its fact on its side changes a decision, and a
 // "snapshot" row also needs the same move on the live side to change none.
 //
-// Copy: the apiTokenInboxTargetAvailable precondition is inline in
-// server/isomux-office.ts; INBOX_DECISION rebuilds its conjunction from the
-// real token store calls it makes (isLiveApiTokenOwnedBy, apiTokenRoomsById).
+// INBOX_DECISION calls apiTokenInboxSenderOf (server/api-tokens.ts), the
+// decision of the apiTokenInboxTargetAvailable precondition and of the check
+// inside the token store lock, over real tokens in the store.
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
@@ -37,8 +37,7 @@ import { STATE_ROOT } from "../../server/config.ts";
 import { seedUserRecord } from "../../server/test-support/user-record.ts";
 import {
   _testResetApiTokens,
-  apiTokenRoomsById,
-  isLiveApiTokenOwnedBy,
+  apiTokenInboxSenderOf,
   mintApiToken,
 } from "../../server/api-tokens.ts";
 import { textIsPlain } from "../../server/identity/agent-fit.ts";
@@ -392,18 +391,15 @@ describe("ApiTokens.tla INBOX_DECISION", () => {
   });
 
   it("equals the guard and the precondition of apiTokenInbox.send, in both directions", async () => {
-    // The token's member and another member, each with both rooms.
-    const tokenMember: MemberSpec = {
-      id: 2,
-      owner: false,
-      rooms: [1, 2],
-      os: 0,
-    };
-    const other: MemberSpec = { id: 3, owner: false, rooms: [1, 2], os: 0 };
+    // The token's member is 2, another member 3. The agent's manager is one
+    // of them, with each set of rooms (task 61c3af30: the manager must reach
+    // the agent's room now). The token is minted once per kind.
+    const tokenMember = 2;
+    const other = 3;
     const code: string[] = [];
     for (const [kind, lim] of Object.entries(KINDS)) {
       const minted = await mintApiToken({
-        userId: userId(tokenMember.id),
+        userId: userId(tokenMember),
         name: kind,
         expiresInDays: null,
         ...(lim
@@ -417,36 +413,58 @@ describe("ApiTokens.tla INBOX_DECISION", () => {
           : {}),
       });
       const tokenId = minted.apiToken.id;
-      for (const [manages, m] of [
+      for (const [manages, id] of [
         ["same", tokenMember],
         ["other", other],
       ] as const)
-        for (const room of AGENT_ROOMS) {
-          const sender: IdentSpec = {
-            kind: "agent",
-            m,
-            id: AGENT,
-            stop: "standard",
-            room,
-          };
-          const deps = worldDeps(sender, null, { killed: false, heard: false });
-          const guard = executorAllows(
-            sender,
-            "apiTokenInbox.send",
-            { tokenId },
-            { text: "hi" },
-            deps,
-          );
-          // Copy: apiTokenInboxTargetAvailable (isomux-office.ts).
-          const rooms = apiTokenRoomsById(tokenId);
-          const pre =
-            isLiveApiTokenOwnedBy(tokenId, userId(m.id)) &&
-            (rooms === null || rooms.includes(roomId(room)));
-          code.push(
-            `${kind} ${manages} ${roomId(room)} ${guard && pre ? "allowed" : "refused"}`,
-          );
-        }
+        for (const rooms of MEMBER_ROOMS)
+          for (const room of AGENT_ROOMS) {
+            const m: MemberSpec = {
+              id,
+              owner: false,
+              rooms: [...rooms],
+              os: 0,
+            };
+            const sender: IdentSpec = {
+              kind: "agent",
+              m,
+              id: AGENT,
+              stop: "standard",
+              room,
+            };
+            const deps = worldDeps(sender, null, {
+              killed: false,
+              heard: false,
+            });
+            const guard = executorAllows(
+              sender,
+              "apiTokenInbox.send",
+              { tokenId },
+              { text: "hi" },
+              deps,
+            );
+            // The precondition and the check inside the lock: the office
+            // passes memberHasRoomAccess (room.access with no token rooms),
+            // here the guards' hasRoomAccess through an agent identity of
+            // that member (no token rooms), which decides the same.
+            const pre =
+              apiTokenInboxSenderOf(
+                tokenId,
+                {
+                  userId: userId(m.id),
+                  roomId: roomId(room),
+                  name: "Agent",
+                  roomName: "Room",
+                },
+                (uid, r) =>
+                  deps.hasRoomAccess({ ...tsIdentity(sender), userId: uid }, r),
+              ) !== null;
+            code.push(
+              `${kind} ${manages} ${roomSet(rooms)} ${roomId(room)} ${guard && pre ? "allowed" : "refused"}`,
+            );
+          }
     }
+    expect(code.length).toBe(80);
     expect(rows("INBOX_DECISION")).toEqual(code.sort());
   });
 });

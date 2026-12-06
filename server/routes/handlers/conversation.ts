@@ -31,6 +31,7 @@ import {
   decisionRefusal,
   fail,
   type HandlerErrorStatus,
+  type HandlerResult,
   limitsRefusalMessage,
   noContent,
   ok,
@@ -138,6 +139,15 @@ export type RunCommandOutcome =
       detail?: Record<string, unknown>;
     };
 
+// What a token send carries, decided inside the token store lock
+// (sendAsApi): the device with its data mark, and whether the text may answer
+// a pending prompt, and the token's limits.
+export type ApiSendDecision = {
+  device: string;
+  refusePromptAnswer: boolean;
+  limits?: ApiTokenLimits;
+};
+
 export interface ConversationDeps {
   resolveAppContext(
     identity: Identity,
@@ -184,18 +194,17 @@ export interface ConversationDeps {
   // token, and for a message that passes only as a reply.
   textIsPlain?(identity: Identity, agentId: string): boolean;
   // API-token human send. Resolves at the queue-or-direct acceptance decision,
-  // never at turn completion.
+  // never at turn completion. `decide` runs inside the token store lock,
+  // right before the send: it checks the send again and gives the device
+  // (with its data mark) and the prompt rule, or null to send nothing (a
+  // refusal; the handler keeps its answer).
   sendAsApi(
     agentId: string,
     text: string,
     username: string | undefined,
-    device: string,
     tokenId: string,
-    opts?: {
-      refusePromptAnswer?: boolean;
-      limits?: ApiTokenLimits;
-      attachments?: Attachment[];
-    },
+    opts: { attachments?: Attachment[] },
+    decide: () => ApiSendDecision | null,
   ): Promise<
     | Exclude<UserSendAcceptance, { ok: true }>
     | { ok: true; messageId: string; sentAt: number; sequence: number }
@@ -621,34 +630,53 @@ export function conversationHandlers(
         // A replies-only token's device carries the marker, so its message
         // reaches the agent as data; so does a reply from a token whose pack
         // the agent does not fit.
-        const repliesOnly = !(
-          deps.textIsPlain?.(ctx.identity, ctx.params.id) ??
-          ctx.identity.apiTokenLimits?.repliesOnly !== true
-        );
+        // What the send carries, from the identity as it is at the send.
+        const decideFor = (identity: Identity): ApiSendDecision => {
+          const repliesOnly = !(
+            deps.textIsPlain?.(identity, ctx.params.id) ??
+            identity.apiTokenLimits?.repliesOnly !== true
+          );
+          return {
+            device: withAppDevice(
+              formatApiTokenDevice(
+                identity.apiTokenName ?? "unknown",
+                identity.apiTokenId ?? "reply unavailable: missing token id",
+                repliesOnly,
+              ),
+            )!,
+            // An outside model's message, or a replies-only token's, never
+            // answers a pending prompt.
+            refusePromptAnswer: deps.promptAnswerRefusal(
+              identity,
+              ctx.params.id,
+              { viaMcp: ctx.via === "mcp", textIsData: repliesOnly },
+            ),
+            limits: identity.apiTokenLimits,
+          };
+        };
+        // The send waits for the token store lock: the token is read again
+        // there, and room access, fit and the mark are decided again, right
+        // before it goes. A refusal there is the answer authorize would give
+        // now, as it is.
+        const kept: { refusal?: HandlerResult } = {};
         const r = await deps.sendAsApi(
           ctx.params.id,
           b.text,
           deps.attributionFor(ctx.identity).username,
-          withAppDevice(
-            formatApiTokenDevice(
-              ctx.identity.apiTokenName ?? "unknown",
-              ctx.identity.apiTokenId ?? "reply unavailable: missing token id",
-              repliesOnly,
-            ),
-          )!,
           ctx.identity.apiTokenId ?? "",
-          // An outside model's message, or a replies-only token's, never
-          // answers a pending prompt.
-          {
-            refusePromptAnswer: deps.promptAnswerRefusal(
-              ctx.identity,
-              ctx.params.id,
-              { viaMcp: ctx.via === "mcp", textIsData: repliesOnly },
-            ),
-            limits: ctx.identity.apiTokenLimits,
-            attachments: b.attachments,
+          { attachments: b.attachments },
+          () => {
+            const again = ctx.authorizeAgain
+              ? ctx.authorizeAgain()
+              : { refusal: fail(500, "internal") };
+            if ("refusal" in again) {
+              kept.refusal = again.refusal;
+              return null;
+            }
+            return decideFor(again.identity);
           },
         );
+        if (kept.refusal) return kept.refusal;
         if (!r.ok) return refusal(ctx.identity, r);
         return ok({
           messageId: r.messageId,

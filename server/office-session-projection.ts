@@ -893,6 +893,9 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
       ruleChange?: string;
       ruleDeclined?: boolean;
       answerId?: string;
+      answererNow: () =>
+        | { ok: true; identity: Identity }
+        | Exclude<UserSendAcceptance, { ok: true }>;
     },
   ): Promise<UserSendAcceptance> {
     const username = attributionFor(identity).username;
@@ -928,23 +931,31 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
           ? memberReplyDevice(opts.device)
           : opts.device,
       );
-    const display = agentManager.getAgentDisplay(entry.agentId);
     return sendApiTokenMessage(
       identity.apiTokenId ?? "",
-      {
-        targetAgentId: entry.agentId,
-        targetAgentName: display?.name ?? entry.agentId,
-        targetRoomName: display?.roomName ?? "",
-        text,
+      () => {
+        const display = agentManager.getAgentDisplay(entry.agentId);
+        return {
+          targetAgentId: entry.agentId,
+          targetAgentName: display?.name ?? entry.agentId,
+          targetRoomName: display?.roomName ?? "",
+          text,
+        };
       },
-      () =>
-        send(
+      // Inside the token store lock: the token read again, the member may
+      // still answer the ask (a room lost during the wait refuses it), and
+      // the mark from that identity.
+      () => {
+        const now = opts.answererNow();
+        if (!now.ok) return Promise.resolve(now);
+        return send(
           formatApiTokenDevice(
-            identity.apiTokenName ?? "unknown",
-            identity.apiTokenId ?? "reply unavailable: missing token id",
-            !textIsPlain(identity, entry.agentId),
+            now.identity.apiTokenName ?? "unknown",
+            now.identity.apiTokenId ?? "reply unavailable: missing token id",
+            !textIsPlain(now.identity, entry.agentId),
           ),
-        ),
+        );
+      },
     ).then((result) => (result.ok ? { ok: true } : result));
   }
 

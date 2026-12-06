@@ -55,6 +55,7 @@ import {
   file,
   type HandlerErrorStatus,
   type RouteHandler,
+  type RouteHandlerContext,
 } from "../executor.ts";
 import { randomUUID } from "crypto";
 import { basename, extname } from "path";
@@ -285,6 +286,13 @@ export interface AsksDeps {
       ruleDeclined?: boolean;
       // The ask's answering mark (task 3d7c839e): rides on the AskRef.
       answerId?: string;
+      // The answerer as they are now (the request's credential read again,
+      // when there is a request), or the refusal when they may no longer
+      // answer the ask (its audience, read live). A token's answer waits for
+      // the token store lock: it is read there, right before the send.
+      answererNow: () =>
+        | { ok: true; identity: Identity }
+        | Extract<UserSendAcceptance, { ok: false }>;
     },
   ): Promise<UserSendAcceptance>;
   // Whether the answer `answerId` to the ask reached the agent: its chat or
@@ -385,6 +393,46 @@ function guarded(handler: RouteHandler): RouteHandler {
       throw err;
     }
   };
+}
+
+// The refusals of a token's ask answer inside the token store lock
+// (answererNow).
+const NO_OPEN_ASK = {
+  ok: false,
+  status: 404,
+  code: "not_found",
+  message: "No such open ask.",
+} as const satisfies UserSendAcceptance;
+
+const internalSendRefusal = {
+  ok: false,
+  status: 500,
+  code: "internal",
+  message: "internal",
+} as const satisfies UserSendAcceptance;
+
+// A route refusal as a send's refusal, its status, code and message kept.
+function sendRefusalOf(
+  refusal: HandlerResult,
+): Extract<UserSendAcceptance, { ok: false }> {
+  if (refusal.kind !== "error") return internalSendRefusal;
+  switch (refusal.status) {
+    case 401:
+    case 403:
+    case 404:
+    case 409:
+    case 429:
+    case 500:
+      return {
+        ok: false,
+        status: refusal.status,
+        code: refusal.code,
+        message: refusal.message ?? "",
+        ...(refusal.detail ? { detail: refusal.detail } : {}),
+      };
+    default:
+      return internalSendRefusal;
+  }
 }
 
 // Who reads an ask_busy refusal of a change to an ask (task 41d23a98).
@@ -1060,8 +1108,11 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     identity: Identity,
     entry: AskEntry,
     text: string,
-    opts: Omit<Parameters<AsksDeps["deliver"]>[3], "answerId">,
+    opts: Omit<Parameters<AsksDeps["deliver"]>[3], "answerId" | "answererNow">,
     then: AskAnswerStep,
+    // The answering request's authorizeAgain; none for an answer made after
+    // the request (a command run's reply).
+    again?: RouteHandlerContext["authorizeAgain"],
   ): Promise<UserSendAcceptance> => {
     let answerId: string | null;
     try {
@@ -1078,13 +1129,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         message: new AsksUnavailableError().message,
       };
     }
-    if (answerId === null)
-      return {
-        ok: false,
-        status: 404,
-        code: "not_found",
-        message: "No such open ask.",
-      };
+    if (answerId === null) return NO_OPEN_ASK;
     const settle = (reached: boolean) => {
       try {
         if (reached) store.settleAnswer(entry.id, answerId);
@@ -1103,6 +1148,20 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
       result = await deps.deliver(identity, entry, text, {
         ...opts,
         answerId,
+        answererNow: () => {
+          let answerer = identity;
+          if (again) {
+            const now = again();
+            if ("refusal" in now) return sendRefusalOf(now.refusal);
+            answerer = now.identity;
+          }
+          // A policy core failure is its own answer, as at every answer site.
+          const readable = readableBy(answerer, entry.id);
+          if (isPolicyFailure(readable))
+            return sendRefusalOf(unchecked(readable));
+          if (readable === null) return NO_OPEN_ASK;
+          return { ok: true, identity: answerer };
+        },
       });
     } catch (err) {
       // Without a way to look, the mark waits for the boot.
@@ -1229,6 +1288,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
               ...answeredBy(ctx.identity, input.text),
             },
           },
+          ctx.authorizeAgain,
         );
       } catch (err) {
         if (!res.sent) throw err;
@@ -1297,6 +1357,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
             ...(ruleStage ? { ruleDeclined: true } : {}),
           },
           answerStep(ctx.identity, outcome, checked.text, words),
+          ctx.authorizeAgain,
         );
         if (!result.ok) return fail(result.status, result.code, result.message);
         return noContent();
@@ -1385,6 +1446,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
             ? { automate: checked.automate }
             : {}),
         },
+        ctx.authorizeAgain,
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
       return noContent();
@@ -1424,6 +1486,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
           ...automateOf(words),
         },
         answerStep(ctx.identity, "postponed", note, words),
+        ctx.authorizeAgain,
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
       return noContent();
@@ -1455,6 +1518,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         ASK_SIMPLIFY_UNDO_TEXT,
         { dismissed: false, simplifyUndone: true, device },
         { kind: "simplifyUndo", ...byUser(ctx.identity) },
+        ctx.authorizeAgain,
       );
       if (!result.ok) return fail(result.status, result.code, result.message);
       return noContent();

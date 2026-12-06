@@ -39,13 +39,12 @@ export interface ApiTokenDeps {
   // limited to.
   limitableRoomIds(userId: string): ReadonlySet<string>;
   userIdForUsername(username: string): string | null;
+  // The office checks the sending agent again inside the token store lock
+  // (apiTokenInboxSender) and takes its name and room from there.
   sendToInbox(input: {
     tokenId: string;
-    userId: string;
     text: string;
     senderAgentId: string;
-    senderAgentName: string;
-    senderRoomName: string;
   }): Promise<
     | {
         ok: true;
@@ -202,11 +201,8 @@ export function apiTokenHandlers(
       if (!userId || !display) return fail(403, "forbidden");
       const result = await deps.sendToInbox({
         tokenId: ctx.params.tokenId,
-        userId,
         text: body.text,
         senderAgentId,
-        senderAgentName: display.name,
-        senderRoomName: display.roomName,
       });
       if (!result.ok) {
         return fail(404, "api_token_unavailable", "API token unavailable.");

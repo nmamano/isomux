@@ -105,7 +105,7 @@ import {
   setPresence,
   _testClearPresence,
 } from "./presence.ts";
-import type { EnqueueResult } from "./internal-types.ts";
+import type { EnqueueResult, UserSendAcceptance } from "./internal-types.ts";
 import { runPreUseridBackupIfNeeded } from "./migrations.ts";
 import { setProcessName } from "./process-name.ts";
 import { armStopReap } from "./stop-reap.ts";
@@ -705,11 +705,12 @@ import {
   sendApiTokenMessage,
   apiTokenHeardFrom,
   enqueueApiTokenInboxMessage,
-  apiTokenRoomsById,
+  apiTokenInboxSenderOf,
   isLiveApiTokenOwnedBy,
   listApiTokens,
   mintApiToken,
   revokeApiToken,
+  type ApiTokenInboxSender,
 } from "./api-tokens.ts";
 import {
   dropRemovedMember,
@@ -1397,6 +1398,37 @@ export type WsData =
 type EventSocket =
   ServerWebSocket<OfficeWsData> | ServerWebSocket<ApiTokenWsData>;
 const apiTokenSockets = new Set<ServerWebSocket<ApiTokenWsData>>();
+
+// The agent that may write to this token now (apiTokenInboxSenderOf), read
+// from the live office.
+function apiTokenInboxSender(
+  tokenId: string,
+  agentId: string,
+): ApiTokenInboxSender | null {
+  const agent = agentManager.getAgent(agentId);
+  const display = agentManager.getAgentDisplay(agentId);
+  return apiTokenInboxSenderOf(
+    tokenId,
+    agent && display
+      ? {
+          userId: agent.userId ?? null,
+          roomId: agent.roomId,
+          name: display.name,
+          roomName: display.roomName,
+        }
+      : null,
+    memberHasRoomAccess,
+  );
+}
+
+// A token send that its checks inside the token store lock refused: nothing
+// is sent or logged, and the handler answers with the refusal it kept.
+const REFUSED_IN_LOCK = {
+  ok: false,
+  status: 403,
+  code: "forbidden",
+  message: "Refused.",
+} as const satisfies UserSendAcceptance;
 
 function liveTokenSocket(ws: ServerWebSocket<ApiTokenWsData>): boolean {
   if (
@@ -3452,6 +3484,16 @@ function reconcileAppUrlsAtBoot(
   } catch (err) {
     console.error("[app-urls] boot reconciliation failed:", err);
   }
+}
+
+// sessionHasFullRoomAccess / roomAllowedForSession only read session.userId,
+// so a minimal { userId } stands in for the full SessionLookup. The cast is
+// contained here at the seam. The token inbox (apiTokenInboxSender) reads it.
+function memberHasRoomAccess(userId: string, roomId: string): boolean {
+  const session = { userId } as unknown as SessionLookup;
+  return (
+    sessionHasFullRoomAccess(session) || roomAllowedForSession(session, roomId)
+  );
 }
 
 // Production GuardDeps adapter. Wires the guard catalog's injected office-state
@@ -6284,29 +6326,34 @@ function buildExecutorDeps(
       textIsPlain: (identity, agentId) =>
         textIsPlain(identity, agentId, buildLiveGuardDeps()),
       noteRecentAgent,
-      sendAsApi: (agentId, text, username, device, tokenId, opts) =>
+      sendAsApi: (agentId, text, username, tokenId, opts, decide) =>
         sendApiTokenMessage(
           tokenId,
-          {
-            targetAgentId: agentId,
-            targetAgentName:
-              agentManager.getAgentDisplay(agentId)?.name ?? agentId,
-            targetRoomName:
-              agentManager.getAgentDisplay(agentId)?.roomName ?? "",
-            text,
+          () => {
+            const display = agentManager.getAgentDisplay(agentId);
+            return {
+              targetAgentId: agentId,
+              targetAgentName: display?.name ?? agentId,
+              targetRoomName: display?.roomName ?? "",
+              text,
+            };
           },
-          () =>
-            sendMemberMessage(
+          // Inside the token store lock: the checks again, then the send.
+          async () => {
+            const decided = decide();
+            if (!decided) return REFUSED_IN_LOCK;
+            return sendMemberMessage(
               agentId,
               text,
               username,
-              device,
-              opts?.attachments,
+              decided.device,
+              opts.attachments,
               {
-                refusePromptAnswer: opts?.refusePromptAnswer,
-                limits: opts?.limits,
+                refusePromptAnswer: decided.refusePromptAnswer,
+                limits: decided.limits,
               },
-            ),
+            );
+          },
         ),
       sendAsAgent: async (
         receiverId,
@@ -6606,18 +6653,12 @@ function buildExecutorDeps(
       agentManager.getAgent(ctx.params.id)?.pendingPrompt === "permission";
     return answersPermission ? null : enterpriseLockedResult();
   });
-  preconditions.set("apiTokenInboxTargetAvailable", (ctx) => {
-    const senderAgentId = ctx.identity.agentId;
-    const sender = senderAgentId ? agentManager.getAgent(senderAgentId) : null;
-    const userId = sender?.userId;
-    // A room-limited token takes messages only from agents in its rooms.
-    const rooms = apiTokenRoomsById(ctx.params.tokenId);
-    return userId &&
-      isLiveApiTokenOwnedBy(ctx.params.tokenId, userId) &&
-      (rooms === null || rooms.includes(sender.roomId))
+  preconditions.set("apiTokenInboxTargetAvailable", (ctx) =>
+    ctx.identity.agentId &&
+    apiTokenInboxSender(ctx.params.tokenId, ctx.identity.agentId)
       ? null
-      : fail(404, "api_token_unavailable", "API token unavailable.");
-  });
+      : fail(404, "api_token_unavailable", "API token unavailable."),
+  );
   register(createEditorRoutes({ browsers, editorWatchers, liveEmit }));
   // REST view.* is the SOLE per-user view-preference surface.
   // The WS update_user notif/default arm is retired, and notif/default are
@@ -6837,7 +6878,10 @@ function buildExecutorDeps(
       limitableRoomIds: tokenLimitableRoomIds,
       userIdForUsername: (username) => getUser(username)?.id ?? null,
       sendToInbox: async (input) => {
-        const result = await enqueueApiTokenInboxMessage(input);
+        const result = await enqueueApiTokenInboxMessage({
+          ...input,
+          sender: () => apiTokenInboxSender(input.tokenId, input.senderAgentId),
+        });
         return result.ok
           ? {
               ok: true as const,

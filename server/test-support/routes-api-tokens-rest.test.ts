@@ -858,11 +858,9 @@ describe("API token channel contract", () => {
     const send = (text: string) =>
       enqueueApiTokenInboxMessage({
         tokenId: minted.body.apiToken.id,
-        userId,
         text,
         senderAgentId: "a1",
-        senderAgentName: "Worker",
-        senderRoomName: "Lab",
+        sender: () => ({ userId, name: "Worker", roomName: "Lab" }),
       });
     const drain = (body: unknown, key?: string) =>
       bearer(srv, minted.body.token, path, {

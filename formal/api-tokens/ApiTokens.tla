@@ -571,29 +571,90 @@ SEND_DECISION == {
   <<"repliesAll", "member", "workWithAgents", {"r1", "r2"}, "r2", "standard", "yes", "data">>
 }
 \* apiTokenInbox.send by an agent at Standard to a live token
-\* (apiTokenInboxTargetAvailable): <<kind, whether the token's member manages
-\* the agent, agent's room, outcome>>.
+\* (apiTokenInboxSenderOf, read by apiTokenInboxTargetAvailable and inside
+\* the lock): <<kind, whether the token's member manages the agent, the
+\* manager's rooms, agent's room, outcome>>.
 INBOX_DECISION == {
-  <<"full", "same", "r1", "allowed">>,
-  <<"full", "same", "r2", "allowed">>,
-  <<"full", "other", "r1", "refused">>,
-  <<"full", "other", "r2", "refused">>,
-  <<"talkToAgents", "same", "r1", "allowed">>,
-  <<"talkToAgents", "same", "r2", "allowed">>,
-  <<"talkToAgents", "other", "r1", "refused">>,
-  <<"talkToAgents", "other", "r2", "refused">>,
-  <<"repliesOnly", "same", "r1", "allowed">>,
-  <<"repliesOnly", "same", "r2", "allowed">>,
-  <<"repliesOnly", "other", "r1", "refused">>,
-  <<"repliesOnly", "other", "r2", "refused">>,
-  <<"roomR1", "same", "r1", "allowed">>,
-  <<"roomR1", "same", "r2", "refused">>,
-  <<"roomR1", "other", "r1", "refused">>,
-  <<"roomR1", "other", "r2", "refused">>,
-  <<"repliesAll", "same", "r1", "allowed">>,
-  <<"repliesAll", "same", "r2", "allowed">>,
-  <<"repliesAll", "other", "r1", "refused">>,
-  <<"repliesAll", "other", "r2", "refused">>
+  <<"full", "same", {}, "r1", "refused">>,
+  <<"full", "same", {}, "r2", "refused">>,
+  <<"full", "same", {"r1"}, "r1", "allowed">>,
+  <<"full", "same", {"r1"}, "r2", "refused">>,
+  <<"full", "same", {"r2"}, "r1", "refused">>,
+  <<"full", "same", {"r2"}, "r2", "allowed">>,
+  <<"full", "same", {"r1", "r2"}, "r1", "allowed">>,
+  <<"full", "same", {"r1", "r2"}, "r2", "allowed">>,
+  <<"full", "other", {}, "r1", "refused">>,
+  <<"full", "other", {}, "r2", "refused">>,
+  <<"full", "other", {"r1"}, "r1", "refused">>,
+  <<"full", "other", {"r1"}, "r2", "refused">>,
+  <<"full", "other", {"r2"}, "r1", "refused">>,
+  <<"full", "other", {"r2"}, "r2", "refused">>,
+  <<"full", "other", {"r1", "r2"}, "r1", "refused">>,
+  <<"full", "other", {"r1", "r2"}, "r2", "refused">>,
+  <<"talkToAgents", "same", {}, "r1", "refused">>,
+  <<"talkToAgents", "same", {}, "r2", "refused">>,
+  <<"talkToAgents", "same", {"r1"}, "r1", "allowed">>,
+  <<"talkToAgents", "same", {"r1"}, "r2", "refused">>,
+  <<"talkToAgents", "same", {"r2"}, "r1", "refused">>,
+  <<"talkToAgents", "same", {"r2"}, "r2", "allowed">>,
+  <<"talkToAgents", "same", {"r1", "r2"}, "r1", "allowed">>,
+  <<"talkToAgents", "same", {"r1", "r2"}, "r2", "allowed">>,
+  <<"talkToAgents", "other", {}, "r1", "refused">>,
+  <<"talkToAgents", "other", {}, "r2", "refused">>,
+  <<"talkToAgents", "other", {"r1"}, "r1", "refused">>,
+  <<"talkToAgents", "other", {"r1"}, "r2", "refused">>,
+  <<"talkToAgents", "other", {"r2"}, "r1", "refused">>,
+  <<"talkToAgents", "other", {"r2"}, "r2", "refused">>,
+  <<"talkToAgents", "other", {"r1", "r2"}, "r1", "refused">>,
+  <<"talkToAgents", "other", {"r1", "r2"}, "r2", "refused">>,
+  <<"repliesOnly", "same", {}, "r1", "refused">>,
+  <<"repliesOnly", "same", {}, "r2", "refused">>,
+  <<"repliesOnly", "same", {"r1"}, "r1", "allowed">>,
+  <<"repliesOnly", "same", {"r1"}, "r2", "refused">>,
+  <<"repliesOnly", "same", {"r2"}, "r1", "refused">>,
+  <<"repliesOnly", "same", {"r2"}, "r2", "allowed">>,
+  <<"repliesOnly", "same", {"r1", "r2"}, "r1", "allowed">>,
+  <<"repliesOnly", "same", {"r1", "r2"}, "r2", "allowed">>,
+  <<"repliesOnly", "other", {}, "r1", "refused">>,
+  <<"repliesOnly", "other", {}, "r2", "refused">>,
+  <<"repliesOnly", "other", {"r1"}, "r1", "refused">>,
+  <<"repliesOnly", "other", {"r1"}, "r2", "refused">>,
+  <<"repliesOnly", "other", {"r2"}, "r1", "refused">>,
+  <<"repliesOnly", "other", {"r2"}, "r2", "refused">>,
+  <<"repliesOnly", "other", {"r1", "r2"}, "r1", "refused">>,
+  <<"repliesOnly", "other", {"r1", "r2"}, "r2", "refused">>,
+  <<"roomR1", "same", {}, "r1", "refused">>,
+  <<"roomR1", "same", {}, "r2", "refused">>,
+  <<"roomR1", "same", {"r1"}, "r1", "allowed">>,
+  <<"roomR1", "same", {"r1"}, "r2", "refused">>,
+  <<"roomR1", "same", {"r2"}, "r1", "refused">>,
+  <<"roomR1", "same", {"r2"}, "r2", "refused">>,
+  <<"roomR1", "same", {"r1", "r2"}, "r1", "allowed">>,
+  <<"roomR1", "same", {"r1", "r2"}, "r2", "refused">>,
+  <<"roomR1", "other", {}, "r1", "refused">>,
+  <<"roomR1", "other", {}, "r2", "refused">>,
+  <<"roomR1", "other", {"r1"}, "r1", "refused">>,
+  <<"roomR1", "other", {"r1"}, "r2", "refused">>,
+  <<"roomR1", "other", {"r2"}, "r1", "refused">>,
+  <<"roomR1", "other", {"r2"}, "r2", "refused">>,
+  <<"roomR1", "other", {"r1", "r2"}, "r1", "refused">>,
+  <<"roomR1", "other", {"r1", "r2"}, "r2", "refused">>,
+  <<"repliesAll", "same", {}, "r1", "refused">>,
+  <<"repliesAll", "same", {}, "r2", "refused">>,
+  <<"repliesAll", "same", {"r1"}, "r1", "allowed">>,
+  <<"repliesAll", "same", {"r1"}, "r2", "refused">>,
+  <<"repliesAll", "same", {"r2"}, "r1", "refused">>,
+  <<"repliesAll", "same", {"r2"}, "r2", "allowed">>,
+  <<"repliesAll", "same", {"r1", "r2"}, "r1", "allowed">>,
+  <<"repliesAll", "same", {"r1", "r2"}, "r2", "allowed">>,
+  <<"repliesAll", "other", {}, "r1", "refused">>,
+  <<"repliesAll", "other", {}, "r2", "refused">>,
+  <<"repliesAll", "other", {"r1"}, "r1", "refused">>,
+  <<"repliesAll", "other", {"r1"}, "r2", "refused">>,
+  <<"repliesAll", "other", {"r2"}, "r1", "refused">>,
+  <<"repliesAll", "other", {"r2"}, "r2", "refused">>,
+  <<"repliesAll", "other", {"r1", "r2"}, "r1", "refused">>,
+  <<"repliesAll", "other", {"r1", "r2"}, "r2", "refused">>
 }
 
 \* END CONFORMANCE
@@ -642,8 +703,8 @@ SendFn == [k \in {SendKey(x) : x \in SEND_DECISION} |->
              (CHOOSE x \in SEND_DECISION : SendKey(x) = k)[8]]
 OwnerFn == [k \in {<<x[1], x[2], x[3]>> : x \in OWNER_DECISION} |->
               (CHOOSE x \in OWNER_DECISION : <<x[1], x[2], x[3]>> = k)[4]]
-InboxFn == [k \in {<<x[1], x[2], x[3]>> : x \in INBOX_DECISION} |->
-              (CHOOSE x \in INBOX_DECISION : <<x[1], x[2], x[3]>> = k)[4]]
+InboxFn == [k \in {<<x[1], x[2], x[3], x[4]>> : x \in INBOX_DECISION} |->
+              (CHOOSE x \in INBOX_DECISION : <<x[1], x[2], x[3], x[4]>> = k)[5]]
 
 \* The rule the tables write out, in words: the token's areas after the
 \* replies-only cut and the pack (EFFECTIVE); room reach is the token's rooms
@@ -651,6 +712,8 @@ InboxFn == [k \in {<<x[1], x[2], x[3]>> : x \in INBOX_DECISION} |->
 \* when the pack rule does not count or it sits at chat; a replies-only token
 \* writes only as a reply, and any other write to an agent that does not fit
 \* is a reply too (fit-pack, write-reply, replies-only of the Cedar rules).
+\* An agent writes to a token of its manager only, from the token's rooms
+\* and from a room the manager reaches now.
 Eff(kind, p) ==
   CHOOSE x \in EFFECTIVE : x[1] = kind /\ x[2] = PackName(p)
 RepliesKind(kind) == kind \in {"repliesOnly", "repliesAll"}
@@ -664,8 +727,8 @@ RuleSend(kind, owner, p, mr, ar, lv, hd) ==
 RuleOwner(kind, owner, p) ==
   IF Eff(kind, p)[4] = "write" /\ owner /\ kind # "roomR1"
   THEN "allowed" ELSE "refused"
-RuleInbox(kind, same, ar) ==
-  IF same /\ ar \in TokRoomsOf(kind) THEN "allowed" ELSE "refused"
+RuleInbox(kind, same, mr, ar) ==
+  IF same /\ ar \in TokRoomsOf(kind) /\ ar \in mr THEN "allowed" ELSE "refused"
 
 RolePacks == {<<TRUE, FALSE>>, <<FALSE, FALSE>>, <<FALSE, TRUE>>}
 ASSUME \A k \in LIMIT_KINDS, rp \in RolePacks, mr \in SUBSET Rooms,
@@ -674,8 +737,9 @@ ASSUME \A k \in LIMIT_KINDS, rp \in RolePacks, mr \in SUBSET Rooms,
            = RuleSend(k, rp[1], rp[2], mr, ar, lv, hd)
 ASSUME \A k \in LIMIT_KINDS, rp \in RolePacks :
          OwnerFn[<<k, RoleName(rp[1]), PackName(rp[2])>>] = RuleOwner(k, rp[1], rp[2])
-ASSUME \A k \in LIMIT_KINDS, same \in BOOLEAN, ar \in Rooms :
-         InboxFn[<<k, IF same THEN "same" ELSE "other", ar>>] = RuleInbox(k, same, ar)
+ASSUME \A k \in LIMIT_KINDS, same \in BOOLEAN, mr \in SUBSET Rooms, ar \in Rooms :
+         InboxFn[<<k, IF same THEN "same" ELSE "other", mr, ar>>]
+           = RuleInbox(k, same, mr, ar)
 ASSUME Cardinality(SEND_DECISION) = 5 * 3 * 4 * 2 * 2 * 2
 ASSUME Cardinality(DOMAIN SendFn) = Cardinality(SEND_DECISION)
 ASSUME Cardinality(DOMAIN OwnerFn) = Cardinality(OWNER_DECISION)
@@ -722,18 +786,14 @@ Minted(t) == tok[t].ep = epoch[TokOwner(t)]
 LiveSock(t) == Present(TokOwner(t)) /\ Live(t)
 
 IdleReq == [st |-> "idle", t |-> "t1", op |-> "send", a |-> "a1",
-            packS |-> FALSE, liveA |-> TRUE, freshA |-> "refused",
-            mark |-> "none"]
-IdleIn == [st |-> "idle", a |-> "a1", t |-> "t1", uid |-> "mA",
-           addrPre |-> TRUE]
+            packS |-> FALSE, mark |-> "none"]
+IdleIn == [st |-> "idle", a |-> "a1", t |-> "t1", uid |-> "mA"]
 
 \* Every effect record has these fields (defaults below).
 Ev0 == [kind |-> "none", t |-> "t1", a |-> "a1", sockT |-> "t1",
         live |-> TRUE, minted |-> TRUE,
         ok |-> TRUE, markOk |-> TRUE, plain |-> FALSE, ro |-> FALSE,
-        heard |-> FALSE, liveA |-> TRUE,
-        queueStale |-> FALSE, queueMark |-> FALSE,
-        addr |-> TRUE, addrPre |-> TRUE, reach |-> TRUE]
+        heard |-> FALSE, addr |-> TRUE, reach |-> TRUE]
 
 Init ==
   /\ role = [m \in Members |-> IF m = "mO" THEN "owner" ELSE "member"]
@@ -777,13 +837,6 @@ OwnerAns(t, p, bugged) ==
            THEN "full" ELSE Kind(t)
   IN IF ~Present(o) THEN "refused"
      ELSE OwnerFn[<<k, RoleName(IsOwner(o)), PackName(p /\ ~IsOwner(o))>>]
-
-\* What a request resolved at this step would get (the code's rule).
-Fresh(t, op, a) ==
-  IF ~Live(t) \/ ~Present(TokOwner(t)) THEN "refused"
-  ELSE CASE op = "send" -> SendAns(t, a, PackOn(TokOwner(t)), FALSE)
-         [] op = "owner" -> OwnerAns(t, PackOn(TokOwner(t)), FALSE)
-         [] OTHER -> "allowed"
 
 Allows(ans) == ans # "refused"
 
@@ -1008,7 +1061,6 @@ Resolve(k, t, op, a) ==
 \* The facts of a token effect at this step, for request r.
 ReqEv(r, kind, ans, mark) ==
   LET t == r.t
-      now == Fresh(t, r.op, r.a)
       markOkAt(x) == mark # "plain" \/ x = "plain"
   IN [Ev0 EXCEPT !.kind = kind, !.t = t, !.a = r.a,
         !.live = Live(t), !.minted = Minted(t),
@@ -1017,10 +1069,7 @@ ReqEv(r, kind, ans, mark) ==
                       ELSE OwnerAns(t, PackOn(TokOwner(t)), FALSE)),
         !.markOk = kind # "send" \/ markOkAt(SendAns(t, r.a, PackOn(TokOwner(t)), FALSE)),
         !.plain = mark = "plain", !.ro = RepliesKind(Kind(t)),
-        !.heard = r.a \in tok[t].heard,
-        !.liveA = r.liveA,
-        !.queueStale = kind = "send" /\ Allows(r.freshA),
-        !.queueMark = kind = "send" /\ markOkAt(r.freshA)]
+        !.heard = r.a \in tok[t].heard]
 
 Authorize(k) ==
   LET r == req[k]
@@ -1031,8 +1080,7 @@ Authorize(k) ==
              ELSE CASE r.op = "send" -> SendAns(r.t, r.a, p, TRUE)
                     [] r.op = "owner" -> OwnerAns(r.t, p, TRUE)
                     [] OTHER -> "allowed"
-      r2 == [r EXCEPT !.liveA = Live(r.t), !.freshA = Fresh(r.t, r.op, r.a),
-                      !.mark = IF r.op = "send" THEN ans ELSE "none"]
+      r2 == [r EXCEPT !.mark = IF r.op = "send" THEN ans ELSE "none"]
   IN /\ r.st = "body"
      /\ IF ~Allows(ans)
         THEN /\ req' = [req EXCEPT ![k].st = "done"]
@@ -1053,20 +1101,31 @@ Authorize(k) ==
 Holds(j) == Len(q) > 0 /\ (q[1] = j \/ (Bug("noTokenLock") /\ Busy(j)))
 Release(j) == q' = SelectSeq(q, LAMBDA x : x # j)
 
-\* sendApiTokenMessage: isLive, then send(): sendMessage reaches its
-\* acceptance (the agent takes, queues or refuses the text) before its first
-\* await, so the check and the delivery are one step.
+\* sendApiTokenMessage: isLive, then send(). send() first runs decide(),
+\* which authorizes again (ctx.authorizeAgain: the token resolved again, so
+\* the live pack; room access, fit and the reply right, live) and takes the
+\* mark there; then sendMessage reaches its acceptance before its first
+\* await. The checks and the delivery are one step. Bug
+\* "sendCheckBeforeLock": the answer and the mark of Authorize (gap
+\* sendQueueStale before task 61c3af30). Bug "noResolveAfterBody" (no
+\* resolveAgain): the first stamp here too.
 SendRun(k) ==
   LET r == req[k]
       j == <<"req", k>>
+      p == IF Bug("noResolveAfterBody") THEN r.packS ELSE Stamp(r.t)
+      ans == IF Bug("sendCheckBeforeLock") THEN r.mark
+             ELSE SendAns(r.t, r.a, p, TRUE)
+      live == Live(r.t) \/ Bug("noSendLiveCheck")
   IN /\ r.st = "queued" /\ r.op = "send" /\ Holds(j)
-     /\ IF (Live(r.t) \/ Bug("noSendLiveCheck")) /\ agent[r.a].alive
+     /\ IF live /\ agent[r.a].alive /\ Allows(ans)
         THEN /\ req' = [req EXCEPT ![k].st = "held"]
-             /\ evs' = evs \cup {ReqEv(r, "send", r.mark, r.mark)}
+             /\ evs' = evs \cup {ReqEv(r, "send", ans, ans)}
              /\ UNCHANGED <<q, seen>>
         ELSE /\ req' = [req EXCEPT ![k].st = "done"]
              /\ Release(j)
-             /\ seen' = seen \cup {IF Live(r.t) THEN "sendNoAgent" ELSE "sendDead"}
+             /\ seen' = seen \cup {IF ~Live(r.t) THEN "sendDead"
+                                   ELSE IF ~agent[r.a].alive THEN "sendNoAgent"
+                                   ELSE "sendRefusedInLock"}
              /\ UNCHANGED evs
      /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, tok, mintPack,
                     sock, inb, steps>>
@@ -1116,21 +1175,34 @@ DrainRun(k) ==
 
 \* ---------------------------------------------------------------------------
 \* An agent's message to a token's inbox (apiTokenInbox.send). The
-\* precondition apiTokenInboxTargetAvailable (live, owned by the agent's
-\* manager, the agent in the token's rooms) and the handler (it reads the
-\* manager) run in one step; enqueueApiTokenInboxMessage waits for the lock.
+\* precondition apiTokenInboxTargetAvailable (apiTokenInboxSenderOf: live,
+\* owned by the agent's manager, the agent in the token's rooms and in a room
+\* the manager reaches) and the handler (it reads the manager) run in one
+\* step; enqueueApiTokenInboxMessage waits for the lock and reads the same
+\* decision again there.
 
 AddrOk(t, a) ==
   /\ Live(t)
   /\ agent[a].mgr = TokOwner(t)
   /\ agent[a].room \in TokRoomsOf(Kind(t))
 
+\* A room-limited token takes only agents in its rooms. Bug
+\* "noInboxRoomCheck": neither the precondition nor the write checks it.
+InboxRooms(a, t) ==
+  agent[a].room \in TokRoomsOf(Kind(t)) \/ Bug("noInboxRoomCheck")
+
+\* The manager reaches the agent's room. Bug "noInboxMemberReach": nobody
+\* checks it (gap inboxOutsideReach before task 61c3af30).
+InboxReach(a) ==
+  agent[a].room \in LiveRooms(agent[a].mgr) \/ Bug("noInboxMemberReach")
+
 InboxPost(i, a, t) ==
   /\ inb[i].st = "idle" /\ agent[a].alive /\ Live(t)
   /\ (agent[a].mgr = TokOwner(t) \/ Bug("noInboxOwnerCheck") \/ Bug("noPreOwnerCheck"))
-  /\ (agent[a].room \in TokRoomsOf(Kind(t)) \/ Bug("noRoomPrecondition"))
+  /\ InboxRooms(a, t)
+  /\ InboxReach(a)
   /\ inb' = [inb EXCEPT ![i] = [st |-> "queued", a |-> a, t |-> t,
-                                uid |-> agent[a].mgr, addrPre |-> AddrOk(t, a)]]
+                                uid |-> agent[a].mgr]]
   /\ q' = Append(q, <<"inbox", i>>)
   /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, tok, mintPack, sock,
                  req, evs, seen, steps>>
@@ -1138,35 +1210,45 @@ InboxPost(i, a, t) ==
 EntryEv(m, ok) ==
   [Ev0 EXCEPT !.kind = "entry", !.t = m.t, !.a = m.a,
      !.live = Live(m.t), !.minted = Minted(m.t),
-     !.addr = AddrOk(m.t, m.a), !.addrPre = m.addrPre,
+     !.addr = AddrOk(m.t, m.a),
      !.reach = agent[m.a].room \in LiveRooms(TokOwner(m.t))]
 
-\* The record is there, owned by the member the handler read (Bug
-\* "noInboxOwnerCheck" drops this and the precondition's owner check; Bug
-\* "noPreOwnerCheck" drops only the precondition's), and live; the
-\* entry and, for a token with limits, the agent's reply right, in one step.
-\* With WriteFails the append can throw: the reply right is undone.
+\* Inside the lock: the record is there and live, and the sender decision is
+\* read again with the live office (the agent alive, its manager the
+\* record's owner, the agent in the token's rooms and in a room the manager
+\* reaches); then the entry and, for a token with limits, the agent's reply
+\* right, in one step. Bug "inboxCheckBeforeLock": the write checks only
+\* that the record's owner is the manager read before the wait (gap
+\* inboxQueueStale before task 61c3af30). Bug "noInboxOwnerCheck" drops the
+\* owner check here and in the precondition; Bug "noPreOwnerCheck" only in
+\* the precondition. With WriteFails the append can throw: the reply right
+\* is undone.
 InboxRun(i) ==
   LET m == inb[i]
       j == <<"inbox", i>>
       t == m.t
-      okRec == Stored(t) /\ (m.uid = TokOwner(t) \/ Bug("noInboxOwnerCheck"))
-               /\ (Live(t) \/ Bug("noEnqueueLiveCheck"))
+      a == m.a
+      owner == IF Bug("inboxCheckBeforeLock") THEN m.uid ELSE agent[a].mgr
+      again == Bug("inboxCheckBeforeLock")
+               \/ (agent[a].alive /\ InboxRooms(a, t) /\ InboxReach(a))
+      okRec == Stored(t) /\ (owner = TokOwner(t) \/ Bug("noInboxOwnerCheck"))
+               /\ (Live(t) \/ Bug("noEnqueueLiveCheck")) /\ again
       limited == Kind(t) # "full"
   IN /\ m.st = "queued" /\ Holds(j)
      /\ Release(j)
      /\ inb' = [inb EXCEPT ![i].st = "done"]
      /\ IF ~okRec
-        THEN /\ seen' = seen \cup {"inboxRefused"}
+        THEN /\ seen' = seen \cup {IF Live(t) THEN "inboxSenderRefused"
+                                   ELSE "inboxRefused"}
              /\ UNCHANGED <<tok, evs, sock>>
-        ELSE \/ /\ evs' = evs \cup {EntryEv(m, TRUE)} \cup PushEvs(t, m.a)
+        ELSE \/ /\ evs' = evs \cup {EntryEv(m, TRUE)} \cup PushEvs(t, a)
                 /\ sock' = SockAfter(t)
                 /\ tok' = IF limited
-                          THEN [tok EXCEPT ![t].heard = @ \cup {m.a}] ELSE tok
+                          THEN [tok EXCEPT ![t].heard = @ \cup {a}] ELSE tok
                 /\ UNCHANGED seen
              \/ /\ WriteFails
                 /\ tok' = IF limited /\ Bug("heardOnFailedWrite")
-                          THEN [tok EXCEPT ![t].heard = @ \cup {m.a}] ELSE tok
+                          THEN [tok EXCEPT ![t].heard = @ \cup {a}] ELSE tok
                 /\ seen' = seen \cup {"writeFailed"}
                 /\ UNCHANGED <<evs, sock>>
      /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, mintPack, req,
@@ -1215,21 +1297,13 @@ NoDeadInbox ==
 
 \* A token's effect fits its member's current reach and its own limits: the
 \* live role, rooms and pack and the token's kind allow it at that step.
-\* Gap "sendQueueStale" (task 475ddf3e): allowed at authorize, not at the
-\* delivery.
 WithinReach ==
-  \A e \in evs :
-    e.kind \in {"send", "owner"} =>
-      \/ e.ok
-      \/ Gap("sendQueueStale") /\ e.queueStale
+  \A e \in evs : e.kind \in {"send", "owner"} => e.ok
 
 \* Text reaches an agent unmarked only when the agent fits the token's live
 \* pack and the token is not replies-only, at the delivery.
 MarkedText ==
-  \A e \in evs :
-    e.kind = "send" =>
-      \/ e.markOk
-      \/ Gap("sendQueueStale") /\ e.queueMark
+  \A e \in evs : e.kind = "send" => e.markOk
 
 \* A replies-only token writes only replies to agents that wrote to it,
 \* marked replies only, and never an owner op.
@@ -1246,18 +1320,14 @@ HeardHonest ==
 
 \* The inbox delivers an agent's message only to the token it addressed,
 \* while that token is live, belongs to the agent's manager and has the
-\* agent's room. Gap "inboxQueueStale" (task 61c3af30): so at the
-\* precondition, not at the
-\* write. A socket gets only its own token's entries.
+\* agent's room, at the write. A socket gets only its own token's entries.
 InboxToAddressee ==
-  /\ \A e \in evs :
-       e.kind = "entry" => e.addr \/ (Gap("inboxQueueStale") /\ e.addrPre)
+  /\ \A e \in evs : e.kind = "entry" => e.addr
   /\ \A e \in evs : e.kind = "push" => e.sockT = e.t
 
-\* At the write, the member reaches the agent's room. Gap
-\* "inboxOutsideReach" (task 0bf6aaf4): nothing checks it.
+\* At the write, the token's member reaches the agent's room.
 InboxWithinReach ==
-  \A e \in evs : e.kind = "entry" => e.reach \/ Gap("inboxOutsideReach")
+  \A e \in evs : e.kind = "entry" => e.reach
 
 \* No token minted before its member's removal acts after the removal or
 \* after a restore.
@@ -1287,8 +1357,10 @@ W_RevokeWaits == W_Seen("revokeWaits")
 W_AuthRefused == W_Seen("authRefused")
 W_BodyRefused == W_Seen("bodyRefused")
 W_SendDead == W_Seen("sendDead")
+W_SendRefusedInLock == W_Seen("sendRefusedInLock")
 W_DrainDead == W_Seen("drainDead")
 W_InboxRefused == W_Seen("inboxRefused")
+W_InboxSenderRefused == W_Seen("inboxSenderRefused")
 W_SockClosed == W_Seen("sockClosed")
 W_WriteFailed == W_Seen("writeFailed")
 W_MintInGap == W_Seen("mintInGap")

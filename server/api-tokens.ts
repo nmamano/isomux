@@ -598,13 +598,48 @@ export function apiTokenHeardFrom(tokenId: string, agentId: string): boolean {
   return tokens!.get(tokenId)?.repliedAgentIds?.includes(agentId) ?? false;
 }
 
+// The writing agent as the office sees it now: its manager, name and room,
+// or null when it may not write to the token (apiTokenInboxSender in
+// server/isomux-office.ts).
+export type ApiTokenInboxSender = {
+  userId: string;
+  name: string;
+  roomName: string;
+};
+
+// The agent as the inbox reads it: its manager (none for an unmanaged
+// agent), room and display.
+export type ApiTokenInboxAgent = {
+  userId: string | null;
+  roomId: string;
+  name: string;
+  roomName: string;
+};
+
+// Whether this agent may write to the token now, as the entry names it: the
+// token is live and its member manages the agent; a room-limited token takes
+// only agents in its rooms; and the member can access the agent's room now.
+// The office reads it in the precondition apiTokenInboxTargetAvailable and
+// again inside the lock.
+export function apiTokenInboxSenderOf(
+  tokenId: string,
+  agent: ApiTokenInboxAgent | null,
+  memberHasRoomAccess: (userId: string, roomId: string) => boolean,
+  now = Date.now(),
+): ApiTokenInboxSender | null {
+  if (!agent?.userId) return null;
+  if (!isLiveApiTokenOwnedBy(tokenId, agent.userId, now)) return null;
+  const rooms = apiTokenRoomsById(tokenId);
+  if (rooms !== null && !rooms.includes(agent.roomId)) return null;
+  if (!memberHasRoomAccess(agent.userId, agent.roomId)) return null;
+  return { userId: agent.userId, name: agent.name, roomName: agent.roomName };
+}
+
 export async function enqueueApiTokenInboxMessage(input: {
   tokenId: string;
-  userId: string;
   text: string;
   senderAgentId: string;
-  senderAgentName: string;
-  senderRoomName: string;
+  sender: () => ApiTokenInboxSender | null;
   now?: number;
 }): Promise<
   | {
@@ -619,7 +654,15 @@ export async function enqueueApiTokenInboxMessage(input: {
     ensureLoaded();
     const now = input.now ?? Date.now();
     const record = tokens!.get(input.tokenId);
-    if (!record || record.userId !== input.userId || !isLive(record, now)) {
+    // The agent is read here, inside the lock, not before the wait: a manager
+    // change, a move or a lost room while it waited refuses the write.
+    const sender = input.sender();
+    if (
+      !sender ||
+      !record ||
+      record.userId !== sender.userId ||
+      !isLive(record, now)
+    ) {
       return { ok: false as const, reason: "unavailable" as const };
     }
     const message: ApiTokenInboxMessage = {
@@ -629,8 +672,8 @@ export async function enqueueApiTokenInboxMessage(input: {
       sentAt: now,
       text: input.text,
       senderAgentId: input.senderAgentId,
-      senderAgentName: input.senderAgentName,
-      senderRoomName: input.senderRoomName,
+      senderAgentName: sender.name,
+      senderRoomName: sender.roomName,
     };
     // A token with limits may answer this agent from now on (replies only,
     // and the pack rule of server/identity/agent-fit.ts). Undone if the entry
@@ -663,14 +706,19 @@ export async function enqueueApiTokenInboxMessage(input: {
 
 // Hold the same queue as agent replies through the acceptance decision, so a
 // fast reply cannot overtake the send that caused it in the token conversation.
+// The agent a token's message went to, as its log entry names it.
+type ApiTokenSendTarget = {
+  targetAgentId: string;
+  targetAgentName: string;
+  targetRoomName: string;
+  text: string;
+};
+
+// `target` as a function is read when the send is accepted, inside the lock,
+// so the entry names the agent's room at the send.
 export async function sendApiTokenMessage(
   tokenId: string,
-  target: {
-    targetAgentId: string;
-    targetAgentName: string;
-    targetRoomName: string;
-    text: string;
-  },
+  target: ApiTokenSendTarget | (() => ApiTokenSendTarget),
   send: () => Promise<UserSendAcceptance>,
 ): Promise<
   | Exclude<UserSendAcceptance, { ok: true }>
@@ -696,7 +744,7 @@ export async function sendApiTokenMessage(
     const sentAt = Date.now();
     const sequence = record.lastSequence + 1;
     commitEntry(record, {
-      ...target,
+      ...(typeof target === "function" ? target() : target),
       direction: "to_agent",
       id,
       sentAt,

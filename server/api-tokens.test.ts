@@ -273,11 +273,9 @@ describe("personal API token persistence", () => {
 
     const reply = await enqueueApiTokenInboxMessage({
       tokenId: id,
-      userId: "u1",
       text: "result",
       senderAgentId: "a1",
-      senderAgentName: "Worker",
-      senderRoomName: "Lab",
+      sender: () => ({ userId: "u1", name: "Worker", roomName: "Lab" }),
     });
     expect(reply.ok).toBe(true);
     expect(apiTokenHeardFrom(id, "a1")).toBe(true);
@@ -319,33 +317,30 @@ describe("personal API token persistence", () => {
       expiresInDays: 30,
       now: 1_000,
     });
-    const input = {
+    const input = (userId: string) => ({
       tokenId: minted.apiToken.id,
       text: "hello",
       senderAgentId: "a1",
-      senderAgentName: "Worker",
-      senderRoomName: "Lab",
-    };
+      sender: () => ({ userId, name: "Worker", roomName: "Lab" }),
+    });
     // Positive control: the owner, live and unrevoked, gets through.
     const owner = await enqueueApiTokenInboxMessage({
-      ...input,
-      userId: "u1",
+      ...input("u1"),
       now: 2_000,
     });
     expect(owner.ok).toBe(true);
     expect(
-      await enqueueApiTokenInboxMessage({ ...input, userId: "u2", now: 2_000 }),
+      await enqueueApiTokenInboxMessage({ ...input("u2"), now: 2_000 }),
     ).toEqual({ ok: false, reason: "unavailable" });
     expect(
       await enqueueApiTokenInboxMessage({
-        ...input,
-        userId: "u1",
+        ...input("u1"),
         now: minted.apiToken.expiresAt!,
       }),
     ).toEqual({ ok: false, reason: "unavailable" });
     expect(await revokeApiToken("u1", minted.apiToken.id)).toBe(true);
     expect(
-      await enqueueApiTokenInboxMessage({ ...input, userId: "u1", now: 2_000 }),
+      await enqueueApiTokenInboxMessage({ ...input("u1"), now: 2_000 }),
     ).toEqual({ ok: false, reason: "unavailable" });
   });
 });
@@ -447,11 +442,9 @@ describe("API token log secret masking", () => {
 async function inboxMessage(tokenId: string, text: string) {
   return enqueueApiTokenInboxMessage({
     tokenId,
-    userId: "u1",
     text,
     senderAgentId: "a1",
-    senderAgentName: "Worker",
-    senderRoomName: "Lab",
+    sender: () => ({ userId: "u1", name: "Worker", roomName: "Lab" }),
   });
 }
 async function readInbox(tokenId: string, after = 0) {
