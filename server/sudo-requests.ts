@@ -29,7 +29,7 @@ import {
 } from "../shared/i18n/log-message.ts";
 import { english } from "./i18n.ts";
 import {
-  askVisibleTo,
+  askVisibleToChecked,
   AsksUnavailableError,
   type AskAudienceDeps,
   type AskStore,
@@ -48,6 +48,9 @@ import {
   type SudoStartOptions,
 } from "./sudo-runner.ts";
 import type { SudoRunRow, SudoRunStore } from "./sudo-run-store.ts";
+import { askName } from "./policy/asks.ts";
+import type { PolicyFailure } from "./policy/core.ts";
+import { isPolicyFailure } from "./policy/schedules.ts";
 
 export type SudoOutcome =
   | "started" // the run started; the ask closed
@@ -271,8 +274,19 @@ export function createSudoRequests(deps: SudoRequestDeps) {
     }
   }
 
+  // A failure of the policy core: the rules made no choice (a bug, never a
+  // refusal). 500 with its code.
+  const unchecked = (f: PolicyFailure): SudoRequestFailure => ({
+    ok: false,
+    status: 500,
+    code: f.failure,
+    message: "Isomux could not check the request",
+  });
+
   // The request, when this member may answer it: the member it names, and
   // still an office owner (the box account's password is the owner's).
+  // ask.see use "sudo" (server/policy/asks.ts): the audience's owner answer
+  // (false for a room-limited token) and the member's role.
   function answerable(
     userId: string | null,
     agentId: string,
@@ -282,13 +296,11 @@ export function createSudoRequests(deps: SudoRequestDeps) {
     const entry = openRequests().find((e) => e.sudo.requestId === requestId);
     if (!entry || entry.agentId !== agentId)
       return { ok: false, status: 404, code: "not_found" };
-    if (
-      !userId ||
-      !askVisibleTo(entry, userId, audience) ||
-      !audience.isOfficeOwner(userId) ||
-      !deps.isOfficeOwner(userId)
-    )
-      return { ok: false, status: 403, code: "forbidden" };
+    const seen = askVisibleToChecked(entry, userId, audience, {
+      roleOwner: (id) => deps.isOfficeOwner(id),
+    });
+    if (isPolicyFailure(seen)) return unchecked(seen);
+    if (!userId || !seen) return { ok: false, status: 403, code: "forbidden" };
     return { ok: true, entry, userId };
   }
 
@@ -457,7 +469,13 @@ export function createSudoRequests(deps: SudoRequestDeps) {
     const cwd = deps.agentCwd(agentId);
     if (manager === undefined || cwd === null)
       return { ok: false, status: 404, code: "not_found" };
-    if (deps.agentLimited(agentId))
+    // ask.name use "sudoOpener" (server/policy/asks.ts).
+    const opener = askName({
+      use: "sudoOpener",
+      limited: () => deps.agentLimited(agentId),
+    });
+    if (isPolicyFailure(opener)) return unchecked(opener);
+    if (!opener)
       return {
         ok: false,
         status: 403,
@@ -514,7 +532,14 @@ export function createSudoRequests(deps: SudoRequestDeps) {
         };
       memberUserId = found.id;
     }
-    if (memberUserId === null || !deps.isOfficeOwner(memberUserId))
+    // ask.name use "sudo" (server/policy/asks.ts).
+    const named = askName({
+      use: "sudo",
+      memberIsOfficeOwner: () =>
+        memberUserId !== null && deps.isOfficeOwner(memberUserId),
+    });
+    if (isPolicyFailure(named)) return unchecked(named);
+    if (memberUserId === null || !named)
       return {
         ok: false,
         status: 403,

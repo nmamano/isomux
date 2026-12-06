@@ -37,10 +37,14 @@ import {
 import { msg, type LogMessage } from "../shared/i18n/log-message.ts";
 import {
   askVisibleTo,
+  askVisibleToChecked,
   AsksUnavailableError,
   type AskAudienceDeps,
   type AskStore,
 } from "./asks.ts";
+import { askAnswer, askName } from "./policy/asks.ts";
+import type { PolicyFailure } from "./policy/core.ts";
+import { isPolicyFailure } from "./policy/schedules.ts";
 import {
   isAppReservedSecretName,
   checkSecretExchange,
@@ -133,6 +137,15 @@ export type SecretRequestFailure = {
 };
 
 export type SecretRequestResult<T> = ({ ok: true } & T) | SecretRequestFailure;
+
+// A failure of the policy core: the rules made no choice (a bug, never a
+// refusal). 500 with its code.
+const unchecked = (f: PolicyFailure): SecretRequestFailure => ({
+  ok: false,
+  status: 500,
+  code: f.failure,
+  message: "Isomux could not check the request",
+});
 
 type SecretAsk = AskEntry & { secret: SecretAskRequest };
 // A saved secret with its value: the source of a copyFrom save.
@@ -413,8 +426,10 @@ export function createSecretRequests(deps: SecretRequestDeps) {
     if (!entry || entry.agentId !== agentId)
       return { ok: false, status: 404, code: "not_found" };
     const scope = scopeOf(entry);
-    if (!scope || !askVisibleTo(entry, userId, audience))
-      return { ok: false, status: 403, code: "forbidden" };
+    if (!scope) return { ok: false, status: 403, code: "forbidden" };
+    const seen = askVisibleToChecked(entry, userId, audience);
+    if (isPolicyFailure(seen)) return unchecked(seen);
+    if (!seen) return { ok: false, status: 403, code: "forbidden" };
     return { ok: true, entry, scope };
   }
 
@@ -549,8 +564,15 @@ export function createSecretRequests(deps: SecretRequestDeps) {
   ): Promise<SecretRequestResult<{ name: string }>> {
     const request = entry.secret;
     const fromUserId = request.ownerUserId;
-    if (!human || !userId || !fromUserId || userId !== fromUserId)
-      return forbidden;
+    // ask.answer use "passOn" (server/policy/asks.ts).
+    const may = askAnswer({
+      use: "passOn",
+      userId,
+      human,
+      subjectUserId: fromUserId,
+    });
+    if (isPolicyFailure(may)) return unchecked(may);
+    if (!may || !userId || !fromUserId) return forbidden;
     if (Object.keys(body).length > 0)
       return invalidRequest("the body takes no fields");
     const { name, app, toUserId } = request;
@@ -721,7 +743,15 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       return invalidRequest(
         "with copyFrom the body takes no other field: the copy keeps its own hosts, form and exchange",
       );
-    if (!human || !userId || userId === scope.userId) return forbidden;
+    // ask.answer use "copyFrom" (server/policy/asks.ts).
+    const may = askAnswer({
+      use: "copyFrom",
+      userId,
+      human,
+      subjectUserId: scope.userId,
+    });
+    if (isPolicyFailure(may)) return unchecked(may);
+    if (!may || !userId) return forbidden;
     const own: SecretScope = { kind: "user", userId };
     if (request.kind === "variable") {
       const value = deps.readVariable?.(own, name) ?? null;
@@ -931,12 +961,17 @@ export function createSecretRequests(deps: SecretRequestDeps) {
       scopeName === "personal" &&
       (kind === "secret" || kind === "variable") &&
       ownerId === managerId;
-    if (
-      answerId !== undefined &&
-      answerId !== ownerId &&
-      !forManager &&
-      !deps.audience.isOfficeOwner(answerId)
-    )
+    // ask.name use "secret" (server/policy/asks.ts).
+    const named = askName({
+      use: "secret",
+      answerSet: answerId !== undefined,
+      answerIsOwner: answerId !== undefined && answerId === ownerId,
+      forManager,
+      answerIsOfficeOwner: () =>
+        answerId !== undefined && deps.audience.isOfficeOwner(answerId),
+    });
+    if (isPolicyFailure(named)) return unchecked(named);
+    if (!named)
       return {
         ok: false,
         status: 403,

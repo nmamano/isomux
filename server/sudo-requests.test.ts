@@ -37,6 +37,11 @@ import type { SudoProbe, SudoRunResult, SudoStart } from "./sudo-runner.ts";
 import { createSudoRunStore, type SudoRunStore } from "./sudo-run-store.ts";
 import { localAgentFs } from "./agent-host.ts";
 import { createNotReadyHost } from "./member-hosts.ts";
+import { takePolicyEvents } from "./policy/policy-events.ts";
+import {
+  plantFactsInvalid as plant,
+  restorePlantedPolicies,
+} from "./test-support/policy-plant.ts";
 
 const PASSWORD = "Mark3r-pa55word-43a28eed";
 const COMMAND = "apt-get install -y jq";
@@ -1437,5 +1442,75 @@ describe("the password goes to the runner only", () => {
     }
     // It did reach the runner.
     expect(t.starts.map((s) => s.password)).toContain(PASSWORD);
+  });
+});
+
+// Task 00d83732 slice 18: the policy core decides who opens and who answers
+// (ask.name, ask.see use "sudo"). A failure of the rules is a 500 with its
+// code at each site, never a refusal that lies and never an allow.
+describe("a failure of the policy core", () => {
+  afterEach(restorePlantedPolicies);
+
+  // MUTANT: answerable reads the failure as a refusal (403) or as an allow
+  // (the run starts) (each dies on the list).
+  it("at the answer: Run and Decline answer 500 with the code; nothing runs and the ask stays open", async () => {
+    const t = setup();
+    const requestId = await open(t);
+    plant("ask-facts-invalid");
+    const results = [
+      await run(t, requestId),
+      t.requests.decline("u-owner", "a1", requestId),
+    ];
+    expect(results.map(failure)).toEqual([
+      "500 policy_facts_invalid",
+      "500 policy_facts_invalid",
+    ]);
+    expect(t.starts).toEqual([]);
+    expect(t.asks.listAll()).toHaveLength(1);
+    takePolicyEvents();
+  });
+
+  // MUTANT: the opener's or the member's decision reads the failure as its
+  // refusal (403) or as an allow (an ask opens) (each dies on its line).
+  it("at the open: the opener's and the named member's decisions each answer 500 with the code; no ask opens", async () => {
+    const t = setup();
+    plant("name-facts-invalid", "sudoOpener");
+    const opener = await t.requests.open("a1", {
+      command: COMMAND,
+      reason: REASON,
+    });
+    plant("name-facts-invalid", "sudo");
+    const named = await t.requests.open("a1", {
+      command: COMMAND,
+      reason: REASON,
+    });
+    expect([failure(opener), failure(named)]).toEqual([
+      "500 policy_facts_invalid",
+      "500 policy_facts_invalid",
+    ]);
+    expect(t.asks.listAll()).toEqual([]);
+    takePolicyEvents();
+  });
+
+  // S1 of the design: the opener's decision stays where agent_limited was,
+  // before the body is read. MUTANT: one decision at the member site (a
+  // limited agent with a bad body gets the body's 400).
+  it("a limited agent with a bad body is still refused as limited first", async () => {
+    const t = setup();
+    const results = [
+      await t.requests.open("a4", { reason: REASON }),
+      await t.requests.open("a4", { command: COMMAND }),
+      await t.requests.open("a4", {
+        command: COMMAND,
+        reason: REASON,
+        member: "Zed",
+      }),
+    ];
+    expect(results.map(failure)).toEqual([
+      "403 agent_limited",
+      "403 agent_limited",
+      "403 agent_limited",
+    ]);
+    expect(t.asks.listAll()).toEqual([]);
   });
 });

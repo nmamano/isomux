@@ -28,6 +28,11 @@ import {
   type App,
   type Settled,
 } from "./test-support/secret-requests-fixture.ts";
+import { takePolicyEvents } from "./policy/policy-events.ts";
+import {
+  plantFactsInvalid,
+  restorePlantedPolicies,
+} from "./test-support/policy-plant.ts";
 
 afterEach(removeSetupRoots);
 
@@ -2454,5 +2459,51 @@ describe("a manager change", () => {
     const live = t.asks.listForAgent("a1");
     expect(live).toHaveLength(SECRET_REQUESTS_OPEN_MAX);
     expect(live.every((e) => e.memberUserId === "u-bob")).toBe(true);
+  });
+});
+
+// Task 00d83732 slice 18: the policy core decides who answers (ask.see) and
+// whom a request may name (ask.name use "secret"). A failure of the rules is
+// a 500 with its code, never a refusal that lies and never an allow.
+describe("a failure of the policy core", () => {
+  afterEach(restorePlantedPolicies);
+
+  // MUTANT: answerable reads the failure as a refusal (403) or as an allow
+  // (the value is saved) (each dies on the list).
+  it("at the answer: a save and a decline answer 500 with the code; nothing is stored and the request stays open", async () => {
+    const t = setup();
+    const requestId = opened(t.requests.open("a1", ASK));
+    plantFactsInvalid("ask-facts-invalid");
+    const results = [
+      await t.requests.save("u-alice", "a1", requestId, { value: VALUE }),
+      t.requests.decline("u-alice", "a1", requestId),
+    ];
+    expect(results.map(failure)).toEqual([
+      "500 policy_facts_invalid",
+      "500 policy_facts_invalid",
+    ]);
+    expect(t.store.list({ kind: "user", userId: "u-alice" })).toEqual([]);
+    expect(t.asks.listAll()).toHaveLength(1);
+    expect(outcomes(t)).toEqual([]);
+    takePolicyEvents();
+  });
+
+  // MUTANT: the open reads the failure as member_not_allowed (403) or as an
+  // allow (a request opens) (each dies on the list).
+  it("at the open: whom the request names answers 500 with the code, named or not; no request opens", () => {
+    const t = setup();
+    plantFactsInvalid("name-facts-invalid", "secret");
+    const results = [
+      t.requests.open("a1", ASK),
+      t.requests.open("a1", { ...ASK, name: "OTHER", member: "Bob" }),
+      t.requests.open("a1", { ...ASK, name: "OFFICE", scope: "office" }),
+    ];
+    expect(results.map(failure)).toEqual([
+      "500 policy_facts_invalid",
+      "500 policy_facts_invalid",
+      "500 policy_facts_invalid",
+    ]);
+    expect(t.asks.listAll()).toEqual([]);
+    takePolicyEvents();
   });
 });

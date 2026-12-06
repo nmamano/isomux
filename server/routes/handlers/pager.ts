@@ -38,7 +38,7 @@ import {
   askAgentId,
   askAudienceFor,
   askShownToOwnerAsOther,
-  askVisibleTo,
+  askViewFor,
   AsksUnavailableError,
   ASK_PAGES_MAX_OPEN_PER_SOURCE,
   type AskAudienceDeps,
@@ -141,10 +141,9 @@ export function pagerHandlers(deps: PagerDeps): Record<string, RouteHandler> {
   // Whether a member sees an open paged ask.
   const memberSees = (entry: AskEntry, userId: string, identity: Identity) => {
     const audience = askAudienceFor(deps.audience, identity);
-    return (
-      askVisibleTo(entry, userId, audience) ||
-      askShownToOwnerAsOther(entry, userId, audience)
-    );
+    // One ask.see (askViewFor); a failure reads as not seen.
+    const view = askViewFor(entry, userId, audience);
+    return view === "own" || view === "other";
   };
   // Whether a member sees a closed one: a member it was for at the close,
   // while they reach its agent's room; an owner as another member's.

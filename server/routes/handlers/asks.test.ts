@@ -36,6 +36,11 @@ import {
   type AskClosure,
   type AskEntry,
 } from "../../../shared/types.ts";
+import { takePolicyEvents } from "../../policy/policy-events.ts";
+import {
+  plantFactsInvalid,
+  restorePlantedPolicies,
+} from "../../test-support/policy-plant.ts";
 
 const member: Identity = {
   scope: "user",
@@ -2922,5 +2927,103 @@ describe("a reply draft's Send and the may-have-gone-out mark", () => {
     expect(await t.reply("Send")).toBe("409 messaging_app_unknown");
     expect(t.store.get(t.id)?.messaging).toEqual(DRAFT);
     expect(t.saved().find((e) => e.id === t.id)).toEqual(before);
+  });
+});
+
+// Task 00d83732 slice 18: who reads and answers an ask is ask.see (and
+// ask.ownerView for an office owner). A failure of the rules is a 500 with
+// its code at each answer site, nothing delivered; a list leaves the ask out.
+describe("a failure of the policy core", () => {
+  afterEach(restorePlantedPolicies);
+  const call = (
+    t: ReturnType<typeof rig>,
+    name: string,
+    params: Record<string, string> = {},
+    body: unknown = {},
+  ) =>
+    t.handlers[name]({
+      identity: member,
+      params: { askId: t.entry.id, ...params },
+      body,
+      rawBody: "",
+      query: new URLSearchParams(),
+      req: new Request("http://localhost/"),
+      callerSessionIdHash: "sess-hash",
+    });
+  // The outcome, or "pending" when the handler waits (a delivery held open).
+  const settle = async (
+    t: ReturnType<typeof rig>,
+    pending: ReturnType<typeof call>,
+  ) =>
+    Promise.race([
+      t.outcome(pending),
+      new Promise<string>((r) => setTimeout(() => r("pending"), 200)),
+    ]);
+
+  // MUTANT: readableBy or runAction reads the failure as not found (404),
+  // or as readable (the reply is delivered: "pending"), or a list reads it
+  // as visible (each dies on the list).
+  it("reply, dismiss, ack, the command run, the file and the action run answer 500 with the code; nothing is delivered; the list leaves the ask out", async () => {
+    const t = rig({
+      commandRuns: {
+        run: async () => {
+          throw new Error("unused");
+        },
+      } as unknown as AsksDeps["commandRuns"],
+    });
+    // The enabling state: the member lists and reads the ask.
+    const listed = (await call(t, "asks.list")) as {
+      kind: string;
+      body?: unknown;
+    };
+    expect((listed.body as unknown[] | undefined)?.length).toBe(1);
+    plantFactsInvalid("ask-facts-invalid");
+    const outcomes = [
+      await settle(t, call(t, "asks.reply", {}, { text: "Pat" })),
+      await settle(t, call(t, "asks.dismiss", {}, {})),
+      await settle(t, call(t, "asks.ack")),
+      await settle(t, call(t, "asks.runCommand", {}, { command: "ls" })),
+      await settle(t, call(t, "asks.getFile", { filename: "a.txt" })),
+      await settle(t, call(t, "asks.runAction")),
+    ];
+    expect(outcomes).toEqual(Array(6).fill("500 policy_facts_invalid"));
+    expect(t.delivered).toEqual([]);
+    const after = (await call(t, "asks.list")) as { body?: unknown };
+    expect(after.body).toEqual([]);
+    takePolicyEvents();
+  });
+
+  // An office owner answers another member's ask through ask.ownerView,
+  // asked only when ask.see says no. Only ask.ownerView fails here. MUTANT:
+  // readableBy reads ask.ownerView's failure as shown (the reply is
+  // delivered: "pending") or as not shown (404) (dies on the list).
+  it("an office owner on another member's ask: a failure of ask.ownerView alone answers 500 with the code; nothing is delivered", async () => {
+    const t = rig({ isOfficeOwner: (id) => id === "u-owner" });
+    const owner: Identity = {
+      scope: "user",
+      userId: "u-owner",
+      role: "owner",
+      capabilities: USER_CAPABILITIES,
+    };
+    const as = (name: string, body: unknown = {}) =>
+      t.handlers[name]({
+        identity: owner,
+        params: { askId: t.entry.id },
+        body,
+        rawBody: "",
+        query: new URLSearchParams(),
+        req: new Request("http://localhost/"),
+        callerSessionIdHash: "sess-hash",
+      });
+    // The enabling state: the owner lists u1's ask as another member's.
+    const others = (await as("asks.listOthers")) as { body?: unknown };
+    expect((others.body as unknown[] | undefined)?.length).toBe(1);
+    plantFactsInvalid("ask-facts-invalid", undefined, "ask.ownerView");
+    expect([
+      await settle(t, as("asks.reply", { text: "Pat" })),
+      await settle(t, as("asks.getFile")),
+    ]).toEqual(["500 policy_facts_invalid", "500 policy_facts_invalid"]);
+    expect(t.delivered).toEqual([]);
+    takePolicyEvents();
   });
 });

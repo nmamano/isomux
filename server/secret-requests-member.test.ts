@@ -18,6 +18,11 @@ import {
   setup,
   VALUE,
 } from "./test-support/secret-requests-fixture.ts";
+import { takePolicyEvents } from "./policy/policy-events.ts";
+import {
+  plantFactsInvalid,
+  restorePlantedPolicies,
+} from "./test-support/policy-plant.ts";
 
 afterEach(removeSetupRoots);
 
@@ -272,6 +277,27 @@ describe("a copy of the member's own saved secret", () => {
     if (!made.ok) throw new Error(`source not created: ${made.kind}`);
     return t;
   }
+
+  // Task 00d83732 slice 18: ask.answer use "copyFrom" decides; a failure is
+  // a 500 with its code. Only ask.answer fails here: the member still sees
+  // and answers the request. MUTANT: the copy reads the failure as
+  // forbidden (403) or as an allow (the value is copied) (each dies here).
+  it("a failure of the policy core at the copy: 500 with the code; nothing is copied and the request stays open", async () => {
+    const t = copying();
+    const id = opened(t.requests.open("a1", TO_BOB));
+    plantFactsInvalid("answer-facts-invalid");
+    try {
+      expect(visibleTo(t, id, "u-bob")).toBe(true);
+      expect(await saveAs(t, "u-bob", id, { copyFrom: "BOB_KEY" })).toBe(
+        "500 policy_facts_invalid",
+      );
+    } finally {
+      restorePlantedPolicies();
+    }
+    expect(t.store.readSecretValues(alice, "GH_TOKEN")).toBeNull();
+    expect(isOpen(t, id)).toBe(true);
+    takePolicyEvents();
+  });
 
   it("goes into the manager's secrets with the source's hosts and form, never the agent's proposal; the member's own stays as it was", async () => {
     const t = copying();

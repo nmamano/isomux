@@ -530,6 +530,69 @@ export interface TargetJobFacts {
   ownsJob: boolean;
 }
 
+// ask.see and ask.ownerView (row 18, server/policy/asks.ts): who sees and
+// answers an ask (askVisibleTo), and an office owner who sees another
+// member's (askShownToOwnerAsOther). use "sudo" adds the owner role
+// (sudo-requests.ts answerable). isOfficeOwner is the audience's answer
+// (false for a room-limited token); roleOwner is the member's role, read
+// only on "sudo". kind: "none" (no value request), "secret" (kind absent
+// on disk), "variable", "mcp-server", "discord-bot", "pass-on" or "other"
+// (a later release's kind). scope:
+// "none", "personal" or "office".
+export interface AskViewerFacts {
+  hasUser: boolean;
+  isOfficeOwner: boolean;
+  roleOwner: boolean;
+  isAskMember: boolean;
+  isRequestMember: boolean;
+  isSecretOwner: boolean;
+}
+export interface AskItemFacts {
+  use: string;
+  hasAgent: boolean;
+  roomKnown: boolean;
+  canSeeRoom: boolean;
+  roomAsk: boolean;
+  roomHidden: boolean;
+  scope: string;
+  answerUserSet: boolean;
+  answerIsViewer: boolean;
+  ownerSet: boolean;
+  kind: string;
+  ownerManagesAgent: boolean;
+  sudoAsk: boolean;
+  isApp: boolean;
+}
+
+// ask.name (row 18): who an ask may name, and who may open one. use
+// "sudoOpener": the agent is not below Standard (sudo-requests.ts open);
+// "sudo": the named member is an office owner; "secret": the named
+// answerer is the value's owner, an office owner, or any member for a
+// personal secret or variable owned by the manager (forManager).
+export interface AskOpenerFacts {
+  limited: boolean;
+}
+export interface AskNomineeFacts {
+  use: string;
+  answerSet: boolean;
+  answerIsOwner: boolean;
+  isOfficeOwner: boolean;
+  forManager: boolean;
+}
+
+// ask.answer (row 18): the pass-on card (use "passOn": only its owner) and
+// a copy of the member's own value (use "copyFrom": not the scope's user),
+// both only by a person with a user.
+export interface AskAnswererFacts {
+  hasUser: boolean;
+  human: boolean;
+}
+export interface AskValueFacts {
+  use: string;
+  isRequestOwner: boolean;
+  isScopeUser: boolean;
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -647,6 +710,30 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "ask.see";
+      principal: AskViewerFacts;
+      resource: AskItemFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "ask.ownerView";
+      principal: AskViewerFacts;
+      resource: AskItemFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "ask.name";
+      principal: AskOpenerFacts;
+      resource: AskNomineeFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "ask.answer";
+      principal: AskAnswererFacts;
+      resource: AskValueFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "secret.swap";
       principal: SecretClientFacts;
       resource: SecretFacts;
@@ -699,6 +786,10 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "sender.author",
   "target.reach",
   "target.job",
+  "ask.see",
+  "ask.ownerView",
+  "ask.name",
+  "ask.answer",
 ];
 
 // The principal and resource entity types of each action in
@@ -749,6 +840,10 @@ export const ACTION_TYPES: Readonly<
   "sender.author": { principal: "AuthorSource", resource: "DiscordAuthor" },
   "target.reach": { principal: "TargetOwner", resource: "TargetAgent" },
   "target.job": { principal: "JobOwner", resource: "TargetJob" },
+  "ask.see": { principal: "AskViewer", resource: "AskItem" },
+  "ask.ownerView": { principal: "AskViewer", resource: "AskItem" },
+  "ask.name": { principal: "AskOpener", resource: "AskNominee" },
+  "ask.answer": { principal: "AskAnswerer", resource: "AskValue" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -797,6 +892,9 @@ export const POLICY_IDS = {
   senderFactsInvalid: "sender-facts-invalid",
   targetFactsInvalid: "target-facts-invalid",
   jobFactsInvalid: "job-facts-invalid",
+  askFactsInvalid: "ask-facts-invalid",
+  nameFactsInvalid: "name-facts-invalid",
+  answerFactsInvalid: "answer-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -819,6 +917,9 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.senderFactsInvalid,
   POLICY_IDS.targetFactsInvalid,
   POLICY_IDS.jobFactsInvalid,
+  POLICY_IDS.askFactsInvalid,
+  POLICY_IDS.nameFactsInvalid,
+  POLICY_IDS.answerFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

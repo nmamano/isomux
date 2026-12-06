@@ -98,6 +98,8 @@ import type {
   AskLogEventWire,
 } from "../../../shared/contract-shapes.ts";
 import type { UserSendAcceptance } from "../../internal-types.ts";
+import type { PolicyFailure } from "../../policy/core.ts";
+import { isPolicyFailure } from "../../policy/schedules.ts";
 import {
   askAgentWire,
   askAgentId,
@@ -107,6 +109,8 @@ import {
   askRoomAudience,
   askShownToOwnerAsOther,
   askVisibleTo,
+  askVisibleToChecked,
+  askViewFor,
   AsksUnavailableError,
   ASK_MEMBERS_MAX,
   ASK_AFFORDANCE_KEYS,
@@ -501,15 +505,22 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
 
   // An open entry the caller may read and answer: their own while they can
   // still reach the agent (askVisibleTo), or another member's for an office
-  // owner (askShownToOwnerAsOther).
-  const readableBy = (identity: Identity, id: string): AskEntry | null => {
+  // owner (askShownToOwnerAsOther). A failure of the policy core is its own
+  // answer: each caller answers it with a 500 (task 00d83732 slice 18).
+  const readableBy = (
+    identity: Identity,
+    id: string,
+  ): AskEntry | null | PolicyFailure => {
     const entry = store.get(id);
-    return entry &&
-      (askVisibleTo(entry, identity.userId, audienceFor(identity)) ||
-        askShownToOwnerAsOther(entry, identity.userId, audienceFor(identity)))
-      ? entry
-      : null;
+    if (!entry) return null;
+    const view = askViewFor(entry, identity.userId, audienceFor(identity));
+    if (isPolicyFailure(view)) return view;
+    return view === "none" ? null : entry;
   };
+
+  // A failure of the policy core at an answer site.
+  const unchecked = (f: PolicyFailure) =>
+    fail(500, f.failure, "Isomux could not check the ask");
 
   // A read file the ask references in place, probed again: it can be gone or
   // replaced since the ask was made. Served as agents.getFile serves a copy.
@@ -942,6 +953,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
         fail(400, "invalid_automate", "simplify takes no automate"),
       );
     const entry = readableBy(ctx.identity, ctx.params.askId);
+    if (isPolicyFailure(entry)) return refuse(unchecked(entry));
     if (!entry) return refuse(closedOrNotFound(ctx.identity, ctx.params.askId));
     // Before any other refusal of the ask, so every route answers it alike.
     // A draft the caller may not answer stays a 404 below.
@@ -1253,6 +1265,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   const ackPage: RouteHandler = (ctx) => {
     const userId = ctx.identity.userId;
     const entry = readableBy(ctx.identity, ctx.params.askId);
+    if (isPolicyFailure(entry)) return unchecked(entry);
     if (!entry || !userId)
       return closedOrNotFound(ctx.identity, ctx.params.askId);
     if (!entry.page || ringsNobody(entry))
@@ -1866,11 +1879,14 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   const runAction: RouteHandler = async (ctx) => {
     const id = ctx.params.askId;
     const entry = store.get(id);
-    if (
-      !entry?.memberUserId ||
-      !askVisibleTo(entry, ctx.identity.userId, audienceFor(ctx.identity))
-    )
-      return notFound();
+    if (!entry?.memberUserId) return notFound();
+    const seen = askVisibleToChecked(
+      entry,
+      ctx.identity.userId,
+      audienceFor(ctx.identity),
+    );
+    if (isPolicyFailure(seen)) return unchecked(seen);
+    if (!seen) return notFound();
     const runs = deps.stepRuns;
     const run =
       entry.step && runs
@@ -1921,6 +1937,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
   const runCommand: RouteHandler = async (ctx) => {
     const runs = deps.commandRuns;
     const entry = readableBy(ctx.identity, ctx.params.askId);
+    if (isPolicyFailure(entry)) return unchecked(entry);
     if (!entry || !deps.agent(entry.agentId) || !ctx.identity.userId)
       return notFound();
     if (!runs || entry.secret || entry.sudo || entry.messaging)
@@ -2036,7 +2053,15 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     const allSucceeded = (written.commands ?? []).every((command) =>
       written.runs?.some((r) => r.command === command && runSucceeded(r)),
     );
-    if (!allSucceeded || delivering.has(askId) || !readableBy(identity, askId))
+    // A failure of the policy core answers nothing for the member: the run's
+    // notice goes to the agent, as for an ask the member no longer reads.
+    const readable = readableBy(identity, askId);
+    if (
+      !allSucceeded ||
+      delivering.has(askId) ||
+      !readable ||
+      isPolicyFailure(readable)
+    )
       return notice();
     const text = askRunReply(written);
     delivering.add(askId);
@@ -2372,6 +2397,7 @@ export function askHandlers(deps: AsksDeps): Record<string, RouteHandler> {
     // owner gets the file of another member's ask too.
     "asks.getFile": guarded(async (ctx) => {
       const entry = readableBy(ctx.identity, ctx.params.askId);
+      if (isPolicyFailure(entry)) return unchecked(entry);
       const ref = entry?.readFiles?.find(
         (f) => f.filename === ctx.params.filename && f.path !== undefined,
       );

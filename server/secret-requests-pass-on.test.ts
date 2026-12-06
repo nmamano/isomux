@@ -16,6 +16,11 @@ import {
   VALUE,
   type App,
 } from "./test-support/secret-requests-fixture.ts";
+import { takePolicyEvents } from "./policy/policy-events.ts";
+import {
+  plantFactsInvalid,
+  restorePlantedPolicies,
+} from "./test-support/policy-plant.ts";
 
 afterEach(removeSetupRoots);
 
@@ -98,6 +103,38 @@ describe("a pass-on card", () => {
   }
   const approve = (t: T, card: Entry, userId = "u-alice") =>
     t.requests.save(userId, "a1", card.secret!.requestId, {}, undefined, true);
+
+  // Task 00d83732 slice 18: ask.answer use "passOn" decides the approve,
+  // and ask.see opens the card (openPassOn, a filter). MUTANT: the approve
+  // reads the failure as forbidden (403) or as an allow (the value is
+  // passed on); openPassOn reads a failure of ask.see as seen (a card
+  // opens) (each dies on its line).
+  it("a failure of the policy core: the approve answers 500 with the code and passes nothing on; a move opens no card, and the new manager's request still opens", async () => {
+    const first = passing();
+    first.move();
+    const card = theCard(first.t, "GAME_KEY");
+    plantFactsInvalid("answer-facts-invalid");
+    try {
+      expect(failure(await approve(first.t, card))).toBe(
+        "500 policy_facts_invalid",
+      );
+    } finally {
+      restorePlantedPolicies();
+    }
+    expect(valued(first.t, bob, "GAME_KEY")).toBeUndefined();
+    expect(cardOf(first.t, "GAME_KEY")).toBeDefined();
+
+    const second = passing();
+    plantFactsInvalid("ask-facts-invalid");
+    try {
+      second.move();
+    } finally {
+      restorePlantedPolicies();
+    }
+    expect(cardOf(second.t, "GAME_KEY")).toBeUndefined();
+    expect(pairOf(second.t, "GAME_KEY")).toBeDefined();
+    takePolicyEvents();
+  });
 
   it("the move asks the new manager and opens one card for the previous manager, paired with that request", () => {
     const { t, move } = passing();

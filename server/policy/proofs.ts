@@ -430,4 +430,71 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "target-job-owner.cedar",
     expect: "holds",
   },
+  // Who answers an ask (row 18, slice 18).
+  {
+    name: "ask.see: nobody outside the agent's room sees an ask with an agent",
+    action: "ask.see",
+    property: "ask-see-room.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.see: an ask with no agent shows only to its member",
+    action: "ask.see",
+    property: "ask-see-no-agent.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.see: an office request shows only to an office owner, and only to the named one when one is named",
+    action: "ask.see",
+    property: "ask-see-office.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.see: a room ask that is no office request never shows to a member who hides the room",
+    action: "ask.see",
+    property: "ask-see-room-hidden.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.see: a sudo request is answered only with the owner role, never by a room-limited token",
+    action: "ask.see",
+    property: "ask-see-sudo.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.see: a personal request with an owner shows to another member only as a secret or variable named to them while its owner manages the agent",
+    action: "ask.see",
+    property: "ask-see-owner.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.ownerView: only an office owner, never a value, sudo or room ask, an agent's ask only in a room the owner sees",
+    action: "ask.ownerView",
+    property: "ask-owner-view.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.name: an agent below Standard never opens a sudo request",
+    action: "ask.name",
+    property: "ask-name-sudo-opener.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.name: a sudo request names only an office owner",
+    action: "ask.name",
+    property: "ask-name-sudo.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.name: a secret request names nobody, the owner, an office owner, or any member for the manager's personal secret or variable",
+    action: "ask.name",
+    property: "ask-name-secret.cedar",
+    expect: "holds",
+  },
+  {
+    name: "ask.answer: only a person with a user; a pass-on only by its owner, a copy never into the member's own scope",
+    action: "ask.answer",
+    property: "ask-answer.cedar",
+    expect: "holds",
+  },
 ];

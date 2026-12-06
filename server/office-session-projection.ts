@@ -30,9 +30,8 @@ import {
   type AskAudienceDeps,
   type AskChange,
   askMemberWire,
-  askShownToOwnerAsOther,
   askMemberIds,
-  askVisibleTo,
+  askViewFor,
 } from "./asks.ts";
 import { revalidateByHash, type SessionLookup } from "./auth.ts";
 import { cronjobVisibleTo } from "./cronjob-visibility.ts";
@@ -792,7 +791,11 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
           );
         continue;
       }
-      if (askVisibleTo(entry, userId, askAudience))
+      // One ask.see per socket (askViewFor). A failure sends nothing: the
+      // client keeps its copy until the next full list, and an answer from
+      // it is checked again (task 00d83732 slice 18).
+      const view = askViewFor(entry, userId, askAudience);
+      if (view === "own")
         officeSend(
           ws,
           "ask_upserted",
@@ -805,7 +808,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
             ),
           }),
         );
-      else if (askShownToOwnerAsOther(entry, userId, askAudience))
+      else if (view === "other")
         officeSend(
           ws,
           "others_ask_upserted",

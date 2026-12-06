@@ -380,3 +380,68 @@ action "target.job" appliesTo {
   resource: TargetJob,
   context: {},
 };
+
+// ask.see and ask.ownerView: who sees and answers an ask (row 18,
+// server/policy/asks.ts). use: "see" or "sudo". scope: "none", "personal"
+// or "office". kind: "none", "secret", "variable", "mcp-server",
+// "discord-bot", "pass-on" or "other" (a later release's kind).
+entity AskViewer = {
+  hasUser: Bool,
+  isOfficeOwner: Bool,
+  roleOwner: Bool,
+  isAskMember: Bool,
+  isRequestMember: Bool,
+  isSecretOwner: Bool,
+};
+entity AskItem = {
+  use: String,
+  hasAgent: Bool,
+  roomKnown: Bool,
+  canSeeRoom: Bool,
+  roomAsk: Bool,
+  roomHidden: Bool,
+  scope: String,
+  answerUserSet: Bool,
+  answerIsViewer: Bool,
+  ownerSet: Bool,
+  kind: String,
+  ownerManagesAgent: Bool,
+  sudoAsk: Bool,
+  isApp: Bool,
+};
+action "ask.see" appliesTo {
+  principal: AskViewer,
+  resource: AskItem,
+  context: {},
+};
+action "ask.ownerView" appliesTo {
+  principal: AskViewer,
+  resource: AskItem,
+  context: {},
+};
+
+// ask.name: who may open an ask and whom it may name. use: "sudoOpener",
+// "sudo" or "secret".
+entity AskOpener = { limited: Bool };
+entity AskNominee = {
+  use: String,
+  answerSet: Bool,
+  answerIsOwner: Bool,
+  isOfficeOwner: Bool,
+  forManager: Bool,
+};
+action "ask.name" appliesTo {
+  principal: AskOpener,
+  resource: AskNominee,
+  context: {},
+};
+
+// ask.answer: the pass-on card and a copy of the member's own value. use:
+// "passOn" or "copyFrom".
+entity AskAnswerer = { hasUser: Bool, human: Bool };
+entity AskValue = { use: String, isRequestOwner: Bool, isScopeUser: Bool };
+action "ask.answer" appliesTo {
+  principal: AskAnswerer,
+  resource: AskValue,
+  context: {},
+};
