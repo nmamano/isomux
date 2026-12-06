@@ -688,6 +688,7 @@ test("a powered-off office reads as powered off, with nothing that needs the box
   const restartHeading = `<h2>${english.t("office.restartHeading")}</h2>`;
   expect(running).toContain(restartHeading);
   expect(running).toContain('data-testid="restart-caveat"');
+  expect(running).toContain('data-testid="mail-relay"');
 
   for (const [name, view] of cases) {
     const html = render(view);
@@ -707,13 +708,15 @@ test("a powered-off office reads as powered off, with nothing that needs the box
       html.includes('href="https://test-office.example.test"'),
     ]).toEqual([name, false]);
     // Sign-off of task bcbb8d31 (Nil, 2026-12-06): no Restart card at all;
-    // a powered-off office comes back with Reinstate.
+    // a powered-off office comes back with Reinstate. No mail relay key
+    // card either: the key is pasted in the office, which is off.
     for (const section of [
       "steps",
       "liveness",
       "handoff",
       "restart-button",
       "restart-caveat",
+      "mail-relay",
     ]) {
       expect([
         name,

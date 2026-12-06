@@ -1209,7 +1209,8 @@ export function OfficeView({
                   )}
                 </section>
               )}
-              {view.ready && (
+              {/* The key is pasted in the office, which is off. */}
+              {view.ready && !poweredOff && (
                 <MailRelayPanel i18n={i18n} instanceId={instanceId} />
               )}
             </>
