@@ -26,6 +26,7 @@ import type {
 } from "../../shared/types.ts";
 import * as managers from "../office-managers.ts";
 import { pagerHandlers } from "../routes/handlers/pager.ts";
+import { API_ROUTES } from "../routes/table.ts";
 import type { RouteHandlerContext } from "../routes/executor.ts";
 import { createAskStore } from "../asks.ts";
 
@@ -284,6 +285,16 @@ describe("agent pages", () => {
         body: { title: "x" },
       });
       expect(asMorgan.status).toBe(403);
+      // The guard's refusal carries the route's reason on the wire
+      // (RouteDef.forbiddenMessage; server/routes/forbidden-message.test.ts
+      // walks the callers).
+      const reason = API_ROUTES.find(
+        (r) => r.opId === "pager.raise",
+      )?.forbiddenMessage;
+      expect(reason).toBeString();
+      expect(
+        (asMorgan.body as { error?: { message?: string } }).error?.message,
+      ).toBe(reason!);
       const bad = await raise(o.srv, o.bot.token, { title: "two\nlines" });
       expect(bad.status).toBe(400);
       const orphan = await spawnAgent(o.srv, "Orphan", o.roomA, null);

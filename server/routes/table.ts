@@ -414,6 +414,11 @@ export interface RouteDef<Req = unknown, Res = unknown> {
   // Every route an API token passes stage 1 on declares one; a limited token is
   // refused a route without one.
   tokenArea?: RouteTokenArea;
+  // The reason every 403 forbidden of the guard stage carries (the capability,
+  // guard and agent checks of `auth` together; authorizeRoute in executor.ts).
+  // Set it only when all of those refusals have this one reason. Stage 1 limit
+  // refusals and policy errors keep their own messages. Absent means none.
+  forbiddenMessage?: string;
   // Phantom type carriers (no runtime presence): bind the request/response types
   // for handler typing. defineRoute<Req,Res> attaches them.
   readonly __req?: Req;
@@ -3990,7 +3995,7 @@ export const API_ROUTES: readonly RouteDef[] = [
 
   // The pager (internal-docs/pager-design.md). Source and target come from the
   // raising agent's token; pager:raise is held by agents and apps, and
-  // operationalAuthenticated keeps apps on their own routes (pager.appRaise).
+  // agentTokenSender keeps apps on their own routes (pager.appRaise).
   // Reads and the ack/resolve verbs follow room access in the handler, like
   // tasks; an app page is also open to the app owner and office owners.
   defineRoute<{ title: string; body?: string; key?: string }, PagerEntry>({
@@ -3999,6 +4004,7 @@ export const API_ROUTES: readonly RouteDef[] = [
     method: "POST",
     path: "/api/pager",
     auth: agentSelf(cap("pager:raise", "agentTokenSender")),
+    forbiddenMessage: "only an agent can raise a page",
     tokenArea: { area: "pager", level: "write" },
     emits: ["ask_upserted", "others_ask_upserted"],
   }),

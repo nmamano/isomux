@@ -430,7 +430,15 @@ export function authorizeRoute(
     );
 
   const authz = runAuthorize(route.auth, identity, params, body, guardDeps);
-  if (!authz.ok) return fail(authz.status, authz.code, authz.message);
+  // A route may give the reason for every refusal of its guard stage.
+  if (!authz.ok)
+    return fail(
+      authz.status,
+      authz.code,
+      authz.status === 403 && authz.code === "forbidden"
+        ? (route.forbiddenMessage ?? authz.message)
+        : authz.message,
+    );
 
   // A sender with a permission pack writes only to agents that fit inside it
   // (server/identity/agent-fit.ts).
