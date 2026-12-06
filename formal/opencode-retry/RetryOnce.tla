@@ -23,7 +23,9 @@ RUN_START_FRAMES ==
 (* Parameters. MC.tla and the .cfg files give them values.                 *)
 (***************************************************************************)
 CONSTANTS
-    ClientId,          \* the transport picks the prompt's input id itself
+    ClientId,          \* the transport picks the prompt's input id itself,
+                       \* as the code does (task 864e01b1); FALSE: the id
+                       \* comes from the prompt's answer, as before
     KillBeforeReplace, \* A2: the lost server has exited before its
                        \* replacement answers a request
     DeliverPersisted,  \* A5: the run's user message is in the history
@@ -346,7 +348,8 @@ TRetryBegin ==
                    inputId, effect, abortReq, stopPhase, steered, otherTurn, mark, lost>>
 
 \* clearLostInput: read the replacement's history. An input it holds was
-\* taken; with no id, a user message as the last message counts as taken.
+\* taken. With no id (only without ClientId, the code before task 864e01b1),
+\* a user message as the last message counted as taken.
 TCheck ==
     /\ phase = "checking" /\ Up(on)
     /\ LET taken == IF lost.input /= None THEN InHist(User(lost.input))
@@ -358,8 +361,8 @@ TCheck ==
     /\ UNCHANGED <<dbVars, srvVars, att, on, promptOut, inputId, effect,
                    abortReq, stopPhase, steered, otherTurn, mark, lost>>
 
-\* cancelPendingInput: the lost input's row, or with no id every pending
-\* user row. A row already gone is fine (404).
+\* cancelPendingInput: the lost input's row, or with no id (only without
+\* ClientId) every pending user row. A row already gone is fine (404).
 TCancel ==
     /\ phase = "cancel" /\ Up(on)
     /\ rows' = IF lost.input /= None THEN rows \ {lost.input} ELSE {}

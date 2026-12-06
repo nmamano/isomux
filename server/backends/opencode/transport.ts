@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
   openCodeErrorMessage,
@@ -203,7 +203,7 @@ interface LostAttempt {
   kind: OpenCodeTurnRetry["failure"];
   at?: OpenCodeTurnStep;
   serverPid: number;
-  promptOut: boolean;
+  // The id the attempt gave its input; null when no prompt went out.
   input: string | null;
 }
 
@@ -587,9 +587,8 @@ export class OpenCodeTransport {
   // From a retry's start until its turn begins on the new server: a stop
   // then only marks the turn, since no prompt is out to interrupt.
   private retrying = false;
-  // A failed turn's input that may still be a pending inbox row. id null:
-  // its prompt got no answer.
-  private staleInput: { id: string | null } | null = null;
+  // A failed turn's input that may still be a pending inbox row.
+  private staleInput: { id: string } | null = null;
   // Restarts the open turn's progress check after a member answer.
   private resumeProgressCheck: (() => void) | null = null;
   private closed = false;
@@ -844,6 +843,7 @@ export class OpenCodeTransport {
       settled: () => boolean;
       settle: () => void;
       promptOut: () => boolean;
+      promptInput: () => string | null;
       turnStarted: () => boolean;
       controller: () => AbortController | undefined;
     },
@@ -894,12 +894,14 @@ export class OpenCodeTransport {
         this.retrying = false;
         // The input of a failed turn can still be a pending inbox row, which
         // OpenCode promotes with the next prompt: the next turn cancels it.
+        const promptInput = state.promptInput();
         if (
           event.status === "failed" &&
           state.promptOut() &&
+          promptInput &&
           !this.turnInput.armed
         )
-          this.staleInput = { id: this.turnInput.id };
+          this.staleInput = { id: promptInput };
         // A request still open when the turn ends can never be answered, so
         // OpenCode gets a reject and does not wait on it. A request that
         // arrives late is refused in the same way (consumeEvents).
@@ -988,6 +990,9 @@ export class OpenCodeTransport {
     // Set when this turn's prompt request starts. this.promptSent can still
     // hold the previous turn's value until this turn begins.
     let promptOut = false;
+    // The id the current attempt gave its prompt's input; null until its
+    // prompt goes out.
+    let promptInput: string | null = null;
     // The step a failure happened in, for the journal.
     let step: OpenCodeTurnStep | undefined;
     // 1 for the first attempt, 2 for its one retry on a new server (task
@@ -1004,6 +1009,7 @@ export class OpenCodeTransport {
         settled = true;
       },
       promptOut: () => promptOut,
+      promptInput: () => promptInput,
       turnStarted: () => turnStarted,
       controller: () => controller,
     });
@@ -1064,17 +1070,17 @@ export class OpenCodeTransport {
         // A first attempt that failed before its turn began lost the
         // server its lease had then.
         serverPid: attemptPid || (this.lease?.pid ?? 0),
-        promptOut,
-        input: this.turnInput.id,
+        input: promptOut ? promptInput : null,
       };
       attempt = 2;
       this.retrying = true;
       this.promptSent = false;
       promptOut = false;
+      promptInput = null;
       // The input the next turn cancels if this retry never gets to it. A
       // first attempt that failed before its prompt never reached the
       // cancel of an earlier turn's input, so that one is kept.
-      if (lost.promptOut && !this.turnInput.armed)
+      if (lost.input !== null && !this.turnInput.armed)
         this.staleInput = { id: lost.input };
       this.resumeProgressCheck = null;
       this.authorityBinding?.deactivate();
@@ -1186,13 +1192,14 @@ export class OpenCodeTransport {
         if (lost) {
           // The first attempt's input must not run with this prompt, and an
           // input OpenCode already took must not go in twice.
-          if (lost.promptOut) {
+          const lostInput = lost.input;
+          if (lostInput !== null) {
             let clear = false;
             // Bounded as a request before the stream: a replacement that does
             // not answer is marked, and a stop ends the wait.
             try {
               clear = await this.withinDeadline(
-                (signal) => this.clearLostInput(sessionId, lost.input, signal),
+                (signal) => this.clearLostInput(sessionId, lostInput, signal),
                 { signal: controller.signal, notice: emitHere },
               );
             } catch (error) {
@@ -1368,15 +1375,22 @@ export class OpenCodeTransport {
           return;
         }
         step = "prompt";
+        // The transport names the input, so a lost prompt is found by its id
+        // even when its answer never came (task 864e01b1). A retry names its
+        // input anew.
+        const chosen = `msg_isomux-input-${randomUUID()}`;
+        promptInput = chosen;
         promptOut = true;
         this.promptSent = true;
         this.promptSentAt = Date.now();
         const response = await this.request(`/api/session/${session}/prompt`, {
           method: "POST",
           signal: controller.signal,
-          body: JSON.stringify(
-            files.length > 0 ? { text: turnText, files } : { text: turnText },
-          ),
+          body: JSON.stringify({
+            id: chosen,
+            text: turnText,
+            ...(files.length > 0 ? { files } : {}),
+          }),
         });
         const input = stringField(
           asRecord(asRecord(await response.json()).data),
@@ -1385,7 +1399,7 @@ export class OpenCodeTransport {
         // The first attempt's prompt answered late, after its retry began.
         if (attempt !== mine) return;
         this.contractShapeSink?.("http:prompt:{data:{id:string}}");
-        if (!input)
+        if (input !== chosen)
           throw new Error("OpenCode returned an invalid prompt answer.");
         this.turnInput.id = input;
         // The send's receipt names the first attempt's input, which the
@@ -1438,40 +1452,31 @@ export class OpenCodeTransport {
   }
 
   // On the new server, before the retry's prompt. False when OpenCode
-  // already took the lost input into the conversation. With no id (the
-  // prompt got no answer), a user message as the last message counts as
-  // taken: strict, so a text never goes in twice.
+  // already took the lost input into the conversation: a delivered input
+  // keeps the id the transport gave it, answered or not.
   private async clearLostInput(
     sessionId: string,
-    input: string | null,
+    input: string,
     signal: AbortSignal,
   ): Promise<boolean> {
     const messages = (await this.readMessages(sessionId, signal)).map(asRecord);
-    if (input !== null) {
-      if (
-        messages.some(
-          (message) =>
-            stringField(message, "id") === input && message.type === "user",
-        )
+    if (
+      messages.some(
+        (message) =>
+          stringField(message, "id") === input && message.type === "user",
       )
-        return false;
-    } else {
-      const last = messages.findLast(
-        (message) => message.type === "user" || message.type === "assistant",
-      );
-      if (last?.type === "user") return false;
-    }
+    )
+      return false;
     await this.cancelPendingInput(sessionId, input, signal);
     return true;
   }
 
   // A frozen 2.2.7 or 2.4.4 server keeps an answered input as a pending inbox row,
   // and its replacement promotes that row with the next prompt (probe,
-  // 2026-12-03). id null: every pending user row; no steer of the turn is
-  // pending then. A cancel of a row that is gone answers 204 or 404.
+  // 2026-12-03). A cancel of a row that is gone answers 204 or 404.
   private async cancelPendingInput(
     sessionId: string,
-    input: string | null,
+    input: string,
     signal?: AbortSignal,
   ): Promise<void> {
     const session = encodeURIComponent(sessionId);
@@ -1483,8 +1488,7 @@ export class OpenCodeTransport {
     ).map(asRecord);
     for (const row of rows) {
       const id = stringField(row, "id");
-      if (!id || (input !== null ? id !== input : row.type !== "user"))
-        continue;
+      if (id !== input) continue;
       await this.request(
         `/api/session/${session}/inbox/${encodeURIComponent(id)}`,
         { method: "DELETE", ...(signal ? { signal } : {}) },
@@ -2427,6 +2431,8 @@ export class OpenCodeTransport {
         settled = true;
       },
       promptOut: () => true,
+      // A turn of OpenCode's own: its input is delivered already (armed).
+      promptInput: () => null,
       turnStarted: () => turnStarted,
       controller: () => controller,
     });

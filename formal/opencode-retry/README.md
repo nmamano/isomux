@@ -19,19 +19,19 @@ It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/
 
 ## The models
 
-| Model         | Input id                                          | Expected                                  |
-| ------------- | ------------------------------------------------- | ----------------------------------------- |
-| `MCClientId`  | The transport picks it.                           | Every property holds, with `Termination`. |
-| `MCCode`      | From the prompt's answer, as the code does today. | Breaks `NoDoubleAct` (F1).                |
-| `MCCodeClean` | As `MCCode`.                                      | Breaks `RetryWhenClean` (F2).             |
-| `MCNoKill`    | As `MCClientId`, without A2.                      | Breaks `NoDoubleAct`.                     |
-| `MCNoPersist` | As `MCClientId`, without A5.                      | Breaks `NoDoubleAct`.                     |
+| Model             | Input id                                                        | Expected                                  |
+| ----------------- | --------------------------------------------------------------- | ----------------------------------------- |
+| `MCClientId`      | The transport picks it, as the code does.                       | Every property holds, with `Termination`. |
+| `MCAnswerId`      | From the prompt's answer, as the code did before task 864e01b1. | Breaks `NoDoubleAct` (F1).                |
+| `MCAnswerIdClean` | As `MCAnswerId`.                                                | Breaks `RetryWhenClean` (F2).             |
+| `MCNoKill`        | As `MCClientId`, without A2.                                    | Breaks `NoDoubleAct`.                     |
+| `MCNoPersist`     | As `MCClientId`, without A5.                                    | Breaks `NoDoubleAct`.                     |
 
-`check.sh` fails when a model does not break the invariant it is expected to break. When the transport changes how it gets the input id, `MCCode` passes, `check.sh` fails, and the spec must change with the code.
+`check.sh` fails when a model does not break the invariant it is expected to break.
 
-With `SlowVerdict`, a missed deadline can also mark a server that still runs. `MCCodeClean` gives the loss verdict only for a server that froze or exited. Every other model has `SlowVerdict`: `MCCode` breaks `NoDoubleAct` only with it.
+With `SlowVerdict`, a missed deadline can also mark a server that still runs. `MCAnswerIdClean` gives the loss verdict only for a server that froze or exited. Every other model has `SlowVerdict`: `MCAnswerId` breaks `NoDoubleAct` only with it.
 
-`MCNoKill` and `MCNoPersist` show that the green `MCClientId` run depends on A2 and A5.
+`MCAnswerId` and `MCAnswerIdClean` show that the green `MCClientId` run depends on the client id, and `MCNoKill` and `MCNoPersist` that it depends on A2 and A5.
 
 ## What it proves
 
@@ -47,12 +47,12 @@ Deadlock checking is on. The `Done` step stutters only after the turn ended, so 
 
 ## Findings
 
-Both findings are in the branch of `clearLostInput()` for a lost input with no id: the prompt's answer never reached the transport. The server answers the prompt when it queues the input (A8), so the transport has no id only when the loss verdict came while the prompt request waited.
+Both findings were in the branch of `clearLostInput()` for a lost input with no id: the prompt's answer never reached the transport. The server answers the prompt when it queues the input (A8), so the transport has no id only when the loss verdict came while the prompt request waited.
 
-- **F1, a turn acts twice.** `s1` is slow but still runs. The stream deadline passes while the prompt request waits, the transport marks the server and drops the request. Before the supervisor stops `s1`, it queues the input, takes it into the history, writes its reply and runs a tool. The replacement's history ends in that reply, so the check reads the input as not taken, and the retry runs the text again. The window is short: from the verdict to the server's exit (A2), `s1` must also get a reply from the model. With a verdict only on a server that froze or exited, `MCCode` holds.
+- **F1, a turn acts twice.** `s1` is slow but still runs. The stream deadline passes while the prompt request waits, the transport marks the server and drops the request. Before the supervisor stops `s1`, it queues the input, takes it into the history, writes its reply and runs a tool. The replacement's history ends in that reply, so the check reads the input as not taken, and the retry runs the text again. The window is short: from the verdict to the server's exit (A2), `s1` must also get a reply from the model. With a verdict only on a server that froze or exited, `MCAnswerId` holds.
 - **F2, a clean turn is left failed.** The history before the turn ended in a user message from an earlier lost turn. The lost input never reached the history, but the check reads the last user message as the lost input and fails the turn.
 
-A transport that picks the input id itself (the prompt route takes `id`, as `steer()` already uses it) has no such branch: `MCClientId` holds.
+Fixed in task 864e01b1: the transport picks the input id itself (`id` on the prompt route, as `steer()` uses it), a new one for the retry, so the branch is gone and `MCClientId` is the code.
 
 ## Assumptions
 

@@ -137,8 +137,8 @@ function retryHarness(
       fake
         .calls("DELETE", /\/inbox\/[^/]+$/)
         .map((request) => decodeURIComponent(request.path.split("/").pop()!)),
-    // The input of prompt n (1-based) answers with this id.
-    input: (n: number) => `msg_input_${n}`,
+    // The input id of prompt n (1-based), answered or not.
+    input: (n: number) => fake.input(n),
     // OpenCode took the turn and ran it to a good end.
     complete: (input: string) =>
       fake.emit(
@@ -258,19 +258,19 @@ it("reports the retry's prompt id as the input's new name", async () => {
 });
 
 for (const [what, frames] of [
-  ["OpenCode delivered the input", [f.delivered("msg_input_1")]],
+  ["OpenCode delivered the input", (turn) => [f.delivered(turn.input(1))]],
   // The delivery frame got lost; a frame of the run still came.
-  ["the model step started", [f.stepStarted("msg_step")]],
+  ["the model step started", () => [f.stepStarted("msg_step")]],
   [
     "a tool call started",
-    [f.toolCalled("msg_step", "call_1", "bash", { command: "ls" })[0]],
+    () => [f.toolCalled("msg_step", "call_1", "bash", { command: "ls" })[0]],
   ],
-  ["a subagent session was created", [f.created("ses_child")]],
-] as const)
+  ["a subagent session was created", () => [f.created("ses_child")]],
+] as [string, (turn: Harness) => object[]][])
   it(`fails as before, with no second prompt, when ${what} before the server went silent`, async () => {
     const turn = retryHarness();
     await turn.send();
-    turn.fake.emit(...frames);
+    turn.fake.emit(...frames(turn));
     await settleUntil(() => false, 20);
     await freeze(turn);
     await settleUntil(() => turn.completions.length > 0);
@@ -463,11 +463,11 @@ it("fails a turn alone when only its stream was lost on a server that still answ
 // holds the input: a new prompt would put the text in twice.
 it("does not retry when the replacement's history holds the turn's input", async () => {
   let replacedHistory = false;
-  const turn = retryHarness({
+  const turn: Harness = retryHarness({
     fake: {
       pendingInputs: false,
       messages: () =>
-        replacedHistory ? [messageItems.user("msg_input_1", "go", 1_001)] : [],
+        replacedHistory ? [messageItems.user(turn.input(1), "go", 1_001)] : [],
     },
   });
   await turn.send();
@@ -482,51 +482,171 @@ it("does not retry when the replacement's history holds the turn's input", async
   expect(turn.lease.turnsEnded()).toBe(turn.lease.turnsBegun());
 });
 
-// The server froze while it took the prompt: no answer, so no input id.
-for (const delivered of [false, true])
-  it(`${delivered ? "does not retry" : "retries"} a turn whose prompt never got an answer when the replacement's last message is ${delivered ? "a user message" : "the previous turn's answer"}`, async () => {
-    let replacedHistory = false;
-    const previous = [
-      messageItems.user("msg_previous", "earlier", 1),
-      messageItems.assistant("msg_previous_answer", [], { created: 2 }),
-    ];
-    const turn = retryHarness({
-      fake: {
-        pendingInputs: false,
-        hold: { prompt: "first" },
-        messages: () =>
-          replacedHistory && delivered
-            ? [...previous, messageItems.user("msg_server_id", "go", 5)]
-            : previous,
-      },
+// Task 864e01b1: the transport names each prompt's input itself, so the
+// input of a prompt the frozen server never answered is still known by id.
+// The id rule: a new id for each attempt, so the retry's prompt never meets
+// OpenCode's reconcile of an id it already has.
+// MUTANTS: no id on the prompt (dies on the first id); the retry resends
+// the first id (dies on the second).
+it("names each prompt's input with an id of its own, and the retry's with a new one", async () => {
+  const turn = retryHarness();
+  // The id each prompt request named, "" for none.
+  const ids = () =>
+    turn.fake.calls("POST", PROMPT).map((request) => {
+      const id = (request.body as { id?: unknown } | undefined)?.id;
+      return typeof id === "string" ? id : "";
     });
-    void turn.send();
-    await settleUntil(() => turn.fake.heldCount("prompt") > 0);
-    // The frozen server wrote the input's row and never answered.
-    if (!delivered) turn.fake.addInboxRow("msg_server_id", FAKE_SESSION, "go");
-    replacedHistory = true;
-    await freeze(turn);
-    if (delivered) {
-      await settleUntil(() => turn.completions.length > 0);
-      await settleUntil(() => false);
-      expect(turnCompletions(turn)).toEqual([unresponsive]);
-      expect(turn.fake.prompts()).toBe(1);
-      expect(turn.retries).toEqual([]);
-      return;
-    }
-    await settleUntil(() => turn.fake.prompts() === 2);
-    expect(turn.cancels()).toEqual(["msg_server_id"]);
-    expect(turn.indexOf("DELETE", /\/inbox\//)).toBeLessThan(
-      turn.indexOf("POST", PROMPT, 1),
-    );
-    expect(turn.retries).toMatchObject([{ failure: "unresponsive" }]);
-    // The fake numbers inputs by answered prompts: the held one had none.
-    turn.complete(turn.input(1));
-    await settleUntil(() => turn.completions.length > 0);
-    await settleUntil(() => false);
-    // The first prompt's late abort must not end the retried turn.
-    expect(turnCompletions(turn)).toMatchObject([{ status: "completed" }]);
+  const receipt = await turn.send();
+  const [first] = ids();
+  expect(first.startsWith("msg_"), "an OpenCode message id").toBe(true);
+  expect(receipt, "the receipt names the input the transport chose").toBe(
+    first,
+  );
+  await freeze(turn);
+  await settleUntil(() => turn.fake.prompts() === 2);
+  const second = ids()[1];
+  expect(second.startsWith("msg_")).toBe(true);
+  expect(second, "the retry names its input anew").not.toBe(first);
+  expect(turn.cancels()).toEqual([first]);
+  turn.complete(second);
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turnCompletions(turn)).toMatchObject([{ status: "completed" }]);
+});
+
+// The answer must name the input the transport chose: the retry's check,
+// the stale row's cancel and the delivery frame all key on it.
+// MUTANT: any answered id taken (dies on the completion).
+it("fails the turn when OpenCode answers the prompt with another input id", async () => {
+  const turn = retryHarness({
+    fake: {
+      override: (route) =>
+        route === "prompt"
+          ? Response.json({
+              data: { id: "msg_server_named", sessionID: FAKE_SESSION },
+            })
+          : undefined,
+    },
   });
+  await turn.send();
+  const sent = (
+    turn.fake.calls("POST", PROMPT)[0]?.body as { id?: unknown } | undefined
+  )?.id;
+  expect(typeof sent === "string" && sent !== "msg_server_named").toBe(true);
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turnCompletions(turn)).toMatchObject([{ status: "failed" }]);
+  expect(turn.fake.prompts()).toBe(1);
+  expect(turn.retries).toEqual([]);
+});
+
+const earlierTurn = [
+  messageItems.user("msg_previous", "earlier", 1),
+  messageItems.assistant("msg_previous_answer", [], { created: 2 }),
+];
+
+// F1 of the model (formal/opencode-retry): the server was slow, not dead.
+// After the loss verdict it took the input, answered it and ran a tool,
+// then stopped. The replacement's history ends in that answer; the input is
+// in it, so the text must not go in twice.
+// MUTANT: the old rule for a prompt with no answer, "a user message as the
+// last message counts as taken" (dies on the prompt count).
+it("does not retry a turn whose unanswered input the replacement's history holds before the input's answer", async () => {
+  let replacedHistory = false;
+  const turn: Harness = retryHarness({
+    fake: {
+      pendingInputs: false,
+      hold: { prompt: "first" },
+      messages: () =>
+        replacedHistory
+          ? [
+              ...earlierTurn,
+              messageItems.user(turn.input(1), "go", 5),
+              messageItems.assistant("msg_lost_answer", [], { created: 6 }),
+            ]
+          : earlierTurn,
+    },
+  });
+  void turn.send();
+  await settleUntil(() => turn.fake.heldCount("prompt") > 0);
+  expect(turn.fake.heldCount("prompt"), "the prompt gets no answer").toBe(1);
+  replacedHistory = true;
+  await freeze(turn);
+  await settleUntil(() => turn.completions.length > 0);
+  await settleUntil(() => false);
+  expect(turn.fake.prompts(), "the text does not go in twice").toBe(1);
+  expect(turnCompletions(turn)).toEqual([unresponsive]);
+  expect(turn.retries).toEqual([]);
+  expect(turn.retryNotices()).toBe(0);
+  expect(turn.lease.turnsEnded()).toBe(turn.lease.turnsBegun());
+});
+
+// F2 of the model: an earlier lost turn left its user message last in the
+// history. This turn's input never got there, so the retry runs, and only
+// this input's row is withdrawn before it.
+// MUTANT: the old rule (dies on the prompt count: the clean turn fails).
+it("retries a turn whose unanswered input the replacement's history lacks, when the history ends in an earlier user message", async () => {
+  const turn = retryHarness({
+    fake: {
+      pendingInputs: false,
+      hold: { prompt: "first" },
+      messages: () => [
+        ...earlierTurn,
+        messageItems.user("msg_earlier_lost", "lost before", 3),
+      ],
+    },
+  });
+  void turn.send();
+  await settleUntil(() => turn.fake.heldCount("prompt") > 0);
+  expect(turn.fake.heldCount("prompt"), "the prompt gets no answer").toBe(1);
+  // The frozen server wrote the input's row and never answered.
+  turn.fake.addInboxRow(turn.input(1), FAKE_SESSION, "go");
+  await freeze(turn);
+  await settleUntil(() => turn.fake.prompts() === 2);
+  expect(turn.fake.prompts(), "the text goes out again").toBe(2);
+  expect(turn.cancels()).toEqual([turn.input(1)]);
+  expect(turn.indexOf("DELETE", /\/inbox\//)).toBeLessThan(
+    turn.indexOf("POST", PROMPT, 1),
+  );
+  expect(turn.retries).toMatchObject([{ failure: "unresponsive" }]);
+  turn.complete(turn.input(2));
+  await settleUntil(() => turn.completions.length > 0);
+  await settleUntil(() => false);
+  // The first prompt's late abort must not end the retried turn.
+  expect(turnCompletions(turn)).toMatchObject([{ status: "completed" }]);
+});
+
+// A failed turn that was not retried, whose prompt got no answer: the next
+// turn withdraws that input's row by its id, and no other row.
+// MUTANTS: the old rule for no id, every pending user row (dies on the
+// other row); no stale input kept for a prompt with no answer (dies on the
+// input's row).
+it("cancels only the unanswered input's row of a failed turn that was not retried, before the member's next prompt", async () => {
+  const turn = retryHarness({
+    fake: { pendingInputs: false, hold: { prompt: "first" } },
+  });
+  void turn.send();
+  await settleUntil(() => turn.fake.heldCount("prompt") > 0);
+  expect(turn.fake.heldCount("prompt"), "the prompt gets no answer").toBe(1);
+  // The frozen server wrote the input's row and never answered. The other
+  // row is not this transport's.
+  turn.fake.addInboxRow(turn.input(1), FAKE_SESSION, "go");
+  turn.fake.addInboxRow("msg_other_row", FAKE_SESSION, "not ours");
+  // A steer keeps the turn from a retry.
+  expect(await turn.transport.steer("and this", "steer-1")).toBe(true);
+  await freeze(turn);
+  await settleUntil(() => turn.completions.length > 0);
+  expect(turnCompletions(turn)).toEqual([unresponsive]);
+  expect(turn.fake.prompts(), "not retried").toBe(1);
+  turn.fakeOptions.health = "healthy";
+  delete turn.fakeOptions.hold;
+  await turn.send("again");
+  expect(turn.fake.prompts()).toBe(2);
+  expect(turn.fake.inboxRow(turn.input(1))?.state).toBe("cancelled");
+  expect(
+    turn.indexOf("DELETE", new RegExp(`/inbox/${turn.input(1)}$`)),
+    "the stale input is cancelled before the next prompt",
+  ).toBeLessThan(turn.indexOf("POST", PROMPT, 2));
+  expect(turn.fake.inboxRow("msg_other_row")?.state).toBe("pending");
+});
 
 // One agent's retry replaces the shared server, so the other agents' turns
 // on it see a stopped server.

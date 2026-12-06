@@ -101,8 +101,8 @@ check_witness() {
 # The expected violation of each model; none for a model that must hold.
 declare -A expects=(
   [MCClientId]=""
-  [MCCode]=NoDoubleAct
-  [MCCodeClean]=RetryWhenClean
+  [MCAnswerId]=NoDoubleAct
+  [MCAnswerIdClean]=RetryWhenClean
   [MCNoKill]=NoDoubleAct
   [MCNoPersist]=NoDoubleAct
 )
@@ -115,7 +115,7 @@ if [ $# -gt 0 ]; then
     check "$name" "${expects[$name]}"
   done
 else
-  for name in MCClientId MCCode MCCodeClean MCNoKill MCNoPersist; do
+  for name in MCClientId MCAnswerId MCAnswerIdClean MCNoKill MCNoPersist; do
     check "$name" "${expects[$name]}"
   done
   for w in "${witnesses[@]}"; do check_witness "$w"; done

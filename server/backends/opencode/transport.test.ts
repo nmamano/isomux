@@ -279,12 +279,17 @@ describe("OpenCode 2 turn requests", () => {
       "POST model",
       "POST prompt",
     ]);
-    // The 2.1.4 prompt route takes text only: parts join with a blank line.
+    // The prompt carries text only, beside the input id the transport
+    // picks (transport-retry.test.ts): parts join with a blank line.
     const prompts = h.fake.calls("POST", /\/prompt$/).map((r) => r.body);
     expect(prompts).toEqual([
-      { text: "first part\n\nsecond part" },
-      { text: "go" },
+      { id: expect.any(String), text: "first part\n\nsecond part" },
+      { id: expect.any(String), text: "go" },
     ]);
+    expect(
+      new Set(prompts.map((body) => (body as { id?: unknown }).id)).size,
+      "each turn names its input anew",
+    ).toBe(2);
     // One authority handle per transport, byte-identical across turns, so
     // OpenCode sees no instruction change.
     const instructions = h.fake
@@ -370,7 +375,7 @@ describe("OpenCode 2 turn requests", () => {
     ]);
     expect(end?.status).toBe("completed");
     expect(h.fake.calls("POST", /\/prompt$/).map((r) => r.body)).toEqual([
-      { text: `first ${handle}\n\nsecond ${handle}` },
+      { id: expect.any(String), text: `first ${handle}\n\nsecond ${handle}` },
     ]);
   });
 
@@ -409,6 +414,7 @@ describe("OpenCode 2 turn requests", () => {
       expect(end?.status).toBe("completed");
       expect(h.fake.calls("POST", /\/prompt$/).map((r) => r.body)).toEqual([
         {
+          id: expect.any(String),
           text: `curl --unix-socket ${socketPath} -H "X-Isomux-Turn: ${handle}" http://isomux/b`,
         },
       ]);
@@ -439,7 +445,7 @@ describe("OpenCode 2 turn requests", () => {
     // came from the placeholder, not from the setup.
     expect((await h.turn()).end?.status).toBe("completed");
     expect(h.fake.calls("POST", /\/prompt$/).map((r) => r.body)).toEqual([
-      { text: "go" },
+      { id: expect.any(String), text: "go" },
     ]);
   });
 

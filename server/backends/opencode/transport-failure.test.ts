@@ -688,8 +688,6 @@ for (const agent of [undefined, "build"]) {
 
 const DEADLINE_MS = 1_000;
 const f = framesOf(FAKE_SESSION);
-// The agent's message, as 2.1.4 stores it: its id is the prompt's input id.
-const INPUT_1 = "msg_input_1";
 
 function driven(
   options: {
@@ -769,7 +767,7 @@ function driven(
     // A turn that OpenCode took: it delivered the prompt's input.
     sendDelivered: async () => {
       await send();
-      fake.emit(f.delivered(`msg_input_${fake.prompts()}`));
+      fake.emit(f.delivered(fake.input(fake.prompts())));
       await settleUntil(() => false, 10);
     },
     complete: (message = "msg_answer") =>
@@ -867,7 +865,7 @@ it("moves a turn whose stream goes silent to a new stream, with the text it miss
           { type: "text", text: "Earlier" },
         ]),
         messageItems.idle("msg_earlier_idle", "succeeded"),
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant(
           answer,
           [{ type: "text", text: "Hello there" }],
@@ -925,7 +923,7 @@ for (const ended of ["on the new stream", "while the stream was silent"]) {
         messages: () => [
           messageItems.user("msg_earlier", "hi", 1),
           messageItems.idle("msg_earlier_idle", "succeeded", 2),
-          messageItems.user(INPUT_1, "go", 1_001),
+          messageItems.user(turn.fake.input(1), "go", 1_001),
           messageItems.assistant(answer, [{ type: "text", text: "Hi" }], {
             created: 1_002,
           }),
@@ -960,7 +958,7 @@ it("shows text once when the new stream repeats a part the recovery read", async
     fake: {
       active: () => ({ [FAKE_SESSION]: { type: "running" } }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant(answer, [{ type: "text", text: "Hi" }], {
           created: 1_002,
           finished: false,
@@ -995,7 +993,7 @@ it("does not show a part again when a recovery replays it after its end", async 
     fake: {
       active: () => ({ [FAKE_SESSION]: { type: "running" } }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant(
           answer,
           [
@@ -1057,7 +1055,7 @@ it("keeps a replayed reasoning part with no end mark open, before a later part",
     fake: {
       active: () => ({ [FAKE_SESSION]: { type: "running" } }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant(
           answer,
           [
@@ -1095,7 +1093,7 @@ it("shows a replayed reasoning part with an end mark at the replay, even as its 
     fake: {
       active: () => ({ [FAKE_SESSION]: { type: "running" } }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant(
           answer,
           [
@@ -1171,7 +1169,7 @@ it("completes a turn that finished while its stream was silent, from its outcome
           { type: "text", text: "Earlier" },
         ]),
         messageItems.idle("msg_earlier_idle", "succeeded"),
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant(answer, [{ type: "text", text: "All done" }], {
           created: 1_002,
           tokens: {
@@ -1208,7 +1206,7 @@ it("fails a turn whose session failed while its stream was silent", async () => 
         time: { created: 1, updated: 5_000, idle: 5_000 },
       }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.idle("msg_idle", "failed", 5_000),
       ],
     },
@@ -1228,7 +1226,7 @@ it("ends a turn the member stopped while its stream was silent as stopped", asyn
         time: { created: 1, updated: 5_000, idle: 5_000 },
       }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.idle("msg_idle", "interrupted", 5_000),
       ],
     },
@@ -1483,7 +1481,7 @@ it("sends the next turn's prompt only after the failed turn's interrupt answered
   await settleUntil(() => turn.fake.prompts() > 1);
   expect(turn.fake.prompts()).toBe(2);
   await next;
-  turn.fake.emit(f.delivered("msg_input_2"));
+  turn.fake.emit(f.delivered(turn.fake.input(2)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 1);
   expect(turn.completions).toMatchObject([
@@ -1506,7 +1504,7 @@ it("sends the next turn's prompt at the deadline when the failed turn's interrup
   await settleUntil(() => turn.fake.prompts() > 1);
   expect(turn.fake.prompts(), "the prompt went at the bound").toBe(2);
   await next;
-  turn.fake.emit(f.delivered("msg_input_2"));
+  turn.fake.emit(f.delivered(turn.fake.input(2)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 1);
   expect(turn.completions).toMatchObject([
@@ -1553,7 +1551,7 @@ it("refuses a request whose turn ends while its safety check runs", async () => 
       turn.transport.close();
     }
   });
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   endOnNotice = true;
   const unchecked = f.asked("per_unchecked", "pwd");
   turn.fake.emit({ ...unchecked, data: { ...unchecked.data, resources: [] } });
@@ -1582,7 +1580,7 @@ it("recovers once before the prompt when the event stream headers miss the deadl
   expect(turn.lease.recoveries()).toBe(1);
   expect(turn.fake.count("event")).toBe(2);
   expect(turn.fake.prompts(), "the message goes through once").toBe(1);
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions).toMatchObject([{ status: "completed" }]);
@@ -1629,7 +1627,7 @@ it("journals the failure in member words when the guard blocks recovery after a 
   expect(turn.lease.turnsBegun(), "the retry's turn entry").toBe(2);
   expect(turn.fake.count("event"), "the retry's own subscription").toBe(2);
   expect(turn.fake.prompts(), "the message goes out once").toBe(1);
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions).toMatchObject([{ status: "completed" }]);
@@ -1703,7 +1701,7 @@ it("keeps waiting on the same request past the deadline while the server answers
   expect(turn.completions, "still waiting a minute later").toEqual([]);
   turn.fake.release("event");
   await settleUntil(() => turn.fake.prompts() > 0);
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions).toMatchObject([{ status: "completed" }]);
@@ -1827,7 +1825,7 @@ it("fails a turn that makes no progress and that OpenCode no longer runs, and st
         outcome: "succeeded",
         time: { created: 1, updated: 2, idle: 2 },
       }),
-      messages: () => [messageItems.user(INPUT_1, "go", 1_001)],
+      messages: () => [messageItems.user(turn.fake.input(1), "go", 1_001)],
     },
   });
   await turn.sendDelivered();
@@ -1906,7 +1904,7 @@ it("settles a turn whose session went idle unseen from its outcome", async () =>
         time: { created: 1, updated: 5_000, idle: 5_000 },
       }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant("msg_answer", [{ type: "text", text: "Done" }], {
           created: 1_002,
         }),
@@ -1933,7 +1931,7 @@ it("settles a turn from the progress check when it never saw the delivery", asyn
         time: { created: 1, updated: 5_000, idle: 5_000 },
       }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant("msg_answer", [{ type: "text", text: "Done" }], {
           created: 1_002,
         }),
@@ -2008,7 +2006,7 @@ it("runs a turn at default effort with a notice when the catalog is slow, and ke
     model: { providerID: "provider", id: "model" },
   });
   expect(turn.notices).toEqual([OPENCODE_EFFORT_CATALOG_UNAVAILABLE]);
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions).toMatchObject([{ status: "completed" }]);
@@ -2034,7 +2032,7 @@ it("aborts a catalog load that never answers at its bound, and the next turn loa
   await settleUntil(() => turn.fake.count("event") > 0);
   await passCatalogWait(turn);
   await settleUntil(() => turn.fake.prompts() > 0);
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.notices).toEqual([OPENCODE_EFFORT_CATALOG_UNAVAILABLE]);
@@ -2135,7 +2133,7 @@ it("asks again while OpenCode answers 503 for the catalog, and the turn gets the
   });
   expect(turn.notices).toEqual([]);
   expect(turn.fake.count("catalog"), "two 503s and one success").toBe(3);
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.completions).toMatchObject([{ status: "completed" }]);
@@ -2148,7 +2146,7 @@ it("does not ask again for a catalog that fails with another status", async () =
   // reach its prompt.
   await settleUntil(() => turn.fake.prompts() > 0);
   expect(turn.notices).toEqual([OPENCODE_EFFORT_CATALOG_UNAVAILABLE]);
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   turn.clock.advance(10_000);
@@ -2173,7 +2171,7 @@ it("stops asking for a catalog that answers 503 at the cap, and names the 503", 
   );
   await passCatalogWait(turn);
   await settleUntil(() => turn.fake.prompts() > 0);
-  turn.fake.emit(f.delivered(INPUT_1));
+  turn.fake.emit(f.delivered(turn.fake.input(1)));
   turn.complete();
   await settleUntil(() => turn.completions.length > 0);
   expect(turn.notices).toEqual([OPENCODE_EFFORT_CATALOG_UNAVAILABLE]);
@@ -2377,7 +2375,7 @@ it("journals a silent turn whose model step was open and that finished in the si
         time: { created: 1, updated: 5_000, idle: 5_000 },
       }),
       messages: () => [
-        messageItems.user(INPUT_1, "go", 1_001),
+        messageItems.user(turn.fake.input(1), "go", 1_001),
         messageItems.assistant(
           "msg_answer",
           [{ type: "text", text: "All done" }],
@@ -2687,7 +2685,7 @@ it("removes the failed turn's shells after its interrupt when the next turn has 
   // The next turn ends here: a close during it would send its own shell
   // requests after this test, to the next test's fake.
   await next;
-  turn.fake.emit(f.delivered(`msg_input_${turn.fake.prompts()}`));
+  turn.fake.emit(f.delivered(turn.fake.input(turn.fake.prompts())));
   turn.complete();
   await settleUntil(() => turn.completions.length > 1);
   expect(turn.completions).toMatchObject([

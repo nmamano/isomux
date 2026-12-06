@@ -87,7 +87,8 @@ Bun.serve({ hostname: "127.0.0.1", port, async fetch(request) {
     return new Response(null, { status: 204 });
   if (url.pathname.endsWith("/prompt") && request.method === "POST") {
     const sessionID = url.pathname.split("/")[3];
-    const prompt = (await request.json()).text ?? "";
+    const body = await request.json();
+    const prompt = body.text ?? "";
     const stored = join(process.cwd(), \`stored-\${sessionID}\`);
     if (prompt.includes("S4_CONTEXT_CANARY")) writeFileSync(stored, "stored");
     const text = prompt === "GATE_RECALL"
@@ -95,7 +96,8 @@ Bun.serve({ hostname: "127.0.0.1", port, async fetch(request) {
       : "FIRST_TURN_STORED";
     const controller = streams.get("active");
     if (!controller) return new Response("no event subscriber", { status: 503 });
-    const inboxID = \`msg_input_\${++nextInput}\`;
+    ++nextInput;
+    const inboxID = body.id ?? \`msg_input_\${nextInput}\`;
     const assistantMessageID = \`msg_answer_\${nextInput}\`;
     setTimeout(() => {
       send(controller, frame("session.inbox.delivered", { sessionID, inboxID }));

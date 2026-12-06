@@ -753,7 +753,11 @@ export function fakeOpenCode(options: FakeOptions = {}) {
     if (method === "POST" && rest[2] === "prompt")
       return r("prompt", async () => {
         promptCount++;
-        const inboxId = `msg_input_${promptCount}`;
+        // 2.4.4 takes the caller's id for the input (session.prompt's
+        // payload.id); without one it names the input itself.
+        const sent = (bodyOf(init) as { id?: unknown } | undefined)?.id;
+        const inboxId =
+          typeof sent === "string" && sent ? sent : `msg_input_${promptCount}`;
         promptLog.push({
           session: id,
           text: (bodyOf(init) as { text?: unknown } | undefined)?.text,
@@ -948,6 +952,21 @@ export function fakeOpenCode(options: FakeOptions = {}) {
       ),
     replies,
     promptLog,
+    // The input id of turn prompt n (1-based, steer admits not counted), as
+    // the request named it, answered or not; with no id in the request, the
+    // one the fake names it (it numbers answered prompts only).
+    input: (n: number): string => {
+      const sent = (
+        requests.filter(
+          (request) =>
+            request.method === "POST" &&
+            /\/prompt$/.test(request.path) &&
+            (request.body as { resume?: unknown } | undefined)?.resume !==
+              false,
+        )[n - 1]?.body as { id?: unknown } | undefined
+      )?.id;
+      return typeof sent === "string" && sent ? sent : `msg_input_${n}`;
+    },
     // Every steer prompt that arrived, admitted or not.
     steerLog,
     // The inbox row of a steer id: its admission state, or undefined.

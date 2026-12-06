@@ -467,10 +467,10 @@ describe("OpenCode pinned transport", () => {
       const held: unknown[] = [];
       const { fake, session } = settleHarness(held);
       const receipt = await session.send("taken");
-      expect(receipt).toEqual({ inputId: "msg_input_1" });
-      held.push({ id: "msg_input_1", type: "user" });
-      expect(await session.settleInputs!(["msg_input_1"])).toEqual(
-        new Set(["msg_input_1"]),
+      expect(receipt).toEqual({ inputId: fake.input(1) });
+      held.push({ id: fake.input(1), type: "user" });
+      expect(await session.settleInputs!([fake.input(1)])).toEqual(
+        new Set([fake.input(1)]),
       );
       expect(cancels(fake)).toEqual([]);
     });
@@ -480,18 +480,20 @@ describe("OpenCode pinned transport", () => {
     it("withdraws an input the conversation does not hold", async () => {
       const { fake, session } = settleHarness([]);
       await session.send("lost");
-      expect(fake.inboxRow("msg_input_1")?.state).toBe("pending");
-      expect(await session.settleInputs!(["msg_input_1"])).toEqual(new Set());
-      expect(fake.inboxRow("msg_input_1")?.state).toBe("cancelled");
+      expect(fake.inboxRow(fake.input(1))?.state).toBe("pending");
+      expect(await session.settleInputs!([fake.input(1)])).toEqual(new Set());
+      expect(fake.inboxRow(fake.input(1))?.state).toBe("cancelled");
     });
 
     // MUTANTS: a failed withdraw answered as "not saved" (dies on null); a
     // failed message read answered the same.
     for (const route of ["inbox.list", "messages"] as const) {
       it(`cannot tell when ${route} fails`, async () => {
-        const { session } = settleHarness([], { status: { [route]: 500 } });
+        const { fake, session } = settleHarness([], {
+          status: { [route]: 500 },
+        });
         await session.send("lost");
-        expect(await session.settleInputs!(["msg_input_1"])).toBeNull();
+        expect(await session.settleInputs!([fake.input(1)])).toBeNull();
       });
     }
   });

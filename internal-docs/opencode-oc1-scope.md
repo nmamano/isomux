@@ -944,7 +944,9 @@ stopped, before the run sent any frame beyond its input's queueing and before
 any steer, goes once more to the replacement server (GitHub #87): first it
 cancels the lost input's pending inbox row, which a frozen 2.2.7 or 2.4.4 server keeps
 and its replacement would promote with the next prompt, and it does not
-retry an input the replacement's history already holds. The chat shows a
+retry an input the replacement's history already holds. The transport names
+each prompt's input (`id` on the prompt route, a new one for the retry), so
+both checks find the input by its id even when the prompt got no answer. The chat shows a
 notice and the journal a `turn_retried` line with the old server's pid. The
 next turn after any failed turn cancels that turn's pending input the same
 way. Every start and adoption also makes the profile
