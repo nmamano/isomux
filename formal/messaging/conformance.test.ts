@@ -1,0 +1,782 @@
+// The conformance block of MessagingRoutes.tla against the server.
+//
+// WHO_MAY is the model's table of which of the route member's own identities
+// may change a route (turn the Send step off, set the prefix, move it to
+// another agent, change the reply mode) and remove it, per app. The model's
+// Send-step laws are about who can take the Send step away, so the table must
+// EQUAL the server in both directions: an identity the table leaves out is an
+// actor the model never lets act. The server's answer is authorizeRoute over
+// the real route declarations (formal/guard-calls.ts). Another member's
+// identities reach only their own routes: the handlers read the caller's own
+// member (server/routes/handlers/whatsapp.ts and discord.ts memberIdOf).
+//
+// REPLIERS is the same for the reply route; the handler then narrows it to
+// the route's own agent (pinned in server/whatsapp/replies.test.ts and
+// server/discord/replies.test.ts).
+//
+// REPLY_BY_MODE, SEND_AFTER and SEND_ANSWERS are driven through the real
+// reply() and answer() of each app (createWhatsAppReplies,
+// createDiscordReplies) over real routes, a real ask store and the real sent
+// ring in a temp state root; only the bridge's send and Discord's post are
+// fakes that record what would go out. Each answer gets a beforeSend that
+// records the early mark, so a send must come after its mark and a refusal
+// must make none (the model's Marked). A change to an agent (a kill, another
+// manager, Chat stop) runs checkAgent on the routes, as the office's
+// onAgentFitChanged hook does (server/office-managers.ts).
+//
+// Who may answer a draft (only the route's member, signed in) is a handler
+// predicate (server/routes/handlers/asks.ts draftAnswerer), pinned in
+// server/routes/handlers/asks.test.ts "a WhatsApp reply draft". The block
+// builders' handling of hostile outside text and sender names is pinned in
+// server/whatsapp/block.test.ts and server/discord/block.test.ts.
+
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { AgentAccess } from "../../shared/agent-access.ts";
+import type {
+  DiscordChannelSeen,
+  DiscordGuildSeen,
+  DiscordReplyMode,
+} from "../../shared/discord.ts";
+import type { AskEntry } from "../../shared/types.ts";
+import { createAskStore } from "../../server/asks.ts";
+import type {
+  MessagingAnswerInput,
+  MessagingAnswerResult,
+} from "../../server/messaging/replies.ts";
+import type { DiscordBotView } from "../../server/discord/inbound.ts";
+import { createDiscordReplies } from "../../server/discord/replies.ts";
+import { createDiscordRoutes } from "../../server/discord/routes.ts";
+import { openDiscordSentRing } from "../../server/discord/store.ts";
+import { createWhatsAppReplies } from "../../server/whatsapp/replies.ts";
+import { createWhatsAppRoutes } from "../../server/whatsapp/routes.ts";
+import { openIdRing } from "../../server/whatsapp/routes-store.ts";
+import { openChatLog } from "../../server/whatsapp/chat-log.ts";
+import {
+  executorAllows,
+  worldDeps,
+  type IdentSpec,
+  type MemberSpec,
+} from "../guard-calls.ts";
+import { parseConformanceBlock, strings, stringSet } from "../tla-literal.ts";
+
+const SPEC = readFileSync(join(import.meta.dir, "MessagingRoutes.tla"), "utf8");
+const DEFS = parseConformanceBlock(SPEC);
+
+function def(name: string) {
+  const value = DEFS.get(name);
+  if (!value) throw new Error(`${name} is not in the conformance block`);
+  return value;
+}
+
+// A set of tuples of strings, each row joined by a space and sorted.
+function rows(name: string): string[] {
+  const table = def(name);
+  if (table.kind !== "set") throw new Error(`${name}: expected a set`);
+  return table.items.map((row) => strings(row, name).join(" ")).sort();
+}
+
+const APPS = ["wa", "dc"] as const;
+type App = (typeof APPS)[number];
+
+// --- WHO_MAY and REPLIERS -----------------------------------------------------
+
+// The route member: a member who is not an office owner, with room 1. Its
+// agent 1 sits in room 1.
+const MEMBER: MemberSpec = { id: 2, owner: false, rooms: [1], os: 0 };
+const memberAgent = (stop: AgentAccess): IdentSpec => ({
+  kind: "agent",
+  m: MEMBER,
+  id: 1,
+  stop,
+  room: 1,
+});
+
+const PRINCIPALS: Record<string, IdentSpec> = {
+  memberSession: { kind: "user", m: MEMBER },
+  memberToken: { kind: "token", m: MEMBER, lim: null },
+  // A limited token with write on every area but the environment.
+  memberTokenNoEnv: {
+    kind: "token",
+    m: MEMBER,
+    lim: { areas: { agents: "write", tasks: "write", asks: "write" } },
+  },
+  memberPrivAgent: memberAgent("privileged"),
+  memberOfficeAgent: memberAgent("office"),
+  memberStdAgent: memberAgent("standard"),
+  memberChatAgent: memberAgent("chat"),
+  memberRun: { kind: "run", m: MEMBER, target: false },
+  memberApp: {
+    kind: "app",
+    m: MEMBER,
+    owner: null,
+    ownerStop: null,
+    target: null,
+  },
+  // An app made by the member's privileged agent: it has that agent's reach.
+  memberAppPriv: {
+    kind: "app",
+    m: MEMBER,
+    owner: 1,
+    ownerStop: "privileged",
+    target: 1,
+  },
+};
+
+// The model's operation -> the route that decides it, per app.
+const OPERATIONS: Record<App, Record<string, string>> = {
+  wa: { update: "whatsappRoutes.update", remove: "whatsappRoutes.delete" },
+  dc: { update: "discordRoutes.update", remove: "discordRoutes.delete" },
+};
+
+const allows = (x: IdentSpec, opId: string) =>
+  executorAllows(
+    x,
+    opId,
+    { routeId: "r_00000001" },
+    {},
+    worldDeps(x, null, { killed: false, heard: false }),
+  );
+
+describe("MessagingRoutes.tla WHO_MAY", () => {
+  const model = rows("WHO_MAY");
+
+  it("names only the apps, principals and operations the test knows", () => {
+    for (const row of model) {
+      const [app, principal, op] = row.split(" ");
+      expect({
+        row,
+        app: APPS.includes(app as App),
+        principal: principal in PRINCIPALS,
+        op: APPS.includes(app as App) && op in OPERATIONS[app as App],
+      }).toEqual({ row, app: true, principal: true, op: true });
+    }
+  });
+
+  it("equals the server's route guards, in both directions", () => {
+    const server: string[] = [];
+    for (const app of APPS)
+      for (const [principal, x] of Object.entries(PRINCIPALS))
+        for (const [op, opId] of Object.entries(OPERATIONS[app]))
+          if (allows(x, opId)) server.push(`${app} ${principal} ${op}`);
+    expect(model).toEqual(server.sort());
+  });
+});
+
+describe("MessagingRoutes.tla REPLIERS", () => {
+  it("equals the reply route's guard, in both directions", () => {
+    const model = stringSet(def("REPLIERS"), "REPLIERS").sort();
+    for (const p of model)
+      expect({ p, known: p in PRINCIPALS }).toEqual({ p, known: true });
+    const server = Object.entries(PRINCIPALS)
+      .filter(([, x]) => allows(x, "messaging.reply"))
+      .map(([p]) => p)
+      .sort();
+    expect(model).toEqual(server);
+  });
+});
+
+// --- The two apps, real code with recording fakes ----------------------------
+
+const U = "u-member";
+const V = "u-other";
+// The route's agent, another agent of the member, an agent of another member.
+const A1 = "a1";
+const A2 = "a2";
+const T0 = 1_800_000_000_000;
+
+interface FakeAgent {
+  userId: string | null;
+  access: AgentAccess;
+  name: string;
+}
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+});
+
+function office() {
+  const root = mkdtempSync(join(tmpdir(), "t-e7548a11-conformance-"));
+  roots.push(root);
+  const agents = new Map<string, FakeAgent>([
+    [A1, { userId: U, access: "office", name: "Helper" }],
+    [A2, { userId: U, access: "office", name: "Other" }],
+  ]);
+  const asks = createAskStore({
+    persistence: {
+      load: () => ({ kind: "missing" }),
+      save: () => {},
+      quarantine: () => true,
+    },
+  });
+  return { root, agents, asks };
+}
+
+// What went out: the text and where (the chat, or the Discord channel), with
+// the dedup key the transport got (request id or nonce).
+interface Out {
+  where: string;
+  text: string;
+  key: string;
+}
+
+// The route modes of each app as the model names them.
+type Mode = "ask" | "direct" | "bot" | "read";
+
+// One app over one office: a route of member U to agent A1, the draft and
+// answer calls, and the changes SEND_AFTER names.
+interface Rig {
+  out: Out[];
+  // The answer's calls in order: "mark" for its beforeSend (the early
+  // may-have-gone-out mark, 9bc398c2), "send" for the transport's send.
+  events: string[];
+  routeId(): string;
+  // The route's chat or the channel a draft names.
+  target: string;
+  reply(
+    text: string,
+  ): Promise<{ ok: boolean; askId?: string; sent?: boolean; code?: string }>;
+  answer(
+    entry: AskEntry,
+    input: MessagingAnswerInput,
+  ): Promise<MessagingAnswerResult>;
+  ask(id: string): AskEntry;
+  setMode(mode: Mode): void;
+  setPrefix(prefix: string): void;
+  move(agentId: string): void;
+  remove(): void;
+  readd(): void;
+  // Run the routes' own check over every route (a list, as the page does).
+  checkAll(): void;
+  // The office's onAgentFitChanged hook for an agent: checkAgent.
+  agentChanged(agentId: string): void;
+  // A channel route to A2 that covers the draft's channel (dc only).
+  shadow?(): void;
+  agents: Map<string, FakeAgent>;
+}
+
+const MAIN_CHAT = "447700900123@s.whatsapp.net";
+
+function waRig(): Rig {
+  const { root, agents, asks } = office();
+  let n = 0;
+  const routes = createWhatsAppRoutes({
+    stateRoot: root,
+    now: () => T0,
+    newId: () => `r_${(++n).toString(16).padStart(8, "0")}`,
+    agent: (id) => agents.get(id) ?? null,
+    linkedPhone: (userId) => (userId === U ? "447700900111" : null),
+    isOfficeOwner: () => false,
+    // Room reach (b4fea02bf) is outside the model: the member reaches every
+    // agent's room here.
+    memberReachesAgentRoom: () => true,
+    linkedMembers: () => [U],
+    onChange: () => {},
+  });
+  const out: Out[] = [];
+  const events: string[] = [];
+  const replies = createWhatsAppReplies({
+    routes,
+    agent: (id) => {
+      const a = agents.get(id);
+      return a ? { userId: a.userId } : null;
+    },
+    asks,
+    supervisor: {
+      send: async (_userId, req) => {
+        out.push({ where: req.chat, text: req.text, key: req.requestId });
+        events.push("send");
+        return { ok: true, id: `3EB0${out.length}` };
+      },
+    },
+    sent: (userId) => openIdRing(root, userId, "sent"),
+    chatLog: (userId, chat) => openChatLog(root, userId, chat),
+    memberName: () => "Morgan",
+    now: () => T0,
+  });
+  let id = "";
+  const make = () => {
+    const made = routes.create(U, {
+      chat: MAIN_CHAT,
+      name: "Mom",
+      agentId: A1,
+    });
+    if (!made.ok) throw new Error(`row not made: ${made.error}`);
+    id = made.route.id;
+  };
+  make();
+  const update = (req: Parameters<typeof routes.update>[2]) => {
+    const r = routes.update(U, id, req);
+    if (!r.ok) throw new Error(`update refused: ${r.error}`);
+  };
+  return {
+    out,
+    events,
+    agents,
+    target: MAIN_CHAT,
+    routeId: () => id,
+    reply: (text) => replies.reply(A1, id, text) as ReturnType<Rig["reply"]>,
+    answer: (entry, input) =>
+      replies.answer(entry, input, () => void events.push("mark")),
+    ask: (askId) => {
+      const e = asks.get(askId);
+      if (!e) throw new Error("no ask");
+      return e;
+    },
+    setMode: (mode) => {
+      if (mode !== "ask" && mode !== "direct")
+        throw new Error(`wa has no mode ${mode}`);
+      update({ sendDirect: mode === "direct" });
+    },
+    setPrefix: (prefix) => update({ prefix }),
+    move: (agentId) => update({ agentId }),
+    remove: () => {
+      if (!routes.remove(U, id)) throw new Error("not removed");
+    },
+    readd: make,
+    checkAll: () => void routes.list(U),
+    agentChanged: (agentId) => routes.checkAgent(agentId),
+  };
+}
+
+// One guild: a category with two text channels.
+const BOT = "1100000000000000001";
+const GUILD = "1200000000000000001";
+const CAT = "1300000000000000001";
+const GENERAL = "1300000000000000002";
+const SIDE = "1300000000000000003";
+const channel = (
+  id: string,
+  name: string,
+  kind: DiscordChannelSeen["kind"],
+  parentId: string | null,
+): DiscordChannelSeen => ({ id, name, kind, parentId });
+const GUILDS: DiscordGuildSeen[] = [
+  {
+    id: GUILD,
+    name: "Isomux",
+    channels: [
+      channel(CAT, "Talk", "category", null),
+      channel(GENERAL, "general", "text", CAT),
+      channel(SIDE, "side", "text", CAT),
+    ],
+  },
+];
+
+// The bot's view as the supervisor builds it (supervisor.ts makeView).
+function viewOf(): DiscordBotView {
+  const guild = (id: string) => GUILDS.find((g) => g.id === id);
+  return {
+    userId: U,
+    botUserId: BOT,
+    botName: "Office Bot",
+    token: "fake-token",
+    roleIds: () => [],
+    place(guildId, channelId) {
+      const c = guild(guildId)?.channels.find((x) => x.id === channelId);
+      if (!c || c.kind === "category") return null;
+      return {
+        botId: BOT,
+        guildId,
+        channelId: c.id,
+        categoryId: c.parentId,
+        channelName: c.name,
+      };
+    },
+    kindOf: (guildId, channelId) =>
+      guild(guildId)?.channels.find((c) => c.id === channelId)?.kind ?? null,
+    textChannels: () => [],
+  };
+}
+
+function dcRig(): Rig {
+  const { root, agents, asks } = office();
+  let n = 0;
+  const routes = createDiscordRoutes({
+    stateRoot: root,
+    now: () => T0,
+    newId: () => `d_${(++n).toString(16).padStart(8, "0")}`,
+    agent: (id) => agents.get(id) ?? null,
+    botIds: (userId) => (userId === U ? [BOT] : []),
+    guilds: () => GUILDS,
+    isOfficeOwner: () => false,
+    // Room reach is outside the model, as for WhatsApp.
+    memberReachesAgentRoom: () => true,
+    membersWithBots: () => [U],
+    onChange: () => {},
+  });
+  const out: Out[] = [];
+  const events: string[] = [];
+  let nonces = 0;
+  const replies = createDiscordReplies({
+    routes,
+    agent: (id) => {
+      const a = agents.get(id);
+      return a ? { userId: a.userId, name: a.name } : null;
+    },
+    bot: (userId, botId) => (userId === U && botId === BOT ? viewOf() : null),
+    rest: {
+      postMessage: async (_token, channelId, req) => {
+        out.push({ where: channelId, text: req.content, key: req.nonce ?? "" });
+        events.push("send");
+        return {
+          ok: true,
+          id: `18000000000000000${String(out.length).padStart(2, "0")}`,
+        };
+      },
+    },
+    asks,
+    sent: (userId) => openDiscordSentRing(root, userId),
+    tokenRefused: () => {},
+    now: () => T0,
+    newNonce: () => `nonce-${++nonces}`,
+  });
+  // A category route, so a reply names its channel (the draft keeps it).
+  let id = "";
+  let mode: DiscordReplyMode = "ask";
+  const make = () => {
+    const made = routes.create(U, {
+      botId: BOT,
+      guildId: GUILD,
+      scope: "category",
+      targetId: CAT,
+      name: "talk",
+      agentId: A1,
+      replyMode: mode,
+    });
+    if (!made.ok) throw new Error(`route not made: ${made.error}`);
+    id = made.route.id;
+  };
+  make();
+  const update = (req: Parameters<typeof routes.update>[2]) => {
+    const r = routes.update(U, id, req);
+    if (!r.ok) throw new Error(`update refused: ${r.error}`);
+  };
+  return {
+    out,
+    events,
+    agents,
+    target: GENERAL,
+    routeId: () => id,
+    reply: (text) =>
+      replies.reply(A1, id, { text, channelId: GENERAL }) as ReturnType<
+        Rig["reply"]
+      >,
+    answer: (entry, input) =>
+      replies.answer(entry, input, () => void events.push("mark")),
+    ask: (askId) => {
+      const e = asks.get(askId);
+      if (!e) throw new Error("no ask");
+      return e;
+    },
+    setMode: (m) => {
+      if (m !== "ask" && m !== "bot" && m !== "read")
+        throw new Error(`dc has no mode ${m}`);
+      mode = m;
+      update({ replyMode: m });
+    },
+    setPrefix: (prefix) => update({ prefix }),
+    move: (agentId) => update({ agentId }),
+    remove: () => {
+      if (!routes.remove(U, id)) throw new Error("not removed");
+    },
+    readd: make,
+    checkAll: () => void routes.list(U),
+    agentChanged: (agentId) => routes.checkAgent(agentId),
+    shadow: () => {
+      const made = routes.create(U, {
+        botId: BOT,
+        guildId: GUILD,
+        scope: "channel",
+        targetId: GENERAL,
+        name: "general",
+        agentId: A2,
+        replyMode: "ask",
+      });
+      if (!made.ok) throw new Error(`shadow route not made: ${made.error}`);
+    },
+  };
+}
+
+const RIGS: Record<App, () => Rig> = { wa: waRig, dc: dcRig };
+
+// The modes of each app as the model names them, from the code's types: a
+// new Discord reply mode fails the type check here until it is named.
+const DC_MODES: Record<DiscordReplyMode, Mode> = {
+  ask: "ask",
+  bot: "bot",
+  read: "read",
+};
+// WhatsApp: the Send step on (no sendDirect) or off (sendDirect true).
+const MODES: Record<App, Mode[]> = {
+  wa: ["ask", "direct"],
+  dc: Object.values(DC_MODES),
+};
+
+const sendAnswer: MessagingAnswerInput = { dismissed: false, text: "Send" };
+
+// A draft by A1 on the rig's route, in ask mode.
+async function drafted(rig: Rig, text = "see you at 5"): Promise<AskEntry> {
+  const r = await rig.reply(text);
+  if (!r.ok || !r.askId) throw new Error(`draft refused: ${JSON.stringify(r)}`);
+  return rig.ask(r.askId);
+}
+
+// --- REPLY_BY_MODE -------------------------------------------------------------
+
+describe("MessagingRoutes.tla REPLY_BY_MODE", () => {
+  it("equals what the real reply() does in each mode of each app, in both directions", async () => {
+    const model = rows("REPLY_BY_MODE");
+    const server: string[] = [];
+    for (const app of APPS)
+      for (const mode of MODES[app]) {
+        const rig = RIGS[app]();
+        if (mode !== "ask") rig.setMode(mode);
+        const r = await rig.reply("on my way");
+        // draft: an ask, nothing out; send: one send, no ask; refuse: neither.
+        const outcome =
+          r.ok && r.askId !== undefined && rig.out.length === 0
+            ? "draft"
+            : r.ok && r.sent === true && rig.out.length === 1
+              ? "send"
+              : !r.ok && rig.out.length === 0
+                ? "refuse"
+                : `odd(${JSON.stringify(r)}, out=${rig.out.length})`;
+        server.push(`${app} ${mode} ${outcome}`);
+      }
+    expect(model).toEqual(server.sort());
+  });
+});
+
+// --- SEND_AFTER -----------------------------------------------------------------
+
+// The changes between a draft and the member's Send that the model names, per
+// app. Each one runs on a fresh rig after the draft.
+const CHANGES: Record<string, { apps: readonly App[]; run(rig: Rig): void }> = {
+  none: { apps: APPS, run: () => {} },
+  removed: { apps: APPS, run: (rig) => rig.remove() },
+  // Removed and added again for the same chat or place: a new route id.
+  readded: {
+    apps: APPS,
+    run: (rig) => {
+      rig.remove();
+      rig.readd();
+    },
+  },
+  moved: { apps: APPS, run: (rig) => rig.move(A2) },
+  movedBack: {
+    apps: APPS,
+    run: (rig) => {
+      rig.move(A2);
+      rig.move(A1);
+    },
+  },
+  agentKilled: {
+    apps: APPS,
+    run: (rig) => {
+      rig.agents.delete(A1);
+      rig.agentChanged(A1);
+    },
+  },
+  // Killed and revived (same id). A revive runs no check.
+  agentRevived: {
+    apps: APPS,
+    run: (rig) => {
+      const a = rig.agents.get(A1)!;
+      rig.agents.delete(A1);
+      rig.agentChanged(A1);
+      rig.agents.set(A1, a);
+    },
+  },
+  // Killed, a list of the routes while it was gone, revived.
+  agentRevivedChecked: {
+    apps: APPS,
+    run: (rig) => {
+      const a = rig.agents.get(A1)!;
+      rig.agents.delete(A1);
+      rig.agentChanged(A1);
+      rig.checkAll();
+      rig.agents.set(A1, a);
+    },
+  },
+  // The agent was given to another member (not an office owner).
+  transferred: {
+    apps: APPS,
+    run: (rig) => {
+      rig.agents.get(A1)!.userId = V;
+      rig.agentChanged(A1);
+    },
+  },
+  chatStop: {
+    apps: APPS,
+    run: (rig) => {
+      rig.agents.get(A1)!.access = "chat";
+      rig.agentChanged(A1);
+    },
+  },
+  // The Send step turned off after the draft.
+  sendStepOff: {
+    apps: APPS,
+    run: (rig) => rig.setMode(rig.target === MAIN_CHAT ? "direct" : "bot"),
+  },
+  readOnly: { apps: ["dc"], run: (rig) => rig.setMode("read") },
+  prefixSet: { apps: APPS, run: (rig) => rig.setPrefix("[bot]") },
+  // A channel route to another agent now covers the draft's channel.
+  channelShadowed: { apps: ["dc"], run: (rig) => rig.shadow!() },
+};
+
+// The member's Send on the draft after the change, as the model sees it:
+// send (the mark, then one send to the route's own chat or channel), refuse
+// (no mark, nothing out, the agent is told it did not go, the member gets the
+// 409), or another shape.
+async function sendAfter(app: App, change: string): Promise<string> {
+  const rig = RIGS[app]();
+  const entry = await drafted(rig);
+  CHANGES[change].run(rig);
+  const res = await rig.answer(entry, sendAnswer);
+  if (
+    res.kind === "deliver" &&
+    res.refusal === undefined &&
+    rig.events.join() === "mark,send" &&
+    rig.out[0].where === rig.target
+  )
+    return "send";
+  if (
+    res.kind === "deliver" &&
+    res.refusal?.code === "messaging_route_gone" &&
+    rig.events.length === 0
+  )
+    return "refuse";
+  return `odd(${res.kind}, ${res.kind === "deliver" ? res.refusal?.code : res.code}, ${rig.events.join()})`;
+}
+
+describe("MessagingRoutes.tla SEND_AFTER", () => {
+  const model = rows("SEND_AFTER");
+
+  it("names only the apps and changes the test knows", () => {
+    for (const row of model) {
+      const [app, change] = row.split(" ");
+      expect({
+        row,
+        known: change in CHANGES && CHANGES[change].apps.includes(app as App),
+      }).toEqual({ row, known: true });
+    }
+  });
+
+  it("equals what the real answer() does on a Send after each change, in both directions", async () => {
+    const server: string[] = [];
+    for (const [change, { apps }] of Object.entries(CHANGES))
+      for (const app of apps)
+        server.push(`${app} ${change} ${await sendAfter(app, change)}`);
+    expect(model).toEqual(server.sort());
+  });
+
+  it("the text that goes out is the route's prefix at Send time and the draft's text, unchanged", async () => {
+    for (const app of APPS) {
+      const rig = RIGS[app]();
+      const text = "line one\n> line two  ";
+      const entry = await drafted(rig, text);
+      rig.setPrefix("[bot]");
+      await rig.answer(entry, sendAnswer);
+      expect({ app, out: rig.out.map((o) => o.text) }).toEqual({
+        app,
+        out: [`[bot] ${text}`],
+      });
+    }
+  });
+
+  it("a second Send after one went out marks and sends nothing more and tells the agent it went out", async () => {
+    for (const app of APPS) {
+      const rig = RIGS[app]();
+      const entry = await drafted(rig);
+      const first = await rig.answer(entry, sendAnswer);
+      const second = await rig.answer(entry, sendAnswer);
+      expect({ app, events: rig.events.join(), first: first.kind }).toEqual({
+        app,
+        events: "mark,send",
+        first: "deliver",
+      });
+      expect({ app, second }).toEqual({ app, second: first });
+    }
+  });
+});
+
+// --- SEND_ANSWERS -------------------------------------------------------------
+
+// The member's answers to a draft as the model names them, each with the
+// concrete answers that stand for it. Postpone, Rewrite and a dismiss carry
+// the word Send too, so only the kind decides.
+const ANSWERS: Record<string, MessagingAnswerInput[]> = {
+  send: [
+    { dismissed: false, text: "Send" },
+    { dismissed: false, text: "  send  " },
+    { dismissed: false, text: "SEND\nand say hi" },
+  ],
+  dontSend: [{ dismissed: false, text: "Don't send" }],
+  words: [
+    { dismissed: false, text: "Sendit" },
+    { dismissed: false, text: "ok send" },
+    { dismissed: false, text: "Yes" },
+  ],
+  dismiss: [
+    { dismissed: true, text: undefined },
+    { dismissed: true, text: "Send" },
+  ],
+  postpone: [
+    { dismissed: false, text: "Send", tag: "postpone" },
+    { dismissed: false, text: undefined, tag: "postpone" },
+  ],
+  rewrite: [
+    { dismissed: false, text: "Send", tag: "rewrite" },
+    { dismissed: false, text: undefined, tag: "rewrite" },
+  ],
+};
+
+describe("MessagingRoutes.tla SEND_ANSWERS", () => {
+  it("names only answers the test knows", () => {
+    for (const a of stringSet(def("SEND_ANSWERS"), "SEND_ANSWERS"))
+      expect({ a, known: a in ANSWERS }).toEqual({ a, known: true });
+  });
+
+  it("equals the answers whose every form marks and sends, in each app; every other answer marks and sends none and closes the draft", async () => {
+    const model = stringSet(def("SEND_ANSWERS"), "SEND_ANSWERS").sort();
+    for (const app of APPS) {
+      const sending: string[] = [];
+      for (const [kind, inputs] of Object.entries(ANSWERS)) {
+        const results: string[] = [];
+        for (const input of inputs) {
+          const rig = RIGS[app]();
+          const entry = await drafted(rig);
+          const res = await rig.answer(entry, input);
+          results.push(
+            res.kind === "deliver" && res.refusal === undefined
+              ? rig.events.join() === "mark,send"
+                ? "sent"
+                : rig.events.length === 0
+                  ? "closed"
+                  : `odd(${rig.events.join()})`
+              : `odd(${res.kind})`,
+          );
+        }
+        // Every form of a kind does the same.
+        expect({ app, kind, results }).toEqual({
+          app,
+          kind,
+          results: results.map(() => results[0]),
+        });
+        if (results[0] === "sent") sending.push(kind);
+        else
+          expect({ app, kind, result: results[0] }).toEqual({
+            app,
+            kind,
+            result: "closed",
+          });
+      }
+      expect({ app, sending: model }).toEqual({ app, sending: sending.sort() });
+    }
+  });
+});

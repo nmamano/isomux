@@ -1,0 +1,140 @@
+# The messaging routes model in TLA+
+
+`MessagingRoutes.tla` is a model of messaging routes (WhatsApp and Discord). A member routes a chat or a Discord place to an agent. Outside messages go to that agent. The agent's reply is a draft that waits for the member's Send, or it goes out at once on a route whose Send step is off. Around this, routes change, agents are killed, revived and moved, and members are removed and restored. TLC checks the properties below:
+
+- An outside message reaches only the agent of the live route, marked as outside data.
+- A draft goes out only after its member's own Send, with the text the card showed, once, and only on its own live route and chat.
+- A Postpone, a Rewrite, a Don't send, a withdrawal or a route removal sends nothing.
+- Only the member takes the Send step away.
+
+The model copies these parts of the code:
+
+- the reply and the answer of `server/messaging/replies.ts`, `server/whatsapp/replies.ts` and `server/discord/replies.ts` (with `placeOf`);
+- the live check, `checkAgent` and the dead mark of `server/whatsapp/routes.ts` and `server/discord/routes.ts`;
+- the burst and the flush of `server/whatsapp/inbound.ts` and `server/discord/inbound.ts` (with the Discord catch-up);
+- the bridge's send map in `server/whatsapp/bridge/bridge.ts`;
+- in `server/routes/handlers/asks.ts`: `draftAnswerer`, `answerDraft`, `sendAnswer`, the delivering lock in `answerable`, and the withdraw (`agents.deleteAsk`), which waits for the lock;
+- the member removal and restore in `server/office-users-routes.ts`, with what they call: `unlink` of the WhatsApp supervisor, `removeRecord` of the Discord supervisor, `removeMemberDir`, `removeDiscordMember` and `restoreArchivedFiles`.
+
+`sources.json` lists them. A handler that is an entry of a returned object has no name that the manifest can hash, so the manifest lists the function around it (`askHandlers`, `createUsersRoutes`). Any change in those functions starts a drift task.
+
+## Run it
+
+```
+formal/messaging/check.sh              # every model, witness, mutant, gap, limit and hold
+formal/messaging/check.sh MRDraftsWa   # one model (a .cfg name)
+```
+
+It needs Java 11 or newer. It fetches `tla2tools.jar` (TLA+ 1.7.4) once into `~/.cache/isomux-tla` and checks its sha256. `TLC_WORKERS`, `TLC_HEAP` and `TLC_DISK_MB` work as in the other models. The whole run takes about 2.5 hours with 4 workers, by the load on the machine. CI does not run it. `conformance.test.ts` runs in the normal test suite.
+
+## What the model holds
+
+- **The office:** member m owns the routes. m is an office owner only in `MRMembersOwnerWa`. Office owner o is the heir. Agent a1 is m's, a2 is o's. c1 and c2 are chats, or text channels on Discord. Route slot r1 starts on c1 to a1 with the Send step on. On Discord it is a category that covers c1 and c2. Slot r2 is free: the chat added again after a removal.
+- **The live check:** a route's agent is gone, is not the member's (unless the member is an office owner), or is at Chat stop. The check and the mark below are one function. A kill, a new manager and Chat stop mark the agent's routes dead at once: the agent manager fires `onAgentFitChanged`, and the office runs `checkAgent` on every member's routes to that agent. A check at a flush, a reply, a Send or the routes list also marks a route. Only a route update clears the mark. The model does the same.
+- **Inbound:** a message is counted while a live, unmarked route takes its chat. The burst flushes later to the route that takes the chat then, after a check. On Discord the gateway can drop. The catch-up then reads the missed messages and feeds them through the same burst.
+- **Replies:** the route guard (`REPLIERS`), then the order of `reply()`: the agent's own route, the live check, the mode (`REPLY_BY_MODE`). In "ask" mode the reply becomes a draft. "direct" and "bot" send at once, and "read" refuses.
+- **Answers:** six kinds of caller, the member's and o's: session, API token, privileged agent, standard agent, schedule run, app. Every answer (`SEND_ANSWERS`) goes through the delivering lock. A Send re-checks the draft's route as it is at that moment (`SEND_AFTER`). On Discord, the place check reads the dead mark: `forPlace` skips dead routes. A send ends as ok, failed, or no answer in time (it went out or it did not). Right before the reply leaves, the draft is marked "may have gone out". Only a known failure clears the mark, and only a mark that this Send set. A later answer that sends nothing then tells the agent that the reply may have gone out, or that it went out when `ask:<id>` is in the sent ring. The delivery of the answer to the agent can be refused (a usage cap, a full queue). The ask then stays open and marked, and nothing is told. For an answer that sends nothing, or that says again that the reply went out, this changes nothing, so the model leaves it out. The sent ring (`ask:<id>`) is on disk. The WhatsApp bridge remembers the ask ids it sent, and Discord remembers the nonce. The agent can withdraw an open draft, and the withdrawal waits for the lock.
+- **Route changes** by the principals in `WHO_MAY`: the agent, the mode (the Send step), the prefix, and a removal. A messaging-route step ask is a second way to make a change: any agent proposes it, and only the member applies it. On Discord a channel can stop going to the route.
+- **Agents:** a kill, a revive (same id and manager), a new manager, Chat stop.
+- **Member removal**, as `office-users-routes.ts` runs it: m's agents go to the heir, then the messaging state goes (routes, bursts, the bridge and the bots), then the record. A restore brings back the record and the agents the heir still has, but not the routes: `removeMember` deleted the member's WhatsApp and Discord folders. An old draft is then refused at Send.
+
+| Model              | Families                           | Limits                         | Distinct states | Time    |
+| ------------------ | ---------------------------------- | ------------------------------ | --------------- | ------- |
+| `MRInboundWa`      | in, reply, admin, agents           |                                | 20,008          | 1 s     |
+| `MRInboundDc`      | in, reply, admin, agents           |                                | 497,110         | 10 s    |
+| `MRDraftsWa`       | reply, drafts, admin, agents       |                                | 8,417,381       | 3 min   |
+| `MRDraftsDc`       | reply, drafts, admin, agents       |                                | 55,458,952      | 26 min  |
+| `MRDelegateDc`     | reply, drafts, admin, agents       | delegate                       | 77,471,442      | 57 min  |
+| `MRRaceWa`         | reply, drafts, admin, agents       | inFlight, restart              | 1,898,802       | 51 s    |
+| `MRRaceDc`         | reply, drafts, admin, agents       | inFlight, restart, nonceWindow | 7,051,668       | 3.6 min |
+| `MRMembersWa`      | in, reply, drafts, members, agents |                                | 470,125         | 7 s     |
+| `MRMembersDc`      | in, reply, drafts, members, agents |                                | 6,881,038       | 2.6 min |
+| `MRMembersOwnerWa` | in, reply, drafts, members, agents | (m is an office owner)         | 514,484         | 12 s    |
+
+Bounds: 2 outside messages, 1 or 2 replies, 1 or 2 drafts, 3 send tries per draft, and 2 to 4 office changes per behaviour.
+
+## What it proves
+
+| Property                | What it says                                                                                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OutsideMarked`         | An outside message reaches its agent inside the data block, as a messaging sender.                                                                                                 |
+| `OnlyRoutedAgent`       | It reaches only the agent of the live route that takes its chat at the flush. The agent is alive and fits, and the member's removal has not reached the messaging step.            |
+| `NoSilentRevive`        | A route whose agent stopped fitting delivers and sends at once again only after a route update.                                                                                    |
+| `OnlyMemberAnswers`     | Only the draft's member answers it, from a session.                                                                                                                                |
+| `SendAfterPress`        | A draft goes out only after that member's Send.                                                                                                                                    |
+| `ExactText`             | The text that goes out is the text the card showed. The prefix is read at Send time and set only by the member (see `NoDelegatedSend`).                                            |
+| `SendOnLiveRoute`       | At the Send, the draft's own route exists, still goes to the draft's agent, fits, replies (not read only), and covers the draft's channel.                                         |
+| `OnlyRoutedChat`        | It goes to that route's chat or covered channel.                                                                                                                                   |
+| `SendOnce`              | A draft goes out at most once. The exceptions are for that draft only: a restart cut its send (WhatsApp), or Discord's nonce window ended after a send whose outcome is not known. |
+| `WithdrawnSendsNothing` | No send goes out after the agent withdrew the draft.                                                                                                                               |
+| `ClosedSendsNothing`    | A draft closed before any Send of it started never goes out.                                                                                                                       |
+| `DirectOnlyWhenOff`     | A reply goes out at once only on a route whose Send step is off.                                                                                                                   |
+| `OnlyMemberChanges`     | Only the member's session (or a step ask the member applied) changes or removes a route, and on Discord also their privileged agent and its app (security audit 4.9).              |
+| `NoDelegatedSend`       | No reply goes out on a Send step or a prefix that a delegate (the privileged agent or its app) set. Broken by the limit "delegate".                                                |
+| `AgentToldTruth`        | The agent reads "Not sent" only when nothing went out.                                                                                                                             |
+| `WentToldTruth`         | The agent reads "Went out" only when the reply went out.                                                                                                                           |
+
+`SEND_AFTER` binds the Send re-check to the code: an `ASSUME` evaluates the model's re-check after each change in the table, and TLC stops before it starts if one gives another answer.
+
+## Findings
+
+Three gaps, all fixed:
+
+- **`lazyDead`, fixed in task d6e8b37e.** A route whose agent was killed (or moved to another manager, or went to Chat stop) and then came back delivered again only if no check ran meanwhile. Now the change marks the route dead at once. The mutant `lazyMark` puts the old behaviour back, and `NoSilentRevive` breaks on it. The witness `W_MarkedAtChange` shows the mark set before any message or reply.
+- **`toldNotSent`, fixed in task 6f8bf5b4.** After a Send got no answer in time (504, "may have gone out"), the ask stayed open. A later Don't send, Postpone or Rewrite, or a Send that the route then refused, told the agent "Not sent", but the first try may have gone out. Now the 504 marks the draft, and those answers say that the reply may have gone out. The witness `W_Maybe` shows the new answer.
+
+- **`sentNotTold`, fixed in task 9bc398c2.** A Send went out with no 504, but the agent did not get "Sent", so the ask stayed open with no mark. This happened when a restart cut the send, when the agent was killed while the Send was on its way, when the delivery of "Sent" to a live agent was refused (a usage cap, a full queue), or when the answering mark could not be written before that delivery. A later Don't send, Postpone or Rewrite told the agent "Not sent". Now the draft is marked before the reply leaves, and only a known failure of that Send clears the mark. Task 8f46c893 then tells the member that the reply went out, which is out of the model. With `ask:<id>` in the sent ring, the agent reads "Went out". `WentToldTruth` checks it, the mutant `wentWithoutRing` (the mark alone gives "Went out") breaks it, and the witness `W_Went` shows it. The early mark still matters for a restart, which cuts the send before `ring.add`. The mutant `noEarlyMark` puts the old behaviour back and breaks `AgentToldTruth` on the restart models. On the other triggers the sent ring answers, and the hold `earlyMarkOnlyForRestart` shows it. The mutant `clearNotMine` clears a mark that an earlier Send set, and `AgentToldTruth` breaks on it too. The witness `W_DeliverRefused` shows a refused delivery with no kill.
+
+The model found no case where a reply goes out without the member's Send, to another chat, or after a Postpone, a Rewrite or a removal that came before the Send.
+
+## How the properties are judged
+
+Each forbidden step leaves a tag. A tag is judged by a truth that is written apart from the guard that should prevent the step. `RouteOk` spells out the live route (agent alive, the member's or an office owner's route, not at Chat stop, member not being removed) apart from the guard copy `Problem`. `MembersOwnTap` spells out the member's own session apart from `Answerer`, and `ActsForMember` spells out the documented principals apart from `WHO_MAY`. Then a defect in a guard cannot move its truth with it. The live check and the mark at a change are one function (`ProblemIn`), so a mutant that takes a term out of the check takes it out of the mark too. The flush's own check is a backstop behind the mark. Its mutant `noFlushCheck` also takes the mark away (`lazyMark`), and the hold `flushCheckBehindMark` shows that the model has no agent change that the mark misses. The mutants `noKillCheck`, `ownerNotChecked` and `chatStopIgnored` take a term out of `Problem`, and each one breaks `OnlyRoutedAgent`. `ownerNotChecked` and `chatStopIgnored` also break `SendOnLiveRoute`. `noKillCheck` does not, because `answer()` checks that the agent exists apart from the route check, as the model does.
+
+The route records who last set its mode and who last set its prefix. A reply at once is tagged when a delegate set either one. A draft's Send is tagged only for the prefix, because a draft's Send ignores the mode (except read only).
+
+## Runs that must hold
+
+- `flushCheckBehindMark`: with the flush's check off, every property holds, because the mark covers every agent change in the model.
+- `noDeliveringLock` (WhatsApp and Discord): with the delivering lock off, two Sends of one draft at once still send it once. The bridge's send map and Discord's nonce answer the second one. The lock is not what keeps `SendOnce`. It does keep `WithdrawnSendsNothing`: the withdrawal waits for it, and the mutants `withdrawNoLock` show a send that goes out after a withdrawal without it.
+- `earlyMarkOnlyForRestart`: in `MRDraftsWa` (no restart), `AgentToldTruth` holds without the early mark, because a reply that went out is in the sent ring or marked by its 504. `MRDraftsDc` gives the same result. The run costs 25 minutes, so `check.sh` leaves it out.
+- `restartDc`: on Discord a restart with a Send on its way does not send twice, because Discord keeps the nonce.
+
+## Limits
+
+- **inFlight.** A Send that has started goes out even if the route is removed, moved or killed before it reaches the wire. The WhatsApp bridge got its new allowlist after the send command; Discord does not check again. The member pressed Send in each case. `NoWireAfterChange` shows it.
+- **restart.** The WhatsApp bridge forgets its sends on a restart. A send cut by the restart can go out twice (`bridge.ts` says so). `SendOnceStrict` shows it, and `SendOnce` excuses only that draft. The draft keeps its "may have gone out" mark, which is on disk.
+- **nonceWindow.** Discord forgets a nonce after a few minutes. A second Send after a send with no answer, once that window ends, can post twice.
+- **delegate.** On Discord the member's privileged agent, and an app it made, may change a route: its mode, its prefix, its agent. On those routes the Send step is no boundary against a privileged agent. `MRDelegateDc` checks every other property with this on, `OnlyMemberChanges` too: the mutant `tokenUpdates` lets the member's API token change a Discord route, and `OnlyMemberChanges` breaks there.
+
+Accepted: when an office owner is removed, the routes stay live between the agent hand-over and the messaging step, because an owner's route may go to any agent. In that short window they deliver to the agent that the heir now manages (`MRMembersOwnerWa`).
+
+## What the tests pin
+
+`conformance.test.ts` compares the conformance block with the code:
+
+- `WHO_MAY` and `REPLIERS` with `authorizeRoute` over the real route declarations, in both directions;
+- `REPLY_BY_MODE`, `SEND_AFTER` and `SEND_ANSWERS` with the real `reply()` and `answer()` of each app, over real routes, a real ask store and a real sent ring (only the bridge send and the Discord post are fakes);
+- that the text that goes out is the prefix at Send time and the draft's text, and that a second Send after one went out sends nothing.
+
+Other tests already pin these:
+
+- who may answer a draft: `server/routes/handlers/asks.test.ts`;
+- outside text and sender names that try to break the data block: `server/whatsapp/block.test.ts` and `server/discord/block.test.ts`;
+- the request id of a retried send: the replies tests.
+
+## What it leaves out
+
+- What the agent does with the text (prompt injection).
+- How the WhatsApp bridge and Discord work inside.
+- The rate limits (20 sends in 10 minutes, 5 drafts per route), beyond the slot bounds.
+- The step asks that create a route (`whatsapp-route`, `discord-route`).
+- How long the chat log keeps messages.
+- A queued message that waits in the agent's queue when its route is removed: the model ends a delivery at the enqueue, and a kill drops the queue.
+- The office and privileged agents: in the model they are at Standard. `REPLIERS` says all three may reply.
+- An office owner who loses the role: the office then runs `checkMember` on their routes. The model has no step for it (m's role is a constant).
+- Room access (`agent_out_of_rooms`): the model has no rooms. A move of the agent to a room the member cannot access, or a member who loses access to its room, marks the route dead at once (task 00d83732 slice 17), as the other kinds do. The fit in `OnlyRoutedAgent` is the fit without the room term.
+- A mark that cannot be written: before the send, the send stops. A clear that fails leaves the mark. A failed write at a 504 is a disk failure.
+- A server stop between the delivery of an answer and the close: the boot settles it from the answering mark (`formal/asks` checks it).
+- A failure of the policy core: no route check in the model fails. In the code a failure skips the delivery, refuses the reply or the Send, and marks nothing dead.
+- The boot: at start both routes modules check every member's routes (task 00d83732 slice 17), so a route that stopped fitting while the office was down is dead from the start.

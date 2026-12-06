@@ -1,0 +1,104 @@
+{
+  "sources": [
+    {
+      "path": "server/messaging/replies.ts",
+      "symbols": {
+        "taggedDraftAnswer": "bce6750c40d002744b03c5a413ac365d0cff32862d4b72e1ef79aaba6ec4ea53",
+        "createMessagingReplies": "f1bfbcc82e48c58f8e527e15384a370f035169b00616aefb4d2bc9005ae4fe8f"
+      }
+    },
+    {
+      "path": "server/whatsapp/replies.ts",
+      "symbols": {
+        "createWhatsAppReplies": "6f8d317bb967b032e8138ecef6db8a8eab69b0762264cf5082d9c3003db71a99",
+        "isWhatsAppSendAnswer": "cd70fa717f2631e97d26cfd445d816db31939c0d63ac1b4f91ba509965cbb559"
+      }
+    },
+    {
+      "path": "server/discord/replies.ts",
+      "symbols": {
+        "createDiscordReplies": "86b593d99df169859fd13923349f7c9bafa97f474a914d558e4926ff496eaf3e",
+        "placeOf": "b8bbe4a9c60a05e1f462aead0594703941fdc2c52c5d90f6ebb2185015887a1e"
+      }
+    },
+    {
+      "path": "server/whatsapp/routes.ts",
+      "symbols": {
+        "createWhatsAppRoutes": "e944c46f4a687389e98f8ca3139faf48e00b275f366d0a1ae846252fcb27328e"
+      }
+    },
+    {
+      "path": "server/discord/routes.ts",
+      "symbols": {
+        "createDiscordRoutes": "a42209aa1ad16beaff4d6a1c841c61f80a2d83083486c38a44c19c461a64b1ac"
+      }
+    },
+    {
+      "path": "server/whatsapp/inbound.ts",
+      "symbols": {
+        "createWhatsAppInbound": "ad1523a114af9b47d1b60b8b2035388f5fb89c36a1e163265838e4c80e433497"
+      }
+    },
+    {
+      "path": "server/discord/inbound.ts",
+      "symbols": {
+        "createDiscordInbound": "b7a4607aff988496879991f82c3619cd845b66601e36480c56d1a3933c892285"
+      }
+    },
+    {
+      "path": "server/whatsapp/bridge/bridge.ts",
+      "symbols": {
+        "sendReply": "9e2d165d0753493d07102387df2a9d973af8c2a5a3d3ce4fc76f7402367311e1"
+      }
+    },
+    {
+      "path": "server/asks.ts",
+      "symbols": {
+        "createAskStore": "1717b0b0ca464ba9d755a58c691daa969cba51dc576082d9dceb8b1baf5e5b9c"
+      }
+    },
+    {
+      "path": "server/routes/handlers/asks.ts",
+      "symbols": {
+        "askHandlers": "be92dcb8b6f9e8ec50d83cbaf5283ef749abd6a21a98d08e90e43cf263b0a42c"
+      }
+    },
+    {
+      "path": "server/office-users-routes.ts",
+      "symbols": {
+        "createUsersRoutes": "e62845a4eca0e6a44a8e7c6a62b94e8c877664a04e48657973621a29a0f01c69",
+        "createUsersRoutes.giveBackFromHeir": "2545831528e488cd510248870b72adf6a3d7d6e7bccadf0281db9a60b208afff"
+      }
+    },
+    {
+      "path": "server/whatsapp/supervisor.ts",
+      "symbols": {
+        "createWhatsAppSupervisor.unlink": "82f93c31b9ec3b4e36607b027b178e90f402c2c925906b9d2ca0ece809373eab"
+      }
+    },
+    {
+      "path": "server/whatsapp/store.ts",
+      "symbols": {
+        "removeMemberDir": "89750831f465912a7da5c9ab2dc1f57c578a9cdd4a483ee38003c6d93550b350"
+      }
+    },
+    {
+      "path": "server/discord/supervisor.ts",
+      "symbols": {
+        "createDiscordSupervisor.removeRecord": "691c7a9e23417181a3c42499861c1d6790e67e99570286ee530ac29c635bc140"
+      }
+    },
+    {
+      "path": "server/discord/store.ts",
+      "symbols": {
+        "removeDiscordMember": "d729bdbbcf3366c152f78a565bcc3d15f82258bf28ada7789f7d16d5c1d7b2f9"
+      }
+    },
+    {
+      "path": "server/removed-members.ts",
+      "symbols": {
+        "restoreArchivedFiles": "83e6e43b04612c4be6e5a639f940106d1aae3da2375b8b5cfaa2d163aacd14d8"
+      }
+    }
+  ]
+}
