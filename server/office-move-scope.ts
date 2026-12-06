@@ -94,6 +94,7 @@ export const MOVE_BOUND_UNITS = [
   "app-sessions",
   "invites",
   "extension-pairings",
+  "computer-pairings",
   "web-push",
   "ssh-authorized-keys",
   "unknown-email-key",
@@ -129,7 +130,8 @@ export const MOVE_CARRIED_UNITS = [
 ] as const;
 
 /** Files bound to the old office's origin, in the state root. Each covers
- *  its temp file and its quarantined copies (`.tmp`, `.corrupt-*`). */
+ *  its temp file and its quarantined copies (`.tmp`, `.corrupt-*`,
+ *  `.unavailable-*`). */
 const ORIGIN_BOUND: {
   unit: (typeof MOVE_BOUND_UNITS)[number];
   name: string;
@@ -138,6 +140,7 @@ const ORIGIN_BOUND: {
   { unit: "app-sessions", name: "app-sessions.json" },
   { unit: "invites", name: "invites.json" },
   { unit: "extension-pairings", name: "browser-connections.json" },
+  { unit: "computer-pairings", name: "computers.json" },
   { unit: "web-push", name: "web-push.json" },
 ];
 
@@ -171,7 +174,7 @@ function buildRules(
         unit,
         test: new RegExp(
           rooted(
-            `${escapeRegex(`${stateRootRel}/${name}`)}(?:\\.tmp|\\.corrupt-.*)?`,
+            `${escapeRegex(`${stateRootRel}/${name}`)}(?:\\.tmp|\\.corrupt-.*|\\.unavailable-.*)?`,
           ),
         ),
       });

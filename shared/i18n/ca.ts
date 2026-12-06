@@ -4119,6 +4119,8 @@ Coses que pots fer per ell:
     "Les invitacions i els enllaços d'inici de sessió creats a l'oficina antiga no funcionen aquí: crea'n de nous.",
   "officeMove.report.leftBehind.extension":
     "Torna a vincular Chrome a Integracions → Ús del navegador.",
+  "officeMove.report.leftBehind.computer":
+    "Torna a vincular cada ordinador a Integracions → Ús de l'ordinador. On l'acompanyant encara s'executi, selecciona primer Unpair this computer al seu menú.",
   "officeMove.report.leftBehind.push":
     "Torna a activar les Notificacions a cada dispositiu, a Integracions → Avisos.",
   "officeMove.report.leftBehind.sshKeys":

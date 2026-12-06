@@ -273,13 +273,15 @@ describe("the move scope", () => {
     for (const p of paths) expect([p, verdict(s, p)]).toEqual([p, IN]);
   });
 
-  it("keeps the files bound to the old origin, with their .tmp and .corrupt-* siblings, each under its unit; the bound rule wins over a carried one", () => {
+  it("keeps the files bound to the old origin, with their .tmp, .corrupt-* and .unavailable-* siblings, each under its unit; the bound rule wins over a carried one", () => {
     const s = scope();
     const units: Record<string, string> = {
       "sessions.json": "browser-sessions",
       "app-sessions.json": "app-sessions",
       "invites.json": "invites",
       "browser-connections.json": "extension-pairings",
+      // Task 90d0fba8: paired computers pair again on the new box.
+      "computers.json": "computer-pairings",
       // web-push is a backup exclusion too: the bound unit names it.
       "web-push.json": "web-push",
     };
@@ -290,8 +292,23 @@ describe("the move scope", () => {
         `.isomux/${name}.corrupt-1763300000000`,
       ])
         expect([p, verdict(s, p)]).toEqual([p, boundAs(unit)]);
+    // The pairing stores set a damaged file aside under this name
+    // (computer-store.ts, browser-extension-store.ts): it holds the old
+    // credential hashes.
+    for (const [name, unit] of [
+      ["browser-connections.json", "extension-pairings"],
+      ["computers.json", "computer-pairings"],
+    ]) {
+      const p = `.isomux/${name}.unavailable-Ab3_x-9`;
+      expect([p, verdict(s, p)]).toEqual([p, boundAs(unit)]);
+    }
     // Same names elsewhere are a member's own files.
-    for (const p of ["work/sessions.json", "work/web-push.json"])
+    for (const p of [
+      "work/sessions.json",
+      "work/web-push.json",
+      "work/computers.json",
+      ".isomux/computers.json.bak",
+    ])
       expect([p, verdict(s, p)]).toEqual([p, { in: true }]);
   });
 

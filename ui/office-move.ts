@@ -720,6 +720,7 @@ export type LeftBehindLine =
   | { kind: "signIn" }
   | { kind: "invites" }
   | { kind: "extension" }
+  | { kind: "computer" }
   | { kind: "push" }
   | { kind: "sshKeys" }
   /** A unit this release does not name (an old office of an older release). */
@@ -731,11 +732,13 @@ export type LeftBehindLine =
  *  units it does not name come after these, then the secrets line. */
 export const LEFT_BEHIND_ORDER: readonly {
   unit: string;
-  kind: "signIn" | "invites" | "extension" | "push" | "sshKeys" | null;
+  kind:
+    "signIn" | "invites" | "extension" | "computer" | "push" | "sshKeys" | null;
 }[] = [
   { unit: "browser-sessions", kind: "signIn" },
   { unit: "invites", kind: "invites" },
   { unit: "extension-pairings", kind: "extension" },
+  { unit: "computer-pairings", kind: "computer" },
   { unit: "web-push", kind: "push" },
   { unit: "ssh-authorized-keys", kind: "sshKeys" },
   { unit: "app-sessions", kind: null },

@@ -3999,6 +3999,8 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
     "Invites and sign-in links made on the old office do not work here: create new ones.",
   "officeMove.report.leftBehind.extension":
     "Pair Chrome again in Integrations → Browser Use.",
+  "officeMove.report.leftBehind.computer":
+    "Pair each computer again in Integrations → Computer Use. Where the companion still runs, select Unpair this computer in its menu first.",
   "officeMove.report.leftBehind.push":
     "Turn Notifications on again on each device, in Integrations → Pager.",
   "officeMove.report.leftBehind.sshKeys":

@@ -4115,6 +4115,8 @@ Cosas que puedes hacer por él:
     "Las invitaciones y los enlaces de inicio de sesión creados en la oficina antigua no funcionan aquí: crea otros nuevos.",
   "officeMove.report.leftBehind.extension":
     "Vuelve a vincular Chrome en Integraciones → Uso del navegador.",
+  "officeMove.report.leftBehind.computer":
+    "Vuelve a vincular cada ordenador en Integraciones → Uso del ordenador. Donde el acompañante aún se ejecute, selecciona primero Unpair this computer en su menú.",
   "officeMove.report.leftBehind.push":
     "Vuelve a activar las Notificaciones en cada dispositivo, en Integraciones → Avisos.",
   "officeMove.report.leftBehind.sshKeys":

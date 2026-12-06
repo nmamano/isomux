@@ -759,6 +759,18 @@ describe("leftBehindLines", () => {
     ).toEqual([]);
   });
 
+  it("paired computers give their own line right after the extension's, never the raw unit line", () => {
+    const kinds = leftBehindLines({
+      excluded: [
+        unit("web-push", 1),
+        unit("computer-pairings", 2),
+        unit("extension-pairings", 1),
+      ],
+      secretCount: 0,
+    }).map((l): string => l.kind);
+    expect(kinds).toEqual(["extension", "computer", "push"]);
+  });
+
   it("a unit this release does not name (an older old office) comes after the named ones, in the order received, with its count", () => {
     expect(
       leftBehindLines({

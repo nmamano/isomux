@@ -3693,6 +3693,8 @@ export const zh: Catalog = {
     "在旧办公室创建的邀请和登录链接在这里无效：请创建新的。",
   "officeMove.report.leftBehind.extension":
     "请在“集成 → 浏览器使用”中重新配对 Chrome。",
+  "officeMove.report.leftBehind.computer":
+    "请在“集成 → 电脑使用”中重新配对每台电脑。如果伴侣程序仍在运行，请先在它的菜单中选择 Unpair this computer。",
   "officeMove.report.leftBehind.push":
     "请在每台设备上的“集成 → 呼叫”中重新打开通知。",
   "officeMove.report.leftBehind.sshKeys":
