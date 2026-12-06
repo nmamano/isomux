@@ -10,7 +10,7 @@
 // side.
 //
 // Two handler rules are calls too: the chosen-target rule of
-// apps.sendMessage (actsForAgent) and the room of tasks.create
+// apps.sendMessage (appTargetRefusal) and the room of tasks.create
 // (taskCreateRoom). The delivery refusals of a message (sendAsApp and the
 // agent send) are not called: the model gives a message no refusal past the
 // route.
@@ -30,7 +30,6 @@ import type { UserRecord } from "../../shared/types.ts";
 import {
   APP_CAPABILITIES,
   APP_NEVER_INHERITED,
-  actsForAgent,
   agentCapabilities,
   type Identity,
 } from "../../server/identity/index.ts";
@@ -42,6 +41,7 @@ import type { GuardDeps } from "../../server/identity/guards.ts";
 import { authorizeRoute } from "../../server/routes/executor.ts";
 import { API_ROUTES } from "../../server/routes/table.ts";
 import { taskCreateRoom } from "../../server/routes/handlers/tasks.ts";
+import { appTargetRefusal } from "../../server/routes/handlers/apps.ts";
 import { boardRoomIdsForIdentity } from "../../server/board-rooms.ts";
 import {
   afterBlock,
@@ -178,7 +178,7 @@ function agentIdentity(row: Row): Identity {
 
 // The app's identity, as auth-middleware builds it: appIdentityFromToken over
 // a registry with the app (owner M, made by A) and the agent resolver
-// isomux-office.ts sets at boot (a live agent, its manager, its flag), then
+// isomux-office.ts sets at boot (a live agent, its manager, its stop), then
 // the member's pack.
 function appIdentity(row: Row): Identity {
   const identity = appIdentityFromToken(
@@ -192,7 +192,7 @@ function appIdentity(row: Row): Identity {
         ? {
             agentId: A,
             userId: row.match ? M : V,
-            privileged: row.stop === "privileged",
+            access: row.stop,
           }
         : null,
   );
@@ -262,8 +262,9 @@ function serverAllows(scope: "agent" | "app", op: string, row: Row): boolean {
       return scope === "agent"
         ? call({ id: B }, { text: "hi" })
         : call({}, { text: "hi", targetAgentId: B }) &&
-            // handlers/apps.ts: a chosen target needs the owner agent's reach.
-            actsForAgent(identity);
+            // handlers/apps.ts: a chosen target follows the owner agent's
+            // own send.
+            appTargetRefusal(identity, B, deps) === null;
     case "msgTarget":
       return call({}, { text: "hi" });
     case "ask":

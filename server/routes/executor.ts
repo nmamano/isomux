@@ -48,7 +48,11 @@ import {
 } from "../identity/guards.ts";
 import type { IdempotencyCache } from "../transport/idempotency.ts";
 import { readPlainTextForm } from "../../shared/plain-text-form.ts";
-import { REPLIES_ONLY_READ_AREAS } from "../../shared/api-token-limits.ts";
+import {
+  intersectAreas,
+  REPLIES_ONLY_READ_AREAS,
+  type ApiTokenLimits,
+} from "../../shared/api-token-limits.ts";
 import type { DecisionAnswer } from "../policy/core.ts";
 
 // A typed union so resource handlers do not construct a Response; the executor
@@ -334,6 +338,27 @@ export function limitsRefusalMessage(identity: Identity): string {
     : "This API token's limits do not allow this action.";
 }
 
+// Whether `route` is one of an app's own routes (auth guard appScope): the
+// owner agent's slider limits never cut these (Identity.ownerAgent).
+export function isAppOwnRoute(route: { auth: RouteAuth }): boolean {
+  return route.auth.kind !== "public" && route.auth.guard === "appScope";
+}
+
+// The token limits `identity` meets on `route`: its own, cut by its owner
+// agent's below Standard (an app's inherited routes only).
+export function routeLimitsOf(
+  identity: Identity,
+  route: { auth: RouteAuth },
+): ApiTokenLimits | undefined {
+  const owner = identity.ownerAgent?.limits.areas;
+  const own = identity.apiTokenLimits;
+  if (!owner || isAppOwnRoute(route)) return own;
+  return {
+    ...own,
+    areas: own?.areas ? intersectAreas(own.areas, owner) : owner,
+  };
+}
+
 // Whether `identity` may call `route` with these params: every check the
 // executor runs before the preconditions and the handler. Returns the refusal,
 // or null to go on. Exported so a handler can ask whether a caller passes
@@ -355,7 +380,7 @@ export function authorizeRoute(
   const limits = decide(
     routeRequest(
       "route.call",
-      identity.apiTokenLimits,
+      routeLimitsOf(identity, route),
       route.tokenArea,
       identity.apiTokenId !== undefined &&
         guardDeps.apiTokenHeardFrom(identity.apiTokenId, params.id ?? ""),

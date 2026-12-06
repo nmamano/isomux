@@ -15,11 +15,16 @@
 // only for a delete by an identity that is not room-bound, once.
 
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { AGENT_ACCESS_STOPS } from "../../shared/agent-access.ts";
+import {
+  AGENT_ACCESS_STOPS,
+  agentLimitsAt,
+  belowStandard,
+} from "../../shared/agent-access.ts";
 import {
   agentCapabilities,
   API_CAPABILITIES,
   APP_CAPABILITIES,
+  appCapabilities,
   RUN_CAPABILITIES,
   USER_CAPABILITIES,
   type Identity,
@@ -110,6 +115,25 @@ function identities(): { name: string; identity: Identity }[] {
         } as Identity,
       },
     );
+    // An app with a live owner agent "a1" at each stop (appIdentityFromToken):
+    // below Standard it carries that agent's stop and limits (task 747764ec).
+    for (const access of AGENT_ACCESS_STOPS) {
+      const limits = agentLimitsAt(access);
+      out.push({
+        name: `app of an agent at ${access}, ${who}`,
+        identity: {
+          scope: "app",
+          userId,
+          role: "member",
+          appName: "hello",
+          ownerAgentId: "a1",
+          ...(limits ? { ownerAgent: { access, limits } } : {}),
+          capabilities: appCapabilities(
+            agentCapabilities(access === "privileged"),
+          ),
+        } as Identity,
+      });
+    }
     // An agent token at each stop (resolveToken), and from before the
     // slider (no agentAccess; privileged by its capability set).
     for (const access of AGENT_ACCESS_STOPS)
@@ -140,6 +164,13 @@ function identities(): { name: string; identity: Identity }[] {
 }
 
 const IDENTITIES = identities();
+
+// Task 747764ec, after the frozen TS rule: an app whose owner agent is below
+// Standard changes only the tasks that agent created, as the agent does.
+const appOfAgentBelowStandard = (identity: Identity) =>
+  identity.scope === "app" &&
+  identity.ownerAgent !== undefined &&
+  belowStandard(identity.ownerAgent.access);
 
 // Each record id is the caller's, another's, absent, or the caller's other
 // id ("u1" where an agent id goes, "a1" where a user id goes).
@@ -174,7 +205,10 @@ function cells(): Cell[] {
         identity,
         record: task,
         owner: false,
-        frozen: () => frozenTaskChangeAllowed(identity, task),
+        frozen: () =>
+          appOfAgentBelowStandard(identity)
+            ? task.createdByAgentId === identity.ownerAgentId
+            : frozenTaskChangeAllowed(identity, task),
         live: () => taskChangeAllowed(identity, task),
       });
     for (const post of POSTS) {
@@ -282,6 +316,7 @@ describe("record.*: the Cedar rules", () => {
         "agentId",
         "officeOwner",
         "privileged",
+        "reachAgentId",
         "scope",
         "stopRank",
         "userId",
@@ -335,7 +370,7 @@ describe("record.*: the Cedar rules", () => {
       add(`${c.action} privileged`, String(p.privileged));
       add(`${c.action} officeOwner`, String(p.officeOwner));
       for (const field of CARRIES[c.action])
-        for (const id of ["userId", "agentId"] as const)
+        for (const id of ["userId", "agentId", "reachAgentId"] as const)
           add(
             `${c.action} ${id}~${field}`,
             cls(p[id], req.resource[field as keyof typeof req.resource]),
@@ -351,7 +386,7 @@ describe("record.*: the Cedar rules", () => {
         action === "record.chat.delete" ? ["false", "true"] : ["false"],
       );
       for (const field of CARRIES[action])
-        for (const id of ["userId", "agentId"])
+        for (const id of ["userId", "agentId", "reachAgentId"])
           // A DM caller always has a user (pairOf).
           want.set(
             `${action} ${id}~${field}`,
@@ -401,6 +436,20 @@ describe("record.*: the Cedar rules", () => {
     ).toBe(false);
     expect(allow("record.task.change", office, {})).toBe(false);
     expect(allow("record.task.change", standard, {})).toBe(true);
+    // So does an app of one (task 747764ec): only the tasks of its owner
+    // agent, not its own (an app's task names no agent) nor another's.
+    const appOfOffice = pick("app of an agent at office, u1");
+    expect(
+      allow("record.task.change", appOfOffice, { createdByAgentId: "a1" }),
+    ).toBe(true);
+    expect(
+      allow("record.task.change", appOfOffice, { createdByAgentId: "a2" }),
+    ).toBe(false);
+    expect(allow("record.task.change", appOfOffice, {})).toBe(false);
+    expect(
+      allow("record.task.change", pick("app of an agent at standard, u1"), {}),
+    ).toBe(true);
+    expect(allow("record.task.change", pick("app u1"), {})).toBe(true);
     // A room-bound agent edits only its own post, never its manager's.
     expect(
       allow("record.chat.edit", standard, { userId: "u1", agentId: "a1" }),

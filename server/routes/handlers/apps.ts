@@ -47,10 +47,21 @@ import {
   fail,
   type HandlerErrorStatus,
   type HandlerResult,
+  limitsRefusalMessage,
   noContent,
   ok,
+  routeLimitsOf,
   type RouteHandler,
 } from "../executor.ts";
+import { API_ROUTES } from "../table.ts";
+import { agentWriteRefusal } from "../../identity/agent-fit.ts";
+import type { GuardDeps } from "../../identity/guards.ts";
+import {
+  decide,
+  POLICY_ENGINE_ERROR,
+  POLICY_FACTS_INVALID,
+} from "../../policy/core.ts";
+import { routeRequest } from "../../policy/facts.ts";
 import type { AgentHost } from "../../agent-host.ts";
 import { AppRegistryError } from "../../app-registry.ts";
 import { FOLDER_NOT_ALLOWED } from "../../../shared/agent-access.ts";
@@ -190,6 +201,8 @@ export interface AppsDeps {
   ): "ok" | "invalid_id" | "unavailable";
   // Whether this live agent is privileged now. False for an unknown agent.
   isPrivilegedAgent(agentId: string): boolean;
+  // The live guard deps, for the rule of a chosen message target.
+  guardDeps(): GuardDeps;
   // Both the caller and the app owner must reach this live agent.
   resolveCreator(
     identity: Identity,
@@ -472,6 +485,59 @@ async function thumbnailFromPath(
 function isJsonRequest(req: Request): boolean {
   const type = req.headers.get("content-type") ?? "";
   return type.split(";")[0].trim().toLowerCase() === "application/json";
+}
+
+// The owner agent's own send route, looked up on use: this module loads
+// while the route table may still be loading.
+function sendRoute() {
+  const route = API_ROUTES.find((r) => r.opId === "agents.sendMessage");
+  if (!route) throw new Error("agents.sendMessage is missing from API_ROUTES");
+  return route;
+}
+
+// Whether an app may message `targetAgentId`, a target it chose
+// (apps.sendMessage): only with a live owner agent, and then as that agent's
+// own send. Below Standard the owner's limits must hold agents write, and the
+// target must fit the owner's pack rule. Null when it may.
+export function appTargetRefusal(
+  identity: Identity,
+  targetAgentId: string,
+  guardDeps: GuardDeps,
+): HandlerResult | null {
+  if (!actsForAgent(identity))
+    return fail(
+      403,
+      "forbidden",
+      "this app has no live owner agent, so it can message only its configured target",
+    );
+  if (!identity.ownerAgent) return null;
+  const route = sendRoute();
+  const area = decide(
+    routeRequest(
+      "route.call",
+      routeLimitsOf(identity, route),
+      route.tokenArea,
+      false,
+    ),
+  );
+  if (
+    !area.allow &&
+    (area.code === POLICY_FACTS_INVALID || area.code === POLICY_ENGINE_ERROR)
+  )
+    return fail(500, area.code);
+  if (!area.allow)
+    return fail(403, "forbidden", limitsRefusalMessage(identity), {
+      area: "agents",
+      level: "write",
+    });
+  const refusal = agentWriteRefusal(
+    identity,
+    route,
+    { id: targetAgentId },
+    undefined,
+    guardDeps,
+  );
+  return refusal ? fail(refusal.status, refusal.code, refusal.message) : null;
 }
 
 export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
@@ -1048,8 +1114,8 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
     // registered name, so a body field for either would be a field to lie in.
     // Without targetAgentId the message goes to the configured target. A chosen
     // target needs a live owner agent (the identity's reach), and then reaches
-    // what that agent's own send reaches: any live agent, with the delivery's
-    // own refusals.
+    // what that agent's own send reaches (appTargetRefusal), with the
+    // delivery's own refusals.
     "apps.sendMessage": async (ctx) => {
       const appName = ctx.identity.appName ?? "";
       const body = (ctx.body ?? {}) as {
@@ -1116,12 +1182,14 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         if (!record) {
           return fail(404, "not_found", "this app is no longer registered");
         }
-        if (requested !== undefined && !actsForAgent(ctx.identity))
-          return fail(
-            403,
-            "forbidden",
-            "this app has no live owner agent, so it can message only its configured target",
+        if (requested !== undefined) {
+          const refused = appTargetRefusal(
+            ctx.identity,
+            requested,
+            deps.guardDeps(),
           );
+          if (refused) return refused;
+        }
         // Without a chosen target, the one the app owner configured. Old
         // records fall back to their creator for compatibility.
         const targetAgentId =

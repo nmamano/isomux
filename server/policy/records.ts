@@ -14,7 +14,7 @@
 // room-bound. Every other fact is on the identity or the record.
 
 import { agentAccessOf } from "../../shared/agent-access.ts";
-import type { Identity } from "../identity/index.ts";
+import { reachAgentId, type Identity } from "../identity/index.ts";
 import {
   decide,
   type DecisionAnswer,
@@ -71,7 +71,11 @@ export function loadRecordFacts(
       scope: identity.scope,
       userId: identity.userId ?? "",
       agentId: identity.agentId ?? "",
-      stopRank: stopRank(identity.agentAccess ?? "standard"),
+      reachAgentId: reachAgentId(identity) ?? "",
+      // An app's is its owner agent's stop (Identity.ownerAgent).
+      stopRank: stopRank(
+        identity.agentAccess ?? identity.ownerAgent?.access ?? "standard",
+      ),
       privileged: isPrivilegedAgent(identity),
       officeOwner,
     },
@@ -101,8 +105,8 @@ function allowed(
   return false;
 }
 
-// tasks.update, claim, done, delete: an agent below Standard changes only
-// the tasks it created.
+// tasks.update, claim, done, delete: an agent below Standard, or an app of
+// one, changes only the tasks that agent created.
 export function taskChangeAllowed(
   identity: Identity,
   task: { createdByAgentId?: string },

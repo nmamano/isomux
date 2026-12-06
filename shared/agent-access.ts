@@ -47,6 +47,14 @@ export function grantAt(access: AgentAccess): AgentAccessGrant {
     : { access };
 }
 
+// The token limits of an agent at `access`: the grant's pack at office,
+// folder and web, no area at all at chat, none at standard and privileged.
+// A fresh object each call.
+export function agentLimitsAt(access: AgentAccess): ApiTokenLimits | undefined {
+  if (!belowStandard(access)) return undefined;
+  return grantAt(access).pack ?? { areas: {} };
+}
+
 // The stop of an agent record. A record from before the slider has only the
 // privileged flag: true reads as privileged, false or absent as standard.
 export function agentAccessOf(info: {

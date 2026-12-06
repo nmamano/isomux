@@ -42,6 +42,7 @@ import {
   type Identity,
 } from "./identity/index.ts";
 import { appRegistry } from "./app-registry.ts";
+import { agentLimitsAt, type AgentAccess } from "../shared/agent-access.ts";
 
 // 256 bits, matching the agent/cron-run tokens and auth.ts's session tokens.
 const TOKEN_BYTES = 32;
@@ -257,9 +258,10 @@ export const appTokens: AppTokenStore = createAppTokenStore();
 // makes that documentation true rather than probable.
 //
 // THE OWNER AGENT'S REACH is read live too, on every request: the app has its
-// owner agent's capabilities only while that agent is live and its manager is
-// the app owner. A killed agent, a mismatch (an app moved to another member's
-// agent), or no owner at all gives APP_CAPABILITIES. Nothing about the owner is
+// owner agent's capabilities, and below Standard its stop and token limits,
+// only while that agent is live and its manager is the app owner. A killed
+// agent, a mismatch (an app moved to another member's agent), or no owner at
+// all gives APP_CAPABILITIES. Nothing about the owner is
 // cached on the token or the identity, so a demotion, a kill or a lost room
 // grant takes effect on the next request.
 //
@@ -295,14 +297,20 @@ export function appIdentityFromToken(
     owner !== null && app.userId !== null && owner.userId === app.userId
       ? owner
       : null;
+  // Below Standard the owner agent's token is limited; the app inherits those
+  // limits and that stop (Identity.ownerAgent), so its reach stays the agent's.
+  const ownerLimits = reach ? agentLimitsAt(reach.access) : undefined;
   return {
     scope: "app",
     userId: app.userId,
     appName: found.appName,
     role: "member",
     ...(reach ? { ownerAgentId: reach.agentId } : {}),
+    ...(reach && ownerLimits
+      ? { ownerAgent: { access: reach.access, limits: ownerLimits } }
+      : {}),
     capabilities: reach
-      ? appCapabilities(agentCapabilities(reach.privileged))
+      ? appCapabilities(agentCapabilities(reach.access === "privileged"))
       : APP_CAPABILITIES,
   };
 }
@@ -314,11 +322,11 @@ export type AppOwnerResolver = (
   appName: string,
 ) => { userId: string | null; createdByAgentId?: string } | null;
 
-// Look up a LIVE agent (never a killed one) with its manager and its privileged
-// flag as they are now, or null. Injectable for the same reason.
+// Look up a LIVE agent (never a killed one) with its manager and its stop on
+// the access slider as they are now, or null. Injectable for the same reason.
 export type AppOwnerAgentResolver = (
   agentId: string,
-) => { agentId: string; userId: string | null; privileged: boolean } | null;
+) => { agentId: string; userId: string | null; access: AgentAccess } | null;
 
 // The production agent lookup is the agent manager's, which this module cannot
 // import (it sits below the managers). The office sets it at boot; until then

@@ -2531,12 +2531,11 @@ describe("route table: an APP has its live owner agent's reach", () => {
   } as unknown as AppTokenStore;
   const owned = () => ({ userId: "u-owner", createdByAgentId: "a-owner" });
   const ownerAgent =
-    (
-      privileged: boolean,
-      userId: string | null = "u-owner",
-    ): AppOwnerAgentResolver =>
+    (priv: boolean, userId: string | null = "u-owner"): AppOwnerAgentResolver =>
     (agentId) =>
-      agentId === "a-owner" ? { agentId, userId, privileged } : null;
+      agentId === "a-owner"
+        ? { agentId, userId, access: priv ? "privileged" : "standard" }
+        : null;
   const appWith = (resolveAgent: AppOwnerAgentResolver): Identity =>
     appIdentityFromToken("raw", store, owned, resolveAgent)!;
   const agent = (privileged: boolean): Identity => ({

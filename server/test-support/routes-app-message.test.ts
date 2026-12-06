@@ -636,6 +636,8 @@ describe("routes/apps: the burst is spent on every attempt, the day only on deli
     resolveMessageTarget: () => "ok",
     resolveCreator: () => "unavailable",
     isPrivilegedAgent: () => false,
+    // No fit lookup: a slider owner's chosen target never fits here.
+    guardDeps: () => ({}) as ReturnType<AppsDeps["guardDeps"]>,
     attributionFor: () => ({ createdBy: "AppBot", username: "alice" }),
     validateCwd: (cwd: string) => ({ ok: true as const, resolved: cwd }),
     projectForList: (_identity, _record, wire) => wire,

@@ -1,11 +1,12 @@
-// An agent below Standard changes only a task it created: its own
-// non-empty agent id (BelowStandardHolds).
+// An agent below Standard, or an app of one, changes only a task that agent
+// created: its non-empty reach agent id (BelowStandardHolds).
 permit (
   principal is RecordActor,
   action == Action::"record.task.change",
   resource is Record
 )
 when {
-  !(principal.scope == "agent" && principal.stopRank < 4) ||
-  (principal.agentId != "" && resource.createdByAgentId == principal.agentId)
+  !(["agent", "app"].contains(principal.scope) && principal.stopRank < 4) ||
+  (principal.reachAgentId != "" &&
+    resource.createdByAgentId == principal.reachAgentId)
 };

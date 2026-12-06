@@ -1313,10 +1313,8 @@ function registerBootHooks(): void {
   seedWelcomeAgentsForFirstOwner = seedFirstOwner;
   // An app's owner agent, live: killed agents are gone from the manager.
   setAppOwnerAgentResolver((agentId) => {
-    const agent = agentManager.getAgent(agentId);
-    return agent
-      ? { agentId, userId: agent.userId, privileged: agent.privileged === true }
-      : null;
+    const a = agentManager.getAgent(agentId);
+    return a ? { agentId, userId: a.userId, access: agentAccessOf(a) } : null;
   });
   setInviteSeatGate(() => enterpriseSeats);
   setInviteRenewalRequest((rawToken) =>
@@ -4705,6 +4703,7 @@ function buildExecutorDeps(
       },
       isPrivilegedAgent: (agentId) =>
         agentManager.getAgent(agentId)?.privileged === true,
+      guardDeps: buildLiveGuardDeps,
       resolveCreator: (identity, ownerUserId, agentId) => {
         if (!isSafeScopeId(agentId)) return "invalid_id";
         const owner = ownerUserId ? getUserById(ownerUserId) : null;

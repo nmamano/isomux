@@ -258,8 +258,11 @@ export interface RecordActorFacts {
   userId: string;
   // identity.agentId, "" for none.
   agentId: string;
-  // The agent's stop (agentAccess, Standard when absent); the rules read it
-  // only for scope "agent".
+  // index.ts reachAgentId: the agent, or an app's owner agent; "" for none.
+  reachAgentId: string;
+  // The agent's stop (agentAccess), or an app's owner agent's below
+  // Standard (ownerAgent); Standard when absent. The rules read it only for
+  // scope "agent" and "app".
   stopRank: number;
   // isPrivilegedAgent(identity): false for every scope but "agent".
   privileged: boolean;

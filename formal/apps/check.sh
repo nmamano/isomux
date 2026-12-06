@@ -127,7 +127,7 @@ witnesses=(
   AppsBase:W_CallOwnerReach AppsBase:W_CallBase AppsBase:W_PrivCall
   AppsBase:W_Redeem AppsBase:W_Relay AppsBase:W_Frame AppsBase:W_StaleFrame
   AppsBase:W_RecheckCloses AppsBase:W_RolledBack AppsBase:W_HeirApp
-  AppsBase:W_PreBootCall AppsBase:W_MovedDown AppsBase:W_SliderExcused
+  AppsBase:W_PreBootCall AppsBase:W_MovedDown AppsBase:W_SliderCut
   AppsBase:W_OrphanCallExcused AppsBase:W_OrphanApp AppsBase:W_LaterPromotion
   AppsBase:W_CwdRefused
 )
@@ -148,11 +148,11 @@ mutants=(
   'noMoveApps:"noMoveApps":AppsBase:KilledOrRemovedEnds'
   'noPackBelow:"noPackBelow":AppsBase:AppWithinOwner'
   'noCwdRecheck:"noCwdRecheck":AppsBase:PrivReachHumanCode'
+  'noSliderLimits:"noSliderLimits":AppsBase:AppWithinOwner'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  sliderLimits:AppsBase:AppWithinOwner
   orphanApps:AppsBase:AppWithinOwner
   orphanApps:AppsBase:KilledOrRemovedEnds
   laterPromotion:AppsBase:PrivReachHumanCode

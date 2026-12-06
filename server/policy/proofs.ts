@@ -218,7 +218,7 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
   },
   // The record checks inside handlers (row 8, slice 9).
   {
-    name: "record.task.change: an agent below Standard changes only the tasks it created",
+    name: "record.task.change: an agent below Standard, or an app of one, changes only the tasks that agent created",
     action: "record.task.change",
     property: "record-task-own.cedar",
     expect: "holds",

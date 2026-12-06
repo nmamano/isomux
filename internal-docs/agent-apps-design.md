@@ -171,6 +171,13 @@ request, and a message may name `targetAgentId`. The identity stays scope
 agent stay refused; the list is in the apps agent reference. Without a live
 owner agent the app keeps the two capabilities above.
 
+While the owner agent is below Standard, the app also has that agent's token
+limits and stop (`Identity.ownerAgent`): they cut every route it inherits, a
+chosen `targetAgentId` (agents write, and the pack rule's fit), the data mark
+on its tasks, and which tasks it may change (only the agent's own). The app's
+own routes (auth guard `appScope`) stay open, as for an app without a live
+owner agent.
+
 Three things this needs that agent tokens do not:
 
 - **Persistence.** Agent tokens are in-memory only, justified by the fact that a
@@ -303,7 +310,7 @@ can pass it straight to its listen call.
 | Write to its own data directory | - | yes |
 | Survives an isomux restart | no (in memory) | yes (persisted, hashed at rest) |
 
-The app column is an app without a live owner agent. While its `createdByAgentId` agent is live and its manager is the app owner, the app token also has that agent's capabilities, minus `APP_NEVER_INHERITED` (`appIdentityFromToken`).
+The app column is an app without a live owner agent. While its `createdByAgentId` agent is live and its manager is the app owner, the app token also has that agent's capabilities, minus `APP_NEVER_INHERITED` (`appIdentityFromToken`), and below Standard its limits.
 
 An app has no per-feature permission. An app that must act as its member (task 4dce5b39, which removed the asks-only `inboxAccess` switch of task 4a1e58c9) holds the member's API token, given through an app secret request; the member revokes it in Settings. The registry drops a stale `inboxAccess` key from a v2026.10.29 record on load.
 

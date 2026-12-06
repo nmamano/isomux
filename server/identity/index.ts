@@ -206,6 +206,11 @@ export interface Identity {
   // has only APP_CAPABILITIES. A REACH fact only: no attribution path reads it,
   // and agentId stays unset, so no guard can mistake the app for its owner.
   ownerAgentId?: string;
+  // APP scope: the live owner agent's slider stop and token limits, present
+  // only while that agent sits below Standard. They cut what the app inherits
+  // from the agent (its routes and its pack-rule sender), never the app's own
+  // routes. Kept apart from apiTokenLimits, which is the member pack's.
+  ownerAgent?: { access: AgentAccess; limits: ApiTokenLimits };
   // API scope: stable token id for idempotency and a server-stored display name
   // used in sender attribution. Neither comes from the request body.
   apiTokenId?: string;

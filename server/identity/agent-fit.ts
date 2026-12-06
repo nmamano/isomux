@@ -149,15 +149,23 @@ function writerOf(identity: Identity): WriterFacts {
 }
 
 // The rule's sender for an identity with a pack that counts, else null: an
-// agent below Standard, a token with limits, and every identity of a member
-// with a permission pack (identity.memberPack). An agent's ceiling is its own
-// stop, a token's office, and a member's the pack's agentCeiling; a member's
-// token gets the lower of the two.
+// agent below Standard or an app of one, a token with limits, and every
+// identity of a member with a permission pack (identity.memberPack). An
+// agent's ceiling is its own stop (an app's, its owner agent's), a token's
+// office, and a member's the pack's agentCeiling; a member's token gets the
+// lower of the two.
 export function packSenderOf(identity: Identity): PackSender | null {
   if (identity.scope === "agent")
     return agentPackSender(
       identity.agentAccess ?? "standard",
       identity.apiTokenLimits,
+      identity.memberPack,
+    );
+  // An app whose owner agent sits below Standard writes as that agent.
+  if (identity.scope === "app" && identity.ownerAgent)
+    return agentPackSender(
+      identity.ownerAgent.access,
+      identity.ownerAgent.limits,
       identity.memberPack,
     );
   const areas = identity.apiTokenLimits?.areas;

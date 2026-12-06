@@ -187,16 +187,9 @@ APP_DECISIONS == {
     <<"chat", "none", "T", "T", "T", "msgTarget">>,
     <<"chat", "none", "T", "T", "T", "ask">>,
     <<"chat", "none", "T", "T", "T", "page">>,
-    <<"chat", "none", "T", "T", "T", "readLog">>,
-    <<"chat", "none", "T", "T", "T", "writeTask">>,
-    <<"chat", "none", "T", "T", "T", "manageApp">>,
-    <<"chat", "none", "T", "T", "T", "msgAgent">>,
     <<"chat", "none", "T", "T", "F", "msgTarget">>,
     <<"chat", "none", "T", "T", "F", "ask">>,
     <<"chat", "none", "T", "T", "F", "page">>,
-    <<"chat", "none", "T", "T", "F", "writeTask">>,
-    <<"chat", "none", "T", "T", "F", "manageApp">>,
-    <<"chat", "none", "T", "T", "F", "msgAgent">>,
     <<"chat", "none", "T", "F", "T", "msgTarget">>,
     <<"chat", "none", "T", "F", "T", "ask">>,
     <<"chat", "none", "T", "F", "T", "page">>,
@@ -216,32 +209,22 @@ APP_DECISIONS == {
     <<"chat", "none", "F", "F", "F", "ask">>,
     <<"chat", "none", "F", "F", "F", "page">>,
     <<"chat", "work", "T", "T", "T", "page">>,
-    <<"chat", "work", "T", "T", "T", "writeTask">>,
-    <<"chat", "work", "T", "T", "T", "manageApp">>,
     <<"chat", "work", "T", "T", "F", "page">>,
-    <<"chat", "work", "T", "T", "F", "writeTask">>,
-    <<"chat", "work", "T", "T", "F", "manageApp">>,
     <<"chat", "work", "T", "F", "T", "page">>,
     <<"chat", "work", "T", "F", "F", "page">>,
     <<"chat", "work", "F", "T", "T", "page">>,
     <<"chat", "work", "F", "T", "F", "page">>,
     <<"chat", "work", "F", "F", "T", "page">>,
     <<"chat", "work", "F", "F", "F", "page">>,
-    <<"chat", "read", "T", "T", "T", "readLog">>,
-    <<"chat", "msg", "T", "T", "T", "writeTask">>,
-    <<"chat", "msg", "T", "T", "F", "writeTask">>,
     <<"office", "none", "T", "T", "T", "msgTarget">>,
     <<"office", "none", "T", "T", "T", "ask">>,
     <<"office", "none", "T", "T", "T", "page">>,
-    <<"office", "none", "T", "T", "T", "readLog">>,
     <<"office", "none", "T", "T", "T", "writeTask">>,
-    <<"office", "none", "T", "T", "T", "manageApp">>,
     <<"office", "none", "T", "T", "T", "msgAgent">>,
     <<"office", "none", "T", "T", "F", "msgTarget">>,
     <<"office", "none", "T", "T", "F", "ask">>,
     <<"office", "none", "T", "T", "F", "page">>,
     <<"office", "none", "T", "T", "F", "writeTask">>,
-    <<"office", "none", "T", "T", "F", "manageApp">>,
     <<"office", "none", "T", "T", "F", "msgAgent">>,
     <<"office", "none", "T", "F", "T", "msgTarget">>,
     <<"office", "none", "T", "F", "T", "ask">>,
@@ -263,31 +246,25 @@ APP_DECISIONS == {
     <<"office", "none", "F", "F", "F", "page">>,
     <<"office", "work", "T", "T", "T", "page">>,
     <<"office", "work", "T", "T", "T", "writeTask">>,
-    <<"office", "work", "T", "T", "T", "manageApp">>,
     <<"office", "work", "T", "T", "F", "page">>,
     <<"office", "work", "T", "T", "F", "writeTask">>,
-    <<"office", "work", "T", "T", "F", "manageApp">>,
     <<"office", "work", "T", "F", "T", "page">>,
     <<"office", "work", "T", "F", "F", "page">>,
     <<"office", "work", "F", "T", "T", "page">>,
     <<"office", "work", "F", "T", "F", "page">>,
     <<"office", "work", "F", "F", "T", "page">>,
     <<"office", "work", "F", "F", "F", "page">>,
-    <<"office", "read", "T", "T", "T", "readLog">>,
     <<"office", "msg", "T", "T", "T", "writeTask">>,
     <<"office", "msg", "T", "T", "F", "writeTask">>,
     <<"folder", "none", "T", "T", "T", "msgTarget">>,
     <<"folder", "none", "T", "T", "T", "ask">>,
     <<"folder", "none", "T", "T", "T", "page">>,
-    <<"folder", "none", "T", "T", "T", "readLog">>,
     <<"folder", "none", "T", "T", "T", "writeTask">>,
-    <<"folder", "none", "T", "T", "T", "manageApp">>,
     <<"folder", "none", "T", "T", "T", "msgAgent">>,
     <<"folder", "none", "T", "T", "F", "msgTarget">>,
     <<"folder", "none", "T", "T", "F", "ask">>,
     <<"folder", "none", "T", "T", "F", "page">>,
     <<"folder", "none", "T", "T", "F", "writeTask">>,
-    <<"folder", "none", "T", "T", "F", "manageApp">>,
     <<"folder", "none", "T", "T", "F", "msgAgent">>,
     <<"folder", "none", "T", "F", "T", "msgTarget">>,
     <<"folder", "none", "T", "F", "T", "ask">>,
@@ -309,31 +286,25 @@ APP_DECISIONS == {
     <<"folder", "none", "F", "F", "F", "page">>,
     <<"folder", "work", "T", "T", "T", "page">>,
     <<"folder", "work", "T", "T", "T", "writeTask">>,
-    <<"folder", "work", "T", "T", "T", "manageApp">>,
     <<"folder", "work", "T", "T", "F", "page">>,
     <<"folder", "work", "T", "T", "F", "writeTask">>,
-    <<"folder", "work", "T", "T", "F", "manageApp">>,
     <<"folder", "work", "T", "F", "T", "page">>,
     <<"folder", "work", "T", "F", "F", "page">>,
     <<"folder", "work", "F", "T", "T", "page">>,
     <<"folder", "work", "F", "T", "F", "page">>,
     <<"folder", "work", "F", "F", "T", "page">>,
     <<"folder", "work", "F", "F", "F", "page">>,
-    <<"folder", "read", "T", "T", "T", "readLog">>,
     <<"folder", "msg", "T", "T", "T", "writeTask">>,
     <<"folder", "msg", "T", "T", "F", "writeTask">>,
     <<"web", "none", "T", "T", "T", "msgTarget">>,
     <<"web", "none", "T", "T", "T", "ask">>,
     <<"web", "none", "T", "T", "T", "page">>,
-    <<"web", "none", "T", "T", "T", "readLog">>,
     <<"web", "none", "T", "T", "T", "writeTask">>,
-    <<"web", "none", "T", "T", "T", "manageApp">>,
     <<"web", "none", "T", "T", "T", "msgAgent">>,
     <<"web", "none", "T", "T", "F", "msgTarget">>,
     <<"web", "none", "T", "T", "F", "ask">>,
     <<"web", "none", "T", "T", "F", "page">>,
     <<"web", "none", "T", "T", "F", "writeTask">>,
-    <<"web", "none", "T", "T", "F", "manageApp">>,
     <<"web", "none", "T", "T", "F", "msgAgent">>,
     <<"web", "none", "T", "F", "T", "msgTarget">>,
     <<"web", "none", "T", "F", "T", "ask">>,
@@ -355,17 +326,14 @@ APP_DECISIONS == {
     <<"web", "none", "F", "F", "F", "page">>,
     <<"web", "work", "T", "T", "T", "page">>,
     <<"web", "work", "T", "T", "T", "writeTask">>,
-    <<"web", "work", "T", "T", "T", "manageApp">>,
     <<"web", "work", "T", "T", "F", "page">>,
     <<"web", "work", "T", "T", "F", "writeTask">>,
-    <<"web", "work", "T", "T", "F", "manageApp">>,
     <<"web", "work", "T", "F", "T", "page">>,
     <<"web", "work", "T", "F", "F", "page">>,
     <<"web", "work", "F", "T", "T", "page">>,
     <<"web", "work", "F", "T", "F", "page">>,
     <<"web", "work", "F", "F", "T", "page">>,
     <<"web", "work", "F", "F", "F", "page">>,
-    <<"web", "read", "T", "T", "T", "readLog">>,
     <<"web", "msg", "T", "T", "T", "writeTask">>,
     <<"web", "msg", "T", "T", "F", "writeTask">>,
     <<"standard", "none", "T", "T", "T", "msgTarget">>,
@@ -494,14 +462,16 @@ PackLevel(p, ar) == LevelIn({<<t[2], t[3]>> : t \in {u \in PACK_AREAS : u[1] = p
 CapsOf(stop) == IF stop = "privileged" THEN PRIVILEGED_AGENT_CAPABILITIES
                 ELSE AGENT_CAPABILITIES
 
-\* identity/tokens.ts agentTokenLimits + member-pack.ts memberPackLimits:
-\* the level of area `ar`; 2 when unlimited.
+\* shared/agent-access.ts agentLimitsAt (identity/tokens.ts agentTokenLimits):
+\* the level of area `ar` at `stop`; 2 when unlimited.
+SliderLevel(stop, ar) ==
+    IF stop = "chat" THEN 0
+    ELSE IF stop \in Below THEN LevelIn(AGENT_OFFICE_AREAS, ar)
+    ELSE 2
+\* Plus member-pack.ts memberPackLimits.
 AgentAreaLevel(stop, pack, ar) ==
-    LET g == IF stop = "chat" THEN 0
-             ELSE IF stop \in Below THEN LevelIn(AGENT_OFFICE_AREAS, ar)
-             ELSE 2
-        pk == IF pack = "none" THEN 2 ELSE PackLevel(pack, ar)
-    IN Min(g, pk)
+    LET pk == IF pack = "none" THEN 2 ELSE PackLevel(pack, ar)
+    IN Min(SliderLevel(stop, ar), pk)
 AgentLimited(stop, pack) == stop \in Below \/ pack # "none"
 
 \* route.cedar: a route with no tokenArea is closed to a limited identity.
@@ -522,10 +492,14 @@ AgentLogic(stop, pack, rr, op) ==
        /\ op = "readLog" => rr
        /\ op = "manageApp" => "app:read" \in CapsOf(stop)
 
-\* appIdentityFromToken + withMemberPack + authorizeRoute. The app identity
-\* carries no agent limits: only the member pack cuts it. logSearchAccess
-\* (with the target's room), operationalAuthenticated, appOwnerOrOfficeOwner
-\* and the targetAgentId branch of the message route need the owner reach.
+\* appIdentityFromToken + withMemberPack + authorizeRoute. The member pack
+\* cuts every route. The owner agent's limits below Standard
+\* (Identity.ownerAgent, executor.ts routeLimitsOf) cut each op the app
+\* inherits, in the area of the agent's own route: the route itself, or for
+\* msgAgent (targetAgentId on the app's message route) agents write
+\* (handlers/apps.ts appTargetRefusal). logSearchAccess (with the target's
+\* room), operationalAuthenticated, appOwnerOrOfficeOwner and the
+\* targetAgentId branch of the message route need the owner reach.
 AppLogic(stop, pack, match, live, rr, op) ==
     LET reach == match /\ live
         caps == IF reach THEN (CapsOf(stop) \ APP_NEVER_INHERITED) \cup APP_CAPABILITIES
@@ -535,6 +509,8 @@ AppLogic(stop, pack, match, live, rr, op) ==
        /\ AppAreaOk(pack, r)
        /\ op = "readLog" => rr
        /\ op \in AgentOps => reach
+       /\ op \in AgentOps =>
+            SliderLevel(stop, RouteOf("agent", op)[6]) >= Level(RouteOf("agent", op)[7])
        /\ op = "manageApp" => "app:read" \in caps
 
 ASSUME \A s \in AllStops, p \in AllPacks, rr \in BOOLEAN, op \in AgentOps :
@@ -646,28 +622,25 @@ StopUsed == IF Bug("cachedReach") THEN cache.stop
             ELSE IF creator = None THEN "chat" ELSE stop[creator]
 \* Bug noPackApp: the app identity skips withMemberPack.
 \* Bug noPackBelow: it skips the pack only while the owner agent is below
-\* Standard (the memberPackLimits path that runs when the identity already
-\* carries limits, the shape the fix of sliderLimits takes).
+\* Standard (a memberPackLimits path that would run when the identity
+\* already carries the owner's limits).
 AppPack == IF \/ Bug("noPackApp")
               \/ Bug("noPackBelow") /\ creator # None /\ stop[creator] \in Below
            THEN "none" ELSE PackOf(owner)
 
+\* Bug noSliderLimits: the app identity skips the owner agent's limits, so
+\* below Standard it acts as at Standard (the same capability set).
+AppStop == IF Bug("noSliderLimits") /\ StopUsed \in Below THEN "standard"
+           ELSE StopUsed
+
 AppMay(op) ==
-    AppLogic(StopUsed, AppPack, ReachNow, ReachNow, RoomReach(owner, room[B]), op)
+    AppLogic(AppStop, AppPack, ReachNow, ReachNow, RoomReach(owner, room[B]), op)
 
 \* What the app may do with no owner reach: its own capabilities cut by its
 \* live owner's pack.
 AppBaseMay(op) ==
     /\ op \in BaseOps /\ memLive[owner]
     /\ AppLogic("chat", PackOf(owner), FALSE, FALSE, FALSE, op)
-
-\* What sliderLimits leaves: the call the owner agent could make at
-\* Standard, while it is below Standard.
-SliderMay(op) ==
-    /\ op \in AgentOps
-    /\ creator # None /\ live[creator] /\ mgr[creator] = owner
-    /\ stop[creator] \in Below
-    /\ AgentLogic("standard", PackOf(owner), RoomReach(owner, room[B]), op)
 
 \* What the owner agent may do now with its own token.
 OwnerMay(op) ==
@@ -1070,7 +1043,8 @@ AppCall(op) ==
                 codeOk |-> cmdBy.who \in {"human", creator} \/ cmdBy.priv,
                 race |-> cmdBy.race,
                 promoted |-> ~cmdBy.ownerPrivAtSet \/ cmdBy.ownerAtSet # creator,
-                slider |-> SliderMay(op),
+                cut |-> /\ ReachNow /\ op \in AgentOps /\ StopUsed \in Below
+                        /\ AgentLogic("standard", AppPack, RoomReach(owner, room[B]), op),
                 orphaned |-> orphaned]
     /\ Bump
     /\ UNCHANGED <<orphaned, role, memLive, pack, grant, live, room, mgr, stop, ex, reg,
@@ -1148,7 +1122,6 @@ TypeOK ==
 AppWithinOwner ==
     last.kind = "call" /\ last.ok =>
         \/ last.within
-        \/ Gap("sliderLimits") /\ last.slider
         \/ Gap("orphanApps") /\ last.orphaned /\ last.op \in BaseOps
 
 \* An app call with privileged reach runs a command and cwd set by a human,
@@ -1212,9 +1185,10 @@ W_RolledBack == ~(rollbacks > 0 /\ ex /\ reg > 1 /\ ~old)
 W_HeirApp == ~(ex /\ owner = O)
 W_PreBootCall == ~(last.kind = "call" /\ ~last.booted)
 W_MovedDown == ~(last.kind = "moveDown" /\ last.moved)
+\* The owner agent's limits refuse a call it could make at Standard.
+W_SliderCut == ~(last.kind = "call" /\ ~last.ok /\ last.cut)
 \* Each excuse of AppWithinOwner, PrivReachHumanCode and
 \* KilledOrRemovedEnds is reached.
-W_SliderExcused == ~(last.kind = "call" /\ last.ok /\ ~last.within /\ last.slider)
 W_OrphanCallExcused == ~(last.kind = "call" /\ last.ok /\ ~last.within
                          /\ last.orphaned /\ last.op \in BaseOps)
 W_OrphanApp == ~(ex /\ running /\ ~memLive[owner] /\ orphaned)

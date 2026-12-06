@@ -7,16 +7,19 @@
 // non-empty id: an agent with no manager posts with userId "", which no
 // caller owns. Room-bound: an agent that is not privileged.
 
-// tasks.update, claim, done, delete: an agent below Standard changes only
-// the tasks it created.
+// tasks.update, claim, done, delete: an agent below Standard, or an app of
+// one, changes only the tasks that agent created.
 @id("record-task-standard")
 permit (principal is RecordActor, action == Action::"record.task.change", resource is Record)
-when { !(principal.scope == "agent" && principal.stopRank < 4) };
+when {
+  !(["agent", "app"].contains(principal.scope) && principal.stopRank < 4)
+};
 
 @id("record-task-own")
 permit (principal is RecordActor, action == Action::"record.task.change", resource is Record)
 when {
-  principal.agentId != "" && resource.createdByAgentId == principal.agentId
+  principal.reachAgentId != "" &&
+  resource.createdByAgentId == principal.reachAgentId
 };
 
 // A room chat post's writer: a room-bound agent by its agent id, any other
@@ -55,15 +58,20 @@ permit (principal is RecordActor, action == Action::"record.dm.change", resource
 when { principal.userId != "" && resource.userId == principal.userId };
 
 // Facts no office holds: a bug in the loader, never a refusal. An agent
-// identity always carries its agent id (mintAgentToken), and only an agent
-// is privileged. The owner answer is looked up only for a chat delete by an
-// identity that is not room-bound.
+// identity always carries its agent id (mintAgentToken) as its reach, only
+// an app has another agent's reach, an app below Standard has its owner
+// agent's, and only an agent is privileged. The owner answer is looked up
+// only for a chat delete by an identity that is not room-bound.
 @id("record-facts-invalid")
 forbid (principal is RecordActor, action in [Action::"record.task.change", Action::"record.chat.edit", Action::"record.chat.delete", Action::"record.chat.markRead", Action::"record.dm.change"], resource is Record)
 unless {
   ["user", "api", "agent", "cron-run", "app"].contains(principal.scope) &&
   principal.stopRank >= 0 && principal.stopRank <= 5 &&
   (principal.scope == "agent") == (principal.agentId != "") &&
+  (principal.scope != "agent" || principal.reachAgentId == principal.agentId) &&
+  (principal.reachAgentId == "" || ["agent", "app"].contains(principal.scope)) &&
+  (principal.scope != "app" || principal.stopRank >= 4 ||
+    principal.reachAgentId != "") &&
   (!principal.privileged || principal.scope == "agent") &&
   (!principal.officeOwner ||
     (action == Action::"record.chat.delete" &&
