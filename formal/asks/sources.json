@@ -1,0 +1,40 @@
+{
+  "sources": [
+    {
+      "path": "server/routes/handlers/asks.ts",
+      "file": "06b98e70edd2ecd5f4e88d70d77fe9e89facf004ba53bd230fc2ca29ad5cb5d3"
+    },
+    {
+      "path": "server/asks.ts",
+      "symbols": {
+        "askAudienceFor": "774c8f5cf91575054a370a0ece8287dfda76af5c5b9178823c08635a94a436f0",
+        "askMemberIds": "b3bb220a17a7cea55ad9c943fd47d03855fd37d61988c0a633cbf888cdd81498",
+        "askRoomAudience": "f19e653902b7b704e258de77a5001f172d1794035da84258cae03649e394bb11",
+        "askVisibleTo": "f27d7926a682a1c40b58ade52f86455ae1d00b4a93d2c276ead7546c79a82bae",
+        "askShownToOwnerAsOther": "0410225bafe1fc90bdda8cb7a8adbac380f2991ec3330bd4586a99681f579396",
+        "createAskStore": "7d6ce0b56fa768910cb9cf0b02bfe89e9382f4568c41fd363d65a1cd6524f03c"
+      }
+    },
+    {
+      "path": "server/secret-requests.ts",
+      "file": "35beef1fbd38aba7766b3f63e1724fff70c34787c7cfe7a96e2cf1259ce3f1c7"
+    },
+    {
+      "path": "server/sudo-requests.ts",
+      "file": "71bfb874cecb8ec94f20121828660423749f5ce46b8a7dcbefbed44c8d7b7c37"
+    },
+    {
+      "path": "server/office-session-projection.ts",
+      "symbols": {
+        "createSessionProjection.deliverAskAnswer": "7b2632168544a1eb9082ab492453614c407547cf13ebb793b948e87712b672ec"
+      }
+    },
+    {
+      "path": "ui/log-view/AskCard.tsx",
+      "symbols": {
+        "ReplyAskCard.commit": "5178249d344b88491dc6018790b1f0d43271fde6d72cafda60d77201f4a6e8eb",
+        "ReplyAskCard.flush": "d054e47687f851e972afd807adc5497a3953e7c317d65064a48aca84a48953f5"
+      }
+    }
+  ]
+}
