@@ -523,7 +523,7 @@ class Rescue {
     const effects = this.lockEffects();
     if (effects.revoked)
       this.out.log(
-        "Revoked every sign-in, API token, invite and browser extension pairing.",
+        "Revoked every sign-in, API token, invite, browser extension pairing and computer pairing.",
       );
     if (args.stop) {
       this.svc("disable", serviceName);

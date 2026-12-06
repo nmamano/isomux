@@ -468,6 +468,7 @@ describe("lockdown", () => {
       "api-tokens.json": "before api-tokens.json",
       "invites.json": "before invites.json",
       "browser-connections.json": "before browser-connections.json",
+      "computers.json": "before computers.json",
     });
 
     const marker = JSON.parse(

@@ -47,12 +47,13 @@ export const LOCKDOWN_DISABLED_APPS_FILE = "apps-disabled-by-lock.json";
 /** The prefix of the directory a lock moves the credential files into. */
 export const LOCKDOWN_DIR_PREFIX = "lockdown-";
 /** Credential files a lock moves aside: sign-in sessions, API tokens,
- *  invites, browser extension pairings. */
+ *  invites, browser extension pairings, paired computers. */
 export const QUARANTINED_FILES = [
   "sessions.json",
   "api-tokens.json",
   "invites.json",
   "browser-connections.json",
+  "computers.json",
 ] as const;
 
 /** A marker's body. */

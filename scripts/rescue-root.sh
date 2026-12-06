@@ -318,7 +318,7 @@ cmd_lockdown() {
       wait_ready >/dev/null || die "the office did not answer within ${READY_TIMEOUT_S} s. It stays locked; see isomux-rescue status."
       # The locked office never writes office.sqlite: one writer.
       in_container _step audit lockdown --reason "$reason"
-      echo "The office is up and shows only a locked page; every sign-in, API token, invite and browser extension pairing is revoked."
+      echo "The office is up and shows only a locked page; every sign-in, API token, invite, browser extension pairing and computer pairing is revoked."
     fi
   else
     refuse_inside_unit
@@ -341,7 +341,7 @@ cmd_lockdown() {
       # for the unlock (the first record wins). Only the credentials go now.
       as_service _step quarantine >/dev/null
     fi
-    echo "Revoked every sign-in, API token, invite and browser extension pairing."
+    echo "Revoked every sign-in, API token, invite, browser extension pairing and computer pairing."
     if ((stop)); then
       stop_member_managers
       systemctl disable "$SERVICE_NAME"

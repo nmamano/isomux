@@ -6,11 +6,11 @@
 //      gets the locked page, and every open WebSocket closes;
 //   3. the audit row office.lockdown (a failure is logged; the lock goes on);
 //   4. answer 202, then stop the process. Its last stop step moves the
-//      sign-ins, API tokens, invites and extension pairings aside, deletes
-//      the owner exports and stops the apps (lockStopStep), so the lock does
-//      not wait for a restart: a unit with Restart=on-failure leaves the
-//      office stopped. A service manager that starts it again gets a locked
-//      boot, which does the same again.
+//      sign-ins, API tokens, invites, extension pairings and paired
+//      computers aside, deletes the owner exports and stops the apps
+//      (lockStopStep), so the lock does not wait for a restart: a unit
+//      with Restart=on-failure leaves the office stopped. A service manager
+//      that starts it again gets a locked boot, which does the same again.
 //
 // The service user cannot write the root marker, so this lock has the state
 // marker only; the host command's lock is the one the office user cannot

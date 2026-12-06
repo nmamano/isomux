@@ -35,6 +35,8 @@ import {
   writeStateMarker,
   type LockdownApps,
 } from "./lockdown.ts";
+import { ComputerStore } from "./computer-store.ts";
+import { credentialHash } from "./device-pairing.ts";
 import { applyLockEffects } from "./locked-office.ts";
 import { EXPORTS_SUBDIR } from "./office-export-jobs.ts";
 
@@ -181,6 +183,7 @@ describe("quarantineCredentials", () => {
       [
         "api-tokens.json",
         "browser-connections.json",
+        "computers.json",
         "invites.json",
         "sessions.json",
       ].sort(),
@@ -209,6 +212,25 @@ describe("quarantineCredentials", () => {
     expect(
       readdirSync(stateRoot).filter((n) => n.startsWith(LOCKDOWN_DIR_PREFIX)),
     ).toHaveLength(1);
+  });
+
+  // A lock ends computer pairings too, as an admin revoke does (task
+  // f9e16036): after the unlock, a companion with the old credential is
+  // refused. Pairs through the real store at the path office-managers uses.
+  test("a computer paired before the lock is unknown to the store after it", () => {
+    const { stateRoot } = bed();
+    const path = join(stateRoot, "computers.json");
+    const store = new ComputerStore(path);
+    const { code } = store.pair("ada");
+    const paired = store.redeem(code, "Laptop", () => true)!;
+    const hash = credentialHash(paired.credential);
+    expect(new ComputerStore(path).computerForHash(hash)?.member).toBe("ada");
+
+    quarantineCredentials(stateRoot, NOW);
+
+    const after = new ComputerStore(path);
+    expect(after.computerForHash(hash)).toBeUndefined();
+    expect(after.computers("ada")).toHaveLength(0);
   });
 
   // The server rewrites sessions.json from memory, so a file can come back

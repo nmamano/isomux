@@ -563,11 +563,11 @@ signed in until that session would have expired anyway.
   environment variables, provider logins and agent browser logins cannot be
   re-minted by Isomux.
 - **A restore undoes a lockdown's revocations.** A backup taken before
-  `rescue lockdown` still holds the sign-ins, API tokens, invites and
-  browser extension pairings the lock moved aside, and a restore brings
-  them back. After a restore of such a backup onto a locked office, run
-  the lockdown again (docs/hosting-reference.md, "Locking the office
-  down").
+  `rescue lockdown` still holds the sign-ins, API tokens, invites,
+  browser extension pairings and computer pairings the lock moved aside,
+  and a restore brings them back. After a restore of such a backup onto
+  a locked office, run the lockdown again (docs/hosting-reference.md,
+  "Locking the office down").
 - **Anything newer than the backup is gone**: messages, tasks, cron
   runs, invites minted since. `startedAt` in the copy's `backup.json` (for
   an older `.tar.gz`, its mtime) tells you the cutoff.
