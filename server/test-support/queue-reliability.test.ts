@@ -614,6 +614,33 @@ describe("queue reliability: watchdog (da065287 L3)", () => {
     );
   });
 
+  it("a stranded pendingTurn never parks the flush: it releases itself and drains on retry", async () => {
+    server = await startTestServer({ fakeBackend: parkingBackend() });
+    const room = server.agentManager.getRooms()[0];
+    const recv = await spawnAgent(server, "Receiver", room.id);
+    const sender = await spawnAgent(server, "Sender", room.id);
+
+    // The stranded-flush class: the state gate let a flush start over a turn
+    // that never settles. The pre-session wait must give up its slot, settle
+    // the stale deferred the way createTurnDeferred's stale path does, and the
+    // rerun flush must deliver - with no abort from anyone.
+    server.agentManager._testSetPreSessionWait(50);
+    server.agentManager._testParkPendingTurn(recv.id);
+
+    await postAgentMessage(server, recv.id, sender.id, "stranded-flush");
+    await waitUntil(
+      () => deliveryCount(server!, recv.id, "stranded-flush") === 1,
+      5000,
+      "delivered after the parked wait released",
+    );
+    await waitUntil(
+      () => queueOf(server!, recv.id).length === 0,
+      3000,
+      "queue drained",
+    );
+    expect(stateOf(server, recv.id)).not.toBe("error");
+  });
+
   it("never touches a busy agent (a long turn is not a wedge)", async () => {
     server = await startTestServer({ fakeBackend: parkingBackend() });
     const room = server.agentManager.getRooms()[0];

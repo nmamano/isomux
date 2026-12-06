@@ -772,6 +772,16 @@ export function createAgentManager(deps: ManagerDeps) {
   // flushQueue's wait for an in-flight sample that may arm the automatic
   // handoff; the same bound as the context notice's.
   let sampleWaitMs = CONTEXT_NOTICE_SAMPLE_WAIT_MS;
+  // Pre-session wait budget inside flushQueue. The waits for pendingTurn,
+  // abortPromise and the account check exist for the tail of a real turn; an
+  // idle agent's tail settles in milliseconds, and while a turn actually runs
+  // the flush is not started at all. A wait that outlives this budget means
+  // nothing will settle it (the stranded-flush class, where the state gate
+  // let a flush start over a turn that never ends), so the flush releases its
+  // slot and re-requests instead of holding flush.running forever and boxing
+  // the watchdog into session replacement every cooldown.
+  const PRE_SESSION_WAIT_MS = 120_000;
+  let preSessionWaitMs = PRE_SESSION_WAIT_MS;
   // Flushes that reached the automatic-handoff gate, per agent (tests only).
   const autoHandoffGateHits = new Map<string, number>();
   // Test-only count of flush starts per agent (_testFlushRuns).
@@ -6619,6 +6629,28 @@ export function createAgentManager(deps: ManagerDeps) {
     });
   }
 
+  // Race a pre-session wait against the flush budget. The budget exists for
+  // the tail of a real turn; nothing that outlives it can settle, so the
+  // caller releases the flush (rerun) instead of parking flush.running.
+  async function boundedPreSessionWait<T>(
+    p: Promise<T>,
+    agentId: string,
+    managed: ManagedAgent,
+    label: string,
+  ): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        p.then((value) => ({ timedOut: false as const, value })),
+        new Promise<{ timedOut: true }>((resolve) => {
+          timer = setTimeout(() => resolve({ timedOut: true }), preSessionWaitMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   // One flush, started by requestFlush with `run` as managed.flush.running.
   async function flushQueue(
     agentId: string,
@@ -6639,7 +6671,28 @@ export function createAgentManager(deps: ManagerDeps) {
       // the flush's run - the lost-wakeup bug.
       {
         const pending = managed.sessionManager.pendingTurn;
-        if (pending) await pending.promise.catch(() => {});
+        if (pending) {
+          const waited = await boundedPreSessionWait(
+            pending.promise.catch(() => {}),
+            agentId,
+            managed,
+            "pending turn",
+          );
+          if (waited.timedOut) {
+            // The turn that owned this deferred never settled while the state
+            // gate allowed this flush to start: the stranded-flush class.
+            // Settle it the way createTurnDeferred's stale path does, so
+            // another waiter or the retried flush sees a clean slot.
+            if (managed.sessionManager.pendingTurn === pending) {
+              managed.sessionManager.pendingTurn = null;
+              try {
+                pending.reject(new TurnSupersededError());
+              } catch {}
+            }
+            run.rerun = true;
+            return;
+          }
+        }
       }
       // The sample of the turn that just ended may arm the automatic handoff.
       // Give it the same bounded wait the context notice gets, so a batch that
@@ -6660,9 +6713,16 @@ export function createAgentManager(deps: ManagerDeps) {
       if (!flushStillWanted(agentId, managed)) return;
 
       if (managed.sessionManager.abortPromise) {
-        try {
-          await managed.sessionManager.abortPromise;
-        } catch {}
+        const waited = await boundedPreSessionWait(
+          managed.sessionManager.abortPromise.catch(() => {}),
+          agentId,
+          managed,
+          "abort handoff",
+        );
+        if (waited.timedOut) {
+          run.rerun = true;
+          return;
+        }
         // Re-check again after the abort handoff.
         if (!flushStillWanted(agentId, managed)) return;
       }
@@ -6676,19 +6736,31 @@ export function createAgentManager(deps: ManagerDeps) {
         if (!flushStillWanted(agentId, managed)) return;
       }
       const accountCheck = alignAccount(agentId, managed);
-      if (accountCheck && (await accountCheck) === "failed") {
-        const continues = new Set(
-          managed.messageQueue.filter((m) => m.fallbackContinue),
+      if (accountCheck) {
+        const checked = await boundedPreSessionWait(
+          accountCheck,
+          agentId,
+          managed,
+          "account check",
         );
-        if (continues.size > 0) {
-          drainQueueItems(agentId, managed, continues);
-          const entry = managed.info.userId
-            ? fallbackState().entry(managed.info.userId, managed.info.agentType)
-            : null;
-          if (entry) armLimitResume(agentId, managed, entry.until);
+        if (checked.timedOut) {
+          run.rerun = true;
+          return;
         }
+        if (checked.value === "failed") {
+          const continues = new Set(
+            managed.messageQueue.filter((m) => m.fallbackContinue),
+          );
+          if (continues.size > 0) {
+            drainQueueItems(agentId, managed, continues);
+            const entry = managed.info.userId
+              ? fallbackState().entry(managed.info.userId, managed.info.agentType)
+              : null;
+            if (entry) armLimitResume(agentId, managed, entry.until);
+          }
+        }
+        if (!flushStillWanted(agentId, managed)) return;
       }
-      if (accountCheck && !flushStillWanted(agentId, managed)) return;
       // A process marked by an environment change is released here, so the
       // branch below wakes a new one.
       releaseForEnvNow(agentId, managed, { force: true });
@@ -10836,6 +10908,31 @@ export function createAgentManager(deps: ManagerDeps) {
     };
   }
 
+  // Test-only: shrink the pre-session wait budget so a stranded flush releases
+  // within a test's patience.
+  function _testSetPreSessionWait(ms: number): number {
+    const prev = preSessionWaitMs;
+    preSessionWaitMs = ms;
+    return prev;
+  }
+
+  // Test-only: install a pendingTurn deferred that never settles - the
+  // stranded-flush class the bounded wait releases. Mirrors the record shape
+  // createTurnDeferred installs, including its own noop catch.
+  function _testParkPendingTurn(agentId: string): void {
+    const managed = agents.get(agentId);
+    if (!managed)
+      throw new Error(`_testParkPendingTurn: unknown agent ${agentId}`);
+    let resolve!: () => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    promise.catch(() => {});
+    managed.sessionManager.pendingTurn = { promise, resolve, reject };
+  }
+
   // The editor is per-WS state (watchers, dirty buffers, tabs); these wrappers
   // just resolve paths against the agent's cwd and run the disk ops. Watch
   // lifecycle lives in server/isomux-office.ts where the WS connection is in scope.
@@ -11068,6 +11165,8 @@ export function createAgentManager(deps: ManagerDeps) {
     _testDormantReason,
     _testWedgeFlush,
     _testStrandMessage,
+    _testSetPreSessionWait,
+    _testParkPendingTurn,
     openEditorFile,
     saveEditorFile,
     resolveEditorPathForAgent,
