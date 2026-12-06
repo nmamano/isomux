@@ -30,7 +30,11 @@ import {
 } from "../../shared/types.ts";
 import { mintAgentToken } from "../identity/tokens.ts";
 import { mintApiToken } from "../api-tokens.ts";
-import { saveFile } from "../persistence.ts";
+import {
+  loadAgentHistory,
+  saveAgentHistory,
+  saveFile,
+} from "../persistence.ts";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "fs";
 import {
   localizeLogParts,
@@ -2006,7 +2010,7 @@ describe("schedules an ordinary agent makes", () => {
     ).toBe(204);
   });
 
-  it("refuses a run start the agent's current limits do not cover, whoever starts it: mode lowered, folder swapped for a link out; a privileged or removed maker lifts it", async () => {
+  it("refuses a run start the agent's current limits do not cover, whoever starts it: mode lowered, folder swapped for a link out; a privileged maker lifts it, a kill does not", async () => {
     const { srv, asAlice, bot, spawnAgent, home, sub, outside } =
       await office();
     const job = await create(srv, bot.as, createBody(home));
@@ -2059,19 +2063,147 @@ describe("schedules an ordinary agent makes", () => {
       REFUSED_RUN,
     );
 
-    // Removed, the agent no longer limits the job: it is Alice's.
+    // Killed, the agent still limits the job, at the settings it had when it
+    // was killed (task 84233109): its lowered mode still refuses the run.
+    // MUTANT: no check for a maker that is not live (dies here: the run
+    // starts).
     await srv.agentManager.kill(bot.info.id);
     await sleep(0);
     expect(srv.agentManager.getAgent(bot.info.id)).toBeFalsy();
-    expect(refusedAtStart(await memberRun(srv, asAlice, job.id))).toEqual(
-      STARTED_RUN,
+    const killedRun = await memberRun(srv, asAlice, job.id);
+    expect(refusedAtStart(killedRun)).toEqual(REFUSED_RUN);
+    expect(wordedRefusalKey(killedRun, bot.info.name)).toBe(
+      wordedRefusalKey(modeRun, bot.info.name),
     );
+    expect(refusedAtStart(webhookRun(job.id))).toEqual(REFUSED_RUN);
     // A schedule another ordinary agent made in its own folder is unaffected
     // by Bot's settings.
     const other = await spawnAgent("Other", { cwd: outside });
     const othersJob = await create(srv, other.as, createBody(outside));
     expect(refusedAtStart(await memberRun(srv, asAlice, othersJob.id))).toEqual(
       STARTED_RUN,
+    );
+  });
+
+  // Task 84233109: a killed agent's schedules stay (docs/data-retention.md)
+  // and keep running, within the settings the agent had when it was killed
+  // (its agent-history entry). The keys are catalog ids, not copy.
+  // MUTANTS: no check for a maker that is not live (dies on the first
+  // refusal below); the snapshot's folder not read (dies on the folder
+  // refusal); every killed maker refused (dies on the first start).
+  it("a killed agent's schedule runs within the agent's settings when it was killed, and is refused past them", async () => {
+    const { srv, asAlice, bot, spawnAgent, home, sub, outside } =
+      await office();
+    const killed = async (id: string) => {
+      await srv.agentManager.kill(id);
+      await sleep(0);
+      expect(srv.agentManager.getAgent(id)).toBeFalsy();
+      return loadAgentHistory()[id];
+    };
+
+    // Bot, at full access in `home`, is killed: its jobs in `home` and
+    // `sub` are within its limits and run.
+    const job = await create(srv, bot.as, createBody(home));
+    const inSub = await create(srv, bot.as, createBody(sub, { name: "sub" }));
+    const botEntry = await killed(bot.info.id);
+    expect([botEntry?.permissionMode, botEntry?.cwd]).toEqual([
+      "bypassPermissions",
+      home,
+    ]);
+    expect(refusedAtStart(await memberRun(srv, asAlice, job.id))).toEqual(
+      STARTED_RUN,
+    );
+    expect(refusedAtStart(await memberRun(srv, asAlice, inSub.id))).toEqual(
+      STARTED_RUN,
+    );
+    // The folder is still Bot's: `sub` swapped for a link out of it refuses
+    // the run.
+    rmSync(sub, { recursive: true });
+    symlinkSync(outside, sub);
+    const folderRun = await memberRun(srv, asAlice, inSub.id);
+    expect(refusedAtStart(folderRun)).toEqual(REFUSED_RUN);
+    expect(wordedRefusalKey(folderRun, "Bot")).toBe(
+      "systemEntries.scheduleRun.limit.folder",
+    );
+
+    // Mode: lowered to ask-before-acting, then killed.
+    const asker = await spawnAgent("Asker", { cwd: outside });
+    const askerJob = await create(srv, asker.as, createBody(outside));
+    await srv.agentManager.editAgent(asker.info.id, {
+      permissionMode: "default",
+    });
+    expect((await killed(asker.info.id))?.permissionMode).toBe("default");
+    const modeRun = await memberRun(srv, asAlice, askerJob.id);
+    expect(refusedAtStart(modeRun)).toEqual(REFUSED_RUN);
+    expect(wordedRefusalKey(modeRun, "Asker")).toBe(
+      "systemEntries.scheduleRun.limit.modeBypass",
+    );
+
+    // Access: moved below Standard, then killed.
+    const low = await spawnAgent("Low", { cwd: outside });
+    const lowJob = await create(srv, low.as, createBody(outside));
+    const lowered = await api(
+      srv,
+      `/api/agents/${low.info.id}/access`,
+      asAlice,
+      {
+        method: "PUT",
+        body: { access: "office" },
+      },
+    );
+    expect(lowered.status).toBe(200);
+    expect((await killed(low.info.id))?.access).toBe("office");
+    const accessRun = await memberRun(srv, asAlice, lowJob.id);
+    expect(refusedAtStart(accessRun)).toEqual(REFUSED_RUN);
+    expect(wordedRefusalKey(accessRun, "Low")).toBe(
+      "systemEntries.scheduleRun.limit.access",
+    );
+  });
+
+  // Task 84233109. MUTANTS: a privileged snapshot checked as an ordinary
+  // maker (dies on the privileged start); a maker with no live agent and no
+  // history entry let through (dies on the unchecked refusal).
+  it("a killed privileged agent's schedule stays unchecked; one whose maker has no record is refused", async () => {
+    const { srv, asAlice, spawnAgent, outside } = await office();
+    // Privileged and asking before acting: as an ordinary maker it would
+    // refuse a full-access job.
+    const boss = await spawnAgent("Boss", {
+      privileged: true,
+      permissionMode: "default",
+      cwd: outside,
+    });
+    const bossJob = await create(srv, boss.as, createBody(outside));
+    expect(bossJob.createdByAgentId).toBe(boss.info.id);
+    await srv.agentManager.kill(boss.info.id);
+    await sleep(0);
+    expect(srv.agentManager.getAgent(boss.info.id)).toBeFalsy();
+    const bossEntry = loadAgentHistory()[boss.info.id];
+    expect([bossEntry?.privileged, bossEntry?.permissionMode]).toEqual([
+      true,
+      "default",
+    ]);
+    expect(refusedAtStart(await memberRun(srv, asAlice, bossJob.id))).toEqual(
+      STARTED_RUN,
+    );
+
+    // A maker gone from the live map and from the history: nothing to check
+    // the job against, so its run is refused, naming the id.
+    const gone = await spawnAgent("Gone", { cwd: outside });
+    const goneJob = await create(srv, gone.as, createBody(outside));
+    expect(refusedAtStart(await memberRun(srv, asAlice, goneJob.id))).toEqual(
+      STARTED_RUN,
+    );
+    await srv.agentManager.kill(gone.info.id);
+    await sleep(0);
+    const history = loadAgentHistory();
+    expect(history[gone.info.id]).toBeDefined();
+    delete history[gone.info.id];
+    saveAgentHistory(history);
+    expect(loadAgentHistory()[gone.info.id]).toBeUndefined();
+    const unchecked = await memberRun(srv, asAlice, goneJob.id);
+    expect(refusedAtStart(unchecked)).toEqual(REFUSED_RUN);
+    expect(wordedRefusalKey(unchecked, gone.info.id)).toBe(
+      "systemEntries.scheduleRun.limit.unchecked",
     );
   });
 

@@ -10,7 +10,6 @@ import { join } from "path";
 import {
   LOBBY_ROOM_ID,
   runsInFolder,
-  type AgentInfo,
   type AskEntry,
   type Cronjob,
   type BackendModelWire,
@@ -127,6 +126,8 @@ import {
   scheduleLimitBreachFor,
   scheduleRunRefusal,
   type ScheduleLimitAnswer,
+  type ScheduleMaker,
+  type ScheduleMakerLimits,
 } from "./cron-agent-limits.ts";
 import { isPolicyFailure } from "./policy/schedules.ts";
 import type { SecretStore } from "./secret-store.ts";
@@ -209,7 +210,7 @@ export interface ManagersDeps {
     text: string,
   ) => Promise<{ ok: true } | { ok: false; code: string }>;
   deliverCronjobToAgent: NonNullable<CronjobManagerDeps["deliverToAgent"]>;
-  ordinaryScheduleMaker: (agentId: string) => AgentInfo | null;
+  scheduleMakerLimits: (agentId: string) => ScheduleMakerLimits;
   pushAskChange: (change: AskChange) => void;
   // Everyone a plain ask is for now (askMemberIds), for its close record.
   askAudienceIds: (entry: AskEntry) => string[];
@@ -395,7 +396,7 @@ export function createManagers(
     mayReachExtension,
     shareWithAgent,
     deliverCronjobToAgent,
-    ordinaryScheduleMaker,
+    scheduleMakerLimits,
     pushAskChange,
     askAudienceIds,
     askAudience,
@@ -610,12 +611,18 @@ export function createManagers(
   // The run entry of a breach; a failure of the limits skips the run too.
   const limitRunRefusal = (
     breach: NonNullable<ScheduleLimitAnswer>,
-    maker: AgentInfo,
+    maker: ScheduleMaker,
     job: Cronjob,
   ) =>
     isPolicyFailure(breach)
       ? msg("systemEntries.scheduleRun.limit.unchecked", { agent: maker.name })
       : scheduleRunRefusal(breach, maker, job);
+  // A maker that is neither live nor killed with a record of its settings:
+  // its limits cannot be read, so the run is refused. The `never` argument
+  // makes a new kind of answer a type error in both switches below, and
+  // refused at run time.
+  const unknownMakerRefusal = (agentId: string, _kind?: never) =>
+    msg("systemEntries.scheduleRun.limit.unchecked", { agent: agentId });
   const limitRefusalBeforeMaker = (job: Cronjob, dir: string) => {
     // No schedule works inside the office state (agent-folder-rules.ts).
     // A failure of the folder rules skips the run too, with no path.
@@ -644,11 +651,20 @@ export function createManagers(
     limitRefusal: (job) => {
       const before = limitRefusalBeforeMaker(job, resolveCwd(job.cwd));
       if (before !== null) return before;
-      const maker = job.createdByAgentId
-        ? ordinaryScheduleMaker(job.createdByAgentId)
-        : null;
-      const breach = maker ? scheduleLimitBreach(job, maker) : null;
-      return maker && breach ? limitRunRefusal(breach, maker, job) : null;
+      if (!job.createdByAgentId) return null;
+      const limits = scheduleMakerLimits(job.createdByAgentId);
+      switch (limits.kind) {
+        case "exempt":
+          return null;
+        case "unknown":
+          return unknownMakerRefusal(job.createdByAgentId);
+        case "ordinary": {
+          const breach = scheduleLimitBreach(job, limits.maker);
+          return breach ? limitRunRefusal(breach, limits.maker, job) : null;
+        }
+        default:
+          return unknownMakerRefusal(job.createdByAgentId, limits);
+      }
     },
     resumeRefusal: packRefusal,
     // An isolated member's job: the same checks, with its folder and the
@@ -659,13 +675,26 @@ export function createManagers(
         await folderForRules(job.cwd, job.userId),
       );
       if (before !== null) return before;
-      const maker = job.createdByAgentId
-        ? ordinaryScheduleMaker(job.createdByAgentId)
-        : null;
-      const breach = maker
-        ? await scheduleLimitBreachFor(job, maker, job.userId, maker.userId)
-        : null;
-      return maker && breach ? limitRunRefusal(breach, maker, job) : null;
+      if (!job.createdByAgentId) return null;
+      const limits = scheduleMakerLimits(job.createdByAgentId);
+      switch (limits.kind) {
+        case "exempt":
+          return null;
+        case "unknown":
+          return unknownMakerRefusal(job.createdByAgentId);
+        case "ordinary": {
+          const { maker } = limits;
+          const breach = await scheduleLimitBreachFor(
+            job,
+            maker,
+            job.userId,
+            maker.userId,
+          );
+          return breach ? limitRunRefusal(breach, maker, job) : null;
+        }
+        default:
+          return unknownMakerRefusal(job.createdByAgentId, limits);
+      }
     },
     prepareSkillFolder: (agentType, userId) =>
       agentManager.prepareRunSkillFolder(agentType, userId),

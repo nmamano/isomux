@@ -192,7 +192,7 @@ function isLimitRefusal(run: CronjobRun): boolean {
 }
 
 describe("Lifecycle conformance: SCHEDULE_MAKER", () => {
-  it("a run start checks the limits of a live ordinary maker only", async () => {
+  it("a run start checks the limits of an ordinary maker, live or killed", async () => {
     const o = await scheduleOffice();
     const strict = (agent: AgentInfo) =>
       o.srv.agentManager.editAgent(agent.id, { permissionMode: "default" });

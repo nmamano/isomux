@@ -1040,6 +1040,7 @@ export function createAgentManager(deps: ManagerDeps) {
     killedAgentLastRoomId,
     killedAgentGrant,
     killedAgentCeilingRecord,
+    killedAgentScheduleLimits,
     getAgent,
     agentIdsOfUser,
   } = createOfficePersistence({
@@ -11391,6 +11392,7 @@ export function createAgentManager(deps: ManagerDeps) {
     killedAgentManagerUserId,
     killedAgentGrant,
     killedAgentCeilingRecord,
+    killedAgentScheduleLimits,
     agentHeardFrom,
     agentWriters,
     recordMemberHeardFrom,

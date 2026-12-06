@@ -30,6 +30,8 @@ import {
   reloadMemberOsUsers,
 } from "../member-os-users.ts";
 import { getUserByName } from "../users.ts";
+import { loadAgentHistory, saveAgentHistory } from "../persistence.ts";
+import { agentHome } from "../agent-folder.ts";
 import { connectMemberHost } from "../member-hosts.ts";
 import { mintApiToken } from "../api-tokens.ts";
 import {
@@ -938,5 +940,161 @@ describe("members on one OS user, and an owner with their own OS user", () => {
     expect([edit.status < 300, edit.code]).toEqual([true, undefined]);
     // The enabling condition: the owner is recorded on their own OS user.
     expect(memberOsUserState(owner.id).kind).toBe("isolated");
+  });
+});
+
+// Task 84233109: a killed agent's schedule is checked at each run start
+// against the settings the agent had when it was killed (its agent-history
+// entry), on the path of a member with their own OS user too. The keys are
+// catalog ids, not copy.
+describe("the run start of a killed agent's schedule", () => {
+  const recorded: string[] = [];
+  afterEach(() => {
+    for (const id of recorded.splice(0)) forgetMemberOsUser(id);
+  });
+
+  const jobBody = (cwd: string) => ({
+    name: "Killed maker job",
+    prompt: "do it",
+    schedule: { type: "interval", minutes: 60 },
+    agentType: "claude",
+    modelFamily: "opus",
+    effort: "medium",
+    permissionMode: "bypassPermissions",
+    cwd,
+  });
+
+  // An agent at full access that makes one job in its folder.
+  async function maker(
+    o: Awaited<ReturnType<typeof office>>,
+    name: string,
+    manager: { username: string; id: string },
+  ) {
+    const info = await o.spawn(name, manager);
+    await o.srv.agentManager.editAgent(info.id, {
+      permissionMode: "bypassPermissions",
+    });
+    const token = getAgentTokenRaw(info.id);
+    if (!token) throw new Error(`no token for ${name}`);
+    const made = await call(
+      o.srv,
+      "POST",
+      "/api/cronjobs",
+      { bearer: token },
+      jobBody(info.cwd),
+    );
+    expect(made.status).toBe(201);
+    const job = made.body as { id: string; createdByAgentId?: string };
+    expect(job.createdByAgentId).toBe(info.id);
+    return { info, jobId: job.id };
+  }
+
+  const killed = async (o: Awaited<ReturnType<typeof office>>, id: string) => {
+    await o.srv.agentManager.kill(id);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(o.srv.agentManager.getAgent(id)).toBeFalsy();
+  };
+
+  // A member's Run now, waited out: [failed, its catalog key] for a refusal;
+  // a run the checks let through starts a session and carries no reason.
+  async function runOutcome(
+    o: Awaited<ReturnType<typeof office>>,
+    auth: Auth,
+    jobId: string,
+  ) {
+    const sessions = o.srv.fakeBackend.createSessionCount;
+    const res = await call(
+      o.srv,
+      "POST",
+      `/api/cronjobs/${jobId}/runs`,
+      auth,
+      {},
+    );
+    expect(res.status).toBe(200);
+    const runId = (res.body as { runId: string }).runId;
+    const runOf = () =>
+      o.srv.cronjobManager.getRunsForCronjob(jobId).find((r) => r.id === runId);
+    const deadline = Date.now() + 3_000;
+    while (runOf()?.status === "running") {
+      if (Date.now() > deadline) throw new Error(`run ${runId} still running`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const run = runOf()!;
+    const key =
+      (run.errorReasonMessage?.[0] as { key?: string } | undefined)?.key ??
+      null;
+    return {
+      refused: run.status === "failed" && !!run.errorReason,
+      key,
+      session: o.srv.fakeBackend.createSessionCount > sessions,
+    };
+  }
+  const STARTED = { refused: false, key: null, session: true };
+
+  // MUTANTS: memberLimitRefusal with no check for a maker that is not live
+  // (dies on the refusal after the kill); every killed maker refused (dies
+  // on the first start).
+  it("of Alice, who has her own OS user: within the killed agent's settings it runs; lowered before the kill it is refused", async () => {
+    const o = await office();
+    // The enabling condition: Alice's jobs take the member path.
+    expect(memberOsUserState(o.alice.id).kind).toBe("isolated");
+    const within = await maker(o, "Alice within", o.alice);
+    await killed(o, within.info.id);
+    expect(await runOutcome(o, o.alice.auth, within.jobId)).toEqual(STARTED);
+
+    const lowered = await maker(o, "Alice lowered", o.alice);
+    await o.srv.agentManager.editAgent(lowered.info.id, {
+      permissionMode: "default",
+    });
+    // Live, the run is refused (the enabling condition) ...
+    const live = await runOutcome(o, o.alice.auth, lowered.jobId);
+    expect([live.refused, live.session]).toEqual([true, false]);
+    // ... and killed, with the same reason.
+    await killed(o, lowered.info.id);
+    expect(await runOutcome(o, o.alice.auth, lowered.jobId)).toEqual({
+      refused: true,
+      key: live.key,
+      session: false,
+    });
+    expect(live.key).toBe("systemEntries.scheduleRun.limit.modeBypass");
+  });
+
+  // A legacy history entry has no folder: the maker's home stands for it,
+  // and a manager whose host is not ready has none. Privilege is read
+  // first, so a privileged maker stays unchecked; an ordinary one cannot be
+  // checked and is refused.
+  // MUTANTS: the folder resolved before the privilege (dies on the
+  // privileged start); an unresolvable folder let through (dies on the
+  // ordinary refusal).
+  it("of a legacy entry with no folder and a manager whose host is not ready: privileged runs, ordinary is refused", async () => {
+    const o = await office();
+    const old = await maker(o, "Old worker", {
+      username: o.owner.username,
+      id: getUserByName(o.owner.username)!.id,
+    });
+    await killed(o, old.info.id);
+    // As killed, the job is within the agent's settings and runs.
+    expect(await runOutcome(o, o.ownerAuth, old.jobId)).toEqual(STARTED);
+
+    // Bob gets an OS user entry but no runner: not ready.
+    recorded.push(o.bob.id);
+    recordMemberOsUser(o.bob.id, { name: "isomux-test-bob", uid: 4545 });
+    expect(() => agentHome(o.bob.id)).toThrow();
+    const legacy = (privileged: boolean) => {
+      const history = loadAgentHistory();
+      const { cwd: _cwd, ...rest } = history[old.info.id]!;
+      history[old.info.id] = { ...rest, userId: o.bob.id, privileged };
+      saveAgentHistory(history);
+      expect(loadAgentHistory()[old.info.id]?.cwd).toBeUndefined();
+    };
+
+    legacy(false);
+    expect(await runOutcome(o, o.ownerAuth, old.jobId)).toEqual({
+      refused: true,
+      key: "systemEntries.scheduleRun.limit.unchecked",
+      session: false,
+    });
+    legacy(true);
+    expect(await runOutcome(o, o.ownerAuth, old.jobId)).toEqual(STARTED);
   });
 });

@@ -138,7 +138,7 @@ witnesses=(
   LifeRoutes:W_RouteDeliver LifeRoutes:W_Hook LifeRoutes:W_AppReach
   LifeRoutesMembers:W_DeliverAfterDemote LifeRoutesMembers:W_DeliverOwnerBypass
   LifeSpawn:W_SpawnByAgent LifeSpawn:W_SpawnerKill
-  LifeRevive:ReviveStrict
+  LifeRevive:ReviveStrict LifeSched:ScheduleStrict
 )
 
 # <label>:<bugs put back>:<base cfg>:<property>
@@ -150,6 +150,7 @@ mutants=(
   'noLiveNameCheck:"noLiveNameCheck":LifeTasks:NoHandOverList'
   'claimByName:"claimByName":LifeTasks:NoHandOverClaim'
   'noMakerCheck:"noMakerCheck":LifeSched:ScheduleWithinMaker'
+  'noKilledMakerCheck:"noKilledMakerCheck":LifeSched:ScheduleWithinMaker'
   'noDeadMark:"noDeadMark":LifeRoutes:RouteDeadAfterFit'
   'reviveClearsDead:"reviveClearsDead":LifeRoutes:RouteDeadAfterFit'
   'noFitOnMove:"noFitOnMove":LifeRoutes:RouteDeadAfterFit'
@@ -164,9 +165,7 @@ mutants=(
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
-gaps=(
-  killedMakerUnbounded:LifeSched:ScheduleWithinMaker
-)
+gaps=()
 
 # <label>:<bugs put back>:<base cfg>: the base with a guard off, which must
 # stay green: a check the properties do not need while another one holds.

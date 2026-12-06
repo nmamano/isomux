@@ -8,7 +8,7 @@ A schedule that an ordinary agent makes cannot have more access than the agent:
 - Folder: `cwd` is the agent's working folder or a folder inside it.
 - Room: the agent's room, or no room.
 
-A request for more returns 403 `schedule_exceeds_agent` with the reason. Isomux checks the mode and the folder again at each change and run that the agent asks for, and at each run start, with the agent's current settings. A run start that is not in the limits makes a failed run with the reason. Turning the schedule off (`{enabled:false}`) and deleting it are always allowed.
+A request for more returns 403 `schedule_exceeds_agent` with the reason. Isomux checks the mode and the folder again at each change and run that the agent asks for, and at each run start, with the agent's current settings, or with its settings when it was killed. A run start that is not in the limits makes a failed run with the reason. Turning the schedule off (`{enabled:false}`) and deleting it are always allowed.
 
 A schedule belongs to a room, whose members see it with its runs and transcripts. A job with no room is the maker's and owners' only.
 

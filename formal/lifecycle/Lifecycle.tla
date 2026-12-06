@@ -129,13 +129,14 @@ SCHEDULE_LIMIT == {
     <<"web", "bypassPermissions", "access">>,
     <<"standard", "default", "mode">>,
     <<"standard", "bypassPermissions", "-">>}
-\* server/office-managers.ts limitRefusal (ordinaryScheduleMaker): whether
+\* server/office-managers.ts limitRefusal (scheduleMakerLimits): whether
 \* the maker's limits are checked at a run: <<maker live or killed, maker
-\* privileged, checked>>.
+\* privileged, checked>>. A killed maker's are its kill-time ones, from its
+\* history entry.
 SCHEDULE_MAKER == {
     <<"live", "F", "T">>,
     <<"live", "T", "F">>,
-    <<"killed", "F", "F">>,
+    <<"killed", "F", "T">>,
     <<"killed", "T", "F">>}
 \* guard.cedar "and(agentParam(id),agentKill)" on agents.kill: <<caller
 \* ("user", "privilegedAgent", "agent" at Standard), the target's
@@ -572,12 +573,14 @@ ScheduleOn ==
                    rAgent, recVars>>
 
 \* A run start: packRefusal, then limitRefusal: the maker's limits when
-\* SCHEDULE_MAKER checks them (a live ordinary maker).
+\* SCHEDULE_MAKER checks them (an ordinary maker, live or killed). A killed
+\* maker's stop and mode stay as it had them at the kill: its history entry.
 Fire ==
     /\ Fam("sched") /\ jEx /\ jOn /\ MemberLive(jUser) /\ Ceiling(jUser) = "none"
     /\ LET y == jMaker
            checked == MakerChecked(IF Live(y) THEN "live" ELSE "killed",
                                    stop[y] = "privileged")
+                      /\ ~(Bug("noKilledMakerCheck") /\ ~Live(y))
        IN ~checked \/ Bug("noMakerCheck") \/ Breach(stop[y], mode[y]) = None
     /\ ev' = [kind |-> "fire"]
     /\ UNCHANGED <<agentVars, memberVars, taskVars, schedVars, rAgent, recVars, steps>>
@@ -724,15 +727,23 @@ IdBound ==
 IdBoundAction == [][IdBound]_vars
 
 \* A run of a schedule an ordinary agent made stays within that maker's
-\* limits: live, or its twin's stop when killed. Excused (gap
-\* killedMakerUnbounded): a killed maker.
+\* limits: live, or its twin's stop when killed (ScheduleStrict). Exempt by
+\* design: a killed maker's kill-time stop, when a pack after the kill moved
+\* the twin down. The run reads the history entry, as a revive does (README,
+\* the revive's ceiling); never above the kill-time stop.
+ScheduleStrict ==
+    ev.kind = "fire" =>
+        LET y == jMaker
+            s == IF Live(y) THEN stop[y] ELSE twin[y].stop
+        IN s = "privileged" \/ Breach(s, mode[y]) = None
 ScheduleWithinMaker ==
     ev.kind = "fire" =>
         LET y == jMaker
             s == IF Live(y) THEN stop[y] ELSE twin[y].stop
         IN \/ s = "privileged"
            \/ Breach(s, mode[y]) = None
-           \/ Gap("killedMakerUnbounded") /\ ~Live(y)
+           \/ ~Live(y) /\ Rank(s) <= Rank(stop[y])
+              /\ (stop[y] = "privileged" \/ Breach(stop[y], mode[y]) = None)
 
 \* A delivery on a route runs only when its agent fits now and fitted at
 \* every moment since the route's last update.

@@ -24,7 +24,8 @@
 //   - routes/handlers/validate.ts validate.cwd (the caller's host), and
 //     isomux-office.ts listBackendModels, which office-onboarding.ts
 //     resolveCodexDefaultModel uses.
-//   - office-persistence.ts killedAgentCeilingRecord: the home fallback.
+//   - office-persistence.ts killedAgentCeilingRecord and
+//     killedAgentScheduleLimits: the home fallback.
 //   - skip, relying on the folder check after a failed turn
 //     (member-folder-hint.ts, agent-manager.ts checkMemberFolder):
 //     agent-manager.ts createSession and applySessionCwdForResume, and

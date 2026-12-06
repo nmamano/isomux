@@ -63,7 +63,10 @@ import { buildPublicOrigin, type SessionLookup } from "./auth.ts";
 import { engineRunsAccessHere } from "./backends/access-here.ts";
 import { STATE_ROOT } from "./config.ts";
 import { resolveCwd } from "./cwd-utils.ts";
-import type { ScheduleLimitAgent } from "./cron-agent-limits.ts";
+import type {
+  ScheduleLimitAgent,
+  ScheduleMakerLimits,
+} from "./cron-agent-limits.ts";
 import {
   cronjobFactsFor,
   type CronjobViewer,
@@ -501,9 +504,17 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     );
   }
 
-  function ordinaryScheduleMaker(agentId: string): AgentInfo | null {
+  // What a run start of a schedule the agent made checks it against: the
+  // live agent, else its settings when it was killed.
+  function scheduleMakerLimits(agentId: string): ScheduleMakerLimits {
     const agent = agentManager.getAgent(agentId);
-    return agent && !agent.privileged ? agent : null;
+    if (agent)
+      return agent.privileged
+        ? { kind: "exempt" }
+        : { kind: "ordinary", maker: agent };
+    return (
+      agentManager.killedAgentScheduleLimits(agentId) ?? { kind: "unknown" }
+    );
   }
 
   // The settings of the agent whose reach the caller has, for the limits on
@@ -991,7 +1002,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
     folderRuleState,
     identityUserIsOfficeOwner,
     moveShareRefusal,
-    ordinaryScheduleMaker,
+    scheduleMakerLimits,
     ownScheduleLimitsFor,
     projectCronjobFor,
     roomCwdChangeRefusal,

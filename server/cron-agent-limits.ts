@@ -38,6 +38,20 @@ export type ScheduleLimitAgent = Pick<
   "agentType" | "permissionMode" | "codexSandbox" | "cwd" | "access"
 >;
 
+// The agent that made a schedule, as the limits on its runs read it: a live
+// agent, or a killed one's settings when it was killed.
+export type ScheduleMaker = ScheduleLimitAgent &
+  Pick<AgentInfo, "name"> & { userId: string | null };
+
+// What a run start checks a schedule against (task 84233109): "ordinary" its
+// maker's limits; "exempt" none, for a privileged maker, live or killed;
+// "unknown" refuses the run, for a maker that is neither live nor killed
+// with a record of its settings.
+export type ScheduleMakerLimits =
+  | { kind: "ordinary"; maker: ScheduleMaker }
+  | { kind: "exempt" }
+  | { kind: "unknown" };
+
 // The API error code of a refusal.
 export const SCHEDULE_EXCEEDS_AGENT = "schedule_exceeds_agent";
 

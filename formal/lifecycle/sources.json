@@ -37,8 +37,14 @@
     {
       "path": "server/office-access-policy.ts",
       "symbols": {
-        "createAccessPolicy.ordinaryScheduleMaker": "699d9b9950d0ae746e7cd18f5bf70a05b436b9289cf2f1e0e13b1ae86925e249",
+        "createAccessPolicy.scheduleMakerLimits": "956492f82c3beb22c8c9c8b10bbc6b10efc871fa62fe4577822405e50687318e",
         "createAccessPolicy.spawnRefusal": "d9e7434e602588793117785d85a3bd79cc834f1ca52accfdba1c7762326be3a6"
+      }
+    },
+    {
+      "path": "server/office-persistence.ts",
+      "symbols": {
+        "createOfficePersistence.killedAgentScheduleLimits": "a2060665173cd951fec3f71fa46fff684586f7e6274b73f1ab59761e87f3e1d3"
       }
     },
     {

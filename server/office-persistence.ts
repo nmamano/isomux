@@ -51,6 +51,7 @@ import { storedTopic } from "./stored-session-text.ts";
 import { spawnTreeFields } from "./spawn-agent-limits.ts";
 import { buildUsageReportData, type UsageAudience } from "./usage-report.ts";
 import type { CeilingAgent } from "./member-ceiling.ts";
+import type { ScheduleMakerLimits } from "./cron-agent-limits.ts";
 import { agentHome } from "./agent-folder.ts";
 
 export interface OfficePersistenceDeps {
@@ -618,6 +619,43 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     };
   }
 
+  // What the limits on a KILLED agent's schedules read (task 84233109): its
+  // settings when it was killed, from the history entry kill() writes.
+  // "exempt" for a privileged snapshot, decided before the folder; "unknown"
+  // for an ordinary one with no folder (a legacy entry whose manager has no
+  // home); null for a live agent or an id with no entry. A missing access is
+  // Standard and a missing codexSandbox the default, as on a live agent. A
+  // legacy entry with no permissionMode reads as "default", a mode that asks
+  // and so reaches nothing: each of its agent's jobs that runs in a folder is
+  // refused. That is on purpose (fail closed); never read it as a mode that
+  // runs without approvals.
+  function killedAgentScheduleLimits(
+    agentId: string,
+  ): ScheduleMakerLimits | null {
+    if (agents.has(agentId)) return null;
+    const entry = loadAgentHistory()[agentId];
+    if (!entry) return null;
+    if (entry.privileged === true) return { kind: "exempt" };
+    let cwd: string;
+    try {
+      cwd = entry.cwd ?? agentHome(entry.userId);
+    } catch {
+      return { kind: "unknown" };
+    }
+    return {
+      kind: "ordinary",
+      maker: {
+        name: entry.name,
+        agentType: entry.agentType ?? "claude",
+        permissionMode: entry.permissionMode ?? "default",
+        ...(entry.codexSandbox ? { codexSandbox: entry.codexSandbox } : {}),
+        ...(entry.access ? { access: entry.access } : {}),
+        cwd,
+        userId: entry.userId ?? null,
+      },
+    };
+  }
+
   // For legacy entries (no kill-time stamp), use the agent's log directory
   // mtime as a "last-touched" proxy. One stat call per legacy entry; fine
   // for the ~100-entry scale this file reaches in practice.
@@ -668,6 +706,7 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     killedAgentLastRoomId,
     killedAgentGrant,
     killedAgentCeilingRecord,
+    killedAgentScheduleLimits,
     getAgent,
     agentIdsOfUser,
   };
