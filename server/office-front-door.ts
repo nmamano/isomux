@@ -15,7 +15,6 @@ import {
   frameStart,
   widgetAppPath,
 } from "../shared/app-widget-frame.ts";
-import { stopHasPack } from "../shared/agent-access.ts";
 import {
   EXTENSION_SOCKET_PATH,
   extensionUpgradeAllowed,
@@ -48,6 +47,7 @@ import { join } from "path";
 import {
   appNotFoundResponse,
   authenticate,
+  authenticateAgain,
   resolveIdentityForRequest,
   checkOrigin,
   securityHeaders,
@@ -74,7 +74,11 @@ import {
   untrackOfficeSocket,
 } from "./office-lock-gate.ts";
 import { lockedResponse } from "./locked-office.ts";
-import { handleMcpRequest, type McpEndpointDeps } from "./mcp-endpoint.ts";
+import {
+  handleMcpRequest,
+  mcpAdmits,
+  type McpEndpointDeps,
+} from "./mcp-endpoint.ts";
 import {
   FOLDER_FILES_MCP_PATH,
   handleFolderMcpRequest,
@@ -686,6 +690,7 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                 req,
                 resolveIdentityForRequest(req, null, source().onBox),
                 folderMcpDeps,
+                () => authenticateAgain(req, source().onBox),
               );
             } catch (err) {
               console.error(`[${FOLDER_FILES_MCP_PATH}] uncaught error:`, err);
@@ -713,16 +718,18 @@ export function createFrontDoor(deps: FrontDoorDeps) {
               res.headers.set("WWW-Authenticate", "Bearer");
               return res;
             }
-            const apiToken = identity.scope === "api" && !!identity.apiTokenId;
-            const packedAgent =
-              identity.scope === "agent" &&
-              !!identity.agentId &&
-              identity.agentAccess !== undefined &&
-              stopHasPack(identity.agentAccess);
-            if (!apiToken && !packedAgent)
+            if (!mcpAdmits(identity))
               return errorResponse(403, "forbidden", "forbidden");
             try {
-              return await handleMcpRequest(req, identity, mcpEndpointDeps);
+              return await handleMcpRequest(
+                req,
+                identity,
+                mcpEndpointDeps,
+                () => {
+                  const now = authenticateAgain(req, source().onBox);
+                  return now && mcpAdmits(now) ? now : null;
+                },
+              );
             } catch (err) {
               console.error("[/mcp] uncaught error:", err);
               return errorResponse(500, "internal", "internal");
@@ -779,7 +786,11 @@ export function createFrontDoor(deps: FrontDoorDeps) {
                   // Thread the caller's own session hash (cookie path only) so
                   // sessions.logout + the logout lockout precondition act on the
                   // caller's session WITHOUT re-validating the cookie in the seam.
-                  { callerSessionIdHash: apiAuth.session?.sessionIdHash },
+                  {
+                    resolveAgain: () =>
+                      authenticateAgain(req, source().onBox, apiAuth.session),
+                    callerSessionIdHash: apiAuth.session?.sessionIdHash,
+                  },
                 );
                 if (apiRes.status < 400) {
                   await recordApiReferenceUsage(

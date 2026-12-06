@@ -67,7 +67,12 @@ async function connect(identity: Identity | null, d: FolderMcpDeps) {
   await client.connect(
     new StreamableHTTPClientTransport(new URL(URL_), {
       fetch: (input, init) =>
-        handleFolderMcpRequest(new Request(input, init), identity, d),
+        handleFolderMcpRequest(
+          new Request(input, init),
+          identity,
+          d,
+          () => identity,
+        ),
     }),
   );
   clients.push(client);
@@ -95,6 +100,7 @@ async function status(identity: Identity | null, d: FolderMcpDeps) {
     }),
     identity,
     d,
+    () => identity,
   );
   await res.body?.cancel();
   return res.status;

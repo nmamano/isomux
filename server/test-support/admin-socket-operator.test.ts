@@ -130,6 +130,22 @@ const idOf = (name: string) => getUserByName(name)!.id;
 const liveLinksOf = (name: string) =>
   listInvites().filter((i) => i.username === name);
 
+// Opens a held request and waits until the office admitted it at the door:
+// the session it carries was seen again. Proves the request was in before a
+// revoke that follows.
+async function admittedAtTheDoor<T>(userId: string, open: () => T): Promise<T> {
+  const seen = () =>
+    listActiveSessionsForUserId(userId)
+      .map((s) => s.lastSeenAt)
+      .join(",");
+  const before = seen();
+  // Two sightings in one millisecond would read as no change.
+  await Bun.sleep(2);
+  const request = open();
+  await waitUntil(() => seen() !== before, "the office admits the request");
+  return request;
+}
+
 async function waitUntil(pred: () => boolean, label: string) {
   const deadline = Date.now() + 2_000;
   while (!pred()) {
@@ -964,24 +980,23 @@ describe("admin revoke and member delete end every way in", () => {
     const o = await office();
     await o.srv.seedOwner("Morgan");
     const casey = await o.srv.seedMember("Casey");
-    const browser = held(o, casey, "/api/me/browser/pair", "{}");
-    const computer = held(o, casey, "/api/me/computer/pair", "{}");
-    const selfLink = held(o, casey, "/api/invites/self", "");
-    // The control: a route that mints nothing does not check again, so its
-    // 2xx shows that the office took these requests as Casey's before the
-    // revoke (a request it read after the revoke would get 401 at the door).
-    const control = held(
-      o,
-      casey,
-      "/api/me/view/inbox-seen",
-      '{"keys":["k1"]}',
+    // Each request is in at the door as Casey's before the revoke. The
+    // executor reads the session again after the body (task 6998dc65), so the
+    // 401 comes from there, before each route's own check.
+    const caseyId = idOf("Casey");
+    const browser = await admittedAtTheDoor(caseyId, () =>
+      held(o, casey, "/api/me/browser/pair", "{}"),
     );
-    await Bun.sleep(100);
+    const computer = await admittedAtTheDoor(caseyId, () =>
+      held(o, casey, "/api/me/computer/pair", "{}"),
+    );
+    const selfLink = await admittedAtTheDoor(caseyId, () =>
+      held(o, casey, "/api/invites/self", ""),
+    );
     const res = await admin(o, "/admin/revoke", { name: "Casey" });
     expect(res.status).toBe(200);
     expect(validateSession(casey.rawSessionId)).toBeNull();
-    for (const r of [browser, computer, selfLink, control]) r.finish();
-    expect((await control.res).ok).toBe(true);
+    for (const r of [browser, computer, selfLink]) r.finish();
     const answers = await Promise.all(
       [browser, computer, selfLink].map(async (r) => (await r.res).status),
     );
@@ -1131,35 +1146,30 @@ describe("admin revoke removes the sign-in email", () => {
     // Pat never signed in: an unconfirmed address of Pat's is one the wall
     // matches.
     const patId = await pendingMember(srv, owner, "Pat", "pat@example.com");
-    const ownAddress = heldRequest(
-      srv,
-      owner,
-      "PUT",
-      "/api/users/Morgan/email",
-      JSON.stringify({ email: ATTACKER }),
+    // Each request is in at the door as Morgan's before the revoke; the
+    // executor reads the session again after the body (task 6998dc65).
+    const morganId = idOf("Morgan");
+    const ownAddress = await admittedAtTheDoor(morganId, () =>
+      heldRequest(
+        srv,
+        owner,
+        "PUT",
+        "/api/users/Morgan/email",
+        JSON.stringify({ email: ATTACKER }),
+      ),
     );
-    const patAddress = heldRequest(
-      srv,
-      owner,
-      "PUT",
-      "/api/users/Pat/email",
-      JSON.stringify({ email: "attacker2@example.com" }),
+    const patAddress = await admittedAtTheDoor(morganId, () =>
+      heldRequest(
+        srv,
+        owner,
+        "PUT",
+        "/api/users/Pat/email",
+        JSON.stringify({ email: "attacker2@example.com" }),
+      ),
     );
-    // The control: a route that changes no address does not check again, so
-    // its 2xx shows that the office took these requests as Morgan's before
-    // the revoke.
-    const control = heldRequest(
-      srv,
-      owner,
-      "POST",
-      "/api/me/view/inbox-seen",
-      '{"keys":["k1"]}',
-    );
-    await Bun.sleep(100);
     const res = await admin(o, "/admin/revoke", { name: "Morgan" });
     expect(res.status).toBe(200);
-    for (const r of [ownAddress, patAddress, control]) r.finish();
-    expect((await control.res).ok).toBe(true);
+    for (const r of [ownAddress, patAddress]) r.finish();
     expect(
       await Promise.all(
         [ownAddress, patAddress].map(async (r) => (await r.res).status),

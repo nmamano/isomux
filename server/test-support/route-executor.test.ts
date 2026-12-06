@@ -157,6 +157,7 @@ describe("executor: authorization", () => {
         req("POST", "/api/x", {}),
         identity,
         deps,
+        { resolveAgain: () => identity },
       );
       expect(res.status).toBe(403);
       expect((await res.json()).error.code).toBe("forbidden");
@@ -192,6 +193,7 @@ describe("executor: a member route", () => {
       req("GET", "/api/m"),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ me: "u1" });
@@ -218,6 +220,7 @@ describe("executor: a member route", () => {
       req("GET", "/api/m"),
       noUser,
       deps,
+      { resolveAgain: () => noUser },
     );
     expect(admitted.status).toBe(204);
     expect(ran).toBe(true);
@@ -225,7 +228,9 @@ describe("executor: a member route", () => {
     const spy = spyOn(console, "error").mockImplementation(() => {});
     let res: Response;
     try {
-      res = await executeRoute(match(r), req("GET", "/api/m"), noUser, deps);
+      res = await executeRoute(match(r), req("GET", "/api/m"), noUser, deps, {
+        resolveAgain: () => noUser,
+      });
     } finally {
       spy.mockRestore();
     }
@@ -247,6 +252,7 @@ describe("executor: a member route", () => {
         req("GET", "/api/m"),
         userIdentity("member"),
         deps,
+        { resolveAgain: () => userIdentity("member") },
       );
     } finally {
       spy.mockRestore();
@@ -281,6 +287,7 @@ describe("executor: an agent route", () => {
       req("GET", "/api/a"),
       agentIdentity(),
       deps,
+      { resolveAgain: () => agentIdentity() },
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ me: "a1" });
@@ -305,6 +312,7 @@ describe("executor: an agent route", () => {
       req("GET", "/api/a"),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(admitted.status).toBe(204);
     expect(ran).toBe(true);
@@ -318,6 +326,7 @@ describe("executor: an agent route", () => {
         req("GET", "/api/a"),
         userIdentity("member"),
         deps,
+        { resolveAgain: () => userIdentity("member") },
       );
     } finally {
       spy.mockRestore();
@@ -340,6 +349,7 @@ describe("executor: an agent route", () => {
         req("GET", "/api/a"),
         agentIdentity(),
         deps,
+        { resolveAgain: () => agentIdentity() },
       );
     } finally {
       spy.mockRestore();
@@ -360,6 +370,7 @@ describe("executor: an agent route", () => {
       req("GET", "/api/a"),
       agentIdentity(),
       deps,
+      { resolveAgain: () => agentIdentity() },
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ member: "u1", agent: "a1" });
@@ -378,6 +389,7 @@ describe("executor: result rendering", () => {
       req("GET", "/api/g"),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({
@@ -427,6 +439,7 @@ describe("executor: result rendering", () => {
       request,
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(res.status).toBe(403);
     expect(ran).toBe(false);
@@ -443,7 +456,9 @@ describe("executor: result rendering", () => {
       headers: { "Content-Type": "application/json" },
       body: "{not json",
     });
-    const res = await executeRoute(match(r), bad, agentIdentity(), deps);
+    const res = await executeRoute(match(r), bad, agentIdentity(), deps, {
+      resolveAgain: () => agentIdentity(),
+    });
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe("invalid_json");
   });
@@ -466,12 +481,14 @@ describe("executor: idempotency", () => {
       req("POST", "/api/c", { x: 1 }, headers),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     const b = await executeRoute(
       match(r),
       req("POST", "/api/c", { x: 1 }, headers),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(calls).toBe(1);
     expect(a.headers.get("Idempotency-Replayed")).toBeNull();
@@ -505,6 +522,7 @@ describe("executor: idempotency", () => {
         req("POST", "/api/d", {}, key ? { "Idempotency-Key": key } : {}),
         userIdentity("member"),
         deps,
+        { resolveAgain: () => userIdentity("member") },
       );
     const first = run("collapse");
     await started;
@@ -529,12 +547,14 @@ describe("executor: idempotency", () => {
       req("POST", "/api/c", { x: 1 }, headers),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     const conflict = await executeRoute(
       match(r),
       req("POST", "/api/c", { x: 2 }, headers),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(conflict.status).toBe(409);
     expect(conflict.headers.get("Idempotency-Replayed")).toBeNull();
@@ -556,12 +576,14 @@ describe("executor: idempotency", () => {
       req("GET", "/api/l", undefined, headers),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     await executeRoute(
       match(r),
       req("GET", "/api/l", undefined, headers),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(calls).toBe(2);
   });
@@ -581,6 +603,7 @@ describe("executor: idempotency", () => {
       req("POST", "/api/c", { x: 1 }, headers),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(first.status).toBe(409);
     const second = await executeRoute(
@@ -588,6 +611,7 @@ describe("executor: idempotency", () => {
       req("POST", "/api/c", { x: 1 }, headers),
       userIdentity("member"),
       deps,
+      { resolveAgain: () => userIdentity("member") },
     );
     expect(second.status).toBe(201);
     expect(calls).toBe(2);
@@ -619,6 +643,7 @@ describe("executor: preconditions", () => {
       req("DELETE", "/api/s/x"),
       userIdentity("owner"),
       deps,
+      { resolveAgain: () => userIdentity("owner") },
     );
     expect(res.status).toBe(403);
     expect((await res.json()).error.code).toBe("forbidden");
@@ -641,6 +666,7 @@ describe("executor: preconditions", () => {
         req("DELETE", "/api/s/x"),
         userIdentity("owner"),
         deps,
+        { resolveAgain: () => userIdentity("owner") },
       );
     } catch (e) {
       threw = e;
@@ -667,6 +693,7 @@ describe("executor audit", () => {
         req("POST", "/api/x", body, key ? { "Idempotency-Key": key } : {}),
         userIdentity("owner"),
         deps,
+        { resolveAgain: () => userIdentity("owner") },
       );
     expect((await call({ password: "request-secret" }, "same")).status).toBe(
       201,
@@ -690,6 +717,7 @@ describe("executor audit", () => {
       req("GET", "/api/x"),
       userIdentity("owner"),
       deps,
+      { resolveAgain: () => userIdentity("owner") },
     );
     expect(rows).toHaveLength(1);
   });
@@ -714,6 +742,7 @@ describe("executor audit", () => {
             req("POST", "/api/x", {}),
             userIdentity("owner"),
             deps,
+            { resolveAgain: () => userIdentity("owner") },
           )
         ).status,
       ).toBe(204);
@@ -737,8 +766,11 @@ it("inbox polling adds no audit row", async () => {
     capabilities: API_CAPABILITIES,
   };
   expect(
-    (await executeRoute(match(r), req("POST", r.path, {}), identity, deps))
-      .status,
+    (
+      await executeRoute(match(r), req("POST", r.path, {}), identity, deps, {
+        resolveAgain: () => identity,
+      })
+    ).status,
   ).toBe(200);
   expect(deps.auditRows).toHaveLength(0);
 });
@@ -792,6 +824,7 @@ describe("executor: API token limits", () => {
           req(method, "/api/t", method === "GET" ? undefined : {}),
           identity,
           deps,
+          { resolveAgain: () => identity },
         );
       } finally {
         stop();

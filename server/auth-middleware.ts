@@ -18,6 +18,7 @@ import {
   inviteCreatesMember,
   readSessionCookie,
   readSessionCookies,
+  revalidateByHash,
   setCookieHeader,
   validateSession,
   type InvitePeek,
@@ -406,6 +407,23 @@ export function resolveIdentityForRequest(
   if (cookieLookup)
     return withMemberPack(identityFromSession(cookieLookup), getUserById);
   return null;
+}
+
+// The identity of the credential that authenticate() admitted, read again
+// now: the session cookie by its hash, else the bearer, never the other one.
+// A request reads its body after the first read, and a revoke, an expiry or a
+// pack change in between must apply (task 6998dc65).
+export function authenticateAgain(
+  req: Request,
+  onBox: boolean,
+  session?: SessionLookup,
+): Identity | null {
+  if (session) {
+    const now = revalidateByHash(session.sessionIdHash);
+    return now ? withMemberPack(identityFromSession(now), getUserById) : null;
+  }
+  const bearer = resolveBearerIdentity(req, onBox);
+  return "identity" in bearer ? bearer.identity : null;
 }
 
 // The identity, or the reason the bearer gave none. One pass gives both: a

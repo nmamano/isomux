@@ -8,8 +8,9 @@ EXTENDS Naturals, FiniteSets, Sequences
 
 \* BEGIN CONFORMANCE
 \* Where authorizeRoute (server/routes/executor.ts) reads each fact of a token
-\* request: "snapshot" = stamped on the identity at resolve, before the body
-\* read (auth-middleware.ts, withMemberPack); "live" = read from the office
+\* request: "snapshot" = stamped on the identity at resolve (auth-middleware.ts,
+\* withMemberPack; the executor resolves again after the body read, so the
+\* stamp authorize reads is from after it); "live" = read from the office
 \* at the authorize step (GuardDeps); "stored" = fixed on the token at mint;
 \* "unread" = stamped, but no modeled decision reads it (the owner route
 \* reads ownerUser, room reach reads the live record).
@@ -718,8 +719,8 @@ Minted(t) == tok[t].ep = epoch[TokOwner(t)]
 LiveSock(t) == Present(TokOwner(t)) /\ Live(t)
 
 IdleReq == [st |-> "idle", t |-> "t1", op |-> "send", a |-> "a1",
-            packS |-> FALSE, liveR |-> TRUE, freshR |-> "refused",
-            liveA |-> TRUE, freshA |-> "refused", mark |-> "none"]
+            packS |-> FALSE, liveA |-> TRUE, freshA |-> "refused",
+            mark |-> "none"]
 IdleIn == [st |-> "idle", a |-> "a1", t |-> "t1", uid |-> "mA",
            addrPre |-> TRUE]
 
@@ -727,9 +728,8 @@ IdleIn == [st |-> "idle", a |-> "a1", t |-> "t1", uid |-> "mA",
 Ev0 == [kind |-> "none", t |-> "t1", a |-> "a1", sockT |-> "t1",
         live |-> TRUE, minted |-> TRUE, gapMint |-> FALSE,
         ok |-> TRUE, markOk |-> TRUE, plain |-> FALSE, ro |-> FALSE,
-        heard |-> FALSE, liveR |-> TRUE, liveA |-> TRUE,
-        bodyStale |-> FALSE, queueStale |-> FALSE,
-        bodyMark |-> FALSE, queueMark |-> FALSE,
+        heard |-> FALSE, liveA |-> TRUE,
+        queueStale |-> FALSE, queueMark |-> FALSE,
         addr |-> TRUE, addrPre |-> TRUE, reach |-> TRUE]
 
 Init ==
@@ -938,17 +938,23 @@ RunDel ==
 \* ---------------------------------------------------------------------------
 \* A token request. Resolve (auth-middleware.ts bearer branch,
 \* resolveApiToken, withMemberPack) stamps the identity; the body read
-\* (executor.ts `await req.text()`) lets the office move; Authorize
-\* (authorizeRoute) reads the stamp and the live office.
+\* (executor.ts `await req.text()`) lets the office move; Authorize resolves
+\* the token again (opts.resolveAgain, authenticateAgain: a dead token gets
+\* 401, the pack is stamped again) and runs authorizeRoute on that stamp and
+\* the live office. Bug "noResolveAfterBody": authorize on the first stamp.
+
+\* resolveApiToken takes the token (Bug "noResolveExpiry": an expired one
+\* too), and withMemberPack stamps the pack.
+Resolvable(t) == Live(t) \/ (Bug("noResolveExpiry") /\ tok[t].st = "expired")
+Stamp(t) == IF Bug("packAtMint") THEN mintPack[t] ELSE PackOn(TokOwner(t))
 
 Resolve(k, t, op, a) ==
   /\ req[k].st = "idle"
-  /\ (Live(t) \/ (Bug("noResolveExpiry") /\ tok[t].st = "expired"))
+  /\ Resolvable(t)
   /\ Present(TokOwner(t))
   /\ req' = [req EXCEPT ![k] =
        [IdleReq EXCEPT !.st = "body", !.t = t, !.op = op, !.a = a,
-          !.packS = IF Bug("packAtMint") THEN mintPack[t] ELSE PackOn(TokOwner(t)),
-          !.liveR = Live(t), !.freshR = Fresh(t, op, a)]]
+          !.packS = Stamp(t)]]
   /\ UNCHANGED <<role, pack, grants, epoch, delPh, agent, tok, mintPack, sock,
                  q, inb, evs, seen, steps>>
 
@@ -965,24 +971,25 @@ ReqEv(r, kind, ans, mark) ==
         !.markOk = kind # "send" \/ markOkAt(SendAns(t, r.a, PackOn(TokOwner(t)), FALSE)),
         !.plain = mark = "plain", !.ro = RepliesKind(Kind(t)),
         !.heard = r.a \in tok[t].heard,
-        !.liveR = r.liveR, !.liveA = r.liveA,
-        !.bodyStale = Allows(r.freshR) /\ ~Allows(r.freshA),
+        !.liveA = r.liveA,
         !.queueStale = kind = "send" /\ Allows(r.freshA),
-        !.bodyMark = markOkAt(r.freshR) /\ ~markOkAt(r.freshA),
         !.queueMark = kind = "send" /\ markOkAt(r.freshA)]
 
 Authorize(k) ==
   LET r == req[k]
-      p == r.packS
-      ans == CASE r.op = "send" -> SendAns(r.t, r.a, p, TRUE)
-               [] r.op = "owner" -> OwnerAns(r.t, p, TRUE)
-               [] OTHER -> "allowed"
+      again == ~Bug("noResolveAfterBody")
+      dead == again /\ ~(Resolvable(r.t) /\ Present(TokOwner(r.t)))
+      p == IF again THEN Stamp(r.t) ELSE r.packS
+      ans == IF dead THEN "refused"
+             ELSE CASE r.op = "send" -> SendAns(r.t, r.a, p, TRUE)
+                    [] r.op = "owner" -> OwnerAns(r.t, p, TRUE)
+                    [] OTHER -> "allowed"
       r2 == [r EXCEPT !.liveA = Live(r.t), !.freshA = Fresh(r.t, r.op, r.a),
                       !.mark = IF r.op = "send" THEN ans ELSE "none"]
   IN /\ r.st = "body"
      /\ IF ~Allows(ans)
         THEN /\ req' = [req EXCEPT ![k].st = "done"]
-             /\ seen' = seen \cup {"authRefused"}
+             /\ seen' = seen \cup {IF dead THEN "bodyRefused" ELSE "authRefused"}
              /\ UNCHANGED <<q, evs>>
         ELSE IF r.op = "owner"
         THEN /\ req' = [req EXCEPT ![k] = [r2 EXCEPT !.st = "done"]]
@@ -1150,13 +1157,9 @@ TypeOK ==
   /\ \A k \in Slots : req[k].st \in {"idle", "body", "queued", "held", "done"}
 
 \* An expired or revoked token makes no call: a delivery, an owner op and a
-\* drain answer happen only while the token is live. Gap "bodyAfterEnd" (task
-\* 6998dc65): the token was live at resolve and ended during the body read.
+\* drain answer happen only while the token is live.
 NoDeadCall ==
-  \A e \in evs :
-    e.kind \in {"send", "owner", "drain"} =>
-      \/ e.live
-      \/ Gap("bodyAfterEnd") /\ e.liveR /\ ~e.liveA
+  \A e \in evs : e.kind \in {"send", "owner", "drain"} => e.live
 
 \* An expired or revoked token receives no new message: no inbox entry, no
 \* socket push, no drain answer for a dead token.
@@ -1165,14 +1168,12 @@ NoDeadInbox ==
 
 \* A token's effect fits its member's current reach and its own limits: the
 \* live role, rooms and pack and the token's kind allow it at that step.
-\* Gap "bodyAfterEnd": allowed at resolve, not at authorize. Gap
-\* "sendQueueStale" (task 475ddf3e): allowed at authorize, not at the
+\* Gap "sendQueueStale" (task 475ddf3e): allowed at authorize, not at the
 \* delivery.
 WithinReach ==
   \A e \in evs :
     e.kind \in {"send", "owner"} =>
       \/ e.ok
-      \/ Gap("bodyAfterEnd") /\ e.bodyStale
       \/ Gap("sendQueueStale") /\ e.queueStale
 
 \* Text reaches an agent unmarked only when the agent fits the token's live
@@ -1181,7 +1182,6 @@ MarkedText ==
   \A e \in evs :
     e.kind = "send" =>
       \/ e.markOk
-      \/ Gap("bodyAfterEnd") /\ e.bodyMark
       \/ Gap("sendQueueStale") /\ e.queueMark
 
 \* A replies-only token writes only replies to agents that wrote to it,
@@ -1237,6 +1237,7 @@ W_Seen(tag) == tag \notin seen
 W_Minted == W_Seen("minted")
 W_RevokeWaits == W_Seen("revokeWaits")
 W_AuthRefused == W_Seen("authRefused")
+W_BodyRefused == W_Seen("bodyRefused")
 W_SendDead == W_Seen("sendDead")
 W_DrainDead == W_Seen("drainDead")
 W_InboxRefused == W_Seen("inboxRefused")

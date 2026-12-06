@@ -12,7 +12,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Identity } from "./identity/index.ts";
 import type { ApiTokenInboxDrainRes } from "../shared/contract-shapes.ts";
-import { AGENT_ACCESS_STOPS } from "../shared/agent-access.ts";
+import { AGENT_ACCESS_STOPS, stopHasPack } from "../shared/agent-access.ts";
 import { decide } from "./policy/core.ts";
 import { routeRequest } from "./policy/facts.ts";
 import { WHATSAPP_CHAT_LOG_MAX } from "./whatsapp/chat-log.ts";
@@ -26,14 +26,34 @@ export interface McpDispatchResult {
   body: unknown;
 }
 
+// The caller's identity read again from its credential, or null when the
+// credential, or what it is now, no longer passes the endpoint's admission
+// (mcpAdmits). The front door resolves the bearer before the transport reads
+// the body, so each tool call checks again (task 6998dc65).
+export type McpResolveAgain = () => Identity | null;
+
+// Whether `identity` may use /mcp: a personal API token, or the token of an
+// agent at a stop with a permission pack (office, folder or web).
+export function mcpAdmits(identity: Identity): boolean {
+  const apiToken = identity.scope === "api" && !!identity.apiTokenId;
+  const packedAgent =
+    identity.scope === "agent" &&
+    !!identity.agentId &&
+    identity.agentAccess !== undefined &&
+    stopHasPack(identity.agentAccess);
+  return apiToken || packedAgent;
+}
+
 export interface McpEndpointDeps {
   // Runs one office route as `identity` through the REST executor, with
-  // `via: "mcp"` in the handler context.
+  // `via: "mcp"` in the handler context. `resolveAgain` gives the caller's
+  // identity as it is at the call (McpResolveAgain).
   dispatch(
     identity: Identity,
     method: McpMethod,
     path: string,
-    body?: unknown,
+    body: unknown,
+    opts: { resolveAgain: McpResolveAgain },
   ): Promise<McpDispatchResult>;
   // Resolves when the token's log gains an entry, when `timeoutMs` passes or
   // when `signal` aborts, whichever comes first.
@@ -63,6 +83,7 @@ export async function handleMcpRequest(
   req: Request,
   identity: Identity,
   deps: McpEndpointDeps,
+  resolveAgain: McpResolveAgain,
 ): Promise<Response> {
   // Stateless: no session to resume, so no SSE stream (GET) or session end
   // (DELETE).
@@ -77,7 +98,7 @@ export async function handleMcpRequest(
       },
     );
   }
-  const server = buildServer(identity, deps, req.signal);
+  const server = buildServer(identity, deps, req.signal, resolveAgain);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -102,6 +123,7 @@ export function officeMcpToolNames(identity: Identity): string[] {
       waitForTokenLogEntry: () => Promise.resolve(),
     },
     AbortSignal.abort(),
+    () => null,
     (name) => names.push(name),
   );
   return names;
@@ -111,6 +133,7 @@ function buildServer(
   identity: Identity,
   deps: McpEndpointDeps,
   requestSignal: AbortSignal,
+  resolveAgain: McpResolveAgain,
   onTool?: (name: string) => void,
 ): McpServer {
   const server = new McpServer(
@@ -129,7 +152,7 @@ function buildServer(
     }) as typeof server.registerTool;
   }
   const call = (method: McpMethod, path: string, body?: unknown) =>
-    deps.dispatch(identity, method, path, body);
+    deps.dispatch(identity, method, path, body, { resolveAgain });
   const asAgent = identity.scope === "agent" && !!identity.agentId;
   // A tool is listed only when the token's limits let it call every route the
   // tool uses.

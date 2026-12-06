@@ -202,18 +202,23 @@ beforeAll(async () => {
                 agentAccess: agent.access,
               } as Identity)
             : null;
-        return handleFolderMcpRequest(req, identity, {
-          agentNow: (id) =>
-            agent && id === agent.id
-              ? {
-                  agentType: "codex",
-                  access: agent.access,
-                  folder: agent.folder,
-                  codexHome: home,
-                }
-              : null,
-          run: (r) => runFolderFiles(r),
-        });
+        return handleFolderMcpRequest(
+          req,
+          identity,
+          {
+            agentNow: (id) =>
+              agent && id === agent.id
+                ? {
+                    agentType: "codex",
+                    access: agent.access,
+                    folder: agent.folder,
+                    codexHome: home,
+                  }
+                : null,
+            run: (r) => runFolderFiles(r),
+          },
+          () => identity,
+        );
       }
       if (path === "/planted-mcp") {
         plantedRemoteHits++;

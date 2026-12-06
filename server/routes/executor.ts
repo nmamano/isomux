@@ -438,6 +438,12 @@ export function authorizeRoute(
   return null;
 }
 
+// The answer when the request's credential no longer admits it: the front
+// door's 401.
+function credentialRefusal(): HandlerResult {
+  return fail(401, "unauthenticated", "unauthenticated");
+}
+
 // Execute a matched route for a resolved (non-null) identity. The caller
 // (server/office-front-door.ts fetch handler) is responsible for resolving identity and for
 // only dispatching routes that have a registered handler.
@@ -449,7 +455,10 @@ export async function executeRoute(
   // Per-request context the dispatch supplies alongside the identity. An options
   // object (not a positional arg) so future request-context fields extend it
   // without re-threading every call site.
-  opts?: {
+  opts: {
+    // The caller's identity as it is now, from the same credential, or null
+    // when that credential no longer admits it. Called after the body read.
+    resolveAgain: () => Identity | null;
     callerSessionIdHash?: string;
     via?: "mcp" | "ask";
     askId?: string;
@@ -512,6 +521,14 @@ export async function executeRoute(
     }
   }
 
+  // The front door resolved the credential before the body arrived, and the
+  // sender decides how long that takes: read it again now, so a revoke, an
+  // expiry or a pack change in between applies (task 6998dc65). Every check
+  // below runs on this identity.
+  const now = opts.resolveAgain();
+  if (!now) return render(credentialRefusal());
+  identity = now;
+
   const ctx: RouteHandlerContext = {
     identity,
     params,
@@ -519,9 +536,9 @@ export async function executeRoute(
     rawBody,
     query: url.searchParams,
     req,
-    callerSessionIdHash: opts?.callerSessionIdHash,
-    via: opts?.via,
-    askId: opts?.askId,
+    callerSessionIdHash: opts.callerSessionIdHash,
+    via: opts.via,
+    askId: opts.askId,
     ...(textForm ? { form: "text" as const } : {}),
   };
 
@@ -547,6 +564,37 @@ export async function executeRoute(
       return render(fail(500, "internal"));
     }
     ctx.agentId = identity.agentId;
+  }
+
+  // A handler that reads the body itself (multipart, binary) gets it only
+  // after the credential is read and authorized again at its end; a refusal
+  // errors the read and is the answer, whatever the handler returns. The rule
+  // this relies on: such a handler reads the body to its end, or refuses,
+  // before it writes anything.
+  let bodyRefusal: HandlerResult | null = null;
+  if (!isGet && (isMultipart || isBinary) && req.body) {
+    ctx.req = new Request(req.url, {
+      method,
+      headers: req.headers,
+      signal: req.signal,
+      body: req.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          flush: (controller) => {
+            const after = opts.resolveAgain();
+            const refusal = after
+              ? authorizeRoute(route, after, params, body, deps.guardDeps)
+              : credentialRefusal();
+            if (refusal) {
+              bodyRefusal = refusal;
+              controller.error(new Error("refused after the request body"));
+              return;
+            }
+            ctx.identity = after!;
+          },
+        }),
+      ),
+      duplex: "half",
+    } as RequestInit);
   }
 
   for (const pid of route.preconditions ?? []) {
@@ -585,7 +633,14 @@ export async function executeRoute(
             ? deps.audit.actor(ctx)
             : undefined;
         const run = async () => {
-          const result = await handler(ctx);
+          let result: HandlerResult;
+          try {
+            result = await handler(ctx);
+          } catch (err) {
+            if (!bodyRefusal) throw err;
+            result = bodyRefusal;
+          }
+          if (bodyRefusal) result = bodyRefusal;
           if (result.kind === "error") throw new HandlerErrorSignal(result);
           // Non-GET/HEAD routes declare write ownership or a read/bookkeeping exclusion.
           // Keep the row INSIDE the

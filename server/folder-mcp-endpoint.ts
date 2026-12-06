@@ -125,7 +125,25 @@ const TOOLS: {
   },
 ];
 
-function buildServer(agent: FolderFilesAgent, deps: FolderMcpDeps): McpServer {
+// The agent record now of the Codex agent whose token `identity` is, when
+// its stop has the folder tools; else null.
+function folderAgentOf(
+  identity: Identity | null,
+  deps: FolderMcpDeps,
+): FolderFilesAgent | null {
+  const agent =
+    identity?.scope === "agent" && identity.agentId
+      ? deps.agentNow(identity.agentId)
+      : null;
+  return agent && agent.agentType === "codex" && stopHasFolder(agent.access)
+    ? agent
+    : null;
+}
+
+function buildServer(
+  deps: FolderMcpDeps,
+  resolveAgain: () => Identity | null,
+): McpServer {
   const server = new McpServer(
     { name: FOLDER_FILES_MCP_SERVER, version: "1.0.0" },
     { maxToolInputElements: MCP_MAX_TOOL_INPUT_ELEMENTS },
@@ -139,6 +157,19 @@ function buildServer(agent: FolderFilesAgent, deps: FolderMcpDeps): McpServer {
         annotations: { readOnlyHint: true },
       },
       async (args): Promise<CallToolResult> => {
+        // The token and the record as they are at the call, not before the
+        // request body arrived (task 6998dc65).
+        const agent = folderAgentOf(resolveAgain(), deps);
+        if (!agent)
+          return {
+            content: [
+              {
+                type: "text",
+                text: "This agent may no longer use these tools.",
+              },
+            ],
+            isError: true,
+          };
         const result = await deps.run(
           {
             tool: tool.name,
@@ -163,6 +194,8 @@ export async function handleFolderMcpRequest(
   req: Request,
   identity: Identity | null,
   deps: FolderMcpDeps,
+  // The token read again at each tool call (task 6998dc65).
+  resolveAgain: () => Identity | null,
 ): Promise<Response> {
   if (!identity) {
     const res = errorResponse(401, "unauthenticated");
@@ -170,19 +203,14 @@ export async function handleFolderMcpRequest(
     return res;
   }
   // The record now, not the stop the token was issued at.
-  const agent =
-    identity.scope === "agent" && identity.agentId
-      ? deps.agentNow(identity.agentId)
-      : null;
-  if (!agent || agent.agentType !== "codex" || !stopHasFolder(agent.access))
-    return errorResponse(403, "forbidden");
+  if (!folderAgentOf(identity, deps)) return errorResponse(403, "forbidden");
   // Stateless, as /mcp: no SSE stream (GET) or session end (DELETE).
   if (req.method !== "POST") {
     const res = errorResponse(405, "method_not_allowed");
     res.headers.set("Allow", "POST");
     return res;
   }
-  const server = buildServer(agent, deps);
+  const server = buildServer(deps, resolveAgain);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

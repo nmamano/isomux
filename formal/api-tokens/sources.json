@@ -37,7 +37,8 @@
     {
       "path": "server/auth-middleware.ts",
       "symbols": {
-        "resolveBearerIdentityUncapped": "0677257d5246fe8be09328c424d4b46c10910d495960efabf66e041e8411ccb0"
+        "resolveBearerIdentityUncapped": "0677257d5246fe8be09328c424d4b46c10910d495960efabf66e041e8411ccb0",
+        "authenticateAgain": "955874b12d9aa456cd280fb31c6de54184010d39cde978c6eda1c359ea7287d9"
       }
     },
     {
@@ -59,7 +60,7 @@
       "path": "server/routes/executor.ts",
       "symbols": {
         "authorizeRoute": "f43d26882603c534d2dbbfdea417816d5a260b18b3ae46141abcab5a1178ca58",
-        "executeRoute": "5c05666d22cbdf225a66107b19e34fd421924944f574b21645fc114357b64732"
+        "executeRoute": "0db85e1920d0b0bda675ff2c9ef87255a69d8c46ea395c67149dbc68fe9e48df"
       }
     },
     {

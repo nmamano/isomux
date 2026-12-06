@@ -2365,8 +2365,11 @@ const dispatchInProcess = createInProcessDispatch(() => executorDeps);
 
 // The /mcp endpoint's seams into the executor and the token logs.
 const mcpEndpointDeps: McpEndpointDeps = {
-  dispatch: (identity, method, path, body) =>
-    dispatchInProcess(identity, method, path, body, { via: "mcp" }),
+  dispatch: (identity, method, path, body, { resolveAgain }) =>
+    dispatchInProcess(identity, method, path, body, {
+      via: "mcp",
+      resolveAgain,
+    }),
   waitForTokenLogEntry: (tokenId, timeoutMs, signal) =>
     new Promise<void>((resolve) => {
       let waiters = tokenLogWaiters.get(tokenId);
@@ -4511,6 +4514,10 @@ function buildExecutorDeps(
           dispatchInProcess(identity, route.method, route.path, route.body, {
             via: "ask",
             ...opts,
+            // The member's identity of the answer request, resolved again
+            // after that request's body; this body is in memory, so no
+            // window opens between the two (task 6998dc65).
+            resolveAgain: () => identity,
           }),
       },
       agent: (agentId) => {

@@ -130,7 +130,7 @@ witnesses=(
   ApiTokensLife:W_Owner ApiTokensLife:W_Drain ApiTokensLife:W_Push
   ApiTokensLife:W_Revoked ApiTokensLife:W_Expired ApiTokensLife:W_RevokeWaits
   ApiTokensLife:W_SendDead ApiTokensLife:W_DrainDead ApiTokensLife:W_SockClosed
-  ApiTokensLife:W_InboxRefused
+  ApiTokensLife:W_InboxRefused ApiTokensLife:W_BodyRefused
   ApiTokensReplies:W_RepliesOnlyReply ApiTokensReplies:W_Entry
   ApiTokensReplies:W_AuthRefused
   ApiTokensDelete:W_Removed ApiTokensDelete:W_Restored ApiTokensDelete:W_Minted
@@ -142,6 +142,9 @@ witnesses=(
 # <label>:<bugs put back>:<base cfg>:<property>
 mutants=(
   'noResolveExpiry:"noResolveExpiry":ApiTokensLife:NoDeadCall'
+  'noResolveAfterBody:"noResolveAfterBody":ApiTokensLife:NoDeadCall'
+  'noResolveAfterBodyReach:"noResolveAfterBody":ApiTokensPack:WithinReach'
+  'noResolveAfterBodyMark:"noResolveAfterBody":ApiTokensPack:MarkedText'
   'noSendLiveCheck:"noSendLiveCheck":ApiTokensLife:NoDeadCall'
   'noEnqueueLiveCheck:"noEnqueueLiveCheck":ApiTokensLife:NoDeadInbox'
   'noSocketLiveCheck:"noSocketLiveCheck":ApiTokensLife:NoDeadInbox'
@@ -160,9 +163,6 @@ mutants=(
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  bodyAfterEnd:ApiTokensLife:NoDeadCall
-  bodyAfterEnd:ApiTokensPack:WithinReach
-  bodyAfterEnd:ApiTokensPack:MarkedText
   sendQueueStale:ApiTokensReach:WithinReach
   sendQueueStale:ApiTokensPack:MarkedText
   inboxQueueStale:ApiTokensReach:InboxToAddressee
