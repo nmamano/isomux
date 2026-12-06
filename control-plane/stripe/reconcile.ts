@@ -355,7 +355,7 @@ export const REFRESH_EVENT_TYPE = "isomux.subscription.refresh";
  * The same decision and effects as applyEvent, so a refresh does what a missed
  * event would have done, with no event: no ledger row, last_event_* kept, no
  * Checkout start, actor REFRESH_ACTOR. A refresh that changes nothing writes
- * nothing, so an hourly pass leaves the version and the audit trail alone.
+ * nothing, so a daily pass leaves the version and the audit trail alone.
  */
 export async function applyRefreshedSubscription(
   store: Store,

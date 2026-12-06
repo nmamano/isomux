@@ -414,7 +414,7 @@ Four state axes that must not be collapsed into one, because they diverge:
   toward what `get` says.
 - **Subscription state**: a cache of fetched Stripe truth, written only by the
   shared reconciler. Webhooks normally trigger it; the pending-Checkout poll is
-  the fallback when no event creates a local row, and an hourly refresh
+  the fallback when no event creates a local row, and a daily refresh
   re-fetches every linked subscription that has not ended (on an office that
   is not deprovisioned), for an event Stripe stopped retrying.
 - **Attention**: `clear` or `needs_operator`, with a reason and a severity,

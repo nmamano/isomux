@@ -2,17 +2,19 @@
 //
 // A webhook is the latency edge, never the guarantee: Stripe stops retrying an
 // event after three days, so a missed customer.subscription.deleted would
-// otherwise leave the cache saying active for good. Once an hour per row, the
+// otherwise leave the cache saying active for good. Once a day per row, the
 // lifecycle cadence fetches every linked subscription that has not ended (on
 // an office that is not deprovisioned) and
 // applies it through the same decision as a webhook
-// (reconcile.ts applyRefreshedSubscription).
+// (reconcile.ts applyRefreshedSubscription). Once a day keeps each
+// subscription far below Stripe's read allowance (500 reads per payment over
+// 30 days) and inside Stripe's three days of event retries.
 //
 // What it never does: read a 404 as a cancellation. A webhook's signed event
 // names the subscription, so its absence there is the deletion; a refresh has
 // no event, and Stripe keeps cancelled subscriptions retrievable, so a 404 here
 // means a wrong key, account or mode. Inferring an end would power off every
-// office within the hour.
+// office within a day.
 
 import type { Store } from "../store.ts";
 import { UNPAID } from "./dunning.ts";
@@ -25,7 +27,7 @@ import type { InvoiceSnapshot } from "./shapes.ts";
 import { refreshDueSql } from "./refresh-due.ts";
 
 /** How long a refreshed row waits before its next fetch. */
-export const SUBSCRIPTION_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+export const SUBSCRIPTION_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** After a Stripe outage ends a pass, when every due row is tried again. */
 export const REFRESH_RETRY_MS = 5 * 60 * 1000;
 /** At most this many rows per pass: the cadence blocks the tick loop. */

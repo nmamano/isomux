@@ -2173,7 +2173,7 @@ so Stripe redelivers, and the poll and the refresh try again later. The durable
 event transaction covers crashes and redelivery.
 
 A webhook is the latency edge, not the guarantee: Stripe stops retrying an
-event after three days. Once an hour, the lifecycle cadence re-fetches every
+event after three days. Once a day, the lifecycle cadence re-fetches every
 linked subscription that has not ended, on an office that is not deprovisioned
 (`stripe/subscription-refresh.ts`, due time in `stripe_refresh_at`) and applies it through the same decision as a
 webhook, with no event claimed. A refresh that changes nothing writes nothing.
@@ -2193,7 +2193,7 @@ literally true rather than roughly true:
   which only ever writes from a fetched object.
 - **Ours** (`payment_failures`, `exhaustion_observed_at`, `coupon_grace_until`,
   `episode_id`, `episode_state`) - dunning bookkeeping, written by
-  reconciliation (from a webhook or the hourly refresh) and by the coupon-hold
+  reconciliation (from a webhook or the daily refresh) and by the coupon-hold
   deadline tick. `stripe_refresh_at` is the refresh's own schedule, written
   without a version bump.
 
