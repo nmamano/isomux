@@ -20,6 +20,7 @@
 // LEAF over the executor, shared types and the schedule limits
 // (cron-agent-limits.ts). Only the injected CronDeps surface.
 
+import { errMessage } from "../../../shared/errors.ts";
 import { FOLDER_NOT_ALLOWED } from "../../../shared/agent-access.ts";
 import { isFolderFailure, type FolderAnswer } from "../../policy/folders.ts";
 import {
@@ -723,7 +724,14 @@ export function cronHandlers(deps: CronDeps): Record<string, RouteHandler> {
       const refusal = await runRefusal(ctx.identity, ctx.params.id);
       if (refusal) return refusal;
       const { username } = deps.attributionFor(ctx.identity);
-      const run = deps.runNow(ctx.params.id, username ?? "unknown");
+      let run: CronjobRun | null;
+      try {
+        run = deps.runNow(ctx.params.id, username ?? "unknown");
+      } catch (err) {
+        // The run's row could not be written: nothing started.
+        console.error("Run now failed:", errMessage(err));
+        return fail(500, "persist_failed");
+      }
       return run ? ok({ runId: run.id }) : fail(404, "not_found");
     },
 

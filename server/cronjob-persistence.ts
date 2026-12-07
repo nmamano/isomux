@@ -120,10 +120,16 @@ export function loadCronjobs(): Cronjob[] {
 
 export function saveCronjobs(cronjobs: Cronjob[]) {
   try {
-    atomicWriteFileSync(CRONJOBS_FILE, JSON.stringify(cronjobs, null, 2));
+    saveCronjobsOrThrow(cronjobs);
   } catch (err) {
     console.error("Failed to save cronjobs:", err);
   }
+}
+
+// THROWS on a failed write: the tick's save of the next slot, whose failure
+// it retries (cronjob-manager.ts tick).
+export function saveCronjobsOrThrow(cronjobs: Cronjob[]) {
+  atomicWriteFileSync(CRONJOBS_FILE, JSON.stringify(cronjobs, null, 2));
 }
 
 export type CronjobHistory = Record<string, { lastName: string }>;
@@ -173,31 +179,37 @@ function sessionLogFile(
 
 export function loadRuns(jobId: string): CronjobRun[] {
   try {
-    const file = runsFile(jobId);
-    if (!existsSync(file)) return [];
-    const runs = JSON.parse(readFileSync(file, "utf-8")) as Array<
-      CronjobRun & { agentTypeSnapshot?: CronjobRun["agentTypeSnapshot"] }
-    >;
-    for (const r of runs) {
-      // Default agentTypeSnapshot for rows written before Codex cron support.
-      if (r.agentTypeSnapshot === undefined) r.agentTypeSnapshot = "claude";
-      // Same "auto" → "bypassPermissions" migration as cronjobs.json. Snapshot
-      // values only describe what *was* run, so coercing them doesn't change
-      // historical truth - but it prevents resume/edit from re-using "auto"
-      // for a new turn on the same run row.
-      if (
-        (r as { permissionModeSnapshot?: string }).permissionModeSnapshot ===
-        "auto"
-      ) {
-        (r as { permissionModeSnapshot?: string }).permissionModeSnapshot =
-          "bypassPermissions";
-      }
-    }
-    return runs;
+    return loadRunsStrict(jobId);
   } catch (err) {
     console.error(`Failed to load runs for ${jobId}:`, err);
     return [];
   }
+}
+
+// The boot's read of a job's rows for the slot check: [] when runs.json is
+// missing, THROWS when it cannot be read or parsed.
+export function loadRunsStrict(jobId: string): CronjobRun[] {
+  const file = runsFile(jobId);
+  if (!existsSync(file)) return [];
+  const runs = JSON.parse(readFileSync(file, "utf-8")) as Array<
+    CronjobRun & { agentTypeSnapshot?: CronjobRun["agentTypeSnapshot"] }
+  >;
+  for (const r of runs) {
+    // Default agentTypeSnapshot for rows written before Codex cron support.
+    if (r.agentTypeSnapshot === undefined) r.agentTypeSnapshot = "claude";
+    // Same "auto" → "bypassPermissions" migration as cronjobs.json. Snapshot
+    // values only describe what *was* run, so coercing them doesn't change
+    // historical truth - but it prevents resume/edit from re-using "auto"
+    // for a new turn on the same run row.
+    if (
+      (r as { permissionModeSnapshot?: string }).permissionModeSnapshot ===
+      "auto"
+    ) {
+      (r as { permissionModeSnapshot?: string }).permissionModeSnapshot =
+        "bypassPermissions";
+    }
+  }
+  return runs;
 }
 
 export function saveRuns(jobId: string, runs: CronjobRun[]) {
@@ -209,11 +221,14 @@ export function saveRuns(jobId: string, runs: CronjobRun[]) {
   }
 }
 
-// Append a single run (writes the whole JSON file).
+// Append a single run (writes the whole JSON file). THROWS on a failed
+// write: a run whose row is not on disk does not start (every fire path
+// writes the row first).
 export function appendRun(jobId: string, run: CronjobRun) {
   const runs = loadRuns(jobId);
   runs.push(run);
-  saveRuns(jobId, runs);
+  mkdirSync(jobDir(jobId), { recursive: true });
+  atomicWriteFileSync(runsFile(jobId), JSON.stringify(runs, null, 2));
 }
 
 export function updateRun(

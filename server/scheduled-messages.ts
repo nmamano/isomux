@@ -8,10 +8,13 @@
 // falls out of the persisted entry list instead of timer bookkeeping.
 //
 // DELIVERY SEMANTICS (see internal-docs/scheduled-messages-design.md):
-//   - AT-LEAST-ONCE from acceptance to queue handoff: fire order is
-//     enqueue-then-persist-removal, so a crash between the two re-fires the
-//     entry on restart (rare duplicate). The alternative order would turn the
-//     same crash window into silent loss.
+//   - EXACTLY ONCE from acceptance to queue handoff: fire order is
+//     enqueue-then-persist-removal, and the enqueue carries the dedupe key
+//     scheduled:<entry id>, which the receiver's durable queue keeps for
+//     24 h. A crash between the two, or a failed save of the removal and a
+//     restart, hands the entry over again; the queue drops the copy and the
+//     tick removes the entry. A failed removal save is retried each tick.
+//     Not covered: a restart more than 24 h after the hand-off.
 //   - Scheduled messages ALWAYS deliver, even when the sender agent no longer
 //     exists at fire time - the stored snapshot identifies the schedule-time
 //     sender and the receiver is told the sender is gone (receiver decides
@@ -19,11 +22,12 @@
 //   - After handoff the message lives in the receiver's queue, which is
 //     itself DURABLE (~/.isomux/message-queues.json,
 //     replayed on boot) - the old "crash before the flush loses it" window is
-//     closed; end-to-end delivery is at-least-once.
+//     closed.
 
 import type { ScheduledMessageEntry, QueuedMessage } from "../shared/types.ts";
 import type { EnqueueResult } from "./internal-types.ts";
 import { errMessage } from "../shared/errors.ts";
+import { scheduledKey, TIMER_DEDUPE_TTL_MS } from "./queue-dedupe-keys.ts";
 
 // Tick cadence. 30s precision is plenty for a "future time" feature; the
 // initial tick delays a few seconds so boot catch-up runs after agent restore
@@ -67,6 +71,10 @@ export interface ScheduledDelivery {
   text: string;
   scheduledFor: number;
   scheduledSenderGone?: boolean;
+  // The receiver's queue keeps this key (scheduledKey(entry id)) for
+  // dedupeTtlMs, so a second hand-off of the same entry is dropped.
+  dedupeKey: string;
+  dedupeTtlMs: number;
 }
 
 export interface ScheduledMessagesPersistence {
@@ -103,6 +111,9 @@ export interface ScheduledMessageManagerDeps {
   // agentManager.addAgentOutbound), so the sender's log search finds it.
   // Best-effort like notifySender.
   recordSent(entry: ScheduledMessageEntry, messageId: string | undefined): void;
+  // True when the receiver's durable queue store holds `key`: the entry
+  // went out (production: agentManager.queueKeyDelivered).
+  delivered(receiverAgentId: string, key: string): boolean;
   persistence: ScheduledMessagesPersistence;
   clock: ScheduledMessagesClock;
   scheduler: ScheduledMessagesScheduler;
@@ -191,6 +202,32 @@ export function createScheduledMessageManager(
   let intervalHandle: ReturnType<typeof setInterval> | null = null;
   let initialTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
   let tickInProgress = false;
+  // A save of the list failed after an entry left memory: the file may
+  // still hold it. Any later successful save of the list clears it; each
+  // tick retries.
+  let removalDirty = false;
+
+  // Every save of the list after the load: the whole list, so a success
+  // also writes a removal whose own save failed.
+  function save(list: ScheduledMessageEntry[]) {
+    persistence.save(list);
+    removalDirty = false;
+  }
+
+  // The entry went out (the receiver's durable queue holds its key): a
+  // crash or a failed save after the hand-off loaded it again. Gone for its
+  // sender; the tick removes it.
+  function delivered(entry: ScheduledMessageEntry): boolean {
+    try {
+      return deps.delivered(entry.receiverAgentId, scheduledKey(entry.id));
+    } catch (err) {
+      console.error(
+        "Failed to read the delivery state of a scheduled message:",
+        errMessage(err),
+      );
+      return false;
+    }
+  }
 
   function schedule(input: ScheduleInput): ScheduleResult {
     const now = clock.now();
@@ -290,7 +327,7 @@ export function createScheduledMessageManager(
     };
     entries.push(entry);
     try {
-      persistence.save(entries);
+      save(entries);
     } catch (err) {
       // Durable write failed: roll back the in-memory push and fail the
       // request. A memory-only schedule would silently die on restart.
@@ -309,7 +346,7 @@ export function createScheduledMessageManager(
   // The sender's pending outbox, soonest first.
   function listBySender(senderAgentId: string): ScheduledMessageEntry[] {
     return entries
-      .filter((e) => e.senderAgentId === senderAgentId)
+      .filter((e) => e.senderAgentId === senderAgentId && !delivered(e))
       .sort((a, b) => a.deliverAt - b.deliverAt || a.createdAt - b.createdAt);
   }
 
@@ -318,8 +355,9 @@ export function createScheduledMessageManager(
       (e) => e.id === scheduledId && e.senderAgentId === senderAgentId,
     );
     // Unknown id, someone else's entry, and already-fired all collapse into
-    // one 404 - the outbox never confirms other senders' entry ids.
-    if (idx === -1) {
+    // one 404 - the outbox never confirms other senders' entry ids. An entry
+    // that went out before a restart is already-fired (the tick removes it).
+    if (idx === -1 || delivered(entries[idx])) {
       return {
         ok: false,
         status: 404,
@@ -329,7 +367,7 @@ export function createScheduledMessageManager(
     }
     const [removed] = entries.splice(idx, 1);
     try {
-      persistence.save(entries);
+      save(entries);
     } catch (err) {
       entries.splice(idx, 0, removed);
       console.error(
@@ -350,13 +388,13 @@ export function createScheduledMessageManager(
     const idx = entries.indexOf(entry);
     if (idx !== -1) entries.splice(idx, 1);
     try {
-      persistence.save(entries);
+      save(entries);
     } catch (err) {
-      // AT-LEAST-ONCE: the entry stays on disk (and, if the splice above ran,
-      // re-loads on restart). If the process survives, the in-memory removal
-      // holds and no duplicate fires this boot; a crash may re-fire it.
+      // The entry stays on disk; the next tick saves again. A restart
+      // before that loads it, and its next hand-off is deduped.
+      removalDirty = true;
       console.error(
-        "Failed to persist scheduled-message removal (entry may re-fire after a restart):",
+        "Failed to persist scheduled-message removal (retried at the next tick):",
         errMessage(err),
       );
     }
@@ -391,6 +429,16 @@ export function createScheduledMessageManager(
     if (tickInProgress) return;
     tickInProgress = true;
     try {
+      if (removalDirty) {
+        try {
+          save(entries);
+        } catch (err) {
+          console.error(
+            "Failed to persist scheduled-message removal again:",
+            errMessage(err),
+          );
+        }
+      }
       const now = clock.now();
       const due = entries
         .filter((e) => e.deliverAt <= now)
@@ -414,13 +462,21 @@ export function createScheduledMessageManager(
           text: entry.text,
           scheduledFor: entry.deliverAt,
           ...(senderGone ? { scheduledSenderGone: true } : {}),
+          dedupeKey: scheduledKey(entry.id),
+          dedupeTtlMs: TIMER_DEDUPE_TTL_MS,
         });
         if (result.ok) {
-          // Enqueue-then-persist-removal (at-least-once; see header).
-          removeAndPersistBestEffort(entry);
-          // After the removal: a throw before it would re-fire the entry.
-          if (!senderGone && entry.senderAgentId !== entry.receiverAgentId)
+          // The record first: a deduped answer (the entry went out before a
+          // restart) records nothing, so a crash after the record never
+          // writes a second line. recordSent never throws.
+          if (
+            !result.deduped &&
+            !senderGone &&
+            entry.senderAgentId !== entry.receiverAgentId
+          )
             recordSent(entry, result.messageId);
+          // Enqueue-then-persist-removal (see header).
+          removeAndPersistBestEffort(entry);
           continue;
         }
         // The receiver no longer fits the sender's pack (it moved up since the
@@ -488,6 +544,7 @@ export function createScheduledMessageManager(
     schedule,
     listBySender,
     cancel,
+    tick,
     start,
     stop,
   };

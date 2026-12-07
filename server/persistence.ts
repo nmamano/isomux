@@ -1192,11 +1192,14 @@ export function loadAgents(): Room[] {
   return rooms;
 }
 
-export function saveAgents(rooms: Room[]) {
+// False when the write failed (logged).
+export function saveAgents(rooms: Room[]): boolean {
   try {
     atomicWriteFileSync(AGENTS_FILE, JSON.stringify(rooms, null, 2));
+    return true;
   } catch (err) {
     console.error("Failed to save agents:", err);
+    return false;
   }
 }
 

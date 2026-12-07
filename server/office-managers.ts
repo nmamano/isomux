@@ -779,7 +779,11 @@ export function createManagers(
   // skipSchedulers next to the cron scheduler. Firing/validation edge cases
   // are unit-tested against createScheduledMessageManager with fakes.
   scheduledMessageManager = createScheduledMessageManager({
-    enqueue: (receiverId, msg) => agentManager.enqueueMessage(receiverId, msg),
+    enqueue: (receiverId, { dedupeKey, ...msg }) =>
+      agentManager.enqueueMessage(receiverId, {
+        ...msg,
+        clientMessageId: dedupeKey,
+      }),
     getAgentDisplay: (agentId) => agentManager.getAgentDisplay(agentId),
     notifySender: (senderAgentId, text) => {
       if (!agentManager.addSystemNote(senderAgentId, text)) {
@@ -788,6 +792,8 @@ export function createManagers(
         );
       }
     },
+    delivered: (receiverId, key) =>
+      agentManager.queueKeyDelivered(receiverId, key),
     recordSent: (entry, messageId) =>
       agentManager.addAgentOutbound(
         entry.senderAgentId,

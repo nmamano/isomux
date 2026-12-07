@@ -15,6 +15,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,7 +89,12 @@ const HOUR = 60 * 60 * 1000;
 
 // A scheduled-messages manager over a fake disk. `disk` is what a restart
 // loads; `trace` records the queue hand-offs and the saves in order.
-function messagesWorld(diskAtBoot: ScheduledMessageEntry[] = []) {
+// `delivered` stands for the receiver's durable queue store (production:
+// queueKeyDelivered over message-queues.json).
+function messagesWorld(
+  diskAtBoot: ScheduledMessageEntry[] = [],
+  delivered: (receiverId: string, key: string) => boolean = () => false,
+) {
   const disk = { entries: diskAtBoot.map((e) => ({ ...e })) };
   const trace: string[] = [];
   const deliveries: ScheduledDelivery[] = [];
@@ -111,6 +117,7 @@ function messagesWorld(diskAtBoot: ScheduledMessageEntry[] = []) {
     notifySender: (_s, text) => {
       notices.push(text);
     },
+    delivered,
     recordSent: () => {},
     persistence: {
       load: () => disk.entries.map((e) => ({ ...e })),
@@ -189,18 +196,18 @@ describe("Messages conformance", () => {
     expect(order).toBe(str(messagesDef("FIRE_ORDER"), "FIRE_ORDER"));
   });
 
-  // Gaps refireAfterCrash and refireAfterFailedSave: the entry is on disk
-  // while it is handed over (a crash then leaves it), and a failed removal
-  // save leaves it there too. A manager booted from either disk hands it over
-  // again, and the hand-off carries nothing that lets the queue see the
-  // copy (FIRE_DEDUPE_KEY). MUTANT: the entry id as the delivery's
-  // clientMessageId (dies on the key); remove-before-enqueue (dies on the
-  // disk at the hand-off).
-  it("FIRE_DEDUPE_KEY: a boot after a crash or a failed save hands the same entry over again, with no key", () => {
+  // MsgCrash and MsgSave: the entry is on disk while it is handed over (a
+  // crash then leaves it), and a failed removal save leaves it there too. A
+  // manager booted from either disk hands it over again, under the key
+  // scheduled:<entry id>, which the receiver's queue keeps (FIRE_DEDUPE_KEY);
+  // a cancel of the reloaded entry, whose key is in the receiver's durable
+  // queue, answers 404 (CANCEL_DELIVERED). MUTANT: no dedupeKey on the
+  // delivery (dies on the key); cancel that does not ask `delivered` (dies on
+  // the cancel answer); remove-before-enqueue (dies on the disk at the
+  // hand-off).
+  it("FIRE_DEDUPE_KEY and CANCEL_DELIVERED: a boot after a crash or a failed save hands the same entry over again under its key, and its cancel answers 404", () => {
     const keyOf = (d: ScheduledDelivery, entry: ScheduledMessageEntry) =>
-      JSON.stringify(d).includes(entry.id) || "clientMessageId" in d
-        ? "entryId"
-        : "none";
+      d.dedupeKey === `scheduled:${entry.id}` ? "entryId" : "none";
 
     // A crash right after the hand-off.
     const w = messagesWorld();
@@ -224,10 +231,21 @@ describe("Messages conformance", () => {
     expect(v.disk.entries.map((e) => e.id)).toEqual([second.id]);
     const afterFail = messagesWorld(v.disk.entries);
     afterFail.setNow(second.deliverAt + 1);
-    // CancelHonest: the reloaded entry, already handed over, cancels ok.
-    const cancelled = messagesWorld(v.disk.entries);
-    expect(cancelled.manager.cancel("s", second.id)).toEqual({ ok: true });
     afterFail.tick();
+
+    // CancelHonest: the reloaded entry whose key the receiver's queue keeps.
+    const queueKeys = new Set(
+      v.deliveries.map((d) => `r|${d.dedupeKey ?? ""}`),
+    );
+    const reloaded = messagesWorld(v.disk.entries, (receiverId, key) =>
+      queueKeys.has(`${receiverId}|${key}`),
+    );
+    const cancel = reloaded.manager.cancel("s", second.id);
+    const cancelAnswer = cancel.ok
+      ? "ok"
+      : cancel.status === 404
+        ? "notFound"
+        : `refused ${cancel.status}`;
 
     expect({
       afterCrash: afterCrash.deliveries.length,
@@ -241,6 +259,9 @@ describe("Messages conformance", () => {
     expect([...keys]).toEqual([
       str(messagesDef("FIRE_DEDUPE_KEY"), "FIRE_DEDUPE_KEY"),
     ]);
+    expect(cancelAnswer).toBe(
+      str(messagesDef("CANCEL_DELIVERED"), "CANCEL_DELIVERED"),
+    );
   });
 
   // Every status the queue's enqueue answers with, read from its source (a
@@ -326,6 +347,14 @@ function folder(): string {
   return dir;
 }
 
+// The real cron persistence's folder. A write fails while a directory stands
+// where the atomic write puts its temp file.
+const CRON_DIR = join(STATE_ROOT, "cronjobs");
+function blockWrite(path: string): () => void {
+  mkdirSync(`${path}.tmp`, { recursive: true });
+  return () => rmSync(`${path}.tmp`, { recursive: true, force: true });
+}
+
 // A refusal of the maker's limits, as office-managers.ts gives one.
 const REFUSED: LogText = msg("systemEntries.scheduleRun.limit.unchecked", {
   agent: "maker",
@@ -350,10 +379,15 @@ function runsWorld(over: Partial<CronDeps> = {}) {
   const persistence = given ? { ...given } : makeFakeCronPersistence();
   const trace: string[] = [];
   const saveCronjobs = persistence.saveCronjobs;
+  const saveCronjobsOrThrow = persistence.saveCronjobsOrThrow;
   const appendRun = persistence.appendRun;
   persistence.saveCronjobs = (jobs: Cronjob[]) => {
     trace.push(`save:${jobs[0]?.nextFireAt ?? "-"}`);
     saveCronjobs(jobs);
+  };
+  persistence.saveCronjobsOrThrow = (jobs: Cronjob[]) => {
+    trace.push(`save:${jobs[0]?.nextFireAt ?? "-"}`);
+    saveCronjobsOrThrow(jobs);
   };
   persistence.appendRun = (jobId: string, run: CronjobRun) => {
     trace.push(`row:${run.trigger}`);
@@ -458,9 +492,13 @@ async function waitFor(pred: () => boolean, label: string) {
 }
 
 describe("Runs conformance", () => {
-  // Gap lostFireOnCrash. MUTANT: fire(job) before saveCronjobs in tick
-  // (dies on the order).
-  it("TICK_ORDER: the tick saves the job's next slot, then the run writes its row", () => {
+  // The tests on the real persistence leave no job for the next boot.
+  afterEach(() => rmSync(CRON_DIR, { recursive: true, force: true }));
+
+  // RunCrash: the row is written before the job's next slot is saved, so a
+  // crash between them leaves a row the boot check reads (BOOT_SLOT_CHECK).
+  // MUTANT: the slot save before fire(job) in tick (dies on the order).
+  it("TICK_ORDER: the run writes its row, then the tick saves the job's next slot", () => {
     const w = runsWorld();
     const made = w.mgr.addCronjob(job());
     w.mgr.startCronjobScheduler();
@@ -480,54 +518,211 @@ describe("Runs conformance", () => {
     w.fake.sessions.forEach((s) => s.close());
   });
 
-  // Gaps refireAfterFailedJobSave and lostRowOnFailedSave: the save of the
-  // job list and the save of a row are best-effort (cronjob-persistence.ts
-  // catches and logs), and the run goes on. A failed write is a directory
-  // where the atomic write puts its temp file. MUTANT: saveCronjobs or
-  // saveRuns without its catch (dies: the tick or the fire throws).
-  it("a failed save of the next slot or of the row does not stop the run", async () => {
-    const dir = join(STATE_ROOT, "cronjobs");
-    const blockWrite = (path: string) => {
-      mkdirSync(`${path}.tmp`, { recursive: true });
-      return () => rmSync(`${path}.tmp`, { recursive: true, force: true });
-    };
+  // RunSave. A failed write of the job list at the tick: the run starts
+  // with its row (slotAt), memory moves past the slot, and the next tick
+  // saves the slot again. A failed write of the row starts nothing: the tick
+  // keeps the slot and runs it at the next tick, and Run now throws (the
+  // route answers 500, routes-cronjobs-rest.test.ts). A failed write is a
+  // directory where the atomic write puts its temp file. MUTANT: appendRun
+  // without its throw (dies: ROW_SAVE "bestEffort"); no retry of the slot
+  // save (dies on diskSlot).
+  it("ROW_SAVE: a failed row write starts nothing, and a failed slot write is saved again at the next tick", async () => {
     const w = runsWorld({ persistence: cronPersistence });
     const made = w.mgr.addCronjob(job());
     w.mgr.startCronjobScheduler();
     const slot = made.nextFireAt!;
     const onDisk = () =>
       cronPersistence.loadCronjobs().find((j) => j.id === made.id);
+    const inMemory = () => w.mgr.listCronjobs().find((j) => j.id === made.id);
+    const rows = () =>
+      w.mgr.getRunsForCronjob(made.id).map((r) => [r.trigger, r.slotAt]);
     expect(onDisk()?.nextFireAt).toBe(slot);
 
-    // The job save fails at the tick: the run fires, the disk keeps the
-    // slot it fired (a restart fires it again).
-    const unblockJobs = blockWrite(join(dir, "cronjobs.json"));
+    // The slot write fails at the tick: the run starts, the disk keeps the
+    // slot until the next tick saves it.
+    const unblockJobs = blockWrite(join(CRON_DIR, "cronjobs.json"));
     try {
       w.setNow(slot);
       w.tick();
     } finally {
       unblockJobs();
     }
+    await settle();
     expect({
-      rows: w.mgr.getRunsForCronjob(made.id).map((r) => r.trigger),
+      rows: rows(),
       sessions: w.fake.createSessionCount,
       diskSlot: onDisk()?.nextFireAt,
-    }).toEqual({ rows: ["scheduled"], sessions: 1, diskSlot: slot });
+    }).toEqual({ rows: [["scheduled", slot]], sessions: 1, diskSlot: slot });
+    w.setNow(slot + 60_000);
+    w.tick();
+    expect({
+      sessions: w.fake.createSessionCount,
+      diskSlot: onDisk()?.nextFireAt,
+    }).toEqual({ sessions: 1, diskSlot: slot + HOUR });
 
-    // The row save fails at Run now: the session starts with no row.
-    const unblockRuns = blockWrite(join(dir, made.id, "runs.json"));
-    let run: CronjobRun | null;
+    // The row write fails at the next slot's tick and at Run now.
+    const next = slot + HOUR;
+    let runNowThrew = false;
+    const unblockRuns = blockWrite(join(CRON_DIR, made.id, "runs.json"));
     try {
-      run = w.mgr.runCronjobNow(made.id, "Nil");
+      w.setNow(next);
+      w.tick();
+      try {
+        w.mgr.runCronjobNow(made.id, "Nil");
+      } catch {
+        runNowThrew = true;
+      }
     } finally {
       unblockRuns();
     }
     await settle();
+    const startedNothing =
+      w.fake.createSessionCount === 1 && inMemory()?.nextFireAt === next;
     expect({
       sessions: w.fake.createSessionCount,
-      row: w.mgr.getRunsForCronjob(made.id).some((r) => r.id === run?.id),
-    }).toEqual({ sessions: 2, row: false });
+      memorySlot: inMemory()?.nextFireAt,
+      runNowThrew,
+    }).toEqual({ sessions: 1, memorySlot: next, runNowThrew: true });
+    // The kept slot runs at the next tick.
+    w.setNow(next + 60_000);
+    w.tick();
+    await settle();
+    expect({ rows: rows(), sessions: w.fake.createSessionCount }).toEqual({
+      rows: [
+        ["scheduled", slot],
+        ["scheduled", next],
+      ],
+      sessions: 2,
+    });
+    expect(startedNothing && runNowThrew ? "throws" : "bestEffort").toBe(
+      str(runsDef("ROW_SAVE"), "ROW_SAVE"),
+    );
     w.fake.sessions.forEach((s) => s.close());
+  });
+
+  // RunCrash with the boot check. A crash after a run's row and before its
+  // slot's save (a failed slot write leaves the same disk) leaves an overdue
+  // nextFireAt whose row is on disk (slotAt). A manager booted from that disk
+  // moves past the slot as the tick would and does not run it again; a
+  // runs.json that does not parse counts as a row (a lost slot, never a
+  // repeat). The control: a job with no runs.json runs its overdue slot once
+  // (the catch-up). MUTANT: no boot check (dies: A runs again); a parse error
+  // read as no row (dies on C).
+  it("BOOT_SLOT_CHECK: a boot moves an overdue slot that has its row past it, and runs a slot with no row once", async () => {
+    const w = runsWorld({ persistence: cronPersistence });
+    const a = w.mgr.addCronjob(job({ name: "A" }));
+    w.mgr.startCronjobScheduler();
+    const slot = a.nextFireAt!;
+    const unblockJobs = blockWrite(join(CRON_DIR, "cronjobs.json"));
+    try {
+      w.setNow(slot);
+      w.tick();
+    } finally {
+      unblockJobs();
+    }
+    await settle();
+    w.fake.sessions.forEach((s) => s.close());
+    // The disk a crash between A's row and its slot save leaves.
+    const aDisk = cronPersistence.loadCronjobs().find((j) => j.id === a.id)!;
+    expect({
+      rows: w.mgr.getRunsForCronjob(a.id).map((r) => r.slotAt),
+      diskSlot: aDisk.nextFireAt,
+    }).toEqual({ rows: [slot], diskSlot: slot });
+    // C and D are A's twins with the same overdue slot: C's runs.json does
+    // not parse, D has none. Written as addCronjob writes a job (a manager
+    // here would save A's moved slot with them).
+    const twin = (id: string, name: string) => ({ ...aDisk, id, name });
+    const c = twin("c0c0c0c0", "C");
+    const d = twin("d0d0d0d0", "D");
+    cronPersistence.saveCronjobs([aDisk, c, d]);
+    mkdirSync(join(CRON_DIR, c.id), { recursive: true });
+    writeFileSync(join(CRON_DIR, c.id, "runs.json"), "[{ not json");
+
+    const boot = runsWorld({ persistence: cronPersistence });
+    const bootNow = slot + 60_000;
+    boot.setNow(bootNow);
+    boot.mgr.startCronjobScheduler();
+    boot.tick();
+    await settle();
+    const jobOf = (id: string) =>
+      boot.mgr.listCronjobs().find((j) => j.id === id);
+    const measured = {
+      aRows: boot.mgr.getRunsForCronjob(a.id).length,
+      aNext: jobOf(a.id)?.nextFireAt,
+      aLast: jobOf(a.id)?.lastFireAt,
+      aNextOnDisk: cronPersistence.loadCronjobs().find((j) => j.id === a.id)
+        ?.nextFireAt,
+      cRows: boot.mgr.getRunsForCronjob(c.id).length,
+      cNext: jobOf(c.id)?.nextFireAt,
+      dRows: boot.mgr.getRunsForCronjob(d.id).map((r) => r.slotAt),
+    };
+    expect(measured).toEqual({
+      aRows: 1,
+      aNext: slot + HOUR,
+      aLast: slot,
+      aNextOnDisk: slot + HOUR,
+      cRows: 0,
+      cNext: slot + HOUR,
+      dRows: [slot],
+    });
+    const again =
+      measured.aRows > 1 || (measured.cNext ?? 0) <= bootNow
+        ? "fireAgain"
+        : "skipSlotWithRow";
+    expect(again).toBe(str(runsDef("BOOT_SLOT_CHECK"), "BOOT_SLOT_CHECK"));
+    boot.fake.sessions.forEach((s) => s.close());
+  });
+
+  // The boot check goes on past each overdue slot that has its row: a run
+  // row for slot N and a skip row for N+1 (both with their slot save
+  // failing, the run still going at N+1) leave nextFireAt at N; the boot
+  // moves past both and runs neither again. MUTANT: only the first overdue
+  // slot checked (oneSlotCheck; dies: N+1 runs again).
+  it("BOOT_SLOT_CHECK: the boot moves past every overdue slot that has its row, a skip row included", async () => {
+    const parked = new FakeBackend({ session: { onSend: () => {} } });
+    const w = runsWorld({
+      persistence: cronPersistence,
+      resolveBackend: () => parked,
+    });
+    const a = w.mgr.addCronjob(job({ name: "A" }));
+    w.mgr.startCronjobScheduler();
+    const slot = a.nextFireAt!;
+    const unblockJobs = blockWrite(join(CRON_DIR, "cronjobs.json"));
+    try {
+      w.setNow(slot);
+      w.tick();
+      w.setNow(slot + HOUR);
+      w.tick();
+    } finally {
+      unblockJobs();
+    }
+    // The enabling condition: a run row for N, a skip row for N+1, and the
+    // file still at N.
+    expect({
+      rows: w.mgr
+        .getRunsForCronjob(a.id)
+        .map((r) => [r.status === "skipped" ? "skip" : "run", r.slotAt]),
+      diskSlot: cronPersistence.loadCronjobs().find((j) => j.id === a.id)
+        ?.nextFireAt,
+    }).toEqual({
+      rows: [
+        ["run", slot],
+        ["skip", slot + HOUR],
+      ],
+      diskSlot: slot,
+    });
+    parked.sessions.forEach((s) => s.close());
+
+    const boot = runsWorld({ persistence: cronPersistence });
+    boot.setNow(slot + HOUR + 60_000);
+    boot.mgr.startCronjobScheduler();
+    boot.tick();
+    await settle();
+    expect({
+      rows: boot.mgr.getRunsForCronjob(a.id).length,
+      sessions: boot.fake.createSessionCount,
+      next: boot.mgr.listCronjobs().find((j) => j.id === a.id)?.nextFireAt,
+    }).toEqual({ rows: 2, sessions: 0, next: slot + 2 * HOUR });
   });
 
   // MUTANT: NOTICE_EVERY = 3 in cronjob-failure-notice.ts (dies on the list).

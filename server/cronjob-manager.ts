@@ -96,6 +96,7 @@ import {
   startScheduleCommand,
   type AgentFireDeps,
   type DeliverToAgent,
+  type FireSlot,
   type MemberLimitCheck,
   type RunCommand,
 } from "./cron-agent-fire.ts";
@@ -214,6 +215,12 @@ export type CronjobEvent =
 // module so it cannot drift from the real functions. (Consistent with the
 // ReturnType choice for the public surface; flagged in the handoff note.)
 export type CronPersistence = typeof cronPersistence;
+
+// The slot a scheduled fire is for (tick): `at` is the job's nextFireAt
+// that came due, written on the row as slotAt; `commit` moves the job past
+// it. Each fire path calls commit right after the row's write and before it
+// announces or starts anything, so a throwing write leaves the slot.
+export type { FireSlot };
 
 export interface CronClock {
   now(): number;
@@ -336,12 +343,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   const {
     loadCronjobs,
     saveCronjobs,
+    saveCronjobsOrThrow,
     loadCronjobHistory,
     saveCronjobHistory,
     loadCronjobsPrompt,
     saveCronjobsPrompt,
     migrateCronjobsPromptFromOfficeConfig,
     loadRuns,
+    loadRunsStrict,
     saveRuns,
     appendRun,
     updateRun,
@@ -359,6 +368,28 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     rollRunSessionUsageOnResume,
     listAllCronjobIdsOnDisk,
   } = deps.persistence;
+
+  // A save of the job list that moved a job past a slot failed: the file
+  // may still name the slot. Each tick retries (a best-effort save of the
+  // list does not report its outcome, so only saveSlots clears it). A
+  // restart meanwhile finds the slot's row (boot slot check in
+  // startCronjobScheduler).
+  let slotSaveDirty = false;
+
+  // The save that moves a job past a slot (the tick, a skip, the boot
+  // check). A failure is retried at the next tick.
+  function saveSlots(): void {
+    try {
+      saveCronjobsOrThrow(cronjobs);
+      slotSaveDirty = false;
+    } catch (err) {
+      slotSaveDirty = true;
+      console.error(
+        "Failed to save the next slot of the schedules (retried at the next tick):",
+        errMessage(err),
+      );
+    }
+  }
 
   // One slot per live run (cronjob-run-slots.ts).
   const slots = createRunSlots();
@@ -1436,8 +1467,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         !(owner.kind === "session" && owner.isResume),
         owner.kind === "session" ? owner.usageLimitResetsAt : undefined,
       );
-    // tick() and the cwd-invalid branch in fire() already set lastFireAt and
-    // nextFireAt at fire time - no further schedule update needed here.
+    // A scheduled fire set lastFireAt and nextFireAt right after its row
+    // (FireSlot.commit) - no further schedule update needed here.
   }
 
   // A session turn's cleanup when its run ends, whatever the row write does.
@@ -1502,6 +1533,9 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       // follows the job's prompt in the first message.
       webhook?: NonNullable<CronjobRun["webhook"]>;
       block?: string;
+      // A scheduled fire (FireSlot): the row carries `at`, and `commit`
+      // moves the job past the slot right after the row is written.
+      slot?: FireSlot;
     } = {},
   ): CronjobRun {
     const jobId = job.id;
@@ -1565,18 +1599,14 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       prompt,
       triggeredBy,
       webhook,
+      slotAt: extra.slot?.at,
     });
+    // Throws on a failed write: nothing starts, and a tick keeps the slot.
     appendRun(jobId, run);
+    extra.slot?.commit();
     eventHandler({ type: "cronjob_run_updated", run });
 
     if (!startable) {
-      // Update next fire for scheduled trigger so we don't loop.
-      if (trigger === "scheduled") {
-        job.lastFireAt = now;
-        job.nextFireAt = nextSlot(job, now, now);
-        saveCronjobs(cronjobs);
-        eventHandler({ type: "cronjob_updated", cronjob: job });
-      }
       afterRunEnd(run, true);
       return run;
     }
@@ -1594,6 +1624,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       prompt: string;
       triggeredBy?: string;
       webhook?: NonNullable<CronjobRun["webhook"]>;
+      slotAt?: number;
     },
   ): CronjobRun {
     const placeholderSessionId = `pending-${runId}`;
@@ -1602,6 +1633,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       cronjobId: job.id,
       cronjobName: job.name,
       trigger,
+      ...(extra.slotAt !== undefined ? { slotAt: extra.slotAt } : {}),
       startedAt: now,
       ...startState,
       promptSnapshot: extra.prompt,
@@ -1622,15 +1654,16 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // An isolated member's session job (member-os-user-design.md, slice 3):
   // the run is recorded running and holds a "preparing" slot, so a tick
   // meanwhile records a skip and a send or an edit into it is busy; the
-  // checks then run through the member's host (startMemberRun). The tick
-  // set lastFireAt and nextFireAt before fire(), so a check that fails sets
-  // nothing more.
+  // checks then run through the member's host (startMemberRun). A
+  // scheduled fire set lastFireAt and nextFireAt right after the row, so a
+  // check that fails sets nothing more.
   function fireMemberSessionJob(
     job: Cronjob,
     trigger: CronjobRun["trigger"],
     extra: {
       triggeredBy?: string;
       webhook?: NonNullable<CronjobRun["webhook"]>;
+      slot?: FireSlot;
     },
     prompt: string,
   ): CronjobRun {
@@ -1641,9 +1674,16 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       trigger,
       clock.now(),
       runStartFields(),
-      { prompt, triggeredBy: extra.triggeredBy, webhook: extra.webhook },
+      {
+        prompt,
+        triggeredBy: extra.triggeredBy,
+        webhook: extra.webhook,
+        slotAt: extra.slot?.at,
+      },
     );
+    // Throws on a failed write: nothing starts, and a tick keeps the slot.
     appendRun(job.id, run);
+    extra.slot?.commit();
     eventHandler({ type: "cronjob_run_updated", run });
     const owner: PreparingRun = {
       kind: "preparing",
@@ -1897,7 +1937,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     endRun(active, { status: "timed_out", reason: timedOutText() });
   }
 
-  function recordSkippedRun(job: Cronjob): CronjobRun {
+  // Throws when the row cannot be written (the tick then keeps the slot).
+  function recordSkippedRun(job: Cronjob, slotAt: number): CronjobRun {
     const runId = generateCronjobRunId();
     const now = clock.now();
     // Skipped runs never open a session, so there's deliberately no
@@ -1910,6 +1951,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
       cronjobId: job.id,
       cronjobName: job.name,
       trigger: "scheduled",
+      slotAt,
       startedAt: now,
       ...runEndFields(
         {
@@ -1937,27 +1979,51 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     return slots.scheduledInFlight(jobId);
   }
 
+  // Each due slot gets exactly one row (a run or a skip, with slotAt): the
+  // row is written first, then the job moves past the slot. A row that
+  // cannot be written starts nothing and leaves the slot for the next tick;
+  // a crash after the row is caught by the boot slot check.
   function tick() {
     const now = clock.now();
+    if (slotSaveDirty) saveSlots();
     for (const job of cronjobs) {
       if (!job.enabled) continue;
       if (job.nextFireAt === null || now < job.nextFireAt) continue;
-      if (hasInFlightScheduledRun(job.id)) {
-        recordSkippedRun(job);
-        job.nextFireAt = nextSlot(job, job.lastFireAt ?? job.createdAt, now);
-        saveCronjobs(cronjobs);
-        eventHandler({ type: "cronjob_updated", cronjob: job });
-        continue;
+      const slotAt = job.nextFireAt;
+      try {
+        if (hasInFlightScheduledRun(job.id)) {
+          recordSkippedRun(job, slotAt);
+          job.nextFireAt = nextSlot(job, job.lastFireAt ?? job.createdAt, now);
+          saveSlots();
+          eventHandler({ type: "cronjob_updated", cronjob: job });
+          continue;
+        }
+        fire(job, "scheduled", {
+          slot: { at: slotAt, commit: () => moveJobPastFire(job, now) },
+        });
+      } catch (err) {
+        console.error(
+          `Cronjob ${job.id}: a scheduled run did not start (a run with no record is tried again at the next tick):`,
+          errMessage(err),
+        );
       }
-      job.lastFireAt = now;
-      // The fire the wait held back: the wait is over.
-      if (job.limitWaitUntil !== undefined && now >= job.limitWaitUntil)
-        delete job.limitWaitUntil;
-      job.nextFireAt = nextSlot(job, job.lastFireAt, now);
-      saveCronjobs(cronjobs);
-      eventHandler({ type: "cronjob_updated", cronjob: job });
-      fire(job, "scheduled");
     }
+  }
+
+  // The job's fields after a fire at `at` (a tick, or the boot slot check
+  // for a run whose fields were not saved), saved.
+  function setFireFields(job: Cronjob, at: number): void {
+    job.lastFireAt = at;
+    // The fire the wait held back: the wait is over.
+    if (job.limitWaitUntil !== undefined && at >= job.limitWaitUntil)
+      delete job.limitWaitUntil;
+    job.nextFireAt = nextSlot(job, at, at);
+  }
+
+  function moveJobPastFire(job: Cronjob, now: number): void {
+    setFireFields(job, now);
+    saveSlots();
+    eventHandler({ type: "cronjob_updated", cronjob: job });
   }
 
   function runCronjobNow(id: string, username: string): CronjobRun | null {
@@ -3126,6 +3192,48 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     })();
   }
 
+  // The boot slot check: while the job's overdue slot has its scheduled
+  // row in runs.json (a crash or a failed save after that row), set the
+  // job's fields as the tick did after it, and go on with the next slot.
+  // Returns true when it moved the job. A runs.json that cannot be read
+  // counts as holding a row for every overdue slot: a corrupt file can lose
+  // slots, never run one twice.
+  function moveJobPastSlotsWithRows(job: Cronjob, now: number): boolean {
+    let rows: CronjobRun[] | null;
+    try {
+      rows = loadRunsStrict(job.id);
+    } catch (err) {
+      console.error(
+        `Cronjob ${job.id}: runs.json cannot be read; its overdue runs are skipped:`,
+        errMessage(err),
+      );
+      rows = null;
+    }
+    let moved = false;
+    // Each step moves nextFireAt later; the bound only guards a schedule
+    // whose next slot does not move.
+    for (let i = 0; i < 10_000; i++) {
+      const slotAt = job.nextFireAt;
+      if (slotAt === null || slotAt > now) break;
+      const row =
+        rows === null
+          ? null
+          : rows.find((r) => r.trigger === "scheduled" && r.slotAt === slotAt);
+      if (rows !== null && !row) break;
+      if (!row) setFireFields(job, slotAt);
+      else if (row.status === "skipped")
+        job.nextFireAt = nextSlot(
+          job,
+          job.lastFireAt ?? job.createdAt,
+          row.startedAt,
+        );
+      else setFireFields(job, row.startedAt);
+      moved = true;
+      if (job.nextFireAt === slotAt) break;
+    }
+    return moved;
+  }
+
   function startCronjobScheduler() {
     // Load configs and cronjobsPrompt (with one-shot migration from the legacy
     // location in office-config.json - see migrateCronjobsPromptFromOfficeConfig).
@@ -3166,13 +3274,17 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     for (const job of cronjobs) {
       const schedule = clampSchedule(job.schedule);
       // Keep an overdue slot so the initial tick fires it as the catch-up;
-      // recomputing from `now` would skip to the next future slot.
+      // recomputing from `now` would skip to the next future slot. A slot
+      // that already has its row (a crash or a failed save after the row)
+      // is moved past instead; the first overdue slot with no row is then
+      // the catch-up.
       if (
         job.enabled &&
         schedule.type !== "none" &&
         typeof job.nextFireAt === "number" &&
         job.nextFireAt <= now
       ) {
+        if (moveJobPastSlotsWithRows(job, now)) dirty = true;
         continue;
       }
       const anchor = job.lastFireAt ?? job.createdAt;
@@ -3182,7 +3294,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         dirty = true;
       }
     }
-    if (dirty) saveCronjobs(cronjobs);
+    if (dirty) saveSlots();
 
     for (const jobId of listAllCronjobIdsOnDisk()) {
       const runs = loadRuns(jobId);

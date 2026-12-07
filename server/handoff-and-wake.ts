@@ -72,6 +72,12 @@ import {
 } from "./restart-wake.ts";
 import { flushRunning, queueHeld } from "./queue-flush.ts";
 import { serverStopping } from "./server-stop.ts";
+import { limitResumeKey, TIMER_DEDUPE_TTL_MS } from "./queue-dedupe-keys.ts";
+
+// A failed save of a resume's clear is saved again after this long.
+const LIMIT_RESUME_SAVE_RETRY_MS = 5_000;
+// A resume whose queue write failed (500) is tried again after this long.
+const LIMIT_RESUME_ENQUEUE_RETRY_MS = 60_000;
 
 export interface HandoffAndWakeDeps {
   agents: Map<string, ManagedAgent>;
@@ -103,7 +109,8 @@ export interface HandoffAndWakeDeps {
   ) => void;
   releaseBackendHold: (agentId: string, managed: ManagedAgent) => void;
   requestFlush: (agentId: string, label: string) => void;
-  persistAll: () => void;
+  // False when the write of agents.json failed.
+  persistAll: () => boolean;
   getAgentDisplay: (
     agentId: string,
   ) => { name: string; roomName: string } | null;
@@ -115,6 +122,8 @@ export interface HandoffAndWakeDeps {
       limitResume?: boolean;
       limitResumeMemberIds?: string[];
       restartWake?: boolean;
+      clientMessageId?: string;
+      dedupeTtlMs?: number;
     },
   ) => EnqueueResult;
   persistQueueState: (agentId: string, managed: ManagedAgent) => void;
@@ -387,6 +396,47 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
   // managed.limitResumeAt; this map holds the timer that waits for it.
   const limitResumeTimers = new Map<string, unknown>();
 
+  // A clear of a resume whose save of agents.json failed: saved again on a
+  // short timer until a save works (any later persistAll also writes it).
+  // A restart before that loads the resume again: a sent one is deduped by
+  // its queue key; a dropped one can go out (internal-docs/
+  // scheduled-messages-design.md).
+  let resumeSaveRetry: unknown;
+  function persistResumeClear(): void {
+    if (persistAll() || resumeSaveRetry !== undefined) return;
+    const retry = () => {
+      resumeSaveRetry = undefined;
+      if (!persistAll())
+        resumeSaveRetry = limitResumeClock.setTimeout(
+          retry,
+          LIMIT_RESUME_SAVE_RETRY_MS,
+        );
+    };
+    resumeSaveRetry = limitResumeClock.setTimeout(
+      retry,
+      LIMIT_RESUME_SAVE_RETRY_MS,
+    );
+  }
+
+  // A due resume whose enqueue answered 500 (the queue could not save it):
+  // kept, and tried again after this long.
+  function retryLimitResumeLater(agentId: string) {
+    const prev = limitResumeTimers.get(agentId);
+    if (prev !== undefined) limitResumeClock.clearTimeout(prev);
+    const timer = limitResumeClock.setTimeout(() => {
+      limitResumeTimers.delete(agentId);
+      fireLimitResume(agentId);
+    }, LIMIT_RESUME_ENQUEUE_RETRY_MS);
+    limitResumeTimers.set(agentId, timer);
+  }
+
+  // The manager stopped: no retry writes over the next office's files.
+  function stopLimitResumeRetries(): void {
+    if (resumeSaveRetry !== undefined)
+      limitResumeClock.clearTimeout(resumeSaveRetry);
+    resumeSaveRetry = undefined;
+  }
+
   function scheduleLimitResume(
     agentId: string,
     managed: ManagedAgent,
@@ -434,7 +484,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       managed.limitResumeAt = null;
       dropped++;
     }
-    if (dropped > 0) persistAll();
+    if (dropped > 0) persistResumeClear();
   }
 
   function dropLimitResume(agentId: string, managed: ManagedAgent): void {
@@ -443,7 +493,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     const timer = limitResumeTimers.get(agentId);
     if (timer !== undefined) limitResumeClock.clearTimeout(timer);
     limitResumeTimers.delete(agentId);
-    if (agents.get(agentId) === managed) persistAll();
+    if (agents.get(agentId) === managed) persistResumeClear();
   }
 
   // Boot: a pending resume of the conversation the agent restored. One due
@@ -481,21 +531,25 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     return null;
   }
 
-  // The pending resume is cleared before the send, whatever the outcome, so
-  // a resume never repeats. The queue does the rest: it wakes a released
-  // session, resumes an agent in the error state, and applies the member
-  // usage cap.
+  // Exactly once: the skip check, then the send under the key
+  // limit-resume:<agent id>:<due time>, then the clear. A crash or a failed
+  // save of the clear fires the resume again after the restart, and the
+  // queue drops that copy by its key (kept 24 h). A queue that could not
+  // save the send (500) keeps the resume for a retry; every other answer
+  // clears it. The queue does the rest: it wakes a released session,
+  // resumes an agent in the error state, and applies the member usage cap.
   function fireLimitResume(agentId: string): void {
     const managed = agents.get(agentId);
     if (!managed || managed.limitResumeAt === null) return;
-    if (limitResumeClock.now() < managed.limitResumeAt) {
+    const dueAt = managed.limitResumeAt;
+    if (limitResumeClock.now() < dueAt) {
       scheduleLimitResume(agentId, managed);
       return;
     }
-    dropLimitResume(agentId, managed);
     const skip = limitResumeSkipReason(managed);
     const self = getAgentDisplay(agentId);
     if (skip || !self) {
+      dropLimitResume(agentId, managed);
       console.log(
         `Resume after usage limit skipped for ${agentId}: ${skip ?? "agent not found"}`,
       );
@@ -515,11 +569,25 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
       // turnMemberIds is not persisted, so a resume that fires after a
       // restart has none.
       limitResumeMemberIds: [...managed.info.turnMemberIds],
+      clientMessageId: limitResumeKey(agentId, dueAt),
+      dedupeTtlMs: TIMER_DEDUPE_TTL_MS,
     });
-    if (!result.ok)
+    // The enqueue can drop the resume itself (a turn starts); then this
+    // fire keeps and clears nothing more.
+    const stillPending = managed.limitResumeAt === dueAt;
+    if (!result.ok) {
+      if (result.status === 500 && stillPending) {
+        console.warn(
+          `Resume after usage limit not saved for ${agentId}; trying again in a minute: ${result.error}`,
+        );
+        retryLimitResumeLater(agentId);
+        return;
+      }
       console.warn(
         `Resume after usage limit not delivered to ${agentId}: ${result.status} ${result.error}`,
       );
+    }
+    if (stillPending) dropLimitResume(agentId, managed);
   }
 
   // Wake after a server restart (server/restart-wake.ts). The record is
@@ -966,6 +1034,7 @@ export function createHandoffAndWake(deps: HandoffAndWakeDeps) {
     dropLimitResume,
     dropAllLimitResumes,
     restoreLimitResume,
+    stopLimitResumeRetries,
     recordTurnStart,
     scheduleTurnRecordClear,
     forgetTurnRecord,

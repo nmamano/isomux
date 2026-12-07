@@ -22,7 +22,14 @@
 // Zero LLM.
 
 import { describe, it, expect, afterEach } from "bun:test";
-import { mkdirSync, renameSync, rmdirSync, statSync, writeFileSync } from "fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { join, relative } from "path";
 import {
   clearTestManagedOfficeEnv,
@@ -528,6 +535,37 @@ async function startResumableRun(holdResumed = false, hangOnClose = false) {
     breakLog,
   };
 }
+
+// Task bffcd461: a run's send to an agent keeps its clientMessageId under
+// the job's own key in the receiver's queue, so it never blocks another
+// sender's send or a timer's key ("scheduled:...", "limit-resume:...").
+describe("routes/cron run send to an agent: the dedupe key", () => {
+  it("the receiver's queue keeps the run's clientMessageId as cron:<job id>:<id>", async () => {
+    const live = await startLiveRun();
+    const room = live.srv.agentManager.getRooms()[0];
+    const receiver = await live.srv.agentManager.spawn(
+      "Receiver",
+      live.srv.workDir,
+      "default",
+      undefined,
+      undefined,
+      room.id,
+    );
+    if (!receiver) throw new Error("spawn returned null");
+    const r = await httpJson(live.srv, `/api/agents/${receiver.id}/messages`, {
+      method: "POST",
+      bearer: live.token,
+      body: { text: "from the run", clientMessageId: "run-key" },
+    });
+    expect(r.status).toBe(200);
+    const store = JSON.parse(
+      readFileSync(join(live.srv.stateRoot, "message-queues.json"), "utf8"),
+    ) as Record<string, { dedupe?: Record<string, number> }>;
+    expect(Object.keys(store[receiver.id]?.dedupe ?? {})).toEqual([
+      `cron:${live.job.id}:run-key`,
+    ]);
+  });
+});
 
 // Task 44872c41: the 200 means the follow-up is in the run log; a refusal is an
 // HTTP error the composer keeps as a not-sent attempt; a resend with the same

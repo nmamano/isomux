@@ -87,8 +87,8 @@ The Isomux server has two useful scheduling and delivery pieces:
   (`server/cronjob-manager.ts:233-235`, `server/cronjob-manager.ts:1152-1180`,
   `server/cronjob-manager.ts:2025-2042`). A run has a 30-minute hard timeout and
   records bootstrap failure in its transcript (`server/cronjob-manager.ts:1090-1110`).
-- Agent scheduled messages persist before delivery and use at-least-once queue
-  handoff semantics (`server/scheduled-messages.ts:1-23`). They check due work
+- Agent scheduled messages persist before delivery and hand off to the queue
+  exactly once (`server/scheduled-messages.ts:1-23`). They check due work
   every 30 seconds (`server/scheduled-messages.ts:29-33`). They can wake a polling
   agent, but they are not a human pager.
 

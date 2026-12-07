@@ -141,6 +141,8 @@ witnesses=(
   MsgFit:W_DropFit MsgFit:W_KilledSender MsgQuota:W_Quota
   MsgResume:W_ResumeSent MsgResume:W_ResumeAfterRestart
   MsgResume:W_ResumeDropped
+  MsgCrash:W_Deduped MsgCrash:W_CancelDelivered MsgSave:W_RetrySave
+  MsgResume:W_ResumeDeduped RunCrash:W_SlotChecked RunSave:W_SlotChecked
   RunTriggers:W_Ran RunTriggers:W_Skipped RunTriggers:W_Webhook
   RunTriggers:W_CatchUp RunCrash:W_Cut RunCrash:W_CatchUp
   RunWait:W_Wait RunWait:W_WaitOver RunNotice:W_Notice RunNotice:W_Refused
@@ -159,9 +161,17 @@ mutants=(
   'noFitCheck:"noFitCheck":MsgFit:FitAtFire'
   'leapfrog:"leapfrog":MsgSave:NoLeapfrog'
   'dropOn500:"dropOn500":MsgSave:NoLoss'
-  'sendThenDrop:"sendThenDrop":MsgResume:ResumeOnce'
+  'noDedupeKey:"noDedupeKey":MsgCrash:AtMostOnce'
+  'noDedupeKey:"noDedupeKey":MsgSave:AtMostOnce'
+  'cancelLive:"cancelLive":MsgCrash:CancelHonest'
+  'noResumeKey:"noResumeKey":MsgResume:ResumeOnce'
+  'noResumeKey:"noResumeKey":MsgResumeSave:ResumeOnce'
   'dropMemOnly:"dropMemOnly":MsgResume:NoResumeAfterDrop'
-  'rowThenSave:"rowThenSave":RunCrash:OneRunPerSlot'
+  'saveThenRow:"saveThenRow":RunCrash:NoSlotLost'
+  'noSlotCheck:"noSlotCheck":RunCrash:OneRunPerSlot'
+  'noSlotCheck:"noSlotCheck":RunSave:OneRunPerSlot'
+  'oneSlotCheck:"oneSlotCheck":RunSave:OneRunPerSlot'
+  'rowNotThrown:"rowNotThrown":RunSave:NoSlotLost'
   'noCatchUp:"noCatchUp":RunTriggers:NoSlotLost'
   'noSkip:"noSkip":RunTriggers:NoOverlap'
   'ignoreWait:"ignoreWait":RunWait:WaitHolds'
@@ -176,17 +186,8 @@ mutants=(
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  refireAfterCrash:MsgCrash:AtMostOnce
-  refireAfterCrash:MsgCrash:CancelHonest
-  refireAfterFailedSave:MsgSave:AtMostOnce
-  refireAfterFailedSave:MsgSave:CancelHonest
   killedSenderUnfit:MsgFit:FitAtFire
-  resumeFailedSave:MsgResumeSave:ResumeOnce
-  resumeFailedSave:MsgResumeSave:NoResumeAfterDrop
-  lostFireOnCrash:RunCrash:NoSlotLost
-  refireAfterFailedJobSave:RunSave:OneRunPerSlot
-  refireAfterFailedJobSave:RunSave:Spaced
-  lostRowOnFailedSave:RunSave:NoSlotLost
+  dropBackAfterFailedSave:MsgResumeSave:NoResumeAfterDrop
 )
 
 if [ $# -gt 0 ]; then

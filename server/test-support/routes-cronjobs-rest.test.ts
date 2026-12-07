@@ -637,6 +637,46 @@ describe("cronjob REST", () => {
       expect(typeof (r.body as { runId?: string }).runId).toBe("string");
     });
 
+    // Task bffcd461: a run starts only with its row on disk. When the row
+    // cannot be written, Run now answers 500 and starts nothing (a run with
+    // no row would end with nothing updated and no failure notice). The
+    // write fails while a directory stands where the atomic write puts its
+    // temp file.
+    it("POST /api/cronjobs/:id/runs whose row cannot be written -> 500 persist_failed, nothing started", async () => {
+      const srv = await startTestServer();
+      server = srv;
+      const owner = await srv.seedOwner("Morgan");
+      const job = seedJob(srv, "Morgan");
+      const runsFile = join(srv.stateRoot, "cronjobs", job.id, "runs.json");
+      mkdirSync(`${runsFile}.tmp`, { recursive: true });
+      try {
+        const r = await api(srv, `/api/cronjobs/${job.id}/runs`, {
+          method: "POST",
+          rawSessionId: owner.rawSessionId,
+          body: {},
+        });
+        expect([
+          r.status,
+          (r.body as { error?: { code?: string } }).error?.code,
+        ]).toEqual([500, "persist_failed"]);
+      } finally {
+        rmSync(`${runsFile}.tmp`, { recursive: true, force: true });
+      }
+      expect(srv.fakeBackend.createSessionCount).toBe(0);
+      // The control: with the disk back, the same request starts the run.
+      const ok = await api(srv, `/api/cronjobs/${job.id}/runs`, {
+        method: "POST",
+        rawSessionId: owner.rawSessionId,
+        body: {},
+      });
+      expect(ok.status).toBe(200);
+      await waitUntil(
+        () => srv.fakeBackend.createSessionCount === 1,
+        2000,
+        "run started",
+      );
+    });
+
     it("a REST cron.create fans out cronjob_added through the emit() helper", async () => {
       const srv = await startTestServer();
       server = srv;

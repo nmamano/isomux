@@ -28,6 +28,9 @@ export function makeFakeCronPersistence(): CronPersistence {
     saveCronjobs: (next) => {
       cronjobs = next;
     },
+    saveCronjobsOrThrow: (next) => {
+      cronjobs = next;
+    },
     loadCronjobsPrompt: () => cronjobsPrompt,
     saveCronjobsPrompt: (value) => {
       cronjobsPrompt = value;
@@ -36,6 +39,7 @@ export function makeFakeCronPersistence(): CronPersistence {
     loadCronjobHistory: () => ({}),
     saveCronjobHistory: () => {},
     loadRuns: (jobId) => runsByJob.get(jobId) ?? [],
+    loadRunsStrict: (jobId) => runsByJob.get(jobId) ?? [],
     saveRuns: (jobId, runs) => {
       runsByJob.set(jobId, runs);
     },

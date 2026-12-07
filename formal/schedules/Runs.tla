@@ -12,9 +12,16 @@ EXTENDS Naturals, FiniteSets
 \* (formal/schedules/conformance.test.ts). A fact that names a gap turns
 \* red when the gap is fixed: then take the gap out of KnownGaps.
 \*
-\* tick() saves the job's next slot, then fire() writes the run's row:
-\* "saveThenRow" (a crash between loses the slot: gap lostFireOnCrash).
-TICK_ORDER == "saveThenRow"
+\* fire() writes the run's row, then moves the job past the slot and saves
+\* it (FireSlot.commit): "rowThenSave". A crash between leaves the slot
+\* with its row, which the boot checks (BOOT_SLOT_CHECK).
+TICK_ORDER == "rowThenSave"
+\* A row that cannot be written throws: nothing starts, in every trigger,
+\* and the tick keeps the slot for its next run.
+ROW_SAVE == "throws"
+\* The boot moves an overdue slot that has its row (slotAt) past it, as the
+\* tick did after that row; a slot with no row is the catch-up.
+BOOT_SLOT_CHECK == "skipSlotWithRow"
 \* The run starts that come after an await that follows the limit check,
 \* and check the limits again after their last await, in the same step as
 \* the start, so a demotion or a pack save inside the await refuses the
@@ -48,7 +55,7 @@ Gap(g) == g \in KnownGaps
 Limit(l) == l \in Limits
 Fam(f) == f \in Families
 
-ASSUME TICK_ORDER = "saveThenRow" /\ NOTICE_EVERY >= 1
+ASSUME TICK_ORDER = "rowThenSave" /\ NOTICE_EVERY >= 1
 ASSUME Kind \in {"session", "command", "target"} /\ Host \in {"office", "member"}
 
 \* Where the check and the start of a run are apart (an await between).
@@ -87,7 +94,6 @@ VARIABLES
     badStart,   \* a run started in the check's own step while the checks
                 \* refuse it
     lateBad,    \* a run started after an await while the checks refuse it
-    saveDue,    \* rowThenSave mutant: the job save after the row is due
     catchUp,    \* the boot kept an overdue slot
     caught,     \* a tick fired a slot the boot kept
     waitOver,   \* a tick fired the slot a wait held back
@@ -103,7 +109,7 @@ VARIABLES
     steps, restarts
 
 vars == <<now, up, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
-          makerOk, noPack, badStart, lateBad, saveDue, catchUp, caught,
+          makerOk, noPack, badStart, lateBad, catchUp, caught,
           waitOver, refusedSeen, consumed, firedAt, waitBroken, lastFire,
           tooSoon, notices, noticeBad, noticeOwed, steps, restarts>>
 
@@ -139,7 +145,6 @@ Init ==
   /\ noPack = TRUE
   /\ badStart = FALSE
   /\ lateBad = FALSE
-  /\ saveDue = FALSE
   /\ catchUp = FALSE
   /\ caught = FALSE
   /\ waitOver = FALSE
@@ -168,7 +173,7 @@ ChecksPass == makerOk /\ (noPack \/ ~PackApplies)
 InFlight ==
   \E r \in Runs : trig[r] = "scheduled" /\ phase[r] \in {"check", "await", "running"}
                   /\ Kind # "target"
-Idle == up /\ pending = 0 /\ ~saveDue
+Idle == up /\ pending = 0
 
 Free == nRuns < MaxRuns
 New == nRuns + 1
@@ -176,11 +181,15 @@ New == nRuns + 1
 \* Run start: record the start against what the checks would say now.
 Start(r) == badStart' = (badStart \/ ~ChecksPass)
 
-\* The row write (appendRun writes the file; a failed write is caught).
-Row(r, st, tg, sl) ==
-  \/ rowOf' = [rowOf EXCEPT ![r] = [st |-> st, trig |-> tg, slot |-> sl,
-                                     at |-> r]]
-  \/ Limit("saveFail") /\ UNCHANGED rowOf
+\* A row as appendRun writes it: `at` is its start time (startedAt).
+RowRec(st, tg, sl) == [st |-> st, trig |-> tg, slot |-> sl, at |-> now]
+
+\* The row write of run r when `w` (written); a run whose row write failed
+\* goes on only in the rowNotThrown mutant (ROW_SAVE: the write throws and
+\* nothing starts, Fire's callers).
+Row(w, r, st, tg, sl) ==
+  IF w THEN rowOf' = [rowOf EXCEPT ![r] = RowRec(st, tg, sl)]
+  ELSE UNCHANGED rowOf
 
 \* ---------------------------------------------------------------------------
 \* The failure notice at a run's end (afterRunEnd): the streak counts the
@@ -236,36 +245,63 @@ EndRun(r, st, limitAt) == EndRunAs(r, st, limitAt, "done")
 \* fire(): the row, then the checks and the start. The office host checks
 \* and starts in one synchronous step; the split paths record the run and
 \* start after an await.
-Fire(tg, sl) ==
+FireAs(tg, sl, w) ==
   /\ Free
   /\ nRuns' = New
   /\ trig' = [trig EXCEPT ![New] = tg]
   /\ slotOf' = [slotOf EXCEPT ![New] = sl]
   /\ IF Host = "member" /\ Kind # "target"
      THEN \* The row first; the check through the member's host after an await.
-          /\ Row(New, "running", tg, sl)
+          /\ Row(w, New, "running", tg, sl)
           /\ phase' = [phase EXCEPT ![New] = "check"]
           /\ UNCHANGED <<badStart, notices, noticeBad, noticeOwed, refusedSeen>>
      ELSE IF ChecksPass \/ Bug("noCheck")
-     THEN /\ Row(New, "running", tg, sl)
+     THEN /\ Row(w, New, "running", tg, sl)
           /\ IF Split
              THEN phase' = [phase EXCEPT ![New] = "await"]
                   /\ UNCHANGED badStart
              ELSE phase' = [phase EXCEPT ![New] = "running"] /\ Start(New)
           /\ UNCHANGED <<notices, noticeBad, noticeOwed, refusedSeen>>
      ELSE \* Refused: the row is written ended failed, and afterRunEnd runs.
-          /\ \/ /\ rowOf' = [rowOf EXCEPT ![New] = [st |-> "failed", trig |-> tg,
-                                                     slot |-> sl, at |-> New]]
-                /\ LET k == StreakAt(rowOf', New)
-                       gets == tg \in UNATTENDED /\ NoticeDue(k)
-                   IN /\ notices' = [notices EXCEPT ![New] = IF gets THEN 1 ELSE 0]
-                      /\ noticeOwed' = (noticeOwed \/ (tg \in UNATTENDED /\ k = 1 /\ ~gets))
-                      /\ noticeBad' = (noticeBad \/ (gets /\ (k - 1) % NOTICE_EVERY # 0))
-             \/ /\ Limit("saveFail") /\ UNCHANGED rowOf
-                /\ UNCHANGED <<notices, noticeBad, noticeOwed>>
+          /\ IF w
+             THEN /\ rowOf' = [rowOf EXCEPT ![New] = RowRec("failed", tg, sl)]
+                  /\ LET k == StreakAt(rowOf', New)
+                         gets == tg \in UNATTENDED /\ NoticeDue(k)
+                     IN /\ notices' = [notices EXCEPT ![New] = IF gets THEN 1 ELSE 0]
+                        /\ noticeOwed' = (noticeOwed \/ (tg \in UNATTENDED /\ k = 1 /\ ~gets))
+                        /\ noticeBad' = (noticeBad \/ (gets /\ (k - 1) % NOTICE_EVERY # 0))
+             ELSE UNCHANGED <<rowOf, notices, noticeBad, noticeOwed>>
           /\ phase' = [phase EXCEPT ![New] = "done"]
           /\ refusedSeen' = TRUE
           /\ UNCHANGED badStart
+
+\* fire() with its row written; with a failed write only in the rowNotThrown
+\* mutant (the code throws, and the caller starts nothing).
+Fire(tg, sl) ==
+  \/ FireAs(tg, sl, TRUE)
+  \/ Limit("saveFail") /\ Bug("rowNotThrown") /\ FireAs(tg, sl, FALSE)
+
+\* The row write throws (ROW_SAVE): nothing of the run exists.
+FireThrows == Limit("saveFail") /\ ~Bug("rowNotThrown")
+
+\* The job after a scheduled fire now (the tick's fields): the last fire,
+\* the end of a wait it held back, the next slot; saved.
+FireFields(j, t) ==
+  LET j1 == [j EXCEPT !.last = t,
+               !.wait = IF @ # Null /\ t >= @ THEN Null ELSE @]
+  IN [j1 EXCEPT !.next = NextSlot(j1, t, t)]
+Commit == jm' = FireFields(jm, now) /\ SaveJob(FireFields(jm, now))
+
+\* The record of a scheduled fire of slot sl now, for the properties.
+Fired(sl) ==
+  /\ caught' = (caught \/ catchUp)
+  /\ catchUp' = FALSE
+  /\ waitOver' = (waitOver \/ (jm.wait # Null /\ now >= jm.wait))
+  /\ consumed' = consumed \cup {sl}
+  /\ firedAt' = [firedAt EXCEPT ![now] = @ + 1]
+  /\ waitBroken' = (waitBroken \/ (jm.wait # Null /\ now < jm.wait))
+  /\ tooSoon' = (tooSoon \/ (lastFire # 0 /\ now - lastFire < Period))
+  /\ lastFire' = now
 
 \* The member's check, after the first await (startMemberRun; for a
 \* command, inside fireCommandJob's async part).
@@ -277,7 +313,7 @@ MemberCheck(r) ==
           /\ UNCHANGED <<rowOf, notices, noticeBad, noticeOwed, jm, jd>>
      ELSE EndRun(r, "failed", Null)
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
-                 badStart, lateBad, saveDue, catchUp, caught, waitOver,
+                 badStart, lateBad, catchUp, caught, waitOver,
                  refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
                  steps, restarts>>
 
@@ -293,7 +329,7 @@ LateStart(r) ==
           /\ lateBad' = (lateBad \/ ~ChecksPass)
           /\ UNCHANGED <<rowOf, notices, noticeBad, noticeOwed, jm, jd>>
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
-                 badStart, saveDue, catchUp, caught, waitOver, refusedSeen,
+                 badStart, catchUp, caught, waitOver, refusedSeen,
                  consumed, firedAt, waitBroken, lastFire, tooSoon, steps,
                  restarts>>
 
@@ -307,12 +343,15 @@ End(r) ==
      \/ /\ Kind = "session" /\ Fam("wait")
         /\ \E at \in (now + 1)..(now + Period) : EndRun(r, "failed", at)
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, makerOk, noPack,
-                 badStart, lateBad, saveDue, catchUp, caught, waitOver,
+                 badStart, lateBad, catchUp, caught, waitOver,
                  refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
                  steps, restarts>>
 
 \* ---------------------------------------------------------------------------
-\* tick(): a due slot of a job that is on.
+\* tick(): a due slot of a job that is on. A skip writes its row and moves
+\* the job past the slot in one step; a fire is TickFire, in the same
+\* synchronous block (pending names its slot). A row write that throws
+\* (FireThrows) changes nothing: the slot stays for the next tick.
 Tick ==
   /\ Idle
   /\ Timed
@@ -322,58 +361,63 @@ Tick ==
           LET j2 == [jm EXCEPT !.next = NextSlot(jm,
                        IF jm.last = Null THEN Created ELSE jm.last, now)]
           IN /\ Free
+             /\ \E w \in (IF Limit("saveFail") /\ Bug("rowNotThrown")
+                          THEN BOOLEAN ELSE {TRUE}) :
+                  Row(w, New, "skipped", "scheduled", jm.next)
              /\ nRuns' = New
              /\ trig' = [trig EXCEPT ![New] = "scheduled"]
              /\ slotOf' = [slotOf EXCEPT ![New] = jm.next]
-             /\ Row(New, "skipped", "scheduled", jm.next)
              /\ phase' = [phase EXCEPT ![New] = "done"]
              /\ consumed' = consumed \cup {jm.next}
              /\ jm' = j2 /\ SaveJob(j2)
              /\ UNCHANGED <<pending, firedAt, waitBroken, lastFire, tooSoon,
                             caught, catchUp, waitOver>>
-     ELSE \* last, the wait it held back, the next slot: saved, then fire.
-          LET j1 == [jm EXCEPT !.last = now,
-                       !.wait = IF @ # Null /\ now >= @ THEN Null ELSE @]
-              j2 == [j1 EXCEPT !.next = NextSlot(j1, now, now)]
-          IN /\ jm' = j2
-             /\ IF Bug("rowThenSave")
-                THEN UNCHANGED jd   \* saved after the row (TickSave)
-                ELSE SaveJob(j2)
-             /\ caught' = (caught \/ catchUp)
-             /\ catchUp' = FALSE
-             /\ waitOver' = (waitOver \/ (jm.wait # Null /\ now >= jm.wait))
-             /\ pending' = jm.next
-             /\ consumed' = consumed \cup {jm.next}
-             /\ firedAt' = [firedAt EXCEPT ![now] = @ + 1]
-             /\ waitBroken' = (waitBroken \/ (jm.wait # Null /\ now < jm.wait))
-             /\ tooSoon' = (tooSoon \/ (lastFire # 0 /\ now - lastFire < Period))
-             /\ lastFire' = now
-             /\ UNCHANGED <<nRuns, trig, slotOf, rowOf, phase>>
-  /\ UNCHANGED <<now, up, makerOk, noPack, badStart, lateBad, saveDue,
+     ELSE IF Bug("saveThenRow")
+     THEN \* The old order: the next slot saved, then the row (TickFire).
+          /\ Commit
+          /\ Fired(jm.next)
+          /\ pending' = jm.next
+          /\ UNCHANGED <<nRuns, trig, slotOf, rowOf, phase>>
+     ELSE /\ pending' = jm.next
+          /\ UNCHANGED <<jm, jd, nRuns, trig, slotOf, rowOf, phase, catchUp,
+                         caught, waitOver, consumed, firedAt, waitBroken,
+                         lastFire, tooSoon>>
+  /\ UNCHANGED <<now, up, makerOk, noPack, badStart, lateBad,
                  refusedSeen, notices, noticeBad, noticeOwed, steps, restarts>>
 
-\* The fire that tick's save leads to, in the same synchronous block (only
-\* a crash comes between).
+\* The fire of the slot `pending`: fire() writes the row, then commit
+\* (FireSlot.commit) moves the job past the slot and saves it, then the run
+\* starts; only a crash comes between the row and the commit (the boot slot
+\* check then finds the row). A row write that throws starts nothing and
+\* leaves the slot.
 TickFire ==
   /\ up /\ pending # 0
-  /\ Fire("scheduled", pending)
   /\ pending' = 0
-  /\ saveDue' = Bug("rowThenSave")
-  /\ UNCHANGED <<jm, jd>>
-  /\ UNCHANGED <<now, up, makerOk, noPack, lateBad, catchUp, caught,
-                 waitOver, consumed, firedAt, waitBroken, lastFire, tooSoon,
-                 steps, restarts>>
-
-\* The rowThenSave mutant's job save, after the row.
-TickSave ==
-  /\ up /\ saveDue
-  /\ saveDue' = FALSE
-  /\ SaveJob(jm)
-  /\ UNCHANGED <<now, up, jm, rowOf, nRuns, phase, trig, slotOf, pending,
-                 makerOk, noPack, badStart, lateBad, catchUp, caught,
-                 waitOver, refusedSeen, consumed, firedAt, waitBroken,
-                 lastFire, tooSoon, notices, noticeBad, noticeOwed, steps,
-                 restarts>>
+  /\ IF Bug("saveThenRow")
+     THEN /\ \/ Fire("scheduled", pending)
+             \/ FireThrows /\ UNCHANGED <<nRuns, trig, slotOf, rowOf, phase,
+                                          badStart, notices, noticeBad,
+                                          noticeOwed, refusedSeen>>
+          /\ UNCHANGED <<jm, jd, catchUp, caught, waitOver, consumed, firedAt,
+                         waitBroken, lastFire, tooSoon, up, restarts>>
+     ELSE \/ /\ Fire("scheduled", pending)
+             /\ Commit
+             /\ Fired(pending)
+             /\ UNCHANGED <<up, restarts>>
+          \/ /\ FireThrows
+             /\ UNCHANGED <<nRuns, trig, slotOf, rowOf, phase, badStart,
+                            notices, noticeBad, noticeOwed, refusedSeen, jm,
+                            jd, catchUp, caught, waitOver, consumed, firedAt,
+                            waitBroken, lastFire, tooSoon, up, restarts>>
+          \/ /\ Limit("crash")
+             \* The row is written; a crash comes before the commit.
+             /\ restarts < MaxRestarts
+             /\ FireAs("scheduled", pending, TRUE)
+             /\ Fired(pending)
+             /\ up' = FALSE
+             /\ restarts' = restarts + 1
+             /\ UNCHANGED <<jm, jd>>
+  /\ UNCHANGED <<now, makerOk, noPack, lateBad, steps>>
 
 \* Run now (a member) and a webhook delivery: no on check, no skip.
 Trigger ==
@@ -381,7 +425,7 @@ Trigger ==
   /\ Fam("triggers")
   /\ \E tg \in {"manual", "webhook"} : Fire(tg, 0)
   /\ UNCHANGED <<jm, jd, pending>>
-  /\ UNCHANGED <<now, up, makerOk, noPack, lateBad, saveDue, catchUp, caught,
+  /\ UNCHANGED <<now, up, makerOk, noPack, lateBad, catchUp, caught,
                  waitOver, consumed, firedAt, waitBroken, lastFire, tooSoon,
                  steps, restarts>>
 
@@ -433,7 +477,7 @@ Change ==
            IN jm' = j2 /\ SaveJob(j2)
         /\ UNCHANGED <<makerOk, noPack, rowOf, phase, notices, noticeBad, noticeOwed>>
   /\ UNCHANGED <<now, up, nRuns, trig, slotOf, pending, badStart, lateBad,
-                 saveDue, catchUp, caught, waitOver, refusedSeen, consumed,
+                 catchUp, caught, waitOver, refusedSeen, consumed,
                  firedAt, waitBroken, lastFire, tooSoon, restarts>>
 
 \* The clock: between ticks (a tick runs every minute, a step is longer),
@@ -445,7 +489,7 @@ Advance ==
   /\ now < MaxTime
   /\ now' = now + 1
   /\ UNCHANGED <<up, jm, jd, rowOf, nRuns, phase, trig, slotOf, pending,
-                 makerOk, noPack, badStart, lateBad, saveDue, catchUp, caught,
+                 makerOk, noPack, badStart, lateBad, catchUp, caught,
                  waitOver, refusedSeen, consumed, firedAt, waitBroken,
                  lastFire, tooSoon, notices, noticeBad, noticeOwed, steps,
                  restarts>>
@@ -458,41 +502,59 @@ Crash ==
   /\ restarts' = restarts + 1
   /\ up' = FALSE
   /\ pending' = 0
-  /\ saveDue' = FALSE
   /\ UNCHANGED <<now, jm, jd, rowOf, nRuns, phase, trig, slotOf, makerOk,
                  noPack, badStart, lateBad, catchUp, caught, waitOver,
                  refusedSeen, consumed, firedAt, waitBroken, lastFire,
                  tooSoon, notices, noticeBad, noticeOwed, steps>>
 
-\* Boot (startCronjobScheduler): load the job; keep an overdue slot of a
-\* job that is on (the catch-up), else the next slot from the last fire;
-\* end every running row as cut by the restart.
+\* Boot (startCronjobScheduler): load the job; an overdue slot of a job
+\* that is on is kept (the catch-up), unless it has its scheduled row
+\* (BOOT_SLOT_CHECK): then the job takes the fields the tick gave it after
+\* that row, and a next slot that is overdue too is the catch-up. A slot
+\* that is not overdue: the next slot from the last fire. Every running
+\* row ends as cut by the restart.
+WithRow(sl) ==
+  {r \in Runs : rowOf[r].trig = "scheduled" /\ rowOf[r].slot = sl}
+\* The job past the slot it names, after that slot's row.
+PastRow(j) ==
+  LET row == rowOf[CHOOSE r \in WithRow(j.next) : TRUE]
+  IN IF row.st = "skipped"
+     THEN [j EXCEPT !.next = NextSlot(j,
+             IF j.last = Null THEN Created ELSE j.last, row.at)]
+     ELSE FireFields(j, row.at)
+\* Past every overdue slot that has its row (each step moves the slot
+\* later; there are at most MaxRuns rows).
+RECURSIVE PastRows(_, _)
+PastRows(j, k) ==
+  IF k = 0 \/ j.next = Null \/ j.next > now \/ WithRow(j.next) = {}
+  THEN j ELSE PastRows(PastRow(j), k - 1)
 Boot ==
   /\ ~up
   /\ up' = TRUE
-  /\ LET keep == jd.on /\ Timed /\ jd.next # Null /\ jd.next <= now
-                 /\ ~Bug("noCatchUp")
+  /\ LET overdue == jd.on /\ Timed /\ jd.next # Null /\ jd.next <= now
+         keep == overdue /\ ~Bug("noCatchUp")
+         past == IF Bug("noSlotCheck") THEN jd
+                 ELSE PastRows(jd, IF Bug("oneSlotCheck") THEN 1 ELSE MaxRuns)
          nx == NextSlot(jd, IF jd.last = Null THEN Created ELSE jd.last, now)
-         j2 == IF keep THEN jd ELSE [jd EXCEPT !.next = nx]
+         j2 == IF keep THEN past ELSE [jd EXCEPT !.next = nx]
      IN /\ jm' = j2
         /\ IF j2 # jd THEN SaveJob(j2) ELSE UNCHANGED jd
         \* The catch-up the boot did not keep is a slot gone with no row.
-        /\ consumed' = IF jd.on /\ Timed /\ jd.next # Null /\ jd.next <= now
-                          /\ ~keep
+        /\ consumed' = IF overdue /\ ~keep
                        THEN consumed \cup {jd.next} ELSE consumed
-        /\ catchUp' = keep
+        /\ catchUp' = (keep /\ j2.next # Null /\ j2.next <= now)
   /\ rowOf' = [r \in Runs |-> IF rowOf[r].st = "running"
                                THEN [rowOf[r] EXCEPT !.st = "cut"]
                                ELSE rowOf[r]]
   /\ phase' = [r \in Runs |-> IF phase[r] \in {"check", "await", "running"}
                                THEN "done" ELSE phase[r]]
   /\ UNCHANGED <<now, nRuns, trig, slotOf, pending, makerOk, noPack,
-                 badStart, lateBad, saveDue, caught, waitOver, refusedSeen,
+                 badStart, lateBad, caught, waitOver, refusedSeen,
                  firedAt, waitBroken, lastFire, tooSoon, notices,
                  noticeBad, noticeOwed, steps, restarts>>
 
 Next ==
-  \/ Tick \/ TickFire \/ TickSave \/ Trigger \/ Change \/ Advance \/ Crash \/ Boot
+  \/ Tick \/ TickFire \/ Trigger \/ Change \/ Advance \/ Crash \/ Boot
   \/ \E r \in Runs : MemberCheck(r) \/ LateStart(r) \/ End(r)
 
 Spec == Init /\ [][Next]_vars
@@ -502,14 +564,13 @@ Spec == Init /\ [][Next]_vars
 
 \* A slot gets at most one scheduled row, also across restarts.
 OneRunPerSlot ==
-  Gap("refireAfterFailedJobSave") \/
   \A s \in Times :
     Cardinality({r \in Runs : rowOf[r].trig = "scheduled" /\ rowOf[r].slot = s})
       <= 1
 
 \* Two scheduled fires are a period apart: a reset or a restart never
 \* gives a burst.
-Spaced == Gap("refireAfterFailedJobSave") \/ ~tooSoon
+Spaced == ~tooSoon
 
 \* Each slot tick moved past has a row (run, refused or skipped), unless
 \* its fire is still to come in the same step.
@@ -517,7 +578,6 @@ NoSlotLost ==
   \A s \in consumed :
     \/ pending = s
     \/ \E r \in Runs : rowOf[r].slot = s /\ rowOf[r].trig = "scheduled"
-    \/ Gap("lostFireOnCrash") \/ Gap("lostRowOnFailedSave")
 
 \* A run starts (session, command, or the send to the target) only while
 \* the maker's limits and the owner's pack allow it at that moment.
@@ -549,6 +609,9 @@ W_Webhook == ~(\E r \in Runs : trig[r] = "webhook" /\ phase[r] = "running")
 W_LateStart == ~(Split /\ \E r \in Runs : phase[r] = "running")
 W_LateRefused == ~(\E r \in Runs : phase[r] = "lateRefused")
 W_PackEnds == ~(\E r \in Runs : phase[r] = "packEnded")
+\* A boot finds an overdue slot with its row (BOOT_SLOT_CHECK).
+W_SlotChecked ==
+  ~(~up /\ jd.on /\ jd.next # Null /\ jd.next <= now /\ WithRow(jd.next) # {})
 
 StateBound == TRUE
 =============================================================================

@@ -1,3 +1,4 @@
+import { agentSendKey, cronSendKey } from "./queue-dedupe-keys.ts";
 import {
   createWidgetMetadataCache,
   type WidgetMetadata,
@@ -6419,7 +6420,13 @@ function buildExecutorDeps(
               roomName: senderInfo.roomName,
             },
             text,
-            clientMessageId,
+            // Per sender: one sender's key never blocks another's, and no
+            // caller names a timer's key (queue-dedupe-keys.ts).
+            ...(clientMessageId
+              ? {
+                  clientMessageId: agentSendKey(senderAgentId, clientMessageId),
+                }
+              : {}),
           },
           // Enqueue and interrupt in one call. See enqueueMessage's opts for why
           // this can't be a second request.
@@ -6485,7 +6492,9 @@ function buildExecutorDeps(
             cronjobName: job.name,
           },
           text,
-          clientMessageId,
+          ...(clientMessageId
+            ? { clientMessageId: cronSendKey(job.id, clientMessageId) }
+            : {}),
         });
         if (result.ok)
           return {

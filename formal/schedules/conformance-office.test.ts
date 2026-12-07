@@ -5,7 +5,9 @@
 // enqueue, while the sender lives and after its kill.
 // RECHECK_AFTER_AWAIT, the "target" path: deliverCronjobToAgent checks the
 // maker's limits again after it awaits prepareEnqueue.
-// RESUME_ORDER: fireLimitResume saves the cleared resume before it sends.
+// RESUME_ORDER: fireLimitResume checks the skip, sends, then clears.
+// RESUME_DEDUPE_KEY: the key the queue keeps for the resume.
+// RESUME_RETRY_STATUSES: the enqueue answers that keep the resume.
 
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -57,6 +59,17 @@ function strings(v: TlaValue, name: string): string[] {
       throw new Error(`${name}[${i}] is not a string`);
     return item.value;
   });
+}
+
+function numbers(v: TlaValue, name: string): number[] {
+  if (v.kind !== "set") throw new Error(`${name} is not a set`);
+  return v.items
+    .map((item, i) => {
+      if (item.kind !== "number")
+        throw new Error(`${name}[${i}] is not a number`);
+      return item.value;
+    })
+    .sort((x, y) => x - y);
 }
 
 async function waitUntil(pred: () => boolean, label: string) {
@@ -350,6 +363,7 @@ async function stoppedAgent() {
     atAccept,
     resumes,
     toResume,
+    advance: (ms: number) => clock.advance(ms),
     dueAt: reset + LIMIT_RESUME_DELAY_MS,
   };
 }
@@ -358,9 +372,12 @@ describe("Messages conformance: the resume after a usage limit", () => {
   afterEach(() => resetStateRoot(STATE_ROOT));
   afterAll(() => resetStateRoot(STATE_ROOT));
 
-  // MUTANT: fireLimitResume calls dropLimitResume after enqueueMessage
-  // (dies: the file still holds the resume at the accept).
-  it("RESUME_ORDER: the cleared resume is on disk before the queue accepts it", async () => {
+  // The resume is cleared after the queue accepted it: a crash or a failed
+  // save between the two fires it again after the restart, and the queue
+  // drops that copy by its key (RESUME_DEDUPE_KEY; the restart itself:
+  // limit-resume.test.ts). MUTANT: dropLimitResume before enqueueMessage
+  // (dies: the file no longer holds the resume at the accept).
+  it("RESUME_ORDER and RESUME_DEDUPE_KEY: the resume is still on disk when the queue accepts it, under a key of its agent and due time", async () => {
     resetStateRoot(STATE_ROOT);
     const a = await stoppedAgent();
     // The enabling condition: the resume is armed on disk.
@@ -368,26 +385,55 @@ describe("Messages conformance: the resume after a usage limit", () => {
     await a.toResume();
     await waitUntil(() => a.resumes() === 1, "resume sent");
     expect(a.atAccept.length).toBeGreaterThanOrEqual(1);
-    const order = a.atAccept[0] === "none" ? "dropThenSend" : "sendThenDrop";
+    const order = a.atAccept[0] === "none" ? "dropThenSend" : "skipSendDrop";
     expect(order).toBe(str(messagesDef("RESUME_ORDER"), "RESUME_ORDER"));
+    // The clear is saved after the accept.
+    await waitUntil(() => persistedAt(a.id) === undefined, "resume cleared");
+
+    const keys =
+      (
+        JSON.parse(
+          readFileSync(join(STATE_ROOT, "message-queues.json"), "utf8"),
+        ) as Record<string, { dedupe?: Record<string, number> }>
+      )[a.id]?.dedupe ?? {};
+    const expiry = keys[`limit-resume:${a.id}:${a.dueAt}`];
+    // Kept for 24 h, as long as a restart may fire the resume again.
+    const measured =
+      expiry !== undefined && expiry > Date.now() + 23 * HOUR
+        ? "dueAt"
+        : "none";
+    expect(measured).toBe(
+      str(messagesDef("RESUME_DEDUPE_KEY"), "RESUME_DEDUPE_KEY"),
+    );
   });
 
-  // Gap resumeFailedSave: the save of the cleared resume is best-effort
-  // (saveAgents catches), and the resume goes out; agents.json keeps it, so
-  // a restart arms it again. MUTANT: saveAgents without its catch (dies:
-  // no resume sent).
-  it("a failed save of the cleared resume does not stop its send, and the file keeps it", async () => {
+  // A queue write that fails (500) keeps the resume, and it goes out once
+  // the disk works. Only 500 is reachable at a due resume: the skip check
+  // runs first, so a stopped, busy or queued agent never reaches the
+  // enqueue. A failed write is a directory where the atomic write puts its
+  // temp file. MUTANT: drop whatever the enqueue answered (dies: the file
+  // loses the resume, set {}).
+  it("RESUME_RETRY_STATUSES: a resume whose queue write fails is kept, and sent once the disk works", async () => {
     resetStateRoot(STATE_ROOT);
     const a = await stoppedAgent();
     expect(persistedAt(a.id)).toBe(a.dueAt);
-    const tmp = join(STATE_ROOT, "agents.json.tmp");
+    const tmp = join(STATE_ROOT, "message-queues.json.tmp");
     mkdirSync(tmp, { recursive: true });
+    let atFailure: [number, number | undefined];
     try {
       await a.toResume();
-      await waitUntil(() => a.resumes() === 1, "resume sent");
-      expect(persistedAt(a.id)).toBe(a.dueAt);
+      await Bun.sleep(20);
+      atFailure = [a.resumes(), persistedAt(a.id)];
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+    expect(atFailure).toEqual([0, a.dueAt]);
+    await a.advance(5 * 60_000);
+    await waitUntil(() => a.resumes() === 1, "resume sent after the retry");
+    await waitUntil(() => persistedAt(a.id) === undefined, "resume cleared");
+    const kept = atFailure[1] === a.dueAt ? [500] : [];
+    expect(kept).toEqual(
+      numbers(messagesDef("RESUME_RETRY_STATUSES"), "RESUME_RETRY_STATUSES"),
+    );
   });
 });

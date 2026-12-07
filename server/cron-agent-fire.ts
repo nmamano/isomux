@@ -166,6 +166,12 @@ function commandResultOf(result: AskRunResult): CronjobCommandResult {
 export type MemberLimitCheck =
   { refusal: LogText } | { refusal: null; recheck: () => LogText | null };
 
+// cronjob-manager.ts FireSlot.
+export interface FireSlot {
+  at: number;
+  commit: () => void;
+}
+
 export interface AgentFireDeps {
   now: () => number;
   limitRefusal?: (job: Cronjob) => LogText | null;
@@ -194,6 +200,7 @@ export function fireCommandJob(
     triggeredBy?: string;
     webhook?: NonNullable<CronjobRun["webhook"]>;
     block?: string;
+    slot?: FireSlot;
   },
 ): CronjobRun {
   const jobId = job.id;
@@ -214,6 +221,7 @@ export function fireCommandJob(
     cronjobId: jobId,
     cronjobName: job.name,
     trigger,
+    ...(extra.slot ? { slotAt: extra.slot.at } : {}),
     startedAt: now,
     ...startState,
     promptSnapshot:
@@ -233,7 +241,9 @@ export function fireCommandJob(
     ...(extra.webhook ? { webhook: extra.webhook } : {}),
     commandSnapshot: job.command,
   };
+  // Throws on a failed write: nothing below runs, and a tick keeps the slot.
   deps.appendRun(jobId, run);
+  extra.slot?.commit();
   deps.announce(run);
   if (refusal !== null) return run;
 
@@ -407,6 +417,7 @@ export function fireToAgentJob(
   extra: {
     triggeredBy?: string;
     webhook?: NonNullable<CronjobRun["webhook"]>;
+    slot?: FireSlot;
   },
   prompt: string,
 ): CronjobRun {
@@ -425,6 +436,7 @@ export function fireToAgentJob(
     cronjobId: jobId,
     cronjobName: job.name,
     trigger,
+    ...(extra.slot ? { slotAt: extra.slot.at } : {}),
     startedAt: now,
     ...startState,
     promptSnapshot: prompt,
@@ -441,7 +453,9 @@ export function fireToAgentJob(
     ...(extra.webhook ? { webhook: extra.webhook } : {}),
     targetAgentSnapshot: { agentId: target.agentId, agentName: "" },
   };
+  // Throws on a failed write: nothing below runs, and a tick keeps the slot.
   deps.appendRun(jobId, run);
+  extra.slot?.commit();
   deps.announce(run);
   if (refusal !== null) return run;
 

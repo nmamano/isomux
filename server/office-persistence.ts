@@ -394,8 +394,10 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     stopped = true;
   }
 
-  function persistAll() {
-    if (stopped) return;
+  // False when the write of agents.json failed; true when it worked or the
+  // office stopped persisting.
+  function persistAll(): boolean {
+    if (stopped) return true;
     const rooms = officeState.rooms;
     const persistedRooms: Room[] = rooms.map((r) => ({
       id: r.id,
@@ -419,9 +421,10 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
         persistedRooms[roomIdx].agents.push(persistedAgentOf(a));
       }
     }
-    saveAgents(persistedRooms);
+    const saved = saveAgents(persistedRooms);
     updateManifest();
     updateAgentHistory();
+    return saved;
   }
 
   // Snapshot live agents into history. Loop only iterates the live `agents`

@@ -14,11 +14,12 @@
 // and a direct enqueue are the same call, so this exercises the real receiver-
 // side rendering without waiting on a timer.
 
-import { describe, it, expect, afterEach } from "bun:test";
-import { existsSync, readFileSync } from "fs";
+import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { getAgentTokenRaw } from "../identity/tokens.ts";
+import { scheduledMessageManager } from "../office-managers.ts";
 import type { AgentInfo, ScheduledMessageEntry } from "../../shared/types.ts";
 
 let server: TestServer | null = null;
@@ -267,6 +268,96 @@ describe("agents.sendMessage deliverAt branch", () => {
       { agentId: a.id },
     );
     expect(cancel.status).toBe(204);
+  });
+});
+
+// Task bffcd461, exactly once: the office's tick hands the entry to the
+// receiver's queue under the key scheduled:<entry id>, kept 24 h in
+// message-queues.json. A crash before the removal is saved leaves the entry
+// in scheduled-messages.json; after the restart it is gone for its sender
+// (not listed, cancel 404), and the tick removes it without a second
+// delivery. The harness skips the timers, so the test runs the tick itself.
+describe("a scheduled message after a crash between its hand-off and its removal", () => {
+  it("is not delivered again, not listed and not cancellable, and the tick removes it", async () => {
+    const { srv: srv0, a, b } = await setup();
+    server = srv0;
+    const r = await call(
+      srv0,
+      "POST",
+      `/api/agents/${b.id}/messages`,
+      { agentId: a.id },
+      { text: "exactly once", deliverAt: inOneHour() },
+    );
+    expect(r.status).toBe(200);
+    const sid = r.body.scheduledId!;
+    const entriesFile = join(srv0.stateRoot, "scheduled-messages.json");
+    const queuesFile = join(srv0.stateRoot, "message-queues.json");
+    const beforeFire = readFileSync(entriesFile, "utf8");
+    const delivered = (srv: typeof srv0) =>
+      srv.fakeBackend.sessions
+        .flatMap((s) => s.sent.map((m) => m.text))
+        .filter((t) => t.includes("exactly once")).length;
+
+    setSystemTime(new Date(Date.now() + 2 * 3_600_000));
+    try {
+      scheduledMessageManager.tick();
+    } finally {
+      setSystemTime();
+    }
+    await waitUntil(() => delivered(srv0) === 1, 2000, "delivered");
+    const keys = (
+      JSON.parse(readFileSync(queuesFile, "utf8")) as Record<
+        string,
+        { dedupe?: Record<string, number> }
+      >
+    )[b.id]?.dedupe;
+    // The key outlives the 24 h the entry may be retried (5 min is the
+    // default of a caller's key).
+    expect(keys?.[`scheduled:${sid}`]).toBeGreaterThan(
+      Date.now() + 23 * 3_600_000,
+    );
+    expect(JSON.parse(readFileSync(entriesFile, "utf8"))).toEqual([]);
+
+    // The crash: the entry list on disk is as it was before the removal.
+    writeFileSync(entriesFile, beforeFire);
+    const srv = await srv0.restart();
+    server = srv;
+
+    const list = await call(
+      srv,
+      "GET",
+      `/api/agents/${a.id}/scheduled-messages`,
+      { agentId: a.id },
+    );
+    expect(list.status).toBe(200);
+    expect(list.body.scheduled!.map((e) => e.id)).toEqual([]);
+    const cancel = await call(
+      srv,
+      "DELETE",
+      `/api/agents/${a.id}/scheduled-messages/${sid}`,
+      { agentId: a.id },
+    );
+    expect([cancel.status, cancel.body.error?.code]).toEqual([
+      404,
+      "scheduled_message_not_found",
+    ]);
+    // Neither read removed it: the tick does.
+    expect(
+      (JSON.parse(readFileSync(entriesFile, "utf8")) as { id: string }[]).map(
+        (e) => e.id,
+      ),
+    ).toEqual([sid]);
+
+    // The tick removes it on its due path (the entry is due again).
+    setSystemTime(new Date(Date.now() + 2 * 3_600_000));
+    try {
+      scheduledMessageManager.tick();
+    } finally {
+      setSystemTime();
+    }
+    expect(JSON.parse(readFileSync(entriesFile, "utf8"))).toEqual([]);
+    await sleep(100);
+    expect(delivered(srv)).toBe(0);
   });
 });
 

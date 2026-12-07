@@ -14,7 +14,7 @@ import {
   expect,
   it,
 } from "bun:test";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
@@ -715,6 +715,32 @@ describe("resume after a usage limit: when it is dropped", () => {
   });
 });
 
+// Task bffcd461: the clear of a resume that went out is saved again when its
+// save failed, also when nothing else saves agents.json; a restart before
+// that is covered by the resume's queue key (the restart test below).
+describe("resume after a usage limit: a failed save of its clear", () => {
+  it("is saved again soon after the disk works", async () => {
+    const h = makeHarness();
+    const info = await spawn(h);
+    const reset = h.clock.now() + HOUR;
+    await limitedTurn(h, info.id, reset);
+    const dueAt = reset + LIMIT_RESUME_DELAY_MS;
+    const tmp = join(STATE_ROOT, "agents.json.tmp");
+    mkdirSync(tmp, { recursive: true });
+    try {
+      await toResume(h, reset);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+    // The enabling condition: the resume went out, and nothing has saved
+    // the file since.
+    expect([resumesSent(h), persistedAt(info.id)]).toEqual([1, dueAt]);
+    await h.clock.advance(60_000);
+    await settle();
+    expect(persistedAt(info.id)).toBeUndefined();
+  });
+});
+
 describe("resume after a usage limit: restart", () => {
   // A restored Claude agent wakes by resuming its session, which the resume
   // preflight looks for on disk: point CLAUDE_CONFIG_DIR at a temp home and
@@ -845,6 +871,51 @@ describe("resume after a usage limit: restart", () => {
     await next.mgr.restoreAgents();
     expect(next.clock.pending()).toEqual([]);
     expect(persistedAt("stopped")).toBeUndefined();
+  });
+
+  // Task bffcd461: the resume goes to the queue under the key
+  // limit-resume:<agent id>:<due time>, which message-queues.json keeps for
+  // 24 h. A failed save of its clear (a crash before the save leaves the same
+  // file) keeps limitResumeAt in agents.json; the boot fires it again, and
+  // the queue drops that copy.
+  it("a resume whose clear was not saved is not sent again after a restart", async () => {
+    const h = makeHarness();
+    const info = await spawn(h);
+    const reset = h.clock.now() + HOUR;
+    await limitedTurn(h, info.id, reset);
+    const dueAt = reset + LIMIT_RESUME_DELAY_MS;
+    const tmp = join(STATE_ROOT, "agents.json.tmp");
+    mkdirSync(tmp, { recursive: true });
+    let h2: Harness;
+    try {
+      await toResume(h, reset);
+      // The enabling condition: the resume went out, and the file kept it.
+      expect([resumesSent(h), persistedAt(info.id)]).toEqual([1, dueAt]);
+      h.mgr.stop();
+      const sessionId = loadAgents()
+        .flatMap((r) => r.agents)
+        .find((a) => a.id === info.id)?.lastSessionId;
+      if (!sessionId) throw new Error("no stored conversation");
+      seedClaudeSession(sessionId);
+      h2 = makeHarness(loadAgents());
+      await h2.mgr.restoreAgents();
+      // Armed again from the file (h2's clock starts at the real time, so
+      // the due time is still ahead of it).
+      const armed = h2.clock.pending();
+      expect(armed).toHaveLength(1);
+      await h2.clock.advance(armed[0]);
+      await settle();
+      expect({
+        resumes: resumesSent(h2),
+        queued: queueOf(h2, info.id).length,
+      }).toEqual({ resumes: 0, queued: 0 });
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+    // The dropped copy is cleared on disk once the disk works.
+    await h2.clock.advance(60_000);
+    await settle();
+    expect(persistedAt(info.id)).toBeUndefined();
   });
 
   it("a pending resume with no conversation to continue is not restored", async () => {

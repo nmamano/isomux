@@ -881,6 +881,18 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     }
   }
 
+  // True when `key` is an unexpired dedupe key of the agent's record in the
+  // last successful write of message-queues.json (the cache), not the live
+  // map: the HTTP server answers before restoreAgents fills the live maps.
+  function queueKeyDelivered(agentId: string, key: string): boolean {
+    const rec = queueStore()[agentId];
+    if (typeof rec !== "object" || rec === null) return false;
+    const dedupe = (rec as Record<string, unknown>).dedupe;
+    if (typeof dedupe !== "object" || dedupe === null) return false;
+    const expiresAt = (dedupe as Record<string, unknown>)[key];
+    return typeof expiresAt === "number" && expiresAt > Date.now();
+  }
+
   // Boot-replay read: validate one persisted record. Invalid items are dropped
   // with a log line; expired dedupe keys are dropped silently.
   function readPersistedQueueRecord(agentId: string): {
@@ -1123,7 +1135,11 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     return managed.recentSteers.length >= STEER_RATE_LIMIT;
   }
 
-  function recordDedupe(managed: ManagedAgent, clientMessageId: string) {
+  function recordDedupe(
+    managed: ManagedAgent,
+    clientMessageId: string,
+    ttlMs = QUEUE_DEDUPE_TTL_MS,
+  ) {
     const now = Date.now();
     // Lazy prune only when the map has grown past a small threshold so the
     // common (small) case stays O(1). Drops expired entries to bound steady-
@@ -1134,7 +1150,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
         if (v < now) managed.queueDedupe.delete(k);
       }
     }
-    managed.queueDedupe.set(clientMessageId, now + QUEUE_DEDUPE_TTL_MS);
+    managed.queueDedupe.set(clientMessageId, now + ttlMs);
   }
 
   // Single entry point for human (via sendMessage) and agent (via HTTP) senders.
@@ -1152,6 +1168,10 @@ export function createMessageQueue(deps: MessageQueueDeps) {
       native?: boolean;
       attachments?: Attachment[];
       clientMessageId?: string;
+      // How long the clientMessageId key is kept (default
+      // QUEUE_DEDUPE_TTL_MS). A timer's key outlives its retries
+      // (TIMER_DEDUPE_TTL_MS, server/queue-dedupe-keys.ts).
+      dedupeTtlMs?: number;
       // A member send's outbox attempt id, copied onto the item
       // (QueuedMessage.clientMessageId). Not a dedupe key: member sends are
       // deduped per sender in user-send-dedupe.ts, and the item's id reaches
@@ -1197,14 +1217,15 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // busy one mid-conversation) isn't demoted out from under the next message.
     managed.lastActiveAt = Date.now();
 
+    // Idempotency check first, before any refusal: a retry of an accepted
+    // send answers as the send did. Recorded only after a successful accept
+    // below, so a 429-rejected retry doesn't poison the dedup map.
+    if (msg.clientMessageId && managed.queueDedupe.has(msg.clientMessageId)) {
+      return { ok: true, queued: false, deduped: true };
+    }
     const state = managed.info.state;
     if (state === "stopped") {
       return { ok: false, error: `agent_${state}`, status: 409 };
-    }
-    // Idempotency check first; record only after a successful accept below so
-    // a 429-rejected retry doesn't poison the dedup map.
-    if (msg.clientMessageId && managed.queueDedupe.has(msg.clientMessageId)) {
-      return { ok: true, queued: false, deduped: true };
     }
 
     if (managed.messageQueue.length >= QUEUE_MAX) {
@@ -1300,7 +1321,8 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     // silent loss on restart, hiding the retry signal from the sender.
     // (recordDedupe's lazy pruning of OTHER expired keys needn't roll back;
     // only the submitted key must.) Emit/flush happen only after the persist.
-    if (msg.clientMessageId) recordDedupe(managed, msg.clientMessageId);
+    if (msg.clientMessageId)
+      recordDedupe(managed, msg.clientMessageId, msg.dedupeTtlMs);
     try {
       persistQueueStateThrow(agentId, managed);
     } catch (err) {
@@ -1462,6 +1484,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     persistQueueState,
     removeQueueRecord,
     readPersistedQueueRecord,
+    queueKeyDelivered,
     requeueUnsavedDelivery,
     reconcileUnsavedDelivery,
     generateQueuedId,

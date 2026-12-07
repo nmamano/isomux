@@ -1076,7 +1076,11 @@ describe("queue reliability: durable queues (9870b472)", () => {
     const persisted = queueFile(server)[recv.id];
     expect(persisted?.queue?.length).toBe(1);
     expect(persisted?.queue?.[0]?.text).toBe("durable-1");
-    expect(typeof persisted?.dedupe?.["cid-d1"]).toBe("number");
+    // The key is the sender's own (task bffcd461): one sender's
+    // clientMessageId never names another sender's or a timer's key.
+    expect(Object.keys(persisted?.dedupe ?? {})).toEqual([
+      `agent:${sender.id}:cid-d1`,
+    ]);
 
     s1.completeTurn();
     await waitUntil(
@@ -1175,6 +1179,76 @@ describe("queue reliability: durable queues (9870b472)", () => {
     await sleep(150);
     expect(deliveryCount(server, recv.id, "m-one")).toBe(1);
     expect(queueOf(server, recv.id).length).toBe(0);
+  });
+
+  // Task bffcd461: the queue's dedupe keys are per sender. Before it, a
+  // second sender's message with the same clientMessageId was answered as a
+  // duplicate and never delivered, and an agent could send a key such as
+  // "scheduled:<entry id>" and so block a scheduled message to that agent.
+  it("a clientMessageId belongs to its sender: another sender's same id delivers, and no caller can name a timer's key", async () => {
+    server = await startTestServer({ fakeBackend: parkingBackend() });
+    const owner = await server.seedOwner("Morgan");
+    const room = server.agentManager.getRooms()[0];
+    const recv = await spawnAgent(server, "Receiver", room.id);
+    const senderA = await spawnAgent(server, "SenderA", room.id);
+    const senderB = await spawnAgent(server, "SenderB", room.id);
+
+    // Busy via the human path, so the agent messages wait in the queue.
+    await sendHuman(server, owner.rawSessionId, recv.id, "kickoff");
+    await waitUntil(
+      () => stateOf(server!, recv.id) === "thinking",
+      3000,
+      "busy",
+    );
+
+    const fromA = await postAgentMessage(
+      server,
+      recv.id,
+      senderA.id,
+      "from-a",
+      "same-id",
+    );
+    const fromB = await postAgentMessage(
+      server,
+      recv.id,
+      senderB.id,
+      "from-b",
+      "same-id",
+    );
+    const timerKey = "scheduled:sm_0000beef";
+    const forged = await postAgentMessage(
+      server,
+      recv.id,
+      senderA.id,
+      "forged",
+      timerKey,
+    );
+    // Each send was accepted as new and queued behind the busy turn: a
+    // duplicate's answer has an empty messageId and no `queued`.
+    expect(
+      [fromA, fromB, forged].map((r) => ({
+        status: r.status,
+        hasId: (r.body.messageId ?? "") !== "",
+        queued: (r.body as { queued?: boolean }).queued,
+      })),
+    ).toEqual(
+      [0, 1, 2].map(() => ({ status: 200, hasId: true, queued: true })),
+    );
+    expect(queueOf(server, recv.id).map((m) => m.text)).toEqual([
+      "from-a",
+      "from-b",
+      "forged",
+    ]);
+    // On disk, each key carries its sender; the timer's key is not there.
+    expect(
+      Object.keys(queueFile(server)[recv.id]?.dedupe ?? {}).sort(),
+    ).toEqual(
+      [
+        `agent:${senderA.id}:same-id`,
+        `agent:${senderB.id}:same-id`,
+        `agent:${senderA.id}:${timerKey}`,
+      ].sort(),
+    );
   });
 
   // A conversation change carries the queue and keeps its disk copy until

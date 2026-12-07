@@ -2337,6 +2337,9 @@ export interface CronjobRun {
   cronjobId: string;
   cronjobName: string; // denormalized so deleted-cronjob runs still display
   trigger: CronjobRunTrigger;
+  // A scheduled row (a run or a skip): the job's nextFireAt that the tick
+  // fired. The boot skips a slot that has its row (startCronjobScheduler).
+  slotAt?: number;
   status: CronjobRunStatus;
   startedAt: number;
   endedAt: number | null;

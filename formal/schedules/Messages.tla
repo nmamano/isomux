@@ -15,9 +15,13 @@ EXTENDS Naturals, FiniteSets
 \* The tick hands an entry to the receiver's queue, then saves the entry
 \* list without it (scheduled-messages.ts tick): "enqueueThenRemove".
 FIRE_ORDER == "enqueueThenRemove"
-\* The queue item of a scheduled message carries no dedupe key, so the
-\* queue takes a second copy of the same entry (gap refireAfterCrash).
-FIRE_DEDUPE_KEY == "none"
+\* The enqueue of a scheduled message carries the dedupe key
+\* scheduled:<entry id>, which r's queue keeps on disk (24 h, longer than
+\* any retry): a second hand-off of the same entry is dropped.
+FIRE_DEDUPE_KEY == "entryId"
+\* A cancel of an entry whose key is in r's queue file (it went out before
+\* a restart loaded it again) answers 404, as for a fired entry.
+CANCEL_DELIVERED == "notFound"
 \* The enqueue results of a scheduled message: what the tick does on each.
 \* 403: the receiver does not fit the sender's pack; 404: no receiver;
 \* 409: the receiver is stopped; 429: its queue is full.
@@ -28,9 +32,16 @@ RETRY_STATUSES == {409, 429, 500}
 \* The pack fit rule gives a sender with no live token no pack
 \* (message-queue.ts agentSendDoesNotFit; gap killedSenderUnfit).
 KILLED_SENDER_PACK == "none"
-\* A due resume after a usage limit is cleared on disk before its send
-\* (handoff-and-wake.ts fireLimitResume): "dropThenSend".
-RESUME_ORDER == "dropThenSend"
+\* A due resume after a usage limit (handoff-and-wake.ts fireLimitResume):
+\* the skip check (a skip clears it), the send, then the clear.
+RESUME_ORDER == "skipSendDrop"
+\* The resume's send carries the key limit-resume:<agent id>:<due time>,
+\* kept 24 h in r's queue file: a fire of the same resume after a restart
+\* is dropped.
+RESUME_DEDUPE_KEY == "dueAt"
+\* The enqueue answers that keep the resume for a retry (500: the queue
+\* could not save it). Every other answer clears it.
+RESUME_RETRY_STATUSES == {500}
 \* END CONFORMANCE
 
 CONSTANTS
@@ -52,7 +63,7 @@ Gap(g) == g \in KnownGaps
 Limit(l) == l \in Limits
 Fam(f) == f \in Families
 
-ASSUME FIRE_ORDER = "enqueueThenRemove" /\ RESUME_ORDER = "dropThenSend"
+ASSUME FIRE_ORDER = "enqueueThenRemove" /\ RESUME_ORDER = "skipSendDrop"
 ASSUME Quota >= 1 /\ Deadline >= 1 /\ Horizon >= 1
 
 \* ---------------------------------------------------------------------------
@@ -77,6 +88,7 @@ VARIABLES
     tried,       \* entries the running tick has handled
     blocked,     \* a retryable failure blocked r for the rest of the tick
     firing,      \* entry whose enqueue is done and whose removal is not
+    qkeys,       \* entries whose dedupe key r's queue file keeps
     sent,        \* entry -> copies handed to r's queue
     cancelled,   \* entry -> a cancel answered ok
     afterCancel, \* entry -> a copy was handed over after an ok cancel
@@ -91,7 +103,9 @@ VARIABLES
     switchOn,    \* the office switch of the resume after a usage limit
     resDisk,     \* r's limitResumeAt in agents.json: <<arm, due>> or <<0, 0>>
     resMem,      \* the same in memory (the timer waits for it)
-    resFiring,   \* arm whose resume was cleared and not yet sent, or 0
+    resFiring,   \* arm whose resume went to the queue and is not cleared yet,
+                 \* or 0
+    resKeys,     \* arms whose resume key r's queue file keeps
     arm,         \* usage-limit stops of r so far
     resSent,     \* arm -> resumes sent for it
     resDropped,  \* arm -> its resume was dropped by work, a kill or the switch
@@ -100,9 +114,10 @@ VARIABLES
     restarts
 
 vars == <<now, up, disk, mem, made, created, ticking, tried, blocked, firing,
-          sent, cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, recv, fits, packed,
-          senderLive, switchOn, resDisk, resMem, resFiring, arm, resSent,
-          resDropped, resLate, steps, restarts>>
+          qkeys, sent, cancelled, afterCancel, dropped, unfit, unfitKilled,
+          leapt, recv, fits, packed, senderLive, switchOn, resDisk, resMem,
+          resFiring, resKeys, arm, resSent, resDropped, resLate, steps,
+          restarts>>
 
 NoRes == <<0, 0>>
 
@@ -115,6 +130,8 @@ TypeOK ==
   /\ ticking \in BOOLEAN
   /\ tried \subseteq Entries
   /\ firing \in Entries \cup {"none"}
+  /\ qkeys \subseteq Entries
+  /\ resKeys \subseteq Arms
   /\ sent \in [Entries -> 0..3]
   /\ dropped \in [Entries -> {"no", "fit", "gone", "deadline"}]
   /\ recv \in RecvStates
@@ -133,6 +150,7 @@ Init ==
   /\ tried = {}
   /\ blocked = FALSE
   /\ firing = "none"
+  /\ qkeys = {}
   /\ sent = [e \in Entries |-> 0]
   /\ cancelled = [e \in Entries |-> FALSE]
   /\ afterCancel = [e \in Entries |-> FALSE]
@@ -148,6 +166,7 @@ Init ==
   /\ resDisk = NoRes
   /\ resMem = NoRes
   /\ resFiring = 0
+  /\ resKeys = {}
   /\ arm = 0
   /\ resSent = [a \in Arms |-> 0]
   /\ resDropped = [a \in Arms |-> FALSE]
@@ -166,8 +185,8 @@ Before(f, e) ==
   \/ mem[f] < mem[e]
   \/ mem[f] = mem[e] /\ created[f] < created[e]
 
-resKeep == <<switchOn, resDisk, resMem, resFiring, arm, resSent, resDropped,
-             resLate>>
+resKeep == <<switchOn, resDisk, resMem, resFiring, resKeys, arm, resSent,
+             resDropped, resLate>>
 office == <<recv, fits, packed, senderLive>>
 
 \* ---------------------------------------------------------------------------
@@ -195,16 +214,20 @@ Schedule(e) ==
             \/ /\ Limit("saveFail")
                /\ made' = [made EXCEPT ![e] = "refused"]
                /\ UNCHANGED <<disk, mem, created>>
-  /\ UNCHANGED <<now, up, ticking, tried, blocked, firing, sent, cancelled,
-                 afterCancel, dropped, unfit, unfitKilled, leapt, steps, restarts>>
+  /\ UNCHANGED <<now, up, ticking, tried, blocked, firing, qkeys, sent,
+                 cancelled, afterCancel, dropped, unfit, unfitKilled, leapt,
+                 steps, restarts>>
   /\ UNCHANGED office /\ UNCHANGED resKeep
 
 \* cancel(): the sender's own pending entry; a 404 otherwise (fired, unknown
-\* or another sender's). A save that throws puts it back (500).
+\* or another sender's, or its key in r's queue file: it went out before a
+\* restart loaded it again, CANCEL_DELIVERED). A save that throws puts it
+\* back (500). The 404 changes nothing.
 Cancel(e) ==
   /\ Idle
   /\ Pending(e)
   /\ ~cancelled[e]
+  /\ e \notin qkeys \/ Bug("cancelLive")
   /\ \/ /\ mem' = [mem EXCEPT ![e] = None]
         /\ disk' = IF Bug("cancelNotSaved") THEN disk
                    ELSE [f \in Entries |-> IF f = e THEN None ELSE mem[f]]
@@ -212,7 +235,8 @@ Cancel(e) ==
      \/ /\ Limit("saveFail")
         /\ UNCHANGED <<mem, disk, cancelled>>
   /\ UNCHANGED <<now, up, made, created, ticking, tried, blocked, firing,
-                 sent, afterCancel, dropped, unfit, unfitKilled, leapt, steps, restarts>>
+                 qkeys, sent, afterCancel, dropped, unfit, unfitKilled, leapt,
+                 steps, restarts>>
   /\ UNCHANGED office /\ UNCHANGED resKeep
 
 \* ---------------------------------------------------------------------------
@@ -224,8 +248,9 @@ TickStart ==
   /\ ticking' = TRUE
   /\ tried' = {}
   /\ blocked' = FALSE
-  /\ UNCHANGED <<now, up, disk, mem, made, created, firing, sent, cancelled,
-                 afterCancel, dropped, unfit, unfitKilled, leapt, steps, restarts>>
+  /\ UNCHANGED <<now, up, disk, mem, made, created, firing, qkeys, sent,
+                 cancelled, afterCancel, dropped, unfit, unfitKilled, leapt,
+                 steps, restarts>>
   /\ UNCHANGED office /\ UNCHANGED resKeep
 
 TickEnd ==
@@ -233,25 +258,41 @@ TickEnd ==
   /\ \A e \in Entries : Due(e) => e \in tried
   /\ ticking' = FALSE
   /\ UNCHANGED <<now, up, disk, mem, made, created, tried, blocked, firing,
-                 sent, cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, steps,
-                 restarts>>
+                 qkeys, sent, cancelled, afterCancel, dropped, unfit,
+                 unfitKilled, leapt, steps, restarts>>
+  /\ UNCHANGED office /\ UNCHANGED resKeep
+
+\* A failed save of a removal is saved again at the next tick (the whole
+\* list, as memory holds it). Only a failed save makes the file differ
+\* from memory while the server runs.
+RetrySave ==
+  /\ Idle
+  /\ disk # mem
+  /\ disk' = mem
+  /\ UNCHANGED <<now, up, mem, made, created, ticking, tried, blocked,
+                 firing, qkeys, sent, cancelled, afterCancel, dropped, unfit,
+                 unfitKilled, leapt, steps, restarts>>
   /\ UNCHANGED office /\ UNCHANGED resKeep
 
 \* The removal of an entry: memory, then a best-effort save (a save that
-\* throws leaves the entry on disk; a restart loads it again).
+\* throws leaves the entry on disk; a restart loads it again, and the next
+\* tick saves again).
 RemoveSaved(e) ==
   /\ mem' = [mem EXCEPT ![e] = None]
   /\ \/ disk' = [f \in Entries |-> IF f = e THEN None ELSE mem[f]]
      \/ Limit("saveFail") /\ UNCHANGED disk
 
-\* enqueueMessage's refusals for an agent sender, in its order: no
-\* receiver (404), stopped (409), queue full (429), the pack fit (403).
+\* enqueueMessage's answers for an agent sender, in its order: no
+\* receiver (404), the key already kept (208 here: ok, deduped), stopped
+\* (409), queue full (429), the pack fit (403).
+Deduped(e) == e \in qkeys /\ ~Bug("noDedupeKey")
 FitsNow ==
   \/ ~packed
   \/ fits
   \/ ~senderLive /\ KILLED_SENDER_PACK = "none"
-EnqueueResult ==
+EnqueueResult(e) ==
   IF recv = "gone" THEN 404
+  ELSE IF Deduped(e) THEN 208
   ELSE IF recv = "stopped" THEN 409
   ELSE IF recv = "full" THEN 429
   ELSE IF ~FitsNow /\ ~Bug("noFitCheck") THEN 403
@@ -259,9 +300,9 @@ EnqueueResult ==
 
 \* A save of the queue may fail: the item is taken back, and the send
 \* answers 500.
-Results ==
-  {EnqueueResult}
-    \cup (IF Limit("saveFail") /\ EnqueueResult = 200 THEN {500} ELSE {})
+Results(e) ==
+  {EnqueueResult(e)}
+    \cup (IF Limit("saveFail") /\ EnqueueResult(e) = 200 THEN {500} ELSE {})
 
 TickEntry(e) ==
   /\ up /\ ticking /\ firing = "none"
@@ -269,13 +310,20 @@ TickEntry(e) ==
   /\ \A f \in Entries : (Due(f) /\ f \notin tried) => ~Before(f, e)
   /\ tried' = tried \cup {e}
   /\ IF blocked
-     THEN UNCHANGED <<mem, disk, sent, afterCancel, unfit, unfitKilled, leapt,
-                      firing, dropped, blocked>>
-     ELSE \E res \in Results :
-       IF res = 200
-       THEN \* Handed over. The removal follows in the same synchronous
-            \* block (FireRemove); only a crash comes between.
+     THEN UNCHANGED <<mem, disk, qkeys, sent, afterCancel, unfit, unfitKilled,
+                      leapt, firing, dropped, blocked>>
+     ELSE \E res \in Results(e) :
+       IF res = 208
+       THEN \* Deduped: it went out before a restart. The removal follows.
+            /\ firing' = e
+            /\ UNCHANGED <<mem, disk, qkeys, sent, afterCancel, unfit,
+                           unfitKilled, leapt, dropped, blocked>>
+       ELSE IF res = 200
+       THEN \* Handed over, with its key in the same write of r's queue
+            \* file. The removal follows in the same synchronous block
+            \* (FireRemove); only a crash comes between.
             /\ sent' = [sent EXCEPT ![e] = @ + 1]
+            /\ qkeys' = IF Bug("noDedupeKey") THEN qkeys ELSE qkeys \cup {e}
             /\ afterCancel' = [afterCancel EXCEPT ![e] = @ \/ cancelled[e]]
             /\ unfit' = (unfit \/ (packed /\ ~fits /\ senderLive))
             /\ unfitKilled' = (unfitKilled \/ (packed /\ ~fits /\ ~senderLive))
@@ -291,8 +339,8 @@ TickEntry(e) ==
        ELSE IF res = 500 /\ Bug("dropOn500")
        THEN \* The mutant: a failed save drops the entry, with no notice.
             /\ RemoveSaved(e)
-            /\ UNCHANGED <<sent, afterCancel, unfit, unfitKilled, leapt, firing,
-                           blocked, dropped>>
+            /\ UNCHANGED <<qkeys, sent, afterCancel, unfit, unfitKilled, leapt,
+                           firing, blocked, dropped>>
        ELSE IF res \in DROP_STATUSES
             \/ now - mem[e] > Deadline
        THEN \* Dropped, with a notice to the sender.
@@ -300,12 +348,12 @@ TickEntry(e) ==
             /\ dropped' = [dropped EXCEPT ![e] =
                  IF res = 403 THEN "fit" ELSE IF res = 404 THEN "gone"
                  ELSE "deadline"]
-            /\ UNCHANGED <<sent, afterCancel, unfit, unfitKilled, leapt, firing,
-                           blocked>>
+            /\ UNCHANGED <<qkeys, sent, afterCancel, unfit, unfitKilled, leapt,
+                           firing, blocked>>
        ELSE \* 409, 429 or 500: stays pending; later entries for r wait.
             /\ blocked' = ~Bug("leapfrog")
-            /\ UNCHANGED <<mem, disk, sent, afterCancel, unfit, unfitKilled,
-                           leapt, firing, dropped>>
+            /\ UNCHANGED <<mem, disk, qkeys, sent, afterCancel, unfit,
+                           unfitKilled, leapt, firing, dropped>>
   /\ UNCHANGED <<now, up, made, created, ticking, cancelled, steps,
                  restarts>>
   /\ UNCHANGED office /\ UNCHANGED resKeep
@@ -317,8 +365,9 @@ FireRemove ==
   /\ up /\ firing # "none"
   /\ RemoveSaved(firing)
   /\ firing' = "none"
-  /\ UNCHANGED <<now, up, made, created, ticking, tried, blocked, sent,
-                 cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, steps, restarts>>
+  /\ UNCHANGED <<now, up, made, created, ticking, tried, blocked, qkeys, sent,
+                 cancelled, afterCancel, dropped, unfit, unfitKilled, leapt,
+                 steps, restarts>>
   /\ UNCHANGED office /\ UNCHANGED resKeep
 
 \* The mutant's own order: the removal is saved, a crash may come, then the
@@ -328,15 +377,16 @@ RemoveFirst(e) ==
   /\ up /\ ticking /\ firing = "none"
   /\ Due(e) /\ e \notin tried /\ ~blocked
   /\ \A f \in Entries : (Due(f) /\ f \notin tried) => ~Before(f, e)
-  /\ EnqueueResult = 200
+  /\ EnqueueResult(e) = 200
   /\ mem' = [mem EXCEPT ![e] = None]
   /\ disk' = [f \in Entries |-> IF f = e THEN None ELSE mem[f]]
   /\ up' = FALSE
   /\ ticking' = FALSE
   /\ restarts < MaxRestarts
   /\ restarts' = restarts + 1
-  /\ UNCHANGED <<now, made, created, tried, blocked, firing, sent, cancelled,
-                 afterCancel, dropped, unfit, unfitKilled, leapt, steps>>
+  /\ UNCHANGED <<now, made, created, tried, blocked, firing, qkeys, sent,
+                 cancelled, afterCancel, dropped, unfit, unfitKilled, leapt,
+                 steps>>
   /\ UNCHANGED office /\ UNCHANGED resKeep
 
 \* ---------------------------------------------------------------------------
@@ -353,10 +403,10 @@ ArmResume ==
        /\ resMem' = <<arm + 1, due>>
        /\ \/ resDisk' = <<arm + 1, due>>
           \/ Limit("saveFail") /\ UNCHANGED resDisk
-  /\ UNCHANGED <<switchOn, resFiring, resSent, resDropped, resLate>>
+  /\ UNCHANGED <<switchOn, resFiring, resKeys, resSent, resDropped, resLate>>
   /\ UNCHANGED <<now, up, disk, mem, made, created, ticking, tried, blocked,
-                 firing, sent, cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, steps,
-                 restarts>>
+                 firing, qkeys, sent, cancelled, afterCancel, dropped, unfit,
+                 unfitKilled, leapt, steps, restarts>>
   /\ UNCHANGED office
 
 \* dropLimitResume: the agent works again, is killed, or the conversation
@@ -369,59 +419,74 @@ DropResume ==
   /\ steps' = steps + 1
   /\ resDropped' = [resDropped EXCEPT ![resMem[1]] = TRUE]
   /\ resMem' = NoRes
+  \* A failed save is saved again on a timer (PersistAll); a restart
+  \* before that loads the dropped resume (gap dropBackAfterFailedSave).
   /\ \/ resDisk' = IF Bug("dropMemOnly") THEN resDisk ELSE NoRes
      \/ Limit("saveFail") /\ UNCHANGED resDisk
   \* The agent works again or its conversation changes; or the switch
   \* goes off.
   /\ \/ UNCHANGED switchOn
      \/ switchOn' = FALSE
-  /\ UNCHANGED <<resFiring, arm, resSent, resLate>>
+  /\ UNCHANGED <<resFiring, resKeys, arm, resSent, resLate>>
   /\ UNCHANGED <<now, up, disk, mem, made, created, ticking, tried, blocked,
-                 firing, sent, cancelled, afterCancel, dropped, unfit,
+                 firing, qkeys, sent, cancelled, afterCancel, dropped, unfit,
                  unfitKilled, leapt, restarts>>
   /\ UNCHANGED office
 
-\* fireLimitResume: due; cleared (memory and disk) before the send.
+\* The clear of the resume (dropLimitResume): memory, then the save of
+\* agents.json, whose failure PersistAll retries.
+ClearSaved ==
+  /\ resMem' = NoRes
+  /\ \/ resDisk' = NoRes
+     \/ Limit("saveFail") /\ UNCHANGED resDisk
+
+\* The answers of the resume's enqueue: 500 when the queue could not save
+\* it (RESUME_RETRY_STATUSES), else accepted. A stopped or gone agent is a
+\* skip (below), so it never reaches the enqueue.
+ResumeResults == {200} \cup (IF Limit("saveFail") THEN {500} ELSE {})
+
+\* fireLimitResume: due. The skip check first (a skip clears the resume);
+\* else the enqueue under the resume's key, and the clear follows in the
+\* same synchronous block (ResumeClear). A 500 keeps the resume for a
+\* retry (this step again later).
 FireResume ==
   /\ Idle
   /\ Fam("resume")
   /\ resMem # NoRes
   /\ now >= resMem[2]
-  /\ IF Bug("sendThenDrop")
-     THEN \* The send first; the clear follows (ResumeClear).
-          /\ resSent' = [resSent EXCEPT ![resMem[1]] = @ + 1]
-          /\ resLate' = (resLate \/ resDropped[resMem[1]])
-          /\ resFiring' = resMem[1]
-          /\ UNCHANGED <<resMem, resDisk>>
-     ELSE /\ resMem' = NoRes
-          /\ \/ resDisk' = NoRes
-             \/ Limit("saveFail") /\ UNCHANGED resDisk
-          /\ resFiring' = resMem[1]
-          /\ UNCHANGED <<resSent, resLate>>
+  /\ LET a == resMem[1] IN
+     IF ~(switchOn /\ recv = "live")
+     THEN /\ ClearSaved
+          /\ UNCHANGED <<resFiring, resKeys, resSent, resLate>>
+     ELSE \E res \in ResumeResults :
+       IF res = 500
+       THEN UNCHANGED <<resMem, resDisk, resFiring, resKeys, resSent, resLate>>
+       ELSE IF a \in resKeys /\ ~Bug("noResumeKey")
+       THEN \* Deduped: it went out before a restart.
+            /\ resFiring' = a
+            /\ UNCHANGED <<resMem, resDisk, resKeys, resSent, resLate>>
+       ELSE /\ resSent' = [resSent EXCEPT ![a] = @ + 1]
+            /\ resLate' = (resLate \/ resDropped[a])
+            /\ resKeys' = IF Bug("noResumeKey") THEN resKeys
+                           ELSE resKeys \cup {a}
+            /\ resFiring' = a
+            /\ UNCHANGED <<resMem, resDisk>>
   /\ UNCHANGED <<switchOn, arm, resDropped>>
   /\ UNCHANGED <<now, up, disk, mem, made, created, ticking, tried, blocked,
-                 firing, sent, cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, steps,
-                 restarts>>
+                 firing, qkeys, sent, cancelled, afterCancel, dropped, unfit,
+                 unfitKilled, leapt, steps, restarts>>
   /\ UNCHANGED office
 
-\* The rest of the same synchronous block: limitResumeSkipReason, then the
-\* enqueue (a stopped or gone agent takes nothing).
-ResumeSend ==
+\* The clear after the send (only a crash comes between).
+ResumeClear ==
   /\ up /\ resFiring # 0
   /\ ~ticking /\ firing = "none"
-  /\ IF Bug("sendThenDrop")
-     THEN /\ resMem' = NoRes /\ resDisk' = NoRes
-          /\ UNCHANGED <<resSent, resLate>>
-     ELSE /\ IF switchOn /\ recv = "live"
-             THEN /\ resSent' = [resSent EXCEPT ![resFiring] = @ + 1]
-                  /\ resLate' = (resLate \/ resDropped[resFiring])
-             ELSE UNCHANGED <<resSent, resLate>>
-          /\ UNCHANGED <<resMem, resDisk>>
+  /\ ClearSaved
   /\ resFiring' = 0
-  /\ UNCHANGED <<switchOn, arm, resDropped>>
+  /\ UNCHANGED <<switchOn, resKeys, arm, resSent, resDropped, resLate>>
   /\ UNCHANGED <<now, up, disk, mem, made, created, ticking, tried, blocked,
-                 firing, sent, cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, steps,
-                 restarts>>
+                 firing, qkeys, sent, cancelled, afterCancel, dropped, unfit,
+                 unfitKilled, leapt, steps, restarts>>
   /\ UNCHANGED office
 
 \* ---------------------------------------------------------------------------
@@ -433,25 +498,28 @@ Change ==
   /\ \/ /\ Fam("recv")
         /\ recv # "gone"
         /\ \E st \in RecvStates \ {recv, "gone"} : recv' = st
-        /\ UNCHANGED <<fits, packed, senderLive>>
+        /\ UNCHANGED <<fits, packed, senderLive, qkeys>>
         /\ UNCHANGED resKeep
      \/ /\ Fam("recv")
         /\ recv # "gone"
         /\ recv' = "gone"
-        \* A kill of r drops its pending resume (dropLimitResume).
+        \* A kill of r drops its pending resume (dropLimitResume) and its
+        \* queue record with the keys (removeQueueRecord).
         /\ resMem' = NoRes
         /\ resDisk' = NoRes
         /\ resDropped' = IF resMem # NoRes
                          THEN [resDropped EXCEPT ![resMem[1]] = TRUE]
                          ELSE resDropped
+        /\ qkeys' = {}
+        /\ resKeys' = {}
         /\ UNCHANGED <<fits, packed, senderLive>>
         /\ UNCHANGED <<switchOn, resFiring, arm, resSent, resLate>>
      \/ /\ Fam("fit") /\ fits' = ~fits
-        /\ UNCHANGED <<recv, packed, senderLive>> /\ UNCHANGED resKeep
+        /\ UNCHANGED <<recv, packed, senderLive, qkeys>> /\ UNCHANGED resKeep
      \/ /\ Fam("fit") /\ packed' = ~packed
-        /\ UNCHANGED <<recv, fits, senderLive>> /\ UNCHANGED resKeep
+        /\ UNCHANGED <<recv, fits, senderLive, qkeys>> /\ UNCHANGED resKeep
      \/ /\ Fam("kill") /\ senderLive /\ senderLive' = FALSE
-        /\ UNCHANGED <<recv, fits, packed>> /\ UNCHANGED resKeep
+        /\ UNCHANGED <<recv, fits, packed, qkeys>> /\ UNCHANGED resKeep
   /\ UNCHANGED <<now, up, disk, mem, made, created, ticking, tried, blocked,
                  firing, sent, cancelled, afterCancel, dropped, unfit,
                  unfitKilled, leapt, restarts>>
@@ -463,22 +531,23 @@ Advance ==
   /\ now < MaxTime
   /\ now' = now + 1
   /\ UNCHANGED <<up, disk, mem, made, created, ticking, tried, blocked,
-                 firing, sent, cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, steps,
-                 restarts>>
+                 firing, qkeys, sent, cancelled, afterCancel, dropped, unfit,
+                 unfitKilled, leapt, steps, restarts>>
   /\ UNCHANGED office /\ UNCHANGED resKeep
 
-\* Any other persistAll of the office (agents.json holds every agent):
-\* it writes r's resume as memory holds it.
+\* The retry of a failed save of a clear, or any other persistAll of the
+\* office (agents.json holds every agent): it writes r's resume as memory
+\* holds it.
 PersistAll ==
   /\ Idle
   /\ Fam("resume")
   /\ Limit("saveFail")
   /\ resDisk # resMem
   /\ resDisk' = resMem
-  /\ UNCHANGED <<switchOn, resMem, resFiring, arm, resSent, resDropped,
-                 resLate>>
+  /\ UNCHANGED <<switchOn, resMem, resFiring, resKeys, arm, resSent,
+                 resDropped, resLate>>
   /\ UNCHANGED <<now, up, disk, mem, made, created, ticking, tried, blocked,
-                 firing, sent, cancelled, afterCancel, dropped, unfit,
+                 firing, qkeys, sent, cancelled, afterCancel, dropped, unfit,
                  unfitKilled, leapt, steps, restarts>>
   /\ UNCHANGED office
 
@@ -493,11 +562,12 @@ Crash ==
   /\ ticking' = FALSE
   /\ firing' = "none"
   /\ resFiring' = 0
-  /\ UNCHANGED <<now, disk, mem, made, created, tried, blocked, sent,
-                 cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, steps>>
+  /\ UNCHANGED <<now, disk, mem, made, created, tried, blocked, qkeys, sent,
+                 cancelled, afterCancel, dropped, unfit, unfitKilled, leapt,
+                 steps>>
   /\ UNCHANGED office
-  /\ UNCHANGED <<switchOn, resDisk, resMem, arm, resSent, resDropped,
-                 resLate>>
+  /\ UNCHANGED <<switchOn, resDisk, resMem, resKeys, arm, resSent,
+                 resDropped, resLate>>
 
 \* Boot: the manager loads the entry list; restoreLimitResume loads a
 \* pending resume while the switch is on (its timer waits for the boot
@@ -508,17 +578,17 @@ Boot ==
   /\ mem' = disk
   /\ resMem' = IF switchOn /\ recv # "gone" THEN resDisk ELSE NoRes
   /\ UNCHANGED <<now, disk, made, created, ticking, tried, blocked, firing,
-                 sent, cancelled, afterCancel, dropped, unfit, unfitKilled, leapt, steps,
-                 restarts>>
+                 qkeys, sent, cancelled, afterCancel, dropped, unfit,
+                 unfitKilled, leapt, steps, restarts>>
   /\ UNCHANGED office
-  /\ UNCHANGED <<switchOn, resDisk, resFiring, arm, resSent, resDropped,
-                 resLate>>
+  /\ UNCHANGED <<switchOn, resDisk, resFiring, resKeys, arm, resSent,
+                 resDropped, resLate>>
 
 Next ==
   \/ \E e \in Entries : Schedule(e) \/ Cancel(e) \/ TickEntry(e)
                         \/ RemoveFirst(e)
-  \/ TickStart \/ TickEnd \/ FireRemove
-  \/ ArmResume \/ DropResume \/ FireResume \/ ResumeSend
+  \/ TickStart \/ TickEnd \/ FireRemove \/ RetrySave
+  \/ ArmResume \/ DropResume \/ FireResume \/ ResumeClear
   \/ PersistAll \/ Change \/ Advance \/ Crash \/ Boot
 
 Spec == Init /\ [][Next]_vars
@@ -527,15 +597,16 @@ Spec == Init /\ [][Next]_vars
 \* Properties (README "What it proves").
 
 \* An entry reaches the receiver's queue at most once.
-RefireGap == Gap("refireAfterCrash") \/ Gap("refireAfterFailedSave")
-AtMostOnce == RefireGap \/ \A e \in Entries : sent[e] <= 1
+AtMostOnce == \A e \in Entries : sent[e] <= 1
 
 \* No copy is handed over after an ok cancel.
 NoDeliveryAfterCancel == \A e \in Entries : ~afterCancel[e]
 
-\* A cancel that answered ok was never delivered.
+\* A cancel that answered ok was never delivered, unless r was killed
+\* since: the kill removes r's queue record with its keys, and nobody reads
+\* what went to it.
 CancelHonest ==
-  RefireGap \/ \A e \in Entries : cancelled[e] => sent[e] = 0
+  \A e \in Entries : cancelled[e] => (sent[e] = 0 \/ recv = "gone")
 
 \* Nothing vanishes: an accepted entry that was neither delivered,
 \* cancelled nor dropped is still in the list, on disk or in memory, or
@@ -559,8 +630,8 @@ QuotaHolds ==
 
 \* One usage-limit stop sends at most one resume, and none once its resume
 \* was dropped.
-ResumeOnce == Gap("resumeFailedSave") \/ \A a \in Arms : resSent[a] <= 1
-NoResumeAfterDrop == Gap("resumeFailedSave") \/ ~resLate
+ResumeOnce == \A a \in Arms : resSent[a] <= 1
+NoResumeAfterDrop == Gap("dropBackAfterFailedSave") \/ ~resLate
 
 \* ---------------------------------------------------------------------------
 \* Witnesses: each must be reachable (check.sh expects each violated).
@@ -578,6 +649,22 @@ W_DeliveredAfterRestart ==
 W_ResumeSent == ~(\E a \in Arms : resSent[a] = 1)
 W_ResumeAfterRestart == ~(\E a \in Arms : resSent[a] = 1 /\ restarts > 0)
 W_ResumeDropped == ~(\E a \in Arms : resDropped[a])
+\* A due entry whose key r's queue keeps is next in the tick: the tick
+\* hands it over again and the queue answers deduped (FIRE_DEDUPE_KEY).
+W_Deduped ==
+  ~(ticking /\ ~blocked /\ recv # "gone" /\
+    \E e \in Entries :
+      /\ Due(e) /\ e \notin tried /\ e \in qkeys
+      /\ \A f \in Entries : (Due(f) /\ f \notin tried) => ~Before(f, e))
+\* A cancel of a pending entry whose key r's queue keeps answers 404.
+W_CancelDelivered ==
+  ~(Idle /\ \E e \in Entries : Pending(e) /\ ~cancelled[e] /\ e \in qkeys)
+\* A failed save of a removal waits for the next tick's save.
+W_RetrySave == ~(Idle /\ disk # mem)
+\* A due resume whose key r's queue keeps (it went out before a restart).
+W_ResumeDeduped ==
+  ~(Idle /\ resMem # NoRes /\ now >= resMem[2] /\ switchOn /\ recv = "live"
+    /\ resMem[1] \in resKeys)
 
 StateBound == TRUE
 =============================================================================

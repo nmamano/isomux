@@ -945,6 +945,7 @@ export function createAgentManager(deps: ManagerDeps) {
     persistQueueState,
     removeQueueRecord,
     readPersistedQueueRecord,
+    queueKeyDelivered,
     requeueUnsavedDelivery,
     reconcileUnsavedDelivery,
     generateQueuedId,
@@ -1134,6 +1135,7 @@ export function createAgentManager(deps: ManagerDeps) {
     armLimitResume,
     dropLimitResume,
     dropAllLimitResumes,
+    stopLimitResumeRetries,
     restoreLimitResume,
     recordTurnStart,
     scheduleTurnRecordClear,
@@ -11310,6 +11312,7 @@ export function createAgentManager(deps: ManagerDeps) {
     for (const timer of failedTurnRecoveryTimers.values())
       deathClock.clearTimeout(timer);
     failedTurnRecoveryTimers.clear();
+    stopLimitResumeRetries();
   }
 
   function resolveEditorPathForAgent(
@@ -11436,6 +11439,7 @@ export function createAgentManager(deps: ManagerDeps) {
     getAgentSubscriptionUsage,
     spawn,
     enqueueMessage,
+    queueKeyDelivered,
     prepareEnqueue,
     addSystemNote,
     attachPagerStore,

@@ -65,13 +65,20 @@ Small new module (`server/scheduled-messages.ts`) mirroring cronjob-manager: inj
 
 ## Delivery semantics (explicit, per review)
 
-**At-least-once from acceptance to queue handoff; durable queue semantics after that.**
-- Fire order is enqueue-then-persist-removal. A crash between the two re-fires the entry on restart → rare duplicate. The alternative (persist-removal-then-enqueue) turns the same crash window into silent loss. For reminders/wake-ups a rare duplicate beats a silent drop, so at-least-once is the recommendation.
-- After successful handoff, the message lives in the recipient's queue. UPDATE (task 9870b472, queue-reliability bundle): that queue is now itself durable (`~/.isomux/message-queues.json`, replayed on boot), so the old caveat - "if the recipient is busy and the server crashes before the flush, it is lost" - no longer applies. End-to-end delivery is at-least-once; see `internal-docs/queue-reliability-design.md`.
+**Exactly once from acceptance to queue handoff (task bffcd461); durable queue semantics after that.**
+- Fire order is enqueue-then-persist-removal. The enqueue carries the dedupe key `scheduled:<entry id>` (`server/queue-dedupe-keys.ts`), which the recipient's queue writes to `message-queues.json` in the same write as the item and keeps for 24 h (the delivery deadline). A crash between the enqueue and the removal, or a failed save of the removal and a restart, loads the entry again; the next tick hands it over again, the queue answers `deduped`, and the tick removes the entry with no second line in the sender's log. A failed removal save is also saved again at each tick.
+- After the restart, until the tick removes it, such an entry is gone for its sender: the outbox does not list it and a cancel answers 404, as for a fired entry. Both read the queue file's keys (the server answers HTTP before the agents are restored), and neither writes.
+- Keys are per sender: a caller's `clientMessageId` becomes `agent:<sender id>:<key>` (or `cron:<job id>:<key>` for a schedule run), so no caller can name a timer's key or block another sender's send. The number of timer keys a recipient keeps is the number of scheduled messages that reached it in the last 24 h; `MAX_PENDING_PER_SENDER` caps pending entries, not that number.
+- Not covered: a restart more than 24 h after the hand-off (the key is gone, the entry goes out again), and a kill of the recipient, which removes its queue record with the keys.
+- After successful handoff, the message lives in the recipient's queue, which is durable (`~/.isomux/message-queues.json`, replayed on boot; task 9870b472). The queue's own replay after a crash is at-least-once; see `internal-docs/queue-reliability-design.md`.
+
+The two other timers follow the same rule (task bffcd461):
+- **Schedule slots** (`server/cronjob-manager.ts`): a scheduled row (a run or a skip) carries `slotAt`, the slot it fired. The row is written first; a write that fails throws, starts nothing, and leaves the slot for the next tick (Run now answers 500 `persist_failed`; a webhook delivery fails). Then the job moves past the slot and is saved; a failed save is retried at each tick. At boot, an overdue slot that has its row takes the fields the tick gave it after that row instead of firing again; a `runs.json` that cannot be parsed counts as holding the row (a corrupt file can lose a slot, never run it twice). A target-agent run that a restart cut after its send shows failed although the target got the message.
+- **The resume after a usage limit** (`server/handoff-and-wake.ts`): the skip check first (a skip clears the resume), then the enqueue under `limit-resume:<agent id>:<due time>` (kept 24 h), then the clear. A crash or a failed save of the clear fires the resume again after the restart, and the queue drops it. A queue write that fails (500) keeps the resume and tries again a minute later. A failed save of a clear is saved again every 5 s until a save works. Not covered: a drop (the agent works again) whose save fails until a restart brings the resume back, and it goes out once (the formal model's gap `dropBackAfterFailedSave`).
 
 ## Decisions (RESOLVED by Nil, 2026-07-11)
 
-1. **Crash-consistency at fire time**: at-least-once (enqueue-then-persist-removal; a rare duplicate on crash beats silent loss).
+1. **Crash-consistency at fire time**: at-least-once (enqueue-then-persist-removal; a rare duplicate on crash beats silent loss). **Superseded by Nil, 2026-12-07 (task bffcd461): exactly once**, now that the recipient's queue and its dedupe keys are on disk; the same rule covers schedule slots and the resume after a usage limit (Delivery semantics above).
 2. **Deleted senders**: scheduled messages are **always delivered**, even if the sender is dead at fire time, using the stored sender snapshot. Rationale (Nil): the receiver can see the sender is gone and act accordingly - let the receiver decide. So: no cancellation on sender deletion; the delivered message clearly identifies the schedule-time sender and the fact that it was scheduled.
 
 ## Self-messages
@@ -97,7 +104,7 @@ The `handoff` marker drives its own flush prefix ("[Handoff from your previous s
 
 ## Test plan
 
-Deterministic via the injected clock/scheduler (cronjob-manager pattern): boot catch-up; persistence-failure → 500; crash-window simulation around fire (entry re-fires after reload); clock jumps (backward jump delays, never crashes); recipient deletion / stopped-then-restarted / 24h deadline expiry; same-tick ordering + queue_full no-leapfrog; cancel-vs-fire; clientMessageId idempotency across reload incl. same-key-different-payload 409; corrupt-file quarantine; timer cleanup on dispose.
+Deterministic via the injected clock/scheduler (cronjob-manager pattern): boot catch-up; persistence-failure → 500; crash-window simulation around fire (the entry goes to the queue again after reload, under the same key, and the deduped answer removes it); clock jumps (backward jump delays, never crashes); recipient deletion / stopped-then-restarted / 24h deadline expiry; same-tick ordering + queue_full no-leapfrog; cancel-vs-fire; clientMessageId idempotency across reload incl. same-key-different-payload 409; corrupt-file quarantine; timer cleanup on dispose.
 
 ## Out of scope for v1
 

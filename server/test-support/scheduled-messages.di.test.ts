@@ -4,9 +4,11 @@
 // no disk (except the quarantine section, which targets the REAL persistence
 // helpers against the preload's temp STATE_ROOT on purpose).
 //
-// Pins the design-resolved delivery semantics (Nil, 2026-07-11):
-//   - AT-LEAST-ONCE handoff: enqueue-then-persist-removal; a persist failure
-//     after a successful enqueue re-fires after a "restart" (documented dup).
+// Pins the design-resolved delivery semantics (Nil, 2026-07-11; exactly
+// once since 2026-12-07, task bffcd461):
+//   - enqueue-then-persist-removal; a persist failure after a successful
+//     enqueue hands the entry over again after a "restart", under the same
+//     dedupe key, so the receiver's queue drops the copy (deduped answer).
 //   - Deleted senders still deliver, under the stored snapshot, flagged
 //     scheduledSenderGone.
 // Plus the review-pinned edges: strict RFC3339 zone requirement, persist
@@ -99,6 +101,7 @@ function makeWorld(over: Partial<ScheduledMessageManagerDeps> = {}) {
     notifySender: (senderAgentId, text) => {
       notices.push({ senderAgentId, text });
     },
+    delivered: () => false,
     recordSent: (entry, messageId) => {
       recorded.push({
         entry: { ...entry },
@@ -380,6 +383,36 @@ describe("list / cancel", () => {
     expect(m.listBySender("agent-a").map((e) => e.id)).toEqual([entry.id]);
   });
 
+  // Task bffcd461: an entry the receiver's durable queue already holds (a
+  // crash or a failed save after its hand-off loaded it again) is gone for
+  // its sender: not listed, and its cancel answers 404 like a fired one. Both
+  // only read; the tick removes it (deduped answer).
+  it("an entry whose key is in the receiver's durable queue is not listed and does not cancel; neither writes", () => {
+    const deliveredKeys = new Set<string>();
+    const w = makeWorld({
+      delivered: (receiverId, key) => deliveredKeys.has(`${receiverId}|${key}`),
+    });
+    const m = createScheduledMessageManager(w.deps);
+    const gone = scheduleOk(m, { text: "went out" });
+    const pending = scheduleOk(m, { text: "still pending" });
+    deliveredKeys.add(`agent-b|scheduled:${gone.id}`);
+    const saves = w.store.saveCount;
+
+    expect(m.listBySender("agent-a").map((e) => e.id)).toEqual([pending.id]);
+    const cancel = m.cancel("agent-a", gone.id);
+    expect(cancel).toMatchObject({
+      ok: false,
+      status: 404,
+      code: "scheduled_message_not_found",
+    });
+    expect(w.store.saveCount).toBe(saves);
+    expect(w.store.saved.map((e) => e.id).sort()).toEqual(
+      [gone.id, pending.id].sort(),
+    );
+    // The control: the entry that did not go out cancels.
+    expect(m.cancel("agent-a", pending.id)).toEqual({ ok: true });
+  });
+
   it("cancel frees quota", () => {
     const w = makeWorld();
     const m = createScheduledMessageManager(w.deps);
@@ -585,28 +618,55 @@ describe("firing (tick)", () => {
     ]);
   });
 
-  it("AT-LEAST-ONCE: a removal-persist failure after a successful enqueue does not re-fire this boot, but re-fires after a restart (the documented duplicate)", () => {
+  // Task bffcd461: a failed save of the removal is saved again at the next
+  // tick, also when nothing is due then, so a later restart does not load
+  // the entry. In memory the removal held: no second hand-off meanwhile.
+  it("a failed save of the removal is saved again at the next tick", () => {
     const w = makeWorld();
     const m = createScheduledMessageManager(w.deps);
     scheduleOk(m);
     w.setNow(IN_1H + 1);
     const tick = makeTicker(m, w.sched);
-    w.store.failNextSave = true; // crash-window simulation: enqueue ok, save fails
+    w.store.failNextSave = true;
     tick();
+    // The enabling condition: the hand-off happened and the save failed.
     expect(w.enqueueCalls).toHaveLength(1);
-    // In-memory removal held: no duplicate while THIS process lives.
-    tick();
-    expect(w.enqueueCalls).toHaveLength(1);
-    // But the store still holds the entry - a restart re-fires it.
     expect(w.store.saved).toHaveLength(1);
-    const w2sched = fakeScheduler();
+    tick();
+    expect(w.enqueueCalls).toHaveLength(1);
+    expect(w.store.saved).toHaveLength(0);
+  });
+
+  // Task bffcd461: after a restart from a file that still holds a handed-over
+  // entry, the tick hands it over again with the SAME key, so the receiver's
+  // queue answers deduped; the entry is then removed, with no second line in
+  // the sender's log and no notice.
+  it("after a restart, the entry goes to the queue again under the same key, and a deduped answer removes it with no second record", () => {
+    const w = makeWorld();
+    const m = createScheduledMessageManager(w.deps);
+    const entry = scheduleOk(m);
+    w.setNow(IN_1H + 1);
+    w.store.failNextSave = true;
+    makeTicker(m, w.sched)();
+    expect(w.recorded).toHaveLength(1);
+    // The file the restart loads still holds the entry.
+    expect(w.store.saved.map((e) => e.id)).toEqual([entry.id]);
+
+    w.setEnqueueResult(() => ({ ok: true, queued: false, deduped: true }));
+    const sched2 = fakeScheduler();
     const m2 = createScheduledMessageManager({
       ...w.deps,
-      scheduler: w2sched.scheduler,
+      scheduler: sched2.scheduler,
     });
-    m2.start();
-    w2sched.timeouts[0].fn();
-    expect(w.enqueueCalls).toHaveLength(2); // the at-least-once duplicate
+    makeTicker(m2, sched2)();
+    expect(w.enqueueCalls.map((c) => c.msg.dedupeKey)).toEqual([
+      `scheduled:${entry.id}`,
+      `scheduled:${entry.id}`,
+    ]);
+    expect(w.store.saved).toHaveLength(0);
+    expect(m2.listBySender("agent-a")).toHaveLength(0);
+    expect(w.recorded).toHaveLength(1);
+    expect(w.notices).toHaveLength(0);
   });
 
   it("a backward clock jump delays firing without dropping anything", () => {
@@ -626,9 +686,11 @@ describe("firing (tick)", () => {
 
 // The sender-side record of a fired message (task 40b82508): the sender's log
 // search finds what it sent. The record is best-effort and must never change
-// delivery: a throw before the removal is persisted would re-fire the entry.
+// delivery. It is written before the removal (task bffcd461): a crash after
+// the removal then never loses it, because a deduped hand-off after the
+// restart records nothing.
 describe("firing: the record in the sender's log", () => {
-  it("records a delivered message once, with its queue id, after the removal is persisted", () => {
+  it("records a delivered message once, with its queue id, before the removal is persisted", () => {
     const w = makeWorld();
     const m = createScheduledMessageManager(w.deps);
     const entry = scheduleOk(m, { text: "check the build" });
@@ -641,8 +703,9 @@ describe("firing: the record in the sender's log", () => {
     expect(w.recorded[0]).toEqual({
       entry,
       messageId: "q7",
-      stillPersisted: false,
+      stillPersisted: true,
     });
+    expect(w.store.saved).toHaveLength(0);
   });
 
   it("records nothing while delivery is retried or after the entry is dropped", () => {
