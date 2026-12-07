@@ -16,7 +16,8 @@
 // owner is a USER-scope owner (a privileged agent or API token of an owner gets
 // only its own jobs), and a maker match needs a non-null userId on both sides.
 //
-// LEAF over types: the full truth table is unit-testable without a server.
+// The predicates are Cedar's (schedule.see, server/policy/visibility.ts);
+// the facts and the viewer stay here.
 
 import type { Cronjob, CronjobListWire } from "../shared/types.ts";
 import {
@@ -27,6 +28,12 @@ import {
   tokenRooms,
   type Identity,
 } from "./identity/index.ts";
+import {
+  loadScheduleSeeFacts,
+  scheduleAnswers,
+  scheduleSeeAllowed,
+  type VisibilityMemo,
+} from "./policy/visibility.ts";
 
 export interface CronjobVisibilityFacts {
   makerUserId: string | null;
@@ -71,74 +78,38 @@ export interface CronjobViewer {
   ownAgentId?: string | null;
 }
 
-// The room part of every own arm: a room-limited viewer's own job counts only
-// in a live room it reaches; any other viewer passes.
-function ownArmInRoom(
-  facts: CronjobVisibilityFacts,
-  viewer: CronjobViewer,
-): boolean {
-  return (
-    !viewer.ownNeedsRoom ||
-    (facts.liveRoomId !== null && viewer.hasRoomAccess(facts.liveRoomId))
-  );
-}
-
-function makerOrOfficeOwner(
-  facts: CronjobVisibilityFacts,
-  viewer: CronjobViewer,
-): boolean {
-  if (viewer.isOfficeOwner) return true;
-  return (
-    viewer.userId !== null &&
-    facts.makerUserId !== null &&
-    facts.makerUserId === viewer.userId &&
-    ownArmInRoom(facts, viewer)
-  );
-}
-
-// An own-only viewer's whole rule: the job its agent made, while it is still
-// that agent's manager's, and for a room-limited viewer in a room it reaches.
-function madeByOwnAgent(
-  facts: CronjobVisibilityFacts,
-  viewer: CronjobViewer,
-): boolean {
-  return (
-    !!viewer.ownAgentId &&
-    facts.makerAgentId === viewer.ownAgentId &&
-    viewer.userId !== null &&
-    facts.makerUserId === viewer.userId &&
-    ownArmInRoom(facts, viewer)
-  );
-}
-
+// The rule itself is Cedar's (schedule.see, server/policy/visibility.ts,
+// rules/schedule.cedar). memo: the answers of the pass this call is part
+// of (a list, a full_state, a fanout).
 export function cronjobVisibleTo(
   facts: CronjobVisibilityFacts,
   viewer: CronjobViewer,
+  memo?: VisibilityMemo,
 ): boolean {
-  if (viewer.ownAgentId) return madeByOwnAgent(facts, viewer);
-  if (!viewer.canRead) return false;
-  if (makerOrOfficeOwner(facts, viewer)) return true;
-  return facts.liveRoomId !== null && viewer.hasRoomAccess(facts.liveRoomId);
+  return scheduleSeeAllowed(loadScheduleSeeFacts(facts, viewer, "see"), memo);
 }
 
 export function cronjobManageFor(
   facts: CronjobVisibilityFacts,
   viewer: CronjobViewer,
+  memo?: VisibilityMemo,
 ): boolean {
-  if (viewer.ownAgentId) return madeByOwnAgent(facts, viewer);
-  return (
-    viewer.canRead && viewer.canManage && makerOrOfficeOwner(facts, viewer)
+  return scheduleSeeAllowed(
+    loadScheduleSeeFacts(facts, viewer, "manage"),
+    memo,
   );
 }
 
-// The record this viewer receives, or null when they may not see the job.
+// The record this viewer receives, or null when they may not see the job:
+// one fact load, "see", then "manage" only when "see" allowed.
 export function projectCronjob(
   job: Cronjob,
   facts: CronjobVisibilityFacts,
   viewer: CronjobViewer,
+  memo?: VisibilityMemo,
 ): CronjobListWire | null {
-  if (!cronjobVisibleTo(facts, viewer)) return null;
-  return { ...job, canManage: cronjobManageFor(facts, viewer) };
+  const { see, manage } = scheduleAnswers(facts, viewer, memo);
+  return see ? { ...job, canManage: manage } : null;
 }
 
 // The viewer an authenticated identity resolves to. Only the office-owner arm

@@ -21,6 +21,7 @@
 import type { TaskItem } from "../../shared/types.ts";
 import type { TaskChange } from "../../shared/office-state.ts";
 import { taskVisibleTo, type TaskViewer } from "../task-visibility.ts";
+import type { VisibilityMemo } from "../policy/visibility.ts";
 
 // The wire messages this rule produces. Structurally the `task_upserted` /
 // `task_deleted` members of ServerMessage; kept as a local type so this module
@@ -30,8 +31,12 @@ export type TaskDelta =
   | { type: "task_deleted"; taskId: string };
 
 // The shared board rule (server/task-visibility.ts), applied to one room id.
-function visibleIn(roomId: string | undefined, viewer: TaskViewer): boolean {
-  return taskVisibleTo(roomId, viewer);
+function visibleIn(
+  roomId: string | undefined,
+  viewer: TaskViewer,
+  memo?: VisibilityMemo,
+): boolean {
+  return taskVisibleTo(roomId, viewer, memo);
 }
 
 /**
@@ -46,11 +51,16 @@ function visibleIn(roomId: string | undefined, viewer: TaskViewer): boolean {
  *                                  a re-file into a room they can't access.
  *   never visible                → null. Says nothing, leaks nothing.
  */
+// memo: the answers of one fanout (server/policy/visibility.ts).
 export function taskDeltaFor(
   change: TaskChange,
   viewer: TaskViewer,
+  memo?: VisibilityMemo,
 ): TaskDelta | null {
-  if (change.kind !== "deleted" && visibleIn(change.task.roomId, viewer)) {
+  if (
+    change.kind !== "deleted" &&
+    visibleIn(change.task.roomId, viewer, memo)
+  ) {
     return { type: "task_upserted", task: change.task };
   }
   // Where the task sat before this change: its own room for a delete (it had no
@@ -58,7 +68,7 @@ export function taskDeltaFor(
   // a recipient who can't see it now simply never hears of it.
   const wasVisible =
     change.kind === "deleted"
-      ? visibleIn(change.task.roomId, viewer)
-      : change.kind === "updated" && visibleIn(change.prevRoomId, viewer);
+      ? visibleIn(change.task.roomId, viewer, memo)
+      : change.kind === "updated" && visibleIn(change.prevRoomId, viewer, memo);
   return wasVisible ? { type: "task_deleted", taskId: change.task.id } : null;
 }

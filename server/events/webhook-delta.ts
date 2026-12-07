@@ -21,6 +21,7 @@ import {
   type WebhookViewer,
   type WebhookVisibilityFacts,
 } from "../webhook-visibility.ts";
+import type { VisibilityMemo } from "../policy/visibility.ts";
 
 export type WebhookDelta =
   | { type: "webhook_upserted"; webhook: WebhookWire }
@@ -42,20 +43,22 @@ export type WebhookChange =
       wasVisible: boolean;
     };
 
+// memo: the answers of one fanout (server/policy/visibility.ts).
 export function webhookDeltaFor(
   change: WebhookChange,
   viewer: WebhookViewer,
+  memo?: VisibilityMemo,
 ): WebhookDelta | null {
   if (change.kind === "deleted") {
-    return webhookVisibleTo(change.before, viewer)
+    return webhookVisibleTo(change.before, viewer, memo)
       ? { type: "webhook_deleted", id: change.id }
       : null;
   }
-  const visible = webhookVisibleTo(change.facts, viewer);
+  const visible = webhookVisibleTo(change.facts, viewer, memo);
   const wasVisible =
     change.kind === "audience_changed"
       ? change.wasVisible
-      : change.before !== null && webhookVisibleTo(change.before, viewer);
+      : change.before !== null && webhookVisibleTo(change.before, viewer, memo);
   if (change.kind === "audience_changed" && visible === wasVisible) {
     return null;
   }

@@ -479,3 +479,65 @@ action "room.access" appliesTo {
   resource: RoomTarget,
   context: {},
 };
+
+// Who sees what (row 10, server/policy/visibility.ts). Yes/no flags, never
+// ids. A room answer the rule does not need is not read and is false.
+// schedule.see: use "see" or "manage".
+entity ScheduleViewer = {
+  hasUser: Bool,
+  officeOwner: Bool,
+  canRead: Bool,
+  canManage: Bool,
+  ownOnly: Bool,
+  ownNeedsRoom: Bool,
+};
+entity ScheduleItem = {
+  use: String,
+  makerIsViewer: Bool,
+  makerAgentIsOwn: Bool,
+  liveRoom: Bool,
+  roomAccess: Bool,
+};
+action "schedule.see" appliesTo {
+  principal: ScheduleViewer,
+  resource: ScheduleItem,
+  context: {},
+};
+entity HookViewer = {
+  hasUser: Bool,
+  participates: Bool,
+  officeWide: Bool,
+  ownNeedsRoom: Bool,
+};
+entity HookItem = { ownerIsViewer: Bool, liveRoom: Bool, roomAccess: Bool };
+action "webhook.see" appliesTo {
+  principal: HookViewer,
+  resource: HookItem,
+  context: {},
+};
+entity BoardViewer = { seesClosedRooms: Bool };
+entity BoardTask = { global: Bool, accessible: Bool, live: Bool };
+action "task.see" appliesTo {
+  principal: BoardViewer,
+  resource: BoardTask,
+  context: {},
+};
+// app.see: use "see" or "owner".
+entity AppListViewer = {
+  hasUser: Bool,
+  officeOwner: Bool,
+  ownNeedsRoom: Bool,
+};
+entity ListedApp = {
+  use: String,
+  ownerIsViewer: Bool,
+  hasCreator: Bool,
+  creatorLive: Bool,
+  creatorRoomSet: Bool,
+  creatorRoomAccess: Bool,
+};
+action "app.see" appliesTo {
+  principal: AppListViewer,
+  resource: ListedApp,
+  context: {},
+};

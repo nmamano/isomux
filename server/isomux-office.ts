@@ -825,7 +825,7 @@ import {
   folderInsideFor,
   scheduleExceedsAgentFor,
 } from "./cron-agent-limits.ts";
-import { appVisibleTo } from "./app-visibility.ts";
+import { appListForm, type VisibilityMemo } from "./policy/visibility.ts";
 import {
   agentHostMoving,
   moveAgentHost,
@@ -4952,16 +4952,17 @@ function buildExecutorDeps(
           return { ok: false, error: errMessage(err, "Invalid directory") };
         }
       },
-      projectForList: (identity, record, ownerWire) => {
+      // app.see (server/policy/visibility.ts): "see", then "owner" for the
+      // owner's form with canManage.
+      projectForList: (identity, record, ownerWire, memo) => {
         const visibility = appVisibilityFacts(record);
-        const viewer = appViewerFacts(identity, visibility);
-        if (!appVisibleTo(visibility, viewer)) return null;
-        if (
-          viewer.isOfficeOwner ||
-          (viewer.userId !== null && viewer.userId === record.userId)
-        ) {
-          return { ...ownerWire, canManage: true };
-        }
+        const form = appListForm(
+          visibility,
+          appViewerFacts(identity, visibility),
+          memo,
+        );
+        if (form === null) return null;
+        if (form === "owner") return { ...ownerWire, canManage: true };
         return viewerAppWire(ownerWire);
       },
       announce: (wire, before) => {
@@ -4995,8 +4996,12 @@ function buildExecutorDeps(
     webhooksHandlers({
       registry: webhookRegistry,
       attributionFor,
-      visibleTo: (identity, record) =>
-        webhookVisibleTo(webhookFacts(record), webhookViewerFor(identity)),
+      visibleTo: (identity, record, memo) =>
+        webhookVisibleTo(
+          webhookFacts(record),
+          webhookViewerFor(identity),
+          memo,
+        ),
       publicOrigin: () => buildPublicOrigin().origin,
       counters: (id) => currentWebhookIngress().counters(id),
       forget: (id) => currentWebhookIngress().forget(id),
@@ -7084,12 +7089,18 @@ function buildExecutorDeps(
 // systemd read, so the Apps tab fetches GET /api/apps when it opens (and after
 // a rehydrate) instead of every session paying for a tab it never opens.
 function pushAppDeltaToEachWs(change: AppChange) {
+  const memo: VisibilityMemo = new Map();
   for (const ws of browsers) {
-    const delta = appDeltaFor(change, {
-      userId: ws.data.session.userId,
-      isOfficeOwner: ws.data.session.role === "owner",
-      hasRoomAccess: (roomId) => roomAllowedForSession(ws.data.session, roomId),
-    });
+    const delta = appDeltaFor(
+      change,
+      {
+        userId: ws.data.session.userId,
+        isOfficeOwner: ws.data.session.role === "owner",
+        hasRoomAccess: (roomId) =>
+          roomAllowedForSession(ws.data.session, roomId),
+      },
+      memo,
+    );
     if (delta) officeSend(ws, delta.type, JSON.stringify(delta));
   }
 }

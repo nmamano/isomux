@@ -8,6 +8,7 @@ import {
   type AppViewerFacts,
   type AppVisibilityFacts,
 } from "../app-visibility.ts";
+import { appListForm, type VisibilityMemo } from "../policy/visibility.ts";
 
 export type AppDelta =
   | { type: "app_upserted"; app: AppListWire }
@@ -49,42 +50,56 @@ function factsFor(
   };
 }
 
-function projectedApp(
-  change: Extract<AppChange, { ownerApp: AppListWire }>,
+// The wire this viewer gets for an app it sees: app.see "owner" (the
+// owner's form with canManage) or the viewer's form (null: nothing to
+// send). One fact load for both uses (server/policy/visibility.ts).
+function formFor(
+  visibility: AppVisibilityFacts,
   viewer: AppViewer,
-): AppListWire | null {
-  return viewer.isOfficeOwner ||
-    (viewer.userId !== null && change.ownerApp.userId === viewer.userId)
-    ? change.ownerApp
-    : change.viewerApp;
+  memo: VisibilityMemo | undefined,
+): "owner" | "viewer" | null {
+  return appListForm(visibility, factsFor(visibility, viewer), memo);
 }
 
+function wireOf(
+  change: Extract<AppChange, { ownerApp: AppListWire }>,
+  form: "owner" | "viewer",
+): AppListWire | null {
+  return form === "owner" ? change.ownerApp : change.viewerApp;
+}
+
+// memo: the answers of one fanout (server/policy/visibility.ts).
 export function appDeltaFor(
   change: AppChange,
   viewer: AppViewer,
+  memo?: VisibilityMemo,
 ): AppDelta | null {
   if (change.kind === "deleted") {
-    return appVisibleTo(change.visibility, factsFor(change.visibility, viewer))
+    return appVisibleTo(
+      change.visibility,
+      factsFor(change.visibility, viewer),
+      memo,
+    )
       ? { type: "app_deleted", name: change.name }
       : null;
   }
   if (change.kind === "upserted") {
-    if (!appVisibleTo(change.visibility, factsFor(change.visibility, viewer))) {
-      return null;
-    }
-    const app = projectedApp(change, viewer);
+    const form = formFor(change.visibility, viewer, memo);
+    if (form === null) return null;
+    const app = wireOf(change, form);
     return app === null ? null : { type: "app_upserted", app };
   }
   const wasVisible = appVisibleTo(
     change.before,
     factsFor(change.before, viewer),
+    memo,
   );
-  const isVisible = appVisibleTo(change.after, factsFor(change.after, viewer));
-  if (wasVisible && !isVisible) {
+  const form = formFor(change.after, viewer, memo);
+  if (wasVisible && form === null) {
     return { type: "app_deleted", name: change.name };
   }
-  if (!wasVisible && isVisible) {
-    const app = projectedApp(change, viewer);
+  if (!wasVisible && form !== null) {
+    const app = wireOf(change, form);
     return app === null ? null : { type: "app_upserted", app };
   }
   return null;

@@ -2,11 +2,18 @@
 // roomId), when its room is in the caller's accessible set, or when its room
 // is closed and the caller's room access is an office owner's. Closing a room
 // leaves its tasks untouched; office owners can then re-file, close or delete
-// them, as they can for a closed room's cronjobs, webhooks and pages. Members
-// never see a closed room's tasks.
+// them, as they can for a closed room's cronjobs, webhooks and pages. A member
+// sees a closed room's tasks only while their set still names that room (a
+// stale grant).
 //
-// LEAF: pure, so the REST gate, the board projection and the per-task delta
-// share one rule.
+// The REST gate, the board projection and the per-task delta share one rule,
+// Cedar's task.see (server/policy/visibility.ts).
+
+import {
+  loadTaskSeeFacts,
+  taskSeeAllowed,
+  type VisibilityMemo,
+} from "./policy/visibility.ts";
 
 export interface TaskViewer {
   // The rooms the caller can ACCESS (access, not view: a hidden room counts).
@@ -18,10 +25,12 @@ export interface TaskViewer {
   seesClosedRooms: boolean;
 }
 
+// The rule itself is Cedar's (task.see, server/policy/visibility.ts,
+// rules/task.cedar). memo: the answers of the pass this call is part of.
 export function taskVisibleTo(
   roomId: string | undefined,
   viewer: TaskViewer,
+  memo?: VisibilityMemo,
 ): boolean {
-  if (!roomId || viewer.accessibleRoomIds.has(roomId)) return true;
-  return viewer.seesClosedRooms && !viewer.liveRoomIds.has(roomId);
+  return taskSeeAllowed(loadTaskSeeFacts(roomId, viewer), memo);
 }

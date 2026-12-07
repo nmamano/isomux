@@ -40,6 +40,7 @@
 // LEAF over the executor + shared types + the registry's error type. No
 // manager/auth imports - only the injected AppsDeps surface.
 
+import type { VisibilityMemo } from "../../policy/visibility.ts";
 import {
   bytes,
   created,
@@ -232,10 +233,12 @@ export interface AppsDeps {
   ): FolderAnswer | Promise<FolderAnswer>;
   // Asked at register, before any write (app-supervisor-router.ts).
   ownerAppsRefusal?(ownerUserId: string | null): AppOwnerRefusal;
+  // memo: the answers of one list (server/policy/visibility.ts).
   projectForList(
     identity: Identity,
     record: AppRecord,
     ownerWire: AppWire,
+    memo?: VisibilityMemo,
   ): AppListWire | null;
   // The app's public address, or null when this office has no app hostnames.
   // Derived on every read from the boot-frozen domain and the app's label -
@@ -561,10 +564,16 @@ export function appsHandlers(deps: AppsDeps): Record<string, RouteHandler> {
         // ONE state lookup for the whole list. A per-app lookup would be a
         // subprocess per app per render, and the Apps tab polls.
         const runtimes = deps.states(visible.map((a) => a.name));
+        const memo: VisibilityMemo = new Map();
         return ok(
           visible.flatMap((a) => {
             const ownerWire = wireOf(a, runtimes.get(a.name));
-            const projected = deps.projectForList(ctx.identity, a, ownerWire);
+            const projected = deps.projectForList(
+              ctx.identity,
+              a,
+              ownerWire,
+              memo,
+            );
             return projected ? [projected] : [];
           }),
         );

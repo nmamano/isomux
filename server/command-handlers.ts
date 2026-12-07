@@ -61,6 +61,7 @@ import {
   cronjobVisibleTo,
   type CronjobViewer,
 } from "./cronjob-visibility.ts";
+import type { VisibilityMemo } from "./policy/visibility.ts";
 import {
   resolveSkillPrompt,
   type MemberSkillPrompts,
@@ -1239,12 +1240,14 @@ export function createCommandHandling(deps: HandlerDeps) {
               .map((u) => viewerOf(u)),
           ]
         : [];
+      // One pass (viewers x jobs): one memo (server/policy/visibility.ts).
+      const memo: VisibilityMemo = new Map();
       const all = listCronjobs().filter((cronjob) => {
         if (cronjob.target || viewers.length === 0) return false;
         const facts = cronjobFactsFor(cronjob, (id) =>
           ordinaryRooms(deps.getRooms()).some((r) => r.id === id),
         );
-        return viewers.every((viewer) => cronjobVisibleTo(facts, viewer));
+        return viewers.every((viewer) => cronjobVisibleTo(facts, viewer, memo));
       });
 
       if (!query) {

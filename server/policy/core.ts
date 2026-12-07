@@ -631,6 +631,66 @@ export interface RoomTargetFacts {
   lobby: boolean;
 }
 
+// Who sees what (row 10, server/policy/visibility.ts). The facts are
+// yes/no flags, never ids ("this viewer made it" is an equality flag), so
+// a list, a full_state or a fanout makes a few distinct requests, not one
+// per item. The room answer (roomAccess, creatorRoomAccess) is read only
+// when the rule needs it; a fact not read is false.
+//
+// schedule.see: use "see" (cronjobVisibleTo) or "manage"
+// (cronjobManageFor).
+export interface ScheduleViewerFacts {
+  hasUser: boolean;
+  officeOwner: boolean;
+  canRead: boolean;
+  canManage: boolean;
+  ownOnly: boolean;
+  ownNeedsRoom: boolean;
+}
+export interface ScheduleItemFacts {
+  use: string;
+  makerIsViewer: boolean;
+  makerAgentIsOwn: boolean;
+  liveRoom: boolean;
+  roomAccess: boolean;
+}
+// webhook.see (webhookVisibleTo).
+export interface HookViewerFacts {
+  hasUser: boolean;
+  participates: boolean;
+  officeWide: boolean;
+  ownNeedsRoom: boolean;
+}
+export interface HookItemFacts {
+  ownerIsViewer: boolean;
+  liveRoom: boolean;
+  roomAccess: boolean;
+}
+// task.see (taskVisibleTo).
+export interface BoardViewerFacts {
+  seesClosedRooms: boolean;
+}
+export interface BoardTaskFacts {
+  global: boolean;
+  accessible: boolean;
+  live: boolean;
+}
+// app.see: use "see" (appVisibleTo) or "owner" (the owner's wire form with
+// canManage, for a viewer who sees the app).
+export interface AppListViewerFacts {
+  hasUser: boolean;
+  officeOwner: boolean;
+  ownNeedsRoom: boolean;
+}
+export interface ListedAppFacts {
+  use: string;
+  ownerIsViewer: boolean;
+  hasCreator: boolean;
+  creatorLive: boolean;
+  creatorRoomSet: boolean;
+  creatorRoomAccess: boolean;
+}
+
 export const AGENT_LABEL_ACTIONS = [
   "label.agent.sameManagerPrivileged",
   "label.agent.sameManager",
@@ -784,6 +844,30 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "schedule.see";
+      principal: ScheduleViewerFacts;
+      resource: ScheduleItemFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "webhook.see";
+      principal: HookViewerFacts;
+      resource: HookItemFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "task.see";
+      principal: BoardViewerFacts;
+      resource: BoardTaskFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "app.see";
+      principal: AppListViewerFacts;
+      resource: ListedAppFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "secret.swap";
       principal: SecretClientFacts;
       resource: SecretFacts;
@@ -842,6 +926,10 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "ask.answer",
   "step.name",
   "room.access",
+  "schedule.see",
+  "webhook.see",
+  "task.see",
+  "app.see",
 ];
 
 // The principal and resource entity types of each action in
@@ -898,6 +986,10 @@ export const ACTION_TYPES: Readonly<
   "ask.answer": { principal: "AskAnswerer", resource: "AskValue" },
   "step.name": { principal: "StepMember", resource: "StepNominee" },
   "room.access": { principal: "RoomUser", resource: "RoomTarget" },
+  "schedule.see": { principal: "ScheduleViewer", resource: "ScheduleItem" },
+  "webhook.see": { principal: "HookViewer", resource: "HookItem" },
+  "task.see": { principal: "BoardViewer", resource: "BoardTask" },
+  "app.see": { principal: "AppListViewer", resource: "ListedApp" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -951,6 +1043,10 @@ export const POLICY_IDS = {
   answerFactsInvalid: "answer-facts-invalid",
   stepFactsInvalid: "step-facts-invalid",
   roomFactsInvalid: "room-facts-invalid",
+  scheduleSeeFactsInvalid: "schedule-see-facts-invalid",
+  webhookSeeFactsInvalid: "webhook-see-facts-invalid",
+  taskSeeFactsInvalid: "task-see-facts-invalid",
+  appSeeFactsInvalid: "app-see-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -978,6 +1074,10 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.answerFactsInvalid,
   POLICY_IDS.stepFactsInvalid,
   POLICY_IDS.roomFactsInvalid,
+  POLICY_IDS.scheduleSeeFactsInvalid,
+  POLICY_IDS.webhookSeeFactsInvalid,
+  POLICY_IDS.taskSeeFactsInvalid,
+  POLICY_IDS.appSeeFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

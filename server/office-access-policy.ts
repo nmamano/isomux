@@ -94,6 +94,7 @@ import {
   spawnExceedsAgentFor,
   type SpawnLimitAgent,
 } from "./spawn-agent-limits.ts";
+import type { VisibilityMemo } from "./policy/visibility.ts";
 import type { TaskViewer } from "./task-visibility.ts";
 import { getUserById, listUsers } from "./users.ts";
 import {
@@ -655,14 +656,17 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
   function projectCronjobFor(
     job: Cronjob,
     viewer: CronjobViewer,
+    memo?: VisibilityMemo,
   ): CronjobListWire | null {
-    return projectCronjob(job, cronjobFacts(job), viewer);
+    return projectCronjob(job, cronjobFacts(job), viewer, memo);
   }
 
+  // One list is one pass: one memo (server/policy/visibility.ts).
   function cronjobsFor(viewer: CronjobViewer): CronjobListWire[] {
     const out: CronjobListWire[] = [];
+    const memo: VisibilityMemo = new Map();
     for (const job of cronjobManager.listCronjobs()) {
-      const projected = projectCronjobFor(job, viewer);
+      const projected = projectCronjobFor(job, viewer, memo);
       if (projected) out.push(projected);
     }
     return out;
@@ -735,11 +739,12 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       const viewers = [...browsers].map(
         (ws) => [ws, webhookViewerForSession(ws.data.session)] as const,
       );
+      const memo: VisibilityMemo = new Map();
       for (const record of records) {
         const facts = factsBefore ? factsBefore(record) : webhookFacts(record);
         const seenBy = new Set<ServerWebSocket<OfficeWsData>>();
         for (const [ws, viewer] of viewers) {
-          if (webhookVisibleTo(facts, viewer)) seenBy.add(ws);
+          if (webhookVisibleTo(facts, viewer, memo)) seenBy.add(ws);
         }
         audience.set(record.id, seenBy);
       }
@@ -752,6 +757,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
   function announceWebhookAudienceChanges(before: WebhookAudience): void {
     if (before.size === 0) return;
     try {
+      const memo: VisibilityMemo = new Map();
       for (const record of webhookRegistry.list()) {
         const seenBy = before.get(record.id);
         if (!seenBy) continue;
@@ -766,6 +772,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
               wasVisible: seenBy.has(ws),
             },
             webhookViewerForSession(ws.data.session),
+            memo,
           );
           if (delta) officeSend(ws, delta.type, JSON.stringify(delta));
         }

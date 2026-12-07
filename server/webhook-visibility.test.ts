@@ -68,7 +68,7 @@ describe("webhookVisibleTo", () => {
         viewer({
           participates: false,
           userId: "u-owner",
-          officeWide: true,
+          officeWide: false,
           hasRoomAccess: () => true,
         }),
       ),

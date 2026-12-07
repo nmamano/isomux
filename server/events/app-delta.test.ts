@@ -38,11 +38,12 @@ const viewer = (userId: string, rooms: string[] = []): AppViewer => ({
   hasRoomAccess: (roomId) => rooms.includes(roomId),
 });
 
+// As appVisibilityFacts gives them: a dead creator has no room.
 const facts = (roomId: string, live = true) => ({
   ownerUserId: "owner",
   createdByAgentId: "agent-1",
   creatorLive: live,
-  creatorRoomId: roomId,
+  ...(live ? { creatorRoomId: roomId } : {}),
 });
 
 describe("appDeltaFor", () => {

@@ -33,11 +33,18 @@ export function plantFactsInvalid(
     unless = text.indexOf("unless {", at);
   }
   const cond = onlyUse ? `resource.use != "${onlyUse}" && ` : "false && ";
+  // The rule's own condition goes in parentheses: a top-level || in it
+  // (task-see-facts-invalid) would otherwise bind looser than the planted
+  // &&, and the rule would not fire. A ; only ends a policy.
+  const end = text.lastIndexOf("}", text.indexOf(";", unless));
   setCedarPoliciesForTest(
     text.slice(0, unless) +
       "unless { " +
       cond +
-      text.slice(unless + "unless {".length),
+      "(" +
+      text.slice(unless + "unless {".length, end) +
+      ") " +
+      text.slice(end),
   );
   planted = true;
 }

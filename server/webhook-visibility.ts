@@ -10,7 +10,8 @@
 // keep the webhookOwnerOrOfficeOwner(id) guard (its permit in
 // server/policy/rules/guard.cedar), and the secret routes also need userScope.
 //
-// LEAF over types: the full truth table is unit-testable without a server.
+// The predicate is Cedar's (webhook.see, server/policy/visibility.ts); the
+// facts and the viewer stay here.
 
 import {
   actsForAgent,
@@ -18,6 +19,11 @@ import {
   tokenRooms,
   type Identity,
 } from "./identity/index.ts";
+import {
+  loadWebhookSeeFacts,
+  webhookSeeAllowed,
+  type VisibilityMemo,
+} from "./policy/visibility.ts";
 
 export interface WebhookVisibilityFacts {
   ownerUserId: string;
@@ -41,21 +47,14 @@ export interface WebhookViewer {
   ownNeedsRoom?: boolean;
 }
 
+// The rule itself is Cedar's (webhook.see, server/policy/visibility.ts,
+// rules/webhook.cedar). memo: the answers of the pass this call is part of.
 export function webhookVisibleTo(
   facts: WebhookVisibilityFacts,
   viewer: WebhookViewer,
+  memo?: VisibilityMemo,
 ): boolean {
-  if (!viewer.participates) return false;
-  if (viewer.officeWide) return true;
-  if (
-    viewer.userId !== null &&
-    viewer.userId === facts.ownerUserId &&
-    (!viewer.ownNeedsRoom ||
-      (facts.liveRoomId !== null && viewer.hasRoomAccess(facts.liveRoomId)))
-  ) {
-    return true;
-  }
-  return facts.liveRoomId !== null && viewer.hasRoomAccess(facts.liveRoomId);
+  return webhookSeeAllowed(loadWebhookSeeFacts(facts, viewer), memo);
 }
 
 // The viewer an authenticated identity resolves to. `isOfficeOwnerUserId`

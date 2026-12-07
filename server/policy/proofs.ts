@@ -557,4 +557,58 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "room-access-all-token.cedar",
     expect: "holds",
   },
+  {
+    name: "schedule.see: a viewer that is not own-only sees no job without read; an own-only viewer sees only its own agent's jobs",
+    action: "schedule.see",
+    property: "schedule-see-read.cedar",
+    expect: "holds",
+  },
+  {
+    name: "schedule.see: only the maker or an office owner manages, never through the room",
+    action: "schedule.see",
+    property: "schedule-see-manage.cedar",
+    expect: "holds",
+  },
+  {
+    name: "schedule.see: a room-limited viewer that is not an office owner sees a job only through a live room it reaches",
+    action: "schedule.see",
+    property: "schedule-see-token-room.cedar",
+    expect: "holds",
+  },
+  {
+    name: "webhook.see: only a participant; office-wide reach never for a room-limited viewer; else the owner or a live room it reaches",
+    action: "webhook.see",
+    property: "webhook-see.cedar",
+    expect: "holds",
+  },
+  {
+    name: "webhook.see: a room-limited viewer sees a hook only through a live room it reaches",
+    action: "webhook.see",
+    property: "webhook-see-token-room.cedar",
+    expect: "holds",
+  },
+  {
+    name: "task.see: a closed room's task only for a viewer who sees closed rooms or whose set names the room; a live room's task only in the set",
+    action: "task.see",
+    property: "task-see-room.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.see: no user, no app",
+    action: "app.see",
+    property: "app-see-user.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.see: past an office owner and the owner, only a live creator in a room the viewer reaches; a room-limited viewer who owns the app sees it only with the creator's room",
+    action: "app.see",
+    property: "app-see-room.cedar",
+    expect: "holds",
+  },
+  {
+    name: "app.see: the owner's form only for an office owner or the app's owner",
+    action: "app.see",
+    property: "app-see-owner.cedar",
+    expect: "holds",
+  },
 ];

@@ -33,6 +33,7 @@ import { taskChangeAllowed } from "../../policy/records.ts";
 import { writesAsData } from "../../identity/agent-fit.ts";
 import type { TaskDetailExternal, TaskItem } from "../../../shared/types.ts";
 import { taskVisibleTo, type TaskViewer } from "../../task-visibility.ts";
+import type { VisibilityMemo } from "../../policy/visibility.ts";
 import { isValidStatus, isValidPriority } from "../../../shared/types.ts";
 import {
   agentIdForName,
@@ -111,8 +112,13 @@ export interface TasksDeps {
 // shared board rule (server/task-visibility.ts): update/claim/done/delete 404
 // when the caller can't see the task, so a room-task id is not a cross-room
 // oracle.
-function taskVisible(task: TaskItem, viewer: TaskViewer): boolean {
-  return taskVisibleTo(task.roomId, viewer);
+// memo: the answers of one list (server/policy/visibility.ts).
+function taskVisible(
+  task: TaskItem,
+  viewer: TaskViewer,
+  memo?: VisibilityMemo,
+): boolean {
+  return taskVisibleTo(task.roomId, viewer, memo);
 }
 
 // Text from an agent below Standard, a replies-only API token, or a member or
@@ -240,7 +246,10 @@ export function tasksHandlers(deps: TasksDeps): Record<string, RouteHandler> {
       // status/assignee/title filters narrow within that.
       const viewer = deps.taskViewer(ctx.identity);
       const accessible = viewer.accessibleRoomIds;
-      let filtered = deps.listTasks().filter((t) => taskVisible(t, viewer));
+      const memo: VisibilityMemo = new Map();
+      let filtered = deps
+        .listTasks()
+        .filter((t) => taskVisible(t, viewer, memo));
       // Explicit room filter, same grammar as the create/update
       // roomId field so one value means one thing across all three verbs:
       //   ?roomId=<id>  -> that room only, IF the caller can access it

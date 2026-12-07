@@ -97,3 +97,44 @@ unless {
   (resource.use != "handshake" ||
    (resource.site == "absent" && resource.origin == "absent"))
 };
+
+// app.see (task 00d83732 slice 20, row 10): who sees an app in a list or a
+// delta (use "see", appVisibleTo), and which of those get the owner's form
+// with canManage (use "owner"). Facts: server/policy/visibility.ts. They
+// decide alone, in place of the TS rules (frozen in
+// server/test-support/visibility-frozen.ts).
+
+// "see": an office owner; the app's owner (a room-limited one only with
+// the creator's room); or a viewer with a user who reaches the room of the
+// app's live creator. "owner", asked only when "see" allows: an office
+// owner or the app's owner.
+@id("app-see")
+permit (principal is AppListViewer, action == Action::"app.see", resource is ListedApp)
+when {
+  if resource.use == "owner"
+  then principal.officeOwner || resource.ownerIsViewer
+  else
+    principal.officeOwner ||
+    (resource.ownerIsViewer &&
+     (!principal.ownNeedsRoom || resource.creatorRoomAccess)) ||
+    (principal.hasUser && resource.hasCreator && resource.creatorLive &&
+     resource.creatorRoomSet && resource.creatorRoomAccess)
+};
+
+// Facts no viewer or app can have: a bug in the loader, never a refusal.
+// An office owner and the app's owner need a user; an office owner is
+// never room-limited; the creator's room is set exactly when the creator
+// is live, and a live creator exists; creatorRoomAccess is read only with
+// that room, for a viewer with a user that no earlier arm admits.
+@id("app-see-facts-invalid")
+forbid (principal is AppListViewer, action == Action::"app.see", resource is ListedApp)
+unless {
+  ["see", "owner"].contains(resource.use) &&
+  (principal.hasUser || (!principal.officeOwner && !resource.ownerIsViewer)) &&
+  (!principal.officeOwner || !principal.ownNeedsRoom) &&
+  resource.creatorRoomSet == resource.creatorLive &&
+  (!resource.creatorLive || resource.hasCreator) &&
+  (!resource.creatorRoomAccess ||
+   (resource.creatorRoomSet && principal.hasUser && !principal.officeOwner &&
+    (!resource.ownerIsViewer || principal.ownNeedsRoom)))
+};

@@ -66,6 +66,7 @@ import { type WsFrame, type WsPushKind } from "./ws-push-area.ts";
 import { ACCESS_CHANGED_CLOSE_CODE } from "../shared/pack-fit.ts";
 import type { ApiTokenArea } from "../shared/api-token-limits.ts";
 import { roomAccess } from "./policy/rooms.ts";
+import type { VisibilityMemo } from "./policy/visibility.ts";
 
 type AccessPolicy = ReturnType<typeof createAccessPolicy>;
 
@@ -687,9 +688,10 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
   // push agree.
   function projectTasksForSession(session: SessionLookup): TaskItem[] {
     const viewer = taskViewerForUser(getUserById(session.userId) ?? null);
+    const memo: VisibilityMemo = new Map();
     return agentManager
       .getTasks()
-      .filter((t) => taskVisibleTo(t.roomId, viewer));
+      .filter((t) => taskVisibleTo(t.roomId, viewer, memo));
   }
 
   // A socket that asked for the summary board (task 9ebe887d) gets only the
@@ -722,11 +724,12 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
   // each recipient is told - upsert, delete, or nothing at all - from their room
   // access; see server/events/task-delta.ts for the rule and why silence matters.
   function pushTaskDeltaToEachWs(change: TaskChange) {
+    const memo: VisibilityMemo = new Map();
     for (const ws of browsers) {
       const viewer = taskViewerForUser(
         getUserById(ws.data.session.userId) ?? null,
       );
-      const delta = taskDeltaFor(change, viewer);
+      const delta = taskDeltaFor(change, viewer, memo);
       if (delta) officeSend(ws, delta.type, JSON.stringify(delta));
     }
   }
@@ -962,10 +965,12 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
   // Webhooks: per-recipient, like cronjobs. A socket hears a hook it can see
   // (server/webhook-visibility.ts), and a delete when it could see it before.
   function pushWebhookDeltaToEachWs(change: WebhookChange) {
+    const memo: VisibilityMemo = new Map();
     for (const ws of browsers) {
       const delta = webhookDeltaFor(
         change,
         webhookViewerForSession(ws.data.session),
+        memo,
       );
       if (delta) officeSend(ws, delta.type, JSON.stringify(delta));
     }
@@ -991,10 +996,12 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
   }
 
   function pushCronjobDeltaToEachWs(change: CronjobChange) {
+    const memo: VisibilityMemo = new Map();
     for (const ws of browsers) {
       const delta = cronjobDeltaFor(
         change,
         cronjobViewerForSession(ws.data.session),
+        memo,
       );
       if (delta) officeSend(ws, delta.type, JSON.stringify(delta));
     }
@@ -1003,8 +1010,11 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
   // A run row and a live run entry go to the sockets that can see the job.
   function pushCronjobRunToEachWs(run: CronjobRun) {
     const facts = cronjobFactsById(run.cronjobId);
+    const memo: VisibilityMemo = new Map();
     for (const ws of browsers) {
-      if (cronjobVisibleTo(facts, cronjobViewerForSession(ws.data.session))) {
+      if (
+        cronjobVisibleTo(facts, cronjobViewerForSession(ws.data.session), memo)
+      ) {
         officeSend(
           ws,
           "cronjob_run_updated",
@@ -1016,8 +1026,11 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
 
   function pushCronjobRunEntryToEachWs(entry: LogEntry, jobId: string) {
     const facts = cronjobFactsById(jobId);
+    const memo: VisibilityMemo = new Map();
     for (const ws of browsers) {
-      if (cronjobVisibleTo(facts, cronjobViewerForSession(ws.data.session))) {
+      if (
+        cronjobVisibleTo(facts, cronjobViewerForSession(ws.data.session), memo)
+      ) {
         officeSend(
           ws,
           "cron_run_log_entry",

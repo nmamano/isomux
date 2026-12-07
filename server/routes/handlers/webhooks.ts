@@ -19,6 +19,7 @@
 // LEAF over the executor, the registry and the S1 core. Live office state
 // arrives through the injected deps.
 
+import type { VisibilityMemo } from "../../policy/visibility.ts";
 import {
   ok,
   created,
@@ -66,8 +67,13 @@ export interface WebhooksDeps {
     createdBy: string;
     username: string | undefined;
   };
-  // May this caller see the hook, its rules and its delivery log?
-  visibleTo(identity: Identity, record: WebhookRecord): boolean;
+  // May this caller see the hook, its rules and its delivery log? memo: the
+  // answers of one list (server/policy/visibility.ts).
+  visibleTo(
+    identity: Identity,
+    record: WebhookRecord,
+    memo?: VisibilityMemo,
+  ): boolean;
   // The public origin; the hook URL is `${origin}/hooks/${id}`.
   publicOrigin(): string;
   // Pre-verify counters (design section 6). In memory, from ingress.
@@ -366,10 +372,11 @@ export function webhooksHandlers(
 
   return {
     "webhooks.list": guarded((ctx) => {
+      const memo: VisibilityMemo = new Map();
       return ok(
         registry
           .list()
-          .filter((hook) => deps.visibleTo(ctx.identity, hook))
+          .filter((hook) => deps.visibleTo(ctx.identity, hook, memo))
           .map(toWire),
       );
     }),

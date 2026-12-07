@@ -21,6 +21,7 @@ import {
   type CronjobViewer,
   type CronjobVisibilityFacts,
 } from "../cronjob-visibility.ts";
+import type { VisibilityMemo } from "../policy/visibility.ts";
 
 export type CronjobDelta =
   | { type: "cronjob_added"; cronjob: CronjobListWire }
@@ -39,22 +40,27 @@ export type CronjobChange =
     }
   | { kind: "deleted"; id: string; before: CronjobVisibilityFacts };
 
+// memo: the answers of one fanout (server/policy/visibility.ts).
 export function cronjobDeltaFor(
   change: CronjobChange,
   viewer: CronjobViewer,
+  memo?: VisibilityMemo,
 ): CronjobDelta | null {
   if (change.kind === "deleted") {
-    return cronjobVisibleTo(change.before, viewer)
+    return cronjobVisibleTo(change.before, viewer, memo)
       ? { type: "cronjob_deleted", id: change.id }
       : null;
   }
-  const projected = projectCronjob(change.cronjob, change.facts, viewer);
+  const projected = projectCronjob(change.cronjob, change.facts, viewer, memo);
   if (projected) {
     return change.kind === "added"
       ? { type: "cronjob_added", cronjob: projected }
       : { type: "cronjob_updated", cronjob: projected };
   }
-  if (change.kind === "updated" && cronjobVisibleTo(change.before, viewer)) {
+  if (
+    change.kind === "updated" &&
+    cronjobVisibleTo(change.before, viewer, memo)
+  ) {
     return { type: "cronjob_deleted", id: change.cronjob.id };
   }
   return null;

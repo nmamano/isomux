@@ -32,19 +32,34 @@ describe("appVisibleTo", () => {
     const roomViewer = viewer({ hasCreatorRoomAccess: true });
     expect(appVisibleTo(app(), roomViewer)).toBe(true);
     expect(appVisibleTo(app(), viewer())).toBe(false);
-    expect(appVisibleTo(app({ creatorLive: false }), roomViewer)).toBe(false);
-    expect(appVisibleTo(app({ creatorRoomId: undefined }), roomViewer)).toBe(
-      false,
-    );
-    expect(appVisibleTo(app({ createdByAgentId: undefined }), roomViewer)).toBe(
-      false,
-    );
+    // The facts appVisibilityFacts gives: a dead creator has no room, and
+    // an app with no creator has neither.
+    expect(
+      appVisibleTo(
+        app({ creatorLive: false, creatorRoomId: undefined }),
+        roomViewer,
+      ),
+    ).toBe(false);
+    expect(
+      appVisibleTo(
+        app({
+          createdByAgentId: undefined,
+          creatorLive: false,
+          creatorRoomId: undefined,
+        }),
+        roomViewer,
+      ),
+    ).toBe(false);
   });
 
   it("never owner-matches null, but an ownerless live creator is room-visible", () => {
     expect(
       appVisibleTo(
-        app({ ownerUserId: null, creatorLive: false }),
+        app({
+          ownerUserId: null,
+          creatorLive: false,
+          creatorRoomId: undefined,
+        }),
         viewer({ userId: null }),
       ),
     ).toBe(false);
