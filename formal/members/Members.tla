@@ -107,7 +107,7 @@ Roles == {"owner", "member"}
 \* on, off, paste), "env" (the other offices, N, IT's remove, the hourly
 \* check-in, a lost secret file), "outage" (a call may be unreachable),
 \* "refusals" (a call may be refused: bad secret, not signed, rate limit),
-\* "writeFails" (the delete's link write may fail).
+\* "writeFails" (the link write of a delete or a restore may fail).
 On(f) == f \in Families
 
 VARIABLES
@@ -118,9 +118,6 @@ VARIABLES
   links,      \* the link rows: [id, m, k, r, st, gen, short]
   dead,       \* ghost: ids of rows a revoke, a replace or an accept ended
   delGen,     \* ghost: [M -> Nat], the deletes of each member so far
-  failedRev,  \* ghost: the row ids a failed link write of a delete put back
-  midRestore, \* ghost: the row ids still unrevoked when a restore landed
-              \* inside a delete of their member
   reqs,       \* [1..MaxReqs -> request]
   nextReq, nextId,
   chain,      \* the serial seat chain: a sequence of items
@@ -136,10 +133,9 @@ VARIABLES
   seen,       \* the watched branch ran
   steps
 
-vars == <<role, signedIn, removed, arch, links, dead, delGen, failedRev,
-          midRestore, reqs, nextReq, nextId, chain, box, acct, secretHeld,
-          rec, seats, others, lastOk, noSecretGap, itGap, strand, hist,
-          seen, steps>>
+vars == <<role, signedIn, removed, arch, links, dead, delGen, reqs, nextReq,
+          nextId, chain, box, acct, secretHeld, rec, seats, others, lastOk,
+          noSecretGap, itGap, strand, hist, seen, steps>>
 
 Live(m) == role[m] # None
 Owners == {m \in M : role[m] = "owner"}
@@ -230,15 +226,8 @@ DoAdd(q, i, ch, extra) ==
                             ELSE w : w \in links}
                       ELSE links
           /\ dead' = IF q.op = "legacy" THEN dead \cup {q.w} ELSE dead
-          /\ midRestore' =
-               IF q.op = "restore" /\
-                  \E j \in Active : reqs[j].op = "delete" /\ reqs[j].m = q.m
-                                    /\ reqs[j].pc \in {"secrets", "evict", "links"}
-               THEN midRestore \cup {w.id : w \in {x \in links : x.m = q.m
-                                                     /\ x.st # "consumed"}}
-               ELSE midRestore
           /\ chain' = ch
-     ELSE /\ UNCHANGED <<role, removed, signedIn, links, dead, midRestore>>
+     ELSE /\ UNCHANGED <<role, removed, signedIn, links, dead>>
           /\ chain' = IF "noRelease" \in Bugs THEN ch
                       ELSE Append(ch, Item("release", 0, None))
   /\ hist' = hist \cup AddEvents(q) \cup extra
@@ -263,8 +252,6 @@ Init ==
                short |-> FALSE] : i \in DOMAIN LegacyList}
   /\ dead = {}
   /\ delGen = [m \in M |-> 0]
-  /\ failedRev = {}
-  /\ midRestore = {}
   /\ reqs = [i \in 1..MaxReqs |-> Free]
   /\ nextReq = 1
   /\ nextId = Cardinality(LegacySet) + 1
@@ -287,7 +274,7 @@ Init ==
 
 Seats0 == <<box, acct, secretHeld, rec, seats, others, lastOk, noSecretGap,
             itGap, strand>>
-Ghosts0 == <<delGen, failedRev, midRestore>>
+Ghosts0 == <<delGen>>
 
 \* ---------------------------------------------------------------------------
 \* Links (server/auth.ts). A mint drops the member's older unconsumed rows of
@@ -357,10 +344,6 @@ Expire(id) ==
 
 \* acceptInvite on a sign-in link, in one auth mutex link: live, not
 \* expired, its member's record exists, the role at mint is the live role.
-DeletedCause(id) ==
-  IF id \in failedRev THEN "linkRevokeFails"
-  ELSE IF id \in midRestore THEN "restoreMidDelete" ELSE None
-
 Accept(id) ==
   /\ On("links") /\ Ext
   /\ \E w \in links :
@@ -380,7 +363,7 @@ Accept(id) ==
                      \/ w.r # role[w.m]
                   THEN {Ev("NoDeadLinkAdmits", None)} ELSE {})
             \cup (IF w.gen < delGen[w.m]
-                  THEN {Ev("DeletedLinkDead", DeletedCause(id))} ELSE {})
+                  THEN {Ev("DeletedLinkDead", None)} ELSE {})
   /\ Mark("accept")
   /\ UNCHANGED <<role, removed, arch, Ghosts0, reqs, nextReq, nextId, chain,
                  Seats0>>
@@ -495,9 +478,9 @@ Create(c, via, m, r) ==
      \/ "proxyOwner" \in Bugs /\ via = "agent" /\ role[c] = "owner"
   /\ Start(Req("create", c, via, m, r, 0, CreateAllowed(c, via, r)))
 
-\* users.restore awaits revokeApiTokensOfUser before takeSeat. That waits on
-\* the API token lock, which a token's message send holds across its send:
-\* a window on every box state.
+\* users.restore awaits revokeApiTokensOfUser, then revokeInvitesForUser,
+\* before takeSeat. The first waits on the API token lock, which a token's
+\* message send holds across its send: a window on every box state.
 Restore(c, m) ==
   /\ On("restore") /\ Ext
   /\ m \in removed /\ ~Live(m)
@@ -511,15 +494,29 @@ Restore(c, m) ==
   /\ UNCHANGED <<role, signedIn, removed, arch, links, dead, Ghosts0, nextId,
                  chain, Seats0, hist>>
 
+\* The end of both awaits: the member's unconsumed rows go (one step: while
+\* the member has no record, no mint, accept or extend touches its rows). A
+\* failed links write puts them back and throws: the restore ends there.
 RestoreGo(i) ==
   /\ Ext
   /\ reqs[i].op = "restore" /\ reqs[i].pc = "pre"
-  /\ Len(chain) < MaxChain
-  /\ reqs' = [reqs EXCEPT ![i].pc = "wait", ![i].cnt0 = Count]
-  /\ chain' = Append(chain, Item("seat", i, None))
-  /\ Mark("restoreGo")
-  /\ UNCHANGED <<role, signedIn, removed, arch, links, dead, Ghosts0,
-                 nextReq, nextId, Seats0, hist>>
+  /\ LET drop == {w \in links : w.m = reqs[i].m /\ w.st # "consumed"}
+         Go == /\ Len(chain) < MaxChain
+               /\ reqs' = [reqs EXCEPT ![i].pc = "wait", ![i].cnt0 = Count]
+               /\ chain' = Append(chain, Item("seat", i, None))
+     IN \/ /\ Go
+           /\ IF "restoreKeepsLinks" \in Bugs THEN UNCHANGED <<links, dead>>
+              ELSE /\ links' = links \ drop
+                   /\ dead' = dead \cup {w.id : w \in drop}
+           /\ Mark("restoreGo")
+        \/ /\ On("writeFails") /\ drop # {}
+           /\ UNCHANGED <<links, dead>>
+           /\ IF "restoreLinksFailOpen" \in Bugs THEN Go
+              ELSE /\ reqs' = [reqs EXCEPT ![i] = Free]
+                   /\ UNCHANGED chain
+           /\ Mark("restoreLinksFail")
+  /\ UNCHANGED <<role, signedIn, removed, arch, Ghosts0, nextReq, nextId,
+                 Seats0, hist>>
 
 AcceptLegacy(id) ==
   /\ On("legacy") /\ Ext
@@ -542,10 +539,9 @@ SeatNoCall ==
            \/ box = "locked" /\ chain' = Tail(chain)
               /\ reqs' = [reqs EXCEPT ![i] = Free]
               /\ noSecretGap' = noSecretGap
-              /\ UNCHANGED <<role, removed, signedIn, links, dead,
-                             midRestore, hist>>
+              /\ UNCHANGED <<role, removed, signedIn, links, dead, hist>>
               /\ Mark("seatLocked")
-  /\ UNCHANGED <<arch, delGen, failedRev, nextReq, nextId, box, acct,
+  /\ UNCHANGED <<arch, delGen, nextReq, nextId, box, acct,
                  secretHeld, rec, seats, others, lastOk, itGap, strand>>
 
 \* The call goes out with add=true and the count read now, plus 1.
@@ -583,9 +579,8 @@ SeatAnswer ==
               /\ Mark("seatOk")
            \/ /\ ~fits
               /\ chain' = Tail(chain) /\ reqs' = [reqs EXCEPT ![i] = Free]
-              /\ UNCHANGED <<role, removed, signedIn, links, dead,
-                             midRestore, hist, rec, lastOk, noSecretGap,
-                             itGap, strand>>
+              /\ UNCHANGED <<role, removed, signedIn, links, dead, hist,
+                             rec, lastOk, noSecretGap, itGap, strand>>
               /\ Mark("seatFull")
            \/ /\ On("outage")
               /\ lastOk' = FALSE
@@ -595,11 +590,10 @@ SeatAnswer ==
            \/ /\ On("refusals")
               /\ lastOk' = FALSE
               /\ chain' = Tail(chain) /\ reqs' = [reqs EXCEPT ![i] = Free]
-              /\ UNCHANGED <<role, removed, signedIn, links, dead,
-                             midRestore, hist, rec, noSecretGap, itGap,
-                             strand>>
+              /\ UNCHANGED <<role, removed, signedIn, links, dead, hist,
+                             rec, noSecretGap, itGap, strand>>
               /\ Mark("seatRefused")
-  /\ UNCHANGED <<arch, delGen, failedRev, nextReq, nextId, box, acct,
+  /\ UNCHANGED <<arch, delGen, nextReq, nextId, box, acct,
                  secretHeld, seats, others>>
 
 \* ---------------------------------------------------------------------------
@@ -644,8 +638,7 @@ DeleteRemove(i) ==
                   (IF DeleteAllowed(q.c, q.m) THEN {}
                    ELSE {Ev("RemoveByLiveCaller", "staleCaller")})
              /\ Mark("deleteRemove")
-  /\ UNCHANGED <<signedIn, links, dead, failedRev, midRestore, nextReq,
-                 nextId, Seats0>>
+  /\ UNCHANGED <<signedIn, links, dead, nextReq, nextId, Seats0>>
 
 DeleteSecrets(i) ==
   /\ Ext
@@ -665,7 +658,8 @@ DeleteEvict(i) ==
                  chain, Seats0, hist>>
 
 \* revokeInvitesForUser: the unconsumed rows of the member. A failed write
-\* puts them back and throws; a retry finds no member and revokes nothing.
+\* puts them back and throws; a retry finds no member and revokes nothing
+\* (a restore revokes them: RestoreGo).
 DeleteLinks(i) ==
   /\ Ext
   /\ reqs[i].op = "delete" /\ reqs[i].pc = "links"
@@ -674,15 +668,13 @@ DeleteLinks(i) ==
      IN \/ /\ IF "revokeNothing" \in Bugs THEN UNCHANGED <<links, dead>>
               ELSE /\ links' = links \ drop
                    /\ dead' = dead \cup {w.id : w \in drop}
-           /\ UNCHANGED failedRev
            /\ Mark("deleteLinks")
         \/ /\ On("writeFails") /\ drop # {}
-           /\ failedRev' = failedRev \cup {w.id : w \in drop}
            /\ UNCHANGED <<links, dead>>
            /\ Mark("deleteLinksFail")
   /\ reqs' = [reqs EXCEPT ![i] = Free]
-  /\ UNCHANGED <<role, signedIn, removed, arch, delGen, midRestore, nextReq,
-                 nextId, chain, Seats0, hist>>
+  /\ UNCHANGED <<role, signedIn, removed, arch, delGen, nextReq, nextId,
+                 chain, Seats0, hist>>
 
 \* ---------------------------------------------------------------------------
 \* The other chain items: a release or a check-in (the same call), a

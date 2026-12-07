@@ -15,7 +15,14 @@ import {
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
 import { mintMemberLink } from "./member-link.ts";
-import { acceptInvite, peekInvite, validateSession } from "../auth.ts";
+import * as auth from "../auth.ts";
+import {
+  acceptInvite,
+  extendInvite,
+  peekInvite,
+  validateSession,
+} from "../auth.ts";
+import * as persistence from "../persistence.ts";
 import { getUserById, getUserByName, setUserRoleById } from "../users.ts";
 import { managedUserEnvNotesPath, managedUserEnvPath } from "../user-env.ts";
 import * as apiTokens from "../api-tokens.ts";
@@ -1243,5 +1250,134 @@ describe("API tokens while a member is being removed", () => {
     expect(spy).toHaveBeenCalledTimes(1);
     expect(r.status).toBe(401);
     expect(errCode(r)).toBe("unauthenticated");
+  });
+});
+
+// Task fa9906c9: a link made before a delete must not sign the member in
+// after a restore, also when the delete left it behind.
+describe("sign-in links across a delete and a restore", () => {
+  // Every way the old link could still work: open it, extend it, use it.
+  async function linkState(link: { rawToken: string; tokenPrefix: string }) {
+    const peek = peekInvite(link.rawToken);
+    const extend = await extendInvite(link.tokenPrefix);
+    const accept = await acceptInvite(link.rawToken, { userAgent: "test" });
+    return {
+      peek: "error" in peek ? peek.error : "live",
+      extend: extend.ok ? "extended" : extend.error,
+      accept: accept.ok ? "signed_in" : accept.error,
+    };
+  }
+  const DEAD = { peek: "not_found", extend: "not_found", accept: "not_found" };
+
+  // `fail(n)`: the next n writes of the links file throw, as a full disk
+  // would. One spy per case: a second spyOn would wrap the first.
+  function linkWrites() {
+    let budget = 0;
+    let failed = 0;
+    const real = persistence.atomicWriteFileSync;
+    const spy = spyOn(persistence, "atomicWriteFileSync").mockImplementation(
+      (path, data, mode) => {
+        if (path.endsWith("invites.json") && budget > 0) {
+          budget--;
+          failed++;
+          throw new Error("simulated write failure");
+        }
+        return real(path, data, mode);
+      },
+    );
+    restores.push(() => spy.mockRestore());
+    return {
+      fail: (n: number) => (budget = n),
+      failed: () => failed,
+    };
+  }
+
+  // The unused link rows the links file holds, by prefix.
+  const storedLinkPrefixes = (): string[] =>
+    Object.values(
+      JSON.parse(
+        readFileSync(join(STATE_ROOT, "invites.json"), "utf8"),
+      ) as Record<string, { tokenPrefix: string; consumed: boolean }>,
+    )
+      .filter((row) => !row.consumed)
+      .map((row) => row.tokenPrefix);
+
+  // A delete whose links write failed after the record went: the member is
+  // removed and the link row is still there.
+  async function deleteLeavingLink(srv: TestServer, ownerSession: string) {
+    const link = await mintMemberLink("Mia");
+    const writes = linkWrites();
+    writes.fail(1);
+    const failed = await api(srv, "/api/users/Mia", {
+      method: "DELETE",
+      rawSessionId: ownerSession,
+    });
+    expect(writes.failed()).toBe(1);
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    expect(getUserById(link.userId)).toBeUndefined();
+    expect(storedLinkPrefixes()).toContain(link.tokenPrefix);
+    return { link, writes };
+  }
+
+  it("a link the delete failed to revoke does not work after the restore", async () => {
+    const srv = (server = await startTestServer());
+    const owner = await srv.seedOwner("Morgan");
+    const { link } = await deleteLeavingLink(srv, owner.rawSessionId);
+
+    await restore(srv, link.userId, owner.rawSessionId);
+    expect(getUserById(link.userId)).toBeDefined();
+    expect(await linkState(link)).toEqual(DEAD);
+  });
+
+  it("a restore whose links write fails leaves the member removed, and a retry works", async () => {
+    const srv = (server = await startTestServer());
+    const owner = await srv.seedOwner("Morgan");
+    const { link, writes } = await deleteLeavingLink(srv, owner.rawSessionId);
+
+    writes.fail(1);
+    const failed = await api(
+      srv,
+      `/api/removed-members/${link.userId}/restore`,
+      { method: "POST", rawSessionId: owner.rawSessionId, body: {} },
+    );
+    expect(writes.failed()).toBe(2);
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    expect(getUserById(link.userId)).toBeUndefined();
+    expect(
+      (await listRemoved(srv, owner.rawSessionId)).map((m) => m.user.id),
+    ).toEqual([link.userId]);
+
+    await restore(srv, link.userId, owner.rawSessionId);
+    expect(getUserById(link.userId)).toBeDefined();
+    expect(await linkState(link)).toEqual(DEAD);
+  });
+
+  it("a restore that lands before the delete revokes the links leaves the old link dead", async () => {
+    const srv = (server = await startTestServer());
+    const owner = await srv.seedOwner("Morgan");
+    const link = await mintMemberLink("Mia");
+    // The restore and a use of the link land in the delete, after the record
+    // went and before its links revoke. Calls made inside go straight through.
+    const realRevoke = auth.revokeInvitesForUser;
+    let inGap = false;
+    // Set in the spy; the cast keeps TS from narrowing it to null.
+    let gap = null as Awaited<ReturnType<typeof linkState>> | null;
+    const spy = spyOn(auth, "revokeInvitesForUser").mockImplementation(
+      async (user) => {
+        if (user.id === link.userId && !inGap && gap === null) {
+          inGap = true;
+          expect(getUserById(link.userId)).toBeUndefined();
+          await restore(srv, link.userId, owner.rawSessionId);
+          expect(getUserById(link.userId)).toBeDefined();
+          gap = await linkState(link);
+          inGap = false;
+        }
+        return realRevoke(user);
+      },
+    );
+    restores.push(() => spy.mockRestore());
+
+    await removeMember(srv, "Mia", owner.rawSessionId);
+    expect(gap).toEqual(DEAD);
   });
 });

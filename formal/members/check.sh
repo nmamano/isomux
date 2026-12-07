@@ -133,6 +133,7 @@ witnesses=(
   MembersDelete:deleteSecrets MembersDelete:deleteEvict
   MembersDelete:deleteLinks MembersDelete:deleteLinksFail
   MembersDelete:seatOff MembersDelete:restoreStart MembersDelete:restoreGo
+  MembersDelete:restoreLinksFail
   MembersSeats:queued MembersSeats:seatSend MembersSeats:seatOk
   MembersSeats:seatFull MembersSeats:seatUnreachable MembersSeats:seatRefused
   MembersSeats:seatNoSecret MembersSeats:releaseOk MembersSeats:releaseFailed
@@ -151,7 +152,8 @@ witnesses=(
 mutants=(
   'acceptConsumed:"acceptConsumed":MembersLinks:NoDeadLinkAdmits'
   'acceptExpired:"acceptExpired":MembersLinks:NoDeadLinkAdmits'
-  'revokeNothing:"revokeNothing":MembersDelete:DeletedLinkDead'
+  'restoreKeepsLinks:"restoreKeepsLinks":MembersDelete:DeletedLinkDead'
+  'restoreLinksFailOpen:"restoreLinksFailOpen":MembersDelete:DeletedLinkDead'
   'revokeKeepsRow:"revokeKeepsRow":MembersLinks:NoDeadLinkAdmits'
   'noRoleCheck:"noRoleCheck":MembersLinks:NoDeadLinkAdmits'
   'acceptGone:"acceptGone":MembersDelete:NoDeadLinkAdmits'
@@ -165,11 +167,9 @@ mutants=(
 
 # <label>:<base cfg>:<property>:<the gaps still excused>. Each gap's own
 # model breaks its property once its excuse goes.
-ALLGAPS='"linkRevokeFails","restoreMidDelete","staleCaller","pasteOther","uncheckFails","uncheckNoSecret"'
+ALLGAPS='"staleCaller","pasteOther","uncheckFails","uncheckNoSecret"'
 without() { echo "$ALLGAPS" | tr ',' '\n' | grep -v "\"$1\"" | paste -sd, -; }
 gaps=(
-  "linkRevokeFails:MembersDelete:DeletedLinkDead"
-  "restoreMidDelete:MembersDelete:DeletedLinkDead"
   "staleCaller:MembersOwners:AddByLiveCaller"
   "staleCaller:MembersOwners:OwnerByRules"
   "staleCaller:MembersOwners:RemoveByLiveCaller"

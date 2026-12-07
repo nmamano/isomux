@@ -1215,6 +1215,12 @@ export function createUsersRoutes(
       // No mint lands before the record returns: mintApiToken refuses a
       // member with none.
       await revokeApiTokensOfUser(id);
+      // Leftover sign-in links go too: the delete's revoke may have failed,
+      // or this restore may land before it ran. No mint, accept or extend
+      // finds the member before the record returns. A failed write throws
+      // here, before anything moves.
+      if ((await revokeInvitesForUser({ id, name: member.user.name })) > 0)
+        emitInvitesList();
       // Files first, then the record, then the archive goes: the live
       // record wins at boot, so a crash part way loses nothing. A refused
       // seat moves nothing.

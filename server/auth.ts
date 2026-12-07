@@ -593,7 +593,8 @@ export async function mintInvite(
 }
 
 // Remove every outstanding link of a member. users.delete calls it, so a
-// link minted before the delete cannot sign in once the record is gone.
+// link minted before the delete cannot sign in once the record is gone, and
+// users.restore, so none comes back with the record.
 export async function revokeInvitesForUser(user: {
   id: string;
   name: string;
