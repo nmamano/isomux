@@ -531,7 +531,7 @@ type ShellContext =
  * `<<` inside it is a bit shift.
  *
  * A known fail-open limit: a case pattern's bare `)` inside `$( … )` closes
- * the substitution early, as matchParen does. In `"$(case a in a) …)"` a
+ * the substitution early, as matchClose does. In `"$(case a in a) …)"` a
  * later `"` is then read as the end of the outer string, and a `<<X` after it
  * opens a phantom heredoc that hides the lines below.
  */
@@ -562,9 +562,11 @@ function heredocsOpenedOn(
       i += 2;
       continue;
     }
-    if (ch === "$" && line[i + 1] === "(" && line[i + 2] === "(") {
-      // Arithmetic, where `<<` is a bit shift: `$((1 << 20))`.
-      i = matchParen(line, i + 1) + 1;
+    // Arithmetic, where `<<` is a bit shift: `$((1 << 20))`, `$[1 << 20]`.
+    // `$((a) && cat <<X)` is a command substitution.
+    const arithmetic = arithmeticExpansion(line, i);
+    if (arithmetic) {
+      i = arithmetic.end + 1;
       continue;
     }
     if (ch === "$" && line[i + 1] === "(") {
@@ -614,9 +616,10 @@ function heredocsOpenedOn(
     if (ch === "#" && (i === 0 || /[\s;&|()]/.test(line[i - 1]))) {
       break; // a comment: `# heredocs are written <<EOF` opens nothing
     }
-    if (ch === "(" && line[i + 1] === "(") {
-      // Arithmetic in the bare `(( x << 2 ))` spelling.
-      i = matchParen(line, i) + 1;
+    if (ch === "(" && arithmeticEnd(line, i) !== -1) {
+      // Arithmetic in the bare `(( x << 2 ))` spelling. `((a) && cat <<X)`
+      // is two subshells.
+      i = arithmeticEnd(line, i) + 1;
       continue;
     }
     if (ch === "(") {
@@ -675,7 +678,7 @@ function heredocsOpenedOn(
 
 /**
  * The command substitutions inside a string - the only part of an unquoted
- * heredoc body that still runs. `matchParen` lives with the command parser
+ * heredoc body that still runs. `matchClose` lives with the command parser
  * below; the two share the same idea of where a `$( … )` ends.
  *
  * A backslash escapes `$`, a backtick, and itself in an unquoted body, so
@@ -690,7 +693,7 @@ function extractSubstitutions(text: string): string {
       continue;
     }
     if (text[i] === "$" && text[i + 1] === "(") {
-      const end = matchParen(text, i + 1);
+      const end = expansionEnd(text, i + 1, false);
       parts.push(text.slice(i, end + 1));
       i = end;
     } else if (text[i] === "`") {
@@ -2741,9 +2744,17 @@ type ShellWord = {
   outputAt?: { at: number; quoted: boolean }[];
 };
 
-/** Optional control-flow view; other policy checks keep their flat command list. */
+/** Optional control-flow view; other policy checks keep their flat command
+ *  list. `arithmetic` holds the arithmetic bodies on the command, each
+ *  substitution in them standing as $(): they assign names
+ *  (collectVariables). */
 type ShellSyntax =
-  { words: ShellWord[]; substitutions: ShellSyntax[][] } | { operator: string };
+  | {
+      words: ShellWord[];
+      substitutions: ShellSyntax[][];
+      arithmetic?: string[];
+    }
+  | { operator: string };
 
 /**
  * A resolved command: the program being run, and the words after it.
@@ -2797,53 +2808,210 @@ function memoized<T>(map: Map<string, T>, key: string, compute: () => T): T {
   return value;
 }
 
-/**
- * True when the $( at `at`, closed at `end`, is $((...)): arithmetic, which
- * gives a number. bash reads $((a); b) as command output.
- */
-function isArithmetic(cmd: string, at: number, end: number): boolean {
-  return cmd[at + 2] === "(" && matchParen(cmd, at + 2) === end - 1;
-}
+const CLOSERS: Record<string, string> = { "(": ")", "{": "}", "[": "]" };
 
 /**
- * The index of the ) that closes the ( at open, past quotes and escapes, or
- * the end of cmd.
+ * The index of the bracket that closes the (, { or [ at open, as bash finds
+ * it: past escapes, quotes and nested $( ), ${ } and backticks. In a command
+ * list ("command") a # at word start is a comment to the end of the line;
+ * in "double" (a ${ } inside double quotes) a ' is a plain character. The
+ * end of cmd when nothing closes it. A case pattern's bare ) still closes
+ * early. Throws TooDeep past NESTING_CAP levels of brackets.
  */
-function matchQuotedParen(cmd: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < cmd.length; i++) {
+function matchClose(
+  cmd: string,
+  open: number,
+  mode: "command" | "word" | "double",
+): number {
+  if (closeMemo.cmd !== cmd) closeMemo = { cmd, ends: new Map() };
+  const key = `${open}:${mode}`;
+  const known = closeMemo.ends.get(key);
+  if (known !== undefined) return known;
+  if (closeDepth >= NESTING_CAP) throw new TooDeep();
+  closeDepth++;
+  let end: number;
+  try {
+    end = scanClose(cmd, open, mode);
+  } finally {
+    closeDepth--;
+  }
+  closeMemo.ends.set(key, end);
+  return end;
+}
+
+// matchClose's answers for the string it last scanned. A nested $(( is read
+// as arithmetic first and as a command when that fails, and each ( in
+// command position may open a bare (( )), so without them the work grows
+// with the square of the length or doubles per level.
+let closeMemo: { cmd: string; ends: Map<string, number> } = {
+  cmd: "",
+  ends: new Map(),
+};
+let closeDepth = 0;
+
+/** Brackets and substitutions nested deeper than this are not checked:
+ *  checkBashSafety refuses the command (TooDeep). */
+const NESTING_CAP = 100;
+class TooDeep extends Error {}
+
+function scanClose(
+  cmd: string,
+  open: number,
+  mode: "command" | "word" | "double",
+): number {
+  const opener = cmd[open];
+  const closer = CLOSERS[opener];
+  for (let i = open + 1; i < cmd.length; i++) {
     const c = cmd[i];
     if (c === "\\") i++;
-    else if (c === "'") {
+    else if (c === "'" && mode !== "double") {
       const close = cmd.indexOf("'", i + 1);
       i = close === -1 ? cmd.length : close;
-    } else if (c === '"') {
-      for (i++; i < cmd.length && cmd[i] !== '"'; i++) if (cmd[i] === "\\") i++;
-    } else if (c === "(") depth++;
-    else if (c === ")" && --depth === 0) return i;
+    } else if (c === "$" && cmd[i + 1] === "'" && mode !== "double")
+      i = decodeAnsiC(cmd, i + 2).end;
+    else if (c === '"') i = doubleQuoteEnd(cmd, i);
+    else if (c === "`") i = backtickEnd(cmd, i);
+    else if (c === "$" && (cmd[i + 1] === "(" || cmd[i + 1] === "{"))
+      i = expansionEnd(cmd, i + 1, mode === "double");
+    else if (
+      mode === "command" &&
+      c === "#" &&
+      /[\s;&|()<>]/.test(cmd[i - 1])
+    ) {
+      const newline = cmd.indexOf("\n", i);
+      i = newline === -1 ? cmd.length : newline - 1;
+    } else if (c === opener) i = matchClose(cmd, i, mode);
+    else if (c === closer) return i;
   }
   return cmd.length;
 }
 
-/** The index of the } that closes the { at open, or -1. */
-function matchBrace(cmd: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < cmd.length; i++) {
+/** The index of the " that closes the string opened at open, or the end. */
+function doubleQuoteEnd(cmd: string, open: number): number {
+  for (let i = open + 1; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (c === "\\") i++;
+    else if (c === '"') return i;
+    else if (c === "`") i = backtickEnd(cmd, i);
+    else if (c === "$" && (cmd[i + 1] === "(" || cmd[i + 1] === "{"))
+      i = expansionEnd(cmd, i + 1, true);
+  }
+  return cmd.length;
+}
+
+/** The index of the backtick that closes the one at open, or the end. */
+function backtickEnd(cmd: string, open: number): number {
+  for (let i = open + 1; i < cmd.length; i++) {
     if (cmd[i] === "\\") i++;
-    else if (cmd[i] === "{") depth++;
-    else if (cmd[i] === "}" && --depth === 0) return i;
-  }
-  return -1;
-}
-
-/** Index of the `)` matching the `(` at `open`, or the end of the string. */
-function matchParen(cmd: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < cmd.length; i++) {
-    if (cmd[i] === "(") depth++;
-    else if (cmd[i] === ")" && --depth === 0) return i;
+    else if (cmd[i] === "`") return i;
   }
   return cmd.length;
+}
+
+/** The index of the bracket that closes the $( or ${ whose bracket is at
+ *  open: arithmetic, a command substitution or a parameter expansion. */
+function expansionEnd(cmd: string, open: number, quoted: boolean): number {
+  if (cmd[open] === "{")
+    return matchClose(cmd, open, quoted ? "double" : "word");
+  const arithmetic = arithmeticEnd(cmd, open);
+  return arithmetic === -1 ? matchClose(cmd, open, "command") : arithmetic;
+}
+
+/**
+ * The index of the last ) of the arithmetic whose (( starts at open, or -1
+ * when it is not arithmetic. bash reads (( as arithmetic when the ) that
+ * closes the second ( comes right before the one that closes the first:
+ * `$((a); b)` and `((a) && b)` are command lists.
+ */
+function arithmeticEnd(cmd: string, open: number): number {
+  if (cmd[open] !== "(" || cmd[open + 1] !== "(") return -1;
+  const inner = matchClose(cmd, open + 1, "word");
+  return cmd[inner + 1] === ")" ? inner + 1 : -1;
+}
+
+/**
+ * The $(( )) or $[ ] that starts with the $ at `at`: the index of its last
+ * character and its body, or null when there is none.
+ */
+function arithmeticExpansion(
+  cmd: string,
+  at: number,
+): { end: number; body: string } | null {
+  if (cmd[at] !== "$") return null;
+  if (cmd[at + 1] === "[") {
+    const end = matchClose(cmd, at + 1, "word");
+    return end < cmd.length ? { end, body: cmd.slice(at + 2, end) } : null;
+  }
+  const end = arithmeticEnd(cmd, at + 1);
+  return end === -1 ? null : { end, body: cmd.slice(at + 3, end - 1) };
+}
+
+/**
+ * What runs in a span that is not a command line (an arithmetic body, the
+ * word of a ${ }, an extglob group), and the arithmetic in it. `commands`
+ * are the bodies of its command and process substitutions, also those
+ * inside nested arithmetic and ${ }. `arithmetic` is each arithmetic body (the span
+ * itself when `arithmetic` is set), each substitution in it standing as
+ * $(). Quotes are not skipped: a $( ) in single quotes is read as a
+ * command too.
+ */
+function spanSubstitutions(
+  text: string,
+  arithmetic: boolean,
+): { commands: string[]; arithmetic: string[] } {
+  const commands: string[] = [];
+  const bodies: string[] = [];
+  let plain = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") {
+      plain += text.slice(i, i + 2);
+      i++;
+      continue;
+    }
+    if (c === "`") {
+      const end = backtickEnd(text, i);
+      commands.push(text.slice(i + 1, end));
+      plain += "$()";
+      i = end;
+      continue;
+    }
+    const expansion = arithmeticExpansion(text, i);
+    if (expansion) {
+      const inner = spanSubstitutions(expansion.body, true);
+      commands.push(...inner.commands);
+      bodies.push(...inner.arithmetic);
+      plain += "$()";
+      i = expansion.end;
+      continue;
+    }
+    // $( ), and outside arithmetic (where `a <(b)` compares) a process
+    // substitution: `${a:->(cmd)}` runs cmd.
+    if (
+      (c === "$" || (!arithmetic && (c === "<" || c === ">"))) &&
+      text[i + 1] === "("
+    ) {
+      const end = matchClose(text, i + 1, "command");
+      commands.push(text.slice(i + 2, end));
+      plain += "$()";
+      i = end;
+      continue;
+    }
+    plain += c;
+  }
+  return { commands, arithmetic: arithmetic ? [plain, ...bodies] : bodies };
+}
+
+// A name an arithmetic expression assigns: `x = 1`, `x += 1`, `x[i] = 1`,
+// `x <<= 1`, `x++`, `--x`. `==`, `<=`, `>=` and `!=` compare.
+const ARITHMETIC_ASSIGNMENT =
+  /(?<![\w$])([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?(?:(?:[-+*/%&^|]|<<|>>)?=(?!=)|\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)/g;
+
+/** The names an arithmetic expression may assign. */
+function arithmeticAssignments(text: string): string[] {
+  return [...text.matchAll(ARITHMETIC_ASSIGNMENT)].map(
+    (match) => match[1] ?? match[2],
+  );
 }
 
 const ANSI_C_ESCAPES: Record<string, string> = {
@@ -2941,15 +3109,25 @@ function parseCommands(
   keepOutputTargets = false,
   syntax?: ShellSyntax[],
 ): ShellWord[][] {
-  // A syntax call fills the caller's array, so it always parses.
-  if (!memo || syntax)
-    return parseUncached(cmd, keepInputTargets, keepOutputTargets, syntax);
-  return memoized(
-    memo.parses[Number(keepInputTargets) + 2 * Number(keepOutputTargets)],
-    cmd,
-    () => parseUncached(cmd, keepInputTargets, keepOutputTargets),
-  );
+  // A guard only: each nested parse sits in a span matchClose has already
+  // matched to its full depth, and it throws first. Backticks, which skip
+  // matchClose, double their escapes per level.
+  if (parseDepth >= NESTING_CAP) throw new TooDeep();
+  parseDepth++;
+  try {
+    // A syntax call fills the caller's array, so it always parses.
+    if (!memo || syntax)
+      return parseUncached(cmd, keepInputTargets, keepOutputTargets, syntax);
+    return memoized(
+      memo.parses[Number(keepInputTargets) + 2 * Number(keepOutputTargets)],
+      cmd,
+      () => parseUncached(cmd, keepInputTargets, keepOutputTargets),
+    );
+  } finally {
+    parseDepth--;
+  }
 }
+let parseDepth = 0;
 
 function parseUncached(
   cmd: string,
@@ -2966,6 +3144,7 @@ function parseUncached(
   let curQuotedAt: number[] = [];
   let curOutputAt: { at: number; quoted: boolean }[] = [];
   let substitutions: ShellSyntax[][] = [];
+  let arithmetic: string[] = [];
   let dropWord = false; // set after a redirection operator: its target is noise
   let keepAsRedirect: false | "input" | "output" | "string" | "dup" = false;
   // Literal text the previous command of a pipeline writes (pipedText).
@@ -3031,18 +3210,50 @@ function parseUncached(
     pipeInto = null;
     lastWords = words;
     if (words.length) commands.push(words);
-    if (words.length || substitutions.length)
-      syntax?.push({ words, substitutions });
+    if (words.length || substitutions.length || arithmetic.length)
+      syntax?.push({
+        words,
+        substitutions,
+        ...(arithmetic.length ? { arithmetic } : {}),
+      });
     words = [];
     substitutions = [];
+    arithmetic = [];
+  };
+  // A span that is not a command line (spanSubstitutions): its command
+  // substitutions run, and its arithmetic may assign names.
+  const parseSpan = (text: string, isArithmetic: boolean) => {
+    const span = spanSubstitutions(text, isArithmetic);
+    for (const body of span.commands) {
+      const nested: ShellSyntax[] = [];
+      commands.push(
+        ...parseCommands(
+          body,
+          keepInputTargets,
+          keepOutputTargets,
+          syntax ? nested : undefined,
+        ),
+      );
+      if (syntax) substitutions.push(nested);
+    }
+    arithmetic.push(...span.arithmetic);
   };
 
   while (i < cmd.length) {
     const ch = cmd[i];
     if (!" \t;|&\n()<>".includes(ch) && !(syntax && ch === "#" && !cur)) mark();
 
+    // $(( )) and $[ ] give a number: only the substitutions in them run.
+    const expansion = arithmeticExpansion(cmd, i);
+    if (expansion) {
+      parseSpan(expansion.body, true);
+      curDynamic = true;
+      cur += "$()";
+      i = expansion.end + 1;
+      continue;
+    }
     if (ch === "$" && cmd[i + 1] === "(") {
-      const end = matchParen(cmd, i + 1);
+      const end = matchClose(cmd, i + 1, "command");
       const nested: ShellSyntax[] = [];
       commands.push(
         ...parseCommands(
@@ -3054,8 +3265,7 @@ function parseUncached(
       );
       if (syntax) substitutions.push(nested);
       curDynamic = true;
-      if (!isArithmetic(cmd, i, end))
-        curOutputAt.push({ at: cur.length, quoted: false });
+      curOutputAt.push({ at: cur.length, quoted: false });
       cur += "$()";
       i = end + 1;
       continue;
@@ -3117,8 +3327,16 @@ function parseUncached(
           }
           continue;
         }
+        const quotedExpansion = arithmeticExpansion(cmd, i);
+        if (quotedExpansion) {
+          parseSpan(quotedExpansion.body, true);
+          curDynamic = true;
+          cur += "$()";
+          i = quotedExpansion.end + 1;
+          continue;
+        }
         if (cmd[i] === "$" && cmd[i + 1] === "(") {
-          const end = matchParen(cmd, i + 1);
+          const end = matchClose(cmd, i + 1, "command");
           const nested: ShellSyntax[] = [];
           commands.push(
             ...parseCommands(
@@ -3130,8 +3348,7 @@ function parseUncached(
           );
           if (syntax) substitutions.push(nested);
           curDynamic = true;
-          if (!isArithmetic(cmd, i, end))
-            curOutputAt.push({ at: cur.length, quoted: true });
+          curOutputAt.push({ at: cur.length, quoted: true });
           cur += "$()";
           i = end + 1;
           continue;
@@ -3174,7 +3391,7 @@ function parseUncached(
     if ((ch === "<" || ch === ">") && cmd[i + 1] === "(" && !cur) {
       // Process substitution: the command runs, and the word is the
       // /dev/fd path bash gives it.
-      const end = matchParen(cmd, i + 1);
+      const end = matchClose(cmd, i + 1, "command");
       const nested: ShellSyntax[] = [];
       commands.push(
         ...parseCommands(
@@ -3248,12 +3465,40 @@ function parseUncached(
     }
     // An extglob group (@(a|b), !(x), +( *( ?( ) is part of its word. A
     // lone ! before ( is the negation of a subshell.
-    if (ch === "(" && /[@!+*?]$/.test(cur) && cur !== "!") {
-      const end = matchQuotedParen(cmd, i);
+    // A substitution in the group runs. An unclosed group is not one.
+    const groupEnd =
+      ch === "(" && /[@!+*?]$/.test(cur) && cur !== "!"
+        ? matchClose(cmd, i, "word")
+        : cmd.length;
+    if (groupEnd < cmd.length) {
+      const end = groupEnd;
+      parseSpan(cmd.slice(i + 1, end), false);
       curDynamic = true;
       cur += cmd.slice(i, end + 1);
       i = end + 1;
       continue;
+    }
+    // A bare (( )) where a command starts is arithmetic, as the head of
+    // `for (( ; ; ))` is. `time` is a reserved word too.
+    if (
+      ch === "(" &&
+      !cur &&
+      !curQuoted &&
+      !dropWord &&
+      words.every(
+        (word) =>
+          !word.quoted &&
+          (COMMAND_KEYWORDS.includes(word.text) ||
+            word.text === "for" ||
+            word.text === "time"),
+      )
+    ) {
+      const end = arithmeticEnd(cmd, i);
+      if (end !== -1) {
+        parseSpan(cmd.slice(i + 2, end - 1), true);
+        i = end + 1;
+        continue;
+      }
     }
     if (ch === "(" || ch === ")") {
       endCommand();
@@ -3272,9 +3517,11 @@ function parseUncached(
     }
     if (ch === "$") {
       curRefs.push({ at: cur.length, quoted: false });
-      // bash keeps ${...} one word, also with blanks or operators inside.
-      const end = cmd[i + 1] === "{" ? matchBrace(cmd, i + 1) : -1;
-      if (end !== -1) {
+      // bash keeps ${...} one word, also with blanks or operators inside,
+      // and runs the substitutions in its word (${x:-$(cmd)}).
+      const end = cmd[i + 1] === "{" ? matchClose(cmd, i + 1, "word") : -1;
+      if (end !== -1 && end < cmd.length) {
+        parseSpan(cmd.slice(i + 2, end), false);
         curDynamic = true;
         cur += cmd.slice(i, end + 1);
         i = end + 1;
@@ -5611,23 +5858,35 @@ function collectVariables(
     });
     return true;
   };
+  // ${N:=w} and ${N=w} give N the value w for the rest of the line.
+  const assignDefaults = (text: string) => {
+    for (const match of text.matchAll(VARIABLE_REFERENCE)) {
+      const name = match[2];
+      if (!name || match[1] === "!") continue;
+      const rest = BRACED_REFERENCE.exec(match[0])?.[1] ?? "";
+      const operator = DEFAULT_OPERATOR.exec(rest);
+      if (operator?.[1] !== "=") continue;
+      if (/\$\(|`/.test(operator[2])) markUnknown(entry(name));
+      else assign(name, { text: operator[2] });
+    }
+  };
+  // A name arithmetic assigns may hold a number, which stands as the $()
+  // that x=$(( )) gives.
+  const assignArithmetic = (text: string) => {
+    for (const name of arithmeticAssignments(text))
+      assign(name, { text: "$()" });
+  };
   // NAME=( ... ) arrives as `NAME=`, then a ( operator, then the elements.
   const visit = (nodes: ShellSyntax[]) => {
     for (let n = 0; n < nodes.length; n++) {
       const node = nodes[n];
       if (!("words" in node)) continue;
       for (const substitution of node.substitutions) visit(substitution);
-      // ${N:=w} and ${N=w} give N the value w for the rest of the line.
-      for (const word of node.words)
-        for (const match of word.text.matchAll(VARIABLE_REFERENCE)) {
-          const name = match[2];
-          if (!name || match[1] === "!") continue;
-          const rest = BRACED_REFERENCE.exec(match[0])?.[1] ?? "";
-          const operator = DEFAULT_OPERATOR.exec(rest);
-          if (operator?.[1] !== "=") continue;
-          if (/\$\(|`/.test(operator[2])) markUnknown(entry(name));
-          else assign(name, { text: operator[2] });
-        }
+      for (const word of node.words) assignDefaults(word.text);
+      for (const body of node.arithmetic ?? []) {
+        assignDefaults(body);
+        assignArithmetic(body);
+      }
       const words = node.words.filter((word) => !word.redirect);
       const lastWord = words.at(-1);
       const next = nodes[n + 1];
@@ -5668,6 +5927,8 @@ function collectVariables(
           else
             for (const word of candidate.args.slice(2))
               assign(candidate.args[0].text, word);
+        } else if (candidate.name === "let") {
+          for (const word of candidate.args) assignArithmetic(word.text);
         } else if (candidate.name === "printf") {
           candidate.args.forEach((word, index) => {
             const name =
@@ -6717,6 +6978,10 @@ function checkBashSafety(
   };
   try {
     return checkBashCommand(commandValue, cwd, codexHome, shell);
+  } catch (error) {
+    // Nested past NESTING_CAP: no check sees every command the line may run.
+    if (error instanceof TooDeep) return denyShellPath("{}", true);
+    throw error;
   } finally {
     memo = outer;
   }

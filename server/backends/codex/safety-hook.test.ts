@@ -316,7 +316,7 @@ describe("standalone Codex safety hook", () => {
 
   it("does not turn extreme valid agent content into a fault allow", () => {
     const denyCommands = [
-      `${"(".repeat(50_000)}rm -rf /${")".repeat(50_000)}`,
+      `${"( ".repeat(50_000)}rm -rf /${")".repeat(50_000)}`,
       `${"true;".repeat(20_000)}rm -rf /`,
       `${"`".repeat(5_000)}rm -rf /${"`".repeat(5_000)}`,
       `${"x".repeat(256 * 1024)}; rm -rf /`,
@@ -338,6 +338,44 @@ describe("standalone Codex safety hook", () => {
       "}".repeat(10_000) +
       "}";
     expect(handleCodexHookInput(deepInput)).toEqual({});
+  });
+
+  // Deep nesting of the spans the parser matches (task f3e199f4). Each case
+  // has its own time budget: a matcher that rescans per level takes tens of
+  // seconds here, and a recursion that overflows is a fault allow.
+  const N = 50_000;
+  it.each([
+    ["bare arithmetic", `${"(".repeat(N)}rm -rf /${")".repeat(N)}`],
+    [
+      "subshells closed with blanks",
+      `${"(".repeat(N)}rm -rf /${") ".repeat(N)}`,
+    ],
+    [
+      "keyword then ((",
+      `if ${"((".repeat(N / 2)}1${") ".repeat(N)}; then rm -rf /; fi`,
+    ],
+    ["$[ ]", `echo ${"$[".repeat(N)}1${"]".repeat(N)}; rm -rf /`],
+    ["$(( ))", `echo ${"$((".repeat(N / 2)}1${"))".repeat(N / 2)}; rm -rf /`],
+    ["$( )", `echo ${"$(".repeat(N)}rm -rf /${")".repeat(N)}`],
+    ["${ }", `echo ${"${x:-".repeat(N / 2)}$(rm -rf /)${"}".repeat(N / 2)}`],
+    ["extglob", `echo ${"@(".repeat(N)}a${")".repeat(N)}; rm -rf /`],
+  ])("denies %s nested deep without a fault allow", (_, command) => {
+    const output = handleCodexHookInput(
+      JSON.stringify(envelope("Bash", { command })),
+    );
+    expect(output).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
+    expect(JSON.stringify(output)).not.toContain(SAFETY_WARNING);
+  });
+
+  it("allows arithmetic nested 50 deep, which runs nothing", () => {
+    // bash reads ((((…)))) as arithmetic: `rm -rf /` there is an operand.
+    // Past the nesting cap the same shape denies (the rows above).
+    const command = `${"(".repeat(50)}rm -rf /${")".repeat(50)}`;
+    expect(
+      handleCodexHookInput(JSON.stringify(envelope("Bash", { command }))),
+    ).toEqual({});
   });
 
   // apply_patch is checked as files, never as shell text: only control
