@@ -2456,7 +2456,36 @@ describe("OpenCode 2 failures (T10)", () => {
           message,
           status: end?.status,
           flag: end?.modelUnavailable,
-        }).toEqual({ message, status: "failed", flag: true });
+          picker: end?.pickModel,
+        }).toEqual({ message, status: "failed", flag: true, picker: true });
+        expect(english(end!.error!)).toContain(
+          english(providerRefusal("opencode", message)),
+        );
+      }
+    });
+
+    // The opencode-go gateway still advertises a model it refuses after an
+    // upstream rename (2026-12-07, step-5 GA'd from step-5-preview): every
+    // request comes back "[input_invalid] The input you provided is invalid"
+    // while the catalog row is unchanged, and the same prompt serves on the
+    // provider's other models. It is a model problem, so it offers the
+    // picker; a payload problem does not.
+    it("marks the gateway's renamed-model refusal, and still quotes it", async () => {
+      for (const message of [
+        "Upstream request failed: [input_invalid] The input you provided is invalid",
+        "[input_invalid] The input you provided is invalid.",
+      ]) {
+        const { end } = await refused(
+          "provider.invalid-request",
+          400,
+          message,
+        ).turn();
+        expect({
+          message,
+          status: end?.status,
+          flag: end?.modelUnavailable,
+          picker: end?.pickModel,
+        }).toEqual({ message, status: "failed", flag: true, picker: true });
         expect(english(end!.error!)).toContain(
           english(providerRefusal("opencode", message)),
         );
@@ -2468,13 +2497,24 @@ describe("OpenCode 2 failures (T10)", () => {
         ["provider.free-limit", 429, "Free usage limit reached"],
         ["provider.invalid-request", 400, "probe bad request 500 tokens"],
         ["provider.rate-limit", 429, "Too many requests"],
+        [
+          "provider.invalid-request",
+          400,
+          "[input_invalid] Unknown parameter: n",
+        ],
       ] as const) {
         const { end } = await refused(type, status, message).turn();
         expect({
           type,
           status: end?.status,
           flag: end?.modelUnavailable,
-        }).toEqual({ type, status: "failed", flag: undefined });
+          picker: end?.pickModel,
+        }).toEqual({
+          type,
+          status: "failed",
+          flag: undefined,
+          picker: undefined,
+        });
       }
     });
   });

@@ -2015,7 +2015,7 @@ export class OpenCodeTransport {
           status: "failed",
           error: refusal ?? openCodeErrorMessage(error),
           ...(refusal !== null && openCodeModelUnavailableRefusal(error)
-            ? { modelUnavailable: true as const }
+            ? { modelUnavailable: true as const, pickModel: true as const }
             : {}),
         },
         {

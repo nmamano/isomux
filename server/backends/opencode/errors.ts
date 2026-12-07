@@ -53,12 +53,26 @@ export function openCodeProviderRefusal(
 
 // The provider will not serve this model now, though its catalog can still
 // list it: @opencode/cli 2.1.4 sent "Upstream request failed: Model is
-// unavailable." for a withdrawn free model (task 0387b8de). Another model of
-// the provider can serve the turn. Only for a refusal (openCodeProviderRefusal).
+// unavailable." for a withdrawn free model (task 0387b8de). The opencode-go
+// gateway phrases a model it refuses in its own shape: it still advertises
+// the id, but every request comes back "Upstream request failed:
+// [input_invalid] The input you provided is invalid" (2026-12-07, after
+// StepFun renamed step-5-preview to step-5 at GA). Another model of the
+// provider can serve the turn in both shapes. Only for a refusal
+// (openCodeProviderRefusal).
 export function openCodeModelUnavailableRefusal(
   error: Readonly<SafeOpenCodeError>,
 ): boolean {
-  return /\bmodel is unavailable\b/i.test(error.message ?? "");
+  const message = error.message ?? "";
+  return (
+    /\bmodel is unavailable\b/i.test(message) ||
+    // End-anchored: the code and the generic line are the gateway's pair for
+    // a request it rejects on the model's behalf, not a bad payload the
+    // caller built.
+    /\[input_invalid\]\s*The input you provided is invalid\.?\s*$/i.test(
+      message,
+    )
+  );
 }
 
 // A one-shot prompt that OpenCode refused with provider.free-limit: the
