@@ -2516,7 +2516,7 @@ Cosas que puedes hacer por él:
   "asks.automateAs.rewrite": "Reescribir y automatizar",
   "asks.automate.title": "Automatizar peticiones como esta",
   "asks.automate.guide":
-    "Pide al agente que gestione automáticamente las peticiones similares. Explica qué peticiones cuentan como «similares» y qué proceso de decisión debe seguir.\n\nCuando el agente gestione esta petición, abrirá una petición nueva con una regla de automatización propuesta para que la apruebes.",
+    "Pide al agente que gestione automáticamente las peticiones similares. Explica qué peticiones cuentan como «similares» y qué proceso de decisión debe seguir.\n\nEl agente gestiona primero esta petición y luego propone una regla en esta petición para que la apruebes.",
   "asks.automate.close": "Cerrar",
   "asks.automate.box": "Regla para peticiones como esta",
   "asks.automateLine": "Automatizar peticiones como esta: {rule}",

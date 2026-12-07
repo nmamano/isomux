@@ -2227,7 +2227,7 @@ export const zh: Catalog = {
   "asks.automateAs.rewrite": "改写并自动化",
   "asks.automate.title": "自动处理此类请示",
   "asks.automate.guide":
-    "让智能体自动处理类似的请示。说明哪些请示算作“类似”，以及要遵循什么决策流程。\n\n智能体处理完这条请示后，会新开一条请示，提出一条自动化规则供你批准。",
+    "让智能体自动处理类似的请示。说明哪些请示算作“类似”，以及要遵循什么决策流程。\n\n智能体会先处理这条请示，然后在这条请示中提出一条规则供你批准。",
   "asks.automate.close": "关闭",
   "asks.automate.box": "此类请示的规则",
   "asks.automateLine": "自动处理此类请示：{rule}",

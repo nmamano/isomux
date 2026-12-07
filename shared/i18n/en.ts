@@ -2457,7 +2457,7 @@ Never ask for or repeat secrets (API keys, tokens, passwords). Point people to t
   "asks.automateAs.rewrite": "Rewrite and automate",
   "asks.automate.title": "Automate asks like this",
   "asks.automate.guide":
-    'Tell the agent to handle similar Asks automatically. Elaborate on which Asks count as "similar" and what decision process to follow.\n\nAfter the agent handles this Ask, it will open a new Ask with a proposed automation rule for you to approve.',
+    'Tell the agent to handle similar Asks automatically. Elaborate on which Asks count as "similar" and what decision process to follow.\n\nThe agent handles this Ask first, then proposes a rule in this Ask for you to approve.',
   "asks.automate.close": "Close",
   "asks.automate.box": "Rule for asks like this",
   "asks.automateLine": "Automate asks like this: {rule}",

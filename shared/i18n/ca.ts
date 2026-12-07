@@ -2522,7 +2522,7 @@ Coses que pots fer per ell:
   "asks.automateAs.rewrite": "Reescriu i automatitza",
   "asks.automate.title": "Automatitza peticions com aquesta",
   "asks.automate.guide":
-    "Demana a l'agent que gestioni automàticament les peticions similars. Explica quines peticions compten com a «similars» i quin procés de decisió ha de seguir.\n\nQuan l'agent gestioni aquesta petició, obrirà una petició nova amb una proposta de regla d'automatització perquè l'aprovis.",
+    "Demana a l'agent que gestioni automàticament les peticions similars. Explica quines peticions compten com a «similars» i quin procés de decisió ha de seguir.\n\nL'agent gestiona primer aquesta petició i després proposa una regla en aquesta petició perquè l'aprovis.",
   "asks.automate.close": "Tanca",
   "asks.automate.box": "Regla per a peticions com aquesta",
   "asks.automateLine": "Automatitza peticions com aquesta: {rule}",
