@@ -34,6 +34,7 @@
 // nothing for it; and the sweep never lowers a value, so it converges and then
 // idles.
 
+import { noteLoopActivity } from "./event-loop-stall.ts";
 import { readdirSync, readFileSync, writeFileSync } from "fs";
 
 /**
@@ -341,6 +342,7 @@ export function startAgentOomStamping(
   if (process.platform !== "linux") return () => {};
   const stamper = createAgentOomStamper(opts);
   const sweep = () => {
+    noteLoopActivity("timer", "oom-sweep");
     try {
       stamper.sweep();
     } catch (err) {

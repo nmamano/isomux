@@ -28,6 +28,7 @@
 // releases with a matching .verified.json, which age out. A failed run
 // therefore cannot displace a good backup.
 
+import { noteLoopActivity } from "./event-loop-stall.ts";
 import { randomUUID } from "crypto";
 import { promisify } from "util";
 import { gunzip, gzip } from "zlib";
@@ -1621,6 +1622,7 @@ async function copyMembers(
 let preTick: (() => Promise<void>) | null = null;
 
 async function tick() {
+  noteLoopActivity("timer", "backup-check");
   if (running) return;
   running = true;
   try {

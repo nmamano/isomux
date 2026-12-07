@@ -8,6 +8,7 @@ import {
   releaseHold,
   type FlushRun,
 } from "./queue-flush.ts";
+import { noteLoopActivity } from "./event-loop-stall.ts";
 import { hostFor, hostForEnv, onMemberConnected } from "./member-hosts.ts";
 import { agentStoreDir, sessionStoreDir } from "./engine-session-store.ts";
 import { keepOnHost, prepareOnHost } from "./engine-session-host.ts";
@@ -5482,6 +5483,18 @@ export function createAgentManager(deps: ManagerDeps) {
     );
   }
 
+  // The agents with a running turn, "<agent id> <engine>", for the stall log
+  // (server/event-loop-stall.ts). Read only at a stall.
+  function busyAgentLabels(): string[] {
+    const labels: string[] = [];
+    for (const managed of agents.values()) {
+      const state = managed.info.state;
+      if (state === "thinking" || state === "tool_executing")
+        labels.push(`${managed.info.id} ${managed.info.agentType}`);
+    }
+    return labels;
+  }
+
   // Demote one agent to lazy. Returns true if it demoted. Safe against a message
   // arriving mid-drain: closeAndDrainSession nulls the session synchronously, a
   // concurrent wake (flushQueue) installs a fresh session during the drain
@@ -6364,6 +6377,10 @@ export function createAgentManager(deps: ManagerDeps) {
     managed: ManagedAgent,
     resumeSessionId?: string,
   ): BackendSession {
+    noteLoopActivity(
+      "session",
+      `${managed.info.id} ${managed.info.agentType} ${resumeSessionId ? "resume" : "new"}`,
+    );
     // No session runs above the agent ceiling of its manager's permission
     // pack: an agent its engine cannot move down waits for an owner.
     const ceilingOf = managed.info.userId
@@ -11470,6 +11487,7 @@ export function createAgentManager(deps: ManagerDeps) {
     releaseClaudeRoot,
     sweepIdleAgents,
     sweepStuckFlushes,
+    busyAgentLabels,
     getAgent,
     agentIdsOfUser,
     agentMcpServers,

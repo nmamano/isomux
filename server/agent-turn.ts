@@ -20,6 +20,7 @@
  * each call site.
  */
 
+import { noteLoopActivity } from "./event-loop-stall.ts";
 import { defuseFileMentions } from "../shared/identity.ts";
 import type { Attachment, QueuedMessage } from "../shared/types.ts";
 import {
@@ -133,6 +134,7 @@ export async function runAgentTurn(opts: RunAgentTurnOpts): Promise<void> {
   // remains harmless when runAgentTurn re-enters from the bottom of the
   // same call.
   deps.beginTurn(agentId, { memberIds });
+  noteLoopActivity("turn", `${agentId} ${managed.info.agentType}`);
 
   // A signed-out engine can only fail at its provider: Codex retries five
   // times per attempt and then reports a raw 401. Stop before the send.

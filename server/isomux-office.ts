@@ -1,5 +1,9 @@
 import { agentSendKey, cronSendKey } from "./queue-dedupe-keys.ts";
 import {
+  noteLoopActivity,
+  startEventLoopStallMonitor,
+} from "./event-loop-stall.ts";
+import {
   createWidgetMetadataCache,
   type WidgetMetadata,
 } from "./app-widget-metadata.ts";
@@ -7648,6 +7652,7 @@ function runBackgroundBoot(
   // minute, even when the new office never calls again.
   if (!startOpts.skipSchedulers) {
     setInterval(() => {
+      noteLoopActivity("timer", "move-sweep");
       try {
         currentOfficeMove().sweep();
       } catch (err) {
@@ -7666,10 +7671,12 @@ function runBackgroundBoot(
   if (!startOpts.skipSchedulers && mcpOAuth) {
     const oauth = mcpOAuth;
     // A backstop: the refresher catches its own failures.
-    const refresh = () =>
+    const refresh = () => {
+      noteLoopActivity("timer", "mcp-oauth-refresh");
       void oauth.refreshDue().catch(() => {
         console.error("[mcp] an OAuth refresh pass failed");
       });
+    };
     refresh();
     mcpOAuthTimer = setInterval(refresh, MCP_OAUTH_TICK_MS);
   }
@@ -8520,6 +8527,11 @@ export async function runOfficeMain(): Promise<void> {
   });
   // An owner export's child ends with the office.
   runAtServerStop(async () => officeExportJobs?.stop());
+  // The event-loop stall log. Main process only, like the sweeps below.
+  const stopStallMonitor = startEventLoopStallMonitor(() =>
+    handle.agentManager.busyAgentLabels(),
+  );
+  runAtServerStop(async () => stopStallMonitor());
   // Idle-eviction sweep: every minute, demote agents idle past the threshold to
   // lazy so they release their ~165MB subprocess. (Boot already lazy-restores
   // everyone; this re-demotes agents that woke and then went quiet again.) Lives
@@ -8527,6 +8539,7 @@ export async function runOfficeMain(): Promise<void> {
   // directly and must not inherit a background timer. unref so it never keeps
   // the process alive on its own.
   const idleSweep = setInterval(() => {
+    noteLoopActivity("timer", "idle-sweep");
     void handle.agentManager
       .sweepIdleAgents()
       .catch((err) => console.error("[idle-evict] sweep failed:", err));
@@ -8548,6 +8561,7 @@ export async function runOfficeMain(): Promise<void> {
   // Same placement rationale as the idle sweep: main-process only, so the
   // in-process test harness never inherits a background timer.
   const queueWatchdog = setInterval(() => {
+    noteLoopActivity("timer", "queue-watchdog");
     void handle.agentManager
       .sweepStuckFlushes()
       .catch((err) => console.error("[queue-watchdog] sweep failed:", err));
@@ -8555,10 +8569,12 @@ export async function runOfficeMain(): Promise<void> {
   queueWatchdog.unref?.();
   // OpenCode agents' models: a while after boot, so the check does not race
   // the restore, then once a day.
-  const modelCheck = () =>
+  const modelCheck = () => {
+    noteLoopActivity("timer", "opencode-model-check");
     void checkOpenCodeAgentModels().catch((err) =>
       console.error("[opencode] model check failed:", err),
     );
+  };
   const modelCheckStart = setTimeout(() => {
     modelCheck();
     setInterval(modelCheck, OPENCODE_MODEL_CHECK_INTERVAL_MS).unref?.();
@@ -8568,6 +8584,7 @@ export async function runOfficeMain(): Promise<void> {
   // few seconds after boot, then every hour, so the account corrects drift.
   // Same placement rationale as the idle sweep.
   const enterpriseCheckIn = () => {
+    noteLoopActivity("timer", "enterprise-check-in");
     try {
       void enterpriseSeats
         ?.checkIn()

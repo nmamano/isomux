@@ -43,6 +43,7 @@
 // A non-github REPO_URL disables release checks entirely (we can only enumerate
 // releases through the GitHub API).
 
+import { noteLoopActivity } from "./event-loop-stall.ts";
 import { realpathSync } from "fs";
 import type {
   UpdateApply,
@@ -802,6 +803,10 @@ export function startUpdateChecker() {
     run = () => void checkRelease(ownerRepo, HOST_APPLY);
   }
   // Initial check after a short delay to not slow down startup
-  setTimeout(run, 5000);
-  setInterval(run, CHECK_INTERVAL);
+  const tick = () => {
+    noteLoopActivity("timer", "update-check");
+    run();
+  };
+  setTimeout(tick, 5000);
+  setInterval(tick, CHECK_INTERVAL);
 }

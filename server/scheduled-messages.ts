@@ -24,6 +24,7 @@
 //     replayed on boot) - the old "crash before the flush loses it" window is
 //     closed.
 
+import { noteLoopActivity } from "./event-loop-stall.ts";
 import type { ScheduledMessageEntry, QueuedMessage } from "../shared/types.ts";
 import type { EnqueueResult } from "./internal-types.ts";
 import { errMessage } from "../shared/errors.ts";
@@ -423,6 +424,7 @@ export function createScheduledMessageManager(
   }
 
   function tick() {
+    noteLoopActivity("timer", "scheduled-messages");
     // Reentrancy guard: enqueue can synchronously kick a queue flush whose
     // side effects could conceivably re-enter tick; and a slow tick must not
     // interleave with the next interval firing.
@@ -450,6 +452,7 @@ export function createScheduledMessageManager(
       const blockedReceivers = new Set<string>();
       for (const entry of due) {
         if (blockedReceivers.has(entry.receiverAgentId)) continue;
+        noteLoopActivity("scheduled-message", entry.receiverAgentId);
         const liveSender = deps.getAgentDisplay(entry.senderAgentId);
         const senderGone = liveSender === null;
         const result = deps.enqueue(entry.receiverAgentId, {

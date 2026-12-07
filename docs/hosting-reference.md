@@ -101,6 +101,10 @@ On your own hardware, the same script runs from your checkout as `sudo bash depl
 
 macOS and Windows get neither half - both mechanisms are Linux-specific.
 
+## Slow moments
+
+When the office stops answering for 200 ms or more, its log gets a line that starts with `[event-loop]`. The line names what started in that moment (requests, turns, schedules) and what was still running. When its process CPU time is close to the stall, the office itself was busy; when it is much lower, the office waited on the disk or the machine. CPU time counts all threads of the office, so it can be larger than the stall.
+
 ## Locking the office down
 
 When the office is down or under attack, the rescue command on the office's machine checks it, locks it, rolls it back and writes a report for support. It needs no running office, and only `agent` uses a model. On an install made by the installer (a VPS or an AWS container), run it as root: `sudo isomux-rescue <command>`. Otherwise run it as the user that runs Isomux, in the checkout: `bun run rescue <command>`.

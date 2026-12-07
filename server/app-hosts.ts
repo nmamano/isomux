@@ -260,10 +260,14 @@ export function handleAppHostRequest(
   );
 }
 
-function dispatchAppHostRequest(
-  req: Request,
-  deps: AppHostDeps,
-): Response | Promise<Response | undefined> | null {
+// The divert decision, before the registry: null leaves the request to the
+// office; anything else is diverted. "not-found" is a name below the domain
+// that can never name an app.
+type AppHostDivert =
+  | { kind: "not-found" }
+  | { kind: "label"; host: string; match: { kind: "label"; label: string } };
+
+function appHostDivert(req: Request): AppHostDivert | null {
   const domain = appHostDomain();
   if (domain === null) return null;
 
@@ -272,13 +276,31 @@ function dispatchAppHostRequest(
   if (host === null) {
     // A name below the domain that fails the grammar can never be an app, but
     // it is still inside the wildcard, so it gets the 404 and not the office.
-    return isBelowAppDomain(rawHost, domain) ? neutralNotFound() : null;
+    return isBelowAppDomain(rawHost, domain) ? { kind: "not-found" } : null;
   }
 
   const match = matchAppHost(host, domain);
   if (match === null) return null;
 
-  if (match.kind === "under") return neutralNotFound();
+  if (match.kind === "under") return { kind: "not-found" };
+  return { kind: "label", host, match };
+}
+
+// Whether handleAppHostRequest diverts this request: the same decision, read
+// without the registry. The stall log labels such a request "app-host"
+// (server/event-loop-stall.ts).
+export function isAppHostRequest(req: Request): boolean {
+  return appHostDivert(req) !== null;
+}
+
+function dispatchAppHostRequest(
+  req: Request,
+  deps: AppHostDeps,
+): Response | Promise<Response | undefined> | null {
+  const divert = appHostDivert(req);
+  if (divert === null) return null;
+  if (divert.kind === "not-found") return neutralNotFound();
+  const { host, match } = divert;
 
   // Everything below here is DIVERTED. No office handler sees this request.
 

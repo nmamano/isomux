@@ -4,6 +4,7 @@ import {
   resolveClaudeSessionRoot,
   resolveClaudeSessionRootOnHost,
 } from "./claude-session-root.ts";
+import { noteLoopActivity } from "./event-loop-stall.ts";
 import {
   membersOnOfficeClaude,
   officeAuthFor,
@@ -1539,6 +1540,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
     } = {},
   ): CronjobRun {
     const jobId = job.id;
+    noteLoopActivity("schedule", `${jobId} ${trigger}`);
     const { triggeredBy, webhook } = extra;
     const prompt =
       extra.block === undefined
@@ -1984,6 +1986,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // cannot be written starts nothing and leaves the slot for the next tick;
   // a crash after the row is caught by the boot slot check.
   function tick() {
+    noteLoopActivity("timer", "schedules");
     const now = clock.now();
     if (slotSaveDirty) saveSlots();
     for (const job of cronjobs) {
