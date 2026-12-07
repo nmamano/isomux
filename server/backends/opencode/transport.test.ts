@@ -2465,9 +2465,11 @@ describe("OpenCode 2 failures (T10)", () => {
         transport: { model: "opencode/withdrawn-free" },
       });
 
-    it("marks the provider's 'Model is unavailable' refusal, and still quotes it", async () => {
+    it("marks the provider's 'Model is unavailable' refusal, offers the picker, and still quotes it", async () => {
       // The words @opencode/cli 2.1.4 sent for nemotron-3-ultra-free
-      // (2026-10-26), in another case too.
+      // (2026-10-26), in another case too. Another model of the provider
+      // serves the turn, so a member who chose this model gets the picker
+      // (GitHub #100); the model is still listed, so it is not marked gone.
       for (const message of [
         "Upstream request failed: Model is unavailable.",
         "model is UNAVAILABLE",
@@ -2481,7 +2483,15 @@ describe("OpenCode 2 failures (T10)", () => {
           message,
           status: end?.status,
           flag: end?.modelUnavailable,
-        }).toEqual({ message, status: "failed", flag: true });
+          pickModel: end?.pickModel,
+          goneModel: end?.goneModel,
+        }).toEqual({
+          message,
+          status: "failed",
+          flag: true,
+          pickModel: true,
+          goneModel: undefined,
+        });
         expect(english(end!.error!)).toContain(
           english(providerRefusal("opencode", message)),
         );
@@ -2499,7 +2509,13 @@ describe("OpenCode 2 failures (T10)", () => {
           type,
           status: end?.status,
           flag: end?.modelUnavailable,
-        }).toEqual({ type, status: "failed", flag: undefined });
+          pickModel: end?.pickModel,
+        }).toEqual({
+          type,
+          status: "failed",
+          flag: undefined,
+          pickModel: undefined,
+        });
       }
     });
   });

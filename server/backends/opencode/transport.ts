@@ -3079,8 +3079,9 @@ export class OpenCodeTransport {
           kind: "turn_completed",
           status: "failed",
           error: refusal ?? openCodeErrorMessage(error),
+          // Another model fixes the turn: the line offers the picker.
           ...(refusal !== null && openCodeModelUnavailableRefusal(error)
-            ? { modelUnavailable: true as const }
+            ? { modelUnavailable: true as const, pickModel: true as const }
             : {}),
         },
         {

@@ -648,6 +648,8 @@ produce the reviewed authentication recovery. A connected provider with a
 retired model id is a gone model, not an authentication failure: the chat line
 says OpenCode no longer lists it and offers the model picker, and settings
 shows the stored id as unavailable until the user picks a connected model.
+A listed model the provider refuses with "Model is unavailable" quotes the
+provider and offers the picker too; the agent is not flagged as gone.
 
 At boot (after two minutes) and once a day, the server lists each OpenCode
 agent's models as the picker does, one manager and folder at a time, and
