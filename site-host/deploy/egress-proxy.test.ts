@@ -20,7 +20,8 @@ const PUBLIC = "93.184.216.34";
 
 let echo: NetServer;
 let echoPort = 0;
-let closedPort = 0;
+// No socket can listen on port 0, so the kernel refuses every connect to it.
+const REFUSING_PORT = 0;
 beforeAll(async () => {
   echo = createServer((socket) => {
     socket.on("error", () => socket.destroy());
@@ -32,11 +33,6 @@ beforeAll(async () => {
   });
   await new Promise<void>((done) => echo.listen(0, "127.0.0.1", done));
   echoPort = (echo.address() as AddressInfo).port;
-  // A port with nothing listening: bind, read the port, close.
-  const probe = createServer();
-  await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
-  closedPort = (probe.address() as AddressInfo).port;
-  await new Promise<void>((done) => probe.close(() => done()));
 });
 afterAll(() => {
   echo.close();
@@ -46,6 +42,8 @@ type Harness = {
   port: number;
   logs: string[];
   dials: { address: string; port: number }[];
+  // The error code of each dialed socket that failed.
+  upstreamErrors: string[];
   resolved: string[];
 };
 
@@ -72,7 +70,13 @@ async function start(
   options: EgressOptions = {},
   target: () => number = () => echoPort,
 ): Promise<Harness> {
-  const harness: Harness = { port: 0, logs: [], dials: [], resolved: [] };
+  const harness: Harness = {
+    port: 0,
+    logs: [],
+    dials: [],
+    upstreamErrors: [],
+    resolved: [],
+  };
   const proxy = createEgressProxy(
     ALLOW,
     (message) => harness.logs.push(message),
@@ -86,7 +90,11 @@ async function start(
       },
       dial: (address, port) => {
         harness.dials.push({ address, port });
-        return connect(target(), "127.0.0.1");
+        const socket = connect(target(), "127.0.0.1");
+        socket.once("error", (error: NodeJS.ErrnoException) =>
+          harness.upstreamErrors.push(error.code ?? error.message),
+        );
+        return socket;
       },
       ...options,
     },
@@ -288,12 +296,13 @@ describe("refusals", () => {
   }
 
   it("answers 502 when the checked address refuses the connection", async () => {
-    const harness = await start(undefined, {}, () => closedPort);
+    const harness = await start(undefined, {}, () => REFUSING_PORT);
     const client = open(harness.port, connectRequest("api.example.com:443"));
     expect(await within(client.status, 2000, "the answer")).toMatch(
       /^HTTP\/1\.1 502\b/,
     );
     expect(harness.dials).toEqual([{ address: PUBLIC, port: 443 }]);
+    expect(harness.upstreamErrors).toEqual(["ECONNREFUSED"]);
   });
 
   it("answers 405 to a request that is not CONNECT", async () => {
@@ -390,8 +399,7 @@ describe("limits", () => {
     expect(status).toMatch(/^HTTP\/1\.1 200\b/);
   });
 
-  // Quarantined (task 95fb020e): closedPort can be bound by another process.
-  it.skip("does not count refused requests against the cap", async () => {
+  it("does not count refused requests against the cap", async () => {
     const harness = await start(
       {
         "api.example.com": [PUBLIC],
@@ -412,7 +420,7 @@ describe("limits", () => {
     const harness2 = await start(
       undefined,
       { maxTunnels: 2 },
-      () => closedPort,
+      () => REFUSING_PORT,
     );
     for (let i = 0; i < 3; i++) {
       const client = open(harness2.port, connectRequest("api.example.com:443"));
@@ -420,6 +428,11 @@ describe("limits", () => {
         /^HTTP\/1\.1 502\b/,
       );
     }
+    expect(harness2.upstreamErrors).toEqual([
+      "ECONNREFUSED",
+      "ECONNREFUSED",
+      "ECONNREFUSED",
+    ]);
     await tunnel(harness);
     await tunnel(harness);
   });
