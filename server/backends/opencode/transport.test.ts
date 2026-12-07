@@ -2,6 +2,7 @@
 // requests a turn sends, how the recorded /api/event frames of fixtures/v2
 // become normalized events, permissions, failures, history and the catalog.
 // Lifecycle and recovery: transport-failure.test.ts.
+import { effortUnavailableNotice } from "../effort-notice.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import {
@@ -12,7 +13,6 @@ import {
   OPENCODE_PERMISSION_ID_WARNING,
   OPENCODE_SAFETY_PLUGIN_MISSING_FAILURE,
   OPENCODE_SETTINGS_MISSING_FAILURE,
-  openCodeEffortUnavailableNotice,
   openCodeModelGoneFailure,
   openCodeModelUnavailableFailure,
   type OpenCodeContextBreakdown,
@@ -487,7 +487,7 @@ describe("OpenCode 2 turn requests", () => {
     expect(kinds(events, "system_text")).toEqual([
       {
         kind: "system_text",
-        text: openCodeEffortUnavailableNotice("provider/model", "high"),
+        text: effortUnavailableNotice("provider/model", "high"),
       },
     ]);
   });

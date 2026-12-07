@@ -10,7 +10,14 @@ import {
 import { BACK_ROOM_FULL_MESSAGE, hasBackRoom } from "../shared/desks.ts";
 import { errMessage } from "../shared/errors.ts";
 import { RECEPTIONIST_PROFILE_KEY } from "../shared/receptionist-profile.ts";
-import type { AgentInfo } from "../shared/types.ts";
+import {
+  effortLevelsFor,
+  selectSupportedEffort,
+  type AgentBackendType,
+  type AgentInfo,
+  type BackendModelWire,
+  type EffortLevel,
+} from "../shared/types.ts";
 import {
   FOLDER_RULES_UNCHECKED,
   folderOverlapRefusal,
@@ -24,7 +31,9 @@ import { buildAgentSystemPrompt, managerOf } from "./agent-system-prompt.ts";
 import { hidesManagerData } from "./system-prompt.ts";
 import type { Identity } from "./identity/index.ts";
 import {
+  effortPairRefusal,
   resolveInteractiveModelSelection,
+  validateModelFamily,
   validatePermissionMode,
 } from "./agent-validators.ts";
 import { notePromptContent } from "./audit-context.ts";
@@ -39,6 +48,7 @@ import type { createAccessPolicy } from "./office-access-policy.ts";
 import { agentManager } from "./office-managers.ts";
 import type { createOfficeOnboarding } from "./office-onboarding.ts";
 import { saveRecentCwd } from "./persistence.ts";
+import { limitedClaudeFamiliesForUserId } from "./env-loader.ts";
 import {
   SPAWN_LIMIT,
   createSpawnRateWindow,
@@ -68,9 +78,12 @@ export interface AgentsRoutesDeps extends Pick<
   | "spawnRefusal"
   | "webhookTargetsAgent"
 > {
-  resolveCodexDefaultModel: ReturnType<
+  resolveCodexDefault: ReturnType<
     typeof createOfficeOnboarding
-  >["resolveCodexDefaultModel"];
+  >["resolveCodexDefault"];
+  listModelsForEffortCheck: ReturnType<
+    typeof createOfficeOnboarding
+  >["listModelsForEffortCheck"];
   transferAgentManager: (
     agentId: string,
     toUserId: string,
@@ -95,7 +108,8 @@ export function createAgentsRoutes(
     folderRuleState,
     moveAgentsDown,
     moveShareRefusal,
-    resolveCodexDefaultModel,
+    listModelsForEffortCheck,
+    resolveCodexDefault,
     roomFolderOnlyFor,
     snapshotAppVisibility,
     snapshotWebhookAudience,
@@ -107,6 +121,62 @@ export function createAgentsRoutes(
   } = deps;
   // The spawn rate of each spawn tree in this office.
   const spawnRate = createSpawnRateWindow();
+  // The effort a spawn or edit stores, checked against the levels the target
+  // model lists (issue #94): Claude's family rules, or the Codex or OpenCode
+  // model list (`listed` when the caller already read it). `requested` is the
+  // write's effort: undefined when it names none, null to clear it. `carried`
+  // is the effort a model change keeps when the write names none; null for a
+  // new agent or an engine switch. A named effort the model does not list is
+  // refused. A clear, a new agent and a model change take the shared rule
+  // (selectSupportedEffort). An empty `effort` leaves it to the core: the list
+  // could not be read, the model is not in it, or it lists no level.
+  const effortForWrite = async (write: {
+    agentType: AgentBackendType;
+    modelFamily: string;
+    requested: EffortLevel | null | undefined;
+    carried: EffortLevel | null;
+    cwd: string;
+    userId: string | null;
+    listed?: BackendModelWire[] | null;
+  }): Promise<{ refusal: string } | { effort?: EffortLevel }> => {
+    let levels: readonly { level: string }[];
+    let defaultEffort: string | undefined;
+    if (write.agentType === "claude") {
+      levels = effortLevelsFor(
+        "claude",
+        write.modelFamily,
+        limitedClaudeFamiliesForUserId(write.userId),
+      );
+    } else {
+      const models =
+        write.listed !== undefined
+          ? write.listed
+          : await listModelsForEffortCheck(
+              write.agentType,
+              write.cwd,
+              write.userId,
+            );
+      const model = models?.find((m) => m.id === write.modelFamily);
+      if (!model) return {};
+      levels = model.supportedEfforts;
+      defaultEffort = model.defaultEffort;
+    }
+    if (typeof write.requested === "string") {
+      const refusal = effortPairRefusal(
+        write.modelFamily,
+        write.requested,
+        levels.map(({ level }) => level),
+      );
+      return refusal ? { refusal } : {};
+    }
+    return {
+      effort: selectSupportedEffort(
+        write.requested === null ? null : write.carried,
+        levels,
+        defaultEffort,
+      ),
+    };
+  };
   // A manager's private parts of a prompt, for this caller (hidesManagerData).
   // agent.userId first: the prompt keys member memory on it.
   const hidesManagerFrom = (
@@ -318,12 +388,34 @@ export function createAgentsRoutes(
       // A Codex spawn with no model takes the login's default, not the
       // static CODEX_MODELS[0], which the login can lack.
       let modelFamily = modelSelection.modelFamily;
+      // The list the default came from; the effort check reads it too.
+      let listed: BackendModelWire[] | null | undefined;
       if (input.agentType === "codex" && !modelFamily && input.userId)
-        modelFamily = await resolveCodexDefaultModel(input.userId, input.cwd);
+        ({ modelFamily, models: listed } = await resolveCodexDefault(
+          input.userId,
+          resolvedCwd,
+        ));
       if (input.spawner) {
         const refusal = await spawnRefusal(input, input.spawner, modelFamily);
         if (refusal) return refusal;
       }
+      // The engine and folder refusals agentManager.spawn gives, before the
+      // effort check lists any model.
+      const accessRefusal = spawnAccessRefusal(
+        input.name.trim(),
+        input.agentType ?? "claude",
+        modelFamily || null,
+        input.grant?.access ?? "standard",
+        resolvedCwd,
+        input.roomId,
+        input.userId ?? null,
+      );
+      if (accessRefusal)
+        return {
+          ok: false,
+          reason: accessRefusal.refused,
+          message: accessRefusal.message,
+        };
       // No await between the take and the spawn: parallel spawns of one tree
       // each see the slots the others took. A spawn that makes no agent
       // gives its slot back.
@@ -341,6 +433,24 @@ export function createAgentsRoutes(
       }
       let made = false;
       try {
+        const agentType = input.agentType ?? "claude";
+        const checked = await effortForWrite({
+          agentType,
+          modelFamily: modelFamily || validateModelFamily(agentType, undefined),
+          requested: input.effort,
+          carried: null,
+          cwd: resolvedCwd,
+          userId: input.userId ?? null,
+          listed,
+        });
+        if ("refusal" in checked)
+          return {
+            ok: false,
+            reason: "invalid_effort",
+            message: checked.refusal,
+          };
+        if (checked.effort !== undefined)
+          input = { ...input, effort: checked.effort };
         saveRecentCwd(input.cwd);
         const spawned = await agentManager.spawn(
           input.name,
@@ -515,9 +625,10 @@ export function createAgentsRoutes(
       // Validation next, side effects (saveRecentCwd) only after ALL checks
       // pass - a rejected edit must not mutate the recent-cwd list. Check
       // order matches the spawn dep: cwd, then modelFamily.
+      let validatedCwd: string | undefined;
       if (changes.cwd) {
         try {
-          await validateAgentCwd(
+          validatedCwd = await validateAgentCwd(
             changes.cwd,
             agentManager.getAgent(agentId)?.userId,
           );
@@ -576,13 +687,15 @@ export function createAgentsRoutes(
       }
       // An engine switch to Codex with no model takes the owner's login
       // default, as a new Codex agent does.
+      let listed: BackendModelWire[] | null | undefined;
       if (changes.agentType === "codex" && !resolvedModelFamily) {
         const current = agentManager.getAgent(agentId);
         if (current && current.agentType !== "codex" && current.userId)
-          resolvedModelFamily = await resolveCodexDefaultModel(
-            current.userId,
-            changes.cwd ?? current.cwd,
-          );
+          ({ modelFamily: resolvedModelFamily, models: listed } =
+            await resolveCodexDefault(
+              current.userId,
+              validatedCwd ?? current.cwd,
+            ));
       }
       // An agent below Standard stays on an engine and model that confine
       // its stop. A Codex switch with no model was judged on the login
@@ -607,6 +720,42 @@ export function createAgentsRoutes(
             reason: "engine_below_standard",
             message: ENGINE_BELOW_STANDARD_MESSAGE,
           };
+      }
+      // The effort against the target model's levels, after every check
+      // above: it can list models.
+      {
+        const current = agentManager.getAgent(agentId);
+        const modelChanged =
+          !switchesEngine &&
+          resolvedModelFamily !== undefined &&
+          resolvedModelFamily !== current?.modelFamily;
+        if (
+          current &&
+          (changes.effort !== undefined || modelChanged || switchesEngine)
+        ) {
+          const agentType = switchesEngine
+            ? (changes.agentType as AgentBackendType)
+            : current.agentType;
+          const checked = await effortForWrite({
+            agentType,
+            modelFamily: switchesEngine
+              ? validateModelFamily(agentType, resolvedModelFamily)
+              : (resolvedModelFamily ?? current.modelFamily),
+            requested: changes.effort,
+            carried: modelChanged ? current.effort : null,
+            cwd: validatedCwd ?? current.cwd,
+            userId: current.userId ?? null,
+            listed,
+          });
+          if ("refusal" in checked)
+            return {
+              ok: false,
+              reason: "invalid_effort",
+              message: checked.refusal,
+            };
+          if (checked.effort !== undefined)
+            changes = { ...changes, effort: checked.effort };
+        }
       }
       if (changes.cwd) saveRecentCwd(changes.cwd);
       try {

@@ -2062,7 +2062,7 @@ export function createAgentManager(deps: ManagerDeps) {
       outfit?: AgentInfo["outfit"];
       customInstructions?: string;
       modelFamily?: string;
-      effort?: EffortLevel;
+      effort?: EffortLevel | null;
       permissionMode?: AgentInfo["permissionMode"];
       codexSandbox?: AgentInfo["codexSandbox"];
       agentType?: AgentInfo["agentType"];
@@ -2191,15 +2191,17 @@ export function createAgentManager(deps: ManagerDeps) {
       const valid = validateCodexSandbox(changes.codexSandbox);
       if (valid) validated.codexSandbox = valid;
     }
-    if (changes.effort) {
+    if (changes.effort !== undefined) {
       // Validate against the post-update modelFamily so a paired model+effort
-      // change is consistent.
+      // change is consistent. An explicit null clears it (the stored field is
+      // never null): the agents route already put the model's default effort
+      // here when it could read the model's levels, else DEFAULT_EFFORT.
       const targetModelFamily =
         validated.modelFamily ?? managed.info.modelFamily;
       validated.effort = validateEffort(
         managed.info.agentType,
         targetModelFamily,
-        changes.effort,
+        changes.effort ?? undefined,
         limited,
       );
     }
@@ -9768,7 +9770,7 @@ export function createAgentManager(deps: ManagerDeps) {
     // to that engine's default. Ignored when no engine change happens.
     engineOverrides?: {
       modelFamily?: string;
-      effort?: EffortLevel;
+      effort?: EffortLevel | null;
       permissionMode?: AgentInfo["permissionMode"];
       codexSandbox?: AgentInfo["codexSandbox"];
     },
@@ -11527,6 +11529,8 @@ export function createAgentManager(deps: ManagerDeps) {
     setOfficeFreeModel,
     setRefusedFreeModelReplacer,
     setOpenCodeModelLister,
+    // The backend agents of `agentType` run on (tests: the injected fake).
+    backendFor: (agentType: AgentBackendType): Backend => getBackend(agentType),
     cancelFreeModelSearches,
     openCodeFreeLimit,
     oneShotForUser,

@@ -7,9 +7,12 @@ import {
   modelListErrorMessage,
   openCodeModelSelectionReady,
   partitionBackendModelsForPicker,
-  selectSupportedEffort,
 } from "./backend-model-selection.ts";
-import { effortLevelsFor, type BackendModelWire } from "../shared/types.ts";
+import {
+  effortLevelsFor,
+  selectSupportedEffort,
+  type BackendModelWire,
+} from "../shared/types.ts";
 import { translatorFor } from "../shared/i18n/translate.ts";
 
 const noSleep = async () => {};

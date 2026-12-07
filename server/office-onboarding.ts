@@ -7,6 +7,7 @@ import type {
   AgentInfo,
   BackendModelWire,
 } from "../shared/types.ts";
+import type { Backend } from "./backends/types.ts";
 import {
   CODEX_MODELS,
   codexDefaultModel,
@@ -47,6 +48,10 @@ import {
   openCodeRunsOnHost,
 } from "./office-managers.ts";
 
+// How long an agents-route write waits for the model list its effort is
+// checked against (listModelsForEffortCheck).
+const EFFORT_CHECK_TIMEOUT_MS = 5_000;
+
 const CLAUDE_WELCOME_AGENT_NAME = "Claude Welcome Agent";
 const CODEX_WELCOME_AGENT_NAME = "Codex Welcome Agent";
 /** The welcome agents a fresh office seeds for its first owner, in their
@@ -70,6 +75,7 @@ export interface OfficeOnboardingDeps {
     includeHidden: boolean;
     userId: string | null;
     signal?: AbortSignal;
+    backend?: Backend;
   }) => Promise<
     | { ok: true; models: BackendModelWire[] }
     | { ok: false; error: string; authError: boolean }
@@ -96,51 +102,120 @@ export function createOfficeOnboarding(deps: OfficeOnboardingDeps) {
   };
   let freeModelProbeTiming = FREE_MODEL_PROBE_TIMING;
 
-  // The model for a new Codex agent or cron job whose request names none: the
-  // default of the owner's discovered model list (codexDefaultModel), or
-  // CODEX_MODELS[0] when discovery fails, lists no visible model or times out.
-  // The timeout aborts discovery and stops its codex process.
-  async function resolveCodexDefaultModel(
-    userId: string,
-    cwd: string,
-  ): Promise<string> {
+  // A model listing bounded by `timeoutMs`: the timeout aborts it (that
+  // stops a codex or opencode process it started), and the race holds the
+  // caller no longer even when the listing ignores its signal.
+  async function boundedListing(
+    list: (signal: AbortSignal) => Promise<BackendModelWire[]>,
+    timeoutMs: number,
+  ): Promise<BackendModelWire[]> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
-        reject(new Error(`timed out after ${codexModelDiscoveryTimeoutMs} ms`));
-      }, codexModelDiscoveryTimeoutMs);
+        reject(new Error(`timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
     });
     try {
-      const discovery = listCodexModelsSeam
-        ? listCodexModelsSeam({ userId, cwd, signal: controller.signal })
-        : listBackendModels({
-            agentType: "codex",
-            cwd,
-            includeHidden: false,
-            userId,
-            signal: controller.signal,
-          }).then((r) => {
-            if (!r.ok) throw new Error(r.error);
-            return r.models;
-          });
-      // Race the bound here too: a discovery that ignores its signal must not
-      // hold the spawn.
-      const id = codexDefaultModel(await Promise.race([discovery, timedOut]));
-      if (id) return id;
+      return await Promise.race([list(controller.signal), timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // The owner's Codex model list, through the test seam when one is set.
+  function listCodexModels(
+    userId: string | null,
+    cwd: string,
+    includeHidden: boolean,
+    signal: AbortSignal,
+  ): Promise<BackendModelWire[]> {
+    if (listCodexModelsSeam && userId)
+      return listCodexModelsSeam({ userId, cwd, signal });
+    return listBackendModels({
+      agentType: "codex",
+      cwd,
+      includeHidden,
+      userId,
+      signal,
+      backend: agentManager.backendFor("codex"),
+    }).then((r) => {
+      if (!r.ok) throw new Error(r.error);
+      return r.models;
+    });
+  }
+
+  // The model for a new Codex agent or cron job whose request names none: the
+  // default of the owner's discovered model list (codexDefaultModel), or
+  // CODEX_MODELS[0] when discovery fails, lists no visible model or times out.
+  // `models` is the list it read (null when discovery failed), so a spawn
+  // checks its effort without a second listing.
+  async function resolveCodexDefault(
+    userId: string,
+    cwd: string,
+  ): Promise<{ modelFamily: string; models: BackendModelWire[] | null }> {
+    try {
+      const models = await boundedListing(
+        (signal) => listCodexModels(userId, cwd, false, signal),
+        codexModelDiscoveryTimeoutMs,
+      );
+      const id = codexDefaultModel(models);
+      if (id) return { modelFamily: id, models };
       console.warn(
         `[codex] the model list has no visible model; using ${CODEX_MODELS[0].value}`,
       );
+      return { modelFamily: CODEX_MODELS[0].value, models };
     } catch (err) {
       console.warn(
         `[codex] default model discovery failed; using ${CODEX_MODELS[0].value}:`,
         errMessage(err),
       );
-    } finally {
-      clearTimeout(timer);
     }
-    return CODEX_MODELS[0].value;
+    return { modelFamily: CODEX_MODELS[0].value, models: null };
+  }
+
+  async function resolveCodexDefaultModel(
+    userId: string,
+    cwd: string,
+  ): Promise<string> {
+    return (await resolveCodexDefault(userId, cwd)).modelFamily;
+  }
+
+  // The model list an agents-route write checks its effort against (issue
+  // #94), hidden models included: an agent can hold one. Null when it cannot
+  // be read in EFFORT_CHECK_TIMEOUT_MS, so a slow or broken backend never
+  // blocks a write.
+  async function listModelsForEffortCheck(
+    agentType: "codex" | "opencode",
+    cwd: string,
+    userId: string | null,
+  ): Promise<BackendModelWire[] | null> {
+    try {
+      return await boundedListing(
+        (signal) =>
+          agentType === "codex"
+            ? listCodexModels(userId, cwd, true, signal)
+            : listBackendModels({
+                agentType,
+                cwd,
+                includeHidden: true,
+                userId,
+                signal,
+                backend: agentManager.backendFor(agentType),
+              }).then((r) => {
+                if (!r.ok) throw new Error(r.error);
+                return r.models;
+              }),
+        EFFORT_CHECK_TIMEOUT_MS,
+      );
+    } catch (err) {
+      console.warn(
+        `[${agentType}] the effort check could not read the model list; the write is accepted:`,
+        errMessage(err),
+      );
+      return null;
+    }
   }
 
   // The OpenCode models an agent with no model set can use, in its folder
@@ -723,7 +798,9 @@ export function createOfficeOnboarding(deps: OfficeOnboardingDeps) {
   }
 
   return {
+    resolveCodexDefault,
     resolveCodexDefaultModel,
+    listModelsForEffortCheck,
     listOpenCodeModelsForAgent,
     replaceRefusedFreeModel,
     stopFallbackRepick,

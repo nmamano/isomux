@@ -279,7 +279,6 @@ export type AgentEdit = Partial<
     | "outfit"
     | "customInstructions"
     | "modelFamily"
-    | "effort"
     | "permissionMode"
     | "codexSandbox"
     | "autoHandoff"
@@ -293,6 +292,9 @@ export type AgentEdit = Partial<
     | "agentType"
   >
 > & {
+  // Explicit null clears the choice: the agent returns to its engine's default
+  // effort (the stored field is never null).
+  effort?: AgentInfo["effort"] | null;
   // Optional concrete model; see SpawnReq.model.
   model?: string;
   customInstructionsVersion?: string;

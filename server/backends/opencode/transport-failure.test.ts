@@ -3,6 +3,7 @@
 // stream deadline and its recovery (T2), the no-progress check (T9), the
 // folder setup and catalog waits, the journal of a silence, and the shells a
 // stopped turn leaves running (task 1c6c1b25).
+import { effortUnavailableNotice } from "../effort-notice.ts";
 import { afterEach, expect, it, spyOn } from "bun:test";
 import { join } from "node:path";
 import { createOpenCodeBackend } from "./adapter.ts";
@@ -18,7 +19,6 @@ import {
   OPENCODE_SERVER_STOPPED_FAILURE,
   OPENCODE_SERVER_UNRESPONSIVE_FAILURE,
   OPENCODE_TURN_PROGRESS_CHECK_MS,
-  openCodeEffortUnavailableNotice,
   OpenCodeTransport,
   type OpenCodeErrorContext,
   type OpenCodeStreamSilence,
@@ -2244,7 +2244,7 @@ for (const [when, leaseOptions] of [
       model: { providerID: "provider", id: "model" },
     });
     expect(turn.notices).toEqual([
-      openCodeEffortUnavailableNotice("provider/model", "high"),
+      effortUnavailableNotice("provider/model", "high"),
     ]);
   });
 

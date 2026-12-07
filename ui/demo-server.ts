@@ -5402,6 +5402,9 @@ export async function demoApi(
       emitEvents(
         state.editAgent(id, {
           ...changes,
+          // A null clear takes the default, as on the server with no model
+          // list.
+          effort: changes.effort === null ? DEFAULT_EFFORT : changes.effort,
           customInstructions: instructions ?? undefined,
         }),
       );

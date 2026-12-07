@@ -141,6 +141,7 @@ import {
   type CodexRefusal,
 } from "./safety-hook.ts";
 import { safetyDenialEvent } from "../safety-denial.ts";
+import { effortUnavailableNotice } from "../effort-notice.ts";
 import type { CodexSafetyHookIdentity } from "./safety-hook-install.ts";
 import {
   codexWrapperCommandForShell,
@@ -1373,6 +1374,10 @@ export class CodexSession implements BackendSession {
   // The sandbox mode the thread runs with (effectiveCodexSandbox), set at
   // bootstrap. Picks the turn-level policy in turnStartParams.
   private effectiveSandbox = "";
+  // The effort this session sends at thread/start, in plan mode's settings
+  // and on each turn/start of a resumed thread (runEffortFor). Null sends
+  // none.
+  private runEffort: string | null = null;
   // jsonRpcId-keyed map of in-flight server-initiated approval requests. The
   // orchestrator references these by approvalId == jsonRpcId.
   private pendingApprovals = new Map<string, PendingApproval>();
@@ -1566,6 +1571,7 @@ export class CodexSession implements BackendSession {
         },
       };
       await this.client.initialize(initParams);
+      const effortNotice = await this.resolveRunEffort();
       if (threadCwd) {
         // Discovery at every start and resume, from the folder the thread
         // gets. Isomux's own servers (the office one at office, and the
@@ -1674,6 +1680,8 @@ export class CodexSession implements BackendSession {
           text: msg("systemEntries.codexSandboxUnavailable"),
         });
       }
+      if (effortNotice)
+        this.enqueue({ kind: "system_text", text: effortNotice });
     } catch (err) {
       // Defer the error to send(): we want this agent to look idle from
       // spawn so the desk indicator doesn't go red before the user has
@@ -1737,6 +1745,38 @@ export class CodexSession implements BackendSession {
     }
   }
 
+  // The session's effort from the model's levels in model/list (issue #94),
+  // and the notice to post when the stored effort is not one of them.
+  private async resolveRunEffort(): Promise<string | null> {
+    this.runEffort = this.opts.effort || null;
+    if (!this.runEffort) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), CODEX_EFFORT_LIST_TIMEOUT_MS);
+    });
+    let models: BackendModel[] | null;
+    try {
+      models = await Promise.race([
+        listModelPages(this.client, true),
+        timedOut,
+      ]);
+    } catch (err) {
+      console.warn(
+        `[codex] ${this.opts.agentId}: model/list failed; the session sends the stored effort: ${errMessage(err)}`,
+      );
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+    const resolved = runEffortFor(
+      this.opts.modelFamily,
+      this.runEffort,
+      models,
+    );
+    this.runEffort = resolved.effort;
+    return resolved.notice;
+  }
+
   // EXPERIMENTAL in the app-server schema. developer_instructions null keeps
   // Codex's own instructions for the mode.
   private async setCollaborationMode(plan: boolean): Promise<void> {
@@ -1746,7 +1786,7 @@ export class CodexSession implements BackendSession {
         mode: plan ? "plan" : "default",
         settings: {
           model: this.opts.modelFamily,
-          reasoning_effort: this.opts.effort || null,
+          reasoning_effort: this.runEffort,
           developer_instructions: null,
         },
       },
@@ -1835,11 +1875,7 @@ export class CodexSession implements BackendSession {
         ? this.belowStandardConfig(this.belowStandardThread)
         : codexThreadConfig(this.opts.mcpServers),
     };
-    if (this.opts.effort) {
-      // ReasoningEffort enum string. Best-effort pass-through; codex
-      // accepts a subset, mismatched values fail at handshake time.
-      params.reasoningEffort = this.opts.effort;
-    }
+    if (this.runEffort) params.reasoningEffort = this.runEffort;
     return params;
   }
 
@@ -2257,6 +2293,11 @@ export class CodexSession implements BackendSession {
       threadId: this.threadId,
       input,
       ...(sandboxPolicy ? { sandboxPolicy } : {}),
+      // thread/resume takes no effort, so a resumed thread would keep the
+      // one it started with.
+      ...(this.opts.resumeThreadId && this.runEffort
+        ? { effort: this.runEffort }
+        : {}),
     };
   }
 
@@ -4587,28 +4628,64 @@ async function listModelsOver(
         optOutNotificationMethods: null,
       },
     });
-    const collected: CodexProtocolModel[] = [];
-    let cursor: string | null = null;
-    // Hard cap on iterations: defensive against a malformed nextCursor
-    // loop. Real model lists are well under 100 entries.
-    for (let i = 0; i < 32; i++) {
-      const params: ModelListParams = {
-        cursor: cursor ?? null,
-        limit: null,
-        includeHidden: opts.includeHidden ?? false,
-      };
-      const resp = await client.request<ModelListResponse>(
-        "model/list",
-        params,
-      );
-      collected.push(...resp.data);
-      if (!resp.nextCursor) break;
-      cursor = resp.nextCursor;
-    }
-    return collected.map(toBackendModel);
+    return await listModelPages(client, opts.includeHidden ?? false);
   } finally {
     await client.close();
   }
+}
+
+// model/list on an initialized client, paginated until nextCursor === null.
+async function listModelPages(
+  client: Pick<JsonRpcLiteClient, "request">,
+  includeHidden: boolean,
+): Promise<BackendModel[]> {
+  const collected: CodexProtocolModel[] = [];
+  let cursor: string | null = null;
+  // Hard cap on iterations: defensive against a malformed nextCursor
+  // loop. Real model lists are well under 100 entries.
+  for (let i = 0; i < 32; i++) {
+    const params: ModelListParams = {
+      cursor: cursor ?? null,
+      limit: null,
+      includeHidden,
+    };
+    const resp = await client.request<ModelListResponse>("model/list", params);
+    if (!Array.isArray(resp?.data))
+      throw new Error("model/list returned no data");
+    collected.push(...resp.data);
+    if (!resp.nextCursor) break;
+    cursor = resp.nextCursor;
+  }
+  return collected.map(toBackendModel);
+}
+
+// How long a session start waits for model/list before it sends the stored
+// effort.
+const CODEX_EFFORT_LIST_TIMEOUT_MS = 3_000;
+
+// The effort a session of `model` sends for the stored `effort`, from
+// model/list (null when it was not read in time). The stored effort when the
+// model lists it, or when the list does not show the model; none when the
+// model lists no level. Else the model's own default effort (its first level
+// when it reports none in its list), with the notice for the chat.
+export function runEffortFor(
+  model: string,
+  effort: string,
+  models: readonly BackendModel[] | null,
+): { effort: string | null; notice: string | null } {
+  const listed = models?.find((candidate) => candidate.id === model);
+  if (!listed) return { effort, notice: null };
+  const levels = listed.supportedEfforts.map(({ level }) => level);
+  if (levels.length === 0) return { effort: null, notice: null };
+  if (levels.includes(effort)) return { effort, notice: null };
+  const fallback =
+    listed.defaultEffort && levels.includes(listed.defaultEffort)
+      ? listed.defaultEffort
+      : levels[0];
+  return {
+    effort: fallback,
+    notice: effortUnavailableNotice(model, effort),
+  };
 }
 
 export const codexBackend: Backend = {

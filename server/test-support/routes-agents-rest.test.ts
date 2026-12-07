@@ -1869,7 +1869,8 @@ describe("Codex default model from discovery", () => {
     expect(calls[0].signal.aborted).toBe(true);
   });
 
-  it("an explicit model is kept and costs no discovery", async () => {
+  // The one listing is the effort check's (task dd5703a7), not a default.
+  it("an explicit model is kept", async () => {
     const { srv, owner, roomId, calls } = await setup(async () => LOGIN_MODELS);
     const res = await req(srv, "POST", "/api/agents", {
       body: codexBody(srv, roomId, { modelFamily: "gpt-5.5" }),
@@ -1877,7 +1878,7 @@ describe("Codex default model from discovery", () => {
     });
     expect(res.status).toBe(201);
     expect(spawnedModel(res)?.modelFamily).toBe("gpt-5.5");
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
   });
 
   it("a request the front door rejects costs no discovery", async () => {
@@ -1925,13 +1926,15 @@ describe("Codex default model from discovery", () => {
     expect(calls[0].userId).toBe(userId);
   });
 
-  it("PATCH of a Codex agent that names no model keeps its model and costs no discovery", async () => {
+  it("PATCH of a Codex agent that names no model keeps its model and lists none", async () => {
     const { srv, owner, roomId, calls } = await setup(async () => LOGIN_MODELS);
     const spawned = await req(srv, "POST", "/api/agents", {
       body: codexBody(srv, roomId, { modelFamily: "gpt-5.5" }),
       rawSessionId: owner.rawSessionId,
     });
     const id = spawnedModel(spawned)!.id;
+    // The spawn's own effort check listed; the PATCHes list nothing.
+    const listedAtSpawn = calls.length;
     for (const body of [{ name: "Renamed" }, { agentType: "codex" }]) {
       const res = await req(srv, "PATCH", `/api/agents/${id}`, {
         body,
@@ -1941,7 +1944,7 @@ describe("Codex default model from discovery", () => {
       expect(srv.agentManager.getAgent(id)?.modelFamily).toBe("gpt-5.5");
     }
     expect(srv.agentManager.getAgent(id)?.name).toBe("Renamed");
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(listedAtSpawn);
   });
 });
 

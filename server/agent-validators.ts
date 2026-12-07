@@ -241,7 +241,7 @@ export function resolveAgentEngineSettings(
   agentType: AgentBackendType,
   raw: {
     modelFamily?: string;
-    effort?: EffortLevel;
+    effort?: EffortLevel | null;
     permissionMode?: AgentPermissionMode;
     codexSandbox?: CodexSandboxMode;
   },
@@ -267,7 +267,7 @@ export function resolveAgentEngineSettings(
 export function validateEffort(
   agentType: AgentBackendType,
   modelFamily: string,
-  raw: EffortLevel | undefined,
+  raw: EffortLevel | null | undefined,
   limited: readonly string[] = [],
 ): EffortLevel {
   if (agentType === "codex") {
@@ -291,6 +291,19 @@ export function validateEffort(
   if (raw === "max" && !claudeFamilySupportsMaxEffort(modelFamily, limited))
     return DEFAULT_EFFORT;
   return raw;
+}
+
+// The refusal of an effort a spawn or edit names when the model lists other
+// levels (issue #94), else null. validateEffort above stays the lenient
+// normaliser of stored values (boot restore): an old pair must load. A model
+// that lists no level runs without an effort, so any value passes.
+export function effortPairRefusal(
+  modelFamily: string,
+  effort: string,
+  levels: readonly string[],
+): string | null {
+  if (levels.length === 0 || levels.includes(effort)) return null;
+  return `"${modelFamily}" has no "${effort}" effort. Pick one of: ${levels.join(", ")}.`;
 }
 
 // Cron-specific permission narrowing. The full agent permission set includes

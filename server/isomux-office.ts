@@ -125,6 +125,7 @@ import { setMemberRuntimeCodexHook } from "./member-runtime.ts";
 import { engineRunsAccessHere } from "./backends/access-here.ts";
 import { type AgentManager } from "./agent-manager.ts";
 import { getBackend } from "./backends/index.ts";
+import type { Backend } from "./backends/types.ts";
 import { registerProductionCronjobManagerForModuleReads } from "./cronjob-manager.ts";
 import type { CronjobManager } from "./cronjob-manager.ts";
 import { askAudienceFor, askMemberIds, type AskAudienceDeps } from "./asks.ts";
@@ -1245,7 +1246,9 @@ let seedWelcomeAgentsForFirstOwner:
   ((username: string) => Promise<void>) | null = null;
 
 const {
+  resolveCodexDefault,
   resolveCodexDefaultModel,
+  listModelsForEffortCheck,
   listOpenCodeModelsForAgent,
   replaceRefusedFreeModel,
   stopFallbackRepick,
@@ -3045,12 +3048,16 @@ async function listBackendModels(input: {
   userId: string | null;
   signal?: AbortSignal;
   stopIfStarted?: boolean;
+  // The backend to list with; default the office's (getBackend).
+  backend?: Backend;
 }): Promise<
   | { ok: true; models: BackendModelWire[] }
   | { ok: false; error: string; authError: boolean }
 > {
+  const resolve = (agentType: string): Backend =>
+    input.backend ?? getBackend(agentType as AgentBackendType);
   try {
-    const backend = getBackend(input.agentType as AgentBackendType);
+    const backend = resolve(input.agentType);
     // The spawn check: an existing directory, for the agents of `userId`
     // (agent-folder.ts). Throws before any backend starts.
     const cwd = await validateAgentCwd(input.cwd, input.userId);
@@ -3098,9 +3105,7 @@ async function listBackendModels(input: {
     const message = errMessage(err);
     const authError = (() => {
       try {
-        return getBackend(input.agentType as AgentBackendType).detectAuthError(
-          message,
-        );
+        return resolve(input.agentType).detectAuthError(message);
       } catch {
         return false;
       }
@@ -6292,7 +6297,8 @@ function buildExecutorDeps(
       folderRuleState,
       moveAgentsDown: (which) => memberCeiling.moveAgentsDown(which),
       moveShareRefusal,
-      resolveCodexDefaultModel,
+      listModelsForEffortCheck,
+      resolveCodexDefault,
       roomFolderOnlyFor,
       snapshotAppVisibility,
       snapshotWebhookAudience,

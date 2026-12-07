@@ -164,6 +164,7 @@ export type SpawnResult =
         | "back_room_full"
         | "room_not_found"
         | "invalid_model_family"
+        | "invalid_effort"
         | typeof SPAWN_EXCEEDS_AGENT
         | typeof SPAWN_LIMIT
         | typeof FOLDER_NOT_ALLOWED
@@ -182,6 +183,7 @@ export type EditResult =
         | "invalid_cwd"
         | "agent_not_found"
         | "invalid_model_family"
+        | "invalid_effort"
         | "engine_below_standard"
         | typeof FOLDER_NOT_ALLOWED
         | FolderFailure["failure"]
@@ -742,6 +744,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
                 : r.reason === "room_not_found"
                   ? 404
                   : r.reason === "invalid_model_family" ||
+                      r.reason === "invalid_effort" ||
                       r.reason === FOLDER_NOT_ALLOWED ||
                       r.reason === "engine_below_standard"
                     ? 422
@@ -882,6 +885,7 @@ export function agentsHandlers(deps: AgentsDeps): Record<string, RouteHandler> {
             : r.reason === "agent_not_found"
               ? 404
               : r.reason === "invalid_model_family" ||
+                  r.reason === "invalid_effort" ||
                   r.reason === "engine_below_standard" ||
                   r.reason === FOLDER_NOT_ALLOWED
                 ? 422

@@ -563,6 +563,24 @@ export function effortLevelsFor(
   });
 }
 
+// The effort an agent gets on a model that lists `supportedEfforts`: the
+// current effort when the model lists it, else DEFAULT_EFFORT, else the
+// model's own default, else its first level. `current` null asks for the
+// default (a new agent, or a cleared effort). Undefined when the model lists
+// no level. The dialogs and the agents routes share it.
+export function selectSupportedEffort(
+  current: EffortLevel | null,
+  supportedEfforts: readonly { level: string }[],
+  defaultEffort?: string,
+): EffortLevel | undefined {
+  const levels = supportedEfforts.map((option) => option.level);
+  if (current !== null && levels.includes(current)) return current;
+  if (levels.includes(DEFAULT_EFFORT)) return DEFAULT_EFFORT;
+  if (defaultEffort !== undefined && levels.includes(defaultEffort))
+    return defaultEffort as EffortLevel;
+  return levels[0] as EffortLevel | undefined;
+}
+
 // Claude families allowed to use Isomux's "auto" permission mode (the /resolve
 // auto-classifier). Gated for classifier reliability to the families whose
 // SDK model row reports supportsAutoMode: every family (SDK 0.3.322,

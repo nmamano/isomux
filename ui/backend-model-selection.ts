@@ -1,11 +1,9 @@
 import {
   codexDefaultModel,
-  DEFAULT_EFFORT,
   EFFORT_LEVELS,
   effortLevelsFor,
   type AgentBackendType,
   type BackendModelWire,
-  type EffortLevel,
 } from "../shared/types.ts";
 import { openCodeDefaultModel } from "../shared/opencode-model.ts";
 import { apiFetch, ApiError } from "./api.ts";
@@ -90,16 +88,6 @@ export function defaultBackendModel(
     return models.find((model) => model.id === id);
   }
   return openCodeDefaultModel(models)?.model;
-}
-
-export function selectSupportedEffort(
-  current: EffortLevel,
-  supportedEfforts: BackendModelWire["supportedEfforts"],
-): EffortLevel | undefined {
-  const levels = supportedEfforts.map((option) => option.level);
-  if (levels.includes(current)) return current;
-  if (levels.includes(DEFAULT_EFFORT)) return DEFAULT_EFFORT;
-  return levels[0] as EffortLevel | undefined;
 }
 
 // The levels an effort picker offers for the selected engine and model. The

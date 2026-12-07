@@ -9,6 +9,7 @@ import {
 } from "./errors.ts";
 import type { NormalizedEvent } from "../types.ts";
 import { authSignal } from "../auth-signal.ts";
+import { effortUnavailableNotice } from "../effort-notice.ts";
 import type {
   ApprovalDecision,
   NormalizedMessage,
@@ -238,13 +239,6 @@ export function openCodeModelGoneFailure(model: string): string {
 
 export const OPENCODE_EFFORT_CATALOG_UNAVAILABLE =
   "OpenCode did not return its model list, so this turn runs at the model's default effort.";
-
-export function openCodeEffortUnavailableNotice(
-  model: string,
-  effort: string,
-): string {
-  return `\`${model}\` has no \`${effort}\` effort, so this turn runs at its default effort. Pick an effort in the agent settings.`;
-}
 
 // The MCP server configs Isomux sent, per server process, folder and name:
 // a hash of url and headers, so a rotated header is sent again. Only a
@@ -718,7 +712,7 @@ export class OpenCodeTransport {
     // A model without variants has no effort to honor (the dialogs hide the
     // field), and a model missing from the catalog fails at the prompt.
     if (levels.length === 0) return {};
-    return { notice: openCodeEffortUnavailableNotice(this.model, this.effort) };
+    return { notice: effortUnavailableNotice(this.model, this.effort) };
   }
 
   // One initialization at a time, so one lease. The caller whose initialize

@@ -33,6 +33,7 @@ import {
   familyDisplayLabel,
   NEW_AGENT_PERMISSION_MODE,
   CODEX_DEFAULT_SANDBOX,
+  selectSupportedEffort,
 } from "../../shared/types.ts";
 import {
   roomSlotCount,
@@ -123,7 +124,6 @@ import {
   partitionBackendModelsForPicker,
   modelListErrorMessage,
   modelSelectCursor,
-  selectSupportedEffort,
   effortPickerOptions,
 } from "../backend-model-selection.ts";
 import { isFullUserView } from "../user-merge.ts";
@@ -1064,23 +1064,16 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
             // A machine-chosen default, not an edit - move the unsaved-changes
             // baseline with it (see baselineRef).
             baselineRef.current!.modelFamily = def.id;
-            // Keep Isomux's DEFAULT_EFFORT when the model supports it; only
-            // adopt the model's own reported default when it doesn't.
-            const supportsDefault = def.supportedEfforts.some(
-              (o) => o.level === DEFAULT_EFFORT,
+            // Keep Isomux's DEFAULT_EFFORT when the model lists it, else the
+            // effort the server would give a new agent on this model.
+            const defEffort = selectSupportedEffort(
+              null,
+              def.supportedEfforts,
+              def.defaultEffort,
             );
-            if (!supportsDefault && def.defaultEffort) {
-              setEffort(def.defaultEffort as EffortLevel);
-              baselineRef.current!.effort = def.defaultEffort as EffortLevel;
-            } else if (
-              isOpenCode &&
-              !supportsDefault &&
-              def.supportedEfforts.length > 0
-            ) {
-              const firstSupported = def.supportedEfforts[0]
-                .level as EffortLevel;
-              setEffort(firstSupported);
-              baselineRef.current!.effort = firstSupported;
+            if (defEffort !== undefined && defEffort !== DEFAULT_EFFORT) {
+              setEffort(defEffort);
+              baselineRef.current!.effort = defEffort;
             }
           }
         }
@@ -1480,26 +1473,17 @@ function AgentForm(props: EditAgentDialogProps & { page?: PageState }) {
                     // for an invalid Claude "max".
                     setEffort(DEFAULT_EFFORT);
                   // Dynamic backends keep only an effort the selected
-                  // model advertises. OpenCode has no reported default,
-                  // so it falls back to the default effort, then to the
-                  // first level the model lists.
+                  // model lists (the server's rule for a model change).
                   if ((isCodex || isOpenCode) && backendVisible) {
                     const picked = backendVisible.find((m) => m.id === next);
                     if (picked) {
-                      if (isCodex && picked.defaultEffort) {
-                        const supported = new Set(
-                          picked.supportedEfforts.map((o) => o.level),
-                        );
-                        if (!supported.has(effort))
-                          setEffort(picked.defaultEffort as EffortLevel);
-                      } else if (isOpenCode) {
-                        const nextEffort = selectSupportedEffort(
-                          effort,
-                          picked.supportedEfforts,
-                        );
-                        if (nextEffort && nextEffort !== effort)
-                          setEffort(nextEffort);
-                      }
+                      const nextEffort = selectSupportedEffort(
+                        effort,
+                        picked.supportedEfforts,
+                        picked.defaultEffort,
+                      );
+                      if (nextEffort && nextEffort !== effort)
+                        setEffort(nextEffort);
                     }
                   }
                 }}

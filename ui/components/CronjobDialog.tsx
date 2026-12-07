@@ -15,6 +15,7 @@ import {
   familyDisplayLabel,
   MIN_INTERVAL_MINUTES,
   CODEX_DEFAULT_SANDBOX,
+  selectSupportedEffort,
   type AgentBackendType,
   type BackendModelWire,
   type CodexSandboxMode,
@@ -40,7 +41,6 @@ import {
   modelListErrorMessage,
   modelSelectCursor,
   openCodeModelSelectionReady,
-  selectSupportedEffort,
   effortPickerOptions,
 } from "../backend-model-selection.ts";
 import {
@@ -373,22 +373,15 @@ export function CronjobDialog({
           const def = defaultBackendModel(r.models, isCodex);
           if (def) {
             setModelFamily(def.id);
-            // Keep Isomux's DEFAULT_EFFORT when the model supports it; only
-            // adopt the model's own reported default when it doesn't.
-            const supportsDefault = def.supportedEfforts.some(
-              (o) => o.level === DEFAULT_EFFORT,
+            // Keep Isomux's DEFAULT_EFFORT when the model lists it, else the
+            // effort the server would give a new agent on this model.
+            const defEffort = selectSupportedEffort(
+              null,
+              def.supportedEfforts,
+              def.defaultEffort,
             );
-            if (!supportsDefault && def.defaultEffort) {
-              setEffort(def.defaultEffort as EffortLevel);
-            } else if (
-              isOpenCode &&
-              !supportsDefault &&
-              def.supportedEfforts.length > 0
-            ) {
-              const firstSupported = def.supportedEfforts[0]
-                .level as EffortLevel;
-              setEffort(firstSupported);
-            }
+            if (defEffort !== undefined && defEffort !== DEFAULT_EFFORT)
+              setEffort(defEffort);
           }
         }
       })
@@ -1053,26 +1046,19 @@ export function CronjobDialog({
                           // for an invalid Claude "max".
                           setEffort(DEFAULT_EFFORT);
                         // Dynamic backends keep only an effort the selected model
-                        // advertises. OpenCode uses its enum-ordered first option.
+                        // lists (the server's rule for a model change).
                         if ((isCodex || isOpenCode) && backendVisible) {
                           const picked = backendVisible.find(
                             (m) => m.id === next,
                           );
                           if (picked) {
-                            if (isCodex && picked.defaultEffort) {
-                              const supported = new Set(
-                                picked.supportedEfforts.map((o) => o.level),
-                              );
-                              if (!supported.has(effort))
-                                setEffort(picked.defaultEffort as EffortLevel);
-                            } else if (isOpenCode) {
-                              const nextEffort = selectSupportedEffort(
-                                effort,
-                                picked.supportedEfforts,
-                              );
-                              if (nextEffort && nextEffort !== effort)
-                                setEffort(nextEffort);
-                            }
+                            const nextEffort = selectSupportedEffort(
+                              effort,
+                              picked.supportedEfforts,
+                              picked.defaultEffort,
+                            );
+                            if (nextEffort && nextEffort !== effort)
+                              setEffort(nextEffort);
                           }
                         }
                       }}
