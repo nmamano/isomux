@@ -18,6 +18,7 @@ import {
   openCodeModelUnavailableFailure,
 } from "./transport.ts";
 import { STATE_ROOT } from "../../config.ts";
+import { evaluateProposedAction } from "../../safety-policy.ts";
 import { AGENT_ROOT } from "../../split/roots.ts";
 import {
   fakeOpenCode,
@@ -1272,12 +1273,25 @@ describe("OpenCode pinned transport", () => {
   async function liveSubagentSession(
     name: string,
     delays: { child: number; afterTool: number; woken: number },
+    // The child's first answer calls this tool, and its next one is text.
+    childTool?: { name: string; args: Record<string, unknown> },
   ) {
     const root = await mkdtemp(join(tmpdir(), `isomux-opencode-${name}-`));
     liveCleanup.push(() => rm(root, { recursive: true, force: true }));
     const START = `START-HELPER-${name}`;
     const CHILD_TASK = `CHILD-TASK-${name}`;
-    const seen = { child: 0, childCut: 0, woken: 0, wokenCut: 0 };
+    const seen = {
+      child: 0,
+      childCut: 0,
+      woken: 0,
+      wokenCut: 0,
+      // What the child's request after its tool carries, and the turn ends
+      // shown when it came.
+      childToolResults: [] as string[],
+      endsAtChildToolResult: -1,
+      // The woken request's message.
+      wokenText: "",
+    };
     // Waits `ms`, and counts a request the server cut meanwhile.
     const wait = async (request: Request, ms: number, cut: () => void) => {
       await Promise.race([
@@ -1320,12 +1334,40 @@ describe("OpenCode pinned transport", () => {
         let finish = "stop";
         if (userText.includes("background-result")) {
           seen.woken++;
+          seen.wokenText = userText;
           await wait(request, delays.woken, () => seen.wokenCut++);
           delta = { content: "PARENT-WOKE" };
         } else if (userText.includes(CHILD_TASK)) {
           seen.child++;
           await wait(request, delays.child, () => seen.childCut++);
-          delta = { content: "CHILD-OWN-TEXT" };
+          if (childTool && !afterTool) {
+            finish = "tool_calls";
+            delta = {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_child_tool",
+                  type: "function",
+                  function: {
+                    name: childTool.name,
+                    arguments: JSON.stringify(childTool.args),
+                  },
+                },
+              ],
+            };
+          } else {
+            if (afterTool) {
+              seen.endsAtChildToolResult = ends();
+              for (const m of messages.slice(lastUser + 1))
+                if (m.role === "tool")
+                  seen.childToolResults.push(
+                    typeof m.content === "string"
+                      ? m.content
+                      : JSON.stringify(m.content),
+                  );
+            }
+            delta = { content: "CHILD-OWN-TEXT" };
+          }
         } else if (offersSubagent && !afterTool && userText.includes(START)) {
           finish = "tool_calls";
           delta = {
@@ -1517,6 +1559,63 @@ describe("OpenCode pinned transport", () => {
         "background:none",
         "end:interrupted",
       ]);
+    },
+    60_000,
+  );
+
+  // GitHub #95: a safety refusal inside a subagent. The child reads the cause
+  // and goes on, the agent's turn is not cut, and the agent gets the child's
+  // result. The refusal is the issue's: a search that reaches the secret
+  // store.
+  it.skipIf(!LIVE)(
+    "a safety refusal in a subagent goes to the subagent, and the agent's turn goes on",
+    async () => {
+      const command = `grep -r e6b7ba09-marker ${STATE_ROOT}`;
+      const refusal = evaluateProposedAction(
+        { kind: "shell", command },
+        { cwd: STATE_ROOT },
+      );
+      // The condition: the policy refuses the child's command.
+      expect(refusal.decision).toBe("deny");
+      const reason = refusal.decision === "deny" ? refusal.reason : "";
+      // The agent's request after the subagent call waits, so the child's
+      // refusal and its end come while the agent's turn runs: 2.4.4 then
+      // hands the child's result to that turn.
+      const h = await liveSubagentSession(
+        "subagent-refused",
+        { child: 0, afterTool: 2_500, woken: 0 },
+        { name: "bash", args: { command, description: "search" } },
+      );
+      await livePhase("refused subagent turn", async () => {
+        await h.session.send(h.start);
+        const deadline = Date.now() + 30_000;
+        while (!(h.ends() > 0 && h.seen.woken > 0) && Date.now() < deadline)
+          await Bun.sleep(100);
+        // Long enough for a second turn to show.
+        await Bun.sleep(1_000);
+      });
+      // The conditions: the child asked again after its tool, while the
+      // agent's turn ran.
+      expect(h.seen.childToolResults, "the child's tool results").toHaveLength(
+        1,
+      );
+      expect(h.seen.endsAtChildToolResult, "turn ends at the refusal").toBe(0);
+      // MUTANT: the refusal does not carry its reason to the child.
+      const told = h.seen.childToolResults[0];
+      expect(
+        told.includes(reason) ||
+          told.includes(JSON.stringify(reason).slice(1, -1)),
+        "the child's tool result carries the refusal",
+      ).toBe(true);
+      // MUTANT: a subagent's failed tool ends the agent's turn.
+      expect(h.shown()).toEqual([
+        "background:live helper",
+        "background:none",
+        "text:STARTED-HELPER",
+        "text:PARENT-WOKE",
+        "end:completed",
+      ]);
+      expect(h.seen.wokenText, "the woken request").toContain("CHILD-OWN-TEXT");
     },
     60_000,
   );
