@@ -9,7 +9,7 @@
 export const REPEAT_REFUSAL_LIMIT = 3;
 
 // The sentence the limit-th refusal adds to its reason.
-export const REPEAT_REFUSAL_STOP = `Isomux stopped this agent: it repeated a refused call ${REPEAT_REFUSAL_LIMIT} times.`;
+export const REPEAT_REFUSAL_STOP = `Isomux stopped this agent: it sent the same refused call ${REPEAT_REFUSAL_LIMIT} times.`;
 
 // The identity of a call: its tool and its input. Can throw (an input that
 // JSON.stringify refuses): callers keep the refusal as it was.
