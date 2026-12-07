@@ -417,173 +417,105 @@ const INSTRUCTIONS_LINE_STEP = z.object({
   kind: z.literal("instructions-line"),
   scope: z.enum(["agent", "room", "member"]),
   line: z.string(),
-  targetId: z.unknown().optional(),
+  targetId: z.string().optional(),
 });
+// Token limits and the member pack's areas (shared/pack-fit.ts, shared/
+// api-token-limits.ts). Concrete optional properties, never records: a record
+// re-emits propertyNames, which the provider function grammar rejects
+// (2026-12-07 schema-400). Keep in step with API_TOKEN_AREAS.
+const TOKEN_LEVEL = z.enum(["read", "write"]);
+const TOKEN_AREAS = z.object({
+  office: TOKEN_LEVEL.optional(),
+  rooms: TOKEN_LEVEL.optional(),
+  agents: TOKEN_LEVEL.optional(),
+  agentManagement: TOKEN_LEVEL.optional(),
+  logs: TOKEN_LEVEL.optional(),
+  files: TOKEN_LEVEL.optional(),
+  tasks: TOKEN_LEVEL.optional(),
+  asks: TOKEN_LEVEL.optional(),
+  membersChat: TOKEN_LEVEL.optional(),
+  directMessages: TOKEN_LEVEL.optional(),
+  memory: TOKEN_LEVEL.optional(),
+  skills: TOKEN_LEVEL.optional(),
+  schedules: TOKEN_LEVEL.optional(),
+  apps: TOKEN_LEVEL.optional(),
+  webhooks: TOKEN_LEVEL.optional(),
+  pager: TOKEN_LEVEL.optional(),
+  environment: TOKEN_LEVEL.optional(),
+  voice: TOKEN_LEVEL.optional(),
+});
+const TOKEN_LIMITS = z.object({
+  areas: TOKEN_AREAS.optional(),
+  rooms: z.array(z.string()).optional(),
+  repliesOnly: z.boolean().optional(),
+});
+const MEMBER_PACK = z.object({
+  areas: TOKEN_AREAS,
+  agentCeiling: z.enum(AGENT_ACCESS_STOPS),
+});
+
 // A step ask's step (task c71cb60f): open_ask sends one, and edit_ask a new
-// one of the same kind (task 9e392b0a).
-const ASK_STEP = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("agent-access"),
-    agentId: z.string().min(1),
-    access: z.enum(AGENT_ACCESS_STOPS),
-    // No longer accepted. Kept so the step reaches the server,
-    // which refuses it: zod strips an unknown key, and a dropped
-    // narrow pack would open the ask with a wider grant.
-    pack: z.unknown().optional(),
-  }),
-  z.object({
-    kind: z.literal("member-room"),
-    username: z.string().min(1),
-    roomId: z.string().min(1),
-    grant: z.boolean(),
-  }),
-  z.object({
-    kind: z.literal("member-role"),
-    username: z.string().min(1),
-    role: z.enum(["owner", "member"]),
-  }),
-  // Task 4088f164. existing reaches the server: a stripped key
-  // would make a new user of an existing user's name.
-  z.object({
-    kind: z.literal("member-os-user"),
-    username: z.string().min(1),
-    on: z.boolean(),
-    osUser: z.string().optional(),
-    existing: z.boolean().optional(),
-  }),
-  z.object({
-    kind: z.literal("member-pack"),
-    username: z.string().min(1),
-    pack: z.record(z.string(), z.unknown()).nullable(),
-  }),
-  z.object({
-    kind: z.literal("member-preferences"),
-    set: z.record(z.string(), z.unknown()),
-  }),
-  z.object({
-    kind: z.literal("member-view"),
-    list: z.enum(["shown", "tucked", "notif", "push"]),
-    roomId: z.string().min(1),
-    on: z.boolean(),
-  }),
-  z.object({
-    kind: z.literal("office-settings"),
-    set: z.record(z.string(), z.unknown()),
-  }),
-  z.object({
-    kind: z.literal("backup-settings"),
-    set: z.record(z.string(), z.unknown()),
-  }),
-  z.object({
-    kind: z.literal("sign-in-link"),
-    username: z.string().min(1),
-  }),
-  z.object({
-    kind: z.literal("member-email"),
-    username: z.string().min(1),
-    email: z.string().min(1).nullable(),
-  }),
-  z.object({
-    kind: z.literal("member-sessions"),
-    username: z.string().min(1),
-  }),
-  z.object({
-    kind: z.literal("session-revoke"),
-    username: z.string().min(1),
-    sessionPrefix: z.string().min(1),
-  }),
-  z.object({
-    kind: z.literal("sign-in-links-revoke"),
-    username: z.string().min(1),
-  }),
-  z.object({
-    kind: z.literal("sign-in-link-extend"),
-    username: z.string().min(1),
-  }),
-  z.object({
-    kind: z.literal("member-avatar"),
-    username: z.string().min(1),
-    avatarColor: z.string().optional(),
-    avatarVariant: z.string().optional(),
-  }),
-  z.object({
-    kind: z.literal("api-token"),
-    name: z.string().min(1),
-    expiresInDays: z.union([z.literal(30), z.literal(365), z.null()]),
-    limits: z.record(z.string(), z.unknown()).optional(),
-  }),
-  z.object({
-    kind: z.literal("api-token-revoke"),
-    tokenId: z.string().min(1),
-  }),
-  z.object({
-    kind: z.literal("office-access"),
-    externalAccess: z.boolean(),
-    publicOrigin: z.string(),
-  }),
-  z.object({
-    kind: z.literal("member-remove"),
-    username: z.string().min(1),
-  }),
-  z.object({
-    kind: z.literal("member-restore"),
-    username: z.string().min(1),
-    agents: z.boolean().optional(),
-  }),
-  z.object({
-    kind: z.literal("member-purge"),
-    username: z.string().min(1),
-  }),
-  z.object({ kind: z.literal("office-update") }),
-  z.object({
-    kind: z.literal("storage-prune"),
-    target: z.enum([
-      "transcripts",
-      "attachments",
-      "token-logs",
-      "terminal-recordings",
-    ]),
-    olderThanDays: z.number().int().min(1),
-    keepPerAgent: z.number().int().min(0).optional(),
-  }),
-  z.object({
-    kind: z.literal("storage-compress"),
-    olderThanDays: z.number().int().min(1),
-  }),
-  z.object({
-    kind: z.literal("whatsapp-route"),
-    chatName: z.string().min(1),
-    phone: z.string().optional(),
-    agentId: z.string().min(1),
-    trigger: z.enum(["mention", "all"]).optional(),
-    sendDirect: z.boolean().optional(),
-    prefix: z.string().optional(),
-    ownMessages: z.boolean().optional(),
-  }),
-  z.object({
-    kind: z.literal("discord-route"),
-    placeName: z.string().min(1),
-    agentId: z.string().min(1),
-    scope: z.enum(["channel", "category", "server"]).optional(),
-    trigger: z.enum(["mention", "all"]).optional(),
-    replyMode: z.enum(["bot", "read", "ask"]).optional(),
-    prefix: z.string().optional(),
-    includeBots: z.boolean().optional(),
-    react: z.boolean().optional(),
-  }),
-  // `set` as a record, so a key the route does not take reaches
-  // the server, which refuses it: zod would strip it.
-  z.object({
-    kind: z.literal("messaging-route"),
-    routeId: z.string().min(1),
-    set: z.record(z.string(), z.unknown()),
-  }),
-  z.object({
-    kind: z.literal("storage-retention"),
-    set: z.record(z.string(), z.unknown()),
-  }),
-  INSTRUCTIONS_LINE_STEP,
-]);
+// one of the same kind (task 9e392b0a). ONE loose object, not a
+// discriminatedUnion: a top-level oneOf is not in the provider function
+// grammar (2026-12-07 schema-400). The ask route re-validates every kind
+// server-side (step-asks*.ts), and a loose object keeps unknown keys, so each
+// kind's fields reach it.
+const ASK_STEP = z.looseObject({
+  kind: z.enum([
+    "agent-access", "member-room", "member-role", "member-os-user",
+    "member-pack", "member-preferences", "member-view", "office-settings",
+    "backup-settings", "sign-in-link", "member-email", "member-sessions",
+    "session-revoke", "sign-in-links-revoke", "sign-in-link-extend",
+    "member-avatar", "api-token", "api-token-revoke", "office-access",
+    "member-remove", "member-restore", "member-purge", "office-update",
+    "storage-prune", "storage-compress", "whatsapp-route", "discord-route",
+    "messaging-route", "storage-retention", "instructions-line",
+  ]),
+  agentId: z.string().min(1).optional(),
+  access: z.enum(AGENT_ACCESS_STOPS).optional(),
+  // No longer accepted. Kept so the step reaches the server, which refuses
+  // it: a dropped narrow pack would open the ask with a wider grant.
+  pack: MEMBER_PACK.nullable().optional(),
+  username: z.string().min(1).optional(),
+  roomId: z.string().min(1).optional(),
+  grant: z.boolean().optional(),
+  role: z.enum(["owner", "member"]).optional(),
+  on: z.boolean().optional(),
+  osUser: z.string().optional(),
+  existing: z.boolean().optional(),
+  set: z.looseObject({}).optional(),
+  list: z.enum(["shown", "tucked", "notif", "push"]).optional(),
+  email: z.string().nullable().optional(),
+  sessionPrefix: z.string().min(1).optional(),
+  avatarColor: z.string().optional(),
+  avatarVariant: z.string().optional(),
+  name: z.string().min(1).optional(),
+  expiresInDays: z.number().int().nullable().optional(),
+  limits: TOKEN_LIMITS.optional(),
+  tokenId: z.string().min(1).optional(),
+  externalAccess: z.boolean().optional(),
+  publicOrigin: z.string().optional(),
+  agents: z.boolean().optional(),
+  target: z
+    .enum(["transcripts", "attachments", "token-logs", "terminal-recordings"])
+    .optional(),
+  olderThanDays: z.number().int().min(1).optional(),
+  keepPerAgent: z.number().int().min(0).optional(),
+  chatName: z.string().min(1).optional(),
+  phone: z.string().optional(),
+  trigger: z.enum(["mention", "all"]).optional(),
+  sendDirect: z.boolean().optional(),
+  prefix: z.string().optional(),
+  ownMessages: z.boolean().optional(),
+  placeName: z.string().min(1).optional(),
+  scope: z.enum(["agent", "room", "member"]).optional(),
+  replyMode: z.enum(["bot", "read", "ask"]).optional(),
+  includeBots: z.boolean().optional(),
+  react: z.boolean().optional(),
+  routeId: z.string().min(1).optional(),
+  line: z.string().optional(),
+  targetId: z.string().optional(),
+});
 const TASK_STATUS = z.enum(["open", "in_progress", "done", "obsolete"]);
 
 // The room chat tools, by the membersChat area (task 5b055cf3). The route
@@ -751,7 +683,7 @@ function registerTaskTools(server: McpServer, call: Call, mayCall: MayCall) {
           version: z.string().min(1),
           title: z.string().min(1).optional(),
           description: z.string().optional(),
-          priority: TASK_PRIORITY.nullable().optional(),
+          priority: z.string().nullable().optional(),
           status: TASK_STATUS.optional(),
           assignee: z.string().min(1).nullable().optional(),
         },
@@ -810,7 +742,7 @@ function registerAskTools(
       "open_ask",
       {
         description:
-          "Ask your manager a question in their Inbox. options are the answers they can tap, recommended is your pick (one of the options), or recommendedTag a built-in answer you suggest instead (dismiss, postpone or rewrite) with recommendedText for the reply field, automateText the rule you suggest for \"... and automate\", priority is P0-P4. The answer comes to your chat. step asks for a change only the member can make: an agent's access level (agent-access), one room of a member's room access (member-room; grant true gives it, false takes it), a member's role (member-role), a member's own OS user turned on or off (member-os-user; osUser names a new user, with existing true an existing one; the office owner types the box account's password on the card), a member's permission pack (member-pack; pack null for none), your manager's own preferences (member-preferences) or room lists (member-view; list shown, tucked, notif or push), the office settings (office-settings), the backup settings (backup-settings), a member's sign-in link (sign-in-link), a member's sign-in email set or removed (member-email; email null removes it), a member's sign-out on every device (member-sessions), one session of a member ended (session-revoke; sessionPrefix as GET /api/users/:username/sessions lists it), a member's pending sign-in links taken back (sign-in-links-revoke), a member's sign-in link given 3 more days (sign-in-link-extend; GET /api/users/:username/sign-in-links shows its expiry), a member's avatar (member-avatar; avatarColor as #rrggbb, avatarVariant a ghost shape), a personal API token for the member (api-token), an API token revoked (api-token-revoke), the office's outside access (office-access), a member removed (member-remove), restored (member-restore) or deleted for good (member-purge), the office updated to the latest release (office-update), old files deleted (storage-prune) or compressed (storage-compress), one of the member's WhatsApp chats routed to an agent (whatsapp-route; chatName is a part of the chat's name, phone the contact's number when you know it, and the member picks the chat on the card), a place of the member's Discord bots routed to an agent (discord-route; placeName is a part of the channel, category or server name, scope narrows it, and the member picks the place on the card), some settings of one of the member's WhatsApp or Discord routes (messaging-route; routeId from the head line of a delivery, set holds the keys of the route's PATCH), the ages of the daily automatic cleanup (storage-retention), or one line added to your instructions, your room's or your manager's (instructions-line; scope agent, room or member), a rule you propose; after \"... and automate\", add it with edit_ask instead; set holds the keys to change. The card has an Apply button, and the ask closes when the change is made. A sign-in link or token shows only on the member's card, never to you.",
+          "Ask your manager a question in their Inbox. options are the answers they can tap, recommended is your pick (one of the options), or recommendedTag a built-in answer you suggest instead (dismiss, postpone or rewrite) with recommendedText for the reply field, automateText the rule you suggest for \"... and automate\", priority is P0-P4. The answer comes to your chat. step asks for a change only the member can make: an agent's access level (agent-access), one room of a member's room access (member-room; grant true gives it, false takes it), a member's role (member-role), a member's permission pack (member-pack; pack null for none), your manager's own preferences (member-preferences) or room lists (member-view; list shown, tucked, notif or push), the office settings (office-settings), the backup settings (backup-settings), a member's sign-in link (sign-in-link), a member's sign-out on every device (member-sessions), one session of a member ended (session-revoke; sessionPrefix as GET /api/users/:username/sessions lists it), a member's pending sign-in links taken back (sign-in-links-revoke), a personal API token for the member (api-token), an API token revoked (api-token-revoke), the office's outside access (office-access), a member removed (member-remove), restored (member-restore) or deleted for good (member-purge), the office updated to the latest release (office-update), old files deleted (storage-prune) or compressed (storage-compress), one of the member's WhatsApp chats routed to an agent (whatsapp-route; chatName is a part of the chat's name, phone the contact's number when you know it, and the member picks the chat on the card), a place of the member's Discord bots routed to an agent (discord-route; placeName is a part of the channel, category or server name, scope narrows it, and the member picks the place on the card), some settings of one of the member's WhatsApp or Discord routes (messaging-route; routeId from the head line of a delivery, set holds the keys of the route's PATCH), the ages of the daily automatic cleanup (storage-retention), or one line added to your instructions, your room's or your manager's (instructions-line; scope agent, room or member), a rule you propose; after \"... and automate\", add it with edit_ask instead; set holds the keys to change. The card has an Apply button, and the ask closes when the change is made. A sign-in link or token shows only on the member's card, never to you.",
         inputSchema: {
           prompt: z.string().min(1),
           options: ASK_OPTIONS.optional(),
@@ -841,7 +773,7 @@ function registerAskTools(
       "edit_ask",
       {
         description:
-          'Change one of your open asks. An absent field keeps its value; options [] removes them; priority null removes it; recommendedTag "" removes it with its text; automateText "" removes it. recommended and recommendedTag replace each other. On a step ask, step replaces the step with a whole new one of the same kind, checked as at create; or it adds the rule (an instructions-line step) after an answer with "... and automate", then step alone.',
+          'Change one of your open asks. An absent field keeps its value; options [] removes them; priority null removes it; recommendedTag "" removes it with its text; automateText "" removes it. recommended and recommendedTag replace each other. step takes only an instructions-line step: the rule after an answer with "... and automate" (then step alone), or a new line on a rule ask.',
         inputSchema: {
           askId: z.string().min(1),
           prompt: z.string().min(1).optional(),
@@ -850,10 +782,10 @@ function registerAskTools(
           recommendedTag: z.string().optional(),
           recommendedText: z.string().optional(),
           automateText: z.string().optional(),
-          // The rule after "... and automate" (task 1b4dfa91), or a step
-          // ask's new step of the same kind (task 9e392b0a).
-          step: ASK_STEP.optional(),
-          priority: TASK_PRIORITY.nullable().optional(),
+          // The rule after "... and automate" (task 1b4dfa91), or a rule
+          // ask's new line and scope; every other step is fixed.
+          step: INSTRUCTIONS_LINE_STEP.optional(),
+          priority: z.string().nullable().optional(),
         },
       },
       async ({ askId, ...body }) =>
