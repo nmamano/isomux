@@ -227,3 +227,139 @@ describe("a name that arithmetic assigns", () => {
     allows("i=0; ((i++)); echo hi > /tmp/out$i");
   });
 });
+
+describe("a name that arithmetic sets indirectly (task ebeef692)", () => {
+  // Bash evaluates the value of a name in arithmetic as an expression, and
+  // it evaluates [[ ]] integer operands, array subscripts, substring offsets
+  // and declare -i assignments too. Each step below gives x a number in
+  // bash, so `> $x` then writes in ~/.isomux. The hook need not compute the
+  // number: x may hold one, as after x=$((5)).
+  const setup = "cd ~/.isomux; x=/tmp/a;";
+  const numeric = reason("cd ~/.isomux; x=$((5)); echo hi > $x");
+  const after = (step: string) => `${setup} ${step}\necho hi > $x`;
+
+  it.each([
+    // The value of a name, followed as an expression.
+    "y=x=5; : $((y))",
+    "v=x; : $(( $v = 5 ))",
+    "y=z; z=x=10; : $((y))",
+    "y='a[x=4]'; : $((y))",
+    "y=x=5; (( y ))",
+    "y=x=5; let y",
+    "y=x=5; for ((i = y; i < 0; )); do :; done",
+    "y=x=9; [[ $y -eq 9 ]]",
+    // A value the hook does not know may name any variable.
+    "read y <<< x=5; : $((y))",
+    "read <<< x=5; : $((REPLY))",
+    // [[ ]] integer operands, on either side of each operator.
+    "[[ 1 -eq x=5 ]]",
+    "[[ x=5 -ne 1 ]]",
+    "[[ 1 -lt x=5 ]]",
+    "[[ 1 -le x=5 ]]",
+    "[[ 1 -gt x=5 ]]",
+    "[[ 1 -ge x=5 ]]",
+    '[[ "x=5" -eq 5 ]]',
+    // [[ ]] wherever it stands, and each part of a && or || in it.
+    "if [[ 1 -eq x=5 ]]; then :; fi",
+    "while [[ 1 -eq x=5 ]]; do break; done",
+    "! [[ 1 -eq x=5 ]]",
+    "time [[ 1 -eq x=5 ]]",
+    "f() { [[ 1 -eq x=5 ]]; }; f",
+    "[[ ( 1 -eq x=5 ) ]]",
+    "[[ 1 -eq 1 && 2 -eq x=5 ]]",
+    "[[ 1 -eq 2 || 2 -eq x=5 ]]",
+    // Array subscripts, wherever a word names an element.
+    "[[ -v a[x=7] ]]",
+    "[ -v 'a[x=6]' ]",
+    ": ${a[x=5]}",
+    ': "${a["x=7"]}"',
+    "y=x=5; : ${a[y]}",
+    "a[x=5]=1",
+    ": ${a[b[1]+(x=5)]}",
+    "a=(1 2); unset 'a[x=5]'",
+    "printf -v 'a[x=5]' %s 1",
+    "y='a[x=4]'; : ${!y}",
+    "y='a[x=5]'; read $y <<< 1",
+    // A name the hook cannot see (a file, command output) may hold one.
+    "read y < /tmp/sub; : ${!y}",
+    "read y < /tmp/sub; [[ -v $y ]]",
+    'read y < /tmp/sub; [ -v "$y" ]',
+    "y=$(cat /tmp/sub); [[ -v $y ]]",
+    "[[ -v $(cat /tmp/sub) ]]",
+    "q='[x=5]'; p=a; [[ -v $p$q ]]",
+    // A reference inside an operator the hook does not compute.
+    "q='[x=5]'; p=a; [[ -v ${p/a/a$q} ]]",
+    "echo hi > /dev/null${a[x=3]}",
+    ": <<EOF\n${a[x=5]}\nEOF",
+    // Substring offset and length.
+    "p=abc; : ${p:x=3}",
+    "p=abc; : ${p:1:x=2}",
+    ": ${@:x=14}",
+    "a=(1 2); : ${a[1]:x=1}",
+    "p=abc; n=1; : ${p:${n}:x=2}",
+    // An integer attribute makes a later assignment arithmetic.
+    "declare -i y; y=x=5",
+    "declare -i y=x=5",
+    "typeset -i y; y=x=5",
+    "declare -ai y; y=x=5",
+    "declare -i y; read y <<< x=5",
+    // Bash removes quotes and line continuations in an arithmetic body.
+    '(( "x" = 5 ))',
+    ': $(( "x"=5 ))',
+    "(( x\\\n= 5 ))",
+  ])("denies after %p", (step) => {
+    expect(reason(after(step))).toBe(numeric);
+  });
+
+  it.each(["a=([x=5]=1)", "declare -a a=([x=5]=1)", "a+=([x=5]=1)"])(
+    "denies after the compound assignment %p",
+    (step) => {
+      // Any [i]=v element already costs the hook the directory, so the
+      // reason is the one x=$((5)) gets on the same line.
+      expect(reason(after(step))).toBe(
+        reason(`cd ~/.isomux; x=$((5)); ${step}\necho hi > $x`),
+      );
+    },
+  );
+
+  it("denies a name that an eval payload's arithmetic sets", () => {
+    // eval may set every name its payload assigns, so the write target
+    // gets eval's reason, which is stricter than a number.
+    expect(reason(after("y=x=5; eval ': $((y))'"))).toBe(
+      reason(after("eval '((x=5))'")),
+    );
+  });
+
+  it("denies a name a loop sets after the arithmetic that may change it", () => {
+    // The second pass gives w the number; the hook reads the body once.
+    const command =
+      "cd ~/.isomux; read y <<< w=5; for i in 1 2; do : $((y)); [ $i = 1 ] && w=/tmp/b; done\necho hi > $w";
+    expect(reason(command)).toBe(
+      reason("cd ~/.isomux; w=$((5)); echo hi > $w"),
+    );
+  });
+
+  it.each([
+    "n=3; : $((n+1))",
+    "y=5; : $((y))",
+    "n=3; [[ $n -eq 1 ]]",
+    "[[ x=5 == x=5 ]]",
+    "a=(1 2); : ${a[0]}",
+    "p=abc; : ${p:1:2}",
+    "p=abc; : ${p:-x=1}",
+    "p=abc; : ${p:+x=1}",
+    "p=abc; : ${p:=x=1}",
+    "y=z; z=y; : $((y))",
+    ": $((LINES + 1))",
+  ])("allows after %p, which does not change x", (step) => {
+    allows(after(step));
+  });
+
+  it.each([
+    "cd /tmp; x=/tmp/a; read y <<< x=5; : $((y)); echo hi > $x",
+    "cd /tmp; x=/tmp/a; declare -i y; y=x=5; echo hi > $x",
+    "cd /tmp; x=/tmp/a; [[ 1 -eq x=5 ]]; echo hi > $x",
+  ])("allows a number outside protected state: %p", (command) => {
+    allows(command);
+  });
+});

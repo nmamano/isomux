@@ -35,6 +35,12 @@ describe("the safety hook on crafted command text", () => {
     // A command name of variables whose names end in a digit, then a
     // character no plain name has.
     ["a command name of many variables", "$A0$A0`", `${"$A0".repeat(30)}\``],
+    // A long name before a character that is not a [ (task ebeef692).
+    [
+      "a long word read for array subscripts",
+      "echo a-[1]",
+      `echo ${"a".repeat(100_000)}-[1]`,
+    ],
   ])(
     "%s gets its short form's verdict, fast",
     (_, short, long) => {

@@ -2745,9 +2745,8 @@ type ShellWord = {
 };
 
 /** Optional control-flow view; other policy checks keep their flat command
- *  list. `arithmetic` holds the arithmetic bodies on the command, each
- *  substitution in them standing as $(): they assign names
- *  (collectVariables). */
+ *  list. `arithmetic` holds the arithmetic bodies on the command
+ *  (spanSubstitutions): they assign names (collectVariables). */
 type ShellSyntax =
   | {
       words: ShellWord[];
@@ -2951,9 +2950,9 @@ function arithmeticExpansion(
  * word of a ${ }, an extglob group), and the arithmetic in it. `commands`
  * are the bodies of its command and process substitutions, also those
  * inside nested arithmetic and ${ }. `arithmetic` is each arithmetic body (the span
- * itself when `arithmetic` is set), each substitution in it standing as
- * $(). Quotes are not skipped: a $( ) in single quotes is read as a
- * command too.
+ * itself when `arithmetic` is set), each command substitution in it standing
+ * as $() and each nested arithmetic as 0. Quotes are not skipped: a $( ) in
+ * single quotes is read as a command too.
  */
 function spanSubstitutions(
   text: string,
@@ -2981,7 +2980,7 @@ function spanSubstitutions(
       const inner = spanSubstitutions(expansion.body, true);
       commands.push(...inner.commands);
       bodies.push(...inner.arithmetic);
-      plain += "$()";
+      plain += "0";
       i = expansion.end;
       continue;
     }
@@ -3002,16 +3001,152 @@ function spanSubstitutions(
   return { commands, arithmetic: arithmetic ? [plain, ...bodies] : bodies };
 }
 
-// A name an arithmetic expression assigns: `x = 1`, `x += 1`, `x[i] = 1`,
-// `x <<= 1`, `x++`, `--x`. `==`, `<=`, `>=` and `!=` compare.
+// A name an arithmetic expression assigns: `x = 1`, `x += 1`, `x <<= 1`,
+// `x++`, `--x`. `==`, `<=`, `>=` and `!=` compare. An element, `x[i] = 1`,
+// is an assignment after a ] (ELEMENT_ASSIGNMENT).
 const ARITHMETIC_ASSIGNMENT =
-  /(?<![\w$])([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?(?:(?:[-+*/%&^|]|<<|>>)?=(?!=)|\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)/g;
+  /(?<![\w$])([A-Za-z_]\w*)\s*(?:(?:[-+*/%&^|]|<<|>>)?=(?!=)|\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)/g;
+const ELEMENT_ASSIGNMENT = /\]\s*(?:(?:[-+*/%&^|]|<<|>>)?=(?!=)|\+\+|--)/g;
 
-/** The names an arithmetic expression may assign. */
+/** The names an arithmetic expression may assign. Linear in the text. */
 function arithmeticAssignments(text: string): string[] {
-  return [...text.matchAll(ARITHMETIC_ASSIGNMENT)].map(
+  const names = [...text.matchAll(ARITHMETIC_ASSIGNMENT)].map(
     (match) => match[1] ?? match[2],
   );
+  if (!text.includes("]")) return names;
+  const { openOf } = bracketPairs(text, "[", "]");
+  for (const match of text.matchAll(ELEMENT_ASSIGNMENT)) {
+    // The name before the [ that this ] closes. Each [ has its own run of
+    // name characters, so the walks do not overlap.
+    let start = openOf[match.index];
+    while (start > 0 && /\s/.test(text[start - 1])) start--;
+    const end = start;
+    while (start > 0 && /\w/.test(text[start - 1])) start--;
+    if (/^[A-Za-z_]/.test(text.slice(start, end)))
+      names.push(text.slice(start, end));
+  }
+  return names;
+}
+
+/**
+ * Where each open and close bracket of a kind pairs, in one pass. Quotes
+ * are not skipped. An open with no close pairs with the end of the text
+ * (closeOf), a close with no open with -1 (openOf).
+ */
+function bracketPairs(
+  text: string,
+  open: string,
+  close: string,
+): { closeOf: Int32Array; openOf: Int32Array } {
+  const closeOf = new Int32Array(text.length).fill(text.length);
+  const openOf = new Int32Array(text.length).fill(-1);
+  const stack: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === open) stack.push(i);
+    else if (text[i] === close && stack.length) {
+      const at = stack.pop()!;
+      closeOf[at] = i;
+      openOf[i] = at;
+    }
+  }
+  return { closeOf, openOf };
+}
+
+/**
+ * The element subscripts in a word: the text in a [ ] after a name, or at
+ * the start of the word (an element of a=([i]=v)). A nested one is part of
+ * the outer one; a [ with no ] runs to the end of the word.
+ */
+function subscripts(text: string): string[] {
+  if (!text.includes("[")) return [];
+  const { closeOf } = bracketPairs(text, "[", "]");
+  const parts: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "[" || (i > 0 && !/\w/.test(text[i - 1]))) continue;
+    parts.push(text.slice(i + 1, closeOf[i]));
+    i = closeOf[i];
+  }
+  return parts;
+}
+
+/**
+ * The offset and length text of each ${NAME:offset:length} in a word, also
+ * ${@:...} and ${a[i]:...}; not the ${NAME:-w} operators. A nested one is
+ * part of the outer one; a ${ with no } runs to the end of the word.
+ */
+function substringParts(text: string): string[] {
+  if (!text.includes("${")) return [];
+  const braces = bracketPairs(text, "{", "}");
+  const brackets = bracketPairs(text, "[", "]");
+  const name = /[A-Za-z_]\w*|[0-9]+|[@*]/y;
+  const parts: string[] = [];
+  for (let i = 0; i < text.length - 1; i++) {
+    if (text[i] !== "$" || text[i + 1] !== "{") continue;
+    name.lastIndex = i + 2;
+    const match = name.exec(text);
+    if (!match) continue;
+    let at = name.lastIndex;
+    if (text[at] === "[") at = brackets.closeOf[at] + 1;
+    if (text[at] !== ":" || /^[-=?+]?$/.test(text[at + 1] ?? "")) continue;
+    const end = braces.closeOf[i + 1];
+    parts.push(text.slice(at + 1, end));
+    i = end;
+  }
+  return parts;
+}
+
+/** Arithmetic text as bash evaluates it: without quotes and line
+ *  continuations. Removing more only finds more names. */
+function arithmeticText(text: string): string {
+  return text.replace(/\\\n/g, "").replace(/["'\\]/g, "");
+}
+
+// A name arithmetic reads: not part of a number such as 0x1f or 16#ff, and
+// not a reference such as $x, which is expanded first.
+const ARITHMETIC_NAME = /(?<![\w$#])[A-Za-z_]\w*/g;
+// An integer operator of [[ ]]: both operands are arithmetic.
+const TEST_INTEGER_OPERATORS = ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
+
+/**
+ * The names an arithmetic text may assign: those it writes (`x = 1`), and,
+ * as bash evaluates the value of a name it reads as an expression, those the
+ * values it reads assign, followed through values of values (`y=x=5;
+ * $((y))`). `text` holds references as written; `output` marks command output
+ * in it. `any`: the text may assign any name, as it holds text the hook does
+ * not know (command output, an unknown value).
+ */
+function arithmeticTargets(
+  text: string,
+  output: boolean,
+  variables: Variables,
+): { names: Set<string>; any: boolean } {
+  const names = new Set<string>();
+  const seen = new Set<string>();
+  let any = output;
+  const follow = (expanded: string) => {
+    const plain = arithmeticText(expanded);
+    for (const name of arithmeticAssignments(plain)) names.add(name);
+    for (const [name] of plain.matchAll(ARITHMETIC_NAME)) {
+      if (any) return;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const variable = variables.get(name);
+      if (
+        BASH_SET_NAMES.has(name) ||
+        (variable
+          ? variable.unknown || variable.unresolvable
+          : variables.untrackedUnknown)
+      )
+        any = true;
+      else for (const value of variable?.values ?? []) follow(value.text);
+    }
+  };
+  if (!any) {
+    const expansion = expandVariables({ text }, variables);
+    if (expansion.unknown || expansion.unresolvable) any = true;
+    else for (const result of expansion.results) follow(result.text);
+  }
+  return { names, any };
 }
 
 const ANSI_C_ESCAPES: Record<string, string> = {
@@ -5174,6 +5309,8 @@ type Variable = {
 type Variables = Map<string, Variable> & {
   untrackedUnknown?: boolean;
   anyName?: boolean;
+  /** Arithmetic may give any name a number. */
+  numberAny?: boolean;
 };
 
 /**
@@ -5804,11 +5941,13 @@ function ifsCandidates(variables: Variables): string[] | null {
   ];
 }
 
-/** Every value given to a variable on the line, in source order. */
+/** Every value given to a variable on the line, in source order. `outer`:
+ *  the line an eval payload runs in, whose names its arithmetic reads. */
 function collectVariables(
   syntax: ShellSyntax[],
   inherited: Variables,
   depth = 0,
+  outer?: Variables,
 ): Variables {
   const variables: Variables = new Map(
     [...inherited].map(([name, variable]) => [
@@ -5871,10 +6010,41 @@ function collectVariables(
     }
   };
   // A name arithmetic assigns may hold a number, which stands as the $()
-  // that x=$(( )) gives.
-  const assignArithmetic = (text: string) => {
-    for (const name of arithmeticAssignments(text))
-      assign(name, { text: "$()" });
+  // that x=$(( )) gives. When arithmetic may assign any name, every name the
+  // line sets may, here and in the end pass (a loop runs it again).
+  let numberAny = false;
+  const numberEverything = () => {
+    numberAny = true;
+    for (const name of [...variables.keys()]) assign(name, { text: "$()" });
+  };
+  const lookup = () => (outer ? withOuter(variables, outer) : variables);
+  const assignArithmetic = (text: string, output: boolean) => {
+    const targets = arithmeticTargets(text, output, lookup());
+    for (const name of targets.names) assign(name, { text: "$()" });
+    if (targets.any) numberEverything();
+  };
+  // The arithmetic in a word: its subscripts and substring offsets and
+  // lengths, also the subscripts in the values it expands to. Bash reads a
+  // word as a name in many places (test -v, unset, read, ${!y}), so a word
+  // whose value the hook does not know (command output, an unknown name,
+  // ${!y}) may name an element that assigns any name. That cost is taken:
+  // then every name the line tracks may hold a number.
+  const assignWordArithmetic = (word: ShellWord) => {
+    if (word.outputAt?.length) numberEverything();
+    for (const part of substringParts(word.text)) assignArithmetic(part, false);
+    for (const part of subscripts(word.text)) assignArithmetic(part, false);
+    if (!word.refs?.length) return;
+    const names = lookup();
+    const expansion = expandVariables(word, names);
+    if (
+      expansion.unresolvable ||
+      (expansion.unknown && unknownMayNameElement(word.text, names))
+    ) {
+      numberEverything();
+      return;
+    }
+    for (const result of expansion.results)
+      for (const part of subscripts(result.text)) assignArithmetic(part, false);
   };
   // NAME=( ... ) arrives as `NAME=`, then a ( operator, then the elements.
   const visit = (nodes: ShellSyntax[]) => {
@@ -5882,12 +6052,25 @@ function collectVariables(
       const node = nodes[n];
       if (!("words" in node)) continue;
       for (const substitution of node.substitutions) visit(substitution);
-      for (const word of node.words) assignDefaults(word.text);
+      for (const word of node.words) {
+        assignDefaults(word.text);
+        assignWordArithmetic(word);
+      }
       for (const body of node.arithmetic ?? []) {
         assignDefaults(body);
-        assignArithmetic(body);
+        assignArithmetic(body, body.includes("$()"));
       }
       const words = node.words.filter((word) => !word.redirect);
+      // [[ ]] evaluates both operands of an integer operator as arithmetic.
+      // The parser splits [[ at && || ( and a keyword may come first, so
+      // the operator is read in every command: `[ 1 -eq x ]` reads a little
+      // too much, which fails closed.
+      words.forEach((word, index) => {
+        if (word.quoted || !TEST_INTEGER_OPERATORS.includes(word.text)) return;
+        for (const operand of [words[index - 1], words[index + 1]])
+          if (operand)
+            assignArithmetic(operand.text, Boolean(operand.outputAt?.length));
+      });
       const lastWord = words.at(-1);
       const next = nodes[n + 1];
       const opensArray =
@@ -5906,6 +6089,10 @@ function collectVariables(
       for (const word of words.slice(0, commandStart)) assignWord(word);
       for (const candidate of candidates) {
         if (DECLARATION_BUILTINS.includes(candidate.name)) {
+          // An integer attribute (-i) makes each later assignment to the
+          // name arithmetic, also one read or printf -v makes.
+          if (candidate.args.some((word) => /^-[A-Za-z]*i/.test(word.text)))
+            numberEverything();
           // A nameref (-n) reads another variable by name: unresolvable.
           const nameref = candidate.args.some((word) =>
             /^[-+][A-Za-z]*n/.test(word.text),
@@ -5928,7 +6115,8 @@ function collectVariables(
             for (const word of candidate.args.slice(2))
               assign(candidate.args[0].text, word);
         } else if (candidate.name === "let") {
-          for (const word of candidate.args) assignArithmetic(word.text);
+          for (const word of candidate.args)
+            assignArithmetic(word.text, Boolean(word.outputAt?.length));
         } else if (candidate.name === "printf") {
           candidate.args.forEach((word, index) => {
             const name =
@@ -5958,8 +6146,14 @@ function collectVariables(
               true,
               payload,
             );
-            const inner = collectVariables(payload, new Map(), depth + 1);
+            const inner = collectVariables(
+              payload,
+              new Map(),
+              depth + 1,
+              outer ? withOuter(variables, outer) : variables,
+            );
             for (const name of inner.keys()) evalMaySet(entry(name));
+            if (inner.numberAny) numberEverything();
             if (inner.untrackedUnknown) variables.untrackedUnknown = true;
             if (inner.anyName) anyName = true;
           }
@@ -5970,13 +6164,18 @@ function collectVariables(
         const elements = nodes[n + 1];
         if (elements && "words" in elements) {
           const name = ASSIGNMENT.exec(lastWord.text)![1];
-          for (const word of elements.words) assign(name, word);
+          for (const word of elements.words) {
+            assignWordArithmetic(word);
+            assign(name, word);
+          }
           n++;
         }
       }
     }
   };
   visit(syntax);
+  if (numberAny) numberEverything();
+  variables.numberAny = numberAny;
   if (anyName) {
     // eval and source can set any name: only the names Isomux sets and the
     // shell's own HOME and TMPDIR keep what the hook knows of them.
@@ -5987,6 +6186,42 @@ function collectVariables(
         evalMaySet(variable);
   }
   return variables;
+}
+
+/**
+ * True when a reference in a word that the hook does not compute may give
+ * an element name, such as a[x=5]. An operator on a name the hook knows
+ * (${p:1:2}, ${p%.txt}) gives text made of its values and the word, so
+ * with no [ in either it names no element. ${p@E} and ${p@P} can make a [.
+ * An operator word with a reference in it may hold one.
+ */
+function unknownMayNameElement(text: string, variables: Variables): boolean {
+  for (const match of text.matchAll(VARIABLE_REFERENCE)) {
+    if (!unknownReference(match, variables)) continue;
+    // A reference nested in the operator's word (${p/a/a$q}) is not read
+    // here: it may add a [.
+    const name = match[2];
+    if (!name || BASH_SET_NAMES.has(name) || /[@$`]/.test(match[0].slice(1)))
+      return true;
+    const variable = variables.get(name);
+    if (
+      variable
+        ? variable.unknown ||
+          variable.unresolvable ||
+          variable.values.some((value) => value.text.includes("["))
+        : variables.untrackedUnknown
+    )
+      return true;
+    if (text.includes("[")) return true;
+  }
+  return false;
+}
+
+/** The names of an eval payload's line, under the payload's own. */
+function withOuter(variables: Variables, outer: Variables): Variables {
+  const view: Variables = new Map([...outer, ...variables]);
+  view.untrackedUnknown = variables.untrackedUnknown || outer.untrackedUnknown;
+  return view;
 }
 
 /** The name gets a value the hook does not know. */
