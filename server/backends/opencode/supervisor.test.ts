@@ -217,12 +217,14 @@ function makeSupervisor(
   idleShutdownMs = 1000,
   launchEnv: Record<string, string | undefined> = {},
   binary?: string,
+  replacementCooldownMs?: number,
 ) {
   const supervisor = new OpenCodeSupervisor({
     profileDir: join(path, "profile"),
     serverCwd: path,
     config,
     idleShutdownMs,
+    replacementCooldownMs,
     // Never the OS user's real OpenCode folder: a missing one is left out.
     launchEnv: {
       OPENCODE_CONFIG_DIR: join(path, "member-opencode"),
@@ -4687,6 +4689,56 @@ describe("OpenCode shared server under load and loss", () => {
     entering.endTurn();
     active.release();
     entering.release();
+  }, 20_000);
+
+  it("skips a second unresponsive replacement inside the cooldown window", async () => {
+    const path = await root();
+    const { binary } = await makeHealthOnlyBinary(path);
+    const supervisor = makeSupervisor(
+      path,
+      gateConfig(mockProvider()),
+      1000,
+      {},
+      binary,
+    );
+    const first = await supervisor.acquire();
+    const firstPid = first.pid;
+    first.markUnresponsive(firstPid, true);
+    const second = await supervisor.acquire();
+    expect(second.pid, "the first mark still replaces").not.toBe(firstPid);
+    expect(alive(firstPid), "the first server was signalled").toBe(false);
+    second.markUnresponsive(second.pid, true);
+    const third = await supervisor.acquire();
+    expect(third.pid, "the new server is kept inside the cooldown").toBe(
+      second.pid,
+    );
+    expect(alive(second.pid), "no second SIGTERM on the new engine").toBe(true);
+    for (const lease of [first, second, third]) lease.release();
+  }, 20_000);
+
+  it("still replaces a second time when the cooldown is disabled", async () => {
+    const path = await root();
+    const { binary } = await makeHealthOnlyBinary(path);
+    const supervisor = makeSupervisor(
+      path,
+      gateConfig(mockProvider()),
+      1000,
+      {},
+      binary,
+      0,
+    );
+    const first = await supervisor.acquire();
+    const firstPid = first.pid;
+    first.markUnresponsive(firstPid, true);
+    const second = await supervisor.acquire();
+    const secondPid = second.pid;
+    expect(secondPid).not.toBe(firstPid);
+    second.markUnresponsive(secondPid, true);
+    const third = await supervisor.acquire();
+    expect(third.pid, "no grace window means the mark still replaces").not.toBe(
+      secondPid,
+    );
+    for (const lease of [first, second, third]) lease.release();
   }, 20_000);
 
   it("keeps a marked live server another turn is on at pre-prompt recovery, and replaces it once that turn ends", async () => {

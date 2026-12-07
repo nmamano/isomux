@@ -49,6 +49,11 @@ import {
 
 export const OPENCODE_IDLE_SHUTDOWN_MS = 10 * 60 * 1000;
 
+// A server brought up by an unresponsive replacement gets this long before a
+// second mark can replace it: leftover stream failures after the restart must
+// not start a replace loop on the new process.
+export const OPENCODE_REPLACEMENT_COOLDOWN_MS = 60_000;
+
 // Thrown by a supervisor that close() stopped for good: it starts no server
 // and grants no lease or turn.
 export class OpenCodeSupervisorClosedError extends Error {}
@@ -229,6 +234,8 @@ export interface OpenCodeSupervisorOptions {
   config?: Record<string, unknown>;
   serverCwd?: string;
   idleShutdownMs?: number;
+  // Zero disables the post-replacement grace window (tests and explicit uses).
+  replacementCooldownMs?: number;
   launchEnv?: Record<string, string | undefined>;
   // A models.dev-shaped catalog file the server reads in place of models.dev,
   // with no fetch: for tests and offline use. Production needs the real one.
@@ -299,6 +306,8 @@ export class OpenCodeSupervisor {
     ReadonlySet<string>
   >();
   private unresponsive: { pid: number; afterPrompt: boolean } | null = null;
+  private lastUnresponsiveReplaceAt = 0;
+  private readonly replacementCooldownMs: number;
   // The leases the current server process has had, keyed by its identity:
   // each acquire reads the record again, so the object changes.
   private serverLeaseCount: { key: string; count: number } | null = null;
@@ -351,6 +360,8 @@ export class OpenCodeSupervisor {
     this.configRevision = this.computeConfigRevision(this.config);
     this.serverCwd = options.serverCwd ?? AGENT_ROOT;
     this.idleShutdownMs = options.idleShutdownMs ?? OPENCODE_IDLE_SHUTDOWN_MS;
+    this.replacementCooldownMs =
+      options.replacementCooldownMs ?? OPENCODE_REPLACEMENT_COOLDOWN_MS;
     this.launchEnv = options.launchEnv ?? {};
     this.modelsCatalog = options.modelsCatalog;
     this.environmentRevision = options.environmentRevision ?? "default";
@@ -818,11 +829,19 @@ export class OpenCodeSupervisor {
 
   private markReplaceable(otherTurnActive: boolean): boolean {
     const mark = this.unresponsive;
-    return (
-      mark !== null &&
-      mark.pid === this.record?.pid &&
-      (mark.afterPrompt || !otherTurnActive)
-    );
+    if (
+      mark === null ||
+      mark.pid !== this.record?.pid ||
+      !(mark.afterPrompt || !otherTurnActive)
+    )
+      return false;
+    // The process a prior mark brought up gets a grace window. A mark left
+    // over from the old streams must not replace it again immediately.
+    const now = Date.now();
+    if (now - this.lastUnresponsiveReplaceAt < this.replacementCooldownMs)
+      return false;
+    this.lastUnresponsiveReplaceAt = now;
+    return true;
   }
 
   // One start at a time: a second start with other revisions would stop the

@@ -1783,17 +1783,6 @@ export class OpenCodeTransport {
         ...(openCodeLog ? { openCodeLog } : {}),
       };
     };
-    // The server did not answer: it is marked, and the supervisor replaces it.
-    const unresponsive = (): void => {
-      reportSilence("marked");
-      lease.markUnresponsive(serverPid, this.promptSent);
-      fail(
-        new OpenCodeTurnFailure(OPENCODE_SERVER_UNRESPONSIVE_FAILURE, {
-          cause: new Error(),
-        }),
-        "",
-      );
-    };
     // The server answers, so only this turn fails. The turn's end stops its
     // session (send).
     const failAlone = (): void => {
@@ -1801,6 +1790,23 @@ export class OpenCodeTransport {
       reportSilence("failed_alone");
       fail(
         new OpenCodeTurnFailure(OPENCODE_EVENT_STREAM_LOST_FAILURE, {
+          cause: new Error(),
+        }),
+        "",
+      );
+    };
+    // Only a failed health probe marks the shared server. Stream silence by
+    // itself is evidence about one stream, not about the server other turns
+    // use: a healthy server keeps its turns and only this stream fails.
+    const unresponsive = (probe: OpenCodeServerProbe): void => {
+      if (probe === "healthy") {
+        failAlone();
+        return;
+      }
+      reportSilence("marked");
+      lease.markUnresponsive(serverPid, this.promptSent);
+      fail(
+        new OpenCodeTurnFailure(OPENCODE_SERVER_UNRESPONSIVE_FAILURE, {
           cause: new Error(),
         }),
         "",
@@ -1823,7 +1829,7 @@ export class OpenCodeTransport {
       if (silence) silence.probe = probe;
       if (signal.aborted || settled) return;
       if (probe === "refused" || probe === "unhealthy") {
-        unresponsive();
+        unresponsive(probe);
         return;
       }
       if (!recoverable) {
@@ -1867,9 +1873,10 @@ export class OpenCodeTransport {
         await this.adoptSubagents(requests, read);
       } catch {
         if (signal.aborted || settled) return;
-        // A server that answered health is kept: its folder may be stuck
-        // while other folders' turns run on it.
-        if (expired && probe === "silent") unresponsive();
+        // The probe decides, not the stream. A server that answered health is
+        // kept, even if this folder's new subscription stalls: other turns
+        // on it go on. Only a failed probe marks the shared server.
+        if (expired && probe !== "healthy") unresponsive(probe);
         else failAlone();
         return;
       } finally {

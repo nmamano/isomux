@@ -754,6 +754,7 @@ function driven(
     clock,
     fake,
     lease,
+    marked: lease.marked,
     transport,
     errors,
     contexts,
@@ -2318,6 +2319,45 @@ it("journals a silent turn that waits on a permission request on a server that r
     },
   ]);
   expect(turn.journal).toEqual(["silence", "error"]);
+});
+
+// The churn fix: a lost stream is not a verdict on the shared server. Only a
+// failed health probe may mark it for replacement; otherwise this turn fails
+// alone and the other turns on that server keep running.
+it("gates unresponsive marking on the health probe, not on stream silence", async () => {
+  const silent = driven({
+    fake: { active: () => ({ [FAKE_SESSION]: { type: "running" } }) },
+  });
+  await silent.sendDelivered();
+  silent.fake.emit(f.asked("per_asked", "pwd"));
+  await settleUntil(() => silent.approvals.length > 0);
+  await missStreamDeadline(silent);
+  expect(silent.completions, "the first silence recovers").toEqual([]);
+  await missStreamDeadline(silent);
+  await settleUntil(() => silent.completions.length > 0);
+  expect(silent.completions).toEqual([streamLost]);
+  expect(silent.marked, "a healthy engine is not marked replaceable").toEqual(
+    [],
+  );
+  expect(silent.silences[1]).toMatchObject({
+    probe: "healthy",
+    outcome: "failed_alone",
+  });
+
+  const refused = driven({ fake: { health: "refused" } });
+  await refused.sendDelivered();
+  refused.fake.emit(f.asked("per_asked", "pwd"));
+  await settleUntil(() => refused.approvals.length > 0);
+  await missStreamDeadline(refused);
+  await settleUntil(() => refused.completions.length > 0);
+  expect(refused.completions).toEqual([unresponsive]);
+  expect(refused.marked, "a failed probe still marks and replaces").toEqual([
+    { pid: 4242, afterPrompt: true },
+  ]);
+  expect(refused.silences[0]).toMatchObject({
+    probe: "refused",
+    outcome: "marked",
+  });
 });
 
 it("journals a silent turn in a provider retry with its attempt and no provider text", async () => {
