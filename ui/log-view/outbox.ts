@@ -14,6 +14,7 @@
 import { useSyncExternalStore } from "react";
 import { apiFetch, ApiError } from "../api.ts";
 import { verifyLink } from "../ws.ts";
+import { randomId } from "../random-id.ts";
 import type {
   Attachment,
   QueuedMessage,
@@ -176,12 +177,6 @@ export function restoreOutbox(
   commit([...restored, ...attempts]);
 }
 
-function newId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto)
-    return crypto.randomUUID();
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
-
 function request(attempt: OutboxAttempt): Promise<unknown> {
   const device = attempt.device ? { device: attempt.device } : {};
   if (attempt.cronRun) {
@@ -240,7 +235,7 @@ export function sendAttempt(input: {
   sendNow?: boolean;
 }): OutboxAttempt | null {
   const attempt: OutboxAttempt = {
-    id: newId(),
+    id: randomId(),
     agentId: input.agentId,
     ...(input.cronRun ? { cronRun: input.cronRun } : {}),
     text: input.text,

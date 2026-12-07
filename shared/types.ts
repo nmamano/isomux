@@ -3499,6 +3499,9 @@ export type ClientCommand =
       // Client-supplied device label (localStorage isomux-device). A tab that
       // has not named its device sends none, and the server stores null.
       device?: string | null;
+      // This tab's id (ui/presence-tab.ts). A new connection with the id of
+      // an older one of the same member replaces that one's ghost at once.
+      tab?: string;
     }
   | { type: "lobby_move"; spotId: string }
   | { type: "ping" };

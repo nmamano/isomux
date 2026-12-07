@@ -489,3 +489,127 @@ describe("presence - the open page (task 35bdee4d)", () => {
     // milliseconds.
   }, 15_000);
 });
+
+describe("presence - a reloaded tab replaces its old ghost (task 38121b5a)", () => {
+  // The page sends a per-tab id that survives a reload (ui/presence-tab.ts).
+  // When a new connection of the same member sends the same id, the server
+  // drops the old connection's ghost in the same broadcast that adds the new
+  // one, without waiting for the old socket's close (late or missing behind a
+  // proxy, or on a frozen phone page).
+  const update = (sock: TestSocket, roomId: string, tab: unknown): void =>
+    sock.send({
+      type: "presence_update",
+      currentRoomId: roomId,
+      focusedAgentId: null,
+      viewMode: "office",
+      ...(tab === undefined ? {} : { tab }),
+    });
+  // The first presence_list the observer gets that carries cid.
+  const firstListWith = (obs: TestSocket, cid: string) =>
+    waitForMessageWhere(
+      obs,
+      (m) => m.type === "presence_list" && !!presenceEntry(m, cid),
+    );
+  const lists = (sock: TestSocket): Msg[] =>
+    bag(sock).filter((m) => m.type === "presence_list");
+  // A pong on sock proves the server handled every frame sock sent before.
+  const drained = async (sock: TestSocket): Promise<void> => {
+    const before = bag(sock).filter((m) => m.type === "pong").length;
+    sock.send({ type: "ping" });
+    const deadline = Date.now() + 2000;
+    while (bag(sock).filter((m) => m.type === "pong").length <= before) {
+      if (Date.now() > deadline) throw new Error("no pong");
+      await sleep(5);
+    }
+  };
+
+  it("drops the old ghost in the broadcast that adds the new one, and a late update from the old connection does not bring it back", async () => {
+    server = await startTestServer();
+    const [r1, r2] = makeRoomsBeforeOwner(server, ["R1", "R2"]);
+    const owner = await server.seedOwner("Morgan");
+    const observer = await connectSettled(server, owner.rawSessionId);
+    const oldSock = await connectSettled(server, owner.rawSessionId);
+    const oldCid = connectionIdOf(oldSock);
+    const tab = "tab-7f3a";
+
+    update(oldSock, r1, tab);
+    await firstListWith(observer, oldCid);
+
+    // The reload: a new connection, same tab id. The old socket stays open.
+    const newSock = await connectSettled(server, owner.rawSessionId);
+    const newCid = connectionIdOf(newSock);
+    update(newSock, r1, tab);
+    const replaced = await firstListWith(observer, newCid);
+    expect(presenceEntry(replaced, oldCid)).toBeUndefined();
+    // The tab id stays on the server: it is not on the wire to any viewer.
+    expect(JSON.stringify(replaced)).not.toContain(tab);
+
+    // The other order: a frame from the old connection that the server
+    // handles after the replacement. It must not re-create the old ghost nor
+    // delete the new one. The pong proves the server handled it; the
+    // observer's own update then queues a list behind any list it caused.
+    update(oldSock, r2, tab);
+    await drained(oldSock);
+    update(observer, r1, undefined);
+    const after = await firstListWith(observer, connectionIdOf(observer));
+    expect(presenceEntry(after, newCid)?.currentRoomId).toBe(r1);
+    expect(presenceEntry(after, oldCid)).toBeUndefined();
+  });
+
+  it("replaces only for the same member and the same valid tab id", async () => {
+    server = await startTestServer();
+    const r1 = server.agentManager.getRooms()[0].id;
+    const owner = await server.seedOwner("Morgan");
+    const member = await server.seedMember("Mia");
+    await setAccess(server, owner.rawSessionId, member.username, [r1]);
+    const observer = await connectSettled(server, owner.rawSessionId);
+    const x64 = "x".repeat(64);
+    const x65 = "x".repeat(65);
+    const cases: [string, "member" | "owner", unknown, unknown][] = [
+      ["same member, same tab", "owner", "t1", "t1"],
+      ["64 chars is valid", "owner", x64, x64],
+      ["other tab", "owner", "t1", "t2"],
+      ["no tab", "owner", undefined, undefined],
+      ["empty tab", "owner", "", ""],
+      ["over 64 chars", "owner", x65, x65],
+      ["not a string", "owner", 42, 42],
+      ["other member, same tab", "member", "t1", "t1"],
+    ];
+    const seen: [string, string][] = [];
+    for (const [label, secondUser, tabA, tabB] of cases) {
+      const a = await connectSettled(server, owner.rawSessionId);
+      const b = await connectSettled(
+        server,
+        secondUser === "owner" ? owner.rawSessionId : member.rawSessionId,
+      );
+      const aCid = connectionIdOf(a);
+      const bCid = connectionIdOf(b);
+      update(a, r1, tabA);
+      await firstListWith(observer, aCid);
+      update(b, r1, tabB);
+      const list = await firstListWith(observer, bCid);
+      seen.push([label, presenceEntry(list, aCid) ? "kept" : "replaced"]);
+      // Close both and wait until both ghosts are gone before the next case.
+      a.close();
+      b.close();
+      await waitForMessageWhere(
+        observer,
+        (m) =>
+          m.type === "presence_list" &&
+          !presenceEntry(m, aCid) &&
+          !presenceEntry(m, bCid) &&
+          lists(observer).indexOf(m) > lists(observer).indexOf(list),
+      );
+    }
+    expect(seen).toEqual([
+      ["same member, same tab", "replaced"],
+      ["64 chars is valid", "replaced"],
+      ["other tab", "kept"],
+      ["no tab", "kept"],
+      ["empty tab", "kept"],
+      ["over 64 chars", "kept"],
+      ["not a string", "kept"],
+      ["other member, same tab", "kept"],
+    ]);
+  });
+});

@@ -10,6 +10,7 @@ const { setShim, connect } = await import("./ws.ts");
 const { onLanguage } = await import("./test-support/language-fixture.tsx");
 const { LOBBY_SPOT_IDS } = await import("../shared/types.ts");
 const { useGhostTransitions } = await import("./office/useGhostTransitions.ts");
+const { presenceTabId } = await import("./presence-tab.ts");
 const commands: import("../shared/types.ts").ClientCommand[] = [];
 setShim((cmd) => commands.push(cmd));
 setApiShim(async () => ({
@@ -61,8 +62,10 @@ it("reports lobby presence, draws self and a peer, and sends a free-seat click w
       presences,
     }),
   );
+  // The tab id lets the server drop this tab's ghost from before a reload.
   expect(commands.find((c) => c.type === "presence_update")).toMatchObject({
     currentRoomId: "lobby",
+    tab: presenceTabId(),
   });
   const self = view.container.querySelector<HTMLElement>('div[title="Self"]')!;
   expect(self).not.toBeNull();

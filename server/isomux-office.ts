@@ -107,6 +107,7 @@ import {
   listAllPresence,
   moveLobbyPresence,
   presencePageFromWire,
+  presenceTabFromWire,
   setPresence,
   _testClearPresence,
 } from "./presence.ts";
@@ -3158,8 +3159,9 @@ function buildPresenceListFor(session: SessionLookup): PresenceInfo[] {
   }
   // Deterministic order so client renders don't reshuffle on every
   // broadcast. connectionId is per-WS, stable while the connection
-  // lives, and reconnects produce a fresh id (replacing the old entry
-  // entirely, not reshuffling the existing ones).
+  // lives, and reconnects produce a fresh id. A reload or reconnect of the
+  // same tab replaces the old entry at once (setPresence, server/presence.ts);
+  // otherwise the old entry stays until the old socket's close.
   out.sort((a, b) => a.connectionId.localeCompare(b.connectionId));
   return out;
 }
@@ -7280,6 +7282,7 @@ async function handleInboundMessage(
           viewMode,
           page: presencePageFromWire(viewMode, cmd.page),
           lastSeenAt: Date.now(),
+          tabId: presenceTabFromWire(cmd.tab),
         });
         if (changed) {
           pushPresenceListToEachWs();

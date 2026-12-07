@@ -74,6 +74,7 @@ import {
   getChatSidebar,
   setChatSidebar,
 } from "./device-settings.ts";
+import { presenceTabId } from "./presence-tab.ts";
 import { languageSeed } from "./preference-form.ts";
 import { useSelfUser } from "./hooks/useSelfUser.ts";
 import { apiFetch } from "./api.ts";
@@ -1034,6 +1035,8 @@ export function App({ routing = true }: { routing?: boolean }) {
       // happen in DeviceSettings, whose close transitions viewMode
       // and refires this effect with the fresh value.
       device: getDevice(),
+      // Survives a reload, so the server drops this tab's old ghost at once.
+      tab: presenceTabId(),
     });
   }, [sessionContext, presenceRoomId, focusedAgentId, viewMode, page]);
 

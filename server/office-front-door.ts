@@ -1390,6 +1390,9 @@ export function createFrontDoor(deps: FrontDoorDeps) {
             // reconnects and same-cookie multi-tab work: when a tab reconnects
             // it gets a NEW connectionId, and the OLD close handler here
             // removes only the OLD id, never racing with the new tab's entry.
+            // A reload or reconnect of the same tab already dropped the old
+            // entry when the new one arrived (setPresence, server/presence.ts);
+            // then this finds nothing and does not broadcast.
             if (removePresence(ws.data.connectionId)) {
               pushPresenceListToEachWs();
             }

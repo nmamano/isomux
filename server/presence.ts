@@ -13,6 +13,11 @@
 //   - presence_update: the client sends a global currentRoomId; the server
 //     validates it against the sender's room access (live room + canAccess,
 //     else null), then setPresence().
+//   - presence_update with a tab id (ui/presence-tab.ts, survives a reload):
+//     setPresence drops any other connection of the same member with the
+//     same tab id at once, so a reloaded page never shows its ghost twice
+//     while the old socket's close is late. The replaced connection's later
+//     updates are ignored.
 //   - WS close: removePresence(); broadcast only if the entry existed.
 //   - heartbeat timeout: same as close.
 //
@@ -48,9 +53,29 @@ export interface PresenceState {
   page: PresencePage | null;
   lastSeenAt: number;
   lobbySpotId?: string | null;
+  // The sender's tab id (ui/presence-tab.ts); absent or null when none.
+  // Server-only: never on the wire to other members.
+  tabId?: string | null;
 }
 
 const presences = new Map<string, PresenceState>();
+
+// Connections whose ghost a newer connection of the same tab took over. A
+// late update from one of them is ignored, so it never brings the old ghost
+// back nor drops the new one. Its close (or idle timeout) clears the id.
+const replaced = new Set<string>();
+
+// The longest tab id the server keeps; a longer one counts as none.
+export const MAX_PRESENCE_TAB_ID_LENGTH = 64;
+
+// The tab id from a presence_update, or null when it is not a usable string.
+export function presenceTabFromWire(raw: unknown): string | null {
+  return typeof raw === "string" &&
+    raw.length > 0 &&
+    raw.length <= MAX_PRESENCE_TAB_ID_LENGTH
+    ? raw
+    : null;
+}
 
 // The page's wall item counts only while the sender is away from the office
 // view; anything else on the wire is dropped to null.
@@ -68,6 +93,7 @@ export function presencePageFromWire(
 // no ghosts from a prior boot's sockets. Not a production path.
 export function _testClearPresence(): void {
   presences.clear();
+  replaced.clear();
 }
 
 // Upsert. Returns true if the visible-to-clients state actually changed
@@ -75,6 +101,23 @@ export function _testClearPresence(): void {
 // update - e.g. focus-change handlers that fire from multiple effect
 // dependencies on the same dispatch).
 export function setPresence(state: PresenceState): boolean {
+  if (replaced.has(state.connectionId)) return false;
+  // A reload: the same member's same tab on a new connection. Drop the old
+  // connection's ghost now, before the lobby spot pick, so its spot is free.
+  let tookOver = false;
+  if (state.tabId) {
+    for (const [connectionId, p] of presences) {
+      if (
+        connectionId !== state.connectionId &&
+        p.userId === state.userId &&
+        p.tabId === state.tabId
+      ) {
+        presences.delete(connectionId);
+        replaced.add(connectionId);
+        tookOver = true;
+      }
+    }
+  }
   const existing = presences.get(state.connectionId);
   if (state.currentRoomId === LOBBY_ROOM_ID) {
     if (
@@ -98,7 +141,7 @@ export function setPresence(state: PresenceState): boolean {
     state = { ...state, lobbySpotId: undefined };
   }
   presences.set(state.connectionId, state);
-  if (!existing) return true;
+  if (!existing || tookOver) return true;
   return (
     existing.username !== state.username ||
     existing.device !== state.device ||
@@ -116,6 +159,7 @@ export function setPresence(state: PresenceState): boolean {
 // Used by the close handler so reconnect churn doesn't spam
 // presence_list to every other client.
 export function removePresence(connectionId: string): boolean {
+  replaced.delete(connectionId);
   return presences.delete(connectionId);
 }
 
