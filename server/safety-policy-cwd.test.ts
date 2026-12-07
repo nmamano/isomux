@@ -768,6 +768,20 @@ const cases: Case[] = [
     denied: true,
     reason: protectedWrite,
   },
+  // A wrapper program runs cd in a child; the shell's builtin cd moves it.
+  ...["env cd /tmp", "timeout 5 cd /tmp", "nice cd /tmp"].map((cd): Case => ({
+    name: `a wrapper's cd stays in its child: ${cd}`,
+    command: `${cd} && touch .isomux/x`,
+    cwd: home,
+    denied: true,
+    reason: protectedWrite,
+  })),
+  ...["builtin cd /tmp", "command cd /tmp"].map((cd): Case => ({
+    name: `the builtin cd moves the shell: ${cd}`,
+    command: `${cd} && touch .isomux/x`,
+    cwd: home,
+    denied: false,
+  })),
   // A loop body can run its cd any number of times.
   ...[
     "for i in 1 2; do cd ..; done",

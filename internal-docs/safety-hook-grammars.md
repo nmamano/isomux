@@ -1,0 +1,74 @@
+# Safety hook: what each check reads
+
+This table is the canonical list of the commands and shell forms the Bash safety check reads (`server/safety-policy.ts`), and what each check sees in them. Update it with every change to a grammar. `internal-docs/safety-hooks.md` describes the checks themselves.
+
+The rule for what is in scope: a command is understood when at least one check lists it. For such a command, every check reads its full grammar: its options in any order, short options clustered, and a long option by any prefix (`server/getopt.ts`). A prefix that names more than one option reads as each of them, and the command is refused when any reading is refused: the hook cannot know which program or version runs, and the program itself refuses an ambiguous prefix. A command that no check lists is not understood, and every check misses it. `docs/security-audit.md` section 6.3 says this for members.
+
+The checks: **write** (protected writes: the state root, office systemd units), **read** (files that usually hold secrets), **kill** (process kills by name), **destructive** (git and rm), **other** (tunnels, the admin socket, `systemctl`, another process's environment).
+
+## Wrappers and shells
+
+| Form | Every check | Misses |
+| --- | --- | --- |
+| A wrapper (`server/shell-wrappers.ts`; at load, every option a spec gives a role is checked to be in its own grammar: sudo, doas, run0, pkexec, env, time, xargs, nohup, builtin, command, exec, timeout, nice, ionice, stdbuf, setsid, flock, taskset, chrt, nsenter, unshare, prlimit, su, runuser, sg, script, watch, setpriv, numactl, chroot, strace, ltrace, valgrind, gdb `--args`, fakeroot, faketime, firejail, sshpass, chronic, unbuffer, eatmydata, nocache, torsocks, proxychains, systemd-run, busybox) | The command it runs, as if it ran alone. After an option the wrapper's grammar does not know, the command can start at either of the next two words, and both are checked. faketime reads a word it does not know as its timestamp. The wrapper parses of one word list may take a bounded number of steps; past it the line is refused, as past the find budget. | A wrapper not in the table. |
+| A wrapper that runs a command line through a shell: `su -c`, `runuser -c`, `sg GROUP LINE`, `script -c`, `flock -c`, `env -S`, `watch` (its words, joined), `trap LINE SIGNAL` | The line, as a `bash -c` payload. `trap - SIG` and `trap -p` run nothing. | |
+| A wrapper's own reads: `xargs -a`/`--arg-file FILE` | read | |
+| A wrapper's own files: `flock FILE`, `script [FILE]` (else `./typescript`), `script -I/-O/-B/-T`, `strace -o`, `ltrace -o`, `time -o`, `valgrind --log-file`, `fakeroot -s` | write | |
+| A wrapper that sets the command's directory: `env -C`, `sudo -D`, `run0 -D`, `nsenter -w`, `unshare -w`, `systemd-run --working-directory`, `chroot` | The command's relative paths resolve there; a directory that is not literal is unknown, as after `cd $X`. Redirects still open in the shell's directory. | |
+| A login: `su -`/`-l`, `runuser -l`, `sudo -i`, `pkexec` | The directory is unknown. | |
+| `systemd-run` without `--scope` or `-d` | The command runs in the home directory (`--user`) or in `/`. | |
+| A shell (bash, sh, zsh, dash, ksh, ash, mksh, rbash, posh, yash, fish, csh, tcsh) with `-c` | The payload, read with the bash grammar. | Syntax of fish and csh that bash reads another way. |
+| A shell with no `-c` and no script operand, or with `-s` or `-`: a heredoc or a here-string, or literal text piped from `cat` (a heredoc or here-string and no file) or from `echo` | The text, as a `-c` payload; `echo -e` text after its escapes are decoded, as bash's echo does. | Computed text (`curl … \| bash`, `$X \| sh`). |
+| `eval` | The words, joined, as a payload. A name the line sets is expanded first, also when eval or source may set it again (`P='cat .env'; eval "$P"`). | A value the line does not set. |
+| A command name or an operand from a variable | The write check expands every name the line sets, and checks each word of a command named by an unknown value as a write target. The read and destructive checks expand a name the line sets, as a command name (`C=cat; $C .env`) or an operand (`X=.env; cat $X`, `F=-rf; rm $F ~/x`), up to the same bound of combinations as the write check. | The read and destructive checks: a name the line does not set, and a command name from command output (`$(echo cat) .env`). |
+| `coproc CMD`, `coproc NAME { … }` | The command; it runs in a child and does not move the directory. | |
+| `function f { … }`, `f() { … }` | The body. | |
+| `source FILE`, `. FILE` | | Runs the file; does not print it. Not listed. |
+
+## Shell syntax
+
+| Form | Seen as | Misses |
+| --- | --- | --- |
+| `> f`, `>> f`, `>\| f`, `&> f`, `&>> f`, `N> f` | write | |
+| `>& f`, `N>& f` (f is not a number or `-`) | write | |
+| `<> f`, `N<> f` | write and read | |
+| `< f`, `N< f` on any command, group, subshell, loop, `if`, `exec`, and `$(< f)` | read | |
+| `<<<`, a heredoc | stdin text: data, or a shell's script | |
+| `<(…)`, `>(…)` | The commands inside, as a substitution. | |
+| `$(…)`, backticks, `"$(…)"` | The commands inside. | |
+
+## Readers and writers
+
+| Command | Read | Write | Misses |
+| --- | --- | --- | --- |
+| cat, head, tail, less, more, bat, strings, xxd, hexdump, od, base64, nl, tac, cut, sqlite3 | every operand | | |
+| grep family, rg, ag | The operands after the pattern; `-f`, `--include`, `--exclude-from`, `-g`, `--ignore-file` values | | |
+| sed | The operands after the script; `-f`; the files of `r` and `R` in the script (`server/sed-script.ts`) | `-i` operands; `w`, `W`, `s///w` files; `e` refuses | A `-f` script file. |
+| awk, gawk, mawk, nawk | The operands after the program; `-f`, `-E`/`--exec`, `-i`, `--include`; `getline < "f"` and `@include "f"` with a literal file (`server/awk-script.ts`) | `print`/`printf` `> "f"` and `>> "f"`; operands with `-i inplace` or `@include "inplace"`; the literal lines of `system()`, `print \| "…"`, `print \|& "…"`, `"…" \| getline` and `"…" \|& getline` as payloads. A literal is one string, strings side by side, or either in parentheses. | Computed: a target or a line awk builds (`print > $1`, `system("rm " f)`). The text of a `-f` program file. |
+| perl | | `-i` operands | Program text (interpreter). |
+| cp, mv, ln, install, scp, rsync | sources | destinations, names below a directory destination | |
+| rsync | | `--backup-dir`, `--log-file`, `-T`/`--temp-dir`, `--partial-dir`, `--write-batch`, `--only-write-batch`; a relative backup, temp or partial directory is also below each destination | |
+| dd | `if=` | `of=` | |
+| curl (every long option of `server/curl-options.ts`) | Sent or printed: `-d`, `--data`, `--data-binary`, `--data-ascii`, `--json`, `-H`, `--proxy-header` and `-w` with `@file`; `--data-urlencode`, `--url-query` and `--variable` with `[name]@file`; `-F name=@file` and `name=<file`; `-b FILE`; `-T`, `-K`, `--etag-compare` | `-o`, `--output-dir`, `-D`, `-c`, `--trace`, `--trace-ascii`, `--stderr`, `--libcurl`, `--etag-save`, `--hsts`, `--alt-svc`, `--ssl-sessions`, `-w` with `%output{FILE}` or `%output{>>FILE}` | Files curl uses without sending or printing them (`--cert`, `--key`, `--netrc-file`, `--cacert`). Names from the URL (`-O`, `-J`). |
+| find | | `-delete` start paths, `-fprint*` files; `-exec` lists as commands | A file chosen by `-name` (`find . -name .env -exec cat {} \;`); start paths from `-files0-from`. |
+| touch, mkdir, rmdir, rm, chmod, chown, tee, truncate | | every operand | |
+
+## Destructive
+
+| Command | Refused | Allowed |
+| --- | --- | --- |
+| `git reset` | `--hard`, `--merge` | `--soft`, `--mixed`, paths |
+| `git clean` | `-f`/`--force` without `-n`/`--dry-run` | `-n`, `--dry-run` |
+| `git push` | `-f`, `--force`, `--mirror`, a `+` refspec | `--force-with-lease`, `--force-if-includes` |
+| `git branch` | `-D`, delete with force | `-d`, `-f NAME START` |
+| `git checkout` | `-f`/`--force`, `--`, a pathspec operand that cannot be a ref name (`.`, `./x`, `:/`, a glob) | a ref, `-b`, `-B`, `--orphan` |
+| `git switch` | `-f`, `--force`, `--discard-changes` | a branch, `-c` |
+| `git restore` | without `--staged`, or with `--worktree` | `--staged` alone |
+| `git stash` | `drop`, `clear` | |
+| `rm` | recursive and force together, outside `/tmp` and `/var/tmp` | either alone, temp paths |
+
+A git or rm the parser does not resolve as the command that runs (behind a runner it does not know, such as `uv run`) is still matched by the text patterns in `DESTRUCTIVE_PATTERNS`.
+
+## Not listed
+
+Every check misses these: interpreters and scripts (python, node, ruby, php, perl without `-i`), editors (vim, ex, ed, nano, emacs), other text tools (sort, uniq, diff, cmp, comm, paste, join, fold, fmt, pr, rev, expand, column, iconv, jq, yq, the z*, bz*, xz* and zstd readers), other writers (chgrp, unlink, link, mkfifo, mknod, shred, sponge, split, wget, patch, tar, unzip, gzip and its family), tools that write in their own tree (git, make, npm, cargo), two-word runners (uv run, npx, bundle exec, poetry run, nix-shell --run), remote runners (ssh, docker, kubectl), operands from stdin (xargs, parallel) and symlinks.

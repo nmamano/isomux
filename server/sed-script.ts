@@ -1,4 +1,6 @@
-// What a GNU sed script writes and runs, read the way GNU sed 4.9 compiles
+import { longReadings } from "./getopt.ts";
+
+// What a GNU sed script reads, writes and runs, read the way GNU sed 4.9 compiles
 // it (task 054f00ee). A hole is a range of the script that holds a value the
 // hook does not know. It passes only where sed reads data: text (a regex, a
 // replacement, a y side, a/i/c text) or a line number in an address.
@@ -12,6 +14,8 @@ export type SedHole = { start: number; end: number };
 export type SedScriptEffects = {
   /** The files w, W and the s///w flag write. sed opens each at compile. */
   files: string[];
+  /** The files r and R read into the output. */
+  reads: string[];
   /** An e command or e flag: sed runs a command the hook cannot read. */
   runs: boolean;
   /** A hole outside data. */
@@ -34,6 +38,7 @@ export function sedScriptEffects(
   // The places a hole may take: text and address line numbers.
   const data = new Uint8Array(n);
   const files: string[] = [];
+  const reads: string[] = [];
   let runs = false;
   let depth = 0;
   let i = 0;
@@ -233,9 +238,12 @@ export function sedScriptEffects(
         label();
         continue;
       case "r":
-      case "R":
-        if (fileName() === null) return null;
+      case "R": {
+        const name = fileName();
+        if (name === null) return null;
+        reads.push(name);
         continue;
+      }
       case "w":
       case "W": {
         const name = fileName();
@@ -297,7 +305,7 @@ export function sedScriptEffects(
     for (let k = start; k < end; k++) if (!data[k]) return true;
     return false;
   });
-  return { files, runs, holeOutsideData };
+  return { files, reads, runs, holeOutsideData };
 }
 
 /**
@@ -326,8 +334,8 @@ function bracketEnd(script: string, at: number): number {
 /** Where a script word starts: the word's index and the offset in its text. */
 export type SedScriptPart = { index: number; offset: number };
 
-// GNU sed's long options. getopt takes an unambiguous prefix of one.
-const LONG_OPTIONS = [
+// GNU sed's long options (sed 4.9 --help). getopt takes a prefix of one.
+export const SED_LONG_OPTIONS = [
   "binary",
   "debug",
   "expression",
@@ -348,11 +356,10 @@ const LONG_OPTIONS = [
   "zero-terminated",
 ];
 
-/** The GNU sed long option a word names (getopt takes a prefix), or null. */
-export function longOption(name: string): string | null {
-  if (LONG_OPTIONS.includes(name)) return name;
-  const matches = LONG_OPTIONS.filter((option) => option.startsWith(name));
-  return matches.length === 1 ? matches[0] : null;
+/** The GNU sed long options a word can name (getopt.ts): its exact name,
+ *  or each option it is a prefix of. */
+export function longOptions(name: string): string[] {
+  return longReadings(name, SED_LONG_OPTIONS);
 }
 
 /**
@@ -381,13 +388,18 @@ export function sedScriptParts(
     }
     if (word.startsWith("--")) {
       const eq = word.indexOf("=");
-      const name = longOption(word.slice(2, eq === -1 ? undefined : eq));
-      if (name !== "expression" && name !== "file" && name !== "line-length")
+      const names = longOptions(word.slice(2, eq === -1 ? undefined : eq));
+      if (
+        !names.some((name) =>
+          ["expression", "file", "line-length"].includes(name),
+        )
+      )
         continue;
-      if (name === "file") fromFile = true;
+      if (names.includes("file")) fromFile = true;
       const part =
         eq !== -1 ? { index: k, offset: eq + 1 } : { index: ++k, offset: 0 };
-      if (name === "expression" && part.index < args.length) parts.push(part);
+      if (names.includes("expression") && part.index < args.length)
+        parts.push(part);
       continue;
     }
     // A cluster: the first letter that takes a value takes the rest of the

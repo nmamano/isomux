@@ -298,3 +298,39 @@ describe("an unknown value in a sed script", () => {
     expect(reason('read P; sed "s/$P/x/e" /tmp/f')).toBe(nonLiteral);
   });
 });
+
+describe("a sed script that reads a file", () => {
+  // r and R read a file into the output; the secret-read check sees it like
+  // a file operand (task e2daebfa).
+  const secret = reason("cat .env");
+  it.each([
+    "sed 'r .env' /tmp/f",
+    "sed '1R .env' /tmp/f",
+    "sed -n '$r .env' /tmp/f",
+    "sed -e p -e 'r .env' /tmp/f",
+    "sed -n --expression='r .env' /tmp/f",
+    "sed -n --expr='r .env' /tmp/f",
+    "sed -i 'r .env' /tmp/f",
+    "sed 's/a/b/;r .env' /tmp/f",
+    "sed -n '/x/{r .env\n}' /tmp/f",
+    "sed '1a foo\nr .env' /tmp/f",
+  ])("denies %p", (command) => {
+    expect(reason(command)).toBe(secret);
+  });
+
+  it.each([
+    // The same characters as data: an s regex, a/i/c text, a y side.
+    "sed 's/r .env/x/' /tmp/f",
+    "sed '1a r .env' /tmp/f",
+    "sed 'y/r .env/r_xenv/' /tmp/f",
+    "sed -n 'r /tmp/t-x/in' /tmp/f",
+  ])("allows %p", (command) => {
+    expect(decide(command).decision).toBe("allow");
+  });
+
+  it("denies the private half of a key", () => {
+    expect(reason(`sed 'R ${home}/.ssh/id_rsa' /tmp/f`)).toBe(
+      reason(`cat ${home}/.ssh/id_rsa`),
+    );
+  });
+});

@@ -46,8 +46,25 @@ import {
   officeUnitFromCgroup,
   unitPrefixFor,
 } from "./office-units.ts";
+import { awkProgramEffects } from "./awk-script.ts";
+import { CURL_LONG_OPTIONS, CURL_VALUE_OPTIONS } from "./curl-options.ts";
 import {
-  longOption,
+  GIT_GRAMMARS,
+  gitOptions,
+  isPathspecOperand,
+  RM_LONG_OPTIONS,
+} from "./git-options.ts";
+import { longReadings } from "./getopt.ts";
+import {
+  COMMAND_KEYWORDS,
+  SHELL_COMMANDS,
+  SHELL_SPEC,
+  WRAPPERS,
+  type WrapperSpec,
+} from "./shell-wrappers.ts";
+import {
+  longOptions,
+  SED_LONG_OPTIONS,
   sedScriptEffects,
   sedScriptParts,
   type SedHole,
@@ -454,17 +471,6 @@ const DESTRUCTIVE_PATTERNS: [RegExp, string][] = [
   ],
 ];
 
-// Anchored: destructiveReason tests them against the command that runs, from
-// its name on, so an operand cannot supply another command's exception.
-const SAFE_PATTERNS: RegExp[] = [
-  /^git\s+checkout\s+-b\s+/, // Creating new branch
-  /^git\s+checkout\s+--orphan\s+/, // Creating orphan branch
-  /^git\s+restore\s+--staged\s+(?!.*--worktree)(?!.*-W\b)/, // Unstaging only (safe)
-  /^git\s+restore\s+-S\s+(?!.*--worktree)(?!.*-W\b)/, // Unstaging short form (safe)
-  /^git\s+clean\s+-[a-z]*n[a-z]*/, // Dry run (-n, -fn, -nf, etc.)
-  /^git\s+clean\s+--dry-run/, // Dry run (long form)
-];
-
 function normalizeAbsolutePaths(cmd: string): string {
   if (!cmd) return cmd;
   let result = cmd.replace(/^\/(?:[^\s/]*\/)*s?bin\/rm(?=\s|$)/, "rm");
@@ -489,7 +495,15 @@ function normalizeAbsolutePaths(cmd: string): string {
  * `expand` follows bash's rule - quoting any part of the delimiter makes the
  * body literal; an unquoted delimiter leaves substitutions in it live.
  */
-type Heredoc = { delimiter: string; stripTabs: boolean; expand: boolean };
+/** One heredoc: its delimiter, and where its operator and delimiter word
+ *  stand on the line, [start, end). */
+type Heredoc = {
+  delimiter: string;
+  stripTabs: boolean;
+  expand: boolean;
+  start: number;
+  end: number;
+};
 
 /**
  * Where the scan stands: `'…'`, `"…"`, `$'…'`, `$( … )`, a bare `( … )`,
@@ -613,6 +627,7 @@ function heredocsOpenedOn(
       i += 3; // here-string: its word is data on the same line, not a body
       continue;
     }
+    const start = i;
     i += 2;
     let stripTabs = false;
     if (line[i] === "-") {
@@ -648,7 +663,7 @@ function heredocsOpenedOn(
       delimiter += c;
       i++;
     }
-    if (delimiter) found.push({ delimiter, stripTabs, expand });
+    if (delimiter) found.push({ delimiter, stripTabs, expand, start, end: i });
   }
   return { docs: found, open: stack };
 }
@@ -684,12 +699,14 @@ function extractSubstitutions(text: string): string {
 }
 
 /**
- * Drop every heredoc body, keeping the command lines around it.
+ * Turn every heredoc into a here-string (`<<< 'body'`), keeping the command
+ * lines around it, so the body is one word of stdin text on the command it
+ * feeds (task e2daebfa): data for most commands, and the script for a shell
+ * that reads stdin (commandPayloads).
  *
- * A quoted delimiter (`<<'EOF'`) makes the body wholly literal, so it goes.
- * An unquoted one (`<<EOF`) still expands the body, so `$(pkill …)` inside it
- * really does run - those substitutions are kept and only the prose around
- * them is dropped.
+ * A quoted delimiter (`<<'EOF'`) makes the body wholly literal. An unquoted
+ * one (`<<EOF`) still expands the body, so `$(pkill …)` inside it really
+ * does run - those substitutions are also kept as a line of their own.
  *
  * A body with no terminator ends at the end of the input, which is what bash
  * does: it warns, closes the heredoc there, and runs the command anyway. The
@@ -703,12 +720,15 @@ function stripHeredocBodies(cmd: string): string {
   const kept: string[] = [];
   let open: ShellContext[] = [];
   for (let i = 0; i < lines.length; i++) {
-    kept.push(lines[i]);
     const opened = heredocsOpenedOn(lines[i], open);
     open = opened.open;
+    const bodies: string[] = [];
+    const live: string[] = [];
+    let next = i;
+    let unterminated = false;
     for (const doc of opened.docs) {
       let end = -1;
-      for (let j = i + 1; j < lines.length; j++) {
+      for (let j = next + 1; j < lines.length; j++) {
         const line = doc.stripTabs ? lines[j].replace(/^\t+/, "") : lines[j];
         if (line === doc.delimiter) {
           end = j;
@@ -716,15 +736,29 @@ function stripHeredocBodies(cmd: string): string {
         }
       }
       const bodyEnd = end === -1 ? lines.length : end;
+      const body = lines
+        .slice(next + 1, bodyEnd)
+        .map((line) => (doc.stripTabs ? line.replace(/^\t+/, "") : line));
+      bodies.push(body.length ? `${body.join("\n")}\n` : "");
       if (doc.expand) {
-        const live = extractSubstitutions(
-          lines.slice(i + 1, bodyEnd).join("\n"),
-        );
-        if (live) kept.push(live);
+        const substitutions = extractSubstitutions(body.join("\n"));
+        if (substitutions) live.push(substitutions);
       }
-      i = bodyEnd; // body and terminator both drop out
-      if (end === -1) break; // nothing after an unterminated body
+      next = bodyEnd; // body and terminator both drop out
+      if (end === -1) {
+        unterminated = true;
+        break; // nothing after an unterminated body
+      }
     }
+    let line = lines[i];
+    for (let k = bodies.length - 1; k >= 0; k--) {
+      const doc = opened.docs[k];
+      const quoted = `'${bodies[k].replaceAll("'", "'\\''")}'`;
+      line = `${line.slice(0, doc.start)}<<< ${quoted} ${line.slice(doc.end)}`;
+    }
+    kept.push(line, ...live);
+    i = next;
+    if (unterminated) break;
   }
   return kept.join("\n");
 }
@@ -1101,7 +1135,7 @@ const FILE_READ_COMMANDS = [
 // token: `rg -r id_rsa KEY notes.txt` names no path at all (`-r` is rg's
 // --replace), while `grep -r id_rsa notes.txt` does (grep's -r is boolean
 // --recursive). The same letter, opposite arity, which is why this is keyed by
-// command name - the same reasoning as WRAPPER_FLAGS above.
+// command name - the same reasoning as WRAPPERS below.
 //
 // A flag in no set is UNKNOWN and treated as consuming NOTHING. That direction
 // is deliberate: guessing "consumes a value" would step over a real path and
@@ -1123,6 +1157,9 @@ type ReaderGrammar = {
    *  leading `!` means "exclude". Only these: everywhere else a leading `!` is
    *  an ordinary first character of a filename (`grep -f '!patterns.pem'`). */
   negatableGlobs: Set<string>;
+  /** Every long option name of the program, for its prefixes (getopt.ts).
+   *  Absent: the program reads only the full names. */
+  long?: readonly string[];
 };
 
 function plainReader(): ReaderGrammar {
@@ -1171,6 +1208,57 @@ const GREP_GRAMMAR: ReaderGrammar = {
   // grep's --include has no negation grammar; --exclude is the negative form
   // and is not a pathValue at all.
   negatableGlobs: new Set(),
+  // GNU grep 3.11 --help.
+  long: [
+    "after-context",
+    "basic-regexp",
+    "before-context",
+    "binary",
+    "binary-files",
+    "byte-offset",
+    "color",
+    "colour",
+    "context",
+    "count",
+    "dereference-recursive",
+    "devices",
+    "directories",
+    "exclude",
+    "exclude-dir",
+    "exclude-from",
+    "extended-regexp",
+    "file",
+    "files-with-matches",
+    "files-without-match",
+    "fixed-strings",
+    "group-separator",
+    "help",
+    "ignore-case",
+    "include",
+    "initial-tab",
+    "invert-match",
+    "label",
+    "line-buffered",
+    "line-number",
+    "line-regexp",
+    "max-count",
+    "no-filename",
+    "no-group-separator",
+    "no-ignore-case",
+    "no-messages",
+    "null",
+    "null-data",
+    "only-matching",
+    "perl-regexp",
+    "quiet",
+    "recursive",
+    "regexp",
+    "silent",
+    "text",
+    "version",
+    "with-filename",
+    "word-regexp",
+  ],
 };
 
 const RG_GRAMMAR: ReaderGrammar = {
@@ -1249,6 +1337,76 @@ const AG_GRAMMAR: ReaderGrammar = {
   firstOperandIsPattern: true,
   patternFlags: new Set(),
   negatableGlobs: new Set(),
+  // ag 2.2 (getopt_long).
+  long: [
+    "ackmate",
+    "after",
+    "all-text",
+    "all-types",
+    "before",
+    "break",
+    "case-sensitive",
+    "color",
+    "color-line-number",
+    "color-match",
+    "color-path",
+    "column",
+    "context",
+    "count",
+    "debug",
+    "depth",
+    "file-search-regex",
+    "filename",
+    "filename-pattern",
+    "files-with-matches",
+    "files-without-matches",
+    "fixed-strings",
+    "follow",
+    "group",
+    "heading",
+    "help",
+    "hidden",
+    "ignore",
+    "ignore-case",
+    "ignore-dir",
+    "invert-match",
+    "line-numbers",
+    "list-file-types",
+    "literal",
+    "max-count",
+    "multiline",
+    "nobreak",
+    "nocolor",
+    "nofilename",
+    "nogroup",
+    "noheading",
+    "nomultiline",
+    "nopager",
+    "norecurse",
+    "one-device",
+    "only-matching",
+    "pager",
+    "parallel",
+    "passthrough",
+    "passthru",
+    "path-to-ignore",
+    "print-long-lines",
+    "print0",
+    "recurse",
+    "search-binary",
+    "search-files",
+    "search-zip",
+    "silent",
+    "skip-vcs-ignores",
+    "smart-case",
+    "stats",
+    "unrestricted",
+    "version",
+    "vimgrep",
+    "width",
+    "word-regexp",
+    "workers",
+  ],
 };
 
 const SED_GRAMMAR: ReaderGrammar = {
@@ -1259,7 +1417,40 @@ const SED_GRAMMAR: ReaderGrammar = {
   firstOperandIsPattern: true,
   patternFlags: new Set(["-e", "--expression", "-f", "--file"]),
   negatableGlobs: new Set(),
+  long: SED_LONG_OPTIONS,
 };
+
+// GNU awk 5.2 --help.
+const GAWK_LONG_OPTIONS = [
+  "assign",
+  "bignum",
+  "characters-as-bytes",
+  "copyright",
+  "debug",
+  "dump-variables",
+  "exec",
+  "field-separator",
+  "file",
+  "gen-pot",
+  "help",
+  "include",
+  "lint",
+  "lint-old",
+  "load",
+  "no-optimize",
+  "non-decimal-data",
+  "optimize",
+  "posix",
+  "pretty-print",
+  "profile",
+  "re-interval",
+  "sandbox",
+  "source",
+  "trace",
+  "traditional",
+  "use-lc-numeric",
+  "version",
+];
 
 const AWK_GRAMMAR: ReaderGrammar = {
   value: new Set([
@@ -1273,11 +1464,16 @@ const AWK_GRAMMAR: ReaderGrammar = {
     "-e",
     "--include",
     "-i",
+    "-E",
+    "--exec",
+    "-l",
+    "--load",
   ]),
-  pathValue: new Set(["-f", "--file", "--include"]),
+  pathValue: new Set(["-f", "--file", "--include", "-i", "-E", "--exec"]),
   firstOperandIsPattern: true,
-  patternFlags: new Set(["-f", "--file", "--source", "-e"]),
+  patternFlags: new Set(["-f", "--file", "--source", "-e", "-E", "--exec"]),
   negatableGlobs: new Set(),
+  long: GAWK_LONG_OPTIONS,
 };
 
 const READER_GRAMMAR: Record<string, ReaderGrammar> = {
@@ -1307,81 +1503,392 @@ const READER_GRAMMAR: Record<string, ReaderGrammar> = {
  * option permutation (`grep .env -e KEY` really does read .env).
  */
 function readerPathOperands(args: ShellWord[], g: ReaderGrammar): string[] {
-  const operands: string[] = [];
-  const paths: string[] = [];
+  const out = new Set<string>();
+  let branches = 0;
   // rg spells an EXCLUSION as `-g '!*.pem'`. Excluding a file is not reading
   // it, and treating it as a path would deny the safest form of the command.
   // Scoped to the flags that actually have that grammar: for anything else a
   // leading `!` is just the first character of a filename, and a redirect
   // target (no flag) is never a glob.
-  const pushPath = (v: string, flag?: string) => {
+  type State = { operands: string[]; paths: string[]; saw: boolean };
+  const pushPath = (state: State, v: string, flag?: string) => {
     if (flag && g.negatableGlobs.has(flag) && v.startsWith("!")) return;
-    paths.push(v);
+    state.paths.push(v);
   };
-  let sawPatternFlag = false;
-  let endOfOptions = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    // `cat < .env`: a file the command reads, but never a positional operand,
-    // so it must not be mistaken for the pattern slot.
-    if (arg.redirect) {
-      pushPath(arg.text);
-      continue;
+  // A long option names each option it is a prefix of (getopt.ts). Readings
+  // that act alike walk on together; each other way to act walks on its own.
+  const readings = (name: string): string[] => {
+    const bare = name.slice(2);
+    const options = g.long ?? [];
+    const found = g.long ? longReadings(bare, options) : [];
+    if (found.length) return found.map((r) => `--${r}`);
+    return g.value.has(name) || g.patternFlags.has(name) ? [name] : [];
+  };
+  const walk = (from: number, state: State, endOfOptions: boolean) => {
+    if (++branches > 64) {
+      // Past the bound, every word may be a path.
+      for (const arg of args) out.add(arg.text);
+      return;
     }
-    const tok = arg.text;
-    if (!endOfOptions && tok === "--") {
-      endOfOptions = true;
-      continue;
-    }
-    // A quoted word is data the shell handed over whole, never option syntax:
-    // `grep -- '-v'` and `sed 's/-x/y/'` are operands even though they start
-    // with a dash.
-    if (!endOfOptions && !arg.quoted && tok.length > 1 && tok.startsWith("-")) {
-      if (tok.startsWith("--")) {
-        const eq = tok.indexOf("=");
-        const name = eq === -1 ? tok : tok.slice(0, eq);
-        if (g.patternFlags.has(name)) sawPatternFlag = true;
-        if (eq !== -1) {
-          if (g.pathValue.has(name)) pushPath(tok.slice(eq + 1), name);
-        } else if (g.value.has(name)) {
-          const v = args[++i];
-          if (v !== undefined && g.pathValue.has(name)) pushPath(v.text, name);
+    for (let i = from; i < args.length; i++) {
+      const arg = args[i];
+      // `cat < .env`: a file the command reads, but never a positional
+      // operand, so it must not be mistaken for the pattern slot.
+      if (arg.redirect) {
+        if (arg.redirect === "input") pushPath(state, arg.text);
+        continue;
+      }
+      const tok = arg.text;
+      if (!endOfOptions && tok === "--") {
+        endOfOptions = true;
+        continue;
+      }
+      // A quoted word is data the shell handed over whole, never option
+      // syntax: `grep -- '-v'` and `sed 's/-x/y/'` are operands even though
+      // they start with a dash.
+      if (
+        !endOfOptions &&
+        !arg.quoted &&
+        tok.length > 1 &&
+        tok.startsWith("-")
+      ) {
+        if (tok.startsWith("--")) {
+          const eq = tok.indexOf("=");
+          const names = readings(eq === -1 ? tok : tok.slice(0, eq));
+          const ways = new Map<string, string>();
+          for (const name of names) {
+            const key = [
+              g.value.has(name),
+              g.pathValue.has(name),
+              g.patternFlags.has(name),
+            ].join();
+            if (!ways.has(key)) ways.set(key, name);
+          }
+          const [first, ...others] = [...ways.values()];
+          const apply = (name: string | undefined, s: State): number => {
+            if (name === undefined) return 0;
+            if (g.patternFlags.has(name)) s.saw = true;
+            if (eq !== -1) {
+              if (g.pathValue.has(name)) pushPath(s, tok.slice(eq + 1), name);
+              return 0;
+            }
+            if (!g.value.has(name)) return 0;
+            const v = args[i + 1];
+            if (v !== undefined && g.pathValue.has(name))
+              pushPath(s, v.text, name);
+            return 1;
+          };
+          for (const name of others) {
+            const copy = {
+              operands: [...state.operands],
+              paths: [...state.paths],
+              saw: state.saw,
+            };
+            walk(i + 1 + apply(name, copy), copy, endOfOptions);
+          }
+          i += apply(first, state);
+          continue;
+        }
+        // Short-option cluster: `-rn`, `-ie`, `-A3`. The first value-taking
+        // letter takes the rest of the cluster if non-empty, else the next
+        // token - GNU behaviour, and what makes `-ne PATTERN` read PATTERN as
+        // -e's value.
+        for (let j = 1; j < tok.length; j++) {
+          const f = `-${tok[j]}`;
+          if (g.patternFlags.has(f)) state.saw = true;
+          if (!g.value.has(f)) continue;
+          const attached = tok.slice(j + 1);
+          const v = attached.length ? attached : args[++i]?.text;
+          if (v !== undefined && g.pathValue.has(f)) pushPath(state, v, f);
+          break;
         }
         continue;
       }
-      // Short-option cluster: `-rn`, `-ie`, `-A3`. The first value-taking letter
-      // takes the rest of the cluster if non-empty, else the next token - GNU
-      // behaviour, and what makes `-ne PATTERN` read PATTERN as -e's value.
-      for (let j = 1; j < tok.length; j++) {
-        const f = `-${tok[j]}`;
-        if (g.patternFlags.has(f)) sawPatternFlag = true;
-        if (!g.value.has(f)) continue;
-        const attached = tok.slice(j + 1);
-        const v = attached.length ? attached : args[++i]?.text;
-        if (v !== undefined && g.pathValue.has(f)) pushPath(v, f);
-        break;
-      }
+      state.operands.push(tok);
+    }
+    const operands = [...state.operands];
+    if (g.firstOperandIsPattern && !state.saw) operands.shift();
+    for (const path of [...state.paths, ...operands]) out.add(path);
+  };
+  walk(0, { operands: [], paths: [], saw: false }, false);
+  return [...out];
+}
+
+const AWK_COMMANDS = ["awk", "gawk", "mawk", "nawk"];
+
+/**
+ * An awk call's program words, its file operands, and whether gawk's inplace
+ * extension (`-i inplace`) edits those files. The program is each -e or
+ * --source value, or else the first operand; a -f file is not read, as a
+ * script file of bash is not. A program word that holds an expansion is not
+ * read: bash computes it.
+ */
+function awkCall(args: ShellWord[]): {
+  programs: { word: ShellWord; at: number }[];
+  files: ShellWord[];
+  inplace: boolean;
+} {
+  const programs: { word: ShellWord; at: number }[] = [];
+  const operands: { word: ShellWord; at: number }[] = [];
+  let fromFile = false;
+  let inplace = false;
+  let endOfOptions = false;
+  const takeValue = (names: string[], value: ShellWord, at: number) => {
+    if (names.some((n) => ["-e", "--source"].includes(n)))
+      programs.push({ word: value, at });
+    if (names.some((n) => ["-f", "--file", "-E", "--exec"].includes(n)))
+      fromFile = true;
+    if (
+      names.some((n) => ["-i", "--include"].includes(n)) &&
+      /^inplace(?:\.awk)?$/.test(value.text)
+    )
+      inplace = true;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (endOfOptions || text.length < 2 || !text.startsWith("-")) {
+      operands.push({ word, at: i });
+      // Options end at the first operand.
+      endOfOptions = true;
       continue;
     }
-    operands.push(tok);
+    if (text === "--") {
+      endOfOptions = true;
+      continue;
+    }
+    if (text.startsWith("--")) {
+      const eq = text.indexOf("=");
+      const names = longReadings(
+        text.slice(2, eq === -1 ? undefined : eq),
+        GAWK_LONG_OPTIONS,
+      ).map((name) => `--${name}`);
+      const value =
+        eq !== -1
+          ? { ...word, text: text.slice(eq + 1) }
+          : names.some((n) => AWK_GRAMMAR.value.has(n))
+            ? args[++i]
+            : undefined;
+      if (value) takeValue(names, value, eq !== -1 ? i : i);
+      continue;
+    }
+    for (let j = 1; j < text.length; j++) {
+      const flag = `-${text[j]}`;
+      if (!AWK_GRAMMAR.value.has(flag)) continue;
+      const rest = text.slice(j + 1);
+      const at = rest ? i : i + 1;
+      const value = rest ? { ...word, text: rest } : args[++i];
+      if (value) takeValue([flag], value, at);
+      break;
+    }
   }
-  if (g.firstOperandIsPattern && !sawPatternFlag) operands.shift();
-  return [...paths, ...operands];
+  if (!programs.length && !fromFile && operands.length)
+    programs.push(operands.shift()!);
+  const literal = programs.filter(
+    ({ word }) => !word.refs?.length && !word.outputAt?.length,
+  );
+  // `@include "inplace"` in the program edits in place too.
+  if (literal.some(({ word }) => awkProgramEffects(word.text).inplace))
+    inplace = true;
+  return {
+    programs: literal,
+    files: operands
+      .map(({ word }) => word)
+      .filter((word) => word.text !== "-" && !ASSIGNMENT.test(word.text)),
+    inplace,
+  };
+}
+
+/** The command lines an awk program runs (system, print |, | getline). */
+function awkPayloads(args: ShellWord[]): Payload[] {
+  return awkCall(args).programs.flatMap(({ word, at }) =>
+    awkProgramEffects(word.text).commands.map((text) => ({ text, at: [at] })),
+  );
+}
+
+/**
+ * Each option value of a curl call, under every option it can belong to
+ * (getopt.ts). A word an ambiguous option may take is still read as a word
+ * of its own, so the scan stays on every reading.
+ */
+function curlValues(args: ShellWord[]): { name: string; value: ShellWord }[] {
+  const values: { name: string; value: ShellWord }[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (text === "--") break;
+    if (text.startsWith("--")) {
+      const eq = text.indexOf("=");
+      const names = longReadings(
+        text.slice(2, eq === -1 ? undefined : eq),
+        CURL_LONG_OPTIONS,
+      );
+      const takes = names
+        .filter((name) => CURL_VALUE_OPTIONS.includes(name))
+        .map((name) => `--${name}`);
+      if (eq !== -1) {
+        for (const name of takes)
+          values.push({ name, value: { ...word, text: text.slice(eq + 1) } });
+        continue;
+      }
+      const next = args[i + 1];
+      if (!takes.length || !next) continue;
+      for (const name of takes) values.push({ name, value: next });
+      if (takes.length === names.length) i++;
+      continue;
+    }
+    if (text.length < 2 || !text.startsWith("-")) continue;
+    for (let j = 1; j < text.length; j++) {
+      if (!CURL_VALUE_SHORT.has(text[j])) continue;
+      const rest = text.slice(j + 1);
+      const value = rest ? { ...word, text: rest } : args[++i];
+      if (value) values.push({ name: `-${text[j]}`, value });
+      break;
+    }
+  }
+  return values;
+}
+
+// Values that are a file curl sends, or whose text it prints.
+const CURL_DATA_OPTIONS = [
+  "-d",
+  "--data",
+  "--data-ascii",
+  "--data-binary",
+  "--json",
+  "-H",
+  "--header",
+  "--proxy-header",
+  "-w",
+  "--write-out",
+];
+const CURL_FILE_OPTIONS = [
+  "-T",
+  "--upload-file",
+  "-K",
+  "--config",
+  "--etag-compare",
+];
+// `[name]@file`: an = before the @ makes the rest content.
+const CURL_NAMED_FILE_OPTIONS = [
+  "--data-urlencode",
+  "--url-query",
+  "--variable",
+];
+const CURL_WRITE_OPTIONS = [
+  "-o",
+  "--output",
+  "--output-dir",
+  "-D",
+  "--dump-header",
+  "-c",
+  "--cookie-jar",
+  "--trace",
+  "--trace-ascii",
+  "--stderr",
+  "--libcurl",
+  "--etag-save",
+  "--hsts",
+  "--alt-svc",
+  "--ssl-sessions",
+];
+
+/** The files a curl call sends, or prints (-w @file). */
+function curlReads(args: ShellWord[]): string[] {
+  const files: string[] = [];
+  for (const { name, value } of curlValues(args)) {
+    const text = value.text;
+    if (CURL_FILE_OPTIONS.includes(name)) files.push(text);
+    else if (CURL_DATA_OPTIONS.includes(name)) {
+      if (text.startsWith("@")) files.push(text.slice(1));
+    } else if (CURL_NAMED_FILE_OPTIONS.includes(name)) {
+      const at = text.indexOf("@");
+      if (at !== -1 && !text.slice(0, at).includes("="))
+        files.push(text.slice(at + 1));
+    } else if (name === "-b" || name === "--cookie") {
+      // A value without = is a cookie file.
+      if (!text.includes("=")) files.push(text);
+    } else if (name === "-F" || name === "--form") {
+      // name=@file or name=<file, with ;type= and the like after it.
+      const content = text.slice(text.indexOf("=") + 1);
+      if (text.includes("=") && /^[@<]/.test(content))
+        files.push(content.slice(1).split(";")[0]);
+    }
+  }
+  return files;
+}
+
+/** The files a curl call writes, -w's %output{FILE} and %output{>>FILE}
+ *  included. */
+function curlWrites(args: ShellWord[]): ShellWord[] {
+  const out: ShellWord[] = [];
+  for (const { name, value } of curlValues(args)) {
+    if (CURL_WRITE_OPTIONS.includes(name) && value.text !== "-")
+      out.push(value);
+    if (name === "-w" || name === "--write-out")
+      for (const match of value.text.matchAll(/%output\{(?:>>)?([^}]*)\}/g))
+        out.push({
+          ...value,
+          text: match[1],
+          dynamic: /[$`*?[\]{}]/.test(match[1]),
+        });
+  }
+  return out;
+}
+
+/**
+ * The files a command reads that are not its operands: a wrapper's own
+ * (xargs -a), a sed script's r and R files, an awk program's getline and
+ * @include files, dd's if= and the files curl sends.
+ */
+function commandReads(cmd: EffectiveCommand): string[] {
+  if (cmd.wrapper) {
+    const spec = WRAPPERS[cmd.name];
+    return wrapperParse(cmd.name, cmd.args)
+      .options.filter((o) => spec?.reads?.includes(o.name) && o.value)
+      .map((o) => o.value!.text);
+  }
+  if (cmd.name === "sed") {
+    const script = sedScript(cmd.args);
+    return script
+      ? (sedScriptEffects(script.text, script.holes)?.reads ?? [])
+      : [];
+  }
+  if (AWK_COMMANDS.includes(cmd.name))
+    return awkCall(cmd.args).programs.flatMap(
+      ({ word }) => awkProgramEffects(word.text).reads,
+    );
+  if (cmd.name === "dd")
+    return cmd.args
+      .filter((word) => !word.redirect && word.text.startsWith("if="))
+      .map((word) => word.text.slice("if=".length));
+  if (cmd.name === "curl") return curlReads(cmd.args);
+  return [];
 }
 
 /** The first sensitive file a bash line would read, or null.
  *
- *  Runs over collectCommands(), the same resolution the process-kill guard
- *  uses, so a reader hidden behind a wrapper (`sudo cat .env`), an assignment
- *  prefix (`X=1 cat .env`), a substitution inside double quotes
- *  (`echo "$(cat .env)"`) or a `bash -c` payload is still seen. Input
- *  redirections are kept here (`cat < .env`) and only here - the kill guard has
- *  no use for them, so its call keeps the parser's default behaviour. */
+ *  Every input redirection on the line is a read, whatever holds it: a
+ *  command, a group, a loop, `exec`, or `$(< f)`. The commands come from
+ *  collectCommands(), the same resolution the process-kill guard uses, so a
+ *  reader hidden behind a wrapper (`sudo cat .env`), an assignment prefix
+ *  (`X=1 cat .env`), a substitution inside double quotes
+ *  (`echo "$(cat .env)"`) or a `bash -c` payload is still seen. */
 function bashSensitiveReadTarget(
   command: string,
   cwd: unknown,
   codexHome: string | null | undefined,
 ): string | null {
+  for (const line of commandLines(command))
+    for (const words of parseCommands(stripHeredocBodies(line), true))
+      for (const word of words)
+        if (
+          word.redirect === "input" &&
+          isSensitiveFile(word.text, cwd, codexHome)
+        )
+          return word.text;
   for (const cmd of collectCommands(command, true)) {
     if (Object.hasOwn(COPY_VALUE_FLAGS, cmd.name)) {
       for (const source of copyOperands(cmd).sources) {
@@ -1389,6 +1896,8 @@ function bashSensitiveReadTarget(
       }
       continue;
     }
+    for (const path of commandReads(cmd))
+      if (isSensitiveFile(path, cwd, codexHome)) return path;
     const grammar = READER_GRAMMAR[cmd.name];
     if (!grammar) continue;
     for (const path of readerPathOperands(cmd.args, grammar)) {
@@ -1689,7 +2198,8 @@ function namesForeignEnviron(word: string, cwd: unknown): boolean {
 function bashForeignEnvironWord(command: string, cwd: unknown): string | null {
   for (const line of commandLines(command))
     for (const words of parseCommands(stripHeredocBodies(line), true))
-      for (const { text } of words) {
+      for (const { text, redirect } of words) {
+        if (redirect === "string") continue;
         const parts = [text];
         const eq = text.indexOf("=");
         if (eq !== -1) parts.push(text.slice(eq + 1));
@@ -1906,94 +2416,16 @@ const SCRIPT_RUNNERS = ["bun", "bunx", "node", "npx", "tsx", "ts-node", "deno"];
 const PACKAGE_RUNNERS = ["bunx", "npx"];
 const ADMIN_CLI_SCRIPT = /(?:^|\/)admin-cli(?:\.[cm]?[jt]s)?$/;
 
-// curl options that take the next word as their value (curl 8.5.0
-// `--help all`). curl also accepts any unambiguous prefix of a long option.
+// curl short options that take the next word as their value (curl 8.5.0
+// `--help all`). The long ones are in server/curl-options.ts.
 const CURL_VALUE_SHORT = new Set("EKCbcdDFPHmoxUQreXYytzTuAw");
-const CURL_VALUE_LONG = [
-  "--cert",
-  "--config",
-  "--continue-at",
-  "--cookie",
-  "--cookie-jar",
-  "--data",
-  "--data-ascii",
-  "--data-binary",
-  "--data-raw",
-  "--data-urlencode",
-  "--dump-header",
-  "--form",
-  "--form-string",
-  "--ftp-port",
-  "--header",
-  "--json",
-  "--max-time",
-  "--output",
-  "--output-dir",
-  "--proxy",
-  "--proxy-header",
-  "--proxy-user",
-  "--quote",
-  "--range",
-  "--referer",
-  "--request",
-  "--speed-limit",
-  "--speed-time",
-  "--stderr",
-  "--telnet-option",
-  "--time-cond",
-  "--trace",
-  "--trace-ascii",
-  "--upload-file",
-  "--url",
-  "--url-query",
-  "--user",
-  "--user-agent",
-  "--variable",
-  "--write-out",
-];
-// curl flags whose full name is a prefix of a value option above. curl
-// prefers the exact name, so `--head` is a flag and not `--header`.
-const CURL_FLAG_PREFIXES = ["--head"];
 const CURL_SOCKET_OPTIONS = ["--unix-socket", "--abstract-unix-socket"];
 
-/** True when `word` names exactly one of `options`, in full or as a prefix. */
-function namesOneOf(word: string, options: string[]): boolean {
-  if (options.includes(word)) return true;
-  return options.filter((o) => o.startsWith(word)).length === 1;
-}
-
-/**
- * The socket paths a curl command may connect through. The word after a
- * socket option is taken as a path but is still read as a word in its own
- * right, so a socket option given as the value of an option this scan does
- * not know cannot hide the real one after it.
- */
+/** The socket paths a curl command may connect through. */
 function curlSocketPaths(args: ShellWord[]): string[] {
-  const paths: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const text = args[i].text;
-    if (text === "--") break;
-    if (text.startsWith("--")) {
-      const [name, value] = text.split(/=(.*)/s);
-      if (name.length >= 4 && namesOneOf(name, CURL_SOCKET_OPTIONS)) {
-        if (value !== undefined) paths.push(value);
-        else if (i + 1 < args.length) paths.push(args[i + 1].text);
-      } else if (
-        text.length >= 3 &&
-        !CURL_FLAG_PREFIXES.includes(text) &&
-        namesOneOf(text, CURL_VALUE_LONG)
-      )
-        i++;
-    } else if (text.length > 1 && text.startsWith("-")) {
-      // A short bundle (`-sSo`): a value option takes the rest of the word,
-      // or the next word when it ends the bundle.
-      const value = [...text.slice(1)].findIndex((c) =>
-        CURL_VALUE_SHORT.has(c),
-      );
-      if (value === text.length - 2) i++;
-    }
-  }
-  return paths;
+  return curlValues(args)
+    .filter(({ name }) => CURL_SOCKET_OPTIONS.includes(name))
+    .map(({ value }) => value.text);
 }
 
 // Package-runner options of bunx and npx, by how many words they take.
@@ -2171,167 +2603,11 @@ const PATTERN_KILL_COMMANDS = ["pkill", "killall", "killall5"];
 /** Commands that turn a name into PIDs, laundering a pattern kill */
 const NAME_LOOKUP_COMMANDS = ["pgrep", "pidof"];
 
-/** Wrappers and shell keywords that stand in front of the command that runs */
-const COMMAND_WRAPPERS = [
-  "sudo",
-  "doas",
-  "env",
-  "xargs",
-  "time",
-  "nohup",
-  "builtin",
-  "command",
-  "exec",
-  // shell keywords that occupy command position inside loops and conditionals
-  "if",
-  "while",
-  "until",
-  "do",
-  "then",
-  "else",
-  "elif",
-  "{",
-  "}",
-  "!",
-];
+function isWrapperName(name: string): boolean {
+  return Object.hasOwn(WRAPPERS, name) || COMMAND_KEYWORDS.includes(name);
+}
 
-/** Interpreters whose `-c` argument is a command line, not an ordinary string */
-const SHELL_COMMANDS = ["bash", "sh", "zsh", "dash", "ksh"];
-
-/**
- * Per-wrapper flag grammar: which flags consume the next token, and which stand
- * alone. Both halves matter, and for opposite reasons.
- *
- * `value` stops `sudo -u nil pkill …` from reading `nil` as the command.
- * `boolean` stops the ambiguity fallback in commandCandidates() from firing on
- * an ordinary flag - without it, `xargs -r grep -l killall` would go on to read
- * `killall` as a second candidate and deny a plain search.
- *
- * Keyed by wrapper because the same letter differs between them: `-r` takes a
- * value for sudo (role) but stands alone for xargs (no-run-if-empty).
- *
- * A flag in neither set is UNKNOWN, which is what the conservative fallback is
- * for - better an extra candidate than a missed kill.
- */
 type FlagGrammar = { value: Set<string>; boolean: Set<string> };
-
-const WRAPPER_FLAGS: Record<string, FlagGrammar> = {
-  sudo: {
-    value: new Set([
-      "-u",
-      "--user",
-      "-g",
-      "--group",
-      "-U",
-      "-p",
-      "--prompt",
-      "-C",
-      "-h",
-      "--host",
-      "-r",
-      "--role",
-      "-t",
-      "--type",
-      "-D",
-      "--chdir",
-      "-R",
-      "--chroot",
-      "-T",
-      "--command-timeout",
-      "-c",
-      "--class",
-    ]),
-    boolean: new Set([
-      "-n",
-      "--non-interactive",
-      "-k",
-      "--reset-timestamp",
-      "-K",
-      "--remove-timestamp",
-      "-b",
-      "--background",
-      "-E",
-      "--preserve-env",
-      "-H",
-      "--set-home",
-      "-i",
-      "--login",
-      "-l",
-      "--list",
-      "-P",
-      "--preserve-groups",
-      "-S",
-      "--stdin",
-      "-s",
-      "--shell",
-      "-v",
-      "--validate",
-      "-A",
-      "--askpass",
-      "-e",
-      "--edit",
-    ]),
-  },
-  doas: {
-    value: new Set(["-u", "-C"]),
-    boolean: new Set(["-n", "-s", "-L"]),
-  },
-  env: {
-    value: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
-    boolean: new Set(["-i", "--ignore-environment", "-0", "--null", "-v"]),
-  },
-  time: {
-    value: new Set(["-o", "--output", "-f", "--format"]),
-    boolean: new Set([
-      "-v",
-      "--verbose",
-      "-p",
-      "--portability",
-      "-a",
-      "--append",
-      "-q",
-      "--quiet",
-    ]),
-  },
-  xargs: {
-    value: new Set([
-      "-I",
-      "--replace",
-      "-n",
-      "--max-args",
-      "-P",
-      "--max-procs",
-      "-d",
-      "--delimiter",
-      "-a",
-      "--arg-file",
-      "-s",
-      "--max-chars",
-      "-L",
-      "--max-lines",
-    ]),
-    // `-i` and `-e` take an OPTIONAL argument, which GNU xargs only accepts
-    // attached (`-i{}`), so on their own they consume nothing.
-    boolean: new Set([
-      "-r",
-      "--no-run-if-empty",
-      "-0",
-      "--null",
-      "-t",
-      "--verbose",
-      "-p",
-      "--interactive",
-      "-x",
-      "--exit",
-      "-i",
-      "-e",
-      "--eof",
-    ]),
-  },
-  command: { value: new Set(), boolean: new Set(["-p", "-v", "-V"]) },
-  exec: { value: new Set(["-a"]), boolean: new Set(["-c", "-l"]) },
-  nohup: { value: new Set(), boolean: new Set() },
-};
 
 // These grammars delimit each binary's own options from its first operand.
 // They are local to the tunnel guard and do not make the binaries wrappers for
@@ -2398,26 +2674,6 @@ const SSH_FLAGS: FlagGrammar = {
   ]),
 };
 
-// Shells: `-c`'s value is the payload. shellPayloads() reads it separately, so
-// classifying it here just keeps the payload out of command position.
-const SHELL_FLAGS: FlagGrammar = {
-  value: new Set(["-c", "-o", "--rcfile", "--init-file"]),
-  boolean: new Set([
-    "-l",
-    "--login",
-    "-i",
-    "-s",
-    "-e",
-    "-x",
-    "-u",
-    "-v",
-    "-n",
-    "--norc",
-    "--noprofile",
-    "--posix",
-  ]),
-};
-
 /** Does this flag take the next token, stand alone, or is it unrecognized? */
 function classifyFlag(
   flag: string,
@@ -2455,7 +2711,9 @@ const PATTERN_KILL_REASON =
 type ShellWord = {
   text: string;
   quoted: boolean;
-  redirect?: "input" | "output";
+  /** `string`: a here-string or heredoc body (stdin data, or a shell's
+   *  script), or the literal text piped into the command (parseCommands). */
+  redirect?: "input" | "output" | "string";
   dynamic?: boolean;
   /** The word as written, with its quotes and substitution bodies. */
   raw?: string;
@@ -2482,8 +2740,26 @@ type ShellWord = {
 type ShellSyntax =
   { words: ShellWord[]; substitutions: ShellSyntax[][] } | { operator: string };
 
-/** A resolved command: the program being run, and the words after it. */
-type EffectiveCommand = { name: string; args: ShellWord[] };
+/**
+ * A resolved command: the program being run, and the words after it.
+ * `wrapper` marks a wrapper listed for its own payloads and writes (the
+ * command it runs is listed too). `cwd` holds the directory changes its
+ * wrappers make before it runs, in order.
+ */
+type EffectiveCommand = {
+  name: string;
+  args: ShellWord[];
+  wrapper?: true;
+  cwd?: CwdStep[];
+  /** Run as a coproc. */
+  coproc?: true;
+  /** Run outside this shell: a coproc, or by a wrapper program (env,
+   *  timeout, sudo); builtin and command run the shell's own builtins. */
+  child?: true;
+};
+
+/** A wrapper's directory change: a directory word, a user's home, or unknown. */
+type CwdStep = ShellWord | "home" | "unknown";
 
 /**
  * Results shared by the checks of one checkBashSafety call. Each check parses
@@ -2498,6 +2774,12 @@ type EvaluationMemo = {
   lines: Map<string, string[]>;
   /** Indexed by keepInputTargets. */
   commands: Map<string, EffectiveCommand[]>[];
+  /** lineVariables, by line. */
+  variables: Map<string, Variables>;
+  /** commandCandidates, by word list. */
+  candidates: WeakMap<ShellWord[], EffectiveCommand[]>;
+  /** Set when a word list's wrappers took more than WRAPPER_STEP_CAP steps. */
+  pastWrapperCap: boolean;
 };
 let memo: EvaluationMemo | null = null;
 
@@ -2680,7 +2962,10 @@ function parseUncached(
   let curOutputAt: { at: number; quoted: boolean }[] = [];
   let substitutions: ShellSyntax[][] = [];
   let dropWord = false; // set after a redirection operator: its target is noise
-  let keepAsRedirect: false | "input" | "output" = false;
+  let keepAsRedirect: false | "input" | "output" | "string" | "dup" = false;
+  // Literal text the previous command of a pipeline writes (pipedText).
+  let pipeInto: string | null = null;
+  let lastWords: ShellWord[] = [];
   let wordStart = -1;
   let i = 0;
   const mark = () => {
@@ -2706,12 +2991,17 @@ function parseUncached(
         raw,
         ...expansion,
       });
-    else if (keepAsRedirect)
+    else if (
+      keepAsRedirect &&
+      // `>&WORD` duplicates a descriptor when WORD is a number or `-`, and
+      // otherwise writes the file WORD, as `&>` does.
+      !(keepAsRedirect === "dup" && !curQuoted && /^(?:\d+-?|-)$/.test(cur))
+    )
       words.push({
         text: cur,
         quoted: curQuoted,
         dynamic: curDynamic,
-        redirect: keepAsRedirect,
+        redirect: keepAsRedirect === "dup" ? "output" : keepAsRedirect,
         raw,
         ...expansion,
       });
@@ -2726,6 +3016,15 @@ function parseUncached(
   };
   const endCommand = () => {
     endWord();
+    if (pipeInto !== null && words.length)
+      words.push({
+        text: pipeInto,
+        quoted: true,
+        redirect: "string",
+        raw: pipeInto,
+      });
+    pipeInto = null;
+    lastWords = words;
     if (words.length) commands.push(words);
     if (words.length || substitutions.length)
       syntax?.push({ words, substitutions });
@@ -2867,6 +3166,25 @@ function parseUncached(
       i += 2;
       continue;
     }
+    if ((ch === "<" || ch === ">") && cmd[i + 1] === "(" && !cur) {
+      // Process substitution: the command runs, and the word is the
+      // /dev/fd path bash gives it.
+      const end = matchParen(cmd, i + 1);
+      const nested: ShellSyntax[] = [];
+      commands.push(
+        ...parseCommands(
+          cmd.slice(i + 2, end),
+          keepInputTargets,
+          keepOutputTargets,
+          syntax ? nested : undefined,
+        ),
+      );
+      if (syntax) substitutions.push(nested);
+      if (wordStart < 0) wordStart = i;
+      cur += "/dev/fd/63";
+      i = end + 1;
+      continue;
+    }
     if (ch === ">" || ch === "<") {
       // Skip the operator (`>`, `>>`, `2>&1`, `&>`) and drop its target.
       // A lone `<` is the exception a reader check cares about: its target is a
@@ -2883,18 +3201,30 @@ function parseUncached(
         run++;
         i++;
       }
+      // `<>` opens its file to read and write; `>|` writes as `>` does.
+      const readWrite = ch === "<" && run === 1 && cmd[i] === ">";
+      if (readWrite || (ch === ">" && cmd[i] === "|")) i++;
       let toDescriptor = false;
       while (i < cmd.length && (cmd[i] === ">" || cmd[i] === "&")) {
         toDescriptor = true;
         i++;
       }
       dropWord = true;
-      keepAsRedirect =
-        keepInputTargets && ch === "<" && run === 1 && !toDescriptor
-          ? "input"
-          : keepOutputTargets && ch === ">" && !toDescriptor
-            ? "output"
-            : false;
+      keepAsRedirect = readWrite
+        ? keepOutputTargets
+          ? "output"
+          : keepInputTargets
+            ? "input"
+            : false
+        : ch === "<" && run === 3
+          ? "string"
+          : keepInputTargets && ch === "<" && run === 1 && !toDescriptor
+            ? "input"
+            : keepOutputTargets && ch === ">"
+              ? toDescriptor
+                ? "dup"
+                : "output"
+              : false;
       continue;
     }
     if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") {
@@ -2906,6 +3236,7 @@ function parseUncached(
       endCommand();
       const paired = (ch === "&" || ch === "|") && cmd[i + 1] === ch;
       const pipeBoth = ch === "|" && cmd[i + 1] === "&";
+      if (ch === "|" && !paired) pipeInto = pipedText(lastWords);
       syntax?.push({ operator: pipeBoth ? "|&" : paired ? ch + ch : ch });
       i += paired || pipeBoth ? 2 : 1;
       continue;
@@ -2953,85 +3284,529 @@ function parseUncached(
   return commands;
 }
 
+/** One option a wrapper's words hold, with the word that holds its value. */
+type WrapperOption = { name: string; value?: ShellWord; at: number };
+
+/** A wrapper's words before the command: its options, its operands, and
+ *  each index of `args` where the command may start. */
+type WrapperParse = {
+  options: WrapperOption[];
+  operands: ShellWord[];
+  starts: number[];
+};
+
+/** How one option word reads: the options it names, and its value. */
+function readWrapperOption(
+  text: string,
+  spec: WrapperSpec,
+): { names: string[]; value?: string; takesNext: boolean; unsure: boolean } {
+  if (spec.numeric && /^-\d+$/.test(text))
+    return { names: [text], takesNext: false, unsure: false };
+  if (text.startsWith("--")) {
+    const eq = text.indexOf("=");
+    const bare = text.slice(2, eq === -1 ? undefined : eq);
+    const all = [...(spec.longValue ?? []), ...(spec.longFlag ?? [])];
+    const readings =
+      spec.prefixes === false
+        ? all.includes(bare)
+          ? [bare]
+          : []
+        : longReadings(bare, all);
+    const names = readings.map((reading) => `--${reading}`);
+    if (eq !== -1)
+      return {
+        names,
+        value: text.slice(eq + 1),
+        takesNext: false,
+        unsure: false,
+      };
+    // Unknown: it may take the next word. Ambiguous: some readings do.
+    const values = readings.filter((r) => spec.longValue?.includes(r));
+    if (readings.length && values.length === readings.length)
+      return { names, takesNext: true, unsure: false };
+    return {
+      names,
+      takesNext: false,
+      unsure: readings.length === 0 || values.length > 0,
+    };
+  }
+  // A cluster: the first letter that takes a value takes the rest of the
+  // word, or the next word.
+  const names: string[] = [];
+  for (let j = 1; j < text.length; j++) {
+    const letter = text[j];
+    const rest = text.slice(j + 1);
+    if (spec.shortValue?.includes(letter)) {
+      names.push(`-${letter}`);
+      return rest
+        ? { names, value: rest, takesNext: false, unsure: false }
+        : { names, takesNext: true, unsure: false };
+    }
+    if (spec.shortOptional?.includes(letter)) {
+      names.push(`-${letter}`);
+      return {
+        names,
+        value: rest || undefined,
+        takesNext: false,
+        unsure: false,
+      };
+    }
+    if (spec.shortFlag?.includes(letter)) {
+      names.push(`-${letter}`);
+      continue;
+    }
+    // An unknown letter may take the rest of the word, or the next word.
+    return { names, takesNext: false, unsure: !rest };
+  }
+  return { names, takesNext: false, unsure: false };
+}
+
 /**
- * The commands a word list may actually run, looking past flags and wrappers.
- *
- * Usually one. A second is reported when the first candidate followed a flag
- * this table doesn't know: `sudo -D /tmp pkill …` would otherwise resolve to
- * `tmp`, because `-D` silently ate its own value. Rather than chase every
- * option of every wrapper, an unrecognized flag makes the scan keep looking -
- * so a missing table entry costs an extra candidate instead of a bypass. That
- * only happens behind a wrapper and only right after an unknown flag, so an
- * ordinary command's arguments are never mistaken for commands: `xargs grep -l
- * killall` still resolves to `grep` alone.
+ * A wrapper's words before the command it runs. An option the grammar does
+ * not know may take the next word or not, so the walk takes both readings:
+ * the command may start in either place, and an operand count after an
+ * unknown option cannot step over the real command
+ * (`timeout --made-up 1 5 touch x`).
+ */
+function parseWrapper(
+  spec: WrapperSpec,
+  args: ShellWord[],
+  permute: boolean,
+  budget: WrapperBudget,
+  offset: number,
+): WrapperParse {
+  // The wrapper's words are args[offset..]; positions are relative to it.
+  const options: WrapperOption[] = [];
+  const operands = new Set<ShellWord>();
+  const starts = new Set<number>();
+  const seen = new Set<string>();
+  const go = (from: number, left: number, endOfOptions: boolean) => {
+    for (let i = from; i < args.length; i++) {
+      if (--budget.left < 0) return;
+      const key = `${i}:${left}:${endOfOptions}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const word = args[i];
+      if (word.redirect) continue;
+      const text = word.text;
+      if (!endOfOptions && text === "--") {
+        endOfOptions = true;
+        continue;
+      }
+      const read =
+        !endOfOptions && text.length > 1 && text.startsWith("-")
+          ? readWrapperOption(text, spec)
+          : null;
+      const isOption =
+        read !== null &&
+        !(spec.unknownIsOperand && (read.unsure || !read.names.length));
+      if (read && isOption) {
+        const value =
+          read.value !== undefined
+            ? { ...word, text: read.value }
+            : read.takesNext
+              ? args[i + 1]
+              : undefined;
+        const at = (read.value !== undefined ? i : i + 1) - offset;
+        for (const name of read.names) options.push({ name, value, at });
+        if (read.unsure && i + 1 < args.length) {
+          for (const name of read.names)
+            options.push({ name, value: args[i + 1], at: i + 1 - offset });
+          go(i + 2, left, endOfOptions);
+        }
+        if (read.takesNext) i++;
+        continue;
+      }
+      if (spec.runs === false || left > 0) {
+        operands.add(word);
+        if (left > 0) left--;
+        // Without permutation, options end at the first operand.
+        if (spec.runs === false && !permute) endOfOptions = true;
+        continue;
+      }
+      starts.add(i - offset);
+      return;
+    }
+  };
+  go(offset, spec.operands ?? 0, false);
+  const parse = {
+    options,
+    operands: [...operands],
+    starts: [...starts].sort((a, b) => a - b),
+  };
+  if (options.some((option) => spec.noCommand?.includes(option.name)))
+    parse.starts = [];
+  return parse;
+}
+
+// su, script and sg read their options anywhere among their words.
+const PERMUTING_WRAPPERS = ["su", "runuser", "script", "sg"];
+
+/**
+ * The steps the wrapper parses of one word list may take. An unknown option
+ * leaves two readings open, and each wrapper then reads to the end of the
+ * line, so a long chain of wrappers with unknown options costs the square of
+ * its length in every check. Past the cap the line is refused
+ * (checkBashCommand), as past the find budget.
+ */
+const WRAPPER_STEP_CAP = 4096;
+type WrapperBudget = { left: number };
+
+/**
+ * parseWrapper with each program's exceptions. The wrapper's words are
+ * args[offset..], so a caller need not copy the rest of a long line.
+ */
+function wrapperParse(
+  name: string,
+  args: ShellWord[],
+  budget: WrapperBudget = { left: WRAPPER_STEP_CAP },
+  offset = 0,
+): WrapperParse {
+  // gdb runs a command only after --args.
+  if (name === "gdb") {
+    let at = -1;
+    for (let k = offset; k < args.length && at === -1; k++)
+      if (args[k].text === "--args" || args[k].text === "-args") at = k;
+    return {
+      options: [],
+      operands: [],
+      starts: at === -1 || at + 1 >= args.length ? [] : [at + 1 - offset],
+    };
+  }
+  const shell = SHELL_COMMANDS.includes(name);
+  const spec = shell ? SHELL_SPEC : WRAPPERS[name];
+  if (!spec) return { options: [], operands: [], starts: [] };
+  const parse = parseWrapper(
+    spec,
+    args,
+    PERMUTING_WRAPPERS.includes(name),
+    budget,
+    offset,
+  );
+  // runuser -u USER runs a command, as a wrapper does.
+  if (
+    name === "runuser" &&
+    parse.options.some((o) => o.name === "-u" || o.name === "--user")
+  )
+    return parseWrapper(
+      { ...spec, runs: undefined },
+      args,
+      false,
+      budget,
+      offset,
+    );
+  return parse;
+}
+
+/** The directory changes a wrapper makes before its command runs. */
+function wrapperCwd(name: string, parse: WrapperParse): CwdStep[] {
+  const spec = WRAPPERS[name];
+  if (!spec) return [];
+  const has = (...names: string[]) =>
+    parse.options.some((option) => names.includes(option.name));
+  const steps: CwdStep[] = [];
+  if (name === "chroot" && parse.operands[0] && !has("--skip-chdir"))
+    steps.push(parse.operands[0]);
+  if (name === "pkexec" && !has("--keep-cwd")) steps.push("unknown");
+  // A service runs in the user's home (--user) or in / unless told
+  // otherwise; --scope and --same-dir keep the caller's directory.
+  if (
+    name === "systemd-run" &&
+    !has("--working-directory", "--scope", "-d", "--same-dir")
+  )
+    steps.push(has("--user") ? "home" : { text: "/", quoted: false, raw: "/" });
+  if (
+    has(...(spec.login ?? [])) ||
+    ((name === "su" || name === "runuser") &&
+      parse.operands.some((w) => w.text === "-"))
+  )
+    steps.push("unknown");
+  for (const option of parse.options)
+    if (spec.chdir?.includes(option.name))
+      steps.push(option.value ?? "unknown");
+  return steps;
+}
+
+/**
+ * The literal text a pipeline's command writes, for the command after it
+ * (task e2daebfa): `cat` with a here-string or heredoc and no file, or
+ * `echo` with literal words. A shell that reads stdin runs it as its script.
+ */
+function pipedText(words: ShellWord[]): string | null {
+  const first = words.findIndex(
+    (word) => !word.redirect && !ASSIGNMENT.test(word.text),
+  );
+  if (first === -1) return null;
+  const rest = words.slice(first + 1);
+  if (words[first].text === "cat") {
+    const strings = rest.filter((word) => word.redirect === "string");
+    if (
+      strings.length !== 1 ||
+      rest.some(
+        (word) =>
+          word.redirect === "input" || (!word.redirect && word.text !== "-"),
+      )
+    )
+      return null;
+    return strings[0].text;
+  }
+  if (words[first].text === "echo") {
+    const args = rest.filter((word) => !word.redirect);
+    let k = 0;
+    let escapes = false;
+    for (; k < args.length && /^-[neE]+$/.test(args[k].text); k++)
+      for (const flag of args[k].text.slice(1))
+        if (flag !== "n") escapes = flag === "e";
+    const out = args.slice(k);
+    if (out.some((w) => w.refs?.length || w.outputAt?.length || w.dynamic))
+      return null;
+    const text = out.map((word) => word.text).join(" ");
+    return escapes ? decodeEchoEscapes(text) : text;
+  }
+  return null;
+}
+
+/**
+ * The text bash's `echo -e` prints for `text`: \a \b \e \E \f \n \r \t
+ * \v \\, \0nnn (octal), \xHH, \uHHHH and \UHHHHHHHH; \c ends the output.
+ */
+function decodeEchoEscapes(text: string): string {
+  const simple: Record<string, string> = {
+    a: "\x07",
+    b: "\b",
+    e: "\x1b",
+    E: "\x1b",
+    f: "\f",
+    n: "\n",
+    r: "\r",
+    t: "\t",
+    v: "\v",
+    "\\": "\\",
+  };
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "\\" || i + 1 >= text.length) {
+      out += text[i];
+      continue;
+    }
+    const c = text[i + 1];
+    if (c === "c") return out;
+    if (simple[c] !== undefined) {
+      out += simple[c];
+      i++;
+      continue;
+    }
+    const numeric =
+      c === "0"
+        ? /^[0-7]{0,3}/.exec(text.slice(i + 2))
+        : c === "x"
+          ? /^[0-9A-Fa-f]{1,2}/.exec(text.slice(i + 2))
+          : c === "u"
+            ? /^[0-9A-Fa-f]{1,4}/.exec(text.slice(i + 2))
+            : c === "U"
+              ? /^[0-9A-Fa-f]{1,8}/.exec(text.slice(i + 2))
+              : null;
+    if (numeric && (c === "0" || numeric[0])) {
+      const code = parseInt(numeric[0] || "0", c === "0" ? 8 : 16);
+      out += String.fromCodePoint(Math.min(code, 0x10ffff));
+      i += 1 + numeric[0].length;
+      continue;
+    }
+    out += text[i];
+  }
+  return out;
+}
+
+/**
+ * The commands a word list may actually run, looking past flags and
+ * wrappers (WRAPPERS). Usually one. A shell is listed and walked past:
+ * commandPayloads reads its `-c` line, and a script operand after it is
+ * listed too. A wrapper with payloads or writes of its own is listed with
+ * `wrapper` set, before the command it runs. Where the wrapper's grammar
+ * leaves the command's place open (an unknown option), each place is listed:
+ * an extra candidate costs less than a missed command.
  */
 function commandCandidates(words: ShellWord[]): EffectiveCommand[] {
+  const cached = memo?.candidates.get(words);
+  if (cached) return cached;
+  const found = uncachedCandidates(words);
+  memo?.candidates.set(words, found);
+  return found;
+}
+
+function uncachedCandidates(words: ShellWord[]): EffectiveCommand[] {
   const found: EffectiveCommand[] = [];
-  let grammar: FlagGrammar | undefined;
-  let inWrapper = false;
-  let afterUnknownFlag = false;
-  for (let i = 0; i < words.length; i++) {
-    const raw = words[i].text;
-    if (raw === "--") {
-      afterUnknownFlag = false;
-      continue;
+  const budget: WrapperBudget = { left: WRAPPER_STEP_CAP };
+  const visited = new Set<number>();
+  type Context = { cwd: CwdStep[]; coproc: boolean; child: boolean };
+  const listed = (command: EffectiveCommand, context: Context) =>
+    found.push({
+      ...command,
+      ...(context.cwd.length ? { cwd: context.cwd } : {}),
+      ...(context.coproc ? { coproc: true as const } : {}),
+      ...(context.child ? { child: true as const } : {}),
+    });
+  const visit = (from: number, context: Context) => {
+    for (let i = from; i < words.length; i++) {
+      if (visited.has(i)) return;
+      visited.add(i);
+      const word = words[i];
+      if (word.redirect) continue;
+      const raw = word.text;
+      if (raw === "--" || (raw.startsWith("-") && raw !== "-")) continue;
+      if (ASSIGNMENT.test(raw)) continue; // VAR=value, VAR+=value, VAR[i]=value
+      const name = raw.replace(/^.*\//, "");
+      if (!name) continue; // a bare directory prefix, e.g. `/usr/bin/ pkill`
+      if (COMMAND_KEYWORDS.includes(name)) continue;
+      // `function NAME {` and `coproc NAME {` name the body that follows.
+      if (name === "function") {
+        i++;
+        continue;
+      }
+      if (name === "coproc") {
+        if (words[i + 2]?.text === "{") i++;
+        context = { ...context, coproc: true, child: true };
+        continue;
+      }
+      const shell = SHELL_COMMANDS.includes(name);
+      const spec = shell ? SHELL_SPEC : WRAPPERS[name];
+      if (!spec && name !== "gdb") {
+        listed({ name, args: words.slice(i + 1) }, context);
+        return;
+      }
+      if (shell) listed({ name, args: words.slice(i + 1) }, context);
+      const parse = wrapperParse(name, words, budget, i + 1);
+      if (budget.left < 0) {
+        if (memo) memo.pastWrapperCap = true;
+        return;
+      }
+      const next: Context = {
+        ...context,
+        cwd: [...context.cwd, ...wrapperCwd(name, parse)],
+        child: context.child || (name !== "builtin" && name !== "command"),
+      };
+      // Its payloads run where its command would (su -l -c).
+      if (spec?.report)
+        listed({ name, args: words.slice(i + 1), wrapper: true }, next);
+      for (const start of parse.starts) visit(i + 1 + start, next);
+      return;
     }
-    if (raw.startsWith("-") && raw !== "-") {
-      const kind = classifyFlag(raw, grammar);
-      if (kind === "value") i++; // its value is not the command
-      afterUnknownFlag = kind === "unknown";
-      continue;
-    }
-    if (ASSIGNMENT.test(raw)) continue; // VAR=value, VAR+=value, VAR[i]=value
-    const name = raw.replace(/^.*\//, "");
-    if (!name) continue; // a bare directory prefix, e.g. `/usr/bin/ pkill`
-    const command = { name, args: words.slice(i + 1) };
-    if (COMMAND_WRAPPERS.includes(name) || SHELL_COMMANDS.includes(name)) {
-      // A shell is reported as well as walked past: shellPayloads() reads its
-      // `-c` argument, while anything after it still needs scanning.
-      if (SHELL_COMMANDS.includes(name)) found.push(command);
-      inWrapper = true;
-      grammar = SHELL_COMMANDS.includes(name)
-        ? SHELL_FLAGS
-        : WRAPPER_FLAGS[name];
-      afterUnknownFlag = false;
-      continue;
-    }
-    found.push(command);
-    if (!(inWrapper && afterUnknownFlag)) break;
-    afterUnknownFlag = false;
-  }
+  };
+  visit(0, { cwd: [], coproc: false, child: false });
   return found;
 }
 
 /** A short-option cluster carrying `c`, e.g. `-c`, `-lc`, `-ec`. */
 const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
 
+/** A command line a command runs, and the indices of the args that hold it. */
+type Payload = { text: string; at: number[] };
+
 /**
- * The command lines an interpreter invocation runs: `bash -c '<payload>'`
- * executes its argument, so that one quoted word is structure rather than data.
- * Shells accept clustered flags (`bash -lc '…'`), so match the cluster, not a
- * literal `-c`. A `--` ends option parsing. `eval` runs its arguments,
- * joined by spaces, as one command line.
+ * The command lines a command runs through a shell (task e2daebfa), each
+ * checked as the line itself is:
+ * - a shell's `-c` argument (clustered flags too: `bash -lc '…'`), or with
+ *   no `-c` and no script operand its stdin script: a here-string, a
+ *   heredoc, or literal text piped from cat or echo (parseCommands);
+ * - `eval`: its words, joined by spaces;
+ * - `trap LINE SIGNAL…`;
+ * - a wrapper's payload option (su -c, script -c, flock -c, env -S), sg's
+ *   command and watch's words, joined;
+ * - an awk program's literal command lines (system, print |, | getline).
  */
-function shellPayloads(cmd: EffectiveCommand): string[] {
-  if (cmd.name === "eval")
-    return [
-      cmd.args
-        .filter((arg) => !arg.redirect)
-        .map((arg) => arg.text)
-        .join(" "),
-    ];
-  if (!SHELL_COMMANDS.includes(cmd.name)) return [];
-  const payloads: string[] = [];
-  for (let i = 0; i < cmd.args.length; i++) {
-    const arg = cmd.args[i].text;
+function commandPayloads(cmd: EffectiveCommand): Payload[] {
+  const { args } = cmd;
+  const plain = (index: number) => !args[index].redirect;
+  if (cmd.name === "eval") {
+    const at = args.map((_, i) => i).filter(plain);
+    return [{ text: at.map((i) => args[i].text).join(" "), at }];
+  }
+  if (cmd.name === "trap") return trapPayload(args);
+  if (SHELL_COMMANDS.includes(cmd.name)) return shellCommandPayloads(args);
+  if (AWK_COMMANDS.includes(cmd.name)) return awkPayloads(args);
+  const spec = WRAPPERS[cmd.name];
+  if (!spec || !cmd.wrapper) return [];
+  const parse = wrapperParse(cmd.name, args);
+  const payloads: Payload[] = [];
+  for (const option of parse.options) {
+    if (!spec.payload?.includes(option.name) || !option.value) continue;
+    let text = option.value.text;
+    // env -S splits its value into words that come before the rest.
+    if (cmd.name === "env" && parse.starts.length)
+      text = [text, ...args.slice(parse.starts[0]).filter((w) => !w.redirect)]
+        .map((w) => (typeof w === "string" ? w : w.text))
+        .join(" ");
+    payloads.push({ text, at: [option.at] });
+  }
+  const operands = parse.operands.filter((w) => w.text !== "-");
+  if (cmd.name === "sg" && operands.length >= 2)
+    payloads.push({ text: operands[1].text, at: [args.indexOf(operands[1])] });
+  if (cmd.name === "watch" && operands.length)
+    payloads.push({
+      text: operands.map((w) => w.text).join(" "),
+      at: operands.map((w) => args.indexOf(w)),
+    });
+  return payloads;
+}
+
+/** `trap LINE SIGNAL…` runs LINE; `trap - SIGNAL` and `trap SIGNAL` reset. */
+function trapPayload(args: ShellWord[]): Payload[] {
+  const operands: number[] = [];
+  let endOfOptions = false;
+  args.forEach((word, i) => {
+    if (word.redirect) return;
+    if (!endOfOptions && word.text === "--") {
+      endOfOptions = true;
+      return;
+    }
+    if (!endOfOptions && operands.length === 0 && /^-[lp]+$/.test(word.text))
+      return;
+    operands.push(i);
+  });
+  if (operands.length < 2 || args[operands[0]].text === "-") return [];
+  return [{ text: args[operands[0]].text, at: [operands[0]] }];
+}
+
+/** A shell's `-c` lines, or with neither `-c` nor a script operand, its
+ *  stdin script. */
+function shellCommandPayloads(args: ShellWord[]): Payload[] {
+  const payloads: Payload[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i].text;
+    if (args[i].redirect) continue;
     if (arg === "--") break;
     if (!SHELL_COMMAND_FLAG.test(arg)) continue;
-    const payload = cmd.args[i + 1];
-    if (payload) payloads.push(payload.text);
+    const payload = args[i + 1];
+    if (payload) payloads.push({ text: payload.text, at: [i + 1] });
   }
+  if (payloads.length) return payloads;
+  // `-s` and `-` read the script from stdin and give the shell the rest as
+  // arguments; any other operand is a script file, and stdin is its data.
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (text === "-" || /^-[A-Za-z]*s[A-Za-z]*$/.test(text)) break;
+    if (text === "--") {
+      if (args.slice(i + 1).some((w) => !w.redirect)) return [];
+      break;
+    }
+    if (/^[-+]/.test(text)) {
+      if (["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].includes(text))
+        i++;
+      continue;
+    }
+    return [];
+  }
+  args.forEach((word, i) => {
+    if (word.redirect === "string") payloads.push({ text: word.text, at: [i] });
+  });
   return payloads;
+}
+
+/** The command lines a command runs (commandPayloads), as text. */
+function shellPayloads(cmd: EffectiveCommand): string[] {
+  return commandPayloads(cmd).map((payload) => payload.text);
 }
 
 const FIND_EXEC_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
@@ -3256,7 +4031,7 @@ function candidatesWithRedirects(words: ShellWord[]): EffectiveCommand[] {
   if (redirects.length === 0) return commandCandidates(words);
   const rest = words.filter((w) => w.redirect !== "input");
   return commandCandidates(rest).map((cmd) => ({
-    name: cmd.name,
+    ...cmd,
     args: [...cmd.args, ...redirects],
   }));
 }
@@ -3278,7 +4053,10 @@ function commandLines(
     );
   if (depth > 4) return [];
   budget ??= findBudget();
-  const payloads = parseCommands(stripHeredocBodies(command))
+  const stripped = stripHeredocBodies(command);
+  // `C=bash; $C -c 'cat .env'` runs a payload too, so the payloads come from
+  // the lists with the line's variables expanded.
+  const payloads = withNamesExpanded(stripped, parseCommands(stripped))
     .flatMap(commandCandidates)
     .flatMap((candidate) => withFindRuns(candidate, budget))
     .flatMap(shellPayloads);
@@ -3299,11 +4077,112 @@ function collectCommands(
       collectCommands(command, keepInputTargets, findBudget()),
     );
   budget ??= findBudget();
-  return commandLines(command).flatMap((line) =>
-    parseCommands(stripHeredocBodies(line), keepInputTargets)
-      .flatMap(keepInputTargets ? candidatesWithRedirects : commandCandidates)
-      .flatMap((candidate) => withFindRuns(candidate, budget)),
+  return commandLines(command).flatMap((line) => {
+    const stripped = stripHeredocBodies(line);
+    return (
+      withNamesExpanded(stripped, parseCommands(stripped, keepInputTargets))
+        .flatMap(keepInputTargets ? candidatesWithRedirects : commandCandidates)
+        // Stdin text is data to these checks; a shell's stdin script is
+        // read as a line of its own (commandLines).
+        .map((candidate) =>
+          candidate.args.some((word) => word.redirect === "string")
+            ? {
+                ...candidate,
+                args: candidate.args.filter((w) => w.redirect !== "string"),
+              }
+            : candidate,
+        )
+        .flatMap((candidate) => withFindRuns(candidate, budget))
+    );
+  });
+}
+
+/**
+ * The word lists of a line, and each list again with the words that hold a
+ * variable the line sets expanded: `C=cat; $C .env` runs cat, and
+ * `X=.env; cat $X` reads .env (task e2daebfa). An unquoted reference splits
+ * on blanks. A word whose value the hook does not know (a name the line does
+ * not set, command output, an operator) stays as written; past
+ * VARIABLE_VALUE_CAP combinations a list stays as written too. A name that
+ * eval or source may set keeps the values the line gives it: the expanded
+ * list is added, never swapped in, so `P='cat .env'; eval "$P"` is read.
+ */
+function withNamesExpanded(line: string, lists: ShellWord[][]): ShellWord[][] {
+  if (!lists.some((words) => words.some((word) => word.refs?.length)))
+    return lists;
+  const variables = valuesSetOnLine(lineVariables(line));
+  const out: ShellWord[][] = [];
+  for (const words of lists) {
+    out.push(words);
+    if (!words.some((word) => word.refs?.length)) continue;
+    let changed = false;
+    const alternatives = words.map((word): ShellWord[][] => {
+      if (!word.refs?.length) return [[word]];
+      const { unresolvable, unknown, results } = expandVariables(
+        word,
+        variables,
+      );
+      if (
+        unresolvable ||
+        unknown ||
+        results.some((result) => result.text.includes("$"))
+      )
+        return [[word]];
+      changed = true;
+      const splits = word.refs.some((ref) => !ref.quoted);
+      return results.map((result) =>
+        (splits ? result.text.split(/\s+/).filter(Boolean) : [result.text]).map(
+          (text) => ({
+            text,
+            quoted: word.quoted,
+            raw: text,
+            ...(word.redirect ? { redirect: word.redirect } : {}),
+          }),
+        ),
+      );
+    });
+    if (!changed) continue;
+    const combinations = alternatives.reduce((n, a) => n * a.length, 1);
+    if (combinations > VARIABLE_VALUE_CAP) continue;
+    let expanded: ShellWord[][] = [[]];
+    for (const options of alternatives)
+      expanded = expanded.flatMap((list) =>
+        options.map((option) => [...list, ...option]),
+      );
+    out.push(...expanded);
+  }
+  return out;
+}
+
+/** variables, with the names eval or source may set known again. */
+function valuesSetOnLine(variables: Variables): Variables {
+  if (![...variables.values()].some((variable) => variable.evalMaySet))
+    return variables;
+  const view: Variables = new Map(
+    [...variables].map(([name, variable]) => [
+      name,
+      variable.evalMaySet ? { ...variable, unknown: false } : variable,
+    ]),
   );
+  view.untrackedUnknown = variables.untrackedUnknown;
+  view.anyName = variables.anyName;
+  return view;
+}
+
+/** The variables a line sets (collectVariables), once per line. */
+function lineVariables(line: string): Variables {
+  const compute = () => {
+    const syntax: ShellSyntax[] = [];
+    parseCommands(line, false, true, syntax);
+    return collectVariables(syntax, new Map());
+  };
+  if (!memo) return compute();
+  let variables = memo.variables.get(line);
+  if (!variables) {
+    variables = compute();
+    memo.variables.set(line, variables);
+  }
+  return variables;
 }
 
 /** Returns a denial reason, or null if the command kills nothing by name. */
@@ -3736,12 +4615,31 @@ function writeTargets(command: EffectiveCommand): ShellWord[] {
     const { starts, deletes, files } = findExpression(args);
     return [...redirects, ...files, ...(deletes ? starts : [])];
   }
+  if (command.wrapper) return [...redirects, ...wrapperWrites(command)];
+  if (command.name === "curl") return [...redirects, ...curlWrites(args)];
+  if (AWK_COMMANDS.includes(command.name)) {
+    const { programs, files, inplace } = awkCall(args);
+    // awk opens a literal name as written: no ~ or glob expansion.
+    const literal = (text: string): ShellWord => ({
+      text,
+      quoted: true,
+      dynamic: text.includes("$"),
+    });
+    return [
+      ...redirects,
+      ...programs.flatMap(({ word }) =>
+        awkProgramEffects(word.text).writes.map(literal),
+      ),
+      ...(inplace ? files : []),
+    ];
+  }
   if (COPY_COMMANDS.includes(command.name))
     return [
       ...redirects,
       ...[
         ...copyOperands({ ...command, args }).destinations,
         ...namesInDirectory({ ...command, args }),
+        ...(command.name === "rsync" ? rsyncWrites(args) : []),
       ].filter((word) => !isRemoteOperand(command.name, word)),
     ];
   if (command.name === "mv" || command.name === "ln")
@@ -3757,7 +4655,7 @@ function writeTargets(command: EffectiveCommand): ShellWord[] {
       (word) =>
         /^-[^-]*i/.test(word.text) ||
         (word.text.startsWith("--") &&
-          longOption(word.text.slice(2).split("=")[0]) === "in-place"),
+          longOptions(word.text.slice(2).split("=")[0]).includes("in-place")),
     );
     return inPlace
       ? [
@@ -3778,6 +4676,112 @@ function writeTargets(command: EffectiveCommand): ShellWord[] {
   }
   if (!WRITE_COMMANDS.includes(command.name)) return redirects;
   return [...redirects, ...args.filter((word) => !word.text.startsWith("-"))];
+}
+
+// rsync's options that name a file or directory it writes (rsync takes
+// only full long names). A relative backup, partial or temp directory is
+// below the destination, so it counts there as well as in the cwd.
+const RSYNC_WRITE_OPTIONS = [
+  "--backup-dir",
+  "--log-file",
+  "-T",
+  "--temp-dir",
+  "--partial-dir",
+  "--write-batch",
+  "--only-write-batch",
+];
+const RSYNC_DESTINATION_RELATIVE = [
+  "--backup-dir",
+  "-T",
+  "--temp-dir",
+  "--partial-dir",
+];
+
+function rsyncOptionWrites(
+  args: ShellWord[],
+): { name: string; value: ShellWord }[] {
+  const found: { name: string; value: ShellWord }[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.redirect) continue;
+    const text = word.text;
+    if (text === "--") break;
+    if (text.startsWith("--")) {
+      const eq = text.indexOf("=");
+      const name = eq === -1 ? text : text.slice(0, eq);
+      if (!RSYNC_WRITE_OPTIONS.includes(name)) continue;
+      const value =
+        eq !== -1 ? { ...word, text: text.slice(eq + 1) } : args[i + 1];
+      if (value) found.push({ name, value });
+      continue;
+    }
+    if (text.length < 2 || !text.startsWith("-")) continue;
+    // A cluster: -T takes the rest of the word or the next word; the other
+    // value letters end the cluster too (COPY_VALUE_FLAGS).
+    for (let j = 1; j < text.length; j++) {
+      const flag = `-${text[j]}`;
+      if (!COPY_VALUE_FLAGS.rsync.has(flag)) continue;
+      const rest = text.slice(j + 1);
+      if (flag === "-T") {
+        const value = rest ? { ...word, text: rest } : args[i + 1];
+        if (value) found.push({ name: flag, value });
+      }
+      break;
+    }
+  }
+  return found;
+}
+
+/** The files and directories rsync's options write, as written. */
+function rsyncWrites(args: ShellWord[]): ShellWord[] {
+  return rsyncOptionWrites(args).map(({ value }) => value);
+}
+
+/** A relative backup, partial or temp directory, with each destination it
+ *  can be below. */
+function rsyncDestinationWrites(
+  args: ShellWord[],
+): { target: ShellWord; directory: ShellWord }[] {
+  const destinations = copyOperands({ name: "rsync", args }).destinations;
+  return rsyncOptionWrites(args)
+    .filter(
+      ({ name, value }) =>
+        RSYNC_DESTINATION_RELATIVE.includes(name) &&
+        !isAbsolute(value.text) &&
+        !value.text.startsWith("~"),
+    )
+    .flatMap(({ value }) =>
+      destinations
+        .filter((d) => !isRemoteOperand("rsync", d))
+        .map((directory) => ({ target: value, directory })),
+    );
+}
+
+/**
+ * The files a wrapper writes itself: an option's file (strace -o, time -o,
+ * script -O), flock's lock file, and script's typescript (./typescript when
+ * it names none).
+ */
+function wrapperWrites(command: EffectiveCommand): ShellWord[] {
+  const spec = WRAPPERS[command.name];
+  if (!spec) return [];
+  const parse = wrapperParse(command.name, command.args);
+  const out = parse.options
+    .filter((option) => spec.writes?.includes(option.name) && option.value)
+    .map((option) => option.value!);
+  const operand = parse.operands[0];
+  if (command.name === "flock" && operand && !/^\d+$/.test(operand.text))
+    out.push(operand);
+  if (
+    command.name === "script" &&
+    !parse.options.some((o) =>
+      ["-h", "-V", "--help", "--version"].includes(o.name),
+    )
+  )
+    out.push(
+      operand ?? { text: "typescript", quoted: false, raw: "typescript" },
+    );
+  return out;
 }
 
 // The paths a copy, move or link makes when its destination is a directory:
@@ -3911,6 +4915,9 @@ type Variable = {
   state: boolean;
   unresolvable: boolean;
   unknown?: boolean;
+  /** Unknown only because eval or source may set the name: the values the
+   *  line sets stay possible (withNamesExpanded). */
+  evalMaySet?: boolean;
 };
 type Variables = Map<string, Variable> & {
   untrackedUnknown?: boolean;
@@ -4578,7 +5585,7 @@ function collectVariables(
     const variable = entry(name);
     if (state) variable.state = true;
     if (unresolvable) variable.unresolvable = true;
-    if (unknown || word.outputAt?.length) variable.unknown = true;
+    if (unknown || word.outputAt?.length) markUnknown(variable);
     for (const result of results) {
       if (variable.values.some((value) => value.text === result.text)) continue;
       if (variable.values.length >= VARIABLE_VALUE_CAP) {
@@ -4613,7 +5620,7 @@ function collectVariables(
           const rest = BRACED_REFERENCE.exec(match[0])?.[1] ?? "";
           const operator = DEFAULT_OPERATOR.exec(rest);
           if (operator?.[1] !== "=") continue;
-          if (/\$\(|`/.test(operator[2])) entry(name).unknown = true;
+          if (/\$\(|`/.test(operator[2])) markUnknown(entry(name));
           else assign(name, { text: operator[2] });
         }
       const words = node.words.filter((word) => !word.redirect);
@@ -4652,7 +5659,7 @@ function collectVariables(
         ) {
           // With no `in` list, the loop walks "$@".
           if (candidate.args[1]?.text !== "in")
-            entry(candidate.args[0].text).unknown = true;
+            markUnknown(entry(candidate.args[0].text));
           else
             for (const word of candidate.args.slice(2))
               assign(candidate.args[0].text, word);
@@ -4667,11 +5674,11 @@ function collectVariables(
             if (name) entry(name).unresolvable = true;
           });
         }
-        if (unfollowedSetter(candidate)) {
+        if (unfollowedSetter(candidate) || candidate.coproc) {
           variables.untrackedUnknown = true;
           for (const word of candidate.args)
             if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(word.text))
-              entry(word.text).unknown = true;
+              markUnknown(entry(word.text));
         }
         if (candidate.name === "eval" && depth < 4) {
           // A literal payload: the names it sets, and its setters.
@@ -4686,7 +5693,7 @@ function collectVariables(
               payload,
             );
             const inner = collectVariables(payload, new Map(), depth + 1);
-            for (const name of inner.keys()) entry(name).unknown = true;
+            for (const name of inner.keys()) evalMaySet(entry(name));
             if (inner.untrackedUnknown) variables.untrackedUnknown = true;
             if (inner.anyName) anyName = true;
           }
@@ -4711,9 +5718,21 @@ function collectVariables(
     variables.untrackedUnknown = true;
     for (const [name, variable] of variables)
       if (!variable.state && name !== "HOME" && name !== "TMPDIR")
-        variable.unknown = true;
+        evalMaySet(variable);
   }
   return variables;
+}
+
+/** The name gets a value the hook does not know. */
+function markUnknown(variable: Variable): void {
+  variable.unknown = true;
+  variable.evalMaySet = false;
+}
+
+/** eval or source may set the name; a value it had stays possible. */
+function evalMaySet(variable: Variable): void {
+  if (!variable.unknown) variable.evalMaySet = true;
+  variable.unknown = true;
 }
 
 /** A builtin that sets names the hook does not follow (UNFOLLOWED_SETTERS). */
@@ -5091,7 +6110,7 @@ function shellWriteFlow(
         return (
           !/^[A-Za-z0-9_.+/-]+$/.test(result.text) ||
           DIRECTORY_COMMANDS.includes(name) ||
-          COMMAND_WRAPPERS.includes(name) ||
+          isWrapperName(name) ||
           SHELL_COMMANDS.includes(name)
         );
       })
@@ -5143,8 +6162,13 @@ function shellWriteFlow(
           commandWords[commandWords.length - candidate.args.length - 1],
         )
       )
-        for (const word of candidate.args) checkTarget(word, directories);
-      if (candidate.name === "popd" || candidate.name === "pushd") {
+        for (const word of candidate.args)
+          if (!word.redirect) checkTarget(word, directories);
+      // A coproc runs in a child, as a background job does, and a program
+      // such as env or timeout cannot run the shell's own cd.
+      if (candidate.child) {
+        // its cd cannot move this shell
+      } else if (candidate.name === "popd" || candidate.name === "pushd") {
         success = new Set([UNKNOWN_DIRECTORY]);
       } else if (candidate.name === "cd") {
         const target = candidate.args.find(
@@ -5194,17 +6218,45 @@ function shellWriteFlow(
 
   // The writes of one command: its write targets, its find runs and the
   // shell payloads it runs. Returns the directory flow of each payload.
+  // Where a command runs after its wrappers' directory changes (env -C,
+  // sudo -D, su -l, systemd-run). Its redirects still open in the shell's
+  // directory.
+  const runDirectories = (
+    candidate: EffectiveCommand,
+    directories: DirectorySet,
+  ): DirectorySet => {
+    let current = directories;
+    for (const step of candidate.cwd ?? [])
+      current =
+        step === "unknown"
+          ? new Set([UNKNOWN_DIRECTORY])
+          : step === "home"
+            ? new Set(resolveDirectory("~", current))
+            : dynamicDirectoryTarget(step)
+              ? new Set([UNKNOWN_DIRECTORY])
+              : new Set(resolveDirectory(step.text, current));
+    return current;
+  };
   const checkCandidateWrites = (
     candidate: EffectiveCommand,
     redirects: ShellWord[],
-    directories: DirectorySet,
+    shellDirectories: DirectorySet,
   ): DirectoryFlow[] => {
-    for (const target of writeTargets({
-      ...candidate,
-      args: [...candidate.args, ...redirects],
-    })) {
+    for (const target of redirects) checkTarget(target, shellDirectories);
+    const directories = runDirectories(candidate, shellDirectories);
+    for (const target of writeTargets(candidate)) {
       checkTarget(target, directories);
     }
+    if (candidate.name === "rsync")
+      for (const { target, directory } of rsyncDestinationWrites(
+        candidate.args,
+      ))
+        checkTarget(
+          target,
+          dynamicDirectoryTarget(directory)
+            ? new Set([UNKNOWN_DIRECTORY])
+            : new Set(resolveDirectory(directory.text, directories)),
+        );
     if (candidate.name === "sed") {
       const script = sedScript(candidate.args);
       if (script) {
@@ -5295,20 +6347,13 @@ function shellWriteFlow(
     for (const candidate of commandCandidates(words)) {
       const start = words.length - candidate.args.length;
       codeWords.add(start - 1);
-      if (candidate.name === "eval")
-        candidate.args.forEach((_, k) => codeWords.add(start + k));
-      else if (SHELL_COMMANDS.includes(candidate.name)) {
-        const flag = candidate.args.findIndex((word) =>
-          SHELL_COMMAND_FLAG.test(word.text),
-        );
-        const stop = candidate.args.findIndex((word) => word.text === "--");
-        if (flag !== -1 && (stop === -1 || flag < stop))
-          codeWords.add(start + flag + 1);
-      }
+      for (const payload of commandPayloads(candidate))
+        for (const k of payload.at) codeWords.add(start + k);
     }
     const sedWords = sedScriptWords(words);
     const alternatives = words.map((word, index): ShellWord[][] => {
-      if (index < firstWord) return [[word]];
+      // Stdin text is no argument; a shell's stdin script is code.
+      if (index < firstWord || word.redirect === "string") return [[word]];
       const code = codeWords.has(index);
       // A sed script word is read as sed gets it: checkCandidateWrites
       // reads no script word that still holds a reference.
@@ -5330,7 +6375,12 @@ function shellWriteFlow(
       // Command output can be any words, quoted or not.
       if (!code && word.outputAt?.length) unknown.push(word);
       if (!word.refs) return [[word]];
-      const expansion = expandWord(word, variables);
+      // Code is checked with the values the line sets even where eval or
+      // source may change them: `P='touch …'; eval "$P"`.
+      const expansion = expandWord(
+        word,
+        code ? valuesSetOnLine(variables) : variables,
+      );
       if (expansion.unresolvable || (expansion.unknownValue && !code))
         unknown.push(word);
       if (!expansion.changed && !sed) return [[word]];
@@ -5471,8 +6521,10 @@ function shellWriteFlow(
           ? words.slice(0, words.length - candidates[0].args.length)
           : words;
         if (
-          candidates.some((candidate) => candidate.name === "function") ||
-          head.some((word) => LOOP_KEYWORDS.includes(word.text))
+          head.some(
+            (word) =>
+              word.text === "function" || LOOP_KEYWORDS.includes(word.text),
+          )
         )
           markOpaque(index);
         append({ kind: "simple", command: token });
@@ -5654,6 +6706,9 @@ function checkBashSafety(
     parses: [0, 1, 2, 3].map(() => new Map<string, ShellWord[][]>()),
     lines: new Map(),
     commands: [0, 1].map(() => new Map<string, EffectiveCommand[]>()),
+    candidates: new WeakMap(),
+    variables: new Map(),
+    pastWrapperCap: false,
   };
   try {
     return checkBashCommand(commandValue, cwd, codexHome, shell);
@@ -5673,6 +6728,8 @@ function checkBashCommand(
 
   // Past the budget no check follows every find list, so refuse first.
   if (findRunsPastCap(command)) return denyShellPath("{}", true);
+  // Past the wrapper budget no check sees every command the line may run.
+  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
 
   const protectedWrite = shellWriteDecision(command, cwd, shell);
   if (protectedWrite) return protectedWrite;
@@ -5738,12 +6795,20 @@ function checkBashCommand(
   // flag reads as the flag.
   const runsLn = collectCommands(command).some((cmd) => cmd.name === "ln");
   for (const line of commandLines(command)) {
-    for (const words of parseCommands(stripHeredocBodies(line), true, true)) {
+    const stripped = stripHeredocBodies(line);
+    for (const words of withNamesExpanded(
+      stripped,
+      parseCommands(stripped, true, true),
+    )) {
       const reason = destructiveReason(words, runsLn);
       if (reason) return denyMessage(reason, command);
     }
   }
 
+  // The checks above can build lists the first walk did not (an expanded
+  // payload, for example), and each list has its own wrapper budget. Read
+  // the flag again so that no check order can let a cut walk through.
+  if (memo?.pastWrapperCap) return denyShellPath("{}", true);
   return allow();
 }
 
@@ -5921,40 +6986,200 @@ function withoutGitGlobalOptions(words: ShellWord[]): ShellWord[] {
   return words.filter((_, i) => !dropped.has(i));
 }
 
-/**
- * The denial reason for one command, or null when it is safe or neutral. A
- * SAFE pattern wins over a DESTRUCTIVE one, but for rm only when every rm
- * operand is a temp operand: the temp SAFE patterns match one operand, so
- * without that `rm -rf /tmp/a ./src` would pass as safe.
- */
-function destructiveReason(words: ShellWord[], runsLn: boolean): string | null {
-  const plain = withoutGitGlobalOptions(words.filter((word) => !word.redirect));
-  const text = normalizeAbsolutePaths(patternText(plain));
-  const operands = rmOperands(words);
-  // SAFE reads only the command that runs (past wrappers), from its name on.
-  const runs = commandCandidates(plain)[0];
-  const safeText = runs
-    ? patternText([{ text: runs.name, quoted: false }, ...runs.args])
-    : "";
-  // A word that names rm with no rm the parser resolves fails closed.
-  if (
-    SAFE_PATTERNS.some((pattern) => pattern.test(safeText)) &&
-    operands !== null &&
-    operands.length === 0
-  )
+const DESTRUCTIVE_REASONS = {
+  checkoutPaths:
+    "git checkout -- discards uncommitted changes permanently. Use 'git stash' first.",
+  checkoutRefPaths:
+    "git checkout <ref> -- <path> overwrites working tree. Use 'git stash' first.",
+  restore:
+    "git restore discards uncommitted changes. Use 'git stash' or 'git diff' first.",
+  restoreWorktree:
+    "git restore --worktree/-W discards uncommitted changes permanently.",
+  resetHard:
+    "git reset --hard destroys uncommitted changes. Use 'git stash' first.",
+  resetMerge: "git reset --merge can lose uncommitted changes.",
+  clean:
+    "git clean -f removes untracked files permanently. Review with 'git clean -n' first.",
+  pushForce:
+    "Force push can destroy remote history. Use --force-with-lease if necessary.",
+  pushShortForce:
+    "Force push (-f) can destroy remote history. Use --force-with-lease if necessary.",
+  branchForceDelete:
+    "git branch -D force-deletes without merge check. Use -d for safety.",
+  rmRootOrHome:
+    "rm -rf on root or home paths is EXTREMELY DANGEROUS. This command will NOT be executed.",
+  rmCluster:
+    "rm -rf is destructive and requires human approval. Tell the member what you want to delete and why.",
+  rmSeparate:
+    "rm with separate -r -f flags is destructive and requires human approval.",
+  rmLong: "rm --recursive --force is destructive and requires human approval.",
+  stashDrop:
+    "git stash drop permanently deletes stashed changes. List stashes first.",
+  stashClear: "git stash clear permanently deletes ALL stashed changes.",
+};
+
+/** The destructive reason of one git command, or null. */
+function gitDestructiveReason(args: ShellWord[]): string | null {
+  let i = 0;
+  while (i < args.length && args[i].text.startsWith("-")) {
+    if (GIT_GLOBAL_VALUE_OPTIONS.includes(args[i].text)) i++;
+    i++;
+  }
+  const subcommand = args[i]?.text;
+  const rest = args.slice(i + 1);
+  if (subcommand === "stash") {
+    if (rest[0]?.text === "drop") return DESTRUCTIVE_REASONS.stashDrop;
+    if (rest[0]?.text === "clear") return DESTRUCTIVE_REASONS.stashClear;
     return null;
-  // rm has no option that takes a separate value, so its flags do not change
-  // what it removes; xargs adds operands the line does not show.
+  }
+  const grammar = subcommand ? GIT_GRAMMARS[subcommand] : undefined;
+  if (!grammar) return null;
+  const { some, sure, operands, paths } = gitOptions(rest, grammar);
+  const any = (...names: string[]) => names.some((name) => some.has(name));
+  switch (subcommand) {
+    case "reset":
+      if (any("--hard")) return DESTRUCTIVE_REASONS.resetHard;
+      if (any("--merge")) return DESTRUCTIVE_REASONS.resetMerge;
+      return null;
+    case "clean":
+      return any("-f", "--force") && !sure.has("-n") && !sure.has("--dry-run")
+        ? DESTRUCTIVE_REASONS.clean
+        : null;
+    case "push":
+      if (any("-f")) return DESTRUCTIVE_REASONS.pushShortForce;
+      // --mirror force-updates and deletes remote refs.
+      if (any("--force", "--mirror") || operands.some((o) => o.startsWith("+")))
+        return DESTRUCTIVE_REASONS.pushForce;
+      return null;
+    case "branch":
+      return any("-D") || (any("-d", "--delete") && any("-f", "--force"))
+        ? DESTRUCTIVE_REASONS.branchForceDelete
+        : null;
+    case "switch":
+      return any("-f", "--force", "--discard-changes")
+        ? DESTRUCTIVE_REASONS.checkoutPaths
+        : null;
+    case "checkout": {
+      if (any("-f", "--force")) return DESTRUCTIVE_REASONS.checkoutPaths;
+      // A new branch keeps the working tree.
+      if (any("-b", "-B", "--orphan")) return null;
+      const pathspecs = [...paths, ...operands.filter(isPathspecOperand)];
+      if (!pathspecs.length && !any("--pathspec-from-file")) return null;
+      const refs = operands.filter((o) => !isPathspecOperand(o));
+      return refs.length
+        ? DESTRUCTIVE_REASONS.checkoutRefPaths
+        : DESTRUCTIVE_REASONS.checkoutPaths;
+    }
+    case "restore":
+      if (!rest.length) return null;
+      if (any("-W", "--worktree")) return DESTRUCTIVE_REASONS.restoreWorktree;
+      return sure.has("-S") || sure.has("--staged")
+        ? null
+        : DESTRUCTIVE_REASONS.restore;
+  }
+  return null;
+}
+
+/**
+ * The destructive reason of one rm command, or null. rm reads its options
+ * in any order before `--` (GNU getopt), long ones by any prefix, and none
+ * takes a separate value. Recursive and forced together is destructive,
+ * unless every operand is a temp path (isTempOperand).
+ */
+function rmDestructiveReason(
+  rm: EffectiveCommand,
+  words: ShellWord[],
+  runsLn: boolean,
+): string | null {
+  const operands: ShellWord[] = [];
+  let recursive = false;
+  let force = false;
+  let cluster = false;
+  let longOnly = true;
+  let endOfOptions = false;
+  for (const word of rm.args) {
+    if (word.redirect) continue;
+    const text = word.text;
+    if (endOfOptions || text === "-" || !text.startsWith("-")) {
+      operands.push(word);
+      continue;
+    }
+    if (text === "--") {
+      endOfOptions = true;
+      continue;
+    }
+    if (text.startsWith("--")) {
+      const readings = longReadings(
+        text.slice(2).split("=")[0],
+        RM_LONG_OPTIONS,
+      );
+      if (readings.includes("recursive")) recursive = true;
+      if (readings.includes("force")) force = true;
+      continue;
+    }
+    const letters = text.slice(1);
+    const r = /[rR]/.test(letters);
+    const f = letters.includes("f");
+    if (r || f) longOnly = false;
+    if (r && f) cluster = true;
+    recursive ||= r;
+    force ||= f;
+  }
+  if (!recursive || !force) return null;
   if (
-    runs?.name === "rm" &&
-    !runByXargs(plain, runs) &&
-    operands !== null &&
+    !runByXargs(words, rm) &&
     operands.length > 0 &&
     operands.every((word) => isTempOperand(word, runsLn))
   )
     return null;
+  const reason = operands.some(isRootOrHomeOperand)
+    ? DESTRUCTIVE_REASONS.rmRootOrHome
+    : cluster
+      ? DESTRUCTIVE_REASONS.rmCluster
+      : longOnly
+        ? DESTRUCTIVE_REASONS.rmLong
+        : DESTRUCTIVE_REASONS.rmSeparate;
+  // A relative path is refused on purpose (task b5194917): the shell can
+  // move between the check and the run.
+  return operands.some(isRelativeOperand) ? withTempHint(reason) : reason;
+}
+
+function withTempHint(reason: string): string {
+  return (
+    `${reason} To remove your scratch in /tmp, write its absolute path, ` +
+    `for example \`rm -rf /tmp/<folder>\`.`
+  );
+}
+
+/**
+ * The denial reason for one command, or null when it is safe or neutral.
+ * git and rm are read by their options (gitDestructiveReason,
+ * rmDestructiveReason) wherever the parser finds them as the command that
+ * runs. The DESTRUCTIVE patterns still read the text, for a git or rm the
+ * parser does not resolve as a command (behind a runner it does not know,
+ * such as `uv run git reset --hard`).
+ */
+function destructiveReason(words: ShellWord[], runsLn: boolean): string | null {
+  const plain = words.filter((word) => !word.redirect);
+  const commands = commandCandidates(plain).filter((cmd) => !cmd.wrapper);
+  const gits = commands.filter((cmd) => cmd.name === "git");
+  const rms = commands.filter((cmd) => cmd.name === "rm");
+  for (const git of gits) {
+    const reason = gitDestructiveReason(git.args);
+    if (reason) return reason;
+  }
+  for (const rm of rms) {
+    const reason = rmDestructiveReason(rm, plain, runsLn);
+    if (reason) return reason;
+  }
+  const text = normalizeAbsolutePaths(
+    patternText(withoutGitGlobalOptions(plain)),
+  );
+  const operands = rmOperands(words);
   for (const [pattern, reason] of DESTRUCTIVE_PATTERNS) {
     if (!pattern.test(text)) continue;
+    // The parsed command decides for its own kind.
+    if (pattern.source.startsWith("git") ? gits.length : rms.length) continue;
     // `rm -rf /tmp/a ./src` is not a root or home deletion.
     if (
       pattern === RM_ROOT_OR_HOME &&
@@ -5962,12 +7187,7 @@ function destructiveReason(words: ShellWord[], runsLn: boolean): string | null {
       !operands.some(isRootOrHomeOperand)
     )
       continue;
-    // A relative path is refused on purpose (task b5194917): the shell can
-    // move between the check and the run.
-    return operands?.some(isRelativeOperand)
-      ? `${reason} To remove your scratch in /tmp, write its absolute path, ` +
-          `for example \`rm -rf /tmp/<folder>\`.`
-      : reason;
+    return operands?.some(isRelativeOperand) ? withTempHint(reason) : reason;
   }
   return null;
 }

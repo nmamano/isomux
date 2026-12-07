@@ -1,0 +1,745 @@
+// The wrappers and shells the safety hook reads through (task e2daebfa):
+// each program's option grammar, and what its options do to the command it
+// runs. server/safety-policy.ts parses with these tables.
+
+/**
+ * Shell keywords that stand in front of the command that runs. `function`
+ * and `coproc` also take a name (commandCandidates).
+ */
+export const COMMAND_KEYWORDS = [
+  "if",
+  "while",
+  "until",
+  "do",
+  "then",
+  "else",
+  "elif",
+  "{",
+  "}",
+  "!",
+];
+
+/** Interpreters whose `-c` argument is a command line, not an ordinary string */
+export const SHELL_COMMANDS = [
+  "bash",
+  "sh",
+  "zsh",
+  "dash",
+  "ksh",
+  "ash",
+  "mksh",
+  "rbash",
+  "posh",
+  "yash",
+  "fish",
+  "csh",
+  "tcsh",
+];
+
+/**
+ * A program that runs another command (task e2daebfa): its options, and what
+ * they do to the command it runs. The wrapped command is checked by every
+ * check as if it ran alone.
+ *
+ * The option grammar has two jobs. A value option keeps its value out of
+ * command position: `sudo -u nil pkill …` runs pkill, not nil. A known flag
+ * keeps the unknown-option fallback (parseWrapper) from firing: without it,
+ * `xargs -r grep -l killall` would also read `killall` as a command.
+ * The same letter differs between programs (`-r` takes a value for sudo, not
+ * for xargs), so each program has its own grammar. A long option may be any
+ * prefix of its name (getopt.ts), except where `prefixes` is false.
+ */
+export type WrapperSpec = {
+  /** Short option letters that take a value: the rest of the word, or the next word. */
+  shortValue?: string;
+  /** Short option letters that take no value. */
+  shortFlag?: string;
+  /** Short option letters whose value can only be attached (`-i{}`). */
+  shortOptional?: string;
+  /** Long option names that take a value: after `=`, or the next word. */
+  longValue?: readonly string[];
+  /** Long option names that take no value, or one only after `=`. */
+  longFlag?: readonly string[];
+  /** False for a program that reads only full long names. */
+  prefixes?: false;
+  /** `-5`: a number is an option (nice's old adjustment form). */
+  numeric?: true;
+  /** An option word the grammar does not know is an operand (faketime). */
+  unknownIsOperand?: true;
+  /** The operands before the command (timeout DURATION, flock FILE). */
+  operands?: number;
+  /** The program runs no command from its words (su, sg, script, watch). */
+  runs?: false;
+  /** Listed among the candidates as well: it has payloads or writes of its own. */
+  report?: true;
+  /** Options after which no command runs (taskset -p PID). */
+  noCommand?: readonly string[];
+  /** Options whose value is the directory the command runs in. */
+  chdir?: readonly string[];
+  /** Options that run the command in a user's home directory. */
+  login?: readonly string[];
+  /** Options whose value is a file the program itself writes. */
+  writes?: readonly string[];
+  /** Options whose value is a command line a shell runs. */
+  payload?: readonly string[];
+  /** Options whose value is a file the program reads into the command's
+   *  words (xargs -a). */
+  reads?: readonly string[];
+};
+
+export const SU_SPEC: WrapperSpec = {
+  shortValue: "cgGsw",
+  shortFlag: "flmphV",
+  longValue: [
+    "command",
+    "session-command",
+    "group",
+    "supp-group",
+    "shell",
+    "whitelist-environment",
+  ],
+  longFlag: ["fast", "login", "preserve-environment", "pty", "help", "version"],
+  runs: false,
+  report: true,
+  login: ["-l", "--login"],
+  payload: ["-c", "--command", "--session-command"],
+};
+
+export const WRAPPERS: Record<string, WrapperSpec> = {
+  sudo: {
+    shortValue: "ugUpChrtDRTc",
+    shortFlag: "nkKbEHilPSsvAeV",
+    longValue: [
+      "user",
+      "group",
+      "other-user",
+      "prompt",
+      "close-from",
+      "host",
+      "role",
+      "type",
+      "chdir",
+      "chroot",
+      "command-timeout",
+      "class",
+    ],
+    longFlag: [
+      "non-interactive",
+      "reset-timestamp",
+      "remove-timestamp",
+      "background",
+      "preserve-env",
+      "set-home",
+      "login",
+      "list",
+      "preserve-groups",
+      "stdin",
+      "shell",
+      "validate",
+      "askpass",
+      "edit",
+      "help",
+      "version",
+    ],
+    chdir: ["-D", "--chdir"],
+    login: ["-i", "--login"],
+  },
+  doas: { shortValue: "uC", shortFlag: "nsL" },
+  run0: {
+    shortValue: "ugD",
+    longValue: [
+      "user",
+      "group",
+      "nice",
+      "chdir",
+      "setenv",
+      "unit",
+      "property",
+      "description",
+      "slice",
+      "machine",
+    ],
+    longFlag: [
+      "slice-inherit",
+      "no-ask-password",
+      "background",
+      "pty",
+      "pipe",
+      "help",
+      "version",
+    ],
+    chdir: ["-D", "--chdir"],
+  },
+  pkexec: {
+    longValue: ["user"],
+    longFlag: ["keep-cwd", "disable-internal-agent", "help", "version"],
+    prefixes: false,
+  },
+  env: {
+    shortValue: "uCS",
+    shortFlag: "i0v",
+    longValue: ["unset", "chdir", "split-string"],
+    longFlag: [
+      "ignore-environment",
+      "null",
+      "debug",
+      "default-signal",
+      "ignore-signal",
+      "block-signal",
+      "list-signal-handling",
+      "help",
+      "version",
+    ],
+    chdir: ["-C", "--chdir"],
+    payload: ["-S", "--split-string"],
+    report: true,
+  },
+  // GNU time: `time -o FILE` writes FILE. The bash keyword takes -p only.
+  time: {
+    shortValue: "of",
+    shortFlag: "vpaqV",
+    longValue: ["output", "format"],
+    longFlag: ["verbose", "portability", "append", "quiet", "help", "version"],
+    report: true,
+    writes: ["-o", "--output"],
+  },
+  xargs: {
+    shortValue: "InPdasLE",
+    shortFlag: "r0tpxo",
+    // -i, -e and -l take a value only attached (`-i{}`).
+    shortOptional: "iel",
+    longValue: [
+      "arg-file",
+      "delimiter",
+      "max-args",
+      "max-procs",
+      "max-chars",
+      "process-slot-var",
+    ],
+    report: true,
+    reads: ["-a", "--arg-file"],
+    longFlag: [
+      "no-run-if-empty",
+      "null",
+      "verbose",
+      "interactive",
+      "exit",
+      "open-tty",
+      "show-limits",
+      "max-lines",
+      "replace",
+      "eof",
+      "help",
+      "version",
+    ],
+  },
+  nohup: {},
+  builtin: {},
+  command: { shortFlag: "pvV", prefixes: false },
+  exec: { shortValue: "a", shortFlag: "cl", prefixes: false },
+  timeout: {
+    shortValue: "sk",
+    shortFlag: "v",
+    longValue: ["signal", "kill-after"],
+    longFlag: ["foreground", "preserve-status", "verbose", "help", "version"],
+    operands: 1,
+  },
+  nice: {
+    shortValue: "n",
+    longValue: ["adjustment"],
+    longFlag: ["help", "version"],
+    numeric: true,
+  },
+  ionice: {
+    shortValue: "cnpPu",
+    shortFlag: "tVh",
+    longValue: ["class", "classdata", "pid", "pgid", "uid"],
+    longFlag: ["ignore", "help", "version"],
+    noCommand: ["-p", "--pid", "-P", "--pgid", "-u", "--uid"],
+  },
+  stdbuf: {
+    shortValue: "ioe",
+    longValue: ["input", "output", "error"],
+    longFlag: ["help", "version"],
+  },
+  setsid: {
+    shortFlag: "cfwhV",
+    longFlag: ["ctty", "fork", "wait", "help", "version"],
+  },
+  // flock FILE CMD, flock FILE -c LINE, flock FD. It creates FILE.
+  flock: {
+    shortValue: "wEc",
+    shortFlag: "sexunoFhV",
+    longValue: ["timeout", "conflict-exit-code", "command"],
+    longFlag: [
+      "shared",
+      "exclusive",
+      "unlock",
+      "nonblock",
+      "close",
+      "no-fork",
+      "verbose",
+      "help",
+      "version",
+    ],
+    operands: 1,
+    report: true,
+    payload: ["-c", "--command"],
+  },
+  taskset: {
+    shortFlag: "apcVh",
+    longFlag: ["all-tasks", "pid", "cpu-list", "help", "version"],
+    operands: 1,
+    noCommand: ["-p", "--pid"],
+  },
+  chrt: {
+    shortValue: "TPD",
+    shortFlag: "abdfiopRrvmhV",
+    longValue: ["sched-runtime", "sched-period", "sched-deadline"],
+    longFlag: [
+      "all-tasks",
+      "batch",
+      "deadline",
+      "fifo",
+      "idle",
+      "max",
+      "other",
+      "pid",
+      "reset-on-fork",
+      "rr",
+      "verbose",
+      "help",
+      "version",
+    ],
+    operands: 1,
+    noCommand: ["-p", "--pid", "-m", "--max"],
+  },
+  nsenter: {
+    shortValue: "tSGW",
+    shortFlag: "eFZahV",
+    shortOptional: "muinpCTUrw",
+    longValue: ["target", "setuid", "setgid", "wdns"],
+    longFlag: [
+      "all",
+      "mount",
+      "uts",
+      "ipc",
+      "net",
+      "pid",
+      "cgroup",
+      "time",
+      "user",
+      "root",
+      "wd",
+      "env",
+      "no-fork",
+      "preserve-credentials",
+      "follow-context",
+      "help",
+      "version",
+    ],
+    chdir: ["-w", "--wd"],
+  },
+  unshare: {
+    shortValue: "wRSG",
+    shortFlag: "muinpUCTfrchV",
+    longValue: [
+      "wd",
+      "root",
+      "setuid",
+      "setgid",
+      "propagation",
+      "setgroups",
+      "map-user",
+      "map-group",
+      "map-users",
+      "map-groups",
+      "monotonic",
+      "boottime",
+    ],
+    longFlag: [
+      "mount",
+      "uts",
+      "ipc",
+      "net",
+      "pid",
+      "user",
+      "cgroup",
+      "time",
+      "fork",
+      "map-root-user",
+      "map-current-user",
+      "map-auto",
+      "kill-child",
+      "mount-proc",
+      "keep-caps",
+      "help",
+      "version",
+    ],
+    chdir: ["-w", "--wd"],
+  },
+  prlimit: {
+    shortValue: "po",
+    shortFlag: "hV",
+    shortOptional: "cdefilmnqrstuvxy",
+    longValue: ["pid", "output"],
+    longFlag: [
+      "as",
+      "core",
+      "cpu",
+      "data",
+      "fsize",
+      "locks",
+      "memlock",
+      "msgqueue",
+      "nice",
+      "nofile",
+      "nproc",
+      "rss",
+      "rtprio",
+      "rttime",
+      "sigpending",
+      "stack",
+      "noheadings",
+      "raw",
+      "verbose",
+      "help",
+      "version",
+    ],
+    noCommand: ["-p", "--pid"],
+  },
+  su: SU_SPEC,
+  // runuser -u USER CMD runs CMD; without -u it is su.
+  runuser: {
+    ...SU_SPEC,
+    shortValue: "cgGswu",
+    longValue: [...(SU_SPEC.longValue ?? []), "user"],
+  },
+  // sg [-] [GROUP [-c] LINE]
+  sg: { runs: false, report: true, prefixes: false },
+  script: {
+    shortValue: "cEIOBTm",
+    shortFlag: "aefqhV",
+    shortOptional: "t",
+    longValue: [
+      "command",
+      "echo",
+      "log-in",
+      "log-out",
+      "log-io",
+      "log-timing",
+      "logging-format",
+      "output-limit",
+    ],
+    longFlag: [
+      "append",
+      "return",
+      "flush",
+      "force",
+      "quiet",
+      "timing",
+      "help",
+      "version",
+    ],
+    runs: false,
+    report: true,
+    payload: ["-c", "--command"],
+    writes: [
+      "-I",
+      "--log-in",
+      "-O",
+      "--log-out",
+      "-B",
+      "--log-io",
+      "-T",
+      "--log-timing",
+    ],
+  },
+  // watch runs its words, joined, through sh -c.
+  watch: {
+    shortValue: "nq",
+    shortFlag: "bcegprtwvxh",
+    shortOptional: "d",
+    longValue: ["interval"],
+    longFlag: [
+      "beep",
+      "color",
+      "no-color",
+      "differences",
+      "errexit",
+      "chgexit",
+      "equexit",
+      "exec",
+      "no-rerun",
+      "no-title",
+      "no-wrap",
+      "precise",
+      "help",
+      "version",
+    ],
+    runs: false,
+    report: true,
+  },
+  setpriv: {
+    shortFlag: "dhV",
+    longValue: [
+      "reuid",
+      "regid",
+      "ruid",
+      "euid",
+      "rgid",
+      "egid",
+      "groups",
+      "inh-caps",
+      "ambient-caps",
+      "bounding-set",
+      "securebits",
+      "pdeathsig",
+      "selinux-label",
+      "apparmor-profile",
+    ],
+    longFlag: [
+      "dump",
+      "nnp",
+      "no-new-privs",
+      "keep-groups",
+      "clear-groups",
+      "init-groups",
+      "reset-env",
+      "help",
+      "version",
+    ],
+  },
+  numactl: {
+    shortValue: "iNmpCPw",
+    shortFlag: "labsHV",
+    longValue: [
+      "interleave",
+      "cpunodebind",
+      "membind",
+      "preferred",
+      "physcpubind",
+      "preferred-many",
+      "weighted-interleave",
+    ],
+    longFlag: ["localalloc", "all", "balancing", "show", "hardware"],
+  },
+  // chroot NEWROOT CMD runs CMD in NEWROOT's /.
+  chroot: {
+    longValue: ["userspec", "groups"],
+    longFlag: ["skip-chdir", "help", "version"],
+    operands: 1,
+  },
+  strace: {
+    shortValue: "abeEIoOpPsSuUX",
+    shortFlag: "cCdDfFhiknqrtTvVwxyYzZ",
+    longValue: [
+      "output",
+      "string-limit",
+      "attach",
+      "trace-path",
+      "user",
+      "env",
+      "columns",
+      "summary-columns",
+      "summary-sort-by",
+      "detach-on",
+      "argv0",
+      "stack-trace-frame-limit",
+      "syscall-limit",
+      "summary-syscall-overhead",
+      "trace",
+      "signal",
+      "status",
+      "inject",
+      "fault",
+    ],
+    longFlag: [
+      "follow-forks",
+      "output-separately",
+      "output-append-mode",
+      "summary",
+      "summary-only",
+      "summary-wall-clock",
+      "daemonize",
+      "relative-timestamps",
+      "absolute-timestamps",
+      "syscall-times",
+      "instruction-pointer",
+      "stack-trace",
+      "no-abbrev",
+      "debug",
+      "help",
+      "version",
+    ],
+    report: true,
+    writes: ["-o", "--output"],
+  },
+  ltrace: {
+    shortValue: "aADeFlnopsuwx",
+    shortFlag: "bcCfhiLrStTV",
+    longValue: ["output", "align", "indent", "library"],
+    longFlag: ["demangle", "help", "version"],
+    report: true,
+    writes: ["-o", "--output"],
+  },
+  // valgrind's options are all --name=value.
+  valgrind: {
+    shortFlag: "qvh",
+    longValue: ["log-file", "xml-file", "tool"],
+    longFlag: ["help", "version", "quiet", "verbose", "trace-children"],
+    prefixes: false,
+    report: true,
+    writes: ["--log-file", "--xml-file"],
+  },
+  fakeroot: {
+    shortValue: "lsib",
+    shortFlag: "uhv",
+    longValue: ["lib", "faked", "fd-base"],
+    longFlag: ["unknown-is-real", "help", "version"],
+    report: true,
+    writes: ["-s"],
+  },
+  // faketime [-m] [-f] TIMESTAMP CMD. Its own loop, not getopt: a word it
+  // does not know is the timestamp, also one with a dash (`-1d`).
+  faketime: {
+    shortFlag: "mfhv",
+    shortValue: "p",
+    longValue: ["date-prog"],
+    longFlag: ["exclude-monotonic", "disable-shm", "help", "version"],
+    operands: 1,
+    prefixes: false,
+    unknownIsOperand: true,
+  },
+  firejail: { prefixes: false },
+  sshpass: { shortValue: "pfdP", shortFlag: "vhV", shortOptional: "e" },
+  chronic: { shortFlag: "ev" },
+  unbuffer: { shortFlag: "p", prefixes: false },
+  eatmydata: {},
+  nocache: { shortValue: "nD", prefixes: false },
+  torsocks: {
+    shortValue: "upaP",
+    shortFlag: "idqh",
+    longValue: ["user", "pass", "address", "port"],
+    longFlag: ["isolate", "quiet", "help", "version", "shell"],
+  },
+  proxychains: { shortValue: "f", shortFlag: "q", prefixes: false },
+  proxychains4: { shortValue: "f", shortFlag: "q", prefixes: false },
+  "systemd-run": {
+    shortValue: "puEHMs",
+    shortFlag: "dtPqrGShV",
+    longValue: [
+      "property",
+      "unit",
+      "setenv",
+      "host",
+      "machine",
+      "slice",
+      "description",
+      "nice",
+      "uid",
+      "gid",
+      "working-directory",
+      "service-type",
+      "on-active",
+      "on-boot",
+      "on-startup",
+      "on-unit-active",
+      "on-unit-inactive",
+      "on-calendar",
+      "on-clock-change",
+      "on-timezone-change",
+      "timer-property",
+      "path-property",
+      "socket-property",
+      "expand-environment",
+      "json",
+    ],
+    longFlag: [
+      "user",
+      "system",
+      "scope",
+      "same-dir",
+      "pty",
+      "pipe",
+      "quiet",
+      "remain-after-exit",
+      "collect",
+      "shell",
+      "wait",
+      "no-block",
+      "no-ask-password",
+      "send-sighup",
+      "slice-inherit",
+      "help",
+      "version",
+    ],
+    chdir: ["--working-directory"],
+  },
+  // busybox APPLET: the next word is the command.
+  busybox: { prefixes: false },
+};
+
+// A shell's options: `-c`'s value is the payload, which commandPayloads reads.
+// Taking it as a value here keeps it out of command position. bash reads
+// only full long names.
+export const SHELL_SPEC: WrapperSpec = {
+  shortValue: "coO",
+  shortFlag: "lisexuvnrabefhkmptBCEHPT",
+  longValue: ["rcfile", "init-file"],
+  longFlag: [
+    "login",
+    "norc",
+    "noprofile",
+    "posix",
+    "noediting",
+    "restricted",
+    "verbose",
+    "debugger",
+    "dump-strings",
+    "dump-po-strings",
+    "pretty-print",
+    "help",
+    "version",
+  ],
+  prefixes: false,
+};
+
+/**
+ * The names a spec gives a role (writes, payload, chdir, login, reads,
+ * noCommand) that its own grammar does not hold. Such a name never matches
+ * an option the parse reads, so the role would never apply.
+ */
+export function wrapperSpecErrors(
+  specs: Readonly<Record<string, WrapperSpec>>,
+): string[] {
+  const errors: string[] = [];
+  for (const [program, spec] of Object.entries(specs)) {
+    const known = (name: string) =>
+      name.startsWith("--")
+        ? [...(spec.longValue ?? []), ...(spec.longFlag ?? [])].includes(
+            name.slice(2),
+          )
+        : name.length === 2 &&
+          [spec.shortValue, spec.shortFlag, spec.shortOptional].some((set) =>
+            set?.includes(name[1]),
+          );
+    for (const role of [
+      "writes",
+      "payload",
+      "chdir",
+      "login",
+      "reads",
+      "noCommand",
+    ] as const)
+      for (const name of spec[role] ?? [])
+        if (!known(name)) errors.push(`${program} ${role} ${name}`);
+  }
+  return errors;
+}
+
+const SPEC_ERRORS = wrapperSpecErrors(WRAPPERS);
+if (SPEC_ERRORS.length)
+  throw new Error(
+    `Wrapper spec names an unknown option: ${SPEC_ERRORS.join(", ")}`,
+  );
