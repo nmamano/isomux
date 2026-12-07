@@ -3,8 +3,8 @@
 //
 // KILLED_SENDER_PACK: the pack fit of a scheduled message's sender at the
 // enqueue, while the sender lives and after its kill.
-// CHECK_BEFORE_AWAIT, the "target" path: deliverCronjobToAgent awaits
-// prepareEnqueue after the run start checked the maker's limits.
+// RECHECK_AFTER_AWAIT, the "target" path: deliverCronjobToAgent checks the
+// maker's limits again after it awaits prepareEnqueue.
 // RESUME_ORDER: fireLimitResume saves the cleared resume before it sends.
 
 import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test";
@@ -166,12 +166,12 @@ describe("Messages conformance: the office", () => {
 });
 
 describe("Runs conformance: the office", () => {
-  // Gap checkBeforeAwait, the send of a job with a target agent: the run
-  // start checked the maker's limits; inside the await of prepareEnqueue the
-  // member moves the maker below Standard; the message still goes out.
-  // MUTANT (= the fix "recheck"): deliverCronjobToAgent checks the maker's
-  // limits again after the await (dies: "target" is not measured).
-  it("CHECK_BEFORE_AWAIT: the send of a target job goes out after a demotion inside its await", async () => {
+  // RECHECK_AFTER_AWAIT, the send of a job with a target agent: the run
+  // start checked the maker's limits; inside the await of prepareEnqueue
+  // the member moves the maker below Standard; the send is refused with the
+  // limit's reason, and no message goes out. MUTANT: deliverCronjobToAgent
+  // with no recheck after the await (dies: "target" is not measured).
+  it("RECHECK_AFTER_AWAIT: the send of a target job is refused after a demotion inside its await", async () => {
     const o = await office();
     const maker = await o.spawn("Maker");
     const receiver = await o.spawn("Receiver");
@@ -210,15 +210,26 @@ describe("Runs conformance: the office", () => {
         "the send ends",
       );
       expect(demoted).toBe(1);
-      const late = received() ? ["target"] : [];
+      const first = o.srv.cronjobManager.findRun(job.id, run.id);
+      const keyOf = (r: typeof first) =>
+        (r?.errorReasonMessage?.[0] as { key?: string } | undefined)?.key;
 
       // The enabling condition: after the demotion, a run is refused at its
-      // start.
+      // start, with the limit's reason.
       const next = o.srv.cronjobManager.runCronjobNow(job.id, "Morgan")!;
       expect(next.status).toBe("failed");
+      expect(keyOf(next)).toBe("systemEntries.scheduleRun.limit.access");
 
-      expect(late).toEqual(
-        strings(runsDef("CHECK_BEFORE_AWAIT"), "CHECK_BEFORE_AWAIT").filter(
+      // Refused: failed with the same reason as a refusal at the start, and
+      // nothing delivered.
+      const refused =
+        !received() &&
+        first?.status === "failed" &&
+        keyOf(first) === keyOf(next)
+          ? ["target"]
+          : [];
+      expect(refused).toEqual(
+        strings(runsDef("RECHECK_AFTER_AWAIT"), "RECHECK_AFTER_AWAIT").filter(
           (s) => s === "target",
         ),
       );

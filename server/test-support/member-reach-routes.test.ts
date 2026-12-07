@@ -1031,7 +1031,7 @@ describe("the run start of a killed agent's schedule", () => {
   }
   const STARTED = { refused: false, key: null, session: true };
 
-  // MUTANTS: memberLimitRefusal with no check for a maker that is not live
+  // MUTANTS: memberLimitCheck with no check for a maker that is not live
   // (dies on the refusal after the kill); every killed maker refused (dies
   // on the first start).
   it("of Alice, who has her own OS user: within the killed agent's settings it runs; lowered before the kill it is refused", async () => {

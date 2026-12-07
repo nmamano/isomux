@@ -184,18 +184,68 @@ export async function scheduleLimitBreachFor(
   jobUserId: string | null,
   agentUserId: string | null,
 ): Promise<ScheduleLimitAnswer> {
+  const inside = await scheduleFolderAnswerFor(
+    job,
+    agent,
+    jobUserId,
+    agentUserId,
+  );
+  const answer = scheduleLimitAnswerWith(
+    job,
+    agent,
+    jobUserId,
+    agentUserId,
+    inside,
+  );
+  // The folder was read whenever the limits read it.
+  if (answer === "folderUnread")
+    throw new Error("schedule limits: the folder answer is missing");
+  return answer;
+}
+
+// Whether the limits on `agent` read the job's folder, and on one host:
+// only then is the folder answer read.
+function readsFolderOn(
+  head: ReturnType<typeof limitHead>,
+  jobUserId: string | null,
+  agentUserId: string | null,
+): boolean {
+  return head.readFolder && sameAgentHost(jobUserId, agentUserId);
+}
+
+// The folder answer scheduleLimitBreachFor reads: whether the job's folder
+// is inside the agent's, through the host of the agent's manager. Undefined
+// when the limits do not read the folder.
+export async function scheduleFolderAnswerFor(
+  job: ScheduleLimitJob,
+  agent: ScheduleLimitAgent,
+  jobUserId: string | null,
+  agentUserId: string | null,
+): Promise<boolean | undefined> {
+  if (!readsFolderOn(limitHead(job, agent), jobUserId, agentUserId))
+    return undefined;
+  return folderInsideFor(job.cwd, agent.cwd, agentUserId);
+}
+
+// scheduleLimitBreachFor with the folder answer given (`inside`, from
+// scheduleFolderAnswerFor), so it is sync: the recheck of a run start after
+// its last await. "folderUnread" when the limits now read the folder and
+// `inside` is undefined.
+export function scheduleLimitAnswerWith(
+  job: ScheduleLimitJob,
+  agent: ScheduleLimitAgent,
+  jobUserId: string | null,
+  agentUserId: string | null,
+  inside: boolean | undefined,
+): ScheduleLimitAnswer | "folderUnread" {
   const head = limitHead(job, agent);
-  const sameHost = head.readFolder && sameAgentHost(jobUserId, agentUserId);
+  const sameHost = readsFolderOn(head, jobUserId, agentUserId);
   if (head.readFolder && !sameHost)
     console.error(
       `[schedule-limits] a job of ${jobUserId ?? "no member"} and an agent of ${agentUserId ?? "no member"} run as different OS users; refused`,
     );
-  return limitAnswer(
-    head,
-    job,
-    sameHost,
-    sameHost && (await folderInsideFor(job.cwd, agent.cwd, agentUserId)),
-  );
+  if (sameHost && inside === undefined) return "folderUnread";
+  return limitAnswer(head, job, sameHost, sameHost && inside === true);
 }
 
 // Whether `dir` is `agentDir` or inside it; both already resolved.

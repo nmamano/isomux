@@ -9,9 +9,12 @@
 // - a member run whose runner is not connected, whose folder is missing, or
 //   whose checks throw ends failed, starts nothing and frees its slot;
 // - a member command run whose checks throw ends failed, not running;
+// - a demotion of the maker inside the last await of a member's start (the
+//   office sign-in of a session, the folder check of a command) refuses the
+//   run with the limit's reason, and it starts nothing (task 4de6daf2);
 // - a send into a member run claims first and frees the claim on a refusal;
 // - the folder limits resolve a member's links as the member.
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -30,12 +33,14 @@ import { createMember, deleteUserById } from "../users.ts";
 import { forgetMemberOsUser, recordMemberOsUser } from "../member-os-users.ts";
 import { isolateMember, type IsolatedMember } from "./member-host-fixture.ts";
 import { folderInsideFor } from "../cron-agent-limits.ts";
+import * as agentFolder from "../agent-folder.ts";
 import { spawnLimitRefusal } from "../policy/spawns.ts";
 import { english } from "../i18n.ts";
 import { renderLogText } from "../../shared/i18n/log-message.ts";
 import { msg } from "../../shared/i18n/log-message.ts";
 import type { LogText } from "../../shared/i18n/log-message.ts";
 import type { AskRunResult } from "../ask-command-runner.ts";
+import type { MemberLimitCheck } from "../cron-agent-fire.ts";
 import { ownOsUserLine } from "../system-prompt.ts";
 import { STATE_ROOT } from "../config.ts";
 import { claudeProjectDir } from "../cwd-utils.ts";
@@ -109,6 +114,11 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
+// A member limit check that answers `refusal`; a pass rechecks clean.
+const passed: MemberLimitCheck = { refusal: null, recheck: () => null };
+const asCheck = (refusal: LogText | null): MemberLimitCheck =>
+  refusal === null ? passed : { refusal };
+
 function manager(over: Partial<CronDeps> = {}) {
   const fake = new FakeBackend({
     session: {
@@ -132,9 +142,9 @@ function manager(over: Partial<CronDeps> = {}) {
       calls.officeLimit++;
       return null;
     },
-    memberLimitRefusal: async () => {
+    memberLimitCheck: async () => {
       calls.memberLimit++;
-      return null;
+      return passed;
     },
     prepareSkillFolder: async () => {
       calls.skills++;
@@ -193,7 +203,7 @@ describe("the start of a member's session run", () => {
   it("is recorded running at once and holds its slot while its checks run; then it starts", async () => {
     const gate = deferred<LogText | null>();
     const { mgr, fake, calls } = manager({
-      memberLimitRefusal: () => gate.promise,
+      memberLimitCheck: () => gate.promise.then(asCheck),
     });
     const job = mgr.addCronjob(input());
     const run = mgr.runCronjobNow(job.id, "Alice")!;
@@ -227,7 +237,7 @@ describe("the start of a member's session run", () => {
   it("makes a tick in the gap a skip", async () => {
     const gate = deferred<LogText | null>();
     const { mgr, fake, sched, setNow } = manager({
-      memberLimitRefusal: () => gate.promise,
+      memberLimitCheck: () => gate.promise.then(asCheck),
     });
     const job = mgr.addCronjob(input());
     mgr.startCronjobScheduler();
@@ -251,7 +261,9 @@ describe("the start of a member's session run", () => {
   // or goOn() without owns() (dies on the session count).
   it("ends a run deleted in the gap as failed and starts nothing", async () => {
     const gate = deferred<LogText | null>();
-    const { mgr, fake } = manager({ memberLimitRefusal: () => gate.promise });
+    const { mgr, fake } = manager({
+      memberLimitCheck: () => gate.promise.then(asCheck),
+    });
     const job = mgr.addCronjob(input());
     const run = mgr.runCronjobNow(job.id, "Alice")!;
     await settle();
@@ -268,7 +280,7 @@ describe("the start of a member's session run", () => {
     const gate = deferred<LogText | null>();
     let stopping = false;
     const { mgr, fake } = manager({
-      memberLimitRefusal: () => gate.promise,
+      memberLimitCheck: () => gate.promise.then(asCheck),
       isStopping: () => stopping,
     });
     const job = mgr.addCronjob(input());
@@ -343,7 +355,7 @@ describe("the start of a member's session run", () => {
   // the tick records a skip).
   it("ends the run failed when a check throws, and frees its slot", async () => {
     const { mgr, fake, sched, setNow } = manager({
-      memberLimitRefusal: async () => {
+      memberLimitCheck: async () => {
         throw new Error("check broke");
       },
     });
@@ -366,7 +378,9 @@ describe("the start of a member's session run", () => {
   // MUTANT: a webhook fire that skips the member branch.
   it("takes the same path for a webhook fire", async () => {
     const gate = deferred<LogText | null>();
-    const { mgr, fake } = manager({ memberLimitRefusal: () => gate.promise });
+    const { mgr, fake } = manager({
+      memberLimitCheck: () => gate.promise.then(asCheck),
+    });
     const job = mgr.addCronjob(input());
     const run = mgr.runCronjobFromWebhook(
       job.id,
@@ -420,7 +434,7 @@ describe("a member's command run", () => {
   it("ends failed when a check throws, and frees its slot", async () => {
     const commands: string[] = [];
     const { mgr } = manager({
-      memberLimitRefusal: async () => {
+      memberLimitCheck: async () => {
         throw new Error("check broke");
       },
       runCommand: (job) => {
@@ -453,6 +467,215 @@ describe("a member's command run", () => {
       "failed",
       [],
     ]);
+  });
+});
+
+// Task 4de6daf2: the limit check passes, then the maker is demoted inside
+// the start's LAST await; the recheck after it refuses the run with the
+// limit's reason, and nothing starts. Each case also runs with no demotion:
+// the run starts, after one recheck.
+describe("a demotion inside the last await of a member's start", () => {
+  const REFUSED: LogText = msg("systemEntries.scheduleRun.limit.access", {
+    agent: "Maker",
+  });
+  const keyOf = (run: { errorReasonMessage?: unknown } | null | undefined) =>
+    (
+      (run?.errorReasonMessage as unknown[] | undefined)?.[0] as
+        { key?: string } | undefined
+    )?.key;
+  // The maker's live limits, as the recheck reads them.
+  function makerLimits() {
+    const state = { demoted: false, rechecks: 0 };
+    const memberLimitCheck = async (): Promise<MemberLimitCheck> => ({
+      refusal: null,
+      recheck: () => {
+        state.rechecks++;
+        return state.demoted ? REFUSED : null;
+      },
+    });
+    return { state, memberLimitCheck };
+  }
+  function commandStub() {
+    const commands: string[] = [];
+    const runCommand: CronDeps["runCommand"] = (job) => {
+      commands.push(job.command ?? "");
+      return Promise.resolve({
+        done: Promise.resolve({
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          durationMs: 1,
+          output: "",
+        } as AskRunResult),
+      });
+    };
+    return { commands, runCommand };
+  }
+  const commandInput = () =>
+    input({
+      target: { kind: "agent", agentId: "agent-1700000000000-abcd" },
+      command: "true",
+    });
+
+  // The session's last await is the office sign-in (prepareOfficeLoginFor).
+  // MUTANTS: no recheck in startMemberRun (dies on the demoted start); the
+  // recheck before the sign-in await (dies the same way: the demotion comes
+  // inside that await).
+  for (const demote of [false, true])
+    it(`session: ${demote ? "a demotion inside the office sign-in refuses the run" : "with no demotion the run starts"}`, async () => {
+      const limits = makerLimits();
+      const synced: number[] = [];
+      const sync: OfficeLoginSync = {
+        syncClaude: async () => {
+          synced.push(limits.state.rechecks);
+          await settle();
+          if (demote) limits.state.demoted = true;
+        },
+        prepareCodex: async () => {},
+        codexOfficeAuth: () => null,
+        start: () => {},
+        close: () => {},
+      };
+      const { mgr, fake } = manager({
+        resolveEnv: buildEnvForUserId,
+        officeLoginSync: sync,
+        memberLimitCheck: limits.memberLimitCheck,
+      });
+      const job = mgr.addCronjob(input());
+      const run = mgr.runCronjobNow(job.id, "Alice")!;
+      await waitFor(
+        () =>
+          fake.createSessionCount === 1 ||
+          mgr.findRun(job.id, run.id)?.status !== "running",
+        "session start or run end",
+      );
+      // The enabling condition: the sign-in await ran, before any recheck.
+      expect(synced).toEqual([0]);
+      const ended = mgr.findRun(job.id, run.id);
+      expect({
+        sessions: fake.createSessionCount,
+        failed: ended?.status === "failed",
+        key: keyOf(ended),
+        rechecks: limits.state.rechecks,
+      }).toEqual(
+        demote
+          ? {
+              sessions: 0,
+              failed: true,
+              key: "systemEntries.scheduleRun.limit.access",
+              rechecks: 1,
+            }
+          : { sessions: 1, failed: false, key: undefined, rechecks: 1 },
+      );
+      closeAll(fake);
+    });
+
+  // The command's last await is its folder check (agentCwdProblem through
+  // her host). A refusal ends the run with nobody told, as the first check.
+  // MUTANTS: no recheck in fireCommandJob (dies on the demoted start); the
+  // recheck before agentCwdProblem (dies the same way).
+  for (const demote of [false, true])
+    it(`command: ${demote ? "a demotion inside the folder check refuses the run, runs nothing and tells nobody" : "with no demotion the command runs"}`, async () => {
+      const limits = makerLimits();
+      const cmd = commandStub();
+      const sent: string[] = [];
+      const real = agentFolder.agentCwdProblem;
+      const folderChecks: number[] = [];
+      const spy = spyOn(agentFolder, "agentCwdProblem").mockImplementation(
+        async (cwd, userId) => {
+          folderChecks.push(limits.state.rechecks);
+          const problem = await real(cwd, userId);
+          if (demote) limits.state.demoted = true;
+          return problem;
+        },
+      );
+      try {
+        const { mgr } = manager({
+          memberLimitCheck: limits.memberLimitCheck,
+          runCommand: cmd.runCommand,
+          deliverToAgent: async (_job, text) => {
+            sent.push(text);
+            return { ok: true, messageId: "m-1", agentName: "Pat" };
+          },
+        });
+        const job = mgr.addCronjob(commandInput());
+        const run = mgr.runCronjobNow(job.id, "Alice")!;
+        await waitFor(
+          () => mgr.findRun(job.id, run.id)?.status !== "running",
+          "command run end",
+        );
+        // The enabling condition: the folder check ran, before any recheck.
+        expect(folderChecks).toEqual([0]);
+        const ended = mgr.findRun(job.id, run.id);
+        expect({
+          commands: cmd.commands,
+          status: ended?.status,
+          key: keyOf(ended),
+          sent: sent.length,
+          rechecks: limits.state.rechecks,
+        }).toEqual(
+          demote
+            ? {
+                commands: [],
+                status: "failed",
+                key: "systemEntries.scheduleRun.limit.access",
+                sent: 0,
+                rechecks: 1,
+              }
+            : {
+                commands: ["true"],
+                status: "completed",
+                key: undefined,
+                sent: 0,
+                rechecks: 1,
+              },
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+  // A recheck that throws ends the command run failed, never running with
+  // its slot held: the next slot fires a new run, not a skip.
+  // MUTANT: the recheck outside a try (dies: the run stays running).
+  it("command: a recheck that throws ends the run failed, runs nothing and frees its slot", async () => {
+    const cmd = commandStub();
+    let broken = true;
+    const { mgr, sched, setNow } = manager({
+      memberLimitCheck: async () => ({
+        refusal: null,
+        recheck: () => {
+          if (broken) throw new Error("recheck broke");
+          return null;
+        },
+      }),
+      runCommand: cmd.runCommand,
+      deliverToAgent: async () => ({
+        ok: true,
+        messageId: "m-1",
+        agentName: "Pat",
+      }),
+    });
+    const job = mgr.addCronjob(commandInput());
+    mgr.startCronjobScheduler();
+    const tick = sched.intervals[0].fn;
+    setNow(job.nextFireAt! + 1);
+    tick();
+    await settle();
+    expect([
+      mgr.getRunsForCronjob(job.id).map((r) => r.status),
+      cmd.commands,
+    ]).toEqual([["failed"], []]);
+    broken = false;
+    setNow(mgr.listCronjobs()[0].nextFireAt! + 1);
+    tick();
+    await waitFor(() => cmd.commands.length === 1, "the next slot's command");
+    expect(
+      mgr
+        .getRunsForCronjob(job.id)
+        .map((r) => r.status)
+        .sort(),
+    ).toEqual(["completed", "failed"]);
   });
 });
 

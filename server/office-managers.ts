@@ -123,12 +123,14 @@ import type { StorageRoots } from "./storage-usage.ts";
 import { productionStorageRoots } from "./storage-roots.ts";
 import {
   scheduleLimitBreach,
-  scheduleLimitBreachFor,
+  scheduleFolderAnswerFor,
+  scheduleLimitAnswerWith,
   scheduleRunRefusal,
   type ScheduleLimitAnswer,
   type ScheduleMaker,
   type ScheduleMakerLimits,
 } from "./cron-agent-limits.ts";
+import type { MemberLimitCheck } from "./cron-agent-fire.ts";
 import { isPolicyFailure } from "./policy/schedules.ts";
 import type { SecretStore } from "./secret-store.ts";
 import { renderSVG } from "uqr";
@@ -637,6 +639,74 @@ export function createManagers(
       });
     return packRefusal(job);
   };
+  // The maker part of a run start's checks, sync, given the folder answer
+  // read for the maker's folder (`folder`, null when none was read).
+  const makerRefusalWith = (
+    job: Cronjob,
+    folder: { cwd: string; userId: string | null; inside: boolean } | null,
+  ) => {
+    if (!job.createdByAgentId) return null;
+    const limits = scheduleMakerLimits(job.createdByAgentId);
+    switch (limits.kind) {
+      case "exempt":
+        return null;
+      case "unknown":
+        return unknownMakerRefusal(job.createdByAgentId);
+      case "ordinary": {
+        const { maker } = limits;
+        // An answer read for another folder or host is no answer.
+        const inside =
+          folder?.cwd === maker.cwd && folder.userId === maker.userId
+            ? folder.inside
+            : undefined;
+        const breach = scheduleLimitAnswerWith(
+          job,
+          maker,
+          job.userId,
+          maker.userId,
+          inside,
+        );
+        // The limits read a folder the check did not (the maker lost its
+        // privilege or moved): refused, as when they cannot answer.
+        if (breach === "folderUnread")
+          return msg("systemEntries.scheduleRun.limit.unchecked", {
+            agent: maker.name,
+          });
+        return breach ? limitRunRefusal(breach, maker, job) : null;
+      }
+      default:
+        return unknownMakerRefusal(job.createdByAgentId, limits);
+    }
+  };
+  // The run start's checks of an isolated member's job, with its folder and
+  // the maker's resolved through the member's runner. A pass gives the
+  // recheck: the same checks, sync, on those folder answers, with the live
+  // pack and maker (MemberLimitCheck).
+  const memberLimitCheck = async (job: Cronjob): Promise<MemberLimitCheck> => {
+    const dir = await folderForRules(job.cwd, job.userId);
+    const before = limitRefusalBeforeMaker(job, dir);
+    if (before !== null) return { refusal: before };
+    let folder: { cwd: string; userId: string | null; inside: boolean } | null =
+      null;
+    const limits = job.createdByAgentId
+      ? scheduleMakerLimits(job.createdByAgentId)
+      : null;
+    if (limits?.kind === "ordinary") {
+      const { maker } = limits;
+      const inside = await scheduleFolderAnswerFor(
+        job,
+        maker,
+        job.userId,
+        maker.userId,
+      );
+      if (inside !== undefined)
+        folder = { cwd: maker.cwd, userId: maker.userId, inside };
+    }
+    const check = () =>
+      limitRefusalBeforeMaker(job, dir) ?? makerRefusalWith(job, folder);
+    const refusal = check();
+    return refusal !== null ? { refusal } : { refusal: null, recheck: check };
+  };
   cronjobManager = createProductionCronjobManager({
     resolveBackend: startOpts.resolveBackend,
     resolveOpenCodeSkillPaths: (userId) =>
@@ -669,33 +739,7 @@ export function createManagers(
     resumeRefusal: packRefusal,
     // An isolated member's job: the same checks, with its folder and the
     // maker's resolved through the member's runner.
-    memberLimitRefusal: async (job) => {
-      const before = limitRefusalBeforeMaker(
-        job,
-        await folderForRules(job.cwd, job.userId),
-      );
-      if (before !== null) return before;
-      if (!job.createdByAgentId) return null;
-      const limits = scheduleMakerLimits(job.createdByAgentId);
-      switch (limits.kind) {
-        case "exempt":
-          return null;
-        case "unknown":
-          return unknownMakerRefusal(job.createdByAgentId);
-        case "ordinary": {
-          const { maker } = limits;
-          const breach = await scheduleLimitBreachFor(
-            job,
-            maker,
-            job.userId,
-            maker.userId,
-          );
-          return breach ? limitRunRefusal(breach, maker, job) : null;
-        }
-        default:
-          return unknownMakerRefusal(job.createdByAgentId, limits);
-      }
-    },
+    memberLimitCheck,
     prepareSkillFolder: (agentType, userId) =>
       agentManager.prepareRunSkillFolder(agentType, userId),
     deliverToAgent: deliverCronjobToAgent,

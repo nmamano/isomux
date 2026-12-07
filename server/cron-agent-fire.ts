@@ -52,9 +52,13 @@ export type RunCommand = (
   opts: { cwd: string },
 ) => Promise<{ done: Promise<AskRunResult> }>;
 
+// `recheck`, when given, is the run start's limit check again on the job as
+// it is after the send's last await, in the same step as the send: a
+// refusal is the send's reason.
 export type DeliverToAgent = (
   job: Cronjob & { target: CronjobTarget },
   text: string,
+  recheck?: (current: Cronjob) => LogText | null,
 ) => Promise<
   | { ok: true; messageId: string; agentName: string }
   | { ok: false; reason: LogText }
@@ -154,12 +158,20 @@ function commandResultOf(result: AskRunResult): CronjobCommandResult {
   };
 }
 
+// The limit check of an isolated member's run: a refusal, or a pass with
+// its recheck. The recheck is sync: it keeps the folder answers the check
+// read through the member's runner and reads the maker's limits and the
+// owner's pack again, so the start can follow it in the same step, after
+// the last await.
+export type MemberLimitCheck =
+  { refusal: LogText } | { refusal: null; recheck: () => LogText | null };
+
 export interface AgentFireDeps {
   now: () => number;
   limitRefusal?: (job: Cronjob) => LogText | null;
   // limitRefusal for a job of an isolated member, whose folders resolve
-  // through their runner.
-  memberLimitRefusal?: (job: Cronjob) => Promise<LogText | null>;
+  // through their runner (MemberLimitCheck).
+  memberLimitCheck?: (job: Cronjob) => Promise<MemberLimitCheck>;
   runCommand?: RunCommand;
   deliverToAgent?: DeliverToAgent;
   appendRun: (jobId: string, run: CronjobRun) => void;
@@ -294,20 +306,28 @@ export function fireCommandJob(
     );
   };
 
+  // A refusal ends the run with nobody told, as the office's limits do; a
+  // check that throws ends it failed too, so the slot never stays held.
+  const refused = (reason: LogText | null): boolean => {
+    if (reason === null) return false;
+    deps.endRun(owner, { status: "failed", reason });
+    return true;
+  };
+  const brokenCheck = (err: unknown) =>
+    errMessage(err) || "Cannot check the schedule's limits";
+
   void (async () => {
+    let recheck: (() => LogText | null) | null = null;
     if (member) {
-      // A refusal ends the run with nobody told, as the office's limits do;
-      // a check that throws ends it failed too, so the slot never stays held.
-      let refused: LogText | null;
+      let check: MemberLimitCheck | undefined;
       try {
-        refused = (await deps.memberLimitRefusal?.(job)) ?? null;
+        check = await deps.memberLimitCheck?.(job);
       } catch (err) {
-        refused = errMessage(err) || "Cannot check the schedule's limits";
-      }
-      if (refused !== null) {
-        deps.endRun(owner, { status: "failed", reason: refused });
+        refused(brokenCheck(err));
         return;
       }
+      if (check && refused(check.refusal)) return;
+      if (check?.refusal === null) recheck = check.recheck;
     }
     let problem: CwdProblem | null;
     try {
@@ -322,6 +342,18 @@ export function fireCommandJob(
     if (problem) {
       await failStart(deps.startCwdText(problem));
       return;
+    }
+    // An isolated member's checks again after the last await, in the
+    // start's own step: an owner may have demoted the maker or saved a pack
+    // meanwhile.
+    if (recheck) {
+      let late: LogText | null;
+      try {
+        late = recheck();
+      } catch (err) {
+        late = brokenCheck(err);
+      }
+      if (refused(late)) return;
     }
     if (!deps.runCommand) {
       await failStart(
@@ -428,7 +460,13 @@ export function fireToAgentJob(
   }
   void (async () => {
     try {
-      const result = await deliver({ ...job, target }, prompt);
+      // The maker's limits again on the job as it is after the send's await
+      // (deliverCronjobToAgent), right before the enqueue.
+      const result = await deliver(
+        { ...job, target },
+        prompt,
+        (current) => deps.limitRefusal?.(current) ?? null,
+      );
       if (!result.ok) {
         failWith(result.reason);
         return;

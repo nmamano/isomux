@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Model-check the schedules models (formal/schedules/README.md).
 #
-#   formal/schedules/check.sh           every model, witness, mutant, gap and fix
+#   formal/schedules/check.sh           every model, witness, mutant and gap
 #   formal/schedules/check.sh MsgCrash  one model (a .cfg name in this folder)
 #
 # A cfg whose name starts with Msg checks Messages.tla, Run checks Runs.tla.
@@ -12,9 +12,7 @@
 #     nothing if its step never happens);
 #   - mutant: a defect put back (Bugs); the property must catch it;
 #   - gap: a known gap left out of KnownGaps; the property must still see it,
-#     so the run flips red when a fix lands and the gap is still declared;
-# A fix passes when TLC finds no violation with the fix switched on and its
-# gap taken out of KnownGaps: the proposed fix closes the gap.
+#     so the run flips red when a fix lands and the gap is still declared.
 #
 # Needs java 11 or newer. Fetches tla2tools.jar once into the cache folder and
 # checks its sha256. Env: TLC_WORKERS (default 4), TLC_HEAP (default 2g),
@@ -101,20 +99,14 @@ check_model() {
   fi
 }
 
-# derive <base> <out> <property> <bugs> <drop gap> <fixes>: a cfg that
-# checks only <property>, with Bugs set, one gap taken out of KnownGaps and,
-# when given, Fixes set. A cfg names its derived copy after the base, so
-# module_of still reads it.
+# derive <base> <out> <property> <bugs> <drop gap>: a cfg that checks only
+# <property>, with Bugs set and one gap taken out of KnownGaps. A cfg names
+# its derived copy after the base, so module_of still reads it.
 derive() {
-  local base=$1 out=$2 prop=$3 bugs=$4 gap=$5 fixes=${6-}
+  local base=$1 out=$2 prop=$3 bugs=$4 gap=$5
   sed -e '/^INVARIANT/d' -e '/^PROPERTY/d' \
     -e "s/^    Bugs = .*/    Bugs = {$bugs}/" \
     "$here/$base.cfg" >"$out"
-  if [ -n "$fixes" ]; then
-    grep -q "^    Fixes = " "$out" ||
-      { echo "check.sh: $base has no Fixes" >&2; exit 2; }
-    sed -i -e "s/^    Fixes = .*/    Fixes = {$fixes}/" "$out"
-  fi
   if [ -n "$gap" ]; then
     grep -q "^    KnownGaps = .*\"$gap\"" "$out" ||
       { echo "check.sh: $base does not declare the gap $gap" >&2; exit 2; }
@@ -138,20 +130,6 @@ expect() {
   fi
 }
 
-# holds <label> <cfg>: TLC must find no violation.
-holds() {
-  local label=$1 cfg=$2 log="$work/$1.log" code
-  code=$(tlc "$cfg" "$log")
-  if [ "$code" = 0 ] && grep -q "No error has been found" "$log"; then
-    echo "ok    $label: holds, as it must"
-  else
-    cp "$log" "$logs/schedules-$label.log"
-    echo "FAIL  $label (TLC exit $code); trace in $logs/schedules-$label.log"
-    grep -m1 "^Error:" "$log" || true
-    failed=1
-  fi
-}
-
 models=(MsgCrash MsgSave MsgFit MsgQuota MsgResume MsgResumeSave
         RunTriggers RunCrash RunSave RunWait RunNotice RunOffice
         RunMemberSession RunMemberCommand RunTarget RunNone)
@@ -167,7 +145,9 @@ witnesses=(
   RunTriggers:W_CatchUp RunCrash:W_Cut RunCrash:W_CatchUp
   RunWait:W_Wait RunWait:W_WaitOver RunNotice:W_Notice RunNotice:W_Refused
   RunMemberSession:W_LateStart RunMemberCommand:W_LateStart
-  RunTarget:W_LateStart RunMemberSession:W_PackEnds RunOffice:W_Refused
+  RunTarget:W_LateStart RunMemberSession:W_LateRefused
+  RunMemberCommand:W_LateRefused RunTarget:W_LateRefused
+  RunMemberSession:W_PackEnds RunOffice:W_Refused
   RunNone:W_Webhook
 )
 
@@ -189,6 +169,9 @@ mutants=(
   'noticeEveryFailure:"noticeEveryFailure":RunNotice:NoticeRule'
   'noFirstNotice:"noFirstNotice":RunNotice:NoticeRule'
   'noCheck:"noCheck":RunOffice:MakerLimitsAtStart'
+  'noRecheck:"noRecheck":RunMemberSession:MakerLimitsAtStart'
+  'noRecheck:"noRecheck":RunMemberCommand:MakerLimitsAtStart'
+  'noRecheck:"noRecheck":RunTarget:MakerLimitsAtStart'
 )
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
@@ -204,17 +187,6 @@ gaps=(
   refireAfterFailedJobSave:RunSave:OneRunPerSlot
   refireAfterFailedJobSave:RunSave:Spaced
   lostRowOnFailedSave:RunSave:NoSlotLost
-  checkBeforeAwait:RunMemberSession:MakerLimitsAtStart
-  checkBeforeAwait:RunMemberCommand:MakerLimitsAtStart
-  checkBeforeAwait:RunTarget:MakerLimitsAtStart
-)
-
-# <label>:<fixes>:<base cfg>:<gap>: the base with the fix on and the gap out
-# holds every property.
-fixes=(
-  'recheckMemberSession:"recheck":RunMemberSession:checkBeforeAwait'
-  'recheckMemberCommand:"recheck":RunMemberCommand:checkBeforeAwait'
-  'recheckTarget:"recheck":RunTarget:checkBeforeAwait'
 )
 
 if [ $# -gt 0 ]; then
@@ -237,13 +209,5 @@ for entry in "${gaps[@]}"; do
   IFS=: read -r gap base prop <<<"$entry"
   derive "$base" "$work/$base-gap-$gap-$prop.cfg" "$prop" "" "$gap"
   expect "$base-gap-$gap-$prop" "$work/$base-gap-$gap-$prop.cfg" "$prop"
-done
-for entry in "${fixes[@]}"; do
-  IFS=: read -r label fx base gap <<<"$entry"
-  sed -e "s/^    Fixes = .*/    Fixes = {$fx}/" \
-      -e "/^    KnownGaps = /s/\"$gap\"//" -e '/^    KnownGaps = /s/, *,/,/g' \
-      -e '/^    KnownGaps = /s/{, */{/' -e '/^    KnownGaps = /s/, *}/}/' \
-      "$here/$base.cfg" >"$work/$base-fix-$label.cfg"
-  holds "$base-fix-$label" "$work/$base-fix-$label.cfg"
 done
 exit $failed

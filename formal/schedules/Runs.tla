@@ -16,11 +16,12 @@ EXTENDS Naturals, FiniteSets
 \* "saveThenRow" (a crash between loses the slot: gap lostFireOnCrash).
 TICK_ORDER == "saveThenRow"
 \* The run starts that come after an await that follows the limit check,
-\* with no check after it (gap checkBeforeAwait): an isolated member's
-\* session (startMemberRun), an isolated member's command
-\* (fireCommandJob), and the send of a job with a target agent
-\* (deliverCronjobToAgent re-checks the owner's reach only).
-CHECK_BEFORE_AWAIT == {"memberSession", "memberCommand", "target"}
+\* and check the limits again after their last await, in the same step as
+\* the start, so a demotion or a pack save inside the await refuses the
+\* run: an isolated member's session (startMemberRun), an isolated
+\* member's command (fireCommandJob), and the send of a job with a target
+\* agent (deliverCronjobToAgent).
+RECHECK_AFTER_AWAIT == {"memberSession", "memberCommand", "target"}
 \* The failure notice: due at the first unattended failure in a row, then
 \* after every NOTICE_EVERY more (cronjob-failure-notice.ts noticeDue).
 NOTICE_EVERY == 5
@@ -30,7 +31,6 @@ UNATTENDED == {"scheduled", "webhook"}
 
 CONSTANTS
     Bugs,          \* defects put back (README "Mutants")
-    Fixes,         \* proposed fixes switched on (README "Fixes")
     KnownGaps,     \* gaps the board tracks; a property excuses only these
     Limits,        \* faults: "crash" (a restart at any step), "saveFail"
     Families,      \* changes a model runs (README "Models")
@@ -44,7 +44,6 @@ CONSTANTS
     MaxRestarts
 
 Bug(b) == b \in Bugs
-Fix(f) == f \in Fixes
 Gap(g) == g \in KnownGaps
 Limit(l) == l \in Limits
 Fam(f) == f \in Families
@@ -58,7 +57,7 @@ Split == \/ Host = "member" /\ Kind \in {"session", "command"}
 SplitSite ==
   IF Kind = "target" THEN "target"
   ELSE IF Kind = "session" THEN "memberSession" ELSE "memberCommand"
-ASSUME Split => SplitSite \in CHECK_BEFORE_AWAIT
+ASSUME Split => SplitSite \in RECHECK_AFTER_AWAIT
 
 \* A pack of the owner stops a job that runs in a folder (packRefusal); a
 \* job with a target agent runs in none.
@@ -78,6 +77,7 @@ VARIABLES
     phase,      \* run -> "none" | "check" (before the member's check) |
                 \*   "await" (checked, awaiting the start) | "running" | "done"
                 \*   | "packEnded" (done: a pack save ended it)
+                \*   | "lateRefused" (done: the recheck after the await)
     trig,       \* run -> its trigger
     slotOf,     \* run -> the slot a scheduled run fires (0 otherwise)
     pending,    \* a slot tick saved and whose fire has not run yet, or 0
@@ -159,7 +159,8 @@ Init ==
 SaveJob(j) == \/ jd' = j
               \/ Limit("saveFail") /\ UNCHANGED jd
 
-\* The checks at a run start (limitRefusal, memberLimitRefusal).
+\* The checks at a run start (limitRefusal, memberLimitCheck and its
+\* recheck).
 ChecksPass == makerOk /\ (noPack \/ ~PackApplies)
 
 \* A scheduled session, command or member run in flight makes the next slot
@@ -197,9 +198,10 @@ NoticeDue(k) ==
   ELSE IF Bug("noFirstNotice") THEN k >= 2 /\ (k - 1) % NOTICE_EVERY = 0
   ELSE k >= 1 /\ (k - 1) % NOTICE_EVERY = 0
 
-\* The end of run r with status st. A row that is not on disk takes no
-\* update, and then no notice and no wait follow (transitionRun gives null).
-EndRun(r, st, limitAt) ==
+\* The end of run r with status st, in phase ph. A row that is not on disk
+\* takes no update, and then no notice and no wait follow (transitionRun
+\* gives null).
+EndRunAs(r, st, limitAt, ph) ==
   LET has == rowOf[r].st = "running"
       newRow == [rowOf[r] EXCEPT !.st = st]
       rows2 == [rowOf EXCEPT ![r] = newRow]
@@ -207,7 +209,7 @@ EndRun(r, st, limitAt) ==
       owed == has /\ st = "failed" /\ trig[r] \in UNATTENDED /\ k = 1
       gets == has /\ st = "failed" /\ trig[r] \in UNATTENDED /\ NoticeDue(k)
   IN
-  /\ phase' = [phase EXCEPT ![r] = "done"]
+  /\ phase' = [phase EXCEPT ![r] = ph]
   /\ IF has
      THEN \/ rowOf' = rows2
           \/ Limit("saveFail") /\ UNCHANGED rowOf
@@ -225,6 +227,9 @@ EndRun(r, st, limitAt) ==
                     THEN [j1 EXCEPT !.next = nx] ELSE j1
           IN /\ jm' = j2 /\ SaveJob(j2)
      ELSE UNCHANGED <<jm, jd>>
+
+\* The end of run r in the phase "done".
+EndRun(r, st, limitAt) == EndRunAs(r, st, limitAt, "done")
 
 \* ---------------------------------------------------------------------------
 \* fire() sets refusedSeen only in its refused branch.
@@ -276,13 +281,13 @@ MemberCheck(r) ==
                  refusedSeen, consumed, firedAt, waitBroken, lastFire, tooSoon,
                  steps, restarts>>
 
-\* The start after the last await: today with no check; the fix (and the
-\* bug-free reading) checks again.
+\* The start after the last await: the checks again, in the start's own
+\* step; a refusal ends the run failed.
 LateStart(r) ==
   /\ up /\ pending = 0
   /\ phase[r] = "await"
-  /\ IF Fix("recheck") /\ ~ChecksPass
-     THEN /\ EndRun(r, "failed", Null)
+  /\ IF ~Bug("noRecheck") /\ ~ChecksPass
+     THEN /\ EndRunAs(r, "failed", Null, "lateRefused")
           /\ UNCHANGED lateBad
      ELSE /\ phase' = [phase EXCEPT ![r] = "running"]
           /\ lateBad' = (lateBad \/ ~ChecksPass)
@@ -516,7 +521,7 @@ NoSlotLost ==
 
 \* A run starts (session, command, or the send to the target) only while
 \* the maker's limits and the owner's pack allow it at that moment.
-MakerLimitsAtStart == ~badStart /\ (Gap("checkBeforeAwait") \/ ~lateBad)
+MakerLimitsAtStart == ~badStart /\ ~lateBad
 
 \* No scheduled run starts while the usage-limit wait holds.
 WaitHolds == ~waitBroken
@@ -541,7 +546,8 @@ W_Wait == ~(jm.wait # Null)
 W_WaitOver == ~waitOver
 W_Cut == ~(\E r \in Runs : rowOf[r].st = "cut")
 W_Webhook == ~(\E r \in Runs : trig[r] = "webhook" /\ phase[r] = "running")
-W_LateStart == ~lateBad
+W_LateStart == ~(Split /\ \E r \in Runs : phase[r] = "running")
+W_LateRefused == ~(\E r \in Runs : phase[r] = "lateRefused")
 W_PackEnds == ~(\E r \in Runs : phase[r] = "packEnded")
 
 StateBound == TRUE

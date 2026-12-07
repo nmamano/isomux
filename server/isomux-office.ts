@@ -79,7 +79,7 @@ import {
   joinLogText,
   msg,
   renderLogText,
-  type LogMessage,
+  type LogText,
 } from "../shared/i18n/log-message.ts";
 import {
   INSTALL_KIND,
@@ -2311,9 +2311,10 @@ function webhookAgentReachable(
 async function deliverCronjobToAgent(
   job: Cronjob & { target: CronjobTarget },
   text: string,
+  recheck?: (current: Cronjob) => LogText | null,
 ): Promise<
   | { ok: true; messageId: string; agentName: string }
-  | { ok: false; reason: LogMessage }
+  | { ok: false; reason: LogText }
 > {
   const agentId = job.target.agentId;
   const unreachable = {
@@ -2339,6 +2340,10 @@ async function deliverCronjobToAgent(
   const reachNow = webhookAgentReachable(current.userId, agentId);
   if (isPolicyFailure(reachNow)) return unchecked;
   if (reachNow !== "ok") return unreachable;
+  // The run start's limit check again (an owner may have demoted the maker
+  // meanwhile): a refusal fails the run as at its start.
+  const refused = recheck?.(current) ?? null;
+  if (refused !== null) return { ok: false, reason: refused };
   const result = agentManager.enqueueMessage(agentId, {
     sender: {
       kind: "cronjob",

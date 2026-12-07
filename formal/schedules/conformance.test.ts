@@ -6,7 +6,7 @@
 //
 // Part 2 (conformance-office.test.ts) drives an office or an agent manager:
 // KILLED_SENDER_PACK, RESUME_ORDER and the "target" path of
-// CHECK_BEFORE_AWAIT.
+// RECHECK_AFTER_AWAIT.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
@@ -335,7 +335,7 @@ const REFUSED: LogText = msg("systemEntries.scheduleRun.limit.unchecked", {
 // of the job list (with the job's next slot) and the row writes, in order.
 function runsWorld(over: Partial<CronDeps> = {}) {
   // demoteAfterCheck: the maker is demoted right after a check answered.
-  const limits = { ok: true, checks: 0, demoteAfterCheck: false };
+  const limits = { ok: true, checks: 0, rechecks: 0, demoteAfterCheck: false };
   const check = () => {
     limits.checks++;
     const answer = limits.ok ? null : REFUSED;
@@ -380,7 +380,19 @@ function runsWorld(over: Partial<CronDeps> = {}) {
     },
     renderMemoryForPrompt: () => null,
     limitRefusal: check,
-    memberLimitRefusal: async () => check(),
+    memberLimitCheck: async () => {
+      const refusal = check();
+      return refusal === null
+        ? {
+            refusal: null,
+            // The recheck reads the maker's limits as they are now.
+            recheck: () => {
+              limits.rechecks++;
+              return limits.ok ? null : REFUSED;
+            },
+          }
+        : { refusal };
+    },
     prepareSkillFolder: async () => true,
     runCommand: (job) => {
       commands.push(job.command ?? "");
@@ -540,14 +552,17 @@ describe("Runs conformance", () => {
     );
   });
 
-  // Gap checkBeforeAwait, the two paths of an isolated member's job: the
-  // maker is demoted right after the limit check answered; the run still
-  // starts. MUTANT (= the fix "recheck"): check the limits again after the
-  // last await in startMemberRun or fireCommandJob (dies: the site is not
-  // in the measured set).
-  it("CHECK_BEFORE_AWAIT: an isolated member's session and command start after a demotion that came after their check", async () => {
+  // RECHECK_AFTER_AWAIT, the two paths of an isolated member's job: the
+  // maker is demoted right after the limit check passed, before the awaits
+  // of the start; the run is refused with the limit's reason and starts
+  // nothing. MUTANT: no recheck in startMemberRun or fireCommandJob (dies:
+  // the site is not in the measured set).
+  it("RECHECK_AFTER_AWAIT: an isolated member's session and command are refused after a demotion that came after their check", async () => {
     const userId = await isolated();
-    const late: string[] = [];
+    const refused: string[] = [];
+    const reasonKey = (run: CronjobRun | null | undefined) =>
+      (run?.errorReasonMessage?.[0] as { key?: string } | undefined)?.key;
+    const limitKey = "systemEntries.scheduleRun.limit.unchecked";
 
     // A session run.
     {
@@ -563,16 +578,16 @@ describe("Runs conformance", () => {
         "session start or end",
       );
       await settle();
-      // The enabling condition: the maker is demoted now, and a new run is
-      // refused at its check.
-      expect(state.ok).toBe(false);
-      const next = w.mgr.runCronjobNow(j.id, "Alice")!;
-      await waitFor(
-        () => w.mgr.findRun(j.id, next.id)?.status === "failed",
-        "refused run",
-      );
-      if (w.fake.createSessionCount === 1) late.push("memberSession");
-      expect(w.fake.createSessionCount).toBeLessThanOrEqual(1);
+      // The enabling condition: the first check passed, and the maker is
+      // demoted now.
+      expect([state.checks, state.ok]).toEqual([1, false]);
+      const first = w.mgr.findRun(j.id, run.id);
+      if (
+        w.fake.createSessionCount === 0 &&
+        first?.status === "failed" &&
+        reasonKey(first) === limitKey
+      )
+        refused.push("memberSession");
       w.fake.sessions.forEach((s) => s.close());
     }
 
@@ -594,22 +609,21 @@ describe("Runs conformance", () => {
         () => w.mgr.findRun(j.id, run.id)?.status !== "running",
         "command run end",
       );
-      expect(state.ok).toBe(false);
-      const next = w.mgr.runCronjobNow(j.id, "Alice")!;
-      await waitFor(
-        () => w.mgr.findRun(j.id, next.id)?.status === "failed",
-        "refused run",
-      );
-      // The refused run ran nothing.
-      if (w.commands.length === 1) late.push("memberCommand");
-      expect(w.commands.length).toBeLessThanOrEqual(1);
+      expect([state.checks, state.ok]).toEqual([1, false]);
+      const first = w.mgr.findRun(j.id, run.id);
+      if (
+        w.commands.length === 0 &&
+        first?.status === "failed" &&
+        reasonKey(first) === limitKey
+      )
+        refused.push("memberCommand");
     }
 
     const declared = strings(
-      runsDef("CHECK_BEFORE_AWAIT"),
-      "CHECK_BEFORE_AWAIT",
+      runsDef("RECHECK_AFTER_AWAIT"),
+      "RECHECK_AFTER_AWAIT",
     ).filter((site) => site !== "target");
-    expect(sorted(late)).toEqual(declared);
+    expect(sorted(refused)).toEqual(declared);
   });
 
   // The office paths are one synchronous step: the check and the start

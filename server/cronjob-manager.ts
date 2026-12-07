@@ -95,6 +95,8 @@ import {
   fireToAgentJob,
   startScheduleCommand,
   type AgentFireDeps,
+  type DeliverToAgent,
+  type MemberLimitCheck,
   type RunCommand,
 } from "./cron-agent-fire.ts";
 import { cwdProblem, resolveCwd, type CwdProblem } from "./cwd-utils.ts";
@@ -286,8 +288,9 @@ export interface CronjobManagerDeps {
   // for its checks starts nothing then.
   isStopping?: () => boolean;
   // limitRefusal for a job of an isolated member, whose folders resolve
-  // through their runner. Omitted: no limit.
-  memberLimitRefusal?: (job: Cronjob) => Promise<LogText | null>;
+  // through their runner, with its recheck (MemberLimitCheck). Omitted: no
+  // limit.
+  memberLimitCheck?: (job: Cronjob) => Promise<MemberLimitCheck>;
   // An isolated member's run: their skill folder for the run's engine,
   // built before the start (within the build's time bound). False when they
   // get none. Omitted: nothing to wait for.
@@ -302,14 +305,8 @@ export interface CronjobManagerDeps {
   runCommand?: RunCommand;
   // Sends `text` to the agent target of `job` as a message from the schedule
   // (production: isomux-office.ts). Checks the job owner's reach to the agent
-  // again. Omitted: every agent-target fire fails.
-  deliverToAgent?: (
-    job: Cronjob & { target: CronjobTarget },
-    text: string,
-  ) => Promise<
-    | { ok: true; messageId: string; agentName: string }
-    | { ok: false; reason: LogText }
-  >;
+  // again, and with `recheck` the run start's limits (DeliverToAgent).
+  deliverToAgent?: DeliverToAgent;
   // An unattended run failed and a notice is due (cronjob-failure-notice.ts):
   // production sends it to the agent that made the job, else opens an ask
   // for its member. Omitted: nobody is told.
@@ -1479,8 +1476,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   const agentFireDeps: AgentFireDeps = {
     now: () => clock.now(),
     ...(deps.limitRefusal ? { limitRefusal: deps.limitRefusal } : {}),
-    ...(deps.memberLimitRefusal
-      ? { memberLimitRefusal: deps.memberLimitRefusal }
+    ...(deps.memberLimitCheck
+      ? { memberLimitCheck: deps.memberLimitCheck }
       : {}),
     ...(deps.runCommand ? { runCommand: deps.runCommand } : {}),
     ...(deps.deliverToAgent ? { deliverToAgent: deps.deliverToAgent } : {}),
@@ -1663,7 +1660,8 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
   // start, all for the job as it was at the fire (the row's snapshot). After
   // each await it stops, starting nothing, when the run lost its slot (a
   // delete ended it) or the server is stopping (the next boot ends the row,
-  // start()). Any throw ends the run failed: nothing here rejects.
+  // start()); after the last, the limit checks run again. Any throw ends
+  // the run failed: nothing here rejects.
   async function startMemberRun(
     job: Cronjob,
     run: CronjobRun,
@@ -1692,10 +1690,10 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         fail(runCwdText(problem, "start"));
         return;
       }
-      const refusal = (await deps.memberLimitRefusal?.(job)) ?? null;
+      const check = await deps.memberLimitCheck?.(job);
       if (!goOn()) return;
-      if (refusal !== null) {
-        fail(refusal);
+      if (check && check.refusal !== null) {
+        fail(check.refusal);
         return;
       }
       const skills =
@@ -1709,6 +1707,13 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
         buildEnvForUserId(job.userId),
       );
       if (!goOn()) return;
+      // The checks again after the last await, in the start's own step: an
+      // owner may have demoted the maker or saved a pack meanwhile.
+      const late = check?.recheck() ?? null;
+      if (late !== null) {
+        fail(late);
+        return;
+      }
       startRunSession(job, run, owner.trigger, prompt);
     } catch (err) {
       fail(errMessage(err) || "Cannot start");
@@ -3306,7 +3311,7 @@ export function createCronjobManager(deps: CronjobManagerDeps) {
 export function createProductionCronjobManager(overrides?: {
   resolveBackend?: typeof defaultResolveBackend;
   limitRefusal?: CronjobManagerDeps["limitRefusal"];
-  memberLimitRefusal?: CronjobManagerDeps["memberLimitRefusal"];
+  memberLimitCheck?: CronjobManagerDeps["memberLimitCheck"];
   resumeRefusal?: CronjobManagerDeps["resumeRefusal"];
   prepareSkillFolder?: CronjobManagerDeps["prepareSkillFolder"];
   deliverToAgent?: CronjobManagerDeps["deliverToAgent"];
@@ -3320,8 +3325,8 @@ export function createProductionCronjobManager(overrides?: {
     ...(overrides?.limitRefusal
       ? { limitRefusal: overrides.limitRefusal }
       : {}),
-    ...(overrides?.memberLimitRefusal
-      ? { memberLimitRefusal: overrides.memberLimitRefusal }
+    ...(overrides?.memberLimitCheck
+      ? { memberLimitCheck: overrides.memberLimitCheck }
       : {}),
     ...(overrides?.resumeRefusal
       ? { resumeRefusal: overrides.resumeRefusal }
