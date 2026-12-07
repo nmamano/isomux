@@ -1,0 +1,166 @@
+{
+  "sources": [
+    {
+      "path": "server/routes/handlers/members-chat.ts",
+      "symbols": {
+        "roomChatReach": "4a60ffc08fda0d56f135e3ebff2719dc21cea5c7821cfabd1d7be20acd5b2a1a",
+        "roomChatHandlers": "ee75abd3d38a555f1b4ffe133f574d8f50994b1cf5f3b715e33dcf23fda0756f",
+        "postAttachments": "01198a1969043a0595b77dad0b84097e4cc6b2bc746b664c68e0c5600eb9676d",
+        "uploadFiles": "6d6a9f4255cd8ff1147c7f92da3ff7e6691f399759e8a9339b77188f1b9ee0ec"
+      }
+    },
+    {
+      "path": "server/routes/handlers/member-dms.ts",
+      "symbols": {
+        "memberDmHandlers": "ef27b340819170e1509bd738d387c46a753463219dc2d61f8f9f320503369b80"
+      }
+    },
+    {
+      "path": "server/policy/records.ts",
+      "symbols": {
+        "isPrivilegedAgent": "70b56cd72318e6e5458587e8f5ef19b35469752c7b72d658987b24b85f47558e",
+        "isRoomBoundAgent": "6dc593049739099fd084f05351462a8e8d1b4ed22a84643ebe7f8cf7b3453055",
+        "loadRecordFacts": "82256c6c42d341f829bf7d2e375f8c485f3a908cbe6a79670d4b1872fa982eaa",
+        "chatEditAllowed": "b504b5a5e01ae7145b82961a72c75d602755e31f3c918f0724a04bfce3bf9471",
+        "chatDeleteAllowed": "2ee7bcd7a658911321a8c9e2f3edad4409a15714234fadbf8e53dc5a2378dc5a",
+        "chatMarkReadAllowed": "c2f07d3b9415ecdcbd65616c60cd71f140e2bd304e26ceafdcd41840e3f83e9e",
+        "dmChangeAllowed": "f7bfa916a8428065a62dcc130a226a1ab9db8337dd0c723581efa7ed9e43b085"
+      }
+    },
+    {
+      "path": "server/policy/rules/record.cedar",
+      "file": "b7955d0733eb0af40fd9759c6dba9fcd2b3013253feb069c946528577cbd9282"
+    },
+    {
+      "path": "server/policy/rooms.ts",
+      "symbols": {
+        "loadRoomAccessFacts": "16ff914f04dcd3bd08daf6c9c021c371006ae53e4d8c34a4593f5a006caf3b5f",
+        "roomAccess": "e4428005f382058530d95a98f5ac1c60f3deb137722fe81e0edc2267ce7da8a1"
+      }
+    },
+    {
+      "path": "server/policy/rules/room.cedar",
+      "file": "90049a1daaca445f7e4021e96adc87e0a01ea105f675000aad5d193823f98f89"
+    },
+    {
+      "path": "server/identity/guard-deps.ts",
+      "file": "88434b156e24bf928a4b1ecf289f2faa4f238a1450cb4c77999caf794ab5d51a"
+    },
+    {
+      "path": "server/identity/guards.ts",
+      "symbols": {
+        "hasOfficeOwnerReach": "778d1d6f343e7989b426f38f61342c665f47f4e310adc3265e7549703a1fef6f"
+      }
+    },
+    {
+      "path": "server/identity/member-pack.ts",
+      "file": "4abb54b01bc97d125f97620e43bfdc5bf8bc290deccea3ded0a8bcc6bb8a71a0"
+    },
+    {
+      "path": "server/members-chat.ts",
+      "symbols": {
+        "createMembersChatStore": "4b637dce6cbee94bcac1a36481ebbc059a72ae3b94e92a1999fc4d9a7f402b60"
+      }
+    },
+    {
+      "path": "server/member-dms.ts",
+      "symbols": {
+        "createMemberDms": "8257ceea83ac55858004a4e9faeebc4cae1f647995440b26b77bcec597e8790a"
+      }
+    },
+    {
+      "path": "server/room-chats.ts",
+      "symbols": {
+        "createRoomChats": "74c4bfa64fd33f5e63463bad3cf4d8ccc5f45d66ab1cd009106a0562037e4513",
+        "newlyReachedRooms": "bf1c73db7705428b978cc122d1e5acd18623f41f6ae3c5ba364ca80c99c40fd5",
+        "markRoomChatsRead": "d445ac21f21277144aa406dde5fc2db763ab85a306061c1838d499ac0298a517"
+      }
+    },
+    {
+      "path": "server/office-session-projection.ts",
+      "symbols": {
+        "createSessionProjection.roomChatIdsOfRecord": "ea81bf49ae017dc9660a3dacd6b9e2a0826a5e9a7202f1d14cf10411a5922512",
+        "createSessionProjection.openNewRoomChatsRead": "c79728960b712e3133bd86c3ecd8a4271be2a2d6ec50a05cdd563b60f67b9dd5"
+      }
+    },
+    {
+      "path": "server/isomux-office.ts",
+      "symbols": {
+        "liveEmitDeps": "05a101eff2e411fc5b9c30593ce8d9e11e2eedf1ad3bd91f92c65580912d235a",
+        "officeSend": "f49c3a272c109cc638a18be3d12409ef74a82b67a28cf9119cfd1df04f475aa4",
+        "wsPushAllowed": "729e8c7e86b8af905c4c2486f918c6af918c0fd048ac9c05a528635343116b2d",
+        "canAccess": "28e7c9fb855a535f67a9bd6369048d34116e9f91e7e42df4f927684b8afe0746",
+        "roomAllowedForSession": "d24cb9d5b574f3f508861cc17bf39f4a44471f1053d0cb05a60ebda7d739f8c7",
+        "buildExecutorDeps.membersChatAuthorFor": "579a81a5a2455a898bfa8bbc1be8929977989ea93cea14dd91b4e05bb5ae727c"
+      }
+    },
+    {
+      "path": "server/events/registry.ts",
+      "symbols": {
+        "EVENT_REGISTRY": "0a7bb012f5999dfe5f9b704f065684dcd1370f824b13740e97ec018dcd9c4eda"
+      }
+    },
+    {
+      "path": "server/events/emit.ts",
+      "symbols": {
+        "resolveRecipients": "f97c32cc738d71b8e27b96a430bf388e8cdbf758bd5a5255be6190cc82d4e2c0"
+      }
+    },
+    {
+      "path": "server/ws-push-area.ts",
+      "symbols": {
+        "WS_PUSH_AREA": "5fcf42afdf55719199e72bd736ac90690b5be8ec3dff8e1a3aa6a37352eacbcd",
+        "pushAllowedForPack": "845145a77ec8d73d7beb6a33eedafc76dad98436c3f3c4344bb8669b6678a7d4"
+      }
+    },
+    {
+      "path": "server/office-users-routes.ts",
+      "file": "82a59fb92d2f95f1d2187d2f7b6e4a5604c0ca7d032fb2be9517c439bc37e7d8"
+    },
+    {
+      "path": "server/users.ts",
+      "symbols": {
+        "notifyAccessChange": "c75ce534f9d6fc50af5196d8228815b8605da0eccf3aa3bf529eb70071cf7795",
+        "restoreUserRecord": "ef61f224d7c39fa2a2d5efc922f7296af2e491724c812de54d74f36c24c99c95",
+        "deleteUserById": "9e5f9913b82f819681036b7a757be07bfcd3910c34724c930389e04bd3ddeb72"
+      }
+    },
+    {
+      "path": "server/office-export.ts",
+      "symbols": {
+        "COPIED": "58a546905441c2aa5fb68ee20cb10f0a9639c4d6fbbb419db34def3a5b1fbbce"
+      }
+    },
+    {
+      "path": "server/identity/tokens.ts",
+      "symbols": {
+        "mintAgentToken": "fad8b565a383405e551568422667967abd2b84d4329ab381ca96a7b760775ff5"
+      }
+    },
+    {
+      "path": "server/office-persistence.ts",
+      "symbols": {
+        "createOfficePersistence.createRoom": "b7c9ca8419e521ddf49ec9ac68f7dac9e38e13f6057a7013470ead8b9c8540a3"
+      }
+    },
+    {
+      "path": "shared/office-state.ts",
+      "symbols": {
+        "OfficeState.createRoom": "880e26ff21a6c3c8cde1a3ec50865edfc018490ccb7dfec0c743e7052fb83392"
+      }
+    },
+    {
+      "path": "shared/types.ts",
+      "symbols": {
+        "generateRoomId": "3959a0e79c2e6c7a92686c833ac833972f07cebf24a83d08d69807439fe43c0d",
+        "generateHexId": "54f5fa94de826543942149e4fe37029a5b11a37eef32b0fa27578dc908bcf376"
+      }
+    },
+    {
+      "path": "server/web-push-delivery.ts",
+      "symbols": {
+        "createWebPushDelivery": "8e36dbd7f371b66efa7493eca7b5b8b3d8a5f3d51d918350f90ec0431234db95"
+      }
+    }
+  ]
+}

@@ -1,0 +1,294 @@
+// The three gap flags of Chat.tla's conformance block, read off a running
+// office (the in-process test server). Each flag says what the code does
+// today; when a fix lands, the flag no longer matches, this test goes red,
+// and the spec must follow (the gap leaves KnownGaps).
+//
+// DELETE_REMOVES_FILE: after a delete, the post's file is no longer served,
+// in a room chat and in a 1:1 chat alike (one flag for both).
+// DM_PUSH_NEEDS_LIVE_USER: a dm_* push skips a member whose user record is
+// gone, in the window of a removal before evictSessionsForUserId closes the
+// member's sockets.
+// DM_WEB_PUSH_PACK_CUT: the web push of a new 1:1 message skips a recipient
+// whose pack has no 1:1 chat area.
+
+import { afterEach, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  startTestServer,
+  type SeededIdentity,
+  type TestServer,
+  type TestSocket,
+} from "../../server/test-support/harness.ts";
+import { deleteUserById, getUserByName } from "../../server/users.ts";
+import type { MembersChatMessage } from "../../shared/types.ts";
+import { parseConformanceBlock, str } from "../tla-literal.ts";
+
+const DEFS = parseConformanceBlock(
+  readFileSync(join(import.meta.dir, "Chat.tla"), "utf8"),
+);
+const flag = (name: string): string => {
+  const value = DEFS.get(name);
+  if (!value) throw new Error(`${name} is not in the conformance block`);
+  return str(value, name);
+};
+const TF = (b: boolean) => (b ? "T" : "F");
+
+type Msg = Record<string, unknown>;
+type Attachment = MembersChatMessage["attachments"][number];
+
+let server: TestServer | null = null;
+const sockets: TestSocket[] = [];
+afterEach(async () => {
+  for (const s of sockets.splice(0)) s.close();
+  await server?.stop();
+  server = null;
+});
+
+interface Member {
+  session: string;
+  name: string;
+  id: string;
+}
+
+// An office: Nil owns it; Pau and Mia are members. pushed records each web
+// push endpoint the server sent to.
+async function office() {
+  const pushed: string[] = [];
+  const srv = await startTestServer({
+    startServer: {
+      webPushFetch: async (url) => {
+        pushed.push(url);
+        return new Response(null, { status: 201 });
+      },
+    },
+  });
+  server = srv;
+  const m = (s: SeededIdentity): Member => ({
+    session: s.rawSessionId,
+    name: s.username,
+    id: getUserByName(s.username)!.id,
+  });
+  const nil = m(await srv.seedOwner("Nil"));
+  const pau = m(await srv.seedMember("Pau"));
+  const mia = m(await srv.seedMember("Mia"));
+  return { srv, pushed, nil, pau, mia };
+}
+
+async function call(
+  srv: TestServer,
+  who: Member,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; body: unknown }> {
+  const res = await srv.http(path, {
+    method,
+    rawSessionId: who.session,
+    ...(body !== undefined
+      ? {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {}),
+  });
+  let parsed: unknown = null;
+  try {
+    parsed = await res.json();
+  } catch {
+    parsed = null;
+  }
+  return { status: res.status, body: parsed };
+}
+
+async function upload(
+  srv: TestServer,
+  who: Member,
+  base: string,
+  name: string,
+): Promise<Attachment> {
+  const fd = new FormData();
+  fd.append("files", new File(["secret bytes"], name, { type: "text/plain" }));
+  const res = await srv.http(`${base}/uploads`, {
+    method: "POST",
+    body: fd,
+    rawSessionId: who.session,
+  });
+  expect({ base, status: res.status }).toEqual({ base, status: 200 });
+  return ((await res.json()) as { attachments: Attachment[] }).attachments[0];
+}
+
+const roomChat = "/api/rooms/lobby/chat";
+const dmChat = (peer: string) => `/api/users/${encodeURIComponent(peer)}/chat`;
+
+async function socketOf(srv: TestServer, who: Member): Promise<TestSocket> {
+  const s = await srv.connectWs(who.session);
+  sockets.push(s);
+  await s.waitFor("full_state");
+  return s;
+}
+
+describe("Chat.tla gap flags", () => {
+  it("DELETE_REMOVES_FILE: a deleted post's file is no longer served, in a room chat and a 1:1 chat", async () => {
+    const { srv, pau, mia } = await office();
+    // The served status of a file after its post's delete, read by the
+    // other member (who reaches the chat), per chat kind.
+    const served: Record<string, boolean> = {};
+    for (const [kind, writeBase, readBase] of [
+      ["room", roomChat, roomChat],
+      ["dm", dmChat(mia.id), dmChat(pau.id)],
+    ] as const) {
+      const file = await upload(srv, pau, writeBase, `${kind}-notes.txt`);
+      const posted = await call(srv, pau, "POST", writeBase, {
+        text: "see the file",
+        attachments: [file],
+      });
+      expect({ kind, status: posted.status }).toEqual({ kind, status: 201 });
+      const id = (posted.body as MembersChatMessage).id;
+      const fileUrl = `${readBase}/files/${encodeURIComponent(file.filename)}`;
+      // The enabling condition: before the delete, the reader gets the file.
+      const before = await srv.http(fileUrl, { rawSessionId: mia.session });
+      expect({ kind, status: before.status }).toEqual({ kind, status: 200 });
+      expect(await before.text()).toBe("secret bytes");
+      const del = await call(srv, pau, "DELETE", `${writeBase}/${id}`);
+      expect({ kind, status: del.status }).toEqual({ kind, status: 204 });
+      // The post is gone from the page.
+      const page = await call(srv, mia, "GET", readBase);
+      expect({
+        kind,
+        listed: (page.body as { messages: MembersChatMessage[] }).messages.some(
+          (m) => m.id === id,
+        ),
+      }).toEqual({ kind, listed: false });
+      const after = await srv.http(fileUrl, { rawSessionId: mia.session });
+      served[kind] = after.status === 200;
+    }
+    // One flag for both chats: they must agree.
+    expect(served.room).toBe(served.dm);
+    expect(TF(!served.room)).toBe(flag("DELETE_REMOVES_FILE"));
+  });
+
+  it("DM_PUSH_NEEDS_LIVE_USER: in a removal's window a peer's 1:1 edit skips the removed member's socket", async () => {
+    const { srv, pau, mia } = await office();
+    const posted = await call(srv, pau, "POST", dmChat(mia.id), {
+      text: "before",
+    });
+    expect(posted.status).toBe(201);
+    const msgId = (posted.body as MembersChatMessage).id;
+    const pauWs = await socketOf(srv, pau);
+    const miaWs = await socketOf(srv, mia);
+
+    // The removal's first part (office-users-routes.ts): deleteUserById drops
+    // the record; the sockets stay open until evictSessionsForUserId, after
+    // `await secretsChanged()`.
+    expect(deleteUserById(mia.id)).toBe(true);
+
+    // A lobby post in the window: room chat reads canAccess on the record,
+    // so the removed member's socket must not get it.
+    const lobby = await call(srv, pau, "POST", roomChat, { text: "lobby" });
+    expect(lobby.status).toBe(201);
+    // The peer's edit of their own message (allowed toward a removed peer).
+    const edit = await call(srv, pau, "PATCH", `${dmChat(mia.id)}/${msgId}`, {
+      text: "after removal",
+    });
+    expect(edit.status).toBe(200);
+    // The enabling condition: the edit's push went out, to the editor's own
+    // socket.
+    const own = await pauWs.waitFor("dm_message");
+    expect((own.message as MembersChatMessage).content).toBe("after removal");
+
+    // The marker: any frame from the removed member's socket meets the
+    // per-message recheck, which finds no record, answers session_expired
+    // and closes the socket. Frames reach a socket in order, so once that
+    // answer is there, a dm_message for the edit would be there before it.
+    // The enabling condition: the socket was open through the edit.
+    miaWs.send({ type: "set_focus", agentId: null });
+    await miaWs.waitFor("session_expired", 3000);
+    const reached = (miaWs.messages as Msg[]).some(
+      (m) =>
+        m.type === "dm_message" &&
+        (m.message as MembersChatMessage | undefined)?.content ===
+          "after removal",
+    );
+    // Room chat stays safe in the same window.
+    expect(
+      (miaWs.messages as Msg[]).filter((m) => m.type === "room_chat_message"),
+    ).toEqual([]);
+    expect(TF(!reached)).toBe(flag("DM_PUSH_NEEDS_LIVE_USER"));
+  });
+  it("DM_WEB_PUSH_PACK_CUT: a new 1:1 message's web push skips a recipient whose pack has no 1:1 chats", async () => {
+    const { srv, pushed, nil, pau, mia } = await office();
+    // A real-shaped subscription key pair (the push itself goes to the stub).
+    const keys = {
+      p256dh:
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+      auth: "BTBZMqHH6r4Tts7J_aSIgg",
+    };
+    const MIA = "https://web.push.apple.com/mia-phone";
+    const NIL = "https://web.push.apple.com/nil-phone";
+    for (const [who, endpoint] of [
+      [mia, MIA],
+      [nil, NIL],
+    ] as const) {
+      const r = await call(
+        srv,
+        who,
+        "POST",
+        `/api/users/${who.name}/push-devices`,
+        {
+          endpoint,
+          keys,
+        },
+      );
+      expect({ endpoint, status: r.status }).toEqual({ endpoint, status: 200 });
+    }
+    const waitPushes = async (n: number, label: string) => {
+      const end = Date.now() + 3000;
+      while (pushed.length < n) {
+        if (Date.now() > end) throw new Error(`timed out: ${label}`);
+        await Bun.sleep(5);
+      }
+    };
+    // The enabling condition: with no pack, Pau's message pushes to Mia.
+    expect(
+      (await call(srv, pau, "POST", dmChat(mia.id), { text: "one" })).status,
+    ).toBe(201);
+    await waitPushes(1, "the push before the pack");
+    expect(pushed).toEqual([MIA]);
+
+    // Nil gives Mia a pack without the 1:1 chat area.
+    const room = srv.agentManager.getRooms()[0].id;
+    const access = await call(
+      srv,
+      nil,
+      "PUT",
+      `/api/users/${mia.name}/access`,
+      {
+        allowedRooms: [room],
+        pack: { areas: { membersChat: "write" }, agentCeiling: "chat" },
+      },
+    );
+    expect(access.status).toBe(200);
+    // Pau's next message to Mia, then a marker: Pau's message to Nil, who
+    // has no pack. Once the marker's push is out, a push to Mia that was
+    // queued before it has had the same time; a short grace covers the
+    // order of the two sends.
+    expect(
+      (await call(srv, pau, "POST", dmChat(mia.id), { text: "two" })).status,
+    ).toBe(201);
+    expect(
+      (await call(srv, pau, "POST", dmChat(nil.id), { text: "marker" })).status,
+    ).toBe(201);
+    const end = Date.now() + 3000;
+    while (!pushed.includes(NIL)) {
+      if (Date.now() > end) throw new Error("timed out: the marker's push");
+      await Bun.sleep(5);
+    }
+    const grace = Date.now() + 300;
+    const miaCount = () => pushed.filter((u) => u === MIA).length;
+    while (miaCount() < 2 && Date.now() < grace) await Bun.sleep(5);
+    const reached = miaCount() >= 2;
+    expect(TF(!reached)).toBe(flag("DM_WEB_PUSH_PACK_CUT"));
+  });
+});
