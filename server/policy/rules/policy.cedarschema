@@ -559,3 +559,15 @@ action "spawn.limit" appliesTo {
   resource: SpawnChild,
   context: {},
 };
+
+// member.change: who revokes a sign-in link or a session, and who changes a
+// member's role or access (rows 7 and 8, server/policy/members.ts). use:
+// "invite-revoke", "session-revoke", "role" or "access". userScope: the
+// identity's scope is "user". A fact the use does not read is false.
+entity MemberActor = { isOfficeOwner: Bool, userScope: Bool };
+entity MemberTarget = { use: String, own: Bool };
+action "member.change" appliesTo {
+  principal: MemberActor,
+  resource: MemberTarget,
+  context: {},
+};

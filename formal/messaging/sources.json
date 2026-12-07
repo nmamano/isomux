@@ -66,7 +66,7 @@
     {
       "path": "server/office-users-routes.ts",
       "symbols": {
-        "createUsersRoutes": "e62845a4eca0e6a44a8e7c6a62b94e8c877664a04e48657973621a29a0f01c69",
+        "createUsersRoutes": "bb68b806844561ca2111df6d34fce72826dac36a8e08b76f11bf208c203db1f8",
         "createUsersRoutes.giveBackFromHeir": "2545831528e488cd510248870b72adf6a3d7d6e7bccadf0281db9a60b208afff"
       }
     },

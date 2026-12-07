@@ -702,6 +702,21 @@ export interface SpawnChildFacts {
   sameEngine: boolean;
   folderInside: boolean;
 }
+// member.change (rows 7 and 8, server/policy/members.ts): who revokes a
+// sign-in link or a session, and who changes a member's role or access.
+// isOfficeOwner: the caller's record role is owner. userScope: the identity's
+// scope is "user" (a member's browser session; false for an agent and an
+// API token). use "invite-revoke" or "session-revoke": own, the link or
+// session is bound to the caller, read only below office owner; "role" and
+// "access" (users.update). A fact the use does not read is false.
+export interface MemberActorFacts {
+  isOfficeOwner: boolean;
+  userScope: boolean;
+}
+export interface MemberTargetFacts {
+  use: string;
+  own: boolean;
+}
 export interface ListedAppFacts {
   use: string;
   ownerIsViewer: boolean;
@@ -888,6 +903,12 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "member.change";
+      principal: MemberActorFacts;
+      resource: MemberTargetFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "app.see";
       principal: AppListViewerFacts;
       resource: ListedAppFacts;
@@ -957,6 +978,7 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   "task.see",
   "app.see",
   "spawn.limit",
+  "member.change",
 ];
 
 // The principal and resource entity types of each action in
@@ -1018,6 +1040,7 @@ export const ACTION_TYPES: Readonly<
   "task.see": { principal: "BoardViewer", resource: "BoardTask" },
   "app.see": { principal: "AppListViewer", resource: "ListedApp" },
   "spawn.limit": { principal: "SpawnAgent", resource: "SpawnChild" },
+  "member.change": { principal: "MemberActor", resource: "MemberTarget" },
 };
 
 // The policy ids of rules/*.cedar. A TS rule names the one that decides.
@@ -1076,6 +1099,7 @@ export const POLICY_IDS = {
   taskSeeFactsInvalid: "task-see-facts-invalid",
   appSeeFactsInvalid: "app-see-facts-invalid",
   spawnFactsInvalid: "spawn-facts-invalid",
+  memberFactsInvalid: "member-facts-invalid",
 } as const;
 
 export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
@@ -1108,6 +1132,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.taskSeeFactsInvalid,
   POLICY_IDS.appSeeFactsInvalid,
   POLICY_IDS.spawnFactsInvalid,
+  POLICY_IDS.memberFactsInvalid,
 ]);
 
 // The code of a deny by a facts-invalid policy: the loader and the rules

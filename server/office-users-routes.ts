@@ -95,6 +95,7 @@ import {
   type EnterpriseRefusalOutcome,
 } from "./enterprise-seats-routes.ts";
 import { AGENTS_CANNOT_MOVE_DOWN } from "./identity/agent-fit.ts";
+import { isMemberChangeFailure, memberChange } from "./policy/members.ts";
 import {
   isHostMoveRefusal,
   type ManagerTransferResult,
@@ -615,33 +616,45 @@ export function createUsersRoutes(
         };
       }
       // Only a human owner: an agent's userId is its manager's.
-      if (
-        changes.role !== undefined &&
-        (identity.scope !== "user" ||
-          getUserById(identity.userId ?? "")?.role !== "owner")
-      ) {
-        return {
-          ok: false,
-          status: 403,
-          code: "forbidden",
-          error: "Only an office owner can change roles.",
-        };
+      // member.change "role", then "access" (server/policy/members.ts); a
+      // policy failure answers 500 before any write.
+      const callerIsOwner = () =>
+        getUserById(identity.userId ?? "")?.role === "owner";
+      if (changes.role !== undefined) {
+        const answer = memberChange({
+          use: "role",
+          identity,
+          isOfficeOwner: callerIsOwner(),
+        });
+        if (isMemberChangeFailure(answer))
+          return { ok: false, status: 500, code: answer, error: answer };
+        if (!answer)
+          return {
+            ok: false,
+            status: 403,
+            code: "forbidden",
+            error: "Only an office owner can change roles.",
+          };
       }
       // A member's pack and room grants, in the same write as the role
       // (task 2c57281c): a human owner only, as for the role.
       const accessChange =
         changes.pack !== undefined || changes.allowedRooms !== undefined;
-      if (
-        accessChange &&
-        (identity.scope !== "user" ||
-          getUserById(identity.userId ?? "")?.role !== "owner")
-      ) {
-        return {
-          ok: false,
-          status: 403,
-          code: "forbidden",
-          error: "Only an office owner can change a member's access.",
-        };
+      if (accessChange) {
+        const answer = memberChange({
+          use: "access",
+          identity,
+          isOfficeOwner: callerIsOwner(),
+        });
+        if (isMemberChangeFailure(answer))
+          return { ok: false, status: 500, code: answer, error: answer };
+        if (!answer)
+          return {
+            ok: false,
+            status: 403,
+            code: "forbidden",
+            error: "Only an office owner can change a member's access.",
+          };
       }
       // Before the session lockout check, so a sole owner gets this answer.
       if (changes.role === "member" && wouldDeleteLeaveNoOwner(target.id)) {

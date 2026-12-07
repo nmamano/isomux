@@ -237,6 +237,7 @@ import { nextRecentAgents, pinnedAgentsToStore } from "./sidebar-agents.ts";
 import { homedir, hostname as osHostname, userInfo } from "os";
 import type { FileWatcher } from "./file-editor.ts";
 import { isCredentialStorePath } from "./credential-store-paths.ts";
+import { isMemberChangeFailure, memberChange } from "./policy/members.ts";
 import { httpContentTypeForFilename } from "./mime-types.ts";
 import { join } from "path";
 import {
@@ -5546,17 +5547,25 @@ function buildExecutorDeps(
   // NON-LEAKING: a foreign prefix AND a nonexistent prefix BOTH return the same
   // 403 envelope (no exists-but-hidden distinction). The revoke dep then
   // re-checks atomically via revokeOutstandingInviteByPrefixForUser.
+  // member.change "invite-revoke" decides (server/policy/members.ts); a
+  // policy failure answers 500 and nothing is revoked.
   preconditions.set("inviteOwnerOrSelf", (ctx) => {
     const u = ctx.identity.userId
       ? getUserById(ctx.identity.userId)
       : undefined;
     if (!u) return fail(403, "forbidden");
-    if (u.role === "owner") return null;
-    // Their expired links an owner could still extend too (task 8852553c).
-    const owns = listOwnerInvitesForUserId(u.id).some(
-      (i) => i.tokenPrefix === ctx.params.tokenPrefix,
-    );
-    return owns ? null : fail(403, "forbidden");
+    const answer = memberChange({
+      use: "invite-revoke",
+      identity: ctx.identity,
+      isOfficeOwner: u.role === "owner",
+      // Their expired links an owner could still extend too (task 8852553c).
+      own: () =>
+        listOwnerInvitesForUserId(u.id).some(
+          (i) => i.tokenPrefix === ctx.params.tokenPrefix,
+        ),
+    });
+    if (isMemberChangeFailure(answer)) return fail(500, answer);
+    return answer ? null : fail(403, "forbidden");
   });
 
   register(createSessionsRoutes({ liveEmit, scopedSessionsFor }));
@@ -5564,16 +5573,23 @@ function buildExecutorDeps(
   // sessionOwnerOrSelf: owner (record role) may revoke any session; a
   // member only one bound to their own stable userId. NON-LEAKING: foreign AND
   // nonexistent prefixes BOTH return the same 403 (mirrors inviteOwnerOrSelf).
+  // member.change "session-revoke" decides, as for invites.
   preconditions.set("sessionOwnerOrSelf", (ctx) => {
     const u = ctx.identity.userId
       ? getUserById(ctx.identity.userId)
       : undefined;
     if (!u) return fail(403, "forbidden");
-    if (u.role === "owner") return null;
-    const owns = listActiveSessionsForUserId(u.id).some(
-      (s) => s.sessionPrefix === ctx.params.sessionPrefix,
-    );
-    return owns ? null : fail(403, "forbidden");
+    const answer = memberChange({
+      use: "session-revoke",
+      identity: ctx.identity,
+      isOfficeOwner: u.role === "owner",
+      own: () =>
+        listActiveSessionsForUserId(u.id).some(
+          (s) => s.sessionPrefix === ctx.params.sessionPrefix,
+        ),
+    });
+    if (isMemberChangeFailure(answer)) return fail(500, answer);
+    return answer ? null : fail(403, "forbidden");
   });
 
   // Access settings are owner-only; successful enables mint an owner invite.

@@ -635,4 +635,16 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     property: "spawn-folder.cedar",
     expect: "holds",
   },
+  {
+    name: "member.change: a link or a session is revoked only by an office owner or its own member",
+    action: "member.change",
+    property: "member-revoke.cedar",
+    expect: "holds",
+  },
+  {
+    name: "member.change: a role or access changes only for an office owner in their browser session",
+    action: "member.change",
+    property: "member-role-access.cedar",
+    expect: "holds",
+  },
 ];
