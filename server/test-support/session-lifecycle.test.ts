@@ -56,6 +56,7 @@
 // resume the same thread, as production Codex does.
 
 import { describe, it, expect, afterEach } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -124,6 +125,7 @@ const openGates: Array<() => void> = [];
 
 function makeLane(fake: FakeBackend, opts?: { sampleWaitMs?: number }): Lane {
   const events: AgentEvent[] = [];
+  recordGoneSender("peer");
   const mgr = createAgentManager({
     resolveBackend: () => fake,
     officeState: new OfficeState({ rooms: rooms() }),

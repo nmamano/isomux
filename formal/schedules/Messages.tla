@@ -29,9 +29,10 @@ CANCEL_DELIVERED == "notFound"
 \* queue stopped saving, at shutdown). A usage cap refusal is a 429.
 DROP_STATUSES == {403, 404}
 RETRY_STATUSES == {409, 429, 500}
-\* The pack fit rule gives a sender with no live token no pack
-\* (message-queue.ts agentSendDoesNotFit; gap killedSenderUnfit).
-KILLED_SENDER_PACK == "none"
+\* The pack fit rule holds a killed sender to its settings when it was
+\* killed and its member's pack now (message-queue.ts agentSendDoesNotFit,
+\* task 9bfc25df).
+KILLED_SENDER_PACK == "killTime"
 \* A due resume after a usage limit (handoff-and-wake.ts fireLimitResume):
 \* the skip check (a skip clears it), the send, then the clear.
 RESUME_ORDER == "skipSendDrop"
@@ -289,7 +290,7 @@ Deduped(e) == e \in qkeys /\ ~Bug("noDedupeKey")
 FitsNow ==
   \/ ~packed
   \/ fits
-  \/ ~senderLive /\ KILLED_SENDER_PACK = "none"
+  \/ ~senderLive /\ (KILLED_SENDER_PACK = "none" \/ Bug("noKilledFit"))
 EnqueueResult(e) ==
   IF recv = "gone" THEN 404
   ELSE IF Deduped(e) THEN 208
@@ -618,7 +619,7 @@ NoLoss ==
 
 \* A delivered copy reached a receiver inside the sender's pack (whether the
 \* sender is live or killed).
-FitAtFire == ~unfit /\ (Gap("killedSenderUnfit") \/ ~unfitKilled)
+FitAtFire == ~unfit /\ ~unfitKilled
 
 \* Per receiver, a due entry never overtakes an earlier one that waits.
 NoLeapfrog == ~leapt

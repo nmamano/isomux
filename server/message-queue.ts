@@ -109,6 +109,12 @@ export interface MessageQueueDeps {
   memberPackOf: (
     userId: string | null | undefined,
   ) => { pack: MemberPack; rooms?: readonly string[] } | undefined;
+  // What a killed agent's token carried, from its settings when it was
+  // killed, or null for a live agent or one with no record
+  // (office-persistence.ts killedAgentTokenIdentity).
+  killedSenderIdentity: (
+    agentId: string,
+  ) => ReturnType<typeof getAgentTokenIdentity>;
   // The rooms the agents of manager `userId` reach (shared/pack-fit.ts).
   managerRoomsOf: (
     userId: string | null | undefined,
@@ -148,6 +154,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
     claimAutoResume,
     recordHeardFrom,
     memberPackOf,
+    killedSenderIdentity,
     managerRoomsOf,
     senderMemberReachesRoom,
     settleClock,
@@ -223,13 +230,20 @@ export function createMessageQueue(deps: MessageQueueDeps) {
 
   // Whether an agent sender's message to `receiverId` breaks the pack rule
   // (server/identity/agent-fit.ts): the receiver does not fit the sender's
-  // pack and did not write to the sender first. A sender with no live token
-  // (killed, or gone before its scheduled message fired) carries no pack.
+  // pack and did not write to the sender first. A sender killed before its
+  // scheduled message fired is held to its settings when it was killed and
+  // its member's pack now (task 9bfc25df); a kill drops its reply right. A
+  // sender with neither a live token nor a record writes only to itself.
   function agentSendDoesNotFit(senderId: string, receiverId: string): boolean {
-    const token = getAgentTokenIdentity(senderId);
-    const sender = token
-      ? agentPackSender(token.access, token.limits, memberPackOf(token.userId))
-      : null;
+    const self = senderId === receiverId;
+    const token =
+      getAgentTokenIdentity(senderId) ?? killedSenderIdentity(senderId);
+    if (!token) return !self;
+    const sender = agentPackSender(
+      token.access,
+      token.limits,
+      memberPackOf(token.userId),
+    );
     const receiver = agents.get(receiverId)?.info;
     const managerRooms = receiver ? managerRoomsOf(receiver.userId) : undefined;
     return !decide(
@@ -246,7 +260,7 @@ export function createMessageQueue(deps: MessageQueueDeps) {
             : null,
         ),
         {
-          self: senderId === receiverId,
+          self,
           // Every agent message may answer: one to an agent that wrote first
           // passes.
           reply: true,

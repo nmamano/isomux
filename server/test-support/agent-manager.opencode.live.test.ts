@@ -25,6 +25,7 @@ import {
   openCodeMockProvider,
 } from "./opencode-live-config.ts";
 import { createOpenCodeTestReaper } from "./opencode-test-reaper.ts";
+import { recordGoneSender } from "./gone-sender.ts";
 
 const LIVE = process.env.ISOMUX_TEST_OPENCODE === "1";
 
@@ -538,6 +539,8 @@ function bootSteerOffice(room: string, profile: string, mockPort: number) {
     initialRooms: [],
   });
   mgr.configureAgentTurnDeps();
+  // The steer sender is never spawned: it stands for a killed agent.
+  recordGoneSender(STEER_SENDER.agentId, STEER_SENDER.agentName);
   return { mgr, supervisor, events };
 }
 

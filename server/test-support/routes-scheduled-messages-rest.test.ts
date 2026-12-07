@@ -15,6 +15,7 @@
 // side rendering without waiting on a timer.
 
 import { describe, it, expect, afterEach, setSystemTime } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -507,6 +508,7 @@ describe("scheduled delivery rendering (flush prefix)", () => {
     expect(aPrompt).not.toContain(`(agent id: ${a.id})`);
 
     // Gone sender is called out.
+    recordGoneSender("agent-dead", "Ghost");
     srv.agentManager.enqueueMessage(b.id, {
       sender: {
         kind: "agent",

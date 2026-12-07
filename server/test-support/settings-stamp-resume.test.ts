@@ -13,6 +13,7 @@
 // at their first send, as OpenCode and Claude do.
 
 import { describe, it, expect, afterEach } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -194,6 +195,7 @@ describe("a settings change reaches a resume of the same session (a987d05b)", ()
     // made the next message do this resume; now the edit clears the error.
     const resumesBefore = server.fakeBackend.resumeSessionCount;
     await server.agentManager.resume(agent.id, sessionId);
+    recordGoneSender("agent-sender");
     const sent = server.agentManager.enqueueMessage(agent.id, {
       sender: {
         kind: "agent",

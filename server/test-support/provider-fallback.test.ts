@@ -18,6 +18,7 @@ import {
   it,
   spyOn,
 } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { STATE_ROOT } from "../config.ts";
@@ -107,6 +108,7 @@ let restorePersonal: ReturnType<typeof setPersonalProviderActiveProvider>;
 
 beforeEach(() => {
   resetStateRoot(STATE_ROOT);
+  recordGoneSender("agent-other");
   personal.claude = true;
   personal.codex = true;
   const alice = aliceId();

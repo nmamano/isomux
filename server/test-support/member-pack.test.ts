@@ -489,19 +489,19 @@ describe("every identity of the member is capped to the pack, read live", () => 
   });
 });
 
-describe("the messaging rule for a member with a pack", () => {
-  // Covers the fixed grant of an agent at Office (the room chats at read,
-  // task 5b055cf3).
-  const TALK: MemberPack = {
-    areas: {
-      agents: "write",
-      asks: "write",
-      tasks: "write",
-      membersChat: "read",
-    },
-    agentCeiling: "office",
-  };
+// Covers the fixed grant of an agent at Office (the room chats at read,
+// task 5b055cf3).
+const TALK: MemberPack = {
+  areas: {
+    agents: "write",
+    asks: "write",
+    tasks: "write",
+    membersChat: "read",
+  },
+  agentCeiling: "office",
+};
 
+describe("the messaging rule for a member with a pack", () => {
   it("the member writes only to agents that fit, in the member's rooms, without a marker; so do their tokens", async () => {
     const o = await office();
     const standard = await spawn(o, "Standard");
@@ -1156,6 +1156,101 @@ describe("a schedule or a webhook of a member with a pack, at the fire", () => {
     await deliver("second-push");
     expect(await settled(2)).toEqual(["dispatched", "target_unavailable"]);
     expect(sentTexts(o, standard.id)).toHaveLength(delivered);
+  });
+});
+
+// Task 9bfc25df: the tick enqueues a scheduled message as its sender's
+// (scheduled-messages.ts tick), also after the sender was killed. A killed
+// sender is held to its access when it was killed and to its member's pack
+// at the fire; a sender with no record at all is refused. A 403 drops the
+// entry with a notice (scheduled-messages.di.test.ts).
+describe("a scheduled message of a killed agent, at the fire", () => {
+  const fireAs = (o: Office, senderId: string, toId: string, text: string) => {
+    const r = o.srv.agentManager.enqueueMessage(toId, {
+      sender: {
+        kind: "agent",
+        agentId: senderId,
+        agentName: "Sender",
+        roomName: "Room",
+      },
+      text,
+      scheduledFor: Date.now() - 1_000,
+    });
+    return r.ok ? { ok: true } : { ok: false, status: r.status, code: r.error };
+  };
+  const SENT = { ok: true };
+  const DROPPED = { ok: false, status: 403, code: NOT_FIT };
+
+  it("is held to its member's pack at the fire, read live, and to the heir's after a removal", async () => {
+    const o = await office();
+    const standard = await spawn(o, "Standard");
+    const fitting = await spawn(o, "Fitting", "Casey");
+    await lower(o, fitting, "office");
+    const sender = await spawn(o, "Sender", "Casey");
+    expect(
+      (await asOwner(o, "DELETE", `/api/agents/${sender.id}`)).status,
+    ).toBe(204);
+    // The enabling state: no live token, a record at Standard with Casey.
+    expect(getAgentTokenRaw(sender.id) ?? null).toBeNull();
+    expect(o.srv.agentManager.killedAgentManagerUserId(sender.id)).toBe(
+      o.caseyId,
+    );
+    expect(o.srv.agentManager.killedAgentGrant(sender.id)?.access).toBe(
+      "standard",
+    );
+
+    // Without a pack the killed agent at Standard reaches the Standard agent.
+    expect(fireAs(o, sender.id, standard.id, "before the pack")).toEqual(SENT);
+
+    // The pack comes after the kill: the fire reads it.
+    await packCasey(o, TALK);
+    expect(o.srv.agentManager.killedAgentGrant(sender.id)?.access).toBe(
+      "standard",
+    );
+    expect(fireAs(o, sender.id, standard.id, "outside the pack")).toEqual(
+      DROPPED,
+    );
+    expect(fireAs(o, sender.id, fitting.id, "inside the pack")).toEqual(SENT);
+
+    await packCasey(o, null);
+    expect(fireAs(o, sender.id, standard.id, "pack cleared")).toEqual(SENT);
+
+    // Casey's killed agents pass to the heir, an owner with no pack.
+    await packCasey(o, TALK);
+    expect(fireAs(o, sender.id, standard.id, "pack again")).toEqual(DROPPED);
+    expect(
+      (await asOwner(o, "DELETE", `/api/users/${o.caseyName}`)).status,
+    ).toBe(204);
+    expect(o.srv.agentManager.killedAgentManagerUserId(sender.id)).toBe(
+      o.ownerId,
+    );
+    expect(fireAs(o, sender.id, standard.id, "to the heir")).toEqual(SENT);
+
+    await waitUntil(
+      () =>
+        received(o, fitting.id, "inside the pack") !== undefined &&
+        received(o, standard.id, "to the heir") !== undefined,
+      "the fitting messages arrived",
+    );
+    expect(
+      [
+        "before the pack",
+        "outside the pack",
+        "pack cleared",
+        "pack again",
+      ].filter((text) => received(o, standard.id, text) !== undefined),
+    ).toEqual(["before the pack", "pack cleared"]);
+  });
+
+  // Only a missing or unreadable agent-history.json leaves a gone sender
+  // with no record: kill() writes one and nothing deletes it.
+  it("from an agent with no record is refused", async () => {
+    const o = await office();
+    const standard = await spawn(o, "Standard");
+    expect(o.srv.agentManager.killedAgentGrant("agent-never")).toBeNull();
+    expect(fireAs(o, "agent-never", standard.id, "from nobody")).toEqual(
+      DROPPED,
+    );
   });
 });
 

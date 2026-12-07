@@ -3,6 +3,8 @@
 // createAgentManager (server/agent-manager.ts), which wires it.
 import {
   accessGrantOf,
+  agentAccessOf,
+  agentLimitsAt,
   type AgentAccess,
   type AgentAccessGrant,
 } from "../shared/agent-access.ts";
@@ -53,6 +55,7 @@ import { buildUsageReportData, type UsageAudience } from "./usage-report.ts";
 import type { CeilingAgent } from "./member-ceiling.ts";
 import type { ScheduleMakerLimits } from "./cron-agent-limits.ts";
 import { agentHome } from "./agent-folder.ts";
+import type { getAgentTokenIdentity } from "./identity/tokens.ts";
 
 export interface OfficePersistenceDeps {
   agents: Map<string, ManagedAgent>;
@@ -593,6 +596,26 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     return accessGrantOf(entry);
   }
 
+  // What a KILLED agent's token would carry (getAgentTokenIdentity), from
+  // its settings when it was killed, as a revive mints it again: the pack
+  // rule reads it for the agent's scheduled messages that fire after the
+  // kill. Null for a live agent or an id with no entry.
+  function killedAgentTokenIdentity(
+    agentId: string,
+  ): NonNullable<ReturnType<typeof getAgentTokenIdentity>> | null {
+    if (agents.has(agentId)) return null;
+    const entry = loadAgentHistory()[agentId];
+    if (!entry) return null;
+    const access = agentAccessOf(entry);
+    const limits = agentLimitsAt(access);
+    return {
+      userId: entry.userId ?? null,
+      privileged: access === "privileged",
+      access,
+      ...(limits ? { limits } : {}),
+    };
+  }
+
   // What the agent ceiling reads of a KILLED agent (server/member-ceiling.ts),
   // or null for a live or unknown one.
   function killedAgentCeilingRecord(agentId: string): CeilingAgent | null {
@@ -709,6 +732,7 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     killedAgentLastRoomId,
     killedAgentGrant,
     killedAgentCeilingRecord,
+    killedAgentTokenIdentity,
     killedAgentScheduleLimits,
     getAgent,
     agentIdsOfUser,

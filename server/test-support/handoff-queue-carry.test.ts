@@ -7,6 +7,7 @@
 // completeTurn(), so the receiver is held mid-turn while messages queue.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
@@ -45,6 +46,7 @@ import type {
 beforeEach(() => {
   removeStateDir(STATE_ROOT);
   mkdirSync(STATE_ROOT, { recursive: true });
+  recordGoneSender("agent-sender");
 });
 
 const activeFakes: FakeBackend[] = [];

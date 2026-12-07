@@ -79,7 +79,7 @@ The two other timers follow the same rule (task bffcd461):
 ## Decisions (RESOLVED by Nil, 2026-07-11)
 
 1. **Crash-consistency at fire time**: at-least-once (enqueue-then-persist-removal; a rare duplicate on crash beats silent loss). **Superseded by Nil, 2026-12-07 (task bffcd461): exactly once**, now that the recipient's queue and its dedupe keys are on disk; the same rule covers schedule slots and the resume after a usage limit (Delivery semantics above).
-2. **Deleted senders**: scheduled messages are **always delivered**, even if the sender is dead at fire time, using the stored sender snapshot. Rationale (Nil): the receiver can see the sender is gone and act accordingly - let the receiver decide. So: no cancellation on sender deletion; the delivered message clearly identifies the schedule-time sender and the fact that it was scheduled.
+2. **Deleted senders**: scheduled messages are **always delivered**, even if the sender is dead at fire time, using the stored sender snapshot. Rationale (Nil): the receiver can see the sender is gone and act accordingly - let the receiver decide. So: no cancellation on sender deletion; the delivered message clearly identifies the schedule-time sender and the fact that it was scheduled. One limit (task 9bfc25df): the pack fit still applies at the fire. A killed sender is held to its access when it was killed and its member's pack now, with no reply right (a kill drops it); a sender with neither a live token nor a record is refused. An unfit message is dropped (403), as for a live sender.
 
 ## Self-messages
 

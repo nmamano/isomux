@@ -15,8 +15,14 @@
     {
       "path": "server/message-queue.ts",
       "symbols": {
-        "createMessageQueue.agentSendDoesNotFit": "bc06e9f2411b6fdc179bf898ed256eba47cd5583abeb2d9fd6f3217d0b262ee3",
+        "createMessageQueue.agentSendDoesNotFit": "50373da65ea92d4e91684382b6f4ed021eceadbf729df6c8f459fd7c39709395",
         "createMessageQueue.enqueueMessage": "77796b1a9dc71a38f85a15d3c2fdd34dd5d5d4fe6fc59090f1e6997f06d7aa0a"
+      }
+    },
+    {
+      "path": "server/office-persistence.ts",
+      "symbols": {
+        "createOfficePersistence.killedAgentTokenIdentity": "28dd47bd28fd18a4752351eddae37d5d1f2642299110f07e1f42939aa272a094"
       }
     },
     {

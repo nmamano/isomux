@@ -968,6 +968,7 @@ export function createAgentManager(deps: ManagerDeps) {
     claimAutoResume,
     recordHeardFrom,
     memberPackOf: (userId) => memberPackOf(userId, getUserById),
+    killedSenderIdentity: (agentId) => killedAgentTokenIdentity(agentId),
     managerRoomsOf: (userId) =>
       managerRoomsOf(userId ? getUserById(userId) : null),
     senderMemberReachesRoom: (sender, roomId) => {
@@ -1041,6 +1042,7 @@ export function createAgentManager(deps: ManagerDeps) {
     killedAgentLastRoomId,
     killedAgentGrant,
     killedAgentCeilingRecord,
+    killedAgentTokenIdentity,
     killedAgentScheduleLimits,
     getAgent,
     agentIdsOfUser,

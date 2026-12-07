@@ -480,7 +480,9 @@ describe("firing (tick)", () => {
     expect(m2.listBySender("agent-a")).toHaveLength(0);
   });
 
-  it("DELETED SENDER still delivers, under the stored snapshot, flagged scheduledSenderGone (Nil's decision)", () => {
+  // The enqueue still checks a deleted sender's pack fit (task 9bfc25df,
+  // member-pack.test.ts); a refusal drops the entry as below.
+  it("DELETED SENDER is enqueued under the stored snapshot, flagged scheduledSenderGone (Nil's decision)", () => {
     const w = makeWorld();
     const m = createScheduledMessageManager(w.deps);
     scheduleOk(m);

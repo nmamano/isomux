@@ -15,6 +15,7 @@
 // calling the callback the manager put in the session options. Zero LLM calls.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
@@ -59,6 +60,7 @@ import type {
 beforeEach(() => {
   removeStateDir(STATE_ROOT);
   mkdirSync(STATE_ROOT, { recursive: true });
+  recordGoneSender("agent-sender");
 });
 
 const activeFakes: FakeBackend[] = [];

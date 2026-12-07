@@ -8,6 +8,7 @@
 // covered at the harness layer.
 
 import { describe, it, expect, afterEach } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { FakeBackend } from "./fake-backend.ts";
@@ -118,6 +119,7 @@ function makeFake(): FakeBackend {
 }
 
 function makeManager(fake: FakeBackend) {
+  recordGoneSender("x");
   const mgr = createAgentManager({
     resolveBackend: () => fake,
     officeState: new OfficeState({ rooms: rooms("room-a") }),

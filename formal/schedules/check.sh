@@ -159,6 +159,7 @@ mutants=(
   'cancelNotSaved:"cancelNotSaved":MsgCrash:NoDeliveryAfterCancel'
   'quotaOnlyFuture:"quotaOnlyFuture":MsgQuota:QuotaHolds'
   'noFitCheck:"noFitCheck":MsgFit:FitAtFire'
+  'noKilledFit:"noKilledFit":MsgFit:FitAtFire'
   'leapfrog:"leapfrog":MsgSave:NoLeapfrog'
   'dropOn500:"dropOn500":MsgSave:NoLoss'
   'noDedupeKey:"noDedupeKey":MsgCrash:AtMostOnce'
@@ -186,7 +187,6 @@ mutants=(
 
 # <gap>:<base cfg>:<property>, one run per property the gap excuses.
 gaps=(
-  killedSenderUnfit:MsgFit:FitAtFire
   dropBackAfterFailedSave:MsgResumeSave:NoResumeAfterDrop
 )
 

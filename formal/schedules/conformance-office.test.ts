@@ -141,12 +141,12 @@ async function office() {
 }
 
 describe("Messages conformance: the office", () => {
-  // Gap killedSenderUnfit. The tick enqueues a scheduled message as its
-  // sender's (scheduled-messages.ts tick). A sender below Standard does not
-  // fit a receiver at Standard: refused while it lives. MUTANT (= a fix):
-  // agentSendDoesNotFit reads a killed sender's kill-time limits, or refuses
-  // a sender with no live token (dies: "killTime").
-  it("KILLED_SENDER_PACK: a killed sender's scheduled message is enqueued with no pack", async () => {
+  // The tick enqueues a scheduled message as its sender's
+  // (scheduled-messages.ts tick). A sender below Standard does not fit a
+  // receiver at Standard: refused while it lives, and after its kill by its
+  // limits when it was killed (task 9bfc25df). MUTANT: agentSendDoesNotFit
+  // gives a sender with no live token no pack (dies: "none").
+  it("KILLED_SENDER_PACK: a killed sender's scheduled message is held to its kill-time limits", async () => {
     const o = await office();
     const sender = await o.spawn("Triage");
     await o.setAccess(sender, "office");

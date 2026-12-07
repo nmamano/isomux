@@ -10,6 +10,7 @@
 // Wake paths one by one, discovery races and failures: unset-model.di.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { startTestServer, type TestServer } from "./harness.ts";
@@ -164,6 +165,7 @@ describe("an OpenCode agent with no model set, across a restart", () => {
     );
     const id = info!.id;
     expect(server.agentManager.getAgent(id)?.modelFamily).toBe("");
+    recordGoneSender("agent-sender");
     server.agentManager.enqueueMessage(id, {
       sender: {
         kind: "agent",

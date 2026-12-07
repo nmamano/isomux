@@ -15,6 +15,7 @@
 // restart-wake clock, limit-resume clock and serverStopping. Zero LLM calls.
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { mkdirSync } from "fs";
 import { STATE_ROOT } from "../config.ts";
 import { removeStateDir } from "./temp-state.ts";
@@ -38,6 +39,7 @@ import type {
 beforeEach(() => {
   removeStateDir(STATE_ROOT);
   mkdirSync(STATE_ROOT, { recursive: true });
+  recordGoneSender("agent-sender");
 });
 
 const activeFakes: FakeBackend[] = [];

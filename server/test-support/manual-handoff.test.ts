@@ -13,6 +13,7 @@ import {
   expect,
   it,
 } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { join } from "path";
 import { STATE_ROOT } from "../config.ts";
 import { resetStateRoot } from "./temp-state.ts";
@@ -43,7 +44,10 @@ import type {
   RoomWire,
 } from "../../shared/types.ts";
 
-beforeEach(() => resetStateRoot(STATE_ROOT));
+beforeEach(() => {
+  resetStateRoot(STATE_ROOT);
+  recordGoneSender("agent-sender");
+});
 
 const activeFakes: FakeBackend[] = [];
 afterEach(() => {

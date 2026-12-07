@@ -17,6 +17,7 @@ import {
   openCodeMockProvider,
 } from "./opencode-live-config.ts";
 import { createOpenCodeTestReaper } from "./opencode-test-reaper.ts";
+import { recordGoneSender } from "./gone-sender.ts";
 
 const LIVE = process.env.ISOMUX_TEST_OPENCODE === "1";
 
@@ -249,6 +250,8 @@ for (const scenario of [
           expect(settled()).toBe(false);
           expect(logs().filter((e) => e.kind === "error")).toHaveLength(0);
           if (scenario === "busy-peer") {
+            // The peer is never spawned: it stands for a killed agent.
+            recordGoneSender("control-peer", "Peer");
             const result = mgr.enqueueMessage(id, {
               sender: {
                 kind: "agent",

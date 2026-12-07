@@ -11,6 +11,7 @@
 // does. Boot replay and the Claude/Codex restore: unset-model-boot.test.ts.
 
 import { afterEach, describe, expect, it } from "bun:test";
+import { recordGoneSender } from "./gone-sender.ts";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { FakeBackend } from "./fake-backend.ts";
@@ -130,6 +131,7 @@ function harness() {
     },
   });
   fakes.push(fake);
+  recordGoneSender("agent-sender");
   const mgr = createAgentManager({
     resolveBackend: () => fake,
     officeState: new OfficeState({ rooms: [LOBBY_ROOM, ROOM] }),
