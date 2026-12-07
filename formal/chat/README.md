@@ -80,6 +80,14 @@ Each mutant puts a defect back (`Bugs`) and must break the property it names in 
 
 Each gap run takes one gap out of `KnownGaps`, and the property it names must then fail, so the run turns red when a fix lands and the gap is still declared. Each ablation takes one export exemption out of a property (`exportClosed`, `exportDeleted`, `exportDm`), and the property must then fail. Each witness (`W_*`, run as `<base cfg>-<witness>`) is a state where a step happened, so that a property that holds cannot hold only because its step never runs.
 
+## Findings
+
+Three gaps, all fixed:
+
+- **A deleted post's file, fixed in task e726508f.** The file routes served a file that only deleted posts or messages name. The mutant `deletedFileServed` (room and 1:1) puts it back, and `DeletedGone` breaks on it.
+- **A push to a removed member, fixed in task 58a85afd.** A push reached a socket whose member's user record was gone. The mutants `pushGoneRecord` and `dmPushGoneRecord` put it back, and `RemovedReadsNothing` and `DmPushOnlyAccess` break on them.
+- **A 1:1 web push past the pack, fixed in task 531bd385.** The web push of a new 1:1 message did not check the recipient's pack for 1:1 chats. The mutant `dmNotifyNoPack` puts it back, and `DmPushOnlyAccess` breaks on it.
+
 ## What it leaves out
 
 - What an agent read and then shows in its own chat: a privileged agent that reads another room's chat or its manager's 1:1 chats puts that text in its room's view. That is the documented soft boundary "Agents of another member" (docs/isolation-model.md); the authority model owns an agent's reach.
