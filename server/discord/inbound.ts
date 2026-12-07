@@ -31,7 +31,7 @@
 // failure stops them with one log line and never touches the delivery.
 
 import type { PolicyFailure } from "../policy/core.ts";
-import { authorAllowed } from "../policy/senders.ts";
+import { authorAllowed, echoAllowed } from "../policy/senders.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
 import {
   DISCORD_APP,
@@ -243,7 +243,9 @@ export function createDiscordInbound(deps: DiscordInboundDeps): DiscordInbound {
   function take(userId: string, botId: string, msg: DiscordMessage): void {
     const view = deps.bot(userId, botId);
     if (!view) return;
-    if (msg.author.id === view.botUserId) return;
+    // sender.echo: the bot's own message never reaches the agent; a failure
+    // of the policy core drops it too.
+    if (echoAllowed(msg.author.id === view.botUserId) !== true) return;
     if (!TEXT_TYPES.has(msg.type)) return;
     if (!isSnowflake(msg.id)) return;
     const where = view.place(msg.guildId, msg.channelId);

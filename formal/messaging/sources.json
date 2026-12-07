@@ -30,19 +30,19 @@
     {
       "path": "server/discord/routes.ts",
       "symbols": {
-        "createDiscordRoutes": "a42209aa1ad16beaff4d6a1c841c61f80a2d83083486c38a44c19c461a64b1ac"
+        "createDiscordRoutes": "0cf0b7e40487cb8abc531b96225a7ad93c723a9cdd2cf9620bea3a9c8a51c31c"
       }
     },
     {
       "path": "server/whatsapp/inbound.ts",
       "symbols": {
-        "createWhatsAppInbound": "ad1523a114af9b47d1b60b8b2035388f5fb89c36a1e163265838e4c80e433497"
+        "createWhatsAppInbound": "6dddc50592c9b39e4bc5633750b9588c8e9496f9c17e2605a3d0424f85ea7c79"
       }
     },
     {
       "path": "server/discord/inbound.ts",
       "symbols": {
-        "createDiscordInbound": "b7a4607aff988496879991f82c3619cd845b66601e36480c56d1a3933c892285"
+        "createDiscordInbound": "3be138a73f4a9b8fd828596160a12bad17fb013edf1ce069d3e81090085d10e7"
       }
     },
     {

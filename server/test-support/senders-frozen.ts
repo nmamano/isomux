@@ -43,3 +43,60 @@ export function frozenAuthorKept(
 ): boolean {
   return !((author.bot || webhook) && includeBots !== true);
 }
+
+// Slice 24 (task 00d83732): the Discord route match and the two loop
+// guards, copied verbatim from main 01d1f024 apart from names. forPlace of
+// server/discord/routes.ts, over the member's live routes (live(userId) in
+// the original); take's own-bot drop of server/discord/inbound.ts; and the
+// WhatsApp agent's own send of server/whatsapp/inbound.ts (onMessage, and
+// the late echo in the flush).
+
+export interface FrozenMatchRoute {
+  botId: string;
+  guildId: string;
+  scope: "channel" | "category" | "server";
+  targetId: string;
+}
+
+export interface FrozenMatchPlace {
+  botId: string;
+  guildId: string;
+  channelId: string;
+  categoryId: string | null;
+}
+
+export function frozenForPlace<R extends FrozenMatchRoute>(
+  live: readonly R[],
+  place: FrozenMatchPlace,
+): R | null {
+  const mine = live.filter(
+    (r) => r.botId === place.botId && r.guildId === place.guildId,
+  );
+  return (
+    mine.find((r) => r.scope === "channel" && r.targetId === place.channelId) ??
+    (place.categoryId === null
+      ? undefined
+      : mine.find(
+          (r) => r.scope === "category" && r.targetId === place.categoryId,
+        )) ??
+    mine.find((r) => r.scope === "server" && r.targetId === place.guildId) ??
+    null
+  );
+}
+
+// take: `if (msg.author.id === view.botUserId) return;` as a drop answer.
+export function frozenDiscordOwnDropped(
+  authorId: string,
+  botUserId: string,
+): boolean {
+  return authorId === botUserId;
+}
+
+// onMessage `deps.sent(userId).has(msg.id)` and the flush's
+// `sent.has(l.id)`: the agent's own send, never delivered.
+export function frozenWhatsAppOwnSend(
+  sent: { has(id: string): boolean },
+  id: string,
+): boolean {
+  return sent.has(id);
+}

@@ -7,7 +7,7 @@
 
 import type { PolicyFailure } from "../policy/core.ts";
 import { isPolicyFailure } from "../policy/schedules.ts";
-import { routeAgentProblem } from "../policy/senders.ts";
+import { routeAgentProblem, routeCovers } from "../policy/senders.ts";
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import {
   DISCORD_ROUTES_MAX,
@@ -377,22 +377,26 @@ export function createDiscordRoutes(deps: DiscordRoutesDeps): DiscordRoutes {
 
     agentProblem,
 
+    // sender.match decides which live routes cover the place; the most
+    // specific of them (channel, category, server; the first in the file
+    // within a scope) is the route. Only the routes of the place's bot and
+    // guild are asked (lookup economy). A failure of the policy core answers
+    // null, never a less specific route: every caller drops or refuses on
+    // null.
     forPlace(userId, place) {
       const mine = live(userId).filter(
         (r) => r.botId === place.botId && r.guildId === place.guildId,
       );
+      const covering: DiscordRoute[] = [];
+      for (const r of mine) {
+        const answer = routeCovers(r, place);
+        if (answer === true) covering.push(r);
+        else if (answer !== false) return null;
+      }
       return (
-        mine.find(
-          (r) => r.scope === "channel" && r.targetId === place.channelId,
-        ) ??
-        (place.categoryId === null
-          ? undefined
-          : mine.find(
-              (r) => r.scope === "category" && r.targetId === place.categoryId,
-            )) ??
-        mine.find(
-          (r) => r.scope === "server" && r.targetId === place.guildId,
-        ) ??
+        covering.find((r) => r.scope === "channel") ??
+        covering.find((r) => r.scope === "category") ??
+        covering.find((r) => r.scope === "server") ??
         null
       );
     },

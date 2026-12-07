@@ -5,14 +5,19 @@
 //   (agentProblem in server/discord/routes.ts and server/whatsapp/routes.ts).
 // - sender.author: a Discord message from a bot or a webhook reaches the
 //   agent only on a route with includeBots (server/discord/inbound.ts).
+// - sender.match (slice 24): a live Discord route covers a message's place
+//   (forPlace in server/discord/routes.ts).
+// - sender.echo (slice 24): the integration's own message (the Discord
+//   bot's own, an agent's own WhatsApp send) never reaches the agent.
 //
 // The routes modules make the lookups (the agent, the owner answer, row 2's
-// room answer) and pass them here. Cedar decides the composition
-// (rules/sender.cedar); the TS rules it replaced are frozen in
-// server/test-support/senders-frozen.ts. The route match, the bot's own
-// message, WhatsApp's own phone text and the "mention" trigger stay TS: the
-// first is a lookup, the second a loop guard, the last two decide whether a
-// message wakes the agent, not whether it reaches it.
+// room answer, the id compares) and pass them here. Cedar decides the
+// composition (rules/sender.cedar); the TS rules it replaced are frozen in
+// server/test-support/senders-frozen.ts. Still TS: the choice of the most
+// specific covering route (a selection among allowed routes), WhatsApp's
+// row lookup (by its chat id, no rule), and the member's own phone text on
+// a row without ownMessages and the "mention" trigger (they decide whether
+// a message wakes the agent, not whether it reaches it).
 
 import type { AgentAccess } from "../../shared/agent-access.ts";
 import {
@@ -26,6 +31,8 @@ import {
 
 export type RouteRequest = Extract<PolicyRequest, { action: "sender.route" }>;
 export type AuthorRequest = Extract<PolicyRequest, { action: "sender.author" }>;
+export type MatchRequest = Extract<PolicyRequest, { action: "sender.match" }>;
+export type EchoRequest = Extract<PolicyRequest, { action: "sender.echo" }>;
 
 // Why a route's agent does not take the route's messages, in the order the
 // old rule named them; the last is new in slice 16 (Isomux PM, 2026-12-06:
@@ -79,7 +86,9 @@ export function loadRouteFacts(
 
 // The answer of rules/sender.cedar: true, false or a failure of the policy
 // core (policy_facts_invalid, policy_engine_error).
-function allowed(req: RouteRequest | AuthorRequest): DecisionAnswer {
+function allowed(
+  req: RouteRequest | AuthorRequest | MatchRequest | EchoRequest,
+): DecisionAnswer {
   const decision = decide(req);
   if (decision.allow) return true;
   if (
@@ -134,4 +143,68 @@ export function authorAllowed(
   includeBots: boolean,
 ): boolean {
   return allowed(loadAuthorFacts(automated, includeBots)) === true;
+}
+
+// A Discord route and a message's place, as forPlace reads them.
+export interface MatchRoute {
+  botId: string;
+  guildId: string;
+  scope: "channel" | "category" | "server";
+  targetId: string;
+}
+export interface MatchPlace {
+  botId: string;
+  guildId: string;
+  channelId: string;
+  // Null when the channel is in no category.
+  categoryId: string | null;
+}
+
+// The facts of sender.match: exact id compares. onCategory is false when
+// the place has no category.
+export function loadMatchFacts(
+  route: MatchRoute,
+  place: MatchPlace,
+): MatchRequest {
+  return {
+    action: "sender.match",
+    principal: {},
+    resource: {
+      scope: route.scope,
+      sameBot: route.botId === place.botId,
+      sameGuild: route.guildId === place.guildId,
+      onChannel: route.targetId === place.channelId,
+      onCategory:
+        place.categoryId !== null && route.targetId === place.categoryId,
+      onGuild: route.targetId === place.guildId,
+    },
+    context: {},
+  };
+}
+
+// sender.match's answer: true, false or a failure of the policy core.
+// forPlace reads a failure as "does not cover".
+export function routeCovers(
+  route: MatchRoute,
+  place: MatchPlace,
+): DecisionAnswer {
+  return allowed(loadMatchFacts(route, place));
+}
+
+// The facts of sender.echo.
+export function loadEchoFacts(own: boolean): EchoRequest {
+  return {
+    action: "sender.echo",
+    principal: {},
+    resource: { own },
+    context: {},
+  };
+}
+
+// sender.echo's answer: true when the message may reach the agent (it is
+// not the integration's own), false, or a failure of the policy core (each
+// caller answers it: Discord drops the message; WhatsApp's onMessage logs
+// it as a plain line that does not count; the flush skips the delivery).
+export function echoAllowed(own: boolean): DecisionAnswer {
+  return allowed(loadEchoFacts(own));
 }

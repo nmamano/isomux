@@ -498,6 +498,29 @@ export interface DiscordAuthorFacts {
   includeBots: boolean;
 }
 
+// sender.match (row 16): a live Discord route covers the place of a
+// message (forPlace in server/discord/routes.ts). The loader makes the id
+// compares: sameBot and sameGuild, the route's bot and guild are the
+// place's; onChannel, onCategory, onGuild: the route's target is the
+// place's channel, its category (false when the place has no category) or
+// its guild. A thread is its parent channel (a lookup of the place).
+// scope: "channel", "category" or "server"; a string, so the facts-invalid
+// rule can see any other value.
+export interface MatchRouteFacts {
+  scope: string;
+  sameBot: boolean;
+  sameGuild: boolean;
+  onChannel: boolean;
+  onCategory: boolean;
+  onGuild: boolean;
+}
+
+// sender.echo (row 16): the message is the integration's own (the Discord
+// bot's own message, an agent's own WhatsApp send), a loop guard.
+export interface EchoMessageFacts {
+  own: boolean;
+}
+
 // target.reach (row 16, server/policy/targets.ts): the owner of a webhook
 // or a schedule reaches its target agent (ownerReachesAgent); use "write"
 // adds the caller at a create or an update (agentTargetReachable). known:
@@ -844,6 +867,18 @@ export type PolicyRequest =
       context: Record<string, never>;
     }
   | {
+      action: "sender.match";
+      principal: Record<string, never>;
+      resource: MatchRouteFacts;
+      context: Record<string, never>;
+    }
+  | {
+      action: "sender.echo";
+      principal: Record<string, never>;
+      resource: EchoMessageFacts;
+      context: Record<string, never>;
+    }
+  | {
       action: "target.reach";
       principal: TargetOwnerFacts;
       resource: TargetAgentFacts;
@@ -984,6 +1019,8 @@ export const POLICY_ACTIONS: readonly PolicyAction[] = [
   ...APP_ACTIONS,
   "sender.route",
   "sender.author",
+  "sender.match",
+  "sender.echo",
   "target.reach",
   "target.job",
   "ask.see",
@@ -1047,6 +1084,8 @@ export const ACTION_TYPES: Readonly<
   "app.request": { principal: "AppRequester", resource: "AppHostRequest" },
   "sender.route": { principal: "RouteMember", resource: "RouteAgent" },
   "sender.author": { principal: "AuthorSource", resource: "DiscordAuthor" },
+  "sender.match": { principal: "MatchPlace", resource: "MatchRoute" },
+  "sender.echo": { principal: "EchoSource", resource: "EchoMessage" },
   "target.reach": { principal: "TargetOwner", resource: "TargetAgent" },
   "target.job": { principal: "JobOwner", resource: "TargetJob" },
   "ask.see": { principal: "AskViewer", resource: "AskItem" },
@@ -1108,6 +1147,7 @@ export const POLICY_IDS = {
   appFactsInvalid: "app-facts-invalid",
   requestFactsInvalid: "request-facts-invalid",
   senderFactsInvalid: "sender-facts-invalid",
+  senderMatchFactsInvalid: "sender-match-facts-invalid",
   targetFactsInvalid: "target-facts-invalid",
   jobFactsInvalid: "job-facts-invalid",
   askFactsInvalid: "ask-facts-invalid",
@@ -1142,6 +1182,7 @@ export const FACTS_INVALID_IDS: ReadonlySet<string> = new Set([
   POLICY_IDS.appFactsInvalid,
   POLICY_IDS.requestFactsInvalid,
   POLICY_IDS.senderFactsInvalid,
+  POLICY_IDS.senderMatchFactsInvalid,
   POLICY_IDS.targetFactsInvalid,
   POLICY_IDS.jobFactsInvalid,
   POLICY_IDS.askFactsInvalid,

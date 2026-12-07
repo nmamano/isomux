@@ -33,6 +33,8 @@ import type {
   DiscordRest,
 } from "./rest.ts";
 import type { DiscordMessagePlace } from "./routes.ts";
+import { POLICY_ENGINE_ERROR } from "../policy/core.ts";
+import * as senders from "../policy/senders.ts";
 
 const U = "u-alice";
 const BOT = "1100000000000000001";
@@ -947,5 +949,29 @@ describe("discord inbound: the 👀 reaction (slice 2)", () => {
       expect(h.deliveries).toHaveLength(2);
       expect(h.cursors[GENERAL]).toBe(next.id);
     }
+  });
+});
+
+// sender.echo (task 00d83732 slice 24): a failure of the policy core at the
+// bot's own-message check drops the message, as the own message itself
+// (the drops above). Grids: server/policy/senders-match.test.ts.
+describe("discord inbound: a failure at the own-message check", () => {
+  it("drops the message and delivers nothing; the next message after the failure is delivered", () => {
+    const { h, inbound, msg, texts } = harness();
+    const echo = spyOn(senders, "echoAllowed").mockReturnValue(
+      POLICY_ENGINE_ERROR,
+    );
+    try {
+      inbound.onMessage(U, BOT, msg({ content: "while it fails" }));
+      h.clock.advance(DISCORD_BURST_MAX_MS);
+      expect(echo).toHaveBeenCalled();
+      expect(texts()).toEqual([]);
+    } finally {
+      echo.mockRestore();
+    }
+    // The condition: the same harness delivers a message once it answers.
+    inbound.onMessage(U, BOT, msg({ content: "after" }));
+    h.clock.advance(DISCORD_BURST_MAX_MS);
+    expect(texts()).toEqual([["after"]]);
   });
 });

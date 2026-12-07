@@ -6,7 +6,7 @@
 // STATE_ROOT (task 682fd65a): a second harness over the same root is a
 // restart.
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -17,6 +17,8 @@ import {
   createWhatsAppInbound,
 } from "./inbound.ts";
 import { openChatLog } from "./chat-log.ts";
+import { POLICY_ENGINE_ERROR } from "../policy/core.ts";
+import * as senders from "../policy/senders.ts";
 import { ensureMemberDir } from "./store.ts";
 import { WHATSAPP_UNKNOWN_SENDER, buildWhatsAppBlock } from "./block.ts";
 import type { BridgeMessage } from "./protocol.ts";
@@ -689,6 +691,88 @@ describe("whatsapp inbound: own messages", () => {
     h.clock.advance(WHATSAPP_BURST_QUIET_MS);
     expect(h.deliveries.map((d) => d.lines)).toEqual([
       [{ from: "Morgan", text: "remind me" }],
+    ]);
+  });
+});
+
+// sender.echo (task 00d83732 slice 24): a failure of the policy core at the
+// agent's-own-send check. onMessage keeps the line as a plain line that
+// does not count (nothing wakes, nothing is lost); the flush delivers
+// nothing and marks nothing, so its lines wait for the next delivery.
+// Grids: server/policy/senders-match.test.ts.
+describe("whatsapp inbound: a failure at the agent's-own-send check", () => {
+  const real = senders.echoAllowed;
+  // Fails while state.failing, or only on an own message while
+  // state.failingOwn.
+  const failingEcho = () => {
+    const state = { failing: true, failingOwn: false };
+    const spy = spyOn(senders, "echoAllowed").mockImplementation((own) =>
+      state.failing || (state.failingOwn && own)
+        ? POLICY_ENGINE_ERROR
+        : real(own),
+    );
+    return { state, spy };
+  };
+  const flags = (lines: { id: string; delivered?: true; agent?: true }[]) =>
+    lines.map((l) => [l.id, l.delivered === true, l.agent === true]);
+
+  it("onMessage logs the line as a plain one that does not count; the next delivery carries it as context", () => {
+    const { h, inbound, msg, logged } = harness();
+    const { state, spy } = failingEcho();
+    try {
+      inbound.onMessage(U, msg({ id: "m-fail", text: "while it fails" }));
+      expect(spy).toHaveBeenCalled();
+      // The check answers again before any flush: a counted line would be
+      // delivered now. It does not count, so nothing wakes.
+      state.failing = false;
+      h.clock.advance(WHATSAPP_BURST_MAX_MS);
+      expect(h.deliveries).toEqual([]);
+      expect(flags(logged())).toEqual([["m-fail", false, false]]);
+      inbound.onMessage(U, msg({ id: "m-next", text: "after" }));
+      h.clock.advance(WHATSAPP_BURST_QUIET_MS);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(h.deliveries.map((d) => d.lines)).toEqual([
+      [
+        { from: "Mom", text: "while it fails", context: true },
+        { from: "Mom", text: "after" },
+      ],
+    ]);
+  });
+
+  it("a failure on one line: the flush delivers and marks nothing; the next flush delivers the lines and marks the late echo", () => {
+    const { h, inbound, msg, logged } = harness();
+    const { state, spy } = failingEcho();
+    state.failing = false;
+    try {
+      // The member's own phone text whose id the bridge reports later as
+      // the agent's send: a late echo.
+      inbound.onMessage(U, msg({ id: "m-late", fromMe: true, text: "late" }));
+      h.sent.add("m-late");
+      inbound.onMessage(U, msg({ id: "m-b", text: "b" }));
+      // Only the late echo's check fails: "b" would go without the rule.
+      state.failingOwn = true;
+      h.clock.advance(WHATSAPP_BURST_MAX_MS);
+      expect(spy).toHaveBeenCalledWith(true);
+      expect(h.deliveries).toEqual([]);
+      expect(flags(logged())).toEqual([
+        ["m-late", false, false],
+        ["m-b", false, false],
+      ]);
+      state.failingOwn = false;
+      inbound.onMessage(U, msg({ id: "m-c", text: "c" }));
+      h.clock.advance(WHATSAPP_BURST_QUIET_MS);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(h.deliveries.map((d) => d.lines.map((l) => l.text))).toEqual([
+      ["b", "c"],
+    ]);
+    expect(flags(logged())).toEqual([
+      ["m-late", false, true],
+      ["m-b", true, false],
+      ["m-c", true, false],
     ]);
   });
 });

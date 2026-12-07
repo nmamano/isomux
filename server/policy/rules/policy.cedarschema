@@ -355,6 +355,32 @@ action "sender.author" appliesTo {
   context: {},
 };
 
+// sender.match: a live Discord route covers a message's place. scope:
+// "channel", "category" or "server".
+entity MatchPlace = {};
+entity MatchRoute = {
+  scope: String,
+  sameBot: Bool,
+  sameGuild: Bool,
+  onChannel: Bool,
+  onCategory: Bool,
+  onGuild: Bool,
+};
+action "sender.match" appliesTo {
+  principal: MatchPlace,
+  resource: MatchRoute,
+  context: {},
+};
+
+// sender.echo: the message is the integration's own (a loop guard).
+entity EchoSource = {};
+entity EchoMessage = { own: Bool };
+action "sender.echo" appliesTo {
+  principal: EchoSource,
+  resource: EchoMessage,
+  context: {},
+};
+
 // target.reach: the owner of a webhook or a schedule reaches its target
 // agent (row 16, server/policy/targets.ts). use: "dispatch" or "write".
 entity TargetOwner = { known: Bool, callerLimited: Bool };

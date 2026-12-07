@@ -18,6 +18,7 @@
 // seen ring.
 
 import type { PolicyFailure } from "../policy/core.ts";
+import { echoAllowed } from "../policy/senders.ts";
 import { formatMessagingSenderPrefix } from "../../shared/identity.ts";
 import {
   WHATSAPP_APP,
@@ -119,12 +120,18 @@ export function createWhatsAppInbound(
     pending.delete(key);
     try {
       const log = deps.chatLog(p.userId, p.chat);
-      // An agent's own send whose id came after the message: never delivered.
+      // An agent's own send whose id came after the message: never delivered
+      // (sender.echo). A failure of the policy core skips the delivery and
+      // marks nothing: the lines stay undelivered in the chat log.
       const sent = deps.sent(p.userId);
       const all = log.lines().filter((l) => !l.delivered && !l.agent);
-      const echoes = all.filter((l) => sent.has(l.id)).map((l) => l.id);
+      const answers = all.map((l) => echoAllowed(sent.has(l.id)));
+      if (answers.some((a) => a !== true && a !== false)) return;
+      const echoes = all
+        .filter((_, i) => answers[i] === false)
+        .map((l) => l.id);
       if (echoes.length > 0) log.mark(echoes, "agent");
-      const lines = all.filter((l) => !sent.has(l.id));
+      const lines = all.filter((_, i) => answers[i] === true);
       // Nothing counts: the context waits for the next line that does.
       if (!lines.some((l) => p.counted.has(l.id))) return;
       const route = deps.route(p.userId, p.chat);
@@ -173,9 +180,17 @@ export function createWhatsAppInbound(
         fromMe: msg.fromMe,
         text: msg.text,
       };
-      if (deps.sent(userId).has(msg.id)) {
+      const echo = echoAllowed(deps.sent(userId).has(msg.id));
+      if (echo === false) {
         // An agent's own send: logged as the agent's, never delivered.
         if (!log.append({ ...line, agent: true })) log.mark([msg.id], "agent");
+        return;
+      }
+      if (echo !== true) {
+        // A failure of the policy core: a plain line that does not count, so
+        // nothing wakes and nothing is lost. The flush's echo check marks it
+        // as the agent's later when it is one.
+        log.append(line);
         return;
       }
       // A redelivery of a line already logged.

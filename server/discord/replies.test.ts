@@ -1452,3 +1452,58 @@ describe("discord replies: a draft whose Send went out", () => {
     }
   });
 });
+
+// sender.match (task 00d83732 slice 24): a reply's channel must still be
+// its route's place. A failure of the policy core on the place's own
+// channel route refuses the reply: never the server route's post into a
+// channel another route owns. Grids: server/policy/senders-match.test.ts.
+describe("discord replies: a failure at the route match", () => {
+  // sender-match-facts-invalid firing only on a channel route asked about
+  // its own channel.
+  const plantChannelMatchFailure = () => {
+    const text = shippedPolicyText();
+    const at = text.indexOf('@id("sender-match-facts-invalid")');
+    const unless = text.indexOf("unless {", at);
+    const end = text.indexOf("};", unless);
+    if (at < 0 || unless < 0 || end < 0)
+      throw new Error("no sender-match-facts-invalid rule");
+    setCedarPoliciesForTest(
+      text.slice(0, unless) +
+        'unless { (resource.scope != "channel" || !resource.onChannel) && (' +
+        text.slice(unless + "unless {".length, end) +
+        ") " +
+        text.slice(end),
+    );
+  };
+
+  it("refuses a server route's reply into a channel with its own route, and posts nothing there", async () => {
+    const t = harness();
+    t.add({ agentId: "agent-b" });
+    const server = t.add({ scope: "server", targetId: GUILD, name: "all" });
+    const to = async (channelId: string) =>
+      outcome(
+        await t.replies.reply("agent-a", server.id, { text: "hi", channelId }),
+      );
+    // With the shipped rules: GENERAL is the channel route's, LOOSE the
+    // server route's.
+    const before = [await to(GENERAL), await to(LOOSE)];
+    expect(before[0]).not.toBe("ok");
+    expect(before[1]).toBe("ok");
+    plantChannelMatchFailure();
+    let after: string[];
+    try {
+      after = [await to(GENERAL), await to(LOOSE)];
+      expect(
+        takePolicyEvents().some(
+          (e) => e.kind === "facts-invalid" && e.action === "sender.match",
+        ),
+      ).toBe(true);
+    } finally {
+      restoreShippedCedarPolicies();
+    }
+    // The plant fires only on the channel route at its own channel: LOOSE
+    // still goes.
+    expect(after).toEqual(before);
+    expect(t.h.posts.map((p) => p.channelId)).toEqual([LOOSE, LOOSE]);
+  });
+});

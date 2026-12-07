@@ -413,6 +413,24 @@ export const PROPERTY_CHECKS: readonly PropertyCheck[] = [
     expect: "holds",
   },
   {
+    name: "sender.match: a route of another bot or another guild never covers a place",
+    action: "sender.match",
+    property: "sender-match-bot-guild.cedar",
+    expect: "holds",
+  },
+  {
+    name: "sender.match: a route covers only its own scope's target (a channel route its channel, a category route a place in its category, a server route its guild)",
+    action: "sender.match",
+    property: "sender-match-scope.cedar",
+    expect: "holds",
+  },
+  {
+    name: "sender.echo: the integration's own message never reaches an agent",
+    action: "sender.echo",
+    property: "sender-echo-own.cedar",
+    expect: "holds",
+  },
+  {
     name: "target.reach: an owner reaches only an agent in a room it has access to and that it fits; an unsafe id or an unknown owner reaches none",
     action: "target.reach",
     property: "target-reach-owner.cedar",
