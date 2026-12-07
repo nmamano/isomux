@@ -574,7 +574,7 @@ export function createManagers(
       mayUse: mayUseExtension,
       mayReach: mayReachExtension,
       managerOf: (agent) => agentManager.getAgent(agent)?.userId ?? undefined,
-      agents: () => agentManager.getAllAgents().map((agent) => agent.id),
+      agents: () => agentManager.agentIds(),
       memberName: (member) => getUserById(member)?.name ?? "",
       agentName: (agent) => agentManager.getAgent(agent)?.name ?? "",
       agentRoom: (agent) => agentManager.getAgentDisplay(agent)?.roomName ?? "",

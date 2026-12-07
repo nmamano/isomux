@@ -42,6 +42,18 @@ export interface GuardDepsLiveReaders {
     access?: AgentAccess;
     privileged?: boolean;
   }[];
+  // One live agent by id, with no copy of the roster (task c7917a93).
+  // Production gives it; a reader without it falls back to getAllAgents.
+  getAgent?(agentId: string):
+    | {
+        id: string;
+        roomId: string;
+        userId: string | null;
+        spawnedByAgentId?: string;
+        access?: AgentAccess;
+        privileged?: boolean;
+      }
+    | undefined;
   // The live global rooms list (dense, creation order); index → roomId.
   getRooms(): readonly { id: string }[];
   // The spawning userId recorded for a KILLED agent (history entry on disk, no
@@ -106,6 +118,12 @@ export interface GuardDepsLiveReaders {
 export function buildProductionGuardDeps(
   live: GuardDepsLiveReaders,
 ): GuardDeps {
+  // One live agent by id: getAgent reads it with no roster copy (task
+  // c7917a93); a reader without getAgent (test and model fakes) falls back.
+  const agentById = (agentId: string) =>
+    live.getAgent
+      ? live.getAgent(agentId)
+      : live.getAllAgents().find((a) => a.id === agentId);
   return {
     hasRoomAccess(identity: Identity, roomId: string): boolean {
       // A null userId (an identity with no owning user) has access to nothing.
@@ -131,7 +149,7 @@ export function buildProductionGuardDeps(
     },
 
     agentFitTarget(agentId) {
-      const agent = live.getAllAgents().find((a) => a.id === agentId);
+      const agent = agentById(agentId);
       if (!agent) return null;
       const managerRooms = managerRoomsOf(
         agent.userId ? live.userRecordById?.(agent.userId) : null,
@@ -148,9 +166,7 @@ export function buildProductionGuardDeps(
     },
 
     agentManagerOf(agentId) {
-      const userId = live
-        .getAllAgents()
-        .find((agent) => agent.id === agentId)?.userId;
+      const userId = agentById(agentId)?.userId;
       return userId ? (live.userRecordById?.(userId) ?? null) : null;
     },
 
@@ -167,7 +183,7 @@ export function buildProductionGuardDeps(
     },
 
     roomIdForAgent(agentId: string): string | null {
-      const agent = live.getAllAgents().find((a) => a.id === agentId);
+      const agent = agentById(agentId);
       if (!agent) return null; // unknown agent collapses with inaccessible
       // The agent's authoritative roomId IS the global room id - no
       // index hop. Validate it still names a live room so a dangling roomId
@@ -203,10 +219,7 @@ export function buildProductionGuardDeps(
     },
 
     agentSpawnerAgentId(agentId: string): string | null {
-      return (
-        live.getAllAgents().find((a) => a.id === agentId)?.spawnedByAgentId ??
-        null
-      );
+      return agentById(agentId)?.spawnedByAgentId ?? null;
     },
 
     appOwnerUserId(name: string): string | null {
@@ -234,7 +247,7 @@ export function buildProductionGuardDeps(
     },
 
     agentManagerUserId(agentId: string): string | null {
-      const agent = live.getAllAgents().find((a) => a.id === agentId);
+      const agent = agentById(agentId);
       // Unknown agent collapses with unowned into the same null (non-leak deny).
       return agent?.userId ?? null;
     },

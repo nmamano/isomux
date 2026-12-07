@@ -19,10 +19,17 @@
 // (task 985873a9), so a test fixture builds the string at run time
 // ("sk_live_" + "..."), which leaves the value the same and the source clean.
 //
+// 3. No server code finds one agent through a copy of the whole roster
+// (task c7917a93). getAllAgents() copies every agent's info and queue; a
+// lookup by id through it, run per agent inside a per-update re-check,
+// stalled the server for seconds. One agent: agentManager.getAgent. Ids:
+// agentManager.agentIds.
+//
 // Pure T0: reads tracked files, no server, no FS writes, no LLM.
 
 import { describe, it, expect } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
@@ -118,5 +125,68 @@ describe("source hygiene: no literal Stripe live credential in a tracked file", 
       .map((hit) => hit.split(NUL).slice(0, 2).join(":"));
     expect(offenders).toEqual([]);
     expect(run.exitCode).toBe(1);
+  });
+});
+
+// A lookup BY ID through the roster copy, also when formatting splits the
+// chain over lines. A predicate over the whole roster (a name clash, any
+// agent in the lobby) is a pass, not a lookup.
+const ROSTER_LOOKUP = [
+  /getAllAgents\(\)\s*\.(?:find|some)\(\s*\(?\s*(\w+)\s*\)?\s*=>\s*\1\.id\s*===/g,
+  /getAllAgents\(\)\s*\.map\(\s*\(?\s*(\w+)\s*\)?\s*=>\s*\1\.id\s*\)/g,
+];
+// guard-deps.ts keeps one: the fallback for a reader without getAgent.
+const ROSTER_LOOKUP_ALLOWED: Record<string, number> = {
+  "server/identity/guard-deps.ts": 1,
+};
+
+function rosterLookups(text: string): number {
+  return ROSTER_LOOKUP.reduce((n, re) => n + [...text.matchAll(re)].length, 0);
+}
+
+describe("source hygiene: no agent lookup through a copy of the whole roster", () => {
+  it("the matcher sees a lookup in every form formatting gives it", () => {
+    for (const text of [
+      "agentManager.getAllAgents().find((a) => a.id === id)",
+      "live\n        .getAllAgents()\n        .find((agent) => agent.id === agentId)",
+      "agentManager.getAllAgents().some((a) => a.id === agentId)",
+      "agentManager.getAllAgents().map((agent) => agent.id)",
+      "agentManager.getAllAgents().map(a => a.id)",
+      "agentManager.getAllAgents().find(a => a.id === id)",
+    ])
+      expect({ text, n: rosterLookups(text) }).toEqual({ text, n: 1 });
+    // A pass over the whole roster is not a lookup.
+    for (const text of [
+      "agentManager.getAllAgents().filter((a) => a.userId === member)",
+      "agentManager.getAllAgents().map((a) => a.name)",
+      "agentManager\n  .getAllAgents()\n  .some((a) => a.name.toLowerCase() === nameLower)",
+      "agentManager.getAllAgents().some((agent) => agent.roomId === LOBBY_ROOM_ID)",
+    ])
+      expect({ text, n: rosterLookups(text) }).toEqual({ text, n: 0 });
+  });
+
+  it("server code outside tests has none but the allowed fallback", () => {
+    const out = execFileSync("git", ["ls-files", "-z", "server"], {
+      cwd: REPO_ROOT,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    const files = out
+      .toString("utf8")
+      .split(NUL)
+      .filter(
+        (rel) =>
+          /\.(ts|tsx)$/.test(rel) &&
+          !/\.test\.tsx?$/.test(rel) &&
+          !rel.startsWith("server/test-support/"),
+      );
+    // Fail closed: no listing checks nothing.
+    expect(files.length).toBeGreaterThan(100);
+    const offenders: string[] = [];
+    for (const rel of files) {
+      const n = rosterLookups(readFileSync(join(REPO_ROOT, rel), "utf8"));
+      if (n > (ROSTER_LOOKUP_ALLOWED[rel] ?? 0))
+        offenders.push(`${rel} (${n})`);
+    }
+    expect(offenders).toEqual([]);
   });
 });

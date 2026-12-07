@@ -259,7 +259,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     agentId: string,
   ): boolean {
     if (sessionHasFullRoomAccess(session)) return true;
-    const agent = agentManager.getAllAgents().find((a) => a.id === agentId);
+    const agent = agentManager.getAgent(agentId);
     if (!agent) return false;
     // The agent carries its authoritative roomId directly.
     if (!agent.roomId) return false;
@@ -525,7 +525,7 @@ export function createSessionProjection(deps: SessionProjectionDeps) {
     prefetch = false,
   ) {
     const session = ws.data.session;
-    const known = agentManager.getAllAgents().some((a) => a.id === agentId);
+    const known = agentManager.getAgent(agentId) !== undefined;
     if (
       !ws.data.logsOnOpen ||
       !known ||

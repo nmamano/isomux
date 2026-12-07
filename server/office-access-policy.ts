@@ -553,7 +553,7 @@ export function createAccessPolicy(deps: AccessPolicyDeps) {
       return runBoardRoomId(identity) ?? undefined;
     const agentId = reachAgentId(identity);
     if (agentId) {
-      const agent = agentManager.getAllAgents().find((a) => a.id === agentId);
+      const agent = agentManager.getAgent(agentId);
       if (
         agent?.roomId &&
         agentManager.getOrdinaryRooms().some((room) => room.id === agent.roomId)

@@ -149,8 +149,10 @@ export function createEventFanout(deps: EventFanoutDeps) {
   // the pre-removal roomId, so it rides the registry's room-ACL audience
   // (carriedRoomId) instead of the old broadcast-all.
   function emitAgentEvent(event: AgentEvent): void {
+    // Once per burst: a usage reading updates every agent of its account in
+    // one task (task c7917a93).
     if (event.type === "agent_updated" || event.type === "agent_removed")
-      extensionService?.revalidate();
+      extensionService?.revalidateSoon();
     switch (event.type) {
       case "log_entry":
         liveEmit(

@@ -3538,6 +3538,7 @@ function buildLiveGuardDeps(): GuardDeps {
     roomUser: (userId) => getUserById(userId) ?? null,
     isLobbyRoom,
     getAllAgents: () => agentManager.getAllAgents(),
+    getAgent: (agentId) => agentManager.getAgent(agentId),
     getRooms: () => agentManager.getRooms(),
     killedAgentManagerUserId: (agentId) =>
       agentManager.killedAgentManagerUserId(agentId),
@@ -3636,7 +3637,7 @@ const liveEmitDeps: EmitDeps<EventSocket> = {
       roomIds.some((roomId) => roomAllowedForSession(ws.data.session, roomId)),
     ),
   roomIdForAgent: (agentId) => {
-    const agent = agentManager.getAllAgents().find((a) => a.id === agentId);
+    const agent = agentManager.getAgent(agentId);
     if (!agent) return null;
     // Return the authoritative roomId only if it names a LIVE room.
     // Do NOT lean on downstream audience filtering to fail closed - under the 3b
@@ -3759,7 +3760,7 @@ function emitPrivateUserRecord(user: UserRecord): void {
 // The ids of the agents that exist now: the pinned and recent lists drop
 // the others when they are written (server/sidebar-agents.ts).
 function liveAgentIds(): Set<string> {
-  return new Set(agentManager.getAllAgents().map((a) => a.id));
+  return new Set(agentManager.agentIds());
 }
 
 // view.setPinned (task 5dac6b9b): pinned agents and members (task b2889127).
@@ -5481,9 +5482,7 @@ function buildExecutorDeps(
       isLobby: isLobbyRoomId,
       hasRoomAccess: (identity, roomId) =>
         buildLiveGuardDeps().hasRoomAccess(identity, roomId),
-      agentRoomId: (agentId) =>
-        agentManager.getAllAgents().find((a) => a.id === agentId)?.roomId ??
-        null,
+      agentRoomId: (agentId) => agentManager.getAgent(agentId)?.roomId ?? null,
       store: (roomId) => roomChats.forRoom(roomId),
       contentTypeFor: (filename) => httpContentTypeForFilename(filename),
       untrustedFileHeaders,
@@ -7241,9 +7240,7 @@ async function handleInboundMessage(
           cmd.focusedAgentId &&
           roomId !== null
         ) {
-          const agent = agentManager
-            .getAllAgents()
-            .find((a) => a.id === cmd.focusedAgentId);
+          const agent = agentManager.getAgent(cmd.focusedAgentId);
           // Read the agent's authoritative roomId directly.
           const agentRoomId = agent?.roomId ?? null;
           if (agentRoomId === roomId) {

@@ -37,6 +37,7 @@ import {
 import { stampSessionEngineConfig } from "../persistence.ts";
 import type { AgentInfo, RoomWire } from "../../shared/types.ts";
 import type { SubscriptionUsageResult } from "../backends/types.ts";
+import { USAGE_REBROADCAST_MS } from "../usage-readings.ts";
 
 afterEach(() => clearTestManagedOfficeEnv());
 
@@ -1052,6 +1053,70 @@ describe("subscription usage shared by the agents of one account", () => {
       expect(percent(mgr, id)).toBe(40);
       expect(mgr.getAgent(id)?.subscriptionUsage?.observedAtMs).toBe(newer);
     }
+  });
+
+  // Task c7917a93: a reading went to every agent of the account at every turn
+  // end, one agent_updated each, and each update re-checked the extension
+  // connections. The agent that took the reading still gets it every time.
+  // Another agent gets it when what it shows changes, or when the reading it
+  // was last SENT is USAGE_REBROADCAST_MS older, so its pill never ages into
+  // the stale line while the account is read often.
+  it("sends an unchanged reading to the other agents of the account only past the rebroadcast age of the one they were sent, and always to the taker", async () => {
+    useAccount(accountDir());
+    const events: { type: string; agentId?: string; changes?: unknown }[] = [];
+    const b = scriptedBackend();
+    const mgr = makeManager(b.fake, (e) => events.push(e));
+    const taker = await spawn(mgr);
+    const other = await spawn(mgr);
+    const sent = (id: string): number[] =>
+      events.flatMap((e) => {
+        if (e.type !== "agent_updated" || e.agentId !== id) return [];
+        const usage = (
+          e.changes as { subscriptionUsage?: { observedAtMs: number } | null }
+        )?.subscriptionUsage;
+        return usage ? [usage.observedAtMs] : [];
+      });
+    const shown = (id: string) =>
+      mgr.getAgent(id)?.subscriptionUsage?.observedAtMs;
+    // One reading by the taker; resolves once the taker was sent it, which is
+    // the same synchronous fan-out that sends it to the other agents.
+    const take = async (usedPercent: number, observedAtMs: number) => {
+      b.set(async () => observedReading(usedPercent, observedAtMs));
+      await runTurn(mgr, taker.id, `reading at ${observedAtMs}`);
+      await waitUntil(
+        () => sent(taker.id).includes(observedAtMs),
+        `taker sent ${observedAtMs}`,
+      );
+    };
+
+    const t0 = Date.now() - 4 * USAGE_REBROADCAST_MS;
+    await take(40, t0);
+    // The first reading changes what the other agent shows.
+    expect(sent(other.id)).toEqual([t0]);
+
+    // Unchanged, and younger than the rebroadcast age of what the other agent
+    // was sent (t0), twice: not sent, and the other agent still shows t0.
+    const mid = t0 + USAGE_REBROADCAST_MS / 2;
+    const justUnder = t0 + USAGE_REBROADCAST_MS - 1;
+    await take(40, mid);
+    await take(40, justUnder);
+    expect(sent(other.id)).toEqual([t0]);
+    expect(shown(other.id)).toBe(t0);
+
+    // USAGE_REBROADCAST_MS after t0, though only half of it after the last
+    // reading the account took: sent.
+    const due = t0 + USAGE_REBROADCAST_MS;
+    await take(40, due);
+    expect(sent(other.id)).toEqual([t0, due]);
+    expect(shown(other.id)).toBe(due);
+
+    // A changed number is sent at once.
+    await take(41, due + 1);
+    expect(sent(other.id)).toEqual([t0, due, due + 1]);
+    expect(percent(mgr, other.id)).toBe(41);
+
+    // The taker was sent every reading.
+    expect(sent(taker.id)).toEqual([t0, mid, justUnder, due, due + 1]);
   });
 
   it("an authoritative 'no allowance' clears every agent of the account", async () => {

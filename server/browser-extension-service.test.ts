@@ -1119,3 +1119,90 @@ test("a hello for a live credential replaces its connection, and the old ON offe
     f.done();
   }
 });
+
+// Task c7917a93: every agent update re-checks the extension connections. A
+// synchronous burst of updates (one usage reading reaches every agent of the
+// account) costs one revalidate, and it runs in a microtask: before any timer
+// or socket message, so an access cut lands as early as it did when each
+// update revalidated at once.
+test("revalidateSoon: a synchronous burst gives one revalidate, in a microtask, and one during it gives another", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "browser-service-"));
+  const store = new BrowserExtensionStore(join(dir, "connections.json"));
+  const service = new BrowserExtensionService(store, {
+    memberExists: () => true,
+    mayUse: () => true,
+  });
+  let calls = 0;
+  let again = false;
+  const real = service.revalidate.bind(service);
+  const spy = spyOn(service, "revalidate").mockImplementation(() => {
+    calls++;
+    if (again) {
+      again = false;
+      service.revalidateSoon();
+    }
+    real();
+  });
+  try {
+    // A timer queued before the burst runs after its revalidate.
+    let atTimer = -1;
+    const timer = new Promise<void>((resolve) =>
+      setTimeout(() => {
+        atTimer = calls;
+        resolve();
+      }, 0),
+    );
+    for (let i = 0; i < 50; i++) service.revalidateSoon();
+    expect(calls).toBe(0);
+    await Promise.resolve();
+    expect(calls).toBe(1);
+    await timer;
+    expect(atTimer).toBe(1);
+    // A revalidateSoon during the revalidate is not lost.
+    again = true;
+    service.revalidateSoon();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toBe(3);
+    // Nothing more is queued.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toBe(3);
+  } finally {
+    spy.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The queued revalidate runs in a microtask, where nothing above it catches:
+// Bun ends the process on an exception there. A revalidate that throws (a
+// store write that fails, a policy read that throws) must not stop the
+// office, and the next burst still revalidates.
+test("revalidateSoon: a revalidate that throws does not escape the microtask, and the next burst revalidates", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "browser-service-"));
+  const store = new BrowserExtensionStore(join(dir, "connections.json"));
+  const service = new BrowserExtensionService(store, {
+    memberExists: () => true,
+    mayUse: () => true,
+  });
+  let calls = 0;
+  const spy = spyOn(service, "revalidate").mockImplementation(() => {
+    calls++;
+    if (calls === 1) throw new Error("store write failed");
+  });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    service.revalidateSoon();
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toBe(1);
+    service.revalidateSoon();
+    await Promise.resolve();
+    expect(calls).toBe(2);
+  } finally {
+    spy.mockRestore();
+    warn.mockRestore();
+    error.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

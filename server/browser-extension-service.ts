@@ -73,6 +73,8 @@ export class BrowserExtensionService {
   private packages = new Map<string, string | null>();
   // The credentials whose last hello in this server run said install store.
   private storeInstalls = new Set<string>();
+  // A revalidate is queued for the next microtask (revalidateSoon).
+  private revalidateQueued = false;
   private readonly storeUrl: string | null;
   constructor(
     readonly store: BrowserExtensionStore,
@@ -244,6 +246,25 @@ export class BrowserExtensionService {
       if (terminal) ws.send(JSON.stringify({ kind: "refused" }));
       this.end(ws, cause, terminal ? 4003 : 1000);
     }
+  }
+  // revalidate() once, in a microtask: a synchronous burst of agent updates
+  // costs one revalidate, and no socket message runs before it (task
+  // c7917a93).
+  revalidateSoon(): void {
+    if (this.revalidateQueued) return;
+    this.revalidateQueued = true;
+    queueMicrotask(() => {
+      this.revalidateQueued = false;
+      // A throw here has no caller to go back to, and an unhandled one in a
+      // microtask ends the process.
+      try {
+        this.revalidate();
+      } catch (err) {
+        console.warn(
+          `[browser-extension] the revalidate after an agent update failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    });
   }
   revalidate(): void {
     for (const ws of this.sockets) {

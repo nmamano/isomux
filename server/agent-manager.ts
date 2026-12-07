@@ -1046,6 +1046,7 @@ export function createAgentManager(deps: ManagerDeps) {
     killedAgentScheduleLimits,
     getAgent,
     agentIdsOfUser,
+    agentIds,
   } = createOfficePersistence({
     agents,
     officeState,
@@ -11461,6 +11462,7 @@ export function createAgentManager(deps: ManagerDeps) {
     busyAgentLabels,
     getAgent,
     agentIdsOfUser,
+    agentIds,
     agentMcpServers,
     emitAgentEditRequest,
     emitAgentTerminalCommand,

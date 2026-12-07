@@ -697,6 +697,11 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     return agents.get(agentId)?.info;
   }
 
+  // The ids of every live agent, with no copy of their info (task c7917a93).
+  function agentIds(): string[] {
+    return [...agents.keys()];
+  }
+
   // The agents a member spawned (the integrations page lists what their
   // Claude sessions report).
   function agentIdsOfUser(userId: string): string[] {
@@ -736,5 +741,6 @@ export function createOfficePersistence(deps: OfficePersistenceDeps) {
     killedAgentScheduleLimits,
     getAgent,
     agentIdsOfUser,
+    agentIds,
   };
 }

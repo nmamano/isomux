@@ -79,3 +79,83 @@ describe("guard-deps (unit): roomIdForAgent resolves the GLOBAL room id", () => 
     expect(deps.agentManagerUserId("ghost")).toBeNull(); // unknown
   });
 });
+
+// Task c7917a93: the single-agent lookups read one agent by id. A copy of
+// the whole roster per lookup, inside the browser-extension re-check that
+// ran per agent on every agent update, stalled the server for seconds.
+describe("guard-deps (unit): single-agent lookups read the agent by id", () => {
+  const agents = [
+    {
+      id: "a1",
+      roomId: "r1",
+      userId: "u1",
+      spawnedByAgentId: "a0",
+      privileged: true,
+    },
+    { id: "a2", roomId: "r2", userId: "u2" },
+    { id: "aDangling", roomId: "rGone", userId: null },
+  ];
+  const base: GuardDepsLiveReaders = {
+    roomUser: () => null,
+    isLobbyRoom: () => false,
+    getAllAgents: () => agents,
+    getRooms: () => [{ id: "r1" }, { id: "r2" }],
+    killedAgentManagerUserId: () => null,
+    killedAgentLastRoomId: () => null,
+    cronRunVisibleTo: () => false,
+    memberIsolated: () => false,
+    apiTokenHeardFrom: () => false,
+    getUserByName: () => null,
+    getUserById: () => null,
+    userRecordById: (userId) =>
+      userId === "u1"
+        ? ({ id: "u1", role: "member", allowedRooms: ["r1"] } as never)
+        : null,
+    listCronjobs: () => [],
+    listApps: () => [],
+    listWebhooks: () => [],
+  };
+  const ids = ["a1", "a2", "aDangling", "ghost"];
+  const answers = (deps: ReturnType<typeof buildProductionGuardDeps>) =>
+    ids.map((id) => ({
+      id,
+      fit: deps.agentFitTarget?.(id),
+      manager: deps.agentManagerOf?.(id),
+      room: deps.roomIdForAgent(id),
+      spawner: deps.agentSpawnerAgentId(id),
+      managerUser: deps.agentManagerUserId(id),
+    }));
+
+  it("gives the roster's answers with getAgent and never copies the roster", () => {
+    let rosterReads = 0;
+    let byIdReads = 0;
+    const byId = buildProductionGuardDeps({
+      ...base,
+      getAllAgents: () => {
+        rosterReads++;
+        return agents;
+      },
+      getAgent: (agentId) => {
+        byIdReads++;
+        return agents.find((a) => a.id === agentId);
+      },
+    });
+    const viaRoster = answers(buildProductionGuardDeps(base));
+    // The fixture reaches every branch: a fit target with a manager, an
+    // unknown agent, a dangling room, a spawner.
+    expect(viaRoster[0]).toMatchObject({
+      room: "r1",
+      spawner: "a0",
+      managerUser: "u1",
+      manager: { id: "u1" },
+      fit: { roomId: "r1" },
+    });
+    expect(viaRoster[2].room).toBeNull();
+    expect(viaRoster[3]).toMatchObject({ fit: null, managerUser: null });
+    expect(answers(byId)).toEqual(viaRoster);
+    expect({ rosterReads, byIdReads: byIdReads > 0 }).toEqual({
+      rosterReads: 0,
+      byIdReads: true,
+    });
+  });
+});

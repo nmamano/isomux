@@ -33,6 +33,12 @@ import { CONTEXT_NOTICE_BANDS } from "./agent-turn.ts";
 import { officeAgentHost } from "./agent-host.ts";
 import { usageAccountKey, usageKeyOnDirectory } from "./usage-account.ts";
 
+// An account reading goes to the other agents of the account when what they
+// show changes, or when the reading they hold is this much older (the pill
+// calls a reading stale after 15 minutes). The agent that took the reading
+// gets it every time (task c7917a93).
+export const USAGE_REBROADCAST_MS = 5 * 60_000;
+
 // Which window the pill's NUMBER comes from: the one closest to its limit,
 // among the windows that limit the agent's model (a window with no
 // modelFamily limits every model). The alternative (always the weekly window)
@@ -708,7 +714,19 @@ export function createUsageReadings(deps: UsageReadingsDeps) {
     accountUsage.set(key, { wire, atMs });
     for (const other of agents.values())
       if (syncUsageKey(other) === key)
-        showSubscriptionReading(other, wire, always);
+        showSubscriptionReading(
+          other,
+          wire,
+          always && (other === managed || sentBefore(other, atMs)),
+        );
+  }
+
+  // Whether the reading `other` was last SENT (its info, not the reading it
+  // holds, which changes without a broadcast) is USAGE_REBROADCAST_MS older
+  // than a reading observed at `atMs`, or it was sent none.
+  function sentBefore(other: ManagedAgent, atMs: number): boolean {
+    const sent = other.info.subscriptionUsage?.observedAtMs;
+    return sent === undefined || atMs - sent >= USAGE_REBROADCAST_MS;
   }
 
   function subscriptionWire(
